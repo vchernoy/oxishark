@@ -1,13 +1,15 @@
 // Headless Chromium check of web/: open files through the page, then compare what the page shows with
 // the CLI: the first rows of the (virtual) table, display filters (`oxishark -Y`), invalid filters,
-// scrolling, column resizing and a large file with a filter changed mid-scan.
+// scrolling, column resizing and a large file with a filter changed mid-scan; then the browser storage
+// (OPFS spool + index): contents, cleanup on close / next open / page load, a second tab's file left
+// alone, the in-memory fallbacks (no OPFS, storage quota failure) and the stamped deployment copy.
 // Nothing may leave the page: only GETs to the local server.
 // Usage: node tools/wasm/browser.mjs [file.pcap] [screenshot.png]   one picked file (default: corpus tcp_http)
 //        node tools/wasm/browser.mjs --examples [screenshot-dir]    click each "example" button
 // Needs `playwright` (NODE_PATH is honoured) and target/release/oxishark.
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -171,6 +173,157 @@ async function checkBig(page, file, copies) {
   if (Math.max(...gaps) > 2000) fail(`[big] main thread stalled for ${Math.max(...gaps).toFixed(0)} ms`);
 }
 
+const SPOOL_DIR = "oxishark-spool"; // web/worker.js
+
+/** Files in the page's OPFS spool directory: [{name, size}]. */
+const opfsFiles = (page) => page.evaluate(async (dirName) => {
+  const root = await navigator.storage.getDirectory();
+  let dir;
+  try { dir = await root.getDirectoryHandle(dirName); } catch { return []; }
+  const out = [];
+  for await (const [name, h] of dir.entries()) out.push({ name, size: (await h.getFile()).size });
+  return out;
+}, SPOOL_DIR);
+const storageInfo = (page) => page.$eval("#storage", (e) => ({ mode: e.dataset.mode, index: Number(e.dataset.indexBytes), text: e.textContent }));
+const openFile = async (page, file) => {
+  await page.setInputFiles("#file", []); // picking the same file again fires no change event otherwise
+  await page.evaluate(() => { document.getElementById("status").textContent = "reading..."; });
+  await page.setInputFiles("#file", file);
+  await page.waitForFunction(() => /frames parsed|error/.test(document.getElementById("status").textContent), null, { timeout: 120000 });
+  await page.waitForFunction(() => document.querySelector("#rows .r .c")?.textContent !== "", null, { timeout: 10000 });
+};
+/** Waits until `fn` returns a truthy value (polling), for cleanups that finish a moment after the click. */
+async function until(fn, ms = 5000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v || Date.now() > end) return v;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+/** The filters and rows of `file` as shown by `page` equal the CLI's (frames in the page = `want` of `tsv`). */
+async function sameAsCli(page, tag, file, filters) {
+  const tsv = tableTsv(file);
+  const byNumber = new Map(tsv.slice(1).map((r) => [r[0], r]));
+  for (const f of filters) {
+    const want = cliMatches(file, f);
+    await setFilter(page, f, want.length);
+    await page.waitForFunction(() => [...document.querySelectorAll("#rows .r")].every((r) => r.firstChild.textContent !== ""), null, { timeout: 10000 });
+    const rows = await rendered(page);
+    const ok = JSON.stringify(rows.map((r) => r.cells)) === JSON.stringify(want.slice(0, rows.length).map((n) => byNumber.get(n)));
+    if (!ok) fail(`[${tag}] filter "${f}": rows differ from the CLI`);
+    else console.log(`[${tag}] filter "${f}": ${want.length} frames, same as -Y`);
+  }
+  await setFilter(page, "", tsv.length - 1);
+}
+
+/** Browser storage: spool file and index, cleanup, a second tab, fallbacks. `file` is a few hundred frames or more. */
+async function checkStorage(browser, base, file) {
+  const filters = ["tcp", "dns.qry.name contains \"example\"", "udp.port in {53, 9}"];
+  const tsv = tableTsv(file);
+  const frames = tsv.length - 1;
+  const newTab = async (ctx) => {
+    const page = await ctx.newPage();
+    page.on("pageerror", (e) => fail("[storage] page error", String(e)));
+    await page.goto(base);
+    return page;
+  };
+
+  // 1. Spooling: one file in OPFS with the captured bytes, a compact index, filters over spooled data.
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 700 } });
+  const a = await newTab(ctx);
+  await openFile(a, file);
+  const st = await storageInfo(a);
+  const files = await opfsFiles(a);
+  const captured = readFileSync(file).length;
+  if (st.mode !== "opfs") fail(`[storage] mode ${st.mode}: ${st.text}`);
+  if (files.length !== 1 || files[0].size === 0 || files[0].size > captured) fail("[storage] expected one non-empty spool file no bigger than the capture", files);
+  if (st.index <= 0 || st.index > frames * 80) fail(`[storage] index ${st.index} bytes for ${frames} frames is not compact (at most 2 x 40 B per frame expected)`);
+  console.log(`[storage] ${frames} frames: spool file ${files[0]?.size} B of ${captured} B, index ${st.index} B in Wasm (${(st.index / frames).toFixed(0)} B/frame)`);
+  await sameAsCli(a, "storage/opfs", file, filters);
+
+  // 2. A second tab loads the page: it purges stale files, but a file held open by tab A stays and works.
+  await a.evaluate(async (dirName) => { // a stale file nobody holds open
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(dirName);
+    const fh = await dir.getFileHandle("capture-stale.spool", { create: true });
+    const w = await fh.createWritable();
+    await w.write(new Uint8Array(1000));
+    await w.close();
+  }, SPOOL_DIR);
+  if ((await opfsFiles(a)).length !== 2) fail("[storage] could not plant a stale file");
+  const b = await newTab(ctx);
+  await until(async () => (await opfsFiles(b)).length === 1);
+  const left = await opfsFiles(b);
+  if (left.length !== 1 || left[0].name === "capture-stale.spool") fail("[storage] page load did not purge exactly the stale file", left);
+  else console.log("[storage] page load removed the stale file and left the file tab A holds open");
+  await setFilter(a, "udp", cliMatches(file, "udp").length);
+  await setFilter(a, "", frames);
+  await openFile(b, file);
+  if ((await opfsFiles(b)).length !== 2) fail("[storage] two tabs should hold two spool files", await opfsFiles(b));
+  await b.click("#close"); // a tab that closes its capture leaves nothing behind
+  if (!(await until(async () => (await opfsFiles(a)).length === 1))) fail("[storage] tab B's close left its file", await opfsFiles(a));
+  await b.close();
+
+  // 3. Opening another file replaces the spool file; closing deletes it and resets the page.
+  const before = (await opfsFiles(a)).map((f) => f.name);
+  await openFile(a, file);
+  const after = await until(async () => { const f = await opfsFiles(a); return f.length === 1 ? f : null; });
+  if (!after || before.includes(after[0].name)) fail("[storage] reopening did not replace the spool file", after);
+  await sameAsCli(a, "storage/reopened", file, [filters[0]]);
+  await a.click("#close");
+  const gone = await until(async () => (await opfsFiles(a)).length === 0);
+  const filterOff = await a.$eval("#filter", (e) => e.disabled);
+  const closedStatus = await a.textContent("#status");
+  if (!gone || !filterOff || !/Closed/.test(closedStatus) || (await totalRows(a)) !== 0) fail("[storage] close did not delete the file and reset the page", { gone, filterOff, closedStatus });
+  else console.log("[storage] close button deleted the spool file and reset the table");
+  await openFile(a, file); // the page works again after a close
+  if ((await totalRows(a)) !== frames || (await opfsFiles(a)).length !== 1) fail("[storage] cannot reopen after close");
+  await ctx.close();
+
+  // 4. Fallbacks to memory: no OPFS at all, and a quota failure while spooling. Same results, a clear message.
+  const patches = {
+    "no OPFS": "Object.defineProperty(StorageManager.prototype, 'getDirectory', { value: undefined });",
+    "quota exceeded": "FileSystemSyncAccessHandle.prototype.write = function () { throw new DOMException('quota', 'QuotaExceededError'); };",
+  };
+  for (const [name, patch] of Object.entries(patches)) {
+    const c = await browser.newContext({ viewport: { width: 1280, height: 700 } });
+    await c.route("**/worker.js", async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, body: `${patch}\n${await res.text()}` });
+    });
+    const p = await newTab(c);
+    await openFile(p, file);
+    const s = await storageInfo(p);
+    if (s.mode !== "memory" || !/memory only/.test(s.text)) fail(`[storage/${name}] expected the memory fallback`, s);
+    if ((await totalRows(p)) !== frames) fail(`[storage/${name}] frame count differs from the CLI`);
+    if ((await opfsFiles(p)).length !== 0) fail(`[storage/${name}] left a file in OPFS`, await opfsFiles(p));
+    await sameAsCli(p, `storage/${name}`, file, filters);
+    console.log(`[storage/${name}] fallback: ${s.text}`);
+    await c.close();
+  }
+
+  // 5. The deployed copy: pages.yml stamps every asset URL (?v=<commit>); the stamped page must work.
+  const stamped = mkdtempSync(join(tmpdir(), "oxishark-stamped-"));
+  cpSync(join(root, "web"), stamped, { recursive: true });
+  execFileSync("python3", [join(root, "tools/wasm/stamp.py"), stamped, "0123456789abcdef"], { stdio: "ignore" });
+  const srv = await serve(0, stamped);
+  const c = await browser.newContext({ viewport: { width: 1280, height: 700 } });
+  const urls = [];
+  c.on("request", (r) => urls.push(r.url()));
+  const p = await c.newPage();
+  p.on("pageerror", (e) => fail("[stamped] page error", String(e)));
+  await p.goto(`http://127.0.0.1:${srv.address().port}/`);
+  await p.click('button[data-example="varied.pcap"]');
+  await p.waitForFunction(() => /frames parsed|error/.test(document.getElementById("status").textContent), null, { timeout: 30000 });
+  const stampedMode = (await storageInfo(p)).mode;
+  const unstamped = urls.filter((u) => /\.(js|css|wasm|pcap)(\?|$)/.test(u) && !u.includes("?v=0123456789ab"));
+  if (stampedMode !== "opfs" || /error/.test(await p.textContent("#status")) || unstamped.length) fail("[stamped] stamped copy does not work", { stampedMode, unstamped });
+  else console.log(`[stamped] stamped copy loads, spools to OPFS (${await p.textContent("#status")})`);
+  await c.close();
+  srv.close();
+}
+
 const server = await serve(0);
 const browser = await chromium.launch();
 try {
@@ -194,6 +347,7 @@ try {
     console.log(`[${c.name}] ${status}`);
     console.log(`[${c.name}] table rows drawn: ${rows.length}, total frames ${await totalRows(page)} (CLI ${tsv.length - 1}), equal to CLI: ${same}`);
     if (!same || errors.length || /error/.test(status)) { failed = true; console.log(errors); }
+    if ((await storageInfo(page)).mode !== "opfs") fail(`[${c.name}] frames are not spooled to OPFS`, await storageInfo(page));
     if (c.shot) await page.screenshot({ path: c.shot });
     await checkTable(page, c, tsv);
     await checkFilters(page, c, tsv);
@@ -204,6 +358,7 @@ try {
     if (c.button && !requests.some((r) => r.endsWith(`/examples/${c.name}.pcap`))) fail("example was not fetched");
     await page.close();
   }
+  await checkStorage(browser, `http://127.0.0.1:${server.address().port}/`, join(root, "web/examples/varied.pcap"));
 } finally {
   await browser.close();
   server.close();

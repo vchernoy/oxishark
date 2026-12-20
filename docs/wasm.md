@@ -10,9 +10,9 @@ the page contacts only its own server for static assets (`index.html`, `app.js`,
 ```
 crates/oxishark-wasm   cdylib: `Session` (push a capture in chunks, set a display filter, scan, fetch rows) and
                        parse_capture(bytes) -> JSON (whole table at once; used by check.mjs)
-web/                   index.html, app.js (virtual table, filter box), worker.js (reads the file, scans with the filter, serves rows)
+web/                   index.html, app.js (virtual table, filter box), worker.js (reads the file, spools it to OPFS, scans with the filter, serves rows)
 web/examples/          three built-in examples: small.pcap, varied.pcap, bad.pcap (in git)
-tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), serve.mjs (static server)
+tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), measure.mjs (sizes and timings), serve.mjs (static server), stamp.py (deploy)
 ```
 
 - `oxishark-core` was not changed and remains dependency-free with `unsafe_code = "forbid"`: it builds for
@@ -63,7 +63,7 @@ recapturing, run `node tools/wasm/browser.mjs --examples`. The examples are not 
 The filter box takes the Wireshark display filter language implemented by `crates/oxishark-filter` (the same engine
 as `oxishark -Y`; currently its reference evaluator, so the page and the CLI agree by construction).
 
-- **Wasm API** (`crates/oxishark-wasm/src/session.rs`): `Session.streaming()` + `push(chunk)` + `finish()` parse the capture chunk by chunk and keep the frames (their captured
+- **Wasm API** (`crates/oxishark-wasm/src/session.rs`): `Session.streaming()` (or `Session.spooled()`, see below) + `push(chunk)` + `finish()` parse the capture chunk by chunk and keep the frames (their captured
   bytes, not the file) in Wasm memory (`new Session(bytes)` does the same for a whole buffer); `info()` gives the columns and the frame count; `set_filter(text)` returns `{"ok":true}` or
   `{"ok":false,"kind","offset","message"}` (kind `unsupported` is valid syntax that is not implemented yet; after an error
   the previous filter stays active); `scan(start, count)` returns the indices of the frames in that range that pass;
@@ -79,7 +79,7 @@ as `oxishark -Y`; currently its reference evaluator, so the page and the CLI agr
   (up to 4000). Above 500 000 rows the spacer would exceed browser element-height limits, so the scroll position is mapped
   proportionally to the row number (the wheel then jumps more than one row per notch; the scrollbar still reaches every row).
   Columns are resized by dragging the right edge of a header cell.
-- **No database**: every filter walks the frames in memory again; persistence is a separate issue (#34).
+- **No database**: every filter walks all the frames again (from memory or from the OPFS spool, see "Browser storage"); there is no query index beyond the per-frame offsets.
 - CSP and network: unchanged; the worker, the Wasm and the examples are all same-origin and the browser check asserts that
   there are no other requests.
 
@@ -88,25 +88,91 @@ against `oxishark -Y` on each example (counts and rendered rows); three invalid 
 middle and the end of the table; the DOM row count; column resizing; and a 40x concatenation of `varied.pcap` (21 240 frames,
 about 45 MB) where a second filter replaces the first one mid-scan and the result must equal `-Y` of the second filter.
 
-## Large files
+## Large files and browser storage (OPFS)
 
-The file is never held whole, neither in JS nor in Wasm memory:
+The file is never held whole, neither in JS nor in Wasm memory. The worker reads it in 4 MiB slices
+(`File.slice().arrayBuffer()`) and pushes each slice into `Session.push`; the same parser (`ChunkParser` in
+`oxishark-core`) that the CLI uses keeps only the bytes of the unfinished record. What happens to the captured bytes of
+each complete frame depends on the storage mode, which the page shows under the filter box:
 
-- the worker reads it in 4 MiB slices (`File.slice().arrayBuffer()`) and pushes each slice straight into
-  `Session.push`. The same parser (`ChunkParser` in `oxishark-core`) that the CLI uses (`CaptureReader`) keeps only the
-  bytes of the unfinished record; each complete frame is dissected as a slice of its buffer and then its captured bytes
-  are copied once into a segmented arena (segments of 64 MiB, so there is no huge reallocation) with about 32 bytes of
-  bookkeeping per frame. Filters and row requests dissect frames from that arena;
-- before streaming, the bytes were copied into a `Uint8Array`, then into Wasm memory, and the parsed frames came on top
-  (about 2.4 times the file), which is why the page refused files over 1 GiB. Now Wasm memory holds about the file size
-  (captured bytes) plus the bookkeeping, so the limit is `MAX_BYTES = 3 GiB` in `web/worker.js` (Wasm linear memory is
-  4 GiB). Beyond it the page says so and recommends the CLI, whose memory does not depend on the file size;
-- the table is virtual (see above) and the filter scans the frames held in the tab's memory.
+| | `opfs` (preferred) | `memory` (fallback) |
+|---|---|---|
+| Wasm API | `Session.spooled()` | `Session.streaming()` |
+| frame bytes | spooled to a file in the Origin Private File System | copied once into 64 MiB arena segments in Wasm memory |
+| Wasm memory | the index only: one 40-byte `Meta` per frame (number, timestamp, original length, link type, offset, length) | the index plus the bytes of all frames |
+| scan / rows | the worker reads the bytes back from OPFS and hands them to Wasm, which dissects them again | dissect straight from the arena |
+| limit | storage quota, and 16 777 216 frames (`MAX_FRAMES`) | 3 GiB (`MAX_BYTES`, Wasm linear memory is 4 GiB) |
 
-Measured in headless Chromium (158) on generated captures: a 425 MB file (1 million frames) opens in 1.2 s and the
-renderer process holds 0.85 GiB; a 1.7 GB file (4 million frames, over the former limit) opens in 4.6 s with 2.4 GiB for
-the whole renderer process, and a filter scan over all 4 million frames takes 10.7 s. Files between 3 GiB and 4 GiB and
-captures made of tiny frames (more bookkeeping per byte) have not been measured.
+**Spooling.** After each `push` the worker calls `Session.take_spool()` (the captured bytes of the frames parsed by
+that push, link-layer data only, no pcap headers) and writes them to the spool file through a synchronous access handle
+(`createSyncAccessHandle`, available in workers) at the next offset. The `Meta.off` of every frame is its offset in
+that stream, so frames are contiguous and in order. The file is `oxishark-spool/capture-<uuid>.spool` in the page's
+private OPFS; it is only readable by this origin and nothing is uploaded.
+
+**Index.** `Meta` has 40 bytes per frame (measured: 41.9 bytes per frame with the growth slack of the vector). It has no
+protocol summary: the table cells are produced by dissecting the frame again, exactly as in memory mode, so rows and
+filters are identical in both modes by construction (`browser.mjs` runs the same comparisons with `-Y` in both).
+A filter is therefore still a full pass over the capture (re-dissecting every frame), not a lookup in the index; the
+index only makes that pass possible without the frame bytes in memory.
+
+**Reading back.** A scan step asks `Session.plan(start, count, 16 MiB)` for the byte range of the next run of frames
+(contiguous, so one read), reads it from OPFS into a reused buffer and calls `Session.scan_bytes`. Steps stay about 25 ms,
+the scan is cancelled between steps exactly as in memory mode. Rows for the table are fetched with
+`Session.locate(indices)` (one read per visible row) and `Session.rows_bytes`.
+
+**Cleanup.** The spool file is removed (1) when the "close and delete stored data" button is pressed, (2) when another
+capture is opened (the page asks the old worker to delete its file, waits up to 1.5 s, then terminates it; a new worker
+also deletes every unlocked file in the directory before creating its own), and (3) on every page load for files left by
+a closed tab or a crash. A file that another tab still holds open is locked by the browser (it cannot be deleted), so
+a second tab never removes the first one's capture. A tab killed without a clean close leaves its file until the
+next page load or open in any tab.
+
+**Fallback.** The memory mode is used, with the reason printed in the page, when `navigator.storage.getDirectory` or
+`createSyncAccessHandle` is missing (a `file://` page has an opaque origin and no OPFS: that is the standalone-file case
+of issue #62; some private modes and older Safari), when `navigator.storage.estimate()` says there is less free quota than
+the file's size, or when a write fails with a quota error midway (the worker then parses again without OPFS). In
+memory mode a file over `MAX_BYTES` is refused with a message that names the storage problem and recommends the CLI.
+No fallback changes the CSP or adds a request: OPFS is local storage and the page still issues only same-origin GETs.
+
+**Private windows.** A private (incognito) window reports a large quota, but Chromium caps what a page may write there:
+in headless Chromium's non-persistent context the first write past about 1 GiB fails with `QuotaExceededError`. The
+fallback handles it (a capture under 3 GiB falls back to memory mode; a larger one is refused with that explanation).
+
+**Not done: reopening without uploading.** Issue #34 also asks to keep the capture across visits. This build
+deliberately deletes everything on page load and on the next open (stale files must not pile up in the user's
+storage), so a revisit still needs the file again. Persisting it needs a stable file name, an index file with a format
+version and the oxishark version (the dissection can change between versions), an expiry and a visible list of stored
+captures; that is a separate piece of work.
+
+### Measured (headless Chromium 1243, 4 cores shared with other jobs, so timings vary by about 1.5x between runs)
+
+Captures from `tools/bench/gen.py` (mixed TCP/UDP/ICMP/ARP/IPv6, about 425 bytes per frame), `node tools/wasm/measure.mjs
+file.pcap [--memory]` with a persistent browser profile (the default non-persistent context caps OPFS at about 1 GiB):
+
+| Frames | File | Mode | Open = time to first rows | Index in Wasm | Peak memory of all browser processes | Scan `tcp.port == 443` |
+|---|---|---|---|---|---|---|
+| 1 M | 0.40 GiB | opfs | 1.8 - 2.9 s (3.7 s, 8 s on a cold disk) | 40 MiB | 0.83 - 1.01 GiB | 5.3 - 6.3 s |
+| 1 M | 0.40 GiB | memory | 2.0 - 3.0 s | 40 MiB | 1.34 - 1.39 GiB | 4.8 - 5.6 s |
+| 4 M | 1.59 GiB | opfs | 11.5 s | 160 MiB | 1.03 GiB | 28.8 s (machine busy) |
+| 4 M | 1.59 GiB | memory | 18.8 s (same busy machine) | 160 MiB | 2.80 GiB | 24.8 s |
+| 8 M | 3.17 GiB | opfs | 17.4 s | 320 MiB | 1.36 GiB | 43.5 s |
+| 8 M | 3.17 GiB | memory | refused: over `MAX_BYTES` | | | |
+
+Rows at the end of a 4 M or 8 M table (random access into the spool): 63 - 127 ms. In OPFS mode the whole browser
+(page, worker, Wasm, GPU) stays near 1 GiB however large the capture, instead of growing with it; the cost is the
+write to disk while parsing (about 1.2x to 2.3x the memory-mode open time here; raw `createSyncAccessHandle` writes
+reached 150 - 190 MB/s in this container) and the same dissection cost per scan as before (the extra read is a
+sequential read of the spool, which the OS caches). The 3 GiB file is the largest measured; the `MAX_BYTES` limit is
+gone in OPFS mode because memory no longer depends on the file size. The remaining limits are the browser's storage quota
+and `MAX_FRAMES = 16 777 216` (index 671 MB, within the 4 GiB of Wasm memory with room for the vector's growth copy);
+frame counts above 8 M and files above 3.2 GiB have not been measured, the index size is linear (41.9 bytes per frame at
+1, 4 and 8 M).
+
+`tools/wasm/browser.mjs` additionally checks (in Chromium): the mode is `opfs` for every example, one spool file whose
+size is at most the capture's, the index at most 80 bytes per frame, filters and rows over spooled data against
+`oxishark -Y`, the stale-file purge on page load, a second tab's file left alone, the file replaced on reopen and deleted
+by the close button, both memory fallbacks (no `getDirectory`; `QuotaExceededError` from `write`) with the same filter
+results, and a copy of `web/` stamped by `tools/wasm/stamp.py` (the deployment's `?v=<commit>` URLs) loading and spooling.
 
 ## Publishing on GitHub Pages
 
