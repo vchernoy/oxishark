@@ -1,5 +1,5 @@
 # Developer entry points. `make ci` runs what CI runs.
-.PHONY: wasm wasm-check all fmt fmt-check lint test doc deny corpus oracle oracle-versions bench bench-mem bench-mawi ci clean
+.PHONY: wasm wasm-check all fmt fmt-check lint test doc deny corpus oracle oracle-metrics oracle-versions bench bench-mem bench-mawi ci clean
 
 all: ci
 
@@ -34,6 +34,8 @@ corpus:
 oracle:
 	cargo build --release
 	python3 tools/oracle/run_all.py selftest
+	python3 -m unittest discover -s tools/oracle -p 'test_metrics.py'
+	python3 tools/oracle/versions.py --check-metrics
 	python3 tools/oracle/run_all.py compare synthetic --min 100
 	python3 tools/oracle/run_all.py compare loopback --min 100
 	@# Conversation mode: tcp.stream, relative seq/ack, tcp.analysis.* (sequence analysis on, as tshark's defaults).
@@ -70,9 +72,14 @@ oracle:
 	@# ~230 fixed expressions per corpus, then seeded random ones; cases the dissector gets wrong are
 	@# listed as known gaps with their issue number and kept out of the count, never skipped silently.
 	python3 tools/oracle/filters.py all
+	python3 tools/oracle/json_output.py
 
 # oxishark against several tshark versions (issue #37; slow, downloads ~40 MB, not in `make ci`).
 # Needs `make corpus` for the generated corpus. Writes docs/tshark-versions.md and target/oracle/versions.json.
+oracle-metrics:
+	cargo build --release
+	python3 tools/oracle/versions.py --metrics-only
+
 oracle-versions:
 	cargo build --release
 	python3 -I tools/oracle/fetch_tshark.py

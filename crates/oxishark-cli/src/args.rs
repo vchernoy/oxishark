@@ -122,7 +122,7 @@ fn unsupported(message: impl Into<String>) -> CliError {
 }
 
 /// Short options that take an argument in tshark 4.2.
-const WITH_ARG: &str = "abBcCdDeEfFgGHiIjKlLmNoOPrRsStTuwWXYz";
+const WITH_ARG: &str = "abBcCdDeEfFgGHiIjJKlLmNoOPrRsStTuwWXYz";
 /// Short options without an argument in tshark 4.2 (besides `n`, `q`, `h`, `v`).
 const FLAGS: &str = "2AdDGIJKLMpPQSUVx";
 
@@ -344,6 +344,8 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
 /// A [`CliError`] with tshark's exit code and (where we know it) its message.
 pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError> {
     let mut opts = Options::default();
+    let mut unique_keys = false;
+    let mut layer_filter = false;
     let mut it = args.iter();
     while let Some(a) = it.next().map(String::as_str) {
         if a == "--" {
@@ -356,6 +358,11 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
         }
         if let Some(long) = a.strip_prefix("--") {
             match long {
+                "no-duplicate-keys" => {
+                    // Selected JSON fields already have unique keys and array values.
+                    unique_keys = true;
+                    continue;
+                }
                 "help" => return Ok(Command::Help),
                 "version" => return Ok(Command::Version),
                 "reference" | "no-optimize" => {
@@ -381,7 +388,11 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                 } else {
                     rest
                 };
-                apply(&mut opts, c, arg)?;
+                if matches!(c, 'j' | 'J') {
+                    layer_filter = true;
+                } else {
+                    apply(&mut opts, c, arg)?;
+                }
                 break;
             }
             match c {
@@ -395,6 +406,19 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                 _ => return Err(bad(format!("unrecognized option: {c}"))),
             }
         }
+    }
+    // tshark applies -j/-J only to full trees. An explicit -e list takes precedence.
+    if layer_filter
+        && (opts.fields.is_empty() || !matches!(opts.format.as_deref(), Some("ek" | "json")))
+    {
+        return Err(unsupported(
+            "layer filters require selected JSON or EK fields",
+        ));
+    }
+    if unique_keys && !matches!(opts.format.as_deref(), Some("json" | "jsonraw")) {
+        return Err(bad(
+            r#"--no-duplicate-keys can only be used with "-T json" and "-T jsonraw""#,
+        ));
     }
     check(&opts, compat)?;
     Ok(Command::Run(opts))
@@ -420,7 +444,7 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
         .map(String::as_str)
         .filter(|f| field_spec(f, compat).is_none())
         .collect();
-    if !invalid.is_empty() && fmt == Some("fields") {
+    if !invalid.is_empty() && matches!(fmt, Some("fields" | "json" | "ek")) {
         return Err(bad(format!(
             "Some fields aren't valid or aren't supported yet:\n\t{}",
             invalid.join("\n\t")
@@ -428,6 +452,8 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     }
     match fmt {
         Some("fields") => {}
+        Some("json" | "ek") if !o.fields.is_empty() => {}
+        Some("json" | "ek") => return Err(unsupported("JSON and EK currently require -e fields")),
         None if o.quiet => {}
         Some(other) => {
             return Err(unsupported(format!(

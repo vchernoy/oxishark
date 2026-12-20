@@ -500,3 +500,20 @@ has no `tcp.stream`, but the next TCP conversation starts at 1 instead of 0
 the same preface twice on one UDP conversation still reserves only one number.
 The first 16 bytes (`PRI * HTTP/2.0\r\n`) suffice. The first 15 do not.
 See `ssdp_http2_reserves_one_stream_per_udp_conversation` in `tests/flows.rs`.
+
+## JSON and EK with selected fields (#77)
+
+With `TZ=UTC tshark -r corpus/synthetic/tcp_http.pcap -c1 -T json -e ip.src -e frame.number -e ip.src`,
+4.2.2, 4.4.19 and 4.6.10 show one array per present field in last-selector order
+(`frame.number`, then `ip.src`). EK changes dots to underscores and writes the
+timestamp in milliseconds as a string. The first two releases include `"_type":"doc"`
+in the index metadata, while 4.6.10 omits it. With explicit selectors, `-j tcp` and
+`-J tcp` still show the selected IP address.
+
+Run `tshark -r corpus/synthetic/edge_seed100.pcap -o tcp.desegment_tcp_streams:FALSE
+-o tcp.analyze_sequence_numbers:FALSE -T ek -e http.request.uri -e http.request.version
+-Y 'frame.number == 767 || frame.number == 768 || frame.number == 769 || frame.number == 1113'`.
+A payload ending at `GET` or `GET ` has an empty URI and no version.
+For `GET /`, the version exists and is empty. Replacing the host in the synthetic
+HTTP request with an embedded tab yields a JSON tab escape, distinct from a literal
+backslash followed by t. The oracle tests this and reports generated response URIs (#64).

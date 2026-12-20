@@ -51,6 +51,10 @@ The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 
 ## Comparison results against tshark
 
+[Field coverage, non-empty cells and exact rows by corpus and tshark release](docs/tshark-versions.md#compatibility-counts)
+show the counts behind each percentage. The raw CLI comparisons retain generated values
+and escaping differences that the normalized table comparison below omits.
+
 oxishark imitates the chosen tshark version (the `Compat` profile, the variable `OXISHARK_COMPAT=4.2|4.4.19|4.6.4|4.6.10`, which the oracle sets
 from `tshark -v`), so the agreement is the same on both versions:
 
@@ -84,6 +88,19 @@ defects (drafts, nothing sent): [`docs/upstream/`](docs/upstream/).
   their code; port 5000 with 4 bytes of data is not modeled.
 - TCP options: MP_JOIN (MPTCP subtype 2) with length 4 or more throws a data-dependent exception, not modeled.
 - Not verified on real traffic: IPv6 (the development environment had no IPv6 on `lo`), packet loss and reordering.
+
+## Streaming JSON and Elasticsearch bulk output
+
+```sh
+oxishark -r capture.pcap -T json -e frame.number -e ip.src -e dns.a
+oxishark -r capture.pcap -T ek -e frame.number -e tcp.srcport -e http.host
+```
+
+Both formats currently require explicit `-e` fields. Values are arrays of strings,
+including repeated values. Absent fields are omitted. EK writes an index record
+and a document per frame. Index dates use UTC (compare with `TZ=UTC tshark`).
+Set `OXISHARK_COMPAT` for the target release. The 4.2 and 4.4 profiles include
+`_type`. Full protocol trees and `-T jsonraw` remain open in [#77](https://github.com/vchernoy/oxishark/issues/77).
 
 ## Benchmarks
 

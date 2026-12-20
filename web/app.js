@@ -17,7 +17,7 @@ const CACHE_MAX = 4000; // rows kept on the page; the worker has all of them
 const MIN_COL = 40;
 const RETIRE_MS = 1500; // how long a closing worker may take to delete its stored file
 
-import { forgetCapture, listCaptures, openDir, purgeStale } from "./store.js";
+import { forgetAny, listAll, openDir, purgeStale } from "./store.js";
 
 import { setupCompletion } from "./complete.js";
 
@@ -242,7 +242,11 @@ function onMessage({ data }) {
     showFilterError(null);
     $("progress").textContent = "";
     $("scanbar").hidden = true;
-    status(`${total} frames ${data.storage.restored ? "restored from browser storage" : "parsed"} in ${data.ms.toFixed(0)} ms` + (data.warning ? `; warning: ${data.warning}` : ""));
+    const note = data.storage.keepNote;
+    status(`${total} frames ${data.storage.restored ? "restored from browser storage" : "parsed"} in ${data.ms.toFixed(0)} ms` +
+      (data.warning ? `; warning: ${data.warning}` : "") +
+      (data.storage.stored && data.storage.keepRequested && !data.storage.restored ? "; kept for your next visit" : "") +
+      (note ? `; NOT kept for your next visit: ${note}` : ""), Boolean(note));
     scheduleDraw();
   } else if (data.type === "scan") {
     gotScan(data);
@@ -281,15 +285,18 @@ function showStorage(st) {
     $("storage").className = "";
   } else if (st.mode === "opfs") {
     const kept = st.stored
-      ? "kept in this browser for your next visit (\"forget\" deletes it)"
+      ? `kept in this browser${st.storedBackend === "idb" ? " (IndexedDB)" : ""} for your next visit ("forget" deletes it)`
       : `not kept after you close it${st.keepNote ? ` (${st.keepNote})` : ""}`;
     $("storage").textContent = `stored in this browser (private file storage, ${mib(st.fileBytes)} at most); ` +
       `index in memory: ${mib(st.indexBytes)} (${mib(st.summaryBytes)} of it per-frame summaries for filters); ${kept}. Nothing is uploaded.`;
     $("storage").className = st.keepNote ? "err" : "";
   } else {
+    const kept = st.stored
+      ? "a copy of the file is kept in this browser's database (IndexedDB) for your next visit (\"forget\" deletes it)"
+      : `not kept after you close it${st.keepNote ? ` (${st.keepNote})` : ""}`;
     $("storage").textContent = `kept in memory only (browser file storage unavailable: ${st.reason ?? "unknown"}); ` +
-      "large captures are limited by memory.";
-    $("storage").className = "err";
+      `large captures are limited by memory; ${kept}.`;
+    $("storage").className = st.stored ? "" : "err";
   }
   $("close").textContent = st?.stored ? "close" : "close and delete stored data";
   $("close").title = st?.stored
@@ -302,25 +309,33 @@ const when = (ms) => new Date(ms).toLocaleString();
 /** Lists the captures kept in this browser, each with "open" and "forget". */
 async function refreshStored() {
   const box = $("stored-list");
-  let items = [];
-  try {
-    items = await listCaptures(await openDir(false));
-  } catch { /* no private storage here, or nothing stored */ }
+  const items = await listAll();
   $("stored").hidden = items.length === 0;
+  // Nothing open yet and something kept: offer the newest one right away.
+  const last = items.find((c) => c.usable);
+  const reopen = $("reopen");
+  reopen.hidden = !last || Boolean(worker);
+  if (last) {
+    reopen.replaceChildren();
+    const btn = Object.assign(document.createElement("button"), { textContent: `reopen ${last.name}`, id: "reopen-last" });
+    btn.title = "Open the capture you kept last time without choosing the file";
+    btn.addEventListener("click", () => openStored(last.id, last.backend));
+    reopen.append(`Kept from your last visit: ${last.name} (${last.frames.toLocaleString()} frames, saved ${when(last.saved)}). `, btn);
+  }
   box.replaceChildren(...items.map((c) => {
     const li = document.createElement("li");
     li.dataset.id = c.id;
+    li.dataset.backend = c.backend;
     const label = document.createElement("span");
     label.textContent = `${c.name}: ${c.frames.toLocaleString()} frames, ${mib(c.fileBytes)}, saved ${when(c.saved)}` +
       (c.usable ? "" : ` (stored by an incompatible version, format ${c.format})`);
     const openBtn = Object.assign(document.createElement("button"), { textContent: "open", className: "open-stored", disabled: !c.usable });
     openBtn.title = "Open this capture again without choosing the file";
-    openBtn.addEventListener("click", () => openStored(c.id));
+    openBtn.addEventListener("click", () => openStored(c.id, c.backend));
     const forgetBtn = Object.assign(document.createElement("button"), { textContent: "forget", className: "forget-stored" });
     forgetBtn.title = "Delete the stored copy from this browser";
     forgetBtn.addEventListener("click", async () => {
-      const dir = await openDir(false);
-      if (await forgetCapture(dir, c.id)) {
+      if (await forgetAny(c).catch(() => false)) {
         status(`Forgot ${c.name}.`);
       } else {
         status(`${c.name} is open in another tab; close it there first.`, true);
@@ -362,6 +377,7 @@ async function begin(message, what) {
   worker = null;
   if (old) await retire(old);
   await purged;
+  $("reopen").hidden = true;
   showStorage(null);
   worker = new Worker(workerURL);
   worker.onmessage = onMessage;
@@ -381,8 +397,8 @@ function open(blob, name, keep) {
   return begin({ type: "open", blob, name, lastModified: blob.lastModified ?? 0, keep, summary: useSummary }, `reading ${name}...`);
 }
 
-function openStored(id) {
-  return begin({ type: "open-stored", id, summary: useSummary }, "restoring from browser storage...");
+function openStored(id, backend) {
+  return begin({ type: "open-stored", id, backend, summary: useSummary }, "restoring from browser storage...");
 }
 
 async function closeCapture(forget) {

@@ -921,7 +921,7 @@ impl Conv {
             if let Some(payload) = payload.filter(|_| self.http_bound && !seg.http_candidate) {
                 let mut scratch = crate::dissect::Fields::scratch(seg.compat);
                 crate::http::dissect(payload, false, false, &mut scratch);
-                self.http_upgraded |= scratch.6.switched;
+                self.http_upgraded |= scratch.7.switched;
                 ann.bound_http = scratch.0;
             }
             self.http_bound |= seg.http_candidate;

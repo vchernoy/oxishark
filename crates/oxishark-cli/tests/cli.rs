@@ -280,3 +280,52 @@ fn tshark_44_has_the_46_field_names_and_the_42_exit_code() {
     let (rc, out, _) = run_as("4.4.19", &args, cut);
     assert_eq!((rc, out.as_str()), (Some(2), "1\n"));
 }
+
+#[test]
+fn selected_json_and_bulk_records() {
+    let cap = sample_pcap();
+    let args = [
+        "-r-",
+        "-Tjson",
+        "-eframe.number",
+        "-eip.src",
+        "-eframe.number",
+        "-ehttp.host",
+        "--no-duplicate-keys",
+        "-Y",
+        "frame.number == 2",
+    ];
+    let (status, text, _) = run_as("4.6", &args, &cap);
+    assert_eq!(status, Some(0));
+    assert_eq!(
+        text,
+        r#"[
+  {
+    "_index": "packets-1970-01-01",
+    "_score": null,
+    "_source": {
+      "layers": {
+        "ip.src": [
+          "10.0.0.1"
+        ],
+        "frame.number": [
+          "2"
+        ]
+      }
+    }
+  }
+]
+"#
+    );
+    assert_eq!(
+        run(&["-r-", "-Tjson", "-eip.src", "-Y", "tcp"], &cap).1,
+        "[]\n"
+    );
+    assert_eq!(
+        run(&["-r-", "-Tek", "-eip.src", "-c1"], &cap).1,
+        r#"{"index":{"_index":"packets-1970-01-01","_type":"doc"}}
+{"timestamp":"1000","layers":{"ip_src":["10.0.0.1"]}}
+"#
+    );
+    assert_eq!(run(&["-r-", "-Tek", "-enosuch"], &cap).0, Some(1));
+}

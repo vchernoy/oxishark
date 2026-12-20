@@ -111,6 +111,8 @@ pub struct Fields(
     pub(crate) Option<(u16, u16)>,
     /// What tshark's statistics taps would see in this frame.
     pub(crate) Taps,
+    /// Original control characters for structured output, only when TSV escapes them.
+    pub(crate) Vec<(&'static str, usize, String)>,
     /// Whether the HTTP in this payload hands the conversation to another protocol.
     pub(crate) crate::http::Switch,
 );
@@ -146,6 +148,23 @@ pub(crate) struct Taps {
 }
 
 impl Fields {
+    /// Restore HTTP control characters before JSON serialization. Call after filtering.
+    /// A literal backslash followed by a letter must stay distinct from a control character.
+    #[must_use]
+    pub fn into_structured(mut self) -> Self {
+        for (name, occurrence, value) in self.6.drain(..) {
+            if let Some((_, text)) = self
+                .0
+                .iter_mut()
+                .filter(|(n, _)| *n == name)
+                .nth(occurrence)
+            {
+                *text = value;
+            }
+        }
+        self
+    }
+
     /// The release whose quirks this dissection follows.
     pub(crate) fn compat(&self) -> Compat {
         self.1
@@ -160,6 +179,7 @@ impl Fields {
             None,
             None,
             Taps::default(),
+            Vec::new(),
             crate::http::Switch::default(),
         )
     }
@@ -283,15 +303,7 @@ pub fn dissect(frame: &Frame<'_>) -> Fields {
 /// Dissects one frame like the given tshark release does.
 #[must_use]
 pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
-    let mut f = Fields(
-        Vec::new(),
-        compat,
-        None,
-        None,
-        None,
-        Taps::default(),
-        crate::http::Switch::default(),
-    );
+    let mut f = Fields::scratch(compat);
     f.set("frame.len", frame.orig_len);
     f.set("frame.cap_len", frame.data.len());
     f.set(
@@ -1185,7 +1197,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         if candidate {
             crate::http::dissect(payload, false, cut, f);
             if let Some(sg) = f.2.as_deref_mut() {
-                sg.http_switch = f.6.switched;
+                sg.http_switch = f.7.switched;
             }
         }
         if owner == crate::http::Owner::Dns {

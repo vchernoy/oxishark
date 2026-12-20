@@ -18,7 +18,7 @@
 // Messages out: progress, opened, scan, filter-error, rows, closed, error (see handlers below).
 import wasm from "./pkg/oxishark_wasm_bg.wasm";
 import { initSync, Session, filter_fields } from "./pkg/oxishark_wasm.js";
-import { FORMAT, evict, forgetCapture, listCaptures, manifestName, openDir, purgeStale, readManifest, spoolName, writeManifest } from "./store.js";
+import { FORMAT, evict, forgetCapture, idbDelete, idbGet, idbList, idbPut, listCaptures, manifestName, openDir, purgeStale, readManifest, spoolName, writeManifest } from "./store.js";
 
 const SLICE = 4 * 1024 * 1024;
 // Memory mode: the captured bytes of every frame (about the size of the file) plus ~40 bytes of
@@ -39,6 +39,7 @@ initSync({ module: wasm });
 let session = null; // the open capture
 let building = null; // the capture being parsed (freed if a close arrives meanwhile)
 let spool = null; // {dir, id, handle, kept}: the OPFS file of the open capture; kept = a manifest marks it as stored
+let idbKept = null; // id of the IndexedDB record that keeps the open capture (the fallback where OPFS cannot keep it)
 let mode = "memory";
 let total = 0;
 let generation = 0; // bumped by every valid filter: a running scan stops when it notices
@@ -93,6 +94,9 @@ async function release(forget = false) {
   total = 0;
   const sp = spool;
   spool = null;
+  const idbId = idbKept;
+  idbKept = null;
+  if (idbId && forget) await idbDelete(idbId).catch(() => {});
   if (sp) {
     try { sp.handle.close(); } catch { /* already closed */ }
     if (forget || !sp.kept) await forgetCapture(sp.dir, sp.id); // else the next page load purges it
@@ -181,7 +185,31 @@ async function keepCopy(file, info) {
   return null;
 }
 
-async function open(file, name, lastModified, keep, memoryOnly) {
+/**
+ * Keeps the file itself in IndexedDB (the fallback where OPFS cannot keep a capture), replacing an
+ * earlier copy of the same file. Returns null, or why it could not be kept.
+ */
+async function keepInIdb(file, blob, info) {
+  const rec = {
+    format: FORMAT, id: crypto.randomUUID(), oxishark: Session.version(), name: file.name ?? "capture", fileBytes: file.size,
+    lastModified: file.lastModified ?? 0, frames: info.total, warning: info.warning, saved: Date.now(), lastOpened: Date.now(),
+  };
+  try {
+    // Bytes, not the Blob: WebKit fails to store Blobs in IndexedDB in some contexts (private tabs, some iOS versions).
+    rec.data = await blob.arrayBuffer();
+    await idbPut(rec);
+    idbKept = rec.id;
+    for (const c of await idbList()) {
+      if (c.id !== rec.id && c.name === rec.name && c.fileBytes === rec.fileBytes && c.lastModified === rec.lastModified) await idbDelete(c.id);
+    }
+    return null;
+  } catch (e) {
+    await idbDelete(rec.id).catch(() => {});
+    return `${e?.name}: ${e?.message}`;
+  }
+}
+
+async function open(file, name, lastModified, keep, memoryOnly, restored = null) {
   await closeCurrent();
   const myEpoch = epoch;
   const t0 = performance.now();
@@ -228,16 +256,43 @@ async function open(file, name, lastModified, keep, memoryOnly) {
     }
   }
   let kept = null;
-  if (mode === "opfs" && keep) {
-    kept = await keepCopy({ name, size: file.size, lastModified }, JSON.parse(building.info()));
+  let backend = null;
+  if (restored) {
+    idbKept = restored.id;
+    backend = "idb";
+  } else if (keep && !memoryOnly) {
+    const info = JSON.parse(building.info());
+    const meta = { name, size: file.size, lastModified };
+    if (mode === "opfs") kept = await keepCopy(meta, info);
+    if (spool?.kept) backend = "opfs";
+    else {
+      // OPFS cannot keep it: keep the file itself in IndexedDB instead.
+      const why = mode === "opfs" ? kept : `browser file storage unavailable: ${reason ?? "unknown"}`;
+      const idb = await keepInIdb(meta, file, info);
+      if (idb === null) { backend = "idb"; kept = null; }
+      else kept = `${why}; IndexedDB: ${idb}`;
+    }
   }
   announce(t0, {
-    reason, fileBytes: file.size, stored: spool?.kept ? spool.id : null, keepNote: kept,
+    reason, fileBytes: file.size, stored: spool?.kept ? spool.id : idbKept, storedBackend: backend,
+    keepRequested: Boolean(keep || restored), keepNote: kept, restored: Boolean(restored),
   });
 }
 
+/** Opens a capture kept in IndexedDB: the blob is indexed again like a picked file. */
+async function openStoredIdb(id) {
+  const rec = await idbGet(id).catch((e) => { throw new Error(`cannot read the kept capture: ${e?.name}: ${e?.message}`); });
+  if (!rec) throw new Error("this stored capture no longer exists");
+  if (rec.format !== FORMAT || rec.format !== Session.spool_format()) {
+    throw new Error(`stored by an incompatible version (format ${rec.format}, oxishark ${rec.oxishark}); forget it and open the file again`);
+  }
+  await open(new Blob([rec.data]), rec.name, rec.lastModified, false, false, { id });
+  idbPut({ ...rec, lastOpened: Date.now() }).catch(() => {});
+}
+
 /** Opens a stored capture: indexes its spooled stream again (no file is needed). */
-async function openStored(id) {
+async function openStored(id, backend = "opfs") {
+  if (backend === "idb") return openStoredIdb(id);
   await closeCurrent();
   const myEpoch = epoch;
   const t0 = performance.now();
@@ -285,7 +340,7 @@ async function openStored(id) {
     throw e;
   }
   writeManifest(dir, { ...m, lastOpened: Date.now() }).catch(() => {});
-  announce(t0, { reason: null, fileBytes: m.fileBytes, stored: id, keepNote: null, restored: true });
+  announce(t0, { reason: null, fileBytes: m.fileBytes, stored: id, storedBackend: "opfs", keepRequested: true, keepNote: null, restored: true });
 }
 
 /**
@@ -361,7 +416,7 @@ self.onmessage = async ({ data }) => {
       await open(data.blob, data.name, data.lastModified, data.keep, data.memoryOnly);
     } else if (data.type === "open-stored") {
       useSummary = data.summary !== false;
-      await openStored(data.id);
+      await openStored(data.id, data.backend);
     }
     else if (data.type === "close") {
       await closeCurrent(Boolean(data.forget));

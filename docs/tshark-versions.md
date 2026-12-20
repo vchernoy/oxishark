@@ -4,6 +4,47 @@
 
 Issue #37. The same corpora are run through every tshark version and through oxishark. The question is not only how often we differ but where: a cell on which all versions agree and we differ is most likely our bug; a cell on which the versions disagree among themselves is disputed, and chasing it is pointless.
 
+## Compatibility counts
+
+Stage 0, with reassembly and sequence analysis off. Each run uses the matching
+`OXISHARK_COMPAT` profile and the same `-n -T fields -e …` selection on both sides.
+
+- **Field coverage** counts distinct registered field names observed in tshark PDML
+  that oxishark implements, divided by all observed registered names across the capture set.
+- **Non-empty cells** counts byte-identical values among cells populated on either side.
+- **Exact rows** counts byte-identical lines among all rows, including missing or extra rows.
+  Both comparisons include `frame.number` and all shared fields from `tools/oracle/fields.py`.
+  They preserve repeats, escaping and generated values, including response URIs.
+
+| Corpus | tshark | Files | Field coverage | Non-empty cells | Exact rows |
+|---|---|---:|---:|---:|---:|
+| synthetic | 4.0.17 | 19 | 66/344 (19.19%) | 22586/22589 (99.99%) | 1370/1371 (99.93%) |
+| loopback | 4.0.17 | 4 | 52/175 (29.71%) | 1714/1714 (100.00%) | 51/51 (100.00%) |
+| generated | 4.0.17 | 25 | 66/604 (10.93%) | 774544/774898 (99.95%) | 32005/32133 (99.60%) |
+| synthetic | 4.2.2 | 19 | 66/355 (18.59%) | 22586/22586 (100.00%) | 1371/1371 (100.00%) |
+| loopback | 4.2.2 | 4 | 52/186 (27.96%) | 1714/1714 (100.00%) | 51/51 (100.00%) |
+| generated | 4.2.2 | 25 | 66/628 (10.51%) | 774545/774545 (100.00%) | 32133/32133 (100.00%) |
+| synthetic | 4.2.6 | 19 | 66/355 (18.59%) | 22586/22586 (100.00%) | 1371/1371 (100.00%) |
+| loopback | 4.2.6 | 4 | 52/186 (27.96%) | 1714/1714 (100.00%) | 51/51 (100.00%) |
+| generated | 4.2.6 | 25 | 66/628 (10.51%) | 774545/774545 (100.00%) | 32133/32133 (100.00%) |
+| synthetic | 4.4.19 | 19 | 66/400 (16.50%) | 22587/22588 (>99.99%) | 1370/1371 (99.93%) |
+| loopback | 4.4.19 | 4 | 52/186 (27.96%) | 1714/1718 (99.77%) | 47/51 (92.16%) |
+| generated | 4.4.19 | 25 | 66/731 (9.03%) | 774557/774557 (100.00%) | 32133/32133 (100.00%) |
+| synthetic | 4.6.10 | 19 | 66/404 (16.34%) | 22625/22626 (>99.99%) | 1370/1371 (99.93%) |
+| loopback | 4.6.10 | 4 | 52/187 (27.81%) | 1714/1718 (99.77%) | 47/51 (92.16%) |
+| generated | 4.6.10 | 25 | 66/778 (8.48%) | 775416/775416 (100.00%) | 32133/32133 (100.00%) |
+
+Known differences and version history (DNS records, names, HTTP URIs and escaping): [#44](https://github.com/vchernoy/oxishark/issues/44), [#45](https://github.com/vchernoy/oxishark/issues/45), [#64](https://github.com/vchernoy/oxishark/issues/64), [#68](https://github.com/vchernoy/oxishark/issues/68).
+Synthetic and loopback use tracked captures only. Generated results use the local
+seeded corpus when present. The historical version matrix below can cover a different
+set of files. To refresh these counts, run `make oracle-metrics` with the desired
+system tshark and downloaded binaries under `target/tshark-versions` or `TSHARK_VERSIONS_DIR`.
+Run `make oracle-versions` for the full report. CI verifies the tracked captures and
+report digest and reruns both tracked sets for the installed release when available.
+
+<!-- inputs and results: f57a6fb4b315b2f5814cf6c2e38cb0699cf85c0ff108d0075cdaf9a8d10bf089 -->
+<!-- end compatibility counts -->
+
 ## Versions
 
 | version | source | build |
