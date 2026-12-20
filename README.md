@@ -49,6 +49,8 @@ make ci                                                         # fmt, clippy, t
 
 The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 
+[Try a migration from tshark](docs/migration.md) and compare output, elapsed time and peak memory.
+
 ## Comparison results against tshark
 
 [Field coverage, non-empty cells and exact rows by corpus and tshark release](docs/tshark-versions.md#compatibility-counts)
