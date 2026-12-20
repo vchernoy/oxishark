@@ -444,6 +444,9 @@ oxishark imitates the chosen version.
 - **`-c N`:** parsed like `strtol` (`+2` and ` 2` are allowed); `0`, a negative number, a non-number, or more than
   2147483647: an error with exit code 1 (different messages). With a repeated `-c`, the last wins.
   `-c` stops reading before a damaged tail: on a truncated file `-c 1` gives exit code 0.
+- With `-nlQ -r - -T fields -e frame.number` and `corpus/synthetic/tcp_http.pcap` written to a pipe,
+  the first row arrives before the writer closes stdin on 4.2.2, 4.4.19 and 4.6.10. The `-l` switch flushes
+  each printed packet. With saved captures, `-Q` alone suppresses packet summaries and keeps explicit field output.
 - **`-q` with `-T fields` disables nothing** (in 4.2.2 the rows are still printed). Without `-T`, `-q` is silent.
   `-n` has no effect on `-T fields`. The clusters `-nq`, `-c1`, `-Tfields`, `-eip.src` are parsed like getopt.
 - **A field tshark does not know** (including `IP.SRC`, `a,b`; **[4.0-4.2]** also `ip.src `, `ip.src#1`, an empty name): exit code 1 and
