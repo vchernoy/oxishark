@@ -87,6 +87,9 @@ oxishark -r input.pcap -F pcap -w - > selected.pcap
 oxishark -r input.pcap -Y udp -w udp.pcapng -P -T fields -e frame.number
 ```
 
+Conversion keeps the captured bytes but drops the optional classic pcap
+frame check sequence (FCS) length declaration, as observed in TShark.
+
 Writing currently requires classic pcap input. Use a new path or stdout
 (`-w -`). The default is pcapng. Choose `-F pcap` for microseconds or
 `-F nsecpcap` for nanoseconds. The CLI refuses existing paths and does

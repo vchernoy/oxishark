@@ -715,6 +715,15 @@ Compared with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10.
 
 ## Capture output (#47)
 
+In classic pcap the low 16 bits identify the link type. Bit 26 signals a
+declared FCS length in 16-bit words in the high nibble. See the
+[pcap header specification](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcap-06.html#section-4).
+For a network word of `0x24000001`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and
+4.6.10 rewrite the classic network word as 1 and produce an Ethernet pcapng
+interface without an FCS option. The CLI follows that conversion. Use
+`CaptureReader::pcap_fcs_length` before conversion to retain the declaration.
+The record bytes themselves are unchanged. See `tools/oracle/save.py`.
+
 On Linux with `web/examples/varied.pcap`, `-Y udp -w - -F pcap` keeps
 the original link type and snapshot length and writes little-endian
 records. With `-F nsecpcap` the fractional seconds use nanoseconds.

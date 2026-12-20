@@ -115,7 +115,7 @@ enum State {
     Pcap {
         r: Rd,
         nanos: bool,
-        linktype: u32,
+        network: u32,
         snaplen: u32,
     },
     Pcapng {
@@ -203,7 +203,7 @@ impl Decoder {
         self.state = State::Pcap {
             r,
             nanos,
-            linktype: linktype & 0x0fff_ffff,
+            network: linktype,
             snaplen: r.u32(input, 16).unwrap_or_default(),
         };
         Ok(Step::Skip(self.eat(24)))
@@ -211,7 +211,7 @@ impl Decoder {
 
     fn pcap_record(&mut self, input: &[u8], eof: bool) -> Step {
         let State::Pcap {
-            r, nanos, linktype, ..
+            r, nanos, network, ..
         } = self.state
         else {
             return Step::End;
@@ -255,7 +255,7 @@ impl Decoder {
                 frac.saturating_mul(1000)
             },
             orig_len: orig,
-            linktype,
+            linktype: network & 0xffff,
         };
         self.count += 1;
         Step::Frame {
@@ -663,17 +663,29 @@ impl<R: Read> CaptureReader<R> {
         Ok(r)
     }
 
+    /// Declared frame check sequence length in bytes for classic pcap.
+    /// The P flag distinguishes an explicit zero from an unspecified length.
+    /// Frame data always includes all captured bytes.
+    #[must_use]
+    pub fn pcap_fcs_length(&self) -> Option<u8> {
+        let State::Pcap { network, .. } = self.p.dec.state else {
+            return None;
+        };
+        // The upper nibble counts 16-bit words when bit 26 is set.
+        (network & (1 << 26) != 0).then_some(((network >> 28) * 2) as u8)
+    }
+
     /// Classic pcap link type, snapshot length and nanosecond precision flag. Call before reading frames.
     /// Empty sources and pcapng have no global pcap header.
     #[must_use]
     pub fn pcap_header(&self) -> Option<(u32, u32, bool)> {
         match self.p.dec.state {
             State::Pcap {
-                linktype,
+                network,
                 snaplen,
                 nanos,
                 ..
-            } => Some((linktype, snaplen, nanos)),
+            } => Some((network & 0xffff, snaplen, nanos)),
             _ => None,
         }
     }
