@@ -57,16 +57,34 @@ function onMessage({ data }) {
   }
 }
 
-$("file").addEventListener("change", (ev) => {
-  const file = ev.target.files[0];
-  if (!file) return;
+// One path for both a picked file and a built-in example: a Blob goes to a fresh Worker.
+function open(blob, name) {
   worker?.terminate();
   worker = new Worker("worker.js", { type: "module" });
   worker.onmessage = onMessage;
   worker.onerror = (e) => status(`worker failed: ${e.message}`, true);
-  status(`reading ${file.name}...`);
-  worker.postMessage(file);
+  status(`reading ${name}...`);
+  worker.postMessage(blob);
+}
+
+$("file").addEventListener("change", (ev) => {
+  const file = ev.target.files[0];
+  if (file) open(file, file.name);
 });
+
+for (const btn of document.querySelectorAll("button[data-example]")) {
+  btn.addEventListener("click", async () => {
+    const name = btn.dataset.example;
+    status(`fetching ${name}...`);
+    try {
+      const res = await fetch(`examples/${name}`); // same origin, shipped with the page
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      open(await res.blob(), name);
+    } catch (e) {
+      status(`error: cannot load example ${name}: ${e.message}`, true);
+    }
+  });
+}
 $("filter").addEventListener("input", applyFilter);
 $("prev").addEventListener("click", () => { page -= 1; render(); });
 $("next").addEventListener("click", () => { page += 1; render(); });

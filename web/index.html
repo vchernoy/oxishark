@@ -12,6 +12,12 @@
   <h1>oxishark</h1>
   <p>Open a <code>.pcap</code> or <code>.pcapng</code> file. It is parsed in your browser by WebAssembly in a Web Worker:
      the file is never uploaded anywhere.</p>
+  <div class="bar examples">
+    <span>or try an example:</span>
+    <button data-example="small.pcap" title="5 frames: a TCP handshake and one HTTP request and response. Start here to see what is what.">small: one HTTP request</button>
+    <button data-example="varied.pcap" title="About 1 MB of real loopback traffic: HTTP, DNS, UDP, TCP reset, ping, TLS. Good for trying the filter.">large: varied traffic</button>
+    <button data-example="bad.pcap" title="Truncated and corrupted frames, retransmits, duplicates: parsing must not crash.">bad: broken frames</button>
+  </div>
   <div class="bar">
     <input id="file" type="file" accept=".pcap,.pcapng,.cap">
     <input id="filter" type="search" placeholder="filter rows (substring of any cell)" disabled>
