@@ -80,12 +80,12 @@ jobs:
           RUSTDOCFLAGS: -D warnings
 
   msrv:
-    name: MSRV (1.85)
+    name: MSRV (1.87)
     runs-on: ubuntu-latest
     needs: changes
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.85
+      - uses: dtolnay/rust-toolchain@1.87
         if: needs.changes.outputs.code == 'true'
       - uses: Swatinem/rust-cache@v2
         if: needs.changes.outputs.code == 'true'

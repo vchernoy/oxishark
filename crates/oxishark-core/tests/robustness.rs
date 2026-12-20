@@ -204,7 +204,7 @@ fn random_mutations_are_safe() {
                 let i = (rng.next() as usize) % d.len();
                 d[i] = rng.next() as u8;
             }
-            if rng.next() % 3 == 0 {
+            if rng.next().is_multiple_of(3) {
                 d.truncate((rng.next() as usize) % (d.len() + 1));
             }
             let _ = dissect(&frame(d, rng.next() as u32));

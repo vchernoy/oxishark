@@ -12,8 +12,9 @@ categories = ["network-programming", "parser-implementations"]
 
 [dependencies]
 flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
-# Pure-Rust zstd decoder. 0.8.2 and later need Rust 1.87; the workspace MSRV is 1.85.
-ruzstd = { version = "=0.8.1", default-features = false, features = ["std", "hash"], optional = true }
+# Pure-Rust zstd decoder. 0.9.1 is the first release that bounds the decoded size of a block
+# (RUSTSEC-2026-0344: a tiny input could allocate gigabytes); it needs Rust 1.87.
+ruzstd = { version = "0.9.1", default-features = false, features = ["std", "hash"], optional = true }
 
 [lints]
 workspace = true
