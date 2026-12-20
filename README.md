@@ -174,6 +174,11 @@ All occurrences in a selected frame contribute, including quoted packets.
 `frame.cap_len`, `ip.len`, `ip.ttl`, `ip.proto`, `ipv6.plen`, `ipv6.hlim`,
 `udp.srcport`, `udp.dstport` and `udp.length`.
 
+Use `oxishark -n -q -r file.pcap -o ip.defragment:FALSE -z ptype,tree`
+for IPv4 counts, rates and bursts by transport type. The unfiltered report
+recognizes TCP, UDP and NONE. Use the same fragment setting in TShark.
+Other port types such as SCTP are outside this subset.
+
 ### Known gaps
 - Use `oxishark -n -q -r file.pcap -z plen,tree` for packet length counts,
   averages, rates and 100 ms bursts in the default size ranges. Only the

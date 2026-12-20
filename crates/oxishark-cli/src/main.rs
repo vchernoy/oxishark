@@ -252,6 +252,7 @@ fn prepare_output(
 
 /// One `-z` statistic being computed.
 enum Stat {
+    Types(Box<oxishark_core::lengths::Types>),
     Lengths(Box<oxishark_core::lengths::Lengths>),
     Table(oxishark_core::stats::Table),
     Io(oxishark_core::iostat::IoStat),
@@ -264,6 +265,7 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
     o.stats
         .iter()
         .map(|spec| match spec {
+            args::StatArg::Types => Ok((Stat::Types(Box::default()), Vec::new())),
             args::StatArg::Lengths => Ok((Stat::Lengths(Box::default()), Vec::new())),
             args::StatArg::Table(spec) => Ok((
                 Stat::Table(oxishark_core::stats::Table::new(spec.clone())),
@@ -294,6 +296,7 @@ fn feed(
 ) {
     for (stat, fs) in tables {
         match stat {
+            Stat::Types(t) => t.add(fr, dissected),
             Stat::Lengths(t) => t.add(fr, !dissected.io_tap_skipped()),
             Stat::Table(table) => {
                 table.frame(fr);
@@ -460,6 +463,7 @@ fn finish(
     // Statistics are printed when the capture is done, last registered first (as tshark does).
     for (stat, _) in tables.iter().rev() {
         let text = match stat {
+            Stat::Types(t) => t.render(compat),
             Stat::Lengths(t) => t.render(),
             Stat::Table(t) => t.render(compat),
             Stat::Io(t) => t.render(compat),
