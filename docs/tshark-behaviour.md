@@ -581,3 +581,18 @@ has a transmitter. The declared length locates the 802.11 frame.
 The supported subset includes unprotected data with a zero-OUI SNAP header.
 It does not decode management bodies, aggregated frames or protected payloads.
 Compared with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10.
+
+## Field and protocol reports (#54)
+
+`-G fields` interleaves protocol rows with field rows. Empty descriptions still
+have a preceding tab. For the 120 OxiShark output columns, tshark 4.0.17,
+4.2.2 and 4.2.6 list 118, 4.4.19 lists 119 and 4.6.10 lists 120.
+`tcp.analysis.partial_ack` appears from 4.4 and `tcp.analysis.ambiguous_ack`
+from 4.6 in this sample. `-G protocols` prints three columns in 4.0.17
+and six on the other four releases.
+
+The CLI reports just these output fields and their parent protocols. The
+metadata in `fields.txt` and `protocols.tsv` comes from these binary reports.
+Run `python3 tools/oracle/reports.py` after a release build to compare supported
+rows in order, print coverage and list the other names in
+`target/oracle/missing-fields.txt`. Other glossary reports remain unsupported.

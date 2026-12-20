@@ -1,0 +1,145 @@
+*|P|Address Resolution Protocol|arp
+*|F|Opcode|arp.opcode|FT_UINT16|arp|BASE_DEC|0x0|
+*|F|Sender MAC address|arp.src.hw_mac|FT_ETHER|arp||0x0|
+*|F|Sender IP address|arp.src.proto_ipv4|FT_IPv4|arp||0x0|
+*|F|Target IP address|arp.dst.proto_ipv4|FT_IPv4|arp||0x0|
+*|P|Domain Name System|dns
+*|F|Flags|dns.flags|FT_UINT16|dns|BASE_HEX|0x0|
+*|F|Transaction ID|dns.id|FT_UINT16|dns|BASE_HEX|0x0|Identification of transaction
+*|F|Type|dns.qry.type|FT_UINT16|dns|BASE_DEC|0x0|Query Type
+*|F|Name|dns.qry.name|FT_STRING|dns||0x0|Query Name
+4.0|F|Address|dns.a|FT_IPv4|dns||0x0|Response Address
+4.2,4.4,4.6|F|Address|dns.a|FT_IPv4|dns||0x0|Response IPv4 Address
+*|F|Questions|dns.count.queries|FT_UINT16|dns|BASE_DEC|0x0|Number of queries in packet
+*|F|Answer RRs|dns.count.answers|FT_UINT16|dns|BASE_DEC|0x0|Number of answers in packet
+*|P|Ethernet|eth
+*|F|Destination|eth.dst|FT_ETHER|eth||0x0|Destination Hardware Address
+*|F|Source|eth.src|FT_ETHER|eth||0x0|Source Hardware Address
+*|F|Type|eth.type|FT_UINT16|eth|BASE_HEX|0x0|
+*|P|Frame|frame
+4.0|F|Epoch Time|frame.time_epoch|FT_RELATIVE_TIME|frame||0x0|Epoch time when this frame was captured
+4.2,4.4,4.6|F|Epoch Arrival Time|frame.time_epoch|FT_ABSOLUTE_TIME|frame||0x0|Absolute time when this frame was captured, in Epoch time (also known as Unix time)
+*|F|Frame Number|frame.number|FT_UINT32|frame|BASE_DEC|0x0|
+4.0,4.2,4.4|F|Frame length on the wire|frame.len|FT_UINT32|frame|BASE_DEC|0x0|
+4.6|F|Frame Length|frame.len|FT_UINT32|frame|BASE_DEC|0x0|Frame length on the wire
+4.0,4.2,4.4|F|Frame length stored into the capture file|frame.cap_len|FT_UINT32|frame|BASE_DEC|0x0|
+4.6|F|Capture Length|frame.cap_len|FT_UINT32|frame|BASE_DEC|0x0|Frame length stored into the capture file
+*|P|Hypertext Transfer Protocol|http
+*|F|Request Method|http.request.method|FT_STRING|http||0x0|HTTP Request Method
+*|F|Request URI|http.request.uri|FT_STRING|http||0x0|HTTP Request-URI
+*|F|Request Version|http.request.version|FT_STRING|http||0x0|HTTP Request HTTP-Version
+4.0|F|Status Code|http.response.code|FT_UINT16|http|BASE_DEC|0x0|HTTP Response Status Code
+4.2,4.4,4.6|F|Status Code|http.response.code|FT_UINT24|http|BASE_DEC|0x0|HTTP Response Status Code
+*|F|Content length|http.content_length|FT_UINT64|http|BASE_DEC|0x0|
+*|F|Host|http.host|FT_STRING|http||0x0|HTTP Host
+*|P|Internet Control Message Protocol|icmp
+*|F|Type|icmp.type|FT_UINT8|icmp|BASE_DEC|0x0|
+*|F|Code|icmp.code|FT_UINT8|icmp|BASE_DEC|0x0|
+*|P|Internet Control Message Protocol v6|icmpv6
+*|F|Type|icmpv6.type|FT_UINT8|icmpv6|BASE_DEC|0x0|Indicates the type of the message
+*|F|Code|icmpv6.code|FT_UINT8|icmpv6|BASE_DEC|0x0|Depends on the message type.  It is used to create an additional level of message granularity
+*|P|IEEE 802.11 wireless LAN|wlan
+*|F|Type|wlan.fc.type|FT_UINT8|wlan|BASE_DEC|0xc|Frame type
+*|F|Subtype|wlan.fc.subtype|FT_UINT8|wlan|BASE_DEC|0xf0|Frame subtype
+*|F|Destination address|wlan.da|FT_ETHER|wlan||0x0|Destination Hardware Address
+*|F|Source address|wlan.sa|FT_ETHER|wlan||0x0|Source Hardware Address
+*|F|Receiver address|wlan.ra|FT_ETHER|wlan||0x0|Receiving Station Hardware Address
+*|F|Transmitter address|wlan.ta|FT_ETHER|wlan||0x0|Transmitting Station Hardware Address
+*|F|BSS Id|wlan.bssid|FT_ETHER|wlan||0x0|Basic Service Set ID
+*|P|Internet Protocol Version 4|ip
+*|F|Version|ip.version|FT_UINT8|ip|BASE_DEC|0x0|
+*|F|Header Length|ip.hdr_len|FT_UINT8|ip|BASE_DEC|0x0|Header length in 32-bit words
+*|F|Total Length|ip.len|FT_UINT16|ip|BASE_DEC|0x0|
+*|F|Identification|ip.id|FT_UINT16|ip|BASE_HEX_DEC|0x0|
+*|F|Destination Address|ip.dst|FT_IPv4|ip||0x0|
+*|F|Source Address|ip.src|FT_IPv4|ip||0x0|
+4.0,4.2|F|Flags|ip.flags|FT_UINT8|ip|BASE_HEX|0xe0|Flags (3 bits)
+4.4,4.6|F|Flags|ip.flags|FT_UINT8|ip|BASE_HEX|0xe0|
+4.0,4.2|F|Fragment Offset|ip.frag_offset|FT_UINT16|ip|BASE_DEC|0x1fff|Fragment offset (13 bits)
+4.4,4.6|F|Fragment Offset|ip.frag_offset|FT_UINT16|ip|BASE_DEC|0x1fff|
+*|F|Time to Live|ip.ttl|FT_UINT8|ip|BASE_DEC|0x0|
+*|F|Protocol|ip.proto|FT_UINT8|ip|BASE_DEC|0x0|
+*|F|Header Checksum|ip.checksum|FT_UINT16|ip|BASE_HEX|0x0|
+*|P|Internet Protocol Version 6|ipv6
+*|F|Version|ipv6.version|FT_UINT8|ipv6|BASE_DEC|0x0|
+*|F|Payload Length|ipv6.plen|FT_UINT16|ipv6|BASE_DEC|0x0|
+*|F|Next Header|ipv6.nxt|FT_UINT8|ipv6|BASE_DEC|0x0|
+*|F|Hop Limit|ipv6.hlim|FT_UINT8|ipv6|BASE_DEC|0x0|
+*|F|Source Address|ipv6.src|FT_IPv6|ipv6||0x0|Source IPv6 Address
+*|F|Destination Address|ipv6.dst|FT_IPv6|ipv6||0x0|Destination IPv6 Address
+*|P|Null/Loopback|null
+*|F|Type|null.type|FT_UINT16|null|BASE_HEX|0x0|
+*|F|Family|null.family|FT_UINT32|null|BASE_DEC|0x0|
+*|P|Point-to-Point Protocol|ppp
+*|F|Address|ppp.address|FT_UINT8|ppp|BASE_HEX|0x0|
+*|F|Control|ppp.control|FT_UINT8|ppp|BASE_HEX|0x0|
+*|F|Protocol|ppp.protocol|FT_UINT16|ppp|BASE_HEX|0x0|
+*|P|IEEE 802.11 Radiotap Capture header|radiotap
+*|F|Header revision|radiotap.version|FT_UINT8|radiotap|BASE_DEC|0x0|Version of radiotap header format
+*|F|Header length|radiotap.length|FT_UINT16|radiotap|BASE_DEC|0x0|Length of header including version, pad, length and data fields
+*|F|Flags|radiotap.flags|FT_UINT8|radiotap|BASE_HEX|0x0|
+*|P|Linux cooked-mode capture|sll
+*|F|Packet type|sll.pkttype|FT_UINT16|sll|BASE_DEC|0x0|
+*|F|Link-layer address type|sll.hatype|FT_UINT16|sll|BASE_DEC|0x0|
+*|F|Link-layer address length|sll.halen|FT_UINT16|sll|BASE_DEC|0x0|
+*|F|Source|sll.src.eth|FT_ETHER|sll||0x0|Source link-layer address
+*|F|Source|sll.src.ipv4|FT_IPv4|sll||0x0|Source link-layer address
+*|F|Protocol|sll.ltype|FT_UINT16|sll|BASE_HEX|0x0|Linux protocol type
+*|F|Protocol|sll.etype|FT_UINT16|sll|BASE_HEX|0x0|Ethernet protocol type
+*|F|Interface index|sll.ifindex|FT_UINT32|sll|BASE_DEC|0x0|
+*|P|Transmission Control Protocol|tcp
+*|F|Source Port|tcp.srcport|FT_UINT16|tcp|BASE_PT_TCP|0x0|
+*|F|Destination Port|tcp.dstport|FT_UINT16|tcp|BASE_PT_TCP|0x0|
+*|F|Stream index|tcp.stream|FT_UINT32|tcp|BASE_DEC|0x0|
+*|F|Sequence Number|tcp.seq|FT_UINT32|tcp|BASE_DEC|0x0|
+*|F|Sequence Number (raw)|tcp.seq_raw|FT_UINT32|tcp|BASE_DEC|0x0|This shows the raw value of the sequence number
+*|F|Next Sequence Number|tcp.nxtseq|FT_UINT32|tcp|BASE_DEC|0x0|
+*|F|Acknowledgment Number|tcp.ack|FT_UINT32|tcp|BASE_DEC|0x0|
+*|F|Acknowledgment number (raw)|tcp.ack_raw|FT_UINT32|tcp|BASE_DEC|0x0|This shows the raw value of the acknowledgment number
+*|F|Header Length|tcp.hdr_len|FT_UINT8|tcp|BASE_DEC|0x0|Data offset in 32-bit words
+4.0,4.2|F|Flags|tcp.flags|FT_UINT16|tcp|BASE_HEX|0xfff|Flags (12 bits)
+4.4,4.6|F|Flags|tcp.flags|FT_UINT16|tcp|BASE_HEX|0xfff|
+*|F|Window|tcp.window_size_value|FT_UINT16|tcp|BASE_DEC|0x0|The window size value from the TCP header
+*|F|Checksum|tcp.checksum|FT_UINT16|tcp|BASE_HEX|0x0|Details at: https://www.wireshark.org/docs/wsug_html_chunked/ChAdvChecksums.html
+*|F|TCP Analysis Flags|tcp.analysis.flags|FT_NONE|tcp||0x0|This frame has some of the TCP analysis flags set
+*|F|Duplicate ACK|tcp.analysis.duplicate_ack|FT_NONE|tcp||0x0|This is a duplicate ACK
+*|F|Duplicate ACK #|tcp.analysis.duplicate_ack_num|FT_UINT32|tcp|BASE_DEC|0x0|This is duplicate ACK number #
+*|F|Duplicate to the ACK in frame|tcp.analysis.duplicate_ack_frame|FT_FRAMENUM|tcp||0x0|This is a duplicate to the ACK in frame #
+*|F|TCP Segment Len|tcp.len|FT_UINT32|tcp|BASE_DEC|0x0|
+*|F|This is an ACK to the segment in frame|tcp.analysis.acks_frame|FT_FRAMENUM|tcp||0x0|Which previous segment is this an ACK for
+*|F|Bytes in flight|tcp.analysis.bytes_in_flight|FT_UINT32|tcp|BASE_DEC|0x0|How many bytes are now in flight for this connection
+*|F|Bytes sent since last PSH flag|tcp.analysis.push_bytes_sent|FT_UINT32|tcp|BASE_DEC|0x0|How many bytes have been sent since the last PSH flag
+*|F|The RTT to ACK the segment was|tcp.analysis.ack_rtt|FT_RELATIVE_TIME|tcp||0x0|How long time it took to ACK the segment (RTT)
+*|F|iRTT|tcp.analysis.initial_rtt|FT_RELATIVE_TIME|tcp||0x0|How long it took for the SYN to ACK handshake (iRTT)
+*|F|The RTO for this segment was|tcp.analysis.rto|FT_RELATIVE_TIME|tcp||0x0|How long transmission was delayed before this segment was retransmitted (RTO)
+*|F|RTO based on delta from frame|tcp.analysis.rto_frame|FT_FRAMENUM|tcp||0x0|This is the frame we measure the RTO from
+*|F|Urgent Pointer|tcp.urgent_pointer|FT_UINT16|tcp|BASE_DEC|0x0|
+*|F|Segment count|tcp.segment.count|FT_UINT32|tcp|BASE_DEC|0x0|
+*|F|TCP Segment|tcp.segment|FT_FRAMENUM|tcp||0x0|
+4.0,4.2|F|Reassembled TCP Segments|tcp.segments|FT_NONE|tcp||0x0|TCP Segments
+4.4,4.6|F|Reassembled TCP Segments|tcp.segments|FT_NONE|tcp||0x0|
+*|F|Reassembled TCP length|tcp.reassembled.length|FT_UINT32|tcp|BASE_DEC|0x0|The total length of the reassembled payload
+*|F|MSS Value|tcp.options.mss_val|FT_UINT16|tcp|BASE_DEC|0x0|
+*|F|Shift count|tcp.options.wscale.shift|FT_UINT8|tcp|BASE_DEC|0x0|Logarithmically encoded power of 2 scale factor
+*|F|Timestamp value|tcp.options.timestamp.tsval|FT_UINT32|tcp|BASE_DEC|0x0|Value of sending machine's timestamp clock
+*|F|This frame is a (suspected) retransmission|tcp.analysis.retransmission|FT_NONE|tcp||0x0|
+*|F|This frame is a (suspected) fast retransmission|tcp.analysis.fast_retransmission|FT_NONE|tcp||0x0|
+*|F|This frame is a (suspected) spurious retransmission|tcp.analysis.spurious_retransmission|FT_NONE|tcp||0x0|
+*|F|This frame is a (suspected) out-of-order segment|tcp.analysis.out_of_order|FT_NONE|tcp||0x0|
+*|F|A new tcp session is started with the same ports as an earlier session in this trace|tcp.analysis.reused_ports|FT_NONE|tcp||0x0|
+*|F|Previous segment(s) not captured (common at capture start)|tcp.analysis.lost_segment|FT_NONE|tcp||0x0|
+*|F|ACKed segment that wasn't captured (common at capture start)|tcp.analysis.ack_lost_segment|FT_NONE|tcp||0x0|
+*|F|TCP window update|tcp.analysis.window_update|FT_NONE|tcp||0x0|
+*|F|TCP window specified by the receiver is now completely full|tcp.analysis.window_full|FT_NONE|tcp||0x0|
+*|F|TCP keep-alive segment|tcp.analysis.keep_alive|FT_NONE|tcp||0x0|
+*|F|ACK to a TCP keep-alive segment|tcp.analysis.keep_alive_ack|FT_NONE|tcp||0x0|
+*|F|TCP Zero Window Probe|tcp.analysis.zero_window_probe|FT_NONE|tcp||0x0|
+*|F|TCP Zero Window segment|tcp.analysis.zero_window|FT_NONE|tcp||0x0|
+*|F|ACK to a TCP Zero Window Probe|tcp.analysis.zero_window_probe_ack|FT_NONE|tcp||0x0|
+4.4,4.6|F|Partial Acknowledgement of a segment|tcp.analysis.partial_ack|FT_NONE|tcp||0x0|
+4.6|F|Ambiguous ACK following Karn's definition|tcp.analysis.ambiguous_ack|FT_NONE|tcp||0x0|
+*|P|User Datagram Protocol|udp
+*|F|Source Port|udp.srcport|FT_UINT16|udp|BASE_PT_UDP|0x0|
+*|F|Destination Port|udp.dstport|FT_UINT16|udp|BASE_PT_UDP|0x0|
+*|F|Length|udp.length|FT_UINT16|udp|BASE_DEC|0x0|Length in octets including this header and the data
+*|F|Checksum|udp.checksum|FT_UINT16|udp|BASE_HEX|0x0|Details at: https://www.wireshark.org/docs/wsug_html_chunked/ChAdvChecksums.html
