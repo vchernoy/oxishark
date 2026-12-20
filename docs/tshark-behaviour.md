@@ -695,3 +695,18 @@ printed the same 46 identifiers in order. Character and integer widths
 use bytes in 4.0.17 and bits thereafter. Only the two tested 4.2 releases
 omit the space before `bits` in FT_UINT64 and FT_INT8. The listing is
 reference metadata and includes types absent from the selected fields.
+
+## Hexadecimal frame dumps (#59, #61)
+
+For `-x`, 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 agree on 16 bytes
+per line, lowercase hex and printable ASCII from space through tilde.
+`--hexdump noascii` keeps the spaces before the omitted text.
+`--hexdump delimit` wraps the text in pipes. A separator line follows
+each selected frame, including a zero-byte record. With `-S` the line
+contains the given text. The offset width uses the last byte position,
+with at least four digits. See tools/oracle/hex_dump.py for the change
+from 65536 to 65537 bytes and the full byte range.
+
+OxiShark currently has only the original frame data source. Its dumps
+do not include extra buffers created by other analyzers. Timestamp
+preambles, summary lines and verbose protocol trees remain unsupported.

@@ -51,6 +51,13 @@ The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 
 [Try a migration from tshark](docs/migration.md) and compare output, elapsed time and peak memory.
 
+### Hex dumps
+
+`oxishark -r input.pcap -Y dns -x` prints the captured bytes and ASCII
+of each matching frame. Use `--hexdump delimit` for ASCII between pipes,
+`--hexdump noascii` for hex only, or `-S "---"` to mark frame boundaries.
+Only original frame bytes are available, including unredacted payloads.
+
 ### Inspect raw offsets
 
 `oxishark -r corpus/synthetic/dns_basic.pcap -T jsonraw -j frame` includes

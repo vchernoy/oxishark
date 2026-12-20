@@ -507,3 +507,25 @@ fn raw_frame_json_rejects_unknown_spans_and_full_trees() {
         assert_ne!(err, "");
     }
 }
+
+#[test]
+fn dump_selected_frames_with_separator() {
+    let (code, out, err) = run(
+        &[
+            "-r",
+            "-",
+            "-x",
+            "--hexdump",
+            "delimit",
+            "-S",
+            "end",
+            "-Y",
+            "frame.number == 2",
+        ],
+        &sample_pcap(),
+    );
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.starts_with("0000  aa bb cc 00 00 02"));
+    assert!(out.ends_with("|.....5....|\nend\n"));
+    assert_eq!(out.lines().count(), 4);
+}

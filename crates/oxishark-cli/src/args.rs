@@ -35,6 +35,8 @@ pub(crate) enum Occurrence {
 pub(crate) struct Options {
     /// `-r` value; `-` means standard input.
     pub(crate) input: Option<String>,
+    pub(crate) hex: Option<crate::hex::Ascii>,
+    pub(crate) packet_separator: Option<String>,
     pub(crate) comments: Vec<String>,
     pub(crate) destination: Option<String>,
     pub(crate) capture_format: Option<String>,
@@ -76,6 +78,8 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             input: None,
+            hex: None,
+            packet_separator: None,
             comments: Vec::new(),
             destination: None,
             capture_format: None,
@@ -286,6 +290,7 @@ pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<(), CliError> {
 fn apply(opts: &mut Options, c: char, arg: &str) -> Result<(), CliError> {
     match c {
         'w' => opts.destination = Some(arg.to_string()),
+        'S' => opts.packet_separator = Some(arg.to_owned()),
         'F' => opts.capture_format = Some(arg.to_string()),
         'r' => opts.input = Some(arg.to_string()),
         'T' => {
@@ -406,6 +411,14 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                 opts.comments.push(comment(long, &mut it)?);
                 continue;
             }
+            if long == "hexdump" || long.starts_with("hexdump=") {
+                let value = long
+                    .strip_prefix("hexdump=")
+                    .or_else(|| it.next().map(String::as_str))
+                    .ok_or_else(|| bad("missing --hexdump option"))?;
+                set_hex(&mut opts, value)?;
+                continue;
+            }
             match long {
                 "index-offset" => {
                     opts.index_offset = Some(index_offset(
@@ -457,6 +470,9 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             }
             match c {
                 'n' => {}
+                'x' => {
+                    opts.hex.get_or_insert_default();
+                }
                 'l' => opts.line_buffered = true,
                 'q' | 'Q' => opts.quiet = true,
                 'h' => return Ok(Command::Help),
@@ -468,6 +484,48 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             }
         }
     }
+    check_layers(&opts, unique_keys, layer_filter)?;
+    check_hex(&mut opts)?;
+    check(&opts, compat)?;
+    Ok(Command::Run(Box::new(opts)))
+}
+
+fn check_hex(opts: &mut Options) -> Result<(), CliError> {
+    if opts.hex.is_some() {
+        if opts.destination.is_some()
+            || !matches!(opts.format.as_deref(), None | Some("tabs" | "text"))
+        {
+            return Err(unsupported("hex output requires text or tabs without -w"));
+        }
+        opts.format.get_or_insert_with(|| "text".to_string());
+    } else if opts.packet_separator.is_some() {
+        return Err(unsupported("-S currently requires -x or --hexdump"));
+    }
+    Ok(())
+}
+
+fn set_hex(opts: &mut Options, value: &str) -> Result<(), CliError> {
+    use crate::hex::Ascii;
+    let mode = opts.hex.get_or_insert_default();
+    match value {
+        "frames" | "all" => {}
+        "ascii" => *mode = Ascii::Plain,
+        "delimit" => *mode = Ascii::Delimited,
+        "noascii" => *mode = Ascii::Hidden,
+        _ => {
+            return Err(unsupported(format!(
+                "unsupported --hexdump option: {value}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn check_layers(
+    opts: &Options,
+    unique_keys: bool,
+    layer_filter: Option<&str>,
+) -> Result<(), CliError> {
     // tshark applies -j/-J only to full trees. An explicit -e list takes precedence.
     if opts.format.as_deref() == Some("jsonraw") {
         if layer_filter != Some("frame") {
@@ -485,8 +543,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             r#"--no-duplicate-keys can only be used with "-T json" and "-T jsonraw""#,
         ));
     }
-    check(&opts, compat)?;
-    Ok(Command::Run(Box::new(opts)))
+    Ok(())
 }
 
 /// Cross-option validation, in the order tshark reports it.
@@ -544,6 +601,7 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
         return Err(unsupported("-F requires -w"));
     }
     match fmt {
+        Some("text" | "tabs") if o.hex.is_some() => {}
         Some("fields" | "jsonraw") => {}
         Some("json" | "ek") if !o.fields.is_empty() => {}
         Some("json" | "ek") => return Err(unsupported("JSON and EK currently require -e fields")),
