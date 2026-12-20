@@ -64,6 +64,7 @@ pub(crate) struct Options {
     pub(crate) count: Option<u32>,
     /// `-q` or `-Q` for saved captures.
     pub(crate) quiet: bool,
+    pub(crate) print_packets: bool,
     /// Flush each printed packet with `-l`.
     pub(crate) line_buffered: bool,
     /// `-Y`: display filter expression.
@@ -98,6 +99,7 @@ impl Default for Options {
             occurrence: Occurrence::All,
             count: None,
             quiet: false,
+            print_packets: false,
             line_buffered: false,
             display_filter: None,
             reference: false,
@@ -142,7 +144,7 @@ fn unsupported(message: impl Into<String>) -> CliError {
 }
 
 /// Short options that take an argument in tshark 4.2.
-const WITH_ARG: &str = "abBcCdDeEfFgGHiIjJKLmNoOPrRsStTuwWXYz";
+const WITH_ARG: &str = "abBcCdDeEfFgGHiIjJKLmNoOrRsStTuwWXYz";
 /// Short options without an argument in tshark 4.2 (besides `n`, `q`, `Q`, `l`, `h`, `v`).
 const FLAGS: &str = "2AdDGIJKLMpPSUVx";
 
@@ -488,6 +490,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                     opts.hex.get_or_insert_default();
                 }
                 'l' => opts.line_buffered = true,
+                'P' => opts.print_packets = true,
                 'q' | 'Q' => opts.quiet = true,
                 'h' => return Ok(Command::Help),
                 'v' => return Ok(Command::Version),
@@ -567,6 +570,33 @@ fn check_layers(
     Ok(())
 }
 
+fn check_destination(o: &Options, fmt: Option<&str>) -> Result<(), CliError> {
+    if o.print_packets && fmt != Some("fields") {
+        return Err(unsupported("-P currently requires -T fields"));
+    }
+    if o.destination.is_some() {
+        if !matches!(
+            o.capture_format.as_deref(),
+            None | Some("pcapng" | "pcap" | "nsecpcap")
+        ) {
+            return Err(unsupported(
+                "supported capture formats: pcapng, pcap, nsecpcap",
+            ));
+        }
+        if !matches!(fmt, None | Some("fields")) || !o.stats.is_empty() {
+            return Err(unsupported(
+                "only -T fields without -z can be combined with -w",
+            ));
+        }
+        if fmt.is_some() && o.destination.as_deref() == Some("-") {
+            return Err(unsupported("cannot mix capture bytes and fields on stdout"));
+        }
+    } else if o.capture_format.is_some() {
+        return Err(unsupported("-F requires -w"));
+    }
+    Ok(())
+}
+
 /// Cross-option validation, in the order tshark reports it.
 fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     let fmt = o.format.as_deref();
@@ -606,21 +636,7 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
             return Err(bad("--capture-comment requires pcapng output"));
         }
     }
-    if o.destination.is_some() {
-        if !matches!(
-            o.capture_format.as_deref(),
-            None | Some("pcapng" | "pcap" | "nsecpcap")
-        ) {
-            return Err(unsupported(
-                "supported capture formats: pcapng, pcap, nsecpcap",
-            ));
-        }
-        if fmt.is_some() || !o.stats.is_empty() {
-            return Err(unsupported("cannot combine -w with -T or -z yet"));
-        }
-    } else if o.capture_format.is_some() {
-        return Err(unsupported("-F requires -w"));
-    }
+    check_destination(o, fmt)?;
     match fmt {
         Some("text" | "tabs") if o.hex.is_some() => {}
         Some("fields" | "jsonraw") => {}

@@ -22,7 +22,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>... [-E header=y|n] [-E separator=<c>]\n\
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-n] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        oxishark -G fields|protocols|ftypes\n\
-       oxishark -r <pcap|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap] -w <new-file|->\n\
+       oxishark -r <pcap|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap] -w <new-file|-> [ -P -T fields -e <field> ]\n\
        oxishark -r <ethernet.pcap> -T jsonraw -j frame [-Y <filter>]\n\
        oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd] [-S <separator>]\n\
        oxishark --completions bash|zsh|fish\n\
@@ -211,6 +211,17 @@ fn field_plan(
     }
 }
 
+impl Sink {
+    // A consumer like head can close the text pipe before the capture is complete.
+    fn read_more(&self, saving: bool) -> bool {
+        match self {
+            Self::Ok => true,
+            Self::Closed => saving,
+            Self::Failed(_) => false,
+        }
+    }
+}
+
 fn write_packet(out: &mut impl Write, row: &[u8], flush: bool) -> Sink {
     match out.write_all(row) {
         Ok(()) if flush => sink(out.flush()),
@@ -298,14 +309,14 @@ fn stream(
     let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
     let mut row = Vec::new();
     let mut result = Sink::Ok;
-    if format == Some("fields") {
+    if format == Some("fields") && capture.is_none() {
         output::push_preamble(&mut row, o);
         result = sink(out.write_all(&row));
     }
     // With -c the reader stops before it would reach the damaged part.
     let mut dissected = oxishark_core::Fields::default();
     let mut seen = 0u64;
-    while seen < limit && matches!(result, Sink::Ok) {
+    while seen < limit && result.read_more(capture.is_some()) {
         match reader.next_frame() {
             Ok(Some(fr)) => {
                 seen += 1;
@@ -333,7 +344,9 @@ fn stream(
                         if let Err(e) = writer.packet(&fr) {
                             return save::failure(&e);
                         }
-                        continue;
+                        if format.is_none() || matches!(result, Sink::Closed) {
+                            continue;
+                        }
                     }
                     row.clear();
                     if let Some(mode) = o.hex {

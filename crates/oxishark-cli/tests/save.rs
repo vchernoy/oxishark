@@ -107,3 +107,45 @@ fn comments_require_pcapng_output() {
         assert_eq!(output.stdout, b"");
     }
 }
+
+#[test]
+fn reject_mixed_binary_and_text_stdout() {
+    let out = cli()
+        .args(["-r-", "-P", "-Tfields", "-eframe.number", "-w-"])
+        .output()
+        .expect("run");
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(out.stdout, b"");
+}
+
+#[test]
+fn closed_field_pipe_keeps_saving() {
+    let path = std::env::temp_dir().join(format!("oxishark-pipe-{}.pcap", std::process::id()));
+    let mut child = cli()
+        .args([
+            "-r-",
+            "-Pl",
+            "-Tfields",
+            "-eframe.number",
+            "-Fnsecpcap",
+            "-w",
+        ])
+        .arg(&path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    drop(child.stdout.take());
+    let (mut data, _) = convert(&["-r-", "-Fnsecpcap", "-w-"]);
+    data.extend_from_within(24..);
+    child
+        .stdin
+        .take()
+        .expect("input")
+        .write_all(&data)
+        .expect("send");
+    assert!(child.wait().expect("finish").success());
+    let bytes = std::fs::read(&path).expect("saved");
+    std::fs::remove_file(path).expect("cleanup");
+    assert_eq!(bytes, data);
+}

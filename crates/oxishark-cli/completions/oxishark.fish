@@ -8,6 +8,7 @@ end
 complete -c oxishark -s r -r -F
 complete -c oxishark -s Y -x -a '(__oxishark_filter)'
 complete -c oxishark -s e -x -a '(oxishark --list-output-fields)'
+complete -c oxishark -s P
 complete -c oxishark -s w -r -F
 complete -c oxishark -s F -x -a 'pcapng pcap nsecpcap'
 complete -c oxishark -s x -f
