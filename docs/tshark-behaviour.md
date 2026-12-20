@@ -243,6 +243,15 @@ zero-window probe's byte was taken); retransmission family; the unacknowledged-s
   highest sequence number seen); **[4.6]** one: the time since the last segment seen from the other side, and fast
   retransmission is also recognised when SACK blocks show the segment was not received (at least two duplicate ACKs, within 20 ms).
   A segment already in the unacknowledged list is never out-of-order in 4.6 and is marked for Karn's rule.
+- **[4.2, 4.4]** a time base that is negative (the capture's timestamps go backwards) never satisfies the time-window tests.
+  Observed with `corpus/synthetic/tcp_back_ooo.pcap` (generator `tools/corpus/gen_backts.py`; handshake, then seq 201 stamped
+  +100 ms and seq 101 stamped +90 ms): 4.2.2 and 4.4.19 report frame 5 as plain retransmission, `rto` -0.010000000,
+  `rto_frame` 4, not out-of-order. In `tcp_back_fast.pcap` (two segments, four ACKs of the first at +20..+23 ms, then a
+  retransmission of the second stamped +15 ms) they report retransmission with `rto` 0.004000000, `rto_frame` 5 and no
+  `fast_retransmission`. The control `tcp_back_fast_fwd.pcap` (retransmission stamped +30 ms) is a fast retransmission.
+  Command: `tshark -r - -T fields -o tcp.analyze_sequence_numbers:TRUE -o tcp.desegment_tcp_streams:FALSE -e tcp.analysis.*`.
+  **[4.6]** is unchanged: the same captures give a plain retransmission for the first (as in 4.2) and a fast retransmission for
+  the second (4.6.10: frame 10 carries both `retransmission` and `fast_retransmission`).
 - **[4.6]** a partial ACK (inside a segment) creates the analysis result: `acks_frame`, `ack_rtt` and the new
   `tcp.analysis.partial_ack`; an ACK for a retransmitted segment adds `tcp.analysis.ambiguous_ack`. 4.2 has neither field
   (the oracle asks tshark only for fields its release knows).
@@ -373,9 +382,8 @@ identical. `make oracle` gates `synthetic`, `loopback`, `reasm` and `reasm_edge`
 
 **What a tap receives** (found by comparing against tshark; the rules live in the dissector, `Taps` in `dissect.rs`):
 - IPv4 and IPv6: once per IP header, after the header and its options (IPv6: its extension headers) were read without
-  an exception. **[4.2]** an IPv4 header whose options are cut short by the capture throws before the tap; **[4.4, 4.6.0-4.6.9]**
-  it throws only when the "option goes past the end of the options" note reaches beyond the captured bytes; **[4.6.10]** it
-  is always tapped. An IPv6 extension header cut short throws on every release. With a loose or strict source route the
+  an exception. For an IPv4 header cut short inside its options see "Cut-short IPv4 headers with options" below.
+  An IPv6 extension header cut short throws on every release. With a loose or strict source route the
   destination is the last address of the route, which is also the destination TCP and UDP see.
 - TCP: a conversation is a `tcp.stream`, so a reused port pair is two rows. **[4.2]** a segment reaches the tap only if
   its options were read without an exception, **[4.4, 4.6]** as soon as the header length is at least 20. A bogus
@@ -386,11 +394,57 @@ identical. `make oracle` gates `synthetic`, `loopback`, `reasm` and `reasm_edge`
   direction of the conversation) and moves its start time, but is **not counted**. A row with no counted frames is
   never printed.
 
+**Cut-short IPv4 headers with options** (clean-room observations from black-box experiments; they replace an earlier paragraph and
+function derived from reading Wireshark source, which broke the clean-room rule, see issue #27 and the PR that replaced them).
+
+Method: `tools/oracle/ipopt_tap_matrix.py gen` writes a LINKTYPE_RAW capture of 146432 IPv4/UDP frames (bytes built with `struct`);
+every frame carries its own number in the source address `10.a.b.c`. `run` feeds the capture to each tshark on stdin and reads which
+source addresses appear in the table of
+
+    tshark -r - -q -z conv,ip
+
+A frame whose address is missing was not given to the IP tap ("skipped"). The matrix: option kind (0, 1, 7, 11, 12, 25, 68, 82, 130,
+131, 133, 134, 136, 137, 148, 99) x claimed option length (none, 0, 1, 2, 3, 4, 7, 8, 11, 12, 40) x IHL (6, 7, 8, 10, 15) x padding after
+the option (EOL or NOP) x bytes in front of it (nothing, one NOP, three NOPs, a 3-byte unknown option) x capture length (the whole frame,
+and every cut from 20 bytes up to the header length). A second run used a random generator (random option areas, kinds 0-255, random
+capture lengths; about 800000 frames in the final run, frames holding a complete CIPSO option left out, see the open point below).
+Releases: 4.2.2, 4.4.19, 4.6.4, 4.6.10. Tapped frames of the matrix: 24320 (4.2.2), 69590 (4.4.19), 69408 (4.6.4), 76240 (4.6.10) of
+146432; of the 118272 cut frames (`cap` < `hl`) 4.2.2 taps none.
+
+Notation: `hl` is the header length (IHL x 4), `cap` the number of captured bytes, `pos` the offset of an option (options start at 20).
+Examples (option bytes, then `tapped` or `-` for 4.2.2, 4.4.19, 4.6.4, 4.6.10):
+
+| Frame (option area, `cap` of `hl`) | 4.2.2 | 4.4.19 | 4.6.4 | 4.6.10 |
+|---|---|---|---|---|
+| `00` (EOL), 21 of 24 | - | tapped | tapped | tapped |
+| `01` x 11 (NOPs), 31 of 32 | - | - | - | - |
+| `63 03` (unknown kind, length 3), 22 of 24 | - | - | - | - |
+| `63 04 04` (unknown kind ending exactly at `hl`), 23 of 24 | - | tapped | - | - |
+| `07 07 04 00 00 00` (record route, ends at 27), 26 of 32 | - | - | - | - |
+| `07 28` (record route claiming 40 bytes), 22 of 32 | - | - | - | tapped |
+| `07 28 04 00 00 00 00 00 00 00` (the same), 30 of 32 | - | tapped | tapped | tapped |
+
+Rules for `cap` < `hl` that reproduce every frame of the matrix on the four releases. 4.2.2: never tapped. Otherwise, walk the options
+from `pos` = 20 over the captured bytes; the first condition that applies decides:
+1. `pos` >= `cap` (the walk ran off the captured bytes): skipped. This includes `cap` = 20 and a chain of NOPs.
+2. Kind 0 (EOL): tapped. Kind 1 (NOP): `pos` + 1, go on.
+3. The length byte is not captured: skipped. Length below 2: tapped (a bad length ends the walk).
+4. `pos` + length > `hl` (the option claims to leave the header): **[4.6.10]** tapped; **[4.4, 4.6.0-4.6.9]** tapped only if `cap` >= `hl` - 2,
+   else skipped.
+5. A known kind whose length is below its minimum (it is judged once the byte after the length is captured): skipped. Minimums: 3 for
+   kinds 7, 130, 131, 133, 137; 4 for 11, 12, 68, 136, 148; 6 for 134; 12 for 82; kind 25: 8 when the high nibble of the byte after the
+   length is 0 or 8, else 3; kind 154: 8 on 4.6.4 and 4.6.10 only (on 4.4.19 and 4.2.2 it has no minimum). The same minimums make a
+   fully captured header give no tap on every release.
+6. `pos` + length > `cap`: skipped, except **[4.4.19]** an option of a kind that is not in {7, 11, 12, 25, 68, 82, 130, 131, 133, 134, 136,
+   137, 148, 149} and ends exactly at `hl`, which is tapped. (4.6.4 and 4.6.10 skip it.)
+7. Otherwise `pos` += length and go on.
+
+Open: a complete CIPSO option (kind 134) with malformed content gives no tap on every release in the random frames; we tap it.
+
 **Not done / known differences:**
 - IP defragmentation (tshark's default `ip.defragment:TRUE`): a reassembled UDP datagram is counted once, on the last
   fragment, with the length of that fragment; we do not reassemble, so `conv,udp` and `endpoints,udp` differ on
   fragmented datagrams ([#100](../../issues/100)). The oracle runs both sides with `-o ip.defragment:FALSE`.
-- tshark 4.6.4 and 4.6.10 do not tap an IPv4 header cut inside a loose source route option, which we do ([#101](../../issues/101), 4 of 624 tables on each); 4.4.19 agrees on all but the same 4 tables.
 - The tables keep one row per conversation, as tshark does; memory grows with the number of conversations (about 100
   bytes each), not with the capture.
 
@@ -435,6 +489,9 @@ oxishark imitates the chosen version.
 - **`-c N`:** parsed like `strtol` (`+2` and ` 2` are allowed); `0`, a negative number, a non-number, or more than
   2147483647: an error with exit code 1 (different messages). With a repeated `-c`, the last wins.
   `-c` stops reading before a damaged tail: on a truncated file `-c 1` gives exit code 0.
+- With `-nlQ -r - -T fields -e frame.number` and `corpus/synthetic/tcp_http.pcap` written to a pipe,
+  the first row arrives before the writer closes stdin on 4.2.2, 4.4.19 and 4.6.10. The `-l` switch flushes
+  each printed packet. With saved captures, `-Q` alone suppresses packet summaries and keeps explicit field output.
 - **`-q` with `-T fields` disables nothing** (in 4.2.2 the rows are still printed). Without `-T`, `-q` is silent.
   `-n` has no effect on `-T fields`. The clusters `-nq`, `-c1`, `-Tfields`, `-eip.src` are parsed like getopt.
 - **A field tshark does not know** (including `IP.SRC`, `a,b`; **[4.0-4.2]** also `ip.src `, `ip.src#1`, an empty name): exit code 1 and
@@ -465,7 +522,7 @@ dissects them). 4.4.19 is a mix (issue #68): in flags it behaves like 4.6 (`fiel
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully
-dissected frame). What expressions mean was fixed by comparing with `tshark -Y` on the corpora.
+dissected frame; `-Y` runs an optimized evaluator that must give the same answers, `--reference` selects the plain one). What expressions mean was fixed by comparing with `tshark -Y` on the corpora.
 
 - **No field, no match, even for `!=`:** `ip.ttl != 64` is false on a frame without `ip.ttl`; `!=` means "the field
   is present and no value equals". For a field with several values (`ip.addr`, repeats in nested ICMP packets) `==`
@@ -522,6 +579,20 @@ For `GET /`, the version exists and is empty. Replacing the host in the syntheti
 HTTP request with an embedded tab yields a JSON tab escape, distinct from a literal
 backslash followed by t. The oracle tests this and reports generated response URIs (#64).
 
+## IP tunnels (#80)
+
+`python3 tools/oracle/tunnels.py` generates IPv4 and IPv6 packets encapsulated
+with protocol 4 or 41, and GRE version 0 carrying either IP family. It compares
+`-T fields` on every captured prefix starting at the Ethernet header boundary,
+including GRE with the checksum, key and sequence number flags. The 2,228 rows
+match on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10. GRE routing, GREv1 and
+non-IP GRE payloads are outside this decoder.
+
+On 4.4 and 4.6, consecutive IP headers start separate layers for `ip.src#2`
+or `ipv6.src#2`. The generated IPv6 `ip.version` is part of the IPv6 layer.
+For IPv4 inside IPv6, `-e ip.version` prints `6,4`, while `-e ip.version#1`
+prints `4,6`. The two families count their layers independently.
+
 ## Linux cooked link headers
 
 Run `tshark -r corpus/synthetic/sll2.pcap -T fields -e frame.cap_len -e sll.pkttype -e sll.hatype -e sll.ifindex -e sll.etype -e sll.halen -e sll.src.eth`.
@@ -536,3 +607,48 @@ A four-byte address is `sll.src.ipv4`, a six-byte address is `sll.src.eth`.
 Protocol 0x0600 still appears as `sll.ltype`, 0x0601 as `sll.etype`.
 These tests cover IP and ARP payloads. Other address bytes, padding, trailers
 and special hardware encapsulations are outside the supported field set.
+
+## BSD null, loopback and PPP
+
+On `corpus/synthetic/null.pcap`, compare `-T fields -e null.family -e null.type -e ip.src -e ipv6.src`
+with the same flags on `loop.pcap`. Both use a four-byte header. For link type 108
+the family is big-endian, even for unknown families. For type 0, tshark recognizes
+both byte orders. Family 2 carries IPv4 and 24, 28 and 30 carry IPv6. The value
+1500 appears as a family, while 1501 appears as `null.type` 0x05dd for type 0.
+A header cut before the fourth byte yields no family or type.
+
+On `corpus/synthetic/ppp.pcap`, use `-T fields -e ppp.address -e ppp.control -e ppp.protocol`.
+The first eight frames exercise IPv4 and IPv6 with all combinations of address/control
+and protocol field compression (RFC 1661). The 0xff address appears on its own at
+one captured byte. The protocol appears only once the entire one- or two-byte field
+is available. Observed on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10.
+
+## Radiotap and IEEE 802.11
+
+For the prefix sweep in `corpus/synthetic/radiotap.pcap`, compare
+`-T fields -e frame.cap_len -e radiotap.version -e radiotap.length -e wlan.fc.type -e wlan.ra -e wlan.ta -e wlan.bssid`.
+The radiotap version and length appear at four bytes. With an eight-byte radiotap
+header, the frame type appears at ten bytes, receiver at 18 and transmitter
+and BSSID at 32 on a normal data frame. The first ten packets exercise all
+four distribution system directions, QoS data and protected frames. The
+four-address case has no BSSID. An ACK has a receiver only, an RTS also
+has a transmitter. The declared length locates the 802.11 frame.
+
+The supported subset includes unprotected data with a zero-OUI SNAP header.
+It does not decode management bodies, aggregated frames or protected payloads.
+Compared with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10.
+
+## Field and protocol reports (#54)
+
+`-G fields` interleaves protocol rows with field rows. Empty descriptions still
+have a preceding tab. For the 120 OxiShark output columns, tshark 4.0.17,
+4.2.2 and 4.2.6 list 118, 4.4.19 lists 119 and 4.6.10 lists 120.
+`tcp.analysis.partial_ack` appears from 4.4 and `tcp.analysis.ambiguous_ack`
+from 4.6 in this sample. `-G protocols` prints three columns in 4.0.17
+and six on the other four releases.
+
+The CLI reports just these output fields and their parent protocols. The
+metadata in `fields.txt` and `protocols.tsv` comes from these binary reports.
+Run `python3 tools/oracle/reports.py` after a release build to compare supported
+rows in order, print coverage and list the other names in
+`target/oracle/missing-fields.txt`. Other glossary reports remain unsupported.

@@ -3,10 +3,10 @@
 A network traffic analyzer in Rust, every field of which is checked against tshark.
 *A packet analyzer in safe Rust whose every dissected field is checked against tshark's output.*
 
-**Status: stage 0, DNS and HTTP.** Reads `pcap` and `pcapng`, dissects raw IP, Linux cooked (SLL and SLL2), Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
+**Status: stage 0, DNS and HTTP.** Reads `pcap` and `pcapng`, dissects raw IP, Linux cooked (SLL and SLL2), BSD null and loopback, PPP, radiotap with basic 802.11 headers and unprotected SNAP data, Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
 (with extension headers), ICMP, ICMPv6, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options, stream numbers, relative seq/ack and tshark's sequence analysis: `tcp.stream`, `tcp.analysis.*`), UDP, DNS
 (UDP/TCP: header, questions, A addresses), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`; within a single segment). No `unsafe` and no external dependencies. Not supported yet: stream reassembly,
-BSD null, PPP and radiotap. Supported link types are 1, 12, 14, 101, 113, 228, 229 and 276.
+802.11 aggregation and encrypted payloads. Supported link types are 0, 1, 9, 12, 14, 101, 108, 113, 127, 228, 229 and 276.
 
 ## The idea
 
@@ -77,12 +77,12 @@ from `tshark -v`), so the agreement is the same on both versions:
 
 | Set | Frames | tshark 4.2.2 | tshark 4.6.4 (CI) | tshark 4.6.10 |
 |---|---|---|---|---|
-| `corpus/synthetic` (hand-made and the edge cases of `edge_seed100`: IPv4 options, IPv6 fragments, UDP lengths, short and malformed TCP, DNS heuristics, DNS names, truncation at every length) | 1433 | 100% | gated in CI | 100% |
+| `corpus/synthetic` (hand-made and the edge cases of `edge_seed100`: IPv4 options, IPv6 fragments, UDP lengths, short and malformed TCP, DNS heuristics, DNS names, truncation at every length) | 1543 | 100% | gated in CI | 100% |
 | `corpus/loopback` (real Linux kernel traffic; another 114 frames in the optional `http_big`) | 162 | 100% | 100% | 100% |
 | `corpus/generated` (random, including truncated and corrupted ones, ICMP errors with an embedded packet, DNS, HTTP, raw IP, edge cases `edge_seed1..2`) | 24645 | **100%** | **100%** | **100%** |
 | `corpus/detect` (generated, flow fields: HTTP and DNS on ports tshark owns, on free ports by heuristics, in bound conversations, HTTP/2 and `101` upgrades; `make corpus`) | about 2400 | 100% | gated in CI | 100% |
 | flags `-r -T fields -e -E -c -n -q` (`make oracle`, `flags`) on the same sets, output compared byte for byte | about 4100 runs | 100% | 100% | 100% |
-| statistics `-z conv,ip\|ipv6\|tcp\|udp` and `-z endpoints,*` (`make oracle`, `stats`; each table byte for byte; [`docs/tshark-behaviour.md`](docs/tshark-behaviour.md)) | 624 tables on `synthetic`, `loopback`, `generated`, `reasm`, `reasm_edge` | 100% | not checked | 99.4% (4 tables, one frame, [#101](../../issues/101)) |
+| statistics `-z conv,ip\|ipv6\|tcp\|udp` and `-z endpoints,*` (`make oracle`, `stats`; each table byte for byte; [`docs/tshark-behaviour.md`](docs/tshark-behaviour.md)) | 696 runs on `synthetic`, `loopback`, `generated`, `reasm`, `reasm_edge` | 100% | not checked | 100% |
 | display filters `-Y` (`make oracle`, `filters.py`): the set of passing frames, ~230 fixed and seeded random expressions | see `docs/tshark-behaviour.md` | 100% (dissection differences are tracked as issues) | 100% | not checked |
 
 Before this work, `generated` was at 99.99% (4.2.2) and 99.94% (4.6.10), and the report showed IPv6 at 99.8% (on the current corpora it was already
@@ -133,7 +133,7 @@ memory does not depend on the file size (about 13 MiB against 1.7 GiB for tshark
 
 ```
 crates/oxishark-core   library: pcap/pcapng reading, dissectors, TSV output
-crates/oxishark-filter display filter language (`-Y`): parser, field registry, reference evaluator; no dependencies
+crates/oxishark-filter display filter language (`-Y`): parser, field registry, reference and optimized evaluators; no dependencies
 crates/oxishark-cli    the `oxishark` binary
 crates/oxishark-wasm   browser wrapper (wasm-bindgen): file bytes -> table JSON
 web/                   static page: parse pcap in the browser, filter it with display filters (same engine as `-Y`) in a virtual-scrolling table, the file never leaves the machine (docs/wasm.md); `web/examples/` - three examples for the buttons on the page (`tools/corpus/gen_examples.py`)

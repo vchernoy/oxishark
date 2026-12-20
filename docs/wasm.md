@@ -106,7 +106,7 @@ recapturing, run `node tools/wasm/browser.mjs --examples`. The examples are not 
 ## Display filters, virtual table, incremental scan
 
 The filter box takes the Wireshark display filter language implemented by `crates/oxishark-filter` (the same engine
-as `oxishark -Y`; currently its reference evaluator, so the page and the CLI agree by construction).
+as `oxishark -Y`, and the same optimized evaluator `Filter::matches`, which is held to the reference evaluator's answers by differential tests).
 
 - **Suggestions**: type a prefix, or press Down to reopen the list at the cursor. Use Up/Down to
   navigate, Enter or Tab to insert and Escape to dismiss. The worker sends the Wasm registry once per
@@ -147,10 +147,24 @@ each complete frame depends on the storage mode, which the page shows under the 
 | | `opfs` (preferred) | `memory` (fallback) |
 |---|---|---|
 | Wasm API | `Session.spooled()` | `Session.streaming()` |
-| frame bytes | spooled to a file in the Origin Private File System | copied once into 64 MiB arena segments in Wasm memory |
+| frame bytes | spooled to a file in the Origin Private File System | copied once into 1 MiB arena segments in Wasm memory |
 | Wasm memory | the index only: one 48-byte `Meta` per frame (number, timestamp, original length, link type, offset, length, conversation note), plus 96 bytes of conversation fields for each TCP frame | the index plus the bytes of all frames |
 | scan / rows | the worker reads the bytes back from OPFS and hands them to Wasm, which dissects them again | dissect straight from the arena |
 | limit | storage quota, and 8 388 608 frames (`MAX_FRAMES`) | 3 GiB (`MAX_BYTES`, Wasm linear memory is 4 GiB) |
+
+**Single-buffer imports.** Calling `new Session(bytes)` copies the input into Wasm.
+The parser consumes 64 KiB chunks so its input buffer need only hold a chunk and
+any incomplete record. The in-memory store grows in 1 MiB segments, with a
+dedicated segment for larger frames. This reduces space lost to vector growth.
+Linear memory includes the input, parser buffers, stored bytes, index and allocator
+slack. It stays at its high-water mark after temporary buffers are freed.
+
+With `python3 tools/bench/gen.py bench-data/gen_20000.pcap 20000` (8,513,808
+bytes), three fresh Node processes per build measured 40 MiB before and 28.75 MiB
+after this change immediately after construction. The index remained 4,521,984
+bytes. This measures the Wasm memory buffer, not the process RSS. Opening times
+varied under load. The summary now uses the binary addresses of the innermost IP
+header when available and verifies the resulting fields against their original text.
 
 **Spooling.** After each `push` the worker calls `Session.take_spool()` (for each frame parsed by that push a
 24-byte record header, then its captured bytes; no pcap headers) and writes them to the spool file through a
@@ -186,7 +200,7 @@ OPFS and nothing needs versioning. A filter is evaluated on it as follows:
   it (`Filter::matches_partial`, `crates/oxishark-filter/src/partial.rs`), with three-valued logic: a test on a field the summary
   does not cover (`dns.*`, `http.*`, `eth.*`, `tcp.seq`, ...) is unknown; `false and unknown` is false, `true or unknown` is true,
   `not`/`xor` of unknown is unknown. A definite answer is returned as it is; an unknown one means "dissect the frame and ask
-  `matches_reference`", exactly as before. So `tcp.port == 443`, `ip.addr == 10.1.2.0/24 and udp`, `dns` need no dissection at all,
+  `Filter::matches`" (the optimized evaluator, equal to `matches_reference`; the summary path itself keeps running the reference tests). So `tcp.port == 443`, `ip.addr == 10.1.2.0/24 and udp`, `dns` need no dissection at all,
   and `udp and dns.qry.name contains "x"` dissects only the UDP frames.
 - The summary is trusted only if it is exact: `Summary::build` decodes what it just stored and compares it with the original text of
   every covered field; a frame whose field repeats (an ICMP error quoting a packet), whose value or text does not fit (a TCP length

@@ -114,6 +114,8 @@ CASES = [
     ["-n", *fields(F_BASIC), "-E", "header=y", "-c", "5"],
     ["-q", "-n", *STAGE0],  # without -T: -q is silent
     ["-nq", "-o", "ip.defragment:false"],
+    ["-Q", "-n", *STAGE0],
+    fields(F_BASIC) + ["-nlQ"],
 ]
 
 # Quirks where 4.2.2 and 4.6 behave differently: oxishark imitates the selected version

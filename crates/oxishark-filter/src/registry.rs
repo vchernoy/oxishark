@@ -4,7 +4,7 @@
 //! The registry reads the dissected [`Fields`] of a frame and nothing else, so a new dissector
 //! field becomes filterable by adding one line here (and its name to `oxishark-core`'s `COLUMNS`).
 
-use crate::value::{FieldType, Value, parse_field_text};
+use crate::value::{FieldType, Val, Value, parse_field_text, parse_field_val};
 use oxishark_core::Fields;
 
 /// Where a field's values come from.
@@ -57,6 +57,49 @@ impl FieldDef {
                     f(n);
                 }
             }
+        }
+    }
+
+    /// Calls `f` on the values [`FieldDef::values`] would return, in the same order and without
+    /// building them; stops as soon as `f` returns true and says whether it did. The optimized
+    /// evaluators' way in: no allocation, and a test that is settled by the first value never
+    /// parses the others.
+    pub(crate) fn any_value<'a>(
+        &self,
+        frame_number: u64,
+        fields: &'a Fields,
+        f: &mut impl FnMut(Val<'a>) -> bool,
+    ) -> bool {
+        let ty = self.ty;
+        let direct = |n: &'static str, f: &mut dyn FnMut(Val<'a>) -> bool| {
+            fields
+                .get_all(n)
+                .filter_map(|t| parse_field_val(ty, t))
+                .any(f)
+        };
+        match self.source {
+            Source::FrameNumber => f(Val::Uint(frame_number)),
+            Source::Direct(n) => direct(n, f),
+            Source::Present(n) => fields.get_all(n).next().is_some() && f(Val::Bool(true)),
+            Source::Union(names) => names.iter().any(|n| direct(n, f)),
+            Source::Bits(base, mask, shift) => {
+                any_bits(ty, fields, base, mask, shift, false, false, f)
+            }
+            Source::DnsBits {
+                mask,
+                shift,
+                response_only,
+                not_llmnr,
+            } => any_bits(
+                ty,
+                fields,
+                "dns.flags",
+                mask,
+                shift,
+                response_only,
+                not_llmnr,
+                f,
+            ),
         }
     }
 
@@ -127,6 +170,38 @@ fn bits(
         .collect()
 }
 
+/// The early-exit twin of [`bits`].
+#[allow(clippy::too_many_arguments)]
+fn any_bits<'a>(
+    ty: FieldType,
+    fields: &'a Fields,
+    base: &'static str,
+    mask: u64,
+    shift: u32,
+    response_only: bool,
+    not_llmnr: bool,
+    f: &mut impl FnMut(Val<'a>) -> bool,
+) -> bool {
+    if not_llmnr && dns_kind(fields) == "llmnr" {
+        return false;
+    }
+    fields
+        .get_all(base)
+        .filter_map(|t| match parse_field_val(FieldType::Uint(64), t) {
+            Some(Val::Uint(v)) => Some(v),
+            _ => None,
+        })
+        .filter(|v| !response_only || v & 0x8000 != 0)
+        .map(|v| v & mask)
+        .any(|v| {
+            f(if ty == FieldType::Bool {
+                Val::Bool(v != 0)
+            } else {
+                Val::Uint(v >> shift)
+            })
+        })
+}
+
 /// Empty strings are real values for text fields (`http.request.uri` of `PUT`), so they are kept.
 fn direct(ty: FieldType, name: &str, fields: &Fields) -> Vec<Value> {
     fields
@@ -137,14 +212,14 @@ fn direct(ty: FieldType, name: &str, fields: &Fields) -> Vec<Value> {
 
 /// Protocol names usable on their own (`tcp`, `dns`).
 pub const PROTOCOLS: &[&str] = &[
-    "frame", "eth", "sll", "arp", "ip", "ipv6", "icmp", "icmpv6", "tcp", "udp", "dns", "mdns",
-    "llmnr", "http", "ssdp",
+    "frame", "eth", "sll", "null", "ppp", "radiotap", "wlan", "arp", "ip", "ipv6", "icmp",
+    "icmpv6", "tcp", "udp", "dns", "mdns", "llmnr", "http", "ssdp",
 ];
 
 /// Which protocol name tshark gives a frame carrying `dns.*` fields: UDP port 53 is `dns`, 5353
 /// `mdns`, 5355 `llmnr`, and when both ports of a datagram are registered the lower one wins
 /// (Wireshark tries the lower port first). TCP and unregistered ports are plain `dns`.
-fn dns_kind(fields: &Fields) -> &'static str {
+pub(crate) fn dns_kind(fields: &Fields) -> &'static str {
     let port = |n: &str| fields.get_all(n).next().and_then(|v| v.parse::<u32>().ok());
     let (Some(a), Some(b)) = (port("udp.srcport"), port("udp.dstport")) else {
         return "dns";
@@ -282,6 +357,81 @@ static FIELDS: &[FieldDef] = &[
         name: "sll.ltype",
         ty: FieldType::Uint(16),
         source: Source::Direct("sll.ltype"),
+    },
+    FieldDef {
+        name: "null.family",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("null.family"),
+    },
+    FieldDef {
+        name: "null.type",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("null.type"),
+    },
+    FieldDef {
+        name: "ppp.address",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ppp.address"),
+    },
+    FieldDef {
+        name: "ppp.control",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ppp.control"),
+    },
+    FieldDef {
+        name: "ppp.protocol",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ppp.protocol"),
+    },
+    FieldDef {
+        name: "radiotap.version",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("radiotap.version"),
+    },
+    FieldDef {
+        name: "radiotap.length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("radiotap.length"),
+    },
+    FieldDef {
+        name: "radiotap.flags",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("radiotap.flags"),
+    },
+    FieldDef {
+        name: "wlan.fc.type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("wlan.fc.type"),
+    },
+    FieldDef {
+        name: "wlan.fc.subtype",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("wlan.fc.subtype"),
+    },
+    FieldDef {
+        name: "wlan.ra",
+        ty: FieldType::Mac,
+        source: Source::Direct("wlan.ra"),
+    },
+    FieldDef {
+        name: "wlan.ta",
+        ty: FieldType::Mac,
+        source: Source::Direct("wlan.ta"),
+    },
+    FieldDef {
+        name: "wlan.da",
+        ty: FieldType::Mac,
+        source: Source::Direct("wlan.da"),
+    },
+    FieldDef {
+        name: "wlan.sa",
+        ty: FieldType::Mac,
+        source: Source::Direct("wlan.sa"),
+    },
+    FieldDef {
+        name: "wlan.bssid",
+        ty: FieldType::Mac,
+        source: Source::Direct("wlan.bssid"),
     },
     FieldDef {
         name: "arp.opcode",
