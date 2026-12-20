@@ -316,7 +316,7 @@ conversations seen longest ago are dropped. Numbers in `docs/benchmarks.md`.
 **Known differences** (all on `corpus/reasm_edge/`; each is one GitHub issue with a reproduction):
 pipelined messages: the part after the first complete message is handled differently by tshark (#86); loss,
 reordering and repeated segments: hole completion, head state and duplicate frame numbers in `tcp.segment` (#87); the
-random HTTP segments of `corpus/generated` with reassembly on (#88); `tcp.reassembled_in` (#89); port 443 (#90);
+random HTTP segments of `corpus/generated` with reassembly on (#88); flagged segments on `web/examples/bad.pcap` (#93); `tcp.reassembled_in` (#89); port 443 (#90);
 tshark 4.6.0 to 4.6.9 not verified here (#91).
 
 ## Corpus limitations

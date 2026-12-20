@@ -50,9 +50,9 @@ oracle:
 	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py flags generated --min 100; fi
 	@# TCP reassembly (HTTP over several segments): gated on realistic conversations; the edge corpus
 	@# (pipelined messages, loss, reordering, tiny segments) and random HTTP segments are only reported,
-	@# their known differences are tracked in the issues named in docs/tshark-behaviour.md (#86, #87, #88).
+	@# their known differences are tracked in the issues named in docs/tshark-behaviour.md (#86, #87, #88, #93).
 	@if [ -d corpus/reasm ]; then python3 tools/oracle/run_all.py compare reasm --mode reasm --min 100; fi
-	@if [ -d corpus/reasm_edge ]; then echo "reasm_edge (reported, known differences: #86 #87):"; python3 tools/oracle/run_all.py compare reasm_edge --mode reasm --min 99; fi
+	@if [ -d corpus/reasm_edge ]; then echo "reasm_edge (reported, known differences: #86 #87 #93):"; python3 tools/oracle/run_all.py compare reasm_edge --mode reasm --min 99; fi
 	@if [ -d corpus/generated ]; then echo "random HTTP with reassembly (reported, #88):"; python3 tools/oracle/run_all.py compare generated --mode reasm --min 99; fi
 	@# Display filters (-Y): the set of frames that pass, tshark -Y vs oxishark -Y (see tools/oracle/filters.py).
 	@# ~230 fixed expressions per corpus, then seeded random ones; cases the dissector gets wrong are

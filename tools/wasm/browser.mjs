@@ -64,13 +64,16 @@ const totalRows = async (page) => {
   return t.includes(" of ") ? Number(t.split(" of ")[1]) : 0;
 };
 /** Sets the filter text and waits until the scan is done and the table has `want` rows. */
-async function setFilter(page, text, want, timeout = 30000) {
+async function setFilter(page, text, want, timeout = 30000, first = null) {
   await page.fill("#filter", text);
-  await page.waitForFunction(([w, blank]) => {
+  await page.waitForFunction(([w, blank, num]) => {
     const t = document.getElementById("range").textContent;
     const n = t.includes(" of ") ? Number(t.split(" of ")[1]) : 0;
-    return n === w && (blank || /done:/.test(document.getElementById("progress").textContent));
-  }, [want, text.trim() === ""], { timeout });
+    // The previous filter may have selected as many frames: with `num` the first row must be the new first frame.
+    const row = document.querySelector("#rows .r");
+    const head = num === null || (row !== null && row.firstChild.textContent === num);
+    return n === w && head && (blank || /done:/.test(document.getElementById("progress").textContent));
+  }, [want, text.trim() === "", first], { timeout });
 }
 
 async function checkFilters(page, c, tsv) {
@@ -79,7 +82,7 @@ async function checkFilters(page, c, tsv) {
     const want = cliMatches(c.file, f);
     if (!want) { continue; } // the CLI does not know this filter on this build
     try {
-      await setFilter(page, f, want.length);
+      await setFilter(page, f, want.length, 30000, want.length ? want[0] : null);
     } catch { fail(`[${c.name}] filter "${f}": page shows ${await totalRows(page)} rows, CLI ${want.length}`); continue; }
     await page.waitForFunction(() => [...document.querySelectorAll("#rows .r")].every((r) => r.firstChild.textContent !== ""), null, { timeout: 10000 });
     const rows = await rendered(page);
@@ -208,7 +211,7 @@ async function sameAsCli(page, tag, file, filters) {
   const byNumber = new Map(tsv.slice(1).map((r) => [r[0], r]));
   for (const f of filters) {
     const want = cliMatches(file, f);
-    await setFilter(page, f, want.length);
+    await setFilter(page, f, want.length, 30000, want.length ? want[0] : null);
     await page.waitForFunction(() => [...document.querySelectorAll("#rows .r")].every((r) => r.firstChild.textContent !== ""), null, { timeout: 10000 });
     const rows = await rendered(page);
     const ok = JSON.stringify(rows.map((r) => r.cells)) === JSON.stringify(want.slice(0, rows.length).map((n) => byNumber.get(n)));
