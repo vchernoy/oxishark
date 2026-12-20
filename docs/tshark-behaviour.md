@@ -636,6 +636,12 @@ displayed delta independently. Selecting frame 2 alone in dns_basic.pcap
 shows only the former. In 4.0.17 the epoch field has type 25 and follows
 offset_shift, and time_utc is absent. See tools/oracle/raw_json.py.
 
+For UDP DNS queries, `-T jsonraw -j frame` labels both the raw layer and
+its filtered placeholder according to the lowest registered DNS-family port.
+Port 53 selects dns, 5353 mdns and 5355 llmnr in either direction. Two
+unregistered ports can still yield dns by heuristic detection. Reproduce
+with the 16 port pairs in `tools/oracle/raw_json.py`.
+
 ## IP tunnels (#80)
 
 `python3 tools/oracle/tunnels.py` generates IPv4 and IPv6 packets encapsulated
