@@ -204,6 +204,7 @@ fn run(o: &Options) -> ExitCode {
     }
     let compat = compat();
     let mut flows = oxishark_core::Flows::new(o.prefs, limits());
+    let selectors = output::resolve(o, compat);
     let format = o.format.as_deref();
     let mut printed = false;
     let use_flows = display_filter.is_some()
@@ -239,7 +240,7 @@ fn run(o: &Options) -> ExitCode {
                 if format.is_some() && filter::passes(&fr, display_filter.as_ref(), &dissected) {
                     row.clear();
                     if format == Some("fields") {
-                        output::push_row(&mut row, &fr, &dissected, o, compat);
+                        output::push_row(&mut row, &fr, &dissected, o, compat, &selectors);
                     } else {
                         json::packet(
                             &mut row,
@@ -247,6 +248,7 @@ fn run(o: &Options) -> ExitCode {
                             &dissected.into_structured(),
                             o,
                             compat,
+                            &selectors,
                             printed,
                         );
                     }
