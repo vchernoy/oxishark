@@ -6,7 +6,7 @@ use oxishark_core::{Frame, dissect};
 
 /// Renders the `-T fields` output for `frames` (already limited by `-c`).
 #[must_use]
-pub(crate) fn render_fields(frames: &[Frame], o: &Options) -> Vec<u8> {
+pub(crate) fn render_fields<'a>(frames: impl Iterator<Item = &'a Frame>, o: &Options) -> Vec<u8> {
     let mut out = Vec::new();
     if o.bom {
         out.extend_from_slice(&[0xef, 0xbb, 0xbf]);

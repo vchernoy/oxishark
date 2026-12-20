@@ -29,6 +29,7 @@ pub(crate) enum Occurrence {
 
 /// Parsed command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // one bool per command-line switch
 pub(crate) struct Options {
     /// `-r` value; `-` means standard input.
     pub(crate) input: Option<String>,
@@ -52,6 +53,10 @@ pub(crate) struct Options {
     pub(crate) count: Option<u32>,
     /// `-q`.
     pub(crate) quiet: bool,
+    /// `-Y`: display filter expression.
+    pub(crate) display_filter: Option<String>,
+    /// `--reference` / `--no-optimize`: evaluate the filter with the plain reference path.
+    pub(crate) reference: bool,
 }
 
 impl Default for Options {
@@ -68,6 +73,8 @@ impl Default for Options {
             occurrence: Occurrence::All,
             count: None,
             quiet: false,
+            display_filter: None,
+            reference: false,
         }
     }
 }
@@ -254,6 +261,7 @@ fn apply(opts: &mut Options, c: char, arg: &str) -> Result<(), CliError> {
         'E' => parse_e(opts, arg)?,
         'c' => opts.count = Some(parse_count(arg)?),
         'o' => check_pref(arg)?,
+        'Y' => opts.display_filter = Some(arg.to_string()),
         _ => return Err(unsupported(format!("option -{c} is not supported yet"))),
     }
     Ok(())
@@ -280,6 +288,10 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, CliError> {
             match long {
                 "help" => return Ok(Command::Help),
                 "version" => return Ok(Command::Version),
+                "reference" | "no-optimize" => {
+                    opts.reference = true;
+                    continue;
+                }
                 _ => return Err(bad(format!("unrecognized option: {long}"))),
             }
         }

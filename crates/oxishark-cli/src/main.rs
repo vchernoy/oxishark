@@ -5,6 +5,7 @@
 //! `oxishark table <file>` (internal TSV for the oracle) is kept as is.
 
 mod args;
+mod filter;
 mod output;
 
 use args::{Command, Options};
@@ -12,7 +13,7 @@ use std::io::{Read, Write};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: oxishark -r <file|-> -T fields -e <field>... [-E header=y|n] [-E separator=<c>]\n\
-       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-n] [-q]\n\
+       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-n] [-q] [-Y <display filter>] [--reference]\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 
 fn read_input(path: &str) -> Result<Vec<u8>, String> {
@@ -66,6 +67,11 @@ fn run(o: &Options) -> ExitCode {
     let Some(path) = o.input.as_deref() else {
         return ExitCode::from(2);
     };
+    // tshark checks the display filter before it opens the file.
+    let display_filter = match filter::compile(o) {
+        Ok(f) => f,
+        Err(code) => return code,
+    };
     let bytes = match read_input(path) {
         Ok(b) => b,
         Err(e) => {
@@ -96,7 +102,8 @@ fn run(o: &Options) -> ExitCode {
     let limit = o.count.map_or(usize::MAX, |n| n as usize);
     let frames = cap.frames.get(..limit.min(cap.frames.len())).unwrap_or(&[]);
     if o.format.as_deref() == Some("fields") {
-        let rendered = output::render_fields(frames, o);
+        let kept = filter::passing(frames, display_filter.as_ref(), o.reference);
+        let rendered = output::render_fields(kept, o);
         let mut stdout = std::io::stdout().lock();
         if let Err(e) = stdout.write_all(&rendered).and_then(|()| stdout.flush()) {
             if e.kind() != std::io::ErrorKind::BrokenPipe {

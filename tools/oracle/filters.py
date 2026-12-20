@@ -1,0 +1,667 @@
+#!/usr/bin/env python3
+"""Сверка отображаемых фильтров (`-Y`, issue #35): множество номеров кадров, прошедших фильтр,
+у `tshark -r - -Y expr -T fields -e frame.number` и у `oxishark -r file -Y expr ...`.
+
+Корпус каталога склеивается `mergecap -a` в один pcapng (один запуск tshark на выражение, а не
+по файлу на выражение); оба инструмента читают один и тот же файл. Три проверки:
+
+  fixed   ~100 выражений на поддерживаемых полях (+ заведомо битые: оба должны отказать)
+  fuzz    случайные выражения (фиксированный seed) против tshark: эталонный вычислитель
+  unsup   синтаксис Wireshark, который мы пока не умеем: должен давать код 2 ("not supported yet")
+
+Метрика: доля совпавших случаев (выражение x корпус). Порог для fixed на synthetic и loopback 100.
+
+Расхождения, вызванные разбором полей (а не языком фильтров), не прячутся: они записаны в
+KNOWN_DISSECTOR_GAPS с номером issue и исключаются из подсчёта явно, с выводом в отчёте.
+"""
+
+import concurrent.futures
+import glob
+import os
+import random
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(__file__))
+from fields import TSHARK_OPTS_STAGE0
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+OURS = f"{ROOT}/target/release/oxishark"
+WORKERS = os.cpu_count() or 4
+
+# Типы полей (как в crates/oxishark-filter/src/registry.rs); u = целое, h = целое, шестнадцатеричное
+# в выводе, s = строка, v4/v6/mac = адреса, t = время.
+TYPES = {
+    "frame.number": "u",
+    "frame.len": "u",
+    "frame.cap_len": "u",
+    "frame.time_epoch": "t",
+    "eth.dst": "mac",
+    "eth.src": "mac",
+    "eth.type": "h",
+    "arp.opcode": "u",
+    "arp.src.hw_mac": "mac",
+    "arp.src.proto_ipv4": "v4",
+    "arp.dst.proto_ipv4": "v4",
+    "ip.version": "u",
+    "ip.hdr_len": "u",
+    "ip.len": "u",
+    "ip.id": "h",
+    "ip.flags": "h",
+    "ip.frag_offset": "u",
+    "ip.ttl": "u",
+    "ip.proto": "u",
+    "ip.checksum": "h",
+    "ip.src": "v4",
+    "ip.dst": "v4",
+    "ipv6.version": "u",
+    "ipv6.plen": "u",
+    "ipv6.nxt": "u",
+    "ipv6.hlim": "u",
+    "ipv6.src": "v6",
+    "ipv6.dst": "v6",
+    "icmp.type": "u",
+    "icmp.code": "u",
+    "icmpv6.type": "u",
+    "icmpv6.code": "u",
+    "tcp.srcport": "u",
+    "tcp.dstport": "u",
+    "tcp.seq_raw": "u",
+    "tcp.ack_raw": "u",
+    "tcp.hdr_len": "u",
+    "tcp.flags": "h",
+    "tcp.window_size_value": "u",
+    "tcp.checksum": "h",
+    "tcp.urgent_pointer": "u",
+    "tcp.len": "u",
+    "tcp.options.mss_val": "u",
+    "tcp.options.wscale.shift": "u",
+    "tcp.options.timestamp.tsval": "u",
+    "udp.srcport": "u",
+    "udp.dstport": "u",
+    "udp.length": "u",
+    "udp.checksum": "h",
+    "dns.id": "h",
+    "dns.flags": "h",
+    "dns.count.queries": "u",
+    "dns.count.answers": "u",
+    "dns.qry.name": "s",
+    "dns.qry.type": "u",
+    "dns.a": "v4",
+    "http.request.method": "s",
+    "http.request.uri": "s",
+    "http.request.version": "s",
+    "http.response.code": "u",
+    "http.host": "s",
+    "http.content_length": "u",
+}
+BOOLS = [
+    "tcp.flags.syn",
+    "tcp.flags.ack",
+    "tcp.flags.fin",
+    "tcp.flags.reset",
+    "tcp.flags.push",
+    "ip.flags.df",
+    "ip.flags.mf",
+    "dns.flags.response",
+    "dns.flags.recdesired",
+]
+DERIVED_UINT = ["dns.flags.opcode", "dns.flags.rcode"]
+MULTI = {"ip.addr": "v4", "tcp.port": "u", "udp.port": "u", "eth.addr": "mac", "ipv6.addr": "v6"}
+PROTOS = ["frame", "eth", "arp", "ip", "ipv6", "icmp", "icmpv6", "tcp", "udp", "dns", "http"]
+PROTOS += ["mdns", "llmnr", "ssdp"]
+# Файлы generated гоняются по одному: tshark помнит состояние потоков (угадывание HTTP/DNS) между
+# кадрами, и склейка seed1+seed2 переносила бы его из файла в файл. Нам нужен независимый разбор.
+GENERATED_UNITS = [
+    "dns_seed1",
+    "http_seed1",
+    "nested_seed1",
+    "random_seed1",
+    "rawip_101_seed1",
+]
+
+# Расхождения из-за разбора полей в oxishark-core, а не языка фильтров (чинит другой агент).
+# (юнит, номер кадра) -> issue. Выражение, у которого расходятся ТОЛЬКО такие кадры, считается
+# "известным" и не валит порог, но печатается с номером issue. Остальное падает как обычно.
+#   #43: протокол был разобран, но полей нет (голое ipv6/arp/icmpv6/http)
+#   #44: dns.a на разных кадрах
+#   #45: у tshark второе значение dns.qry.name `<Unknown extended label>`
+KNOWN_GAPS = {
+    ("synthetic", 98): 43,
+    ("dns_seed1.pcap", 37): 43,
+    ("http_seed1.pcap", 1144): 43,
+    ("nested_seed1.pcap", 957): 43,
+    ("nested_seed1.pcap", 422): 43,
+    ("random_seed1.pcap", 1389): 43,
+    ("dns_seed1.pcap", 152): 45,
+    ("dns_seed1.pcap", 138): 44,
+    ("dns_seed1.pcap", 775): 44,
+    ("dns_seed1.pcap", 1018): 44,
+}
+
+FIXED = [
+    # протоколы
+    "frame",
+    "eth",
+    "arp",
+    "ip",
+    "ipv6",
+    "icmp",
+    "icmpv6",
+    "tcp",
+    "udp",
+    "dns",
+    "http",
+    "not ip",
+    "ip and not tcp",
+    "tcp or udp",
+    "!(tcp || udp || icmp)",
+    "ip xor tcp",
+    "(ip) && (udp)",
+    "",
+    " ",
+    # целые, все операторы и написания
+    "ip.ttl == 64",
+    "ip.ttl eq 64",
+    "ip.ttl != 64 && ip.ttl",
+    "ip.ttl > 60",
+    "ip.ttl gt 60",
+    "ip.ttl >= 64",
+    "ip.ttl < 64",
+    "ip.ttl lt 64",
+    "ip.ttl <= 64",
+    "ip.ttl le 64 and ip",
+    "ip.ttl == 0x40",
+    "ip.ttl == 0100",
+    "ip.ttl in {64, 128}",
+    "ip.ttl in {60..70}",
+    "ip.ttl in {1, 60..70, 255}",
+    "ip.ttl",
+    "not ip.ttl",
+    "ip.proto == 6",
+    "ip.proto in {6, 17}",
+    "ip.version == 4",
+    "ip.version == 6",
+    "ip.hdr_len == 20",
+    "ip.len > 100",
+    "ip.id > 0x1000",
+    "ip.flags == 0x2",
+    "ip.flags == 0",
+    "ip.frag_offset > 0",
+    "ip.checksum == 0x0000",
+    "ip.ttl == 'a'",
+    "ip.ttl == 'd'",
+    "frame.number == 3",
+    "frame.number >= 10 and frame.number <= 20",
+    "frame.number in {1, 5, 9}",
+    "frame.len > 1000",
+    "frame.len == frame.cap_len",
+    "frame.len != frame.cap_len && frame.len",
+    "frame.cap_len < 60",
+    "frame.time_epoch > 1",
+    "frame.time_epoch >= 1000000000.5",
+    "eth.type == 0x0800",
+    "eth.type == 0x86dd",
+    "eth.type == 2054",
+    "eth.type != 0x0800 && eth.type",
+    "arp.opcode == 1",
+    "arp.opcode == 2",
+    "arp.opcode",
+    "ipv6.nxt == 6",
+    "ipv6.nxt == 58",
+    "ipv6.hlim > 32",
+    "ipv6.plen == 0",
+    "ipv6.version == 6",
+    "icmp.type == 8",
+    "icmp.type == 3 and icmp.code == 1",
+    "icmp.type in {0, 3, 8, 11}",
+    "icmp.code",
+    "icmpv6.type == 128",
+    "icmpv6.type in {1, 2, 3, 4}",
+    "icmpv6.code == 0",
+    # tcp
+    "tcp.srcport == 80",
+    "tcp.dstport == 80",
+    "tcp.port == 80",
+    "tcp.port != 80 && tcp",
+    "tcp.port in {80, 443, 8080}",
+    "tcp.srcport > 1024",
+    "tcp.srcport == tcp.dstport",
+    "tcp.srcport > tcp.dstport",
+    "tcp.flags == 0x002",
+    "tcp.flags == 0x012",
+    "tcp.flags == 0x010",
+    "tcp.flags & 0x02",
+    "tcp.flags & 0x04",
+    "tcp.flags & 0x12",
+    "tcp.flags.syn == 1",
+    "tcp.flags.syn == 0 and tcp",
+    "tcp.flags.ack == 1 and tcp.flags.syn == 1",
+    "tcp.flags.fin",
+    "tcp.flags.reset == 1",
+    "tcp.flags.push == 1",
+    "tcp.flags.ack",
+    "tcp.seq_raw == 0",
+    "tcp.seq_raw > 1000000000",
+    "tcp.ack_raw > 0",
+    "tcp.hdr_len == 20",
+    "tcp.hdr_len > 20",
+    "tcp.window_size_value > 1000",
+    "tcp.checksum",
+    "tcp.urgent_pointer == 0",
+    "tcp.len == 0",
+    "tcp.len > 100",
+    "tcp.options.mss_val == 1460",
+    "tcp.options.mss_val",
+    "tcp.options.wscale.shift",
+    "tcp.options.timestamp.tsval > 0",
+    # udp / dns
+    "udp.srcport == 53",
+    "udp.dstport == 53",
+    "udp.port == 53",
+    "udp.port in {53, 5353, 5355}",
+    "udp.length > 50",
+    "udp.length == 8",
+    "udp.checksum == 0x0000",
+    "dns.id == 0x1234",
+    "dns.flags == 0x8180",
+    "dns.flags & 0x8000",
+    "dns.flags.response == 1",
+    "dns.flags.response == 0 and dns",
+    "dns.flags.recdesired == 1",
+    "dns.flags.opcode == 0",
+    "dns.flags.rcode == 3",
+    "dns.flags.rcode != 0 and dns",
+    "dns.count.queries == 1",
+    "dns.count.answers > 0",
+    "dns.qry.name",
+    'dns.qry.name contains "example"',
+    'dns.qry.name contains "com"',
+    'dns.qry.name matches "^[a-z]+\\\\.com$"',
+    'dns.qry.name matches "EXAMPLE"',
+    'dns.qry.name == "example.com"',
+    "dns.qry.type == 1",
+    "dns.qry.type in {1, 28, 15}",
+    "dns.a",
+    "dns.a == 1.2.3.4",
+    "dns.a == 10.0.0.0/8",
+    # http
+    'http.request.method == "GET"',
+    "http.request.method == GET",
+    'http.request.method in {"GET", "POST"}',
+    'http.request.method contains "ET"',
+    'http.request.method matches "^p"',
+    'http.request.method matches "(?-i)^p"',
+    'http.request.uri == "/"',
+    "http.request.uri",
+    'http.request.uri contains "a"',
+    'http.request.uri matches "\\\\d"',
+    'http.request.version == "HTTP/1.1"',
+    'http.request.version contains "1.0"',
+    "http.response.code == 200",
+    "http.response.code >= 400",
+    "http.response.code in {200..299}",
+    "http.host",
+    'http.host contains "example"',
+    'http.host == "example.com"',
+    "http.content_length > 10",
+    "http.content_length == 0",
+    "http and not tcp.port == 80",
+    # адреса
+    "ip.src == 10.0.0.1",
+    "ip.src == 10.0.0.0/8",
+    "ip.src == 192.168.0.0/16",
+    "ip.src in {10.0.0.0/8, 172.16.0.0/12}",
+    "ip.dst == 127.0.0.1",
+    "ip.addr == 10.0.0.1",
+    "ip.addr == 10.0.0.0/8",
+    "ip.addr != 10.0.0.1 && ip",
+    "ip.src == ip.dst",
+    "ip.src != ip.dst && ip.src",
+    "ip.src > 10.0.0.1",
+    "ip.dst < 128.0.0.0",
+    "ip.src == 0.0.0.0/0 and not arp",
+    "ipv6.src == ::1",
+    "ipv6.addr == ::1",
+    "ipv6.dst == fe80::/10",
+    "ipv6.src in {::1, fe80::/10}",
+    "ipv6.src == ipv6.dst",
+    "ipv6.addr == 2001:db8::/32",
+    "eth.src == 00:00:00:00:00:00",
+    "eth.dst == ff:ff:ff:ff:ff:ff",
+    "eth.addr == 00:00:00:00:00:00",
+    "eth.src == eth.dst",
+    "eth.dst contains ff:ff",
+    "eth.src contains 00:00",
+    "arp.src.hw_mac == 00:11:22:33:44:55",
+    "arp.src.proto_ipv4 == 10.0.0.1",
+    "arp.dst.proto_ipv4 == 10.0.0.0/24",
+    # сочетания и приоритеты
+    "ip.ttl == 64 and tcp or udp",
+    "ip.ttl == 64 and (tcp or udp)",
+    "not tcp and not udp",
+    "!ip.ttl == 64 || ip.ttl == 64",
+    "tcp.port == 80 && ip.src == 10.0.0.0/8 || dns",
+    "not (ip.ttl > 10 and ip.ttl < 100)",
+    "((tcp))",
+    "ip.flags.df == 1 and ip.flags.mf == 0",
+    "ip.flags.df",
+    "ip.flags.mf == 1",
+    "ip && !tcp && !udp && !icmp",
+    "ip.ttl == 64 xor tcp",
+    "ip.ttl == 64 ^^ tcp",
+    "tcp && udp",
+]
+
+# Заведомо неверные выражения: tshark отказывает (код 4), мы тоже (код 4).
+BAD = [
+    "ip.ttl ==",
+    "(",
+    ")",
+    "ip and",
+    "and ip",
+    "ip.ttl == 1 1",
+    "foo.bar",
+    "nosuchproto",
+    'ip.ttl == "a',
+    "ip.ttl == 256",
+    'ip.ttl == "64"',
+    "ip.src == 1.2.3",
+    "ip.src == 1.2.3.4.5",
+    "ip.src contains 10",
+    'ip.src matches "a"',
+    "ip.ttl == 64.0",
+    'dns.qry.name matches "("',
+    "eth.src == 00:11",
+    "ip.ttl in {}",
+    "ip.ttl in {64 65}",
+    "ip.ttl in 64",
+    "tcp.flags.syn > 1",
+    "1 == 1",
+    '"a" == "a"',
+    "ip.ttl = 64",
+    "ip.ttl ~= 64",
+    "ip.ttl == 64 ||",
+    "!",
+    "ip.ttl == }",
+    "ip.ttl { 64 }",
+    "ip.ttl == 99999999999",
+]
+
+# Синтаксис Wireshark, который мы не умеем: код 2 ("not supported yet"), у tshark он допустим.
+UNSUPPORTED = [
+    "ip.ttl + 1 == 65",
+    "ip.src[0:1] == 0a",
+    "ip.ttl not in {64}",
+    "ip.ttl == -1",
+    'frame.time_epoch > "Jan  1, 2020 00:00:00"',
+    "len(dns.qry.name) > 3",
+    'lower(dns.qry.name) == "a"',
+    "ip.ttl * 2 == 128",
+    "ip.ttl % 2 == 0",
+    'tcp matches "x"',
+    'tcp contains "x"',
+]
+
+
+def tshark(data, expr):
+    cmd = [
+        "tshark",
+        "-r",
+        "-",
+        *TSHARK_OPTS_STAGE0,
+        "-Y",
+        expr,
+        "-T",
+        "fields",
+        "-e",
+        "frame.number",
+    ]
+    r = subprocess.run(cmd, input=data, capture_output=True, check=False)
+    return r.returncode, r.stdout.split()
+
+
+def ours(path, expr):
+    cmd = [OURS, "-r", path, *TSHARK_OPTS_STAGE0, "-Y", expr, "-T", "fields", "-e", "frame.number"]
+    r = subprocess.run(cmd, capture_output=True, check=False)
+    return r.returncode, r.stdout.split()
+
+
+def compare_one(path, data, expr, known):
+    """-> (статус, подробности): ok | known | diff | unsupported | badrc."""
+    trc, tout = tshark(data, expr)
+    orc, oout = ours(path, expr)
+    if orc == 2 and trc == 0:
+        return "unsupported", (len(tout), 0)
+    if trc == 0 and orc == 0:
+        a, b = set(tout), set(oout)
+        if a == b and tout == oout:
+            return "ok", (len(tout), len(tout))
+        wrong = {int(f) for f in a ^ b}
+        issues = {known.get(f) for f in wrong}
+        if None not in issues:
+            return "known", (sorted(issues), sorted(wrong)[:6])
+        return "diff", (sorted(a - b, key=int)[:5], sorted(b - a, key=int)[:5], len(a), len(b))
+    if trc != 0 and orc == 4:
+        return "ok", (None, None)  # оба отказали
+    return "badrc", (trc, orc)
+
+
+def known_frames(name, path, data):
+    """Кадры известных расхождений юнита: список выше и кадры `http` без полей http.* (#43)."""
+    known = {f: n for (u, f), n in KNOWN_GAPS.items() if u == name}
+    for proto in ("http", "ssdp"):
+        _, theirs = tshark(data, proto)
+        _, mine = ours(path, proto)
+        known.update({int(f): 43 for f in set(theirs) - set(mine)})
+    return known
+
+
+def merge(name, files, tmp):
+    out = f"{tmp}/{name}.pcapng"
+    r = subprocess.run(
+        ["mergecap", "-a", "-F", "pcapng", "-w", out, *files], capture_output=True, check=False
+    )
+    if r.returncode != 0:
+        sys.exit(f"mergecap: {r.stderr.decode()[:200]}")
+    return out
+
+
+def corpus_files(sub):
+    return sorted(
+        glob.glob(f"{ROOT}/corpus/{sub}/*.pcap") + glob.glob(f"{ROOT}/corpus/{sub}/*.pcapng")
+    )
+
+
+def run_cases(name, path, exprs):
+    data = Path(path).read_bytes()
+    known = known_frames(name, path, data)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as ex:
+        return list(ex.map(lambda e: (e, *compare_one(path, data, e, known)), exprs))
+
+
+def report(title, results, minimum):
+    ok = sum(r[1] == "ok" for r in results)
+    known = [r for r in results if r[1] == "known"]
+    nontrivial = sum(r[1] == "ok" and bool(r[2][0]) for r in results)
+    counted = len(results) - len(known)
+    pct = 100 * ok / max(counted, 1)
+    print(
+        f"{title}: {ok}/{counted} совпало ({pct:.2f}%), непустых результатов: {nontrivial}, "
+        f"известных расхождений в разборе (не в счёте): {len(known)}"
+    )
+    for e, _, (issues, frames) in known[:12]:
+        print(f"   known #{issues}: {e!r}: кадры {frames}")
+    bad = [r for r in results if r[1] not in ("ok", "known")]
+    for e, st, det in bad[:25]:
+        print(f"   {st}: {e!r}: {det}")
+    if pct < minimum:
+        sys.exit(f"FAIL: {title} {pct:.2f}% < порога {minimum}%")
+
+
+def units(sub, tmp):
+    """[(имя, путь)]: склейка каталога или, для generated, отдельные файлы."""
+    if sub == "generated":
+        paths = [f"{ROOT}/corpus/generated/{n}.pcap" for n in GENERATED_UNITS]
+        return [(os.path.basename(p), p) for p in paths if os.path.exists(p)]
+    files = corpus_files(sub)
+    if not files:
+        sys.exit(f"нет файлов в corpus/{sub}")
+    return [(sub, merge(sub, files, tmp))]
+
+
+def cmd_fixed(sub, minimum):
+    with tempfile.TemporaryDirectory() as tmp:
+        results = []
+        for name, path in units(sub, tmp):
+            results += [(f"{e} @{name}", *r) for e, *r in run_cases(name, path, FIXED + BAD)]
+    report(f"filters/{sub}", results, minimum)
+
+
+def cmd_unsupported():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = merge("u", corpus_files("synthetic"), tmp)
+        data = Path(path).read_bytes()
+        bad = []
+        for e in UNSUPPORTED:
+            orc, _ = ours(path, e)
+            trc, _ = tshark(data, e)
+            if orc != 2:
+                bad.append((e, f"наш код {orc} (tshark {trc}), ждали 2"))
+    print(f"filters/unsupported: {len(UNSUPPORTED) - len(bad)}/{len(UNSUPPORTED)} дают код 2")
+    for e, why in bad:
+        print(f"   {e!r}: {why}")
+    if bad:
+        sys.exit("FAIL: filters/unsupported")
+
+
+# --- случайные выражения -------------------------------------------------------------------
+
+
+def value_pool(path):
+    """Значения полей по самому корпусу (по таблице oxishark): откуда брать литералы."""
+    r = subprocess.run([OURS, "table", path], capture_output=True, text=True, check=True)
+    lines = r.stdout.split("\n")
+    cols = lines[0].split("\t")
+    pool = {c: set() for c in cols}
+    for line in lines[1:]:
+        for c, cell in zip(cols, line.split("\t"), strict=False):
+            for v in cell.split("|") if cell else []:
+                pool[c].add(v)
+    return {c: sorted(v) for c, v in pool.items() if v}
+
+
+SAFE = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ./:-_=?&%")
+
+
+def lit(rng, ty, field, pool):
+    vals = pool.get(field, [])
+    if ty == "t":
+        return rng.choice(["1", "1.5", "1000000000", "1700000000.123456"])
+    if ty == "s":
+        good = [v for v in vals if v and all(c in SAFE for c in v)]
+        return '"' + rng.choice(good) + '"' if good else '"a"'
+    if not vals:
+        return {"u": "1", "h": "0x1", "v4": "10.0.0.1", "v6": "::1", "mac": "00:00:00:00:00:00"}[ty]
+    v = rng.choice(vals)
+    if ty in ("u", "h"):
+        n = int(v, 0) if v.startswith("0x") else int(v)
+        return rng.choice([str(n), hex(n)])
+    return v
+
+
+def atom(rng, pool):  # noqa: PLR0911, PLR0912
+    k = rng.random()
+    if k < 0.12:
+        return rng.choice(PROTOS)
+    names = list(TYPES) + BOOLS + DERIVED_UINT + list(MULTI)
+    f = rng.choice([n for n in names if n != "frame.number"] + ["frame.number"] * 2)
+    if f in BOOLS:
+        return rng.choice([f, f"{f} == 1", f"{f} == 0", f"not {f}"])
+    ty = TYPES.get(f) or MULTI.get(f) or "u"
+    pf = (
+        f
+        if f in pool
+        else {
+            "ip.addr": "ip.src",
+            "tcp.port": "tcp.srcport",
+            "udp.port": "udp.srcport",
+            "eth.addr": "eth.src",
+            "ipv6.addr": "ipv6.src",
+        }.get(f, f)
+    )
+    if f in DERIVED_UINT:
+        pf, ty = "dns.id", "u"
+        return f"{f} == {rng.randint(0, 15)}"
+    kind = rng.random()
+    if kind < 0.12:
+        return f
+    if ty in ("u", "h", "t"):
+        if kind < 0.2 and ty != "t":
+            return f"{f} & {rng.choice(['0x1', '0x2', '0x10', '0xff', '0x8000'])}"
+        if kind < 0.3 and ty != "t":
+            return f"{f} in {{{lit(rng, ty, pf, pool)}, {lit(rng, ty, pf, pool)}}}"
+        op = rng.choice(["==", "==", ">", ">=", "<", "<=", "!="])
+    elif ty in ("v4", "v6"):
+        if kind < 0.3:
+            v = lit(rng, ty, pf, pool)
+            return f"{f} == {v}/{rng.choice([8, 16, 24, 32] if ty == 'v4' else [16, 32, 64])}"
+        op = rng.choice(["==", "==", "!=", ">", "<"])
+    elif ty == "mac":
+        if kind < 0.3:
+            return f"{f} contains {lit(rng, ty, pf, pool)[:5]}"
+        op = rng.choice(["==", "!="])
+    else:  # строка
+        if kind < 0.4:
+            v = lit(rng, "s", pf, pool).strip('"')
+            piece = v[: rng.randint(1, max(1, len(v)))] if v else "a"
+            return f'{f} contains "{piece}"'
+        if kind < 0.55:
+            v = lit(rng, "s", pf, pool).strip('"')
+            piece = "".join(c for c in v[:3] if c.isalnum()) or "a"
+            pre, post = rng.choice(["^", "", "(?-i)"]), rng.choice(["", "$", ".*"])
+            return f'{f} matches "{pre}{piece}{post}"'
+        op = rng.choice(["==", "==", "!="])
+    rhs = lit(rng, ty, pf, pool)
+    if op == "!=":  # на отсутствующем поле 4.2 даёт false, другие версии могли иначе: страхуемся
+        return f"({f} && {f} != {rhs})"
+    return f"{f} {op} {rhs}"
+
+
+def expr(rng, pool, depth):
+    if depth == 0 or rng.random() < 0.3:
+        return atom(rng, pool)
+    k = rng.random()
+    if k < 0.15:
+        return f"not ({expr(rng, pool, depth - 1)})"
+    op = rng.choice(["and", "or", "&&", "||"])  # xor: tshark 4.2.2 падает на вложенных
+    return f"({expr(rng, pool, depth - 1)}) {op} ({expr(rng, pool, depth - 1)})"
+
+
+def cmd_fuzz(per_unit, seed, minimum):
+    """per_unit случайных выражений на каждый юнит корпуса; литералы берутся из его значений."""
+    results = []
+    with tempfile.TemporaryDirectory() as tmp:
+        all_units = [u for sub in ("synthetic", "loopback", "generated") for u in units(sub, tmp)]
+        for ix, (name, path) in enumerate(all_units):
+            pool = value_pool(path)
+            rng = random.Random(seed * 1000 + ix)
+            exprs = [expr(rng, pool, rng.randint(0, 3)) for _ in range(per_unit)]
+            results += [(f"{e} @{name}", *r) for e, *r in run_cases(name, path, exprs)]
+    report(f"filters/fuzz(seed={seed}, {per_unit} per file)", results, minimum)
+
+
+if __name__ == "__main__":
+    if not os.path.exists(OURS):
+        sys.exit("нет бинарника: cargo build --release")
+    cmd = sys.argv[1]
+    if cmd == "fixed":
+        cmd_fixed(sys.argv[2], float(sys.argv[3]))
+    elif cmd == "unsupported":
+        cmd_unsupported()
+    elif cmd == "fuzz":
+        cmd_fuzz(int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4]))
+    else:
+        sys.exit(__doc__)
