@@ -83,14 +83,16 @@ Use `-G fields` and `-G protocols` for output field metadata and parent
 protocols. Use `-G ftypes` for the TShark type glossary.
 `-G dissector-tables` and `-G decodes` show eight selected reference tables
 and 25 or 26 bindings, depending on the profile. The Decode As column describes
-TShark. For `-T fields`, OxiShark accepts one DNS override on a decimal UDP
-port. It takes priority over either endpoint’s normal port assignment.
+TShark. For `-T fields`, OxiShark accepts DNS overrides on either UDP
+endpoint. Use a decimal port, an inclusive range (`60000-61000`) or a
+start and count (`60000:1001`). Repeated `-d` rules combine and take
+priority over normal port assignments.
 
 ```sh
 oxishark -r input.pcap -d udp.port==60000,dns -Y dns -T fields -e frame.number -e dns.qry.name
 ```
 
-Other selectors, ranges, multiple rules and protocol switches remain unsupported.
+Other selectors, protocols and enable/disable switches remain unsupported.
 
 ### Save selected packets
 

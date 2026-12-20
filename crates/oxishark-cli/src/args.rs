@@ -70,7 +70,7 @@ pub(crate) struct Options {
     pub(crate) line_buffered: bool,
     /// `-Y`: display filter expression.
     pub(crate) display_filter: Option<String>,
-    pub(crate) dns_port: Option<u16>,
+    pub(crate) dns_ports: Option<oxishark_core::dissect::DnsPorts>,
     /// `--reference` / `--no-optimize`: evaluate the filter with the plain reference path.
     pub(crate) reference: bool,
     /// `-o tcp.analyze_sequence_numbers:` and `-o tcp.relative_sequence_numbers:`.
@@ -105,7 +105,7 @@ impl Default for Options {
             print_packets: false,
             line_buffered: false,
             display_filter: None,
-            dns_port: None,
+            dns_ports: None,
             reference: false,
             prefs: Prefs::default(),
             stats: Vec::new(),
@@ -308,17 +308,41 @@ pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<(), CliError> {
 }
 
 fn decode_dns(opts: &mut Options, arg: &str) -> Result<(), CliError> {
-    if opts.dns_port.is_some() {
-        return Err(unsupported("only one -d rule is supported"));
-    }
-    let port = arg
+    let selector = arg
         .strip_prefix("udp.port==")
         .and_then(|v| v.strip_suffix(",dns"))
         .ok_or_else(|| unsupported("supported Decode As rule: udp.port==N,dns"))?;
-    if !port.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(bad("expected a decimal UDP port"));
+    let port = |s: &str| {
+        if !s.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(bad("expected a decimal UDP port"));
+        }
+        s.parse::<u16>().map_err(|_| bad("invalid UDP port"))
+    };
+    let invalid = || bad(format!("Invalid selector numeric range {selector:?}"));
+    let (start, end) = if let Some((a, b)) = selector.split_once('-') {
+        (port(a)?, port(b)?)
+    } else if let Some((a, n)) = selector.split_once(':') {
+        let start = port(a)?;
+        let last = n
+            .parse::<u32>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|n| u16::try_from(n).ok())
+            .and_then(|n| start.checked_add(n))
+            .ok_or_else(invalid)?;
+        (start, last)
+    } else {
+        let p = port(selector)?;
+        (p, p)
+    };
+    if end < start {
+        return Err(invalid());
     }
-    opts.dns_port = Some(port.parse().map_err(|_| bad("invalid UDP port"))?);
+    if let Some(ports) = &mut opts.dns_ports {
+        ports.include(start, end);
+    } else {
+        opts.dns_ports = Some(oxishark_core::dissect::DnsPorts::new(start, end));
+    }
     Ok(())
 }
 
@@ -711,7 +735,7 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
             return Err(bad("--capture-comment requires pcapng output"));
         }
     }
-    if o.dns_port.is_some() && fmt != Some("fields") {
+    if o.dns_ports.is_some() && fmt != Some("fields") {
         return Err(unsupported("Decode As currently requires -T fields"));
     }
     check_destination(o, fmt)?;

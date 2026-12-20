@@ -152,9 +152,27 @@ impl FieldPlan {
         collect_stats: bool,
         dns_port: Option<u16>,
     ) {
+        self.extract_with_dns_ports(
+            frame,
+            compat,
+            fields,
+            collect_stats,
+            dns_port.map(|port| DnsPorts::new(port, port)),
+        );
+    }
+
+    /// Apply a set of UDP Decode As overrides to either endpoint.
+    pub fn extract_with_dns_ports(
+        self,
+        frame: &Frame<'_>,
+        compat: Compat,
+        fields: &mut Fields,
+        collect_stats: bool,
+        dns_ports: Option<DnsPorts>,
+    ) {
         prepare(fields, compat, collect_stats);
-        fields.10 = dns_port.map(|port| DnsBinding {
-            port,
+        fields.10 = dns_ports.map(|ports| DnsBinding {
+            ports,
             matched: false,
         });
         if !collect_stats {
@@ -189,8 +207,48 @@ pub struct Fields(
 
 #[derive(Debug, Clone)]
 struct DnsBinding {
-    port: u16,
+    ports: DnsPorts,
     matched: bool,
+}
+
+/// Inclusive UDP port ranges for Decode As DNS. Clones share the lookup table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DnsPorts {
+    first: std::ops::RangeInclusive<u16>,
+    extra: Option<std::sync::Arc<Vec<bool>>>,
+}
+
+impl DnsPorts {
+    /// A single inclusive range needs no allocation.
+    #[must_use]
+    pub fn new(start: u16, end: u16) -> Self {
+        Self {
+            first: start..=end,
+            extra: None,
+        }
+    }
+
+    /// Include additional ports. Reversed ranges have no effect.
+    pub fn include(&mut self, start: u16, end: u16) {
+        let ports = self
+            .extra
+            .get_or_insert_with(|| std::sync::Arc::new(vec![false; 65536]));
+        if let Some(range) =
+            std::sync::Arc::make_mut(ports).get_mut(usize::from(start)..=usize::from(end))
+        {
+            range.fill(true);
+        }
+    }
+
+    fn contains(&self, port: u16) -> bool {
+        self.first.contains(&port)
+            || self
+                .extra
+                .as_ref()
+                .and_then(|ports| ports.get(usize::from(port)))
+                .copied()
+                .unwrap_or_default()
+    }
 }
 
 /// Protocols which can match a bare filter without any output fields.
@@ -1517,7 +1575,7 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
 fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f: &mut Fields) {
     if let Some(binding) =
         f.10.as_mut()
-            .filter(|rule| rule.port == src || rule.port == dst)
+            .filter(|rule| rule.ports.contains(src) || rule.ports.contains(dst))
     {
         binding.matched = true;
         return crate::dns::dissect(payload, false, f);

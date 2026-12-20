@@ -578,8 +578,19 @@ fn udp_decode_as_dns() {
     assert_eq!(status, Some(0), "{err}");
     assert_eq!(out, "0xbeef\n");
     opts.push("-dudp.port==54,dns");
-    assert_eq!(run(&opts, &capture).0, Some(2));
-    for (arg, code) in [("-dudp.port==65536,dns", 1), ("-dtcp.port==53,dns", 2)] {
+    assert_eq!(run(&opts, &capture).1, "0xbeef\n");
+    for rule in ["-dudp.port==59999-60000,dns", "-dudp.port==59999:2,dns"] {
+        let mut multiple = args.to_vec();
+        multiple.extend(["-dudp.port==54,dns", rule]);
+        assert_eq!(run(&multiple, &capture).1, "0xbeef\n");
+    }
+    for (arg, code) in [
+        ("-dudp.port==54:0,dns", 1),
+        ("-dudp.port==65535:2,dns", 1),
+        ("-dudp.port==55-54,dns", 1),
+        ("-dudp.port==65536,dns", 1),
+        ("-dtcp.port==53,dns", 2),
+    ] {
         let mut invalid = args.to_vec();
         invalid.push(arg);
         assert_eq!(run(&invalid, &capture).0, Some(code));
