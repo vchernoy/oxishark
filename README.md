@@ -30,7 +30,7 @@ The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 
 ## Comparison results against tshark
 
-oxishark imitates the chosen tshark version (the `Compat` profile, the variable `OXISHARK_COMPAT=4.2|4.6.4|4.6.10`, which the oracle sets
+oxishark imitates the chosen tshark version (the `Compat` profile, the variable `OXISHARK_COMPAT=4.2|4.4.19|4.6.4|4.6.10`, which the oracle sets
 from `tshark -v`), so the agreement is the same on both versions:
 
 | Set | Frames | tshark 4.2.2 | tshark 4.6.4 (CI) | tshark 4.6.10 |

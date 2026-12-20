@@ -255,3 +255,28 @@ fn tshark_46_differs_in_exit_code_escaping_and_field_names() {
         Some(1)
     );
 }
+
+#[test]
+fn tshark_44_has_the_46_field_names_and_the_42_exit_code() {
+    let cap = sample_pcap();
+    // Field names: as 4.6 (tshark 4.4.19 accepts blanks, an empty name and `name#N`).
+    for field in ["ip.ttl ", "ip.ttl#1", ""] {
+        let args = ["-r", "-", "-T", "fields", "-e", field];
+        assert_eq!(run_as("4.4.19", &args, &cap).0, Some(0), "4.4 {field:?}");
+    }
+    let args = ["-r", "-", "-T", "fields", "-e", "ip.ttl#x"];
+    assert_eq!(run_as("4.4.19", &args, &cap).0, Some(1));
+    let (_, out, _) = run_as(
+        "4.4.19",
+        &[
+            "-r", "-", "-T", "fields", "-e", "ip.ttl#1", "-e", "ip.ttl#2",
+        ],
+        &cap,
+    );
+    assert_eq!(out, "64\t\n64\t\n");
+    // A capture cut inside a record: exit code 2 as on 4.2 (14 only from 4.6), first frame printed.
+    let cut = &cap[..cap.len() - 5];
+    let args = ["-r", "-", "-T", "fields", "-e", "frame.number"];
+    let (rc, out, _) = run_as("4.4.19", &args, cut);
+    assert_eq!((rc, out.as_str()), (Some(2), "1\n"));
+}

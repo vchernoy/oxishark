@@ -22,8 +22,11 @@ enum Quote {
 /// "Differences between tshark versions"). The default is the newest release the oracle knows.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Compat {
-    /// tshark 4.2.x (Ubuntu 24.04's own package).
+    /// tshark 4.0.x and 4.2.x (Ubuntu 24.04's own package): 4.2 dissection and 4.2 command line.
     V42,
+    /// tshark 4.4.x (Debian 13): the dissection of 4.2, but the command line of 4.6 (`-e field#N`,
+    /// escaping in `-T fields`; the exit code of a truncated capture is still 2).
+    V44,
     /// tshark 4.6.10 and newer (the Wireshark stable PPA).
     #[default]
     V46,
@@ -33,22 +36,50 @@ pub enum Compat {
 }
 
 impl Compat {
-    /// Parses `4.2` / `4.6` (also `4.2.2`, `4.6.4`, `4.6.10`, ...): anything before 4.6 is `V42`,
-    /// `4.6.0` to `4.6.9` is `V46Early`, and `4.6.10` on (or a bare `4.6`, the newest) is `V46`.
-    /// `None` for text that is not a version.
+    /// Parses `4.2` / `4.4` / `4.6` (also `4.2.2`, `4.4.19`, `4.6.4`, `4.6.10`, ...): before 4.3 is
+    /// `V42`, 4.3 to 4.5 is `V44`, `4.6.0` to `4.6.9` is `V46Early`, and `4.6.10` on (or a bare
+    /// `4.6`, the newest) is `V46`. `None` for text that is not a version.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         let mut it = text.trim().split('.');
         let major: u32 = it.next()?.parse().ok()?;
         let minor: u32 = it.next()?.parse().ok()?;
         let patch: Option<u32> = it.next().and_then(|p| p.parse().ok());
-        Some(if (major, minor) < (4, 6) {
+        Some(if (major, minor) < (4, 3) {
             Self::V42
+        } else if (major, minor) < (4, 6) {
+            Self::V44
         } else if (major, minor) == (4, 6) && patch.is_some_and(|p| p < 10) {
             Self::V46Early
         } else {
             Self::V46
         })
+    }
+
+    /// Whether the dissection follows 4.2 where 4.2 and 4.6 disagree (`V42`, and `V44`, which was
+    /// measured to dissect like 4.2.x apart from `ip.dst` with truncated options, a DNS record
+    /// whose data runs past the capture and the UDP ports that other dissectors claim, which are
+    /// handled separately).
+    pub(crate) fn dissects_like_42(self) -> bool {
+        matches!(self, Self::V42 | Self::V44)
+    }
+
+    /// Whether the command line follows 4.2 (`-e` taken literally, no escaping in `-T fields`,
+    /// exit code 2 on a truncated capture): `V42` only; 4.4 already has the 4.6 behaviour, except
+    /// for the exit code of a truncated capture (see [`Self::truncated_exit_code`]).
+    #[must_use]
+    pub fn legacy_cli(self) -> bool {
+        self == Self::V42
+    }
+
+    /// The exit code for a capture cut short in the middle of a record: 2 up to 4.4, 14 from 4.6.
+    #[must_use]
+    pub fn truncated_exit_code(self) -> u8 {
+        if matches!(self, Self::V42 | Self::V44) {
+            2
+        } else {
+            14
+        }
     }
 
     /// Releases before 4.6.10 unpack an ICMP error quoted inside an ICMP error, to any depth.
@@ -319,7 +350,7 @@ fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<String>, bool) {
     if route_dst.is_none() {
         out.push(ipv4_addr(addr));
     }
-    // 4.2 starts on the options only if all of them are captured.
+    // 4.2 (4.0 and 4.2.x, not 4.4) starts on the options only if all of them are captured.
     let threw = if hl > 20 {
         (compat == Compat::V42 && d.len() < hl) || !route_options(d, hl, &mut out)
     } else {
@@ -792,7 +823,11 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
     }
     // 4.2 reads the window (bytes 14-16) before it adds seq/ack: ports only below 16 bytes.
     // 4.6 gets as far as the flags with 14 bytes.
-    let least = if f.compat() == Compat::V42 { 16 } else { 14 };
+    let least = if f.compat().dissects_like_42() {
+        16
+    } else {
+        14
+    };
     if d.len() < least {
         return;
     }

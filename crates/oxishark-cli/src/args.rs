@@ -281,7 +281,7 @@ pub(crate) struct FieldSpec<'a> {
 /// an empty one (a blank column) and the `name#N` form.
 pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     let known = |name: &str| oxishark_core::table::is_supported_field(name);
-    if compat == Compat::V42 {
+    if compat.legacy_cli() {
         return known(raw).then_some(FieldSpec {
             name: raw,
             nth: None,

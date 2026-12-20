@@ -17,7 +17,7 @@ const USAGE: &str = "usage: oxishark -r <file|-> -T fields -e <field>... [-E hea
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-n] [-q] [-Y <display filter>] [--reference]\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 
-/// The tshark release to imitate where releases differ: `OXISHARK_COMPAT=4.2` or `=4.6` (the
+/// The tshark release to imitate where releases differ: `OXISHARK_COMPAT=4.2`, `=4.4` or `=4.6` (the
 /// default). The oracle sets it from the version of the tshark it compares against.
 fn compat() -> oxishark_core::Compat {
     std::env::var("OXISHARK_COMPAT")
@@ -206,11 +206,7 @@ fn run(o: &Options) -> ExitCode {
     if let Some(w) = reader.warning() {
         eprintln!("oxishark: The capture file appears to have been cut short: {w}.");
         // 4.6 reports a damaged capture with its own exit code; 4.2 used the generic 2.
-        return ExitCode::from(if compat == oxishark_core::Compat::V42 {
-            2
-        } else {
-            14
-        });
+        return ExitCode::from(compat.truncated_exit_code());
     }
     ExitCode::SUCCESS
 }

@@ -59,7 +59,7 @@ unchanged, and the 4M-frame tshark time (343 s) is the baseline.
 
 Other inputs: a pipe (`cat file | oxishark -r -`) and a file give the same output and the same memory; an empty
 (0-byte) input is a capture with no frames (header and BOM only, exit 0 as tshark); a file cut inside a record
-prints the frames before the cut, then the warning and exit 14 (2 with `OXISHARK_COMPAT=4.2`).
+prints the frames before the cut, then the warning and exit 14 (2 with `OXISHARK_COMPAT=4.2` or `=4.4`).
 If the reader of the output pipe goes away (`| head`), oxishark stops reading and exits 0 instead of
 processing the rest of the file.
 

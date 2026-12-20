@@ -7,7 +7,7 @@
    saying "what tshark does" and an entry in `docs/tshark-behaviour.md`. Do not add a rule without evidence (a frame
    where it shows up).
 4. The thresholds in `make oracle` only go up. If agreement drops, that is a regression. A rule that depends on the tshark version is written
-   through `Compat` (`V42` / `V46Early` / `V46`) and checked on both versions (`OXISHARK_COMPAT=4.2|4.6.4|4.6.10`, the oracle sets it itself); add edge
+   through `Compat` (`V42` / `V44` / `V46Early` / `V46`) and checked on both versions (`OXISHARK_COMPAT=4.2|4.4.19|4.6.4|4.6.10`, the oracle sets it itself); add edge
    cases to `tools/corpus/gen_edge.py` and the test for the rule to `crates/oxishark-core/tests/tshark_rules.rs`.
    Anything that looks like a defect in tshark itself (reproducible on the newest 4.6.x) is written up as a draft in `docs/upstream/`: nothing
    is sent to the Wireshark tracker.

@@ -118,6 +118,14 @@ fn source_route_gives_the_last_address_as_destination() {
     for c in [Compat::V42, Compat::V46] {
         assert_eq!(all(&run(&d, c), "ip.dst"), ["192.0.2.9"]);
     }
+    // The header ends beyond the captured bytes: 4.0 and 4.2 give up on the destination, 4.4 and
+    // 4.6 still read it.
+    let mut cut = eth([8, 0], &ipv4(17, &opts, &[]));
+    cut.pop();
+    assert_eq!(all(&run(&cut, Compat::V42), "ip.dst"), Vec::<&str>::new());
+    for c in [Compat::V44, Compat::V46Early, Compat::V46] {
+        assert_eq!(all(&run(&cut, c), "ip.dst"), ["192.0.2.9"], "{c:?}");
+    }
     // A pointer that is not a multiple of four is no route: the header address stays.
     let opts = [131, 7, 5, 192, 0, 2, 9, 0];
     let d = eth([8, 0], &ipv4(17, &opts, &udp(1, 2, 8, &[])));
@@ -176,6 +184,7 @@ fn ipv6_fragment_header_hides_the_upper_layer_unless_it_is_the_whole_datagram() 
 fn short_tcp_headers_depend_on_the_tshark_release() {
     let d = eth([8, 0], &ipv4(6, &[], &tcp(5, 14)));
     assert_eq!(run(&d, Compat::V42).get("tcp.seq_raw"), None);
+    assert_eq!(run(&d, Compat::V44).get("tcp.seq_raw"), None);
     assert_eq!(run(&d, Compat::V46).get("tcp.seq_raw"), Some("5"));
     // 16 bytes: both get as far as the window.
     let d = eth([8, 0], &ipv4(6, &[], &tcp(5, 16)));
@@ -206,6 +215,7 @@ fn an_error_quoted_inside_an_error_is_followed_only_by_older_releases() {
     }
     let d = eth([8, 0], &ipv4(1, &[], &body));
     assert_eq!(all(&run(&d, Compat::V42), "ip.proto").len(), 4);
+    assert_eq!(all(&run(&d, Compat::V44), "ip.proto").len(), 4);
     assert_eq!(all(&run(&d, Compat::V46Early), "ip.proto").len(), 4);
     assert_eq!(all(&run(&d, Compat::V46), "ip.proto").len(), 2);
 }
@@ -254,7 +264,27 @@ fn the_lower_port_picks_the_dissector_first() {
         run(&dns_datagram(1500, 5355, 0x0100, 1, q), Compat::V46).get("dns.id"),
         Some("0x1234")
     );
-    // 853 belongs to a dissector only on 4.2.
+    // 4.4.19 differs from both: 853 and 5678 (4.2) stay claimed, 3702, 8472 and 30511 (4.6) are
+    // claimed, while 21105/21106 (4.2 only) and 502, 2002 and the other 4.6 ports are DNS.
+    for (port, dns) in [
+        (853, false),
+        (5678, false),
+        (3702, false),
+        (8472, false),
+        (30511, false),
+        (21105, true),
+        (502, true),
+        (4059, true),
+    ] {
+        assert_eq!(
+            run(&dns_datagram(40000, port, 0x0100, 1, q), Compat::V44)
+                .get("dns.id")
+                .is_some(),
+            dns,
+            "port {port}"
+        );
+    }
+    // 853 belongs to a dissector on 4.2 and 4.4 only.
     assert_eq!(
         run(&dns_datagram(40000, 853, 0x0100, 1, q), Compat::V42).get("dns.id"),
         None
@@ -335,6 +365,22 @@ fn dns_record_without_data_reads_nothing() {
     assert_eq!(run(&d, Compat::V46).get("dns.a"), None);
 }
 
+#[test]
+fn dns_record_longer_than_the_capture_is_read_from_4_4() {
+    // An A record claims 1379 data bytes and has four: 4.0 and 4.2 throw and drop the record,
+    // 4.4 and later read the address.
+    let mut m = vec![0x12, 0x34, 0x81, 0x80, 0, 0, 0, 1, 0, 0, 0, 0];
+    m.extend(b"\x00\x00\x01\x00\x01\x00\x00\x00\x3c\x05\x63\x01\x02\x03\x04");
+    let d = eth(
+        [8, 0],
+        &ipv4(17, &[], &udp(53, 4000, 8 + m.len() as u16, &m)),
+    );
+    assert_eq!(run(&d, Compat::V42).get("dns.a"), None);
+    for c in [Compat::V44, Compat::V46Early, Compat::V46] {
+        assert_eq!(run(&d, c).get("dns.a"), Some("1.2.3.4"), "{c:?}");
+    }
+}
+
 fn tcp_with_options(options: &[u8]) -> Vec<u8> {
     let hl = 20 + options.len();
     let mut seg = tcp((hl / 4) as u8, hl);
@@ -383,8 +429,23 @@ fn some_tcp_options_throw_only_on_some_releases() {
 #[test]
 fn versions_map_to_profiles() {
     assert_eq!(Compat::parse("4.2.2"), Some(Compat::V42));
+    assert_eq!(Compat::parse("4.0.17"), Some(Compat::V42));
+    assert_eq!(Compat::parse("4.2"), Some(Compat::V42));
+    assert_eq!(Compat::parse("4.4"), Some(Compat::V44));
+    assert_eq!(Compat::parse("4.4.19"), Some(Compat::V44));
     assert_eq!(Compat::parse("4.6.4"), Some(Compat::V46Early));
     assert_eq!(Compat::parse("4.6.10"), Some(Compat::V46));
     assert_eq!(Compat::parse("4.6"), Some(Compat::V46));
     assert_eq!(Compat::parse("abc"), None);
+}
+
+#[test]
+fn the_4_4_profile_has_the_4_6_command_line_and_the_4_2_dissection() {
+    assert!(Compat::V42.legacy_cli());
+    assert!(!Compat::V44.legacy_cli());
+    assert!(!Compat::V46.legacy_cli());
+    assert_eq!(Compat::V42.truncated_exit_code(), 2);
+    assert_eq!(Compat::V44.truncated_exit_code(), 2);
+    assert_eq!(Compat::V46Early.truncated_exit_code(), 14);
+    assert_eq!(Compat::V46.truncated_exit_code(), 14);
 }

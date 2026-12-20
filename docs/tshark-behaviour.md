@@ -3,10 +3,15 @@
 ## Version policy
 
 oxishark copies the **released** tshark, not a future one. Differences between releases are captured by the
-`Compat` profile (`crates/oxishark-core/src/dissect.rs`): `V42` imitates 4.2.2, `V46Early` (4.6.0-4.6.9, in
+`Compat` profile (`crates/oxishark-core/src/dissect.rs`): `V42` imitates 4.0.x and 4.2.x (4.2.2 locally), `V44` 4.4.x (4.4.19, Debian 13), `V46Early` (4.6.0-4.6.9, in
 Ubuntu 26.04 and therefore 4.6.4 in CI) and `V46` (4.6.10 and newer, the default). The CLI reads the profile from the variable
-`OXISHARK_COMPAT` (`4.2`, `4.6.4`, `4.6.10`; a bare `4.6` means the newest), and the oracle sets it itself from the full version string of
-`tshark -v`. `V46Early` differs from `V46` in exactly two rules: an error inside an error and TCP option 21 (4.6.10
+`OXISHARK_COMPAT` (`4.2`, `4.4.19`, `4.6.4`, `4.6.10`; a bare `4.6` means the newest), and the oracle sets it itself from the full version string of
+`tshark -v`. `V44` is a mix, measured rule by rule with 4.4.19. It dissects like 4.2 for TCP shorter than 16 bytes, an error inside an error and
+TCP option 21; like 4.6 for `ip.dst` with truncated options and a DNS record running past the capture; and it has its own set of
+UDP ports (853, 3702, 5678, 8472, 30511). Its command line is that of 4.6 (`field#N`, blanks and empty names in `-e`, escaping in
+`-T fields`), but a truncated capture still exits with 2, not 14.
+The boundaries are known only at the versions that were run (4.0.17, 4.2.2, 4.2.6, 4.4.19, 4.6.x); `Compat::parse` maps 4.3 to 4.5 to `V44`.
+`V46Early` differs from `V46` in exactly two rules: an error inside an error and TCP option 21 (4.6.10
 fixed both, see below). So the thresholds in `make oracle` are the same for both versions: on each,
 oxishark is compared with the tshark it imitates. The default version is 4.6, because 4.6 is what CI and
 current distributions have. Each version difference is recorded below with a **[4.2]** / **[4.6]** mark;
@@ -67,7 +72,7 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
   - Dissector selection (`udp_app`): first the **lower** port, then the higher, then heuristics. 53, 5353, 5355 are DNS, 1900 is HTTP (SSDP).
     A port owned by another dissector (`crates/oxishark-core/src/ports.rs`, about 190 ports) stops the search: a DNS-like
     datagram there is not DNS. The table was obtained by scanning all 65535 ports (`tools/oracle/scan_ports.py`, with a query and a response, as
-    destination and source port) on 4.2.2 and 4.6.10. Version-dependent: **[4.2]** 853, 5678, 21105, 21106; **[4.6]** 502, 2002, 2003, 3702,
+    destination and source port) on 4.2.2, 4.4.19 and 4.6.10. Version-dependent: **[4.2]** 853, 5678, 21105, 21106; **[4.4]** 853, 3702, 5678, 8472, 30511; **[4.6]** 502, 2002, 2003, 3702,
     4059, 6277, 7010, 7943, 8472, 30511. Dependent on direction, type or length: 1755 (destination or response), 1985 and 2029 (destination
     only), 8755 (source only), 6543 (length 32, 52, 56, 64), 17224 and 17225 (length from 40). Port 5000 also claims something
     on very short data (4 bytes): not modeled.
@@ -93,7 +98,7 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
   - A record with `RDLENGTH`=0 is not dissected at all (no `dns.a` either). `A`/IN reads 4 bytes at the data offset, whatever the length is.
     `TXT`: the strings must add up exactly to `RDLENGTH`, otherwise parsing continues until an exception (fixed in master). Types that the
     dissector lacks, "default": read `RDLENGTH` bytes, an exception if they are not there.
-  - **[4.2]** a record whose name+10+`RDLENGTH` runs past the captured data throws an exception (no `dns.a` either); **[4.6]** truncates
+  - **[4.0-4.2]** a record whose name+10+`RDLENGTH` runs past the captured data throws an exception (no `dns.a` either); **[4.4, 4.6]** truncates
     the subtree and decides by type.
   - An empty value (`Host:` with no value) is a value: an empty slot remains between aggregators (`a,,b`).
 - **IPv4 options and `ip.dst`** (`ipv4_dst` in `dissect.rs`, found by fuzzing 24000 frames against both versions):
@@ -105,7 +110,7 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     everything above IP; fields already added remain. Minimum lengths: RR(7), SEC(130), ESEC(133), QS(25) = 3; TS(68), SID(136),
     MTUP(11), MTUR(12), RA(148) = 4; CIPSO(134) = 6; TR(82) = 12; QS with function 0 or 8 = 8. An option running past the captured bytes
     is also an exception for these types. A wrong length (less than 2, beyond the header) silently ends the pass.
-  - **[4.2]** options are parsed only if the whole header is captured; **[4.6]** based on what is captured.
+  - **[4.0-4.2]** options are parsed only if the whole header is captured; **[4.4, 4.6]** based on what is captured.
 - **DNS** (`dns.*`): UDP on ports 53, 5353 (mDNS), 5355 (LLMNR) and TCP on 53 and 5353 is dissected. On any other
   UDP port tshark also tries a heuristic (it dissects DNS if the header looks right: opcode 0; query: one question and no
   answers/authority; response: one question, or zero questions and at least one answer), but not on ports taken by other
@@ -192,7 +197,7 @@ Comparison runs against whichever tshark is in `PATH` (4.2.2 locally, 4.6.4 in C
 Differences of 4.6 from 4.2.2 that we replicate (marked **[4.2]**/**[4.6]** in the rules above):
 TCP shorter than 16 bytes; an error inside an error (up to 4.6.10 inclusive); IPv4 options with a truncated header; TCP option 21 (up to 4.6.10); a DNS record with a data length beyond the
 capture limit; ports 853, 5678, 21105, 21106 / 502, 2002, 2003, 3702, 4059, 6277, 7010, 7943, 8472, 30511 in the UDP dissectors;
-in `-T fields`: exit code 14 instead of 2 on a truncated file, value escaping, field names (below). 4.6's `-T fields` also
+in `-T fields`: exit code 14 instead of 2 on a truncated file (4.4.19 still gives 2), value escaping and field names (below; these two are already in 4.4.19). 4.6's `-T fields` also
 doubles the backslash: the oracle (`tools/oracle/tshark_table.py`) normalizes this to the 4.2 form when comparing the table, while in the flag
 check our output must match byte for byte.
 
@@ -219,19 +224,19 @@ oxishark imitates the chosen version.
   `-c` stops reading before a damaged tail: on a truncated file `-c 1` gives exit code 0.
 - **`-q` with `-T fields` disables nothing** (in 4.2.2 the rows are still printed). Without `-T`, `-q` is silent.
   `-n` has no effect on `-T fields`. The clusters `-nq`, `-c1`, `-Tfields`, `-eip.src` are parsed like getopt.
-- **A field tshark does not know** (including `IP.SRC`, `a,b`; **[4.2]** also `ip.src `, `ip.src#1`, an empty name): exit code 1 and
-  `Some fields aren't valid`. **[4.6]** tolerates spaces around the name, an empty name (an empty column) and `name#N` (the Nth protocol layer, counting from 1: the IP quoted in an ICMP error is layer 2; all values of the layer go through the aggregator,
+- **A field tshark does not know** (including `IP.SRC`, `a,b`; **[4.0-4.2]** also `ip.src `, `ip.src#1`, an empty name): exit code 1 and
+  `Some fields aren't valid`. **[4.4, 4.6]** tolerate spaces around the name, an empty name (an empty column) and `name#N` (the Nth protocol layer, counting from 1: the IP quoted in an ICMP error is layer 2; all values of the layer go through the aggregator,
   `#0` is empty, N up to 2147483647, no spaces or sign); `#1`, `name#`, `name#1#2`, `name#-1` are errors. `-e` without `-T fields` and `-T fields` without `-e`: exit code 1. An unknown `-T`: exit code 1;
   `-T Fields` too (case matters). A positional argument is a filter, an error with code 4 (ours is 2: not supported).
 - **Read exit codes:** the file is missing, is a directory, or the format is unrecognized or truncated inside
-  the file header: **3**. A file cut off mid-record: the frames before the cut are printed, exit code **2** **[4.2]** or **14** **[4.6]**.
+  the file header: **3**. A file cut off mid-record: the frames before the cut are printed, exit code **2** **[4.0-4.4]** or **14** **[4.6]**.
   Only a pcap header (24 bytes): exit code 0, the header (if requested) is printed. Empty stdin: exit code 0, the header and BOM are present.
 - **Known oxishark differences:** a field we cannot handle but tshark knows is an error for us too
   (not an empty column): a silently empty column would distort the comparison. Our error message
   texts are our own; the exit code and stdout match. Without `-T` (text output) it is still exit code 2, "not supported".
-- **[4.6] Value escaping in `-T fields`:** the backslash is doubled; with `quote=d` the quote is doubled (`""`), with `quote=s`
+- **[4.4, 4.6] Value escaping in `-T fields`:** the backslash is doubled; with `quote=d` the quote is doubled (`""`), with `quote=s`
   `'` is doubled; without quotes a `\` is placed before the separator in a value (`a\,b`, and an aggregator equal to the separator is also escaped).
-  **[4.2]** escapes nothing.
+  **[4.0-4.2]** escapes nothing.
 - **An empty field value** (`Host:` with no value) in a list of values gives an empty slot (`a,,b`), it is not skipped.
 
 ## Comparison with several versions (4.0.17, 4.2.2, 4.2.6, 4.4.19, 4.6.10)
@@ -240,8 +245,9 @@ Report: [tshark-versions.md](tshark-versions.md) (generated by `make oracle-vers
 and we differ (`we-differ`) it is our bug; there are no such cells at the moment. Disputed places, where the versions
 disagree among themselves and are not worth chasing: `tcp.*` on frames shorter than 16 bytes, `dns.*`, `ip.dst`,
 `ip.version`/`ip.hdr_len` in corner cases (4.6.10 against the rest), `http.*` in non-standard requests (only 4.0.17
-dissects them). For flags 4.4.19 behaves like 4.6 (`field#N` name syntax, escaping in `-T fields`), while
-`OXISHARK_COMPAT=4.4` selects the 4.2 profile: about 9% of runs differ from 4.4.19.
+dissects them). 4.4.19 is a mix (issue #68): in flags it behaves like 4.6 (`field#N` name syntax, blanks and empty names, escaping in
+`-T fields`), but it dissects like 4.2 and exits with 2 on a truncated file. This is the `V44` profile; before it,
+`OXISHARK_COMPAT=4.4` selected the 4.2 profile and about 9% of the flag runs differed from 4.4.19.
 
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 

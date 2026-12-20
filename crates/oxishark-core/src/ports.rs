@@ -4,7 +4,7 @@
 //! heuristic dissectors (DNS among them). A port that has its own dissector claims even a datagram
 //! that looks like DNS, so DNS must not be reported there. The list was found by scanning all
 //! 65535 ports with DNS-shaped datagrams (queries and responses, once as destination and once as
-//! source port, each datagram in a conversation of its own) on tshark 4.2.2 and 4.6.10; ports
+//! source port, each datagram in a conversation of its own) on tshark 4.2.2, 4.4.19 and 4.6.10; ports
 //! 53, 5353 and 5355 are DNS itself and are not in it. `tools/oracle/scan_ports.py` redoes it.
 
 use crate::dissect::Compat;
@@ -28,6 +28,9 @@ const CLAIMED: &[u16] = &[
 /// Claimed by 4.2 only.
 const CLAIMED_42: &[u16] = &[853, 5678, 21105, 21106];
 
+/// Claimed by 4.4 only (4.4.19): three of 4.6's new ports, and two of 4.2's.
+const CLAIMED_44: &[u16] = &[853, 3702, 5678, 8472, 30511];
+
 /// Claimed by 4.6 only.
 const CLAIMED_46: &[u16] = &[502, 2002, 2003, 3702, 4059, 6277, 7010, 7943, 8472, 30511];
 
@@ -37,6 +40,7 @@ pub(crate) fn claimed(port: u16, dst: bool, response: bool, len: usize, compat: 
     CLAIMED.binary_search(&port).is_ok()
         || match compat {
             Compat::V42 => CLAIMED_42.binary_search(&port).is_ok(),
+            Compat::V44 => CLAIMED_44.binary_search(&port).is_ok(),
             Compat::V46 | Compat::V46Early => CLAIMED_46.binary_search(&port).is_ok(),
         }
         // A few ports depend on the direction, on the kind of message or on its length.
