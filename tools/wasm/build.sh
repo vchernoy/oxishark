@@ -24,5 +24,6 @@ wasm-bindgen --target web --no-typescript --out-dir web/pkg \
 ls -l web/pkg web/examples
 npm ci --prefix tools/wasm --no-audit --no-fund --ignore-scripts
 node tools/wasm/bundle.mjs
+node tools/wasm/docs.mjs
 printf '# %s\n# %s\n# node %s\n' "$(rustc --version)" "$(wasm-bindgen --version)" "$(node --version)" > web/pkg/build.txt
 python3 tools/wasm/stamp.py web

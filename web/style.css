@@ -70,3 +70,16 @@ main { padding: 8px 16px; flex: 1 1 auto; min-height: 240px; display: flex; }
 #filter-help ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 370px), 1fr)); gap: 4px; list-style: none; padding: 0; }
 #filter-help button, #filter-msg button { font-family: monospace; cursor: pointer; margin-right: 4px; }
 body:has(#filter:disabled) #filter-help ul { display: none; }
+
+.r { cursor: pointer; }
+.r.selected { outline: 2px solid currentColor; outline-offset: -2px; }
+#details { flex: 0 0 min(38%, 480px); overflow: auto; padding-left: 12px; font-size: 13px; }
+#details-title { margin-left: 8px; }
+#fields summary { background: #eef2fa; font-weight: bold; cursor: pointer; padding: 4px; }
+#fields button { margin: 2px 8px 2px 0; cursor: pointer; font-family: monospace; }
+#fields code { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 740px) {
+  main { flex-direction: column; }
+  #grid { min-height: 0; }
+  #details { flex-basis: 45%; padding: 6px 0 0; }
+}

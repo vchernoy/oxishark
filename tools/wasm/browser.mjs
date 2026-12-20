@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -18,6 +18,7 @@ import { patchWorker } from "./patch-worker.mjs";
 import { serve } from "./serve.mjs";
 import { checkExports } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
+import { checkDetails } from "./details.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const require = createRequire(import.meta.url);
@@ -472,6 +473,21 @@ async function checkStorage(browser, base, file) {
   await p.goto(`http://127.0.0.1:${srv.address().port}/`);
   await p.click('button[data-example="varied.pcap"]');
   await p.waitForFunction(() => /frames parsed|error/.test(document.getElementById("status").textContent), null, { timeout: 30000 });
+  const guide = await browser.newPage();
+  const docsBase = new URL("docs/", p.url());
+  const policy = await p.locator("meta[http-equiv]").getAttribute("content");
+  guide.on("request", req => {
+    if (new URL(req.url()).origin !== docsBase.origin) fail("external documentation request", req.url());
+  });
+  guide.on("console", msg => { if (msg.type() === "error") fail("docs console error", msg.text()); });
+  for (const file of readdirSync(join(stamped, "docs")).filter(name => name.endsWith(".html"))) {
+    const response = await guide.goto(new URL(file, docsBase).href);
+    if (!response.ok() || await guide.locator("meta[http-equiv]").getAttribute("content") !== policy ||
+        !(await guide.locator("link[rel=stylesheet]").getAttribute("href")).endsWith("?v=0123456789ab")) {
+      fail("invalid deployed documentation", file);
+    }
+  }
+  await guide.close();
   const stampedMode = (await storageInfo(p)).mode;
   // sw.js must keep its stable registration URL to discover new versions.
   const unstamped = urls.filter((u) => !u.endsWith("/sw.js") && /\.(js|css|wasm|pcap)(\?|$)/.test(u) && !u.includes("?v=0123456789ab"));
@@ -568,6 +584,7 @@ try {
       await page.click(c.button);
       await page.waitForSelector("#rows .TCP");
     }
+    if (examples) await checkDetails(page, cli, c.file, tsv, setFilter);
     await checkTable(page, c, tsv);
     await checkFilters(page, c, tsv);
     if (c.name === "varied") await checkExports(page, cli, c.file, tsv, setFilter);
