@@ -1259,7 +1259,12 @@ fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: boo
     // tshark before 4.6.10 also unpacks an error quoted inside an error (`4|4|3`, to any depth); later
     // releases stop after one level and shows the rest as data.
     if carries_packet && !quoted && !f.5.disabled && d.len() >= 8 {
-        f.5.io_skipped = quote_cut_short(&d[8..], reported.map(|r| r.saturating_sub(8)), v6, kind);
+        f.5.io_skipped = quote_cut_short(
+            d.get(8..).unwrap_or_default(),
+            reported.map(|r| r.saturating_sub(8)),
+            v6,
+            kind,
+        );
     }
     if carries_packet && (!quoted || f.compat().follows_nested_errors()) {
         if let Some(inner) = d.get(8..).filter(|i| !i.is_empty()) {
@@ -1280,10 +1285,10 @@ fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: boo
 /// Whether the capture ended inside the packet an ICMP error quotes, in a place where tshark's
 /// dissection of the quote fails, so that the frame never reaches the `io,stat` tap. Observed: an
 /// error cut by the snap length is lost from the moment the quote starts until the whole frame is
-/// there (for an IPv4 or IPv6 packet quoted in ICMP, an IPv6 one in ICMPv6; any other version
+/// there (for an IPv4 or IPv6 packet quoted in ICMP, an IPv6 one in `ICMPv6`; any other version
 /// nibble is fine), except that a quote whose inner IP header is complete and carries a protocol tshark has
 /// no dissector for (here: 147 and above) is fine. A frame that is short on the wire counts,
-/// except an ICMPv6 error or an ICMP redirect with no quote at all.
+/// except an `ICMPv6` error or an ICMP redirect with no quote at all.
 fn quote_cut_short(quote: &[u8], reported: Option<usize>, v6: bool, kind: Option<u8>) -> bool {
     let Some(reported) = reported else {
         return false;
@@ -1313,9 +1318,8 @@ fn quote_needed_v6(quote: &[u8]) -> Option<usize> {
     let mut at = 40;
     let mut next = *quote.get(6)?;
     while matches!(next, 0 | 43 | 60) {
-        let h = quote.get(at..at + 2)?;
-        next = h[0];
-        at += (usize::from(h[1]) + 1) * 8;
+        next = *quote.get(at)?;
+        at += (usize::from(*quote.get(at + 1)?) + 1) * 8;
     }
     if next == 44 {
         next = *quote.get(at)?;

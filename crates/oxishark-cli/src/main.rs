@@ -214,6 +214,61 @@ fn write_packet(out: &mut impl Write, row: &[u8], flush: bool) -> Sink {
     }
 }
 
+/// The `-z` statistics with the display filters of their columns.
+type Tables = Vec<(Stat, Vec<Option<oxishark_filter::Filter>>)>;
+
+fn compile_stats(o: &Options) -> Result<Tables, ExitCode> {
+    let mut tables = Vec::with_capacity(o.stats.len());
+    for spec in &o.stats {
+        match spec {
+            args::StatArg::Table(spec) => tables.push((
+                Stat::Table(oxishark_core::stats::Table::new(spec.clone())),
+                vec![filter::compile_stat(spec)?],
+            )),
+            args::StatArg::Io(spec) => {
+                let fs = spec
+                    .columns
+                    .iter()
+                    .map(|c| filter::compile_stat_text(c))
+                    .collect::<Result<Vec<_>, _>>()?;
+                tables.push((
+                    Stat::Io(oxishark_core::iostat::IoStat::new(spec.clone())),
+                    fs,
+                ));
+            }
+        }
+    }
+    Ok(tables)
+}
+
+/// Hands one frame to every statistic.
+fn feed(
+    tables: &mut Tables,
+    fr: &oxishark_core::Frame<'_>,
+    dissected: &oxishark_core::Fields,
+    o: &Options,
+    matched: &mut Vec<bool>,
+) {
+    for (stat, fs) in tables {
+        match stat {
+            Stat::Table(table) => {
+                table.frame(fr);
+                if filter::passes(fr, fs.first().and_then(Option::as_ref), dissected, o) {
+                    table.add(fr, dissected);
+                }
+            }
+            Stat::Io(io) => {
+                matched.clear();
+                matched.extend(
+                    fs.iter()
+                        .map(|f| filter::passes(fr, f.as_ref(), dissected, o)),
+                );
+                io.add(fr, matched, !dissected.io_tap_skipped());
+            }
+        }
+    }
+}
+
 /// Streams the capture and prints what `o` asks for, frame by frame. Exit codes follow tshark: 3 if
 /// the file cannot be opened or is not a capture, 2 if it ends in the middle of a record (the
 /// frames before it are still printed; 14 with the 4.6 profile).
@@ -232,31 +287,10 @@ fn run(o: &Options) -> ExitCode {
         Ok(r) => r,
         Err(code) => return code,
     };
-    let mut tables = Vec::with_capacity(o.stats.len());
-    for spec in &o.stats {
-        match spec {
-            args::StatArg::Table(spec) => match filter::compile_stat(spec) {
-                Ok(f) => tables.push((
-                    Stat::Table(oxishark_core::stats::Table::new(spec.clone())),
-                    vec![f],
-                )),
-                Err(code) => return code,
-            },
-            args::StatArg::Io(spec) => {
-                let mut fs = Vec::with_capacity(spec.columns.len());
-                for c in &spec.columns {
-                    match filter::compile_stat_text(c) {
-                        Ok(f) => fs.push(f),
-                        Err(code) => return code,
-                    }
-                }
-                tables.push((
-                    Stat::Io(oxishark_core::iostat::IoStat::new(spec.clone())),
-                    fs,
-                ));
-            }
-        }
-    }
+    let mut tables = match compile_stats(o) {
+        Ok(t) => t,
+        Err(code) => return code,
+    };
     let compat = compat();
     let mut flows = oxishark_core::Flows::new(o.prefs, limits());
     let selectors = output::resolve(o, compat);
@@ -290,29 +324,7 @@ fn run(o: &Options) -> ExitCode {
                         note.apply(&mut dissected);
                     }
                 }
-                for (stat, fs) in &mut tables {
-                    match stat {
-                        Stat::Table(table) => {
-                            table.frame(&fr);
-                            if filter::passes(
-                                &fr,
-                                fs.first().and_then(Option::as_ref),
-                                &dissected,
-                                o,
-                            ) {
-                                table.add(&fr, &dissected);
-                            }
-                        }
-                        Stat::Io(io) => {
-                            matched.clear();
-                            matched.extend(
-                                fs.iter()
-                                    .map(|f| filter::passes(&fr, f.as_ref(), &dissected, o)),
-                            );
-                            io.add(&fr, &matched, !dissected.io_tap_skipped());
-                        }
-                    }
-                }
+                feed(&mut tables, &fr, &dissected, o, &mut matched);
                 if format.is_some() && filter::passes(&fr, display_filter.as_ref(), &dissected, o) {
                     row.clear();
                     if format == Some("fields") {

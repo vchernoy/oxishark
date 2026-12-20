@@ -349,9 +349,9 @@ impl Layout {
         let mut wf = vec![6usize; cols.len()];
         let mut wb = vec![5usize; cols.len()];
         for cells in io.buckets.range(..self.nint).map(|(_, c)| c) {
-            for (i, c) in cells.iter().enumerate() {
-                wf[i] = wf[i].max(digits(c[0]));
-                wb[i] = wb[i].max(digits(c[1]));
+            for ((c, f), b) in cells.iter().zip(&mut wf).zip(&mut wb) {
+                *f = (*f).max(digits(c[0]));
+                *b = (*b).max(digits(c[1]));
             }
         }
         let body: usize = wf.iter().zip(&wb).map(|(f, b)| f + b + 6).sum();
@@ -433,14 +433,14 @@ impl Layout {
         for i in 0..self.nint {
             let mut line = self.label_cell(i);
             let cells = io.buckets.get(&i).unwrap_or(&empty);
-            for (k, c) in cells.iter().enumerate() {
+            for ((c, f), b) in cells.iter().zip(&wf).zip(&wb) {
                 let _ = write!(
                     line,
                     "{:>fw$} |{:>bw$} |",
                     c[0],
                     c[1],
-                    fw = wf[k] + 1,
-                    bw = wb[k] + 1
+                    fw = f + 1,
+                    bw = b + 1
                 );
             }
             let _ = writeln!(s, "{line}{pad_tail}");
@@ -541,9 +541,7 @@ fn wrap(text: &str, max: usize) -> Vec<String> {
         let cut: usize = rest.char_indices().nth(max).map_or(rest.len(), |(i, _)| i);
         let head = rest.get(..cut).unwrap_or(rest);
         let split = match head.rfind(' ') {
-            Some(sp) if rest.get(cut..).is_some_and(|t| !t.starts_with(' ')) || sp + 1 <= cut => {
-                sp + 1
-            }
+            Some(sp) if rest.get(cut..).is_some_and(|t| !t.starts_with(' ')) || sp < cut => sp + 1,
             _ => cut,
         };
         let (a, b) = rest.split_at(split);
