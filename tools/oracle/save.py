@@ -40,6 +40,16 @@ def check():
     # Feed tshark via stdin as in tshark_table.py (Ubuntu AppArmor).
     data = source.read_bytes()
     env = tshark_table.our_env()
+    # Ethernet with a declared four-byte FCS. Compare all record bytes as
+    # well as the generated link type and interface options.
+    sample = (ROOT / "corpus/loopback/dns_loopback.pcap").read_bytes()
+    declared = sample[:20] + (0x24000001).to_bytes(4, "little") + sample[24:]
+    for fmt in ("pcap", "nsecpcap", "pcapng"):
+        flags = ["-r", "-", "-F", fmt, "-w", "-"]
+        expected = subprocess.check_output(["tshark", *flags], input=declared)
+        actual = subprocess.check_output([CLI, *flags], input=declared, env=env)
+        if deterministic(actual, fmt) != deterministic(expected, fmt):
+            raise SystemExit(f"FCS input conversion differs for {fmt}")
     with tempfile.TemporaryDirectory() as tmp:
         for fmt in ["pcap", "nsecpcap", "pcapng"]:
             for expr in ["udp", "frame.number == 0"]:
