@@ -165,7 +165,16 @@ pub struct Fields(
     /// Whether the HTTP in this payload hands the conversation to another protocol.
     pub(crate) crate::http::Switch,
     FieldPlan,
+    HeaderPresence,
 );
+
+/// Protocols which can match a bare filter without any output fields.
+#[derive(Debug, Clone, Default)]
+struct HeaderPresence {
+    arp: bool,
+    ipv6: bool,
+    icmpv6: bool,
+}
 
 /// A packet queued for the IP taps. `error`: it is the copy quoted in an ICMP error, which the
 /// tables note (and so create a row for) but do not count.
@@ -199,6 +208,17 @@ pub(crate) struct Taps {
 }
 
 impl Fields {
+    /// Additional protocol matches when a header produces no named fields.
+    #[must_use]
+    pub fn fieldless_protocol(&self, name: &str) -> bool {
+        match name {
+            "arp" => self.9.arp,
+            "ipv6" => self.9.ipv6,
+            "icmpv6" => self.9.icmpv6,
+            _ => false,
+        }
+    }
+
     /// Restore HTTP control characters before JSON serialization. Call after filtering.
     /// A literal backslash followed by a letter must stay distinct from a control character.
     #[must_use]
@@ -233,6 +253,7 @@ impl Fields {
             Vec::new(),
             crate::http::Switch::default(),
             FieldPlan::default(),
+            HeaderPresence::default(),
         )
     }
     pub(crate) fn segment(&self) -> Option<&TcpSeg> {
@@ -739,6 +760,8 @@ fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields)
 }
 
 fn arp(d: &[u8], f: &mut Fields) {
+    // The hardware type suffices for -Y arp. Our first column is the opcode.
+    f.9.arp |= (2..8).contains(&d.len());
     if let Some(v) = be16(d, 6) {
         f.set("arp.opcode", v);
     }
@@ -1126,6 +1149,7 @@ fn ipv6_layer<'a>(
     quoted: bool,
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
+    f.9.ipv6 |= d.is_empty();
     let b0 = byte(d, 0)?;
     f.set("ipv6.version", b0 >> 4);
     f.set("ip.version", b0 >> 4); // tshark also sets this generated field for IPv6
@@ -1196,7 +1220,19 @@ fn ipv6_layer<'a>(
             f,
         ),
         17 => udp(payload, reported, (true, quoted), f),
-        58 => icmp(payload, reported, quoted, f, true),
+        58 => {
+            // A complete header can select ICMPv6 before even the type
+            // byte arrives. Limit extension handling to the observed case
+            // of one destination header filled with a single PadN option.
+            if payload.is_empty() && off == end {
+                let padded = nxt == Some(60)
+                    && byte(d, 40) == Some(58)
+                    && byte(d, 42) == Some(1)
+                    && byte(d, 43).is_some_and(|n| usize::from(n) + 4 == ext);
+                f.9.icmpv6 |= ext == 0 || padded;
+            }
+            icmp(payload, reported, quoted, f, true);
+        }
         _ => {}
     }
     None
