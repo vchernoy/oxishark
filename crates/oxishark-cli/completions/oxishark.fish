@@ -10,6 +10,7 @@ complete -c oxishark -n 'test (count (commandline -opc)) -eq 2; and contains -- 
 complete -c oxishark -s r -r -F
 complete -c oxishark -s Y -x -a '(__oxishark_filter)'
 complete -c oxishark -s e -x -a '(oxishark --list-output-fields)'
+complete -c oxishark -s g
 complete -c oxishark -s P
 complete -c oxishark -s w -r -F
 complete -c oxishark -s F -x -a 'pcapng pcap nsecpcap'

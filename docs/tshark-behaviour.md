@@ -974,3 +974,11 @@ prints just the two frame numbers (hex 31 0a 32 0a), with or without
 `-P`. A named capture destination suppresses both preamble elements while
 retaining the matching field rows. OxiShark reserves binary stdout for
 capture-only use.
+
+## Offline file permissions (#59)
+
+On Linux with 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, running
+`tshark -n -r corpus/synthetic/arp_icmp.pcap -w NEW` with and without
+`-g` created identical permission modes for fresh paths. Umasks 000,
+022 and 077 produced 0666, 0644 and 0600 respectively. OxiShark keeps
+its existing 0600 ceiling. This check covers offline input only.
