@@ -51,6 +51,10 @@ The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 
 ## Comparison results against tshark
 
+[Field coverage, non-empty cells and exact rows by corpus and tshark release](docs/tshark-versions.md#compatibility-counts)
+show the counts behind each percentage. The raw CLI comparisons retain generated values
+and escaping differences that the normalized table comparison below omits.
+
 oxishark imitates the chosen tshark version (the `Compat` profile, the variable `OXISHARK_COMPAT=4.2|4.4.19|4.6.4|4.6.10`, which the oracle sets
 from `tshark -v`), so the agreement is the same on both versions:
 

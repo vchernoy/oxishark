@@ -38,6 +38,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(__file__))
 import compare
 import flags
+import metrics
 import tshark_table
 from fields import KEY, PROTOCOLS, TSHARK_OPTS_STAGE0
 
@@ -411,6 +412,7 @@ def render(meta, info, cells, cell_ex, cell_pairs, fl, fl_ex, fl_pairs):
         "agree and we differ is most likely our bug; a cell on which the versions disagree "
         "among themselves is disputed, and chasing it is pointless.",
         "",
+        *([meta["compatibility"], ""] if "compatibility" in meta else []),
         "## Versions",
         "",
         "| version | source | build |",
@@ -505,13 +507,26 @@ def render(meta, info, cells, cell_ex, cell_pairs, fl, fl_ex, fl_pairs):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("--dir", default=f"{ROOT}/target/tshark-versions")
+    ap.add_argument(
+        "--dir", default=os.getenv("TSHARK_VERSIONS_DIR", f"{ROOT}/target/tshark-versions")
+    )
     ap.add_argument("--json", default=f"{ROOT}/target/oracle/versions.json")
     ap.add_argument("--md", default=None, help="write the markdown report here (docs/...)")
     ap.add_argument("--corpus", nargs="*", default=CORPORA)
     ap.add_argument("--from-json", help="render --md from an earlier --json instead of running")
     ap.add_argument("--min-versions", type=int, default=3)
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--metrics-only", action="store_true", help="refresh only the counts")
+    mode.add_argument(
+        "--check-metrics", action="store_true", help="check the counts with system tshark"
+    )
     a = ap.parse_args()
+    if a.check_metrics:
+        metrics.check_live(Version(tshark_table.version(), "tshark"))
+        return
+    if a.metrics_only:
+        metrics.refresh(discover(a.dir), a.corpus)
+        return
     if a.from_json:
         d = json.loads(Path(a.from_json).read_text())
         names = [*d["versions"], "oxishark"]
@@ -543,6 +558,7 @@ def main():
     fl, fl_ex, fl_pairs = collect_flags(versions, corpora)
     info = tshark_info(versions)
     meta = {"corpora": corpora, "files": sum(v["files"] for v in cells["per_corpus"].values())}
+    meta["compatibility"] = metrics.section(metrics.collect(versions, corpora))
     Path(a.json).parent.mkdir(parents=True, exist_ok=True)
     Path(a.json).write_text(
         json.dumps(
