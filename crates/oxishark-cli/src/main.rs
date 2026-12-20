@@ -13,6 +13,7 @@ mod output;
 mod raw;
 mod reports;
 mod save;
+mod summary;
 
 use args::{Command, Options};
 use oxishark_core::{CaptureReader, OpenError};
@@ -27,6 +28,7 @@ const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>...
        oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd] [-S <separator>]\n\
        oxishark -G dissector-tables|decodes\n\
        oxishark --completions bash|zsh|fish\n\
+       oxishark summary <file|->   (JSON capture overview)\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 
 /// The tshark release to imitate where releases differ: `OXISHARK_COMPAT=4.2`, `=4.4` or `=4.6` (the
@@ -479,6 +481,9 @@ fn main() -> ExitCode {
         return code;
     }
     if let [cmd, path, rest @ ..] = argv.as_slice() {
+        if cmd == "summary" && rest.is_empty() {
+            return summary::run(path);
+        }
         if cmd == "table" {
             // `oxishark table <file> [-o pref:value]...`
             let mut prefs = oxishark_core::Prefs::default();

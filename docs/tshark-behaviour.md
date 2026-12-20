@@ -531,6 +531,15 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
 - Not done: `COUNT/SUM/MIN/MAX/AVG/LOAD(field)` columns, integer intervals written with a dot on 4.2.2 (`1.0`, `1.` print
   `1.000000` there), durations of 100000 s and more with fractional intervals.
 
+## Capture overview (#27)
+
+`capinfos -T -r -c -d -u -a -e -S corpus/loopback/http_keepalive.pcap`
+on 4.6.10 reports 24 packets, 2172 bytes and 0.001947 seconds. The
+summary comparison in `tools/oracle/summary.py` independently reconstructs
+the totals, TCP streams and event references from TShark fields. Across
+the five example captures, the seven selected analysis flags occur six
+times in 4.0.17, 4.2.2, 4.2.6 and 4.4.19, and seven times in 4.6.10.
+
 ## Corpus limitations
 
 The hand-made corpus: 20 files, plus random sets (`gen_random.py`) and edge cases (`gen_edge.py`, part of it committed as

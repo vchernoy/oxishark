@@ -21,7 +21,7 @@ fn date(seconds: u64, offset: i32) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-fn string(out: &mut Vec<u8>, text: &str) {
+pub(crate) fn string(out: &mut Vec<u8>, text: &str) {
     out.push(b'"');
     for b in text.bytes() {
         match b {
