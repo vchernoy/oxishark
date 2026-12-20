@@ -7,6 +7,7 @@
 mod args;
 mod completion;
 mod filter;
+mod hex;
 mod json;
 mod output;
 mod raw;
@@ -23,6 +24,7 @@ const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>...
        oxishark -G fields|protocols|ftypes\n\
        oxishark -r <pcap|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap] -w <new-file|->\n\
        oxishark -r <ethernet.pcap> -T jsonraw -j frame [-Y <filter>]\n\
+       oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii] [-S <separator>]\n\
        oxishark --completions bash|zsh|fish\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 
@@ -183,6 +185,10 @@ fn cli_reader(path: &str) -> Result<CaptureReader<Box<dyn Read>>, ExitCode> {
     }
 }
 
+fn needs_flows(o: &Options) -> bool {
+    !o.stats.is_empty() || o.fields.iter().any(|f| oxishark_core::depends_on_flows(f))
+}
+
 fn field_plan(
     format: Option<&str>,
     use_flows: bool,
@@ -250,10 +256,19 @@ fn run(o: &Options) -> ExitCode {
     };
     // tshark treats an empty input as a capture with no packets (header and BOM are still printed;
     // 14 with the 4.6 profile): `CaptureReader` accepts it and yields no frames.
-    let mut reader = match cli_reader(path) {
+    let reader = match cli_reader(path) {
         Ok(r) => r,
         Err(code) => return code,
     };
+    stream(o, path, reader, display_filter.as_ref())
+}
+
+fn stream(
+    o: &Options,
+    path: &str,
+    mut reader: CaptureReader<Box<dyn Read>>,
+    display_filter: Option<&oxishark_filter::Filter>,
+) -> ExitCode {
     let mut capture = match prepare_output(o, reader.pcap_header()) {
         Ok(writer) => writer,
         Err(e) => {
@@ -270,9 +285,7 @@ fn run(o: &Options) -> ExitCode {
     let selectors = output::resolve(o, compat);
     let format = o.format.as_deref();
     let mut printed = false;
-    let use_flows = display_filter.is_some()
-        || !tables.is_empty()
-        || o.fields.iter().any(|f| oxishark_core::depends_on_flows(f));
+    let use_flows = display_filter.is_some() || needs_flows(o);
     let plan = field_plan(format, use_flows, &selectors);
     let limit = o.count.map_or(u64::MAX, u64::from);
     let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
@@ -304,7 +317,7 @@ fn run(o: &Options) -> ExitCode {
                     }
                 }
                 if (format.is_some() || capture.is_some())
-                    && filter::passes(&fr, display_filter.as_ref(), &dissected, o)
+                    && filter::passes(&fr, display_filter, &dissected, o)
                 {
                     if let Some(writer) = &mut capture {
                         if let Err(e) = writer.packet(&fr) {
@@ -313,7 +326,14 @@ fn run(o: &Options) -> ExitCode {
                         continue;
                     }
                     row.clear();
-                    if format == Some("fields") {
+                    if let Some(mode) = o.hex {
+                        hex::packet(
+                            &mut row,
+                            fr.data,
+                            mode,
+                            o.packet_separator.as_deref().unwrap_or_default(),
+                        );
+                    } else if format == Some("fields") {
                         output::push_row(&mut row, &fr, &dissected, o, compat, &selectors);
                     } else {
                         dissected = dissected.into_structured();
