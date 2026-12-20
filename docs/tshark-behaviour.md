@@ -372,7 +372,17 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
   - a `101` response with an `Upgrade` header (the last one of the message, name in any case, no space before the colon, non-empty value):
     `h2c` goes to HTTP/2, `websocket` to WebSocket, any other value to nothing. A `101` without it, or another code with it, changes nothing.
   The segment that carries the preface or the `101` itself keeps its own fields.
-- **Differences, each with an issue**: port 9955 (AllJoyn) claims a `POST` #97; port 8080 and
+- **Port 9955 (AllJoyn) takes some requests** (found with the oracle, identical on 4.2.2, 4.4.19, 4.6.4 and 4.6.10; #97). On a segment
+  with 9955 as either port, and no lower port that is HTTP's, a payload goes to AllJoyn when its first byte is even and not zero and its
+  second byte without the top bit is at least 17; nothing else counts, not the length (two bytes are enough). So `POST`, `HEAD`, `PUT`,
+  `DELETE`, `TRACE`, `PATCH`, `NOTIFY`, `LOCK` and status lines (`HTTP/...`) are taken, and `GET`, `OPTIONS`, `CONNECT`, `M-SEARCH` and
+  `SUBSCRIBE` (odd first byte) stay HTTP. A taken segment has no `http.*` fields. With reassembly off that is all: each segment is judged
+  alone and the conversation is not bound. With reassembly on, AllJoyn then holds the direction for as many bytes as its own message
+  header says (the length at bytes 4 to 7, big-endian, plus a fixed part that grows with the second byte; 156 plus the length for a second byte of
+  `O`), so every later segment of that direction, HTTP-shaped or not, shows nothing; the other direction is not affected. A conversation
+  that HTTP bound before the first taken segment is not affected. Only the case where the length field is huge (any text, so every
+  HTTP request and status line) is modelled: the direction is held for good. A short binary message, after which HTTP shows again, is not.
+- **Differences, each with an issue**: port 8080 and
   header-only segments after three binary bytes, reassembly on #98. Port 443 (TLS) is not owned in our table: DNS on 53/5353 against 443 is
   read as DNS where tshark gives it to TLS (#90).
 
