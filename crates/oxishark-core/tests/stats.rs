@@ -36,6 +36,12 @@ fn tshark_4_2_text() {
 }
 
 #[test]
+fn tshark_4_2_ethernet_text() {
+    let want = include_str!("golden/stats_keepalive_eth_4.2.txt");
+    assert_eq!(render(&["conv,eth"], Compat::V42), want);
+}
+
+#[test]
 fn tshark_4_6_endpoints_have_units() {
     let want = include_str!("golden/stats_keepalive_4.6_endpoints.txt");
     let got = render(&["endpoints,tcp", "endpoints,ip"], Compat::V46);

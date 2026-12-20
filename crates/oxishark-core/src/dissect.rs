@@ -145,6 +145,8 @@ pub(crate) struct Taps {
     pub(crate) ip: Vec<TapIp>,
     /// Source, destination, ports of every UDP header that reached its tap.
     pub(crate) udp: Vec<TapUdp>,
+    /// Source and destination of every Ethernet header whose 14 bytes were captured.
+    pub(crate) eth: Vec<(Addr, Addr)>,
 }
 
 impl Fields {
@@ -351,6 +353,9 @@ fn ethernet(d: &[u8], rem: usize, f: &mut Fields) {
     let (Some(dst), Some(src), Some(mut t)) = (slice(d, 0, 6), slice(d, 6, 6), be16(d, 12)) else {
         return;
     };
+    if let Some(pair) = Addr::new(src).zip(Addr::new(dst)) {
+        f.5.eth.push(pair);
+    }
     f.set("eth.dst", mac(dst));
     f.set("eth.src", mac(src));
     if t < 1536 {

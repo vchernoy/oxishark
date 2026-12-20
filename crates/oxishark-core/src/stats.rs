@@ -31,6 +31,8 @@ pub enum Kind {
 /// The protocol whose packets are counted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Proto {
+    /// `eth`: Ethernet addresses.
+    Eth,
     /// `ip`: IPv4 addresses.
     Ip,
     /// `ipv6`.
@@ -45,6 +47,7 @@ impl Proto {
     /// The protocol's short name, as tshark titles the table.
     fn title(self) -> &'static str {
         match self {
+            Self::Eth => "Ethernet",
             Self::Ip => "IPv4",
             Self::Ipv6 => "IPv6",
             Self::Tcp => "TCP",
@@ -84,6 +87,7 @@ impl Spec {
             None => (rest, None),
         };
         let proto = match proto {
+            "eth" => Proto::Eth,
             "ip" => Proto::Ip,
             "ipv6" => Proto::Ipv6,
             "tcp" => Proto::Tcp,
@@ -217,6 +221,18 @@ impl Table {
             error: p.error,
         };
         match self.spec.proto {
+            Proto::Eth => {
+                f.5.eth
+                    .iter()
+                    .map(|&(src, dst)| {
+                        plain(&TapIp {
+                            src,
+                            dst,
+                            error: false,
+                        })
+                    })
+                    .collect()
+            }
             Proto::Ip => f.5.ip.iter().filter(|p| p.src.is_v4()).map(plain).collect(),
             Proto::Ipv6 => {
                 f.5.ip

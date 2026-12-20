@@ -294,7 +294,7 @@ fn apply(opts: &mut Options, c: char, arg: &str) -> Result<(), CliError> {
         'z' => {
             let Some(spec) = oxishark_core::stats::Spec::parse(arg) else {
                 return Err(unsupported(format!(
-                    "-z {arg}: only conv,ip|ipv6|tcp|udp and endpoints,ip|ipv6|tcp|udp are supported yet"
+                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp and endpoints,eth|ip|ipv6|tcp|udp are supported yet"
                 )));
             };
             opts.stats.push(spec);

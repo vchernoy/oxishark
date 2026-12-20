@@ -351,11 +351,16 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
 
 ## Statistics: `-z conv,*` and `-z endpoints,*` (issue #27)
 
-Implemented in `crates/oxishark-core/src/stats.rs` (`conv,ip`, `conv,ipv6`, `conv,tcp`, `conv,udp` and the same four
+Implemented in `crates/oxishark-core/src/stats.rs` (`conv,eth`, `conv,ip`, `conv,ipv6`, `conv,tcp`, `conv,udp` and the same five
 `endpoints,*`, each with an optional display filter after the protocol: `-z conv,tcp,tcp.port==80`). The tables are
 tshark's text byte for byte; `python3 tools/oracle/run_all.py stats <corpus>` runs every table on every file of a corpus
 with tshark's default preferences (IP defragmentation off on both sides, see below) and counts the tables that are
 identical. `make oracle` gates `synthetic`, `loopback`, `reasm` and `reasm_edge` at 100%.
+
+**Ethernet.** `conv,eth` / `endpoints,eth` see every frame whose 14 header bytes were captured (a 13-byte frame gives no
+row); 802.3 length frames, VLAN-tagged frames and unknown EtherTypes count like any other, with `frame.len` as the byte
+count. Observed with tshark 4.2.2 and 4.6.10 on hand-made single-frame captures. A second Ethernet header inside a
+tunnel (GRE with protocol 0x6558) is a second hit; we do not dissect tunnels yet.
 
 **Output.**
 - Rows are sorted by falling packet count (both directions); equal counts stay in order of first sight. A conversation
