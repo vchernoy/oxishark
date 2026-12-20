@@ -374,7 +374,7 @@ fn index_offset(text: &str) -> Result<i32, CliError> {
 pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError> {
     let mut opts = Options::default();
     let mut unique_keys = false;
-    let mut layer_filter = false;
+    let mut layer_filter = None;
     let mut it = args.iter();
     while let Some(a) = it.next().map(String::as_str) {
         if a == "--" {
@@ -425,7 +425,11 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                     rest
                 };
                 if matches!(c, 'j' | 'J') {
-                    layer_filter = true;
+                    layer_filter = Some(if c == 'j' && arg == "frame" && layer_filter.is_none() {
+                        "frame"
+                    } else {
+                        "other"
+                    });
                 } else {
                     apply(&mut opts, c, arg)?;
                 }
@@ -445,7 +449,11 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
         }
     }
     // tshark applies -j/-J only to full trees. An explicit -e list takes precedence.
-    if layer_filter
+    if opts.format.as_deref() == Some("jsonraw") {
+        if layer_filter != Some("frame") {
+            return Err(unsupported("jsonraw currently requires -j frame"));
+        }
+    } else if layer_filter.is_some()
         && (opts.fields.is_empty() || !matches!(opts.format.as_deref(), Some("ek" | "json")))
     {
         return Err(unsupported(
@@ -464,8 +472,8 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
 /// Cross-option validation, in the order tshark reports it.
 fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     let fmt = o.format.as_deref();
-    if o.index_offset.is_some() && !matches!(fmt, Some("json" | "ek")) {
-        return Err(bad("--index-offset requires -T json or -T ek"));
+    if o.index_offset.is_some() && !matches!(fmt, Some("json" | "ek" | "jsonraw")) {
+        return Err(bad("--index-offset requires -T json, -T jsonraw or -T ek"));
     }
     let wants_fields = matches!(fmt, Some("fields" | "ek" | "json" | "pdml"));
     if !o.fields.is_empty() && !wants_fields {
@@ -506,7 +514,7 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
         return Err(unsupported("-F requires -w"));
     }
     match fmt {
-        Some("fields") => {}
+        Some("fields" | "jsonraw") => {}
         Some("json" | "ek") if !o.fields.is_empty() => {}
         Some("json" | "ek") => return Err(unsupported("JSON and EK currently require -e fields")),
         None if o.quiet || o.destination.is_some() => {}

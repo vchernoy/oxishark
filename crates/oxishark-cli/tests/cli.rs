@@ -490,3 +490,18 @@ fn line_buffered_output_arrives_before_stdin_closes() {
     reader.join().unwrap();
     assert_eq!(lines, [Ok("1".to_owned()), Ok("2".to_owned())]);
 }
+
+#[test]
+fn raw_frame_json_rejects_unknown_spans_and_full_trees() {
+    let pcap = sample_pcap();
+    for args in [
+        &["-r", "-", "-T", "jsonraw"][..],
+        &["-r", "-", "-T", "jsonraw", "-j", "ip"],
+        &["-r", "-", "-T", "jsonraw", "-j", "frame"],
+    ] {
+        let (code, out, err) = run(args, &pcap);
+        assert_eq!(code, Some(2));
+        assert_eq!(out, "");
+        assert_ne!(err, "");
+    }
+}

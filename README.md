@@ -51,6 +51,16 @@ The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 
 [Try a migration from tshark](docs/migration.md) and compare output, elapsed time and peak memory.
 
+### Inspect raw offsets
+
+`oxishark -r corpus/synthetic/dns_basic.pcap -T jsonraw -j frame` includes
+the original bytes and protocol offsets. This initial subset requires
+complete untagged Ethernet frames in classic pcap with no padding, IP
+options, extension headers or fragments. It handles Ethernet/IPv4 ARP,
+UDP DNS, ICMP echo and header-only TCP. Other layouts may fail with
+exit code 2. Discard partial output on error. Full raw trees are pending.
+A layer filter does not redact the payload.
+
 ### Save selected packets
 
 ```sh
