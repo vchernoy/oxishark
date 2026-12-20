@@ -51,3 +51,17 @@ ci: fmt-check lint test doc deny oracle
 
 clean:
 	cargo clean
+
+# Fuzzing (cargo-fuzz + nightly, outside the main workspace). FUZZ_TIME is seconds per target.
+FUZZ_TIME ?= 45
+FUZZ_TARGETS = read_capture dissect_frame cli_table
+
+.PHONY: fuzz-seed fuzz-smoke
+# Seed corpora are copied from corpus/ (not committed twice) into the gitignored fuzz/corpus/.
+fuzz-seed:
+	@for t in $(FUZZ_TARGETS); do mkdir -p fuzz/corpus/$$t; \
+	  find corpus -type f \( -name '*.pcap' -o -name '*.pcapng' \) -exec cp {} fuzz/corpus/$$t/ \; ; done
+
+fuzz-smoke: fuzz-seed
+	@for t in $(FUZZ_TARGETS); do \
+	  cargo +nightly fuzz run $$t -- -max_total_time=$(FUZZ_TIME) -dict=fuzz/dictionary.dict -rss_limit_mb=2048 || exit 1; done
