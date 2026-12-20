@@ -1,0 +1,53 @@
+{
+  "commit": "de7df06c59a02570489964942c258f8a66626c19",
+  "environment": {
+    "arch": "x86_64",
+    "libc": "glibc 2.43",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "valgrind": "valgrind-3.26.0"
+  },
+  "frames": 20000,
+  "schema": 1,
+  "workloads": {
+    "fields13": {
+      "alloc_blocks": 335641,
+      "alloc_blocks_per_frame": 16.78,
+      "alloc_bytes": 5219003,
+      "heap_peak_bytes": 74472,
+      "info_cpu_s": 0.0147,
+      "info_peak_rss_kib": 38888,
+      "info_wall_s": 0.0149,
+      "ir": 232553901,
+      "ir_per_frame": 11627.7
+    },
+    "flows_tcp_analysis": {
+      "alloc_blocks": 920074,
+      "alloc_blocks_per_frame": 46.0,
+      "alloc_bytes": 23849748,
+      "heap_peak_bytes": 1195320,
+      "info_cpu_s": 0.0294,
+      "info_peak_rss_kib": 40668,
+      "info_wall_s": 0.0297,
+      "ir": 505671156,
+      "ir_per_frame": 25283.6
+    },
+    "http_reassembly": {
+      "alloc_blocks": 1041047,
+      "alloc_blocks_per_frame": 52.05,
+      "alloc_bytes": 58104987,
+      "heap_peak_bytes": 17381408,
+      "info_cpu_s": 0.0475,
+      "info_peak_rss_kib": 54132,
+      "info_wall_s": 0.0478,
+      "ir": 694113258,
+      "ir_per_frame": 34705.7
+    },
+    "wasm_open": {
+      "info_open_ms": 107.9,
+      "info_rows5000_ms": 28.2,
+      "info_scan_tcp443_ms": 9.1,
+      "wasm_index_bytes": 4521984,
+      "wasm_mem_after_open": 31064064
+    }
+  }
+}
