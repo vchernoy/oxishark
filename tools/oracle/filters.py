@@ -26,11 +26,12 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
 from fields import TSHARK_OPTS_STAGE0
-from tshark_table import our_env
+from tshark_table import our_env, version
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OURS = f"{ROOT}/target/release/oxishark"
 WORKERS = os.cpu_count() or 4
+FAILURES = []  # проверки идут все, итог по концу: так CI показывает расхождения всех корпусов
 
 # Типы полей (как в crates/oxishark-filter/src/registry.rs); u = целое, h = целое, шестнадцатеричное
 # в выводе, s = строка, v4/v6/mac = адреса, t = время.
@@ -127,6 +128,7 @@ GENERATED_UNITS = [
 # (юнит, номер кадра) -> issue. Выражение, у которого расходятся ТОЛЬКО такие кадры, считается
 # "известным" и не валит порог, но печатается с номером issue. Остальное падает как обычно.
 #   #43: протокол был разобран, но полей нет (голое ipv6/arp/icmpv6/http)
+#   #64: tshark 4.6 ставит http.request.uri и на кадр ответа
 # Сейчас пусто: #44 (dns.a) и #45 (dns.qry.name) больше не воспроизводятся после #36.
 KNOWN_GAPS = {}
 # #43 найден по определению: tshark считает, что протокол есть, а полей у нас нет. Это кадры, где
@@ -442,6 +444,11 @@ def compare_one(path, data, expr, known):
     return "badrc", (trc, orc)
 
 
+def response_frames(path):
+    """Кадры-ответы HTTP по нашему разбору (у tshark 4.6 на них ещё и http.request.uri, #64)."""
+    return {int(f): 64 for f in ours(path, "http.response.code")[1]}
+
+
 def known_frames(name, path, data):
     """Кадры известных расхождений юнита: список выше и кадры #43 (см. PRESENCE_GAP_PROTOCOLS)."""
     known = {f: n for (u, f), n in KNOWN_GAPS.items() if u == name}
@@ -471,8 +478,15 @@ def corpus_files(sub):
 def run_cases(name, path, exprs):
     data = Path(path).read_bytes()
     known = known_frames(name, path, data)
+    responses = response_frames(path) if not version().startswith("4.2") else {}
+
+    def one(e):
+        # tshark 4.6: http.request.uri копируется в кадр ответа (#64); у нас этого нет.
+        k = {**responses, **known} if "http.request.uri" in e else known
+        return (e, *compare_one(path, data, e, k))
+
     with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as ex:
-        return list(ex.map(lambda e: (e, *compare_one(path, data, e, known)), exprs))
+        return list(ex.map(one, exprs))
 
 
 def report(title, results, minimum):
@@ -491,7 +505,7 @@ def report(title, results, minimum):
     for e, st, det in bad[:25]:
         print(f"   {st}: {e!r}: {det}")
     if pct < minimum:
-        sys.exit(f"FAIL: {title} {pct:.2f}% < порога {minimum}%")
+        FAILURES.append(f"{title} {pct:.2f}% < порога {minimum}%")
 
 
 def units(sub, tmp):
@@ -527,7 +541,7 @@ def cmd_unsupported():
     for e, why in bad:
         print(f"   {e!r}: {why}")
     if bad:
-        sys.exit("FAIL: filters/unsupported")
+        FAILURES.append("filters/unsupported")
 
 
 # --- случайные выражения -------------------------------------------------------------------
@@ -648,7 +662,7 @@ def cmd_fuzz(per_unit, seed, minimum):
     report(f"filters/fuzz(seed={seed}, {per_unit} per file)", results, minimum)
 
 
-if __name__ == "__main__":
+def main():
     if not os.path.exists(OURS):
         sys.exit("нет бинарника: cargo build --release")
     cmd = sys.argv[1]
@@ -658,5 +672,19 @@ if __name__ == "__main__":
         cmd_unsupported()
     elif cmd == "fuzz":
         cmd_fuzz(int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4]))
+    elif cmd == "all":  # всё сразу, порог 100: так вызывает `make oracle`
+        cmd_unsupported()
+        for sub in ("synthetic", "loopback", "generated"):
+            if sub == "generated" and not os.path.isdir(f"{ROOT}/corpus/generated"):
+                continue
+            cmd_fixed(sub, 100.0)
+        if os.path.isdir(f"{ROOT}/corpus/generated"):
+            cmd_fuzz(20, 1, 100.0)
     else:
         sys.exit(__doc__)
+    if FAILURES:
+        sys.exit("FAIL: " + "; ".join(FAILURES))
+
+
+if __name__ == "__main__":
+    main()

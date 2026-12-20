@@ -47,11 +47,7 @@ oracle:
 	@# Display filters (-Y): the set of frames that pass, tshark -Y vs oxishark -Y (see tools/oracle/filters.py).
 	@# ~230 fixed expressions per corpus, then seeded random ones; cases the dissector gets wrong are
 	@# listed as known gaps with their issue number and kept out of the count, never skipped silently.
-	python3 tools/oracle/filters.py unsupported
-	python3 tools/oracle/filters.py fixed synthetic 100
-	python3 tools/oracle/filters.py fixed loopback 100
-	@if [ -d corpus/generated ]; then python3 tools/oracle/filters.py fixed generated 100; fi
-	@if [ -d corpus/generated ]; then python3 tools/oracle/filters.py fuzz 20 1 100; fi
+	python3 tools/oracle/filters.py all
 
 # Benchmarks vs tshark (slow and noisy, not run in CI). Generated captures go to bench-data/ (ignored).
 bench:
