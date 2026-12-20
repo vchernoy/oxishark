@@ -98,6 +98,8 @@ pub struct Fields(
     pub(crate) Option<Box<TcpSeg>>,
     /// Addresses of the innermost IP header seen.
     pub(crate) Option<(Addr, Addr)>,
+    /// SSDP ports when HTTP hands the datagram to HTTP/2 (see #96).
+    pub(crate) Option<(u16, u16)>,
 );
 
 impl Fields {
@@ -108,7 +110,7 @@ impl Fields {
     /// The TCP segment found in this frame, if any.
     /// An empty list for a dissection of a piece of a payload (the reassembly's).
     pub(crate) fn scratch(compat: Compat) -> Self {
-        Self(Vec::new(), compat, None, None)
+        Self(Vec::new(), compat, None, None, None)
     }
     pub(crate) fn segment(&self) -> Option<&TcpSeg> {
         self.2.as_deref()
@@ -224,7 +226,7 @@ pub fn dissect(frame: &Frame<'_>) -> Fields {
 /// Dissects one frame like the given tshark release does.
 #[must_use]
 pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
-    let mut f = Fields(Vec::new(), compat, None, None);
+    let mut f = Fields(Vec::new(), compat, None, None, None);
     f.set("frame.len", frame.orig_len);
     f.set("frame.cap_len", frame.data.len());
     f.set(
@@ -724,6 +726,10 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
     }
     for (port, is_dst) in order {
         match port {
+            1900 if payload.starts_with(b"PRI * HTTP/2.0\r\n") => {
+                f.4 = Some((src, dst));
+                return;
+            }
             1900 => return crate::http::dissect(payload, true, cut, f), // SSDP is HTTP over UDP
             53 | 5353 | 5355 => {
                 return crate::dns::dissect(payload, [src, dst].contains(&5353), f);
