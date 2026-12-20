@@ -1,6 +1,17 @@
 _oxishark() {
     local cur=${COMP_WORDS[COMP_CWORD]} prev=${COMP_WORDS[COMP_CWORD-1]} choices prefix name
     COMPREPLY=()
+    # Bash normally splits '=' from both neighbours. Readline replaces
+    # only the value in that case. Quoted or unsplit words keep the key.
+    local key=
+    if [[ $cur == = && COMP_CWORD -ge 3 && ${COMP_WORDS[COMP_CWORD-2]} == -E ]]; then
+        key=$prev=
+        cur=
+        prev=-E
+    elif [[ $prev == = && COMP_CWORD -ge 4 && ${COMP_WORDS[COMP_CWORD-3]} == -E ]]; then
+        key=${COMP_WORDS[COMP_CWORD-2]}=
+        prev=-E
+    fi
     case $prev in
         -r|-w|table) compopt -o filenames; mapfile -t COMPREPLY < <(compgen -f -- "$cur"); return ;;
         -e) mapfile -t COMPREPLY < <(oxishark --list-output-fields "$cur"); return ;;
@@ -18,6 +29,9 @@ _oxishark() {
         --completions) choices='bash zsh fish' ;;
         *) choices='-r -w -F -G -x -S -t --hexdump -Y -T -e -E -c -n -P -q -Q -l -z -o -h -v --help --version --reference --index-offset --completions table' ;;
     esac
-    mapfile -t COMPREPLY < <(compgen -W "$choices" -- "$cur")
+    while IFS= read -r name; do
+        [[ $name != "$key" ]] && COMPREPLY+=("${name#"$key"}")
+    done < <(compgen -W "$choices" -- "$key$cur")
+    return 0
 }
 complete -F _oxishark oxishark
