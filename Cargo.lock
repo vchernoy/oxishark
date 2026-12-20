@@ -38,6 +38,7 @@ name = "oxishark-wasm"
 version = "0.0.1"
 dependencies = [
  "oxishark-core",
+ "oxishark-filter",
  "wasm-bindgen",
 ]
 

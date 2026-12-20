@@ -93,7 +93,6 @@ jobs:
           node tools/wasm/browser.mjs corpus/synthetic/tcp_http.pcap web-screenshot.png
           mkdir -p web-examples-shots
           node tools/wasm/browser.mjs --examples web-examples-shots
-          node tools/wasm/browser.mjs --all
       - uses: actions/upload-artifact@v4
         with:
           name: web

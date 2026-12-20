@@ -75,7 +75,7 @@ crates/oxishark-core   library: pcap/pcapng reading, dissectors, TSV output
 crates/oxishark-filter display filter language (`-Y`): parser, field registry, reference evaluator; no dependencies
 crates/oxishark-cli    the `oxishark` binary
 crates/oxishark-wasm   browser wrapper (wasm-bindgen): file bytes -> table JSON
-web/                   static page: parse pcap in the browser, the file never leaves the machine (docs/wasm.md); `web/examples/` - three examples for the buttons on the page (`tools/corpus/gen_examples.py`)
+web/                   static page: parse pcap in the browser, filter it with display filters (same engine as `-Y`) in a virtual-scrolling table, the file never leaves the machine (docs/wasm.md); `web/examples/` - three examples for the buttons on the page (`tools/corpus/gen_examples.py`)
 tools/oracle           comparison with tshark (Python): fields.py, tshark_table.py, compare.py, run_all.py, flags.py (CLI flags), filters.py (`-Y`)
 tools/corpus           test data generators (scapy, loopback captures)
 corpus/                test pcaps (see corpus/README.md)

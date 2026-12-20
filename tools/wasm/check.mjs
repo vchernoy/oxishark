@@ -1,6 +1,6 @@
 // Runs the built Wasm in Node on corpus files and compares its table with `oxishark table`
 // (cell for cell, as TSV text), through both entry points: `parse_capture` (whole file, JSON) and
-// `StreamParser` (the page's path: chunks in, TSV rows out) with several chunk sizes, including
+// `Session.streaming()` (the page's path: chunks in, rows out) with several chunk sizes, including
 // 1 byte, and on every truncation of the small files. Usage: node tools/wasm/check.mjs [dir-or-file ...]
 // Needs: tools/wasm/build.sh and `cargo build --release` (target/release/oxishark).
 import { spawnSync } from "node:child_process";
@@ -10,7 +10,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
-const { initSync, parse_capture, StreamParser } = await import(join(root, "web/pkg/oxishark_wasm.js"));
+const { initSync, parse_capture, Session } = await import(join(root, "web/pkg/oxishark_wasm.js"));
 initSync({ module: readFileSync(join(root, "web/pkg/oxishark_wasm_bg.wasm")) });
 
 const cli = join(root, "target/release/oxishark");
@@ -22,18 +22,24 @@ function* files(p) {
 const args = process.argv.slice(2);
 const inputs = args.length ? args : [join(root, "corpus")];
 
-// What the page does: chunks in, rows out. Returns { tsv, error, warning, frames }.
+// What the page does: chunks in, then the rows back. Returns { tsv, error, warning, frames }.
 function stream(bytes, chunk) {
-  const p = new StreamParser();
-  let rows = "";
-  for (let off = 0; off < bytes.length && !p.error(); off += chunk) rows += p.push(bytes.subarray(off, off + chunk));
-  rows += p.finish();
-  const out = { tsv: rows, error: p.error() ?? null, warning: p.warning() ?? null, frames: p.frames() };
-  p.free();
-  return out;
+  const s = Session.streaming();
+  try {
+    for (let off = 0; off < bytes.length; off += chunk) s.push(bytes.subarray(off, off + chunk));
+    s.finish();
+  } catch (e) {
+    s.free();
+    return { tsv: "", error: String(e), warning: null, frames: 0 };
+  }
+  const info = JSON.parse(s.info());
+  const all = Uint32Array.from({ length: info.total }, (_, i) => i);
+  const tsv = JSON.parse(s.rows(all)).map((r) => r.join("\t") + "\n").join("");
+  s.free();
+  return { tsv, error: null, warning: info.warning, frames: info.total, columns: info.columns };
 }
 
-const header = JSON.parse(StreamParser.columns()).join("\t") + "\n";
+const header = JSON.parse(parse_capture(readFileSync(join(root, "corpus/synthetic/tcp_http.pcap")))).columns.join("\t") + "\n";
 // The CLI's table for `bytes` (written to a file: `table` reads files): null if it rejects them.
 const tmp = mkdtempSync(join(tmpdir(), "oxishark-check-"));
 process.on("exit", () => rmSync(tmp, { recursive: true, force: true }));
@@ -53,7 +59,7 @@ for (const input of inputs) {
     if (!want) {
       // The CLI rejects the file: Wasm must reject it as well, through both entry points.
       if (res.ok) { console.log(`FAIL ${f}: CLI rejects, Wasm accepts`); bad += 1; }
-      if (!stream(bytes, 1 << 20).error) { console.log(`FAIL ${f}: CLI rejects, StreamParser accepts`); bad += 1; }
+      if (!stream(bytes, 1 << 20).error) { console.log(`FAIL ${f}: CLI rejects, Session accepts`); bad += 1; }
       continue;
     }
     if (!res.ok) { console.log(`FAIL ${f}: Wasm error ${res.error}`); bad += 1; continue; }
@@ -69,7 +75,7 @@ for (const input of inputs) {
       const s = stream(bytes, chunk);
       if (s.error || header + s.tsv !== want.text || s.warning !== want.warning || s.frames !== res.rows.length) {
         bad += 1;
-        console.log(`FAIL ${f}: StreamParser with ${chunk}-byte chunks differs from the CLI (error ${s.error}, warning ${s.warning} vs ${want.warning})`);
+        console.log(`FAIL ${f}: Session with ${chunk}-byte chunks differs from the CLI (error ${s.error}, warning ${s.warning} vs ${want.warning})`);
       }
     }
     // Cut anywhere: same rows and warning as the CLI on the same cut file (small files only).
