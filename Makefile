@@ -1,5 +1,5 @@
 # Developer entry points. `make ci` runs what CI runs.
-.PHONY: wasm wasm-check all fmt fmt-check lint test doc deny corpus oracle ci clean
+.PHONY: wasm wasm-check all fmt fmt-check lint test doc deny corpus oracle bench bench-mem bench-mawi ci clean
 
 all: ci
 
@@ -44,6 +44,21 @@ oracle:
 	@# oracle from `tshark -v`), so the threshold is the same on both.
 	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py compare generated --min 100; fi
 	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py flags generated --min 100; fi
+
+# Benchmarks vs tshark (slow and noisy, not run in CI). Generated captures go to bench-data/ (ignored).
+bench:
+	cargo build --release
+	python3 tools/bench/bench.py speed
+
+bench-mem:
+	cargo build --release
+	python3 tools/bench/bench.py mem
+
+# Real traffic: first 100 MB of a pinned MAWI trace (downloaded, SHA-256 checked, not committed).
+bench-mawi:
+	cargo build --release
+	python3 tools/bench/bench.py speed --mawi 100
+	python3 tools/bench/bench.py mem --mawi 100
 
 # Browser build (needs `rustup target add wasm32-unknown-unknown` and a matching wasm-bindgen-cli,
 # see tools/wasm/build.sh). Not part of `ci`: CI runs it as its own job.
