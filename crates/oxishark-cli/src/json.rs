@@ -6,15 +6,17 @@ use std::io::Write as _;
 
 // Gregorian calendar with March as month zero. The epoch is 719468 days
 // after March 1 of year zero. Leap days fall at the end of each year.
-fn date(seconds: u64) -> String {
-    let days = seconds / 86400 + 719_468;
+fn date(seconds: u64, offset: i32) -> String {
+    // Widen before shifting. Just west of UTC the first day may be 1969-12-31.
+    let local = i128::from(seconds) + i128::from(offset);
+    let days = local.div_euclid(86_400) + 719_468;
     let cycle = days / 146_097;
     let day = days % 146_097;
     let year = (day - day / 1460 + day / 36524 - day / 146_096) / 365;
     let ordinal = day - (365 * year + year / 4 - year / 100);
     let month = (5 * ordinal + 2) / 153;
     let d = ordinal - (153 * month + 2) / 5 + 1;
-    let y = 400 * cycle + year + u64::from(month >= 10);
+    let y = 400 * cycle + year + i128::from(month >= 10);
     let m = (month + 2) % 12 + 1;
     format!("{y:04}-{m:02}-{d:02}")
 }
@@ -49,7 +51,7 @@ pub(crate) fn packet(
 ) {
     let ek = opts.format.as_deref() == Some("ek");
     let typed = matches!(compat, Compat::V42 | Compat::V44);
-    let day = date(fr.ts_sec);
+    let day = date(fr.ts_sec, opts.index_offset.unwrap_or_default());
     if ek {
         let _ = write!(out, r#"{{"index":{{"_index":"packets-{day}""#);
         if typed {
@@ -114,9 +116,9 @@ pub(crate) fn packet(
 
 #[test]
 fn dates_and_escaping() {
-    assert_eq!(date(0), "1970-01-01");
-    assert_eq!(date(951_782_400), "2000-02-29");
-    assert_eq!(date(4_107_542_400), "2100-03-01");
+    assert_eq!(date(0, 0), "1970-01-01");
+    assert_eq!(date(951_782_400, 0), "2000-02-29");
+    assert_eq!(date(4_107_542_400, 0), "2100-03-01");
     let mut out = vec![];
     string(&mut out, "a\"\\\n\t\u{1}é");
     assert_eq!(out, r#""a\"\\\n\t\u0001é""#.as_bytes());

@@ -99,7 +99,10 @@ oxishark -r capture.pcap -T ek -e frame.number -e tcp.srcport -e http.host
 
 Both formats currently require explicit `-e` fields. Values are arrays of strings,
 including repeated values. Absent fields are omitted. EK writes an index record
-and a document per frame. Index dates use UTC (compare with `TZ=UTC tshark`).
+and a document per frame. Index dates default to UTC (compare with `TZ=UTC tshark`).
+Use `--index-offset +09:00` to match `TZ=Asia/Tokyo tshark`, or for example
+`--index-offset -03:30` west of UTC. The fixed offset applies to the index
+date only. It does not follow daylight saving changes or alter timestamps.
 Set `OXISHARK_COMPAT` for the target release. The 4.2 and 4.4 profiles include
 `_type`. Full protocol trees and `-T jsonraw` remain open in [#77](https://github.com/vchernoy/oxishark/issues/77).
 
