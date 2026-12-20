@@ -1,235 +1,235 @@
-# Поведение tshark 4.2.2 и 4.6.x, найденное при сверке
+# tshark 4.2.2 and 4.6.x behavior found during cross-checking
 
-## Политика версий
+## Version policy
 
-oxishark копирует **выпущенный** tshark, а не будущий. Различия между релизами оформлены профилем
-`Compat` (`crates/oxishark-core/src/dissect.rs`): `V42` подражает 4.2.2, `V46Early` (4.6.0-4.6.9, в
-Ubuntu 26.04 и потому в CI это 4.6.4) и `V46` (4.6.10 и новее, по умолчанию). CLI читает профиль из переменной
-`OXISHARK_COMPAT` (`4.2`, `4.6.4`, `4.6.10`, голое `4.6` значит новейшую), оракул ставит её по полной строке версии
-`tshark -v` сам. `V46Early` отличается от `V46` ровно двумя правилами: ошибка внутри ошибки и опция TCP 21 (4.6.10
-исправил оба, см. ниже). Поэтому пороги в `make oracle` одинаковы для обеих версий: на каждой
-oxishark сверяется с тем tshark, которому подражает. Версия по умолчанию 4.6, потому что в CI и в
-текущих дистрибутивах стоит 4.6. Каждое различие версий записано ниже пометкой **[4.2]** / **[4.6]**;
-правило без пометки одинаково на обеих. Проверялись 4.2.2, 4.6.4 и 4.6.10 (исходники 4.6.4 и 4.6.10 для
-IP, IPv6, UDP, TCP, ICMP, ICMPv6, DNS совпадают с тем, что видно на выводе).
+oxishark copies the **released** tshark, not a future one. Differences between releases are captured by the
+`Compat` profile (`crates/oxishark-core/src/dissect.rs`): `V42` imitates 4.2.2, `V46Early` (4.6.0-4.6.9, in
+Ubuntu 26.04 and therefore 4.6.4 in CI) and `V46` (4.6.10 and newer, the default). The CLI reads the profile from the variable
+`OXISHARK_COMPAT` (`4.2`, `4.6.4`, `4.6.10`; a bare `4.6` means the newest), and the oracle sets it itself from the full version string of
+`tshark -v`. `V46Early` differs from `V46` in exactly two rules: an error inside an error and TCP option 21 (4.6.10
+fixed both, see below). So the thresholds in `make oracle` are the same for both versions: on each,
+oxishark is compared with the tshark it imitates. The default version is 4.6, because 4.6 is what CI and
+current distributions have. Each version difference is recorded below with a **[4.2]** / **[4.6]** mark;
+a rule without a mark is the same on both. 4.2.2, 4.6.4 and 4.6.10 were checked (the 4.6.4 and 4.6.10 sources for
+IP, IPv6, UDP, TCP, ICMP, ICMPv6, DNS match what is seen in the output).
 
-Классы расхождений, которые находились, и что с ними сделано:
+The classes of divergence that turned up, and what was done about them:
 
-| Класс | Решение |
+| Class | Resolution |
 |---|---|
-| Наша ошибка (длина UDP < 8, `ip.dst` при маршруте источника, фрагмент IPv6, эвристика DNS, метки DNS, TCP bogus header length, опции TCP) | исправлено, тест в `crates/oxishark-core/tests/tshark_rules.rs` и кадры в корпусе (`tools/corpus/gen_edge.py`) |
-| Различие версий (TCP 14-15 байт, ошибка в ошибке, разбор `ip.dst` при обрезанных options, опция TCP 21, порты DNS 853 и др., флаги CLI) | профиль `Compat`, правило ниже с пометкой версии |
-| Похоже на дефект tshark, ещё есть в 4.6.10 | черновики в `docs/upstream/` (ничего никуда не отправлено) |
-| Дефект tshark, уже исправленный в master | перечислен в `docs/upstream/README.md`, копируем выпущенное поведение |
+| Our bug (UDP length < 8, `ip.dst` with source routing, IPv6 fragment, DNS heuristic, DNS labels, TCP bogus header length, TCP options) | fixed, with a test in `crates/oxishark-core/tests/tshark_rules.rs` and frames in the corpus (`tools/corpus/gen_edge.py`) |
+| Version difference (TCP 14-15 bytes, error inside an error, `ip.dst` parsing with truncated options, TCP option 21, DNS ports 853 and others, CLI flags) | the `Compat` profile, a rule below with a version mark |
+| Looks like a tshark defect, still present in 4.6.10 | drafts in `docs/upstream/` (nothing has been sent anywhere) |
+| A tshark defect already fixed in master | listed in `docs/upstream/README.md`, we copy the released behavior |
 
 
-Правила, найденные сверкой (все в `crates/oxishark-core/src/dissect.rs` с комментариями):
-- Кадр короче 14 байт: никаких `eth.*`. IP-версия не 4: только `ip.version`. IPv6 кадр тоже даёт `ip.version=6`.
-- `ip.flags` и `ip.frag_offset` это одно 16-битное слово: нужны оба байта.
-- `ip.len` больше кадра: tshark доверяет ему только в пределах длины кадра; при MF `tcp.len` не вычисляется.
-- TCP: **[4.2]** короче 16 байт только порты (окно, байты 14-16, читается до seq/ack), **[4.6]** с 14 байт уже есть seq/ack/`tcp.hdr_len`/flags. Дальше поля выдаются по мере наличия байт.
-- ARP: адреса только при полном пакете; `hw_mac` при htype=1, `proto_ipv4` при ptype=0x0800.
-- IPv6-адрес: `::a.b.c.d` только для 6 нулевых групп (или `::ffff:a.b.c.d`), иначе обычная форма.
+Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with comments):
+- A frame shorter than 14 bytes: no `eth.*`. IP version not 4: only `ip.version`. An IPv6 frame also gives `ip.version=6`.
+- `ip.flags` and `ip.frag_offset` are one 16-bit word: both bytes are needed.
+- `ip.len` larger than the frame: tshark trusts it only within the frame length; with MF, `tcp.len` is not computed.
+- TCP: **[4.2]** shorter than 16 bytes gives only the ports (the window, bytes 14-16, is read before seq/ack), **[4.6]** from 14 bytes there are already seq/ack/`tcp.hdr_len`/flags. After that, fields are produced as bytes become available.
+- ARP: addresses only for a full packet; `hw_mac` when htype=1, `proto_ipv4` when ptype=0x0800.
+- IPv6 address: `::a.b.c.d` only for 6 zero groups (or `::ffff:a.b.c.d`), otherwise the usual form.
 
-- **Raw IP** (без заголовка канального уровня; никаких `eth.*`). Тип канала берётся из заголовка pcap или из IDB в pcapng.
-  - 101 (`LINKTYPE_RAW`) и DLT_RAW 12 и 14: по старшему полубайту первого байта: 4 это IPv4, 6 это IPv6, любая другая
-    версия и пустой кадр дают только `frame.*`. Кадр, в котором захвачено меньше 8 байт, не разбирается вовсе (даже
-    с версией 4 или 6), `orig_len` на это не влияет.
-  - 228 (`LINKTYPE_IPV4`): всегда разборщик IPv4, без порога по длине: один байт даёт `ip.version`, `ip.hdr_len`; версия 6
-    передаётся в IPv6; `ip.version` при этом 4.2.2 даёт один раз, 4.6 дважды (`6|6`, как на Ethernet). Мы следуем 4.6 (в нём работает CI),
-    а в корпусе кадров с версией 6 на linktype 228 нет. Любая другая версия даёт только `ip.version`. Пустой кадр: ничего.
-  - 229 (`LINKTYPE_IPV6`): всегда разборщик IPv6, любая версия даёт `ip.version` и `ipv6.version` с этим числом, остальное
-    только при версии 6. Пустой кадр: ничего.
-  - Остальные типы (0, 7, 9, 10, 11, 13, 113 ...) дают только `frame.*`, пока не поддержаны; 15 tshark не читает вовсе.
-- **`ip.len` равно 0** (TSO, на Ethernet тоже): tshark показывает длину пакета по кадру (`orig_len` минус заголовки канала,
-  по модулю 65536), не считает это "Bogus IP length" и разбирает пакет дальше как обычно.
-- **Пакет внутри ICMP-ошибки** (ICMP типы 3, 4, 5, 11, 12; ICMPv6 типы 1-4): tshark разбирает вложенный пакет
-  заново, поля повторяются в порядке разбора (`ip.version` = `4|4`, `ipv6.nxt` = `58|6`). Правила:
-  - Вложение начинается после 8 байт заголовка ICMP. Если после них нет ни байта, вложенного пакета нет.
-  - ICMPv4: версия вложенного пакета 6 идёт в `ipv6`, любая другая в `ip` (при версии не 4 только `ip.version`).
-    ICMPv6: вложенный пакет разбирается только при версии 6, иначе это просто `Data`.
-  - Редирект (тип 5) режет вложенный пакет до `4 * (младший полубайт первого байта) + 8` байт, независимо от версии.
-  - Вложенный TCP внутри IPv4: нет `tcp.seq_raw`; внутри любого пакета нет `tcp.len`.
-  - Ошибка внутри ошибки: **[4.2, 4.6.0-4.6.9]** разбирает и её вложение без ограничения глубины (`4|4|3`), **[4.6.10+]**
-    останавливается на одном уровне (`save_in_error_pkt`, `packet-icmp.c`).
-- **Минимумы длины:** `tcp.srcport`+`tcp.dstport` и `udp.srcport`+`udp.dstport` появляются только вместе, от 4 байт
-  заголовка. ICMPv4 короче 6 байт не даёт ничего (тип и код тоже), ICMPv6 даёт `icmpv6.type` с 1-го байта.
-  `ipv6.plen` и `ipv6.nxt` приходят вместе: заголовок короче 7 байт даёт только версию.
-- **IPv4:** `ip.len` меньше `ip.hdr_len` ("Bogus IP length"): после `ip.len` ничего. Заголовок с options, у которого
-  разбор options выходит за захваченные байты (например, 20 байт при `ip.hdr_len`=24, или цепочка NOP), теряет `ip.dst`.
-  Кривая длина options (меньше 2 или за пределы заголовка) разбор не прерывает.
+- **Raw IP** (no link-layer header; no `eth.*`). The link type is taken from the pcap header or from the IDB in pcapng.
+  - 101 (`LINKTYPE_RAW`) and DLT_RAW 12 and 14: by the high nibble of the first byte: 4 is IPv4, 6 is IPv6, any other
+    version and an empty frame give only `frame.*`. A frame with fewer than 8 bytes captured is not dissected at all (even
+    with version 4 or 6); `orig_len` does not matter here.
+  - 228 (`LINKTYPE_IPV4`): always the IPv4 dissector, with no length threshold: one byte gives `ip.version`, `ip.hdr_len`; version 6
+    is passed on to IPv6; in that case 4.2.2 gives `ip.version` once, 4.6 twice (`6|6`, as on Ethernet). We follow 4.6 (CI runs on it),
+    and the corpus has no frames with version 6 on linktype 228. Any other version gives only `ip.version`. An empty frame: nothing.
+  - 229 (`LINKTYPE_IPV6`): always the IPv6 dissector, any version gives `ip.version` and `ipv6.version` with that number, the rest
+    only for version 6. An empty frame: nothing.
+  - The other types (0, 7, 9, 10, 11, 13, 113 ...) give only `frame.*` for now, as unsupported; tshark does not read 15 at all.
+- **`ip.len` equal to 0** (TSO, on Ethernet too): tshark shows the packet length from the frame (`orig_len` minus the link headers,
+  modulo 65536), does not treat it as "Bogus IP length", and keeps dissecting the packet as usual.
+- **A packet inside an ICMP error** (ICMP types 3, 4, 5, 11, 12; ICMPv6 types 1-4): tshark dissects the embedded packet
+  again, and the fields repeat in dissection order (`ip.version` = `4|4`, `ipv6.nxt` = `58|6`). Rules:
+  - The embedded part starts after the 8 bytes of the ICMP header. If there is not a single byte after them, there is no embedded packet.
+  - ICMPv4: an embedded packet with version 6 goes to `ipv6`, any other to `ip` (with a version other than 4, only `ip.version`).
+    ICMPv6: the embedded packet is dissected only with version 6, otherwise it is just `Data`.
+  - A redirect (type 5) cuts the embedded packet to `4 * (low nibble of the first byte) + 8` bytes, regardless of version.
+  - An embedded TCP inside IPv4: no `tcp.seq_raw`; inside any packet, no `tcp.len`.
+  - An error inside an error: **[4.2, 4.6.0-4.6.9]** dissects its embedded part too, with no depth limit (`4|4|3`), **[4.6.10+]**
+    stops at one level (`save_in_error_pkt`, `packet-icmp.c`).
+- **Length minimums:** `tcp.srcport`+`tcp.dstport` and `udp.srcport`+`udp.dstport` appear only together, from 4 bytes
+  of header. ICMPv4 shorter than 6 bytes gives nothing (not even type and code), ICMPv6 gives `icmpv6.type` from the 1st byte.
+  `ipv6.plen` and `ipv6.nxt` come together: a header shorter than 7 bytes gives only the version.
+- **IPv4:** `ip.len` less than `ip.hdr_len` ("Bogus IP length"): nothing after `ip.len`. A header with options whose
+  options parsing runs past the captured bytes (for example, 20 bytes with `ip.hdr_len`=24, or a chain of NOPs) loses `ip.dst`.
+  A bad option length (less than 2 or beyond the header) does not stop parsing.
 
 - **UDP** (`udp`, `udp_app`):
-  - `udp.length` меньше 8 ("Bad length"): после поля ничего, ни `udp.checksum`, ни протокола выше. Исключение: IPv6 с длиной 0
-    это джамбограмма (длина берётся по пакету, разбор продолжается).
-  - Протоколу выше виден только `udp.length - 8` байт, но не больше, чем действительно есть в пакете (`ip.len`, `ipv6.plen`,
-    длина кадра); так же считается "обрезано" для HTTP.
-  - Выбор разборщика (`udp_app`): сначала **меньший** порт, потом больший, потом эвристики. 53, 5353, 5355 это DNS, 1900 это HTTP (SSDP).
-    Порт, которым владеет другой разборщик (`crates/oxishark-core/src/ports.rs`, около 190 портов), останавливает поиск: DNS-подобный
-    датаграмм там не DNS. Таблица получена сканом всех 65535 портов (`tools/oracle/scan_ports.py`, по запросу и ответу, как
-    порт назначения и источника) на 4.2.2 и 4.6.10. Зависят от версии: **[4.2]** 853, 5678, 21105, 21106; **[4.6]** 502, 2002, 2003, 3702,
-    4059, 6277, 7010, 7943, 8472, 30511. Зависят от направления, типа или длины: 1755 (назначение или ответ), 1985 и 2029 (только
-    назначение), 8755 (только источник), 6543 (длина 32, 52, 56, 64), 17224 и 17225 (длина от 40). Порт 5000 тоже что-то
-    забирает на очень коротких данных (4 байта): не смоделировано.
-  - Эвристика DNS (`dns::heuristic`, одна и та же в 4.2.2 и 4.6.10): длина данных больше 12; `flags & 0x7800 == 0` (opcode 0);
-    запрос: qd=1, an=0, ns=0; ответ: qd≤1, an≤100, ns≤10; ar≤10; qd+an≠0; `qd*6 + (an+ns+ar)*11` не больше длины после заголовка.
-    Длина берётся заявленная, а не захваченная.
-- **IPv6, заголовок фрагмента:** верхний уровень разбирается, только если смещение 0 **и** M=0 (`v & 0xfff9 == 0`); у первого
-  фрагмента (M=1) только `ipv6.*` и заголовок фрагмента (IPv4 первый фрагмент разбирается, пометка `fragmented`).
-- **TCP:** `tcp.hdr_len` меньше 20 ("bogus header length"): tshark добавляет `tcp.len` (по заявленной длине) и `tcp.hdr_len`
-  и останавливается, без ack, flags, окна, контрольной суммы.
-- **Опции TCP** (`tcp_options`): опция короче 2 или выходящая за область options заголовка (`pos + len > hl - 20`) останавливает
-  разбор options без исключения. Исключение (конец разбора выше TCP, HTTP не дойдёт) бросают опции, чей разборщик читает за
-  своей длиной: SACK (5) короче 10 байт, если сработала проверка D-SACK (первый правый край не больше ACK или внутри второго
-  блока; `sack_throws`), MPTCP (30) длины 2 (подтипы 6 и 7: длины 2-11; подтипы 0, 2, 3, 8: длины 2-3; MP_JOIN, подтип 2, при
-  других длинах зависит от данных: не смоделировано), 78 (Riverbed) длины 16 (разбор идёт в Data), **[4.2, 4.6.0-4.6.9]** 21 длины 6 (в 4.6.10 `local_offset` стал `int`). Остальные
-  типы при неверной длине только дают заметку. Все они найдены сканом kind × len на обеих версиях.
+  - `udp.length` less than 8 ("Bad length"): nothing after the field, neither `udp.checksum` nor any protocol above. Exception: IPv6 with length 0
+    is a jumbogram (the length is taken from the packet and dissection continues).
+  - The protocol above sees only `udp.length - 8` bytes, but no more than is actually in the packet (`ip.len`, `ipv6.plen`,
+    the frame length); "truncated" for HTTP is counted the same way.
+  - Dissector selection (`udp_app`): first the **lower** port, then the higher, then heuristics. 53, 5353, 5355 are DNS, 1900 is HTTP (SSDP).
+    A port owned by another dissector (`crates/oxishark-core/src/ports.rs`, about 190 ports) stops the search: a DNS-like
+    datagram there is not DNS. The table was obtained by scanning all 65535 ports (`tools/oracle/scan_ports.py`, with a query and a response, as
+    destination and source port) on 4.2.2 and 4.6.10. Version-dependent: **[4.2]** 853, 5678, 21105, 21106; **[4.6]** 502, 2002, 2003, 3702,
+    4059, 6277, 7010, 7943, 8472, 30511. Dependent on direction, type or length: 1755 (destination or response), 1985 and 2029 (destination
+    only), 8755 (source only), 6543 (length 32, 52, 56, 64), 17224 and 17225 (length from 40). Port 5000 also claims something
+    on very short data (4 bytes): not modeled.
+  - DNS heuristic (`dns::heuristic`, the same in 4.2.2 and 4.6.10): data length greater than 12; `flags & 0x7800 == 0` (opcode 0);
+    query: qd=1, an=0, ns=0; response: qd≤1, an≤100, ns≤10; ar≤10; qd+an≠0; `qd*6 + (an+ns+ar)*11` not greater than the length after the header.
+    The declared length is used, not the captured one.
+- **IPv6, fragment header:** the upper layer is dissected only if the offset is 0 **and** M=0 (`v & 0xfff9 == 0`); for the first
+  fragment (M=1) only `ipv6.*` and the fragment header (an IPv4 first fragment is dissected, flagged `fragmented`).
+- **TCP:** `tcp.hdr_len` less than 20 ("bogus header length"): tshark adds `tcp.len` (from the declared length) and `tcp.hdr_len`
+  and stops, with no ack, flags, window or checksum.
+- **TCP options** (`tcp_options`): an option shorter than 2 or extending past the header's options area (`pos + len > hl - 20`) stops
+  options parsing without an exception. An exception (parsing ends above TCP, HTTP is not reached) is thrown by options whose dissector reads past
+  its own length: SACK (5) shorter than 10 bytes, if the D-SACK check fired (the first right edge not greater than ACK or inside the second
+  block; `sack_throws`), MPTCP (30) of length 2 (subtypes 6 and 7: lengths 2-11; subtypes 0, 2, 3, 8: lengths 2-3; MP_JOIN, subtype 2, at
+  other lengths depends on the data: not modeled), 78 (Riverbed) of length 16 (parsing goes into Data), **[4.2, 4.6.0-4.6.9]** 21 of length 6 (in 4.6.10 `local_offset` became an `int`). The other
+  types with a wrong length only produce a note. All of these were found by a kind × len scan on both versions.
 - **DNS** (`crates/oxishark-core/src/dns.rs`):
-  - Имя читается как `expand_dns_name` + `get_dns_name`: метка 0x40..0x7f кроме 0x41 даёт `<Unknown extended label>` и возвращает
-    длину до байта метки (первой меткой это исключение); 0x41 это битовая метка `\[xHH../N]` (она не входит в длину имени, поэтому
-    выдаётся только `имя[..число символов обычных меток]`, а имя из одной такой метки бросает исключение); 0x80 исключение; петля
-    указателей: `<Name contains a pointer that loops>` при указателе на `offset+2` (опечатка tshark, исправлена в master) или после
-    255 прыжков; имя от 254 символов: `<Name too long>`. Корень это `<Root>`.
-  - Запись с `RDLENGTH`=0 не разбирается вовсе (нет и `dns.a`). `A`/IN читает 4 байта по смещению данных, чем бы ни была длина.
-    `TXT`: строки должны в точности давать `RDLENGTH`, иначе разбор идёт до исключения (в master исправлено). Типы, которых нет в
-    разборщике, "default": читают `RDLENGTH` байт, исключение, если их нет.
-  - **[4.2]** запись, у которой имя+10+`RDLENGTH` выходит за захваченное, бросает исключение (нет и `dns.a`); **[4.6]** обрезает
-    поддерево и решает по типу.
-  - Пустое значение (`Host:` без значения) это значение: между агрегаторами остаётся пустое место (`a,,b`).
-- **IPv4 options и `ip.dst`** (`ipv4_dst` в `dissect.rs`, найдено фаззингом 24000 кадров против обеих версий):
-  - Первый обход (`get_dst_offset`) ищет LSRR (131) или SSRR (137) с годным указателем (≥4, кратен 4, ≤ длины). Если нашёл,
-    `ip.dst` из заголовка не добавляется, адрес берётся из опции (последний в маршруте). Иначе `ip.dst` из заголовка.
-  - Второй обход (`dissect_ip_options`) добавляет `ip.dst` каждому маршрутному option (RR 7, LSRR, SSRR) с годным указателем
-    и длиной 3+4n: значений может быть несколько (`a|b`).
-  - Исключение при чтении (за захваченными байтами, или option короче минимума своего разборщика) завершает разбор всего,
-    что выше IP; уже добавленные поля остаются. Минимальные длины: RR(7), SEC(130), ESEC(133), QS(25) = 3; TS(68), SID(136),
-    MTUP(11), MTUR(12), RA(148) = 4; CIPSO(134) = 6; TR(82) = 12; QS с функцией 0 или 8 = 8. Выход option за захваченные байты
-    тоже исключение для этих типов. Неверная длина (меньше 2, за пределы заголовка) обход тихо обрывает.
-  - **[4.2]** options разбираются, только если захвачен весь заголовок; **[4.6]** по захваченному.
-- **DNS** (`dns.*`): разбирается UDP на портах 53, 5353 (mDNS), 5355 (LLMNR) и TCP на 53 и 5353. Любой другой
-  UDP-порт tshark тоже пробует эвристикой (разбирает DNS, если заголовок похож: opcode 0; запрос: один вопрос и нет
-  answers/authority; ответ: один вопрос либо ноль вопросов и хотя бы один answer), но кроме портов, занятых другими
-  разборщиками (NBNS, NTP...). Список занятых портов нам неизвестен, эвристику не повторяем (известный пробел).
-  - `dns.id` и `dns.flags` появляются вместе, от 4 байт; счётчики по мере наличия байт. Вопрос (имя, тип, класс)
-    добавляется целиком: обрезанный вопрос не даёт ни `dns.qry.name`, ни `dns.qry.type`.
-  - При opcode 5 (UPDATE) счётчики называются `dns.count.zones` и т.д., `dns.count.queries/answers` нет.
-  - Имя: метки через точку, корень `<Root>`, управляющие байты как `\a \b \t \n \v \f \r` или `\ooo`,
-    скрытые символы Unicode как `\uXXXX`, битый UTF-8 как U+FFFD (пятибайтные формы F8..FD это один знак).
-    Имя длиннее 255 байт даёт `<name too long>` (4.2.2: `<Name too long>`), петля указателей и неизвестный тип
-    метки тоже особые строки с разным регистром в версиях; их не повторяем.
-  - TCP: перед каждым сообщением двухбайтная длина; сегмент может нести несколько сообщений, а слишком короткая
-    длина обрывает сообщение, остаток читается как следующее.
-  - `dns.a` берётся из первых 4 байт данных при любой длине данных >= 1, класс записи должен быть IN (1; для
-    mDNS старший бит класса игнорируется). Записи с именами в данных (NS, CNAME, SOA, PTR, MX, SRV, ...) и OPT
-    разбираются: имя или опция за концом сообщения обрывает разбор (tshark: "Malformed Packet"), остальные записи
-    после этого поля не дают.
-- **HTTP/1.x** (`http.*`), пересборка TCP выключена, каждый сегмент разбирается сам по себе. Версии 4.2 и 4.6 здесь
-  совпадают, кроме `http.request.uri` на ответах (см. ниже).
-  - Где разбирается: TCP на портах 80, 3128, 3132, 5985, 8080, 8088, 11371, 1900, 2869, 2710, UDP на 1900 (SSDP,
-    только первое сообщение датаграммы). На остальных TCP-портах tshark угадывает по первой строке: она заканчивается
-    переводом строки (одинокий CR в самом конце данных не считается), и это либо запрос (известный метод, пробел,
-    строка кончается на `HTTP/1.` и ещё один знак, `HTTP` в любом регистре), либо ответ (`HTTP/1.` в начале; `HTTP/2`
-    и `ICY` только если строка ещё и кончается на `HTTP/1.x`). Пропускаются порты, занятые другими разборщиками
-    (список из ~280 портов найден сканированием, `OTHER_PORTS` в `http.rs`; на 4.6 для порта назначения он короче,
-    это не повторяем). Угадывание помнится за потоком (после удачи в нём разбирается всё), в корпусе порты потоков
-    не повторяются. Сегмент с флагом RST не разбирается.
-  - Методы (с учётом регистра): GET HEAD POST PUT DELETE TRACE CONNECT OPTIONS PATCH COPY LOCK MKCOL MOVE PROPFIND
+  - A name is read as `expand_dns_name` + `get_dns_name`: a label 0x40..0x7f other than 0x41 gives `<Unknown extended label>` and returns
+    the length up to the label byte (as the first label this is an exception); 0x41 is a bit-string label `\[xHH../N]` (it is not part of the name length, so
+    only `name[..number of characters of the ordinary labels]` is output, and a name consisting of one such label throws an exception); 0x80 is an exception; a pointer
+    loop: `<Name contains a pointer that loops>` for a pointer to `offset+2` (a tshark typo, fixed in master) or after
+    255 jumps; a name of 254 characters or more: `<Name too long>`. The root is `<Root>`.
+  - A record with `RDLENGTH`=0 is not dissected at all (no `dns.a` either). `A`/IN reads 4 bytes at the data offset, whatever the length is.
+    `TXT`: the strings must add up exactly to `RDLENGTH`, otherwise parsing continues until an exception (fixed in master). Types that the
+    dissector lacks, "default": read `RDLENGTH` bytes, an exception if they are not there.
+  - **[4.2]** a record whose name+10+`RDLENGTH` runs past the captured data throws an exception (no `dns.a` either); **[4.6]** truncates
+    the subtree and decides by type.
+  - An empty value (`Host:` with no value) is a value: an empty slot remains between aggregators (`a,,b`).
+- **IPv4 options and `ip.dst`** (`ipv4_dst` in `dissect.rs`, found by fuzzing 24000 frames against both versions):
+  - The first pass (`get_dst_offset`) looks for LSRR (131) or SSRR (137) with a valid pointer (≥4, a multiple of 4, ≤ the length). If it finds one,
+    `ip.dst` from the header is not added, and the address is taken from the option (the last one in the route). Otherwise `ip.dst` comes from the header.
+  - The second pass (`dissect_ip_options`) adds `ip.dst` for each routing option (RR 7, LSRR, SSRR) with a valid pointer
+    and a length of 3+4n: there can be several values (`a|b`).
+  - An exception while reading (past the captured bytes, or an option shorter than the minimum of its dissector) ends the parsing of
+    everything above IP; fields already added remain. Minimum lengths: RR(7), SEC(130), ESEC(133), QS(25) = 3; TS(68), SID(136),
+    MTUP(11), MTUR(12), RA(148) = 4; CIPSO(134) = 6; TR(82) = 12; QS with function 0 or 8 = 8. An option running past the captured bytes
+    is also an exception for these types. A wrong length (less than 2, beyond the header) silently ends the pass.
+  - **[4.2]** options are parsed only if the whole header is captured; **[4.6]** based on what is captured.
+- **DNS** (`dns.*`): UDP on ports 53, 5353 (mDNS), 5355 (LLMNR) and TCP on 53 and 5353 is dissected. On any other
+  UDP port tshark also tries a heuristic (it dissects DNS if the header looks right: opcode 0; query: one question and no
+  answers/authority; response: one question, or zero questions and at least one answer), but not on ports taken by other
+  dissectors (NBNS, NTP...). We do not know the list of taken ports, and we do not replicate the heuristic (a known gap).
+  - `dns.id` and `dns.flags` appear together, from 4 bytes; the counts as bytes become available. A question (name, type, class)
+    is added whole: a truncated question gives neither `dns.qry.name` nor `dns.qry.type`.
+  - With opcode 5 (UPDATE) the counts are called `dns.count.zones` and so on; there is no `dns.count.queries/answers`.
+  - Name: labels joined with dots, the root is `<Root>`, control bytes as `\a \b \t \n \v \f \r` or `\ooo`,
+    hidden Unicode characters as `\uXXXX`, broken UTF-8 as U+FFFD (five-byte forms F8..FD are a single character).
+    A name longer than 255 bytes gives `<name too long>` (4.2.2: `<Name too long>`); a pointer loop and an unknown label type
+    are also special strings with different capitalization in the two versions; we do not replicate them.
+  - TCP: each message is preceded by a two-byte length; a segment can carry several messages, and a length that is too short
+    ends the message, with the remainder read as the next one.
+  - `dns.a` is taken from the first 4 bytes of data for any data length >= 1, and the record class must be IN (1; for
+    mDNS the high bit of the class is ignored). Records with names in the data (NS, CNAME, SOA, PTR, MX, SRV, ...) and OPT
+    are dissected: a name or option past the end of the message ends the parsing (tshark: "Malformed Packet"), and the other records
+    after it give no fields.
+- **HTTP/1.x** (`http.*`), TCP reassembly off, each segment dissected on its own. Versions 4.2 and 4.6 are the same here,
+  except for `http.request.uri` on responses (see below).
+  - Where it is dissected: TCP on ports 80, 3128, 3132, 5985, 8080, 8088, 11371, 1900, 2869, 2710, UDP on 1900 (SSDP,
+    only the first message of the datagram). On the other TCP ports tshark guesses from the first line: it ends
+    with a line feed (a lone CR at the very end of the data does not count), and it is either a request (a known method, a space,
+    the line ends in `HTTP/1.` and one more character, `HTTP` in any case), or a response (`HTTP/1.` at the start; `HTTP/2`
+    and `ICY` only if the line also ends in `HTTP/1.x`). Ports taken by other dissectors are skipped
+    (a list of ~280 ports found by scanning, `OTHER_PORTS` in `http.rs`; on 4.6 it is shorter for the destination port,
+    we do not replicate that). A successful guess is remembered per stream (afterwards everything in it is dissected); in the corpus, stream ports
+    do not repeat. A segment with the RST flag is not dissected.
+  - Methods (case-sensitive): GET HEAD POST PUT DELETE TRACE CONNECT OPTIONS PATCH COPY LOCK MKCOL MOVE PROPFIND
     PROPPATCH UNLOCK REPORT NOTIFY SUBSCRIBE UNSUBSCRIBE M-SEARCH BCOPY BDELETE BMOVE BPROPFIND BPROPPATCH POLL SEARCH
     CHECKIN CHECKOUT UNCHECKOUT VERSION-CONTROL LABEL MERGE MKACTIVITY MKWORKSPACE UPDATE BASELINE-CONTROL.
-    Строка запроса делится по первым двум пробелам; `http.request.uri` и `http.request.version` выдаются всегда
-    (при `PUT` без остального они пустые, в списке это видно как `/|`).
-  - Строка ответа: начинается с `HTTP/` (`HTTPS/` нет) или `ICY`; код это три знака после первого пробела (пробелы
-    пропускаются) по `strtoul`: `abc` даёт 0, `2a0` даёт 2, `-20` даёт 4294967276; если среди трёх знаков пробел
-    (`20 `), кода нет, но сообщение всё равно ответ и заголовки читаются.
-  - Заголовки: имя без учёта регистра, двоеточие сразу за именем (`Host :` и `Host\t:` не совпадают). `Host`
-    с обрезкой пробелов и табов слева. `Content-Length` только из цифр (хвостовые пробелы можно), последнее
-    значение побеждает, плохое значение отменяет прежнее (и поля не даёт). Строка с пробелом или табом в начале
-    это продолжение: после неё заголовки не выдаются. Строка запроса или ответа посреди заголовков начинает новое
-    сообщение. Строка без двоеточия кончает заголовки, тело начинается с неё самой.
-  - Сообщение без строки запроса/ответа: первая строка должна быть заголовком (`имя:` из букв, цифр и
-    `!#$%&*+-.\^_`|~`, не пустое), тогда читаются заголовки, а тело это весь остаток. Один пустой перевод строки
-    перед сообщением пропускается, два нет. Строка заканчивается на первом CR или LF.
-  - Тело: у 1xx/204/304 его нет, что бы ни было в заголовках. Иначе `Transfer-Encoding: chunked` главнее
-    `Content-Length`: размер куска это ведущие шестнадцатеричные цифры (нет цифр значит 0), после нулевого куска
-    идут трейлеры до пустой строки, пустая строка вместо размера съедает остаток. Потом `Content-Length` байт.
-    Без длины: у запроса тела нет, у ответа, у «чужого» сообщения и у NOTIFY/SUBSCRIBE/UNSUBSCRIBE тело до конца
-    данных. Следующее сообщение начинается сразу за телом. В усечённом кадре (`orig_len` больше захваченного)
-    chunked-тело съедает остаток, а строка запроса, оборванная на CR в конце данных, сообщением не считается.
-  - Строки: только ASCII, байт >= 0x80 даёт U+FFFD (даже валидный UTF-8), NUL обрезает значение, `\a \b \t \n \v \f \r`
-    пишутся escape-последовательностями, прочие управляющие как есть.
-  - **Версии:** 4.6 добавляет к кадру-ответу `http.request.uri`, взятый у запроса (4.2 нет). Оракул
-    (`tools/oracle/tshark_table.py`) убирает это поле у ответов без запроса в том же кадре; генератор не кладёт
-    запросы и ответы в один кадр. Остальные неточности (известные пробелы): `Transfer-Encoding` и `Host` после
-    продолжения строки заголовка у tshark иногда всё же выдаются, поток-состояние угадывания не повторяется.
-- **`tshark` 4.6 удваивает обратную косую** в выводе `-T fields` (`\\032` вместо `\032`). Оракул
-  (`tools/oracle/tshark_table.py`) проверяет это пробным пакетом и приводит вывод к виду 4.2.
-- Для сверки лучше `-T fields`, а не JSON: значения всё равно строки, в JSON есть дубли ключей
-  (`ip.addr`, `tcp.port`) и ключи со свободным текстом.
-- **Битые кадры:** tshark выдаёт те поля, которые успел прочитать до конца данных. Усечённый IP-заголовок
-  (20 байт кадра при `ip.len`=40) всё равно даёт `ip.version`, `ip.len`. При недопустимой длине
-  заголовка (`ip.hdr_len`=8) поле `ip.len` пустое. При `ip.len`=65535 больше кадра TCP всё равно
-  разбирается. Анализатору придётся повторять эту «частичную» логику.
-- **Фрагменты IPv4** без дефрагментации: поля UDP есть только в первом фрагменте.
-- **HTTP** при отключённой пересборке: `http.response.code` и `http.content_length` только на кадре
-  с заголовками, а не на последующих сегментах тела.
-- **loopback** на Linux идёт как Ethernet с нулевыми MAC-адресами, так что `eth.*` есть, но пустые.
-- Не проверялось: IPv6 на настоящем трафике (в контейнере IPv6 на lo недоступен), потеря и
-  перестановка пакетов, TLS, QUIC, VLAN на настоящем трафике.
+    The request line is split on the first two spaces; `http.request.uri` and `http.request.version` are always output
+    (with a bare `PUT` they are empty, which shows up in the list as `/|`).
+  - Response line: starts with `HTTP/` (not `HTTPS/`) or `ICY`; the code is three characters after the first space (spaces
+    are skipped) parsed by `strtoul`: `abc` gives 0, `2a0` gives 2, `-20` gives 4294967276; if one of the three characters is a space
+    (`20 `), there is no code, but the message is still a response and the headers are read.
+  - Headers: the name is case-insensitive, with the colon immediately after the name (`Host :` and `Host\t:` do not match). `Host`
+    has spaces and tabs trimmed on the left. `Content-Length` only from digits (trailing spaces are fine), the last
+    value wins, a bad value cancels the earlier one (and gives no field). A line starting with a space or tab
+    is a continuation: no headers are output after it. A request or response line in the middle of the headers starts a new
+    message. A line without a colon ends the headers, and the body starts with that line itself.
+  - A message with no request/response line: the first line must be a header (`name:` made of letters, digits and
+    `!#$%&*+-.\^_`|~`, non-empty), then the headers are read, and the body is the entire remainder. A single empty line feed
+    before the message is skipped, two are not. A line ends at the first CR or LF.
+  - Body: 1xx/204/304 have none, whatever the headers say. Otherwise `Transfer-Encoding: chunked` takes precedence over
+    `Content-Length`: the chunk size is the leading hexadecimal digits (no digits means 0); after the zero chunk
+    come trailers up to an empty line, and an empty line instead of a size eats the remainder. Then `Content-Length` bytes.
+    With no length: a request has no body; for a response, for a "foreign" message and for NOTIFY/SUBSCRIBE/UNSUBSCRIBE the body runs to the end of
+    the data. The next message starts right after the body. In a truncated frame (`orig_len` greater than captured),
+    a chunked body eats the remainder, and a request line cut off at a CR at the end of the data does not count as a message.
+  - Strings: ASCII only, a byte >= 0x80 gives U+FFFD (even valid UTF-8), NUL truncates the value, `\a \b \t \n \v \f \r`
+    are written as escape sequences, other control characters as they are.
+  - **Versions:** 4.6 adds to a response frame an `http.request.uri` taken from the request (4.2 does not). The oracle
+    (`tools/oracle/tshark_table.py`) removes this field from responses with no request in the same frame; the generator does not put
+    requests and responses in one frame. Other inaccuracies (known gaps): `Transfer-Encoding` and `Host` after
+    a header line continuation are sometimes still output by tshark, and the stream state of the guess is not replicated.
+- **`tshark` 4.6 doubles the backslash** in `-T fields` output (`\\032` instead of `\032`). The oracle
+  (`tools/oracle/tshark_table.py`) checks this with a probe packet and normalizes the output to the 4.2 form.
+- For comparison `-T fields` is better than JSON: the values are strings anyway, and JSON has duplicate keys
+  (`ip.addr`, `tcp.port`) and keys with free text.
+- **Malformed frames:** tshark outputs the fields it managed to read before the end of the data. A truncated IP header
+  (20 bytes of frame with `ip.len`=40) still gives `ip.version`, `ip.len`. With an invalid header
+  length (`ip.hdr_len`=8) the `ip.len` field is empty. With `ip.len`=65535, larger than the frame, TCP is still
+  dissected. The analyzer will have to replicate this "partial" logic.
+- **IPv4 fragments** without defragmentation: UDP fields are present only in the first fragment.
+- **HTTP** with reassembly disabled: `http.response.code` and `http.content_length` only on the frame
+  with the headers, not on the following body segments.
+- **loopback** on Linux comes as Ethernet with zero MAC addresses, so `eth.*` is present but empty.
+- Not checked: IPv6 on real traffic (IPv6 on lo is unavailable in the container), packet loss and
+  reordering, TLS, QUIC, VLAN on real traffic.
 
-## Ограничения корпуса
+## Corpus limitations
 
-Ручной корпус: 20 файлов, плюс случайные наборы (`gen_random.py`) и граничные случаи (`gen_edge.py`, часть закоммичена как
-`corpus/synthetic/edge_seed100.pcap`). Это не корпус для публичной метрики. Для неё нужно сотни файлов разных протоколов,
-у каждого проверенная лицензия.
+The hand-made corpus: 20 files, plus random sets (`gen_random.py`) and edge cases (`gen_edge.py`, part of it committed as
+`corpus/synthetic/edge_seed100.pcap`). This is not a corpus for a public metric. For that you need hundreds of files of different protocols,
+each with a verified license.
 
-Правила для «битых» кадров подбирались по расхождениям на `generated` и `edge`; честная проверка обобщения это свежие
-семена (`python3 tools/corpus/gen_random.py corpus/gen3 7`, `gen_edge.py <каталог> N`). На свежих семенах `edge_seed11..26` и
-`gen_random` 7 и 8 расхождений нет, кроме остатка в HTTP (см. README: кадры с продолжением строк заголовка и пустым `Host`).
+The rules for "malformed" frames were tuned against divergences on `generated` and `edge`; an honest test of generalization is fresh
+seeds (`python3 tools/corpus/gen_random.py corpus/gen3 7`, `gen_edge.py <directory> N`). On the fresh seeds `edge_seed11..26` and
+`gen_random` 7 and 8 there are no divergences, apart from a remainder in HTTP (see README: frames with header line continuation and an empty `Host`).
 
-## Расхождения между версиями tshark
+## Differences between tshark versions
 
-Сверка идёт с тем tshark, что стоит в `PATH` (4.2.2 локально, 4.6.4 в CI; 4.6.4 и 4.6.10 распакованы из пакетов только для сверки); `generated` 100% на всех трёх.
-Отличия 4.6 от 4.2.2, которые мы повторяем (пометка в правилах выше **[4.2]**/**[4.6]**):
-TCP короче 16 байт; ошибка внутри ошибки (до 4.6.10 включительно); options IPv4 при обрезанном заголовке; опция TCP 21 (до 4.6.10); запись DNS с длиной данных за
-пределом захвата; порты 853, 5678, 21105, 21106 / 502, 2002, 2003, 3702, 4059, 6277, 7010, 7943, 8472, 30511 в разборщиках UDP;
-в `-T fields`: код возврата 14 вместо 2 на обрезанном файле, экранирование значений, имена полей (ниже). `-T fields` 4.6 ещё
-и удваивает обратную косую: оракул (`tools/oracle/tshark_table.py`) приводит это к виду 4.2 при сверке таблицы, а в проверке
-флагов наш вывод должен совпасть побайтно.
+Comparison runs against whichever tshark is in `PATH` (4.2.2 locally, 4.6.4 in CI; 4.6.4 and 4.6.10 were unpacked from packages only for comparison); `generated` is 100% on all three.
+Differences of 4.6 from 4.2.2 that we replicate (marked **[4.2]**/**[4.6]** in the rules above):
+TCP shorter than 16 bytes; an error inside an error (up to 4.6.10 inclusive); IPv4 options with a truncated header; TCP option 21 (up to 4.6.10); a DNS record with a data length beyond the
+capture limit; ports 853, 5678, 21105, 21106 / 502, 2002, 2003, 3702, 4059, 6277, 7010, 7943, 8472, 30511 in the UDP dissectors;
+in `-T fields`: exit code 14 instead of 2 on a truncated file, value escaping, field names (below). 4.6's `-T fields` also
+doubles the backslash: the oracle (`tools/oracle/tshark_table.py`) normalizes this to the 4.2 form when comparing the table, while in the flag
+check our output must match byte for byte.
 
-Оракул (`tools/oracle/compare.py`) сравнивает текст как есть: раньше он приводил всё к нижнему регистру и обрезал пробелы,
-теперь регистр, пробелы и экранирование значимы (числа в `0x...` по-прежнему приводятся к десятичным).
+The oracle (`tools/oracle/compare.py`) compares text as is: it used to lowercase everything and trim whitespace,
+and now case, whitespace and escaping are significant (numbers in `0x...` are still converted to decimal).
 
-## Флаги командной строки (найдено сверкой `tools/oracle/flags.py`)
+## Command-line flags (found by cross-checking with `tools/oracle/flags.py`)
 
-Всё ниже проверено на реальном tshark. Случаи, где 4.2.2 и 4.6 различаются, оракул гоняет на обеих версиях (раньше только на 4.2.2):
-oxishark подражает выбранной версии.
+Everything below was verified on a real tshark. Cases where 4.2.2 and 4.6 differ are run by the oracle on both versions (previously only on 4.2.2):
+oxishark imitates the chosen version.
 
-- **`-T fields`:** пустая ячейка для отсутствующего поля (без кавычек даже при `quote=d`). Кавычки
-  оборачивают всё значение целиком (при `occurrence=a` с несколькими значениями одна пара кавычек).
-  `-E bom=y` печатает UTF-8 BOM даже если кадров нет; `header=y` печатает шапку даже без кадров.
-- **Повтор `-e`:** `-e a -e b -e a` даёт заполненной только *последнюю* из одинаковых колонок, остальные
-  пустые (шапка при этом печатает все имена). Мы повторяем это.
-- **Значения `-E` читаются по первому символу:** `header=yes` это `header=y`, `quote=dd` это `quote=d`;
-  регистр важен (`header=Y` ошибка), пустое значение ошибка (код 1). `separator`/`aggregator`
-  берут один байт (`ab` даёт `a`, многобайтный символ обрезается до первого байта).
-  `separator=/t` табуляция, `/s` пробел; любой другой `/x` даёт обратную косую `\`. `aggregator=/s`
-  пробел, `/t` тоже обратная косая. Агрегатор по умолчанию запятая.
-- **`-c N`:** разбор как `strtol` (допустимы `+2` и ` 2`), `0`, отрицательное, не число, больше
-  2147483647: ошибка с кодом 1 (разные сообщения). Повторный `-c` побеждает последний.
-  `-c` останавливает чтение до повреждённого хвоста: на обрезанном файле `-c 1` даёт код 0.
-- **`-q` с `-T fields` ничего не отключает** (в 4.2.2 строки всё равно печатаются). Без `-T` `-q` молчит.
-  `-n` на `-T fields` не влияет. Кластеры `-nq`, `-c1`, `-Tfields`, `-eip.src` разбираются как getopt.
-- **Поле, которого tshark не знает** (в т.ч. `IP.SRC`, `a,b`; **[4.2]** ещё `ip.src `, `ip.src#1`, пустое имя): код 1 и
-  `Some fields aren't valid`. **[4.6]** терпит пробелы вокруг имени, пустое имя (пустой столбец) и `имя#N` (N-й слой протокола с 1: IP, процитированный в ICMP-ошибке, это слой 2; все значения слоя идут через агрегатор,
-  `#0` пусто, N до 2147483647, без пробелов и знака); `#1`, `имя#`, `имя#1#2`, `имя#-1` ошибка. `-e` без `-T fields` и `-T fields` без `-e`: код 1. Неизвестный `-T`: код 1;
-  `-T Fields` тоже (регистр важен). Позиционный аргумент это фильтр, ошибка кодом 4 (у нас 2: не поддерживается).
-- **Коды возврата чтения:** файла нет, это каталог, или формат не распознан или обрезан внутри
-  заголовка файла: **3**. Файл оборван в середине записи: кадры до обрыва печатаются, код **2** **[4.2]** или **14** **[4.6]**.
-  Только заголовок pcap (24 байта): код 0, шапка (если просили) печатается. Пустой stdin: код 0, шапка и BOM есть.
-- **Известные отличия oxishark:** поле, которое мы не умеем, но tshark знает, у нас тоже ошибка
-  (а не пустая колонка): молча пустой столбец исказил бы сверку. Тексты сообщений об ошибках у нас
-  свои; совпадают код возврата и stdout. Без `-T` (текстовый вывод) пока код 2 «не поддерживается».
-- **[4.6] Экранирование значений в `-T fields`:** обратная косая удваивается; при `quote=d` кавычка удваивается (`""`), при `quote=s`
-  удваивается `'`; без кавычек перед разделителем в значении ставится `\` (`a\,b`, и агрегатор, равный разделителю, тоже экранируется).
-  **[4.2]** ничего не экранирует.
-- **Пустое значение поля** (`Host:` без значения) в списке значений даёт пустое место (`a,,b`), не пропускается.
+- **`-T fields`:** an empty cell for an absent field (without quotes even with `quote=d`). Quotes
+  wrap the whole value (with `occurrence=a` and several values, a single pair of quotes).
+  `-E bom=y` prints a UTF-8 BOM even if there are no frames; `header=y` prints the header even with no frames.
+- **Repeated `-e`:** `-e a -e b -e a` fills in only the *last* of identical columns, the others are
+  empty (the header still prints all the names). We replicate this.
+- **`-E` values are read by their first character:** `header=yes` is `header=y`, `quote=dd` is `quote=d`;
+  case matters (`header=Y` is an error), an empty value is an error (exit code 1). `separator`/`aggregator`
+  take one byte (`ab` gives `a`, a multibyte character is cut to its first byte).
+  `separator=/t` is a tab, `/s` a space; any other `/x` gives a backslash `\`. `aggregator=/s`
+  is a space, `/t` is also a backslash. The default aggregator is a comma.
+- **`-c N`:** parsed like `strtol` (`+2` and ` 2` are allowed); `0`, a negative number, a non-number, or more than
+  2147483647: an error with exit code 1 (different messages). With a repeated `-c`, the last wins.
+  `-c` stops reading before a damaged tail: on a truncated file `-c 1` gives exit code 0.
+- **`-q` with `-T fields` disables nothing** (in 4.2.2 the rows are still printed). Without `-T`, `-q` is silent.
+  `-n` has no effect on `-T fields`. The clusters `-nq`, `-c1`, `-Tfields`, `-eip.src` are parsed like getopt.
+- **A field tshark does not know** (including `IP.SRC`, `a,b`; **[4.2]** also `ip.src `, `ip.src#1`, an empty name): exit code 1 and
+  `Some fields aren't valid`. **[4.6]** tolerates spaces around the name, an empty name (an empty column) and `name#N` (the Nth protocol layer, counting from 1: the IP quoted in an ICMP error is layer 2; all values of the layer go through the aggregator,
+  `#0` is empty, N up to 2147483647, no spaces or sign); `#1`, `name#`, `name#1#2`, `name#-1` are errors. `-e` without `-T fields` and `-T fields` without `-e`: exit code 1. An unknown `-T`: exit code 1;
+  `-T Fields` too (case matters). A positional argument is a filter, an error with code 4 (ours is 2: not supported).
+- **Read exit codes:** the file is missing, is a directory, or the format is unrecognized or truncated inside
+  the file header: **3**. A file cut off mid-record: the frames before the cut are printed, exit code **2** **[4.2]** or **14** **[4.6]**.
+  Only a pcap header (24 bytes): exit code 0, the header (if requested) is printed. Empty stdin: exit code 0, the header and BOM are present.
+- **Known oxishark differences:** a field we cannot handle but tshark knows is an error for us too
+  (not an empty column): a silently empty column would distort the comparison. Our error message
+  texts are our own; the exit code and stdout match. Without `-T` (text output) it is still exit code 2, "not supported".
+- **[4.6] Value escaping in `-T fields`:** the backslash is doubled; with `quote=d` the quote is doubled (`""`), with `quote=s`
+  `'` is doubled; without quotes a `\` is placed before the separator in a value (`a\,b`, and an aggregator equal to the separator is also escaped).
+  **[4.2]** escapes nothing.
+- **An empty field value** (`Host:` with no value) in a list of values gives an empty slot (`a,,b`), it is not skipped.
