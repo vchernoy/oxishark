@@ -658,6 +658,14 @@ timestamp in milliseconds as a string. The first two releases include `"_type":"
 in the index metadata, while 4.6.10 omits it. With explicit selectors, `-j tcp` and
 `-J tcp` still show the selected IP address.
 
+With the ICMP error in `tools/oracle/json_output.py` (`repeated()`),
+`-e ip.src -e frame.number -e ip.src -e udp.dstport` produces one IP array
+containing both 192.0.2.1 and 192.0.2.2. The first and last occurrence
+modes select one value each, still inside an array. On a frame without
+IP the key is absent. Adding `--no-duplicate-keys` to JSON does not change
+the bytes. The oracle checks all three modes with and without the switch
+and checks the corresponding EK arrays separately.
+
 Run `tshark -r corpus/synthetic/edge_seed100.pcap -o tcp.desegment_tcp_streams:FALSE
 -o tcp.analyze_sequence_numbers:FALSE -T ek -e http.request.uri -e http.request.version
 -Y 'frame.number == 767 || frame.number == 768 || frame.number == 769 || frame.number == 1113'`.
