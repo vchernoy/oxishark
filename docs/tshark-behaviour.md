@@ -243,6 +243,15 @@ zero-window probe's byte was taken); retransmission family; the unacknowledged-s
   highest sequence number seen); **[4.6]** one: the time since the last segment seen from the other side, and fast
   retransmission is also recognised when SACK blocks show the segment was not received (at least two duplicate ACKs, within 20 ms).
   A segment already in the unacknowledged list is never out-of-order in 4.6 and is marked for Karn's rule.
+- **[4.2, 4.4]** a time base that is negative (the capture's timestamps go backwards) never satisfies the time-window tests.
+  Observed with `corpus/synthetic/tcp_back_ooo.pcap` (generator `tools/corpus/gen_backts.py`; handshake, then seq 201 stamped
+  +100 ms and seq 101 stamped +90 ms): 4.2.2 and 4.4.19 report frame 5 as plain retransmission, `rto` -0.010000000,
+  `rto_frame` 4, not out-of-order. In `tcp_back_fast.pcap` (two segments, four ACKs of the first at +20..+23 ms, then a
+  retransmission of the second stamped +15 ms) they report retransmission with `rto` 0.004000000, `rto_frame` 5 and no
+  `fast_retransmission`. The control `tcp_back_fast_fwd.pcap` (retransmission stamped +30 ms) is a fast retransmission.
+  Command: `tshark -r - -T fields -o tcp.analyze_sequence_numbers:TRUE -o tcp.desegment_tcp_streams:FALSE -e tcp.analysis.*`.
+  **[4.6]** is unchanged: the same captures give a plain retransmission for the first (as in 4.2) and a fast retransmission for
+  the second (4.6.10: frame 10 carries both `retransmission` and `fast_retransmission`).
 - **[4.6]** a partial ACK (inside a segment) creates the analysis result: `acks_frame`, `ack_rtt` and the new
   `tcp.analysis.partial_ack`; an ACK for a retransmitted segment adds `tcp.analysis.ambiguous_ack`. 4.2 has neither field
   (the oracle asks tshark only for fields its release knows).
