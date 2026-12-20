@@ -114,6 +114,10 @@ Writing currently requires classic pcap input. Use a new path or stdout
 not mix capture bytes with text or statistics. Discard partial files on
 error. Packet bytes include the original payload, even when filtered.
 
+With offline input, `-g` is accepted and has no effect. On Unix OxiShark
+requests mode 0600 for new captures even with `-g`. TShark can create
+more permissive files depending on the process umask.
+
 For a named destination, add `-T fields -e …` to print the matching input
 rows to stdout in the same pass. The optional `-P` currently requires this
 format. Saving suppresses the field header and BOM even with `-E header=y`

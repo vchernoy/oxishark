@@ -161,7 +161,7 @@ pub(crate) enum StatArg {
 }
 
 /// Short options that take an argument in tshark 4.2.
-const WITH_ARG: &str = "abBcCdDeEfFgGHiIjJKLmNoOrRsStTuwWXYz";
+const WITH_ARG: &str = "abBcCdDeEfFGHiIjJKLmNoOrRsStTuwWXYz";
 /// Short options without an argument in tshark 4.2 (besides `n`, `q`, `Q`, `l`, `h`, `v`).
 const FLAGS: &str = "2AdDGIJKLMpPSUVx";
 
@@ -588,7 +588,8 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                 break;
             }
             match c {
-                'n' => {}
+                // Offline capture writes keep their private mode even with -g.
+                'n' | 'g' => {}
                 'x' => {
                     opts.hex.get_or_insert_default();
                 }

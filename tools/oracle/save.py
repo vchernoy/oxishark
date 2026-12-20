@@ -51,6 +51,15 @@ def check():
         if deterministic(actual, fmt) != deterministic(expected, fmt):
             raise SystemExit(f"FCS input conversion differs for {fmt}")
     with tempfile.TemporaryDirectory() as tmp:
+        for flag in ([], ["-g"]):
+            path = Path(tmp) / ("group.pcap" if flag else "private.pcap")
+            args = ["-r", "-", *flag, "-F", "pcap", "-w"]
+            expected = subprocess.check_output(["tshark", *args, "-"], input=sample)
+            subprocess.run([CLI, *args, path], input=sample, check=True, env=env)
+            if path.read_bytes() != expected:
+                raise SystemExit(f"offline output differs for {flag}")
+            if os.name == "posix" and path.stat().st_mode & 0o077:
+                raise SystemExit(f"unexpected group or other permissions for {flag}")
         for fmt in ["pcap", "nsecpcap", "pcapng"]:
             for expr in ["udp", "frame.number == 0"]:
                 args = ["-F", fmt, "-Y", expr, "-w"]
