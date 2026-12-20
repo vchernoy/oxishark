@@ -1,5 +1,5 @@
 # Developer entry points. `make ci` runs what CI runs.
-.PHONY: all fmt fmt-check lint test doc deny corpus oracle ci clean
+.PHONY: all fmt fmt-check lint test doc deny corpus oracle bench bench-mem bench-mawi ci clean
 
 all: ci
 
@@ -45,6 +45,21 @@ oracle:
 	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py compare generated --min 99.9; fi
 	@# flags on generated: line agreement differs only by single dissected cells, not flag handling.
 	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py flags generated --min 99.5; fi
+
+# Benchmarks vs tshark (slow and noisy, not run in CI). Generated captures go to bench-data/ (ignored).
+bench:
+	cargo build --release
+	python3 tools/bench/bench.py speed
+
+bench-mem:
+	cargo build --release
+	python3 tools/bench/bench.py mem
+
+# Real traffic: first 100 MB of a pinned MAWI trace (downloaded, SHA-256 checked, not committed).
+bench-mawi:
+	cargo build --release
+	python3 tools/bench/bench.py speed --mawi 100
+	python3 tools/bench/bench.py mem --mawi 100
 
 ci: fmt-check lint test doc deny oracle
 
