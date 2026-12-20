@@ -3,6 +3,12 @@
 
 all: ci
 
+.PHONY: migration-check
+migration-check:
+	cargo build --release
+	@awk '/^```bash$$/ { block++; next } /^```$$/ && block { exit } block { print } END { if (!block) exit 1 }' docs/migration.md > target/migration.sh
+	bash target/migration.sh
+
 fmt:
 	cargo fmt --all
 	ruff format tools
