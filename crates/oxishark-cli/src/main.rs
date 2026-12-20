@@ -177,6 +177,28 @@ fn cli_reader(path: &str) -> Result<CaptureReader<Box<dyn Read>>, ExitCode> {
     }
 }
 
+fn field_plan(
+    format: Option<&str>,
+    use_flows: bool,
+    selectors: &[output::Selector<'_>],
+) -> oxishark_core::dissect::FieldPlan {
+    // A layer number counts runs of protocol names, including fields
+    // outside the requested columns. Preserve those boundaries in full.
+    let plain = format == Some("fields")
+        && !use_flows
+        && selectors
+            .iter()
+            .flatten()
+            .all(|(_, spec)| spec.nth.is_none() && !oxishark_core::depends_on_flows(spec.name));
+    if plain {
+        oxishark_core::dissect::FieldPlan::new(
+            selectors.iter().flatten().map(|(_, spec)| spec.name),
+        )
+    } else {
+        oxishark_core::dissect::FieldPlan::default()
+    }
+}
+
 /// Streams the capture and prints what `o` asks for, frame by frame. Exit codes follow tshark: 3 if
 /// the file cannot be opened or is not a capture, 2 if it ends in the middle of a record (the
 /// frames before it are still printed; 14 with the 4.6 profile).
@@ -210,6 +232,7 @@ fn run(o: &Options) -> ExitCode {
     let use_flows = display_filter.is_some()
         || !tables.is_empty()
         || o.fields.iter().any(|f| oxishark_core::depends_on_flows(f));
+    let plan = field_plan(format, use_flows, &selectors);
     let limit = o.count.map_or(u64::MAX, u64::from);
     let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
     let mut row = Vec::new();
@@ -227,12 +250,7 @@ fn run(o: &Options) -> ExitCode {
                 seen += 1;
                 // Every frame goes through the conversation table, shown or not, unless nothing
                 // asked for can depend on it.
-                oxishark_core::dissect::dissect_into(
-                    &fr,
-                    compat,
-                    &mut dissected,
-                    !tables.is_empty(),
-                );
+                plan.extract(&fr, compat, &mut dissected, !tables.is_empty());
                 if use_flows {
                     if let Some(note) = flows.annotate(&fr, &dissected) {
                         note.apply(&mut dissected);
