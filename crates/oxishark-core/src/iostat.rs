@@ -1,0 +1,600 @@
+//! `tshark -z io,stat,<interval>[,<filter>]...`: packet and byte counts per time interval.
+//!
+//! Feed every frame (in file order) with [`IoStat::add`], saying which columns' filters it
+//! matched; [`IoStat::render`] prints tshark's table at the end. The layout follows what tshark
+//! 4.2 and 4.6 print, including the places where the two disagree (see `docs/tshark-behaviour.md`,
+//! "Statistics: -z io,stat"); the oracle (`tools/oracle/stats.py`) compares both byte for byte.
+//!
+//! # Memory
+//!
+//! One counter pair per column for every interval that holds a frame; empty intervals cost
+//! nothing until they are printed. The frames themselves are never kept.
+
+use crate::capture::Frame;
+use crate::dissect::Compat;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+/// Why a `-z io,stat` argument was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpecError {
+    /// Not of the form `io,stat,<interval>[,<filter>]...`.
+    Invalid,
+    /// The interval is neither 0 nor at least a microsecond (or does not fit).
+    Interval,
+}
+
+impl SpecError {
+    /// tshark's message for the error.
+    #[must_use]
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Invalid => "invalid \"-z io,stat,<interval>[,<filter>][,<filter>]...\" argument",
+            Self::Interval => {
+                "\"-z\" interval must be >=0.000001 seconds or \"0\" for the entire capture duration."
+            }
+        }
+    }
+}
+
+/// A parsed `-z io,stat,...` argument.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IoSpec {
+    /// The interval in microseconds; 0 for the entire capture.
+    pub interval_us: u64,
+    /// One entry per column: the display filter, empty for "all frames".
+    pub columns: Vec<String>,
+    /// Decimals written after the point of a whole-number interval (`1.0`, `2.50` is not one):
+    /// 4.6 labels the rows with that many.
+    pub written_decimals: Option<u32>,
+}
+
+/// `strtod` as far as `-z io,stat` needs it: the whole text must be a number (leading white space,
+/// a sign, decimal or hexadecimal digits, an exponent, `inf`, `nan`).
+fn parse_double(text: &str) -> Option<f64> {
+    let t = text.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
+    let (neg, body) = match t.as_bytes().first()? {
+        b'-' => (true, t.get(1..)?),
+        b'+' => (false, t.get(1..)?),
+        _ => (false, t),
+    };
+    let lower = body.to_ascii_lowercase();
+    let v = if let Some(hex) = lower.strip_prefix("0x") {
+        parse_hex_double(hex)?
+    } else if lower.chars().all(|c| c.is_ascii_alphabetic()) {
+        match lower.as_str() {
+            "inf" | "infinity" => f64::INFINITY,
+            "nan" => f64::NAN,
+            _ => return None,
+        }
+    } else if lower.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
+        lower.parse::<f64>().ok()?
+    } else {
+        return None;
+    };
+    Some(if neg { -v } else { v })
+}
+
+/// Hexadecimal digits with an optional fraction and a binary exponent (`1.8p3`).
+fn parse_hex_double(hex: &str) -> Option<f64> {
+    let (mant, exp) = match hex.split_once('p') {
+        Some((m, e)) => (m, e.parse::<i32>().ok()?),
+        None => (hex, 0),
+    };
+    let (int, frac) = mant.split_once('.').unwrap_or((mant, ""));
+    if int.is_empty() && frac.is_empty() {
+        return None;
+    }
+    let mut v = 0f64;
+    for c in int.chars() {
+        v = v * 16.0 + f64::from(c.to_digit(16)?);
+    }
+    let mut scale = 1.0 / 16.0;
+    for c in frac.chars() {
+        v += f64::from(c.to_digit(16)?) * scale;
+        scale /= 16.0;
+    }
+    Some(v * 2f64.powi(exp))
+}
+
+/// Splits the columns. 4.6 keeps a `{a,b}` set together, 4.2 cuts at every comma.
+fn split_columns(rest: &str, braces: bool) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut depth, mut start) = (0u32, 0usize);
+    for (i, c) in rest.char_indices() {
+        match c {
+            '{' if braces => depth += 1,
+            '}' if braces => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                out.push(rest.get(start..i).unwrap_or_default());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(rest.get(start..).unwrap_or_default());
+    out
+}
+
+impl IoSpec {
+    /// Reads `io,stat,1`, `io,stat,0.5,tcp,udp` and the like. `None` if `arg` is not an
+    /// `io,stat` argument at all.
+    #[must_use]
+    pub fn parse(arg: &str, compat: Compat) -> Option<Result<Self, SpecError>> {
+        let rest = arg.strip_prefix("io,stat")?;
+        Some(Self::parse_rest(rest, compat))
+    }
+
+    fn parse_rest(rest: &str, compat: Compat) -> Result<Self, SpecError> {
+        let rest = rest.strip_prefix(',').ok_or(SpecError::Invalid)?;
+        let (interval, cols) = match rest.split_once(',') {
+            Some((i, c)) => (i, Some(c)),
+            None => (rest, None),
+        };
+        let iv = parse_double(interval).ok_or(SpecError::Invalid)?;
+        let interval_us = if iv.is_nan() || iv <= 0.0 && iv.abs() >= 5e-7 {
+            0
+        } else if iv.abs() < 5e-7 && iv != 0.0 || iv.abs() * 1e6 >= 9.2e18 {
+            return Err(SpecError::Interval);
+        } else if iv == 0.0 {
+            0
+        } else {
+            // round half up, as the microsecond count is derived from the text
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let us = (iv * 1e6 + 0.5).floor() as u64;
+            us
+        };
+        let columns = match cols {
+            None => vec![String::new()],
+            Some(c) => {
+                let parts = split_columns(c, !matches!(compat, Compat::V42 | Compat::V44));
+                if parts.last().is_some_and(|p| p.trim().is_empty()) {
+                    return Err(SpecError::Invalid);
+                }
+                parts.into_iter().map(|p| p.trim().to_string()).collect()
+            }
+        };
+        let t = interval.trim_start();
+        let written_decimals = t
+            .split_once('.')
+            .filter(|(i, f)| {
+                i.trim_start_matches(['+', '-'])
+                    .bytes()
+                    .all(|b| b.is_ascii_digit())
+                    && f.bytes().all(|b| b.is_ascii_digit())
+                    && interval_us % 1_000_000 == 0
+            })
+            .and_then(|(_, f)| u32::try_from(f.len()).ok())
+            .filter(|&d| d <= 6);
+        Ok(Self {
+            interval_us,
+            columns,
+            written_decimals,
+        })
+    }
+}
+
+/// One statistic being computed.
+#[derive(Debug, Clone)]
+pub struct IoStat {
+    spec: IoSpec,
+    /// Timestamp of the first frame, nanoseconds since the epoch.
+    base: Option<i128>,
+    /// Time of the last frame relative to the first, microseconds (the duration).
+    last_us: i64,
+    /// The current interval: the highest one any frame reached so far.
+    cur: u64,
+    /// Interval number -> (frames, bytes) per column; only intervals that hold a frame.
+    buckets: BTreeMap<u64, Vec<[u64; 2]>>,
+}
+
+fn digits(n: u64) -> usize {
+    n.checked_ilog10().map_or(1, |l| l as usize + 1)
+}
+
+/// `us` microseconds as a number with `p` decimals, rounded half down (`up` false) or half up.
+fn round_scaled(us: u64, p: u32, up: bool) -> u64 {
+    let m = 10u64.pow(6 - p);
+    let (q, r) = (us / m, us % m);
+    if 2 * r > m || up && 2 * r == m {
+        q + 1
+    } else {
+        q
+    }
+}
+
+/// `v` / 10^p with exactly `p` decimals.
+fn fmt_scaled(v: u64, p: u32) -> String {
+    if p == 0 {
+        return v.to_string();
+    }
+    let s = 10u64.pow(p);
+    format!("{}.{:0w$}", v / s, v % s, w = p as usize)
+}
+
+/// `text` centred in `w` columns, the extra space going to the left.
+fn centre(text: &str, w: usize) -> String {
+    let pad = w.saturating_sub(text.len());
+    let left = pad.div_ceil(2);
+    format!("{}{}{}", " ".repeat(left), text, " ".repeat(pad - left))
+}
+
+impl IoStat {
+    /// An empty statistic.
+    #[must_use]
+    pub fn new(spec: IoSpec) -> Self {
+        Self {
+            spec,
+            base: None,
+            last_us: 0,
+            cur: 0,
+            buckets: BTreeMap::new(),
+        }
+    }
+
+    /// The statistic this computes.
+    #[must_use]
+    pub fn spec(&self) -> &IoSpec {
+        &self.spec
+    }
+
+    /// Counts one frame (every frame of the capture, shown or not); `matches[i]` says whether
+    /// column `i`'s filter accepted it. `tapped` is false for a frame tshark's tap never sees.
+    pub fn add(&mut self, fr: &Frame<'_>, matches: &[bool], tapped: bool) {
+        let ns = i128::from(fr.ts_sec) * 1_000_000_000 + i128::from(fr.ts_nsec);
+        let base = *self.base.get_or_insert(ns);
+        // microseconds, half up
+        let us = i64::try_from((ns - base + 500).div_euclid(1000)).unwrap_or(i64::MAX);
+        if !tapped {
+            return; // the frame sets the time reference, nothing else
+        }
+        self.last_us = self.last_us.max(us);
+        // tshark keeps a current interval that only moves forward: a frame stamped before it (a
+        // capture that is not in time order) is counted in the current one.
+        let idx = if self.spec.interval_us == 0 {
+            0
+        } else {
+            u64::try_from(us).map_or(0, |u| u / self.spec.interval_us)
+        };
+        let idx = idx.max(self.cur);
+        self.cur = idx;
+        let n = self.spec.columns.len();
+        let cells = self.buckets.entry(idx).or_insert_with(|| vec![[0, 0]; n]);
+        for (cell, &m) in cells.iter_mut().zip(matches) {
+            if m {
+                cell[0] += 1;
+                cell[1] += u64::from(fr.orig_len);
+            }
+        }
+    }
+
+    /// tshark's table.
+    #[must_use]
+    pub fn render(&self, compat: Compat) -> String {
+        Layout::new(self, compat).render(self)
+    }
+}
+
+/// The numbers that decide how the table is laid out.
+struct Layout {
+    modern: bool,
+    /// The whole capture is one interval.
+    whole: bool,
+    /// Decimals of the interval labels.
+    p: u32,
+    iv_us: u64,
+    dur_us: u64,
+    nint: u64,
+    d_round: usize,
+    d_trunc: usize,
+    /// Width of the interval column of the table (between the bars) and of the whole table.
+    cell: usize,
+    /// Width of the first and the second number of a row.
+    w1: usize,
+    width: usize,
+}
+
+impl Layout {
+    fn new(io: &IoStat, compat: Compat) -> Self {
+        let modern = !matches!(compat, Compat::V42 | Compat::V44);
+        let dur_us = u64::try_from(io.last_us).unwrap_or(0);
+        let iv = io.spec.interval_us;
+        let whole = iv == 0 || iv >= dur_us;
+        let (p, iv_us, nint) = if whole {
+            let p = if dur_us < 10_000_000 { 3 } else { 1 };
+            (p, dur_us, u64::from(dur_us > 0))
+        } else {
+            let s = format!("{:06}", iv % 1_000_000);
+            let p = match io.spec.written_decimals {
+                Some(d) if modern => d,
+                _ => u32::try_from(s.trim_end_matches('0').len()).unwrap_or(6),
+            };
+            (p, iv, dur_us.div_ceil(iv))
+        };
+        let dsc = round_scaled(dur_us, p, false);
+        let d_round = digits(dsc / 10u64.pow(p));
+        let d_trunc = digits(dur_us / 1_000_000);
+        let (cell, w1);
+        if whole {
+            let text_len = fmt_scaled(round_scaled(dur_us, p, modern), p).len();
+            cell = (2 * text_len + 6).clamp(16, 20);
+            w1 = ((if modern { d_round } else { d_trunc }) + 1 + p as usize).min(7);
+        } else {
+            let w = d_round + if p > 0 { p as usize + 1 } else { 0 };
+            cell = (2 * w + 6).max(10);
+            w1 = if modern || p == 0 && d_trunc == 1 && d_round == 1 {
+                (cell - 6) / 2
+            } else {
+                d_trunc + if p > 0 { p as usize + 1 } else { 0 }
+            };
+        }
+        Self {
+            modern,
+            whole,
+            p,
+            iv_us,
+            dur_us,
+            nint,
+            d_round,
+            d_trunc,
+            cell,
+            w1,
+            width: 0,
+        }
+    }
+
+    fn render(mut self, io: &IoStat) -> String {
+        let cols = &io.spec.columns;
+        // Column widths follow the largest count of each column.
+        let mut wf = vec![6usize; cols.len()];
+        let mut wb = vec![5usize; cols.len()];
+        for cells in io.buckets.range(..self.nint).map(|(_, c)| c) {
+            for ((c, f), b) in cells.iter().zip(&mut wf).zip(&mut wb) {
+                *f = (*f).max(digits(c[0]));
+                *b = (*b).max(digits(c[1]));
+            }
+        }
+        let body: usize = wf.iter().zip(&wb).map(|(f, b)| f + b + 6).sum();
+        let longest = cols
+            .iter()
+            .map(|f| if f.is_empty() { 16 } else { f.len() })
+            .max()
+            .unwrap_or(0);
+        let natural = self.header_cell() + 2 + body;
+        // A whole-capture table narrower than 34 is drawn 35 wide (34 stays as it is).
+        let floor = if self.whole && natural < 34 { 35 } else { 0 };
+        let need = (longest + 11).min(102);
+        // A text that is just one column too wide for the table gets two.
+        self.width = if need == natural + 1 { need + 1 } else { need }
+            .max(natural)
+            .max(floor);
+        // Filter texts, wrapped to fit the frame.
+        let texts: Vec<(String, Vec<String>)> = cols
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let label = self.label(i);
+                let t = if f.is_empty() { "Frames and bytes" } else { f };
+                (label, wrap(t, self.width - 11))
+            })
+            .collect();
+        let w = self.width;
+        let mut s = String::new();
+        let bar = |s: &mut String, text: &str, short: usize| {
+            let line = format!("| {text}");
+            let _ = writeln!(s, "{line:<w1$}|", w1 = w - 1 - short);
+        };
+        let rule = |ch: char| format!("|{}|", ch.to_string().repeat(w - 2));
+        let _ = writeln!(s);
+        let _ = writeln!(s, "{}", "=".repeat(w));
+        bar(&mut s, "IO Statistics", 0);
+        bar(&mut s, "", 0);
+        let (dur_text, iv_text) = self.texts();
+        // 4.2 sizes these two lines by the digits of the truncated duration.
+        let short =
+            usize::from(!self.modern && self.p == 0 && !self.whole && self.d_round != self.d_trunc);
+        bar(&mut s, &format!("Duration: {dur_text} secs"), short);
+        bar(&mut s, &format!("Interval: {iv_text} secs"), short);
+        bar(&mut s, "", 0);
+        for (label, lines) in &texts {
+            let indent = " ".repeat(label.len() + 1);
+            for (k, l) in lines.iter().enumerate() {
+                if k == 0 {
+                    bar(&mut s, &format!("{label} {l}"), 0);
+                } else {
+                    bar(&mut s, &format!("{indent}{l}"), 0);
+                }
+            }
+        }
+        let _ = writeln!(s, "{}", rule('-'));
+        // The table can be narrower than the frame drawn around it (a long filter, or a whole
+        // capture whose labels are short): the lines are then filled up to the frame.
+        let inner = self.header_cell();
+        let natural = inner + 2 + body;
+        let pad_tail = if w > natural {
+            format!("{}|", " ".repeat(w - natural - 1))
+        } else {
+            String::new()
+        };
+        let mut h1 = format!("|{}", " ".repeat(inner));
+        let mut h2 = format!("| {:<w$}", "Interval", w = inner - 1);
+        for (i, (f, b)) in wf.iter().zip(&wb).enumerate() {
+            let _ = write!(h1, "|{:<w$}", i + 1, w = f + b + 5);
+            let _ = write!(h2, "| {} | {} ", centre("Frames", *f), centre("Bytes", *b));
+        }
+        let _ = writeln!(s, "{h1}|{pad_tail}");
+        let _ = writeln!(s, "{h2}|{pad_tail}");
+        if pad_tail.is_empty() {
+            let _ = writeln!(s, "{}", rule('-'));
+        } else {
+            let _ = writeln!(s, "|{}|{pad_tail}", "-".repeat(natural - 2));
+        }
+        let empty = vec![[0u64; 2]; cols.len()];
+        for i in 0..self.nint {
+            let mut line = self.label_cell(i);
+            let cells = io.buckets.get(&i).unwrap_or(&empty);
+            for ((c, f), b) in cells.iter().zip(&wf).zip(&wb) {
+                let _ = write!(
+                    line,
+                    "{:>fw$} |{:>bw$} |",
+                    c[0],
+                    c[1],
+                    fw = f + 1,
+                    bw = b + 1
+                );
+            }
+            let _ = writeln!(s, "{line}{pad_tail}");
+        }
+        let _ = writeln!(s, "{}", "=".repeat(w));
+        s
+    }
+
+    /// Label of column `i` (`Col 1:`).
+    fn label(&self, i: usize) -> String {
+        match (self.modern, i) {
+            (false, 0) => "Col 1:".to_string(),
+            (false, _) => format!("{:>5}:", i + 1),
+            (true, 0) => "Col  1:".to_string(),
+            (true, _) => format!("{:>6}:", i + 1),
+        }
+    }
+
+    /// Width of the interval column in the table header.
+    fn header_cell(&self) -> usize {
+        if self.whole {
+            let text_len = fmt_scaled(round_scaled(self.dur_us, self.p, self.modern), self.p).len();
+            (2 * text_len + 6).min(20)
+        } else {
+            self.cell
+        }
+    }
+
+    /// The text of `Duration:` and `Interval:`.
+    fn texts(&self) -> (String, String) {
+        let int_mode = !self.whole && self.p == 0;
+        let dur = if int_mode {
+            let (sec, us) = (self.dur_us / 1_000_000, self.dur_us % 1_000_000);
+            if self.modern {
+                format!("{sec}.{us:06}")
+            } else {
+                format!("{sec}.{us:>6}")
+            }
+        } else {
+            fmt_scaled(round_scaled(self.dur_us, self.p, self.modern), self.p)
+        };
+        let iv = if self.whole {
+            fmt_scaled(round_scaled(self.dur_us, self.p, false), self.p)
+        } else {
+            // The whole part is right-aligned to the digits of the duration's whole part.
+            let t = fmt_scaled(self.iv_us * 10u64.pow(self.p) / 1_000_000, self.p);
+            let whole_len = t.find('.').unwrap_or(t.len());
+            format!(
+                "{}{t}",
+                " ".repeat(self.d_trunc.min(5).saturating_sub(whole_len))
+            )
+        };
+        (dur, iv)
+    }
+
+    /// `| 0.0 <> 0.5 |` for interval `i`.
+    fn label_cell(&self, i: u64) -> String {
+        let p = self.p;
+        let scale = |us: u64| fmt_scaled(us / 10u64.pow(6 - p), p);
+        if self.whole {
+            let first = fmt_scaled(0, p);
+            let second = fmt_scaled(round_scaled(self.dur_us, p, false), p);
+            return if self.modern {
+                format!(
+                    "| {first:>w$} <> {second:<w2$}|",
+                    w = self.w1,
+                    w2 = self.w1 + 1
+                )
+            } else {
+                format!("| {first:>w$} <> {second} |", w = self.w1)
+            };
+        }
+        let first = scale(i * self.iv_us);
+        let last = i + 1 == self.nint;
+        let second = if last && p == 0 {
+            "Dur".to_string()
+        } else if last && !self.modern {
+            fmt_scaled(round_scaled(self.dur_us, p, false), p)
+        } else {
+            scale((i + 1) * self.iv_us)
+        };
+        let w1 = self.w1;
+        if self.modern || p == 0 && self.d_trunc == 1 && self.d_round == 1 {
+            format!("| {first:>w1$} <> {second:<w2$}|", w2 = w1 + 1)
+        } else if last && p == 0 {
+            format!("| {first:>w1$} <> {second:<w2$}|", w2 = self.d_round + 1)
+        } else {
+            format!("| {first:>w1$} <> {second:>w1$} |")
+        }
+    }
+}
+
+/// Breaks `text` into lines of at most `max` characters, at spaces where there is one.
+fn wrap(text: &str, max: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut rest = text;
+    while rest.chars().count() > max {
+        let cut: usize = rest.char_indices().nth(max).map_or(rest.len(), |(i, _)| i);
+        let head = rest.get(..cut).unwrap_or(rest);
+        let split = match head.rfind(' ') {
+            Some(sp) if rest.get(cut..).is_some_and(|t| !t.starts_with(' ')) || sp < cut => sp + 1,
+            _ => cut,
+        };
+        let (a, b) = rest.split_at(split);
+        lines.push(a.to_string());
+        rest = b;
+    }
+    lines.push(rest.to_string());
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spec_parsing() {
+        let c = Compat::V46;
+        let s = IoSpec::parse("io,stat,0.5,tcp,,udp", c)
+            .unwrap_or_else(|| unreachable!())
+            .unwrap_or_else(|_| unreachable!());
+        assert_eq!(s.interval_us, 500_000);
+        assert_eq!(s.columns, ["tcp", "", "udp"]);
+        assert!(IoSpec::parse("conv,tcp", c).is_none());
+        assert_eq!(IoSpec::parse("io,stat", c), Some(Err(SpecError::Invalid)));
+        assert_eq!(
+            IoSpec::parse("io,stat,1,", c),
+            Some(Err(SpecError::Invalid))
+        );
+        assert_eq!(IoSpec::parse("io,stat,x", c), Some(Err(SpecError::Invalid)));
+        assert_eq!(
+            IoSpec::parse("io,stat,0.0000001", c),
+            Some(Err(SpecError::Interval))
+        );
+        let s = IoSpec::parse("io,stat,0", c)
+            .unwrap_or_else(|| unreachable!())
+            .unwrap_or_else(|_| unreachable!());
+        assert_eq!((s.interval_us, s.columns.len()), (0, 1));
+    }
+
+    #[test]
+    fn braces_keep_a_set_together_in_46() {
+        let s = IoSpec::parse("io,stat,1,frame.len in {1,2}", Compat::V46)
+            .unwrap_or_else(|| unreachable!())
+            .unwrap_or_else(|_| unreachable!());
+        assert_eq!(s.columns, ["frame.len in {1,2}"]);
+    }
+
+    #[test]
+    fn rounding() {
+        assert_eq!(round_scaled(9_500_000, 0, false), 9);
+        assert_eq!(round_scaled(9_500_000, 0, true), 10);
+        assert_eq!(round_scaled(9_500_001, 0, false), 10);
+        assert_eq!(fmt_scaled(1500, 3), "1.500");
+        assert_eq!(centre("Bytes", 8), "  Bytes ");
+    }
+}

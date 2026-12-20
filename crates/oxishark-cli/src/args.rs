@@ -75,7 +75,7 @@ pub(crate) struct Options {
     /// `-o tcp.analyze_sequence_numbers:` and `-o tcp.relative_sequence_numbers:`.
     pub(crate) prefs: Prefs,
     /// `-z` statistics in the order given (tshark prints them in the reverse order).
-    pub(crate) stats: Vec<oxishark_core::stats::Spec>,
+    pub(crate) stats: Vec<StatArg>,
 }
 
 impl Default for Options {
@@ -143,6 +143,15 @@ fn unsupported(message: impl Into<String>) -> CliError {
         code: 2,
         message: message.into(),
     }
+}
+
+/// One `-z` statistic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StatArg {
+    /// `conv,*` and `endpoints,*`.
+    Table(oxishark_core::stats::Spec),
+    /// `io,stat,*`.
+    Io(oxishark_core::iostat::IoSpec),
 }
 
 /// Short options that take an argument in tshark 4.2.
@@ -310,7 +319,7 @@ fn decode_dns(opts: &mut Options, arg: &str) -> Result<(), CliError> {
 }
 
 /// Applies one option with its argument.
-fn apply(opts: &mut Options, c: char, arg: &str) -> Result<(), CliError> {
+fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), CliError> {
     match c {
         'd' => decode_dns(opts, arg)?,
         'w' => opts.destination = Some(arg.to_string()),
@@ -342,12 +351,31 @@ fn apply(opts: &mut Options, c: char, arg: &str) -> Result<(), CliError> {
         'o' => apply_pref(&mut opts.prefs, arg)?,
         'Y' => opts.display_filter = Some(arg.to_string()),
         'z' => {
+            if let Some(io) = oxishark_core::iostat::IoSpec::parse(arg, compat) {
+                match io {
+                    Ok(spec) => opts.stats.push(StatArg::Io(spec)),
+                    Err(e) => {
+                        let code = if e == oxishark_core::iostat::SpecError::Interval
+                            && compat == Compat::V42
+                        {
+                            10
+                        } else {
+                            1
+                        };
+                        return Err(CliError {
+                            code,
+                            message: e.message().to_string(),
+                        });
+                    }
+                }
+                return Ok(());
+            }
             let Some(spec) = oxishark_core::stats::Spec::parse(arg) else {
                 return Err(unsupported(format!(
-                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp and endpoints,eth|ip|ipv6|tcp|udp are supported yet"
+                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp and io,stat are supported yet"
                 )));
             };
-            opts.stats.push(spec);
+            opts.stats.push(StatArg::Table(spec));
         }
         _ => return Err(unsupported(format!("option -{c} is not supported yet"))),
     }
@@ -498,7 +526,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                         "other"
                     });
                 } else {
-                    apply(&mut opts, c, arg)?;
+                    apply(&mut opts, c, arg, compat)?;
                 }
                 break;
             }
@@ -712,7 +740,9 @@ mod tests {
             "-zendpoints,udp,udp.port==53",
         ]);
         assert_eq!(o.stats.len(), 2);
-        assert_eq!(o.stats[1].filter.as_deref(), Some("udp.port==53"));
+        assert!(
+            matches!(&o.stats[1], StatArg::Table(t) if t.filter.as_deref() == Some("udp.port==53"))
+        );
         // Valid in tshark but not implemented here: "not supported yet", never a panic.
         assert_eq!(
             p(&["-r", "x", "-q", "-z", "io,phs"]).err().map(|e| e.code),
