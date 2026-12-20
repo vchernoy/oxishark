@@ -7,6 +7,7 @@ pub mod capture;
 pub mod dissect;
 mod dns;
 pub mod flow;
+mod hart;
 mod http;
 pub mod iostat;
 mod ports;

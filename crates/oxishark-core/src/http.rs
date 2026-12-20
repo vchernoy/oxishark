@@ -584,6 +584,51 @@ fn claimed(port: u16, dst: bool, compat: Compat) -> bool {
     }
 }
 
+/// The TCP port of HART-IP.
+const HART_IP_PORT: u16 = 5094;
+
+/// Whether the port search of [`tcp_owner`] gets as far as HART-IP's port: no lower port of the
+/// segment belongs to HTTP, DNS or another dissector. Its dissector then decides first (see
+/// `hart::feed`); a segment it does not take goes on to the next port.
+pub(crate) fn hart_reached(src: u16, dst: u16, compat: Compat) -> Hart {
+    let order = if src < dst {
+        [(src, false), (dst, true)]
+    } else {
+        [(dst, true), (src, false)]
+    };
+    for (port, is_dst) in order {
+        if port == HART_IP_PORT {
+            // HTTP by port is tried after HART-IP; HTTP by the heuristic binds the conversation,
+            // which is looked up before any port.
+            let other = if port == src { dst } else { src };
+            return if HTTP_TCP_PORTS.contains(&other) {
+                Hart::Always
+            } else {
+                Hart::UntilBound
+            };
+        }
+        if HTTP_TCP_PORTS.contains(&port)
+            || matches!(port, 53 | 5353)
+            || claimed(port, is_dst, compat)
+        {
+            return Hart::No;
+        }
+    }
+    Hart::No
+}
+
+/// Whether and when HART-IP looks at a segment first (see `hart_reached`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Hart {
+    /// Its port is not reached.
+    #[default]
+    No,
+    /// Every segment; the other port is one of HTTP's.
+    Always,
+    /// Until the HTTP heuristic has bound the conversation.
+    UntilBound,
+}
+
 /// The TCP port of `AllJoyn` (ARDP) that takes some payloads before HTTP can see them.
 const ALLJOYN_PORT: u16 = 9955;
 
