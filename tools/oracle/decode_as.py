@@ -1,5 +1,6 @@
 """Check UDP Decode As when registered dissectors compete in both directions."""
 
+import itertools
 import os
 import struct
 import subprocess
@@ -36,19 +37,19 @@ def check():
         ("67", "60000"),
         ("5353-5355", "5355", "60000"),
     ]
-    for ports in rules:
-        for expr in ("", "dns", "mdns or llmnr"):
-            args = ["-n", "-r", "-", "-T", "fields"]
-            for port in ports:
-                args.extend(["-d", f"udp.port=={port},dns"])
-            args.extend(arg for name in columns for arg in ("-e", name))
-            if expr:
-                args.extend(["-Y", expr])
-            expected = subprocess.check_output(["tshark", *args], input=data)
-            actual = subprocess.check_output([CLI, *args], input=data, env=env)
-            if actual != expected:
-                raise SystemExit(f"Decode As differs for UDP {ports}, filter {expr!r}")
-    print(f"UDP Decode As: {len(rules) * 3} exact comparisons on {env['OXISHARK_COMPAT']}")
+    cases = list(itertools.product(rules, ("", "dns", "mdns or llmnr"), ("fields", "json", "ek")))
+    for ports, expr, fmt in cases:
+        args = ["-n", "-r", "-", "-T", fmt]
+        for port in ports:
+            args.extend(["-d", f"udp.port=={port},dns"])
+        args.extend(arg for name in columns for arg in ("-e", name))
+        if expr:
+            args.extend(["-Y", expr])
+        expected = subprocess.check_output(["tshark", *args], input=data)
+        actual = subprocess.check_output([CLI, *args], input=data, env=env)
+        if actual != expected:
+            raise SystemExit(f"Decode As differs for {fmt}, UDP {ports}, filter {expr!r}")
+    print(f"UDP Decode As: {len(cases)} exact comparisons on {env['OXISHARK_COMPAT']}")
 
 
 if __name__ == "__main__":

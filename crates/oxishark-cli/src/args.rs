@@ -784,8 +784,10 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
             return Err(bad("--capture-comment requires pcapng output"));
         }
     }
-    if o.dns_ports.is_some() && fmt != Some("fields") {
-        return Err(unsupported("Decode As currently requires -T fields"));
+    if o.dns_ports.is_some() && !matches!(fmt, Some("fields" | "json" | "ek")) {
+        return Err(unsupported(
+            "Decode As currently requires -T fields, json or ek",
+        ));
     }
     check_destination(o, fmt)?;
     match fmt {
