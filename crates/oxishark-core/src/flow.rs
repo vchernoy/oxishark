@@ -180,6 +180,20 @@ impl Addr {
     }
 }
 
+impl crate::Fields {
+    /// Network-order bytes of the innermost complete IP address pair.
+    /// An ICMP quote can contain another IP header, so callers summarizing
+    /// a whole frame still need to check for repeated fields.
+    #[must_use]
+    pub fn ip_addresses(&self) -> Option<(&[u8], &[u8])> {
+        let (src, dst) = self.3.as_ref()?;
+        Some((
+            src.b.get(..usize::from(src.len))?,
+            dst.b.get(..usize::from(dst.len))?,
+        ))
+    }
+}
+
 /// What the dissector learned about one TCP segment: the input of [`Flows::annotate`].
 #[derive(Debug, Clone, Default)]
 pub struct TcpSeg {

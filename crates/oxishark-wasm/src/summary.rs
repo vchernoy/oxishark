@@ -94,6 +94,8 @@ const FRAME_TIME: &str = "frame.time_epoch";
 
 /// The summary is usable (it reproduced the frame's fields exactly).
 const VALID: u32 = 1 << 31;
+// One bit per protocol except frame. Fail at build time if the registry outgrows it.
+const _: () = assert!(PROTOCOLS.len() <= 33);
 
 /// What the index knows about a frame outside the summary: the `frame.*` fields come from here.
 #[derive(Clone, Copy)]
@@ -117,7 +119,7 @@ pub(crate) struct Summary {
     ip_dst: u32,
     stream: u32,
     /// Bit `i` of `PROTOCOLS` without `frame`: [`protocol_present`].
-    protos: u16,
+    protos: u32,
     tcp_flags: u16,
     tcp_len: u16,
     sport: u16,
@@ -158,14 +160,14 @@ fn col_of(name: &str) -> Option<usize> {
 /// The bit of each protocol of `PROTOCOLS` (without `frame`) for `fields`: what
 /// [`protocol_present`] answers. The protocols that the registry decides by "some field starts
 /// with `name.`" are found in one pass over the field names; the others ask the registry.
-fn protocol_bits(fields: &Fields) -> u16 {
+fn protocol_bits(fields: &Fields) -> u32 {
     let bit = |p: &str| {
         PROTOCOLS
             .iter()
             .filter(|p| **p != "frame")
             .position(|q| *q == p)
     };
-    let mut seen = 0u16;
+    let mut seen = 0u32;
     for (n, _) in &fields.0 {
         let Some((head, _)) = n.split_once('.') else {
             continue;
@@ -174,7 +176,7 @@ fn protocol_bits(fields: &Fields) -> u16 {
             seen |= 1 << i;
         }
     }
-    let mut bits = 0u16;
+    let mut bits = 0u32;
     for (i, p) in PROTOCOLS.iter().filter(|p| **p != "frame").enumerate() {
         // `mdns`, `llmnr` and `ssdp` share the fields of `dns` and `http`; the registry tells which.
         let gate = match *p {
@@ -234,10 +236,11 @@ impl Summary {
             analysis,
             ..Self::default()
         };
+        let addresses = fields.ip_addresses();
         for (i, (_, col)) in COLS.iter().enumerate() {
             if let Some(text) = seen.get(i).copied().flatten() {
                 s.present |= 1 << i;
-                ok &= s.encode(*col, text, v6);
+                ok &= s.encode(*col, text, addresses, v6);
             }
         }
         // Two fields that share a slot cannot both be kept.
@@ -268,36 +271,55 @@ impl Summary {
     }
 
     /// Stores `text` as column `c`; false if it does not fit (the caller marks the frame unusable).
-    fn encode(&mut self, c: Col, text: &str, v6: &mut Vec<[u8; 32]>) -> bool {
+    fn encode(
+        &mut self,
+        c: Col,
+        text: &str,
+        addresses: Option<(&[u8], &[u8])>,
+        v6: &mut Vec<[u8; 32]>,
+    ) -> bool {
         let dec = |t: &str| t.parse::<u32>().ok();
         match c {
-            Col::IpSrc => text
-                .parse::<Ipv4Addr>()
-                .map(|a| self.ip_src = a.into())
-                .is_ok(),
-            Col::IpDst => text
-                .parse::<Ipv4Addr>()
-                .map(|a| self.ip_dst = a.into())
-                .is_ok(),
-            Col::V6Src => match text.parse::<Ipv6Addr>() {
-                Ok(a) => {
-                    // The pair is completed by the destination (V6Dst follows V6Src in the list).
-                    v6.push([0; 32]);
-                    self.ip_src = u32::try_from(v6.len() - 1).unwrap_or(u32::MAX);
-                    if let Some(p) = v6.last_mut() {
-                        p[..16].copy_from_slice(&a.octets());
+            // The verification pass below still compares reconstructed text
+            // with the original fields. Fall back to parsing on partial headers.
+            Col::IpSrc | Col::IpDst => {
+                let addr = addresses
+                    .and_then(|(src, dst)| {
+                        <[u8; 4]>::try_from(if c == Col::IpSrc { src } else { dst }).ok()
+                    })
+                    .map(u32::from_be_bytes)
+                    .or_else(|| text.parse::<Ipv4Addr>().ok().map(u32::from));
+                let Some(addr) = addr else { return false };
+                if c == Col::IpSrc {
+                    self.ip_src = addr;
+                } else {
+                    self.ip_dst = addr;
+                }
+                true
+            }
+            Col::V6Src | Col::V6Dst => {
+                let addr = addresses
+                    .and_then(|(src, dst)| {
+                        <[u8; 16]>::try_from(if c == Col::V6Src { src } else { dst }).ok()
+                    })
+                    .or_else(|| text.parse::<Ipv6Addr>().ok().map(|a| a.octets()));
+                let Some(addr) = addr else { return false };
+                if c == Col::V6Src {
+                    self.ip_src = u32::try_from(v6.len()).unwrap_or(u32::MAX);
+                    let mut pair = [0; 32];
+                    pair[..16].copy_from_slice(&addr);
+                    v6.push(pair);
+                } else {
+                    if !has(self.present, Col::V6Src) {
+                        return false;
                     }
-                    true
+                    let Some(pair) = v6.last_mut() else {
+                        return false;
+                    };
+                    pair[16..].copy_from_slice(&addr);
                 }
-                Err(_) => false,
-            },
-            Col::V6Dst => match (text.parse::<Ipv6Addr>(), v6.last_mut()) {
-                (Ok(a), Some(p)) if has(self.present, Col::V6Src) => {
-                    p[16..].copy_from_slice(&a.octets());
-                    true
-                }
-                _ => false,
-            },
+                true
+            }
             Col::IpProto | Col::V6Nxt => dec(text)
                 .and_then(|v| u8::try_from(v).ok())
                 .map(|v| self.proto = v)
@@ -489,7 +511,7 @@ fn time_text(info: FrameInfo) -> String {
 /// What a [`Summary`] lets the filter evaluator know.
 pub(crate) struct SummaryView<'a> {
     valid: bool,
-    protos: u16,
+    protos: u32,
     /// The names the filter reads that the summary covers (see [`resolve`]).
     known: &'a [&'static str],
 }
@@ -511,4 +533,9 @@ impl View for SummaryView<'_> {
         // so they are known even when the columns are not.
         Some(self.protos & (1 << i) != 0)
     }
+}
+
+#[test]
+fn summary_still_fits_in_36_bytes() {
+    assert_eq!(std::mem::size_of::<Summary>(), 36);
 }
