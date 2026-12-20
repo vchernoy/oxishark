@@ -202,10 +202,9 @@ fn field_plan(
     // outside the requested columns. Preserve those boundaries in full.
     let plain = format == Some("fields")
         && !use_flows
-        && selectors
-            .iter()
-            .flatten()
-            .all(|(_, spec)| spec.nth.is_none() && !oxishark_core::depends_on_flows(spec.name));
+        && selectors.iter().flatten().all(|(_, spec)| {
+            spec.nth.is_none() && !spec.endpoint && !oxishark_core::depends_on_flows(spec.name)
+        });
     if plain {
         oxishark_core::dissect::FieldPlan::new(
             selectors.iter().flatten().map(|(_, spec)| spec.name),
