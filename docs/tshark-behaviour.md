@@ -386,6 +386,27 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
   header-only segments after three binary bytes, reassembly on #98. Port 443 (TLS) is not owned in our table: DNS on 53/5353 against 443 is
   read as DNS where tshark gives it to TLS (#90).
 
+## Packet lengths (`-z plen,tree`, #57)
+
+With `-n -q -o ip.defragment:FALSE` on TShark 4.6.10, the packet length
+table uses the reported length even if just 10 bytes were captured. A
+record of length 60 goes in 40-79. The ten ranges start at 0, 20, 40, 80,
+160, 320, 640, 1280, 2560 and 5120. Rates divide by the last tapped
+timestamp relative to the first input frame, in milliseconds. A duration
+of zero leaves that column blank. Single precision reproduces the
+average rounding on `rawip_229_seed1.pcap` and `rawip_dlt12_seed2.pcap`
+(51.10 and 59.97).
+
+For four 60-byte records at 0, 104, 200 and 201 ms, the peak is 0.0200
+at 0.200 seconds. Change 104 to 105 and it becomes 0.0300 at 0.105.
+This matches twenty 5 ms slots, including the current one, with the
+earliest packet time in the oldest occupied slot as the start. A slot
+at time zero initially participates even for an empty size class (see
+`dns_basic.pcap`). An equal peak leaves the earlier result in place.
+A late packet can contribute within the current window. Times 0, 112,
+113 and 22 ms give 0.0300 at 0.022. The installed 4.0.17 binary does
+not list this table in `-z help`.
+
 ## Statistics: `-z conv,*` and `-z endpoints,*` (issue #27)
 
 Implemented in `crates/oxishark-core/src/stats.rs` (`conv,eth`, `conv,ip`, `conv,ipv6`, `conv,tcp`, `conv,udp` and the same five

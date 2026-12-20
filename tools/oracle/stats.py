@@ -88,6 +88,9 @@ def main(subdir, minimum):
         glob.glob(f"{ROOT}/corpus/{subdir}/*.pcap") + glob.glob(f"{ROOT}/corpus/{subdir}/*.pcapng")
     )
     jobs = [(f, a) for f in files for a in CASES]
+    # The 4.0 reference package does not provide the packet length statistics tap.
+    if not ver.startswith("4.0."):
+        jobs.extend((f, ["-z", "plen,tree"]) for f in files)
 
     def work(ix_job):
         ix, (path, args) = ix_job
