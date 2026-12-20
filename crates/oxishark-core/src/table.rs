@@ -64,6 +64,29 @@ pub const COLUMNS: &[&str] = &[
     "dns.a",
 ];
 
+/// True if `name` is a field this analyzer can emit (the oracle's "supported" set).
+#[must_use]
+pub fn is_supported_field(name: &str) -> bool {
+    COLUMNS.contains(&name)
+}
+
+/// All values of field `name` in a dissected frame, in dissection order (empty if absent).
+///
+/// `frame.number` comes from the frame itself, everything else from the dissector. Empty strings
+/// count as absent: tshark prints nothing for them either.
+#[must_use]
+pub fn field_values(fr: &Frame, fields: &crate::dissect::Fields, name: &str) -> Vec<String> {
+    if name == "frame.number" {
+        return vec![fr.number.to_string()];
+    }
+    fields
+        .0
+        .iter()
+        .filter(|(n, v)| *n == name && !v.is_empty())
+        .map(|(_, v)| v.clone())
+        .collect()
+}
+
 /// Renders frames as TSV: a header row of [`COLUMNS`], then one row per frame.
 #[must_use]
 pub fn to_tsv(frames: &[Frame]) -> String {
