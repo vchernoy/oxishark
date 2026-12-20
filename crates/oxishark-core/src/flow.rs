@@ -139,10 +139,11 @@ pub struct Addr {
 }
 
 impl Addr {
-    /// An address from its 4 or 16 bytes; anything else gives `None`.
+    /// An address from its 4 or 16 bytes (a 6-byte one is an Ethernet address); anything else gives
+    /// `None`.
     #[must_use]
     pub fn new(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() != 4 && bytes.len() != 16 {
+        if !matches!(bytes.len(), 4 | 6 | 16) {
             return None;
         }
         let mut b = [0u8; 16];
@@ -162,6 +163,11 @@ impl Addr {
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
                 .join(".")
+        } else if self.len == 6 {
+            b.iter()
+                .map(|x| format!("{x:02x}"))
+                .collect::<Vec<_>>()
+                .join(":")
         } else {
             crate::dissect::ipv6_addr(b)
         }

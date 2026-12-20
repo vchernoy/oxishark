@@ -1,5 +1,5 @@
 # Developer entry points. `make ci` runs what CI runs.
-.PHONY: wasm wasm-check all fmt fmt-check lint test doc deny corpus oracle oracle-metrics oracle-versions bench bench-mem bench-mawi ci clean
+.PHONY: wasm wasm-check all fmt fmt-check lint test doc deny corpus oracle oracle-metrics oracle-versions bench bench-mem bench-mawi perf-check profile ci clean
 
 all: ci
 
@@ -51,6 +51,7 @@ oracle:
 	@# Flags (-r -T fields -e -E -c -n -q): same arguments to tshark and oxishark, stdout byte for byte.
 	python3 tools/oracle/run_all.py flags synthetic --min 100
 	python3 tools/oracle/tunnels.py
+	python3 tools/oracle/save.py
 	python3 tools/oracle/run_all.py flags loopback --min 100
 	@# generated (random + edge cases + nested ICMP errors + DNS + HTTP): 100% on tshark 4.2.2 and 4.6.10
 	@# (CI has 4.6.x). oxishark imitates the release it is compared with (OXISHARK_COMPAT, set by the
@@ -111,6 +112,18 @@ bench-mawi:
 	cargo build --release
 	python3 tools/bench/bench.py speed --mawi 100
 	python3 tools/bench/bench.py mem --mawi 100
+
+# Deterministic performance check (needs valgrind): instruction and allocation counts, no wall time.
+# Baselines live on the perf-data branch (see docs/benchmarks.md); compare with `make perf-check BASE=old.json`.
+perf-check:
+	cargo build --release
+	python3 tools/bench/regress.py measure --out bench-data/perf-new.json
+	@if [ -n "$(BASE)" ]; then python3 tools/bench/regress.py compare $(BASE) bench-data/perf-new.json; fi
+
+# Profiles (valgrind): callgrind and dhat of the standard workloads, see docs/profiling.md.
+profile:
+	CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release --target-dir target-prof
+	python3 tools/bench/profile.py
 
 # Browser build (needs `rustup target add wasm32-unknown-unknown` and a matching wasm-bindgen-cli,
 # see tools/wasm/build.sh). Not part of `ci`: CI runs it as its own job.

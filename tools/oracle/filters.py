@@ -136,7 +136,7 @@ GENERATED_UNITS = [
 # Differences caused by field dissection in oxishark-core, not by the filter language.
 # (unit, frame number) -> issue. An expression whose differing frames are ALL such frames counts as
 # "known": it does not fail the threshold but is printed with its issue number. Anything else fails.
-#   #43: a protocol was dissected but yielded no fields (bare ipv6/arp/icmpv6/http)
+#   #43: a protocol was dissected but yielded no fields (e.g. bare http)
 #   #64: tshark 4.6 also sets http.request.uri on the response frame
 # Empty for now: #44 (dns.a) and #45 (dns.qry.name) no longer reproduce after #36.
 KNOWN_GAPS = {}
@@ -144,7 +144,7 @@ KNOWN_GAPS = {}
 # the frames where the bare protocol name is true for tshark and false for us (for protocols whose
 # presence we infer only from their fields). A wrong presence rule for dns/mdns/llmnr/ip is not
 # covered by this.
-PRESENCE_GAP_PROTOCOLS = ["eth", "arp", "ipv6", "icmp", "icmpv6", "tcp", "udp", "http", "ssdp"]
+PRESENCE_GAP_PROTOCOLS = ["eth", "icmp", "icmpv6", "tcp", "udp", "http", "ssdp"]
 
 FIXED = [
     # protocols

@@ -10,6 +10,7 @@ mod filter;
 mod json;
 mod output;
 mod reports;
+mod save;
 
 use args::{Command, Options};
 use oxishark_core::{CaptureReader, OpenError};
@@ -19,6 +20,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>... [-E header=y|n] [-E separator=<c>]\n\
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-n] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        oxishark -G fields|protocols|ftypes\n\
+       oxishark -r <pcap|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap] -w <new-file|->\n\
        oxishark --completions bash|zsh|fish\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 
@@ -226,6 +228,10 @@ fn run(o: &Options) -> ExitCode {
         Ok(r) => r,
         Err(code) => return code,
     };
+    let mut capture = match save::open(o, reader.pcap_header()) {
+        Ok(writer) => writer,
+        Err(e) => return save::failure(&e),
+    };
     let mut tables = Vec::with_capacity(o.stats.len());
     for spec in &o.stats {
         match filter::compile_stat(spec) {
@@ -271,7 +277,15 @@ fn run(o: &Options) -> ExitCode {
                         table.add(&fr, &dissected);
                     }
                 }
-                if format.is_some() && filter::passes(&fr, display_filter.as_ref(), &dissected, o) {
+                if (format.is_some() || capture.is_some())
+                    && filter::passes(&fr, display_filter.as_ref(), &dissected, o)
+                {
+                    if let Some(writer) = &mut capture {
+                        if let Err(e) = writer.packet(&fr) {
+                            return save::failure(&e);
+                        }
+                        continue;
+                    }
                     row.clear();
                     if format == Some("fields") {
                         output::push_row(&mut row, &fr, &dissected, o, compat, &selectors);
@@ -291,11 +305,27 @@ fn run(o: &Options) -> ExitCode {
             }
         }
     }
+    if let Some(mut writer) = capture {
+        if let Err(e) = writer.flush() {
+            return save::failure(&e);
+        }
+    }
     match result {
         Sink::Failed(code) => return code,
         Sink::Closed => return ExitCode::SUCCESS,
         Sink::Ok => {}
     }
+    finish(&mut out, format, printed, &tables, compat, reader.warning())
+}
+
+fn finish(
+    out: &mut impl Write,
+    format: Option<&str>,
+    printed: bool,
+    tables: &[(oxishark_core::stats::Table, Option<oxishark_filter::Filter>)],
+    compat: oxishark_core::Compat,
+    warning: Option<&str>,
+) -> ExitCode {
     if format == Some("json") {
         if let Sink::Failed(code) = sink(out.write_all(if printed { b"\n]\n" } else { b"[]\n" })) {
             return code;
@@ -310,7 +340,7 @@ fn run(o: &Options) -> ExitCode {
     if let Sink::Failed(code) = sink(out.flush()) {
         return code;
     }
-    if let Some(w) = reader.warning() {
+    if let Some(w) = warning {
         eprintln!("oxishark: The capture file appears to have been cut short: {w}.");
         // 4.6 reports a damaged capture with its own exit code; 4.2 used the generic 2.
         return ExitCode::from(compat.truncated_exit_code());

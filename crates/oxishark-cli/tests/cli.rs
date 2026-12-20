@@ -404,6 +404,8 @@ fn load_completion_scripts() {
             source <(oxishark --completions bash)
             COMP_WORDS=(oxishark -T fie); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[0]} == fields ]] || exit 1
+            COMP_WORDS=(oxishark -G fty)
+            _oxishark && [[ ${COMPREPLY[0]} == ftypes ]] || exit 1
             COMP_WORDS=(oxishark -e tcp.srcp)
             _oxishark && [[ ${COMPREPLY[0]} == tcp.srcport ]] || exit 1
             COMP_WORDS=(oxishark -Y "ip.src == 1.2.3.4 and tc")

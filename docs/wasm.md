@@ -135,7 +135,14 @@ as `oxishark -Y`, and the same optimized evaluator `Filter::matches`, which is h
 `tools/wasm/browser.mjs` covers all of this in Chromium: the first rows and the total against `oxishark table`; 11 filters
 against `oxishark -Y` on each example (counts and rendered rows); three invalid or unsupported filters; scrolling to the
 middle and the end of the table; the DOM row count; column resizing; and a 40x concatenation of `varied.pcap` (21 240 frames,
-about 45 MB) where a second filter replaces the first one mid-scan and the result must equal `-Y` of the second filter.
+about 45 MB). The check compares the frame numbers from the entire filtered JSON export, in order, with
+`oxishark -Y`, including rows outside the visible window.
+
+Run `OXISHARK_LARGE_TEST=1 node tools/wasm/browser.mjs --examples` for the large-file check (#33).
+It repeats the records 200 times (106,200 frames, about 225 MB), checks the middle and last rows and
+resizes a column. Once the first matching HTTP request appears while the scan is still running, the
+test switches to a DNS filter. It prints the progress at cancellation and the longest gap between
+animation frames. This test needs extra RAM for the CLI reference table and space for a temporary pcap.
 
 ## Large files and browser storage (OPFS)
 

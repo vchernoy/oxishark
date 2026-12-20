@@ -165,7 +165,16 @@ pub struct Fields(
     /// Whether the HTTP in this payload hands the conversation to another protocol.
     pub(crate) crate::http::Switch,
     FieldPlan,
+    HeaderPresence,
 );
+
+/// Protocols which can match a bare filter without any output fields.
+#[derive(Debug, Clone, Default)]
+struct HeaderPresence {
+    arp: bool,
+    ipv6: bool,
+    icmpv6: bool,
+}
 
 /// A packet queued for the IP taps. `error`: it is the copy quoted in an ICMP error, which the
 /// tables note (and so create a row for) but do not count.
@@ -196,9 +205,22 @@ pub(crate) struct Taps {
     pub(crate) ip: Vec<TapIp>,
     /// Source, destination, ports of every UDP header that reached its tap.
     pub(crate) udp: Vec<TapUdp>,
+    /// Source and destination of every Ethernet header whose 14 bytes were captured.
+    pub(crate) eth: Vec<(Addr, Addr)>,
 }
 
 impl Fields {
+    /// Additional protocol matches when a header produces no named fields.
+    #[must_use]
+    pub fn fieldless_protocol(&self, name: &str) -> bool {
+        match name {
+            "arp" => self.9.arp,
+            "ipv6" => self.9.ipv6,
+            "icmpv6" => self.9.icmpv6,
+            _ => false,
+        }
+    }
+
     /// Restore HTTP control characters before JSON serialization. Call after filtering.
     /// A literal backslash followed by a letter must stay distinct from a control character.
     #[must_use]
@@ -233,6 +255,7 @@ impl Fields {
             Vec::new(),
             crate::http::Switch::default(),
             FieldPlan::default(),
+            HeaderPresence::default(),
         )
     }
     pub(crate) fn segment(&self) -> Option<&TcpSeg> {
@@ -406,6 +429,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     next.0.clear();
     next.5.ip.clear();
     next.5.udp.clear();
+    next.5.eth.clear();
     next.5.disabled = !collect_stats;
     *fields = next;
 }
@@ -461,6 +485,11 @@ fn ethernet(d: &[u8], rem: usize, f: &mut Fields) {
     let (Some(dst), Some(src), Some(t)) = (slice(d, 0, 6), slice(d, 6, 6), be16(d, 12)) else {
         return;
     };
+    if !f.5.disabled {
+        if let Some(pair) = Addr::new(src).zip(Addr::new(dst)) {
+            f.5.eth.push(pair);
+        }
+    }
     f.set_text("eth.dst", || mac(dst));
     f.set_text("eth.src", || mac(src));
     if t < 1536 {
@@ -739,6 +768,8 @@ fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields)
 }
 
 fn arp(d: &[u8], f: &mut Fields) {
+    // The hardware type suffices for -Y arp. Our first column is the opcode.
+    f.9.arp |= (2..8).contains(&d.len());
     if let Some(v) = be16(d, 6) {
         f.set("arp.opcode", v);
     }
@@ -1126,6 +1157,7 @@ fn ipv6_layer<'a>(
     quoted: bool,
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
+    f.9.ipv6 |= d.is_empty();
     let b0 = byte(d, 0)?;
     f.set("ipv6.version", b0 >> 4);
     f.set("ip.version", b0 >> 4); // tshark also sets this generated field for IPv6
@@ -1196,7 +1228,19 @@ fn ipv6_layer<'a>(
             f,
         ),
         17 => udp(payload, reported, (true, quoted), f),
-        58 => icmp(payload, reported, quoted, f, true),
+        58 => {
+            // A complete header can select ICMPv6 before even the type
+            // byte arrives. Limit extension handling to the observed case
+            // of one destination header filled with a single PadN option.
+            if payload.is_empty() && off == end {
+                let padded = nxt == Some(60)
+                    && byte(d, 40) == Some(58)
+                    && byte(d, 42) == Some(1)
+                    && byte(d, 43).is_some_and(|n| usize::from(n) + 4 == ext);
+                f.9.icmpv6 |= ext == 0 || padded;
+            }
+            icmp(payload, reported, quoted, f, true);
+        }
         _ => {}
     }
     None
@@ -1708,5 +1752,24 @@ mod reuse_tests {
         assert_eq!(fields.0, dissect_as(&empty, Compat::V42).0);
         assert_eq!(fields.0.capacity(), capacity);
         assert!(fields.5.ip.is_empty() && fields.5.udp.is_empty());
+    }
+
+    #[test]
+    fn reuse_clears_the_ethernet_tap() {
+        let mut data = [0u8; 14];
+        data[13] = 0x01;
+        let frame = Frame {
+            number: 1,
+            ts_sec: 0,
+            ts_nsec: 0,
+            linktype: 1,
+            orig_len: 14,
+            data: &data,
+        };
+        let mut fields = Fields::default();
+        for enabled in [true, true, false, true] {
+            dissect_into(&frame, Compat::V46, &mut fields, enabled);
+            assert_eq!(fields.5.eth.len(), usize::from(enabled));
+        }
     }
 }

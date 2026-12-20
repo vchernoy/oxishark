@@ -364,11 +364,16 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
 
 ## Statistics: `-z conv,*` and `-z endpoints,*` (issue #27)
 
-Implemented in `crates/oxishark-core/src/stats.rs` (`conv,ip`, `conv,ipv6`, `conv,tcp`, `conv,udp` and the same four
+Implemented in `crates/oxishark-core/src/stats.rs` (`conv,eth`, `conv,ip`, `conv,ipv6`, `conv,tcp`, `conv,udp` and the same five
 `endpoints,*`, each with an optional display filter after the protocol: `-z conv,tcp,tcp.port==80`). The tables are
 tshark's text byte for byte; `python3 tools/oracle/run_all.py stats <corpus>` runs every table on every file of a corpus
 with tshark's default preferences (IP defragmentation off on both sides, see below) and counts the tables that are
 identical. `make oracle` gates `synthetic`, `loopback`, `reasm` and `reasm_edge` at 100%.
+
+**Ethernet.** `conv,eth` / `endpoints,eth` see every frame whose 14 header bytes were captured (a 13-byte frame gives no
+row); 802.3 length frames, VLAN-tagged frames and unknown EtherTypes count like any other, with `frame.len` as the byte
+count. Observed with tshark 4.2.2 and 4.6.10 on hand-made single-frame captures. A second Ethernet header inside a
+tunnel (GRE with protocol 0x6558) is a second hit; we do not dissect tunnels yet.
 
 **Output.**
 - Rows are sorted by falling packet count (both directions); equal counts stay in order of first sight. A conversation
@@ -530,8 +535,12 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   expressions use `!=` only together with a presence check.
 - **A bare field** (`dns.a`) is true if the frame has it; **a bare boolean sub-field** (`tcp.flags.syn`) exists on every
   TCP frame (`tcp.flags.syn == 1` tests the value); **a bare protocol** (`dns`) is true if the protocol was
-  dissected. We only see fields, so a protocol tshark dissected without producing a field (a cut ARP header, an empty
-  IPv6 frame, a continuation of an HTTP body) is absent for us: issue #43.
+  dissected. On 4.2.2, 4.4.19 and 4.6.10, varying captured payload lengths after Ethernet,
+  `-Y arp` starts matching at two bytes, `-Y ipv6` at zero. With next header 58,
+  `-Y icmpv6` matches a complete 40-byte IPv6 header without any ICMPv6 bytes. This also
+  holds after a complete destination options header containing a single PadN option
+  (8 and 16 bytes tested), but not after the same length of Pad1 bytes. Other extension
+  chains and fieldless HTTP continuations remain outside this rule (#43).
 - **DNS-like protocol names:** the fields are always `dns.*`, but the bare name depends on the UDP ports: 53 is `dns`,
   5353 `mdns`, 5355 `llmnr`; when a datagram has two known ports the lower one wins. `llmnr` has no
   `dns.flags.recdesired/authoritative/recavail`; `rcode`, `authoritative`, `recavail` exist only in responses
@@ -637,6 +646,17 @@ has a transmitter. The declared length locates the 802.11 frame.
 The supported subset includes unprotected data with a zero-OUI SNAP header.
 It does not decode management bodies, aggregated frames or protected payloads.
 Compared with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10.
+
+## Capture output (#47)
+
+On Linux with `web/examples/varied.pcap`, `-Y udp -w - -F pcap` keeps
+the original link type and snapshot length and writes little-endian
+records. With `-F nsecpcap` the fractional seconds use nanoseconds.
+An empty selection still produces a header. With tshark 4.6.10 the
+default pcapng output includes the producer version in its section
+header. The interface block omits if_tsresol for microsecond input
+and sets it to 9 for nanosecond input. Enhanced packet blocks store the
+high timestamp word first. OxiShark omits the producer option.
 
 ## Field and protocol reports (#54)
 
