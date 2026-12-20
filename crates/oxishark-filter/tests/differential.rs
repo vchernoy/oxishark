@@ -13,6 +13,11 @@ use oxishark_filter::value::FieldType;
 use oxishark_filter::{Filter, registry};
 use std::collections::BTreeMap;
 
+// Debug builds (`cargo test`) are ten times slower than release ones: sample less there.
+const FRAMES_PER_FILE: usize = if cfg!(debug_assertions) { 100 } else { 400 };
+const COMBOS: usize = if cfg!(debug_assertions) { 250 } else { 1500 };
+const ATOM_STRIDE: usize = if cfg!(debug_assertions) { 3 } else { 1 };
+
 struct Rng(u64);
 
 impl Rng {
@@ -77,7 +82,7 @@ fn frames(rng: &mut Rng) -> Vec<Fields> {
             let Ok(cap) = read_capture(&input) else {
                 continue;
             };
-            for fr in cap.frames.iter().take(400) {
+            for fr in cap.frames.iter().take(FRAMES_PER_FILE) {
                 out.push(dissect_as(fr, Compat::default()));
             }
         }
@@ -346,7 +351,7 @@ fn optimized_evaluators_agree_with_the_reference() {
     assert!(atoms.len() > 500, "{} atoms", atoms.len());
     let mut true_somewhere = 0;
     for a in &atoms {
-        true_somewhere += usize::from(check(a, &frames, 1) > 0);
+        true_somewhere += usize::from(check(a, &frames, ATOM_STRIDE) > 0);
     }
     // The comparison is only worth something if many atoms pass on some frames and fail on others.
     assert!(
@@ -354,7 +359,7 @@ fn optimized_evaluators_agree_with_the_reference() {
         "{true_somewhere} of {}",
         atoms.len()
     );
-    for _ in 0..1500 {
+    for _ in 0..COMBOS {
         let e = combo(&atoms, &mut rng, 4);
         if Filter::parse(&e).is_ok() {
             check(&e, &frames, 3);

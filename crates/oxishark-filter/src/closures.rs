@@ -1,4 +1,4 @@
-//! The closure back end: the lowered tree ([`crate::compiled::Node`]) turned into nested boxed
+//! The closure back end: the lowered tree (`compiled::Node`) turned into nested boxed
 //! closures, with the kind of every leaf (and the operator of a comparison with a literal) chosen
 //! once at compile time. Compared with the `enum` back end in `docs/benchmarks.md`.
 
