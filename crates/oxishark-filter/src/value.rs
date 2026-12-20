@@ -67,6 +67,57 @@ pub fn values_cmp(a: &Value, b: &Value) -> Option<Ordering> {
     }
 }
 
+/// A value borrowed from the frame's field text: [`Value`] without the allocation for text.
+/// The optimized evaluators compare these; the comparison functions below mirror
+/// [`values_eq`] and [`values_cmp`] exactly (the differential tests hold them to it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Val<'a> {
+    Uint(u64),
+    Bool(bool),
+    Time(i128),
+    V4(u32, u32),
+    V6(u128, u128),
+    Mac([u8; 6]),
+    Str(&'a [u8]),
+}
+
+impl<'a> From<&'a Value> for Val<'a> {
+    fn from(v: &'a Value) -> Self {
+        match v {
+            Value::Uint(x) => Val::Uint(*x),
+            Value::Bool(x) => Val::Bool(*x),
+            Value::Time(x) => Val::Time(*x),
+            Value::V4(a, m) => Val::V4(*a, *m),
+            Value::V6(a, m) => Val::V6(*a, *m),
+            Value::Mac(m) => Val::Mac(*m),
+            Value::Str(s) => Val::Str(s),
+        }
+    }
+}
+
+/// [`values_eq`] on borrowed values.
+pub(crate) fn val_eq(a: &Val<'_>, b: &Val<'_>) -> bool {
+    match (a, b) {
+        (Val::V4(x, mx), Val::V4(y, my)) => (x ^ y) & mx & my == 0,
+        (Val::V6(x, mx), Val::V6(y, my)) => (x ^ y) & mx & my == 0,
+        _ => a == b,
+    }
+}
+
+/// [`values_cmp`] on borrowed values.
+pub(crate) fn val_cmp(a: &Val<'_>, b: &Val<'_>) -> Option<Ordering> {
+    match (a, b) {
+        (Val::Uint(x), Val::Uint(y)) => Some(x.cmp(y)),
+        (Val::Time(x), Val::Time(y)) => Some(x.cmp(y)),
+        (Val::V4(x, mx), Val::V4(y, my)) => Some((x & mx & my).cmp(&(y & mx & my))),
+        (Val::V6(x, mx), Val::V6(y, my)) => Some((x & mx & my).cmp(&(y & mx & my))),
+        (Val::Bool(x), Val::Bool(y)) => Some(x.cmp(y)),
+        (Val::Mac(x), Val::Mac(y)) => Some(x.cmp(y)),
+        (Val::Str(x), Val::Str(y)) => Some(x.cmp(y)),
+        _ => None,
+    }
+}
+
 /// Why a literal was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LiteralError {
@@ -251,6 +302,29 @@ pub fn parse_field_text(ty: FieldType, text: &str) -> Option<Value> {
             .map(|a| Value::V6(u128::from(a), u128::MAX)),
         FieldType::Mac => parse_mac(text).map(Value::Mac),
         FieldType::Str => Some(Value::Str(text.as_bytes().to_vec())),
+    }
+}
+
+/// [`parse_field_text`] without allocating: text stays borrowed from the frame.
+pub(crate) fn parse_field_val(ty: FieldType, text: &str) -> Option<Val<'_>> {
+    match ty {
+        FieldType::Uint(_) => text
+            .strip_prefix("0x")
+            .map_or_else(
+                || text.parse::<u64>().ok(),
+                |h| u64::from_str_radix(h, 16).ok(),
+            )
+            .map(Val::Uint),
+        FieldType::Bool => None,
+        FieldType::Time => parse_time(text).map(Val::Time),
+        FieldType::Ipv4 => Ipv4Addr::from_str(text)
+            .ok()
+            .map(|a| Val::V4(u32::from(a), u32::MAX)),
+        FieldType::Ipv6 => Ipv6Addr::from_str(text)
+            .ok()
+            .map(|a| Val::V6(u128::from(a), u128::MAX)),
+        FieldType::Mac => parse_mac(text).map(Val::Mac),
+        FieldType::Str => Some(Val::Str(text.as_bytes())),
     }
 }
 

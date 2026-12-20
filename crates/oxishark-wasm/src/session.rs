@@ -1,7 +1,7 @@
 //! A parsed capture held in Wasm memory, queried by the page in small steps.
 //!
 //! The capture is pushed in chunks ([`Session::streaming`], [`Session::push`], [`Session::finish`])
-//! and only the captured bytes of each frame are kept, in segments of 64 MiB (no giant
+//! and only the captured bytes of each frame are kept, in segments of 1 MiB (no giant
 //! reallocation, no copy of the file). In the spooled mode ([`Session::spooled`]) even those are
 //! not kept: the page takes the captured bytes after each push ([`Session::take_spool`]), stores
 //! them outside the Wasm heap (OPFS) and hands them back for the frames it wants to scan or draw,
@@ -19,7 +19,7 @@ use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
 
 /// Segment size of the frame arena; a larger frame gets a segment of its own.
-const SEGMENT: usize = if cfg!(test) { 200 } else { 64 * 1024 * 1024 };
+const SEGMENT: usize = if cfg!(test) { 200 } else { 1024 * 1024 };
 
 /// A byte offset or count as a JS number: exact below 2^53, far above any file the page can hold.
 #[allow(clippy::cast_precision_loss)]
@@ -404,7 +404,11 @@ impl Session {
     /// Parses `bytes`; the error is the reader's message.
     fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         let mut s = Self::empty();
-        s.push_chunk(bytes)?;
+        // Wasm already holds the input slice. Bound the additional parser
+        // buffer instead of feeding it another full capture-sized copy.
+        for chunk in bytes.chunks(64 * 1024) {
+            s.push_chunk(chunk)?;
+        }
         s.finish_input()?;
         Ok(s)
     }
@@ -471,12 +475,12 @@ impl Session {
         }
     }
 
-    /// Does the frame `fr` (number `i + 1`, all its bytes) pass the filter? The reference
-    /// evaluator on the dissected frame.
-    fn reference_pass(&self, i: usize, fr: &Frame<'_>) -> bool {
+    /// Does the frame `fr` (number `i + 1`, all its bytes) pass the filter? The optimized
+    /// evaluator on the dissected frame (the same answer as the reference one, issue #35).
+    fn full_pass(&self, i: usize, fr: &Frame<'_>) -> bool {
         self.filter
             .as_ref()
-            .is_none_or(|f| f.matches_reference(fr.number, &self.store.fields(i, fr)))
+            .is_none_or(|f| f.matches(fr.number, &self.store.fields(i, fr)))
     }
 
     /// What the summary of frame `i` says about the filter: `Some(answer)` (the reference
@@ -503,7 +507,7 @@ impl Session {
             let pass = match self.summary_verdict(i) {
                 Some(b) => b,
                 None => match self.store.frame(i) {
-                    Some(fr) => self.reference_pass(i, &fr),
+                    Some(fr) => self.full_pass(i, &fr),
                     None => continue,
                 },
             };
@@ -528,7 +532,7 @@ impl Session {
             let Some(fr) = get(i) else {
                 continue;
             };
-            if self.reference_pass(i, &fr) {
+            if self.full_pass(i, &fr) {
                 hits.push(u32::try_from(i).unwrap_or(u32::MAX));
             }
         }
@@ -591,7 +595,7 @@ impl Session {
             let Some(fr) = self.store.frame_in(i as usize, bytes, base) else {
                 break;
             };
-            if self.reference_pass(i as usize, &fr) {
+            if self.full_pass(i as usize, &fr) {
                 self.stage.hits.push(i);
             }
             self.stage.done += 1;
@@ -1447,7 +1451,7 @@ mod tests {
                     }
                     asked += 1;
                 }
-                // The scan as the page runs it (summaries first, then the reference).
+                // The scan as the page runs it (summaries first, then the optimized evaluator, checked against the reference).
                 if k % 25 == 0 && n == s.store.len() {
                     assert_eq!(s.scan_range(0, usize::MAX), want, "{name}: filter {e}");
                 }

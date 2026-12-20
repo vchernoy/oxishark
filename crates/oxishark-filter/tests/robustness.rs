@@ -108,8 +108,13 @@ fn sample_fields() -> Fields {
 
 fn exercise(src: &str) {
     if let Ok(f) = Filter::parse(src) {
-        let _ = f.matches_reference(1, &sample_fields());
-        let _ = f.matches_reference(2, &Fields::default());
+        let c = f.compile_closure();
+        for (n, fields) in [(1, sample_fields()), (2, Fields::default())] {
+            let want = f.matches_reference(n, &fields);
+            assert_eq!(f.matches(n, &fields), want, "{src:?}");
+            assert_eq!(f.matches_enum(n, &fields), want, "{src:?}");
+            assert_eq!(c.matches(n, &fields), want, "{src:?}");
+        }
     }
 }
 
@@ -187,7 +192,8 @@ fn pathological_regexes_finish() {
         if let Ok(f) = Filter::parse(&e) {
             let mut fields = sample_fields();
             fields.0.push(("dns.qry.name", "a".repeat(5000)));
-            let _ = f.matches_reference(1, &fields);
+            let want = f.matches_reference(1, &fields);
+            assert_eq!(f.matches(1, &fields), want);
         }
     }
 }

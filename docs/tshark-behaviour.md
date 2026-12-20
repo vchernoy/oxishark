@@ -243,6 +243,15 @@ zero-window probe's byte was taken); retransmission family; the unacknowledged-s
   highest sequence number seen); **[4.6]** one: the time since the last segment seen from the other side, and fast
   retransmission is also recognised when SACK blocks show the segment was not received (at least two duplicate ACKs, within 20 ms).
   A segment already in the unacknowledged list is never out-of-order in 4.6 and is marked for Karn's rule.
+- **[4.2, 4.4]** a time base that is negative (the capture's timestamps go backwards) never satisfies the time-window tests.
+  Observed with `corpus/synthetic/tcp_back_ooo.pcap` (generator `tools/corpus/gen_backts.py`; handshake, then seq 201 stamped
+  +100 ms and seq 101 stamped +90 ms): 4.2.2 and 4.4.19 report frame 5 as plain retransmission, `rto` -0.010000000,
+  `rto_frame` 4, not out-of-order. In `tcp_back_fast.pcap` (two segments, four ACKs of the first at +20..+23 ms, then a
+  retransmission of the second stamped +15 ms) they report retransmission with `rto` 0.004000000, `rto_frame` 5 and no
+  `fast_retransmission`. The control `tcp_back_fast_fwd.pcap` (retransmission stamped +30 ms) is a fast retransmission.
+  Command: `tshark -r - -T fields -o tcp.analyze_sequence_numbers:TRUE -o tcp.desegment_tcp_streams:FALSE -e tcp.analysis.*`.
+  **[4.6]** is unchanged: the same captures give a plain retransmission for the first (as in 4.2) and a fast retransmission for
+  the second (4.6.10: frame 10 carries both `retransmission` and `fast_retransmission`).
 - **[4.6]** a partial ACK (inside a segment) creates the analysis result: `acks_frame`, `ack_rtt` and the new
   `tcp.analysis.partial_ack`; an ACK for a retransmitted segment adds `tcp.analysis.ambiguous_ack`. 4.2 has neither field
   (the oracle asks tshark only for fields its release knows).
@@ -373,7 +382,8 @@ identical. `make oracle` gates `synthetic`, `loopback`, `reasm` and `reasm_edge`
 
 **What a tap receives** (found by comparing against tshark; the rules live in the dissector, `Taps` in `dissect.rs`):
 - IPv4 and IPv6: once per IP header, after the header and its options (IPv6: its extension headers) were read without
-  an exception. For an IPv4 header cut short inside its options see "Cut-short IPv4 headers with options" below. An IPv6 extension header cut short throws on every release. With a loose or strict source route the
+  an exception. For an IPv4 header cut short inside its options see "Cut-short IPv4 headers with options" below.
+  An IPv6 extension header cut short throws on every release. With a loose or strict source route the
   destination is the last address of the route, which is also the destination TCP and UDP see.
 - TCP: a conversation is a `tcp.stream`, so a reused port pair is two rows. **[4.2]** a segment reaches the tap only if
   its options were read without an exception, **[4.4, 4.6]** as soon as the header length is at least 20. A bogus
@@ -479,6 +489,9 @@ oxishark imitates the chosen version.
 - **`-c N`:** parsed like `strtol` (`+2` and ` 2` are allowed); `0`, a negative number, a non-number, or more than
   2147483647: an error with exit code 1 (different messages). With a repeated `-c`, the last wins.
   `-c` stops reading before a damaged tail: on a truncated file `-c 1` gives exit code 0.
+- With `-nlQ -r - -T fields -e frame.number` and `corpus/synthetic/tcp_http.pcap` written to a pipe,
+  the first row arrives before the writer closes stdin on 4.2.2, 4.4.19 and 4.6.10. The `-l` switch flushes
+  each printed packet. With saved captures, `-Q` alone suppresses packet summaries and keeps explicit field output.
 - **`-q` with `-T fields` disables nothing** (in 4.2.2 the rows are still printed). Without `-T`, `-q` is silent.
   `-n` has no effect on `-T fields`. The clusters `-nq`, `-c1`, `-Tfields`, `-eip.src` are parsed like getopt.
 - **A field tshark does not know** (including `IP.SRC`, `a,b`; **[4.0-4.2]** also `ip.src `, `ip.src#1`, an empty name): exit code 1 and
@@ -509,7 +522,7 @@ dissects them). 4.4.19 is a mix (issue #68): in flags it behaves like 4.6 (`fiel
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully
-dissected frame). What expressions mean was fixed by comparing with `tshark -Y` on the corpora.
+dissected frame; `-Y` runs an optimized evaluator that must give the same answers, `--reference` selects the plain one). What expressions mean was fixed by comparing with `tshark -Y` on the corpora.
 
 - **No field, no match, even for `!=`:** `ip.ttl != 64` is false on a frame without `ip.ttl`; `!=` means "the field
   is present and no value equals". For a field with several values (`ip.addr`, repeats in nested ICMP packets) `==`

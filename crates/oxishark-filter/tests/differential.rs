@@ -1,0 +1,391 @@
+#![allow(clippy::panic, clippy::indexing_slicing)] // test code: a panic is the failure report
+//! The optimized evaluators against the reference (issue #35): [`Filter::matches`] (closures), the
+//! `enum` back end and a separately compiled closure must give the answer of [`Filter::matches_reference`] on
+//! every filter and frame. Filters are built from every registered field and protocol with every
+//! operator, from literals that really occur, and combined at random; frames are the dissected
+//! committed captures, byte-mutated copies of them (truncated and corrupt frames), and
+//! hand-built field lists with several values, odd text and absent fields.
+//!
+//! The same comparison runs under libFuzzer in `fuzz/fuzz_targets/filter_eval.rs`.
+
+use oxishark_core::{Compat, Fields, dissect::dissect_as, read_capture};
+use oxishark_filter::value::FieldType;
+use oxishark_filter::{Filter, registry};
+use std::collections::BTreeMap;
+
+// Debug builds (`cargo test`) are ten times slower than release ones: sample less there.
+const FRAMES_PER_FILE: usize = if cfg!(debug_assertions) { 100 } else { 400 };
+const COMBOS: usize = if cfg!(debug_assertions) { 250 } else { 1500 };
+const ATOM_STRIDE: usize = if cfg!(debug_assertions) { 3 } else { 1 };
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+fn corpus_files() -> Vec<std::path::PathBuf> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut out = Vec::new();
+    for dir in [
+        "corpus/synthetic",
+        "corpus/loopback",
+        "corpus/reasm",
+        "corpus/reasm_edge",
+        "corpus/generated",
+        "web/examples",
+    ] {
+        let Ok(rd) = std::fs::read_dir(root.join(dir)) else {
+            continue;
+        };
+        let mut v: Vec<_> = rd
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "pcap" || e == "pcapng"))
+            .collect();
+        v.sort();
+        out.extend(v);
+    }
+    out
+}
+
+/// Dissected frames of the committed captures and of mutated copies of them.
+fn frames(rng: &mut Rng) -> Vec<Fields> {
+    let mut out = Vec::new();
+    for path in corpus_files() {
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        if bytes.len() > 4_000_000 {
+            continue;
+        }
+        let mut inputs = vec![bytes.clone()];
+        for k in 0..2 {
+            let mut m = bytes.clone();
+            for _ in 0..(10 + 40 * k) {
+                let at = 24 + rng.below(m.len().saturating_sub(24).max(1));
+                if let Some(b) = m.get_mut(at) {
+                    *b = rng.next() as u8;
+                }
+            }
+            inputs.push(m);
+        }
+        for input in inputs {
+            let Ok(cap) = read_capture(&input) else {
+                continue;
+            };
+            for fr in cap.frames.iter().take(FRAMES_PER_FILE) {
+                out.push(dissect_as(fr, Compat::default()));
+            }
+        }
+    }
+    out
+}
+
+/// Hand-built field lists: repeated names (ICMP errors), unparsable text, hex and decimal.
+fn odd_frames(rng: &mut Rng) -> Vec<Fields> {
+    let texts = [
+        "0",
+        "1",
+        "64",
+        "80",
+        "0x0012",
+        "0x8180",
+        "0x",
+        "-1",
+        "10.0.0.1",
+        "10.1.2.3",
+        "::1",
+        "fe80::1",
+        "00:11:22:33:44:55",
+        "ff:ff:ff:ff:ff:ff",
+        "1.000000001",
+        "a.example",
+        "ABC",
+        "",
+        "5353",
+        "5355",
+        "53",
+        "443",
+        "1900",
+        "99999999999999999999",
+    ];
+    let names: Vec<&'static str> = registry::fields()
+        .iter()
+        .flat_map(|d| {
+            let mut deps = Vec::new();
+            d.each_dependency(|n| deps.push(n));
+            deps
+        })
+        .collect();
+    let mut out = vec![Fields::default()];
+    for _ in 0..600 {
+        let mut f = Fields::default();
+        for _ in 0..rng.below(14) {
+            f.0.push((
+                names[rng.below(names.len())],
+                texts[rng.below(texts.len())].to_owned(),
+            ));
+        }
+        out.push(f);
+    }
+    out
+}
+
+/// Values per dissector field name seen in the frames.
+fn pool(frames: &[Fields]) -> BTreeMap<&'static str, Vec<String>> {
+    let mut pool: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
+    for f in frames {
+        for (n, v) in &f.0 {
+            let e = pool.entry(*n).or_default();
+            if e.len() < 6 && !e.contains(v) {
+                e.push(v.clone());
+            }
+        }
+    }
+    pool
+}
+
+/// Filter atoms for every field and protocol with every operator the type takes.
+#[allow(clippy::too_many_lines)]
+fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
+    let mut out: Vec<String> = registry::PROTOCOLS
+        .iter()
+        .map(|p| (*p).to_owned())
+        .collect();
+    out.push(String::new());
+    let all = registry::fields();
+    for d in all {
+        out.push(d.name.to_owned());
+        out.push(format!("not {}", d.name));
+        let mut deps = Vec::new();
+        d.each_dependency(|n| deps.push(n));
+        let values: Vec<String> = deps
+            .iter()
+            .flat_map(|n| pool.get(n).cloned().unwrap_or_default())
+            .collect();
+        let lits: Vec<String> = match d.ty {
+            FieldType::Str => values
+                .iter()
+                .take(3)
+                .map(|v| format!("\"{}\"", v.replace(['\\', '"'], "")))
+                .collect(),
+            FieldType::Bool => vec!["1".into(), "0".into()],
+            FieldType::Time => vec!["1.5".into(), "0".into()],
+            FieldType::Ipv4 => values
+                .iter()
+                .take(3)
+                .cloned()
+                .chain(["10.0.0.0/8".to_owned(), "0.0.0.0/0".to_owned()])
+                .collect(),
+            FieldType::Ipv6 => values
+                .iter()
+                .take(3)
+                .cloned()
+                .chain(["fe80::/10".to_owned(), "::/0".to_owned()])
+                .collect(),
+            FieldType::Mac => values.iter().take(3).cloned().collect(),
+            FieldType::Uint(_) => values
+                .iter()
+                .take(3)
+                .filter_map(|v| {
+                    v.strip_prefix("0x").map_or_else(
+                        || v.parse::<u64>().ok(),
+                        |h| u64::from_str_radix(h, 16).ok(),
+                    )
+                })
+                .map(|v| v.to_string())
+                .chain([
+                    "0".to_owned(),
+                    "1".to_owned(),
+                    "80".to_owned(),
+                    "0x12".to_owned(),
+                ])
+                .collect(),
+        };
+        for l in &lits {
+            let ops: &[&str] = match d.ty {
+                FieldType::Str => &["==", "!=", "===", "!==", ">", "<=", "eq", "ne", "contains"],
+                FieldType::Bool => &["==", "!=", "==="],
+                _ => &["==", "!=", "===", "!==", ">", ">=", "<", "<="],
+            };
+            for op in ops {
+                out.push(format!("{} {op} {l}", d.name));
+                out.push(format!("not ({} {op} {l})", d.name));
+            }
+            if matches!(d.ty, FieldType::Uint(_)) {
+                out.push(format!("{} & {l} == {l}", d.name));
+                out.push(format!("{} & {l}", d.name));
+                out.push(format!("{} & 0x0f > 1", d.name));
+            }
+            if !matches!(d.ty, FieldType::Bool) {
+                out.push(format!("{} in {{{l}}}", d.name));
+            }
+            if d.ty == FieldType::Str {
+                out.push(format!("{} matches {l}", d.name));
+                out.push(format!("{} matches \"^[a-z]\"", d.name));
+            }
+            if matches!(d.ty, FieldType::Mac) {
+                out.push(format!("{} contains 00:11", d.name));
+            }
+        }
+        if let (Some(a), Some(b)) = (lits.first(), lits.get(1)) {
+            if matches!(d.ty, FieldType::Uint(_)) {
+                out.push(format!("{} in {{{a}, {b}, 0..5, 200..300}}", d.name));
+                out.push(format!("{} in {{{a}..{b}}}", d.name));
+                out.push(format!("{} in {{{b}, {a}, {b}}}", d.name));
+            } else if !matches!(d.ty, FieldType::Bool | FieldType::Str) {
+                out.push(format!("{} in {{{a}, {b}}}", d.name));
+            }
+        }
+        // Two fields of the same type compared with each other.
+        for e in all
+            .iter()
+            .filter(|e| e.ty == d.ty && e.name != d.name)
+            .take(2)
+        {
+            for op in ["==", "!=", "!==", "<", ">="] {
+                out.push(format!("{} {op} {}", d.name, e.name));
+            }
+        }
+    }
+    // Literal on the left, and the all-values forms on the multi-valued fields.
+    for e in [
+        "80 == tcp.port",
+        "80 < tcp.srcport",
+        "1 == 1",
+        "ip.addr == 10.1.2.3",
+        "ip.addr != 10.1.2.3",
+        "ip.addr === 10.1.2.3",
+        "ip.addr !== 10.1.2.3",
+        "ip.addr == ip.src",
+        "eth.addr == eth.src",
+        "tcp.port in {80, 443, 8080}",
+        "tcp.flags & 0x02 && tcp.flags & 0x10",
+        "frame.number > 3",
+        "frame.number in {1, 3, 5..9}",
+        "frame.number == frame.len",
+    ] {
+        out.push(e.to_owned());
+    }
+    let before = out.len();
+    out.retain(|e| Filter::parse(e).is_ok());
+    // Only the few atoms that make no sense for a field (a range of text) may be refused.
+    assert!(
+        out.len() * 10 > before * 7,
+        "{} of {before} atoms parse",
+        out.len()
+    );
+    out
+}
+
+/// A random combination of atoms with `and`, `or`, `xor`, `not` and parentheses.
+fn combo(atoms: &[String], rng: &mut Rng, depth: u32) -> String {
+    let leaf = |rng: &mut Rng| format!("({})", atoms[rng.below(atoms.len())]);
+    if depth == 0 || rng.below(4) == 0 {
+        return leaf(rng);
+    }
+    match rng.below(5) {
+        0 => format!("not ({})", combo(atoms, rng, depth - 1)),
+        1 => format!(
+            "({}) xor ({})",
+            combo(atoms, rng, depth - 1),
+            combo(atoms, rng, depth - 1)
+        ),
+        2 | 3 => format!(
+            "({}) and ({})",
+            combo(atoms, rng, depth - 1),
+            combo(atoms, rng, depth - 1)
+        ),
+        _ => format!(
+            "({}) or ({})",
+            combo(atoms, rng, depth - 1),
+            combo(atoms, rng, depth - 1)
+        ),
+    }
+}
+
+fn check(expr: &str, frames: &[Fields], stride: usize) -> usize {
+    let f = Filter::parse(expr).unwrap_or_else(|e| panic!("{expr}: {e}"));
+    let c = f.compile_closure();
+    let mut passed = 0;
+    for (i, fr) in frames.iter().enumerate().step_by(stride) {
+        let n = i as u64 + 1;
+        let want = f.matches_reference(n, fr);
+        assert_eq!(
+            f.matches_enum(n, fr),
+            want,
+            "enum: frame {n} filter {expr}\n{fr:?}"
+        );
+        assert_eq!(
+            f.matches(n, fr),
+            want,
+            "matches: frame {n} filter {expr}\n{fr:?}"
+        );
+        assert_eq!(
+            c.matches(n, fr),
+            want,
+            "closure: frame {n} filter {expr}\n{fr:?}"
+        );
+        passed += usize::from(want);
+    }
+    passed
+}
+
+#[test]
+fn optimized_evaluators_agree_with_the_reference() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut frames = frames(&mut rng);
+    let real = frames.len();
+    assert!(real > 100, "the committed corpus is missing");
+    frames.extend(odd_frames(&mut rng));
+    let atoms = atoms(&pool(&frames[..real]));
+    assert!(atoms.len() > 500, "{} atoms", atoms.len());
+    let mut true_somewhere = 0;
+    for a in &atoms {
+        true_somewhere += usize::from(check(a, &frames, ATOM_STRIDE) > 0);
+    }
+    // The comparison is only worth something if many atoms pass on some frames and fail on others.
+    assert!(
+        true_somewhere * 3 > atoms.len(),
+        "{true_somewhere} of {}",
+        atoms.len()
+    );
+    for _ in 0..COMBOS {
+        let e = combo(&atoms, &mut rng, 4);
+        if Filter::parse(&e).is_ok() {
+            check(&e, &frames, 3);
+        }
+    }
+}
+
+#[test]
+fn reordering_and_folding_keep_the_answer() {
+    let mut rng = Rng(7);
+    let mut frames = frames(&mut rng);
+    frames.truncate(600);
+    frames.extend(odd_frames(&mut rng));
+    for e in [
+        "",
+        "not not tcp",
+        "tcp and not tcp",
+        "tcp or not tcp",
+        "(tcp and udp) or (ip and ip.ttl > 3)",
+        "dns.qry.name matches \"^a\" and tcp.port == 80 and frame.number > 2",
+        "not (tcp.port == 80 and not (udp or icmp))",
+        "tcp xor tcp",
+        "(tcp xor ip) xor (udp xor ip)",
+        "ip.addr == 10.1.2.3 or ip.addr == 10.1.2.4 or tcp.port in {80, 443} or dns",
+        "not (not (tcp and ip) and not udp)",
+    ] {
+        check(e, &frames, 1);
+    }
+}
