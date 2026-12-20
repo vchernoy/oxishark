@@ -143,3 +143,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_nested  # noqa: E402
 
 gen_nested.generate(OUT, SEED)
+
+import gen_dns  # noqa: E402
+
+gen_dns.generate(OUT, SEED)
+
+import gen_http  # noqa: E402
+
+gen_http.generate(OUT, SEED)
+
+import gen_rawip  # noqa: E402
+
+gen_rawip.generate(OUT, SEED)

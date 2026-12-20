@@ -139,4 +139,8 @@ save(
         Raw(bytes(bad_len)),
     ],
 )
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gen_rawip  # noqa: E402
+
+gen_rawip.synthetic(OUT)
 print("ok:", sorted(os.listdir(OUT)))

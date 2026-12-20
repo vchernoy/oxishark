@@ -6,3 +6,9 @@ __pycache__/
 /corpus/generated/
 /corpus/loopback/http_big.pcap
 /bench-data/
+# cargo-fuzz (nightly, separate from the main workspace): see CONTRIBUTING.md
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/
+/fuzz/coverage/
+web/pkg/

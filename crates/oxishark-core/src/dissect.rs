@@ -7,6 +7,9 @@
 
 use crate::capture::Frame;
 
+/// TCP ports tshark hands to its HTTP dissector; elsewhere it guesses, see `http::heuristic`.
+const HTTP_TCP_PORTS: [u16; 10] = [80, 3128, 3132, 5985, 8080, 8088, 11371, 1900, 2869, 2710];
+
 /// Whether a packet sits inside an ICMP error, and in which IP version.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Quote {
@@ -21,7 +24,7 @@ pub struct Fields(pub Vec<(&'static str, String)>);
 
 impl Fields {
     #[allow(clippy::needless_pass_by_value)] // callers pass plain integers
-    fn set(&mut self, name: &'static str, value: impl ToString) {
+    pub(crate) fn set(&mut self, name: &'static str, value: impl ToString) {
         self.0.push((name, value.to_string()));
     }
     /// First value recorded under `name`, if any.
@@ -42,17 +45,17 @@ impl Fields {
     }
 }
 
-fn byte(d: &[u8], o: usize) -> Option<u8> {
+pub(crate) fn byte(d: &[u8], o: usize) -> Option<u8> {
     d.get(o).copied()
 }
-fn be16(d: &[u8], o: usize) -> Option<u16> {
+pub(crate) fn be16(d: &[u8], o: usize) -> Option<u16> {
     Some(u16::from_be_bytes([*d.get(o)?, *d.get(o.checked_add(1)?)?]))
 }
-fn be32(d: &[u8], o: usize) -> Option<u32> {
+pub(crate) fn be32(d: &[u8], o: usize) -> Option<u32> {
     let s: [u8; 4] = d.get(o..o.checked_add(4)?)?.try_into().ok()?;
     Some(u32::from_be_bytes(s))
 }
-fn slice(d: &[u8], o: usize, n: usize) -> Option<&[u8]> {
+pub(crate) fn slice(d: &[u8], o: usize, n: usize) -> Option<&[u8]> {
     d.get(o..o.checked_add(n)?)
 }
 
@@ -129,8 +132,28 @@ pub fn dissect(frame: &Frame) -> Fields {
         "frame.time_epoch",
         format!("{}.{:09}", frame.ts_sec, frame.ts_nsec),
     );
-    if frame.linktype == 1 {
-        ethernet(&frame.data, frame.orig_len as usize, &mut f);
+    let rem = frame.orig_len as usize;
+    match frame.linktype {
+        1 => ethernet(&frame.data, rem, &mut f),
+        // DLT_RAW (12 and 14 on different BSDs) and LINKTYPE_RAW: the version nibble picks the
+        // dissector, any other version (and an empty frame) gives no fields beyond `frame.*`.
+        // tshark's raw dissector also ignores a frame with fewer than 8 captured bytes.
+        12 | 14 | 101 => match frame
+            .data
+            .first()
+            .map(|b| b >> 4)
+            .filter(|_| frame.data.len() >= 8)
+        {
+            Some(4) => ipv4(&frame.data, rem, false, &mut f),
+            Some(6) => ipv6(&frame.data, rem, false, &mut f),
+            _ => {}
+        },
+        // LINKTYPE_IPV4: always the IPv4 dissector, which hands version 6 over to IPv6 (tshark
+        // 4.6 repeats `ip.version` then, as for Ethernet; 4.2.2 does not: not in the corpus).
+        228 => ipv4(&frame.data, rem, false, &mut f),
+        // LINKTYPE_IPV6: always the IPv6 dissector, whatever the version nibble says.
+        229 => ipv6(&frame.data, rem, false, &mut f),
+        _ => {}
     }
     f
 }
@@ -221,6 +244,11 @@ fn ipv4_options_complete(d: &[u8], hl: usize) -> bool {
 fn ipv4(d: &[u8], rem: usize, quoted: bool, f: &mut Fields) {
     let Some(b0) = byte(d, 0) else { return };
     f.set("ip.version", b0 >> 4);
+    if b0 >> 4 == 6 && !quoted {
+        // Ethernet type 0x0800 carrying an IPv6 packet: the `ip` dissector hands it over to `ipv6`.
+        ipv6(d, rem, false, f);
+        return;
+    }
     if b0 >> 4 != 4 {
         return; // "Bogus IPv4 version": tshark emits only the version
     }
@@ -229,10 +257,18 @@ fn ipv4(d: &[u8], rem: usize, quoted: bool, f: &mut Fields) {
     if hl < 20 {
         return; // "Bogus IP header length": tshark stops here
     }
-    let total = be16(d, 2);
+    // `ip.len` of 0 is read as TCP segmentation offload: tshark shows the reported length of the
+    // packet instead (as a 16-bit value), skips the "Bogus IP length" check and carries on.
+    let raw_total = be16(d, 2);
+    let tso = raw_total == Some(0);
+    let total = if tso {
+        Some((rem & 0xffff) as u16)
+    } else {
+        raw_total
+    };
     if let Some(v) = total {
         f.set("ip.len", v);
-        if (v as usize) < hl {
+        if !tso && (v as usize) < hl {
             return; // "Bogus IP length": nothing after ip.len
         }
     }
@@ -426,6 +462,18 @@ fn udp(d: &[u8], f: &mut Fields) {
     if let Some(v) = be16(d, 6) {
         f.set("udp.checksum", format!("0x{v:04x}"));
     }
+    let (Some(src), Some(dst)) = (be16(d, 0), be16(d, 2)) else {
+        return;
+    };
+    if let Some(payload) = d.get(8..) {
+        let cut = be16(d, 4).is_some_and(|l| usize::from(l).saturating_sub(8) > payload.len());
+        if [src, dst].contains(&1900) {
+            crate::http::dissect(payload, true, cut, f); // SSDP is HTTP over UDP
+        }
+        if [src, dst].iter().any(|p| matches!(p, 53 | 5353 | 5355)) {
+            crate::dns::dissect(payload, [src, dst].contains(&5353), f);
+        }
+    }
 }
 
 /// `fragmented`: IPv4 first fragment (MF set) -- tshark cannot know the segment length then.
@@ -505,6 +553,23 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
                 }
                 pos += olen;
             }
+        }
+    }
+    // A segment with RST set is not handed to the application protocols.
+    let reset = byte(d, 13).is_some_and(|b| b & 0x04 != 0);
+    if let (Some(src), Some(dst), Some(payload), false) =
+        (be16(d, 0), be16(d, 2), d.get(hl..), reset)
+    {
+        if [src, dst].iter().any(|p| HTTP_TCP_PORTS.contains(p))
+            || crate::http::heuristic(src, dst, payload)
+        {
+            let cut = reported
+                .and_then(|r| r.checked_sub(hl))
+                .is_some_and(|r| r > payload.len());
+            crate::http::dissect(payload, false, cut, f);
+        }
+        if [src, dst].iter().any(|p| matches!(p, 53 | 5353)) {
+            crate::dns::dissect_tcp(payload, [src, dst].contains(&5353), f);
         }
     }
 }

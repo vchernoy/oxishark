@@ -5,6 +5,8 @@
 
 pub mod capture;
 pub mod dissect;
+mod dns;
+mod http;
 pub mod table;
 
 pub use capture::{Capture, CaptureError, Frame, read_capture};
