@@ -176,6 +176,95 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
 - Not checked: IPv6 on real traffic (IPv6 on lo is unavailable in the container), packet loss and
   reordering, TLS, QUIC, VLAN on real traffic.
 
+## TCP conversations and sequence analysis (issue #31)
+
+Implemented in `crates/oxishark-core/src/flow.rs` and checked by `python3 tools/oracle/run_all.py compare --mode flows`
+(tshark with `tcp.analyze_sequence_numbers:TRUE`, `tcp.relative_sequence_numbers:TRUE`, desegmentation off) on all
+corpora: 100% of the `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq` and `tcp.analysis.*` cells on tshark 4.2.2 and
+4.6.10 (`make oracle` runs it with `--min 100`). Display filters on these fields are checked by `tools/oracle/filters.py`.
+The rules below are what the comparison found; **[4.2]** and **[4.6]** mark the differences between the releases
+(4.6.0 to 4.6.9 and 4.6.10 behave alike here).
+
+**Conversations.**
+- A conversation is the 5-tuple, both directions. `tcp.stream` counts conversations in order of first sight. The
+  conversation exists once ports, sequence number, flags and window were read: **[4.2]** at least 16 bytes of TCP are
+  captured, **[4.6]** 14 (the window is not needed until the analysis).
+- A pure SYN on a conversation whose direction already has a base sequence number starts a **new** conversation (new
+  `tcp.stream`, `tcp.analysis.reused_ports`) when its sequence number differs from the base or the conversation saw a
+  RST or FIN. Otherwise it is a retransmitted SYN: the next expected number is set back to the highest number that can
+  still be acknowledged, and the analysis (marked as retransmission) goes on in the same stream.
+- A SYN-ACK with another sequence number than the base: **[4.2]** same conversation, the number becomes the new base,
+  `reused_ports` is set; **[4.6]** a new conversation (also after a RST or FIN, even with the same number).
+- Conversation state is created even for a frame the later dissection throws on (a bad option).
+
+**Relative numbers.** The base of a direction is the SYN's sequence number, or the sequence number minus one for the
+first segment seen when there was no SYN; the base of the other direction is `ack - 1` of the first segment with ACK.
+`tcp.seq` and `tcp.nxtseq` are relative to the sender's base, `tcp.ack` (only with the ACK flag set, else raw) to the
+other direction's base. Both preferences must be TRUE. `tcp.nxtseq` is the relative sequence number plus the segment
+length (plus 1 for SYN or FIN) and exists only when the segment length is known (not an IP fragment, not a header quoted
+in an ICMP error, reported length at least the header length). **[4.2]** relative numbers and the bases are only applied
+to a segment whose length is known; **[4.6]** to every segment that is not quoted in an ICMP error, so an IP fragment gets
+a relative `tcp.seq` there. A header quoted in an IPv4 error shows `tcp.seq` raw and has no `tcp.seq_raw`. A header length
+field below 20 ends the dissection after `tcp.hdr_len`: stream and sequence number only.
+
+**When the analysis is shown.** The analysis runs before the options are read but is shown after them, so a TCP option
+that throws hides it, and the payload dissectors (HTTP, DNS) as well. What throws is described under the TCP options in
+the rules above: options cut by the end of the capture throw only with the right length for fixed-length kinds (MSS 4,
+window scale 3, SACK permitted 2, timestamps 10, MPTCP 18...), non-zero padding after the end-of-options byte throws when
+the capture ends before the declared header, kinds 21 and 30 always throw, and Riverbed's kind 78 with length 16 throws
+only after the analysis (the analysis is shown, the payload is not dissected). `tcp.analysis.*` fields exist only if the
+analysis created a result for the segment; `initial_rtt` only then.
+**[4.6]** the analysis runs only if the window field is captured (16 bytes of TCP).
+
+**Subdissectors.** With the analysis on, a segment flagged retransmission (any kind, including fast and spurious),
+out-of-order or keep-alive is not handed to HTTP or DNS (`tcp_no_subdissector_on_error`): their fields are absent.
+
+**The analysis** follows tshark's `tcp_analyze_sequence_number` in this order: zero-window probe (1 byte at the next
+expected number into a zero window); zero window; lost segment (sequence number above the next expected one, not RST;
+this also stops the bytes-in-flight figure until an ACK comes from the other side); keep-alive (0 or 1 byte one below the
+next expected number); window update; window full; keep-alive ACK; zero-window-probe ACK; duplicate ACK; reset of the
+duplicate count when the ACK number changes; ACK of a segment never seen (`ack_lost_segment`, or a window update when a
+zero-window probe's byte was taken); retransmission family; the unacknowledged-segment list; ACK matching (`acks_frame`,
+`ack_rtt`); bytes in flight and bytes since the last PSH. Details that matter:
+- The fast-retransmission check goes before out-of-order (`tcp_fastrt_precedence` is on by default), and fast and
+  spurious retransmissions also carry the generic `tcp.analysis.retransmission` field.
+- `tcp.analysis.duplicate_ack` appears twice (`1|1`) on a duplicate ACK: once as the flag, once with the count and the
+  frame of the first ACK.
+- `tcp.analysis.rto` and `rto_frame` accompany a retransmission: the time since the oldest unacknowledged segment at or
+  above the sequence number (or since the highest sequence number seen).
+- The out-of-order threshold is the handshake round trip (`initial_rtt`), 3 ms before it is known.
+- At most 10000 unacknowledged segments are kept per direction (`TCP_MAX_UNACKED_SEGMENTS`). The window-full test uses the
+  window as sent, shifted by the scale unless the window scale is not known yet or this is the first ACK.
+- **[4.2]** the ACK of a segment never seen compares against the contiguous tail starting at the ACK; **[4.6]** walks
+  the list for the contiguous run above the ACK (`ack_lost_segment` is then always set).
+- **[4.2]** retransmission, fast retransmission and out-of-order use separate time bases (last ACK from the other side, the
+  highest sequence number seen); **[4.6]** one: the time since the last segment seen from the other side, and fast
+  retransmission is also recognised when SACK blocks show the segment was not received (`dupacknum >= 2`, within 20 ms).
+  A segment already in the unacknowledged list is never out-of-order in 4.6 and is marked for Karn's rule.
+- **[4.6]** a partial ACK (inside a segment) creates the analysis result: `acks_frame`, `ack_rtt` and the new
+  `tcp.analysis.partial_ack`; an ACK for a retransmitted segment adds `tcp.analysis.ambiguous_ack`. 4.2 has neither field
+  (the oracle asks tshark only for fields its release knows).
+- **[4.6]** a window update on a segment that carries a SACK option is turned into a duplicate ACK by the SACK option
+  dissector (the count goes up, `window_update` disappears). 4.2 keeps the window update.
+- **[4.6]** the bytes-in-flight figure starts disabled and is enabled by the first ACK from the other side; **[4.2]**
+  starts enabled. SACK blocks (up to 3 in 4.2, 4 in 4.6; the blocks of the last SACK option) are subtracted from it.
+
+**Bounds.** tshark keeps all conversations and all unacknowledged segments. oxishark bounds the table (`Limits`: 100,000
+conversations, 2,000,000 unacknowledged segments over all of them; the environment variables `OXISHARK_MAX_FLOWS` and
+`OXISHARK_MAX_SEGMENTS` change them, 0 removes a bound). Past a bound the conversations seen longest ago are dropped,
+a tenth of them at a time; a later segment of a dropped conversation starts a new one (`tcp.stream` keeps counting, so
+numbers stay unique, but the analysis of that conversation restarts). Below the bounds the output is the same as tshark's;
+the per-conversation cost is in `docs/benchmarks.md`.
+
+**Web page.** The page keeps frames and dissects them on demand; the conversation state cannot be replayed for one frame,
+so `Session` works out each TCP frame's conversation fields once when the frame arrives and stores them (an `Annotation`,
+about 100 bytes) next to the frame.
+
+**Not done.** Reassembly (`tcp.reassembled.*`, HTTP over several segments) is not part of this step: `-o
+tcp.desegment_tcp_streams:TRUE` is still refused. The analysis fields shown as relative times (`tcp.analysis.ack_rtt`,
+`initial_rtt`, `rto`) cannot be used in display filters yet; the other analysis fields can. MPTCP, SCPS and the
+contiguity fields of 4.6 (`tcp.analysis.flow`) are not produced.
+
 ## Corpus limitations
 
 The hand-made corpus: 20 files, plus random sets (`gen_random.py`) and edge cases (`gen_edge.py`, part of it committed as

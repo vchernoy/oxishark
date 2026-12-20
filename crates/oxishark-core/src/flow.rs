@@ -1,7 +1,7 @@
 //! TCP conversations: stream numbering, relative sequence numbers and sequence analysis.
 //!
-//! The dissector in [`crate::dissect`] is stateless; a [`Flows`] value is the state that goes with
-//! it. Feed it every frame in file order: [`Flows::process`] looks at what the dissector learned
+//! The dissector in [`mod@crate::dissect`] is stateless; a [`Flows`] value is the state that goes with
+//! it. Feed it every frame in file order: [`Flows::annotate`] looks at what the dissector learned
 //! about a TCP segment (a [`TcpSeg`]), updates the conversation it belongs to and returns an
 //! [`Annotation`] with the fields that only make sense with that history (`tcp.stream`, the
 //! relative `tcp.seq`/`tcp.ack`/`tcp.nxtseq`, `tcp.analysis.*`).
@@ -147,7 +147,7 @@ impl Addr {
     }
 }
 
-/// What the dissector learned about one TCP segment: the input of [`Flows::process`].
+/// What the dissector learned about one TCP segment: the input of [`Flows::annotate`].
 #[derive(Debug, Clone, Default)]
 pub struct TcpSeg {
     pub(crate) src: Addr,
@@ -330,10 +330,19 @@ struct Fx(u64);
 
 impl Hasher for Fx {
     fn finish(&self) -> u64 {
-        self.0
+        // The multiply leaves the low bits weak: fold the high ones down.
+        let h = self.0;
+        (h ^ (h >> 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (h >> 29)
     }
     fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
+        let mut chunks = bytes.chunks_exact(8);
+        for c in &mut chunks {
+            let mut w = [0u8; 8];
+            w.copy_from_slice(c);
+            self.0 =
+                (self.0.rotate_left(5) ^ u64::from_le_bytes(w)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+        for &b in chunks.remainder() {
             self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
         }
     }
@@ -524,6 +533,18 @@ impl Annotation {
     }
 }
 
+/// Whether the value of field `name` can depend on the conversation a segment belongs to: the
+/// fields the table adds, and the application protocol fields it can take away (a retransmitted
+/// segment is not handed to HTTP or DNS). A run that asks for no such field (and has no display
+/// filter, which may use any) can leave the table out.
+#[must_use]
+pub fn depends_on_flows(name: &str) -> bool {
+    matches!(name, "tcp.stream" | "tcp.seq" | "tcp.ack" | "tcp.nxtseq")
+        || name.starts_with("tcp.analysis.")
+        || name.starts_with("http.")
+        || name.starts_with("dns.")
+}
+
 /// The conversation table.
 #[derive(Debug)]
 pub struct Flows {
@@ -637,70 +658,62 @@ impl Flows {
         let prefs = self.prefs;
         let flags = seg.flags;
         let mut fresh = false;
-        if !self.map.contains_key(&key) {
-            let stream = self.streams;
-            self.streams = self.streams.wrapping_add(1);
-            self.map.insert(key, Conv::new(stream, seg.compat));
-            fresh = true;
-        }
         let mut ta: Option<Ta> = None;
+        let streams = &mut self.streams;
+        let mut next_stream = || {
+            let n = *streams;
+            *streams = n.wrapping_add(1);
+            n
+        };
+        let conv = self.map.entry(key).or_insert_with(|| {
+            fresh = true;
+            Conv::new(next_stream(), seg.compat)
+        });
         // A SYN that cannot belong to the conversation seen so far starts a new one.
         let mut start_new = false;
-        if let Some(conv) = self.map.get_mut(&key) {
-            let fwd_set = conv.dirs.get(dir).is_some_and(|d| d.base_set);
-            if flags & (SYN | ACK) == SYN && fwd_set {
-                let base = conv.dirs.get(dir).map_or(0, |d| d.base_seq);
-                if seg.seq != base || conv.completeness & (COMPLETE_RST | COMPLETE_FIN) != 0 {
-                    start_new = true;
-                } else if let Some(d) = conv.dirs.get_mut(dir) {
-                    // A repeated SYN: carry on from the highest sequence number acknowledged.
-                    d.nextseq = d.maxseq_to_be_acked;
-                    ta.get_or_insert_with(Ta::default);
-                }
-            } else if flags & (SYN | ACK) == SYN {
-                fresh = true;
-            } else if flags & (SYN | ACK) == SYN | ACK && fwd_set {
-                // A SYN-ACK with a sequence number other than the one seen before. 4.2 keeps the
-                // conversation and takes the new number as the base; 4.6 (like for a SYN) also
-                // starts a new conversation after a RST or FIN.
-                let base = conv.dirs.get(dir).map_or(0, |d| d.base_seq);
-                if seg.compat == Compat::V42 {
-                    if seg.seq != base {
-                        if let Some(d) = conv.dirs.get_mut(dir) {
-                            d.base_seq = seg.seq;
-                        }
-                        ta = Some(Ta {
-                            flags: flag::REUSED_PORTS,
-                            ..Ta::default()
-                        });
+        let fwd_set = conv.dirs.get(dir).is_some_and(|d| d.base_set);
+        if flags & (SYN | ACK) == SYN && fwd_set {
+            let base = conv.dirs.get(dir).map_or(0, |d| d.base_seq);
+            if seg.seq != base || conv.completeness & (COMPLETE_RST | COMPLETE_FIN) != 0 {
+                start_new = true;
+            } else if let Some(d) = conv.dirs.get_mut(dir) {
+                // A repeated SYN: carry on from the highest sequence number acknowledged.
+                d.nextseq = d.maxseq_to_be_acked;
+                ta.get_or_insert_with(Ta::default);
+            }
+        } else if flags & (SYN | ACK) == SYN {
+            fresh = true;
+        } else if flags & (SYN | ACK) == SYN | ACK && fwd_set {
+            // A SYN-ACK with a sequence number other than the one seen before. 4.2 keeps the
+            // conversation and takes the new number as the base; 4.6 (like for a SYN) also
+            // starts a new conversation after a RST or FIN.
+            let base = conv.dirs.get(dir).map_or(0, |d| d.base_seq);
+            if seg.compat == Compat::V42 {
+                if seg.seq != base {
+                    if let Some(d) = conv.dirs.get_mut(dir) {
+                        d.base_seq = seg.seq;
                     }
-                } else if seg.seq != base || conv.completeness & (COMPLETE_RST | COMPLETE_FIN) != 0
-                {
-                    start_new = true;
+                    ta = Some(Ta {
+                        flags: flag::REUSED_PORTS,
+                        ..Ta::default()
+                    });
                 }
+            } else if seg.seq != base || conv.completeness & (COMPLETE_RST | COMPLETE_FIN) != 0 {
+                start_new = true;
             }
         }
+        let mut before = conv.dirs.iter().map(|d| d.segs.len()).sum::<usize>();
         if start_new {
-            let stream = self.streams;
-            self.streams = self.streams.wrapping_add(1);
-            if let Some(old) = self.map.insert(key, Conv::new(stream, seg.compat)) {
-                self.segments = self
-                    .segments
-                    .saturating_sub(old.dirs.iter().map(|d| d.segs.len()).sum());
-            }
+            // The old conversation (and its unacknowledged segments) is replaced.
+            *conv = Conv::new(next_stream(), seg.compat);
+            self.segments = self.segments.saturating_sub(before);
+            before = 0;
             ta = Some(Ta {
                 flags: flag::REUSED_PORTS,
                 ..Ta::default()
             });
             fresh = true;
         }
-        let before = self
-            .map
-            .get(&key)
-            .map_or(0, |c| c.dirs.iter().map(|d| d.segs.len()).sum::<usize>());
-        let Some(conv) = self.map.get_mut(&key) else {
-            return Annotation::default();
-        };
         conv.last_frame = frame;
         let ann = conv.segment(seg, dir, frame, ts, prefs, ta, fresh);
         let after = conv.dirs.iter().map(|d| d.segs.len()).sum::<usize>();
@@ -1294,5 +1307,26 @@ impl Conv {
             }
             t.push_bytes_sent = fwd.push_bytes_sent;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The per-conversation cost quoted in `docs/benchmarks.md`: keep it from growing unnoticed.
+    #[test]
+    fn state_sizes() {
+        eprintln!(
+            "Conv {} Dir {} Key {} Unacked {} Annotation {}",
+            std::mem::size_of::<Conv>(),
+            std::mem::size_of::<Dir>(),
+            std::mem::size_of::<Key>(),
+            std::mem::size_of::<Unacked>(),
+            std::mem::size_of::<Annotation>()
+        );
+        assert!(std::mem::size_of::<Conv>() <= 400);
+        assert!(std::mem::size_of::<Unacked>() <= 32);
+        assert!(std::mem::size_of::<Annotation>() <= 128);
     }
 }

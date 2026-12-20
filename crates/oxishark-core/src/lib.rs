@@ -15,4 +15,4 @@ pub use capture::{
     Capture, CaptureError, CaptureReader, ChunkParser, Frame, OpenError, Poll, read_capture,
 };
 pub use dissect::{Compat, Fields, dissect, dissect_as};
-pub use flow::{Annotation, Flows, Limits, Prefs};
+pub use flow::{Annotation, Flows, Limits, Prefs, depends_on_flows};

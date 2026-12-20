@@ -68,6 +68,8 @@ bench:
 bench-mem:
 	cargo build --release
 	python3 tools/bench/bench.py mem
+	@# Many concurrent TCP conversations: the memory of the conversation table, bounded and not.
+	python3 tools/bench/bench.py flows
 
 # Real traffic: first 100 MB of a pinned MAWI trace (downloaded, SHA-256 checked, not committed).
 bench-mawi:

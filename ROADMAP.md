@@ -15,6 +15,14 @@ recorded in `docs/tshark-behaviour.md`). The agreement threshold in `make oracle
   `http.content_length`): several messages in a segment, chunked, guessing on any port. 100% on 3000 HTTP segments of
   `corpus/generated` (on 4.2.2 and 4.6.10). No TCP reassembly.
 
+- **TCP conversations** ([#31](../../issues/31)): `tcp.stream` numbering, relative `tcp.seq`/`tcp.ack`/`tcp.nxtseq`
+  and the `tcp.analysis.*` fields (retransmission, fast and spurious retransmission, out-of-order, lost segment,
+  duplicate ACK, zero window, window update/full, keep-alive, reused ports, RTT, bytes in flight, partial and
+  ambiguous ACK on 4.6). 100% on the generated conversation corpus (`flows_seed*.pcap`, an option scan) against tshark
+  4.2.2 and 4.6.10 (`compare --mode flows`); `-o tcp.analyze_sequence_numbers` and `-o tcp.relative_sequence_numbers`
+  accept TRUE and FALSE; display filters on the new fields. The table is bounded (100,000 conversations, 2,000,000
+  unacknowledged segments), see `docs/benchmarks.md`. Next: TCP reassembly.
+
 - **Flag steps 1-3 and part of step 4.** `oxishark -r file|- -T fields -e field... -E header|separator|occurrence|aggregator|quote|bom -c N -n -q`
   produce the same stdout as `tshark 4.2.2`, byte for byte: 100% on `synthetic` and `loopback`, 99.95% of rows on
   `generated` (the remainder is individual misparsed cells, not flags). Exit codes on garbage
@@ -24,7 +32,7 @@ recorded in `docs/tshark-behaviour.md`). The agreement threshold in `make oracle
 ## Next: parsing coverage
 
 1. **Stage 1: HTTP/1.1**, reassembly of TCP streams and IP fragments (a comparison mode with tshark's
-   reassembly enabled), a stream table.
+   reassembly enabled). The conversation table it needs exists now (#31); the stream table (`-z conv,tcp`) is #27.
 2. TLS handshake without decryption (version, SNI, ciphers, certificate fields).
 
 ## tshark-compatible flags and output formats
@@ -74,6 +82,7 @@ The order and completion criteria are in the issues; #6 and #7 run in parallel, 
 |---|---|---|
 | [#6](../../issues/6) | tshark-compatible output flags | parallel with #7 |
 | [#7](../../issues/7) | ICMP embedded packets → DNS → HTTP → TCP reassembly | parallel with #6 |
+| [#31](../../issues/31) | TCP conversations: stream numbers, relative numbers, sequence analysis, then reassembly | before #27 |
 | [#8](../../issues/8) | Speed benchmark against tshark | after #6 |
 | [#9](../../issues/9) | Memory profiling against tshark | after #8 |
 | [#10](../../issues/10) | Fuzzing (cargo-fuzz) | independent |

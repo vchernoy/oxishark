@@ -4,7 +4,7 @@ A network traffic analyzer in Rust, every field of which is checked against tsha
 *A packet analyzer in safe Rust whose every dissected field is checked against tshark's output.*
 
 **Status: stage 0, DNS and HTTP.** Reads `pcap` and `pcapng`, dissects raw IP and Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
-(with extension headers), ICMP, ICMPv6, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options), UDP, DNS
+(with extension headers), ICMP, ICMPv6, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options, stream numbers, relative seq/ack and tshark's sequence analysis: `tcp.stream`, `tcp.analysis.*`), UDP, DNS
 (UDP/TCP: header, questions, A addresses), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`; within a single segment). No `unsafe` and no external dependencies. Not supported yet: stream reassembly,
 link types other than Ethernet and raw IP (101, 228, 229, 12, 14); Linux cooked and BSD null are next.
 

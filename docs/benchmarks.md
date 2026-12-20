@@ -6,7 +6,7 @@ with a cache of the downloaded file.
 
 ## Method
 
-- Both tools get **the same** command line:
+- Both tools get **the same** command line (the conversation table has its own section below):
   `-r - -T fields -e frame.number -e frame.len -e frame.time_epoch -e eth.src -e eth.type -e ip.src
   -e ip.dst -e ip.proto -e ip.ttl -e tcp.srcport -e tcp.dstport -e tcp.flags -e udp.dstport`
   (13 fields). The file is fed through stdin (`-r -`): AppArmor does not let tshark read other paths, and
@@ -136,7 +136,7 @@ tshark rows and the old oxishark column come from the run before the change.
 
 Conclusions:
 
-- oxishark's memory is now **constant**: the 256 KiB read buffer, a 64 KiB output buffer and the dissection of one
+- oxishark's memory is now **constant** (the conversation table adds a bounded amount when it is used, see the section below): the 256 KiB read buffer, a 64 KiB output buffer and the dissection of one
   frame (plus the ~10 MiB of the measuring helper). It is far below tshark on every size, including 4M frames
   (12.6 MiB against 1732 MiB) and MAWI (12.6 MiB against 1099 MiB).
 - The bench harness used to report 298 MiB for oxishark on MAWI right after the change: that was the parent
@@ -144,6 +144,58 @@ Conclusions:
   and 100 MB of the MAWI file gives the same 13 MiB.
 - Where the old ~2.4x came from, for the record: whole file in a `Vec<u8>` (1x), `data.to_vec()` per frame (about
   1x more, plus an allocation and a `Frame` per frame) and the whole output collected in one `Vec<u8>`.
+
+## Conversation table (issue #31)
+
+TCP stream numbers, relative sequence numbers and tshark's sequence analysis need a table of conversations. Its
+cost, and the bound that keeps it from growing with the capture, are measured by `make bench-mem` (the `flows` mode
+of `tools/bench/bench.py`, captures from `tools/bench/gen_flows.py`: 600,000 frames over N conversations that are all
+open at once, round-robin, each with a handshake and 1000-byte data segments acknowledged every third segment).
+Both tools get `-o tcp.analyze_sequence_numbers:TRUE -o tcp.relative_sequence_numbers:TRUE -o
+tcp.desegment_tcp_streams:FALSE -T fields -e frame.number -e tcp.stream -e tcp.seq -e tcp.ack -e tcp.analysis.flags`.
+"no bound" is oxishark with `OXISHARK_MAX_FLOWS=0 OXISHARK_MAX_SEGMENTS=0` (what tshark does: keep everything),
+"default bound" is 100,000 conversations and 2,000,000 unacknowledged segments. Median of two runs, output to
+`/dev/null`, same machine as above.
+
+| conversations | file MB | tool | peak RSS MiB | CPU s |
+|---:|---:|---|---:|---:|
+| 1,000 | 490 | tshark | 443.9 | 171.8 |
+| 1,000 | 490 | oxishark, no bound | 12.6 | 1.9 |
+| 1,000 | 490 | oxishark, default bound | 12.6 | 2.0 |
+| 100,000 | 342 | tshark | 577.6 | 13.9 |
+| 100,000 | 342 | oxishark, no bound | 66.9 | 2.1 |
+| 100,000 | 342 | oxishark, default bound | 67.0 | 2.0 |
+| 200,000 | 42 | tshark | 674.2 | 11.7 |
+| 200,000 | 42 | oxishark, no bound | 131.7 | 2.5 |
+| 200,000 | 42 | oxishark, default bound | 130.3 | 2.0 |
+| 600,000 | 42 | tshark | 1156.7 | 14.0 |
+| 600,000 | 42 | oxishark, no bound | 520.1 | 2.2 |
+| 600,000 | 42 | oxishark, default bound | 130.3 | 2.0 |
+
+- **Cost per conversation.** `Conv` is 272 bytes (both directions: sequence state, window, the list of segments not
+  yet acknowledged), its hash key 40, plus the table's control bytes and spare slots; each unacknowledged segment is
+  24 bytes in a list that doubles as it grows. Measured: about 540 bytes per conversation with three unacknowledged
+  segments (100,000 conversations: 66.9 - 12.6 MiB), about 620 bytes with none (200,000 conversations, handshake only, no bound). tshark needs
+  about 1.9 KiB per conversation here (600,000: 1157 MiB).
+- **The bound.** With no bound memory grows with the number of conversations (520 MiB for 600,000, no file-size
+  dependence otherwise: the 1,000-conversation file is 490 MB and runs in 12.6 MiB, the floor of this harness). With
+  the default bound it stops at about 130 MiB however many conversations there are: past 100,000 the conversations
+  seen longest ago are dropped, a tenth at a time. The 130 MiB peak (against 67 MiB for exactly 100,000) is the hash
+  table doubling once under the churn of insertions and drops; dropping conversations early costs accuracy (a later
+  segment of a dropped conversation starts a new one, so its analysis restarts), nothing else. Below the bound the
+  output is the same as without it. To trade memory for completeness: `OXISHARK_MAX_FLOWS`, `OXISHARK_MAX_SEGMENTS`
+  (0 = no bound).
+- **Speed.** tshark with the analysis on is 6 to 86 times slower than oxishark here (172 s against 2 s on the 490 MB
+  file; why tshark takes so long on that file was not investigated). A run that asks for no field
+  the table can change (no `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `tcp.analysis.*`, `http.*`, `dns.*`, and no
+  display filter) skips the table: the 13-field benchmark above on 1M generated frames (every TCP frame there a new
+  random 5-tuple, the worst case for a table) takes 3.29 s against 3.16 s before this change (+4%, the segment
+  record kept for each TCP frame). With a flow field requested on the same file it takes 4.67 s (+48%): all 600,000 TCP
+  frames create a conversation, and 100,000 of them are dropped over and over. On captures where flows last longer
+  the per-frame cost is lower (the table above runs 600,000 frames in 2.0 s including output).
+- **Web page.** The browser keeps each frame's conversation fields (an `Annotation`, 96 bytes per TCP frame) next to
+  the frame, because a single frame cannot be dissected again without the history; the conversation table itself is
+  bounded as above.
 
 ## What is still open
 

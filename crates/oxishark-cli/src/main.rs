@@ -26,6 +26,22 @@ fn compat() -> oxishark_core::Compat {
         .unwrap_or_default()
 }
 
+/// Bounds of the conversation table: `OXISHARK_MAX_FLOWS` and `OXISHARK_MAX_SEGMENTS` override the
+/// defaults (0 means no bound, which is what tshark does: its memory then grows with the capture).
+fn limits() -> oxishark_core::Limits {
+    let get = |name: &str, default: usize| {
+        std::env::var(name)
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .map_or(default, |n| if n == 0 { usize::MAX } else { n })
+    };
+    let d = oxishark_core::Limits::default();
+    oxishark_core::Limits {
+        max_flows: get("OXISHARK_MAX_FLOWS", d.max_flows),
+        max_segments: get("OXISHARK_MAX_SEGMENTS", d.max_segments),
+    }
+}
+
 /// Output buffer size: rows are written to the standard output in blocks of this size.
 const OUT_BUF: usize = 64 * 1024;
 
@@ -168,8 +184,10 @@ fn run(o: &Options) -> ExitCode {
         }
     };
     let compat = compat();
-    let mut flows = oxishark_core::Flows::new(o.prefs, oxishark_core::Limits::default());
+    let mut flows = oxishark_core::Flows::new(o.prefs, limits());
     let fields = o.format.as_deref() == Some("fields");
+    let use_flows =
+        display_filter.is_some() || o.fields.iter().any(|f| oxishark_core::depends_on_flows(f));
     let limit = o.count.map_or(u64::MAX, u64::from);
     let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
     let mut row = Vec::new();
@@ -184,8 +202,13 @@ fn run(o: &Options) -> ExitCode {
         match reader.next_frame() {
             Ok(Some(fr)) => {
                 seen += 1;
-                // Every frame goes through the conversation table, shown or not.
-                let dissected = flows.dissect(&fr, compat);
+                // Every frame goes through the conversation table, shown or not, unless nothing
+                // asked for can depend on it.
+                let dissected = if use_flows {
+                    flows.dissect(&fr, compat)
+                } else {
+                    oxishark_core::dissect::dissect_as(&fr, compat)
+                };
                 if fields && filter::passes(&fr, display_filter.as_ref(), &dissected) {
                     row.clear();
                     output::push_row(&mut row, &fr, &dissected, o, compat);

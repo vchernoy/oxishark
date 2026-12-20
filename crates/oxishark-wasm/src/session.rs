@@ -382,6 +382,65 @@ mod tests {
         assert!(s.rows_json(&[1, 7]).starts_with("[[\"2\","));
     }
 
+    /// A pcap with a SYN, the same SYN again (a retransmission) and a segment of another stream.
+    fn tcp_capture() -> Vec<u8> {
+        let mut v = vec![
+            0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0,
+            0,
+        ];
+        for (sport, secs) in [(1000u16, 1u32), (1000, 2), (2000, 3)] {
+            let mut f = vec![0u8; 12];
+            f.extend([0x08, 0x00]);
+            f.extend([
+                0x45, 0, 0, 40, 0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2,
+            ]);
+            f.extend(sport.to_be_bytes());
+            f.extend(80u16.to_be_bytes());
+            f.extend(777u32.to_be_bytes());
+            f.extend([0, 0, 0, 0, 0x50, 0x02, 0x20, 0, 0, 0, 0, 0]);
+            let n = f.len() as u32;
+            v.extend(secs.to_le_bytes());
+            v.extend([0; 4]);
+            v.extend(n.to_le_bytes());
+            v.extend(n.to_le_bytes());
+            v.extend(f);
+        }
+        v
+    }
+
+    #[test]
+    fn conversation_fields_survive_random_access() {
+        let mut s = Session::from_bytes(&tcp_capture()).unwrap();
+        let col = |name: &str| COLUMNS.iter().position(|c| *c == name).unwrap();
+        let cell = |rows: &str, row: usize, name: &str| {
+            let rows: Vec<Vec<String>> = rows
+                .trim_matches(['[', ']'])
+                .split("],[")
+                .map(|r| {
+                    r.trim_matches(['[', ']'])
+                        .split("\",\"")
+                        .map(|c| c.trim_matches('"').to_owned())
+                        .collect()
+                })
+                .collect();
+            rows[row][col(name)].clone()
+        };
+        // Ask for the last frame first, then the others: the stream numbers do not depend on it.
+        let last = s.rows_json(&[2]);
+        assert_eq!(cell(&last, 0, "tcp.stream"), "1");
+        let rows = s.rows_json(&[0, 1]);
+        assert_eq!(cell(&rows, 0, "tcp.stream"), "0");
+        assert_eq!(cell(&rows, 1, "tcp.stream"), "0");
+        assert_eq!(cell(&rows, 1, "tcp.analysis.retransmission"), "1");
+        assert_eq!(
+            s.apply_filter("tcp.analysis.retransmission"),
+            "{\"ok\":true}"
+        );
+        assert_eq!(s.scan_range(0, 10), vec![1]);
+        assert_eq!(s.apply_filter("tcp.stream == 1"), "{\"ok\":true}");
+        assert_eq!(s.scan_range(0, 10), vec![2]);
+    }
+
     #[test]
     fn reports_filter_errors() {
         let mut s = Session::from_bytes(&capture()).unwrap();
