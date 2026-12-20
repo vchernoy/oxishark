@@ -47,13 +47,45 @@ let drawQueued = false;
 const rowCount = () => (view.all ? total : view.n);
 const frameAt = (i) => (view.all ? i : view.ids[i]);
 
+const colors = $("colors");
+try { colors.checked = localStorage.getItem("oxishark.colors") !== "off"; } catch { /* storage unavailable */ }
+function applyColors() {
+  $("grid").classList.toggle("colored", colors.checked);
+  $("legend").hidden = !colors.checked;
+}
+applyColors();
+colors.addEventListener("change", () => {
+  applyColors();
+  try { localStorage.setItem("oxishark.colors", colors.checked ? "on" : "off"); } catch { /* session only */ }
+});
+
+// The table has no protocol column. Prefer the outer ICMP packet over quoted
+// headers and prefer application fields over their transport.
+let field;
+function labelRow(row, cells) {
+  const proto = cells[field["arp.opcode"]] ? "ARP"
+    : cells[field["icmp.type"]] || cells[field["icmpv6.type"]] ? "ICMP"
+    : cells[field["dns.id"]] ? "DNS"
+    : cells[field["http.request.method"]] || cells[field["http.response.code"]] ? "HTTP"
+    : cells[field["tcp.srcport"]] ? "TCP"
+    : cells[field["udp.srcport"]] ? "UDP" : "";
+  const warning = cells[field["tcp.analysis.flags"]] ||
+    Number(cells[field["frame.cap_len"]]) < Number(cells[field["frame.len"]]);
+  if (warning || proto) {
+    row.classList.add(warning ? "Warning" : proto);
+    row.firstChild.dataset.protocol = (warning ? "! " : "") + proto;
+  }
+}
+
 function defaultWidth(name) {
+  if (name === "frame.number") return 158;
   const wide = /time|src|dst|addr|mac|name|uri|host/.test(name) ? 150 : 90;
   return clamp(Math.round(name.length * 7.5 + 24), wide, 240);
 }
 
 function setColumns(names) {
   columns = names;
+  field = Object.fromEntries(names.map((name, i) => [name, i]));
   widths = names.map(defaultWidth);
   const head = $("headrow");
   head.replaceChildren();
@@ -153,6 +185,7 @@ function draw() {
       td.textContent = cells ? cells[c] : "";
       tr.appendChild(td);
     });
+    if (cells) labelRow(tr, cells);
     frag.appendChild(tr);
   }
   rows.replaceChildren(frag);
