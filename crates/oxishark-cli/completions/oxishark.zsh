@@ -8,7 +8,7 @@ _oxishark() {
             names=(${(f)"$(oxishark --list-fields)"})
             compadd -a names ;;
         -F) compadd pcapng pcap nsecpcap ;;
-        -t) compadd e r d dd ;;
+        -t) compadd e r d dd u ud udoy ;;
         --hexdump) compadd frames all ascii delimit noascii time ;;
         -G) compadd fields protocols ftypes dissector-tables decodes ;;
         -T) compadd fields json ek ;;

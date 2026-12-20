@@ -24,7 +24,11 @@ def cases(version):
             timed = bytearray(struct.pack("<IHHIIII", magic, 2, 4, 0, 0, 262144, 1))
             for sec, sub in ((4, 200), (4, 200), (4, 0), (3665, 12345)):
                 timed.extend(struct.pack("<IIII", sec, sub, 1, 1) + b"x")
-            for mode in ("e", "r", "d", "dd"):
+            # Leap day, last second of a leap year, non-leap century and u32 boundary.
+            for sec in (951782400, 978307199, 4107542400, 4294967295):
+                sub = 999999999 if magic == 0xA1B23C4D and sec == 4294967295 else 42
+                timed.extend(struct.pack("<IIII", sec, sub, 1, 1) + b"x")
+            for mode in ("e", "r", "d", "dd", "u", "ud", "udoy"):
                 flags = ["--hexdump", "time", "-t", mode]
                 yield bytes(timed), flags
                 yield bytes(timed), [*flags, "-Y", "frame.number == 2 || frame.number == 4"]

@@ -849,9 +849,17 @@ Mode `e` prints epoch seconds. Mode `d` uses the preceding captured frame
 and `dd` uses the preceding displayed frame. A missing predecessor produces
 a blank line. Equal timestamps produce a numeric zero. Negative subsecond
 differences retain the minus sign before zero. Reproduce with the generated
-four-record captures in `tools/oracle/hex_dump.py`, with and without the
+eight-record captures in `tools/oracle/hex_dump.py`, with and without the
 filter selecting records two and four. TShark 4.0.17, 4.2.2 and 4.4.19
 reject the time option.
+
+With 4.6.10 the UTC forms ignore the process time zone. For microsecond
+pcap `-t u` prints `00:00:04.000200`. For nanosecond pcap it truncates
+to seven fractional digits and appends Z (200 ns gives `00:00:04.0000002Z`,
+999999999 ns gives `.9999999Z`). Both `ud` and `udoy` preserve the full
+precision, always append Z and prefix the clock with a calendar or ordinal
+date and a space. For example 951782400 seconds gives `2000-02-29` or
+`2000/060`, while 4107542400 gives `2100-03-01` or `2100/060`.
 
 ### Simultaneous fields and capture output (#47)
 
