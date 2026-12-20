@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["read_capture"],"struct":["Capture","CaptureError","Frame"]};
