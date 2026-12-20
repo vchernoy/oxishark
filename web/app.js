@@ -2,6 +2,7 @@
 // Only the rows in view are in the DOM; the worker holds the capture (its frame bytes in the
 // browser's private file storage when available) and answers row requests. Nothing leaves the page.
 import { csvLine } from "./csv.mjs";
+import { filterString } from "./literal.mjs";
 import workerSource from "./pkg/worker.txt";
 import small from "./examples/small.pcap";
 import varied from "./examples/varied.pcap";
@@ -265,7 +266,7 @@ function renderDetails(data) {
       const line = document.createElement("div");
       const button = document.createElement("button");
       button.textContent = name;
-      const literal = types.get(name) === "string" ? JSON.stringify(value) : value;
+      const literal = types.get(name) === "string" ? filterString(value) : value;
       const expression = name + " == " + literal;
       button.title = "Filter on " + expression;
       button.addEventListener("click", () => insertFilter(expression));
