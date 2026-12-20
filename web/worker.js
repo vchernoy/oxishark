@@ -16,7 +16,8 @@
 // Messages in:  {type:"open", blob, name, lastModified, keep, summary} | {type:"open-stored", id, summary} | {type:"filter", id, text} |
 //               {type:"rows", id, indices} | {type:"close", forget}
 // Messages out: progress, opened, scan, filter-error, rows, closed, error (see handlers below).
-import init, { Session } from "./pkg/oxishark_wasm.js";
+import wasm from "./pkg/oxishark_wasm_bg.wasm";
+import { initSync, Session, filter_fields } from "./pkg/oxishark_wasm.js";
 import { FORMAT, evict, forgetCapture, listCaptures, manifestName, openDir, purgeStale, readManifest, spoolName, writeManifest } from "./store.js";
 
 const SLICE = 4 * 1024 * 1024;
@@ -34,7 +35,7 @@ const STEP_MS = 25;
 // A scan step reads at most this many bytes back from OPFS.
 const STEP_BYTES = 16 * 1024 * 1024;
 
-const ready = init();
+initSync({ module: wasm });
 let session = null; // the open capture
 let building = null; // the capture being parsed (freed if a close arrives meanwhile)
 let spool = null; // {dir, id, handle, kept}: the OPFS file of the open capture; kept = a manifest marks it as stored
@@ -150,6 +151,7 @@ function announce(t0, extra) {
   const info = JSON.parse(session.info());
   total = info.total;
   self.postMessage({
+    fields: JSON.parse(filter_fields()),
     type: "opened", columns: info.columns, total, warning: info.warning, ms: performance.now() - t0,
     storage: { mode, indexBytes: session.index_bytes(), summaryBytes: session.summary_bytes(), ...extra },
   });
@@ -179,13 +181,12 @@ async function keepCopy(file, info) {
   return null;
 }
 
-async function open(file, name, lastModified, keep) {
-  await ready;
+async function open(file, name, lastModified, keep, memoryOnly) {
   await closeCurrent();
   const myEpoch = epoch;
   const t0 = performance.now();
-  let reason = null; // why this is not the OPFS mode
-  let tryOpfs = true;
+  let reason = memoryOnly ? "standalone file" : null; // why this is not the OPFS mode
+  let tryOpfs = !memoryOnly;
   let evicted = false;
   for (;;) {
     mode = "memory";
@@ -237,7 +238,6 @@ async function open(file, name, lastModified, keep) {
 
 /** Opens a stored capture: indexes its spooled stream again (no file is needed). */
 async function openStored(id) {
-  await ready;
   await closeCurrent();
   const myEpoch = epoch;
   const t0 = performance.now();
@@ -358,7 +358,7 @@ self.onmessage = async ({ data }) => {
   try {
     if (data.type === "open") {
       useSummary = data.summary !== false;
-      await open(data.blob, data.name, data.lastModified, data.keep);
+      await open(data.blob, data.name, data.lastModified, data.keep, data.memoryOnly);
     } else if (data.type === "open-stored") {
       useSummary = data.summary !== false;
       await openStored(data.id);

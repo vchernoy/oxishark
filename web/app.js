@@ -1,6 +1,15 @@
 // Main thread: file picker, worker plumbing, display filter, virtual-scrolling table.
 // Only the rows in view are in the DOM; the worker holds the capture (its frame bytes in the
 // browser's private file storage when available) and answers row requests. Nothing leaves the page.
+import workerSource from "./pkg/worker.txt";
+import small from "./examples/small.pcap";
+import varied from "./examples/varied.pcap";
+import bad from "./examples/bad.pcap";
+
+const samples = { "small.pcap": small, "varied.pcap": varied, "bad.pcap": bad };
+// A blob worker inherits the document CSP, including connect-src 'none'.
+// The URL is shared by successive workers and released when the page unloads.
+const workerURL = URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }));
 const ROW_H = 20; // px, must match .r in style.css
 const OVERSCAN = 10; // rows drawn above and below the visible window
 const MAX_SPACER = 10_000_000; // px; browsers cap element height (about 33M), stay far below
@@ -10,7 +19,10 @@ const RETIRE_MS = 1500; // how long a closing worker may take to delete its stor
 
 import { forgetCapture, listCaptures, openDir, purgeStale } from "./store.js";
 
+import { setupCompletion } from "./complete.js";
+
 const $ = (id) => document.getElementById(id);
+const completion = setupCompletion($("filter"), $("choices"), $("error-position"));
 const status = (msg, err = false) => {
   $("status").textContent = msg;
   $("status").className = err ? "err" : "";
@@ -159,6 +171,7 @@ function request(indices) {
 
 function gotRows({ indices, json }) {
   const rows = JSON.parse(json);
+  completion.observe(rows);
   if (cache.size + rows.length > CACHE_MAX) cache.clear();
   indices.forEach((f, k) => {
     inflight.delete(f);
@@ -180,6 +193,7 @@ function gotScan(m) {
   if (m.id < scanId) return; // a cancelled scan's leftover
   if (m.id > scanId) {
     scanId = m.id;
+    lastKey = ""; // A new filter may match different frames with the same count.
     view.all = m.all;
     view.n = 0;
     inflight.clear();
@@ -222,6 +236,7 @@ function onMessage({ data }) {
     inflight.clear();
     resetView();
     setColumns(data.columns);
+    completion.reset(data.fields, data.columns);
     $("filter").disabled = false;
     $("filter").value = "";
     showFilterError(null);
@@ -241,6 +256,7 @@ function onMessage({ data }) {
 function showFilterError(e) {
   const box = $("filter-msg");
   box.hidden = !e;
+  completion.mark(e?.offset);
   $("filter").classList.toggle("invalid", Boolean(e));
   $("filter").setAttribute("aria-invalid", e ? "true" : "false");
   if (e) {
@@ -340,12 +356,14 @@ async function purgeOnLoad() {
 
 /** Starts a fresh Worker and resets the page for a capture; `message` is the first thing the worker is told. */
 async function begin(message, what) {
+  completion.reset();
+  $("filter").disabled = true;
   const old = worker;
   worker = null;
   if (old) await retire(old);
   await purged;
   showStorage(null);
-  worker = new Worker("worker.js", { type: "module" });
+  worker = new Worker(workerURL);
   worker.onmessage = onMessage;
   worker.onerror = (e) => status(`worker failed: ${e.message}`, true);
   total = 0;
@@ -354,7 +372,7 @@ async function begin(message, what) {
   filterSeq = 0;
   resetView();
   status(what);
-  worker.postMessage(message);
+  worker.postMessage({ ...message, memoryOnly: location.protocol === "file:" });
 }
 
 // One path for both a picked file and a built-in example: a Blob goes to a fresh Worker.
@@ -377,6 +395,7 @@ async function closeCapture(forget) {
   inflight.clear();
   resetView();
   setColumns([]);
+  completion.reset();
   $("filter").value = "";
   $("filter").disabled = true;
   showFilterError(null);
@@ -400,16 +419,9 @@ $("file").addEventListener("change", (ev) => {
 });
 
 for (const btn of document.querySelectorAll("button[data-example]")) {
-  btn.addEventListener("click", async () => {
+  btn.addEventListener("click", () => {
     const name = btn.dataset.example;
-    status(`fetching ${name}...`);
-    try {
-      const res = await fetch(`examples/${name}`); // same origin, shipped with the page
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      open(await res.blob(), name, false);
-    } catch (e) {
-      status(`error: cannot load example ${name}: ${e.message}`, true);
-    }
+    open(new Blob([samples[name]]), name, false);
   });
 }
 
@@ -423,4 +435,17 @@ $("filter").addEventListener("input", () => {
 
 $("viewport").addEventListener("scroll", scheduleDraw, { passive: true });
 new ResizeObserver(scheduleDraw).observe($("viewport"));
-purged = purgeOnLoad();
+if (location.protocol === "file:") {
+  $("keep").checked = false;
+  $("keep").closest("label").hidden = true;
+  $("offline").textContent = "Works offline · memory only";
+  $("offline").hidden = false;
+} else {
+  purged = purgeOnLoad();
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" })
+      .then(() => navigator.serviceWorker.ready)
+      .then(() => { $("offline").hidden = false; })
+      .catch(() => { /* Caching is optional. The analyzer still works in this tab. */ });
+  }
+}

@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { patchWorker } from "./patch-worker.mjs";
 import { serve } from "./serve.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
@@ -38,11 +39,8 @@ const server = await serve(0);
 // A persistent profile: the default (incognito-like) context caps OPFS writes at about 1 GiB, as a private window does.
 const profile = mkdtempSync(join(tmpdir(), "oxishark-profile-"));
 const ctx = await chromium.launchPersistentContext(profile, { viewport: { width: 1280, height: 700 } });
-if (memoryOnly) await ctx.route("**/worker.js", async (r) => {
-  const res = await r.fetch();
-  await r.fulfill({ response: res, body: `Object.defineProperty(StorageManager.prototype, 'getDirectory', { value: undefined });\n${await res.text()}` });
-});
 const page = await ctx.newPage();
+if (memoryOnly) await patchWorker(page, "Object.defineProperty(StorageManager.prototype, 'getDirectory', { value: undefined });");
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 await page.goto(`http://127.0.0.1:${server.address().port}/${query}`);
