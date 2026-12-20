@@ -153,7 +153,7 @@ pub fn field_values(fr: &Frame<'_>, fields: &Fields, name: &str) -> Vec<String> 
 }
 
 /// The values of `name` inside its `layer`-th protocol instance (counting from 1), as `field#N`
-/// selects them. An instance is a run of consecutive fields of the same protocol, so the packet
+/// selects them. IP version fields mark IP layers. Other instances are consecutive runs, so the packet
 /// quoted inside an ICMP error is the second `ip` layer.
 #[must_use]
 pub fn field_layer_values(
@@ -184,14 +184,43 @@ pub fn field_layer_iter<'a>(
     let proto = name.split('.').next().unwrap_or(name);
     let mut count = 0;
     let mut prev: Option<&str> = None;
-    fields.0.iter().filter_map(move |(n, v)| {
-        let p = n.split('.').next().unwrap_or(n);
-        if p == proto && prev != Some(proto) {
-            count += 1;
-        }
-        prev = Some(p);
-        (count == layer && *n == name).then_some(v.as_str())
-    })
+    let mut v4 = 0;
+    let mut v6 = 0;
+    let mut hidden = false;
+    // tshark groups ip.version#N by family: IPv4 first, then the
+    // generated version from IPv6 layer N, regardless of wire order.
+    let generated = (name == "ip.version")
+        .then(|| {
+            layer
+                .checked_sub(1)
+                .and_then(|i| fields.get_all("ipv6.version").nth(i))
+        })
+        .flatten();
+    fields
+        .0
+        .iter()
+        .filter_map(move |(n, v)| {
+            if matches!(proto, "ip" | "ipv6") {
+                let ipv6_version = hidden && *n == "ip.version";
+                hidden = *n == "ipv6.version";
+                if hidden {
+                    v6 += 1;
+                } else if ipv6_version {
+                    return None;
+                } else if *n == "ip.version" {
+                    v4 += 1;
+                }
+                let current = if proto == "ipv6" { v6 } else { v4 };
+                return (current == layer && *n == name).then_some(v.as_str());
+            }
+            let p = n.split('.').next().unwrap_or(n);
+            if p == proto && prev != Some(proto) {
+                count += 1;
+            }
+            prev = Some(p);
+            (count == layer && *n == name).then_some(v.as_str())
+        })
+        .chain(generated)
 }
 
 /// Writes the TSV header row ([`COLUMNS`]).

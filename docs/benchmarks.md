@@ -103,10 +103,12 @@ file, so the MAWI figures are within the noise of this shared machine; they were
 Terms of use of MAWI: data only for research, without violating privacy (https://mawi.wide.ad.jp/mawi/).
 The script only measures parsing speed and does not publish packet contents.
 
-**The outputs on MAWI are not byte-identical**: 1148 of 283,759 lines (0.4%) in a check on the first 20 MB.
-Almost all differences: IP protocol 41 (IPv6 in IPv4), where tshark dissects the inner TCP and oxishark does
-not yet. So tshark does more work here; on real traffic the comparison favours oxishark until tunnels and
-similar are implemented.
+The timings above predate tunnel decoding. A separate correctness run for #80 used
+`python3 tools/bench/mawi.py 20` and the 13 fields in `tools/bench/bench.py` (stdin,
+tshark 4.6.10). The pinned record-aligned prefix had 283,760 rows. On 13f75d8
+1,148 rows differed. Decoding IP inside IPv4 reduced that to 43. Decoding IP
+inside IPv6 as well brought it to zero. This compares only those fields on this
+prefix. No packet contents are included in the report.
 
 ## Caveats on speed
 

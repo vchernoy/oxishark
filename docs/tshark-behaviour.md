@@ -579,6 +579,20 @@ For `GET /`, the version exists and is empty. Replacing the host in the syntheti
 HTTP request with an embedded tab yields a JSON tab escape, distinct from a literal
 backslash followed by t. The oracle tests this and reports generated response URIs (#64).
 
+## IP tunnels (#80)
+
+`python3 tools/oracle/tunnels.py` generates IPv4 and IPv6 packets encapsulated
+with protocol 4 or 41, and GRE version 0 carrying either IP family. It compares
+`-T fields` on every captured prefix starting at the Ethernet header boundary,
+including GRE with the checksum, key and sequence number flags. The 2,228 rows
+match on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10. GRE routing, GREv1 and
+non-IP GRE payloads are outside this decoder.
+
+On 4.4 and 4.6, consecutive IP headers start separate layers for `ip.src#2`
+or `ipv6.src#2`. The generated IPv6 `ip.version` is part of the IPv6 layer.
+For IPv4 inside IPv6, `-e ip.version` prints `6,4`, while `-e ip.version#1`
+prints `4,6`. The two families count their layers independently.
+
 ## Linux cooked link headers
 
 Run `tshark -r corpus/synthetic/sll2.pcap -T fields -e frame.cap_len -e sll.pkttype -e sll.hatype -e sll.ifindex -e sll.etype -e sll.halen -e sll.src.eth`.
