@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Случайный (но воспроизводимый) набор для проверки обобщаемости, а не подгонки."""
+"""A random (but reproducible) set for checking generalisation rather than overfitting."""
 
 import os
 import random
@@ -126,11 +126,11 @@ for i in range(1500):
     raw = bytes(p)
     r = R.random()
     if r < 0.08:
-        p = Raw(raw[: R.randrange(1, len(raw))])  # усечённые
+        p = Raw(raw[: R.randrange(1, len(raw))])  # truncated
     elif r < 0.12:
         b = bytearray(raw)
         b[R.randrange(len(b))] = R.randrange(256)
-        p = Raw(bytes(b))  # битый байт
+        p = Raw(bytes(b))  # corrupted byte
     else:
         p = Raw(raw)
     p.time = 1700000000 + i * 0.001

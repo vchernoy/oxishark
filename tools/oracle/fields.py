@@ -1,7 +1,7 @@
-"""Поля, по которым мы сравниваемся с tshark, сгруппированы по протоколам.
+"""Fields we compare against tshark, grouped by protocol.
 
-Правило: в этот список попадает только то, что анализатор заявил как поддерживаемое.
-Пока анализатора нет, список -- это "карта целей". Имена полей = имена tshark.
+Rule: only what the analyzer declares as supported goes into this list.
+While there is no analyzer, the list is a "target map". Field names are tshark names.
 """
 
 PROTOCOLS = {
@@ -59,10 +59,10 @@ PROTOCOLS = {
     ],
 }
 
-KEY = "frame.number"  # ключ строки, всегда присутствует
+KEY = "frame.number"  # row key, always present
 
-# Режим этапа 0: без пересборки TCP/IP, без "экспертного" анализа tshark.
-# Иначе tshark приписывает поля другим кадрам (напр. HTTP -- последнему сегменту).
+# Stage 0 mode: no TCP/IP reassembly, no tshark "expert" analysis.
+# Otherwise tshark attributes fields to other frames (e.g. HTTP to the last segment).
 TSHARK_OPTS_STAGE0 = [
     "-o",
     "tcp.desegment_tcp_streams:FALSE",

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Синтетические pcap: полный контроль над байтами, в т.ч. над "плохими" случаями."""
+"""Synthetic pcaps: full control over the bytes, including "bad" cases."""
 
 import os
 import sys
@@ -36,7 +36,7 @@ def save(name, pkts, t0=1700000000.0):
     wrpcap(os.path.join(OUT, name + ".pcap"), pkts)
 
 
-# 1. DNS: запрос/ответ
+# 1. DNS: query/response
 save(
     "dns_basic",
     [
@@ -58,7 +58,7 @@ save(
     ],
 )
 
-# 2. TCP + HTTP (рукопожатие, GET, 200)
+# 2. TCP + HTTP (handshake, GET, 200)
 req = b"GET /index.html HTTP/1.1\r\nHost: example.com\r\nUser-Agent: test\r\n\r\n"
 body = b"<html>hi</html>"
 resp = (
@@ -79,7 +79,7 @@ save(
     ],
 )
 
-# 3. TCP с опциями (MSS, WScale, SACK, Timestamp)
+# 3. TCP with options (MSS, WScale, SACK, Timestamp)
 save(
     "tcp_options",
     [
@@ -115,19 +115,19 @@ save(
 # 5. VLAN (802.1Q)
 save("vlan", [E / Dot1Q(vlan=100) / IP(src=C, dst=D) / UDP(sport=1000, dport=2000) / Raw(b"vlan")])
 
-# 6. IPv4-фрагментация (UDP 3000 байт -> 3 фрагмента)
+# 6. IPv4 fragmentation (UDP 3000 bytes -> 3 fragments)
 frags = fragment(
     E / IP(src=C, dst=D, id=777) / UDP(sport=5000, dport=6000) / Raw(b"A" * 3000), fragsize=1000
 )
 save("ipv4_fragments", list(frags))
 
-# 7. Битые/усечённые кадры -- парсер не должен падать
+# 7. Corrupted/truncated frames -- the parser must not panic
 good = bytes(E / IP(src=C, dst=D) / TCP(sport=1, dport=2, flags="S"))
 trunc = [Ether(good[:n]) if n >= 14 else Raw(good[:n]) for n in (13, 20, 34, 40)]
 bad_ihl = bytearray(good)
-bad_ihl[14] = 0x42  # IHL=2 (< 5): недопустимо
+bad_ihl[14] = 0x42  # IHL=2 (< 5): invalid
 bad_len = bytearray(good)
-bad_len[16:18] = b"\xff\xff"  # IP total length больше кадра
+bad_len[16:18] = b"\xff\xff"  # IP total length larger than the frame
 save(
     "malformed",
     [

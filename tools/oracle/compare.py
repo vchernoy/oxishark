@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Сверка таблицы анализатора с tshark.
+"""Comparison of the analyzer's table with tshark.
 
-Формат "нашей" таблицы: TSV с шапкой; обязательна колонка frame.number; остальные колонки --
-имена полей tshark. Колонки, которых нет в нашей таблице = "не поддерживается" (в метрику
-согласия не входят, но видны в покрытии).
+Format of "our" table: TSV with a header; the frame.number column is required; the other columns are
+tshark field names. Columns missing from our table mean "not supported" (they are not part of the
+agreement metric, but they show up in coverage).
 
-Метрики по каждому протоколу:
-  coverage  = поддерживаемые поля / поля в карте
-  agreement = совпавшие ячейки / ячейки, где хотя бы одна из сторон непустая
+Metrics per protocol:
+  coverage  = supported fields / fields in the map
+  agreement = matching cells / cells where at least one side is non-empty
 """
 
 import argparse
@@ -96,10 +96,10 @@ def print_report(report, examples, missing_frames, title=""):
         )
         print(f"{p:8} {s:>4}/{t:<4}    {ag:>16}")
     if missing_frames:
-        print(f"! кадров нет в нашей таблице: {missing_frames}")
+        print(f"! frames missing from our table: {missing_frames}")
     bad = [(f, e) for f, e in examples.items() if e]
     if bad:
-        print("расхождения (frame, tshark, ours):")
+        print("mismatches (frame, tshark, ours):")
         for f, e in bad:
             print(" ", f, e)
 
@@ -107,7 +107,7 @@ def print_report(report, examples, missing_frames, title=""):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("pcap")
-    ap.add_argument("ours", help="TSV анализатора")
+    ap.add_argument("ours", help="analyzer TSV")
     ap.add_argument("-p", "--protocols", nargs="*", default=list(PROTOCOLS))
     a = ap.parse_args()
     rc, rr = tshark_table.run(a.pcap, a.protocols)
