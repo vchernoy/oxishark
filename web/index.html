@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; worker-src 'self'">
+<title>oxishark in the browser</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>oxishark</h1>
+  <p>Open a <code>.pcap</code> or <code>.pcapng</code> file. It is parsed in your browser by WebAssembly in a Web Worker:
+     the file is never uploaded anywhere.</p>
+  <div class="bar">
+    <input id="file" type="file" accept=".pcap,.pcapng,.cap">
+    <input id="filter" type="search" placeholder="filter rows (substring of any cell)" disabled>
+    <span id="status" role="status">Choose a capture file.</span>
+  </div>
+</header>
+<main>
+  <div class="pager" id="pager" hidden>
+    <button id="prev">&larr; prev</button>
+    <span id="range"></span>
+    <button id="next">next &rarr;</button>
+  </div>
+  <div class="scroll"><table id="table"></table></div>
+</main>
+<footer>
+  Same fields as <code>oxishark table</code> / <code>tshark -T fields</code>.
+  Large files are read in 32 MiB slices; see the notes in <code>docs/wasm.md</code>.
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

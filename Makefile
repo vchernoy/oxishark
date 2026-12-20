@@ -1,5 +1,5 @@
 # Developer entry points. `make ci` runs what CI runs.
-.PHONY: all fmt fmt-check lint test doc deny corpus oracle ci clean
+.PHONY: wasm wasm-check all fmt fmt-check lint test doc deny corpus oracle ci clean
 
 all: ci
 
@@ -46,6 +46,15 @@ oracle:
 	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py compare generated --min 99.9; fi
 	@# flags on generated: line agreement differs only by single dissected cells, not flag handling.
 	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py flags generated --min 99.5; fi
+
+# Browser build (needs `rustup target add wasm32-unknown-unknown` and a matching wasm-bindgen-cli,
+# see tools/wasm/build.sh). Not part of `ci`: CI runs it as its own job.
+wasm:
+	tools/wasm/build.sh
+
+wasm-check: wasm
+	cargo build --release
+	node tools/wasm/check.mjs
 
 ci: fmt-check lint test doc deny oracle
 
