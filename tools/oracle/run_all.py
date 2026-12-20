@@ -4,6 +4,7 @@ ref        эталонные TSV от tshark для всего корпуса -
 coverage   какие поля реально встречаются в корпусе (ни одного значения = слепое пятно)
 selftest   проверка самого сравнивателя: подмена ячеек должна ловиться
 compare    наш анализатор (target/release/oxishark) против tshark по всему корпусу
+flags      те же флаги -> tshark и oxishark, побайтное сравнение stdout (см. flags.py)
 """
 
 import argparse
@@ -17,6 +18,7 @@ from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(__file__))
 import compare
+import flags
 import tshark_table
 from fields import KEY, PROTOCOLS
 
@@ -95,6 +97,10 @@ def cmd_selftest():
     print("4. отсутствующие кадры фиксируются (2) -- ок")
 
 
+def cmd_flags():
+    flags.main(ARGS.subdir or "synthetic", ARGS.min if ARGS.min is not None else 100.0)
+
+
 def cmd_compare():
     pk = f"{ROOT}/target/release/oxishark"
     if not os.path.exists(pk):
@@ -164,10 +170,14 @@ def cmd_compare():
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("command", choices=["ref", "coverage", "selftest", "compare"])
+    ap.add_argument("command", choices=["ref", "coverage", "selftest", "compare", "flags"])
     ap.add_argument("subdir", nargs="?", help="только corpus/<subdir>/ (для compare)")
     ap.add_argument("--min", type=float, help="порог согласия, %%; ниже -- код возврата 1")
     ARGS = ap.parse_args()
-    {"ref": cmd_ref, "coverage": cmd_coverage, "selftest": cmd_selftest, "compare": cmd_compare}[
-        ARGS.command
-    ]()
+    {
+        "ref": cmd_ref,
+        "coverage": cmd_coverage,
+        "selftest": cmd_selftest,
+        "compare": cmd_compare,
+        "flags": cmd_flags,
+    }[ARGS.command]()
