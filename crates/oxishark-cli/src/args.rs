@@ -1,0 +1,511 @@
+//! tshark-style command line parsing.
+//!
+//! Mirrors what tshark 4.2.2 accepts for the supported subset (`-r -T -e -E -c -n -q`): clustered
+//! short options (`-nq`), attached arguments (`-c5`, `-Tfields`), `--` and the same error
+//! messages and exit codes (1 for bad arguments). Options tshark knows but we do not implement
+//! exit with 2 so scripts can tell "wrong" from "not yet supported".
+
+/// What to put around each printed value (`-E quote=`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Quote {
+    /// `quote=n` (default): no quotes.
+    None,
+    /// `quote=d`.
+    Double,
+    /// `quote=s`.
+    Single,
+}
+
+/// Which occurrence of a repeated field to print (`-E occurrence=`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Occurrence {
+    /// `f`.
+    First,
+    /// `l`.
+    Last,
+    /// `a` (default): all, joined by the aggregator.
+    All,
+}
+
+/// Parsed command line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Options {
+    /// `-r` value; `-` means standard input.
+    pub(crate) input: Option<String>,
+    /// `-T` value, validated against tshark's list of formats.
+    pub(crate) format: Option<String>,
+    /// `-e` values in order.
+    pub(crate) fields: Vec<String>,
+    /// `-E header=y`.
+    pub(crate) header: bool,
+    /// `-E bom=y`.
+    pub(crate) bom: bool,
+    /// `-E separator=` (default tab).
+    pub(crate) separator: u8,
+    /// `-E aggregator=` (default comma).
+    pub(crate) aggregator: u8,
+    /// `-E quote=`.
+    pub(crate) quote: Quote,
+    /// `-E occurrence=`.
+    pub(crate) occurrence: Occurrence,
+    /// `-c`: stop after this many packets.
+    pub(crate) count: Option<u32>,
+    /// `-q`.
+    pub(crate) quiet: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            input: None,
+            format: None,
+            fields: Vec::new(),
+            header: false,
+            bom: false,
+            separator: b'\t',
+            aggregator: b',',
+            quote: Quote::None,
+            occurrence: Occurrence::All,
+            count: None,
+            quiet: false,
+        }
+    }
+}
+
+/// What the command line asks for.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Command {
+    /// Dissect and print.
+    Run(Options),
+    /// `-h` / `--help`.
+    Help,
+    /// `-v` / `--version`.
+    Version,
+}
+
+/// A command line error: message for stderr and process exit code.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct CliError {
+    /// Exit code (1 = invalid arguments as in tshark, 2 = valid but not supported yet).
+    pub(crate) code: u8,
+    /// Text for stderr, without the program prefix.
+    pub(crate) message: String,
+}
+
+fn bad(message: impl Into<String>) -> CliError {
+    CliError {
+        code: 1,
+        message: message.into(),
+    }
+}
+
+fn unsupported(message: impl Into<String>) -> CliError {
+    CliError {
+        code: 2,
+        message: message.into(),
+    }
+}
+
+/// Short options that take an argument in tshark 4.2.
+const WITH_ARG: &str = "abBcCdDeEfFgGHiIjKlLmNoOPrRsStTuwWXYz";
+/// Short options without an argument in tshark 4.2 (besides `n`, `q`, `h`, `v`).
+const FLAGS: &str = "2AdDGIJKLMpPQSUVx";
+
+/// `-T` formats tshark 4.2 knows.
+const FORMATS: &[&str] = &[
+    "fields", "ek", "json", "jsonraw", "pdml", "ps", "psml", "tabs", "text",
+];
+
+/// `-c` argument, with tshark's wording for each failure (`strtol` rules: leading blanks and a
+/// sign are accepted).
+fn parse_count(s: &str) -> Result<u32, CliError> {
+    let t = s.trim_start();
+    let (neg, digits) = match t.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, t.strip_prefix('+').unwrap_or(t)),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad(format!(
+            "The specified packet count \"{s}\" isn't a decimal number"
+        )));
+    }
+    let value = digits.bytes().fold(0u64, |acc, b| {
+        acc.saturating_mul(10).saturating_add(u64::from(b - b'0'))
+    });
+    if neg && value != 0 {
+        return Err(bad(format!(
+            "The specified packet count \"{s}\" is a negative number"
+        )));
+    }
+    if value == 0 {
+        return Err(bad("The specified packet count is zero"));
+    }
+    match u32::try_from(value) {
+        Ok(v) if i32::try_from(v).is_ok() => Ok(v),
+        _ => Err(bad(format!(
+            "The specified packet count \"{s}\" is too large (greater than 2147483647)"
+        ))),
+    }
+}
+
+/// `-E name=value`, tshark's rules: only the first character of the value counts (so `header=yes`
+/// is `header=y`), names and letters are case sensitive, `/t` and `/s` are escapes.
+fn parse_e(opts: &mut Options, s: &str) -> Result<(), CliError> {
+    let Some((name, value)) = s.split_once('=') else {
+        return Err(bad(format!(
+            "\"{s}\" is not a valid field output option=value pair."
+        )));
+    };
+    let v = value.as_bytes();
+    let first = v.first().copied();
+    // The message names the option, not the whole pair.
+    let invalid_name = || {
+        bad(format!(
+            "\"{name}\" is not a valid field output option=value pair."
+        ))
+    };
+    match name {
+        "header" | "bom" => {
+            let on = match first {
+                Some(b'y') => true,
+                Some(b'n') => false,
+                _ => return Err(invalid_name()),
+            };
+            if name == "header" {
+                opts.header = on;
+            } else {
+                opts.bom = on;
+            }
+        }
+        "separator" => {
+            opts.separator = match (first, v.get(1)) {
+                (None, _) => return Err(invalid_name()),
+                (Some(b'/'), Some(b't')) => b'\t',
+                (Some(b'/'), Some(b's')) => b' ',
+                (Some(b'/'), _) => b'\\',
+                (Some(c), _) => c,
+            };
+        }
+        "aggregator" => {
+            opts.aggregator = match (first, v.get(1)) {
+                (None, _) => return Err(invalid_name()),
+                (Some(b'/'), Some(b's')) => b' ',
+                (Some(b'/'), _) => b'\\',
+                (Some(c), _) => c,
+            };
+        }
+        "occurrence" => {
+            opts.occurrence = match first {
+                Some(b'f') => Occurrence::First,
+                Some(b'l') => Occurrence::Last,
+                Some(b'a') => Occurrence::All,
+                _ => return Err(invalid_name()),
+            };
+        }
+        "quote" => {
+            opts.quote = match first {
+                Some(b'd') => Quote::Double,
+                Some(b's') => Quote::Single,
+                Some(b'n') => Quote::None,
+                _ => return Err(invalid_name()),
+            };
+        }
+        _ => return Err(invalid_name()),
+    }
+    Ok(())
+}
+
+/// Preferences that switch tshark's reassembly and analysis off. This is what the dissector
+/// always does, so `-o <pref>:FALSE` is accepted (and changes nothing); anything else is not yet
+/// supported.
+const OFF_PREFS: &[&str] = &[
+    "tcp.desegment_tcp_streams",
+    "ip.defragment",
+    "tcp.analyze_sequence_numbers",
+    "tcp.relative_sequence_numbers",
+];
+
+fn check_pref(arg: &str) -> Result<(), CliError> {
+    match arg.split_once(':') {
+        Some((name, value)) if OFF_PREFS.contains(&name) && value.eq_ignore_ascii_case("false") => {
+            Ok(())
+        }
+        _ => Err(unsupported(format!(
+            "-o {arg}: only {} with value FALSE are supported yet",
+            OFF_PREFS.join(", ")
+        ))),
+    }
+}
+
+/// Applies one option with its argument.
+fn apply(opts: &mut Options, c: char, arg: &str) -> Result<(), CliError> {
+    match c {
+        'r' => opts.input = Some(arg.to_string()),
+        'T' => {
+            if !FORMATS.contains(&arg) {
+                return Err(bad(format!(
+                    "Invalid -T parameter \"{arg}\"; it must be one of: {}",
+                    FORMATS.join(", ")
+                )));
+            }
+            opts.format = Some(arg.to_string());
+        }
+        'e' => opts.fields.push(arg.to_string()),
+        'E' => parse_e(opts, arg)?,
+        'c' => opts.count = Some(parse_count(arg)?),
+        'o' => check_pref(arg)?,
+        _ => return Err(unsupported(format!("option -{c} is not supported yet"))),
+    }
+    Ok(())
+}
+
+/// Parses everything after the program name.
+///
+/// # Errors
+///
+/// A [`CliError`] with tshark's exit code and (where we know it) its message.
+pub(crate) fn parse(args: &[String]) -> Result<Command, CliError> {
+    let mut opts = Options::default();
+    let mut it = args.iter();
+    while let Some(a) = it.next().map(String::as_str) {
+        if a == "--" {
+            if it.next().is_some() {
+                return Err(unsupported(
+                    "capture and display filters are not supported yet",
+                ));
+            }
+            break;
+        }
+        if let Some(long) = a.strip_prefix("--") {
+            match long {
+                "help" => return Ok(Command::Help),
+                "version" => return Ok(Command::Version),
+                _ => return Err(bad(format!("unrecognized option: {long}"))),
+            }
+        }
+        let Some(cluster) = a.strip_prefix('-').filter(|c| !c.is_empty()) else {
+            return Err(unsupported(format!(
+                "unexpected argument \"{a}\" (capture and display filters are not supported yet)"
+            )));
+        };
+        for (pos, c) in cluster.char_indices() {
+            if WITH_ARG.contains(c) {
+                let rest = cluster.get(pos + c.len_utf8()..).unwrap_or_default();
+                let arg = if rest.is_empty() {
+                    let Some(next) = it.next() else {
+                        return Err(bad(format!("option requires an argument: {c}")));
+                    };
+                    next.as_str()
+                } else {
+                    rest
+                };
+                apply(&mut opts, c, arg)?;
+                break;
+            }
+            match c {
+                'n' => {}
+                'q' => opts.quiet = true,
+                'h' => return Ok(Command::Help),
+                'v' => return Ok(Command::Version),
+                _ if FLAGS.contains(c) => {
+                    return Err(unsupported(format!("option -{c} is not supported yet")));
+                }
+                _ => return Err(bad(format!("unrecognized option: {c}"))),
+            }
+        }
+    }
+    check(&opts)?;
+    Ok(Command::Run(opts))
+}
+
+/// Cross-option validation, in the order tshark reports it.
+fn check(o: &Options) -> Result<(), CliError> {
+    let fmt = o.format.as_deref();
+    let wants_fields = matches!(fmt, Some("fields" | "ek" | "json" | "pdml"));
+    if !o.fields.is_empty() && !wants_fields {
+        return Err(bad(
+            "Output fields were specified with \"-e\", but \"-Tek, -Tfields, -Tjson or -Tpdml\" was not specified.",
+        ));
+    }
+    if fmt == Some("fields") && o.fields.is_empty() {
+        return Err(bad(
+            "\"-Tfields\" was specified, but no fields were specified with \"-e\".",
+        ));
+    }
+    let invalid: Vec<&str> = o
+        .fields
+        .iter()
+        .map(String::as_str)
+        .filter(|f| !oxishark_core::table::is_supported_field(f))
+        .collect();
+    if !invalid.is_empty() && fmt == Some("fields") {
+        return Err(bad(format!(
+            "Some fields aren't valid or aren't supported yet:\n\t{}",
+            invalid.join("\n\t")
+        )));
+    }
+    match fmt {
+        Some("fields") => {}
+        None if o.quiet => {}
+        Some(other) => {
+            return Err(unsupported(format!(
+                "output format -T {other} is not supported yet"
+            )));
+        }
+        None => {
+            return Err(unsupported(
+                "the default text output is not supported yet; use -T fields -e <field>",
+            ));
+        }
+    }
+    if o.input.is_none() {
+        return Err(unsupported(
+            "live capture is not supported; read a file with -r <file> (or -r - for stdin)",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(a: &[&str]) -> Result<Command, CliError> {
+        parse(&a.iter().map(ToString::to_string).collect::<Vec<_>>())
+    }
+
+    fn run(a: &[&str]) -> Options {
+        match p(a) {
+            Ok(Command::Run(o)) => o,
+            other => panic!("{a:?}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn attached_and_clustered() {
+        let o = run(&["-rx.pcap", "-Tfields", "-eframe.number", "-c2", "-nq"]);
+        assert_eq!(o.input.as_deref(), Some("x.pcap"));
+        assert_eq!(o.count, Some(2));
+        assert!(o.quiet);
+        assert_eq!(o.fields, ["frame.number"]);
+    }
+
+    #[test]
+    fn count_messages() {
+        assert_eq!(parse_count("+2").unwrap(), 2);
+        assert_eq!(parse_count(" 02").unwrap(), 2);
+        for bad_c in [
+            "0",
+            "-1",
+            "abc",
+            "1e1",
+            "0x2",
+            "",
+            "99999999999999999999",
+            "2147483648",
+        ] {
+            assert_eq!(parse_count(bad_c).unwrap_err().code, 1, "{bad_c}");
+        }
+        assert_eq!(parse_count("2147483647").unwrap(), 2_147_483_647);
+    }
+
+    #[test]
+    fn e_options() {
+        let o = run(&[
+            "-r",
+            "x",
+            "-T",
+            "fields",
+            "-e",
+            "ip.src",
+            "-E",
+            "separator=/s",
+            "-E",
+            "quote=d",
+            "-E",
+            "header=yes",
+            "-E",
+            "occurrence=l",
+            "-E",
+            "aggregator=;x",
+        ]);
+        assert_eq!((o.separator, o.aggregator), (b' ', b';'));
+        assert_eq!(o.quote, Quote::Double);
+        assert!(o.header);
+        assert_eq!(o.occurrence, Occurrence::Last);
+        // tshark 4.2.2: an unknown escape becomes a backslash; only the first byte of the rest counts.
+        assert_eq!(
+            run(&[
+                "-r",
+                "x",
+                "-T",
+                "fields",
+                "-e",
+                "ip.src",
+                "-E",
+                "separator=/x"
+            ])
+            .separator,
+            b'\\'
+        );
+        assert_eq!(
+            run(&[
+                "-r",
+                "x",
+                "-T",
+                "fields",
+                "-e",
+                "ip.src",
+                "-E",
+                "separator=/tz"
+            ])
+            .separator,
+            b'\t'
+        );
+        for e in [
+            "header=Y",
+            "header=",
+            "quote=x",
+            "separator=",
+            "bogus=y",
+            "noeq",
+            "occurrence=F",
+        ] {
+            assert_eq!(
+                p(&["-r", "x", "-T", "fields", "-e", "ip.src", "-E", e])
+                    .unwrap_err()
+                    .code,
+                1,
+                "{e}"
+            );
+        }
+    }
+
+    #[test]
+    fn cross_checks() {
+        assert_eq!(p(&["-r", "x", "-e", "ip.src"]).unwrap_err().code, 1);
+        assert_eq!(p(&["-r", "x", "-T", "fields"]).unwrap_err().code, 1);
+        assert_eq!(
+            p(&["-r", "x", "-T", "fields", "-e", "nosuch"])
+                .unwrap_err()
+                .code,
+            1
+        );
+        assert_eq!(p(&["-r", "x", "-T", "Fields"]).unwrap_err().code, 1);
+        assert_eq!(p(&["-r", "x", "-T", "json"]).unwrap_err().code, 2);
+        assert_eq!(p(&["-T", "fields", "-e", "ip.src"]).unwrap_err().code, 2);
+        assert_eq!(p(&["-r", "x", "-Z"]).unwrap_err().code, 1);
+        assert_eq!(p(&["-r"]).unwrap_err().code, 1);
+        assert!(matches!(p(&["-r", "x", "-q"]), Ok(Command::Run(_))));
+        assert_eq!(p(&["-h"]), Ok(Command::Help));
+        assert!(p(&["-r", "x", "-q", "-o", "ip.defragment:FALSE"]).is_ok());
+        assert_eq!(
+            p(&["-r", "x", "-q", "-o", "ip.defragment:TRUE"])
+                .unwrap_err()
+                .code,
+            2
+        );
+        assert_eq!(p(&["-r", "x", "-q", "-o", "nonsense"]).unwrap_err().code, 2);
+        assert_eq!(p(&["--version"]), Ok(Command::Version));
+    }
+}

@@ -36,10 +36,15 @@ oracle:
 	python3 tools/oracle/run_all.py selftest
 	python3 tools/oracle/run_all.py compare synthetic --min 100
 	python3 tools/oracle/run_all.py compare loopback --min 100
+	@# Flags (-r -T fields -e -E -c -n -q): same arguments to tshark and oxishark, stdout byte for byte.
+	python3 tools/oracle/run_all.py flags synthetic --min 100
+	python3 tools/oracle/run_all.py flags loopback --min 100
 	@# generated (random + nested ICMP errors): 99.99% on tshark 4.2.2, 99.94% on 4.6.10 (CI has 4.6.x):
 	@# the versions differ on TCP cut at 14-15 bytes and on errors quoted inside errors.
 	@# Threshold is the floor across both versions.
 	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py compare generated --min 99.9; fi
+	@# flags on generated: line agreement differs only by single dissected cells, not flag handling.
+	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py flags generated --min 99.5; fi
 
 ci: fmt-check lint test doc deny oracle
 

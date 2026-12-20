@@ -21,6 +21,7 @@
 ```bash
 cargo build --release
 target/release/oxishark table corpus/synthetic/tcp_http.pcap   # TSV: колонка на поле
+target/release/oxishark -r corpus/synthetic/tcp_http.pcap -T fields -e frame.number -e ip.src -E header=y   # как tshark
 make ci                                                         # fmt, clippy, tests, docs, deny, oracle
 ```
 
@@ -53,7 +54,7 @@ make ci                                                         # fmt, clippy, t
 ```
 crates/oxishark-core   библиотека: чтение pcap/pcapng, разборщики, TSV-вывод
 crates/oxishark-cli    бинарник `oxishark`
-tools/oracle           сверка с tshark (Python): fields.py, tshark_table.py, compare.py, run_all.py
+tools/oracle           сверка с tshark (Python): fields.py, tshark_table.py, compare.py, run_all.py, flags.py (флаги CLI)
 tools/corpus           генераторы тестовых данных (scapy, снимки с loopback)
 corpus/                тестовые pcap (см. corpus/README.md)
 docs/                  заметки о поведении tshark

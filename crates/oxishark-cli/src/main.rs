@@ -1,15 +1,46 @@
-//! `oxishark` command-line tool.
+//! `oxishark` command-line tool: a tshark-compatible front end.
+//!
+//! Supported so far: `-r <file|->`, `-T fields -e <field>... -E <opt=val>`, `-c N`, `-n`, `-q`, and
+//! `-o <pref>:FALSE` for the reassembly preferences the dissector never applies.
+//! `oxishark table <file>` (internal TSV for the oracle) is kept as is.
 
+mod args;
+mod output;
+
+use args::{Command, Options};
+use std::io::{Read, Write};
 use std::process::ExitCode;
 
-const USAGE: &str =
-    "usage: oxishark table <file.pcap|file.pcapng>   (TSV of dissected fields to stdout)";
+const USAGE: &str = "usage: oxishark -r <file|-> -T fields -e <field>... [-E header=y|n] [-E separator=<c>]\n\
+       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-n] [-q]\n\
+       oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
+
+fn read_input(path: &str) -> Result<Vec<u8>, String> {
+    if path == "-" {
+        let mut buf = Vec::new();
+        std::io::stdin()
+            .lock()
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("Error reading the standard input: {e}"))?;
+        return Ok(buf);
+    }
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(format!("The file \"{path}\" doesn't exist."));
+        }
+        Ok(m) if m.is_dir() => {
+            return Err(format!("\"{path}\" is a directory (folder), not a file."));
+        }
+        _ => {}
+    }
+    std::fs::read(path).map_err(|e| format!("The file \"{path}\" could not be opened: {e}."))
+}
 
 fn table(path: &str) -> ExitCode {
-    let bytes = match std::fs::read(path) {
+    let bytes = match read_input(path) {
         Ok(bytes) => bytes,
         Err(e) => {
-            eprintln!("oxishark: cannot read {path}: {e}");
+            eprintln!("oxishark: {e}");
             return ExitCode::from(2);
         }
     };
@@ -28,13 +59,85 @@ fn table(path: &str) -> ExitCode {
     }
 }
 
+/// Reads the capture and prints what `o` asks for. Exit codes follow tshark: 3 if the file cannot
+/// be opened or is not a capture, 2 if it ends in the middle of a record (the frames before it are
+/// still printed).
+fn run(o: &Options) -> ExitCode {
+    let Some(path) = o.input.as_deref() else {
+        return ExitCode::from(2);
+    };
+    let bytes = match read_input(path) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("oxishark: {e}");
+            return ExitCode::from(3);
+        }
+    };
+    // tshark treats an empty input as a capture with no packets (header and BOM are still printed).
+    let parsed = if bytes.is_empty() {
+        Ok(oxishark_core::Capture::default())
+    } else {
+        oxishark_core::read_capture(&bytes)
+    };
+    let cap = match parsed {
+        Ok(c) => c,
+        Err(e) => {
+            let what = if path == "-" {
+                "The standard input".to_string()
+            } else {
+                format!("The file \"{path}\"")
+            };
+            eprintln!(
+                "oxishark: {what} isn't a capture file in a format oxishark understands ({e})."
+            );
+            return ExitCode::from(3);
+        }
+    };
+    let limit = o.count.map_or(usize::MAX, |n| n as usize);
+    let frames = cap.frames.get(..limit.min(cap.frames.len())).unwrap_or(&[]);
+    if o.format.as_deref() == Some("fields") {
+        let rendered = output::render_fields(frames, o);
+        let mut stdout = std::io::stdout().lock();
+        if let Err(e) = stdout.write_all(&rendered).and_then(|()| stdout.flush()) {
+            if e.kind() != std::io::ErrorKind::BrokenPipe {
+                eprintln!("oxishark: write error: {e}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    // With -c the reader stops before it would reach the damaged part.
+    if let Some(w) = &cap.warning {
+        if limit > cap.frames.len() {
+            eprintln!("oxishark: The capture file appears to have been cut short: {w}.");
+            return ExitCode::from(2);
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if let [cmd, path] = args.as_slice() {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if let [cmd, path] = argv.as_slice() {
         if cmd == "table" {
             return table(path);
         }
     }
-    eprintln!("{USAGE}");
-    ExitCode::from(2)
+    match args::parse(&argv) {
+        Ok(Command::Run(o)) => run(&o),
+        Ok(Command::Help) => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        Ok(Command::Version) => {
+            println!("oxishark {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("oxishark: {}", e.message);
+            if e.code == 2 && argv.is_empty() {
+                eprintln!("{USAGE}");
+            }
+            ExitCode::from(e.code)
+        }
+    }
 }

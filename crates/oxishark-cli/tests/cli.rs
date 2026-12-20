@@ -1,0 +1,215 @@
+//! End-to-end tests of the command line: exit codes, output format and robustness against
+//! garbage arguments. The byte-for-byte comparison with tshark lives in `make oracle`
+//! (`tools/oracle/flags.py`); here the expected values are fixed by hand.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+/// Ethernet + IPv4 + UDP frame, wrapped in a classic little-endian pcap with two copies.
+fn sample_pcap() -> Vec<u8> {
+    let mut frame = vec![
+        0xaa, 0xbb, 0xcc, 0, 0, 2, 0xaa, 0xbb, 0xcc, 0, 0, 1, 0x08, 0x00,
+    ];
+    frame.extend([
+        0x45, 0, 0, 28, 0, 1, 0, 0, 64, 17, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2,
+    ]);
+    frame.extend([0x04, 0xd2, 0x00, 0x35, 0, 8, 0, 0]);
+    let mut p = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    p.extend([0xff, 0xff, 0, 0, 1, 0, 0, 0]);
+    for i in 0u8..2 {
+        p.extend([i + 1, 0, 0, 0, 0, 0, 0, 0]);
+        let len = u32::try_from(frame.len()).unwrap().to_le_bytes();
+        p.extend(len);
+        p.extend(len);
+        p.extend(&frame);
+    }
+    p
+}
+
+fn run(args: &[&str], stdin: &[u8]) -> (Option<i32>, String, String) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The child may exit before reading everything (bad arguments): ignore a broken pipe.
+    let _ = child.stdin.take().unwrap().write_all(stdin);
+    let out = child.wait_with_output().unwrap();
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn fields_from_stdin() {
+    let (rc, out, _) = run(
+        &[
+            "-r",
+            "-",
+            "-T",
+            "fields",
+            "-e",
+            "frame.number",
+            "-e",
+            "ip.dst",
+            "-e",
+            "arp.opcode",
+        ],
+        &sample_pcap(),
+    );
+    assert_eq!(rc, Some(0));
+    assert_eq!(out, "1\t10.0.0.2\t\n2\t10.0.0.2\t\n");
+}
+
+#[test]
+fn separators_quotes_header_count() {
+    let args = [
+        "-r",
+        "-",
+        "-Tfields",
+        "-eframe.number",
+        "-eudp.dstport",
+        "-Eheader=y",
+        "-Eseparator=,",
+        "-Equote=d",
+        "-c1",
+        "-n",
+        "-q",
+    ];
+    let (rc, out, _) = run(&args, &sample_pcap());
+    assert_eq!(rc, Some(0));
+    assert_eq!(out, "frame.number,udp.dstport\n\"1\",\"53\"\n");
+}
+
+#[test]
+fn bom_and_repeated_field() {
+    let (_, out, _) = run(
+        &[
+            "-r", "-", "-T", "fields", "-e", "ip.ttl", "-e", "ip.ttl", "-E", "bom=y",
+        ],
+        &sample_pcap(),
+    );
+    // tshark 4.2.2 fills only the last of a repeated -e.
+    assert_eq!(out, "\u{feff}\t64\n\t64\n");
+}
+
+#[test]
+fn exit_codes() {
+    let cap = sample_pcap();
+    assert_eq!(
+        run(&["-r", "/nonexistent", "-T", "fields", "-e", "ip.src"], b"").0,
+        Some(3)
+    );
+    assert_eq!(
+        run(
+            &["-r", "-", "-T", "fields", "-e", "ip.src"],
+            b"not a capture"
+        )
+        .0,
+        Some(3)
+    );
+    // Cut in the middle of the second record: the first frame is still printed, exit code 2.
+    let cut = &cap[..cap.len() - 5];
+    let (rc, out, _) = run(&["-r", "-", "-T", "fields", "-e", "frame.number"], cut);
+    assert_eq!((rc, out.as_str()), (Some(2), "1\n"));
+    // ... but -c 1 never reaches the damage.
+    assert_eq!(
+        run(
+            &["-r", "-", "-T", "fields", "-e", "frame.number", "-c", "1"],
+            cut
+        )
+        .0,
+        Some(0)
+    );
+    assert_eq!(
+        run(
+            &["-T", "fields", "-e", "ip.src", "-c", "0", "-r", "-"],
+            &cap
+        )
+        .0,
+        Some(1)
+    );
+    assert_eq!(run(&["-r", "-", "-T", "json"], &cap).0, Some(2));
+    assert_eq!(run(&["--version"], b"").0, Some(0));
+}
+
+/// Garbage in every argument position: never a panic (Rust panics exit with 101), never a hang.
+#[test]
+fn garbage_arguments_do_not_panic() {
+    let cap = sample_pcap();
+    let atoms = [
+        "",
+        "-",
+        "--",
+        "---",
+        "-r",
+        "-T",
+        "-e",
+        "-E",
+        "-c",
+        "-o",
+        "-nq",
+        "-c0",
+        "-c-1",
+        "-c99999999999",
+        "fields",
+        "json",
+        "frame.number",
+        "ip.src#",
+        "é",
+        "\u{1f980}",
+        "header=",
+        "=",
+        "==y",
+        "separator=/",
+        "separator=é",
+        "aggregator=\u{1f980}",
+        "quote=",
+        "occurrence=zz",
+        "bom=y",
+        "-Efoo",
+        "-E\u{0}",
+        "\u{7f}",
+        "-\u{e9}",
+        "-ñq",
+        "-T\u{1f980}",
+        "-r-",
+        "-r\u{1f980}",
+        "table",
+        "-o",
+        "ip.defragment:TRUE",
+        "-ofoo",
+        "%s%n",
+        "../../..",
+        "-h",
+        "-v",
+        "--help",
+        "--=",
+    ];
+    // Deterministic pseudo-random combinations (xorshift), 1 to 6 arguments each.
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = move || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    for _ in 0..400 {
+        let n = 1 + usize::try_from(next() % 6).unwrap();
+        let args: Vec<&str> = (0..n)
+            .map(|_| atoms[usize::try_from(next()).unwrap() % atoms.len()])
+            .collect();
+        // Skip candidates with NUL: they cannot be passed to a process at all.
+        if args.iter().any(|a| a.contains('\0')) {
+            continue;
+        }
+        let (rc, _, _) = run(&args, &cap);
+        assert!(matches!(rc, Some(c) if c != 101), "{args:?} -> {rc:?}");
+    }
+}
