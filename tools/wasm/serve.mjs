@@ -4,9 +4,9 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const web = resolve(fileURLToPath(import.meta.url), "../../../web");
+const defaultWeb = resolve(fileURLToPath(import.meta.url), "../../../web");
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
-export function serve(port = 8080) {
+export function serve(port = 8080, web = defaultWeb) {
   const server = createServer(async (req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname));
     const file = join(web, path.endsWith("/") ? `${path}index.html` : path);

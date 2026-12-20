@@ -1,11 +1,13 @@
 // Main thread: file picker, worker plumbing, display filter, virtual-scrolling table.
-// Only the rows in view are in the DOM; the worker holds the capture and answers row requests.
-// Nothing leaves the page.
+// Only the rows in view are in the DOM; the worker holds the capture (its frame bytes in the
+// browser's private file storage when available) and answers row requests. Nothing leaves the page.
 const ROW_H = 20; // px, must match .r in style.css
 const OVERSCAN = 10; // rows drawn above and below the visible window
 const MAX_SPACER = 10_000_000; // px; browsers cap element height (about 33M), stay far below
 const CACHE_MAX = 4000; // rows kept on the page; the worker has all of them
 const MIN_COL = 40;
+const SPOOL_DIR = "oxishark-spool"; // OPFS directory of web/worker.js
+const RETIRE_MS = 1500; // how long a closing worker may take to delete its stored file
 
 const $ = (id) => document.getElementById(id);
 const status = (msg, err = false) => {
@@ -209,6 +211,7 @@ function onMessage({ data }) {
   } else if (data.type === "error") {
     status(`error: ${data.message}`, true);
   } else if (data.type === "opened") {
+    showStorage(data.storage);
     total = data.total;
     cache.clear();
     inflight.clear();
@@ -241,9 +244,58 @@ function showFilterError(e) {
   }
 }
 
+const mib = (n) => `${(n / 2 ** 20).toFixed(n < 2 ** 20 ? 1 : 0)} MiB`;
+
+function showStorage(st) {
+  $("close").hidden = !st;
+  // For tests and tooling: the storage mode and sizes as data attributes.
+  $("storage").dataset.mode = st?.mode ?? "";
+  $("storage").dataset.indexBytes = String(st?.indexBytes ?? 0);
+  if (!st) {
+    $("storage").textContent = "";
+    $("storage").className = "";
+  } else if (st.mode === "opfs") {
+    $("storage").textContent = `stored in this browser (private file storage, ${mib(st.fileBytes)} at most); ` +
+      `index in memory: ${mib(st.indexBytes)}. Nothing is uploaded.`;
+    $("storage").className = "";
+  } else {
+    $("storage").textContent = `kept in memory only (browser file storage unavailable: ${st.reason ?? "unknown"}); ` +
+      "large captures are limited by memory.";
+    $("storage").className = "err";
+  }
+}
+
+// Asks a worker to delete its stored file and waits (bounded) for it before terminating it.
+function retire(w) {
+  return new Promise((resolve) => {
+    const finish = () => { clearTimeout(timer); w.terminate(); resolve(); };
+    const timer = setTimeout(finish, RETIRE_MS);
+    w.onmessage = ({ data }) => { if (data.type === "closed") finish(); };
+    w.onerror = finish;
+    w.postMessage({ type: "close" });
+  });
+}
+
+let purged = Promise.resolve(); // the page-load purge: an open waits for it
+
+/** Removes files a closed tab or a crash left in the private storage (files held by another tab stay). */
+async function purgeStale() {
+  try {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle(SPOOL_DIR);
+    for await (const name of dir.keys()) {
+      try { await dir.removeEntry(name); } catch { /* in use by another tab */ }
+    }
+  } catch { /* no private storage here, or nothing stored */ }
+}
+
 // One path for both a picked file and a built-in example: a Blob goes to a fresh Worker.
-function open(blob, name) {
-  worker?.terminate();
+async function open(blob, name) {
+  const old = worker;
+  worker = null;
+  if (old) await retire(old);
+  await purged;
+  showStorage(null);
   worker = new Worker("worker.js", { type: "module" });
   worker.onmessage = onMessage;
   worker.onerror = (e) => status(`worker failed: ${e.message}`, true);
@@ -255,6 +307,27 @@ function open(blob, name) {
   status(`reading ${name}...`);
   worker.postMessage({ type: "open", blob });
 }
+
+$("close").addEventListener("click", async () => {
+  const old = worker;
+  worker = null;
+  if (old) await retire(old);
+  total = 0;
+  $("file").value = ""; // the same file can be picked again
+  cache.clear();
+  inflight.clear();
+  resetView();
+  setColumns([]);
+  $("filter").value = "";
+  $("filter").disabled = true;
+  showFilterError(null);
+  $("progress").textContent = "";
+  $("scanbar").hidden = true;
+  $("range").textContent = "";
+  showStorage(null);
+  status("Closed; stored data deleted. Choose a capture file.");
+  scheduleDraw();
+});
 
 $("file").addEventListener("change", (ev) => {
   const file = ev.target.files[0];
@@ -285,3 +358,4 @@ $("filter").addEventListener("input", () => {
 
 $("viewport").addEventListener("scroll", scheduleDraw, { passive: true });
 new ResizeObserver(scheduleDraw).observe($("viewport"));
+purged = purgeStale();
