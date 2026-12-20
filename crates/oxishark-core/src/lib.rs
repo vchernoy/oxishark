@@ -1,0 +1,11 @@
+//! Stage 0 of the protocol analyzer.
+//!
+//! Safe Rust only. Every read is bounds-checked and returns `Option`; a short or malformed
+//! packet yields the fields that could be read before the data ran out, never a panic.
+
+pub mod capture;
+pub mod dissect;
+pub mod table;
+
+pub use capture::{Capture, CaptureError, Frame, read_capture};
+pub use dissect::{Fields, dissect};

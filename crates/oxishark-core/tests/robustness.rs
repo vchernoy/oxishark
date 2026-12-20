@@ -1,0 +1,174 @@
+//! No input may make the parser panic or loop forever. Poor man's fuzzing: deterministic,
+//! runs in `cargo test`. Real fuzzing with cargo-fuzz comes later.
+
+use oxishark_core::dissect::ipv6_addr;
+use oxishark_core::{Frame, dissect, read_capture};
+
+fn frame(data: Vec<u8>, orig: u32) -> Frame {
+    Frame {
+        number: 1,
+        ts_sec: 1,
+        ts_nsec: 0,
+        orig_len: orig,
+        linktype: 1,
+        data,
+    }
+}
+
+/// Ethernet + IPv4 + TCP SYN with MSS/SACK/TS/WS options.
+fn sample_tcp() -> Vec<u8> {
+    let mut p = vec![
+        0xaa, 0xbb, 0xcc, 0, 0, 2, 0xaa, 0xbb, 0xcc, 0, 0, 1, 0x08, 0x00,
+    ];
+    p.extend([
+        0x45, 0, 0, 60, 0x12, 0x34, 0x40, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2,
+    ]);
+    p.extend([
+        0x9c, 0x40, 0x01, 0xbb, 0, 0, 0, 1, 0, 0, 0, 0, 0xa0, 0x02, 0xff, 0xff, 0, 0, 0, 0,
+    ]);
+    p.extend([
+        2, 4, 5, 0xb4, 4, 2, 8, 10, 0, 0, 0, 1, 0, 0, 0, 0, 1, 3, 3, 7,
+    ]);
+    p
+}
+
+fn sample_v6() -> Vec<u8> {
+    let mut p = vec![
+        0xaa, 0xbb, 0xcc, 0, 0, 2, 0xaa, 0xbb, 0xcc, 0, 0, 1, 0x86, 0xdd,
+    ];
+    p.extend([0x60, 0, 0, 0, 0, 8, 58, 64]);
+    let mut a = [0u8; 16];
+    a[0] = 0xfe;
+    a[1] = 0x80;
+    a[15] = 1;
+    let mut b = a;
+    b[15] = 2;
+    p.extend(a);
+    p.extend(b);
+    p.extend([128, 0, 0, 0, 0, 0, 0, 0]);
+    p
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+}
+
+#[test]
+fn every_prefix_of_known_packets_is_safe() {
+    for base in [sample_tcp(), sample_v6()] {
+        for n in 0..=base.len() {
+            let _ = dissect(&frame(base[..n].to_vec(), base.len() as u32));
+            let _ = dissect(&frame(base[..n].to_vec(), 65535)); // truncated capture
+        }
+    }
+}
+
+#[test]
+fn random_mutations_are_safe() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    for base in [sample_tcp(), sample_v6()] {
+        for _ in 0..200_000 {
+            let mut d = base.clone();
+            for _ in 0..=(rng.next() % 4) {
+                let i = (rng.next() as usize) % d.len();
+                d[i] = rng.next() as u8;
+            }
+            if rng.next() % 3 == 0 {
+                d.truncate((rng.next() as usize) % (d.len() + 1));
+            }
+            let _ = dissect(&frame(d, rng.next() as u32));
+        }
+    }
+}
+
+#[test]
+fn pure_random_bytes_are_safe() {
+    let mut rng = Rng(42);
+    for _ in 0..100_000 {
+        let len = (rng.next() % 200) as usize;
+        let d: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
+        let _ = dissect(&frame(d, len as u32));
+    }
+}
+
+#[test]
+fn garbage_capture_files_never_panic() {
+    let mut rng = Rng(7);
+    // valid-looking headers followed by noise, plus raw noise
+    let heads: [&[u8]; 3] = [
+        &[
+            0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0,
+            0,
+        ],
+        &[
+            0x0a, 0x0d, 0x0d, 0x0a, 28, 0, 0, 0, 0x4d, 0x3c, 0x2b, 0x1a, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 28, 0, 0, 0,
+        ],
+        &[],
+    ];
+    for h in heads {
+        for _ in 0..20_000 {
+            let mut d = h.to_vec();
+            let extra = (rng.next() % 300) as usize;
+            d.extend((0..extra).map(|_| rng.next() as u8));
+            let _ = read_capture(&d);
+        }
+    }
+}
+
+#[test]
+fn ipv6_text_form_matches_rfc5952() {
+    let mk = |g: [u16; 8]| -> Vec<u8> { g.iter().flat_map(|x| x.to_be_bytes()).collect() };
+    assert_eq!(ipv6_addr(&mk([0xfe80, 0, 0, 0, 0, 0, 0, 1])), "fe80::1");
+    assert_eq!(ipv6_addr(&mk([0, 0, 0, 0, 0, 0, 0, 1])), "::1");
+    assert_eq!(ipv6_addr(&mk([0, 0, 0, 0, 0, 0, 0, 0])), "::");
+    assert_eq!(
+        ipv6_addr(&mk([0x2001, 0xdb8, 0, 0, 1, 0, 0, 1])),
+        "2001:db8::1:0:0:1"
+    ); // first longest run
+    assert_eq!(
+        ipv6_addr(&mk([0x2001, 0xdb8, 0, 1, 1, 1, 1, 1])),
+        "2001:db8:0:1:1:1:1:1"
+    ); // single zero not compressed
+}
+
+#[test]
+fn reads_a_minimal_pcap() {
+    let mut f = vec![
+        0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0, 0,
+    ];
+    let pkt = sample_tcp();
+    f.extend(5u32.to_le_bytes());
+    f.extend(250_000u32.to_le_bytes());
+    f.extend((pkt.len() as u32).to_le_bytes());
+    f.extend((pkt.len() as u32).to_le_bytes());
+    f.extend(&pkt);
+    let cap = read_capture(&f).unwrap();
+    assert_eq!(cap.frames.len(), 1);
+    assert_eq!(cap.frames[0].ts_nsec, 250_000_000);
+    let fields = dissect(&cap.frames[0]);
+    assert_eq!(fields.get("tcp.dstport"), Some("443"));
+    assert_eq!(fields.get("tcp.options.mss_val"), Some("1460"));
+    assert_eq!(fields.get("tcp.options.wscale.shift"), Some("7"));
+    assert_eq!(fields.get("tcp.len"), Some("0"));
+}
+
+#[test]
+fn ipv6_ipv4_compatible_form_matches_inet_ntop() {
+    let mk = |g: [u16; 8]| -> Vec<u8> { g.iter().flat_map(|x| x.to_be_bytes()).collect() };
+    assert_eq!(
+        ipv6_addr(&mk([0, 0, 0, 0, 0, 0, 0x9f70, 0])),
+        "::159.112.0.0"
+    ); // seen in tshark output
+    assert_eq!(
+        ipv6_addr(&mk([0, 0, 0, 0, 0, 0xffff, 0x0102, 0x0304])),
+        "::ffff:1.2.3.4"
+    );
+    assert_eq!(ipv6_addr(&mk([0, 0, 0, 0, 0, 0, 0, 1])), "::1");
+}

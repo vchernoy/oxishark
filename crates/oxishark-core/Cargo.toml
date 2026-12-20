@@ -1,0 +1,16 @@
+[package]
+name = "oxishark-core"
+description = "Capture readers and packet dissectors for oxishark (pcap/pcapng, Ethernet, ARP, IPv4/IPv6, ICMP, TCP, UDP)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+keywords = ["pcap", "network", "packet", "dissector"]
+categories = ["network-programming", "parser-implementations"]
+
+[dependencies]
+
+[lints]
+workspace = true

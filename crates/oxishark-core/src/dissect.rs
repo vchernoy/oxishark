@@ -1,0 +1,417 @@
+//! Dissectors for stage 0: `Ethernet` (with `802.1Q`), `ARP`, `IPv4`, `IPv6`, `ICMP`, `ICMPv6`,
+//! `TCP` and `UDP`.
+//!
+//! Field names and value formats follow tshark so that results can be compared cell by cell.
+//! Rule for malformed input: emit every field whose bytes are all present, stop at the first
+//! structural problem. This mirrors what tshark does (see README, "Что выяснилось про tshark").
+
+use crate::capture::Frame;
+
+/// Ordered (name, value) pairs for one frame.
+#[derive(Debug, Default, Clone)]
+pub struct Fields(pub Vec<(&'static str, String)>);
+
+impl Fields {
+    #[allow(clippy::needless_pass_by_value)] // callers pass plain integers
+    fn set(&mut self, name: &'static str, value: impl ToString) {
+        self.0.push((name, value.to_string()));
+    }
+    /// First value recorded under `name`, if any.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+fn byte(d: &[u8], o: usize) -> Option<u8> {
+    d.get(o).copied()
+}
+fn be16(d: &[u8], o: usize) -> Option<u16> {
+    Some(u16::from_be_bytes([*d.get(o)?, *d.get(o.checked_add(1)?)?]))
+}
+fn be32(d: &[u8], o: usize) -> Option<u32> {
+    let s: [u8; 4] = d.get(o..o.checked_add(4)?)?.try_into().ok()?;
+    Some(u32::from_be_bytes(s))
+}
+fn slice(d: &[u8], o: usize, n: usize) -> Option<&[u8]> {
+    d.get(o..o.checked_add(n)?)
+}
+
+fn mac(b: &[u8]) -> String {
+    b.iter()
+        .map(|x| format!("{x:02x}"))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+fn ipv4_addr(b: &[u8]) -> String {
+    b.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+/// RFC 5952 text form: lowercase, no leading zeros, longest zero run (>= 2 groups) as `::`.
+///
+/// Like `inet_ntop`, an address with exactly six leading zero groups (or `::ffff:` followed by
+/// two groups) is printed with a dotted IPv4 tail. Verified against tshark output.
+#[must_use]
+pub fn ipv6_addr(b: &[u8]) -> String {
+    let groups: Vec<u16> = b
+        .chunks_exact(2)
+        .map(|c| u16::from_be_bytes(c.try_into().unwrap_or([0, 0])))
+        .collect();
+    let (mut best_start, mut best_len) = (0usize, 0usize);
+    let (mut run_start, mut run_len) = (0usize, 0usize);
+    for (idx, &group) in groups.iter().enumerate() {
+        if group == 0 {
+            if run_len == 0 {
+                run_start = idx;
+            }
+            run_len += 1;
+            if run_len > best_len {
+                (best_start, best_len) = (run_start, run_len);
+            }
+        } else {
+            run_len = 0;
+        }
+    }
+    if best_start == 0 && (best_len == 6 || (best_len == 5 && groups.get(5) == Some(&0xffff))) {
+        if let Some(tail) = b.get(12..16).filter(|_| b.len() == 16) {
+            let v4 = ipv4_addr(tail);
+            return if best_len == 5 {
+                format!("::ffff:{v4}")
+            } else {
+                format!("::{v4}")
+            };
+        }
+    }
+    let hex = |s: &[u16]| {
+        s.iter()
+            .map(|x| format!("{x:x}"))
+            .collect::<Vec<_>>()
+            .join(":")
+    };
+    if best_len >= 2 {
+        let (head, rest) = groups.split_at(best_start.min(groups.len()));
+        let tail = rest.get(best_len..).unwrap_or(&[]);
+        format!("{}::{}", hex(head), hex(tail))
+    } else {
+        hex(&groups)
+    }
+}
+
+/// Dissects one frame into tshark-named fields.
+#[must_use]
+pub fn dissect(frame: &Frame) -> Fields {
+    let mut f = Fields::default();
+    f.set("frame.len", frame.orig_len);
+    f.set("frame.cap_len", frame.data.len());
+    f.set(
+        "frame.time_epoch",
+        format!("{}.{:09}", frame.ts_sec, frame.ts_nsec),
+    );
+    if frame.linktype == 1 {
+        ethernet(&frame.data, frame.orig_len as usize, &mut f);
+    }
+    f
+}
+
+/// `rem` = bytes remaining according to the *reported* frame length (may exceed `d.len()`
+/// when the capture was truncated, may be less than `d.len()` never).
+fn ethernet(d: &[u8], rem: usize, f: &mut Fields) {
+    // tshark emits no eth.* field at all for a header shorter than 14 bytes.
+    let (Some(dst), Some(src), Some(mut t)) = (slice(d, 0, 6), slice(d, 6, 6), be16(d, 12)) else {
+        return;
+    };
+    f.set("eth.dst", mac(dst));
+    f.set("eth.src", mac(src));
+    if t < 1536 {
+        return; // 802.3 length field: LLC, not handled
+    }
+    f.set("eth.type", format!("0x{t:04x}")); // outer type, as tshark reports it
+    let mut off = 14usize;
+    while matches!(t, 0x8100 | 0x88a8 | 0x9100) {
+        let Some(inner) = be16(d, off + 2) else {
+            return;
+        };
+        t = inner;
+        off += 4;
+    }
+    let Some(rest) = d.get(off..) else { return };
+    let rem = rem.saturating_sub(off);
+    match t {
+        0x0800 => ipv4(rest, rem, f),
+        0x86dd => ipv6(rest, rem, f),
+        0x0806 => arp(rest, f),
+        _ => {}
+    }
+}
+
+fn arp(d: &[u8], f: &mut Fields) {
+    if let Some(v) = be16(d, 6) {
+        f.set("arp.opcode", v);
+    }
+    // tshark emits addresses only once the *whole* ARP packet is present.
+    let (hln, pln) = (byte(d, 4), byte(d, 5));
+    if let (Some(hln), Some(pln)) = (hln, pln) {
+        if d.len() < 8 + 2 * (hln as usize + pln as usize) {
+            return;
+        }
+        if be16(d, 0) == Some(1) && hln == 6 {
+            if let Some(m) = slice(d, 8, 6) {
+                f.set("arp.src.hw_mac", mac(m));
+            }
+        }
+        if be16(d, 2) == Some(0x0800) && pln == 4 {
+            let base = 8 + 2 * hln as usize - hln as usize; // after sender hw address
+            if let Some(a) = slice(d, base, 4) {
+                f.set("arp.src.proto_ipv4", ipv4_addr(a));
+            }
+            if let Some(a) = slice(d, base + 4 + hln as usize, 4) {
+                f.set("arp.dst.proto_ipv4", ipv4_addr(a));
+            }
+        }
+    }
+}
+
+fn ipv4(d: &[u8], rem: usize, f: &mut Fields) {
+    let Some(b0) = byte(d, 0) else { return };
+    f.set("ip.version", b0 >> 4);
+    if b0 >> 4 != 4 {
+        return; // "Bogus IPv4 version": tshark emits only the version
+    }
+    let hl = ((b0 & 0x0f) as usize) * 4;
+    f.set("ip.hdr_len", hl);
+    if hl < 20 {
+        return; // "Bogus IP header length": tshark stops here
+    }
+    let total = be16(d, 2);
+    if let Some(v) = total {
+        f.set("ip.len", v);
+    }
+    if let Some(v) = be16(d, 4) {
+        f.set("ip.id", format!("0x{v:04x}"));
+    }
+    let word = be16(d, 6); // flags and fragment offset are one 16-bit field
+    if let Some(v) = word {
+        f.set("ip.flags", format!("0x{:02x}", v >> 13));
+    }
+    let frag = word.map(|v| v & 0x1fff);
+    if let Some(v) = frag {
+        f.set("ip.frag_offset", v);
+    }
+    let more_fragments = word.is_some_and(|v| v & 0x2000 != 0);
+    if let Some(v) = byte(d, 8) {
+        f.set("ip.ttl", v);
+    }
+    let proto = byte(d, 9);
+    if let Some(v) = proto {
+        f.set("ip.proto", v);
+    }
+    if let Some(v) = be16(d, 10) {
+        f.set("ip.checksum", format!("0x{v:04x}"));
+    }
+    if let Some(a) = slice(d, 12, 4) {
+        f.set("ip.src", ipv4_addr(a));
+    }
+    if let Some(a) = slice(d, 16, 4) {
+        f.set("ip.dst", ipv4_addr(a));
+    }
+    if frag != Some(0) {
+        return; // non-first fragment: no upper layer without reassembly
+    }
+    let (Some(proto), Some(total)) = (proto, total) else {
+        return;
+    };
+    // tshark trusts ip.len only as far as the frame really extends.
+    let total = (total as usize).min(rem);
+    let end = if total >= hl {
+        total.min(d.len())
+    } else {
+        d.len()
+    };
+    let payload = d.get(hl..end).unwrap_or(&[]);
+    let reported = total.checked_sub(hl);
+    match proto {
+        1 => icmp(payload, f, "icmp"),
+        6 => tcp(payload, reported, more_fragments, f),
+        17 => udp(payload, f),
+        _ => {}
+    }
+}
+
+fn ipv6(d: &[u8], rem: usize, f: &mut Fields) {
+    let Some(b0) = byte(d, 0) else { return };
+    f.set("ipv6.version", b0 >> 4);
+    f.set("ip.version", b0 >> 4); // tshark also sets this generated field for IPv6
+    if b0 >> 4 != 6 {
+        return;
+    }
+    let plen = be16(d, 4);
+    if let Some(v) = plen {
+        f.set("ipv6.plen", v);
+    }
+    let nxt = byte(d, 6);
+    if let Some(v) = nxt {
+        f.set("ipv6.nxt", v);
+    }
+    if let Some(v) = byte(d, 7) {
+        f.set("ipv6.hlim", v);
+    }
+    if let Some(a) = slice(d, 8, 16) {
+        f.set("ipv6.src", ipv6_addr(a));
+    }
+    if let Some(a) = slice(d, 24, 16) {
+        f.set("ipv6.dst", ipv6_addr(a));
+    }
+    let (Some(plen), Some(mut nh)) = (plen, nxt) else {
+        return;
+    };
+    // Walk extension headers (hop-by-hop, routing, destination options, fragment).
+    let (mut off, mut ext) = (40usize, 0usize);
+    loop {
+        let step = match nh {
+            0 | 43 | 60 => byte(d, off + 1).map(|l| (l as usize + 1) * 8),
+            44 => {
+                if be16(d, off + 2).is_none_or(|v| v >> 3 != 0) {
+                    return; // non-first fragment
+                }
+                Some(8)
+            }
+            _ => break,
+        };
+        let (Some(advance), Some(following)) = (step, byte(d, off)) else {
+            return;
+        };
+        nh = following;
+        off += advance;
+        ext += advance;
+    }
+    let claimed = (40 + plen as usize).min(rem);
+    let end = claimed.min(d.len());
+    let payload = d.get(off..end).unwrap_or(&[]);
+    let reported = claimed.checked_sub(40 + ext);
+    match nh {
+        6 => tcp(payload, reported, false, f),
+        17 => udp(payload, f),
+        58 => icmp(payload, f, "icmpv6"),
+        _ => {}
+    }
+}
+
+fn icmp(d: &[u8], f: &mut Fields, proto: &'static str) {
+    if d.len() < 4 {
+        return; // tshark: Malformed, no fields at all
+    }
+    let (tn, cn) = if proto == "icmp" {
+        ("icmp.type", "icmp.code")
+    } else {
+        ("icmpv6.type", "icmpv6.code")
+    };
+    if let Some(v) = byte(d, 0) {
+        f.set(tn, v);
+    }
+    if let Some(v) = byte(d, 1) {
+        f.set(cn, v);
+    }
+}
+
+fn udp(d: &[u8], f: &mut Fields) {
+    if let Some(v) = be16(d, 0) {
+        f.set("udp.srcport", v);
+    }
+    if let Some(v) = be16(d, 2) {
+        f.set("udp.dstport", v);
+    }
+    if let Some(v) = be16(d, 4) {
+        f.set("udp.length", v);
+    }
+    if let Some(v) = be16(d, 6) {
+        f.set("udp.checksum", format!("0x{v:04x}"));
+    }
+}
+
+/// `fragmented`: IPv4 first fragment (MF set) -- tshark cannot know the segment length then.
+fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, f: &mut Fields) {
+    if let Some(v) = be16(d, 0) {
+        f.set("tcp.srcport", v);
+    }
+    if let Some(v) = be16(d, 2) {
+        f.set("tcp.dstport", v);
+    }
+    if d.len() < 16 {
+        return; // tshark reads the window (bytes 14-16) before adding seq/ack: ports only
+    }
+    if let Some(v) = be32(d, 4) {
+        f.set("tcp.seq_raw", v);
+    }
+    if let Some(v) = be32(d, 8) {
+        f.set("tcp.ack_raw", v);
+    }
+    let hl = byte(d, 12).map(|b| ((b >> 4) as usize) * 4);
+    if let Some(h) = hl {
+        f.set("tcp.hdr_len", h);
+    }
+    if let Some(v) = be16(d, 12) {
+        f.set("tcp.flags", format!("0x{:04x}", v & 0x0fff));
+    }
+    if let Some(v) = be16(d, 14) {
+        f.set("tcp.window_size_value", v);
+    }
+    if let Some(v) = be16(d, 16) {
+        f.set("tcp.checksum", format!("0x{v:04x}"));
+    }
+    if let Some(v) = be16(d, 18) {
+        f.set("tcp.urgent_pointer", v);
+    }
+    let Some(hl) = hl else { return };
+    if hl < 20 {
+        return;
+    }
+    if let Some(r) = reported
+        .and_then(|r| r.checked_sub(hl))
+        .filter(|_| !fragmented)
+    {
+        f.set("tcp.len", r);
+    }
+    let opts = d.get(20..hl.min(d.len())).unwrap_or(&[]);
+    let mut pos = 0usize;
+    while let Some(&kind) = opts.get(pos) {
+        match kind {
+            0 => break,
+            1 => pos += 1,
+            _ => {
+                let Some(&olen) = opts.get(pos + 1) else {
+                    break;
+                };
+                let olen = usize::from(olen);
+                if olen < 2 {
+                    break;
+                }
+                let opt = opts.get(pos..).unwrap_or(&[]);
+                match (kind, olen) {
+                    (2, 4) => {
+                        if let Some(val) = be16(opt, 2) {
+                            f.set("tcp.options.mss_val", val);
+                        }
+                    }
+                    (3, 3) => {
+                        if let Some(val) = byte(opt, 2) {
+                            f.set("tcp.options.wscale.shift", val);
+                        }
+                    }
+                    (8, 10) => {
+                        if let Some(val) = be32(opt, 2) {
+                            f.set("tcp.options.timestamp.tsval", val);
+                        }
+                    }
+                    _ => {}
+                }
+                pos += olen;
+            }
+        }
+    }
+}

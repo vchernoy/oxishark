@@ -1,0 +1,44 @@
+# Developer entry points. `make ci` runs what CI runs.
+.PHONY: all fmt fmt-check lint test doc deny corpus oracle ci clean
+
+all: ci
+
+fmt:
+	cargo fmt --all
+	ruff format tools
+
+fmt-check:
+	cargo fmt --all --check
+	ruff format --check tools
+
+lint:
+	cargo clippy --workspace --all-targets -- -D warnings
+	ruff check tools
+
+test:
+	cargo test --workspace
+
+doc:
+	RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+
+deny:
+	cargo deny check
+
+# Regenerable test data (not committed): seeded random captures and the 2 MB HTTP capture.
+corpus:
+	python3 tools/corpus/gen_random.py corpus/generated 1
+	python3 tools/corpus/gen_random.py corpus/generated 2
+	python3 tools/corpus/capture_loopback.py corpus/loopback http_big
+
+# Compare against tshark. Thresholds only ratchet up: raise them when agreement improves.
+oracle:
+	cargo build --release
+	python3 tools/oracle/run_all.py selftest
+	python3 tools/oracle/run_all.py compare synthetic --min 100
+	python3 tools/oracle/run_all.py compare loopback --min 100
+	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py compare generated --min 99.8; fi
+
+ci: fmt-check lint test doc deny oracle
+
+clean:
+	cargo clean

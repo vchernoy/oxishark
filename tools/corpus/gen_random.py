@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Случайный (но воспроизводимый) набор для проверки обобщаемости, а не подгонки."""
+
+import os
+import random
+import sys
+
+from scapy.all import (
+    ARP,
+    ICMP,
+    IP,
+    TCP,
+    UDP,
+    Dot1AD,
+    Dot1Q,
+    Ether,
+    ICMPv6EchoReply,
+    ICMPv6EchoRequest,
+    IPv6,
+    IPv6ExtHdrDestOpt,
+    IPv6ExtHdrHopByHop,
+    Raw,
+    wrpcap,
+)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "corpus", "generated")
+SEED = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+os.makedirs(OUT, exist_ok=True)
+R = random.Random(SEED)
+
+
+def rb(n):
+    return bytes(R.randrange(256) for _ in range(n))
+
+
+def mac():
+    return ":".join(f"{R.randrange(256):02x}" for _ in range(6))
+
+
+def ip4():
+    return ".".join(str(R.randrange(256)) for _ in range(4))
+
+
+def ip6():
+    return ":".join(f"{R.choice([0, 0, R.randrange(65536)]):x}" for _ in range(8))
+
+
+def tcp_opts():
+    o = []
+    if R.random() < 0.6:
+        o.append(("MSS", R.randrange(536, 9000)))
+    if R.random() < 0.4:
+        o.append(("NOP", None))
+    if R.random() < 0.5:
+        o.append(("WScale", R.randrange(15)))
+    if R.random() < 0.5:
+        o.append(("SAckOK", b""))
+    if R.random() < 0.5:
+        o.append(("Timestamp", (R.randrange(2**32), R.randrange(2**32))))
+    return o
+
+
+def l4():
+    k = R.choice(["tcp", "tcp", "udp", "icmp"])
+    if k == "tcp":
+        return "tcp", TCP(
+            sport=R.randrange(65536),
+            dport=R.randrange(65536),
+            seq=R.randrange(2**32),
+            ack=R.randrange(2**32),
+            flags=R.randrange(0x200),
+            window=R.randrange(65536),
+            urgptr=R.randrange(65536) if R.random() < 0.1 else 0,
+            options=tcp_opts(),
+        ) / Raw(rb(R.choice([0, 0, 1, 50, 400])))
+    if k == "udp":
+        return "udp", UDP(sport=R.randrange(65536), dport=R.randrange(65536)) / Raw(
+            rb(R.choice([0, 8, 100, 700]))
+        )
+    return "icmp", ICMP(type=R.randrange(19), code=R.randrange(4)) / Raw(rb(R.choice([0, 8, 56])))
+
+
+def packet():
+    e = Ether(src=mac(), dst=mac())
+    for _ in range(R.choice([0, 0, 0, 1, 2])):  # VLAN / QinQ
+        e = e / (
+            Dot1AD(vlan=R.randrange(4096)) if R.random() < 0.3 else Dot1Q(vlan=R.randrange(4096))
+        )
+    k = R.choice(["v4", "v4", "v4", "v6", "arp"])
+    if k == "arp":
+        return e / ARP(op=R.choice([1, 2]), hwsrc=mac(), psrc=ip4(), pdst=ip4())
+    if k == "v4":
+        name, up = l4()
+        flags = R.choice([0, "DF", "MF", "DF"])
+        frag = R.choice([0, 0, 0, 5, 100])
+        opts = [b"\x01\x01\x01\x00"] if R.random() < 0.1 else []
+        ip = IP(
+            src=ip4(),
+            dst=ip4(),
+            ttl=R.randrange(256),
+            id=R.randrange(65536),
+            flags=flags,
+            frag=frag,
+            options=[__import__("scapy.all", fromlist=["IPOption"]).IPOption(b"\x01\x01\x01\x00")]
+            if opts
+            else [],
+        )
+        return e / ip / up
+    name, up = l4()
+    if name == "icmp":
+        up = R.choice([ICMPv6EchoRequest, ICMPv6EchoReply])(
+            id=R.randrange(65536), seq=R.randrange(65536)
+        )
+    ip = IPv6(
+        src=ip6(), dst=ip6(), hlim=R.randrange(256), tc=R.randrange(256), fl=R.randrange(2**20)
+    )
+    for _ in range(R.choice([0, 0, 1, 2])):
+        ip = ip / R.choice([IPv6ExtHdrHopByHop, IPv6ExtHdrDestOpt])()
+    return e / ip / up
+
+
+pkts = []
+for i in range(1500):
+    p = packet()
+    raw = bytes(p)
+    r = R.random()
+    if r < 0.08:
+        p = Raw(raw[: R.randrange(1, len(raw))])  # усечённые
+    elif r < 0.12:
+        b = bytearray(raw)
+        b[R.randrange(len(b))] = R.randrange(256)
+        p = Raw(bytes(b))  # битый байт
+    else:
+        p = Raw(raw)
+    p.time = 1700000000 + i * 0.001
+    pkts.append(p)
+wrpcap(os.path.join(OUT, f"random_seed{SEED}.pcap"), pkts)
+print("ok", len(pkts))
