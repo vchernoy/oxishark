@@ -55,3 +55,29 @@ fn type_widths_follow_the_report_family() {
         assert!(rows.contains(&format!("FT_UINT64\tUnsigned integer ({width})\n")));
     }
 }
+
+#[test]
+fn dispatch_reports_follow_selector_profiles() {
+    for version in ["4.0", "4.2", "4.4", "4.6.10"] {
+        let tables = report(version, &["-G", "dissector-tables"]);
+        assert_eq!(tables.lines().count(), 8);
+        let rows = report(version, &["-Gdecodes"]);
+        assert_eq!(rows, report(version, &["-G", "decodes"]));
+        assert_eq!(
+            rows.contains("udp.port\t8472\tvxlan\n"),
+            matches!(version, "4.4" | "4.6.10")
+        );
+        assert_eq!(
+            rows.contains("ethertype\t0x0800\tip\n"),
+            version == "4.6.10"
+        );
+        for line in rows.lines() {
+            let (name, _) = line.split_once('\t').expect("selector");
+            assert!(
+                tables
+                    .lines()
+                    .any(|row| row.split('\t').next() == Some(name))
+            );
+        }
+    }
+}
