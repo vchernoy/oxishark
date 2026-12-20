@@ -164,6 +164,7 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           export NODE_PATH=/tmp/pw/node_modules
           node tools/wasm/webkit.mjs
+          node tools/wasm/bytes.mjs
       - name: Verify the standalone download independently of the site tree
         if: needs.changes.outputs.code == 'true'
         run: |

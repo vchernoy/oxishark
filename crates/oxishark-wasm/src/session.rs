@@ -184,6 +184,14 @@ impl Store {
         self.metas.len()
     }
 
+    fn selected<'a>(&'a self, i: usize, bytes: &'a [u8]) -> Option<Frame<'a>> {
+        if self.spool.is_some() {
+            self.frame_in(i, bytes, self.metas.get(i)?.off)
+        } else {
+            self.frame(i)
+        }
+    }
+
     /// The frame held in memory (memory mode only).
     fn frame(&self, i: usize) -> Option<Frame<'_>> {
         if self.spool.is_some() {
@@ -910,19 +918,23 @@ impl Session {
         self.scan_range(start as usize, count as usize)
     }
 
+    /// One bounded hexadecimal preview with captured length and field spans.
+    /// Supply the same spooled data as for details.
+    #[must_use]
+    pub fn frame_bytes(&self, index: u32, bytes: &[u8]) -> String {
+        let i = index as usize;
+        let frame = self.store.selected(i, bytes);
+        frame
+            .as_ref()
+            .map_or_else(|| "null".into(), crate::bytes::preview)
+    }
+
     /// Present fields of one zero-based frame as [layer, name, values] triples.
     /// In spooled mode pass its captured bytes from the range given by locate.
     #[must_use]
     pub fn details(&self, index: u32, bytes: &[u8]) -> String {
         let i = index as usize;
-        let frame = if self.store.spool.is_some() {
-            self.store
-                .metas
-                .get(i)
-                .and_then(|m| self.store.frame_in(i, bytes, m.off))
-        } else {
-            self.store.frame(i)
-        };
+        let frame = self.store.selected(i, bytes);
         let Some(frame) = frame else {
             return "[]".into();
         };
@@ -1128,6 +1140,8 @@ mod tests {
             let details = whole.details(5, &[]);
             assert!(details.contains(r#"["frame","frame.number",["6"]]"#));
             assert_eq!(s.details(5, &blob), details);
+            assert_eq!(s.frame_bytes(5, &blob), whole.frame_bytes(5, &[]));
+            assert_eq!(s.frame_bytes(5, &[]), "null");
             assert_eq!(s.details(5, &[]), "[]");
             assert_eq!(whole.details(u32::MAX, &[]), "[]");
             // Filtered scan in planned runs of at most 150 bytes.
