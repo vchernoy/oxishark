@@ -8,6 +8,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # `@1.85` is the pinned MSRV toolchain, not an action version
+      - dependency-name: dtolnay/rust-toolchain
   - package-ecosystem: pip
     directory: /tools
     schedule:
