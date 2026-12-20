@@ -260,7 +260,7 @@ async function open(file, name, lastModified, keep, memoryOnly, restored = null)
   if (restored) {
     idbKept = restored.id;
     backend = "idb";
-  } else if (keep) {
+  } else if (keep && !memoryOnly) {
     const info = JSON.parse(building.info());
     const meta = { name, size: file.size, lastModified };
     if (mode === "opfs") kept = await keepCopy(meta, info);

@@ -101,12 +101,14 @@ async function keepFlow(ctx, base, tag, expectMode) {
 async function visibleFailure(ctx, base) {
   const page = await ctx.newPage();
   page.on("pageerror", (e) => fail("page error", String(e)));
-  await ctx.route("**/worker.js", async (route) => {
-    const res = await route.fetch();
-    const patch = "IDBFactory.prototype.open = () => { throw new DOMException('disk is full', 'QuotaExceededError'); };\n" +
-      "if (navigator.storage) navigator.storage.getDirectory = () => Promise.reject(new DOMException('refused', 'SecurityError'));";
-    await route.fulfill({ response: res, body: `${patch}\n${await res.text()}`, headers: { ...res.headers(), "cache-control": "no-store" } });
-  });
+  // The worker is a blob: URL made by the page; prefix its source (see patch-worker.mjs).
+  const patch = "IDBFactory.prototype.open = () => { throw new DOMException('disk is full', 'QuotaExceededError'); };\n" +
+    "navigator.storage.getDirectory = () => Promise.reject(new DOMException('refused', 'SecurityError'));";
+  await page.addInitScript((source) => {
+    const create = URL.createObjectURL;
+    URL.createObjectURL = (blob) => create.call(URL, blob.type === "text/javascript"
+      ? new Blob([source, "\n", blob], { type: blob.type }) : blob);
+  }, patch);
   await page.goto(base);
   await page.setInputFiles("#file", file);
   await page.waitForFunction(DONE, null, { timeout: 60000 });
