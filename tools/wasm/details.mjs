@@ -37,5 +37,9 @@ export async function checkDetails(page, cli, file, [columns, ...rows], setFilte
   await page.locator("#fields button").first().click();
   assert.equal(await page.inputValue("#filter"), "frame.number == 2");
   await page.waitForSelector("#details", { state: "hidden" });
+  // Closing details precedes the asynchronous filter result. Wait for its row
+  // so the reset cannot match the previous unfiltered range.
+  await page.waitForFunction(() => document.getElementById("range").textContent === "rows 1-1 of 1" &&
+    document.querySelector("#rows .r .c")?.textContent === "2");
   await setFilter(page, "", rows.length);
 }
