@@ -17,6 +17,18 @@ PROTOCOLS = {
         "sll.etype",
         "sll.ltype",
     ],
+    "null": ["null.family", "null.type"],
+    "ppp": ["ppp.address", "ppp.control", "ppp.protocol"],
+    "radiotap": ["radiotap.version", "radiotap.length", "radiotap.flags"],
+    "wlan": [
+        "wlan.fc.type",
+        "wlan.fc.subtype",
+        "wlan.ra",
+        "wlan.ta",
+        "wlan.da",
+        "wlan.sa",
+        "wlan.bssid",
+    ],
     "arp": ["arp.opcode", "arp.src.hw_mac", "arp.src.proto_ipv4", "arp.dst.proto_ipv4"],
     "ip": [
         "ip.version",

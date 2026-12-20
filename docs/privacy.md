@@ -5,6 +5,21 @@ packet contents, file name or filter text. Loading the page or following a
 documentation link requests public site files. Following a GitHub link takes
 you to another site.
 
+## Hosting
+
+The hosted page at vchernoy.xyz is published with GitHub Pages and served
+through Cloudflare. Like any web host, they can log standard request data,
+such as your IP address, the requested address, the time and the browser's
+user agent, when you load the page or its files. These requests never
+include a capture, packet contents, a file name or filter text.
+
+The page loads no analytics or other third-party scripts. Its Content
+Security Policy allows scripts only from the site itself, so if Cloudflare
+inserts its Web Analytics script, the browser blocks it before it runs and
+may report the blocked script in the console. The
+[downloadable HTML](wasm.md#verify-local-processing) avoids the host
+entirely once saved.
+
 ## What stays on this device
 
 The hosted page caches the application for offline use. The browser can also
