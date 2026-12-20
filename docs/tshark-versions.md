@@ -18,8 +18,21 @@ Stage 0, with reassembly and sequence analysis off. Each run uses the matching
 
 | Corpus | tshark | Files | Field coverage | Non-empty cells | Exact rows |
 |---|---|---:|---:|---:|---:|
+| synthetic | 4.0.17 | 24 | 74/354 (20.90%) | 24081/24084 (99.99%) | 1457/1458 (99.93%) |
+| loopback | 4.0.17 | 4 | 52/175 (29.71%) | 1714/1714 (100.00%) | 51/51 (100.00%) |
+| generated | 4.0.17 | 25 | 66/604 (10.93%) | 774544/774898 (99.95%) | 32005/32133 (99.60%) |
 | synthetic | 4.2.2 | 24 | 74/365 (20.27%) | 24081/24081 (100.00%) | 1458/1458 (100.00%) |
 | loopback | 4.2.2 | 4 | 52/186 (27.96%) | 1714/1714 (100.00%) | 51/51 (100.00%) |
+| generated | 4.2.2 | 25 | 66/628 (10.51%) | 774545/774545 (100.00%) | 32133/32133 (100.00%) |
+| synthetic | 4.2.6 | 24 | 74/365 (20.27%) | 24081/24081 (100.00%) | 1458/1458 (100.00%) |
+| loopback | 4.2.6 | 4 | 52/186 (27.96%) | 1714/1714 (100.00%) | 51/51 (100.00%) |
+| generated | 4.2.6 | 25 | 66/628 (10.51%) | 774545/774545 (100.00%) | 32133/32133 (100.00%) |
+| synthetic | 4.4.19 | 24 | 74/410 (18.05%) | 24082/24083 (>99.99%) | 1457/1458 (99.93%) |
+| loopback | 4.4.19 | 4 | 52/186 (27.96%) | 1714/1718 (99.77%) | 47/51 (92.16%) |
+| generated | 4.4.19 | 25 | 66/731 (9.03%) | 774557/774557 (100.00%) | 32133/32133 (100.00%) |
+| synthetic | 4.6.10 | 24 | 74/415 (17.83%) | 24124/24125 (>99.99%) | 1457/1458 (99.93%) |
+| loopback | 4.6.10 | 4 | 52/187 (27.81%) | 1714/1718 (99.77%) | 47/51 (92.16%) |
+| generated | 4.6.10 | 25 | 66/778 (8.48%) | 775416/775416 (100.00%) | 32133/32133 (100.00%) |
 
 Known differences and version history (DNS records, names, HTTP URIs and escaping): [#44](https://github.com/vchernoy/oxishark/issues/44), [#45](https://github.com/vchernoy/oxishark/issues/45), [#64](https://github.com/vchernoy/oxishark/issues/64), [#68](https://github.com/vchernoy/oxishark/issues/68).
 Synthetic and loopback use tracked captures only. Generated results use the local
@@ -29,7 +42,7 @@ system tshark and downloaded binaries under `target/tshark-versions` or `TSHARK_
 Run `make oracle-versions` for the full report. CI verifies the tracked captures and
 report digest and reruns both tracked sets for the installed release when available.
 
-<!-- inputs and results: 412028dbbe174aaadd00e344c97990061ecf88aad3788fdb9e189299c5469177 -->
+<!-- inputs and results: 1f0634b280ef88851eac468586949b8196e542d9cf02633b0c08cd21856802a6 -->
 <!-- end compatibility counts -->
 
 ## Versions
