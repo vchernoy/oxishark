@@ -2,10 +2,34 @@
 """pcap -> таблица (TSV) эталонных значений от tshark (-T fields)."""
 
 import argparse
+import functools
+import struct
 import subprocess
 import sys
 
 from fields import KEY, PROTOCOLS, TSHARK_OPTS_STAGE0
+
+
+def _probe_capture():
+    """One DNS query for the name `\\` (a single backslash label), as a classic pcap."""
+    dns = bytes.fromhex("000101000001000000000000") + b"\x01\\\x00" + bytes.fromhex("00010001")
+    udp = struct.pack(">HHHH", 40000, 53, 8 + len(dns), 0) + dns
+    ip = struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(udp), 1, 0, 64, 17, 0, bytes(4), bytes(4))
+    frame = bytes(12) + b"\x08\x00" + ip + udp
+    header = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
+    return header + struct.pack("<IIII", 0, 0, len(frame), len(frame)) + frame
+
+
+@functools.cache
+def doubles_backslashes():
+    """tshark 4.6 doubles every backslash in `-T fields` output (4.2 does not): ask it."""
+    r = subprocess.run(
+        ["tshark", "-r", "-", "-T", "fields", "-e", "dns.qry.name"],
+        input=_probe_capture(),
+        capture_output=True,
+        check=False,
+    )
+    return r.stdout.strip() == b"\\\\"
 
 
 def field_list(protocols):
@@ -46,7 +70,9 @@ def run(pcap, protocols=None, extra_opts=None):
         r = subprocess.run(cmd, stdin=capture, capture_output=True, text=True, check=False)
     if r.returncode != 0:
         sys.exit(f"tshark failed ({r.returncode}):\n{r.stderr}")
-    lines = r.stdout.splitlines()
+    if doubles_backslashes():
+        r.stdout = r.stdout.replace("\\\\", "\\")
+    lines = r.stdout.split("\n")[:-1]  # not splitlines(): U+2028 and friends may sit in a name
     header = lines[0].split("\t")
     assert header == cols, (header, cols)
     rows = []

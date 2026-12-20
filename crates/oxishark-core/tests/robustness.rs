@@ -79,6 +79,44 @@ fn sample_icmpv6_error() -> Vec<u8> {
     p
 }
 
+/// Ethernet + IPv4 + UDP + a DNS answer with a compressed name and an A record.
+fn sample_dns() -> Vec<u8> {
+    let mut msg = vec![0x12, 0x34, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0];
+    msg.extend([
+        7, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 3, b'c', b'o', b'm', 0, 0, 1, 0, 1,
+    ]);
+    msg.extend([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 93, 184, 216, 34]);
+    let mut p = vec![
+        0xaa, 0xbb, 0xcc, 0, 0, 2, 0xaa, 0xbb, 0xcc, 0, 0, 1, 0x08, 0x00,
+    ];
+    let total = 20 + 8 + msg.len();
+    p.extend([
+        0x45,
+        0,
+        0,
+        total as u8,
+        0,
+        1,
+        0,
+        0,
+        64,
+        17,
+        0,
+        0,
+        10,
+        0,
+        0,
+        1,
+        10,
+        0,
+        0,
+        2,
+    ]);
+    p.extend([0, 53, 0xc3, 0x50, 0, (8 + msg.len()) as u8, 0, 0]);
+    p.extend(msg);
+    p
+}
+
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -96,6 +134,7 @@ fn every_prefix_of_known_packets_is_safe() {
         sample_v6(),
         sample_icmp_error(),
         sample_icmpv6_error(),
+        sample_dns(),
     ] {
         for n in 0..=base.len() {
             let _ = dissect(&frame(base[..n].to_vec(), base.len() as u32));
@@ -112,6 +151,7 @@ fn random_mutations_are_safe() {
         sample_v6(),
         sample_icmp_error(),
         sample_icmpv6_error(),
+        sample_dns(),
     ] {
         for _ in 0..200_000 {
             let mut d = base.clone();
@@ -223,4 +263,15 @@ fn icmp_errors_repeat_the_fields_of_the_quoted_packet() {
     assert_eq!(f.get_all("ipv6.nxt").collect::<Vec<_>>(), ["58", "6"]);
     assert_eq!(f.get_all("tcp.dstport").collect::<Vec<_>>(), ["443"]);
     assert_eq!(f.get("tcp.seq_raw"), Some("1"));
+}
+
+#[test]
+fn dns_names_questions_and_addresses() {
+    let data = sample_dns();
+    let f = dissect(&frame(data.clone(), data.len() as u32));
+    assert_eq!(f.get("dns.id"), Some("0x1234"));
+    assert_eq!(f.get("dns.flags"), Some("0x8180"));
+    assert_eq!(f.get("dns.qry.name"), Some("example.com"));
+    assert_eq!(f.get("dns.qry.type"), Some("1"));
+    assert_eq!(f.get("dns.a"), Some("93.184.216.34"));
 }
