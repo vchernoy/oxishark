@@ -10,13 +10,14 @@ complete -c oxishark -n 'test (count (commandline -opc)) -eq 2; and contains -- 
 complete -c oxishark -s r -r -F
 complete -c oxishark -s Y -x -a '(__oxishark_filter)'
 complete -c oxishark -s e -x -a '(oxishark --list-output-fields)'
+complete -c oxishark -s g
 complete -c oxishark -s P
 complete -c oxishark -s w -r -F
 complete -c oxishark -s F -x -a 'pcapng pcap nsecpcap'
 complete -c oxishark -s x -f
 complete -c oxishark -s S -x
 complete -c oxishark -l hexdump -x -a 'frames all ascii delimit noascii time'
-complete -c oxishark -s G -x -a 'fields protocols ftypes dissector-tables decodes defaultprefs'
+complete -c oxishark -s G -x -a 'fields protocols ftypes dissector-tables decodes defaultprefs values'
 complete -c oxishark -s T -x -a 'fields json jsonraw ek'
 complete -c oxishark -s E -x -a 'header=y header=n quote=d quote=s quote=n occurrence=f occurrence=l occurrence=a bom=y bom=n separator= aggregator='
 complete -c oxishark -s z -x -a 'conv,eth conv,ip conv,ipv6 conv,tcp conv,udp endpoints,eth endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp io,stat,0 io,stat,1 plen,tree ptype,tree'

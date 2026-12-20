@@ -24,10 +24,10 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>... [-E header=y|n] [-E separator=<c>]\n\
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns]... [-n] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        oxishark -G fields|protocols|ftypes|defaultprefs\n\
-       oxishark -r <pcap|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap] -w <new-file|-> [ -P -T fields -e <field> ]\n\
+       oxishark -r <pcap|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap] [-g] -w <new-file|-> [ -P -T fields -e <field> ]\n\
        oxishark -r <ethernet.pcap> -T jsonraw -j frame [-Y <filter>]\n\
        oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
-       oxishark -G dissector-tables|decodes\n\
+       oxishark -G dissector-tables|decodes|values\n\
        oxishark --completions bash|zsh|fish\n\
        oxishark summary <file|->   (JSON capture overview)\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
@@ -341,7 +341,7 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
                 let fs = spec
                     .columns
                     .iter()
-                    .map(|c| filter::compile_stat_text(oxishark_core::iostat::column_filter(c)))
+                    .map(|c| filter::compile_io(c))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok((
                     Stat::Io(oxishark_core::iostat::IoStat::new(spec.clone())),

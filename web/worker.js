@@ -430,7 +430,7 @@ self.onmessage = async ({ data }) => {
         readSpool(off, len);
         bytes = readBuf.subarray(0, len);
       }
-      self.postMessage({ type: "details", id: data.id, json: session.details(data.index, bytes) });
+      self.postMessage({ type: "details", id: data.id, preview: session.frame_bytes(data.index, bytes), json: session.details(data.index, bytes) });
     }
     else if (data.type === "rows" && session) {
       self.postMessage({ type: "rows", id: data.id, indices: data.indices, json: rowsOf(data.indices) });

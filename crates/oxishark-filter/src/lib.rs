@@ -76,6 +76,13 @@ impl Filter {
         partial::eval(&self.expr, &eval::Frame { number, fields }, view)
     }
 
+    /// Whether a test explicitly names this field, including frame.number.
+    /// Unlike [`Self::field_names`], this does not expand aliases.
+    #[must_use]
+    pub fn references_field(&self, name: &str) -> bool {
+        partial::references(&self.expr, name)
+    }
+
     /// Every dissector field name the filter reads (sorted, no repeats): what a view must hold
     /// for [`Filter::matches_partial`] to decide on fields (protocol tests are asked of the
     /// view by name instead).

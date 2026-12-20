@@ -160,3 +160,26 @@ pub(crate) fn compile_stat_text(src: &str) -> Result<Option<Filter>, ExitCode> {
         }
     }
 }
+
+/// A field name inside a quoted string does not select the field.
+pub(crate) fn compile_io(column: &str) -> Result<Option<Filter>, ExitCode> {
+    use oxishark_core::iostat::{column_filter, measured_field};
+    let filter = compile_stat_text(column_filter(column))?;
+    if let Some(name) = measured_field(column) {
+        if !filter.as_ref().is_some_and(|f| f.references_field(name)) {
+            eprintln!("oxishark: io,stat filter must reference {name}");
+            return Err(ExitCode::from(2));
+        }
+    }
+    Ok(filter)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn aggregate_requires_a_field_operand() {
+        assert!(compile_io("MIN(frame.number)ip && frame.number").is_ok());
+        assert!(compile_io(r#"COUNT(ip.len)dns.qry.name == "ip.len""#).is_err());
+    }
+}

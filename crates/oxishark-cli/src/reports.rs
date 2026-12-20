@@ -1,5 +1,5 @@
 //! Reference metadata observed with the tshark binaries (see docs/tshark-behaviour.md).
-//! fields.txt, decodes.txt and ftypes.txt use pipes to preserve empty trailing columns. Each row begins
+//! fields.txt, values.txt, decodes.txt and ftypes.txt use pipes to preserve empty trailing columns. Each row begins
 //! with its release families or "*" for all releases.
 use oxishark_core::{Compat, table};
 use std::io::{self, Write};
@@ -31,6 +31,14 @@ fn versioned(out: &mut impl Write, version: &str, rows: &str) -> io::Result<()> 
         if row.starts_with("F|") && !row.split('|').nth(2).is_some_and(table::is_supported_field) {
             continue;
         }
+        // Both enum metadata and individual values carry the field in column two.
+        if (row.starts_with("V|") || row.starts_with("E|"))
+            && !row.split('|').nth(1).is_some_and(table::is_supported_field)
+        {
+            continue;
+        }
+        // Preserve a trailing space observed in the PPP glossary.
+        let row = row.replace(r"\s", " ");
         writeln!(out, "{}", row.replace('|', "\t"))?;
     }
     Ok(())
@@ -69,6 +77,7 @@ pub(crate) fn handle(args: &[String], compat: Compat) -> Option<ExitCode> {
                 })
         }
         "fields" => versioned(&mut out, version, include_str!("fields.txt")),
+        "values" => versioned(&mut out, version, include_str!("values.txt")),
         "ftypes" => versioned(&mut out, version, include_str!("ftypes.txt")),
         "dissector-tables" => out.write_all(include_bytes!("tables.tsv")),
         "decodes" => versioned(&mut out, version, include_str!("decodes.txt")),

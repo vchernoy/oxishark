@@ -41,6 +41,17 @@ fn test_defs(t: &Test) -> [Option<&'static FieldDef>; 2] {
     }
 }
 
+pub(crate) fn references(e: &Expr, name: &str) -> bool {
+    match e {
+        Expr::Always | Expr::Proto(_) => false,
+        Expr::Not(x) => references(x, name),
+        Expr::And(a, b) | Expr::Or(a, b) | Expr::Xor(a, b) => {
+            references(a, name) || references(b, name)
+        }
+        Expr::Test(t) => test_defs(t).into_iter().flatten().any(|d| d.name == name),
+    }
+}
+
 fn collect(e: &Expr, out: &mut Vec<&'static str>) {
     match e {
         Expr::Always | Expr::Proto(_) => {}
