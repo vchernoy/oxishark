@@ -1,4 +1,4 @@
-//! Field aggregates for the filters starting with the measured field.
+//! Field aggregates for the filters referencing the measured field.
 use crate::{Fields, Frame};
 
 #[derive(Clone, Copy, Debug)]
@@ -15,8 +15,12 @@ impl Aggregate {
         let (op, rest) = column.split_once('(')?;
         let (field, filter) = rest.split_once(')')?;
         let filter = filter.trim();
-        let rest = filter.strip_prefix(field)?;
-        if !rest.is_empty() && !rest.starts_with([' ', '\t', '=', '!', '<', '>']) {
+        // The CLI checks the compiled filter dependencies as well. Avoid
+        // accepting partial names or aliases for the measured field here.
+        if !filter
+            .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '.'))
+            .any(|part| part == field)
+        {
             return None;
         }
         if !crate::table::is_supported_field(field) {
@@ -129,6 +133,8 @@ mod tests {
             super::super::column_filter("SUM(ip.len)ip.len == 28"),
             "ip.len == 28"
         );
+        assert!(Aggregate::parse("SUM(ip.len)udp && (ip.len > 0)").is_some());
+        assert!(Aggregate::parse("SUM(ip.len)udp").is_none());
         assert!(Aggregate::parse("SUM(ip.len)ip.length").is_none());
     }
 }

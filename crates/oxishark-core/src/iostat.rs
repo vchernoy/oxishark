@@ -22,6 +22,12 @@ pub use data::{IoData, IoRow};
 pub fn column_filter(column: &str) -> &str {
     Aggregate::parse(column).map_or(column, |(_, _, filter)| filter)
 }
+
+/// Name the column filter must reference for an aggregate.
+#[must_use]
+pub fn measured_field(column: &str) -> Option<&str> {
+    Aggregate::parse(column).map(|(_, field, _)| field)
+}
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
