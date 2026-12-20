@@ -1,17 +1,28 @@
-body { font: 14px/1.4 system-ui, sans-serif; margin: 0; color: #222; }
-header, footer { padding: 8px 16px; background: #f3f4f6; }
+html, body { height: 100%; }
+body { font: 14px/1.4 system-ui, sans-serif; margin: 0; color: #222; display: flex; flex-direction: column; }
+header, footer { padding: 8px 16px; background: #f3f4f6; flex: none; }
 footer { font-size: 12px; color: #555; }
 h1 { margin: 0; font-size: 20px; }
 p { margin: 4px 0 8px; }
 .bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-#filter { min-width: 260px; }
-main { padding: 8px 16px; }
-.scroll { overflow: auto; max-height: calc(100vh - 220px); border: 1px solid #ddd; }
-table { border-collapse: collapse; font: 12px ui-monospace, monospace; white-space: nowrap; }
-th, td { padding: 2px 8px; border-bottom: 1px solid #eee; text-align: left; }
-th { position: sticky; top: 0; background: #e5e7eb; }
-tr:nth-child(even) td { background: #fafafa; }
-.pager { margin-bottom: 6px; display: flex; gap: 12px; align-items: center; }
-#status.err { color: #b00020; }
+#filter { min-width: 360px; flex: 1 1 360px; max-width: 640px; }
+#filter.invalid { outline: 2px solid #b00020; }
+#filter-msg { margin: 4px 0; font: 12px ui-monospace, monospace; }
+#scanbar { width: 160px; }
+main { padding: 8px 16px; flex: 1 1 auto; min-height: 240px; display: flex; }
+#grid { flex: 1; display: flex; flex-direction: column; border: 1px solid #ddd; min-width: 0; font: 12px ui-monospace, monospace; }
+#head { overflow: hidden; flex: none; background: #e5e7eb; border-bottom: 1px solid #ccc; }
+#headrow { display: flex; height: 24px; }
+.h { position: relative; flex: none; box-sizing: border-box; padding: 0 8px; line-height: 24px; font-weight: 600;
+     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grip { position: absolute; right: 0; top: 0; bottom: 0; width: 6px; cursor: col-resize; touch-action: none; }
+.grip:hover { background: #9ca3af; }
+#viewport { flex: 1; overflow: auto; position: relative; min-height: 0; }
+#spacer { position: relative; }
+#rows { position: absolute; left: 0; }
+.r { display: flex; height: 20px; line-height: 20px; border-bottom: 1px solid #eee; box-sizing: border-box; white-space: nowrap; }
+.r.odd { background: #fafafa; }
+.c { flex: none; box-sizing: border-box; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; }
+#status.err, .err { color: #b00020; }
 .examples { margin-bottom: 6px; }
 .examples button { cursor: pointer; }

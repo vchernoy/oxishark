@@ -20,21 +20,25 @@
   </div>
   <div class="bar">
     <input id="file" type="file" accept=".pcap,.pcapng,.cap">
-    <input id="filter" type="search" placeholder="filter rows (substring of any cell)" disabled>
+    <input id="filter" type="search" placeholder="display filter, e.g. tcp.port == 80 and ip.addr == 10.0.0.0/8" aria-label="display filter" spellcheck="false" autocomplete="off" disabled>
     <span id="status" role="status">Choose a capture file.</span>
+  </div>
+  <div id="filter-msg" class="err" role="alert" hidden></div>
+  <div class="bar">
+    <progress id="scanbar" max="1" value="0" hidden></progress>
+    <span id="progress"></span>
+    <span id="range"></span>
   </div>
 </header>
 <main>
-  <div class="pager" id="pager" hidden>
-    <button id="prev">&larr; prev</button>
-    <span id="range"></span>
-    <button id="next">next &rarr;</button>
+  <div id="grid">
+    <div id="head"><div id="headrow"></div></div>
+    <div id="viewport" tabindex="0"><div id="spacer"><div id="rows"></div></div></div>
   </div>
-  <div class="scroll"><table id="table"></table></div>
 </main>
 <footer>
-  Same fields as <code>oxishark table</code> / <code>tshark -T fields</code>.
-  Large files are read in 32 MiB slices; see the notes in <code>docs/wasm.md</code>.
+  Same fields as <code>oxishark table</code> / <code>tshark -T fields</code>; the filter is the Wireshark display filter language
+  of <code>oxishark -Y</code>. Drag the edge of a column header to resize it. See <code>docs/wasm.md</code>.
 </footer>
 <script type="module" src="app.js"></script>
 </body>

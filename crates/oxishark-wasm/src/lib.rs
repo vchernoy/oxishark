@@ -4,6 +4,9 @@
 //! ([`oxishark_core::table::COLUMNS`]) and, per frame, the same cell text (repeated fields joined
 //! with `|`). Nothing here parses packets; it only renders the core's result.
 
+mod session;
+
+use oxishark_core::Frame;
 use oxishark_core::dissect::dissect;
 use oxishark_core::read_capture;
 use oxishark_core::table::COLUMNS;
@@ -11,7 +14,7 @@ use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
 
 /// Appends `s` as a JSON string literal.
-fn push_json_str(out: &mut String, s: &str) {
+pub(crate) fn push_json_str(out: &mut String, s: &str) {
     out.push('"');
     for c in s.chars() {
         match c {
@@ -27,6 +30,33 @@ fn push_json_str(out: &mut String, s: &str) {
         }
     }
     out.push('"');
+}
+
+/// The table cells of one frame, in [`COLUMNS`] order (the rule of `table::to_tsv`).
+pub(crate) fn row_cells(fr: &Frame) -> Vec<String> {
+    let fields = dissect(fr);
+    COLUMNS
+        .iter()
+        .map(|c| {
+            if *c == "frame.number" {
+                fr.number.to_string()
+            } else {
+                fields.get_all(c).collect::<Vec<_>>().join("|")
+            }
+        })
+        .collect()
+}
+
+/// Appends the JSON array of cell strings.
+pub(crate) fn push_json_row(out: &mut String, cells: &[String]) {
+    out.push('[');
+    for (i, c) in cells.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        push_json_str(out, c);
+    }
+    out.push(']');
 }
 
 /// Parses a capture and renders it as JSON:
@@ -55,21 +85,7 @@ pub fn capture_to_json(bytes: &[u8]) -> String {
         if n > 0 {
             out.push(',');
         }
-        let fields = dissect(fr);
-        out.push('[');
-        for (i, c) in COLUMNS.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            // Same cell rule as `table::to_tsv`.
-            let cell = if *c == "frame.number" {
-                fr.number.to_string()
-            } else {
-                fields.get_all(c).collect::<Vec<_>>().join("|")
-            };
-            push_json_str(&mut out, &cell);
-        }
-        out.push(']');
+        push_json_row(&mut out, &row_cells(fr));
     }
     out.push_str("],\"warning\":");
     match &cap.warning {
