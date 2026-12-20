@@ -65,7 +65,7 @@ processing the rest of the file.
 
 ## Speed: generated files
 
-| frames | MB | sink | tool | median, s | min-max, с | frames/с | MB/с | oxishark/tshark |
+| frames | MB | sink | tool | median, s | min-max, s | frames/s | MB/s | oxishark/tshark |
 =======
   (13 fields). The file is fed through stdin (`-r -`): AppArmor does not let tshark read other paths, and reading
   stdin and reading a file cost different amounts, so oxishark gets the same stdin.
