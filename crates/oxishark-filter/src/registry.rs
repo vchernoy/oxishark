@@ -137,8 +137,8 @@ fn direct(ty: FieldType, name: &str, fields: &Fields) -> Vec<Value> {
 
 /// Protocol names usable on their own (`tcp`, `dns`).
 pub const PROTOCOLS: &[&str] = &[
-    "frame", "eth", "sll", "arp", "ip", "ipv6", "icmp", "icmpv6", "tcp", "udp", "dns", "mdns",
-    "llmnr", "http", "ssdp",
+    "frame", "eth", "sll", "null", "ppp", "radiotap", "wlan", "arp", "ip", "ipv6", "icmp",
+    "icmpv6", "tcp", "udp", "dns", "mdns", "llmnr", "http", "ssdp",
 ];
 
 /// Which protocol name tshark gives a frame carrying `dns.*` fields: UDP port 53 is `dns`, 5353
@@ -282,6 +282,81 @@ static FIELDS: &[FieldDef] = &[
         name: "sll.ltype",
         ty: FieldType::Uint(16),
         source: Source::Direct("sll.ltype"),
+    },
+    FieldDef {
+        name: "null.family",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("null.family"),
+    },
+    FieldDef {
+        name: "null.type",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("null.type"),
+    },
+    FieldDef {
+        name: "ppp.address",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ppp.address"),
+    },
+    FieldDef {
+        name: "ppp.control",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ppp.control"),
+    },
+    FieldDef {
+        name: "ppp.protocol",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ppp.protocol"),
+    },
+    FieldDef {
+        name: "radiotap.version",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("radiotap.version"),
+    },
+    FieldDef {
+        name: "radiotap.length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("radiotap.length"),
+    },
+    FieldDef {
+        name: "radiotap.flags",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("radiotap.flags"),
+    },
+    FieldDef {
+        name: "wlan.fc.type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("wlan.fc.type"),
+    },
+    FieldDef {
+        name: "wlan.fc.subtype",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("wlan.fc.subtype"),
+    },
+    FieldDef {
+        name: "wlan.ra",
+        ty: FieldType::Mac,
+        source: Source::Direct("wlan.ra"),
+    },
+    FieldDef {
+        name: "wlan.ta",
+        ty: FieldType::Mac,
+        source: Source::Direct("wlan.ta"),
+    },
+    FieldDef {
+        name: "wlan.da",
+        ty: FieldType::Mac,
+        source: Source::Direct("wlan.da"),
+    },
+    FieldDef {
+        name: "wlan.sa",
+        ty: FieldType::Mac,
+        source: Source::Direct("wlan.sa"),
+    },
+    FieldDef {
+        name: "wlan.bssid",
+        ty: FieldType::Mac,
+        source: Source::Direct("wlan.bssid"),
     },
     FieldDef {
         name: "arp.opcode",
