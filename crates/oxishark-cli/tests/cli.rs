@@ -553,3 +553,29 @@ fn filtered_hex_time() {
         assert_eq!(run_as("4.4", &args, &sample_pcap()).0, Some(1));
     }
 }
+
+#[test]
+fn udp_decode_as_dns() {
+    let mut capture = include_bytes!("../../../corpus/loopback/dns_loopback.pcap").to_vec();
+    // Make the first query compete with the built-in mDNS registration.
+    capture
+        .get_mut(74..78)
+        .expect("UDP ports")
+        .copy_from_slice(&[0xea, 0x60, 0x14, 0xe9]);
+    let args = ["-r-", "-c1", "-Tfields", "-edns.id", "-Ydns"];
+    let (status, out, _) = run(&args, &capture);
+    assert_eq!(status, Some(0));
+    assert_eq!(out, "");
+    let mut opts = args.to_vec();
+    opts.extend(["-d", "udp.port==60000,dns"]);
+    let (status, out, err) = run(&opts, &capture);
+    assert_eq!(status, Some(0), "{err}");
+    assert_eq!(out, "0xbeef\n");
+    opts.push("-dudp.port==54,dns");
+    assert_eq!(run(&opts, &capture).0, Some(2));
+    for (arg, code) in [("-dudp.port==65536,dns", 1), ("-dtcp.port==53,dns", 2)] {
+        let mut invalid = args.to_vec();
+        invalid.push(arg);
+        assert_eq!(run(&invalid, &capture).0, Some(code));
+    }
+}

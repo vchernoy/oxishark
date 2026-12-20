@@ -20,7 +20,7 @@ use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>... [-E header=y|n] [-E separator=<c>]\n\
-       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-n] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
+       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns] [-n] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        oxishark -G fields|protocols|ftypes\n\
        oxishark -r <pcap|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap] -w <new-file|-> [ -P -T fields -e <field> ]\n\
        oxishark -r <ethernet.pcap> -T jsonraw -j frame [-Y <filter>]\n\
@@ -306,6 +306,7 @@ fn stream(
     let mut printed = false;
     let use_flows = display_filter.is_some() || needs_flows(o);
     let plan = field_plan(format, use_flows, &selectors);
+    let taps = !tables.is_empty();
     let limit = o.count.map_or(u64::MAX, u64::from);
     let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
     let mut row = Vec::new();
@@ -326,7 +327,7 @@ fn stream(
                 }
                 // Every frame goes through the conversation table, shown or not, unless nothing
                 // asked for can depend on it.
-                plan.extract(&fr, compat, &mut dissected, !tables.is_empty());
+                plan.extract_with_dns_port(&fr, compat, &mut dissected, taps, o.dns_port);
                 if use_flows {
                     if let Some(note) = flows.annotate(&fr, &dissected) {
                         note.apply(&mut dissected);

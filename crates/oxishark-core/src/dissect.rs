@@ -139,7 +139,24 @@ impl FieldPlan {
         fields: &mut Fields,
         collect_stats: bool,
     ) {
+        self.extract_with_dns_port(frame, compat, fields, collect_stats, None);
+    }
+
+    /// Extract fields with an optional UDP Decode As override for DNS.
+    /// Applies to either endpoint, before static assignments and heuristics.
+    pub fn extract_with_dns_port(
+        self,
+        frame: &Frame<'_>,
+        compat: Compat,
+        fields: &mut Fields,
+        collect_stats: bool,
+        dns_port: Option<u16>,
+    ) {
         prepare(fields, compat, collect_stats);
+        fields.10 = dns_port.map(|port| DnsBinding {
+            port,
+            matched: false,
+        });
         if !collect_stats {
             fields.8 = self;
         }
@@ -166,7 +183,15 @@ pub struct Fields(
     pub(crate) crate::http::Switch,
     FieldPlan,
     HeaderPresence,
+    /// Per-dissection UDP port override, reset by prepare.
+    Option<DnsBinding>,
 );
+
+#[derive(Debug, Clone)]
+struct DnsBinding {
+    port: u16,
+    matched: bool,
+}
 
 /// Protocols which can match a bare filter without any output fields.
 #[derive(Debug, Clone, Default)]
@@ -210,6 +235,12 @@ pub(crate) struct Taps {
 }
 
 impl Fields {
+    /// Whether an explicit UDP port binding selected ordinary DNS.
+    #[must_use]
+    pub fn forced_dns(&self) -> bool {
+        self.10.as_ref().is_some_and(|binding| binding.matched)
+    }
+
     /// Additional protocol matches when a header produces no named fields.
     #[must_use]
     pub fn fieldless_protocol(&self, name: &str) -> bool {
@@ -256,6 +287,7 @@ impl Fields {
             crate::http::Switch::default(),
             FieldPlan::default(),
             HeaderPresence::default(),
+            None,
         )
     }
     pub(crate) fn segment(&self) -> Option<&TcpSeg> {
@@ -1368,6 +1400,13 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
 /// higher one, then the heuristics. A port owned by some other dissector ends the search
 /// (that dissector is not implemented here, so nothing is added).
 fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f: &mut Fields) {
+    if let Some(binding) =
+        f.10.as_mut()
+            .filter(|rule| rule.port == src || rule.port == dst)
+    {
+        binding.matched = true;
+        return crate::dns::dissect(payload, false, f);
+    }
     let response = byte(payload, 2).is_some_and(|b| b & 0x80 != 0);
     let mut order = [(src, false), (dst, true)];
     if dst < src {
