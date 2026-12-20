@@ -140,6 +140,7 @@ pub(crate) struct TapUdp {
 /// A dissector queues its packet only once it got past the header checks that can throw.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Taps {
+    disabled: bool,
     /// Source and destination of every IP header (IPv4 or IPv6, by address length) that reached its
     /// tap, the ones quoted in ICMP errors included, in dissection order.
     pub(crate) ip: Vec<TapIp>,
@@ -191,6 +192,9 @@ impl Fields {
     }
     /// The IP header just dissected reached its tap.
     fn tap_ip(&mut self, error: bool) {
+        if self.5.disabled {
+            return;
+        }
         if let Some((src, dst)) = self.3 {
             self.5.ip.push(TapIp { src, dst, error });
         }
@@ -327,6 +331,25 @@ pub fn dissect(frame: &Frame<'_>) -> Fields {
 #[must_use]
 pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
     let mut f = Fields::scratch(compat);
+    fill(frame, &mut f);
+    f
+}
+
+/// Dissect into a reusable output buffer. Enable taps when passing the result
+/// to statistics tables. All previous packet state is discarded.
+pub fn dissect_into(frame: &Frame<'_>, compat: Compat, fields: &mut Fields, collect_stats: bool) {
+    let mut next = Fields::scratch(compat);
+    std::mem::swap(&mut next.0, &mut fields.0);
+    std::mem::swap(&mut next.5, &mut fields.5);
+    next.0.clear();
+    next.5.ip.clear();
+    next.5.udp.clear();
+    next.5.disabled = !collect_stats;
+    *fields = next;
+    fill(frame, fields);
+}
+
+fn fill(frame: &Frame<'_>, f: &mut Fields) {
     f.set("frame.len", frame.orig_len);
     f.set("frame.cap_len", frame.data.len());
     f.set(
@@ -335,11 +358,11 @@ pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
     );
     let rem = frame.orig_len as usize;
     match frame.linktype {
-        0 | 108 => loopback(frame.data, rem, frame.linktype == 108, &mut f),
-        1 => ethernet(frame.data, rem, &mut f),
-        127 => radiotap(frame.data, rem, &mut f),
-        9 => ppp(frame.data, rem, &mut f),
-        113 | 276 => cooked(frame.data, rem, frame.linktype == 276, &mut f),
+        0 | 108 => loopback(frame.data, rem, frame.linktype == 108, f),
+        1 => ethernet(frame.data, rem, f),
+        127 => radiotap(frame.data, rem, f),
+        9 => ppp(frame.data, rem, f),
+        113 | 276 => cooked(frame.data, rem, frame.linktype == 276, f),
         // DLT_RAW (12 and 14 on different BSDs) and LINKTYPE_RAW: the version nibble picks the
         // dissector, any other version (and an empty frame) gives no fields beyond `frame.*`.
         // tshark's raw dissector also ignores a frame with fewer than 8 captured bytes.
@@ -349,15 +372,15 @@ pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
             .map(|b| b >> 4)
             .filter(|_| frame.data.len() >= 8)
         {
-            Some(4) => ipv4(frame.data, rem, false, &mut f),
-            Some(6) => ipv6(frame.data, rem, false, &mut f),
+            Some(4) => ipv4(frame.data, rem, false, f),
+            Some(6) => ipv6(frame.data, rem, false, f),
             _ => {}
         },
         // LINKTYPE_IPV4: always the IPv4 dissector, which hands version 6 over to IPv6 (tshark
         // 4.6 repeats `ip.version` then, as for Ethernet; 4.2.2 does not: not in the corpus).
-        228 => ipv4(frame.data, rem, false, &mut f),
+        228 => ipv4(frame.data, rem, false, f),
         // LINKTYPE_IPV6: always the IPv6 dissector, whatever the version nibble says.
-        229 => ipv6(frame.data, rem, false, &mut f),
+        229 => ipv6(frame.data, rem, false, f),
         _ => {}
     }
     // The payload's position in the frame, from where its slice lies in memory.
@@ -368,7 +391,6 @@ pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
             sg.app = false;
         }
     }
-    f
 }
 
 /// `rem` = bytes remaining according to the *reported* frame length (may exceed `d.len()`
@@ -1110,7 +1132,7 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
         f.set("udp.checksum", format!("0x{v:04x}"));
     }
     let Some((src, dst)) = ports else { return };
-    if length.is_some() && be16(d, 6).is_some() {
+    if !f.5.disabled && length.is_some() && be16(d, 6).is_some() {
         if let Some((a, b)) = f.3 {
             f.5.udp.push(TapUdp {
                 src: a,
@@ -1501,5 +1523,43 @@ mod address_tests {
                 format!("00:01:{octet:02x}:0a:10:ff")
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod reuse_tests {
+    use super::{Compat, Fields, Frame, dissect_as, dissect_into};
+
+    #[test]
+    fn reuse_clears_fields_and_taps_between_packets() {
+        let packet = Frame {
+            number: 1,
+            ts_sec: 0,
+            ts_nsec: 0,
+            linktype: 101,
+            orig_len: 28,
+            data: &[
+                0x45, 0, 0, 28, 0, 0, 0, 0, 64, 17, 0, 0, 192, 0, 2, 1, 192, 0, 2, 2, 0, 1, 0, 2,
+                0, 8, 0, 0,
+            ],
+        };
+        let mut fields = Fields::default();
+        let reference = dissect_as(&packet, Compat::V46);
+        for enabled in [true, false, true] {
+            dissect_into(&packet, Compat::V46, &mut fields, enabled);
+            assert_eq!(fields.0, reference.0);
+            assert_eq!(fields.5.ip.len(), usize::from(enabled));
+            assert_eq!(fields.5.udp.len(), usize::from(enabled));
+        }
+        let capacity = fields.0.capacity();
+        let empty = Frame {
+            data: &[],
+            orig_len: 0,
+            ..packet
+        };
+        dissect_into(&empty, Compat::V42, &mut fields, true);
+        assert_eq!(fields.0, dissect_as(&empty, Compat::V42).0);
+        assert_eq!(fields.0.capacity(), capacity);
+        assert!(fields.5.ip.is_empty() && fields.5.udp.is_empty());
     }
 }

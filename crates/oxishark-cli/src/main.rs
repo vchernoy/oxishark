@@ -219,6 +219,7 @@ fn run(o: &Options) -> ExitCode {
         result = sink(out.write_all(&row));
     }
     // With -c the reader stops before it would reach the damaged part.
+    let mut dissected = oxishark_core::Fields::default();
     let mut seen = 0u64;
     while seen < limit && matches!(result, Sink::Ok) {
         match reader.next_frame() {
@@ -226,11 +227,17 @@ fn run(o: &Options) -> ExitCode {
                 seen += 1;
                 // Every frame goes through the conversation table, shown or not, unless nothing
                 // asked for can depend on it.
-                let dissected = if use_flows {
-                    flows.dissect(&fr, compat)
-                } else {
-                    oxishark_core::dissect::dissect_as(&fr, compat)
-                };
+                oxishark_core::dissect::dissect_into(
+                    &fr,
+                    compat,
+                    &mut dissected,
+                    !tables.is_empty(),
+                );
+                if use_flows {
+                    if let Some(note) = flows.annotate(&fr, &dissected) {
+                        note.apply(&mut dissected);
+                    }
+                }
                 for (table, f) in &mut tables {
                     table.frame(&fr);
                     if filter::passes(&fr, f.as_ref(), &dissected) {
@@ -242,15 +249,8 @@ fn run(o: &Options) -> ExitCode {
                     if format == Some("fields") {
                         output::push_row(&mut row, &fr, &dissected, o, compat, &selectors);
                     } else {
-                        json::packet(
-                            &mut row,
-                            &fr,
-                            &dissected.into_structured(),
-                            o,
-                            compat,
-                            &selectors,
-                            printed,
-                        );
+                        dissected = dissected.into_structured();
+                        json::packet(&mut row, &fr, &dissected, o, compat, &selectors, printed);
                     }
                     printed = true;
                     result = sink(out.write_all(&row));
