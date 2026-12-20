@@ -98,6 +98,55 @@ impl Compat {
     }
 }
 
+/// A formatting hint for independent, single-frame field extraction.
+/// A collision only keeps an extra field. Callers must still select by name.
+/// The default keeps everything.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FieldPlan {
+    skip: u128,
+}
+
+impl FieldPlan {
+    /// Compile once for all frames of a capture. Keep the response code used
+    /// internally to detect HTTP protocol switching.
+    #[must_use]
+    pub fn new<'a>(names: impl Iterator<Item = &'a str>) -> Self {
+        let keep = names.fold(Self::bit("http.response.code"), |bits, name| {
+            bits | Self::bit(name)
+        });
+        Self { skip: !keep }
+    }
+
+    #[inline]
+    fn bit(name: &str) -> u128 {
+        let hash = name
+            .bytes()
+            .fold(0u8, |h, b| h.wrapping_mul(31).wrapping_add(b));
+        1u128 << (hash & 127)
+    }
+
+    #[inline]
+    fn wants(self, name: &str) -> bool {
+        self.skip == 0 || self.skip & Self::bit(name) == 0
+    }
+
+    /// Extract only for plain named columns. Layer selectors, filters,
+    /// conversation analysis and taps require complete dissection.
+    pub fn extract(
+        self,
+        frame: &Frame<'_>,
+        compat: Compat,
+        fields: &mut Fields,
+        collect_stats: bool,
+    ) {
+        prepare(fields, compat, collect_stats);
+        if !collect_stats {
+            fields.8 = self;
+        }
+        fill(frame, fields);
+    }
+}
+
 /// Ordered (name, value) pairs for one frame, plus the tshark release being imitated.
 #[derive(Debug, Default, Clone)]
 pub struct Fields(
@@ -115,6 +164,7 @@ pub struct Fields(
     pub(crate) Vec<(&'static str, usize, String)>,
     /// Whether the HTTP in this payload hands the conversation to another protocol.
     pub(crate) crate::http::Switch,
+    FieldPlan,
 );
 
 /// A packet queued for the IP taps. `error`: it is the copy quoted in an ICMP error, which the
@@ -182,6 +232,7 @@ impl Fields {
             Taps::default(),
             Vec::new(),
             crate::http::Switch::default(),
+            FieldPlan::default(),
         )
     }
     pub(crate) fn segment(&self) -> Option<&TcpSeg> {
@@ -201,7 +252,14 @@ impl Fields {
     }
     #[allow(clippy::needless_pass_by_value)] // callers pass plain integers
     pub(crate) fn set(&mut self, name: &'static str, value: impl ToString) {
-        self.0.push((name, value.to_string()));
+        if self.8.wants(name) {
+            self.0.push((name, value.to_string()));
+        }
+    }
+    fn set_text(&mut self, name: &'static str, render: impl FnOnce() -> String) {
+        if self.8.wants(name) {
+            self.0.push((name, render()));
+        }
     }
     /// First value recorded under `name`, if any.
     #[must_use]
@@ -338,6 +396,10 @@ pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
 /// Dissect into a reusable output buffer. Enable taps when passing the result
 /// to statistics tables. All previous packet state is discarded.
 pub fn dissect_into(frame: &Frame<'_>, compat: Compat, fields: &mut Fields, collect_stats: bool) {
+    FieldPlan::default().extract(frame, compat, fields, collect_stats);
+}
+
+fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     let mut next = Fields::scratch(compat);
     std::mem::swap(&mut next.0, &mut fields.0);
     std::mem::swap(&mut next.5, &mut fields.5);
@@ -346,7 +408,6 @@ pub fn dissect_into(frame: &Frame<'_>, compat: Compat, fields: &mut Fields, coll
     next.5.udp.clear();
     next.5.disabled = !collect_stats;
     *fields = next;
-    fill(frame, fields);
 }
 
 fn fill(frame: &Frame<'_>, f: &mut Fields) {
@@ -354,7 +415,7 @@ fn fill(frame: &Frame<'_>, f: &mut Fields) {
     f.set("frame.cap_len", frame.data.len());
     f.set(
         "frame.time_epoch",
-        format!("{}.{:09}", frame.ts_sec, frame.ts_nsec),
+        format_args!("{}.{:09}", frame.ts_sec, frame.ts_nsec),
     );
     let rem = frame.orig_len as usize;
     match frame.linktype {
@@ -400,12 +461,12 @@ fn ethernet(d: &[u8], rem: usize, f: &mut Fields) {
     let (Some(dst), Some(src), Some(t)) = (slice(d, 0, 6), slice(d, 6, 6), be16(d, 12)) else {
         return;
     };
-    f.set("eth.dst", mac(dst));
-    f.set("eth.src", mac(src));
+    f.set_text("eth.dst", || mac(dst));
+    f.set_text("eth.src", || mac(src));
     if t < 1536 {
         return; // 802.3 length field: LLC, not handled
     }
-    f.set("eth.type", format!("0x{t:04x}")); // outer type, as tshark reports it
+    f.set_text("eth.type", || format!("0x{t:04x}")); // outer type, as tshark reports it
     eth_payload(d, rem, t, 14, f);
 }
 
@@ -440,7 +501,7 @@ fn radiotap(data: &[u8], rem: usize, f: &mut Fields) {
         let Some(bits) = byte(header, offset) else {
             return;
         };
-        f.set("radiotap.flags", format!("0x{bits:02x}"));
+        f.set_text("radiotap.flags", || format!("0x{bits:02x}"));
         bits
     } else {
         0
@@ -469,17 +530,17 @@ fn wlan(data: &[u8], rem: usize, padded: bool, f: &mut Fields) {
     let Some(receiver) = slice(data, 4, 6) else {
         return;
     };
-    f.set("wlan.ra", mac(receiver));
+    f.set_text("wlan.ra", || mac(receiver));
     let Some(sender) = slice(data, 10, 6) else {
         return;
     };
     if kind == 1 {
         if matches!(subtype,2..=5|8..=11|15) {
-            f.set("wlan.ta", mac(sender));
+            f.set_text("wlan.ta", || mac(sender));
         }
         match subtype {
-            10 => f.set("wlan.bssid", mac(receiver)),
-            14 => f.set("wlan.bssid", mac(sender)),
+            10 => f.set_text("wlan.bssid", || mac(receiver)),
+            14 => f.set_text("wlan.bssid", || mac(sender)),
             _ => {}
         }
         return;
@@ -506,11 +567,11 @@ fn wlan(data: &[u8], rem: usize, padded: bool, f: &mut Fields) {
             (third, fourth, None)
         }
     };
-    f.set("wlan.ta", mac(sender));
-    f.set("wlan.da", mac(dst));
-    f.set("wlan.sa", mac(src));
+    f.set_text("wlan.ta", || mac(sender));
+    f.set_text("wlan.da", || mac(dst));
+    f.set_text("wlan.sa", || mac(src));
     if let Some(bssid) = bss {
-        f.set("wlan.bssid", mac(bssid));
+        f.set_text("wlan.bssid", || mac(bssid));
     }
     // Do not treat protected, null data, later fragments or aggregates as SNAP.
     if kind != 2
@@ -548,7 +609,7 @@ fn loopback(data: &[u8], rem: usize, network_order: bool, f: &mut Fields) {
         }
         if family > 1500 {
             let kind = u16::try_from(family & 0xffff).unwrap_or_default();
-            f.set("null.type", format!("0x{kind:04x}"));
+            f.set_text("null.type", || format!("0x{kind:04x}"));
             eth_payload(data, rem, kind, 4, f);
             return;
         }
@@ -572,7 +633,7 @@ fn ppp(data: &[u8], rem: usize, f: &mut Fields) {
     if data.first() == Some(&0xff) {
         f.set("ppp.address", "0xff");
         let Some(control) = byte(data, 1) else { return };
-        f.set("ppp.control", format!("0x{control:02x}"));
+        f.set_text("ppp.control", || format!("0x{control:02x}"));
         offset = 2;
     }
     let Some(first) = byte(data, offset) else {
@@ -588,7 +649,7 @@ fn ppp(data: &[u8], rem: usize, f: &mut Fields) {
         offset += 2;
         kind
     };
-    f.set("ppp.protocol", format!("0x{kind:04x}"));
+    f.set_text("ppp.protocol", || format!("0x{kind:04x}"));
     let Some(payload) = data.get(offset..) else {
         return;
     };
@@ -629,12 +690,12 @@ fn cooked(data: &[u8], rem: usize, v2: bool, f: &mut Fields) {
     match len {
         4 => {
             if let Some(ip) = slice(data, addr, 4) {
-                f.set("sll.src.ipv4", ipv4_addr(ip));
+                f.set_text("sll.src.ipv4", || ipv4_addr(ip));
             }
         }
         6 => {
             if let Some(eth) = slice(data, addr, 6) {
-                f.set("sll.src.eth", mac(eth));
+                f.set_text("sll.src.eth", || mac(eth));
             }
         }
         _ => {}
@@ -655,7 +716,7 @@ fn cooked_protocol(kind: u16, f: &mut Fields) {
         } else {
             "sll.ltype"
         },
-        format!("0x{kind:04x}"),
+        format_args!("0x{kind:04x}"),
     );
 }
 
@@ -689,16 +750,16 @@ fn arp(d: &[u8], f: &mut Fields) {
         }
         if be16(d, 0) == Some(1) && hln == 6 {
             if let Some(m) = slice(d, 8, 6) {
-                f.set("arp.src.hw_mac", mac(m));
+                f.set_text("arp.src.hw_mac", || mac(m));
             }
         }
         if be16(d, 2) == Some(0x0800) && pln == 4 {
             let base = 8 + 2 * hln as usize - hln as usize; // after sender hw address
             if let Some(a) = slice(d, base, 4) {
-                f.set("arp.src.proto_ipv4", ipv4_addr(a));
+                f.set_text("arp.src.proto_ipv4", || ipv4_addr(a));
             }
             if let Some(a) = slice(d, base + 4 + hln as usize, 4) {
-                f.set("arp.dst.proto_ipv4", ipv4_addr(a));
+                f.set_text("arp.dst.proto_ipv4", || ipv4_addr(a));
             }
         }
     }
@@ -712,7 +773,7 @@ fn arp(d: &[u8], f: &mut Fields) {
 /// last address as another `ip.dst`.
 /// A read past the captured bytes (or an option dissector given too few bytes) throws: what was added
 /// so far stays, nothing above IP is dissected (the second value is true).
-fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<String>, bool, usize) {
+fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, bool, usize) {
     // First pass: find the first loose/strict source route and check its pointer.
     let mut route = None;
     let mut pos = 20usize;
@@ -754,7 +815,7 @@ fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<String>, bool, usize) {
     };
     let mut out = Vec::new();
     if route.is_none() {
-        out.push(ipv4_addr(addr));
+        out.push(addr);
     }
     if hl <= 20 {
         return (out, false, at);
@@ -806,7 +867,7 @@ fn option_past_end(d: &[u8], hl: usize) -> bool {
 
 /// Second walk over the options: each route option with a valid pointer adds its last address.
 /// Returns false when tshark throws on the way.
-fn route_options(d: &[u8], hl: usize, out: &mut Vec<String>) -> bool {
+fn route_options<'a>(d: &'a [u8], hl: usize, out: &mut Vec<&'a [u8]>) -> bool {
     let (mut pos, mut length) = (20usize, hl - 20);
     while length > 0 {
         let Some(opt) = byte(d, pos) else {
@@ -840,7 +901,7 @@ fn route_options(d: &[u8], hl: usize, out: &mut Vec<String>) -> bool {
                         // (none if the length is not 3 + 4n, or the pointer is past the option).
                         if ptr <= optlen && (optlen - 3) % 4 == 0 && optlen >= 7 {
                             match slice(d, pos + optlen - 4, 4) {
-                                Some(a) => out.push(ipv4_addr(a)),
+                                Some(a) => out.push(a),
                                 None => return false,
                             }
                         }
@@ -910,11 +971,11 @@ fn ipv4(d: &[u8], rem: usize, quoted: bool, f: &mut Fields) {
         }
     }
     if let Some(v) = be16(d, 4) {
-        f.set("ip.id", format!("0x{v:04x}"));
+        f.set_text("ip.id", || format!("0x{v:04x}"));
     }
     let word = be16(d, 6); // flags and fragment offset are one 16-bit field
     if let Some(v) = word {
-        f.set("ip.flags", format!("0x{:02x}", v >> 13));
+        f.set_text("ip.flags", || format!("0x{:02x}", v >> 13));
     }
     let frag = word.map(|v| v & 0x1fff);
     if let Some(v) = frag {
@@ -929,17 +990,17 @@ fn ipv4(d: &[u8], rem: usize, quoted: bool, f: &mut Fields) {
         f.set("ip.proto", v);
     }
     if let Some(v) = be16(d, 10) {
-        f.set("ip.checksum", format!("0x{v:04x}"));
+        f.set_text("ip.checksum", || format!("0x{v:04x}"));
     }
     if let Some(a) = slice(d, 12, 4) {
-        f.set("ip.src", ipv4_addr(a));
+        f.set_text("ip.src", || ipv4_addr(a));
     }
     let (dsts, threw, dst_at) = ipv4_dst(d, hl, f.compat());
     // With a source route the destination, as far as TCP, UDP and the statistics go, is the last
     // address of the route.
     f.set_addrs(slice(d, 12, 4), slice(d, dst_at, 4));
     for a in dsts {
-        f.set("ip.dst", a);
+        f.set_text("ip.dst", || ipv4_addr(a));
     }
     if threw {
         return; // an exception in the options: nothing above IP is dissected
@@ -1006,10 +1067,10 @@ fn ipv6(d: &[u8], rem: usize, quoted: bool, f: &mut Fields) {
         f.set("ipv6.hlim", v);
     }
     if let Some(a) = slice(d, 8, 16) {
-        f.set("ipv6.src", ipv6_addr(a));
+        f.set_text("ipv6.src", || ipv6_addr(a));
     }
     if let Some(a) = slice(d, 24, 16) {
-        f.set("ipv6.dst", ipv6_addr(a));
+        f.set_text("ipv6.dst", || ipv6_addr(a));
     }
     f.set_addrs(slice(d, 8, 16), slice(d, 24, 16));
     let (Some(plen), Some(mut nh)) = (plen, nxt) else {
@@ -1133,7 +1194,7 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
         return;
     }
     if let Some(v) = be16(d, 6) {
-        f.set("udp.checksum", format!("0x{v:04x}"));
+        f.set_text("udp.checksum", || format!("0x{v:04x}"));
     }
     let Some((src, dst)) = ports else { return };
     if !f.5.disabled && length.is_some() && be16(d, 6).is_some() {
@@ -1446,13 +1507,13 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         f.set("tcp.hdr_len", h);
     }
     if let Some(v) = be16(d, 12) {
-        f.set("tcp.flags", format!("0x{:04x}", v & 0x0fff));
+        f.set_text("tcp.flags", || format!("0x{:04x}", v & 0x0fff));
     }
     if let Some(v) = be16(d, 14) {
         f.set("tcp.window_size_value", v);
     }
     if let Some(v) = be16(d, 16) {
-        f.set("tcp.checksum", format!("0x{v:04x}"));
+        f.set_text("tcp.checksum", || format!("0x{v:04x}"));
     }
     if let Some(v) = be16(d, 18) {
         f.set("tcp.urgent_pointer", v);
