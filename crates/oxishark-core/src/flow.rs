@@ -215,6 +215,9 @@ pub struct TcpSeg {
     pub(crate) app: bool,
     /// The payload looks like HTTP to tshark (a port it owns, or its heuristic).
     pub(crate) http_candidate: bool,
+    /// The HTTP in the payload handed the conversation to another protocol (HTTP/2 or an
+    /// upgrade the HTTP dissector does not follow).
+    pub(crate) http_switch: bool,
     /// The capture ends before the end of the payload (snaplen).
     pub(crate) cut: bool,
     /// Where the payload lies: while dissecting its address, afterwards its offset in the frame.
@@ -341,6 +344,9 @@ struct Conv {
     heads: crate::reasm::Heads,
     /// tshark's heuristic took the conversation for HTTP: every segment of it goes to HTTP.
     http_bound: bool,
+    /// The HTTP dissector handed the conversation to HTTP/2 or an upgraded protocol: no more
+    /// HTTP fields in it.
+    http_upgraded: bool,
     handshake_rtt: Ns,
     last_syn_ts: Ns,
     /// The frame that last touched the conversation (for eviction).
@@ -447,6 +453,9 @@ pub struct Annotation {
     /// bytes are replaced by the ones of the messages that end in it.
     strip_http: bool,
     reasm: Option<Box<ReasmNote>>,
+    /// The conversation was taken for HTTP by an earlier segment (no reassembly): the HTTP fields
+    /// of a segment that does not look like HTTP by itself.
+    bound_http: Vec<(&'static str, String)>,
 }
 
 /// What the reassembly adds to the frame that ends a message.
@@ -516,6 +525,9 @@ impl Annotation {
         f.0.splice(at..at, out);
         if let Some(r) = self.reasm.as_ref().filter(|_| !self.drop_payload) {
             f.0.extend(r.http.iter().cloned());
+        }
+        if !self.drop_payload {
+            f.0.extend(self.bound_http.iter().cloned());
         }
     }
 
@@ -844,30 +856,7 @@ impl Flows {
         }
         conv.last_frame = frame;
         let mut ann = conv.segment(seg, dir, frame, ts, prefs, ta, fresh);
-        if let Some(payload) = payload.filter(|_| prefs.desegment) {
-            let input = crate::reasm::Input {
-                frame,
-                seq: seg.seq,
-                fin: flags & FIN != 0,
-                payload,
-                candidate: seg.http_candidate || conv.http_bound,
-                flagged: ann.drop_payload,
-            };
-            let mut heads = conv.heads;
-            let (fwd, _) = conv.pair(dir);
-            let o = crate::reasm::feed(&mut fwd.reasm, &input, seg.compat, &mut heads);
-            conv.heads = heads;
-            conv.http_bound |= seg.http_candidate;
-            if o.touched {
-                ann.strip_http = true;
-                if !o.tcp.is_empty() || !o.http.is_empty() {
-                    ann.reasm = Some(Box::new(ReasmNote {
-                        tcp: o.tcp,
-                        http: o.http,
-                    }));
-                }
-            }
-        }
+        conv.http(seg, dir, (frame, payload), prefs.desegment, &mut ann);
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let after_reasm = conv.reasm_size();
         self.segments = (self.segments + after).saturating_sub(before);
@@ -883,6 +872,62 @@ impl Flows {
 }
 
 impl Conv {
+    /// What the conversation's HTTP state adds to a segment: the reassembly (`desegment`), the
+    /// HTTP fields of a segment the heuristic would not take once it has bound the conversation,
+    /// and the end of HTTP after an upgrade.
+    fn http(
+        &mut self,
+        seg: &TcpSeg,
+        dir: usize,
+        (frame, payload): (u32, Option<&[u8]>),
+        desegment: bool,
+        ann: &mut Annotation,
+    ) {
+        let upgraded = self.http_upgraded;
+        if upgraded {
+            ann.strip_http = true;
+        }
+        self.http_upgraded |= seg.http_switch;
+        if let Some(payload) = payload.filter(|_| desegment && !upgraded) {
+            let input = crate::reasm::Input {
+                frame,
+                seq: seg.seq,
+                fin: seg.flags & FIN != 0,
+                payload,
+                candidate: seg.http_candidate || self.http_bound,
+                flagged: ann.drop_payload,
+            };
+            let mut heads = self.heads;
+            let (fwd, _) = self.pair(dir);
+            let o = crate::reasm::feed(&mut fwd.reasm, &input, seg.compat, &mut heads);
+            self.heads = heads;
+            // A segment that does not look like HTTP by itself, in a conversation the heuristic
+            // bound to HTTP: the plain dissection saw no message in it, the reassembly did.
+            let found_in_bound = !seg.http_candidate && !o.http.is_empty();
+            self.http_bound |= seg.http_candidate;
+            if o.touched || found_in_bound {
+                ann.strip_http = true;
+                if !o.tcp.is_empty() || !o.http.is_empty() {
+                    ann.reasm = Some(Box::new(ReasmNote {
+                        tcp: o.tcp,
+                        http: o.http,
+                    }));
+                }
+            }
+        }
+        if !desegment && !upgraded {
+            // tshark's heuristic bound the conversation to HTTP: from then on every segment goes
+            // to HTTP, whether or not its own first line looks like a message.
+            if let Some(payload) = payload.filter(|_| self.http_bound && !seg.http_candidate) {
+                let mut scratch = crate::dissect::Fields::scratch(seg.compat);
+                crate::http::dissect(payload, false, false, &mut scratch);
+                self.http_upgraded |= scratch.7.switched;
+                ann.bound_http = scratch.0;
+            }
+            self.http_bound |= seg.http_candidate;
+        }
+    }
+
     fn new(stream: u32, compat: Compat) -> Self {
         Self {
             stream,
@@ -890,6 +935,7 @@ impl Conv {
             completeness: 0,
             heads: crate::reasm::Heads::default(),
             http_bound: false,
+            http_upgraded: false,
             handshake_rtt: 0,
             last_syn_ts: 0,
             last_frame: 0,
@@ -992,6 +1038,7 @@ impl Conv {
             initial_rtt: 0,
             strip_http: false,
             reasm: None,
+            bound_http: Vec::new(),
         };
         if s.bogus_header {
             return out;
