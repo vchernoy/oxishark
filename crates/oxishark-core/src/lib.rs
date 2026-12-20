@@ -10,6 +10,7 @@ pub mod flow;
 mod http;
 mod ports;
 mod reasm;
+pub mod stats;
 pub mod table;
 
 pub use capture::{

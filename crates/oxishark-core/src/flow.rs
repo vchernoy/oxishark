@@ -152,6 +152,26 @@ impl Addr {
             b,
         })
     }
+
+    /// The address in the text form tshark prints (dotted quad, or RFC 5952 for IPv6).
+    #[must_use]
+    pub fn text(&self) -> String {
+        let b = self.b.get(..usize::from(self.len)).unwrap_or_default();
+        if self.len == 4 {
+            b.iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(".")
+        } else {
+            crate::dissect::ipv6_addr(b)
+        }
+    }
+
+    /// Whether this is an IPv4 address.
+    #[must_use]
+    pub fn is_v4(&self) -> bool {
+        self.len == 4
+    }
 }
 
 /// What the dissector learned about one TCP segment: the input of [`Flows::annotate`].

@@ -39,6 +39,7 @@ from `tshark -v`), so the agreement is the same on both versions:
 | `corpus/loopback` (real Linux kernel traffic; another 114 frames in the optional `http_big`) | 162 | 100% | 100% | 100% |
 | `corpus/generated` (random, including truncated and corrupted ones, ICMP errors with an embedded packet, DNS, HTTP, raw IP, edge cases `edge_seed1..2`) | 24645 | **100%** | **100%** | **100%** |
 | flags `-r -T fields -e -E -c -n -q` (`make oracle`, `flags`) on the same sets, output compared byte for byte | about 4100 runs | 100% | 100% | 100% |
+| statistics `-z conv,ip\|ipv6\|tcp\|udp` and `-z endpoints,*` (`make oracle`, `stats`; each table byte for byte; [`docs/tshark-behaviour.md`](docs/tshark-behaviour.md)) | 624 tables on `synthetic`, `loopback`, `generated`, `reasm`, `reasm_edge` | 100% | not checked | 99.4% (4 tables, one frame, [#101](../../issues/101)) |
 | display filters `-Y` (`make oracle`, `filters.py`): the set of passing frames, ~230 fixed and seeded random expressions | see `docs/tshark-behaviour.md` | 100% (dissection differences are tracked as issues) | 100% | not checked |
 
 Before this work, `generated` was at 99.99% (4.2.2) and 99.94% (4.6.10), and the report showed IPv6 at 99.8% (on the current corpora it was already
@@ -55,6 +56,7 @@ defects (drafts, nothing sent): [`docs/upstream/`](docs/upstream/).
   per stream, we do not; header line continuation (`\t` at the start of a line), an empty `Host:`, and a body with
   `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of
   `gen_random` this affects a handful of cells.
+- Statistics: only `-z conv,*` and `-z endpoints,*` for IP, IPv6, TCP and UDP so far (`io,stat`, `io,phs`, `expert`, `follow` and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); UDP tables on fragmented datagrams differ because IP defragmentation is not implemented ([#100](../../issues/100)).
 - DNS: record types with their own dissection in tshark (SRV, NAPTR, DNSKEY ...) are checked only for the absence of exceptions
   based on the total length; the ports claimed by other UDP dissectors come from a scan (`tools/oracle/scan_ports.py`), not from
   their code; port 5000 with 4 bytes of data is not modeled.
