@@ -36,6 +36,8 @@ pub(crate) struct Options {
     /// `-r` value; `-` means standard input.
     pub(crate) input: Option<String>,
     pub(crate) hex: Option<crate::hex::Ascii>,
+    pub(crate) hex_time: bool,
+    pub(crate) time_format: Option<crate::hex::Time>,
     pub(crate) packet_separator: Option<String>,
     pub(crate) comments: Vec<String>,
     pub(crate) destination: Option<String>,
@@ -79,6 +81,8 @@ impl Default for Options {
         Self {
             input: None,
             hex: None,
+            hex_time: false,
+            time_format: None,
             packet_separator: None,
             comments: Vec::new(),
             destination: None,
@@ -290,6 +294,16 @@ pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<(), CliError> {
 fn apply(opts: &mut Options, c: char, arg: &str) -> Result<(), CliError> {
     match c {
         'w' => opts.destination = Some(arg.to_string()),
+        't' => {
+            use crate::hex::Time;
+            opts.time_format = Some(match arg {
+                "e" => Time::Epoch,
+                "r" => Time::Relative,
+                "d" => Time::Delta,
+                "dd" => Time::DisplayedDelta,
+                _ => return Err(unsupported("supported -t modes are e, r, d and dd")),
+            });
+        }
         'S' => opts.packet_separator = Some(arg.to_owned()),
         'F' => opts.capture_format = Some(arg.to_string()),
         'r' => opts.input = Some(arg.to_string()),
@@ -485,12 +499,18 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
         }
     }
     check_layers(&opts, unique_keys, layer_filter)?;
-    check_hex(&mut opts)?;
+    check_hex(&mut opts, compat)?;
     check(&opts, compat)?;
     Ok(Command::Run(Box::new(opts)))
 }
 
-fn check_hex(opts: &mut Options) -> Result<(), CliError> {
+fn check_hex(opts: &mut Options, compat: Compat) -> Result<(), CliError> {
+    if opts.hex_time && matches!(compat, Compat::V42 | Compat::V44) {
+        return Err(bad("--hexdump time requires the 4.6 profile"));
+    }
+    if opts.time_format.is_some() && !opts.hex_time {
+        return Err(unsupported("-t currently requires --hexdump time"));
+    }
     if opts.hex.is_some() {
         if opts.destination.is_some()
             || !matches!(opts.format.as_deref(), None | Some("tabs" | "text"))
@@ -509,6 +529,7 @@ fn set_hex(opts: &mut Options, value: &str) -> Result<(), CliError> {
     let mode = opts.hex.get_or_insert_default();
     match value {
         "frames" | "all" => {}
+        "time" => opts.hex_time = true,
         "ascii" => *mode = Ascii::Plain,
         "delimit" => *mode = Ascii::Delimited,
         "noascii" => *mode = Ascii::Hidden,

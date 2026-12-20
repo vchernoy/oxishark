@@ -56,6 +56,9 @@ The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 `oxishark -r input.pcap -Y dns -x` prints the captured bytes and ASCII
 of each matching frame. Use `--hexdump delimit` for ASCII between pipes,
 `--hexdump noascii` for hex only, or `-S "---"` to mark frame boundaries.
+With the 4.6 profile on classic pcap, `--hexdump time` adds a timestamp.
+Use `-t r` (relative, default), `-t e` (epoch), `-t d` (previous input frame)
+or `-t dd` (previous displayed frame). Other time formats remain unsupported.
 Only original frame bytes are available, including unredacted payloads.
 
 ### Inspect raw offsets

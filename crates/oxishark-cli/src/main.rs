@@ -24,7 +24,7 @@ const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>...
        oxishark -G fields|protocols|ftypes\n\
        oxishark -r <pcap|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap] -w <new-file|->\n\
        oxishark -r <ethernet.pcap> -T jsonraw -j frame [-Y <filter>]\n\
-       oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii] [-S <separator>]\n\
+       oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd] [-S <separator>]\n\
        oxishark --completions bash|zsh|fish\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 
@@ -227,6 +227,11 @@ fn prepare_output(
             "jsonraw requires classic Ethernet pcap input",
         ));
     }
+    if o.hex_time && header.is_none() {
+        return Err(std::io::Error::other(
+            "--hexdump time requires classic pcap",
+        ));
+    }
     save::open(o, header)
 }
 
@@ -269,6 +274,8 @@ fn stream(
     mut reader: CaptureReader<Box<dyn Read>>,
     display_filter: Option<&oxishark_filter::Filter>,
 ) -> ExitCode {
+    let mut clock = hex::Clock::default();
+    let nanos = matches!(reader.pcap_header(), Some((_, _, true)));
     let mut capture = match prepare_output(o, reader.pcap_header()) {
         Ok(writer) => writer,
         Err(e) => {
@@ -302,6 +309,9 @@ fn stream(
         match reader.next_frame() {
             Ok(Some(fr)) => {
                 seen += 1;
+                if o.hex_time {
+                    clock.observe(&fr, o.time_format.unwrap_or_default());
+                }
                 // Every frame goes through the conversation table, shown or not, unless nothing
                 // asked for can depend on it.
                 plan.extract(&fr, compat, &mut dissected, !tables.is_empty());
@@ -327,12 +337,7 @@ fn stream(
                     }
                     row.clear();
                     if let Some(mode) = o.hex {
-                        hex::packet(
-                            &mut row,
-                            fr.data,
-                            mode,
-                            o.packet_separator.as_deref().unwrap_or_default(),
-                        );
+                        clock.packet(&mut row, fr.data, mode, o, nanos);
                     } else if format == Some("fields") {
                         output::push_row(&mut row, &fr, &dissected, o, compat, &selectors);
                     } else {
