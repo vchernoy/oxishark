@@ -22,6 +22,7 @@ handed to agents: "bring the divergences for protocol X down to zero".
 cargo build --release
 target/release/oxishark table corpus/synthetic/tcp_http.pcap   # TSV: one column per field
 target/release/oxishark -r corpus/synthetic/tcp_http.pcap -T fields -e frame.number -e ip.src -E header=y   # like tshark
+target/release/oxishark -r corpus/synthetic/tcp_http.pcap -Y 'tcp.port == 80 and ip.src == 10.0.0.0/8' -T fields -e frame.number   # display filter
 make ci                                                         # fmt, clippy, tests, docs, deny, oracle
 ```
 
@@ -38,6 +39,7 @@ from `tshark -v`), so the agreement is the same on both versions:
 | `corpus/loopback` (real Linux kernel traffic; another 114 frames in the optional `http_big`) | 162 | 100% | 100% | 100% |
 | `corpus/generated` (random, including truncated and corrupted ones, ICMP errors with an embedded packet, DNS, HTTP, raw IP, edge cases `edge_seed1..2`) | 24645 | **100%** | **100%** | **100%** |
 | flags `-r -T fields -e -E -c -n -q` (`make oracle`, `flags`) on the same sets, output compared byte for byte | about 4100 runs | 100% | 100% | 100% |
+| display filters `-Y` (`make oracle`, `filters.py`): the set of passing frames, ~230 fixed and seeded random expressions | see `docs/tshark-behaviour.md` | 100% (dissection differences are tracked as issues) | 100% | not checked |
 
 Before this work, `generated` was at 99.99% (4.2.2) and 99.94% (4.6.10), and the report showed IPv6 at 99.8% (on the current corpora it was already
 100%); the oracle used to compare text case-insensitively, and now it is case-sensitive.
@@ -70,10 +72,11 @@ frames it uses more memory (it reads the whole file).
 
 ```
 crates/oxishark-core   library: pcap/pcapng reading, dissectors, TSV output
+crates/oxishark-filter display filter language (`-Y`): parser, field registry, reference evaluator; no dependencies
 crates/oxishark-cli    the `oxishark` binary
 crates/oxishark-wasm   browser wrapper (wasm-bindgen): file bytes -> table JSON
 web/                   static page: parse pcap in the browser, the file never leaves the machine (docs/wasm.md); `web/examples/` - three examples for the buttons on the page (`tools/corpus/gen_examples.py`)
-tools/oracle           comparison with tshark (Python): fields.py, tshark_table.py, compare.py, run_all.py, flags.py (CLI flags)
+tools/oracle           comparison with tshark (Python): fields.py, tshark_table.py, compare.py, run_all.py, flags.py (CLI flags), filters.py (`-Y`)
 tools/corpus           test data generators (scapy, loopback captures)
 corpus/                test pcaps (see corpus/README.md)
 docs/                  notes on tshark behavior

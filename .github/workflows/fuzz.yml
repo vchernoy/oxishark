@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [read_capture, dissect_frame, cli_table]
+        target: [read_capture, dissect_frame, cli_table, filter_parse]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly

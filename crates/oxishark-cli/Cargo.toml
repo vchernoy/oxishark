@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 oxishark-core.workspace = true
+oxishark-filter.workspace = true
 
 [lints]
 workspace = true

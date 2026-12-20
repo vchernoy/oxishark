@@ -11,6 +11,7 @@
    cases to `tools/corpus/gen_edge.py` and the test for the rule to `crates/oxishark-core/tests/tshark_rules.rs`.
    Anything that looks like a defect in tshark itself (reproducible on the newest 4.6.x) is written up as a draft in `docs/upstream/`: nothing
    is sent to the Wireshark tracker.
+4a. A field becomes filterable once it is in the registry `crates/oxishark-filter/src/registry.rs` (name, type, where the value comes from); a test there checks that the name is in `COLUMNS`. Also add expressions using it to `tools/oracle/filters.py`.
 5. Panics are not allowed: access bytes only through `get`, and the robustness test must pass.
 
 ## Fuzzing
@@ -24,7 +25,7 @@ cd fuzz && cargo +nightly fuzz run read_capture -- -dict=dictionary.dict
 ```
 
 Targets: `read_capture` (pcap/pcapng), `dissect_frame` (the first byte selects the linktype, the rest is the frame),
-`cli_table` (parsing a file and TSV output). `make fuzz-seed` copies the initial corpus from `corpus/` into
+`cli_table` (parsing a file and TSV output), `filter_parse` (any text as a display filter: parse and evaluate without panics). `make fuzz-seed` copies the initial corpus from `corpus/` into
 `fuzz/corpus/` (not tracked in git). Nightly run: `.github/workflows/fuzz.yml` (30 minutes per target,
 corpus in `actions/cache`, on failure the artifact `fuzz-crash-<target>`).
 

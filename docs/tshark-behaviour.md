@@ -242,3 +242,37 @@ disagree among themselves and are not worth chasing: `tcp.*` on frames shorter t
 `ip.version`/`ip.hdr_len` in corner cases (4.6.10 against the rest), `http.*` in non-standard requests (only 4.0.17
 dissects them). For flags 4.4.19 behaves like 4.6 (`field#N` name syntax, escaping in `-T fields`), while
 `OXISHARK_COMPAT=4.4` selects the 4.2 profile: about 9% of runs differ from 4.4.19.
+
+## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
+
+Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully
+dissected frame). What expressions mean was fixed by comparing with `tshark -Y` on the corpora.
+
+- **No field, no match, even for `!=`:** `ip.ttl != 64` is false on a frame without `ip.ttl`; `!=` means "the field
+  is present and no value equals". For a field with several values (`ip.addr`, repeats in nested ICMP packets) `==`
+  is "any equals" and `!=` is "all differ". tshark versions may differ on an absent field, so the oracle's random
+  expressions use `!=` only together with a presence check.
+- **A bare field** (`dns.a`) is true if the frame has it; **a bare boolean sub-field** (`tcp.flags.syn`) exists on every
+  TCP frame (`tcp.flags.syn == 1` tests the value); **a bare protocol** (`dns`) is true if the protocol was
+  dissected. We only see fields, so a protocol tshark dissected without producing a field (a cut ARP header, an empty
+  IPv6 frame, a continuation of an HTTP body) is absent for us: issue #43.
+- **DNS-like protocol names:** the fields are always `dns.*`, but the bare name depends on the UDP ports: 53 is `dns`,
+  5353 `mdns`, 5355 `llmnr`; when a datagram has two known ports the lower one wins. `llmnr` has no
+  `dns.flags.recdesired/authoritative/recavail`; `rcode`, `authoritative`, `recavail` exist only in responses
+  (top bit of the flags). HTTP over UDP 1900 is `ssdp`, not `http`.
+- **Sets** need commas (`{80, 443}`; without a comma it is an error, as in 4.0+); ranges `{60..70}`; `ip.src == 10.0.0.0/8` and
+  `ip.src in {a, 10.0.0.0/8}` take subnets, `ip.src == 10.0.0.5/24` compares under the mask.
+- **`matches` is case-insensitive** by default (`(?-i)` turns that off); `contains` is case-sensitive. A bare word for a string
+  field (`http.request.method == GET`) is accepted. `==` with a literal of another type (`ip.ttl == "64"`, `ip.ttl == 64.0`),
+  with a number above the field's maximum (`ip.ttl == 256`) and `contains` on an address are errors (exit code 4).
+- **Exit code:** an invalid `-Y` filter exits **4**; tshark checks it before opening the file. `-c N` counts frames read, not
+  frames that pass (`-c 1 -Y ip` on a file whose first frame is ARP prints nothing).
+- **tshark 4.2.2 crashes:** nested `xor` sometimes kills tshark (SIGSEGV/SIGABRT), so the oracle does not generate it.
+  `frame.time_epoch < 4000000000` gives an empty result on 4.2.2 (not checked on other versions) and is not in the oracle.
+- **tshark 4.6:** `http.request.uri` is also set on response frames (copied from the request), so `-Y http.request.uri` differs; issue #64.
+- **Not supported (exit code 2, "not supported yet"):** arithmetic (`ip.ttl + 1`), slices (`ip.src[0:1]`), functions
+  (`len()`, `lower()`), `not in`, negative numbers, date strings, `contains`/`matches` on a protocol, `any`/`all`. `matches` uses
+  our own matcher (a PCRE subset: classes, groups, `|`, `* + ? {n,m}`, lazy quantifiers, `\d \w \s \b`, `(?i)`; no back-references or
+  look-ahead); group repetitions give up after about a thousand nested steps instead of overflowing the stack.
+- Known limitation: string values in `Fields` are already escaped (`\a`, `\032`, U+FFFD for broken UTF-8), so a filter on such
+  text sees the escaped form while tshark sees the original bytes.

@@ -19,11 +19,19 @@ name = "oxishark-cli"
 version = "0.0.1"
 dependencies = [
  "oxishark-core",
+ "oxishark-filter",
 ]
 
 [[package]]
 name = "oxishark-core"
 version = "0.0.1"
+
+[[package]]
+name = "oxishark-filter"
+version = "0.0.1"
+dependencies = [
+ "oxishark-core",
+]
 
 [[package]]
 name = "oxishark-wasm"
