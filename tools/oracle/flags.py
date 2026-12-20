@@ -262,7 +262,9 @@ def main(subdir, minimum):
                 failures.append((name, args, f"rc {erc} vs {grc}", excerpt(eout), excerpt(gout)))
             continue
         s, t = line_score(eout, gout)
-        if erc != grc:
+        # Код возврата при обрыве посреди записи зависит от версии: 4.2.2 даёт 2, 4.6.4 даёт 14.
+        rc_is_version_specific = name.startswith("cut_") and ver != PINNED_TSHARK
+        if erc != grc and not rc_is_version_specific:
             bad_rc += 1
             failures.append((name, args, f"rc {erc} vs {grc}", "", ""))
         same += s
