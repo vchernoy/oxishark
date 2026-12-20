@@ -1,0 +1,31 @@
+# Capture privacy
+
+The analyzer reads your file in this browser. It does not upload the capture,
+packet contents, file name or filter text. Loading the page or following a
+documentation link requests public site files. Following a GitHub link takes
+you to another site.
+
+## What stays on this device
+
+The hosted page caches the application for offline use. The browser can also
+use private storage (OPFS) for packet bytes while a capture is open. With
+**keep for next visit** checked, the browser can retain a copy and its index
+in site storage, using IndexedDB as a fallback. Anyone using this browser
+profile may be able to reopen it. See [storage limits](wasm.md#large-files-and-browser-storage-opfs).
+
+Uncheck **keep for next visit** before opening a sensitive capture. Close
+the capture when finished. For a saved capture, use **forget** or **close
+and delete stored data**. Close other tabs using it first. Clearing site
+data in the browser removes all captures saved by this site and its offline
+cache. Downloaded files and the original capture remain on disk.
+
+## Check for yourself
+
+1. Open the analyzer and wait for the offline indicator.
+2. In Developer Tools, open Network, clear the log and select Offline.
+3. Open a local capture, scroll the table and try a filter such as `dns`.
+   These operations should produce no network requests.
+
+The downloadable HTML runs from disk in memory without saving captures for
+the next visit. See the [verification instructions](wasm.md#verify-local-processing)
+and [privacy tracking issue](https://github.com/vchernoy/oxishark/issues/62).

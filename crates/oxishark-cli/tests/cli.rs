@@ -361,3 +361,80 @@ fn json_index_offset_crosses_midnight_without_shifting_timestamps() {
         );
     }
 }
+
+#[test]
+fn shell_completion() {
+    let (code, out, err) = run(&["--completions", "unknown"], &[]);
+    assert_eq!(code, Some(2));
+    assert!(out.is_empty() && err.contains("bash"));
+    for shell in ["bash", "fish", "zsh"] {
+        let (code, script, err) = run(&["--completions", shell], &[]);
+        assert_eq!(code, Some(0), "{err}");
+        assert!(script.contains("oxishark --list-fields"));
+    }
+    let (code, names, _) = run(&["--list-fields"], &[]);
+    assert_eq!(code, Some(0));
+    let mut web = Vec::new();
+    oxishark_filter::registry::completions(|name, _, _| web.push(name));
+    assert_eq!(names.lines().collect::<Vec<_>>(), web);
+    for name in web {
+        assert!(oxishark_filter::Filter::parse(name).is_ok(), "{name}");
+    }
+    let (_, output, _) = run(&["--list-output-fields", "tcp."], &[]);
+    assert!(output.lines().any(|name| name == "tcp.srcport"));
+    assert!(
+        output
+            .lines()
+            .all(|name| name.starts_with("tcp.") && oxishark_core::table::is_supported_field(name))
+    );
+}
+
+// Cargo runs these probes in CI as well. Local machines need only their own shells.
+#[cfg(unix)]
+#[test]
+fn load_completion_scripts() {
+    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_oxishark"))
+        .parent()
+        .unwrap();
+    for (shell, flags, probe) in [
+        (
+            "bash",
+            &["--norc", "-c"][..],
+            r#"
+            source <(oxishark --completions bash)
+            COMP_WORDS=(oxishark -T fie); COMP_CWORD=2
+            _oxishark && [[ ${COMPREPLY[0]} == fields ]] || exit 1
+            COMP_WORDS=(oxishark -e tcp.srcp)
+            _oxishark && [[ ${COMPREPLY[0]} == tcp.srcport ]] || exit 1
+            COMP_WORDS=(oxishark -Y "ip.src == 1.2.3.4 and tc")
+            _oxishark && [[ ${COMPREPLY[0]} == "ip.src == 1.2.3.4 and tcp" ]]
+        "#,
+        ),
+        (
+            "zsh",
+            &["-fc"][..],
+            "autoload -Uz compinit; compinit -D && source <(oxishark --completions zsh) && (( $+functions[_oxishark] ))",
+        ),
+        (
+            "fish",
+            &["--no-config", "-c"][..],
+            r"
+            oxishark --completions fish | source
+            complete -C 'oxishark -e tcp.srcp' | grep -q '^tcp.srcport'
+        ",
+        ),
+    ] {
+        let status = Command::new(shell)
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+            )
+            .args(flags)
+            .arg(probe)
+            .status();
+        match status {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            other => assert!(other.unwrap().success(), "{shell}"),
+        }
+    }
+}

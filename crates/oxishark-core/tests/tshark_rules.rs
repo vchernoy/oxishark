@@ -469,3 +469,23 @@ fn a_request_ending_before_the_uri_has_no_version() {
         assert_eq!(fields.get("http.request.version"), None);
     }
 }
+
+#[test]
+fn cooked_v2_cut_before_address_length() {
+    let frame = Frame {
+        number: 1,
+        ts_sec: 0,
+        ts_nsec: 0,
+        orig_len: 48,
+        linktype: 276,
+        data: &[8, 0, 0, 0, 0, 0, 0, 61, 0, 1, 4],
+    };
+    for compat in [Compat::V42, Compat::V44, Compat::V46Early] {
+        assert_eq!(dissect_as(&frame, compat).get("sll.pkttype"), None);
+    }
+    let fields = dissect_as(&frame, Compat::V46);
+    assert_eq!(fields.get("sll.pkttype"), Some("4"));
+    assert_eq!(fields.get("sll.ifindex"), Some("61"));
+    assert_eq!(fields.get("sll.etype"), Some("0x0800"));
+    assert_eq!(fields.get("sll.halen"), None);
+}
