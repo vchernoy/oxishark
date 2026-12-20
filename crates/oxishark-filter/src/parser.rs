@@ -50,7 +50,7 @@ fn err<T>(kind: ErrorKind, offset: usize, m: impl Into<String>) -> Result<T, Fil
     })
 }
 
-fn is_word_char(c: char) -> bool {
+pub(crate) fn is_word_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '/' | '-')
 }
 

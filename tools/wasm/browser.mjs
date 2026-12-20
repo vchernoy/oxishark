@@ -533,7 +533,7 @@ try {
     if (c.shot) await page.screenshot({ path: c.shot });
     await checkTable(page, c, tsv);
     await checkFilters(page, c, tsv);
-    if (c.name === "small") await checkCompletion(page, tsv);
+    if (c.name === "small") await checkCompletion(page, tsv, expr => cliMatches(c.file, expr));
     if (c.name === "varied") await checkBig(page, c.file, 40);
     if (errors.length) fail(`[${c.name}] page errors`, errors);
     const foreign = requests.filter((r) => !r.startsWith("GET http://127.0.0.1") && !r.startsWith("GET blob:"));

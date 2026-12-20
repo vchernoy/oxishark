@@ -379,7 +379,7 @@ async function filter(id, text) {
   const res = JSON.parse(session.set_filter(text));
   if (!res.ok) {
     // The previous filter (and its scan) stays in force.
-    self.postMessage({ type: "filter-error", id, kind: res.kind, offset: res.offset, message: res.message });
+    self.postMessage({ type: "filter-error", id, ...res });
     return;
   }
   const mine = ++generation;
