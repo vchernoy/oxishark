@@ -31,8 +31,31 @@ main { padding: 8px 16px; flex: 1 1 auto; min-height: 240px; display: flex; }
 #spacer { position: relative; }
 #rows { position: absolute; left: 0; }
 .r { display: flex; height: 20px; line-height: 20px; border-bottom: 1px solid #eee; box-sizing: border-box; white-space: nowrap; }
-.r.odd { background: #fafafa; }
-.c { flex: none; box-sizing: border-box; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; }
+.r.odd { --stripe: #fafafa; background: var(--stripe); }
+.c[data-protocol]::after { content: attr(data-protocol); float: right; font-weight: bold; }
+#legend { font-size: 12px; }
+#legend span { padding: 1px 5px; border-radius: 3px; }
+.DNS { --tint: #e4deff; }
+.HTTP { --tint: #d3f3d5; }
+.TCP { --tint: #d7ecff; }
+.UDP { --tint: #cef4f0; }
+.ARP { --tint: #ffedbf; }
+.ICMP { --tint: #ffdfc7; }
+.Warning { --tint: #ffcdd6; }
+@media (prefers-color-scheme: dark) {
+  .DNS { --tint: #413368; }
+  .HTTP { --tint: #18472f; }
+  .TCP { --tint: #1d385b; }
+  .UDP { --tint: #05464c; }
+  .ARP { --tint: #55461e; }
+  .ICMP { --tint: #5e341f; }
+  .Warning { --tint: #69233a; }
+  #legend, #viewport { color: #f8fafc; }
+  #viewport, .r { background: #181b22; }
+  .r.odd { --stripe: #232833; }
+  .r { border-color: #343945; }
+}
+#legend span, .colored .r { background-color: var(--tint, var(--stripe, transparent)); }
 #status.err, .err { color: #b00020; }
 .examples { margin-bottom: 6px; }
 .examples button { cursor: pointer; }

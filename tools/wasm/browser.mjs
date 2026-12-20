@@ -7,6 +7,7 @@
 // Usage: node tools/wasm/browser.mjs [file.pcap] [screenshot.png]   one picked file (default: corpus tcp_http)
 //        node tools/wasm/browser.mjs --examples [screenshot-dir]    click each "example" button
 // Needs `playwright` (NODE_PATH is honoured) and target/release/oxishark.
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -107,6 +108,36 @@ async function checkFilters(page, c, tsv) {
   if (await page.$eval("#filter-msg", (e) => !e.hidden)) fail(`[${c.name}] error message stays after clearing the filter`);
 }
 
+async function checkColors(page) {
+  const first = page.locator("#rows .r").first();
+  assert.equal(await first.locator(".c").first().getAttribute("data-protocol"), "TCP");
+  assert.equal(await page.locator("#rows .HTTP").count(), 2);
+  for (const colorScheme of ["dark", "light"]) {
+    await page.emulateMedia({ colorScheme });
+    const palette = await page.locator("#legend span").evaluateAll(items => items.map(item => {
+      function luminance(rgb) {
+        return rgb.match(/\d+/g).reduce((sum, n, i) => {
+          const v = Number(n) / 255;
+          return sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+        }, 0);
+      }
+      const { color, backgroundColor } = getComputedStyle(item);
+      const a = luminance(color), b = luminance(backgroundColor);
+      return [backgroundColor, (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)];
+    }));
+    assert.equal(new Set(palette.map(([color]) => color)).size, 7);
+    assert.ok(palette.every(([, ratio]) => ratio >= 4.5));
+    assert.equal(await first.evaluate(row => getComputedStyle(row).backgroundColor), palette[2][0]);
+  }
+  await page.uncheck("#colors");
+  assert.ok(await page.locator("#legend").isHidden());
+  assert.equal(await first.evaluate(row => getComputedStyle(row).backgroundColor), "rgba(0, 0, 0, 0)");
+  await page.reload();
+  await page.waitForSelector("#colors");
+  assert.ok(!await page.isChecked("#colors"));
+  await page.check("#colors");
+}
+
 /** The table is virtual (few DOM rows), reaches the last row, and columns resize. */
 async function checkTable(page, c, tsv) {
   const total = tsv.length - 1;
@@ -199,7 +230,7 @@ const openFile = async (page, file) => {
   await page.evaluate(() => { document.getElementById("status").textContent = "reading..."; });
   await page.setInputFiles("#file", file);
   await page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 120000 });
-  await page.waitForFunction(() => document.querySelector("#rows .r .c")?.textContent !== "", null, { timeout: 10000 });
+  await page.waitForFunction(() => Boolean(document.querySelector("#rows .r .c")?.textContent), null, { timeout: 10000 });
 };
 /** Opens the first stored capture of the list (the page restores it without a file). */
 const openStoredFirst = async (page, name = null) => {
@@ -332,7 +363,7 @@ async function checkStorage(browser, base, file) {
   await a.waitForSelector("#stored-list .open-stored");
   const t0 = Date.now();
   await openStoredFirst(a);
-  await a.waitForFunction(() => document.querySelector("#rows .r .c")?.textContent !== "", null, { timeout: 10000 });
+  await a.waitForFunction(() => Boolean(document.querySelector("#rows .r .c")?.textContent), null, { timeout: 10000 });
   const restoreMs = Date.now() - t0;
   const restoredStatus = await a.textContent("#status");
   if (!/restored from browser storage/.test(restoredStatus) || (await totalRows(a)) !== frames) fail("[storage] restoring did not give the capture back", restoredStatus);
@@ -522,7 +553,7 @@ try {
     await page.waitForFunction(() => /frames parsed|error/.test(document.getElementById("status").textContent), null, { timeout: 30000 });
     const status = await page.textContent("#status");
     const tsv = tableTsv(c.file);
-    await page.waitForFunction(() => document.querySelector("#rows .r .c")?.textContent !== "", null, { timeout: 10000 });
+    await page.waitForFunction(() => Boolean(document.querySelector("#rows .r .c")?.textContent), null, { timeout: 10000 });
     const rows = await rendered(page);
     const want = tsv.slice(1, 1 + rows.length);
     const same = JSON.stringify(rows.map((r) => r.cells)) === JSON.stringify(want) && (await totalRows(page)) === tsv.length - 1;
@@ -531,6 +562,11 @@ try {
     if (!same || errors.length || /error/.test(status)) { failed = true; console.log(errors); }
     if ((await storageInfo(page)).mode !== "opfs") fail(`[${c.name}] frames are not spooled to OPFS`, await storageInfo(page));
     if (c.shot) await page.screenshot({ path: c.shot });
+    if (c.name === "small") {
+      await checkColors(page);
+      await page.click(c.button);
+      await page.waitForSelector("#rows .TCP");
+    }
     await checkTable(page, c, tsv);
     await checkFilters(page, c, tsv);
     if (c.name === "small") await checkCompletion(page, tsv, expr => cliMatches(c.file, expr));
