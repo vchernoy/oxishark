@@ -489,7 +489,13 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
 - **Frames the tap never sees.** An ICMP/ICMPv6 error whose quoted packet was cut by the snap length is missing from
   `io,stat` (not from `conv,*`): see `quote_cut_short` in `dissect.rs` and issue #176 for the part of the rule that is not known.
 - Not done: `COUNT/SUM/MIN/MAX/AVG/LOAD(field)` columns, integer intervals written with a dot on 4.2.2 (`1.0`, `1.` print
-  `1.000000` there), durations of 100000 s and more with fractional intervals.
+  `1.000000` there).
+- For two packets spaced 123456.5 seconds apart, `-q -n -z io,stat,0.5` draws a
+  39-character frame with 246913 data rows in 4.2.2 and 4.6.10. The interval
+  column reserves up to five digits before the decimal point. In 4.2.2 and
+  4.4.19, longer values spill into the margin and extend the row. In 4.6.10
+  they first consume the space next to the vertical rule. Longer filter
+  descriptions widen the outer table independently. See `tools/oracle/long_io.py` (#179).
 
 ## Corpus limitations
 

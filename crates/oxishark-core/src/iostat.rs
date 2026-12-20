@@ -312,8 +312,9 @@ impl Layout {
             (p, iv, dur_us.div_ceil(iv))
         };
         let dsc = round_scaled(dur_us, p, false);
-        let d_round = digits(dsc / 10u64.pow(p));
-        let d_trunc = digits(dur_us / 1_000_000);
+        // The interval layout reserves at most five whole-second digits.
+        let d_round = digits(dsc / 10u64.pow(p)).min(5);
+        let d_trunc = digits(dur_us / 1_000_000).min(5);
         let (cell, w1);
         if whole {
             let text_len = fmt_scaled(round_scaled(dur_us, p, modern), p).len();
@@ -380,29 +381,27 @@ impl Layout {
             .collect();
         let w = self.width;
         let mut s = String::new();
-        let bar = |s: &mut String, text: &str, short: usize| {
+        let bar = |s: &mut String, text: &str, width: usize| {
             let line = format!("| {text}");
-            let _ = writeln!(s, "{line:<w1$}|", w1 = w - 1 - short);
+            let _ = writeln!(s, "{line:<w1$}|", w1 = width - 1);
         };
         let rule = |ch: char| format!("|{}|", ch.to_string().repeat(w - 2));
         let _ = writeln!(s);
         let _ = writeln!(s, "{}", "=".repeat(w));
-        bar(&mut s, "IO Statistics", 0);
-        bar(&mut s, "", 0);
-        let (dur_text, iv_text) = self.texts();
-        // 4.2 sizes these two lines by the digits of the truncated duration.
-        let short =
-            usize::from(!self.modern && self.p == 0 && !self.whole && self.d_round != self.d_trunc);
-        bar(&mut s, &format!("Duration: {dur_text} secs"), short);
-        bar(&mut s, &format!("Interval: {iv_text} secs"), short);
-        bar(&mut s, "", 0);
+        bar(&mut s, "IO Statistics", w);
+        bar(&mut s, "", w);
+        let (duration, interval) = self.texts();
+        let (dw, iw) = self.time_widths();
+        bar(&mut s, &format!("Duration: {duration} secs"), dw);
+        bar(&mut s, &format!("Interval: {interval} secs"), iw);
+        bar(&mut s, "", w);
         for (label, lines) in &texts {
             let indent = " ".repeat(label.len() + 1);
             for (k, l) in lines.iter().enumerate() {
                 if k == 0 {
-                    bar(&mut s, &format!("{label} {l}"), 0);
+                    bar(&mut s, &format!("{label} {l}"), w);
                 } else {
-                    bar(&mut s, &format!("{indent}{l}"), 0);
+                    bar(&mut s, &format!("{indent}{l}"), w);
                 }
             }
         }
@@ -469,6 +468,23 @@ impl Layout {
         }
     }
 
+    fn time_widths(&self) -> (usize, usize) {
+        // 4.2 sizes these two lines by the digits of the truncated duration.
+        let short =
+            usize::from(!self.modern && self.p == 0 && !self.whole && self.d_round != self.d_trunc);
+        // Older releases keep the same trailing spaces when the value
+        // exceeds the five-digit allocation. Newer releases consume padding.
+        let time_width = |us: u64| {
+            let extra = if self.modern {
+                0
+            } else {
+                digits(us / 1_000_000).saturating_sub(5)
+            };
+            self.width - short + extra
+        };
+        (time_width(self.dur_us), time_width(self.iv_us))
+    }
+
     /// The text of `Duration:` and `Interval:`.
     fn texts(&self) -> (String, String) {
         let int_mode = !self.whole && self.p == 0;
@@ -486,12 +502,9 @@ impl Layout {
             fmt_scaled(round_scaled(self.dur_us, self.p, false), self.p)
         } else {
             // The whole part is right-aligned to the digits of the duration's whole part.
-            let t = fmt_scaled(self.iv_us * 10u64.pow(self.p) / 1_000_000, self.p);
+            let t = fmt_scaled(self.iv_us / 10u64.pow(6 - self.p), self.p);
             let whole_len = t.find('.').unwrap_or(t.len());
-            format!(
-                "{}{t}",
-                " ".repeat(self.d_trunc.min(5).saturating_sub(whole_len))
-            )
+            format!("{}{t}", " ".repeat(self.d_trunc.saturating_sub(whole_len)))
         };
         (dur, iv)
     }
@@ -524,7 +537,7 @@ impl Layout {
         };
         let w1 = self.w1;
         if self.modern || p == 0 && self.d_trunc == 1 && self.d_round == 1 {
-            format!("| {first:>w1$} <> {second:<w2$}|", w2 = w1 + 1)
+            format!("|{first:>side$} <> {second:<side$}|", side = w1 + 1)
         } else if last && p == 0 {
             format!("| {first:>w1$} <> {second:<w2$}|", w2 = self.d_round + 1)
         } else {
