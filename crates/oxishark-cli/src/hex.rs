@@ -44,6 +44,9 @@ pub(crate) enum Time {
     Epoch,
     Delta,
     DisplayedDelta,
+    Utc,
+    UtcDate,
+    UtcOrdinal,
 }
 
 #[derive(Default)]
@@ -60,7 +63,7 @@ impl Clock {
         let now = i128::from(frame.ts_sec) * 1_000_000_000 + i128::from(frame.ts_nsec);
         let base = match mode {
             Time::Relative => Some(*self.first.get_or_insert(now)),
-            Time::Epoch => Some(0),
+            Time::Epoch | Time::Utc | Time::UtcDate | Time::UtcOrdinal => Some(0),
             Time::Delta => self.previous,
             Time::DisplayedDelta => self.displayed,
         };
@@ -77,7 +80,7 @@ impl Clock {
         nanos: bool,
     ) {
         if opts.hex_time {
-            self.write(out, nanos);
+            self.write(out, nanos, opts.time_format.unwrap_or_default());
         }
         packet(
             out,
@@ -87,7 +90,7 @@ impl Clock {
         );
     }
 
-    fn write(&mut self, out: &mut Vec<u8>, nanos: bool) {
+    fn write(&mut self, out: &mut Vec<u8>, nanos: bool, mode: Time) {
         self.displayed = self.previous;
         if let Some(delta) = self.current {
             if delta < 0 {
@@ -96,10 +99,37 @@ impl Clock {
             let magnitude = delta.unsigned_abs();
             let seconds = magnitude / 1_000_000_000;
             let fraction = magnitude % 1_000_000_000;
-            if nanos {
-                let _ = write!(out, "{seconds}.{fraction:09}");
+            let dated = matches!(mode, Time::UtcDate | Time::UtcOrdinal);
+            if dated || mode == Time::Utc {
+                // Absolute seconds originate in the unsigned capture timestamp.
+                if dated {
+                    let day = crate::calendar::date(
+                        u64::try_from(seconds).unwrap_or_default(),
+                        0,
+                        mode == Time::UtcOrdinal,
+                    );
+                    let _ = write!(out, "{day} ");
+                }
+                let _ = write!(
+                    out,
+                    "{:02}:{:02}:{:02}",
+                    seconds / 3600 % 24,
+                    seconds / 60 % 60,
+                    seconds % 60
+                );
             } else {
-                let _ = write!(out, "{seconds}.{:06}", fraction / 1000);
+                let _ = write!(out, "{seconds}");
+            }
+            if nanos && mode == Time::Utc {
+                // TShark 4.6.10 prints only seven digits for time-only UTC.
+                let _ = write!(out, ".{:07}Z", fraction / 100);
+            } else if nanos {
+                let _ = write!(out, ".{fraction:09}");
+            } else {
+                let _ = write!(out, ".{:06}", fraction / 1000);
+            }
+            if dated {
+                out.push(b'Z');
             }
         }
         out.push(b'\n');

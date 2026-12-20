@@ -4,21 +4,8 @@ use crate::output::{Selector, selected};
 use oxishark_core::{Compat, Fields, Frame};
 use std::io::Write as _;
 
-// Gregorian calendar with March as month zero. The epoch is 719468 days
-// after March 1 of year zero. Leap days fall at the end of each year.
 fn date(seconds: u64, offset: i32) -> String {
-    // Widen before shifting. Just west of UTC the first day may be 1969-12-31.
-    let local = i128::from(seconds) + i128::from(offset);
-    let days = local.div_euclid(86_400) + 719_468;
-    let cycle = days / 146_097;
-    let day = days % 146_097;
-    let year = (day - day / 1460 + day / 36524 - day / 146_096) / 365;
-    let ordinal = day - (365 * year + year / 4 - year / 100);
-    let month = (5 * ordinal + 2) / 153;
-    let d = ordinal - (153 * month + 2) / 5 + 1;
-    let y = 400 * cycle + year + i128::from(month >= 10);
-    let m = (month + 2) % 12 + 1;
-    format!("{y:04}-{m:02}-{d:02}")
+    crate::calendar::date(seconds, offset, false)
 }
 
 fn string(out: &mut Vec<u8>, text: &str) {
