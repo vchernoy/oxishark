@@ -37,6 +37,7 @@ pub(crate) struct Options {
     pub(crate) input: Option<String>,
     pub(crate) hex: Option<crate::hex::Ascii>,
     pub(crate) hex_time: bool,
+    pub(crate) hms: Option<bool>,
     pub(crate) time_format: Option<crate::hex::Time>,
     pub(crate) packet_separator: Option<String>,
     pub(crate) comments: Vec<String>,
@@ -84,6 +85,7 @@ impl Default for Options {
             input: None,
             hex: None,
             hex_time: false,
+            hms: None,
             time_format: None,
             packet_separator: None,
             comments: Vec::new(),
@@ -325,6 +327,17 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
     match c {
         'd' => decode_dns(opts, arg)?,
         'w' => opts.destination = Some(arg.to_string()),
+        'u' => {
+            opts.hms = Some(match arg {
+                "hms" => true,
+                "s" => false,
+                _ => {
+                    return Err(bad(format!(
+                        "Invalid seconds type {arg:?}; expected s or hms"
+                    )));
+                }
+            });
+        }
         't' => {
             use crate::hex::Time;
             opts.time_format = Some(match arg {
@@ -569,6 +582,9 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
 fn check_hex(opts: &mut Options, compat: Compat) -> Result<(), CliError> {
     if opts.hex_time && matches!(compat, Compat::V42 | Compat::V44) {
         return Err(bad("--hexdump time requires the 4.6 profile"));
+    }
+    if opts.hms.is_some() && !opts.hex_time {
+        return Err(unsupported("-u currently requires --hexdump time"));
     }
     if opts.time_format.is_some() && !opts.hex_time {
         return Err(unsupported("-t currently requires --hexdump time"));
