@@ -12,10 +12,11 @@ complete -c oxishark -s w -r -F
 complete -c oxishark -s F -x -a 'pcapng pcap nsecpcap'
 complete -c oxishark -s x -f
 complete -c oxishark -s S -x
-complete -c oxishark -l hexdump -x -a 'frames all ascii delimit noascii'
+complete -c oxishark -l hexdump -x -a 'frames all ascii delimit noascii time'
 complete -c oxishark -s G -x -a 'fields protocols ftypes'
 complete -c oxishark -s T -x -a 'fields json ek'
 complete -c oxishark -s E -x -a 'header=y header=n quote=d quote=s quote=n occurrence=f occurrence=l occurrence=a bom=y bom=n separator= aggregator='
 complete -c oxishark -s z -x -a 'conv,ip conv,ipv6 conv,tcp conv,udp endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp'
 complete -c oxishark -l completions -x -a 'bash zsh fish'
 complete -c oxishark -f -s c -s n -s q -s Q -s l -s o -s h -s v -l help -l version -l reference -l index-offset
+complete -c oxishark -s t -x -a 'e r d dd'

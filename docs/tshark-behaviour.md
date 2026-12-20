@@ -722,3 +722,16 @@ from 65536 to 65537 bytes and the full byte range.
 OxiShark currently has only the original frame data source. Its dumps
 do not include extra buffers created by other analyzers. Timestamp
 preambles, summary lines and verbose protocol trees remain unsupported.
+
+### Hex timestamps (#59)
+
+With TShark 4.6.10, `--hexdump time` adds a line before each displayed
+frame. On classic pcap the fractional part has six or nine digits according
+to the magic number. The default and `-t r` use the first input timestamp.
+Mode `e` prints epoch seconds. Mode `d` uses the preceding captured frame
+and `dd` uses the preceding displayed frame. A missing predecessor produces
+a blank line. Equal timestamps produce a numeric zero. Negative subsecond
+differences retain the minus sign before zero. Reproduce with the generated
+four-record captures in `tools/oracle/hex_dump.py`, with and without the
+filter selecting records two and four. TShark 4.0.17, 4.2.2 and 4.4.19
+reject the time option.
