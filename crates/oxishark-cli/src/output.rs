@@ -95,7 +95,7 @@ fn cell(values: &[String], o: &Options, compat: Compat) -> Vec<u8> {
     let Some(mut body) = joined else {
         return Vec::new();
     };
-    if compat != Compat::V42 {
+    if !compat.legacy_cli() {
         body = escape(&body, o);
     }
     let q = match o.quote {

@@ -78,8 +78,8 @@ None.
 
 Examples (file, frame: value per participant, `-` is empty):
 
-- `ip.dst` edge_seed100.pcap #809: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `10.0.0.9`, 4.6.10 `10.0.0.9`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `10.0.0.9`
-- `ip.dst` edge_seed1.pcap #3553: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `10.0.0.9`, 4.6.10 `10.0.0.9`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `10.0.0.9`
+- `ip.dst` edge_seed100.pcap #809: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `10.0.0.9`, 4.6.10 `10.0.0.9`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `10.0.0.9`, oxishark@4.6.10 `10.0.0.9`
+- `ip.dst` edge_seed1.pcap #3553: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `10.0.0.9`, 4.6.10 `10.0.0.9`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `10.0.0.9`, oxishark@4.6.10 `10.0.0.9`
 - `tcp.seq_raw` edge_seed100.pcap #137: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `5`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `5`
 - `tcp.seq_raw` edge_seed100.pcap #664: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `5`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `5`
 - `tcp.ack_raw` edge_seed100.pcap #119: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `6`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `6`
@@ -138,11 +138,11 @@ Pairwise disagreement, % of runs:
 | **4.0.17** |  | 0.75 | 0.75 | 9.29 | 10.04 | 0.75 |
 | **4.2.2** | 0.75 |  | 0.00 | 9.09 | 9.84 | 0.00 |
 | **4.2.6** | 0.75 | 0.00 |  | 9.09 | 9.84 | 0.00 |
-| **4.4.19** | 9.29 | 9.09 | 9.09 |  | 1.42 | 9.09 |
+| **4.4.19** | 9.29 | 9.09 | 9.09 |  | 1.42 | 0.00 |
 | **4.6.10** | 10.04 | 9.84 | 9.84 | 1.42 |  | 0.00 |
-| **oxishark** | 0.75 | 0.00 | 0.00 | 9.09 | 0.00 |  |
+| **oxishark** | 0.75 | 0.00 | 0.00 | 0.00 | 0.00 |  |
 
-Between versions: mean 6.01%, max 10.04%. Oxishark against a version: mean 1.97%, min 0.00%, max 9.09%.
+Between versions: mean 6.01%, max 10.04%. Oxishark against a version: mean 0.15%, min 0.00%, max 0.75%.
 
 ### Flag cases where all versions agree and we differ
 
