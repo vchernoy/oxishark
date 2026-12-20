@@ -51,6 +51,21 @@ The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 
 [Try a migration from tshark](docs/migration.md) and compare output, elapsed time and peak memory.
 
+## Shell completion
+
+With `oxishark` on your PATH, add the matching line to your shell startup file.
+
+| Shell | Startup file | Line |
+| --- | --- | --- |
+| Bash 4+ | `~/.bashrc` | `source <(oxishark --completions bash)` |
+| Zsh | `~/.zshrc`, after `autoload -Uz compinit && compinit` | `source <(oxishark --completions zsh)` |
+| Fish | `~/.config/fish/config.fish` | `oxishark --completions fish | source` |
+
+Press Tab after `-r` for files or after `-T` for formats. Inside a quoted
+`-Y` filter, completion uses the browser vocabulary (`--list-fields [prefix]`).
+For `-e`, it uses output columns (`--list-output-fields [prefix]`). For example,
+`tcp.port` tests both ports in filters, while output selects `tcp.srcport` or `tcp.dstport`.
+
 ## Comparison results against tshark
 
 [Field coverage, non-empty cells and exact rows by corpus and tshark release](docs/tshark-versions.md#compatibility-counts)
