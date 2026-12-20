@@ -1,0 +1,36 @@
+[package]
+name = "oxishark-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+oxishark-core = { path = "../crates/oxishark-core" }
+
+# Not part of the main workspace: needs nightly and is excluded from `make ci`.
+[workspace]
+
+[[bin]]
+name = "read_capture"
+path = "fuzz_targets/read_capture.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dissect_frame"
+path = "fuzz_targets/dissect_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cli_table"
+path = "fuzz_targets/cli_table.rs"
+test = false
+doc = false
+bench = false

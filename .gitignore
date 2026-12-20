@@ -5,3 +5,8 @@ __pycache__/
 # Regenerable test data (see Makefile: `make corpus`)
 /corpus/generated/
 /corpus/loopback/http_big.pcap
+# cargo-fuzz (nightly, separate from the main workspace): see CONTRIBUTING.md
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/
+/fuzz/coverage/

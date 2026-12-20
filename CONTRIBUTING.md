@@ -8,3 +8,28 @@
    оно видно) не добавляйте.
 4. Пороги в `make oracle` только растут. Если согласие упало, это регрессия.
 5. Паники недопустимы: доступ к байтам только через `get`, тест на устойчивость должен проходить.
+
+## Фаззинг
+
+Каталог `fuzz/` (cargo-fuzz, libFuzzer) вне основного workspace и вне `make ci`; нужен nightly:
+
+```
+rustup toolchain install nightly --profile minimal && cargo install cargo-fuzz --locked
+make fuzz-smoke                    # каждая цель по 45 с (FUZZ_TIME=60 make fuzz-smoke)
+cd fuzz && cargo +nightly fuzz run read_capture -- -dict=dictionary.dict
+```
+
+Цели: `read_capture` (pcap/pcapng), `dissect_frame` (первый байт выбирает linktype, остальное кадр),
+`cli_table` (разбор файла и вывод TSV). Начальный корпус `make fuzz-seed` копирует из `corpus/` в
+`fuzz/corpus/` (в git не входит). Ночной запуск: `.github/workflows/fuzz.yml` (по 30 минут на цель,
+корпус в `actions/cache`, при падении артефакт `fuzz-crash-<цель>`).
+
+Найденное падение:
+
+1. Минимизировать: `cargo +nightly fuzz tmin <цель> fuzz/artifacts/<цель>/crash-...`
+2. Вывести в hex: `xxd -p` минимизированного файла; завести issue с этим hex.
+3. Регрессионный тест в `crates/oxishark-core/tests/`: вставить байты массивом и вызвать
+   `read_capture`/`dissect`/`to_tsv` как это делает цель; тест падает до исправления.
+4. Исправить минимальным изменением, отдельным PR.
+
+Дальше (не сделано): дифференциальный режим с tshark на тех же входах.
