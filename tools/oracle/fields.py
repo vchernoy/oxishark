@@ -7,6 +7,16 @@ While there is no analyzer, the list is a "target map". Field names are tshark n
 PROTOCOLS = {
     "frame": ["frame.len", "frame.cap_len", "frame.time_epoch"],
     "eth": ["eth.dst", "eth.src", "eth.type"],
+    "sll": [
+        "sll.pkttype",
+        "sll.hatype",
+        "sll.halen",
+        "sll.ifindex",
+        "sll.src.eth",
+        "sll.src.ipv4",
+        "sll.etype",
+        "sll.ltype",
+    ],
     "arp": ["arp.opcode", "arp.src.hw_mac", "arp.src.proto_ipv4", "arp.dst.proto_ipv4"],
     "ip": [
         "ip.version",

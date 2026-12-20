@@ -137,8 +137,8 @@ fn direct(ty: FieldType, name: &str, fields: &Fields) -> Vec<Value> {
 
 /// Protocol names usable on their own (`tcp`, `dns`).
 pub const PROTOCOLS: &[&str] = &[
-    "frame", "eth", "arp", "ip", "ipv6", "icmp", "icmpv6", "tcp", "udp", "dns", "mdns", "llmnr",
-    "http", "ssdp",
+    "frame", "eth", "sll", "arp", "ip", "ipv6", "icmp", "icmpv6", "tcp", "udp", "dns", "mdns",
+    "llmnr", "http", "ssdp",
 ];
 
 /// Which protocol name tshark gives a frame carrying `dns.*` fields: UDP port 53 is `dns`, 5353
@@ -242,6 +242,46 @@ static FIELDS: &[FieldDef] = &[
         name: "eth.type",
         ty: FieldType::Uint(16),
         source: Source::Direct("eth.type"),
+    },
+    FieldDef {
+        name: "sll.pkttype",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("sll.pkttype"),
+    },
+    FieldDef {
+        name: "sll.hatype",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("sll.hatype"),
+    },
+    FieldDef {
+        name: "sll.halen",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("sll.halen"),
+    },
+    FieldDef {
+        name: "sll.ifindex",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("sll.ifindex"),
+    },
+    FieldDef {
+        name: "sll.src.eth",
+        ty: FieldType::Mac,
+        source: Source::Direct("sll.src.eth"),
+    },
+    FieldDef {
+        name: "sll.src.ipv4",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("sll.src.ipv4"),
+    },
+    FieldDef {
+        name: "sll.etype",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("sll.etype"),
+    },
+    FieldDef {
+        name: "sll.ltype",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("sll.ltype"),
     },
     FieldDef {
         name: "arp.opcode",
