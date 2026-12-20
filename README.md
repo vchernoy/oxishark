@@ -128,7 +128,8 @@ With `oxishark` on your PATH, add the matching line to your shell startup file.
 | Zsh | `~/.zshrc`, after `autoload -Uz compinit && compinit` | `source <(oxishark --completions zsh)` |
 | Fish | `~/.config/fish/config.fish` | `oxishark --completions fish | source` |
 
-Press Tab after `-r` for files or after `-T` for formats. Inside a quoted
+Press Tab after `-r`, `summary` or `table` for files, after `-T` for formats
+or after `-z` for statistics such as `plen,tree` and `io,stat,1`. Inside a quoted
 `-Y` filter, completion uses the browser vocabulary (`--list-fields [prefix]`).
 For `-e`, it uses output columns (`--list-output-fields [prefix]`). For example,
 `tcp.port` tests both ports in filters, while output selects `tcp.srcport` or `tcp.dstport`.

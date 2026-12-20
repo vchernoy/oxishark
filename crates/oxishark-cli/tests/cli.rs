@@ -402,6 +402,14 @@ fn load_completion_scripts() {
             &["--norc", "-c"][..],
             r#"
             source <(oxishark --completions bash)
+            COMP_WORDS=(oxishark -u h); COMP_CWORD=2
+            _oxishark && [[ ${COMPREPLY[*]} == hms ]] || exit 1
+            COMP_WORDS=(oxishark summ); COMP_CWORD=1
+            _oxishark && [[ ${COMPREPLY[*]} == summary ]] || exit 1
+            COMP_WORDS=(oxishark -z plen); COMP_CWORD=2
+            _oxishark && [[ ${COMPREPLY[*]} == plen,tree ]] || exit 1
+            COMP_WORDS=(oxishark -z endpoints,eth)
+            _oxishark && [[ ${COMPREPLY[*]} == endpoints,eth ]] || exit 1
             COMP_WORDS=(oxishark -E header =); COMP_CWORD=3
             _oxishark && [[ ${COMPREPLY[*]} == "y n" ]] || exit 1
             COMP_WORDS=(oxishark -E quote = s); COMP_CWORD=4
@@ -421,13 +429,25 @@ fn load_completion_scripts() {
         (
             "zsh",
             &["-fc"][..],
-            "autoload -Uz compinit; compinit -D && source <(oxishark --completions zsh) && (( $+functions[_oxishark] ))",
+            r#"
+            autoload -Uz compinit; compinit -D && source <(oxishark --completions zsh) || exit 1
+            # Record what the function hands to the Zsh completion system.
+            compadd() { print -rl -- "$@"; }
+            words=(oxishark -z conv); CURRENT=3
+            _oxishark | grep -qx conv,eth || exit 1
+            words=(oxishark sum); CURRENT=2
+            _oxishark | grep -qx summary
+            "#,
         ),
         (
             "fish",
             &["--no-config", "-c"][..],
             r"
             oxishark --completions fish | source
+            complete -C 'oxishark summary Cargo.tom' | grep -q '^Cargo.toml'; or exit 1
+            complete -C 'oxishark summ' | grep -q '^summary'; or exit 1
+            complete -C 'oxishark -z io,stat,' | grep -q '^io,stat,0'; or exit 1
+            complete -C 'oxishark -T jsonr' | grep -q '^jsonraw'; or exit 1
             complete -C 'oxishark -e tcp.srcp' | grep -q '^tcp.srcport'
         ",
         ),
