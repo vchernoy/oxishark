@@ -1,0 +1,115 @@
+//! Browser front end of oxishark: bytes of a pcap/pcapng file in, JSON out.
+//!
+//! The JSON carries exactly the table `oxishark table` prints: the same columns
+//! ([`oxishark_core::table::COLUMNS`]) and, per frame, the same cell text (repeated fields joined
+//! with `|`). Nothing here parses packets; it only renders the core's result.
+
+use oxishark_core::dissect::dissect;
+use oxishark_core::read_capture;
+use oxishark_core::table::COLUMNS;
+use std::fmt::Write as _;
+use wasm_bindgen::prelude::wasm_bindgen;
+
+/// Appends `s` as a JSON string literal.
+fn push_json_str(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if u32::from(c) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+/// Parses a capture and renders it as JSON:
+/// `{"ok":true,"columns":[..],"rows":[[..],..],"warning":null|".."}` or
+/// `{"ok":false,"error":".."}`. Every cell is a string; an absent field is `""`.
+#[must_use]
+pub fn capture_to_json(bytes: &[u8]) -> String {
+    let cap = match read_capture(bytes) {
+        Ok(cap) => cap,
+        Err(e) => {
+            let mut out = String::from("{\"ok\":false,\"error\":");
+            push_json_str(&mut out, &e.0);
+            out.push('}');
+            return out;
+        }
+    };
+    let mut out = String::from("{\"ok\":true,\"columns\":[");
+    for (i, c) in COLUMNS.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        push_json_str(&mut out, c);
+    }
+    out.push_str("],\"rows\":[");
+    for (n, fr) in cap.frames.iter().enumerate() {
+        if n > 0 {
+            out.push(',');
+        }
+        let fields = dissect(fr);
+        out.push('[');
+        for (i, c) in COLUMNS.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            // Same cell rule as `table::to_tsv`.
+            let cell = if *c == "frame.number" {
+                fr.number.to_string()
+            } else {
+                fields.get_all(c).collect::<Vec<_>>().join("|")
+            };
+            push_json_str(&mut out, &cell);
+        }
+        out.push(']');
+    }
+    out.push_str("],\"warning\":");
+    match &cap.warning {
+        Some(w) => push_json_str(&mut out, w),
+        None => out.push_str("null"),
+    }
+    out.push('}');
+    out
+}
+
+/// JavaScript entry point: `parse_capture(Uint8Array) -> string` (JSON, see [`capture_to_json`]).
+#[wasm_bindgen]
+#[must_use]
+pub fn parse_capture(bytes: &[u8]) -> String {
+    capture_to_json(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_garbage() {
+        assert!(capture_to_json(b"not a capture").starts_with("{\"ok\":false,\"error\":\""));
+    }
+
+    #[test]
+    fn escapes() {
+        let mut s = String::new();
+        push_json_str(&mut s, "a\"b\\c\n\u{1}");
+        assert_eq!(s, "\"a\\\"b\\\\c\\n\\u0001\"");
+    }
+
+    #[test]
+    fn empty_capture_has_no_rows() {
+        // pcap global header, little endian, no frames.
+        let hdr = [
+            0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0,
+            0,
+        ];
+        assert!(capture_to_json(&hdr).contains("\"rows\":[]"));
+    }
+}

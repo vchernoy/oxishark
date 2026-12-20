@@ -6,7 +6,7 @@ all-features = true
 ignore = []
 
 [licenses]
-allow = ["MIT", "Apache-2.0"] # add e.g. "Unicode-3.0" when a dependency needs it
+allow = ["MIT", "Apache-2.0", "Unicode-3.0"] # Unicode-3.0: unicode-ident, via wasm-bindgen (build-time macro)
 confidence-threshold = 0.9
 
 [bans]
