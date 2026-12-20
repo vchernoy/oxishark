@@ -26,17 +26,29 @@ def check():
     data = capture()
     env = tshark_table.our_env()
     columns = ["frame.number", "udp.srcport", "udp.dstport", "dns.id", "dns.qry.name"]
-    for port in (60000, 5353, 67):
+    rules = [
+        ("60000",),
+        ("5353",),
+        ("67",),
+        ("60000-61000",),
+        ("60000:1000",),
+        ("60000:1001",),
+        ("67", "60000"),
+        ("5353-5355", "5355", "60000"),
+    ]
+    for ports in rules:
         for expr in ("", "dns", "mdns or llmnr"):
-            args = ["-n", "-r", "-", "-d", f"udp.port=={port},dns", "-T", "fields"]
+            args = ["-n", "-r", "-", "-T", "fields"]
+            for port in ports:
+                args.extend(["-d", f"udp.port=={port},dns"])
             args.extend(arg for name in columns for arg in ("-e", name))
             if expr:
                 args.extend(["-Y", expr])
             expected = subprocess.check_output(["tshark", *args], input=data)
             actual = subprocess.check_output([CLI, *args], input=data, env=env)
             if actual != expected:
-                raise SystemExit(f"Decode As differs for UDP {port}, filter {expr!r}")
-    print(f"UDP Decode As: 9 exact comparisons on {env['OXISHARK_COMPAT']}")
+                raise SystemExit(f"Decode As differs for UDP {ports}, filter {expr!r}")
+    print(f"UDP Decode As: {len(rules) * 3} exact comparisons on {env['OXISHARK_COMPAT']}")
 
 
 if __name__ == "__main__":

@@ -829,6 +829,12 @@ release build to compare the first query from the loopback fixture under
 24 port combinations. Rules for ports 67, 5353 and 60000 are each tested
 without filtering, with `dns` and with `mdns or llmnr`.
 
+On the same 24 port pairs, `udp.port==60000-61000,dns` matches 14
+frames with `-Y dns`, as does `udp.port==60000:1001,dns`. The shorter
+`60000:1000` selector leaves out port 61000 and gives 10 frames.
+Repeated `-d` bindings to DNS at 60000 and 67 give 17. The oracle
+also covers a range overlapping a single selector.
+
 ### Field types (#54)
 
 Running `tshark -G ftypes` on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
