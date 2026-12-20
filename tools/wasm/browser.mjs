@@ -16,6 +16,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { patchWorker } from "./patch-worker.mjs";
 import { serve } from "./serve.mjs";
+import { checkExports } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
@@ -569,6 +570,7 @@ try {
     }
     await checkTable(page, c, tsv);
     await checkFilters(page, c, tsv);
+    if (c.name === "varied") await checkExports(page, cli, c.file, tsv, setFilter);
     if (c.name === "small") await checkCompletion(page, tsv, expr => cliMatches(c.file, expr));
     if (c.name === "varied") await checkBig(page, c.file, 40);
     if (errors.length) fail(`[${c.name}] page errors`, errors);
