@@ -39,11 +39,7 @@ pub(crate) fn open(opts: &Options, header: Option<(u32, u32, bool)>) -> io::Resu
     };
     let mut out = BufWriter::new(handle);
     if ng {
-        // Little-endian section, unknown length. A classic capture has one interface.
-        words(
-            &mut out,
-            &[0x0a0d_0d0a, 28, 0x1a2b_3c4d, 1, u32::MAX, u32::MAX, 28],
-        )?;
+        section(&mut out, &opts.comments)?;
         let len = if nanos { 32 } else { 20 };
         words(&mut out, &[1, len, link, snap])?;
         if nanos {
@@ -58,6 +54,32 @@ pub(crate) fn open(opts: &Options, header: Option<(u32, u32, bool)>) -> io::Resu
         }
     }
     Ok(Some(Writer { out, nanos, ng }))
+}
+
+// Section comments are UTF-8 options, padded individually to a four-byte boundary.
+// Only the unpadded byte count is stored in each option header.
+fn section(out: &mut impl Write, comments: &[String]) -> io::Result<()> {
+    let mut options = Vec::new();
+    for comment in comments.iter().filter(|c| !c.is_empty()) {
+        let size =
+            u16::try_from(comment.len()).map_err(|_| io::Error::other("comment too long"))?;
+        options.extend(1_u16.to_le_bytes());
+        options.extend(size.to_le_bytes());
+        options.extend_from_slice(comment.as_bytes());
+        while options.len() % 4 != 0 {
+            options.push(0);
+        }
+    }
+    if !options.is_empty() {
+        options.extend(0_u32.to_le_bytes());
+    }
+    let len = u32::try_from(options.len())
+        .ok()
+        .and_then(|n| n.checked_add(28))
+        .ok_or_else(|| io::Error::other("section header too long"))?;
+    words(out, &[0x0a0d_0d0a, len, 0x1a2b_3c4d, 1, u32::MAX, u32::MAX])?;
+    out.write_all(&options)?;
+    words(out, &[len])
 }
 
 fn words(out: &mut impl Write, values: &[u32]) -> io::Result<()> {

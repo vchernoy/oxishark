@@ -64,6 +64,10 @@ Writing currently requires classic pcap input. Use a new path or stdout
 not mix capture bytes with text or statistics. Discard partial files on
 error. Packet bytes include the original payload, even when filtered.
 
+Use `--capture-comment "lab run"` with pcapng output. Repeat it for
+multiple comments. Each nonempty comment can contain up to 65535 UTF-8
+bytes and will be visible to anyone who receives the capture.
+
 ## Shell completion
 
 With `oxishark` on your PATH, add the matching line to your shell startup file.

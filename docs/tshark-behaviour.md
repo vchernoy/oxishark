@@ -658,6 +658,11 @@ header. The interface block omits if_tsresol for microsecond input
 and sets it to 9 for nanosecond input. Enhanced packet blocks store the
 high timestamp word first. OxiShark omits the producer option.
 
+On 4.6.10, repeated `--capture-comment` arguments produce ordered option
+code 1 records in the section header. Each length counts UTF-8 bytes
+before padding to four bytes. An empty comment adds no option. A comment
+without `-w` or with classic pcap output returns exit code 1.
+
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still

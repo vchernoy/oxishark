@@ -75,3 +75,35 @@ fn default_pcapng_preserves_nanoseconds() {
     );
     assert_eq!(frame.data, &[1, 2, 3]);
 }
+
+#[test]
+fn section_comments_are_ordered_and_padded() {
+    let (_, output) = convert(&[
+        "-r-",
+        "-w-",
+        "--capture-comment",
+        "one",
+        "--capture-comment=",
+        "--capture-comment=é",
+    ]);
+    assert_eq!(output.get(4..8), Some(48_u32.to_le_bytes().as_slice()));
+    assert_eq!(
+        output.get(24..44),
+        Some(b"\x01\0\x03\0one\0\x01\0\x02\0\xc3\xa9\0\0\0\0\0\0".as_slice())
+    );
+    let capture = oxishark_core::read_capture(&output).expect("pcapng with comments");
+    assert_eq!(capture.frames.len(), 1);
+    assert!(capture.warning.is_none());
+}
+
+#[test]
+fn comments_require_pcapng_output() {
+    for args in [
+        &["-r-", "-q", "--capture-comment", "one"][..],
+        &["-r-", "-w-", "-Fpcap", "--capture-comment", "one"],
+    ] {
+        let output = cli().args(args).output().expect("run");
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(output.stdout, b"");
+    }
+}
