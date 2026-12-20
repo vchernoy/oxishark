@@ -405,6 +405,16 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
 - **Differences, each with an issue**: port 443 (TLS) is not owned in our table: DNS on 53/5353 against 443 is
   read as DNS where tshark gives it to TLS (#90).
 
+## All IPv4 addresses (`-z ip_hosts,tree`, #57)
+
+On 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
+`-n -q -o ip.defragment:FALSE -z ip_hosts,tree -r web/examples/varied.pcap`
+shows 531 events and 1062 occurrences of 127.0.0.1. On generated/random_seed1.pcap
+the equal counts start with 99.99.108.213 followed by 99.34.31.130. Ties use
+descending address text, not numeric order. In the 4.2 table the longest
+indented address can widen the first column beyond the All Addresses label.
+The 4.0.17 package lacks this tree.
+
 ## IPv4 transport types (`-z ptype,tree`, #57)
 
 With `-n -q -o ip.defragment:FALSE -z ptype,tree -r web/examples/varied.pcap`,

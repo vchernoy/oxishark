@@ -265,6 +265,10 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
     o.stats
         .iter()
         .map(|spec| match spec {
+            args::StatArg::Hosts => Ok((
+                Stat::Types(Box::new(oxishark_core::lengths::Types::hosts())),
+                Vec::new(),
+            )),
             args::StatArg::Types => Ok((Stat::Types(Box::default()), Vec::new())),
             args::StatArg::Lengths => Ok((Stat::Lengths(Box::default()), Vec::new())),
             args::StatArg::Table(spec) => Ok((
