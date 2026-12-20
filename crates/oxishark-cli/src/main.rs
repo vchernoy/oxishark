@@ -1,6 +1,6 @@
 //! `oxishark` command-line tool: a tshark-compatible front end.
 //!
-//! Supported so far: `-r <file|->`, `-T fields -e <field>... -E <opt=val>`, `-c N`, `-n`, `-q`, and
+//! Supported so far: `-r <file|->`, `-T fields -e <field>... -E <opt=val>`, `-c N`, `-n`, `-q`, `-Q`, `-l`, and
 //! `-o <pref>:FALSE` for the reassembly preferences the dissector never applies.
 //! `oxishark table <file>` (internal TSV for the oracle) is kept as is.
 
@@ -16,7 +16,7 @@ use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>... [-E header=y|n] [-E separator=<c>]\n\
-       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-n] [-q] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
+       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-n] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        oxishark --completions bash|zsh|fish\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 
@@ -177,6 +177,13 @@ fn cli_reader(path: &str) -> Result<CaptureReader<Box<dyn Read>>, ExitCode> {
     }
 }
 
+fn write_packet(out: &mut impl Write, row: &[u8], flush: bool) -> Sink {
+    match out.write_all(row) {
+        Ok(()) if flush => sink(out.flush()),
+        result => sink(result),
+    }
+}
+
 /// Streams the capture and prints what `o` asks for, frame by frame. Exit codes follow tshark: 3 if
 /// the file cannot be opened or is not a capture, 2 if it ends in the middle of a record (the
 /// frames before it are still printed; 14 with the 4.6 profile).
@@ -253,7 +260,7 @@ fn run(o: &Options) -> ExitCode {
                         );
                     }
                     printed = true;
-                    result = sink(out.write_all(&row));
+                    result = write_packet(&mut out, &row, o.line_buffered);
                 }
             }
             Ok(None) => break,
