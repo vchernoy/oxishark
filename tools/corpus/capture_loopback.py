@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Снимает настоящий трафик ядра Linux на lo (нужен root или CAP_NET_RAW)."""
+"""Captures real Linux kernel traffic on lo (needs root or CAP_NET_RAW)."""
 
 import os
 import signal
@@ -29,7 +29,7 @@ def capture(name, fmt, filt, action):
         stderr=subprocess.PIPE,
         text=True,
     )
-    for line in cap.stderr:  # ждём, пока захват реально начнётся
+    for line in cap.stderr:  # wait until the capture has really started
         if "Capturing on" in line:
             break
     time.sleep(0.5)
@@ -71,16 +71,16 @@ with open(os.path.join(WEB, "big.bin"), "wb") as fh:
 def curl(*urls):
     args = []
     for u in urls:
-        args += ["-o", "/dev/null", u]  # -o нужен на каждый URL, иначе тело печатается
+        args += ["-o", "/dev/null", u]  # -o is needed for every URL, otherwise the body is printed
     subprocess.run(["curl", "-s", *args], check=False)
 
 
-# --- HTTP по IPv4 ---
+# --- HTTP over IPv4 ---
 srv = serve("127.0.0.1")
 base = f"http://127.0.0.1:{PORT}"
 capture("http_small", "pcapng", f"tcp port {PORT}", lambda: curl(f"{base}/small.txt"))
 capture("http_404", "pcap", f"tcp port {PORT}", lambda: curl(f"{base}/nope"))
-capture("http_big", "pcap", f"tcp port {PORT}", lambda: curl(f"{base}/big.bin"))  # много сегментов
+capture("http_big", "pcap", f"tcp port {PORT}", lambda: curl(f"{base}/big.bin"))  # many segments
 capture(
     "http_keepalive",
     "pcap",
@@ -91,10 +91,10 @@ srv.terminate()
 srv.wait()
 time.sleep(0.5)
 
-# IPv6 на lo в этом контейнере недоступен: IPv6-покрытие даёт synthetic/arp_icmp.pcap
+# IPv6 on lo is unavailable in this container: IPv6 coverage comes from synthetic/arp_icmp.pcap
 
 
-# --- UDP: ядро формирует заголовки, DNS-нагрузку строит scapy ---
+# --- UDP: the kernel builds the headers, scapy builds the DNS payload ---
 def dns_exchange():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.bind(("127.0.0.1", 5353))

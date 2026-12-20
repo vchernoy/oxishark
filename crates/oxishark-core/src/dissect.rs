@@ -3,7 +3,7 @@
 //!
 //! Field names and value formats follow tshark so that results can be compared cell by cell.
 //! Rule for malformed input: emit every field whose bytes are all present, stop at the first
-//! structural problem. This mirrors what tshark does (see README, "Что выяснилось про tshark").
+//! structural problem. This mirrors what tshark does (see `docs/tshark-behaviour.md`).
 
 use crate::capture::Frame;
 use crate::flow::{Addr, TcpSeg};
@@ -20,7 +20,7 @@ enum Quote {
 }
 
 /// Which tshark release to imitate where the two disagree (see `docs/tshark-behaviour.md`,
-/// "Расхождения между версиями tshark"). The default is the newest release the oracle knows.
+/// "Differences between tshark versions"). The default is the newest release the oracle knows.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Compat {
     /// tshark 4.2.x (Ubuntu 24.04's own package).

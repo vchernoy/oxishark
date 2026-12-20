@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""Сверка флагов командной строки: одни аргументы -> tshark и oxishark -> побайтный stdout.
+"""Command-line flag comparison: the same arguments -> tshark and oxishark -> byte-for-byte stdout.
 
-Что сравниваем: `-r -T fields -e -E -c -n -q` (шаги 1-3 и часть шага 4 из ROADMAP).
-Каждый случай запускается на каждом файле подкаталога корпуса. tshark читает файл через stdin
-(AppArmor), oxishark -- то через путь, то через stdin (`-r -`), по очереди.
+What we compare: `-r -T fields -e -E -c -n -q` (steps 1-3 and part of step 4 of the ROADMAP).
+Every case runs on every file of a corpus subdirectory. tshark reads the file through stdin
+(AppArmor); oxishark alternates between a path and stdin (`-r -`).
 
-Метрика: доля совпавших строк вывода (если вывод целиком совпал, все его строки совпали).
-На `synthetic` и `loopback` ждём 100%. На `generated` расхождения возможны только из-за разбора
-отдельных полей (они считаются в `compare`), а не из-за флагов, поэтому порог чуть ниже.
+Metric: share of matching output lines (if the whole output matches, all its lines match).
+We expect 100% on `synthetic` and `loopback`. On `generated`, mismatches are possible only because
+of parsing individual fields (counted in `compare`), not because of flags, so the threshold is
+slightly lower.
 
-Случаи ошибок (мусорные аргументы, битые файлы) сравниваются по коду возврата и stdout.
-Случаи, где версии tshark различаются, идут на обеих: oxishark подражает версии (Compat).
+Error cases (garbage arguments, corrupted files) are compared by exit code and stdout.
+Cases where tshark versions differ run on both: oxishark imitates the version (Compat).
 """
 
 import concurrent.futures
@@ -47,7 +48,7 @@ F_WIDE = [
 ]
 
 
-# Разбор этапа 0 = tshark без пересборки (ip.defragment, TCP desegment): те же флаги даём обоим.
+# Stage 0 dissection = tshark without reassembly (ip.defragment, TCP desegment): same flags.
 STAGE0 = list(
     itertools.chain.from_iterable(
         ("-o", f"{p}:FALSE")
@@ -65,7 +66,7 @@ def fields(names):
     return ["-T", "fields", *itertools.chain.from_iterable(("-e", n) for n in names), *STAGE0]
 
 
-# Случаи, где вывод должен совпасть байт в байт (на любой версии tshark 4.x).
+# Cases where the output must match byte for byte (on any tshark 4.x version).
 CASES = [
     fields(["frame.number"]),
     fields(F_BASIC),
@@ -78,7 +79,7 @@ CASES = [
         "-Eheader=y",
         "-c2",
         *STAGE0,
-    ],  # приклеенные аргументы
+    ],  # attached arguments
     fields(F_BASIC) + ["-E", "header=y"],
     fields(F_BASIC) + ["-E", "header=n"],
     fields(F_BASIC) + ["-E", "separator=,"],
@@ -106,19 +107,19 @@ CASES = [
     fields(F_BASIC) + ["-c", "1"],
     fields(F_BASIC) + ["-c", "3", "-E", "header=y"],
     fields(F_BASIC) + ["-c", "1000000"],
-    fields(F_BASIC) + ["-c", "2", "-c", "4"],  # побеждает последний
+    fields(F_BASIC) + ["-c", "2", "-c", "4"],  # the last one wins
     fields(F_BASIC) + ["-n"],
     fields(F_BASIC) + ["-nn", "-c", "2"],
     fields(F_BASIC) + ["-c1", "-n"],
     ["-n", *fields(F_BASIC), "-E", "header=y", "-c", "5"],
-    ["-q", "-n", *STAGE0],  # без -T: -q молчит
+    ["-q", "-n", *STAGE0],  # without -T: -q is silent
     ["-nq", "-o", "ip.defragment:false"],
 ]
 
-# Особенности, где 4.2.2 и 4.6 ведут себя по-разному: oxishark подражает выбранной версии
-# (OXISHARK_COMPAT, его ставит оракул по `tshark -v`), поэтому проверяются на обеих.
+# Quirks where 4.2.2 and 4.6 behave differently: oxishark imitates the selected version
+# (OXISHARK_COMPAT, set by the oracle from `tshark -v`), so they are checked on both.
 QUIRKS = [
-    # имена полей: 4.6 терпит пробелы, пустое имя и `поле#N`; 4.2.2 такое отвергает
+    # field names: 4.6 tolerates spaces, an empty name and `field#N`; 4.2.2 rejects them
     fields(["ip.src "]),
     fields(["ip.src#1"]),
     fields(["ip.src#2"]),
@@ -132,23 +133,23 @@ QUIRKS = [
     fields(["ip.src"]) + ["-c", "99999999999999999999"],
     fields(["ip.src"]) + ["-c", "2147483648"],
     fields(F_BASIC)
-    + ["-E", "separator=ab"],  # 4.2.2: берётся первый байт; 4.6 экранирует разделитель в значениях
-    fields(["ip.src", "frame.number", "ip.src"]),  # повтор -e: заполняется только последний
+    + ["-E", "separator=ab"],  # 4.2.2: the first byte is taken; 4.6 escapes the separator in values
+    fields(["ip.src", "frame.number", "ip.src"]),  # repeated -e: only the last one is filled
     fields(["frame.number", "frame.number"]) + ["-E", "header=y"],
-    fields(F_BASIC) + ["-E", "header=yes"],  # значение опции -E читается по первому символу
-    fields(F_BASIC) + ["-E", "separator=/x"],  # неизвестный escape -> обратная косая
+    fields(F_BASIC) + ["-E", "header=yes"],  # the -E option value is read by its first character
+    fields(F_BASIC) + ["-E", "separator=/x"],  # unknown escape -> backslash
     fields(F_BASIC) + ["-E", "separator=/tz"],
     fields(F_BASIC) + ["-E", "aggregator=/t"],
-    fields(F_BASIC) + ["-q"],  # -q не мешает выводу -T fields
+    fields(F_BASIC) + ["-q"],  # -q does not interfere with -T fields output
     ["-q", "-c", "2", *fields(F_BASIC)],
     fields(F_BASIC) + ["-c", "+2"],
     fields(F_BASIC) + ["-c", "02"],
 ]
 
-# Мусор: нам важен код возврата и пустой stdout (тексты ошибок у нас свои).
+# Garbage: what matters is the exit code and an empty stdout (our error messages are our own).
 BAD_ARGS = [
-    ["-T", "fields"],  # нет -e
-    ["-e", "ip.src"],  # нет -T
+    ["-T", "fields"],  # no -e
+    ["-e", "ip.src"],  # no -T
     fields(["nosuch.field"]),
     fields(["ip.src", "nosuch.field"]),
     fields(["IP.SRC"]),
@@ -200,7 +201,7 @@ def ours(args, data, path, via_stdin):
 
 
 def line_score(a, b):
-    """(совпавших строк, всего строк) для двух выводов."""
+    """(matching lines, total lines) for two outputs."""
     la, lb = a.split(b"\n"), b.split(b"\n")
     total = max(len(la), len(lb))
     same = sum(x == y for x, y in zip(la, lb, strict=False))
@@ -212,7 +213,7 @@ def excerpt(b):
 
 
 def truncated_files(src, tmp):
-    """Обрезки реального файла: коды возврата tshark на битых данных."""
+    """Truncations of a real file: tshark exit codes on corrupted data."""
     data = Path(src).read_bytes()
     cuts = [0, 4, 10, 23, 24, 30, 24 + 16, 24 + 16 + 3, len(data) - 5]
     out = []
@@ -226,13 +227,13 @@ def truncated_files(src, tmp):
 
 def main(subdir, minimum):
     if not os.path.exists(OURS):
-        sys.exit("нет бинарника: cargo build --release")
+        sys.exit("no binary: cargo build --release")
     ver = tshark_version()
     files = sorted(
         glob.glob(f"{ROOT}/corpus/{subdir}/*.pcap") + glob.glob(f"{ROOT}/corpus/{subdir}/*.pcapng")
     )
     cases = CASES + QUIRKS
-    jobs = []  # (имя, args, путь, данные, kind)
+    jobs = []  # (name, args, path, data, kind)
     for f in files:
         data = Path(f).read_bytes()
         jobs += [(os.path.basename(f), a, f, data, "out") for a in cases]
@@ -240,7 +241,7 @@ def main(subdir, minimum):
         jobs += [(os.path.basename(f), a, f, data, "bad") for a in bad]
     with tempfile.TemporaryDirectory() as tmp:
         if subdir == "synthetic":
-            # Битые и обрезанные входы: сравниваем код возврата и stdout.
+            # Corrupted and truncated inputs: compare exit code and stdout.
             for p in truncated_files(f"{ROOT}/corpus/synthetic/tcp_http.pcap", tmp):
                 d = Path(p).read_bytes()
                 for a in (fields(F_BASIC), fields(F_BASIC) + ["-c", "1"]):
@@ -248,13 +249,15 @@ def main(subdir, minimum):
             junk = f"{tmp}/junk.bin"
             Path(junk).write_bytes(bytes(range(256)))
             jobs.append(("junk.bin", fields(["ip.src"]), junk, bytes(range(256)), "out"))
-        jobs.append(("(нет файла)", [*fields(["ip.src"])], "/nonexistent/x.pcap", b"", "out"))
+        jobs.append(("(no file)", [*fields(["ip.src"])], "/nonexistent/x.pcap", b"", "out"))
 
         def work(ix_job):
             ix, (name, args, path, data, kind) = ix_job
             exp = ref(args, data)
             got = ours(args, data, path, via_stdin=bool(ix % 2))
-            if path == "/nonexistent/x.pcap":  # у tshark файла нет и через stdin: вызываем по пути
+            if (
+                path == "/nonexistent/x.pcap"
+            ):  # tshark has no file even through stdin: call it by path
                 exp = run(["tshark", "-r", path, *args], b"")
                 got = run([OURS, "-r", path, *args], b"")
             return name, args, kind, exp, got
@@ -280,17 +283,13 @@ def main(subdir, minimum):
         if s != t:
             failures.append((name, args, "stdout", excerpt(eout), excerpt(gout)))
     pct = 100 * same / max(total, 1)
-    print(f"flags/{subdir}: {len(results)} запусков, tshark {ver}")
-    print(
-        f"совпало строк/случаев: {same}/{total} ({pct:.2f}%), расхождений кода возврата: {bad_rc}"
-    )
+    print(f"flags/{subdir}: {len(results)} runs, tshark {ver}")
+    print(f"matched lines/cases: {same}/{total} ({pct:.2f}%), exit code mismatches: {bad_rc}")
     for name, args, what, e, g in failures[:30]:
         shown = " ".join(args)[:90]
         print(f"   {name}: {shown}: {what}\n      tshark {e[:100]}\n      ours   {g[:100]}")
     if bad_rc or pct < minimum:
-        sys.exit(
-            f"FAIL: flags/{subdir} {pct:.2f}% < порога {minimum}% или коды возврата расходятся"
-        )
+        sys.exit(f"FAIL: flags/{subdir} {pct:.2f}% < threshold {minimum}% or exit codes differ")
 
 
 if __name__ == "__main__":

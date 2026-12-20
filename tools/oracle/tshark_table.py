@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pcap -> таблица (TSV) эталонных значений от tshark (-T fields)."""
+"""pcap -> table (TSV) of reference values from tshark (-T fields)."""
 
 import argparse
 import functools
@@ -66,7 +66,7 @@ def field_list(protocols):
 
 
 def run(pcap, protocols=None, extra_opts=None):
-    """Возвращает (columns, rows); rows -- список словарей поле->строка ('' если нет)."""
+    """Returns (columns, rows); rows is a list of field->string dicts ('' if absent)."""
     protocols = protocols or list(PROTOCOLS)
     cols = field_list(protocols)
     cmd = [
