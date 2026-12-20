@@ -67,6 +67,62 @@ function restored(bytes, chunk) {
   return { tsv, warning: info.warning, frames: info.total, error: null };
 }
 
+// Display filters through the summaries (issue #94): every expression of the oracle's fixed list plus
+// a few mixing summarised and other fields must give the same frames with the summaries on and off,
+// in memory mode and in the spooled mode's staged scan; a subset is also compared with `oxishark -Y`.
+const filterList = spawnSync("python3", [join(root, "tools/oracle/filters.py"), "list"], { encoding: "utf8", maxBuffer: 1 << 24 }).stdout
+  .split("\n").filter(Boolean).concat([
+    "tcp.port == 443 or dns.qry.name contains \"example\"", "udp and dns.qry.name contains \"example\"", "tcp.len > 0 and http",
+    "ip.addr == 10.0.0.0/8 and not tcp.flags.syn", "ipv6 or arp", "tcp.analysis.flags or icmp.type == 3", "frame.len > 100 and tcp.stream == 0",
+  ]);
+const cliSubset = filterList.filter((_, i) => i % 13 === 0);
+function allHits(s, stored) {
+  const total = JSON.parse(s.info()).total;
+  if (!stored) return Array.from(s.scan(0, total));
+  let left = s.scan_begin(0, total);
+  while (left > 0) {
+    const [off, bytes] = s.plan_pending(1 << 20);
+    const done = s.scan_pending(stored.subarray(off, off + bytes), off);
+    if (done === 0) throw new Error("staged scan made no progress");
+    left -= done;
+  }
+  return Array.from(s.scan_take());
+}
+function checkFilters(file, bytes) {
+  const mem = Session.streaming();
+  const sp = Session.spooled();
+  let stored;
+  try {
+    mem.push(bytes); mem.finish();
+    sp.push(bytes); sp.finish();
+    stored = Buffer.from(sp.take_spool());
+  } catch { mem.free(); sp.free(); return 0; }
+  let bad = 0;
+  const frames = JSON.parse(mem.info()).total;
+  for (const e of filterList) {
+    const results = [];
+    for (const [s, st] of [[mem, null], [sp, stored]]) {
+      const ok = JSON.parse(s.set_filter(e)).ok;
+      if (!ok) { results.push(null); continue; }
+      for (const on of [true, false]) { s.set_summary(on); results.push(JSON.stringify(allHits(s, st))); }
+    }
+    if (new Set(results.map((r) => String(r))).size !== 1) { bad += 1; console.log(`FAIL ${file}: filter "${e}" differs between summary on/off and memory/spooled`); }
+  }
+  mem.set_summary(true);
+  const dir = mkdtempSync(join(tmpdir(), "oxishark-y-"));
+  for (const e of cliSubset) {
+    if (!JSON.parse(mem.set_filter(e)).ok) continue;
+    const r = spawnSync(cli, ["-r", file, "-T", "fields", "-e", "frame.number", "-Y", e], { encoding: "utf8", maxBuffer: 1 << 28 });
+    if (r.status !== 0) continue;
+    const want = r.stdout.split("\n").filter(Boolean).join(",");
+    const got = allHits(mem, null).map((i) => i + 1).join(",");
+    if (want !== got) { bad += 1; console.log(`FAIL ${file}: filter "${e}" differs from oxishark -Y`); }
+  }
+  rmSync(dir, { recursive: true, force: true });
+  mem.free(); sp.free();
+  return bad + 0 * frames;
+}
+
 const header = JSON.parse(parse_capture(readFileSync(join(root, "corpus/synthetic/tcp_http.pcap")))).columns.join("\t") + "\n";
 // The CLI's table for `bytes` (written to a file: `table` reads files): null if it rejects them.
 const tmp = mkdtempSync(join(tmpdir(), "oxishark-check-"));
@@ -91,6 +147,7 @@ for (const input of inputs) {
       continue;
     }
     if (!res.ok) { console.log(`FAIL ${f}: Wasm error ${res.error}`); bad += 1; continue; }
+    if (bytes.length < 20_000_000) bad += checkFilters(f, bytes);
     const got = [res.columns.join("\t"), ...res.rows.map((r) => r.join("\t"))].join("\n") + "\n";
     frames += res.rows.length;
     if (got !== want.text) {

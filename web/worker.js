@@ -5,7 +5,7 @@
 // Two storage modes:
 //  - "opfs" (preferred): the captured bytes of the frames are spooled to a file in the Origin
 //    Private File System (written through a synchronous access handle) and Wasm keeps only a
-//    compact index (about 40 bytes per frame). Scans and rows read the bytes back from OPFS in
+//    compact index (about 90 bytes per frame). Scans and rows read the bytes back from OPFS in
 //    chunks and dissect them again. Nothing leaves the browser. The copy is kept for the next
 //    visit (a manifest next to it marks it as finished) until the user forgets it or the browser
 //    storage needs the room (the least recently opened copies go first); see store.js. An
@@ -13,7 +13,7 @@
 //  - "memory" (fallback when OPFS is unavailable or fails: file:// pages, some private modes,
 //    quota): the captured bytes stay in Wasm memory, which limits the file size to MAX_BYTES.
 //
-// Messages in:  {type:"open", blob, name, lastModified, keep} | {type:"open-stored", id} | {type:"filter", id, text} |
+// Messages in:  {type:"open", blob, name, lastModified, keep, summary} | {type:"open-stored", id, summary} | {type:"filter", id, text} |
 //               {type:"rows", id, indices} | {type:"close", forget}
 // Messages out: progress, opened, scan, filter-error, rows, closed, error (see handlers below).
 import init, { Session, filter_fields } from "./pkg/oxishark_wasm.js";
@@ -43,6 +43,7 @@ let total = 0;
 let generation = 0; // bumped by every valid filter: a running scan stops when it notices
 let epoch = 0; // bumped by every open and close: a running open stops when it notices
 let readBuf = new Uint8Array(0); // bytes read back from OPFS, reused
+let useSummary = true; // answer filters from the per-frame summaries where they can (the page's ?summary=off turns it off)
 
 // Lets queued messages (a new filter, a rows request) run between two scan steps.
 const channel = new MessageChannel();
@@ -145,11 +146,13 @@ async function parseInto(next, file, myEpoch) {
 function announce(t0, extra) {
   session = building;
   building = null;
+  session.set_summary(useSummary);
   const info = JSON.parse(session.info());
   total = info.total;
   self.postMessage({
-    type: "opened", fields: JSON.parse(filter_fields()), columns: info.columns, total, warning: info.warning, ms: performance.now() - t0,
-    storage: { mode, indexBytes: session.index_bytes(), ...extra },
+    fields: JSON.parse(filter_fields()),
+    type: "opened", columns: info.columns, total, warning: info.warning, ms: performance.now() - t0,
+    storage: { mode, indexBytes: session.index_bytes(), summaryBytes: session.summary_bytes(), ...extra },
   });
   return info;
 }
@@ -286,12 +289,23 @@ async function openStored(id) {
   announce(t0, { reason: null, fileBytes: m.fileBytes, stored: id, keepNote: null, restored: true });
 }
 
-/** Hits of frames [start, start + step) and how many frames that covered. */
+/**
+ * Hits of frames [start, start + step) and how many frames that covered. The summaries in the
+ * index decide what they can (most filters on addresses, ports, flags and protocols); only the
+ * frames they cannot decide are read back from OPFS and dissected.
+ */
 function scanStep(start, step) {
-  if (mode !== "opfs") return { hits: session.scan(start, step), n: Math.min(step, total - start) };
-  const [off, bytes, n] = session.plan(start, step, STEP_BYTES);
-  readSpool(off, bytes);
-  return { hits: session.scan_bytes(start, n, readBuf.subarray(0, bytes), off), n };
+  const n = Math.min(step, total - start);
+  if (mode !== "opfs") return { hits: session.scan(start, step), n };
+  let left = session.scan_begin(start, step);
+  while (left > 0) {
+    const [off, bytes] = session.plan_pending(STEP_BYTES);
+    readSpool(off, bytes);
+    const done = session.scan_pending(readBuf.subarray(0, bytes), off);
+    if (done === 0) throw new Error("the scan made no progress (the spool does not match the index)");
+    left -= done;
+  }
+  return { hits: session.scan_take(), n };
 }
 
 /** Table rows (JSON) of the frames `indices`. */
@@ -330,7 +344,7 @@ async function filter(id, text) {
     const dt = performance.now() - t;
     start = Math.min(start + n, total);
     // Aim at STEP_MS per step, changing the step size gradually.
-    step = Math.max(100, Math.min(500000, Math.round(step * Math.min(2, STEP_MS / Math.max(dt, 1)))));
+    step = Math.max(100, Math.min(2_000_000, Math.round(step * Math.min(2, STEP_MS / Math.max(dt, 1)))));
     first = false;
     const done = start >= total;
     self.postMessage(
@@ -343,8 +357,13 @@ async function filter(id, text) {
 
 self.onmessage = async ({ data }) => {
   try {
-    if (data.type === "open") await open(data.blob, data.name, data.lastModified, data.keep);
-    else if (data.type === "open-stored") await openStored(data.id);
+    if (data.type === "open") {
+      useSummary = data.summary !== false;
+      await open(data.blob, data.name, data.lastModified, data.keep);
+    } else if (data.type === "open-stored") {
+      useSummary = data.summary !== false;
+      await openStored(data.id);
+    }
     else if (data.type === "close") {
       await closeCurrent(Boolean(data.forget));
       self.postMessage({ type: "closed" });

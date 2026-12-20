@@ -1,0 +1,188 @@
+//! Evaluation from a partial view of a frame (issue #94).
+//!
+//! A [`View`] knows some of a frame's dissector fields completely (every value of each of them,
+//! or that it has none) and some of its protocol flags. [`eval`] runs the reference tests on
+//! those fields and combines the answers with three-valued logic: a test whose fields the view
+//! does not hold, or a protocol it does not know, is *unknown*, and a boolean operator returns an
+//! answer only when the known operands settle it (`false and unknown` is false, `true or unknown`
+//! is true). Whatever it answers is therefore what the reference evaluator answers on the whole
+//! frame; `None` means "dissect the frame and ask the reference".
+
+use crate::ast::{Expr, Operand, Test};
+use crate::eval::{Frame, test};
+use crate::registry::FieldDef;
+
+/// What is known about one frame.
+pub trait View {
+    /// Does the view hold every value of the dissector field `name` (and so also know that the
+    /// frame has none, if the frame's field list has no such name)?
+    fn covers(&self, name: &str) -> bool;
+    /// Whether protocol `name` (as the reference evaluator's [`crate::registry::protocol_present`]
+    /// sees it) is present, if the view knows.
+    fn protocol(&self, name: &str) -> Option<bool>;
+}
+
+fn operand_def(o: &Operand) -> Option<&'static FieldDef> {
+    match o {
+        Operand::Field(d) | Operand::Masked(d, _) => Some(d),
+        Operand::Const(_) => None,
+    }
+}
+
+/// The (at most two) fields a test reads.
+fn test_defs(t: &Test) -> [Option<&'static FieldDef>; 2] {
+    match t {
+        Test::Present(d)
+        | Test::BitAnd(d, _)
+        | Test::Contains(d, _)
+        | Test::Matches(d, _)
+        | Test::In(d, _) => [Some(d), None],
+        Test::Cmp(l, _, r) => [operand_def(l), operand_def(r)],
+    }
+}
+
+fn collect(e: &Expr, out: &mut Vec<&'static str>) {
+    match e {
+        Expr::Always | Expr::Proto(_) => {}
+        Expr::Not(x) => collect(x, out),
+        Expr::And(a, b) | Expr::Or(a, b) | Expr::Xor(a, b) => {
+            collect(a, out);
+            collect(b, out);
+        }
+        Expr::Test(t) => {
+            for d in test_defs(t).into_iter().flatten() {
+                d.each_dependency(|n| out.push(n));
+            }
+        }
+    }
+}
+
+/// Every field name the expression's tests read, sorted without repeats.
+#[must_use]
+pub fn field_names(e: &Expr) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    collect(e, &mut out);
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// Three-valued evaluation of `e`; `fr.fields` must hold the fields the view covers (and may hold
+/// others, which are ignored by the decision only if the view does not cover them).
+#[must_use]
+pub fn eval(e: &Expr, fr: &Frame<'_>, view: &impl View) -> Option<bool> {
+    match e {
+        Expr::Always => Some(true),
+        Expr::Not(x) => eval(x, fr, view).map(|b| !b),
+        Expr::And(a, b) => match (eval(a, fr, view), eval(b, fr, view)) {
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (Some(true), Some(true)) => Some(true),
+            _ => None,
+        },
+        Expr::Or(a, b) => match (eval(a, fr, view), eval(b, fr, view)) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (Some(false), Some(false)) => Some(false),
+            _ => None,
+        },
+        Expr::Xor(a, b) => Some(eval(a, fr, view)? != eval(b, fr, view)?),
+        Expr::Proto(p) => view.protocol(p),
+        Expr::Test(t) => {
+            let mut known = true;
+            for d in test_defs(t).into_iter().flatten() {
+                d.each_dependency(|n| known &= view.covers(n));
+            }
+            known.then(|| test(t, fr))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Filter;
+    use oxishark_core::Fields;
+
+    /// A view that covers the named fields and knows the named protocols' answers.
+    struct V<'a>(&'a [&'a str], &'a [(&'a str, bool)]);
+    impl View for V<'_> {
+        fn covers(&self, name: &str) -> bool {
+            self.0.contains(&name)
+        }
+        fn protocol(&self, name: &str) -> Option<bool> {
+            self.1.iter().find(|(n, _)| *n == name).map(|(_, b)| *b)
+        }
+    }
+
+    fn fields(pairs: &[(&'static str, &str)]) -> Fields {
+        let mut f = Fields::default();
+        f.0.extend(pairs.iter().map(|(n, v)| (*n, (*v).to_owned())));
+        f
+    }
+
+    fn partial(expr: &str, f: &Fields, view: &V<'_>) -> Option<bool> {
+        Filter::parse(expr).unwrap().matches_partial(1, f, view)
+    }
+
+    #[test]
+    fn names_of_a_filter() {
+        let f = Filter::parse(
+            "tcp.port == 80 and (ip.addr == 10.0.0.1 or not tcp.flags.syn) and frame.number > 3",
+        )
+        .unwrap();
+        assert_eq!(
+            f.field_names(),
+            [
+                "ip.dst",
+                "ip.src",
+                "tcp.dstport",
+                "tcp.flags",
+                "tcp.srcport"
+            ]
+        );
+    }
+
+    #[test]
+    fn known_fields_decide_like_the_reference() {
+        let f = fields(&[("tcp.srcport", "80"), ("tcp.dstport", "5000")]);
+        let v = V(&["tcp.srcport", "tcp.dstport"], &[]);
+        assert_eq!(partial("tcp.port == 80", &f, &v), Some(true));
+        assert_eq!(partial("tcp.port == 81", &f, &v), Some(false));
+        assert_eq!(partial("tcp.srcport != 80", &f, &v), Some(false));
+        // Absent field of a covered name: false, `!=` included.
+        assert_eq!(
+            partial(
+                "udp.port == 53",
+                &f,
+                &V(&["udp.srcport", "udp.dstport"], &[])
+            ),
+            Some(false)
+        );
+        assert_eq!(partial("frame.number == 1", &f, &V(&[], &[])), Some(true));
+    }
+
+    #[test]
+    fn unknown_operands_settle_only_when_the_others_do() {
+        let f = fields(&[("tcp.srcport", "80")]);
+        let v = V(&["tcp.srcport"], &[("tcp", true), ("udp", false)]);
+        // dns.qry.name is not covered: unknown.
+        assert_eq!(partial("dns.qry.name contains \"a\"", &f, &v), None);
+        assert_eq!(
+            partial("udp and dns.qry.name contains \"a\"", &f, &v),
+            Some(false)
+        );
+        assert_eq!(partial("tcp and dns.qry.name contains \"a\"", &f, &v), None);
+        assert_eq!(
+            partial("tcp or dns.qry.name contains \"a\"", &f, &v),
+            Some(true)
+        );
+        assert_eq!(partial("udp or dns.qry.name contains \"a\"", &f, &v), None);
+        assert_eq!(
+            partial("not (udp and dns.qry.name contains \"a\")", &f, &v),
+            Some(true)
+        );
+        assert_eq!(partial("tcp xor dns.qry.name contains \"a\"", &f, &v), None);
+        assert_eq!(partial("tcp xor udp", &f, &v), Some(true));
+        // A protocol the view does not know is unknown.
+        assert_eq!(partial("http", &f, &v), None);
+    }
+}

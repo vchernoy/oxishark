@@ -10,6 +10,7 @@
 //! Nothing here parses packets; it only renders the core's result.
 
 mod session;
+mod summary;
 
 use oxishark_core::Frame;
 use oxishark_core::dissect::{Compat, Fields};

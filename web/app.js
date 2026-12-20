@@ -20,6 +20,8 @@ const status = (msg, err = false) => {
 };
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
+// `?summary=off` makes every filter dissect every frame (for comparing timings); the results are the same.
+const useSummary = new URLSearchParams(location.search).get("summary") !== "off";
 let worker;
 let columns = [];
 let widths = [];
@@ -261,6 +263,7 @@ function showStorage(st) {
   // For tests and tooling: the storage mode and sizes as data attributes.
   $("storage").dataset.mode = st?.mode ?? "";
   $("storage").dataset.indexBytes = String(st?.indexBytes ?? 0);
+  $("storage").dataset.summaryBytes = String(st?.summaryBytes ?? 0);
   $("storage").dataset.stored = st?.stored ? "true" : "false";
   $("storage").dataset.storedId = st?.stored ?? "";
   if (!st) {
@@ -271,7 +274,7 @@ function showStorage(st) {
       ? "kept in this browser for your next visit (\"forget\" deletes it)"
       : `not kept after you close it${st.keepNote ? ` (${st.keepNote})` : ""}`;
     $("storage").textContent = `stored in this browser (private file storage, ${mib(st.fileBytes)} at most); ` +
-      `index in memory: ${mib(st.indexBytes)}; ${kept}. Nothing is uploaded.`;
+      `index in memory: ${mib(st.indexBytes)} (${mib(st.summaryBytes)} of it per-frame summaries for filters); ${kept}. Nothing is uploaded.`;
     $("storage").className = st.keepNote ? "err" : "";
   } else {
     $("storage").textContent = `kept in memory only (browser file storage unavailable: ${st.reason ?? "unknown"}); ` +
@@ -365,11 +368,11 @@ async function begin(message, what) {
 // One path for both a picked file and a built-in example: a Blob goes to a fresh Worker.
 // Only a file the user picked is kept for the next visit (and only if the box is ticked).
 function open(blob, name, keep) {
-  return begin({ type: "open", blob, name, lastModified: blob.lastModified ?? 0, keep }, `reading ${name}...`);
+  return begin({ type: "open", blob, name, lastModified: blob.lastModified ?? 0, keep, summary: useSummary }, `reading ${name}...`);
 }
 
 function openStored(id) {
-  return begin({ type: "open-stored", id }, "restoring from browser storage...");
+  return begin({ type: "open-stored", id, summary: useSummary }, "restoring from browser storage...");
 }
 
 async function closeCapture(forget) {

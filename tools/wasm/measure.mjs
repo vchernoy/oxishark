@@ -1,6 +1,6 @@
 // Measures the web page on one capture in headless Chromium: time to the first rows, whole-file
 // open time, time of a few filter scans, peak memory of the browser's processes, OPFS and index sizes.
-// Usage: node tools/wasm/measure.mjs file.pcap [--memory] [--reopen]   (--memory: block OPFS, measure the in-memory path;
+// Usage: node tools/wasm/measure.mjs file.pcap [--memory] [--reopen] [--no-summary]   (--no-summary: dissect every frame for every filter; --memory: block OPFS, measure the in-memory path;
 //        --reopen: after the measurements close the capture, reload the page and reopen the stored copy without the file)
 // Needs `playwright` (NODE_PATH is honoured). Generate captures with tools/bench/gen.py.
 import { createRequire } from "node:module";
@@ -12,7 +12,8 @@ import { serve } from "./serve.mjs";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const file = resolve(process.argv[2]);
 const memoryOnly = process.argv.includes("--memory");
-const FILTERS = ["tcp.port == 443", "udp and ip.addr == 10.1.2.0/24", "dns"];
+const query = process.argv.includes("--no-summary") ? "?summary=off" : "";
+const FILTERS = ["tcp.port == 443", "udp and ip.addr == 10.1.2.0/24", "dns", "tcp.flags.syn == 1 and ip.src == 10.1.2.3", "tcp.len > 0 and dns.qry.name contains \"example\""];
 
 /** Resident set size in bytes of the process `pid` and all its descendants (Linux). */
 function treeRss(pid) {
@@ -44,7 +45,7 @@ if (memoryOnly) await ctx.route("**/worker.js", async (r) => {
 const page = await ctx.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
-await page.goto(`http://127.0.0.1:${server.address().port}/`);
+await page.goto(`http://127.0.0.1:${server.address().port}/${query}`);
 // playwright does not expose the browser's pid: it is the child of this process that is chrome.
 const pid = readdirSync("/proc").filter((x) => /^\d+$/.test(x)).map(Number).find((p) => {
   try {
@@ -66,11 +67,11 @@ const firstRowsMs = Date.now() - t0;
 const status = await page.textContent("#status");
 await page.evaluate(async () => { const e = await navigator.storage.estimate(); document.title = JSON.stringify(e); });
 console.log(`storage estimate: ${await page.title()}`);
-const storage = await page.$eval("#storage", (e) => ({ mode: e.dataset.mode, index: Number(e.dataset.indexBytes) }));
+const storage = await page.$eval("#storage", (e) => ({ mode: e.dataset.mode, index: Number(e.dataset.indexBytes), summary: Number(e.dataset.summaryBytes) }));
 const frames = Number(status.split(" ")[0]);
 console.log(`storage: ${await page.textContent("#storage")}`);
 console.log(`file ${gib(statSync(file).size)} GiB, ${status}`);
-console.log(`mode ${storage.mode}; time to first rows ${firstRowsMs} ms (open ${openMs} ms); index in Wasm ${(storage.index / 2 ** 20).toFixed(0)} MiB (${(storage.index / frames).toFixed(1)} B/frame)`);
+console.log(`mode ${storage.mode}; time to first rows ${firstRowsMs} ms (open ${openMs} ms); index in Wasm ${(storage.index / 2 ** 20).toFixed(0)} MiB (${(storage.index / frames).toFixed(1)} B/frame, of which summaries ${(storage.summary / frames).toFixed(1)} B/frame)`);
 const spool = await page.evaluate(async () => {
   try {
     const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("oxishark-spool");
@@ -97,7 +98,7 @@ for (const f of FILTERS) {
 }
 if (process.argv.includes("--reopen") && !memoryOnly) {
   await page.click("#close");
-  await page.reload();
+  await page.goto(`http://127.0.0.1:${server.address().port}/${query}`);
   await page.waitForSelector("#stored-list .open-stored");
   const t2 = Date.now();
   await page.click("#stored-list .open-stored");

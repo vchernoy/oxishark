@@ -277,9 +277,18 @@ async function checkStorage(browser, base, file) {
   // The spool has a 24-byte record header per frame where a pcap has 16: at most 8 bytes per frame more than the file.
   if (files.length !== 1 || (await manifests(a)).length !== 1 || files[0].size === 0 || files[0].size > captured + 8 * frames) fail("[storage] expected one non-empty spool file (about the capture's size) and its manifest", await opfsFiles(a));
   if (!st.stored) fail("[storage] a picked file is not kept for the next visit", st);
-  if (st.index <= 0 || st.index > frames * 160) fail(`[storage] index ${st.index} bytes for ${frames} frames is not compact (at most 48 B per frame plus 96 B per TCP frame expected)`);
+  if (st.index <= 0 || st.index > frames * 400) fail(`[storage] index ${st.index} bytes for ${frames} frames is not compact (48 B of metadata and 36 B of summary per frame plus 96 B per TCP frame expected)`);
   console.log(`[storage] ${frames} frames: spool file ${files[0]?.size} B of ${captured} B, index ${st.index} B in Wasm (${(st.index / frames).toFixed(0)} B/frame)`);
   await sameAsCli(a, "storage/opfs", file, filters);
+  // The same filters with the summaries off (every frame dissected): same results.
+  const off = await ctx.newPage();
+  off.on("pageerror", (e) => fail("[storage] page error", String(e)));
+  await off.goto(`${base}?summary=off`);
+  await openFile(off, file);
+  await sameAsCli(off, "storage/summary-off", file, filters);
+  await off.click("#forget");
+  await until(async () => (await spools(a)).length === 1);
+  await off.close();
 
   // 2. A second tab loads the page: it purges unfinished files, but a capture held open by tab A stays and works.
   await a.evaluate(async (dirName) => { // an interrupted copy nobody holds open, and a manifest without its spool

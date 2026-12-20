@@ -44,6 +44,22 @@ pub struct FieldDef {
 }
 
 impl FieldDef {
+    /// Calls `f` with each dissector field name [`FieldDef::values`] reads (none for the frame
+    /// number): a view of a frame that holds every value of all of them gives the same values as
+    /// the whole frame.
+    pub fn each_dependency(&self, mut f: impl FnMut(&'static str)) {
+        match self.source {
+            Source::FrameNumber => {}
+            Source::Direct(n) | Source::Present(n) | Source::Bits(n, _, _) => f(n),
+            Source::Union(names) => names.iter().for_each(|n| f(n)),
+            Source::DnsBits { .. } => {
+                for n in ["dns.flags", "udp.srcport", "udp.dstport"] {
+                    f(n);
+                }
+            }
+        }
+    }
+
     /// All values of this field in a dissected frame, in dissection order (empty if absent).
     #[must_use]
     pub fn values(&self, frame_number: u64, fields: &Fields) -> Vec<Value> {
