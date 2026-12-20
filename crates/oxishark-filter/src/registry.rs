@@ -830,6 +830,25 @@ static FIELDS: &[FieldDef] = &[
     },
 ];
 
+/// Visit each filter completion as (name, type, space-separated operators).
+pub fn completions(mut add: impl FnMut(&'static str, &'static str, &'static str)) {
+    for protocol in PROTOCOLS {
+        add(protocol, "protocol", "");
+    }
+    for field in fields() {
+        let (kind, ops) = match field.ty {
+            FieldType::Uint(_) => ("integer", "== != < <= > >= in &"),
+            FieldType::Bool => ("boolean", "== !="),
+            FieldType::Str => ("string", "== != < <= > >= in contains matches"),
+            FieldType::Mac => ("mac", "== != < <= > >= in contains"),
+            FieldType::Ipv4 => ("ipv4", "== != < <= > >= in"),
+            FieldType::Ipv6 => ("ipv6", "== != < <= > >= in"),
+            FieldType::Time => ("time", "== != < <= > >= in"),
+        };
+        add(field.name, kind, ops);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
