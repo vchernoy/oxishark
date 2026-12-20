@@ -462,3 +462,31 @@ fn repeated_layer_selectors_keep_the_last_position_across_frames() {
     assert_eq!(code, Some(0), "{err}");
     assert_eq!(out, "\t1\t\t64\n\t2\t\t64\n");
 }
+
+#[test]
+fn line_buffered_output_arrives_before_stdin_closes() {
+    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+        .args(["-nlQ", "-r", "-", "-T", "fields", "-e", "frame.number"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let output = child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(output).lines() {
+            tx.send(line.unwrap()).unwrap();
+        }
+    });
+    input.write_all(&sample_pcap()).unwrap();
+    let lines = [1, 2].map(|_| rx.recv_timeout(Duration::from_secs(5)));
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    reader.join().unwrap();
+    assert_eq!(lines, [Ok("1".to_owned()), Ok("2".to_owned())]);
+}

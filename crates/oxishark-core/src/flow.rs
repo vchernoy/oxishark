@@ -1343,10 +1343,16 @@ impl Conv {
                     .unacked
                     .iter()
                     .any(|u| ge(seq, u.seq) && le(end, u.next_seq));
-                if behind && peer.dup_count >= 2 && peer.last_ack == seq && since_peer < FAST_WINDOW
+                // A time base that is negative (the capture's timestamps go backwards) never
+                // satisfies the "within the window" tests.
+                let since_next = ts - me.next_seq_ts;
+                if behind
+                    && peer.dup_count >= 2
+                    && peer.last_ack == seq
+                    && (0..FAST_WINDOW).contains(&since_peer)
                 {
                     mark(ta, FAST_RETRANSMISSION);
-                } else if behind && ts - me.next_seq_ts < threshold && !covered && ooo_shape {
+                } else if behind && (0..threshold).contains(&since_next) && !covered && ooo_shape {
                     mark(ta, OUT_OF_ORDER);
                 } else if behind {
                     let (rto, rto_frame) = rto_of(me);
@@ -1356,10 +1362,16 @@ impl Conv {
                     t.rto_frame = rto_frame;
                 }
             } else if behind {
-                let since_peer = (ts - peer.last_ts).max(0);
+                // 4.4 still refuses a negative time since the peer's last segment; 4.6 treats it as 0.
+                let raw_since_peer = ts - peer.last_ts;
+                let since_peer = if s.compat == Compat::V44 {
+                    raw_since_peer
+                } else {
+                    raw_since_peer.max(0)
+                };
                 let sack_misses = !peer.sack.is_empty()
                     && !peer.sack.iter().any(|&(l, r)| le(l, seq) && ge(r, end));
-                if since_peer < FAST_WINDOW
+                if (0..FAST_WINDOW).contains(&since_peer)
                     && peer.dup_count >= 2
                     && (peer.last_ack == seq || sack_misses)
                 {

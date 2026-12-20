@@ -231,6 +231,53 @@ tshark (which holds the same bytes and more). Speed is the same as without reass
 (`flows` table above, 1.8 s for 600,000 frames); the HTTP worst case above costs 9 to 13 s because the
 held bytes are scanned again when a segment arrives (a chunked body is re-scanned from the last complete chunk).
 
+## Display filter evaluators (issue #35): reference, `enum`, closures
+
+`cargo run --release -p oxishark-filter --example filter_bench -- <capture>` times the three evaluators of
+`oxishark-filter` on frames that are dissected once (the first 4096, so the working set stays in cache, as in the CLI
+where a frame was dissected an instant before; best of 200 passes; dissection is not included):
+
+- **reference** (`Filter::matches_reference`): the tree walk that defines the language; builds a `Vec<Value>` per field
+  read and copies text.
+- **enum** (`Filter::matches_enum`): the expression is lowered once (constants folded, `and` / `or` chains flattened and
+  ordered cheapest-first, integer sets sorted) into an `enum` tree, evaluated by `match`.
+- **closures** (`Filter::matches`, `Filter::compile_closure`): the same lowered tree built into nested `Box<dyn Fn>`,
+  the kind of leaf and the common `==` chosen at build time.
+
+Both optimized forms read values borrowed from the frame's field text, stop at the first value that decides, and never
+allocate for a field and literal comparison. Their answers equal the reference's on every filter and frame
+(`crates/oxishark-filter/tests/differential.rs`, the `filter_parse` fuzz target, the wasm summary test).
+
+Generated capture (`tools/bench/gen.py`, 200,000 frames, first 4096 used), ns per frame, same machine as above
+(shared container: single figures move by about 10%):
+
+| filter | frames passing | reference | enum | closures | enum speedup | closures speedup |
+|---|---:|---:|---:|---:|---:|---:|
+| `tcp` | 2868 | 73 | 73 | 101 | 1.0x | 0.7x |
+| `ip.src == 10.1.2.3` | 0 | 166 | 105 | 103 | 1.6x | 1.6x |
+| `tcp.port == 80` | 548 | 192 | 113 | 102 | 1.7x | 1.9x |
+| `tcp.dstport in {80, 443, 8080}` | 0 | 86 | 69 | 66 | 1.3x | 1.3x |
+| `ip.ttl > 60 and tcp.flags.syn == 1` | 734 | 137 | 90 | 83 | 1.5x | 1.7x |
+| `ip.addr == 192.168.0.0/16 and udp.dstport == 53` | 257 | 291 | 183 | 179 | 1.6x | 1.6x |
+| `frame.len > 1000 or arp` | 951 | 150 | 120 | 107 | 1.3x | 1.4x |
+| `tcp.flags & 0x02 and not ip.dst == 10.0.0.0/8` | 845 | 106 | 81 | 71 | 1.3x | 1.5x |
+| `dns.qry.name contains "example"` | 0 | 53 | 52 | 50 | 1.0x | 1.1x |
+| `dns.qry.name matches "^[a-c].*\\.com$"` | 0 | 55 | 56 | 55 | 1.0x | 1.0x |
+| `http.host contains "x" or tcp.port == 22 or udp.port == 5353` | 815 | 302 | 195 | 173 | 1.5x | 1.7x |
+| `eth.src == 00:11:22:33:44:55` | 0 | 123 | 90 | 98 | 1.4x | 1.2x |
+| `ip.proto == 6 and ip.ttl >= 64 and tcp.srcport > 1024 and tcp.dstport < 1024 and frame.len < 200` | 0 | 228 | 171 | 112 | 1.3x | 2.0x |
+| sum of the 13 | | 1963 | 1398 | 1298 | 1.4x | 1.5x |
+
+Sum of the 13 filters on the other captures: MAWI (first 20 MB of the pinned trace, first 4096 frames) 1715 / 1243 /
+1164 ns (1.4x / 1.5x); `corpus/loopback/http_keepalive.pcap` (24 frames) 1735 / 1088 / 957 ns (1.6x / 1.8x).
+
+Result: closures are 6-12% faster than the `enum` on every capture (and faster on 10 of the 13 filters on the generated one), both
+about 1.4-1.5x faster than the reference; so `Filter::matches` runs the closures and `-Y` and the Wasm page use it.
+The gain is in the evaluator only: a filter costs 50-300 ns per frame, against about 3 us per frame for dissection and
+output (300k frames/s above), so `oxishark -Y` on the generated capture is within the noise of `--reference`
+(1.1-1.6 s for 200,000 frames either way, the machine's noise is larger than the difference). Real savings need less
+dissection (dissecting only the fields the filter reads), which is not done; it is left open in issue #35.
+
 ## What is still open
 
 - Speed (about 300k frames/s, about 125 MB/s) is limited mostly by dissection and building strings per field
