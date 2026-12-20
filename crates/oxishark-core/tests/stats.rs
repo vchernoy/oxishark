@@ -4,7 +4,7 @@
 
 #![allow(clippy::expect_used)]
 
-use oxishark_core::iostat::{IoSpec, IoStat};
+use oxishark_core::iostat::{IoSpec, IoStat, column_filter};
 use oxishark_core::stats::{Spec, Table};
 use oxishark_core::{Compat, Flows, Limits, Prefs, read_capture};
 use std::path::Path;
@@ -101,9 +101,12 @@ fn render_io(args: &[&str], compat: Compat) -> String {
         .iter()
         .map(|a| IoStat::new(IoSpec::parse(a, compat).expect("io,stat").expect("valid")))
         .collect();
+    let mut flows = Flows::new(Prefs::default(), Limits::default());
     for fr in &cap.frames {
+        let fields = flows.dissect(fr, compat);
         for s in &mut stats {
-            s.add(fr, &[true], true);
+            let matched = vec![true; s.spec().columns.len()];
+            s.add_fields(fr, &fields, &matched, true);
         }
     }
     stats.iter().rev().map(|s| s.render(compat)).collect()
@@ -125,4 +128,27 @@ fn tshark_4_6_io_stat_text() {
         render_io(&["io,stat,1", "io,stat,0.0005"], Compat::V46),
         want
     );
+}
+
+#[test]
+fn io_aggregates() {
+    let cols = "io,stat,0,COUNT(tcp.srcport)tcp.srcport,SUM(frame.len)frame.len,MIN(frame.len)frame.len,MAX(frame.len)frame.len,AVG(frame.len)frame.len";
+    let text = render_io(&[cols], Compat::V46);
+    assert!(
+        text.contains("| COUNT |  SUM | MIN | MAX | AVG |"),
+        "{text}"
+    );
+    assert!(
+        text.contains("|    24 | 2172 |  66 | 252 |  90 |"),
+        "{text}"
+    );
+
+    for unsupported in [
+        "COUNT(ip.src)tcp",
+        "SUM(ip.src)ip.src",
+        "COUNT(missing)missing",
+        "COUNT(ip.src)",
+    ] {
+        assert_eq!(column_filter(unsupported), unsupported);
+    }
 }
