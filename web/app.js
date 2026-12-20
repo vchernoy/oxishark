@@ -19,7 +19,7 @@ const CACHE_MAX = 4000; // rows kept on the page; the worker has all of them
 const MIN_COL = 40;
 const RETIRE_MS = 1500; // how long a closing worker may take to delete its stored file
 
-import { forgetAny, listAll, openDir, purgeStale } from "./store.js";
+import { forgetAny, listAll, openDir, openSaveDir, purgeSaves, purgeStale } from "./store.js";
 
 import { setupCompletion } from "./complete.js";
 
@@ -41,6 +41,8 @@ let total = 0;
 const view = { all: true, ids: new Uint32Array(0), n: 0 };
 let filterSeq = 0; // id of the last filter sent to the worker
 let scanId = 0; // id of the filter whose results are in `view`
+const filterTexts = new Map(); // filter id -> its text
+let appliedFilter = ""; // the text of the filter whose results are in `view`
 const cache = new Map(); // frame index -> cells
 const inflight = new Set(); // frame indices already requested
 let requestSeq = 0;
@@ -299,6 +301,8 @@ function resetView() {
   view.all = true;
   view.n = 0;
   scanId = 0;
+  appliedFilter = "";
+  filterTexts.clear();
   $("viewport").scrollTop = 0;
   lastKey = "";
 }
@@ -363,12 +367,180 @@ $("export").addEventListener("click", () => {
 });
 $("cancel-export").addEventListener("click", () => finishExport("Export cancelled"));
 
+// ---- Save as a capture file -----------------------------------------------------------------------
+// The worker writes the frames (all, or those the current filter passes) with the CLI's writer to a
+// temporary file in the browser's private storage, a step at a time; the page then offers that file:
+// through the file picker where there is one (showSaveFilePicker), else as a download of an object URL
+// made from the File (which the browser reads from disk, so memory stays constant). Browsers without
+// file storage build the file in memory, up to a limit the worker reports.
+const SAVE_EXT = { pcapng: "pcapng", pcap: "pcap", nsecpcap: "pcap" };
+const TEMP_KEEP_MS = 10 * 60 * 1000; // how long a downloaded temporary file stays (the browser may still be reading it)
+let saving = null; // {id, picker}
+let saveSeq = 0;
+let sizeSeq = 0;
+let saveSize = null; // {frames, bytes} of what the button would save now, or null while unknown
+const leftovers = new Set(); // temporary files offered for download and not yet deleted
+
+const saveScope = () => ($("save-scope").value === "all" || view.all ? "all" : "filtered");
+const saveFrames = () => (saveScope() === "all" ? total : view.n);
+
+/** Removes temporary saved files (all of them, or `name`). A file still read by a download may stay until the next try. */
+async function dropTemps(name = null) {
+  let dir;
+  try { dir = await openSaveDir(false); } catch { return; }
+  for (const n of name ? [name] : [...leftovers]) {
+    try {
+      await dir.removeEntry(n);
+      leftovers.delete(n);
+    } catch (e) {
+      if (e?.name === "NotFoundError") leftovers.delete(n);
+    }
+  }
+}
+
+/** Updates the Save button: enabled when a capture is open and no scan or save is running. */
+function updateSave() {
+  const scanning = !$("scanbar").hidden;
+  const key = `${$("save-format").value}|${saveScope()}|${scanId}`;
+  const known = saveSize?.frames === saveFrames() && saveSize.key === key;
+  $("save").disabled = !(Boolean(worker) && total > 0 && !scanning && !saving && known);
+  $("save-scope").disabled = !worker || total === 0;
+  $("save-format").disabled = !worker || total === 0 || Boolean(saving);
+  $("cancel-save").hidden = !saving;
+  if (!worker || total === 0) {
+    saveSize = null;
+    $("save").textContent = "Save";
+    return;
+  }
+  const frames = saveFrames();
+  if (scanning) {
+    saveSize = null;
+    $("save").textContent = "Save";
+    return;
+  }
+  $("save").dataset.bytes = known ? String(saveSize.bytes) : "";
+  if (known) {
+    $("save").textContent = `Save ${frames.toLocaleString("en-US")} frames, ${mib(saveSize.bytes)}`;
+  } else {
+    $("save").textContent = `Save ${frames.toLocaleString("en-US")} frames`;
+    const id = ++sizeSeq;
+    const all = saveScope() === "all";
+    worker.postMessage({
+      type: "save-size", id, format: $("save-format").value, all,
+      indices: all ? new Uint32Array(0) : view.ids.slice(0, view.n),
+    });
+  }
+}
+
+function gotSize(m) {
+  if (m.id !== sizeSeq) return;
+  saveSize = { frames: saveFrames(), bytes: m.bytes, key: `${$("save-format").value}|${saveScope()}|${scanId}` };
+  updateSave();
+}
+
+function finishSave(message, isErr = false) {
+  saving = null;
+  $("save-progress").textContent = message;
+  $("save-progress").className = isErr ? "err" : "";
+  updateSave();
+}
+
+/** Hands the finished temporary file to the user. */
+async function deliver(m, picked) {
+  const frames = m.frames.toLocaleString("en-US");
+  const format = $("save-format").value;
+  const name = `oxishark.${SAVE_EXT[format]}`;
+  if (picked) {
+    try {
+      await m.file.stream().pipeTo(await picked.createWritable());
+    } finally {
+      if (m.temp) await dropTemps(m.temp);
+    }
+    return `Saved ${frames} frames (${mib(m.bytes)}) as ${picked.name ?? name}`;
+  }
+  const url = URL.createObjectURL(m.file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), TEMP_KEEP_MS);
+  if (m.temp) {
+    leftovers.add(m.temp);
+    setTimeout(() => dropTemps(m.temp), TEMP_KEEP_MS);
+  }
+  return `Saved ${frames} frames (${mib(m.bytes)}) as ${name}`;
+}
+
+async function startSave() {
+  if (!worker || saving) return;
+  const format = $("save-format").value;
+  const all = saveScope() === "all";
+  const job = { id: ++saveSeq, picker: null };
+  // The picker needs the click's user activation, so it opens before the (long) save.
+  if (typeof window.showSaveFilePicker === "function") {
+    try {
+      job.picker = await window.showSaveFilePicker({
+        suggestedName: `oxishark.${SAVE_EXT[format]}`,
+        types: [{ description: "Capture file", accept: { "application/octet-stream": [`.${SAVE_EXT[format]}`] } }],
+      });
+    } catch (e) {
+      if (e?.name === "AbortError") { finishSave("Save cancelled"); return; }
+      job.picker = null; // no picker here after all: download instead
+    }
+  }
+  saving = job;
+  $("save-progress").className = "";
+  $("save-progress").textContent = "Saving...";
+  updateSave();
+  await dropTemps();
+  if (job.cancelled) { // cancelled before the worker was asked
+    finishSave("Save cancelled");
+    return;
+  }
+  job.sent = true;
+  worker.postMessage({
+    type: "save", id: job.id, format, filter: all ? "" : appliedFilter,
+    expected: saveSize?.bytes ?? 0,
+  });
+}
+
+function gotSaveProgress(m) {
+  if (saving?.id !== m.id) return;
+  $("save-progress").textContent = `Saving: ${m.looked.toLocaleString("en-US")} / ${m.total.toLocaleString("en-US")} frames looked at, ` +
+    `${m.frames.toLocaleString("en-US")} written (${mib(m.bytes)})`;
+}
+
+async function gotSaved(m) {
+  const job = saving;
+  if (job?.id !== m.id) return;
+  try {
+    finishSave(await deliver(m, job.picker));
+  } catch (e) {
+    finishSave(`Save failed: ${e?.message ?? e}`, true);
+  }
+}
+
+function gotSaveError(m) {
+  if (saving?.id !== m.id) return;
+  finishSave(m.cancelled ? "Save cancelled" : `Save failed: ${m.message}`, !m.cancelled);
+}
+
+$("save").addEventListener("click", startSave);
+$("cancel-save").addEventListener("click", () => {
+  if (!saving) return;
+  if (saving.sent) worker?.postMessage({ type: "save-cancel" });
+  else saving.cancelled = true;
+});
+for (const id of ["save-scope", "save-format"]) $(id).addEventListener("change", updateSave);
+
 // A new valid filter starts a new scan: the first message of it replaces the table content.
 function gotScan(m) {
   if (m.id < scanId) return; // a cancelled scan's leftover
   if (m.id > scanId) {
     clearDetails();
     scanId = m.id;
+    appliedFilter = filterTexts.get(m.id) ?? "";
+    for (const k of filterTexts.keys()) if (k <= m.id) filterTexts.delete(k);
     lastKey = ""; // A new filter may match different frames with the same count.
     view.all = m.all;
     view.n = 0;
@@ -393,6 +565,7 @@ function gotScan(m) {
     ? ""
     : `${m.done ? "done" : "filtering"}: ${m.processed} / ${m.total} frames, ${found} found` +
       (m.done ? ` in ${m.ms.toFixed(0)} ms` : "");
+  updateSave();
   scheduleDraw();
 }
 
@@ -403,6 +576,7 @@ function onMessage({ data }) {
     status("parsing...");
   } else if (data.type === "error") {
     if (exporting) finishExport("Export failed");
+    if (saving) finishSave(`Save failed: ${data.message}`, true);
     status(`error: ${data.message}`, true);
     refreshStored();
   } else if (data.type === "opened") {
@@ -421,12 +595,21 @@ function onMessage({ data }) {
     showFilterError(null);
     $("progress").textContent = "";
     $("scanbar").hidden = true;
+    finishSave("");
     const note = data.storage.keepNote;
     status(`${total} frames ${data.storage.restored ? "restored from browser storage" : "parsed"} in ${data.ms.toFixed(0)} ms` +
       (data.warning ? `; warning: ${data.warning}` : "") +
       (data.storage.stored && data.storage.keepRequested && !data.storage.restored ? "; kept for your next visit" : "") +
       (note ? `; NOT kept for your next visit: ${note}` : ""), Boolean(note));
     scheduleDraw();
+  } else if (data.type === "save-progress") {
+    gotSaveProgress(data);
+  } else if (data.type === "saved") {
+    gotSaved(data);
+  } else if (data.type === "save-error") {
+    gotSaveError(data);
+  } else if (data.type === "save-size") {
+    gotSize(data);
   } else if (data.type === "details") {
     renderDetails(data);
   } else if (data.type === "scan") {
@@ -582,6 +765,9 @@ async function purgeOnLoad() {
   try {
     await purgeStale(await openDir(false));
   } catch { /* no private storage here, or nothing stored */ }
+  try {
+    await purgeSaves(await openSaveDir(false));
+  } catch { /* no temporary saved files */ }
   await refreshStored();
 }
 
@@ -604,6 +790,11 @@ async function begin(message, what) {
     status(`worker failed: ${e.message}`, true);
   };
   total = 0;
+  saving = null;
+  saveSize = null;
+  $("save-progress").textContent = "";
+  updateSave();
+  dropTemps();
   cache.clear();
   inflight.clear();
   filterSeq = 0;
@@ -629,6 +820,11 @@ async function closeCapture(forget) {
   worker = null;
   if (old) await retire(old, forget);
   total = 0;
+  saving = null;
+  saveSize = null;
+  $("save-progress").textContent = "";
+  updateSave();
+  dropTemps();
   $("file").value = ""; // the same file can be picked again
   cache.clear();
   inflight.clear();
@@ -669,6 +865,7 @@ $("filter").addEventListener("input", () => {
   if (!worker || !total) return;
   showFilterError(null);
   filterSeq += 1;
+  filterTexts.set(filterSeq, $("filter").value);
   worker.postMessage({ type: "filter", id: filterSeq, text: $("filter").value });
 });
 

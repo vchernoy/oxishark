@@ -95,3 +95,5 @@ body:has(#filter:disabled) #filter-help ul { display: none; }
   #grid { min-height: 0; }
   #details { flex-basis: 45%; padding: 6px 0 0; }
 }
+#save-bar { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; max-width: 100%; }
+#save-progress.err { color: #b00020; }

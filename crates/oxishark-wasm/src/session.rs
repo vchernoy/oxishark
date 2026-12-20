@@ -9,6 +9,8 @@
 //! asks for the matching frame indices a slice of frames at a time (so a long scan can be
 //! interleaved with other messages and cancelled), and fetches only the rows it draws.
 
+mod save;
+
 use crate::summary::{FrameInfo, Need, Summary, resolve};
 use crate::{push_json_row, push_json_str, row_cells};
 use oxishark_core::dissect::{Compat, Fields, dissect_as};
@@ -240,6 +242,11 @@ pub struct Session {
     use_summary: bool,
     /// A scan in progress in spooled mode: see [`Session::scan_begin`].
     stage: Stage,
+    /// Link type, snapshot length and nanosecond flag of a classic pcap source (what a saved
+    /// capture repeats).
+    src_header: Option<(u32, u32, bool)>,
+    /// A save in progress: see [`Session::write_begin`].
+    save: Option<save::Job>,
 }
 
 /// The state of a staged scan.
@@ -271,6 +278,8 @@ impl Session {
             known: Vec::new(),
             use_summary: true,
             stage: Stage::default(),
+            src_header: None,
+            save: None,
         }
     }
 
@@ -367,6 +376,9 @@ impl Session {
             match p.poll() {
                 Ok(Poll::Frame) => {
                     if let Some(fr) = p.frame() {
+                        if self.src_header.is_none() {
+                            self.src_header = p.pcap_header();
+                        }
                         Self::index_frame(&mut self.flows, &mut self.store, &fr, None);
                     }
                 }
@@ -480,23 +492,40 @@ impl Session {
     fn full_pass(&self, i: usize, fr: &Frame<'_>) -> bool {
         self.filter
             .as_ref()
-            .is_none_or(|f| f.matches(fr.number, &self.store.fields(i, fr)))
+            .is_none_or(|f| self.pass_with(f, i, fr))
+    }
+
+    /// Does the frame `fr` (index `i`) pass `f`?
+    fn pass_with(&self, f: &Filter, i: usize, fr: &Frame<'_>) -> bool {
+        f.matches(fr.number, &self.store.fields(i, fr))
     }
 
     /// What the summary of frame `i` says about the filter: `Some(answer)` (the reference
     /// evaluator's), or `None` when the frame has to be dissected.
     fn summary_verdict(&self, i: usize) -> Option<bool> {
+        let f = self.filter.as_ref()?;
+        self.verdict_with(f, &self.needed, &self.known, i)
+    }
+
+    /// Like [`Session::summary_verdict`] for another filter `f` whose names are `needed` and
+    /// `known`.
+    fn verdict_with(
+        &self,
+        f: &Filter,
+        needed: &[Need],
+        known: &[&'static str],
+        i: usize,
+    ) -> Option<bool> {
         if !self.use_summary {
             return None;
         }
-        let f = self.filter.as_ref()?;
         let (m, s) = (self.store.metas.get(i)?, self.store.summaries.get(i)?);
         let fields = if s.valid() {
-            s.fields(&self.needed, m.info(), &self.store.v6)
+            s.fields(needed, m.info(), &self.store.v6)
         } else {
             Fields::default()
         };
-        f.matches_partial(m.number, &fields, &s.view(&self.known))
+        f.matches_partial(m.number, &fields, &s.view(known))
     }
 
     /// Memory mode: indices in `[start, start + count)` that pass the filter.
@@ -963,7 +992,7 @@ mod tests {
     use super::*;
 
     /// pcap header (little endian, Ethernet) plus two Ethernet/IPv4/UDP frames, ports 53 and 9.
-    fn capture() -> Vec<u8> {
+    pub(super) fn capture() -> Vec<u8> {
         let mut v = vec![
             0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0,
             0,

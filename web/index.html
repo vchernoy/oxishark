@@ -67,6 +67,20 @@
       <button id="cancel-export" hidden>Cancel export</button>
     </span>
     <span id="export-progress" role="status"></span>
+    <span id="save-bar">
+      <select id="save-scope" aria-label="Frames to save">
+        <option value="filtered">filtered frames</option>
+        <option value="all">all frames</option>
+      </select>
+      <select id="save-format" aria-label="Capture file format">
+        <option value="pcapng">pcapng</option>
+        <option value="pcap">pcap</option>
+        <option value="nsecpcap">pcap (nanoseconds)</option>
+      </select>
+      <button id="save" disabled title="Write the frames as a capture file, like oxishark -r in -Y filter -w out. The file is built in this browser and downloaded from it.">Save</button>
+      <button id="cancel-save" hidden>Cancel save</button>
+    </span>
+    <span id="save-progress" role="status"></span>
   </div>
   <div id="filter-msg" class="err" role="alert" hidden></div>
   <section id="filter-help" aria-label="Display filter reference" hidden>

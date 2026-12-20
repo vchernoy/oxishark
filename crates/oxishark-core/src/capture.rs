@@ -607,6 +607,21 @@ impl ChunkParser {
         }
     }
 
+    /// Classic pcap link type, snapshot length and nanosecond flag of the file being parsed;
+    /// `None` for pcapng or before the global header was read.
+    #[must_use]
+    pub fn pcap_header(&self) -> Option<(u32, u32, bool)> {
+        match self.dec.state {
+            State::Pcap {
+                network,
+                snaplen,
+                nanos,
+                ..
+            } => Some((network & 0xffff, snaplen, nanos)),
+            _ => None,
+        }
+    }
+
     /// The frame found by the last [`poll`](Self::poll), if it returned [`Poll::Frame`].
     #[must_use]
     pub fn frame(&self) -> Option<Frame<'_>> {

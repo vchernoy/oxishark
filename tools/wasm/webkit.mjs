@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "./serve.mjs";
 import { checkMobile } from "./mobile.mjs";
+import { checkSave } from "./save.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const { webkit } = createRequire(import.meta.url)("playwright");
@@ -122,6 +123,23 @@ async function visibleFailure(ctx, base) {
   await page.close();
 }
 
+/**
+ * Save as a capture (issue #226): WebKit has no showSaveFilePicker, so the file is a download of an
+ * object URL made from the temporary OPFS file (or from memory where WebKit refuses OPFS), and its bytes
+ * equal `oxishark -w`.
+ */
+async function saveFlow(ctx, base, tag) {
+  const page = await newTab(ctx, base);
+  await page.setInputFiles("#file", file);
+  await page.waitForFunction(DONE, null, { timeout: 60000 });
+  const hasPicker = await page.evaluate(() => typeof window.showSaveFilePicker === "function");
+  try {
+    await checkSave(page, { cli, file, tag, picker: "native", formats: ["pcapng", "pcap"], filters: ["", "tcp", "frame.number == 0"], total: frames });
+  } catch (e) { fail(`[${tag}] save`, e.message); }
+  console.log(`[${tag}] save checked (showSaveFilePicker ${hasPicker ? "present" : "absent"}, storage mode ${(await info(page)).mode})`);
+  await page.close();
+}
+
 const server = await serve(0);
 const base = `http://127.0.0.1:${server.address().port}/`;
 const browser = await webkit.launch();
@@ -136,9 +154,11 @@ try {
   console.log(`[webkit] OPFS in an ephemeral context: ${opfs ? "available" : "refused (the IndexedDB fallback is exercised)"}`);
   const eph = await browser.newContext({ viewport: { width: 1280, height: 700 } });
   await keepFlow(eph, base, "ephemeral", opfs ? "opfs" : "memory");
+  await saveFlow(eph, base, "ephemeral/save");
   await eph.close();
   const persistent = await webkit.launchPersistentContext(profile, { viewport: { width: 1280, height: 700 } });
   await keepFlow(persistent, base, "persistent", null);
+  await saveFlow(persistent, base, "persistent/save");
   await persistent.close();
   const broken = await browser.newContext({ viewport: { width: 1280, height: 700 } });
   await visibleFailure(broken, base);
