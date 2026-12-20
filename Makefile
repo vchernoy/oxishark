@@ -1,5 +1,5 @@
 # Developer entry points. `make ci` runs what CI runs.
-.PHONY: wasm wasm-check all fmt fmt-check lint test doc deny corpus oracle bench bench-mem bench-mawi ci clean
+.PHONY: wasm wasm-check all fmt fmt-check lint test doc deny corpus oracle oracle-versions bench bench-mem bench-mawi ci clean
 
 all: ci
 
@@ -44,6 +44,17 @@ oracle:
 	@# oracle from `tshark -v`), so the threshold is the same on both.
 	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py compare generated --min 100; fi
 	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py flags generated --min 100; fi
+	@# Display filters (-Y): the set of frames that pass, tshark -Y vs oxishark -Y (see tools/oracle/filters.py).
+	@# ~230 fixed expressions per corpus, then seeded random ones; cases the dissector gets wrong are
+	@# listed as known gaps with their issue number and kept out of the count, never skipped silently.
+	python3 tools/oracle/filters.py all
+
+# oxishark against several tshark versions (issue #37; slow, downloads ~40 MB, not in `make ci`).
+# Needs `make corpus` for the generated corpus. Writes docs/tshark-versions.md and target/oracle/versions.json.
+oracle-versions:
+	cargo build --release
+	python3 -I tools/oracle/fetch_tshark.py
+	python3 tools/oracle/versions.py --md docs/tshark-versions.md
 
 # Benchmarks vs tshark (slow and noisy, not run in CI). Generated captures go to bench-data/ (ignored).
 bench:
@@ -76,7 +87,7 @@ clean:
 
 # Fuzzing (cargo-fuzz + nightly, outside the main workspace). FUZZ_TIME is seconds per target.
 FUZZ_TIME ?= 45
-FUZZ_TARGETS = read_capture dissect_frame cli_table
+FUZZ_TARGETS = read_capture dissect_frame cli_table filter_parse
 
 .PHONY: fuzz-seed fuzz-smoke
 # Seed corpora are copied from corpus/ (not committed twice) into the gitignored fuzz/corpus/.

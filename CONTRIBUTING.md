@@ -1,40 +1,41 @@
-# Участие в разработке
+# Contributing
 
-1. `make ci` должен проходить локально (нужны `tshark`, `scapy`, `cargo-deny`, `ruff`).
-2. Новое поле или протокол: добавьте имя поля в `tools/oracle/fields.py` и в `COLUMNS`
-   (`crates/oxishark-core/src/table.rs`). Имена полей берутся у tshark без изменений.
-3. Расхождение с tshark на битом или усечённом кадре фиксируйте правилом в `dissect.rs` с комментарием
-   «что делает tshark» и записью в `docs/tshark-behaviour.md`. Правило без доказательства (кадра, где
-   оно видно) не добавляйте.
-4. Пороги в `make oracle` только растут. Если согласие упало, это регрессия. Правило, зависящее от версии tshark, пишется
-   через `Compat` (`V42` / `V46Early` / `V46`) и проверяется на обеих версиях (`OXISHARK_COMPAT=4.2|4.6.4|4.6.10`, оракул ставит сам); граничные
-   случаи добавляйте в `tools/corpus/gen_edge.py`, тест на правило в `crates/oxishark-core/tests/tshark_rules.rs`.
-   Похожее на дефект самого tshark (воспроизводится на новейшей 4.6.x) оформляется черновиком в `docs/upstream/`: ничего
-   в трекер Wireshark не отправляется.
-5. Паники недопустимы: доступ к байтам только через `get`, тест на устойчивость должен проходить.
+1. `make ci` must pass locally (needs `tshark`, `scapy`, `cargo-deny`, `ruff`).
+2. New field or protocol: add the field name to `tools/oracle/fields.py` and to `COLUMNS`
+   (`crates/oxishark-core/src/table.rs`). Field names are taken from tshark unchanged.
+3. A divergence from tshark on a malformed or truncated frame is recorded as a rule in `dissect.rs` with a comment
+   saying "what tshark does" and an entry in `docs/tshark-behaviour.md`. Do not add a rule without evidence (a frame
+   where it shows up).
+4. The thresholds in `make oracle` only go up. If agreement drops, that is a regression. A rule that depends on the tshark version is written
+   through `Compat` (`V42` / `V46Early` / `V46`) and checked on both versions (`OXISHARK_COMPAT=4.2|4.6.4|4.6.10`, the oracle sets it itself); add edge
+   cases to `tools/corpus/gen_edge.py` and the test for the rule to `crates/oxishark-core/tests/tshark_rules.rs`.
+   Anything that looks like a defect in tshark itself (reproducible on the newest 4.6.x) is written up as a draft in `docs/upstream/`: nothing
+   is sent to the Wireshark tracker.
+4a. A field becomes filterable once it is in the registry `crates/oxishark-filter/src/registry.rs` (name, type, where the value comes from); a test there checks that the name is in `COLUMNS`. Also add expressions using it to `tools/oracle/filters.py`.
+5. Panics are not allowed: access bytes only through `get`, and the robustness test must pass.
 
-## Фаззинг
+## Fuzzing
 
-Каталог `fuzz/` (cargo-fuzz, libFuzzer) вне основного workspace и вне `make ci`; нужен nightly:
+The `fuzz/` directory (cargo-fuzz, libFuzzer) is outside the main workspace and outside `make ci`; it needs nightly:
 
 ```
 rustup toolchain install nightly --profile minimal && cargo install cargo-fuzz --locked
-make fuzz-smoke                    # каждая цель по 45 с (FUZZ_TIME=60 make fuzz-smoke)
+make fuzz-smoke                    # 45 s per target (FUZZ_TIME=60 make fuzz-smoke)
 cd fuzz && cargo +nightly fuzz run read_capture -- -dict=dictionary.dict
 ```
 
 Targets: `read_capture` (pcap/pcapng; it also checks the streaming `CaptureReader` against `read_capture` for
-different read sizes), `dissect_frame` (the first byte picks the linktype, the rest is the frame), `cli_table`
-(streams a file and renders TSV). `make fuzz-seed` copies the starting corpus from `corpus/` to `fuzz/corpus/`
-(not in git). Nightly run: `.github/workflows/fuzz.yml` (30 minutes per target, corpus in `actions/cache`, on a
-crash the artifact `fuzz-crash-<target>`).
+different read sizes), `dissect_frame` (the first byte selects the linktype, the rest is the frame),
+`cli_table` (streaming a file and TSV output), `filter_parse` (any text as a display filter: parse and evaluate without panics). `make fuzz-seed` copies the initial corpus from `corpus/` into
+`fuzz/corpus/` (not tracked in git). Nightly run: `.github/workflows/fuzz.yml` (30 minutes per target,
+corpus in `actions/cache`, on failure the artifact `fuzz-crash-<target>`).
 
-Найденное падение:
+When a crash is found:
 
-1. Минимизировать: `cargo +nightly fuzz tmin <цель> fuzz/artifacts/<цель>/crash-...`
-2. Вывести в hex: `xxd -p` минимизированного файла; завести issue с этим hex.
-3. Регрессионный тест в `crates/oxishark-core/tests/`: вставить байты массивом и вызвать
-   `read_capture`/`dissect`/`to_tsv` как это делает цель; тест падает до исправления.
-4. Исправить минимальным изменением, отдельным PR.
+1. Minimize it: `cargo +nightly fuzz tmin <target> fuzz/artifacts/<target>/crash-...`
+2. Dump it as hex: `xxd -p` of the minimized file; open an issue with that hex.
+3. Regression test in `crates/oxishark-core/tests/`: paste the bytes as an array and call
+   `read_capture`/`dissect`/`to_tsv` the way the target does; the test fails before the fix.
+4. Fix it with a minimal change, in a separate PR.
 
-Дальше (не сделано): дифференциальный режим с tshark на тех же входах.
+Next (not done): a differential mode against tshark on the same inputs.

@@ -74,11 +74,19 @@ name = "oxishark-core"
 version = "0.0.1"
 
 [[package]]
+name = "oxishark-filter"
+version = "0.0.1"
+dependencies = [
+ "oxishark-core",
+]
+
+[[package]]
 name = "oxishark-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "oxishark-core",
+ "oxishark-filter",
 ]
 
 [[package]]

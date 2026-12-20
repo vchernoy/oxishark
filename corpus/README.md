@@ -1,14 +1,14 @@
-# Тестовые данные
+# Test data
 
-| Каталог | Что внутри | Откуда | В git |
+| Directory | Contents | Source | In git |
 |---|---|---|---|
-| `synthetic/` | 18 файлов: DNS, TCP+HTTP, TCP-опции, ARP/ICMP/ICMPv6, VLAN, IPv4-фрагменты, битые кадры; raw IP (`rawip_*`: linktype 101, 228, 229, 12, 14, у каждого файл с нормальными и файл с битыми кадрами, плюс pcapng с несколькими интерфейсами, `tools/corpus/gen_rawip.py`) | `tools/corpus/gen_synthetic.py` (scapy), детерминированно | да |
-| `loopback/` | 5 небольших снимков настоящего трафика ядра Linux (HTTP, DNS) | `tools/corpus/capture_loopback.py` (нужен root и tshark) | да; `http_big.pcap` (2 МБ) нет |
-| `generated/` | 3000 случайных кадров, в т.ч. усечённые и с испорченным байтом, 2400 ICMP/ICMPv6-ошибок с вложенным пакетом (`nested_seed*.pcap`, `tools/corpus/gen_nested.py`), 3000 DNS-сообщений, собранных побайтно (`dns_seed*.pcap`, `tools/corpus/gen_dns.py`) 3000 HTTP-сегментов (`http_seed*.pcap`, `tools/corpus/gen_http.py`) и raw IP всех типов канала (`rawip_*_seed*.pcap`, `rawip_seed*.pcapng`, `tools/corpus/gen_rawip.py`) | `tools/corpus/gen_random.py <dir> <seed>`, детерминированно по seed | нет, `make corpus` |
+| `synthetic/` | 18 files: DNS, TCP+HTTP, TCP options, ARP/ICMP/ICMPv6, VLAN, IPv4 fragments, malformed frames; raw IP (`rawip_*`: linktype 101, 228, 229, 12, 14, each with a file of well-formed frames and a file of malformed ones, plus a pcapng with several interfaces, `tools/corpus/gen_rawip.py`) | `tools/corpus/gen_synthetic.py` (scapy), deterministic | yes |
+| `loopback/` | 5 small captures of real Linux kernel traffic (HTTP, DNS) | `tools/corpus/capture_loopback.py` (needs root and tshark) | yes; `http_big.pcap` (2 MB) no |
+| `generated/` | 3000 random frames, including truncated ones and ones with a corrupted byte, 2400 ICMP/ICMPv6 errors with an embedded packet (`nested_seed*.pcap`, `tools/corpus/gen_nested.py`), 3000 DNS messages assembled byte by byte (`dns_seed*.pcap`, `tools/corpus/gen_dns.py`), 3000 HTTP segments (`http_seed*.pcap`, `tools/corpus/gen_http.py`) and raw IP of every link type (`rawip_*_seed*.pcap`, `rawip_seed*.pcapng`, `tools/corpus/gen_rawip.py`) | `tools/corpus/gen_random.py <dir> <seed>`, deterministic per seed | no, `make corpus` |
 
-Сторонних захватов трафика в репозитории нет: всё сгенерировано здесь или снято на локальном
-интерфейсе, поэтому вопросов лицензии на данные нет. Если добавлять чужие образцы (например,
-коллекцию Wireshark), сначала проверьте лицензию каждого файла и положите их в отдельный каталог
-с записью об источнике.
+There are no third-party packet captures in the repository: everything is generated here or captured on the local
+interface, so there are no data licensing questions. If you add samples from elsewhere (for example, the
+Wireshark collection), first check the license of each file and put them in a separate directory
+with a note on the source.
 
-Примеры для веб-страницы лежат отдельно, в `web/examples/` (см. `docs/wasm.md`), и оракулом не проверяются.
+Examples for the web page live separately, in `web/examples/` (see `docs/wasm.md`), and are not checked by the oracle.

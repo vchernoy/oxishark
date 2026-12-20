@@ -1,0 +1,690 @@
+//! The field registry: every field a display filter can name, with its type and where its value
+//! comes from. This is the analogue of `tshark -G fields` for the fields oxishark dissects.
+//!
+//! The registry reads the dissected [`Fields`] of a frame and nothing else, so a new dissector
+//! field becomes filterable by adding one line here (and its name to `oxishark-core`'s `COLUMNS`).
+
+use crate::value::{FieldType, Value, parse_field_text};
+use oxishark_core::Fields;
+
+/// Where a field's values come from.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Source {
+    /// The frame's own number (not a dissected field).
+    FrameNumber,
+    /// All values the dissector recorded under this name.
+    Direct(&'static str),
+    /// Values of several dissector fields, in order (`ip.addr` = `ip.src` then `ip.dst`).
+    Union(&'static [&'static str]),
+    /// `(value of base & mask) >> shift`, one value per value of `base`. A [`FieldType::Bool`]
+    /// field yields whether the masked bits are non-zero; it exists whenever `base` does.
+    Bits(&'static str, u64, u32),
+    /// A bit group of `dns.flags` that tshark does not show for every DNS-like packet:
+    /// `response_only` fields are left out of queries (0x8000 clear), `not_llmnr` fields do not
+    /// exist for LLMNR (UDP port 5355), which has its own flags.
+    DnsBits {
+        mask: u64,
+        shift: u32,
+        response_only: bool,
+        not_llmnr: bool,
+    },
+}
+
+/// A filterable field.
+#[derive(Debug, Clone, Copy)]
+pub struct FieldDef {
+    /// Wireshark field name (`ip.src`).
+    pub name: &'static str,
+    /// Type, which decides literals and operators.
+    pub ty: FieldType,
+    pub(crate) source: Source,
+}
+
+impl FieldDef {
+    /// All values of this field in a dissected frame, in dissection order (empty if absent).
+    #[must_use]
+    pub fn values(&self, frame_number: u64, fields: &Fields) -> Vec<Value> {
+        match self.source {
+            Source::FrameNumber => vec![Value::Uint(frame_number)],
+            Source::Direct(n) => direct(self.ty, n, fields),
+            Source::Union(names) => names
+                .iter()
+                .flat_map(|n| direct(self.ty, n, fields))
+                .collect(),
+            Source::Bits(base, mask, shift) => {
+                bits(self.ty, fields, base, mask, shift, false, false)
+            }
+            Source::DnsBits {
+                mask,
+                shift,
+                response_only,
+                not_llmnr,
+            } => bits(
+                self.ty,
+                fields,
+                "dns.flags",
+                mask,
+                shift,
+                response_only,
+                not_llmnr,
+            ),
+        }
+    }
+}
+
+/// `(base & mask) >> shift` for each value of `base` (see [`Source::Bits`]).
+fn bits(
+    ty: FieldType,
+    fields: &Fields,
+    base: &str,
+    mask: u64,
+    shift: u32,
+    response_only: bool,
+    not_llmnr: bool,
+) -> Vec<Value> {
+    if not_llmnr && dns_kind(fields) == "llmnr" {
+        return Vec::new();
+    }
+    fields
+        .get_all(base)
+        .filter_map(|t| match parse_field_text(FieldType::Uint(64), t) {
+            Some(Value::Uint(v)) => Some(v),
+            _ => None,
+        })
+        .filter(|v| !response_only || v & 0x8000 != 0)
+        .map(|v| v & mask)
+        .map(|v| {
+            if ty == FieldType::Bool {
+                Value::Bool(v != 0)
+            } else {
+                Value::Uint(v >> shift)
+            }
+        })
+        .collect()
+}
+
+/// Empty strings are real values for text fields (`http.request.uri` of `PUT`), so they are kept.
+fn direct(ty: FieldType, name: &str, fields: &Fields) -> Vec<Value> {
+    fields
+        .get_all(name)
+        .filter_map(|t| parse_field_text(ty, t))
+        .collect()
+}
+
+/// Protocol names usable on their own (`tcp`, `dns`).
+pub const PROTOCOLS: &[&str] = &[
+    "frame", "eth", "arp", "ip", "ipv6", "icmp", "icmpv6", "tcp", "udp", "dns", "mdns", "llmnr",
+    "http", "ssdp",
+];
+
+/// Which protocol name tshark gives a frame carrying `dns.*` fields: UDP port 53 is `dns`, 5353
+/// `mdns`, 5355 `llmnr`, and when both ports of a datagram are registered the lower one wins
+/// (Wireshark tries the lower port first). TCP and unregistered ports are plain `dns`.
+fn dns_kind(fields: &Fields) -> &'static str {
+    let port = |n: &str| fields.get_all(n).next().and_then(|v| v.parse::<u32>().ok());
+    let (Some(a), Some(b)) = (port("udp.srcport"), port("udp.dstport")) else {
+        return "dns";
+    };
+    let name = |p: u32| match p {
+        53 => Some((p, "dns")),
+        5353 => Some((p, "mdns")),
+        5355 => Some((p, "llmnr")),
+        _ => None,
+    };
+    [name(a), name(b)]
+        .into_iter()
+        .flatten()
+        .min_by_key(|&(p, _)| p)
+        .map_or("dns", |(_, n)| n)
+}
+
+/// True if a UDP port field of the frame equals `port`.
+fn udp_port_is(fields: &Fields, port: &str) -> bool {
+    ["udp.srcport", "udp.dstport"]
+        .iter()
+        .any(|n| fields.get_all(n).any(|v| v == port))
+}
+
+fn has_prefix(fields: &Fields, name: &str) -> bool {
+    fields
+        .0
+        .iter()
+        .any(|(n, _)| n.strip_prefix(name).is_some_and(|r| r.starts_with('.')))
+}
+
+/// Is protocol `name` present in this frame? tshark shows a protocol whenever its dissector ran;
+/// we can only see that through the fields it produced, so a protocol that ran but yielded no
+/// field (a TCP header cut before the ports) counts as absent.
+#[must_use]
+pub fn protocol_present(name: &str, fields: &Fields) -> bool {
+    match name {
+        "frame" => true,
+        // `ip.version` is also recorded for IPv6 packets (tshark has that hidden field); an
+        // IPv4 header is one that adds more `ip.version` values than there are `ipv6.version`.
+        "ip" => fields.get_all("ip.version").count() > fields.get_all("ipv6.version").count(),
+        // DNS fields are `dns.*` for all three protocols; the port tells which one tshark names.
+        "dns" | "mdns" | "llmnr" => has_prefix(fields, "dns") && dns_kind(fields) == name,
+        // SSDP is HTTP over UDP port 1900: the fields are `http.*`, the protocol is `ssdp`.
+        "ssdp" => has_prefix(fields, "http") && udp_port_is(fields, "1900"),
+        "http" => has_prefix(fields, "http") && !udp_port_is(fields, "1900"),
+        _ => has_prefix(fields, name),
+    }
+}
+
+/// Looks a field up by its Wireshark name.
+#[must_use]
+pub fn lookup(name: &str) -> Option<&'static FieldDef> {
+    FIELDS.iter().find(|f| f.name == name)
+}
+
+/// Every registered field.
+#[must_use]
+pub fn fields() -> &'static [FieldDef] {
+    FIELDS
+}
+
+static FIELDS: &[FieldDef] = &[
+    FieldDef {
+        name: "frame.number",
+        ty: FieldType::Uint(32),
+        source: Source::FrameNumber,
+    },
+    FieldDef {
+        name: "frame.len",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("frame.len"),
+    },
+    FieldDef {
+        name: "frame.cap_len",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("frame.cap_len"),
+    },
+    FieldDef {
+        name: "frame.time_epoch",
+        ty: FieldType::Time,
+        source: Source::Direct("frame.time_epoch"),
+    },
+    FieldDef {
+        name: "eth.dst",
+        ty: FieldType::Mac,
+        source: Source::Direct("eth.dst"),
+    },
+    FieldDef {
+        name: "eth.src",
+        ty: FieldType::Mac,
+        source: Source::Direct("eth.src"),
+    },
+    FieldDef {
+        name: "eth.type",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("eth.type"),
+    },
+    FieldDef {
+        name: "arp.opcode",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("arp.opcode"),
+    },
+    FieldDef {
+        name: "arp.src.hw_mac",
+        ty: FieldType::Mac,
+        source: Source::Direct("arp.src.hw_mac"),
+    },
+    FieldDef {
+        name: "arp.src.proto_ipv4",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("arp.src.proto_ipv4"),
+    },
+    FieldDef {
+        name: "arp.dst.proto_ipv4",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("arp.dst.proto_ipv4"),
+    },
+    FieldDef {
+        name: "ip.version",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ip.version"),
+    },
+    FieldDef {
+        name: "ip.hdr_len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ip.hdr_len"),
+    },
+    FieldDef {
+        name: "ip.len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ip.len"),
+    },
+    FieldDef {
+        name: "ip.id",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ip.id"),
+    },
+    FieldDef {
+        name: "ip.flags",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ip.flags"),
+    },
+    FieldDef {
+        name: "ip.frag_offset",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ip.frag_offset"),
+    },
+    FieldDef {
+        name: "ip.ttl",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ip.ttl"),
+    },
+    FieldDef {
+        name: "ip.proto",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ip.proto"),
+    },
+    FieldDef {
+        name: "ip.checksum",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ip.checksum"),
+    },
+    FieldDef {
+        name: "ip.src",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("ip.src"),
+    },
+    FieldDef {
+        name: "ip.dst",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("ip.dst"),
+    },
+    FieldDef {
+        name: "ipv6.version",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.version"),
+    },
+    FieldDef {
+        name: "ipv6.plen",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ipv6.plen"),
+    },
+    FieldDef {
+        name: "ipv6.nxt",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.nxt"),
+    },
+    FieldDef {
+        name: "ipv6.hlim",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.hlim"),
+    },
+    FieldDef {
+        name: "ipv6.src",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("ipv6.src"),
+    },
+    FieldDef {
+        name: "ipv6.dst",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("ipv6.dst"),
+    },
+    FieldDef {
+        name: "icmp.type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.type"),
+    },
+    FieldDef {
+        name: "icmp.code",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.code"),
+    },
+    FieldDef {
+        name: "icmpv6.type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.type"),
+    },
+    FieldDef {
+        name: "icmpv6.code",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.code"),
+    },
+    FieldDef {
+        name: "tcp.srcport",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tcp.srcport"),
+    },
+    FieldDef {
+        name: "tcp.dstport",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tcp.dstport"),
+    },
+    FieldDef {
+        name: "tcp.seq_raw",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.seq_raw"),
+    },
+    FieldDef {
+        name: "tcp.ack_raw",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.ack_raw"),
+    },
+    FieldDef {
+        name: "tcp.hdr_len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tcp.hdr_len"),
+    },
+    FieldDef {
+        name: "tcp.flags",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tcp.flags"),
+    },
+    FieldDef {
+        name: "tcp.window_size_value",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tcp.window_size_value"),
+    },
+    FieldDef {
+        name: "tcp.checksum",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tcp.checksum"),
+    },
+    FieldDef {
+        name: "tcp.urgent_pointer",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tcp.urgent_pointer"),
+    },
+    FieldDef {
+        name: "tcp.len",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.len"),
+    },
+    FieldDef {
+        name: "tcp.options.mss_val",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tcp.options.mss_val"),
+    },
+    FieldDef {
+        name: "tcp.options.wscale.shift",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tcp.options.wscale.shift"),
+    },
+    FieldDef {
+        name: "tcp.options.timestamp.tsval",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.options.timestamp.tsval"),
+    },
+    FieldDef {
+        name: "udp.srcport",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("udp.srcport"),
+    },
+    FieldDef {
+        name: "udp.dstport",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("udp.dstport"),
+    },
+    FieldDef {
+        name: "udp.length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("udp.length"),
+    },
+    FieldDef {
+        name: "udp.checksum",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("udp.checksum"),
+    },
+    FieldDef {
+        name: "dns.id",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.id"),
+    },
+    FieldDef {
+        name: "dns.flags",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.flags"),
+    },
+    FieldDef {
+        name: "dns.count.queries",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.count.queries"),
+    },
+    FieldDef {
+        name: "dns.count.answers",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.count.answers"),
+    },
+    FieldDef {
+        name: "dns.qry.name",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.qry.name"),
+    },
+    FieldDef {
+        name: "dns.qry.type",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.qry.type"),
+    },
+    FieldDef {
+        name: "dns.a",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dns.a"),
+    },
+    FieldDef {
+        name: "http.request.method",
+        ty: FieldType::Str,
+        source: Source::Direct("http.request.method"),
+    },
+    FieldDef {
+        name: "http.request.uri",
+        ty: FieldType::Str,
+        source: Source::Direct("http.request.uri"),
+    },
+    FieldDef {
+        name: "http.request.version",
+        ty: FieldType::Str,
+        source: Source::Direct("http.request.version"),
+    },
+    FieldDef {
+        name: "http.response.code",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("http.response.code"),
+    },
+    FieldDef {
+        name: "http.host",
+        ty: FieldType::Str,
+        source: Source::Direct("http.host"),
+    },
+    FieldDef {
+        name: "http.content_length",
+        ty: FieldType::Uint(64),
+        source: Source::Direct("http.content_length"),
+    },
+    FieldDef {
+        name: "eth.addr",
+        ty: FieldType::Mac,
+        source: Source::Union(&["eth.src", "eth.dst"]),
+    },
+    FieldDef {
+        name: "ip.addr",
+        ty: FieldType::Ipv4,
+        source: Source::Union(&["ip.src", "ip.dst"]),
+    },
+    FieldDef {
+        name: "ipv6.addr",
+        ty: FieldType::Ipv6,
+        source: Source::Union(&["ipv6.src", "ipv6.dst"]),
+    },
+    FieldDef {
+        name: "tcp.port",
+        ty: FieldType::Uint(16),
+        source: Source::Union(&["tcp.srcport", "tcp.dstport"]),
+    },
+    FieldDef {
+        name: "udp.port",
+        ty: FieldType::Uint(16),
+        source: Source::Union(&["udp.srcport", "udp.dstport"]),
+    },
+    FieldDef {
+        name: "tcp.flags.fin",
+        ty: FieldType::Bool,
+        source: Source::Bits("tcp.flags", 0x1, 0),
+    },
+    FieldDef {
+        name: "tcp.flags.syn",
+        ty: FieldType::Bool,
+        source: Source::Bits("tcp.flags", 0x2, 0),
+    },
+    FieldDef {
+        name: "tcp.flags.reset",
+        ty: FieldType::Bool,
+        source: Source::Bits("tcp.flags", 0x4, 0),
+    },
+    FieldDef {
+        name: "tcp.flags.push",
+        ty: FieldType::Bool,
+        source: Source::Bits("tcp.flags", 0x8, 0),
+    },
+    FieldDef {
+        name: "tcp.flags.ack",
+        ty: FieldType::Bool,
+        source: Source::Bits("tcp.flags", 0x10, 0),
+    },
+    FieldDef {
+        name: "tcp.flags.urg",
+        ty: FieldType::Bool,
+        source: Source::Bits("tcp.flags", 0x20, 0),
+    },
+    FieldDef {
+        name: "tcp.flags.ece",
+        ty: FieldType::Bool,
+        source: Source::Bits("tcp.flags", 0x40, 0),
+    },
+    FieldDef {
+        name: "tcp.flags.cwr",
+        ty: FieldType::Bool,
+        source: Source::Bits("tcp.flags", 0x80, 0),
+    },
+    FieldDef {
+        name: "ip.flags.rb",
+        ty: FieldType::Bool,
+        source: Source::Bits("ip.flags", 0x4, 0),
+    },
+    FieldDef {
+        name: "ip.flags.df",
+        ty: FieldType::Bool,
+        source: Source::Bits("ip.flags", 0x2, 0),
+    },
+    FieldDef {
+        name: "ip.flags.mf",
+        ty: FieldType::Bool,
+        source: Source::Bits("ip.flags", 0x1, 0),
+    },
+    FieldDef {
+        name: "dns.flags.response",
+        ty: FieldType::Bool,
+        source: Source::DnsBits {
+            mask: 0x8000,
+            shift: 0,
+            response_only: false,
+            not_llmnr: false,
+        },
+    },
+    FieldDef {
+        name: "dns.flags.authoritative",
+        ty: FieldType::Bool,
+        source: Source::DnsBits {
+            mask: 0x400,
+            shift: 0,
+            response_only: true,
+            not_llmnr: true,
+        },
+    },
+    FieldDef {
+        name: "dns.flags.truncated",
+        ty: FieldType::Bool,
+        source: Source::DnsBits {
+            mask: 0x200,
+            shift: 0,
+            response_only: false,
+            not_llmnr: false,
+        },
+    },
+    FieldDef {
+        name: "dns.flags.recdesired",
+        ty: FieldType::Bool,
+        source: Source::DnsBits {
+            mask: 0x100,
+            shift: 0,
+            response_only: false,
+            not_llmnr: true,
+        },
+    },
+    FieldDef {
+        name: "dns.flags.recavail",
+        ty: FieldType::Bool,
+        source: Source::DnsBits {
+            mask: 0x80,
+            shift: 0,
+            response_only: true,
+            not_llmnr: true,
+        },
+    },
+    FieldDef {
+        name: "dns.flags.opcode",
+        ty: FieldType::Uint(8),
+        source: Source::DnsBits {
+            mask: 0x7800,
+            shift: 11,
+            response_only: false,
+            not_llmnr: false,
+        },
+    },
+    FieldDef {
+        name: "dns.flags.rcode",
+        ty: FieldType::Uint(8),
+        source: Source::DnsBits {
+            mask: 0xf,
+            shift: 0,
+            response_only: true,
+            not_llmnr: false,
+        },
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_unique_and_known_to_core() {
+        for (i, f) in FIELDS.iter().enumerate() {
+            assert!(
+                FIELDS.iter().skip(i + 1).all(|g| g.name != f.name),
+                "duplicate {}",
+                f.name
+            );
+            let names: Vec<&str> = match f.source {
+                Source::FrameNumber => vec![],
+                Source::Direct(n) | Source::Bits(n, _, _) => vec![n],
+                Source::DnsBits { .. } => vec!["dns.flags"],
+                Source::Union(l) => l.to_vec(),
+            };
+            for n in names {
+                assert!(
+                    oxishark_core::table::is_supported_field(n),
+                    "{} reads {n}, which the dissector does not emit",
+                    f.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn lookup_and_bits() {
+        assert!(lookup("ip.src").is_some());
+        assert!(lookup("nosuch.field").is_none());
+        let mut f = Fields::default();
+        f.0.push(("dns.flags", "0x8183".to_string()));
+        let rcode = lookup("dns.flags.rcode").map(|d| d.values(1, &f));
+        assert_eq!(rcode, Some(vec![Value::Uint(3)]));
+        let resp = lookup("dns.flags.response").map(|d| d.values(1, &f));
+        assert_eq!(resp, Some(vec![Value::Bool(true)]));
+        let op = lookup("dns.flags.opcode").map(|d| d.values(1, &f));
+        assert_eq!(op, Some(vec![Value::Uint(0)]));
+    }
+}

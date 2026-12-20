@@ -5,6 +5,7 @@
 //! `oxishark table <file>` (internal TSV for the oracle) is kept as is.
 
 mod args;
+mod filter;
 mod output;
 
 use args::{Command, Options};
@@ -13,7 +14,7 @@ use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: oxishark -r <file|-> -T fields -e <field>... [-E header=y|n] [-E separator=<c>]\n\
-       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-n] [-q]\n\
+       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-n] [-q] [-Y <display filter>] [--reference]\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 
 /// The tshark release to imitate where releases differ: `OXISHARK_COMPAT=4.2` or `=4.6` (the
@@ -139,6 +140,11 @@ fn run(o: &Options) -> ExitCode {
     let Some(path) = o.input.as_deref() else {
         return ExitCode::from(2);
     };
+    // tshark checks the display filter before it opens the file.
+    let display_filter = match filter::compile(o) {
+        Ok(f) => f,
+        Err(code) => return code,
+    };
     // tshark treats an empty input as a capture with no packets (header and BOM are still printed;
     // 14 with the 4.6 profile): `CaptureReader` accepts it and yields no frames.
     let mut reader = match open_capture(path) {
@@ -175,7 +181,7 @@ fn run(o: &Options) -> ExitCode {
         match reader.next_frame() {
             Ok(Some(fr)) => {
                 seen += 1;
-                if fields {
+                if fields && filter::passes(&fr, display_filter.as_ref(), compat) {
                     row.clear();
                     output::push_row(&mut row, &fr, o, compat);
                     result = sink(out.write_all(&row));
