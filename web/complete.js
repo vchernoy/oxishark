@@ -135,5 +135,5 @@ export function setupCompletion(input, list, marker) {
       else accept(active);
     } else if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) close();
   });
-  return { reset, observe, mark };
+  return { reset, observe, mark, close };
 }

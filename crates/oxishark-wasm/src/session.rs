@@ -453,6 +453,18 @@ impl Session {
                     e.offset
                 );
                 push_json_str(&mut out, &e.message);
+                if let Some((word, names)) = e.suggestions(text) {
+                    out.push_str(",\"word\":");
+                    push_json_str(&mut out, word);
+                    out.push_str(",\"suggestions\":[");
+                    for (i, name) in names.iter().enumerate() {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        push_json_str(&mut out, name);
+                    }
+                    out.push(']');
+                }
                 out.push('}');
                 out
             }

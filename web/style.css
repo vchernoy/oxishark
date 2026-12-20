@@ -41,3 +41,9 @@ main { padding: 8px 16px; flex: 1 1 auto; min-height: 240px; display: flex; }
 #stored ul { margin: 2px 0; padding-left: 20px; }
 #stored li { margin: 2px 0; }
 #offline { color: #164e63; background: #cffafe; padding: 2px 8px; border-radius: 6px; font-size: 13px; }
+
+#filter-help { font-size: 13px; max-height: 32vh; overflow: auto; }
+#filter-help p { margin: 6px 0; }
+#filter-help ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 370px), 1fr)); gap: 4px; list-style: none; padding: 0; }
+#filter-help button, #filter-msg button { font-family: monospace; cursor: pointer; margin-right: 4px; }
+body:has(#filter:disabled) #filter-help ul { display: none; }

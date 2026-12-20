@@ -257,8 +257,31 @@ function onMessage({ data }) {
   }
 }
 
+function insertFilter(text, start = 0, end = $("filter").value.length) {
+  const input = $("filter");
+  input.setRangeText(text, start, end, "end");
+  input.focus();
+  input.dispatchEvent(new Event("input"));
+  completion.close();
+}
+
+const help = $("filter-help");
+function showHelp(open) {
+  help.hidden = !open;
+  $("help-toggle").setAttribute("aria-expanded", String(open));
+}
+try { showHelp(localStorage.getItem("oxishark.filterHelp") === "true"); } catch { /* storage unavailable */ }
+$("help-toggle").addEventListener("click", () => {
+  showHelp(help.hidden);
+  try { localStorage.setItem("oxishark.filterHelp", String(!help.hidden)); } catch { /* session only */ }
+});
+for (const button of help.querySelectorAll("button")) {
+  button.addEventListener("click", () => insertFilter(button.textContent));
+}
+
 function showFilterError(e) {
   const box = $("filter-msg");
+  box.replaceChildren();
   box.hidden = !e;
   completion.mark(e?.offset);
   $("filter").classList.toggle("invalid", Boolean(e));
@@ -266,6 +289,17 @@ function showFilterError(e) {
   if (e) {
     const unsupported = e.kind === "unsupported" ? " (valid syntax, not supported yet)" : "";
     box.textContent = `${e.message.replace(/\.$/, "")}${unsupported}. The table still shows the last valid filter.`;
+    if (e.suggestions?.length) {
+      const start = $("error-position").textContent.length;
+      box.append(" Did you mean ");
+      for (const name of e.suggestions) {
+        const button = document.createElement("button");
+        button.textContent = name;
+        button.addEventListener("click", () => insertFilter(name, start, start + e.word.length));
+        box.append(button);
+      }
+      box.append("?");
+    }
   }
 }
 

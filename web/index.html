@@ -41,9 +41,30 @@
       <div id="error-position" aria-hidden="true" hidden></div>
       <div id="choices" role="listbox" aria-label="Filter suggestions" hidden></div>
     </div>
+    <button id="help-toggle" aria-label="Filter help" aria-controls="filter-help" aria-expanded="false">?</button>
     <span id="status" role="status">Choose a capture file.</span>
   </div>
   <div id="filter-msg" class="err" role="alert" hidden></div>
+  <section id="filter-help" aria-label="Display filter reference" hidden>
+    <p>Use lowercase names. A name alone checks for presence. Compare with
+      <code>== != &lt; &lt;= &gt; &gt;=</code> or <code>eq ne lt le gt ge</code>.
+      Combine tests with <code>and (&amp;&amp;), or (||), xor (^^), not (!)</code> and parentheses.</p>
+    <p>Use <code>contains</code> for a substring, <code>matches</code> or <code>~</code> for a regular expression,
+      and <code>tcp.port in {80, 443}</code> for a set. To exclude the set, wrap the test in <code>!(…)</code>.</p>
+    <p>For TCP ports, <code>== 80</code> tests either end, <code>=== 80</code> requires both.
+      <code>!= 80</code> requires both ports to differ from 80. With <code>!== 80</code> one different port is enough.</p>
+    <strong>Choose an example to replace the filter after opening a capture.</strong>
+    <ul>
+      <li><button>dns</button> DNS packets</li>
+      <li><button>tcp.port == 443</button> TCP to or from port 443</li>
+      <li><button>ip.addr == 10.0.0.0/8</button> Either address in the subnet</li>
+      <li><button>http.request.method</button> HTTP requests with a method</li>
+      <li><button>tcp.flags.syn == 1 and tcp.flags.ack == 0</button> SYN without ACK</li>
+      <li><button>dns.qry.name contains "example"</button> DNS questions containing example</li>
+      <li><button>!(tcp.port == 80)</button> Exclude TCP port 80</li>
+      <li><button>udp and not dns</button> UDP without DNS</li>
+    </ul>
+  </section>
   <div class="bar">
     <progress id="scanbar" max="1" value="0" hidden></progress>
     <span id="progress"></span>
