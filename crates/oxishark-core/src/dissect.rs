@@ -231,17 +231,40 @@ pub(crate) fn slice(d: &[u8], o: usize, n: usize) -> Option<&[u8]> {
     d.get(o..o.checked_add(n)?)
 }
 
-fn mac(b: &[u8]) -> String {
-    b.iter()
-        .map(|x| format!("{x:02x}"))
-        .collect::<Vec<_>>()
-        .join(":")
+fn mac(bytes: &[u8]) -> String {
+    fn hex(nibble: u8) -> char {
+        char::from(if nibble < 10 {
+            b'0' + nibble
+        } else {
+            b'a' + (nibble - 10)
+        })
+    }
+    let mut out = String::with_capacity(17);
+    for &byte in bytes {
+        if !out.is_empty() {
+            out.push(':');
+        }
+        out.push(hex(byte >> 4));
+        out.push(hex(byte & 15));
+    }
+    out
 }
-fn ipv4_addr(b: &[u8]) -> String {
-    b.iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(".")
+
+fn ipv4_addr(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(15);
+    for &byte in bytes {
+        if !out.is_empty() {
+            out.push('.');
+        }
+        if byte >= 100 {
+            out.push(char::from(b'0' + byte / 100));
+        }
+        if byte >= 10 {
+            out.push(char::from(b'0' + byte / 10 % 10));
+        }
+        out.push(char::from(b'0' + byte % 10));
+    }
+    out
 }
 
 /// RFC 5952 text form: lowercase, no leading zeros, longest zero run (>= 2 groups) as `::`.
@@ -1266,6 +1289,24 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         }
         if owner == crate::http::Owner::Dns {
             crate::dns::dissect_tcp(payload, [src, dst].contains(&5353), f);
+        }
+    }
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::{ipv4_addr, mac};
+    use std::net::Ipv4Addr;
+
+    #[test]
+    fn every_octet_matches_standard_formatting() {
+        for octet in 0..=u8::MAX {
+            let ip = [0, octet, 100, 255];
+            assert_eq!(ipv4_addr(&ip), Ipv4Addr::from(ip).to_string());
+            assert_eq!(
+                mac(&[0, 1, octet, 10, 16, 255]),
+                format!("00:01:{octet:02x}:0a:10:ff")
+            );
         }
     }
 }
