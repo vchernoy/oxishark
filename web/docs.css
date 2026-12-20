@@ -1,0 +1,10 @@
+body { max-width: 72rem; margin: auto; padding: 1rem; color: #202936; font: 16px/1.6 system-ui, sans-serif; overflow-wrap: anywhere; }
+nav { padding-bottom: 1rem; border-bottom: 1px solid #ccd3dc; }
+a { color: #124e89; }
+h1, h2, h3 { line-height: 1.25; margin-top: 1.6em; }
+pre, table { display: block; overflow-x: auto; }
+pre, code, th { background: #f1f5fa; }
+pre { padding: 1rem; }
+table { border-collapse: collapse; font-size: 0.9rem; }
+th, td { text-align: left; padding: 0.4rem; border: 1px solid #ccd3dc; }
+:target { background-color: #fff0c7; }
