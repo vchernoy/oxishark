@@ -63,6 +63,11 @@ recapturing, run `node tools/wasm/browser.mjs --examples`. The examples are not 
 The filter box takes the Wireshark display filter language implemented by `crates/oxishark-filter` (the same engine
 as `oxishark -Y`; currently its reference evaluator, so the page and the CLI agree by construction).
 
+- **Suggestions**: type a prefix, or press Down to reopen the list at the cursor. Use Up/Down to
+  navigate, Enter or Tab to insert and Escape to dismiss. The worker sends the Wasm registry once per
+  capture. Address and port suggestions come only from rows already fetched for display (up to 64
+  distinct values per field, cleared on close or replacement). An underline marks the parser's UTF-8
+  error offset without moving the cursor or changing the last valid result.
 - **Wasm API** (`crates/oxishark-wasm/src/session.rs`): `Session.streaming()` (or `Session.spooled()`, see below) + `push(chunk)` + `finish()` parse the capture chunk by chunk and keep the frames (their captured
   bytes, not the file) in Wasm memory (`new Session(bytes)` does the same for a whole buffer); `info()` gives the columns and the frame count; `set_filter(text)` returns `{"ok":true}` or
   `{"ok":false,"kind","offset","message"}` (kind `unsupported` is valid syntax that is not implemented yet; after an error

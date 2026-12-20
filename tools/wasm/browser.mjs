@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "./serve.mjs";
+import { checkCompletion } from "./completion.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const require = createRequire(import.meta.url);
@@ -486,6 +487,7 @@ try {
     if (c.shot) await page.screenshot({ path: c.shot });
     await checkTable(page, c, tsv);
     await checkFilters(page, c, tsv);
+    if (c.name === "small") await checkCompletion(page, tsv);
     if (c.name === "varied") await checkBig(page, c.file, 40);
     if (errors.length) fail(`[${c.name}] page errors`, errors);
     const foreign = requests.filter((r) => !r.startsWith("GET http://127.0.0.1"));
