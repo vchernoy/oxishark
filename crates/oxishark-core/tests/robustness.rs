@@ -417,7 +417,7 @@ fn raw_ip_picks_the_dissector_by_linktype_and_version() {
     odd[0] = 0x55;
     assert_eq!(n(228, &odd).get("ip.version"), Some("5"));
     assert_eq!(n(228, &v4[..1]).get("ip.hdr_len"), Some("20"));
-    assert_eq!(n(228, &v6).get_all("ip.version").count(), 1);
+    assert_eq!(n(228, &v6).get("ipv6.hlim"), Some("64"));
     assert_eq!(n(229, &v4).get("ipv6.version"), Some("4"));
     assert_eq!(n(229, &v4).get("ip.src"), None);
     assert_eq!(n(229, &[]).get("ip.version"), None);

@@ -74,19 +74,29 @@ def synthetic(out_dir):
     trunc = [v4[0][:n] for n in (1, 4, 7, 8, 12, 19, 20, 33, 39)]
     trunc += [v6[0][:n] for n in (1, 6, 7, 8, 23, 39, 40, 43)]
     bad = [b"", bytes(zero_len), (cut[:30], len(cut))]
+    # tshark 4.2.2 and 4.6 differ on `ip.version` of a version-6 packet in linktype 228 (see
+    # docs/tshark-behaviour.md), so that linktype gets no such frames.
     sets = {
         "101": v4 + v6,
-        "228": v4 + v6,
+        "228": v4,
         "229": v6 + v4,
         "dlt12": v4 + v6,
         "dlt14": v6 + v4,
     }
     for name, frames in sets.items():
         write(out_dir, f"rawip_{name}", LINKTYPES[name], frames)
-        write(out_dir, f"rawip_{name}_malformed", LINKTYPES[name], bad + odd + trunc)
-    ng = {101: v4[:2] + v6[:2], 228: v4, 229: v6, 12: v4[:1], 14: v6[:1]}
+        malformed = bad + odd + trunc
+        if name == "228":
+            malformed = [m for m in malformed if not is_v6(m)]
+        write(out_dir, f"rawip_{name}_malformed", LINKTYPES[name], malformed)
+    ng = {101: v4[:2] + v6[:2], 228: v4, 229: v6, 12: v4[:1], 14: v6[:1]}  # no v6 in 228
     with open(os.path.join(out_dir, "rawip_mixed.pcapng"), "wb") as f:
         f.write(pcapng_bytes(ng))
+
+
+def is_v6(frame):
+    data = frame[0] if isinstance(frame, tuple) else frame
+    return bool(data) and data[0] >> 4 == 6
 
 
 def write(out_dir, name, linktype, frames):
@@ -152,8 +162,11 @@ def generate(out_dir, seed, per_file=400):
 
     for name, lt in LINKTYPES.items():
         frames = [frame() for _ in range(per_file)]
+        if lt == 228:
+            frames = [x for x in frames if not is_v6(x)]
         write(out_dir, f"rawip_{name}_seed{seed}", lt, frames)
     ng = {lt: [frame() for _ in range(per_file // 4)] for lt in (101, 228, 229, 12, 14)}
+    ng[228] = [x for x in ng[228] if not is_v6(x)]
     with open(os.path.join(out_dir, f"rawip_seed{seed}.pcapng"), "wb") as f:
         f.write(pcapng_bytes(ng))
 

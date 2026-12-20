@@ -148,11 +148,9 @@ pub fn dissect(frame: &Frame) -> Fields {
             Some(6) => ipv6(&frame.data, rem, false, &mut f),
             _ => {}
         },
-        // LINKTYPE_IPV4: always the IPv4 dissector, which hands version 6 over to IPv6.
-        228 => match frame.data.first().map(|b| b >> 4) {
-            Some(6) => ipv6(&frame.data, rem, false, &mut f),
-            _ => ipv4(&frame.data, rem, false, &mut f),
-        },
+        // LINKTYPE_IPV4: always the IPv4 dissector, which hands version 6 over to IPv6 (tshark
+        // 4.6 repeats `ip.version` then, as for Ethernet; 4.2.2 does not: not in the corpus).
+        228 => ipv4(&frame.data, rem, false, &mut f),
         // LINKTYPE_IPV6: always the IPv6 dissector, whatever the version nibble says.
         229 => ipv6(&frame.data, rem, false, &mut f),
         _ => {}
