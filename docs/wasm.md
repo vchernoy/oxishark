@@ -8,8 +8,9 @@ the page contacts only its own server for static assets (`index.html`, `app.js`,
 ## Layout
 
 ```
-crates/oxishark-wasm   cdylib: parse_capture(bytes) -> JSON (read_capture + dissect + COLUMNS from oxishark-core)
-web/                   index.html, app.js (table, filter, pages), worker.js (reads the file, calls Wasm)
+crates/oxishark-wasm   cdylib: `Session` (open a capture, set a display filter, scan, fetch rows) and
+                       parse_capture(bytes) -> JSON (whole table at once; used by check.mjs)
+web/                   index.html, app.js (virtual table, filter box), worker.js (reads the file, scans with the filter, serves rows)
 web/examples/          three built-in examples: small.pcap, varied.pcap, bad.pcap (in git)
 tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), serve.mjs (static server)
 ```
@@ -56,6 +57,36 @@ the output directory). `varied.pcap` is rewritten from scratch each time, so its
 recapturing, run `node tools/wasm/browser.mjs --examples`. The examples are not in `corpus/`, and the oracle
 (`make oracle`) does not compare them; `browser.mjs` checks the page's table against `oxishark table`.
 
+## Display filters, virtual table, incremental scan
+
+The filter box takes the Wireshark display filter language implemented by `crates/oxishark-filter` (the same engine
+as `oxishark -Y`; currently its reference evaluator, so the page and the CLI agree by construction).
+
+- **Wasm API** (`crates/oxishark-wasm/src/session.rs`): `new Session(bytes)` parses the capture and keeps the frames in
+  Wasm memory; `info()` gives the columns and the frame count; `set_filter(text)` returns `{"ok":true}` or
+  `{"ok":false,"kind","offset","message"}` (kind `unsupported` is valid syntax that is not implemented yet; after an error
+  the previous filter stays active); `scan(start, count)` returns the indices of the frames in that range that pass;
+  `rows(indices)` returns the table rows (JSON) for just those frames. The page never receives the whole table.
+- **Incremental scan** (`web/worker.js`): a filter walks the frames in steps of about 25 ms (the step size adapts), posts
+  the hits of each step (`processed / total, found` is shown next to a progress bar) and yields to the message queue between
+  steps. Typing a new filter makes the running scan stop at the next step and starts a new one; a blank filter shows all
+  frames without scanning. Row requests are served between steps, so the table stays usable during a scan.
+- **Invalid filters**: the message (with the reason from the parser) appears under the input, the input is marked
+  `aria-invalid`, and the table keeps showing the last valid filter.
+- **Virtual table** (`web/app.js`): only the rows in view plus a small overscan are in the DOM (about 40 `div` rows, not one
+  per frame); a spacer of `rows x 20 px` provides the scrollbar. Rows are fetched from the worker on demand and cached
+  (up to 4000). Above 500 000 rows the spacer would exceed browser element-height limits, so the scroll position is mapped
+  proportionally to the row number (the wheel then jumps more than one row per notch; the scrollbar still reaches every row).
+  Columns are resized by dragging the right edge of a header cell.
+- **No database**: every filter walks the frames in memory again; persistence is a separate issue (#34).
+- CSP and network: unchanged; the worker, the Wasm and the examples are all same-origin and the browser check asserts that
+  there are no other requests.
+
+`tools/wasm/browser.mjs` covers all of this in Chromium: the first rows and the total against `oxishark table`; 11 filters
+against `oxishark -Y` on each example (counts and rendered rows); three invalid or unsupported filters; scrolling to the
+middle and the end of the table; the DOM row count; column resizing; and a 40x concatenation of `varied.pcap` (21 240 frames,
+about 45 MB) where a second filter replaces the first one mid-scan and the result must equal `-Y` of the second filter.
+
 ## Large files
 
 `read_capture` takes the whole file as a single slice; there is no streaming parse (related to #9). Therefore:
@@ -65,7 +96,7 @@ recapturing, run `node tools/wasm/browser.mjs --examples`. The examples are not 
   dense traffic it is several times larger than the file. The Wasm memory limit is 4 GiB;
 - so the page refuses up front for files larger than **1 GiB** (`MAX_BYTES` in `web/worker.js`),
   and larger captures need the CLI. The real ceiling depends on the browser and the traffic density;
-- the table is shown in pages of 500 rows, and the filter works over all rows held in the tab's memory.
+- the table is virtual (see above) and the filter scans the frames held in the tab's memory.
 
 True streaming parsing (in chunks, without the whole file in memory) would require changes in `oxishark-core`
 (an iterator over records) and is done together with #9.

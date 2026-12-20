@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 oxishark-core.workspace = true
+oxishark-filter.workspace = true
 wasm-bindgen = "=0.2.130"
 
 # Same lints as the workspace, except `unsafe_code`: the `#[wasm_bindgen]` macro expands to
