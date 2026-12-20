@@ -4,14 +4,15 @@
 use oxishark_core::dissect::ipv6_addr;
 use oxishark_core::{Frame, dissect, read_capture};
 
-fn frame(data: Vec<u8>, orig: u32) -> Frame {
+fn frame(data: Vec<u8>, orig: u32) -> Frame<'static> {
     Frame {
         number: 1,
         ts_sec: 1,
         ts_nsec: 0,
         orig_len: orig,
         linktype: 1,
-        data,
+        // Test helper: leaking keeps the call sites as they were.
+        data: Box::leak(data.into_boxed_slice()),
     }
 }
 
@@ -358,7 +359,7 @@ fn http_is_guessed_on_free_ports_but_not_on_claimed_ones() {
 
 const RAW_LINKTYPES: [u32; 5] = [101, 228, 229, 12, 14];
 
-fn raw_frame(linktype: u32, data: Vec<u8>, orig: u32) -> Frame {
+fn raw_frame(linktype: u32, data: Vec<u8>, orig: u32) -> Frame<'static> {
     Frame {
         linktype,
         ..frame(data, orig)

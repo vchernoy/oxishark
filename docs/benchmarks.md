@@ -1,14 +1,72 @@
 # Benchmarks: speed and memory against tshark
 
+<<<<<<< HEAD
+Reproduce: `make bench` (speed, generated files), `make bench-mem` (peak memory), `make bench-mawi` (real MAWI
+traffic, speed and memory). Not run in CI (noisy, slow); there is a manual `Benchmark (manual)` workflow for MAWI
+with a cache of the downloaded file.
+
+## Method
+=======
 To reproduce: `make bench` (speed, generated files), `make bench-mem` (peak memory),
 `make bench-mawi` (real MAWI traffic, speed and memory). They are not run in CI (noisy, slow);
 for MAWI there is a manual workflow `Benchmark (manual)` that caches the downloaded file.
 
 ## Methodology
+>>>>>>> origin/main
 
 - Both tools get **the same** command line:
   `-r - -T fields -e frame.number -e frame.len -e frame.time_epoch -e eth.src -e eth.type -e ip.src
   -e ip.dst -e ip.proto -e ip.ttl -e tcp.srcport -e tcp.dstport -e tcp.flags -e udp.dstport`
+<<<<<<< HEAD
+  (13 fields). The file is fed through stdin (`-r -`): AppArmor does not let tshark read other paths, and
+  reading stdin and a file cost differently, so oxishark gets the same stdin.
+- Output: to `/dev/null` and to a file. One warm-up run, then 5 repeats (3 for files over 500 MB). The table
+  shows the median, min-max, frames/s, MB/s (pcap size) and the oxishark/tshark time ratio.
+- Time and peak RSS come from `wait4()` of the child, so they are the tool alone. The file is in the page
+  cache. `LC_ALL=C`. Peak RSS is measured by a tiny fresh helper interpreter: the `ru_maxrss` of a child
+  includes the memory of the process that forked it, and `bench.py` holds large outputs (digests), which used
+  to inflate the MAWI figure. The helper's own ~10 MiB is the floor of every measured peak (a bare `oxishark`
+  on a tiny file shows ~12.6 MiB).
+- Before measuring, both outputs are compared by sha256 (on the generated files they are byte-identical).
+- Generated files (`tools/bench/gen.py`): 60% TCP, 20% UDP, 5% ICMP, 5% ARP, 10% IPv6, a pool of 4096 packets
+  repeated cyclically. This tests throughput, not parsing variety. The files live in `bench-data/` (in
+  .gitignore) and are not in the repository.
+- Machine: Intel Xeon @ 2.30GHz, 4 logical CPUs, 16 GB RAM, Linux 6.18; tshark 4.2.2 (Ubuntu package),
+  oxishark 0.0.1 (release). Measured in a container shared with other jobs, so there is noise; the spread is
+  visible in the min-max column.
+
+## Streaming (issue #30): before and after
+
+Before, memory grew linearly with the file (about 2.4x its size): `read_input` read the whole file into one
+`Vec<u8>`, `read_capture` copied every frame with `to_vec()`, and `render_fields` collected the whole output.
+Now the CLI reads frame by frame (`CaptureReader`, one reusable buffer of 256 KiB that grows only for a larger
+record), frames are borrowed slices of that buffer (`Frame<'a>`), and rows go through a 64 KiB `BufWriter` as they
+are produced. Output is byte for byte the same (checked against the previous binary on the corpus, on cut and
+damaged files, with stdin and file input, with `-c`, exit codes included).
+
+Oxishark only, before (main at 6c60ee9) vs after, same machine, same session, output to `/dev/null`, median of 3:
+
+| frames | file MB | before: s | before: frames/s | before: peak RSS MiB | after: s | after: frames/s | after: peak RSS MiB |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100000 | 42.5 | 0.369 | 270,733 | 98.2 | 0.312 | 320,696 | 12.7 |
+| 1000000 | 425.5 | 3.680 | 271,735 | 964.0 | 3.117 | 320,869 | 12.6 |
+| 4000000 | 1702.0 | 16.504 | 242,362 | 3852.5 | 12.415 | 322,202 | 12.6 |
+
+Speed did not drop; it rose by about 15-30% (no copy of the whole file and of every frame, and no allocation
+per frame). Peak memory no longer depends on the file size: 12.6 MiB (of which ~10 MiB is the measuring
+helper) for 42 MB, 425 MB and 1.7 GB alike, against 1732 MiB for tshark on the 4M-frame file. The tshark speed rows below were not re-run (a full `make bench` takes over an hour because of tshark); tshark is
+unchanged, and the 4M-frame tshark time (343 s) is the baseline.
+
+Other inputs: a pipe (`cat file | oxishark -r -`) and a file give the same output and the same memory; an empty
+(0-byte) input is a capture with no frames (header and BOM only, exit 0 as tshark); a file cut inside a record
+prints the frames before the cut, then the warning and exit 14 (2 with `OXISHARK_COMPAT=4.2`).
+If the reader of the output pipe goes away (`| head`), oxishark stops reading and exits 0 instead of
+processing the rest of the file.
+
+## Speed: generated files
+
+| frames | MB | sink | tool | median, s | min-max, с | frames/с | MB/с | oxishark/tshark |
+=======
   (13 fields). The file is fed through stdin (`-r -`): AppArmor does not let tshark read other paths, and reading
   stdin and reading a file cost different amounts, so oxishark gets the same stdin.
 - Output: to `/dev/null` and to a file. One warm-up run, then 5 repetitions (3 for files larger than 500 MB).
@@ -25,6 +83,7 @@ for MAWI there is a manual workflow `Benchmark (manual)` that caches the downloa
 ## Speed: generated files
 
 | frames | MB | output | tool | median, s | min-max, s | frames/s | MB/s | oxishark/tshark |
+>>>>>>> origin/main
 |---:|---:|---|---|---:|---|---:|---:|---:|
 | 10000 | 4.3 | /dev/null | tshark | 0.378 | 0.377-0.380 | 26,443 | 11.3 | |
 | 10000 | 4.3 | /dev/null | oxishark | 0.034 | 0.033-0.034 | 293,976 | 125.2 | 0.09 |
@@ -43,6 +102,53 @@ for MAWI there is a manual workflow `Benchmark (manual)` that caches the downloa
 | 4000000 | 1702.0 | file | tshark | 360.724 | 337.097-376.540 | 11,089 | 4.7 | |
 | 4000000 | 1702.0 | file | oxishark | 13.441 | 13.336-13.460 | 297,592 | 126.6 | 0.04 |
 
+<<<<<<< HEAD
+(Measured before the streaming change; the oxishark rows are the baseline. See the table above for after.)
+
+oxishark is 8-12 times faster on files up to 1M frames and about 25 times on 4M frames; about 300k frames/s
+regardless of size. tshark slows down with size (26k frames/s at 10k frames, 11k at 4M: state grows in memory).
+Where the output goes (`/dev/null` or a file) hardly matters.
+
+## Speed: real traffic (MAWI)
+
+File: MAWI samplepoint-F, 2016-04-01 14:00-14:15 JST (`201604011400.pcap.gz`, 1.4 GB gzip, SHA-256
+`f6cec00cb82e2e5061545d0cd1da9072e7af21550c6a70e3ff69546ce4058a5c`, pinned in `tools/bench/mawi.py`; the script
+fails on a mismatch). Linktype Ethernet (1), snaplen 96, addresses anonymised with tcpdpriv. The first 100 MB of
+the decompressed pcap are used (1,437,037 frames), cut at a record boundary. The whole file (63 million frames)
+would take tshark about an hour per run.
+
+After the streaming change (median of 3):
+
+| sink | tool | median, s | min-max, s | frames/s | oxishark/tshark |
+|---|---|---:|---|---:|---:|
+| /dev/null | tshark | 67.657 | 63.376-80.090 | 21,240 | |
+| /dev/null | oxishark | 4.243 | 4.219-4.284 | 338,691 | 0.06 |
+| file | tshark | 68.767 | 64.594-78.235 | 20,897 | |
+| file | oxishark | 4.247 | 4.233-4.269 | 338,389 | 0.06 |
+
+Before (same machine type, earlier session): oxishark 3.619 s (397,108 frames/s) to `/dev/null` and 4.267 s to a
+file, so the MAWI figures are within the noise of this shared machine; they were never CPU-bound on I/O.
+Terms of use of MAWI: data only for research, without violating privacy (https://mawi.wide.ad.jp/mawi/).
+The script only measures parsing speed and does not publish packet contents.
+
+**The outputs on MAWI are not byte-identical**: 1148 of 283,759 lines (0.4%) in a check on the first 20 MB.
+Almost all differences: IP protocol 41 (IPv6 in IPv4), where tshark dissects the inner TCP and oxishark does
+not yet. So tshark does more work here; on real traffic the comparison favours oxishark until tunnels and
+similar are implemented.
+
+## Caveats on speed
+
+- tshark builds the full dissection tree of all protocols (including what the output does not need); oxishark
+  dissects only Ethernet/ARP/IPv4/IPv6/TCP/UDP/ICMP. Part of the gain is less work, not only efficiency. The
+  advantage will shrink as protocols are added.
+- Both are single-threaded. The generator's packet pool repeats, which helps the branch predictor and the cache;
+  MAWI (real variety) gives a result of the same order.
+
+## Peak memory
+
+Measured as the child's `ru_maxrss` (`make bench-mem`), median of two or three runs, output to `/dev/null`.
+tshark rows and the old oxishark column come from the run before the change.
+=======
 oxishark is 8-12 times faster on files up to 1M frames and ~25 times faster on 4M frames; that is a flat ~300 thousand frames/s,
 regardless of size. tshark's speed drops as the file grows (26 thousand frames/s at 10k, 11 thousand
 at 4M: the in-memory state grows). Where the output goes (`/dev/null` or a file) hardly matters.
@@ -82,10 +188,38 @@ favor until tunnels and the like are implemented.
 ## Peak memory
 
 Measured as the child's `ru_maxrss` (`make bench-mem`), median of two runs, output to `/dev/null`.
+>>>>>>> origin/main
 
 | frames | file, MB | tool | peak RSS, MiB | RSS / file |
 |---:|---:|---|---:|---:|
 | 10000 | 4.3 | tshark | 158.6 | 39.0 |
+<<<<<<< HEAD
+| 10000 | 4.3 | oxishark | 12.7 (was 19.6) | 3.1 |
+| 100000 | 42.5 | tshark | 194.3 | 4.8 |
+| 100000 | 42.5 | oxishark | 12.7 (was 98.1) | 0.31 |
+| 1000000 | 425.5 | tshark | 549.1 | 1.35 |
+| 1000000 | 425.5 | oxishark | 12.6 (was 963.9) | 0.03 |
+| 4000000 | 1702.0 | tshark | 1732.2 | 1.07 |
+| 4000000 | 1702.0 | oxishark | 12.6 (was 3852.6) | 0.01 |
+| MAWI, 1.44M | 100.0 | tshark | 1099.1 | 11.5 |
+| MAWI, 1.44M | 100.0 | oxishark | 12.6 (was 409.2) | 0.13 |
+
+Conclusions:
+
+- oxishark's memory is now **constant**: the 256 KiB read buffer, a 64 KiB output buffer and the dissection of one
+  frame (plus the ~10 MiB of the measuring helper). It is far below tshark on every size, including 4M frames
+  (12.6 MiB against 1732 MiB) and MAWI (12.6 MiB against 1099 MiB).
+- The bench harness used to report 298 MiB for oxishark on MAWI right after the change: that was the parent
+  script's memory inherited through `fork` (see Method), not oxishark's; running `oxishark` on prefixes of 10, 50
+  and 100 MB of the MAWI file gives the same 13 MiB.
+- Where the old ~2.4x came from, for the record: whole file in a `Vec<u8>` (1x), `data.to_vec()` per frame (about
+  1x more, plus an allocation and a `Frame` per frame) and the whole output collected in one `Vec<u8>`.
+
+## What is still open
+
+- Speed (about 300k frames/s, about 125 MB/s) is limited mostly by dissection and building strings per field
+  (`field_values` returns a `Vec<String>` per cell); no profiling under perf was done.
+=======
 | 10000 | 4.3 | oxishark | 19.6 | 4.8 |
 | 100000 | 42.5 | tshark | 194.2 | 4.8 |
 | 100000 | 42.5 | oxishark | 98.1 | 2.4 |
@@ -118,3 +252,4 @@ Conclusions:
 3. Write the output frame by frame to a `BufWriter<Stdout>` instead of accumulating it in a `Vec`.
 4. Speed (~300 thousand frames/s, ~125 MB/s) is mostly bound by parsing and building strings for
    each field (`field_values` returns a `Vec<String>` per cell); no profiling under perf has been done.
+>>>>>>> origin/main

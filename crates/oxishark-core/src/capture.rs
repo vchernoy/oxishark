@@ -1,10 +1,13 @@
 //! Readers for the classic `pcap` and `pcapng` capture file formats.
 
 use std::fmt;
+use std::io::{self, Read};
+use std::ops::Range;
 
-/// One captured frame.
+/// One captured frame. The bytes are borrowed: from the caller's buffer ([`read_capture`]) or from
+/// the reader's reusable buffer ([`CaptureReader::next_frame`]).
 #[derive(Debug, Clone)]
-pub struct Frame {
+pub struct Frame<'a> {
     /// 1-based position in the file.
     pub number: u64,
     /// Capture timestamp, whole seconds since the Unix epoch.
@@ -16,14 +19,14 @@ pub struct Frame {
     /// Link-layer type (`DLT_*`); 1 is Ethernet.
     pub linktype: u32,
     /// The captured bytes.
-    pub data: Vec<u8>,
+    pub data: &'a [u8],
 }
 
 /// Frames read, plus a warning if the file ended early or contained a bad record.
 #[derive(Debug, Default)]
-pub struct Capture {
+pub struct Capture<'a> {
     /// Frames successfully read, in file order.
-    pub frames: Vec<Frame>,
+    pub frames: Vec<Frame<'a>>,
     /// Set when reading stopped early; the frames before the problem are still returned.
     pub warning: Option<String>,
 }
@@ -66,65 +69,637 @@ impl Rd {
     }
 }
 
-/// Detects the format by magic number and reads every frame.
+/// Everything about a frame except its bytes.
+#[derive(Debug, Clone, Copy)]
+struct Head {
+    number: u64,
+    ts_sec: u64,
+    ts_nsec: u32,
+    orig_len: u32,
+    linktype: u32,
+}
+
+impl Head {
+    fn with(self, data: &[u8]) -> Frame<'_> {
+        Frame {
+            number: self.number,
+            ts_sec: self.ts_sec,
+            ts_nsec: self.ts_nsec,
+            orig_len: self.orig_len,
+            linktype: self.linktype,
+            data,
+        }
+    }
+}
+
+/// The result of one [`Decoder::step`]. Positions are relative to the `input` of that call.
+enum Step {
+    /// Consume this many bytes; nothing to report.
+    Skip(usize),
+    /// A frame; its bytes are `input[data]`. Consume `consumed` bytes.
+    Frame {
+        consumed: usize,
+        head: Head,
+        data: Range<usize>,
+    },
+    /// The next step needs at least this many bytes in `input` (never returned when `eof`).
+    More(usize),
+    /// The capture ended cleanly.
+    End,
+    /// Reading stops here; the frames before are valid.
+    Warn(String),
+}
+
+enum State {
+    Start,
+    Pcap { r: Rd, nanos: bool, linktype: u32 },
+    Pcapng { r: Rd, ifaces: Vec<Iface> },
+    Done,
+}
+
+/// The format parser, a state machine over a window of bytes: the whole file at once
+/// ([`read_capture`]) or whatever has been buffered so far ([`CaptureReader`]). It never copies
+/// frame bytes and keeps no reference to the input between steps.
+struct Decoder {
+    state: State,
+    /// Frames returned so far.
+    count: u64,
+    /// Bytes consumed so far (file offset of the start of the next `input`).
+    offset: u64,
+}
+
+impl Decoder {
+    fn new() -> Self {
+        Self {
+            state: State::Start,
+            count: 0,
+            offset: 0,
+        }
+    }
+
+    fn warn(&mut self, msg: String) -> Step {
+        self.state = State::Done;
+        Step::Warn(msg)
+    }
+
+    fn eat(&mut self, n: usize) -> usize {
+        self.offset += n as u64;
+        n
+    }
+
+    /// Looks at `input` (everything not yet consumed). With `eof` the input is all that is left
+    /// of the file; without it more bytes may follow and [`Step::More`] asks for them.
+    fn step(&mut self, input: &[u8], eof: bool) -> Result<Step, CaptureError> {
+        match &self.state {
+            State::Start => self.start(input, eof),
+            State::Pcap { .. } => Ok(self.pcap_record(input, eof)),
+            State::Pcapng { .. } => Ok(self.pcapng_block(input, eof)),
+            State::Done => Ok(Step::End),
+        }
+    }
+
+    fn start(&mut self, input: &[u8], eof: bool) -> Result<Step, CaptureError> {
+        let Some(magic) = input.get(0..4) else {
+            return if eof {
+                Err(CaptureError("file too short".into()))
+            } else {
+                Ok(Step::More(4))
+            };
+        };
+        let (le, nanos) = match magic {
+            [0xd4, 0xc3, 0xb2, 0xa1] => (true, false),
+            [0xa1, 0xb2, 0xc3, 0xd4] => (false, false),
+            [0x4d, 0x3c, 0xb2, 0xa1] => (true, true),
+            [0xa1, 0xb2, 0x3c, 0x4d] => (false, true),
+            [0x0a, 0x0d, 0x0d, 0x0a] => {
+                self.state = State::Pcapng {
+                    r: Rd { le: true },
+                    ifaces: Vec::new(),
+                };
+                return Ok(Step::Skip(0));
+            }
+            _ => {
+                return Err(CaptureError(
+                    "not a pcap or pcapng file (unknown magic)".into(),
+                ));
+            }
+        };
+        let r = Rd { le };
+        let Some(linktype) = r.u32(input, 20) else {
+            return if eof {
+                Err(CaptureError("truncated pcap header".into()))
+            } else {
+                Ok(Step::More(24))
+            };
+        };
+        self.state = State::Pcap {
+            r,
+            nanos,
+            linktype: linktype & 0x0fff_ffff,
+        };
+        Ok(Step::Skip(self.eat(24)))
+    }
+
+    fn pcap_record(&mut self, input: &[u8], eof: bool) -> Step {
+        let State::Pcap { r, nanos, linktype } = self.state else {
+            return Step::End;
+        };
+        if input.is_empty() {
+            if eof {
+                self.state = State::Done;
+                return Step::End;
+            }
+            return Step::More(16);
+        }
+        let (Some(sec), Some(frac), Some(incl), Some(orig)) = (
+            r.u32(input, 0),
+            r.u32(input, 4),
+            r.u32(input, 8),
+            r.u32(input, 12),
+        ) else {
+            return if eof {
+                self.truncated_record()
+            } else {
+                Step::More(16)
+            };
+        };
+        let incl = incl as usize;
+        let Some(end) = 16usize.checked_add(incl) else {
+            return self.truncated_record();
+        };
+        if input.len() < end {
+            return if eof {
+                self.truncated_record()
+            } else {
+                Step::More(end)
+            };
+        }
+        let head = Head {
+            number: self.count + 1,
+            ts_sec: u64::from(sec),
+            ts_nsec: if nanos {
+                frac
+            } else {
+                frac.saturating_mul(1000)
+            },
+            orig_len: orig,
+            linktype,
+        };
+        self.count += 1;
+        Step::Frame {
+            consumed: self.eat(end),
+            head,
+            data: 16..end,
+        }
+    }
+
+    fn truncated_record(&mut self) -> Step {
+        self.warn(format!("truncated record after frame {}", self.count))
+    }
+
+    fn bad_block(&mut self) -> Step {
+        self.warn(format!(
+            "bad or truncated pcapng block at byte {}",
+            self.offset
+        ))
+    }
+
+    fn pcapng_block(&mut self, input: &[u8], eof: bool) -> Step {
+        let State::Pcapng { r, .. } = &self.state else {
+            return Step::End;
+        };
+        let mut r = *r;
+        if input.len() < 12 {
+            // Fewer than a block header's worth of trailing bytes is not an error.
+            if eof {
+                self.state = State::Done;
+                return Step::End;
+            }
+            return Step::More(12);
+        }
+        let btype = r.u32(input, 0).unwrap_or(0);
+        let section = btype == 0x0a0d_0d0a;
+        if section {
+            // Section header: its byte-order magic sets the endianness for the section.
+            r = match (Rd { le: true }).u32(input, 8) {
+                Some(0x1a2b_3c4d) => Rd { le: true },
+                Some(0x4d3c_2b1a) => Rd { le: false },
+                _ => return self.warn("bad pcapng byte-order magic".into()),
+            };
+        }
+        let blen = r.u32(input, 4).unwrap_or(0) as usize;
+        if blen < 12 || blen % 4 != 0 {
+            return self.bad_block();
+        }
+        if input.len() < blen {
+            return if eof {
+                self.bad_block()
+            } else {
+                Step::More(blen)
+            };
+        }
+        let Some(body) = input.get(8..blen - 4) else {
+            return self.bad_block();
+        };
+        let State::Pcapng {
+            r: state_r, ifaces, ..
+        } = &mut self.state
+        else {
+            return Step::End;
+        };
+        *state_r = r;
+        if section {
+            ifaces.clear();
+        }
+        let number = self.count + 1;
+        match btype {
+            1 => ifaces.push(parse_idb(r, body)),
+            6 => {
+                let Some((head, data)) = parse_epb(r, body, ifaces, number) else {
+                    return self.warn("bad enhanced packet block".into());
+                };
+                self.count += 1;
+                return Step::Frame {
+                    consumed: self.eat(blen),
+                    head,
+                    data: data.start + 8..data.end + 8,
+                };
+            }
+            3 => {
+                // Simple packet block: no timestamp, interface 0.
+                if let (Some(orig), Some(iface)) = (r.u32(body, 0), ifaces.first()) {
+                    let avail = body.len().saturating_sub(4);
+                    let kept = (orig as usize).min(avail);
+                    let head = Head {
+                        number,
+                        ts_sec: 0,
+                        ts_nsec: 0,
+                        orig_len: orig,
+                        linktype: iface.linktype,
+                    };
+                    self.count += 1;
+                    return Step::Frame {
+                        consumed: self.eat(blen),
+                        head,
+                        data: 12..12 + kept,
+                    };
+                }
+            }
+            _ => {}
+        }
+        Step::Skip(self.eat(blen))
+    }
+}
+
+/// Detects the format by magic number and reads every frame of a capture held in memory. The
+/// frames borrow `bytes`; nothing is copied.
 ///
 /// # Errors
 ///
 /// Returns [`CaptureError`] if the magic number is unknown or the file header is truncated.
 /// Problems after the header (a truncated record, a bad block) are not errors: reading stops
 /// and [`Capture::warning`] says why.
-pub fn read_capture(bytes: &[u8]) -> Result<Capture, CaptureError> {
-    match bytes.get(0..4) {
-        Some([0xd4, 0xc3, 0xb2, 0xa1]) => read_pcap(bytes, true, false),
-        Some([0xa1, 0xb2, 0xc3, 0xd4]) => read_pcap(bytes, false, false),
-        Some([0x4d, 0x3c, 0xb2, 0xa1]) => read_pcap(bytes, true, true),
-        Some([0xa1, 0xb2, 0x3c, 0x4d]) => read_pcap(bytes, false, true),
-        Some([0x0a, 0x0d, 0x0d, 0x0a]) => Ok(read_pcapng(bytes)),
-        Some(_) => Err(CaptureError(
-            "not a pcap or pcapng file (unknown magic)".into(),
-        )),
-        None => Err(CaptureError("file too short".into())),
+pub fn read_capture(bytes: &[u8]) -> Result<Capture<'_>, CaptureError> {
+    let mut dec = Decoder::new();
+    let mut cap = Capture::default();
+    let mut off = 0usize;
+    loop {
+        let input = bytes.get(off..).unwrap_or(&[]);
+        match dec.step(input, true)? {
+            Step::Skip(n) => off += n,
+            Step::Frame {
+                consumed,
+                head,
+                data,
+            } => {
+                cap.frames.push(head.with(input.get(data).unwrap_or(&[])));
+                off += consumed;
+            }
+            Step::Warn(w) => {
+                cap.warning = Some(w);
+                break;
+            }
+            Step::End | Step::More(_) => break,
+        }
+    }
+    Ok(cap)
+}
+
+/// Why a [`CaptureReader`] could not be opened.
+#[derive(Debug)]
+pub enum OpenError {
+    /// Reading the source failed.
+    Io(io::Error),
+    /// The source is not a capture file.
+    Format(CaptureError),
+}
+
+impl fmt::Display for OpenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(e) => e.fmt(f),
+            Self::Format(e) => e.fmt(f),
+        }
     }
 }
 
-fn read_pcap(b: &[u8], le: bool, nanos: bool) -> Result<Capture, CaptureError> {
-    let r = Rd { le };
-    let linktype = r
-        .u32(b, 20)
-        .ok_or_else(|| CaptureError("truncated pcap header".into()))?
-        & 0x0fff_ffff;
-    let mut cap = Capture::default();
-    let mut off = 24usize;
-    while off < b.len() {
-        let rec = (|| {
-            let sec = r.u32(b, off)?;
-            let frac = r.u32(b, off + 4)?;
-            let incl = r.u32(b, off + 8)? as usize;
-            let orig = r.u32(b, off + 12)?;
-            let start = off + 16;
-            let data = b.get(start..start.checked_add(incl)?)?;
-            Some((sec, frac, orig, data, start + incl))
-        })();
-        let Some((sec, frac, orig, data, next)) = rec else {
-            cap.warning = Some(format!("truncated record after frame {}", cap.frames.len()));
-            break;
-        };
-        let nsec = if nanos {
-            frac
-        } else {
-            frac.saturating_mul(1000)
-        };
-        cap.frames.push(Frame {
-            number: cap.frames.len() as u64 + 1,
-            ts_sec: u64::from(sec),
-            ts_nsec: nsec,
-            orig_len: orig,
-            linktype,
-            data: data.to_vec(),
-        });
-        off = next;
+impl std::error::Error for OpenError {}
+
+impl From<io::Error> for OpenError {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
     }
-    Ok(cap)
+}
+
+/// The buffer grows by doubling, in steps of at most this many bytes (also the read size once warm).
+const CHUNK: usize = 256 * 1024;
+
+/// What [`ChunkParser::poll`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Poll {
+    /// A frame is ready: [`ChunkParser::frame`] returns it, until the next `poll`.
+    Frame,
+    /// Feed more bytes (or call [`ChunkParser::finish`] if there are none).
+    NeedInput,
+    /// The capture is over; [`ChunkParser::warning`] says whether it ended early.
+    End,
+}
+
+/// Push parser: bytes go in through [`feed`](Self::feed) in pieces of any size, frames come out
+/// of [`poll`](Self::poll) / [`frame`](Self::frame). It is the engine of [`CaptureReader`] and
+/// the one the browser build drives with `File` slices; it does no I/O and keeps only the bytes
+/// of the record being assembled, so memory does not depend on the size of the capture.
+///
+/// Gives exactly the frames, the warning and the errors [`read_capture`] gives for the same bytes,
+/// however they are split.
+///
+/// ```
+/// # use oxishark_core::{ChunkParser, Poll};
+/// let mut p = ChunkParser::new();
+/// p.feed(&[]); // nothing yet
+/// assert_eq!(p.poll().unwrap(), Poll::NeedInput);
+/// p.finish(); // an empty input is a capture with no frames
+/// assert_eq!(p.poll().unwrap(), Poll::End);
+/// assert!(p.is_empty());
+/// ```
+pub struct ChunkParser {
+    buf: Vec<u8>,
+    /// Unconsumed bytes are `buf[pos..end]`.
+    pos: usize,
+    end: usize,
+    eof: bool,
+    dec: Decoder,
+    warning: Option<String>,
+    empty: bool,
+    /// The frame `poll` last returned, as positions in `buf`.
+    last: Option<(Head, Range<usize>)>,
+    /// Bytes the decoder asked for at the last `NeedInput`.
+    wanted: usize,
+}
+
+impl Default for ChunkParser {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ChunkParser {
+    /// A parser with nothing fed yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            buf: Vec::new(),
+            pos: 0,
+            end: 0,
+            eof: false,
+            dec: Decoder::new(),
+            warning: None,
+            empty: false,
+            last: None,
+            wanted: 0,
+        }
+    }
+
+    /// Room to write more input into: moves the unconsumed bytes to the front and grows the
+    /// buffer if it is full. Never empty. Pair with [`commit`](Self::commit).
+    pub fn spare(&mut self) -> &mut [u8] {
+        if self.pos > 0 {
+            self.buf.copy_within(self.pos..self.end, 0);
+            self.end -= self.pos;
+            self.pos = 0;
+        }
+        if self.end == self.buf.len() {
+            // Grow with the data that actually arrives, so a corrupt length field cannot make
+            // us allocate gigabytes.
+            let more = self.buf.len().clamp(4096, CHUNK);
+            self.buf.resize(self.buf.len() + more, 0);
+        }
+        self.buf.get_mut(self.end..).unwrap_or(&mut [])
+    }
+
+    /// Declares that `n` bytes of the slice from [`spare`](Self::spare) were written.
+    pub fn commit(&mut self, n: usize) {
+        self.end = (self.end + n).min(self.buf.len());
+    }
+
+    /// Appends `bytes` to the input.
+    pub fn feed(&mut self, mut bytes: &[u8]) {
+        // One growth for the whole piece instead of many small ones.
+        if self.pos > 0 && self.buf.len() - self.end < bytes.len() {
+            self.buf.copy_within(self.pos..self.end, 0);
+            self.end -= self.pos;
+            self.pos = 0;
+        }
+        let need = self.end + bytes.len();
+        if self.buf.len() < need {
+            self.buf.resize(need, 0);
+        }
+        while !bytes.is_empty() {
+            let room = self.spare();
+            let n = room.len().min(bytes.len());
+            let (head, tail) = bytes.split_at(n);
+            if let Some(dst) = room.get_mut(..n) {
+                dst.copy_from_slice(head);
+            }
+            self.commit(n);
+            bytes = tail;
+        }
+    }
+
+    /// Declares the end of the input: what is buffered is all there is.
+    pub fn finish(&mut self) {
+        self.eof = true;
+    }
+
+    /// Bytes the parser needs buffered before it can go on (a hint for readers).
+    #[must_use]
+    pub fn wanted(&self) -> usize {
+        self.wanted
+    }
+
+    /// True once the input turned out to have no bytes at all (after [`finish`](Self::finish)).
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.empty
+    }
+
+    /// Why reading stopped early (a truncated record, a bad block); set once [`poll`](Self::poll)
+    /// has returned [`Poll::End`].
+    #[must_use]
+    pub fn warning(&self) -> Option<&str> {
+        self.warning.as_deref()
+    }
+
+    /// Looks for the next frame in what has been fed.
+    ///
+    /// # Errors
+    ///
+    /// [`CaptureError`] if the input is not a pcap or pcapng file (or is too short to tell);
+    /// only possible before the first frame.
+    pub fn poll(&mut self) -> Result<Poll, CaptureError> {
+        self.last = None;
+        loop {
+            let input = self.buf.get(self.pos..self.end).unwrap_or(&[]);
+            if self.eof && input.is_empty() && matches!(self.dec.state, State::Start) {
+                self.empty = true;
+                self.dec.state = State::Done;
+            }
+            let step = match self.dec.step(input, self.eof) {
+                Ok(s) => s,
+                Err(e) => {
+                    self.dec.state = State::Done;
+                    return Err(e);
+                }
+            };
+            match step {
+                Step::Skip(n) => self.pos += n,
+                Step::More(n) => {
+                    self.wanted = n;
+                    return Ok(Poll::NeedInput);
+                }
+                Step::Frame {
+                    consumed,
+                    head,
+                    data,
+                } => {
+                    self.last = Some((head, self.pos + data.start..self.pos + data.end));
+                    self.pos += consumed;
+                    return Ok(Poll::Frame);
+                }
+                Step::Warn(w) => {
+                    self.warning = Some(w);
+                    return Ok(Poll::End);
+                }
+                Step::End => return Ok(Poll::End),
+            }
+        }
+    }
+
+    /// The frame found by the last [`poll`](Self::poll), if it returned [`Poll::Frame`].
+    #[must_use]
+    pub fn frame(&self) -> Option<Frame<'_>> {
+        let (head, range) = self.last.as_ref()?;
+        Some(head.with(self.buf.get(range.clone()).unwrap_or(&[])))
+    }
+}
+
+/// Streaming reader: frames one by one from any [`Read`] (file, stdin, socket), through a single
+/// reusable buffer. Memory is the largest frame plus a fixed 256 KiB, not the size of the file.
+///
+/// Gives exactly the frames, the warning and the errors [`read_capture`] gives for the same bytes,
+/// however the source splits them into reads.
+///
+/// ```
+/// # use oxishark_core::CaptureReader;
+/// let mut r = CaptureReader::new(&[][..]).unwrap(); // an empty input is a capture with no frames
+/// assert!(r.next_frame().unwrap().is_none());
+/// ```
+pub struct CaptureReader<R> {
+    src: R,
+    p: ChunkParser,
+    done: bool,
+}
+
+impl<R: Read> CaptureReader<R> {
+    /// Reads the file header. An empty source is accepted (no frames, see [`Self::is_empty`]).
+    ///
+    /// # Errors
+    ///
+    /// [`OpenError::Format`] if the source is not a pcap or pcapng file (or too short to tell),
+    /// [`OpenError::Io`] if reading fails.
+    pub fn new(src: R) -> Result<Self, OpenError> {
+        let mut r = Self {
+            src,
+            p: ChunkParser::new(),
+            done: false,
+        };
+        // Read until the header decides: pcap consumes it, pcapng starts at block 0.
+        while matches!(r.p.dec.state, State::Start) {
+            r.fill()?;
+            let input = r.p.buf.get(r.p.pos..r.p.end).unwrap_or(&[]);
+            if r.p.eof && input.is_empty() {
+                r.p.empty = true;
+                r.p.dec.state = State::Done;
+                break;
+            }
+            match r.p.dec.step(input, r.p.eof) {
+                Err(e) => return Err(OpenError::Format(e)),
+                Ok(Step::Skip(n)) => r.p.pos += n,
+                Ok(_) => {}
+            }
+        }
+        Ok(r)
+    }
+
+    /// True if the source had no bytes at all.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.p.is_empty()
+    }
+
+    /// Why reading stopped early (a truncated record, a bad block); set once
+    /// [`Self::next_frame`] has returned `None`.
+    #[must_use]
+    pub fn warning(&self) -> Option<&str> {
+        self.p.warning()
+    }
+
+    /// Reads once from the source into the parser (sets end of input on EOF).
+    fn fill(&mut self) -> io::Result<()> {
+        loop {
+            let room = self.p.spare();
+            match self.src.read(room) {
+                Ok(0) => {
+                    self.p.finish();
+                    return Ok(());
+                }
+                Ok(n) => {
+                    self.p.commit(n);
+                    return Ok(());
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// The next frame, or `None` at the end of the capture (check [`Self::warning`] then). The
+    /// frame borrows the reader's buffer and is valid until the next call.
+    ///
+    /// # Errors
+    ///
+    /// Only I/O errors of the source.
+    pub fn next_frame(&mut self) -> io::Result<Option<Frame<'_>>> {
+        while !self.done {
+            // `poll` fails only on the header, which `new` has read.
+            match self.p.poll() {
+                Ok(Poll::Frame) => return Ok(self.p.frame()),
+                Ok(Poll::NeedInput) => self.fill()?,
+                Ok(Poll::End) | Err(_) => self.done = true,
+            }
+        }
+        Ok(None)
+    }
 }
 
 /// Per-interface state from an Interface Description Block.
@@ -157,79 +732,21 @@ fn parse_idb(r: Rd, body: &[u8]) -> Iface {
     Iface { linktype, units }
 }
 
-/// Parses an Enhanced Packet Block body into a frame; `None` if malformed.
-fn parse_epb(r: Rd, body: &[u8], ifaces: &[Iface], number: u64) -> Option<Frame> {
+/// Parses an Enhanced Packet Block body into a frame head and the range of its bytes in `body`;
+/// `None` if malformed.
+fn parse_epb(r: Rd, body: &[u8], ifaces: &[Iface], number: u64) -> Option<(Head, Range<usize>)> {
     let iface = ifaces.get(r.u32(body, 0)? as usize)?;
     let ts = (u128::from(r.u32(body, 4)?) << 32) | u128::from(r.u32(body, 8)?);
     let caplen = r.u32(body, 12)? as usize;
     let orig = r.u32(body, 16)?;
-    let data = body.get(20..20usize.checked_add(caplen)?)?;
-    Some(Frame {
+    let end = 20usize.checked_add(caplen)?;
+    body.get(20..end)?;
+    let head = Head {
         number,
         ts_sec: u64::try_from(ts / iface.units).ok()?,
         ts_nsec: u32::try_from((ts % iface.units) * 1_000_000_000 / iface.units).ok()?,
         orig_len: orig,
         linktype: iface.linktype,
-        data: data.to_vec(),
-    })
-}
-
-fn read_pcapng(b: &[u8]) -> Capture {
-    let mut cap = Capture::default();
-    let mut r = Rd { le: true };
-    let mut ifaces: Vec<Iface> = Vec::new();
-    let mut off = 0usize;
-    while off + 12 <= b.len() {
-        let btype = r.u32(b, off).unwrap_or(0);
-        if btype == 0x0a0d_0d0a {
-            // Section header: its byte-order magic sets the endianness for the section.
-            r = match (Rd { le: true }).u32(b, off + 8) {
-                Some(0x1a2b_3c4d) => Rd { le: true },
-                Some(0x4d3c_2b1a) => Rd { le: false },
-                _ => {
-                    cap.warning = Some("bad pcapng byte-order magic".into());
-                    break;
-                }
-            };
-            ifaces.clear();
-        }
-        let blen = r.u32(b, off + 4).unwrap_or(0) as usize;
-        let body = (blen >= 12 && blen % 4 == 0)
-            .then(|| b.get(off + 8..off.checked_add(blen)? - 4))
-            .flatten();
-        let Some(body) = body else {
-            cap.warning = Some(format!("bad or truncated pcapng block at byte {off}"));
-            break;
-        };
-        match btype {
-            1 => ifaces.push(parse_idb(r, body)),
-            6 => {
-                let number = cap.frames.len() as u64 + 1;
-                if let Some(frame) = parse_epb(r, body, &ifaces, number) {
-                    cap.frames.push(frame);
-                } else {
-                    cap.warning = Some("bad enhanced packet block".into());
-                    break;
-                }
-            }
-            3 => {
-                // Simple packet block: no timestamp, interface 0.
-                if let (Some(orig), Some(iface)) = (r.u32(body, 0), ifaces.first()) {
-                    let data = body.get(4..).unwrap_or(&[]);
-                    let kept = data.get(..(orig as usize).min(data.len())).unwrap_or(&[]);
-                    cap.frames.push(Frame {
-                        number: cap.frames.len() as u64 + 1,
-                        ts_sec: 0,
-                        ts_nsec: 0,
-                        orig_len: orig,
-                        linktype: iface.linktype,
-                        data: kept.to_vec(),
-                    });
-                }
-            }
-            _ => {}
-        }
-        off += blen;
-    }
-    cap
+    };
+    Some((head, 20..end))
 }

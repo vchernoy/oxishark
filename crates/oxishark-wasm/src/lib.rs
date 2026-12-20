@@ -1,8 +1,13 @@
-//! Browser front end of oxishark: bytes of a pcap/pcapng file in, JSON out.
+//! Browser front end of oxishark: a pcap/pcapng file in, the table of `oxishark table` out.
 //!
-//! The JSON carries exactly the table `oxishark table` prints: the same columns
-//! ([`oxishark_core::table::COLUMNS`]) and, per frame, the same cell text (repeated fields joined
-//! with `|`). Nothing here parses packets; it only renders the core's result.
+//! Two entry points, with the same columns ([`oxishark_core::table::COLUMNS`]) and the same cell
+//! text as the CLI (repeated fields joined with `|`):
+//!
+//! - `Session`: the file is pushed in chunks and only the frames are kept in Wasm
+//!   memory, never the file; the page then filters and fetches rows. This is what the page uses.
+//! - [`parse_capture`]: the whole file at once, JSON out (kept for small inputs and tests).
+//!
+//! Nothing here parses packets; it only renders the core's result.
 
 mod session;
 
@@ -33,7 +38,7 @@ pub(crate) fn push_json_str(out: &mut String, s: &str) {
 }
 
 /// The table cells of one frame, in [`COLUMNS`] order (the rule of `table::to_tsv`).
-pub(crate) fn row_cells(fr: &Frame) -> Vec<String> {
+pub(crate) fn row_cells(fr: &Frame<'_>) -> Vec<String> {
     let fields = dissect(fr);
     COLUMNS
         .iter()

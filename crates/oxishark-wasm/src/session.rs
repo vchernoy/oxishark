@@ -1,30 +1,159 @@
 //! A parsed capture held in Wasm memory, queried by the page in small steps.
 //!
-//! The page never receives the whole table. It opens a [`Session`], sets a display filter,
+//! The capture is pushed in chunks ([`Session::streaming`], [`Session::push`], [`Session::finish`])
+//! and only the captured bytes of each frame are kept, in segments of 64 MiB (no giant
+//! reallocation, no copy of the file). The page never receives the whole table. It opens a [`Session`], sets a display filter,
 //! asks for the matching frame indices a slice of frames at a time (so a long scan can be
 //! interleaved with other messages and cancelled), and fetches only the rows it draws.
 
 use crate::{push_json_row, push_json_str, row_cells};
-use oxishark_core::Capture;
 use oxishark_core::dissect::dissect;
-use oxishark_core::read_capture;
 use oxishark_core::table::COLUMNS;
+use oxishark_core::{ChunkParser, Frame, Poll};
 use oxishark_filter::{ErrorKind, Filter};
 use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
 
+/// Segment size of the frame arena; a larger frame gets a segment of its own.
+const SEGMENT: usize = if cfg!(test) { 200 } else { 64 * 1024 * 1024 };
+
+/// Everything about a stored frame except its position in the file.
+struct Meta {
+    number: u64,
+    ts_sec: u64,
+    ts_nsec: u32,
+    orig_len: u32,
+    linktype: u32,
+    /// Segment and byte range of the captured data.
+    seg: u32,
+    start: u32,
+    len: u32,
+}
+
+/// The frames of a capture: metadata per frame, bytes in a few big segments.
+#[derive(Default)]
+struct Store {
+    metas: Vec<Meta>,
+    segs: Vec<Vec<u8>>,
+}
+
+impl Store {
+    fn add(&mut self, fr: &Frame<'_>) {
+        let fits = self
+            .segs
+            .last()
+            .is_some_and(|s| s.len() + fr.data.len() <= SEGMENT);
+        if !fits {
+            self.segs.push(Vec::new());
+        }
+        let seg = self.segs.len() - 1;
+        let start = self.segs.last().map_or(0, Vec::len);
+        if let Some(s) = self.segs.last_mut() {
+            s.extend_from_slice(fr.data);
+        }
+        self.metas.push(Meta {
+            number: fr.number,
+            ts_sec: fr.ts_sec,
+            ts_nsec: fr.ts_nsec,
+            orig_len: fr.orig_len,
+            linktype: fr.linktype,
+            seg: seg as u32,
+            start: start as u32,
+            len: fr.data.len() as u32,
+        });
+    }
+
+    fn len(&self) -> usize {
+        self.metas.len()
+    }
+
+    fn frame(&self, i: usize) -> Option<Frame<'_>> {
+        let m = self.metas.get(i)?;
+        let start = m.start as usize;
+        let data = self
+            .segs
+            .get(m.seg as usize)?
+            .get(start..start + m.len as usize)?;
+        Some(Frame {
+            number: m.number,
+            ts_sec: m.ts_sec,
+            ts_nsec: m.ts_nsec,
+            orig_len: m.orig_len,
+            linktype: m.linktype,
+            data,
+        })
+    }
+}
+
 /// An open capture plus the current display filter.
 #[wasm_bindgen]
 pub struct Session {
-    cap: Capture,
+    store: Store,
+    parser: Option<ChunkParser>,
+    warning: Option<String>,
     filter: Option<Filter>,
 }
 
 impl Session {
+    /// A session waiting for chunks.
+    fn empty() -> Self {
+        Self {
+            store: Store::default(),
+            parser: Some(ChunkParser::new()),
+            warning: None,
+            filter: None,
+        }
+    }
+
+    /// Moves the frames the parser has complete into the store.
+    fn drain(&mut self) -> Result<(), String> {
+        let Some(p) = self.parser.as_mut() else {
+            return Ok(());
+        };
+        loop {
+            match p.poll() {
+                Ok(Poll::Frame) => {
+                    if let Some(fr) = p.frame() {
+                        self.store.add(&fr);
+                    }
+                }
+                Ok(Poll::NeedInput | Poll::End) => return Ok(()),
+                Err(e) => {
+                    self.parser = None;
+                    return Err(e.0);
+                }
+            }
+        }
+    }
+
+    fn push_chunk(&mut self, chunk: &[u8]) -> Result<(), String> {
+        if let Some(p) = self.parser.as_mut() {
+            p.feed(chunk);
+        }
+        self.drain()
+    }
+
+    fn finish_input(&mut self) -> Result<(), String> {
+        if let Some(p) = self.parser.as_mut() {
+            p.finish();
+        }
+        self.drain()?;
+        if let Some(p) = self.parser.take() {
+            if p.is_empty() {
+                // The page has always refused an empty file (the CLI's `-r` accepts one).
+                return Err("file too short".into());
+            }
+            self.warning = p.warning().map(str::to_owned);
+        }
+        Ok(())
+    }
+
     /// Parses `bytes`; the error is the reader's message.
     fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
-        let cap = read_capture(bytes).map_err(|e| e.0)?;
-        Ok(Self { cap, filter: None })
+        let mut s = Self::empty();
+        s.push_chunk(bytes)?;
+        s.finish_input()?;
+        Ok(s)
     }
 
     fn info_json(&self) -> String {
@@ -35,8 +164,8 @@ impl Session {
             }
             push_json_str(&mut out, c);
         }
-        let _ = write!(out, "],\"total\":{},\"warning\":", self.cap.frames.len());
-        match &self.cap.warning {
+        let _ = write!(out, "],\"total\":{},\"warning\":", self.store.len());
+        match &self.warning {
             Some(w) => push_json_str(&mut out, w),
             None => out.push_str("null"),
         }
@@ -75,17 +204,18 @@ impl Session {
     }
 
     fn scan_range(&self, start: usize, count: usize) -> Vec<u32> {
-        let frames = &self.cap.frames;
-        let end = start.saturating_add(count).min(frames.len());
-        let slice = frames.get(start..end).unwrap_or_default();
+        let end = start.saturating_add(count).min(self.store.len());
         let mut hits = Vec::new();
-        for (i, fr) in slice.iter().enumerate() {
+        for i in start..end {
+            let Some(fr) = self.store.frame(i) else {
+                continue;
+            };
             let pass = self
                 .filter
                 .as_ref()
-                .is_none_or(|f| f.matches_reference(fr.number, &dissect(fr)));
+                .is_none_or(|f| f.matches_reference(fr.number, &dissect(&fr)));
             if pass {
-                hits.push(u32::try_from(start + i).unwrap_or(u32::MAX));
+                hits.push(u32::try_from(i).unwrap_or(u32::MAX));
             }
         }
         hits
@@ -95,14 +225,14 @@ impl Session {
         let mut out = String::from("[");
         let mut first = true;
         for &i in indices {
-            let Some(fr) = self.cap.frames.get(i as usize) else {
+            let Some(fr) = self.store.frame(i as usize) else {
                 continue;
             };
             if !first {
                 out.push(',');
             }
             first = false;
-            push_json_row(&mut out, &row_cells(fr));
+            push_json_row(&mut out, &row_cells(&fr));
         }
         out.push(']');
         out
@@ -119,6 +249,38 @@ impl Session {
     #[wasm_bindgen(constructor)]
     pub fn new(bytes: &[u8]) -> Result<Session, String> {
         Self::from_bytes(bytes)
+    }
+
+    /// A session for a capture that arrives in chunks: call [`Session::push`] for each, then
+    /// [`Session::finish`]. Only the captured bytes of the frames are kept in Wasm memory, not
+    /// the file.
+    #[must_use]
+    pub fn streaming() -> Session {
+        Self::empty()
+    }
+
+    /// Feeds the next chunk of the file, in order.
+    ///
+    /// # Errors
+    ///
+    /// The reader's message when the bytes are not a capture.
+    pub fn push(&mut self, chunk: &[u8]) -> Result<(), String> {
+        self.push_chunk(chunk)
+    }
+
+    /// Declares the end of the file. After it `info()`, `set_filter`, `scan` and `rows` work.
+    ///
+    /// # Errors
+    ///
+    /// The reader's message when the file is empty or not a capture.
+    pub fn finish(&mut self) -> Result<(), String> {
+        self.finish_input()
+    }
+
+    /// Frames stored so far (below 2^32 and exact as a JS number).
+    #[must_use]
+    pub fn frames(&self) -> u32 {
+        u32::try_from(self.store.len()).unwrap_or(u32::MAX)
     }
 
     /// `{"columns":[..],"total":N,"warning":null|".."}`.
@@ -198,5 +360,41 @@ mod tests {
             "{r}"
         );
         assert!(Session::from_bytes(b"junk").is_err());
+    }
+
+    #[test]
+    fn chunks_give_the_same_session_as_the_whole_buffer() {
+        // Many frames, so several segments of the 200-byte test arena; a cut record at the end.
+        let mut f = capture();
+        let body = f.get(24..).unwrap().to_vec();
+        for _ in 0..20 {
+            f.extend(&body);
+        }
+        f.extend([1, 2, 3]);
+        let whole = Session::from_bytes(&f).unwrap();
+        assert!(whole.store.segs.len() > 3);
+        for piece in [1, 3, 50, 100_000] {
+            let mut s = Session::streaming();
+            for c in f.chunks(piece) {
+                s.push(c).unwrap();
+            }
+            s.finish().unwrap();
+            assert_eq!(s.info_json(), whole.info_json(), "piece {piece}");
+            let all: Vec<u32> = (0..s.frames()).collect();
+            assert_eq!(s.rows_json(&all), whole.rows_json(&all), "piece {piece}");
+        }
+        assert!(
+            whole
+                .info_json()
+                .contains("truncated record after frame 42")
+        );
+    }
+
+    #[test]
+    fn empty_input_and_garbage_are_errors() {
+        let mut s = Session::streaming();
+        assert_eq!(s.finish(), Err("file too short".to_owned()));
+        let mut s = Session::streaming();
+        assert!(s.push(b"not a capture").is_err());
     }
 }

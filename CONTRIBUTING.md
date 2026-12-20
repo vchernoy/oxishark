@@ -24,8 +24,9 @@ make fuzz-smoke                    # 45 s per target (FUZZ_TIME=60 make fuzz-smo
 cd fuzz && cargo +nightly fuzz run read_capture -- -dict=dictionary.dict
 ```
 
-Targets: `read_capture` (pcap/pcapng), `dissect_frame` (the first byte selects the linktype, the rest is the frame),
-`cli_table` (parsing a file and TSV output), `filter_parse` (any text as a display filter: parse and evaluate without panics). `make fuzz-seed` copies the initial corpus from `corpus/` into
+Targets: `read_capture` (pcap/pcapng; it also checks the streaming `CaptureReader` against `read_capture` for
+different read sizes), `dissect_frame` (the first byte selects the linktype, the rest is the frame),
+`cli_table` (streaming a file and TSV output), `filter_parse` (any text as a display filter: parse and evaluate without panics). `make fuzz-seed` copies the initial corpus from `corpus/` into
 `fuzz/corpus/` (not tracked in git). Nightly run: `.github/workflows/fuzz.yml` (30 minutes per target,
 corpus in `actions/cache`, on failure the artifact `fuzz-crash-<target>`).
 

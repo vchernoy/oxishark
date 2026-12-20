@@ -65,8 +65,8 @@ defects (drafts, nothing sent): [`docs/upstream/`](docs/upstream/).
 
 `make bench`, `make bench-mem`, `make bench-mawi` compare speed and memory with tshark on the same
 `-T fields` arguments; results and conclusions are in [docs/benchmarks.md](docs/benchmarks.md). In brief: on the
-current set of protocols oxishark is ~8-25 times faster than tshark, but on large files with big
-frames it uses more memory (it reads the whole file).
+current set of protocols oxishark is ~8-25 times faster than tshark, reads the capture as a stream, and its
+memory does not depend on the file size (about 13 MiB against 1.7 GiB for tshark on a 1.7 GB file).
 
 ## Structure
 
