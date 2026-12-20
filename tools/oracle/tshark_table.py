@@ -79,7 +79,12 @@ def run(pcap, protocols=None, extra_opts=None):
     for ln in lines[1:]:
         vals = ln.split("\t")
         vals += [""] * (len(cols) - len(vals))
-        rows.append(dict(zip(cols, vals, strict=False)))
+        row = dict(zip(cols, vals, strict=False))
+        # tshark 4.6 copies the matched request's URI onto response frames (a generated field);
+        # 4.2 does not. It is not in the bytes, so drop it from the reference.
+        if row.get("http.response.code") and not row.get("http.request.method"):
+            row["http.request.uri"] = ""
+        rows.append(row)
     return cols, rows
 
 

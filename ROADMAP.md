@@ -11,6 +11,9 @@
 - **Вложенные пакеты в ICMP/ICMPv6-ошибках** и поля с несколькими значениями (`4|12`).
   99.99% на 5400 кадров `corpus/generated` (с 2400 ошибками с вложением).
 - **DNS** (UDP/TCP на 53, mDNS, LLMNR): `dns.id/flags/count.*/qry.name/qry.type/a`. 99.98% на 8400 кадров `corpus/generated`.
+- **HTTP/1.x** в пределах одного сегмента (`http.request.method/uri/version`, `http.response.code`, `http.host`,
+  `http.content_length`): несколько сообщений в сегменте, chunked, угадывание на любых портах. 100% на 3000 HTTP-сегментов
+  `corpus/generated` (на 4.2.2 и 4.6.10). Без пересборки TCP.
 
 - **Шаги 1-3 флагов и часть шага 4.** `oxishark -r файл|- -T fields -e поле... -E header|separator|occurrence|aggregator|quote|bom -c N -n -q`
   дают тот же stdout, что `tshark 4.2.2`, байт в байт: 100% на `synthetic` и `loopback`, 99.95% строк на
