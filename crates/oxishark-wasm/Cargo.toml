@@ -1,0 +1,39 @@
+[package]
+name = "oxishark-wasm"
+description = "WebAssembly wrapper for oxishark: capture bytes in, JSON table out"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+keywords = ["pcap", "wasm", "packet"]
+categories = ["network-programming", "wasm"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+oxishark-core.workspace = true
+wasm-bindgen = "=0.2.130"
+
+# Same lints as the workspace, except `unsafe_code`: the `#[wasm_bindgen]` macro expands to
+# `unsafe` glue, which `forbid` rejects. `deny` keeps handwritten code unsafe-free (the macro
+# output carries its own `allow`).
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unreachable_pub = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+indexing_slicing = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+cast_possible_truncation = "allow"
+module_name_repetitions = "allow"
+multiple_crate_versions = "warn"

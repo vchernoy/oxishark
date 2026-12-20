@@ -58,6 +58,43 @@ jobs:
       - run: ruff format --check tools
       - run: ruff check tools
 
+  wasm:
+    name: wasm32 build, Node and browser check
+    runs-on: ubuntu-latest
+    env:
+      WASM_BINDGEN_VERSION: "0.2.130"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        id: bindgen
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-${{ env.WASM_BINDGEN_VERSION }}
+      - name: wasm-bindgen-cli
+        if: steps.bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version =$WASM_BINDGEN_VERSION --locked
+      - name: Build the web bundle (wasm32-unknown-unknown + wasm-bindgen)
+        run: tools/wasm/build.sh
+      - run: cargo build --release
+      - name: Wasm in Node vs `oxishark table` on corpus/
+        run: node tools/wasm/check.mjs
+      - name: Page in headless Chromium vs `oxishark table`
+        run: |
+          mkdir -p /tmp/pw && cd /tmp/pw && npm install playwright --no-save --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          cd "$GITHUB_WORKSPACE"
+          NODE_PATH=/tmp/pw/node_modules node tools/wasm/browser.mjs corpus/synthetic/tcp_http.pcap web-screenshot.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: |
+            web
+            web-screenshot.png
+
   oracle:
     name: tshark comparison
     runs-on: ubuntu-latest

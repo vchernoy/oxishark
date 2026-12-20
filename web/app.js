@@ -1,0 +1,72 @@
+// Main thread: file picker, worker plumbing, paged table. Nothing leaves the page.
+const PAGE = 500;
+const $ = (id) => document.getElementById(id);
+const status = (msg, err = false) => {
+  $("status").textContent = msg;
+  $("status").className = err ? "err" : "";
+};
+
+let worker;
+let columns = [];
+let rows = [];
+let shown = [];
+let page = 0;
+
+function render() {
+  const start = page * PAGE;
+  const part = shown.slice(start, start + PAGE);
+  const table = $("table");
+  table.replaceChildren();
+  const head = table.createTHead().insertRow();
+  for (const c of columns) head.appendChild(Object.assign(document.createElement("th"), { textContent: c }));
+  const body = table.createTBody();
+  for (const r of part) {
+    const tr = body.insertRow();
+    for (const cell of r) tr.insertCell().textContent = cell;
+  }
+  $("pager").hidden = false;
+  $("range").textContent = shown.length
+    ? `rows ${start + 1}-${start + part.length} of ${shown.length}` : "no rows";
+  $("prev").disabled = page === 0;
+  $("next").disabled = start + PAGE >= shown.length;
+}
+
+function applyFilter() {
+  const q = $("filter").value.toLowerCase();
+  shown = q ? rows.filter((r) => r.some((c) => c.toLowerCase().includes(q))) : rows;
+  page = 0;
+  render();
+}
+
+function onMessage({ data }) {
+  if (data.type === "progress") {
+    status(`reading ${(data.done / 2 ** 20).toFixed(0)} / ${(data.total / 2 ** 20).toFixed(0)} MiB`);
+  } else if (data.type === "parsing") {
+    status("parsing...");
+  } else if (data.type === "error") {
+    status(`error: ${data.message}`, true);
+  } else if (data.type === "result") {
+    const res = JSON.parse(data.json);
+    if (!res.ok) { status(`error: ${res.error}`, true); return; }
+    columns = res.columns;
+    rows = res.rows;
+    $("filter").disabled = false;
+    $("filter").value = "";
+    applyFilter();
+    status(`${rows.length} frames parsed in ${data.ms.toFixed(0)} ms` + (res.warning ? `; warning: ${res.warning}` : ""));
+  }
+}
+
+$("file").addEventListener("change", (ev) => {
+  const file = ev.target.files[0];
+  if (!file) return;
+  worker?.terminate();
+  worker = new Worker("worker.js", { type: "module" });
+  worker.onmessage = onMessage;
+  worker.onerror = (e) => status(`worker failed: ${e.message}`, true);
+  status(`reading ${file.name}...`);
+  worker.postMessage(file);
+});
+$("filter").addEventListener("input", applyFilter);
+$("prev").addEventListener("click", () => { page -= 1; render(); });
+$("next").addEventListener("click", () => { page += 1; render(); });

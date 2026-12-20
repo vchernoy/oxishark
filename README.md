@@ -64,6 +64,8 @@ tshark (черновики, ничего не отправлено): [`docs/upst
 ```
 crates/oxishark-core   библиотека: чтение pcap/pcapng, разборщики, TSV-вывод
 crates/oxishark-cli    бинарник `oxishark`
+crates/oxishark-wasm   обёртка для браузера (wasm-bindgen): байты файла -> JSON таблицы
+web/                   статическая страница: разбор pcap в браузере, файл не уходит с машины (docs/wasm.md)
 tools/oracle           сверка с tshark (Python): fields.py, tshark_table.py, compare.py, run_all.py, flags.py (флаги CLI)
 tools/corpus           генераторы тестовых данных (scapy, снимки с loopback)
 corpus/                тестовые pcap (см. corpus/README.md)
@@ -85,7 +87,7 @@ docs/                  заметки о поведении tshark
 1. Этап 1: пересборка TCP, таблица потоков (DNS и HTTP/1.1 уже есть).
 2. Флаги и форматы вывода, совместимые с tshark (`-r`, `-T fields -e`, `-Y`, `-T json`, `-T ek` и далее),
    каждый проверяется запуском tshark с теми же флагами и сравнением вывода.
-3. `cargo-fuzz`; MCP-сервер для агентов; сборка в WASM.
+3. `cargo-fuzz`; MCP-сервер для агентов; сборка в WASM (сделана: `docs/wasm.md`, страница `web/`).
 
 ## Лицензия
 
