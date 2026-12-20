@@ -148,6 +148,8 @@ fn unsupported(message: impl Into<String>) -> CliError {
 /// One `-z` statistic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StatArg {
+    /// `plen,tree`.
+    Lengths,
     /// `conv,*` and `endpoints,*`.
     Table(oxishark_core::stats::Spec),
     /// `io,stat,*`.
@@ -358,6 +360,10 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         'o' => apply_pref(&mut opts.prefs, arg)?,
         'Y' => opts.display_filter = Some(arg.to_string()),
         'z' => {
+            if arg == "plen,tree" {
+                opts.stats.push(StatArg::Lengths);
+                return Ok(());
+            }
             if let Some(io) = oxishark_core::iostat::IoSpec::parse(arg, compat) {
                 match io {
                     Ok(spec) => opts.stats.push(StatArg::Io(spec)),
@@ -379,7 +385,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
             }
             let Some(spec) = oxishark_core::stats::Spec::parse(arg) else {
                 return Err(unsupported(format!(
-                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp and io,stat are supported yet"
+                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat and plen,tree are supported yet"
                 )));
             };
             opts.stats.push(StatArg::Table(spec));

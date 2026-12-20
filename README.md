@@ -159,6 +159,9 @@ Details and the tshark quirks found: [`docs/tshark-behaviour.md`](docs/tshark-be
 defects (drafts, nothing sent): [`docs/upstream/`](docs/upstream/).
 
 ### Known gaps
+- Use `oxishark -n -q -r file.pcap -z plen,tree` for packet length counts,
+  averages, rates and 100 ms bursts in the default size ranges. Only the
+  unfiltered table with default settings is supported.
 - HTTP: TCP reassembly covers the common cases (see `docs/tshark-behaviour.md`; `tcp.reassembled_in` is not produced, pipelined messages, loss and reordering differ in rare cases, [#86](../../issues/86), [#87](../../issues/87)); tshark "remembers" port guessing
   per stream, we do not; header line continuation (`\t` at the start of a line), an empty `Host:`, and a body with
   `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of
