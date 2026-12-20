@@ -1,9 +1,9 @@
 //! `-Y` display filter integration: compile once, then keep the frames that pass.
 //!
-//! Kept apart from reading and output so those can change without touching it. Only the
-//! reference evaluator exists so far, so `--reference` / `--no-optimize` (`Options::reference`)
-//! select the one path there is; when an optimized path appears, this module is where the switch
-//! lives.
+//! Kept apart from reading and output so those can change without touching it. Frames are
+//! evaluated by the optimized evaluator (`Filter::matches`, issue #35) unless `--reference` /
+//! `--no-optimize` (`Options::reference`) select the plain reference tree walk; this module is
+//! where that switch lives. The two give the same answer on every frame (differential tests).
 
 use crate::args::Options;
 use oxishark_core::{Fields, Frame};
@@ -30,9 +30,21 @@ pub(crate) fn compile(o: &Options) -> Result<Option<Filter>, ExitCode> {
     }
 }
 
-/// True if `fr` passes `filter` (every frame does without one).
-pub(crate) fn passes(fr: &Frame<'_>, filter: Option<&Filter>, fields: &Fields) -> bool {
-    filter.is_none_or(|f| f.matches_reference(fr.number, fields))
+/// True if `fr` passes `filter` (every frame does without one), by the reference evaluator when
+/// `--reference` is set and by the optimized one otherwise.
+pub(crate) fn passes(
+    fr: &Frame<'_>,
+    filter: Option<&Filter>,
+    fields: &Fields,
+    o: &Options,
+) -> bool {
+    filter.is_none_or(|f| {
+        if o.reference {
+            f.matches_reference(fr.number, fields)
+        } else {
+            f.matches(fr.number, fields)
+        }
+    })
 }
 
 /// Parses the filter of a `-z` statistic. tshark reports a bad one as a failure to register the tap

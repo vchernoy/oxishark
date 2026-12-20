@@ -324,3 +324,41 @@ fn push_parser_agrees_with_read_capture() {
         }
     }
 }
+
+#[test]
+fn projected_fields_preserve_values_and_order() {
+    use oxishark_core::dissect::{Compat, FieldPlan, Fields, dissect_as};
+    use oxishark_core::table::COLUMNS;
+
+    let mut result = Fields::default();
+    let mut skipped = false;
+    for (path, bytes) in corpus_files() {
+        if !path
+            .components()
+            .any(|part| part.as_os_str() == "synthetic")
+        {
+            continue;
+        }
+        let capture = read_capture(&bytes).unwrap();
+        for names in COLUMNS.chunks(13) {
+            let plan = FieldPlan::new(names.iter().copied());
+            for frame in &capture.frames {
+                let all = dissect_as(frame, Compat::default());
+                plan.extract(frame, Compat::default(), &mut result, false);
+                skipped |= result.0.len() < all.0.len();
+                let selected = |(name, _): &&(&str, String)| names.contains(name);
+                assert!(
+                    result
+                        .0
+                        .iter()
+                        .filter(selected)
+                        .eq(all.0.iter().filter(selected)),
+                    "{} frame {} {names:?}",
+                    path.display(),
+                    frame.number
+                );
+            }
+        }
+    }
+    assert!(skipped, "the projection never skipped a field");
+}

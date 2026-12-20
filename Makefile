@@ -73,7 +73,7 @@ oracle:
 	python3 tools/oracle/run_all.py stats loopback --min 100
 	@if [ -d corpus/reasm ]; then python3 tools/oracle/run_all.py stats reasm --min 100; fi
 	@if [ -d corpus/reasm_edge ]; then python3 tools/oracle/run_all.py stats reasm_edge --min 100; fi
-	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py stats generated --min 98; fi
+	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py stats generated --min 100; fi
 	@# Display filters (-Y): the set of frames that pass, tshark -Y vs oxishark -Y (see tools/oracle/filters.py).
 	@# ~230 fixed expressions per corpus, then seeded random ones; cases the dissector gets wrong are
 	@# listed as known gaps with their issue number and kept out of the count, never skipped silently.
