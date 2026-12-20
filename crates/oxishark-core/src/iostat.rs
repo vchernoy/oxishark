@@ -1,6 +1,6 @@
 //! `tshark -z io,stat,<interval>[,<filter>]...`: packet and byte counts per time interval.
 //!
-//! Feed every frame (in file order) with [`IoStat::add`], saying which columns' filters it
+//! Feed every frame (in file order) with [`IoStat::add_fields`], saying which columns' filters it
 //! matched; [`IoStat::render`] prints tshark's table at the end. The layout follows what tshark
 //! 4.2 and 4.6 print, including the places where the two disagree (see `docs/tshark-behaviour.md`,
 //! "Statistics: -z io,stat"); the oracle (`tools/oracle/stats.py`) compares both byte for byte.
@@ -11,7 +11,15 @@
 //! nothing until they are printed. The frames themselves are never kept.
 
 use crate::capture::Frame;
-use crate::dissect::Compat;
+use crate::dissect::{Compat, Fields};
+mod aggregate;
+use aggregate::Aggregate;
+
+/// Display filter for a column, without the supported aggregate prefix.
+#[must_use]
+pub fn column_filter(column: &str) -> &str {
+    Aggregate::parse(column).map_or(column, |(_, field)| field)
+}
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -178,6 +186,7 @@ impl IoSpec {
 #[derive(Debug, Clone)]
 pub struct IoStat {
     spec: IoSpec,
+    aggregates: Vec<Option<(Aggregate, String)>>,
     /// Timestamp of the first frame, nanoseconds since the epoch.
     base: Option<i128>,
     /// Time of the last frame relative to the first, microseconds (the duration).
@@ -224,6 +233,11 @@ impl IoStat {
     #[must_use]
     pub fn new(spec: IoSpec) -> Self {
         Self {
+            aggregates: spec
+                .columns
+                .iter()
+                .map(|col| Aggregate::parse(col).map(|(op, name)| (op, name.to_owned())))
+                .collect(),
             spec,
             base: None,
             last_us: 0,
@@ -238,9 +252,15 @@ impl IoStat {
         &self.spec
     }
 
+    /// For frame and byte tables only. Use [`Self::add_fields`] for field counts.
     /// Counts one frame (every frame of the capture, shown or not); `matches[i]` says whether
     /// column `i`'s filter accepted it. `tapped` is false for a frame tshark's tap never sees.
     pub fn add(&mut self, fr: &Frame<'_>, matches: &[bool], tapped: bool) {
+        self.add_fields(fr, &Fields::default(), matches, tapped);
+    }
+
+    /// Like [`Self::add`], supplying the dissected values needed for field counts.
+    pub fn add_fields(&mut self, fr: &Frame<'_>, fields: &Fields, matches: &[bool], tapped: bool) {
         let ns = i128::from(fr.ts_sec) * 1_000_000_000 + i128::from(fr.ts_nsec);
         let base = *self.base.get_or_insert(ns);
         // microseconds, half up
@@ -260,8 +280,13 @@ impl IoStat {
         self.cur = idx;
         let n = self.spec.columns.len();
         let cells = self.buckets.entry(idx).or_insert_with(|| vec![[0, 0]; n]);
-        for (cell, &m) in cells.iter_mut().zip(matches) {
-            if m {
+        for ((cell, &m), agg) in cells.iter_mut().zip(matches).zip(&self.aggregates) {
+            if !m {
+                continue;
+            }
+            if let Some((op, name)) = agg {
+                op.update(cell, fr, fields, name);
+            } else {
                 cell[0] += 1;
                 cell[1] += u64::from(fr.orig_len);
             }
@@ -343,31 +368,49 @@ impl Layout {
         }
     }
 
-    fn render(mut self, io: &IoStat) -> String {
-        let cols = &io.spec.columns;
+    fn widths(&self, io: &IoStat) -> Vec<(usize, usize)> {
         // Column widths follow the largest count of each column.
-        let mut wf = vec![6usize; cols.len()];
-        let mut wb = vec![5usize; cols.len()];
+        let mut widths: Vec<_> = io
+            .aggregates
+            .iter()
+            .map(|a| match a {
+                Some((op, _)) => (op.title().len(), 0),
+                None => (6, 5),
+            })
+            .collect();
         for cells in io.buckets.range(..self.nint).map(|(_, c)| c) {
-            for ((c, f), b) in cells.iter().zip(&mut wf).zip(&mut wb) {
-                *f = (*f).max(digits(c[0]));
-                *b = (*b).max(digits(c[1]));
+            for ((c, (f, b)), agg) in cells.iter().zip(&mut widths).zip(&io.aggregates) {
+                if let Some((op, _)) = agg {
+                    *f = (*f).max(digits(op.value(*c)));
+                } else {
+                    *f = (*f).max(digits(c[0]));
+                    *b = (*b).max(digits(c[1]));
+                }
             }
         }
-        let body: usize = wf.iter().zip(&wb).map(|(f, b)| f + b + 6).sum();
+        widths
+    }
+
+    fn render(mut self, io: &IoStat) -> String {
+        let cols = &io.spec.columns;
+        let widths = self.widths(io);
+        let span = |(f, b): (usize, usize)| if b == 0 { f + 3 } else { f + b + 6 };
+        let body: usize = widths.iter().copied().map(span).sum();
         let longest = cols
             .iter()
             .map(|f| if f.is_empty() { 16 } else { f.len() })
             .max()
             .unwrap_or(0);
         let natural = self.header_cell() + 2 + body;
-        // A whole-capture table narrower than 34 is drawn 35 wide (34 stays as it is).
-        let floor = if self.whole && natural < 34 { 35 } else { 0 };
-        let need = (longest + 11).min(102);
+        // Narrow aggregate columns expose the minimum width of the time headings.
+        let floor = if self.whole {
+            30 + self.texts().0.len()
+        } else {
+            25 + self.d_round + if self.p == 0 { 0 } else { self.p as usize + 1 }
+        };
+        let need = (longest + 11).min(102).max(floor);
         // A text that is just one column too wide for the table gets two.
-        self.width = if need == natural + 1 { need + 1 } else { need }
-            .max(natural)
-            .max(floor);
+        self.width = if need == natural + 1 { need + 1 } else { need }.max(natural);
         // Filter texts, wrapped to fit the frame.
         let texts: Vec<(String, Vec<String>)> = cols
             .iter()
@@ -418,9 +461,13 @@ impl Layout {
         };
         let mut h1 = format!("|{}", " ".repeat(inner));
         let mut h2 = format!("| {:<w$}", "Interval", w = inner - 1);
-        for (i, (f, b)) in wf.iter().zip(&wb).enumerate() {
-            let _ = write!(h1, "|{:<w$}", i + 1, w = f + b + 5);
-            let _ = write!(h2, "| {} | {} ", centre("Frames", *f), centre("Bytes", *b));
+        for (i, (&(f, b), agg)) in widths.iter().zip(&io.aggregates).enumerate() {
+            let _ = write!(h1, "|{:<w$}", i + 1, w = span((f, b)) - 1);
+            if let Some((op, _)) = agg {
+                let _ = write!(h2, "| {} ", centre(op.title(), f));
+            } else {
+                let _ = write!(h2, "| {} | {} ", centre("Frames", f), centre("Bytes", b));
+            }
         }
         let _ = writeln!(s, "{h1}|{pad_tail}");
         let _ = writeln!(s, "{h2}|{pad_tail}");
@@ -433,7 +480,11 @@ impl Layout {
         for i in 0..self.nint {
             let mut line = self.label_cell(i);
             let cells = io.buckets.get(&i).unwrap_or(&empty);
-            for ((c, f), b) in cells.iter().zip(&wf).zip(&wb) {
+            for ((c, &(f, b)), agg) in cells.iter().zip(&widths).zip(&io.aggregates) {
+                if let Some((op, _)) = agg {
+                    let _ = write!(line, "{:>fw$} |", op.value(*c), fw = f + 1);
+                    continue;
+                }
                 let _ = write!(
                     line,
                     "{:>fw$} |{:>bw$} |",

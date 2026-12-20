@@ -268,7 +268,7 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
                 let fs = spec
                     .columns
                     .iter()
-                    .map(|c| filter::compile_stat_text(c))
+                    .map(|c| filter::compile_stat_text(oxishark_core::iostat::column_filter(c)))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok((
                     Stat::Io(oxishark_core::iostat::IoStat::new(spec.clone())),
@@ -301,7 +301,7 @@ fn feed(
                     fs.iter()
                         .map(|f| filter::passes(fr, f.as_ref(), dissected, o)),
                 );
-                io.add(fr, matched, !dissected.io_tap_skipped());
+                io.add_fields(fr, dissected, matched, !dissected.io_tap_skipped());
             }
         }
     }

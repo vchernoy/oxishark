@@ -49,6 +49,13 @@ CASES = [
     # io,stat: whole capture, whole seconds, fractions, filter columns, several statistics at once.
     ["-z", "io,stat,0"],
     ["-z", "io,stat,1"],
+    ["-z", "io,stat,0,COUNT(tcp.srcport)tcp.srcport"],
+    ["-z", "io,stat,0.1,udp,COUNT(frame.len)frame.len"],
+    [
+        "-z",
+        "io,stat,0,SUM(frame.len)frame.len,MIN(frame.len)frame.len,"
+        "MAX(frame.len)frame.len,AVG(frame.len)frame.len",
+    ],
     ["-z", "io,stat,0.1,tcp,udp,frame.len > 100"],
     ["-z", "io,stat,0.0125,ip,,ipv6"],
     ["-z", "io,stat,0.25,tcp.port == 80,icmp"],

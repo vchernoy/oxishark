@@ -483,6 +483,16 @@ All of this was found by running tshark 4.2.2 and 4.6.10 on random timelines, in
 (`tools/oracle/stats.py` compares the real corpora; the layout rules come from a random search that
 compares `tshark -z io,stat,...` with oxishark byte for byte).
 
+- **Field columns (#180).** On `corpus/loopback/http_keepalive.pcap`, with
+  `-qn -z io,stat,0,COUNT(tcp.srcport)tcp.srcport`, the count is 24. On 4.6.10
+  changing just the filter to `tcp` gives zero. Likewise `SUM(frame.len)` alone
+  gives zero, while `SUM(frame.len)frame.len` gives 2172. For that explicit
+  filter MIN/MAX/AVG give 66, 252 and 90 (integer division). The same-field
+  spelling is the subset implemented here. The title is at least as wide as
+  the operator name, with an extra space on the left for odd padding.
+  With narrow columns the minimum table width is 30 plus the displayed time
+  length for a whole capture and 25 plus the interval label's numeric width
+  otherwise. A single spare character becomes two.
 - **Interval.** Read like `strtod`, taken as microseconds rounded half up. An interval below 5e-7 (but not 0) or too large is an error
   (rc 1; rc 10 on 4.2.2). 0, a negative one or NaN: the whole capture is one row. So is an interval of at least the capture's duration.
 - **Rows.** `ceil(duration / interval)` rows. A frame goes to row `time / interval` counted from the first frame; one that falls
