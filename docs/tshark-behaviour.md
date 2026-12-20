@@ -339,8 +339,9 @@ identical. `make oracle` gates `synthetic`, `loopback`, `reasm` and `reasm_edge`
 
 **What a tap receives** (found by comparing against tshark; the rules live in the dissector, `Taps` in `dissect.rs`):
 - IPv4 and IPv6: once per IP header, after the header and its options (IPv6: its extension headers) were read without
-  an exception. **[4.2]** an IPv4 header whose options are cut short by the capture throws before the tap; **[4.6]** it
-  is still tapped. An IPv6 extension header cut short throws on every release. With a loose or strict source route the
+  an exception. **[4.2]** an IPv4 header whose options are cut short by the capture throws before the tap; **[4.4, 4.6.0-4.6.9]**
+  it throws only when the "option goes past the end of the options" note reaches beyond the captured bytes; **[4.6.10]** it
+  is always tapped. An IPv6 extension header cut short throws on every release. With a loose or strict source route the
   destination is the last address of the route, which is also the destination TCP and UDP see.
 - TCP: a conversation is a `tcp.stream`, so a reused port pair is two rows. **[4.2]** a segment reaches the tap only if
   its options were read without an exception, **[4.4, 4.6]** as soon as the header length is at least 20. A bogus
@@ -355,7 +356,7 @@ identical. `make oracle` gates `synthetic`, `loopback`, `reasm` and `reasm_edge`
 - IP defragmentation (tshark's default `ip.defragment:TRUE`): a reassembled UDP datagram is counted once, on the last
   fragment, with the length of that fragment; we do not reassemble, so `conv,udp` and `endpoints,udp` differ on
   fragmented datagrams ([#100](../../issues/100)). The oracle runs both sides with `-o ip.defragment:FALSE`.
-- tshark 4.6.10 does not tap an IPv4 header cut inside a loose source route option, which we do ([#101](../../issues/101), 4 of 624 tables); 4.4.19 taps fewer truncated IPv4 headers than we do ([#102](../../issues/102), not gated).
+- tshark 4.6.4 and 4.6.10 do not tap an IPv4 header cut inside a loose source route option, which we do ([#101](../../issues/101), 4 of 624 tables on each); 4.4.19 agrees on all but the same 4 tables.
 - The tables keep one row per conversation, as tshark does; memory grows with the number of conversations (about 100
   bytes each), not with the capture.
 

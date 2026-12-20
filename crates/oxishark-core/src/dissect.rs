@@ -444,7 +444,9 @@ fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<String>, bool, usize) {
 fn option_past_end(d: &[u8], hl: usize) -> bool {
     let (mut pos, mut length) = (20usize, hl - 20);
     while length > 0 {
-        let Some(opt) = byte(d, pos) else { return false };
+        let Some(opt) = byte(d, pos) else {
+            return false;
+        };
         length -= 1;
         if opt > 1 {
             if length == 0 {
