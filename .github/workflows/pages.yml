@@ -31,6 +31,8 @@ jobs:
       - name: wasm-bindgen-cli
         run: cargo install wasm-bindgen-cli --version =$WASM_BINDGEN_VERSION --locked
       - run: tools/wasm/build.sh # also checks web/examples/*.pcap, which ship inside web/
+      - name: Cache-bust asset URLs (all files of one deploy change URL together)
+        run: python3 tools/wasm/stamp.py web "$GITHUB_SHA"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
