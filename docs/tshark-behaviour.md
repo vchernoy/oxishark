@@ -496,8 +496,19 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   4.2.2 prints `Duration: 2.     0` for whole-second intervals (`%d.%6d`), 4.6 `2.000000`; 4.2.2 labels the columns
   `Col 1:`, 4.6 `Col  1:`; text rounding is half down in 4.2.2 and half up for the duration in 4.6. The full set of rules
   is in `crates/oxishark-core/src/iostat.rs`. A whole-capture table narrower than 34 is drawn 35 wide (34 stays).
-- **Frames the tap never sees.** An ICMP/ICMPv6 error whose quoted packet was cut by the snap length is missing from
-  `io,stat` (not from `conv,*`): see `quote_cut_short` in `dissect.rs` and issue #176 for the part of the rule that is not known.
+- **Frames the tap never sees.** A capture cut within an ICMP error quote can
+  suppress the `io,stat` tap independently of the conversation taps (#176).
+  For non-initial IPv4 fragments in the two generated nested captures, a
+  complete IP header suffices. With just 8–23 bytes of an IPv6 header on the
+  wire, the tap counts the frame from eight captured bytes. With 24–39 on
+  the wire it needs 24. Run `python3 tools/oracle/quoted.py` to compare one
+  frame per second using `-q -n -z io,stat,1`.
+- For the same sweep with a quoted IPv6 UDP datagram carrying eight payload
+  bytes, capturing exactly the UDP header suffices. Once any payload byte
+  appears, 4.0.17, 4.2.2 and 4.2.6 need at least four bytes. On 4.4.19 and
+  4.6.10 a first byte in 0x20–0x3f raises the requirement to eight, except
+  0x24–0x27 and 0x34–0x37 which require seven. The sweep uses unregistered
+  ports. Other payload lengths and nested protocol chains need separate tests.
 - Not done: `COUNT/SUM/MIN/MAX/AVG/LOAD(field)` columns, integer intervals written with a dot on 4.2.2 (`1.0`, `1.` print
   `1.000000` there), durations of 100000 s and more with fractional intervals.
 

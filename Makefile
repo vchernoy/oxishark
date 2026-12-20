@@ -76,6 +76,7 @@ oracle:
 	@if [ -d corpus/detect ]; then echo "detect with reassembly (reported, known difference: #98):"; python3 tools/oracle/run_all.py compare detect --mode reasm --min 99; fi
 	@# Statistics (-z conv,* and endpoints,*): the tables byte for byte, tshark vs oxishark (tools/oracle/stats.py).
 	@# IP defragmentation is off on both sides (not implemented, see docs/tshark-behaviour.md).
+	python3 tools/oracle/quoted.py
 	python3 tools/oracle/run_all.py stats synthetic --min 100
 	python3 tools/oracle/run_all.py stats loopback --min 100
 	@if [ -d corpus/reasm ]; then python3 tools/oracle/run_all.py stats reasm --min 100; fi
