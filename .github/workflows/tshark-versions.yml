@@ -1,0 +1,34 @@
+name: tshark versions (manual)
+
+# Not part of CI: slow. Run by hand from the Actions tab. Compares oxishark with several tshark
+# versions (issue #37); the report goes to the job summary and to an artifact.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    name: oxishark vs tshark 4.0 / 4.2 / 4.4 / 4.6
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y tshark
+      - run: pip install -r tools/requirements.txt
+      # Downloaded .deb files are checked against the repository index; nothing is installed.
+      - uses: actions/cache@v4
+        with:
+          path: target/tshark-versions
+          key: tshark-versions-${{ hashFiles('tools/oracle/fetch_tshark.py') }}
+      - run: make corpus
+      - run: make oracle-versions
+      - run: cat docs/tshark-versions.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tshark-versions
+          path: |
+            docs/tshark-versions.md
+            target/oracle/versions.json
