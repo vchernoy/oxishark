@@ -80,7 +80,7 @@ wasm-check: wasm
 	cargo build --release
 	node tools/wasm/check.mjs
 
-ci: fmt-check lint test doc deny oracle
+ci: markers fmt-check lint test doc deny oracle
 
 clean:
 	cargo clean
@@ -98,3 +98,7 @@ fuzz-seed:
 fuzz-smoke: fuzz-seed
 	@for t in $(FUZZ_TARGETS); do \
 	  cargo +nightly fuzz run $$t -- -max_total_time=$(FUZZ_TIME) -dict=fuzz/dictionary.dict -rss_limit_mb=2048 || exit 1; done
+
+.PHONY: markers
+markers:
+	tools/check_conflict_markers.sh
