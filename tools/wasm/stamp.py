@@ -22,6 +22,10 @@ def main() -> None:
         html = html.replace(quoted, f'"{path}{query}"')
     if query:
         page.write_text(html, encoding="utf-8")
+        for doc in (root / "docs").glob("*.html"):
+            text = doc.read_text(encoding="utf-8")
+            text = text.replace('"../docs.css"', f'"../docs.css{query}"')
+            doc.write_text(text, encoding="utf-8")
 
     def sums(paths: list[str]) -> str:
         return "".join(

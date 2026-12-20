@@ -5,6 +5,7 @@
 //! `oxishark table <file>` (internal TSV for the oracle) is kept as is.
 
 mod args;
+mod completion;
 mod filter;
 mod json;
 mod output;
@@ -16,6 +17,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>... [-E header=y|n] [-E separator=<c>]\n\
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-n] [-q] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
+       oxishark --completions bash|zsh|fish\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 
 /// The tshark release to imitate where releases differ: `OXISHARK_COMPAT=4.2`, `=4.4` or `=4.6` (the
@@ -202,6 +204,7 @@ fn run(o: &Options) -> ExitCode {
     }
     let compat = compat();
     let mut flows = oxishark_core::Flows::new(o.prefs, limits());
+    let selectors = output::resolve(o, compat);
     let format = o.format.as_deref();
     let mut printed = false;
     let use_flows = display_filter.is_some()
@@ -237,7 +240,7 @@ fn run(o: &Options) -> ExitCode {
                 if format.is_some() && filter::passes(&fr, display_filter.as_ref(), &dissected) {
                     row.clear();
                     if format == Some("fields") {
-                        output::push_row(&mut row, &fr, &dissected, o, compat);
+                        output::push_row(&mut row, &fr, &dissected, o, compat, &selectors);
                     } else {
                         json::packet(
                             &mut row,
@@ -245,6 +248,7 @@ fn run(o: &Options) -> ExitCode {
                             &dissected.into_structured(),
                             o,
                             compat,
+                            &selectors,
                             printed,
                         );
                     }
@@ -289,6 +293,9 @@ fn run(o: &Options) -> ExitCode {
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = completion::handle(&argv) {
+        return code;
+    }
     if let [cmd, path, rest @ ..] = argv.as_slice() {
         if cmd == "table" {
             // `oxishark table <file> [-o pref:value]...`

@@ -15,18 +15,18 @@
   <h1>oxishark <small id="offline" hidden>Works offline</small></h1>
   <p>Analyze <code>.pcap</code> and <code>.pcapng</code> files locally with Wireshark display filters.
      Extract fields from large captures with the streaming Rust CLI and
-     <a href="https://github.com/vchernoy/oxishark#comparison-results-against-tshark">compare supported fields with tshark</a>.</p>
+     <a href="docs/index.html#comparison-results-against-tshark">compare supported fields with tshark</a>.</p>
   <nav class="bar" aria-label="Get started">
     <a href="#first-example">Try an example</a>
-    <a href="https://github.com/vchernoy/oxishark#install-the-cli">Install the CLI</a>
-    <a href="https://github.com/vchernoy/oxishark/blob/main/docs/benchmarks.md">View benchmarks</a>
+    <a href="docs/index.html#install-the-cli">Install the CLI</a>
+    <a href="docs/benchmarks.html">View benchmarks</a>
     <a href="https://github.com/vchernoy/oxishark">Explore GitHub</a>
   </nav>
   <p><strong>Your capture stays in this browser.</strong> Disconnect after loading and check DevTools → Network while filtering.
-     <a href="https://github.com/vchernoy/oxishark/blob/main/docs/wasm.md#verify-local-processing">Privacy checks</a>
+     <a href="docs/privacy.html">Privacy</a>
      · <a download href="pkg/oxishark.html">Download offline HTML</a>
      · <a href="pkg/SHA256SUMS">SHA-256</a>
-     · <a href="https://github.com/vchernoy/oxishark/blob/main/docs/wasm.md#large-files-and-browser-storage-opfs">Browser limits</a>
+     · <a href="docs/wasm.html#large-files-and-browser-storage-opfs">Browser limits</a>
      depend on local storage quota, with a 3 GiB fallback in memory.</p>
   <div class="bar examples">
     <button id="first-example" data-example="small.pcap" title="5 frames: a TCP handshake and one HTTP request and response. Start here to see what is what.">small: one HTTP request</button>
@@ -42,6 +42,15 @@
       <div id="choices" role="listbox" aria-label="Filter suggestions" hidden></div>
     </div>
     <button id="help-toggle" aria-label="Filter help" aria-controls="filter-help" aria-expanded="false">?</button>
+    <span>
+      <select id="export-format" aria-label="Export format">
+        <option value="csv">CSV</option>
+        <option value="json">JSON</option>
+      </select>
+      <button id="export" disabled>Export</button>
+      <button id="cancel-export" hidden>Cancel export</button>
+    </span>
+    <span id="export-progress" role="status"></span>
     <span id="status" role="status">Choose a capture file.</span>
   </div>
   <div id="filter-msg" class="err" role="alert" hidden></div>
@@ -90,12 +99,18 @@
 <main>
   <div id="grid">
     <div id="head"><div id="headrow"></div></div>
-    <div id="viewport" tabindex="0"><div id="spacer"><div id="rows"></div></div></div>
+    <div id="viewport" aria-label="Packets. Press Enter for details." tabindex="0"><div id="spacer"><div id="rows"></div></div></div>
   </div>
+  <aside id="details" aria-labelledby="details-title" hidden>
+    <button id="hide-details">Close details</button>
+    <strong id="details-title" aria-live="polite"></strong>
+    <p>Click a field to filter. Use ↑ and ↓ in the table to change frames.</p>
+    <div id="fields"></div>
+  </aside>
 </main>
 <footer>
   Same fields as <code>oxishark table</code> / <code>tshark -T fields</code>; the filter is the Wireshark display filter language
-  of <code>oxishark -Y</code>. Drag the edge of a column header to resize it. See <code>docs/wasm.md</code>.
+  of <code>oxishark -Y</code>. Drag the edge of a column header to resize it. See <a href="docs/wasm.html">browser guide</a>.
 </footer>
 <script src="pkg/app.js"></script>
 </body>
