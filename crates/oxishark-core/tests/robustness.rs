@@ -49,6 +49,36 @@ fn sample_v6() -> Vec<u8> {
     p
 }
 
+/// Ethernet + `IPv4` + `ICMP` "port unreachable" quoting an IPv4/UDP datagram.
+fn sample_icmp_error() -> Vec<u8> {
+    let mut p = vec![
+        0xaa, 0xbb, 0xcc, 0, 0, 2, 0xaa, 0xbb, 0xcc, 0, 0, 1, 0x08, 0x00,
+    ];
+    p.extend([
+        0x45, 0, 0, 56, 0x12, 0x34, 0, 0, 64, 1, 0, 0, 10, 0, 0, 2, 10, 0, 0, 1,
+    ]);
+    p.extend([3, 3, 0, 0, 0, 0, 0, 0]);
+    p.extend([
+        0x45, 0, 0, 36, 0x43, 0x21, 0, 0, 64, 17, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2,
+    ]);
+    p.extend([0x9c, 0x40, 0, 53, 0, 16, 0, 0]);
+    p
+}
+
+/// Ethernet + `IPv6` + `ICMPv6` "time exceeded" quoting an IPv6/TCP header.
+fn sample_icmpv6_error() -> Vec<u8> {
+    let mut p = sample_v6();
+    p.truncate(14 + 40);
+    p.splice(14 + 4..14 + 6, [0, 8 + 40 + 20]); // payload length
+    p.extend([3, 0, 0, 0, 0, 0, 0, 0]);
+    p.extend([0x60, 0, 0, 0, 0, 20, 6, 64]);
+    p.extend([0u8; 32]);
+    p.extend([
+        0x9c, 0x40, 0x01, 0xbb, 0, 0, 0, 1, 0, 0, 0, 2, 0x50, 0x10, 0, 1, 0, 0, 0, 0,
+    ]);
+    p
+}
+
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -61,7 +91,12 @@ impl Rng {
 
 #[test]
 fn every_prefix_of_known_packets_is_safe() {
-    for base in [sample_tcp(), sample_v6()] {
+    for base in [
+        sample_tcp(),
+        sample_v6(),
+        sample_icmp_error(),
+        sample_icmpv6_error(),
+    ] {
         for n in 0..=base.len() {
             let _ = dissect(&frame(base[..n].to_vec(), base.len() as u32));
             let _ = dissect(&frame(base[..n].to_vec(), 65535)); // truncated capture
@@ -72,7 +107,12 @@ fn every_prefix_of_known_packets_is_safe() {
 #[test]
 fn random_mutations_are_safe() {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
-    for base in [sample_tcp(), sample_v6()] {
+    for base in [
+        sample_tcp(),
+        sample_v6(),
+        sample_icmp_error(),
+        sample_icmpv6_error(),
+    ] {
         for _ in 0..200_000 {
             let mut d = base.clone();
             for _ in 0..=(rng.next() % 4) {
@@ -171,4 +211,16 @@ fn ipv6_ipv4_compatible_form_matches_inet_ntop() {
         "::ffff:1.2.3.4"
     );
     assert_eq!(ipv6_addr(&mk([0, 0, 0, 0, 0, 0, 0, 1])), "::1");
+}
+
+#[test]
+fn icmp_errors_repeat_the_fields_of_the_quoted_packet() {
+    let f = dissect(&frame(sample_icmp_error(), 70));
+    assert_eq!(f.get_all("ip.version").collect::<Vec<_>>(), ["4", "4"]);
+    assert_eq!(f.get_all("ip.ttl").collect::<Vec<_>>(), ["64", "64"]);
+    assert_eq!(f.get_all("udp.dstport").collect::<Vec<_>>(), ["53"]);
+    let f = dissect(&frame(sample_icmpv6_error(), 122));
+    assert_eq!(f.get_all("ipv6.nxt").collect::<Vec<_>>(), ["58", "6"]);
+    assert_eq!(f.get_all("tcp.dstport").collect::<Vec<_>>(), ["443"]);
+    assert_eq!(f.get("tcp.seq_raw"), Some("1"));
 }

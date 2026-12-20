@@ -7,6 +7,14 @@
 
 use crate::capture::Frame;
 
+/// Whether a packet sits inside an ICMP error, and in which IP version.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quote {
+    No,
+    InV4,
+    InV6,
+}
+
 /// Ordered (name, value) pairs for one frame.
 #[derive(Debug, Default, Clone)]
 pub struct Fields(pub Vec<(&'static str, String)>);
@@ -22,6 +30,14 @@ impl Fields {
         self.0
             .iter()
             .find(|(n, _)| *n == name)
+            .map(|(_, v)| v.as_str())
+    }
+    /// Every value recorded under `name`, in dissection order. A field repeats when a packet is
+    /// quoted inside an ICMP error: tshark prints `4|4` for `ip.version`.
+    pub fn get_all<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
+        self.0
+            .iter()
+            .filter(move |(n, _)| *n == name)
             .map(|(_, v)| v.as_str())
     }
 }
@@ -143,8 +159,8 @@ fn ethernet(d: &[u8], rem: usize, f: &mut Fields) {
     let Some(rest) = d.get(off..) else { return };
     let rem = rem.saturating_sub(off);
     match t {
-        0x0800 => ipv4(rest, rem, f),
-        0x86dd => ipv6(rest, rem, f),
+        0x0800 => ipv4(rest, rem, false, f),
+        0x86dd => ipv6(rest, rem, false, f),
         0x0806 => arp(rest, f),
         _ => {}
     }
@@ -177,7 +193,32 @@ fn arp(d: &[u8], f: &mut Fields) {
     }
 }
 
-fn ipv4(d: &[u8], rem: usize, f: &mut Fields) {
+/// tshark leaves out `ip.dst` of a header whose options run past the captured bytes: the walk
+/// over the options (end-of-list, no-op, or kind/length/data) must finish inside the capture.
+fn ipv4_options_complete(d: &[u8], hl: usize) -> bool {
+    let mut pos = 20usize;
+    while pos < hl {
+        match byte(d, pos) {
+            None => return false,
+            Some(0) => return true,
+            Some(1) => pos += 1,
+            Some(_) => match byte(d, pos + 1) {
+                None => return false,
+                // A bogus length (shorter than the kind/length bytes, or past the header)
+                // ends the walk without an exception.
+                Some(len) if len < 2 || pos + usize::from(len) > hl => return true,
+                Some(len) => pos += usize::from(len),
+            },
+        }
+        if pos > d.len() {
+            return false;
+        }
+    }
+    true
+}
+
+/// `quoted`: this packet is the copy inside an ICMP error, which tshark dissects in a reduced way.
+fn ipv4(d: &[u8], rem: usize, quoted: bool, f: &mut Fields) {
     let Some(b0) = byte(d, 0) else { return };
     f.set("ip.version", b0 >> 4);
     if b0 >> 4 != 4 {
@@ -191,6 +232,9 @@ fn ipv4(d: &[u8], rem: usize, f: &mut Fields) {
     let total = be16(d, 2);
     if let Some(v) = total {
         f.set("ip.len", v);
+        if (v as usize) < hl {
+            return; // "Bogus IP length": nothing after ip.len
+        }
     }
     if let Some(v) = be16(d, 4) {
         f.set("ip.id", format!("0x{v:04x}"));
@@ -217,7 +261,7 @@ fn ipv4(d: &[u8], rem: usize, f: &mut Fields) {
     if let Some(a) = slice(d, 12, 4) {
         f.set("ip.src", ipv4_addr(a));
     }
-    if let Some(a) = slice(d, 16, 4) {
+    if let Some(a) = slice(d, 16, 4).filter(|_| ipv4_options_complete(d, hl)) {
         f.set("ip.dst", ipv4_addr(a));
     }
     if frag != Some(0) {
@@ -236,25 +280,33 @@ fn ipv4(d: &[u8], rem: usize, f: &mut Fields) {
     let payload = d.get(hl..end).unwrap_or(&[]);
     let reported = total.checked_sub(hl);
     match proto {
-        1 => icmp(payload, f, "icmp"),
-        6 => tcp(payload, reported, more_fragments, f),
+        1 => icmp(payload, reported, quoted, f, false),
+        6 => tcp(
+            payload,
+            reported,
+            more_fragments,
+            if quoted { Quote::InV4 } else { Quote::No },
+            f,
+        ),
         17 => udp(payload, f),
         _ => {}
     }
 }
 
-fn ipv6(d: &[u8], rem: usize, f: &mut Fields) {
+fn ipv6(d: &[u8], rem: usize, quoted: bool, f: &mut Fields) {
     let Some(b0) = byte(d, 0) else { return };
     f.set("ipv6.version", b0 >> 4);
     f.set("ip.version", b0 >> 4); // tshark also sets this generated field for IPv6
     if b0 >> 4 != 6 {
         return;
     }
-    let plen = be16(d, 4);
+    let nxt = byte(d, 6);
+    // tshark adds payload length and next header together: neither shows up in a header cut
+    // before byte 7 (verified on quoted headers of 1..49 bytes).
+    let plen = be16(d, 4).filter(|_| nxt.is_some());
     if let Some(v) = plen {
         f.set("ipv6.plen", v);
     }
-    let nxt = byte(d, 6);
     if let Some(v) = nxt {
         f.set("ipv6.nxt", v);
     }
@@ -295,36 +347,78 @@ fn ipv6(d: &[u8], rem: usize, f: &mut Fields) {
     let payload = d.get(off..end).unwrap_or(&[]);
     let reported = claimed.checked_sub(40 + ext);
     match nh {
-        6 => tcp(payload, reported, false, f),
+        6 => tcp(
+            payload,
+            reported,
+            false,
+            if quoted { Quote::InV6 } else { Quote::No },
+            f,
+        ),
         17 => udp(payload, f),
-        58 => icmp(payload, f, "icmpv6"),
+        58 => icmp(payload, reported, quoted, f, true),
         _ => {}
     }
 }
 
-fn icmp(d: &[u8], f: &mut Fields, proto: &'static str) {
-    if d.len() < 4 {
-        return; // tshark: Malformed, no fields at all
+/// The IP packet quoted by an ICMP error (tshark calls the `ip` dissector on it, which hands
+/// version 6 over to `ipv6`; any other version leaves only `ip.version`).
+fn quoted_packet(d: &[u8], rem: usize, v6_error: bool, f: &mut Fields) {
+    let is_v6 = byte(d, 0).is_some_and(|b| b >> 4 == 6);
+    if is_v6 {
+        ipv6(d, rem, true, f);
+    } else if !v6_error {
+        ipv4(d, rem, true, f);
     }
-    let (tn, cn) = if proto == "icmp" {
-        ("icmp.type", "icmp.code")
-    } else {
+}
+
+fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: bool) {
+    // tshark: ICMP shorter than 6 bytes is Malformed with no fields at all; ICMPv6 starts
+    // yielding the type with the first byte (verified by truncating every length).
+    if d.len() < if v6 { 1 } else { 6 } {
+        return;
+    }
+    let (tn, cn) = if v6 {
         ("icmpv6.type", "icmpv6.code")
+    } else {
+        ("icmp.type", "icmp.code")
     };
-    if let Some(v) = byte(d, 0) {
+    let kind = byte(d, 0);
+    if let Some(v) = kind {
         f.set(tn, v);
     }
     if let Some(v) = byte(d, 1) {
         f.set(cn, v);
     }
+    let carries_packet = kind.is_some_and(|t| {
+        if v6 {
+            (1..=4).contains(&t)
+        } else {
+            matches!(t, 3 | 4 | 5 | 11 | 12)
+        }
+    });
+    // tshark 4.2 also unpacks an error quoted inside an error (`4|4|3`); 4.6 stops after one level.
+    // Follow the newer behaviour: CI runs it.
+    if carries_packet && !quoted {
+        if let Some(inner) = d.get(8..).filter(|i| !i.is_empty()) {
+            let mut rem = reported.map_or(0, |r| r.saturating_sub(8));
+            let mut inner = inner;
+            if !v6 && kind == Some(5) {
+                // A redirect quotes only "header + 8 bytes": tshark cuts the quoted packet at
+                // 4 * (low nibble of its first byte) + 8, whatever the IP version really is.
+                let cut = inner.first().map_or(0, |b| usize::from(b & 0x0f) * 4 + 8);
+                inner = inner.get(..cut.min(inner.len())).unwrap_or(inner);
+                rem = rem.min(cut);
+            }
+            quoted_packet(inner, rem, v6, f);
+        }
+    }
 }
 
 fn udp(d: &[u8], f: &mut Fields) {
-    if let Some(v) = be16(d, 0) {
-        f.set("udp.srcport", v);
-    }
-    if let Some(v) = be16(d, 2) {
-        f.set("udp.dstport", v);
+    // Like TCP, the ports show up together: neither is emitted from a 2 or 3 byte header.
+    if let (Some(src), Some(dst)) = (be16(d, 0), be16(d, 2)) {
+        f.set("udp.srcport", src);
+        f.set("udp.dstport", dst);
     }
     if let Some(v) = be16(d, 4) {
         f.set("udp.length", v);
@@ -335,17 +429,16 @@ fn udp(d: &[u8], f: &mut Fields) {
 }
 
 /// `fragmented`: IPv4 first fragment (MF set) -- tshark cannot know the segment length then.
-fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, f: &mut Fields) {
-    if let Some(v) = be16(d, 0) {
-        f.set("tcp.srcport", v);
-    }
-    if let Some(v) = be16(d, 2) {
-        f.set("tcp.dstport", v);
+fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mut Fields) {
+    if let (Some(src), Some(dst)) = (be16(d, 0), be16(d, 2)) {
+        f.set("tcp.srcport", src);
+        f.set("tcp.dstport", dst);
     }
     if d.len() < 16 {
         return; // tshark reads the window (bytes 14-16) before adding seq/ack: ports only
     }
-    if let Some(v) = be32(d, 4) {
+    // tshark leaves the raw sequence number out of a TCP segment quoted inside an IPv4 packet.
+    if let Some(v) = be32(d, 4).filter(|_| quote != Quote::InV4) {
         f.set("tcp.seq_raw", v);
     }
     if let Some(v) = be32(d, 8) {
@@ -373,7 +466,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, f: &mut Fields) {
     }
     if let Some(r) = reported
         .and_then(|r| r.checked_sub(hl))
-        .filter(|_| !fragmented)
+        .filter(|_| !fragmented && quote == Quote::No)
     {
         f.set("tcp.len", r);
     }
