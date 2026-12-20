@@ -40,6 +40,7 @@ corpus:
 oracle:
 	cargo build --release
 	python3 tools/oracle/run_all.py selftest
+	python3 tools/oracle/reports.py
 	python3 -m unittest discover -s tools/oracle -p 'test_metrics.py'
 	python3 tools/oracle/versions.py --check-metrics
 	python3 tools/oracle/run_all.py compare synthetic --min 100
@@ -49,6 +50,7 @@ oracle:
 	python3 tools/oracle/run_all.py compare loopback --mode flows --min 100
 	@# Flags (-r -T fields -e -E -c -n -q): same arguments to tshark and oxishark, stdout byte for byte.
 	python3 tools/oracle/run_all.py flags synthetic --min 100
+	python3 tools/oracle/tunnels.py
 	python3 tools/oracle/run_all.py flags loopback --min 100
 	@# generated (random + edge cases + nested ICMP errors + DNS + HTTP): 100% on tshark 4.2.2 and 4.6.10
 	@# (CI has 4.6.x). oxishark imitates the release it is compared with (OXISHARK_COMPAT, set by the

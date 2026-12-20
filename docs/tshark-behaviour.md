@@ -378,11 +378,16 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
 
 ## Statistics: `-z conv,*` and `-z endpoints,*` (issue #27)
 
-Implemented in `crates/oxishark-core/src/stats.rs` (`conv,ip`, `conv,ipv6`, `conv,tcp`, `conv,udp` and the same four
+Implemented in `crates/oxishark-core/src/stats.rs` (`conv,eth`, `conv,ip`, `conv,ipv6`, `conv,tcp`, `conv,udp` and the same five
 `endpoints,*`, each with an optional display filter after the protocol: `-z conv,tcp,tcp.port==80`). The tables are
 tshark's text byte for byte; `python3 tools/oracle/run_all.py stats <corpus>` runs every table on every file of a corpus
 with tshark's default preferences (IP defragmentation off on both sides, see below) and counts the tables that are
 identical. `make oracle` gates `synthetic`, `loopback`, `reasm` and `reasm_edge` at 100%.
+
+**Ethernet.** `conv,eth` / `endpoints,eth` see every frame whose 14 header bytes were captured (a 13-byte frame gives no
+row); 802.3 length frames, VLAN-tagged frames and unknown EtherTypes count like any other, with `frame.len` as the byte
+count. Observed with tshark 4.2.2 and 4.6.10 on hand-made single-frame captures. A second Ethernet header inside a
+tunnel (GRE with protocol 0x6558) is a second hit; we do not dissect tunnels yet.
 
 **Output.**
 - Rows are sorted by falling packet count (both directions); equal counts stay in order of first sight. A conversation
@@ -593,6 +598,20 @@ For `GET /`, the version exists and is empty. Replacing the host in the syntheti
 HTTP request with an embedded tab yields a JSON tab escape, distinct from a literal
 backslash followed by t. The oracle tests this and reports generated response URIs (#64).
 
+## IP tunnels (#80)
+
+`python3 tools/oracle/tunnels.py` generates IPv4 and IPv6 packets encapsulated
+with protocol 4 or 41, and GRE version 0 carrying either IP family. It compares
+`-T fields` on every captured prefix starting at the Ethernet header boundary,
+including GRE with the checksum, key and sequence number flags. The 2,228 rows
+match on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10. GRE routing, GREv1 and
+non-IP GRE payloads are outside this decoder.
+
+On 4.4 and 4.6, consecutive IP headers start separate layers for `ip.src#2`
+or `ipv6.src#2`. The generated IPv6 `ip.version` is part of the IPv6 layer.
+For IPv4 inside IPv6, `-e ip.version` prints `6,4`, while `-e ip.version#1`
+prints `4,6`. The two families count their layers independently.
+
 ## Linux cooked link headers
 
 Run `tshark -r corpus/synthetic/sll2.pcap -T fields -e frame.cap_len -e sll.pkttype -e sll.hatype -e sll.ifindex -e sll.etype -e sll.halen -e sll.src.eth`.
@@ -637,3 +656,18 @@ has a transmitter. The declared length locates the 802.11 frame.
 The supported subset includes unprotected data with a zero-OUI SNAP header.
 It does not decode management bodies, aggregated frames or protected payloads.
 Compared with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10.
+
+## Field and protocol reports (#54)
+
+`-G fields` interleaves protocol rows with field rows. Empty descriptions still
+have a preceding tab. For the 120 OxiShark output columns, tshark 4.0.17,
+4.2.2 and 4.2.6 list 118, 4.4.19 lists 119 and 4.6.10 lists 120.
+`tcp.analysis.partial_ack` appears from 4.4 and `tcp.analysis.ambiguous_ack`
+from 4.6 in this sample. `-G protocols` prints three columns in 4.0.17
+and six on the other four releases.
+
+The CLI reports just these output fields and their parent protocols. The
+metadata in `fields.txt` and `protocols.tsv` comes from these binary reports.
+Run `python3 tools/oracle/reports.py` after a release build to compare supported
+rows in order, print coverage and list the other names in
+`target/oracle/missing-fields.txt`. Other glossary reports remain unsupported.

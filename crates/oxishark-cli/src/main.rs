@@ -9,6 +9,7 @@ mod completion;
 mod filter;
 mod json;
 mod output;
+mod reports;
 
 use args::{Command, Options};
 use oxishark_core::{CaptureReader, OpenError};
@@ -17,6 +18,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>... [-E header=y|n] [-E separator=<c>]\n\
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-n] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
+       oxishark -G fields|protocols\n\
        oxishark --completions bash|zsh|fish\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 
@@ -318,6 +320,9 @@ fn run(o: &Options) -> ExitCode {
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = reports::handle(&argv, compat()) {
+        return code;
+    }
     if let Some(code) = completion::handle(&argv) {
         return code;
     }

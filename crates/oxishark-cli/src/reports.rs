@@ -1,0 +1,71 @@
+//! Reference metadata observed with the tshark binaries (see docs/tshark-behaviour.md).
+//! fields.txt uses pipes to preserve empty trailing columns. Each row begins
+//! with its release families or "*" for all releases.
+use oxishark_core::{Compat, table};
+use std::io::{self, Write};
+use std::process::ExitCode;
+
+fn family(compat: Compat) -> &'static str {
+    match compat {
+        // The 4.0 and 4.2 dissection profiles coincide but the reports differ.
+        Compat::V42
+            if std::env::var("OXISHARK_COMPAT")
+                .is_ok_and(|v| v.trim().split('.').take(2).eq(["4", "0"])) =>
+        {
+            "4.0"
+        }
+        Compat::V42 => "4.2",
+        Compat::V44 => "4.4",
+        Compat::V46Early | Compat::V46 => "4.6",
+    }
+}
+
+fn fields(out: &mut impl Write, version: &str) -> io::Result<()> {
+    for line in include_str!("fields.txt").lines() {
+        let Some((versions, row)) = line.split_once('|') else {
+            continue;
+        };
+        if versions != "*" && !versions.split(',').any(|v| v == version) {
+            continue;
+        }
+        if row.starts_with("F|") && !row.split('|').nth(2).is_some_and(table::is_supported_field) {
+            continue;
+        }
+        writeln!(out, "{}", row.replace('|', "\t"))?;
+    }
+    Ok(())
+}
+
+fn protocols(out: &mut impl Write, version: &str) -> io::Result<()> {
+    for row in include_str!("protocols.tsv").lines() {
+        if version == "4.0" {
+            writeln!(
+                out,
+                "{}",
+                row.split('\t').take(3).collect::<Vec<_>>().join("\t")
+            )?;
+        } else {
+            writeln!(out, "{row}")?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn handle(args: &[String], compat: Compat) -> Option<ExitCode> {
+    let name = match args {
+        [flag, value] if flag == "-G" => value.as_str(),
+        [flag] => flag.strip_prefix("-G")?,
+        _ => return None,
+    };
+    let version = family(compat);
+    let mut out = io::stdout().lock();
+    let result = match name {
+        "fields" => fields(&mut out, version),
+        "protocols" => protocols(&mut out, version),
+        _ => return None,
+    };
+    Some(match super::sink(result.and_then(|()| out.flush())) {
+        super::Sink::Failed(code) => code,
+        _ => ExitCode::SUCCESS,
+    })
+}
