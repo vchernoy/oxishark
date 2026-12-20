@@ -35,6 +35,7 @@ pub(crate) enum Occurrence {
 pub(crate) struct Options {
     /// `-r` value; `-` means standard input.
     pub(crate) input: Option<String>,
+    pub(crate) comments: Vec<String>,
     pub(crate) destination: Option<String>,
     pub(crate) capture_format: Option<String>,
     /// `-T` value, validated against tshark's list of formats.
@@ -75,6 +76,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             input: None,
+            comments: Vec::new(),
             destination: None,
             capture_format: None,
             format: None,
@@ -101,7 +103,7 @@ impl Default for Options {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     /// Dissect and print.
-    Run(Options),
+    Run(Box<Options>),
     /// `-h` / `--help`.
     Help,
     /// `-v` / `--version`.
@@ -349,6 +351,20 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     known(name).then_some(FieldSpec { name, nth })
 }
 
+fn comment<'a>(
+    long: &'a str,
+    it: &mut impl Iterator<Item = &'a String>,
+) -> Result<String, CliError> {
+    let value = long
+        .strip_prefix("capture-comment=")
+        .or_else(|| it.next().map(String::as_str))
+        .ok_or_else(|| bad("missing --capture-comment value"))?;
+    if value.len() > usize::from(u16::MAX) {
+        return Err(bad("capture comment exceeds 65535 bytes"));
+    }
+    Ok(value.to_owned())
+}
+
 fn index_offset(text: &str) -> Result<i32, CliError> {
     let invalid = || bad("--index-offset requires +HH:MM or -HH:MM, up to 23:59");
     let [sign @ (b'+' | b'-'), h1, h2, b':', m1, m2] = *text.as_bytes() else {
@@ -386,6 +402,10 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             break;
         }
         if let Some(long) = a.strip_prefix("--") {
+            if long == "capture-comment" || long.starts_with("capture-comment=") {
+                opts.comments.push(comment(long, &mut it)?);
+                continue;
+            }
             match long {
                 "index-offset" => {
                     opts.index_offset = Some(index_offset(
@@ -458,7 +478,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
         ));
     }
     check(&opts, compat)?;
-    Ok(Command::Run(opts))
+    Ok(Command::Run(Box::new(opts)))
 }
 
 /// Cross-option validation, in the order tshark reports it.
@@ -489,6 +509,16 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
             "Some fields aren't valid or aren't supported yet:\n\t{}",
             invalid.join("\n\t")
         )));
+    }
+    if !o.comments.is_empty() {
+        if o.destination.is_none() {
+            return Err(bad(
+                "Capture comments were specified, but you aren't writing a capture file.",
+            ));
+        }
+        if !matches!(o.capture_format.as_deref(), None | Some("pcapng")) {
+            return Err(bad("--capture-comment requires pcapng output"));
+        }
     }
     if o.destination.is_some() {
         if !matches!(
@@ -542,7 +572,7 @@ mod tests {
 
     fn run(a: &[&str]) -> Options {
         match p(a) {
-            Ok(Command::Run(o)) => o,
+            Ok(Command::Run(o)) => *o,
             other => panic!("{a:?}: {other:?}"),
         }
     }

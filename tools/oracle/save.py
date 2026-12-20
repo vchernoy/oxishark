@@ -20,6 +20,21 @@ def deterministic(data, fmt):
     return data[int.from_bytes(data[4:8], "little") :]
 
 
+def comments(data):
+    """Retain option headers, contents and padding. Ignore producer metadata."""
+    end = int.from_bytes(data[4:8], "little") - 4
+    pos = 24
+    rows = []
+    while pos < end:
+        code = int.from_bytes(data[pos : pos + 2], "little")
+        size = int.from_bytes(data[pos + 2 : pos + 4], "little")
+        following = pos + 4 + (size + 3) // 4 * 4
+        if code == 1:
+            rows.append(data[pos:following])
+        pos = following
+    return rows
+
+
 def check():
     source = ROOT / "web/examples/varied.pcap"
     # Feed tshark via stdin as in tshark_table.py (Ubuntu AppArmor).
@@ -29,11 +44,15 @@ def check():
         for fmt in ["pcap", "nsecpcap", "pcapng"]:
             for expr in ["udp", "frame.number == 0"]:
                 args = ["-F", fmt, "-Y", expr, "-w"]
+                if fmt == "pcapng":
+                    args = ["--capture-comment", "one", "--capture-comment", "café", *args]
                 path = Path(tmp) / f"{fmt}-{expr}.pcap"
                 expected = subprocess.check_output(["tshark", "-r", "-", *args, "-"], input=data)
                 subprocess.run([CLI, "-r", source, *args, path], check=True, env=env)
                 if deterministic(expected, fmt) != deterministic(path.read_bytes(), fmt):
                     raise SystemExit(f"saved bytes differ for {fmt}, {expr}")
+                if fmt == "pcapng" and comments(expected) != comments(path.read_bytes()):
+                    raise SystemExit(f"section comments differ for {expr}")
                 fields = ["-n", "-T", "fields", "-e", "frame.time_epoch", "-e", "frame.len"]
                 before = subprocess.check_output(
                     ["tshark", "-r", "-", "-Y", expr, *fields], input=data
