@@ -310,6 +310,14 @@ fn dns_extended_labels_and_bitstrings() {
         Compat::V46,
     );
     assert_eq!(f.get("dns.qry.name"), None);
+    // Reached through a compression pointer, the same label ends the dissection too (tshark 4.6.4
+    // shows neither name nor type for such a question), though type and class follow the pointer.
+    let f = run(
+        &dns_datagram(4000, 53, 0x0100, 1, b"\xc0\x12\x00\x01\x00\x01\x42\x00"),
+        Compat::V46,
+    );
+    assert_eq!(f.get("dns.qry.name"), None);
+    assert_eq!(f.get("dns.qry.type"), None);
     // A bitstring counts for no length: tshark prints only the characters of the real labels.
     let f = run(
         &dns_datagram(

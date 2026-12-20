@@ -15,8 +15,7 @@ The boundaries are known only at the versions that were run (4.0.17, 4.2.2, 4.2.
 fixed both, see below). So the thresholds in `make oracle` are the same for both versions: on each,
 oxishark is compared with the tshark it imitates. The default version is 4.6, because 4.6 is what CI and
 current distributions have. Each version difference is recorded below with a **[4.2]** / **[4.6]** mark;
-a rule without a mark is the same on both. 4.2.2, 4.6.4 and 4.6.10 were checked (the 4.6.4 and 4.6.10 sources for
-IP, IPv6, UDP, TCP, ICMP, ICMPv6, DNS match what is seen in the output).
+a rule without a mark is the same on both. 4.2.2, 4.6.4 and 4.6.10 were checked against the oracle.
 
 The classes of divergence that turned up, and what was done about them:
 
@@ -56,7 +55,7 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
   - A redirect (type 5) cuts the embedded packet to `4 * (low nibble of the first byte) + 8` bytes, regardless of version.
   - An embedded TCP inside IPv4: no `tcp.seq_raw`; inside any packet, no `tcp.len`.
   - An error inside an error: **[4.2, 4.6.0-4.6.9]** dissects its embedded part too, with no depth limit (`4|4|3`), **[4.6.10+]**
-    stops at one level (`save_in_error_pkt`, `packet-icmp.c`).
+    stops at one level (the inner error's embedded part is shown as data).
 - **Length minimums:** `tcp.srcport`+`tcp.dstport` and `udp.srcport`+`udp.dstport` appear only together, from 4 bytes
   of header. ICMPv4 shorter than 6 bytes gives nothing (not even type and code), ICMPv6 gives `icmpv6.type` from the 1st byte.
   `ipv6.plen` and `ipv6.nxt` come together: a header shorter than 7 bytes gives only the version.
@@ -87,11 +86,14 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
   options parsing without an exception. An exception (parsing ends above TCP, HTTP is not reached) is thrown by options whose dissector reads past
   its own length: SACK (5) shorter than 10 bytes, if the D-SACK check fired (the first right edge not greater than ACK or inside the second
   block; `sack_throws`), MPTCP (30) of length 2 (subtypes 6 and 7: lengths 2-11; subtypes 0, 2, 3, 8: lengths 2-3; MP_JOIN, subtype 2, at
-  other lengths depends on the data: not modeled), 78 (Riverbed) of length 16 (parsing goes into Data), **[4.2, 4.6.0-4.6.9]** 21 of length 6 (in 4.6.10 `local_offset` became an `int`). The other
+  other lengths depends on the data: not modeled), 78 (Riverbed) of length 16 (parsing goes into Data), **[4.2, 4.6.0-4.6.9]** 21 of length 6 (4.6.10 no longer throws). The other
   types with a wrong length only produce a note. All of these were found by a kind × len scan on both versions.
 - **DNS** (`crates/oxishark-core/src/dns.rs`):
-  - A name is read as `expand_dns_name` + `get_dns_name`: a label 0x40..0x7f other than 0x41 gives `<Unknown extended label>` and returns
-    the length up to the label byte (as the first label this is an exception); 0x41 is a bit-string label `\[xHH../N]` (it is not part of the name length, so
+  - Names: a label 0x40..0x7f other than 0x41 gives `<Unknown extended label>` and returns
+    the length up to the label byte (as the first label this is an exception; reached through a compression pointer it is an exception too:
+    observed with tshark 4.6.4 on `edge_seed1.pcap` frame 2923 and `edge_seed2.pcap` frames 2665 and 2841, where a question name `c0 20` points
+    at a byte 0x61 or 0x62 and tshark shows neither `dns.qry.name` nor `dns.qry.type`, and frame 2831 of `edge_seed1.pcap`, whose answer
+    name points back at `03 www 42` and shows no `dns.a`); 0x41 is a bit-string label `\[xHH../N]` (it is not part of the name length, so
     only `name[..number of characters of the ordinary labels]` is output, and a name consisting of one such label throws an exception); 0x80 is an exception; a pointer
     loop: `<Name contains a pointer that loops>` for a pointer to `offset+2` (a tshark typo, fixed in master) or after
     255 jumps; a name of 254 characters or more: `<Name too long>`. The root is `<Root>`.
@@ -102,9 +104,9 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     the subtree and decides by type.
   - An empty value (`Host:` with no value) is a value: an empty slot remains between aggregators (`a,,b`).
 - **IPv4 options and `ip.dst`** (`ipv4_dst` in `dissect.rs`, found by fuzzing 24000 frames against both versions):
-  - The first pass (`get_dst_offset`) looks for LSRR (131) or SSRR (137) with a valid pointer (≥4, a multiple of 4, ≤ the length). If it finds one,
+  - The first pass looks for LSRR (131) or SSRR (137) with a valid pointer (≥4, a multiple of 4, ≤ the length). If it finds one,
     `ip.dst` from the header is not added, and the address is taken from the option (the last one in the route). Otherwise `ip.dst` comes from the header.
-  - The second pass (`dissect_ip_options`) adds `ip.dst` for each routing option (RR 7, LSRR, SSRR) with a valid pointer
+  - The second pass adds `ip.dst` for each routing option (RR 7, LSRR, SSRR) with a valid pointer
     and a length of 3+4n: there can be several values (`a|b`).
   - An exception while reading (past the captured bytes, or an option shorter than the minimum of its dissector) ends the parsing of
     everything above IP; fields already added remain. Minimum lengths: RR(7), SEC(130), ESEC(133), QS(25) = 3; TS(68), SID(136),
@@ -217,29 +219,29 @@ analysis created a result for the segment; `initial_rtt` only then.
 **[4.6]** the analysis runs only if the window field is captured (16 bytes of TCP).
 
 **Subdissectors.** With the analysis on, a segment flagged retransmission (any kind, including fast and spurious),
-out-of-order or keep-alive is not handed to HTTP or DNS (`tcp_no_subdissector_on_error`): their fields are absent.
+out-of-order or keep-alive is not handed to HTTP or DNS (preference `tcp.no_subdissector_on_error`, on by default): their fields are absent.
 
-**The analysis** follows tshark's `tcp_analyze_sequence_number` in this order: zero-window probe (1 byte at the next
+**The analysis** checks, in this order of precedence: zero-window probe (1 byte at the next
 expected number into a zero window); zero window; lost segment (sequence number above the next expected one, not RST;
 this also stops the bytes-in-flight figure until an ACK comes from the other side); keep-alive (0 or 1 byte one below the
 next expected number); window update; window full; keep-alive ACK; zero-window-probe ACK; duplicate ACK; reset of the
 duplicate count when the ACK number changes; ACK of a segment never seen (`ack_lost_segment`, or a window update when a
 zero-window probe's byte was taken); retransmission family; the unacknowledged-segment list; ACK matching (`acks_frame`,
 `ack_rtt`); bytes in flight and bytes since the last PSH. Details that matter:
-- The fast-retransmission check goes before out-of-order (`tcp_fastrt_precedence` is on by default), and fast and
+- The fast-retransmission check goes before out-of-order (preference `tcp.fastrt_supersedes_ooo`, on by default), and fast and
   spurious retransmissions also carry the generic `tcp.analysis.retransmission` field.
 - `tcp.analysis.duplicate_ack` appears twice (`1|1`) on a duplicate ACK: once as the flag, once with the count and the
   frame of the first ACK.
 - `tcp.analysis.rto` and `rto_frame` accompany a retransmission: the time since the oldest unacknowledged segment at or
   above the sequence number (or since the highest sequence number seen).
 - The out-of-order threshold is the handshake round trip (`initial_rtt`), 3 ms before it is known.
-- At most 10000 unacknowledged segments are kept per direction (`TCP_MAX_UNACKED_SEGMENTS`). The window-full test uses the
+- At most 10000 unacknowledged segments are kept per direction. The window-full test uses the
   window as sent, shifted by the scale unless the window scale is not known yet or this is the first ACK.
 - **[4.2]** the ACK of a segment never seen compares against the contiguous tail starting at the ACK; **[4.6]** walks
   the list for the contiguous run above the ACK (`ack_lost_segment` is then always set).
 - **[4.2]** retransmission, fast retransmission and out-of-order use separate time bases (last ACK from the other side, the
   highest sequence number seen); **[4.6]** one: the time since the last segment seen from the other side, and fast
-  retransmission is also recognised when SACK blocks show the segment was not received (`dupacknum >= 2`, within 20 ms).
+  retransmission is also recognised when SACK blocks show the segment was not received (at least two duplicate ACKs, within 20 ms).
   A segment already in the unacknowledged list is never out-of-order in 4.6 and is marked for Karn's rule.
 - **[4.6]** a partial ACK (inside a segment) creates the analysis result: `acks_frame`, `ack_rtt` and the new
   `tcp.analysis.partial_ack`; an ACK for a retransmitted segment adds `tcp.analysis.ambiguous_ack`. 4.2 has neither field
