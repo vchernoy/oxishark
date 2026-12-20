@@ -66,7 +66,7 @@ make ci                                                         # fmt, clippy, t
 crates/oxishark-core   библиотека: чтение pcap/pcapng, разборщики, TSV-вывод
 crates/oxishark-cli    бинарник `oxishark`
 crates/oxishark-wasm   обёртка для браузера (wasm-bindgen): байты файла -> JSON таблицы
-web/                   статическая страница: разбор pcap в браузере, файл не уходит с машины (docs/wasm.md)
+web/                   статическая страница: разбор pcap в браузере, файл не уходит с машины (docs/wasm.md); `web/examples/` - три примера для кнопок на странице (`tools/corpus/gen_examples.py`)
 tools/oracle           сверка с tshark (Python): fields.py, tshark_table.py, compare.py, run_all.py, flags.py (флаги CLI)
 tools/corpus           генераторы тестовых данных (scapy, снимки с loopback)
 corpus/                тестовые pcap (см. corpus/README.md)

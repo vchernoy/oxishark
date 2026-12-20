@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""Examples for the web page (web/examples/): small.pcap, varied.pcap, bad.pcap.
+
+small.pcap  copy of corpus/synthetic/tcp_http.pcap (5 hand-built frames: handshake, GET, 200).
+varied.pcap real kernel traffic on the loopback interface of this machine (needs root,
+            dumpcap, openssl, curl): HTTP, DNS, UDP, TCP connect/reset, ICMP ping,
+            TLS. Only local traffic and the names example.com / localhost. Re-recorded on every
+            run, so the bytes differ each time.
+bad.pcap    built with scapy, deterministic: truncated and corrupted frames,
+            retransmits, duplicates.
+
+Usage: tools/corpus/gen_examples.py [out_dir] [small|varied|bad ...]
+"""
+
+import contextlib
+import json
+import os
+import random
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from scapy.all import DNS, DNSQR, DNSRR, ICMP, IP, TCP, UDP, Ether, Raw, rdpcap
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+args = sys.argv[1:]
+OUT = (
+    args[0]
+    if args and args[0] not in ("small", "varied", "bad")
+    else os.path.join(ROOT, "web", "examples")
+)
+ONLY = {a for a in args if a in ("small", "varied", "bad")}
+os.makedirs(OUT, exist_ok=True)
+LO = "127.0.0.1"
+HTTP_PORT, TLS_PORT, DNS_PORT, UDP_PORT, CLOSED = 8080, 4433, 53, 9999, 9
+CAPTURE_FILTER = (
+    f"port {HTTP_PORT} or port {TLS_PORT} or port {DNS_PORT} or port {UDP_PORT} "
+    f"or port {UDP_PORT + 1} or port {CLOSED} or icmp"
+)
+
+
+def want(name):
+    return not ONLY or name in ONLY
+
+
+# ---------------------------------------------------------------- small
+def make_small():
+    shutil.copy(
+        os.path.join(ROOT, "corpus", "synthetic", "tcp_http.pcap"), os.path.join(OUT, "small.pcap")
+    )
+
+
+# ---------------------------------------------------------------- varied
+PAGE = (
+    b"<html><body>"
+    + b"".join(b"<p>line %d of the oxishark demo page</p>\n" % i for i in range(3000))
+    + b"</body></html>"
+)
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"  # keep-alive
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, code, ctype, body):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/":
+            self.reply(200, "text/html", b"<html><body>hello</body></html>")
+        elif self.path == "/big.html":
+            self.reply(200, "text/html", PAGE)
+        elif self.path == "/data.json":
+            self.reply(200, "application/json", json.dumps({"items": list(range(200))}).encode())
+        else:
+            self.reply(404, "text/plain", b"not found\n")
+
+    def do_POST(self):
+        data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.reply(201, "application/json", json.dumps({"received": len(data)}).encode())
+
+
+def dns_server(stop):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind((LO, DNS_PORT))
+    s.settimeout(0.2)
+    while not stop.is_set():
+        try:
+            data, addr = s.recvfrom(512)
+        except TimeoutError:
+            continue
+        q = DNS(data)
+        name = q.qd.qname.decode()
+        common = {"id": q.id, "qr": 1, "rd": 1, "ra": 1, "qd": q.qd}
+        if name.startswith("nosuch"):
+            r = DNS(rcode=3, **common)  # NXDOMAIN
+        elif q.qd.qtype == 28:
+            r = DNS(
+                an=DNSRR(rrname=q.qd.qname, type="AAAA", ttl=300, rdata="2001:db8::7"), **common
+            )
+        else:
+            r = DNS(an=DNSRR(rrname=q.qd.qname, ttl=300, rdata="192.0.2.7"), **common)
+        s.sendto(bytes(r), addr)
+    s.close()
+
+
+def dns_queries():
+    c = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    c.settimeout(2)
+    todo = [
+        ("example.com", "A"),
+        ("example.com", "AAAA"),
+        ("www.example.com", "A"),
+        ("localhost", "A"),
+        ("nosuch.example.com", "A"),
+        ("nosuch-host.example.com", "AAAA"),
+        ("example.com", "A"),
+    ]
+    for i, (name, qt) in enumerate(todo):
+        c.sendto(bytes(DNS(id=0x1000 + i, rd=1, qd=DNSQR(qname=name, qtype=qt))), (LO, DNS_PORT))
+        c.recvfrom(512)
+    c.close()
+
+
+def udp_traffic():
+    srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    srv.bind((LO, UDP_PORT))
+    srv.settimeout(2)
+
+    def echo():
+        for _ in range(5):
+            data, addr = srv.recvfrom(2048)
+            srv.sendto(data.upper(), addr)
+
+    t = threading.Thread(target=echo)
+    t.start()
+    c = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    c.settimeout(2)
+    for n in (5, 50, 300, 1000, 1400):
+        c.sendto(b"udp-payload-" * (n // 12 + 1), (LO, UDP_PORT))
+        c.recvfrom(2048)
+    t.join()
+    srv.close()
+    # nobody listens here: the kernel answers with ICMP port unreachable
+    c.connect((LO, UDP_PORT + 1))
+    c.send(b"anyone there?")
+    time.sleep(0.2)
+    c.close()
+
+
+def tcp_connect_reset():
+    for _ in range(2):  # closed port: SYN -> RST,ACK
+        s = socket.socket()
+        with contextlib.suppress(ConnectionRefusedError):
+            s.connect((LO, CLOSED))
+        s.close()
+    # established connection torn down with RST (SO_LINGER 0)
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind((LO, CLOSED))
+    srv.listen(1)
+    c = socket.create_connection((LO, CLOSED))
+    conn, _ = srv.accept()
+    c.sendall(b"hello, about to be reset\n")
+    conn.recv(100)
+    conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    conn.close()
+    time.sleep(0.2)
+    c.close()
+    srv.close()
+
+
+def icmp_ping():
+    s = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP)
+    s.settimeout(1)
+    for seq in range(1, 6):
+        body = struct.pack("!BBHHH", 8, 0, 0, 0x4F58, seq) + b"oxishark-ping-" + bytes(range(32))
+        csum = 0
+        for i in range(0, len(body), 2):
+            csum += (body[i] << 8) + body[i + 1]
+        csum = ~((csum & 0xFFFF) + (csum >> 16)) & 0xFFFF
+        s.sendto(body[:2] + struct.pack("!H", csum) + body[4:], (LO, 0))
+        time.sleep(0.05)
+    s.close()
+
+
+def curl(*cargs):
+    urls = [a for a in cargs if a.startswith("http")]
+    opts = [a for a in cargs if not a.startswith("http")]
+    # -o is needed per URL, otherwise the body goes to stdout
+    outs = [x for u in urls for x in ("-o", "/dev/null", u)]
+    subprocess.run(["curl", "-s", *opts, *outs], check=False, timeout=30)
+
+
+def http_traffic():
+    base = f"http://127.0.0.1:{HTTP_PORT}"
+    # one connection, several requests (keep-alive)
+    curl(
+        "-H",
+        "Host: example.com",
+        f"{base}/",
+        f"{base}/data.json",
+        f"{base}/big.html",
+        f"{base}/missing.png",
+    )
+    curl("-H", "Host: example.com", f"{base}/nope", "-A", "oxishark-demo/1.0")
+    curl("--data", "name=oxishark&mode=demo", f"{base}/submit")
+    curl(
+        "-H",
+        "Content-Type: application/json",
+        "--data",
+        json.dumps({"k": "v" * 400}),
+        f"{base}/api",
+    )
+    curl("-H", "Connection: close", f"{base}/big.html")
+
+
+def tls_traffic(workdir):
+    key, crt = os.path.join(workdir, "k.pem"), os.path.join(workdir, "c.pem")
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:prime256v1",
+            "-nodes",
+        ]
+        + ["-keyout", key, "-out", crt, "-days", "2", "-subj", "/CN=example.com"],
+        check=True,
+        capture_output=True,
+    )
+    www = os.path.join(workdir, "www")
+    os.makedirs(www)
+    with open(os.path.join(www, "index.html"), "wb") as f:
+        f.write(PAGE[:20000])
+    srv = subprocess.Popen(
+        ["openssl", "s_server", "-accept", f"{LO}:{TLS_PORT}", "-cert", crt, "-key", key, "-WWW"],
+        cwd=www,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    time.sleep(1.0)
+    try:
+        url = f"https://example.com:{TLS_PORT}/index.html"
+        resolve = ["--resolve", f"example.com:{TLS_PORT}:{LO}"]
+        curl("-k", *resolve, url, url)  # TLS 1.3
+        curl("-k", "--tls-max", "1.2", *resolve, url)  # TLS 1.2
+        subprocess.run(
+            [
+                "openssl",
+                "s_client",
+                "-connect",
+                f"{LO}:{TLS_PORT}",
+                "-servername",
+                "example.com",
+                "-quiet",
+            ],
+            input=b"GET /index.html HTTP/1.0\r\n\r\n",
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+    finally:
+        srv.terminate()
+        srv.wait()
+
+
+def make_varied():
+    out = os.path.join(OUT, "varied.pcap")
+    work = tempfile.mkdtemp()
+    stop = threading.Event()
+    http = ThreadingHTTPServer((LO, HTTP_PORT), Handler)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    dns = threading.Thread(target=dns_server, args=(stop,))
+    dns.start()
+    cap = subprocess.Popen(
+        ["dumpcap", "-q", "-i", "lo", "-f", CAPTURE_FILTER, "-P", "-w", out],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    time.sleep(1.5)
+    try:
+        for _ in range(4):
+            for step in (http_traffic, dns_queries, udp_traffic, tcp_connect_reset, icmp_ping):
+                step()
+                time.sleep(0.2)
+        tls_traffic(work)
+        time.sleep(0.7)
+    finally:
+        cap.send_signal(signal.SIGINT)
+        cap.wait(timeout=10)
+        http.shutdown()
+        stop.set()
+        dns.join()
+        shutil.rmtree(work, ignore_errors=True)
+    os.chmod(out, 0o644)
+    print(f"varied.pcap {os.path.getsize(out)} bytes, {len(rdpcap(out))} frames")
+
+
+# ---------------------------------------------------------------- bad
+def make_bad():
+    rng = random.Random(38)
+    m1, m2 = "aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"
+    c, s = "10.0.0.5", "93.184.216.34"
+    fwd, rev = Ether(src=m1, dst=m2) / IP(src=c, dst=s), Ether(src=m2, dst=m1) / IP(src=s, dst=c)
+    req = b"GET /index.html HTTP/1.1\r\nHost: example.com\r\n\r\n"
+    body = b"<html>" + b"x" * 1200 + b"</html>"
+    resp = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body
+    sp, dp = 40001, 80
+    syn = fwd / TCP(sport=sp, dport=dp, flags="S", seq=1000)
+    synack = rev / TCP(sport=dp, dport=sp, flags="SA", seq=5000, ack=1001)
+    ack = fwd / TCP(sport=sp, dport=dp, flags="A", seq=1001, ack=5001)
+    get = fwd / TCP(sport=sp, dport=dp, flags="PA", seq=1001, ack=5001) / Raw(req)
+    seg = [
+        rev
+        / TCP(
+            sport=dp,
+            dport=sp,
+            flags="PA" if i == 2 else "A",
+            seq=5001 + 500 * i,
+            ack=1001 + len(req),
+        )
+        / Raw(resp[500 * i : 500 * (i + 1)])
+        for i in range(3)
+    ]
+    dup_ack = fwd / TCP(sport=sp, dport=dp, flags="A", seq=1001 + len(req), ack=5001)
+    frames = [syn, synack, ack, get, get, get]  # request retransmitted twice
+    frames += [seg[0], seg[2], seg[1], seg[1], seg[0]]  # out of order, then duplicates
+    frames += [dup_ack] * 4
+    frames += [synack, syn]  # late duplicate handshake
+    frames += [fwd / TCP(sport=sp, dport=dp, flags="R", seq=99999, ack=0)]
+    frames += [
+        fwd / TCP(sport=sp, dport=dp, flags="FSRPAUEC", seq=1, ack=1, urgptr=65535, window=0)
+    ]
+    dnsq = (
+        Ether(src=m1, dst=m2)
+        / IP(src=c, dst="10.0.0.1")
+        / UDP(sport=5000, dport=53)
+        / DNS(id=7, rd=1, qd=DNSQR(qname="example.com"))
+    )
+    raw = [bytes(f) for f in frames] + [bytes(dnsq)]
+
+    icmp_err = rev / ICMP(type=3, code=3) / IP(src=c, dst=s) / UDP(sport=1, dport=2)
+    good = [bytes(f) for f in (syn, get, seg[0], dnsq, icmp_err)]
+    bad = []
+    for g in good:  # truncated at every interesting offset
+        for n in (0, 1, 6, 13, 14, 15, 20, 33, 34, 35, 40, 47, 53, 54, 60):
+            if n < len(g):
+                bad.append(g[:n])
+
+    def patch(g, off, val):
+        b = bytearray(g)
+        b[off : off + len(val)] = val
+        return bytes(b)
+
+    ip = 14
+    sb, db = bytes(syn), bytes(dnsq)
+    bad += [
+        patch(sb, ip, b"\x42"),  # IHL 2
+        patch(sb, ip, b"\x4f"),  # IHL 15, header longer than the frame
+        patch(sb, ip, b"\x75"),  # IP version 7
+        patch(sb, ip + 2, b"\xff\xff"),  # total length > frame
+        patch(sb, ip + 2, b"\x00\x05"),  # total length < header
+        patch(sb, ip + 6, b"\x1f\xff"),  # fragment offset at the end
+        patch(sb, ip + 9, b"\xfd"),  # unknown protocol
+        patch(sb, ip + 8, b"\x00"),  # TTL 0
+        patch(sb, ip + 10, b"\xde\xad"),  # bad IP checksum
+        patch(sb, ip + 20 + 12, b"\x00"),  # TCP data offset 0
+        patch(sb, ip + 20 + 12, b"\xf0"),  # TCP data offset 15, options beyond the frame
+        patch(sb, ip + 20 + 16, b"\x00\x00"),  # TCP checksum 0
+        patch(bytes(get), ip + 20 + 20, b"\x07\xff\x00\x00"),  # garbage payload
+        patch(sb, 12, b"\x08\x06"),  # ethertype ARP on an IPv4 payload
+        patch(sb, 12, b"\x86\xdd"),  # ethertype IPv6 on an IPv4 payload
+        patch(sb, 12, b"\x81\x00"),  # VLAN tag cut short
+        patch(db, ip + 20 + 4, b"\x00\x03"),  # UDP length 3
+        patch(db, ip + 20 + 4, b"\xff\xff"),  # UDP length > frame
+        patch(db, ip + 28 + 4, b"\xff" * 8),  # absurd DNS counts
+        patch(db, ip + 28 + 12, b"\xc0\x0c"),  # DNS name = compression pointer to itself
+        patch(db, ip + 28 + 12, b"\x3f" + b"A" * 8),  # DNS label longer than the message
+    ]
+    for g in good:  # a few random byte flips each (seeded)
+        for _ in range(12):
+            b = bytearray(g)
+            for _ in range(rng.randint(1, 4)):
+                b[rng.randrange(len(b))] = rng.randrange(256)
+            bad.append(bytes(b))
+    for n in (1, 2, 5, 14, 60, 200):  # junk frames
+        bad.append(bytes(rng.randrange(256) for _ in range(n)))
+    bad += [b"", bytes(1600)]  # empty and all-zero jumbo frame
+    path = os.path.join(OUT, "bad.pcap")
+    with open(path, "wb") as f:  # classic pcap, Ethernet; the broken frames are just bytes
+        f.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+        for i, x in enumerate(raw + bad):
+            t = 1700000000 + i // 100, (i % 100) * 10000
+            f.write(struct.pack("<IIII", *t, len(x), len(x)) + x)
+    pkts = raw + bad
+    print(f"bad.pcap {os.path.getsize(path)} bytes, {len(pkts)} frames")
+
+
+if want("small"):
+    make_small()
+if want("bad"):
+    make_bad()
+if want("varied"):
+    make_varied()

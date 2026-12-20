@@ -30,7 +30,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: wasm-bindgen-cli
         run: cargo install wasm-bindgen-cli --version =$WASM_BINDGEN_VERSION --locked
-      - run: tools/wasm/build.sh
+      - run: tools/wasm/build.sh # also checks web/examples/*.pcap, which ship inside web/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
