@@ -1,0 +1,43 @@
+//! Shell scripts and their line-oriented field lookup helpers.
+use std::io::{self, Write};
+use std::process::ExitCode;
+
+pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
+    let (cmd, rest) = args.split_first()?;
+    let mut out = io::stdout().lock();
+    match cmd.as_str() {
+        "--completions" => {
+            let script = match rest {
+                [name] if name == "bash" => include_str!("../completions/oxishark.bash"),
+                [name] if name == "zsh" => include_str!("../completions/oxishark.zsh"),
+                [name] if name == "fish" => include_str!("../completions/oxishark.fish"),
+                _ => {
+                    eprintln!("oxishark: --completions expects bash, zsh or fish");
+                    return Some(ExitCode::from(2));
+                }
+            };
+            let _ = out.write_all(script.as_bytes());
+        }
+        "--list-fields" | "--list-output-fields" => {
+            if rest.len() > 1 {
+                eprintln!("oxishark: {cmd} accepts at most one prefix");
+                return Some(ExitCode::from(2));
+            }
+            let prefix = rest.first().map_or("", String::as_str);
+            let mut emit = |name: &str| {
+                if name.starts_with(prefix) {
+                    let _ = writeln!(out, "{name}");
+                }
+            };
+            if cmd == "--list-fields" {
+                oxishark_filter::registry::completions(|name, _, _| emit(name));
+            } else {
+                for name in oxishark_core::table::COLUMNS {
+                    emit(name);
+                }
+            }
+        }
+        _ => return None,
+    }
+    Some(ExitCode::SUCCESS)
+}

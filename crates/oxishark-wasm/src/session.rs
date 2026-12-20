@@ -1,7 +1,7 @@
 //! A parsed capture held in Wasm memory, queried by the page in small steps.
 //!
 //! The capture is pushed in chunks ([`Session::streaming`], [`Session::push`], [`Session::finish`])
-//! and only the captured bytes of each frame are kept, in segments of 64 MiB (no giant
+//! and only the captured bytes of each frame are kept, in segments of 1 MiB (no giant
 //! reallocation, no copy of the file). In the spooled mode ([`Session::spooled`]) even those are
 //! not kept: the page takes the captured bytes after each push ([`Session::take_spool`]), stores
 //! them outside the Wasm heap (OPFS) and hands them back for the frames it wants to scan or draw,
@@ -19,7 +19,7 @@ use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
 
 /// Segment size of the frame arena; a larger frame gets a segment of its own.
-const SEGMENT: usize = if cfg!(test) { 200 } else { 64 * 1024 * 1024 };
+const SEGMENT: usize = if cfg!(test) { 200 } else { 1024 * 1024 };
 
 /// A byte offset or count as a JS number: exact below 2^53, far above any file the page can hold.
 #[allow(clippy::cast_precision_loss)]
@@ -404,7 +404,11 @@ impl Session {
     /// Parses `bytes`; the error is the reader's message.
     fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         let mut s = Self::empty();
-        s.push_chunk(bytes)?;
+        // Wasm already holds the input slice. Bound the additional parser
+        // buffer instead of feeding it another full capture-sized copy.
+        for chunk in bytes.chunks(64 * 1024) {
+            s.push_chunk(chunk)?;
+        }
         s.finish_input()?;
         Ok(s)
     }
@@ -906,6 +910,47 @@ impl Session {
         self.scan_range(start as usize, count as usize)
     }
 
+    /// Present fields of one zero-based frame as [layer, name, values] triples.
+    /// In spooled mode pass its captured bytes from the range given by locate.
+    #[must_use]
+    pub fn details(&self, index: u32, bytes: &[u8]) -> String {
+        let i = index as usize;
+        let frame = if self.store.spool.is_some() {
+            self.store
+                .metas
+                .get(i)
+                .and_then(|m| self.store.frame_in(i, bytes, m.off))
+        } else {
+            self.store.frame(i)
+        };
+        let Some(frame) = frame else {
+            return "[]".into();
+        };
+        let fields = self.store.fields(i, &frame);
+        let mut out = String::from("[");
+        for &name in COLUMNS {
+            let values = oxishark_core::table::field_values(&frame, &fields, name);
+            if values.is_empty() {
+                continue;
+            }
+            if out.len() > 1 {
+                out.push(',');
+            }
+            out.push('[');
+            push_json_str(
+                &mut out,
+                name.split_once('.').map_or(name, |(layer, _)| layer),
+            );
+            out.push(',');
+            push_json_str(&mut out, name);
+            out.push(',');
+            push_json_row(&mut out, &values);
+            out.push(']');
+        }
+        out.push(']');
+        out
+    }
+
     /// JSON array of table rows for the given frame indices (unknown indices are skipped).
     #[must_use]
     pub fn rows(&self, indices: &[u32]) -> String {
@@ -1080,6 +1125,11 @@ mod tests {
                 blob.extend(&stream[off..off + len]);
             }
             assert_eq!(s.rows_from_blob(&ids, &blob), whole.rows_json(&ids));
+            let details = whole.details(5, &[]);
+            assert!(details.contains(r#"["frame","frame.number",["6"]]"#));
+            assert_eq!(s.details(5, &blob), details);
+            assert_eq!(s.details(5, &[]), "[]");
+            assert_eq!(whole.details(u32::MAX, &[]), "[]");
             // Filtered scan in planned runs of at most 150 bytes.
             for text in ["udp.dstport == 53", "udp.dstport == 9"] {
                 s.apply_filter(text);

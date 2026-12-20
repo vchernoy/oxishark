@@ -1,6 +1,6 @@
 //! Streaming JSON and Elasticsearch bulk output for explicit field lists.
 use crate::args::{Occurrence, Options};
-use crate::output::selected;
+use crate::output::{Selector, selected};
 use oxishark_core::{Compat, Fields, Frame};
 use std::io::Write as _;
 
@@ -47,6 +47,7 @@ pub(crate) fn packet(
     fields: &Fields,
     opts: &Options,
     compat: Compat,
+    selectors: &[Selector<'_>],
     printed: bool,
 ) {
     let ek = opts.format.as_deref() == Some("ek");
@@ -69,7 +70,7 @@ pub(crate) fn packet(
         out.extend(b"    \"_score\": null,\n    \"_source\": {\n      \"layers\": {");
     }
     let mut any = false;
-    for (name, values) in selected(fr, fields, opts, compat).flatten() {
+    for (name, values) in selected(fr, fields, selectors).flatten() {
         if values.is_empty() {
             continue;
         }

@@ -1,0 +1,17 @@
+_oxishark() {
+    local -a names
+    case $words[CURRENT-1] in
+        -r|table) _files ;;
+        -e) names=(${(f)"$(oxishark --list-output-fields)"}); compadd -a names ;;
+        -Y)
+            compset -P '*[^a-zA-Z0-9_.]'
+            names=(${(f)"$(oxishark --list-fields)"})
+            compadd -a names ;;
+        -T) compadd fields json ek ;;
+        -E) compadd header=y header=n quote=d quote=s quote=n occurrence=f occurrence=l occurrence=a bom=y bom=n separator= aggregator= ;;
+        -z) compadd conv,ip conv,ipv6 conv,tcp conv,udp endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp ;;
+        --completions) compadd bash zsh fish ;;
+        *) compadd -- -r -Y -T -e -E -c -n -q -z -o -h -v --help --version --reference --index-offset --completions table ;;
+    esac
+}
+compdef _oxishark oxishark

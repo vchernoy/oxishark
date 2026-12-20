@@ -137,8 +137,8 @@ fn direct(ty: FieldType, name: &str, fields: &Fields) -> Vec<Value> {
 
 /// Protocol names usable on their own (`tcp`, `dns`).
 pub const PROTOCOLS: &[&str] = &[
-    "frame", "eth", "arp", "ip", "ipv6", "icmp", "icmpv6", "tcp", "udp", "dns", "mdns", "llmnr",
-    "http", "ssdp",
+    "frame", "eth", "sll", "null", "ppp", "radiotap", "wlan", "arp", "ip", "ipv6", "icmp",
+    "icmpv6", "tcp", "udp", "dns", "mdns", "llmnr", "http", "ssdp",
 ];
 
 /// Which protocol name tshark gives a frame carrying `dns.*` fields: UDP port 53 is `dns`, 5353
@@ -242,6 +242,121 @@ static FIELDS: &[FieldDef] = &[
         name: "eth.type",
         ty: FieldType::Uint(16),
         source: Source::Direct("eth.type"),
+    },
+    FieldDef {
+        name: "sll.pkttype",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("sll.pkttype"),
+    },
+    FieldDef {
+        name: "sll.hatype",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("sll.hatype"),
+    },
+    FieldDef {
+        name: "sll.halen",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("sll.halen"),
+    },
+    FieldDef {
+        name: "sll.ifindex",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("sll.ifindex"),
+    },
+    FieldDef {
+        name: "sll.src.eth",
+        ty: FieldType::Mac,
+        source: Source::Direct("sll.src.eth"),
+    },
+    FieldDef {
+        name: "sll.src.ipv4",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("sll.src.ipv4"),
+    },
+    FieldDef {
+        name: "sll.etype",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("sll.etype"),
+    },
+    FieldDef {
+        name: "sll.ltype",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("sll.ltype"),
+    },
+    FieldDef {
+        name: "null.family",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("null.family"),
+    },
+    FieldDef {
+        name: "null.type",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("null.type"),
+    },
+    FieldDef {
+        name: "ppp.address",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ppp.address"),
+    },
+    FieldDef {
+        name: "ppp.control",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ppp.control"),
+    },
+    FieldDef {
+        name: "ppp.protocol",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ppp.protocol"),
+    },
+    FieldDef {
+        name: "radiotap.version",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("radiotap.version"),
+    },
+    FieldDef {
+        name: "radiotap.length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("radiotap.length"),
+    },
+    FieldDef {
+        name: "radiotap.flags",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("radiotap.flags"),
+    },
+    FieldDef {
+        name: "wlan.fc.type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("wlan.fc.type"),
+    },
+    FieldDef {
+        name: "wlan.fc.subtype",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("wlan.fc.subtype"),
+    },
+    FieldDef {
+        name: "wlan.ra",
+        ty: FieldType::Mac,
+        source: Source::Direct("wlan.ra"),
+    },
+    FieldDef {
+        name: "wlan.ta",
+        ty: FieldType::Mac,
+        source: Source::Direct("wlan.ta"),
+    },
+    FieldDef {
+        name: "wlan.da",
+        ty: FieldType::Mac,
+        source: Source::Direct("wlan.da"),
+    },
+    FieldDef {
+        name: "wlan.sa",
+        ty: FieldType::Mac,
+        source: Source::Direct("wlan.sa"),
+    },
+    FieldDef {
+        name: "wlan.bssid",
+        ty: FieldType::Mac,
+        source: Source::Direct("wlan.bssid"),
     },
     FieldDef {
         name: "arp.opcode",
@@ -447,6 +562,21 @@ static FIELDS: &[FieldDef] = &[
         name: "tcp.analysis.duplicate_ack_frame",
         ty: FieldType::Uint(32),
         source: Source::Direct("tcp.analysis.duplicate_ack_frame"),
+    },
+    FieldDef {
+        name: "tcp.analysis.ack_rtt",
+        ty: FieldType::Time,
+        source: Source::Direct("tcp.analysis.ack_rtt"),
+    },
+    FieldDef {
+        name: "tcp.analysis.initial_rtt",
+        ty: FieldType::Time,
+        source: Source::Direct("tcp.analysis.initial_rtt"),
+    },
+    FieldDef {
+        name: "tcp.analysis.rto",
+        ty: FieldType::Time,
+        source: Source::Direct("tcp.analysis.rto"),
     },
     FieldDef {
         name: "tcp.analysis.rto_frame",
@@ -829,6 +959,25 @@ static FIELDS: &[FieldDef] = &[
         },
     },
 ];
+
+/// Visit each filter completion as (name, type, space-separated operators).
+pub fn completions(mut add: impl FnMut(&'static str, &'static str, &'static str)) {
+    for protocol in PROTOCOLS {
+        add(protocol, "protocol", "");
+    }
+    for field in fields() {
+        let (kind, ops) = match field.ty {
+            FieldType::Uint(_) => ("integer", "== != < <= > >= in &"),
+            FieldType::Bool => ("boolean", "== !="),
+            FieldType::Str => ("string", "== != < <= > >= in contains matches"),
+            FieldType::Mac => ("mac", "== != < <= > >= in contains"),
+            FieldType::Ipv4 => ("ipv4", "== != < <= > >= in"),
+            FieldType::Ipv6 => ("ipv6", "== != < <= > >= in"),
+            FieldType::Time => ("time", "== != < <= > >= in"),
+        };
+        add(field.name, kind, ops);
+    }
+}
 
 #[cfg(test)]
 mod tests {

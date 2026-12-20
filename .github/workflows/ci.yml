@@ -17,8 +17,9 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
-  # Docs-only changes (Markdown files only) cannot affect the build, tests, oracle or web checks, so the
-  # heavy jobs skip their steps. The jobs themselves still run (and pass in seconds), so required
+  # Changes to Markdown files other than README.md and docs/*.md (these feed the HTML docs build
+  # and its link check) cannot affect the build, tests, oracle or web checks, so the heavy jobs
+  # skip their steps. The jobs themselves still run (and pass in seconds), so required
   # check names keep reporting. Anything else, including web/, docs images, workflows, corpus
   # and lockfiles, runs the full CI. Pushes to main always run everything.
   changes:
@@ -39,6 +40,9 @@ jobs:
           code=true
           if [ "$EVENT" = pull_request ]; then
             other=$(git diff --name-only "$BASE...$HEAD" | grep -vE '\.md$' || true)
+            # README.md and docs/*.md feed the HTML docs build and its link check (wasm job).
+            docs=$(git diff --name-only "$BASE...$HEAD" | grep -E '^(README\.md|docs/.*\.md)$' || true)
+            other="$other$docs"
             if [ -z "$other" ]; then code=false; fi
             echo "non-Markdown changes:"; echo "$other"
           fi

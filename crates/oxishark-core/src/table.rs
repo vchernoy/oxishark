@@ -14,6 +14,29 @@ pub const COLUMNS: &[&str] = &[
     "eth.dst",
     "eth.src",
     "eth.type",
+    "sll.pkttype",
+    "sll.hatype",
+    "sll.halen",
+    "sll.ifindex",
+    "sll.src.eth",
+    "sll.src.ipv4",
+    "sll.etype",
+    "sll.ltype",
+    "null.family",
+    "null.type",
+    "ppp.address",
+    "ppp.control",
+    "ppp.protocol",
+    "radiotap.version",
+    "radiotap.length",
+    "radiotap.flags",
+    "wlan.fc.type",
+    "wlan.fc.subtype",
+    "wlan.ra",
+    "wlan.ta",
+    "wlan.da",
+    "wlan.sa",
+    "wlan.bssid",
     "arp.opcode",
     "arp.src.hw_mac",
     "arp.src.proto_ipv4",
@@ -146,21 +169,29 @@ pub fn field_layer_values(
             Vec::new()
         };
     }
+    field_layer_iter(fields, name, layer)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Borrow the dissected values in a single protocol instance. The synthetic
+/// frame number lives on the frame and is handled by the caller.
+pub fn field_layer_iter<'a>(
+    fields: &'a Fields,
+    name: &'a str,
+    layer: usize,
+) -> impl Iterator<Item = &'a str> {
     let proto = name.split('.').next().unwrap_or(name);
     let mut count = 0;
     let mut prev: Option<&str> = None;
-    let mut out = Vec::new();
-    for (n, v) in &fields.0 {
+    fields.0.iter().filter_map(move |(n, v)| {
         let p = n.split('.').next().unwrap_or(n);
         if p == proto && prev != Some(proto) {
             count += 1;
         }
         prev = Some(p);
-        if count == layer && *n == name {
-            out.push(v.clone());
-        }
-    }
-    out
+        (count == layer && *n == name).then_some(v.as_str())
+    })
 }
 
 /// Writes the TSV header row ([`COLUMNS`]).

@@ -7,6 +7,28 @@ While there is no analyzer, the list is a "target map". Field names are tshark n
 PROTOCOLS = {
     "frame": ["frame.len", "frame.cap_len", "frame.time_epoch"],
     "eth": ["eth.dst", "eth.src", "eth.type"],
+    "sll": [
+        "sll.pkttype",
+        "sll.hatype",
+        "sll.halen",
+        "sll.ifindex",
+        "sll.src.eth",
+        "sll.src.ipv4",
+        "sll.etype",
+        "sll.ltype",
+    ],
+    "null": ["null.family", "null.type"],
+    "ppp": ["ppp.address", "ppp.control", "ppp.protocol"],
+    "radiotap": ["radiotap.version", "radiotap.length", "radiotap.flags"],
+    "wlan": [
+        "wlan.fc.type",
+        "wlan.fc.subtype",
+        "wlan.ra",
+        "wlan.ta",
+        "wlan.da",
+        "wlan.sa",
+        "wlan.bssid",
+    ],
     "arp": ["arp.opcode", "arp.src.hw_mac", "arp.src.proto_ipv4", "arp.dst.proto_ipv4"],
     "ip": [
         "ip.version",

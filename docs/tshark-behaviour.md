@@ -262,8 +262,12 @@ the per-conversation cost is in `docs/benchmarks.md`.
 so `Session` works out each TCP frame's conversation fields once when the frame arrives and stores them (an `Annotation`,
 about 100 bytes) next to the frame.
 
-**Not done.** The analysis fields shown as relative times (`tcp.analysis.ack_rtt`, `initial_rtt`, `rto`) cannot be
-used in display filters yet; the other analysis fields can. MPTCP, SCPS and the contiguity fields of 4.6
+Relative times in filters use decimal seconds. With tshark 4.6.10, run
+`tshark -r web/examples/varied.pcap -T fields -e frame.number -Y "tcp.analysis.ack_rtt == 0.000012000"`
+and repeat with `tcp.analysis.initial_rtt == 0.000022000`. The first matches are frames 2 and 3,
+respectively. On `web/examples/bad.pcap`, `tcp.analysis.rto == 0.010000000` matches frame 5.
+
+**Not done.** MPTCP, SCPS and the contiguity fields of 4.6
 (`tcp.analysis.flow`) are not produced.
 
 ## TCP reassembly of HTTP (issue #31, step 3)
@@ -522,3 +526,48 @@ A payload ending at `GET` or `GET ` has an empty URI and no version.
 For `GET /`, the version exists and is empty. Replacing the host in the synthetic
 HTTP request with an embedded tab yields a JSON tab escape, distinct from a literal
 backslash followed by t. The oracle tests this and reports generated response URIs (#64).
+
+## Linux cooked link headers
+
+Run `tshark -r corpus/synthetic/sll2.pcap -T fields -e frame.cap_len -e sll.pkttype -e sll.hatype -e sll.ifindex -e sll.etype -e sll.halen -e sll.src.eth`.
+The last 21 frames contain every prefix of the 20-byte SLL2 header. At 11 bytes
+4.6.10 prints packet type 4, hardware type 1, interface 61 and type 0x0800.
+Versions 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.4 (CI run 50666584437, frame 24) wait for byte 12. The precise transition between 4.6.4 and 4.6.10 is unverified. At 12 bytes all
+five also print the address length. The MAC appears at 18 bytes. On the older
+16-byte SLL header (`sll.pcap`), packet and hardware types appear together at
+4 bytes, address length at 6, the MAC at 12 and the protocol at 16.
+
+A four-byte address is `sll.src.ipv4`, a six-byte address is `sll.src.eth`.
+Protocol 0x0600 still appears as `sll.ltype`, 0x0601 as `sll.etype`.
+These tests cover IP and ARP payloads. Other address bytes, padding, trailers
+and special hardware encapsulations are outside the supported field set.
+
+## BSD null, loopback and PPP
+
+On `corpus/synthetic/null.pcap`, compare `-T fields -e null.family -e null.type -e ip.src -e ipv6.src`
+with the same flags on `loop.pcap`. Both use a four-byte header. For link type 108
+the family is big-endian, even for unknown families. For type 0, tshark recognizes
+both byte orders. Family 2 carries IPv4 and 24, 28 and 30 carry IPv6. The value
+1500 appears as a family, while 1501 appears as `null.type` 0x05dd for type 0.
+A header cut before the fourth byte yields no family or type.
+
+On `corpus/synthetic/ppp.pcap`, use `-T fields -e ppp.address -e ppp.control -e ppp.protocol`.
+The first eight frames exercise IPv4 and IPv6 with all combinations of address/control
+and protocol field compression (RFC 1661). The 0xff address appears on its own at
+one captured byte. The protocol appears only once the entire one- or two-byte field
+is available. Observed on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10.
+
+## Radiotap and IEEE 802.11
+
+For the prefix sweep in `corpus/synthetic/radiotap.pcap`, compare
+`-T fields -e frame.cap_len -e radiotap.version -e radiotap.length -e wlan.fc.type -e wlan.ra -e wlan.ta -e wlan.bssid`.
+The radiotap version and length appear at four bytes. With an eight-byte radiotap
+header, the frame type appears at ten bytes, receiver at 18 and transmitter
+and BSSID at 32 on a normal data frame. The first ten packets exercise all
+four distribution system directions, QoS data and protected frames. The
+four-address case has no BSSID. An ACK has a receiver only, an RTS also
+has a transmitter. The declared length locates the 802.11 frame.
+
+The supported subset includes unprotected data with a zero-OUI SNAP header.
+It does not decode management bodies, aggregated frames or protected payloads.
+Compared with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10.

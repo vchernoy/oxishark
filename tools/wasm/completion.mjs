@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 export async function checkCompletion(page, tsv, matches) {
   const box = page.locator("#filter");
-  const options = () => page.getByRole("option").allTextContents();
+  const options = () => page.locator("#choices").getByRole("option").allTextContents();
   await box.fill("tc");
   assert.equal((await options())[0], "tcp");
   assert.ok((await options()).includes("tcp.port"));
