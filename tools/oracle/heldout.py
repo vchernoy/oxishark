@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import random
 import re
 import secrets
@@ -61,6 +62,8 @@ def differences(names, expected, actual):
             continue
         if left is None or right is None:
             yield i, ["row count"]
+        elif any(len(row.split(b"\t")) != len(names) for row in (left, right)):
+            yield i, ["row width"]
         else:
             yield (
                 i,
@@ -84,25 +87,41 @@ def arguments(names):
     ]
 
 
+def run_cli(cli, names, data, version):
+    return subprocess.run(
+        [cli, *arguments(names)],
+        input=data,
+        env=dict(os.environ, OXISHARK_COMPAT=version),
+        capture_output=True,
+        check=False,
+    )
+
+
 def replay(cli, path):
     names = json.loads((path / "columns.json").read_text())
     expected = (path / "expected.tsv").read_bytes()
-    actual = subprocess.check_output(
-        [cli, *arguments(names)],
-        input=(path / "input.pcap").read_bytes(),
-        env=tshark_table.our_env(),
-    )
-    print(json.dumps(list(differences(names, expected, actual))))
-    return actual != expected
+    profile = path / "tshark-version.txt"
+    if profile.exists():
+        version = profile.read_text().strip()
+    else:
+        # Bundles created before profile recording have only the top-level report.
+        version = os.environ.get("OXISHARK_COMPAT") or tshark_table.version()
+        print(f"Legacy artifact without a recorded profile, using {version}")
+    result = run_cli(cli, names, (path / "input.pcap").read_bytes(), version)
+    if result.returncode:
+        print(f"CLI exit {result.returncode}", result.stderr.decode(errors="replace"))
+    print(json.dumps(list(differences(names, expected, result.stdout))))
+    return result.returncode != 0 or result.stdout != expected
 
 
 def compare(cli, output, seed, loopback):
     known = tshark_table.known_fields()
     names = [n for n in metrics.FIELDS if n in known]
     args = arguments(names)
+    version = tshark_table.version()
     output.mkdir(parents=True, exist_ok=False)
     report = [
-        f"# Held-out run with tshark {tshark_table.version()}, seed {seed}",
+        f"# Held-out run with tshark {version}, seed {seed}",
         "",
         "| Category | Files | Frames | Observed fields supported | Nonempty | Exact rows |",
         "|---|---:|---:|---:|---:|---:|",
@@ -117,26 +136,42 @@ def compare(cli, output, seed, loopback):
         )
         observed = {n.decode() for n in re.findall(rb'<field name="([^"]+)"', xml)} & known
         expected = subprocess.check_output(["tshark", *args], input=data)
-        actual = subprocess.check_output([cli, *args], input=data, env=tshark_table.our_env())
-        equal, cells, same, rows = metrics.counts(expected, actual, len(names))
-        if rows == 0:
-            raise ValueError(f"empty capture: {kind}")
+        dst = output / kind
+        dst.mkdir()
+        source = dst / "input.pcap"
+        source.write_bytes(data)
+        result = run_cli(cli, names, data, version)
+        actual = result.stdout
         coverage = metrics.ratio(len(observed.intersection(names)), len(observed))
-        report.append(
-            f"| {kind} | 1 | {rows} | {coverage} | {metrics.ratio(equal, cells)} | "
-            f"{metrics.ratio(same, rows)} |"
-        )
-        if expected != actual:
-            failures.append(kind)
-            dst = output / kind
-            dst.mkdir()
-            (dst / "input.pcap").write_bytes(data)
-            (dst / "expected.tsv").write_bytes(expected)
-            (dst / "actual.tsv").write_bytes(actual)
-            (dst / "columns.json").write_text(json.dumps(names))
-            (dst / "differences.json").write_text(
-                json.dumps(list(differences(names, expected, actual)))
+        try:
+            if result.returncode:
+                raise ValueError(f"CLI exit {result.returncode}")
+            equal, cells, same, rows = metrics.counts(expected, actual, len(names))
+            if rows == 0:
+                raise ValueError("empty capture")
+        except ValueError as error:
+            report.append(
+                f"| {kind} | 1 | {len(expected.splitlines())} | {coverage} | {error} | failed |"
             )
+        else:
+            report.append(
+                f"| {kind} | 1 | {rows} | {coverage} | {metrics.ratio(equal, cells)} | "
+                f"{metrics.ratio(same, rows)} |"
+            )
+            if expected == actual:
+                source.unlink()
+                dst.rmdir()
+                continue
+        failures.append(kind)
+        (dst / "tshark-version.txt").write_text(version + "\n")
+        (dst / "exit-code.txt").write_text(f"{result.returncode}\n")
+        (dst / "stderr.txt").write_bytes(result.stderr)
+        (dst / "expected.tsv").write_bytes(expected)
+        (dst / "actual.tsv").write_bytes(actual)
+        (dst / "columns.json").write_text(json.dumps(names))
+        (dst / "differences.json").write_text(
+            json.dumps(list(differences(names, expected, actual)))
+        )
     report.extend(["", "Disagreements: " + (", ".join(failures) or "none")])
     (output / "summary.md").write_text("\n".join(report) + "\n")
     (output / "failures.json").write_text(json.dumps(failures))
