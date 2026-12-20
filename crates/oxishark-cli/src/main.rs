@@ -230,11 +230,13 @@ fn run(o: &Options) -> ExitCode {
                 };
                 for (table, f) in &mut tables {
                     table.frame(&fr);
-                    if filter::passes(&fr, f.as_ref(), &dissected) {
+                    if filter::passes(&fr, f.as_ref(), &dissected, o.reference) {
                         table.add(&fr, &dissected);
                     }
                 }
-                if format.is_some() && filter::passes(&fr, display_filter.as_ref(), &dissected) {
+                if format.is_some()
+                    && filter::passes(&fr, display_filter.as_ref(), &dissected, o.reference)
+                {
                     row.clear();
                     if format == Some("fields") {
                         output::push_row(&mut row, &fr, &dissected, o, compat);

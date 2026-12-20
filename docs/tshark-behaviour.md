@@ -461,7 +461,7 @@ dissects them). 4.4.19 is a mix (issue #68): in flags it behaves like 4.6 (`fiel
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully
-dissected frame). What expressions mean was fixed by comparing with `tshark -Y` on the corpora.
+dissected frame; `-Y` runs an optimized evaluator that must give the same answers, `--reference` selects the plain one). What expressions mean was fixed by comparing with `tshark -Y` on the corpora.
 
 - **No field, no match, even for `!=`:** `ip.ttl != 64` is false on a frame without `ip.ttl`; `!=` means "the field
   is present and no value equals". For a field with several values (`ip.addr`, repeats in nested ICMP packets) `==`

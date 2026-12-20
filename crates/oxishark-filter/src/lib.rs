@@ -11,11 +11,14 @@
 //! - [`registry`] lists the filterable fields and reads their values from dissected `Fields`,
 //! - [`eval`] is the *reference* evaluator: dumb, complete, and the definition of correct.
 //!
+//! - [`compiled`](Filter::matches) is the optimized evaluator (issue #35), lowered once from the tree,
 //! - [`partial`] answers a filter from a partial view of a frame (issue #94), or says it cannot.
 //!
 //! Optimized evaluators (issue #35) must agree with the reference on every filter and frame.
 
 pub mod ast;
+pub mod closures;
+mod compiled;
 pub mod error;
 pub mod eval;
 pub mod parser;
@@ -33,6 +36,8 @@ use oxishark_core::Fields;
 #[derive(Debug, Clone)]
 pub struct Filter {
     expr: Expr,
+    node: compiled::Node,
+    fast: std::sync::Arc<closures::Closure>,
 }
 
 impl Filter {
@@ -42,7 +47,14 @@ impl Filter {
     ///
     /// [`FilterError`] describing the first problem found.
     pub fn parse(src: &str) -> Result<Self, FilterError> {
-        parser::parse(src).map(|expr| Self { expr })
+        parser::parse(src).map(|expr| {
+            let node = compiled::Node::lower(&expr);
+            Self {
+                fast: std::sync::Arc::new(closures::Closure::new(&node)),
+                node,
+                expr,
+            }
+        })
     }
 
     /// The syntax tree.
@@ -77,5 +89,27 @@ impl Filter {
     #[must_use]
     pub fn matches_reference(&self, number: u64, fields: &Fields) -> bool {
         eval::eval(&self.expr, &eval::Frame { number, fields })
+    }
+
+    /// Optimized evaluation: the answer of [`Filter::matches_reference`] for every filter and
+    /// frame (held by `tests/differential.rs` and the fuzz target), without allocating and with
+    /// the cheapest tests of every `and` / `or` first. Runs the closure back end, which the
+    /// benchmark in `docs/benchmarks.md` found slightly faster than the `enum` one.
+    #[must_use]
+    pub fn matches(&self, number: u64, fields: &Fields) -> bool {
+        self.fast.matches(number, fields)
+    }
+
+    /// The same evaluation by the `enum` back end (a `match` over the lowered tree). Kept, with
+    /// [`Filter::compile_closure`], to benchmark and cross-check the two designs.
+    #[must_use]
+    pub fn matches_enum(&self, number: u64, fields: &Fields) -> bool {
+        self.node.eval(&compiled::Ctx { number, fields })
+    }
+
+    /// The closure back end as a value of its own (what [`Filter::matches`] runs).
+    #[must_use]
+    pub fn compile_closure(&self) -> closures::Closure {
+        closures::Closure::new(&self.node)
     }
 }
