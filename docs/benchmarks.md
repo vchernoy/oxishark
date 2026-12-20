@@ -160,27 +160,27 @@ tcp.desegment_tcp_streams:FALSE -T fields -e frame.number -e tcp.stream -e tcp.s
 | conversations | file MB | tool | peak RSS MiB | CPU s |
 |---:|---:|---|---:|---:|
 | 1,000 | 490 | tshark | 443.9 | 171.8 |
-| 1,000 | 490 | oxishark, no bound | 12.6 | 1.9 |
-| 1,000 | 490 | oxishark, default bound | 12.6 | 2.0 |
+| 1,000 | 490 | oxishark, no bound | 12.6 | 1.8 |
+| 1,000 | 490 | oxishark, default bound | 12.6 | 1.8 |
 | 100,000 | 342 | tshark | 577.6 | 13.9 |
-| 100,000 | 342 | oxishark, no bound | 66.9 | 2.1 |
-| 100,000 | 342 | oxishark, default bound | 67.0 | 2.0 |
+| 100,000 | 342 | oxishark, no bound | 69.8 | 1.9 |
+| 100,000 | 342 | oxishark, default bound | 69.9 | 1.9 |
 | 200,000 | 42 | tshark | 674.2 | 11.7 |
-| 200,000 | 42 | oxishark, no bound | 131.7 | 2.5 |
-| 200,000 | 42 | oxishark, default bound | 130.3 | 2.0 |
+| 200,000 | 42 | oxishark, no bound | 137.7 | 1.9 |
+| 200,000 | 42 | oxishark, default bound | 136.1 | 1.8 |
 | 600,000 | 42 | tshark | 1156.7 | 14.0 |
-| 600,000 | 42 | oxishark, no bound | 520.1 | 2.2 |
-| 600,000 | 42 | oxishark, default bound | 130.3 | 2.0 |
+| 600,000 | 42 | oxishark, no bound | 543.9 | 2.0 |
+| 600,000 | 42 | oxishark, default bound | 136.1 | 1.8 |
 
-- **Cost per conversation.** `Conv` is 272 bytes (both directions: sequence state, window, the list of segments not
+- **Cost per conversation.** `Conv` is 288 bytes (both directions: sequence state, window, the list of segments not
   yet acknowledged), its hash key 40, plus the table's control bytes and spare slots; each unacknowledged segment is
   24 bytes in a list that doubles as it grows. Measured: about 540 bytes per conversation with three unacknowledged
-  segments (100,000 conversations: 66.9 - 12.6 MiB), about 620 bytes with none (200,000 conversations, handshake only, no bound). tshark needs
+  segments (100,000 conversations: 69.9 - 12.6 MiB), about 620 bytes with none (200,000 conversations, handshake only, no bound). tshark needs
   about 1.9 KiB per conversation here (600,000: 1157 MiB).
-- **The bound.** With no bound memory grows with the number of conversations (520 MiB for 600,000, no file-size
+- **The bound.** With no bound memory grows with the number of conversations (544 MiB for 600,000, no file-size
   dependence otherwise: the 1,000-conversation file is 490 MB and runs in 12.6 MiB, the floor of this harness). With
-  the default bound it stops at about 130 MiB however many conversations there are: past 100,000 the conversations
-  seen longest ago are dropped, a tenth at a time. The 130 MiB peak (against 67 MiB for exactly 100,000) is the hash
+  the default bound it stops at about 136 MiB however many conversations there are: past 100,000 the conversations
+  seen longest ago are dropped, a tenth at a time. The 136 MiB peak (against 70 MiB for exactly 100,000) is the hash
   table doubling once under the churn of insertions and drops; dropping conversations early costs accuracy (a later
   segment of a dropped conversation starts a new one, so its analysis restarts), nothing else. Below the bound the
   output is the same as without it. To trade memory for completeness: `OXISHARK_MAX_FLOWS`, `OXISHARK_MAX_SEGMENTS`
@@ -193,9 +193,37 @@ tcp.desegment_tcp_streams:FALSE -T fields -e frame.number -e tcp.stream -e tcp.s
   record kept for each TCP frame). With a flow field requested on the same file it takes 4.67 s (+48%): all 600,000 TCP
   frames create a conversation, and 100,000 of them are dropped over and over. On captures where flows last longer
   the per-frame cost is lower (the table above runs 600,000 frames in 2.0 s including output).
-- **Web page.** The browser keeps each frame's conversation fields (an `Annotation`, 88 bytes per TCP frame) next to
+- **Web page.** The browser keeps each frame's conversation fields (an `Annotation`, 96 bytes per TCP frame) next to
   the frame, because a single frame cannot be dissected again without the history; the conversation table itself is
   bounded as above.
+
+## TCP reassembly of HTTP (issue #31, step 3)
+
+A message that is not complete yet costs memory: its offsets and frame numbers always, its bytes while the headers or the
+chunks are incomplete (a body with a `Content-Length`, or one that runs to the FIN, is not buffered: the segments are
+counted and the rest is dropped as it passes). Per pending message: one `Pending` (about 200 bytes) plus 8 bytes per
+listed segment (at most 65,536) plus the held bytes (at most 256 KiB). All held bytes over all conversations are limited
+by `OXISHARK_MAX_REASM_BYTES` (default 64 MiB, 0 = no bound); past it the conversations seen longest ago are dropped.
+The worst case is measured by `make bench-mem` (`bench.py flows --http`, captures from `gen_flows.py ... http`: 600,000
+frames over N conversations that are all open at once, each a chunked POST that never ends, so every conversation holds
+all the bytes it receives, up to the 256 KiB cap); both tools get the flow fields of the table above plus
+`tcp.reassembled.length`, `tcp.segment.count`, `http.request.method` and `-o tcp.desegment_tcp_streams:TRUE`. "no bound"
+is `OXISHARK_MAX_FLOWS=0 OXISHARK_MAX_SEGMENTS=0 OXISHARK_MAX_REASM_BYTES=0`.
+
+| conversations | file MB | tool | peak RSS MiB | CPU s |
+|---:|---:|---|---:|---:|
+| 1,000 | 490 | tshark | 923.7 | 41.5 |
+| 1,000 | 490 | oxishark, no bound | 381.3 | 13.4 |
+| 1,000 | 490 | oxishark, default bound | 76.6 | 9.3 |
+| 100,000 | 342 | tshark | 1067.3 | 12.7 |
+| 100,000 | 342 | oxishark, no bound | 564.5 | 3.2 |
+| 100,000 | 342 | oxishark, default bound | 130.7 | 2.6 |
+
+With the bound the held bytes stay at 64 MiB and the whole process under 131 MiB; without it they grow with the capture
+(381 MiB for 1,000 never-ending messages: 450 data segments of 1000 bytes each, kept up to the 256 KiB cap), as in
+tshark (which holds the same bytes and more). Speed is the same as without reassembly when no message is pending
+(`flows` table above, 1.8 s for 600,000 frames); the HTTP worst case above costs 9 to 13 s because the
+held bytes are scanned again when a segment arrives (a chunked body is re-scanned from the last complete chunk).
 
 ## What is still open
 

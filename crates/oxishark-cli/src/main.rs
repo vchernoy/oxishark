@@ -26,7 +26,8 @@ fn compat() -> oxishark_core::Compat {
         .unwrap_or_default()
 }
 
-/// Bounds of the conversation table: `OXISHARK_MAX_FLOWS` and `OXISHARK_MAX_SEGMENTS` override the
+/// Bounds of the conversation table: `OXISHARK_MAX_FLOWS`, `OXISHARK_MAX_SEGMENTS` and
+/// `OXISHARK_MAX_REASM_BYTES` override the
 /// defaults (0 means no bound, which is what tshark does: its memory then grows with the capture).
 fn limits() -> oxishark_core::Limits {
     let get = |name: &str, default: usize| {
@@ -39,6 +40,7 @@ fn limits() -> oxishark_core::Limits {
     oxishark_core::Limits {
         max_flows: get("OXISHARK_MAX_FLOWS", d.max_flows),
         max_segments: get("OXISHARK_MAX_SEGMENTS", d.max_segments),
+        max_reasm_bytes: get("OXISHARK_MAX_REASM_BYTES", d.max_reasm_bytes),
     }
 }
 

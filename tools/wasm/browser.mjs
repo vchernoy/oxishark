@@ -239,7 +239,7 @@ async function checkStorage(browser, base, file) {
   const captured = readFileSync(file).length;
   if (st.mode !== "opfs") fail(`[storage] mode ${st.mode}: ${st.text}`);
   if (files.length !== 1 || files[0].size === 0 || files[0].size > captured) fail("[storage] expected one non-empty spool file no bigger than the capture", files);
-  if (st.index <= 0 || st.index > frames * 160) fail(`[storage] index ${st.index} bytes for ${frames} frames is not compact (at most 48 B per frame plus 88 B per TCP frame expected)`);
+  if (st.index <= 0 || st.index > frames * 160) fail(`[storage] index ${st.index} bytes for ${frames} frames is not compact (at most 48 B per frame plus 96 B per TCP frame expected)`);
   console.log(`[storage] ${frames} frames: spool file ${files[0]?.size} B of ${captured} B, index ${st.index} B in Wasm (${(st.index / frames).toFixed(0)} B/frame)`);
   await sameAsCli(a, "storage/opfs", file, filters);
 

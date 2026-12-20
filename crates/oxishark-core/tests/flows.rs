@@ -303,6 +303,7 @@ fn the_table_stays_within_its_limits() {
     let limits = Limits {
         max_flows: 8,
         max_segments: 50,
+        ..Limits::default()
     };
     let mut flows = Flows::new(Prefs::default(), limits);
     for i in 0..500u16 {
@@ -329,6 +330,7 @@ fn unacked_segments_of_one_flow_are_bounded_too() {
     let limits = Limits {
         max_flows: 100,
         max_segments: 20,
+        ..Limits::default()
     };
     let mut flows = Flows::new(Prefs::default(), limits);
     for i in 0..200u32 {

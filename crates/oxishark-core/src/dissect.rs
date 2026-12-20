@@ -75,6 +75,10 @@ impl Fields {
         self.1
     }
     /// The TCP segment found in this frame, if any.
+    /// An empty list for a dissection of a piece of a payload (the reassembly's).
+    pub(crate) fn scratch(compat: Compat) -> Self {
+        Self(Vec::new(), compat, None, None)
+    }
     pub(crate) fn segment(&self) -> Option<&TcpSeg> {
         self.2.as_deref()
     }
@@ -218,6 +222,14 @@ pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
         // LINKTYPE_IPV6: always the IPv6 dissector, whatever the version nibble says.
         229 => ipv6(frame.data, rem, false, &mut f),
         _ => {}
+    }
+    // The payload's position in the frame, from where its slice lies in memory.
+    if let Some(sg) = f.2.as_deref_mut() {
+        let base = frame.data.as_ptr() as usize;
+        sg.payload_at = sg.payload_at.wrapping_sub(base);
+        if !sg.app || sg.payload_at.saturating_add(sg.payload_len) > frame.data.len() {
+            sg.app = false;
+        }
     }
     f
 }
@@ -980,12 +992,20 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
     if let (Some(src), Some(dst), Some(payload), false) =
         (be16(d, 0), be16(d, 2), d.get(hl..), reset)
     {
-        if [src, dst].iter().any(|p| HTTP_TCP_PORTS.contains(p))
-            || crate::http::heuristic(src, dst, payload)
-        {
-            let cut = reported
-                .and_then(|r| r.checked_sub(hl))
-                .is_some_and(|r| r > payload.len());
+        let cut = reported
+            .and_then(|r| r.checked_sub(hl))
+            .is_some_and(|r| r > payload.len());
+        let candidate = [src, dst].iter().any(|p| HTTP_TCP_PORTS.contains(p))
+            || crate::http::heuristic(src, dst, payload);
+        if let Some(sg) = f.2.as_deref_mut() {
+            // Where the payload is, for the reassembly (which sees it again, through the frame).
+            sg.app = true;
+            sg.http_candidate = candidate;
+            sg.cut = cut;
+            sg.payload_at = payload.as_ptr() as usize;
+            sg.payload_len = payload.len();
+        }
+        if candidate {
             crate::http::dissect(payload, false, cut, f);
         }
         if [src, dst].iter().any(|p| matches!(p, 53 | 5353)) {

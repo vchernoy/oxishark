@@ -33,7 +33,7 @@ def rel(p):
 def cmd_ref():
     os.makedirs(f"{ROOT}/target/oracle/ref", exist_ok=True)
     for f in FILES:
-        cols, rows = tshark_table.run(f)
+        cols, rows = tshark_table.run(f, extra_opts=MODES["reasm"])
         out = f"{ROOT}/target/oracle/ref/{os.path.basename(f)}.tsv"
         tshark_table.write_tsv(out, cols, rows)
         print(f"{rel(f):40} {len(rows):4} frames -> {rel(out)}")
@@ -43,7 +43,7 @@ def cmd_coverage():
     seen = defaultdict(int)  # field -> number of non-empty cells
     files_with = defaultdict(set)
     for f in FILES:
-        cols, rows = tshark_table.run(f)
+        cols, rows = tshark_table.run(f, extra_opts=MODES["reasm"])
         for r in rows:
             for c in cols:
                 if c != KEY and r[c] != "":
@@ -182,7 +182,10 @@ if __name__ == "__main__":
         "--mode",
         choices=sorted(MODES),
         default="stage0",
-        help="tshark preferences for compare: stage0 (all off) or flows (sequence analysis on)",
+        help=(
+            "tshark preferences for compare: stage0 (all off), flows (sequence analysis on)\n"
+            "or reasm (analysis and TCP reassembly on)"
+        ),
     )
     ap.add_argument(
         "--min", type=float, help="agreement threshold, %%; below it the exit code is 1"

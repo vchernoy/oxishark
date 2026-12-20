@@ -163,3 +163,17 @@ gen_edge.generate(OUT, SEED)
 import gen_flows  # noqa: E402
 
 gen_flows.generate(OUT, SEED)
+
+import gen_reasm  # noqa: E402
+
+CORPUS = os.path.dirname(os.path.abspath(OUT))
+# Gated (`corpus/reasm/`): realistic HTTP conversations: one request at a time, no loss.
+gen_reasm.generate(os.path.join(CORPUS, "reasm"), SEED, chaos=0.0, pipeline=[1])
+# Edge corpus (`corpus/reasm_edge/`, known differences, see docs/tshark-behaviour.md): pipelined
+# messages, loss, reordering, repeats, tiny segments. `make oracle` reports it, no gate.
+gen_reasm.generate(
+    os.path.join(CORPUS, "reasm_edge"),
+    SEED,
+    name="reasm_edge",
+    styles=["mss", "random", "small", "headers"],
+)
