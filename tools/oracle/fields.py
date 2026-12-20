@@ -38,6 +38,41 @@ PROTOCOLS = {
         "tcp.options.mss_val",
         "tcp.options.wscale.shift",
         "tcp.options.timestamp.tsval",
+        "tcp.stream",
+        "tcp.seq",
+        "tcp.ack",
+        "tcp.nxtseq",
+    ],
+    # Sequence analysis (empty on both sides unless tcp.analyze_sequence_numbers is TRUE).
+    "tcp_analysis": [
+        "tcp.analysis.flags",
+        "tcp.analysis.reused_ports",
+        "tcp.analysis.retransmission",
+        "tcp.analysis.fast_retransmission",
+        "tcp.analysis.spurious_retransmission",
+        "tcp.analysis.out_of_order",
+        "tcp.analysis.lost_segment",
+        "tcp.analysis.ack_lost_segment",
+        "tcp.analysis.window_update",
+        "tcp.analysis.window_full",
+        "tcp.analysis.keep_alive",
+        "tcp.analysis.keep_alive_ack",
+        "tcp.analysis.zero_window",
+        "tcp.analysis.zero_window_probe",
+        "tcp.analysis.zero_window_probe_ack",
+        "tcp.analysis.duplicate_ack",
+        "tcp.analysis.duplicate_ack_num",
+        "tcp.analysis.duplicate_ack_frame",
+        "tcp.analysis.acks_frame",
+        "tcp.analysis.ack_rtt",
+        "tcp.analysis.initial_rtt",
+        "tcp.analysis.rto",
+        "tcp.analysis.rto_frame",
+        "tcp.analysis.bytes_in_flight",
+        "tcp.analysis.push_bytes_sent",
+        # tshark 4.6 (the oracle leaves them out for older releases)
+        "tcp.analysis.partial_ack",
+        "tcp.analysis.ambiguous_ack",
     ],
     "udp": ["udp.srcport", "udp.dstport", "udp.length", "udp.checksum"],
     "dns": [
@@ -73,3 +108,17 @@ TSHARK_OPTS_STAGE0 = [
     "-o",
     "tcp.relative_sequence_numbers:FALSE",
 ]
+
+# Sequence analysis on (tshark's default), reassembly still off: stream numbers, relative
+# seq/ack and the tcp.analysis.* findings are compared in this mode.
+TSHARK_OPTS_FLOWS = [
+    "-o",
+    "tcp.desegment_tcp_streams:FALSE",
+    "-o",
+    "ip.defragment:FALSE",
+    "-o",
+    "tcp.analyze_sequence_numbers:TRUE",
+    "-o",
+    "tcp.relative_sequence_numbers:TRUE",
+]
+MODES = {"stage0": TSHARK_OPTS_STAGE0, "flows": TSHARK_OPTS_FLOWS}

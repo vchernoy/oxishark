@@ -36,6 +36,9 @@ oracle:
 	python3 tools/oracle/run_all.py selftest
 	python3 tools/oracle/run_all.py compare synthetic --min 100
 	python3 tools/oracle/run_all.py compare loopback --min 100
+	@# Conversation mode: tcp.stream, relative seq/ack, tcp.analysis.* (sequence analysis on, as tshark's defaults).
+	python3 tools/oracle/run_all.py compare synthetic --mode flows --min 100
+	python3 tools/oracle/run_all.py compare loopback --mode flows --min 100
 	@# Flags (-r -T fields -e -E -c -n -q): same arguments to tshark and oxishark, stdout byte for byte.
 	python3 tools/oracle/run_all.py flags synthetic --min 100
 	python3 tools/oracle/run_all.py flags loopback --min 100
@@ -43,6 +46,7 @@ oracle:
 	@# (CI has 4.6.x). oxishark imitates the release it is compared with (OXISHARK_COMPAT, set by the
 	@# oracle from `tshark -v`), so the threshold is the same on both.
 	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py compare generated --min 100; fi
+	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py compare generated --mode flows --min 100; fi
 	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py flags generated --min 100; fi
 	@# Display filters (-Y): the set of frames that pass, tshark -Y vs oxishark -Y (see tools/oracle/filters.py).
 	@# ~230 fixed expressions per corpus, then seeded random ones; cases the dissector gets wrong are

@@ -6,7 +6,7 @@
 //! lives.
 
 use crate::args::Options;
-use oxishark_core::{Compat, Frame, dissect_as};
+use oxishark_core::{Fields, Frame};
 use oxishark_filter::{ErrorKind, Filter};
 use std::process::ExitCode;
 
@@ -31,6 +31,6 @@ pub(crate) fn compile(o: &Options) -> Result<Option<Filter>, ExitCode> {
 }
 
 /// True if `fr` passes `filter` (every frame does without one).
-pub(crate) fn passes(fr: &Frame<'_>, filter: Option<&Filter>, compat: Compat) -> bool {
-    filter.is_none_or(|f| f.matches_reference(fr.number, &dissect_as(fr, compat)))
+pub(crate) fn passes(fr: &Frame<'_>, filter: Option<&Filter>, fields: &Fields) -> bool {
+    filter.is_none_or(|f| f.matches_reference(fr.number, fields))
 }

@@ -7,9 +7,9 @@
 //! interleaved with other messages and cancelled), and fetches only the rows it draws.
 
 use crate::{push_json_row, push_json_str, row_cells};
-use oxishark_core::dissect::dissect;
+use oxishark_core::dissect::{Compat, Fields, dissect_as};
 use oxishark_core::table::COLUMNS;
-use oxishark_core::{ChunkParser, Frame, Poll};
+use oxishark_core::{Annotation, ChunkParser, Flows, Frame, Limits, Poll, Prefs};
 use oxishark_filter::{ErrorKind, Filter};
 use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -28,17 +28,24 @@ struct Meta {
     seg: u32,
     start: u32,
     len: u32,
+    /// Index into `Store::notes` of what the frame's TCP conversation adds, or `NO_NOTE`.
+    note: u32,
 }
+
+const NO_NOTE: u32 = u32::MAX;
 
 /// The frames of a capture: metadata per frame, bytes in a few big segments.
 #[derive(Default)]
 struct Store {
     metas: Vec<Meta>,
     segs: Vec<Vec<u8>>,
+    /// The conversation fields of the TCP frames, worked out once when the frame arrived (the
+    /// conversation state cannot be replayed for a single frame).
+    notes: Vec<Annotation>,
 }
 
 impl Store {
-    fn add(&mut self, fr: &Frame<'_>) {
+    fn add(&mut self, fr: &Frame<'_>, note: Option<Annotation>) {
         let fits = self
             .segs
             .last()
@@ -51,6 +58,10 @@ impl Store {
         if let Some(s) = self.segs.last_mut() {
             s.extend_from_slice(fr.data);
         }
+        let note = note.map_or(NO_NOTE, |a| {
+            self.notes.push(a);
+            u32::try_from(self.notes.len() - 1).unwrap_or(NO_NOTE)
+        });
         self.metas.push(Meta {
             number: fr.number,
             ts_sec: fr.ts_sec,
@@ -60,11 +71,26 @@ impl Store {
             seg: seg as u32,
             start: start as u32,
             len: fr.data.len() as u32,
+            note,
         });
     }
 
     fn len(&self) -> usize {
         self.metas.len()
+    }
+
+    /// The frame's fields: dissected, plus what its conversation adds.
+    fn fields(&self, i: usize) -> Option<(Frame<'_>, Fields)> {
+        let fr = self.frame(i)?;
+        let mut f = dissect_as(&fr, Compat::default());
+        if let Some(a) = self
+            .metas
+            .get(i)
+            .and_then(|m| self.notes.get(m.note as usize))
+        {
+            a.apply(&mut f);
+        }
+        Some((fr, f))
     }
 
     fn frame(&self, i: usize) -> Option<Frame<'_>> {
@@ -92,6 +118,8 @@ pub struct Session {
     parser: Option<ChunkParser>,
     warning: Option<String>,
     filter: Option<Filter>,
+    /// Conversation state while frames come in (see `Store::notes`).
+    flows: Flows,
 }
 
 impl Session {
@@ -102,6 +130,7 @@ impl Session {
             parser: Some(ChunkParser::new()),
             warning: None,
             filter: None,
+            flows: Flows::new(Prefs::default(), Limits::default()),
         }
     }
 
@@ -114,7 +143,9 @@ impl Session {
             match p.poll() {
                 Ok(Poll::Frame) => {
                     if let Some(fr) = p.frame() {
-                        self.store.add(&fr);
+                        let fields = dissect_as(&fr, Compat::default());
+                        let note = self.flows.annotate(&fr, &fields);
+                        self.store.add(&fr, note);
                     }
                 }
                 Ok(Poll::NeedInput | Poll::End) => return Ok(()),
@@ -207,13 +238,13 @@ impl Session {
         let end = start.saturating_add(count).min(self.store.len());
         let mut hits = Vec::new();
         for i in start..end {
-            let Some(fr) = self.store.frame(i) else {
+            let Some((fr, fields)) = self.store.fields(i) else {
                 continue;
             };
             let pass = self
                 .filter
                 .as_ref()
-                .is_none_or(|f| f.matches_reference(fr.number, &dissect(&fr)));
+                .is_none_or(|f| f.matches_reference(fr.number, &fields));
             if pass {
                 hits.push(u32::try_from(i).unwrap_or(u32::MAX));
             }
@@ -225,14 +256,14 @@ impl Session {
         let mut out = String::from("[");
         let mut first = true;
         for &i in indices {
-            let Some(fr) = self.store.frame(i as usize) else {
+            let Some((fr, fields)) = self.store.fields(i as usize) else {
                 continue;
             };
             if !first {
                 out.push(',');
             }
             first = false;
-            push_json_row(&mut out, &row_cells(&fr));
+            push_json_row(&mut out, &row_cells(&fr, &fields));
         }
         out.push(']');
         out

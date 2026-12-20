@@ -2,7 +2,7 @@
 
 use crate::args::{Occurrence, Options, Quote, field_spec};
 use oxishark_core::table::{field_layer_values, field_values};
-use oxishark_core::{Compat, Frame, dissect_as};
+use oxishark_core::{Compat, Fields, Frame};
 
 /// Appends the `-T fields` preamble (BOM, header row) to `out`.
 pub(crate) fn push_preamble(out: &mut Vec<u8>, o: &Options) {
@@ -20,8 +20,13 @@ pub(crate) fn push_preamble(out: &mut Vec<u8>, o: &Options) {
 }
 
 /// Appends the `-T fields` row of one frame to `out`.
-pub(crate) fn push_row(out: &mut Vec<u8>, fr: &Frame<'_>, o: &Options, compat: Compat) {
-    let dissected = dissect_as(fr, compat);
+pub(crate) fn push_row(
+    out: &mut Vec<u8>,
+    fr: &Frame<'_>,
+    dissected: &Fields,
+    o: &Options,
+    compat: Compat,
+) {
     let cells = o.fields.iter().enumerate().map(|(i, name)| {
         // tshark 4.2.2 fills a repeated `-e` only in its last position; earlier ones are blank.
         if o.fields
@@ -37,8 +42,8 @@ pub(crate) fn push_row(out: &mut Vec<u8>, fr: &Frame<'_>, o: &Options, compat: C
             return cell(&[], o, compat);
         }
         let values = match spec.nth {
-            Some(n) => field_layer_values(fr, &dissected, spec.name, n),
-            None => field_values(fr, &dissected, spec.name),
+            Some(n) => field_layer_values(fr, dissected, spec.name, n),
+            None => field_values(fr, dissected, spec.name),
         };
         cell(&values, o, compat)
     });

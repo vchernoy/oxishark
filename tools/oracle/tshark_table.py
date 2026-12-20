@@ -47,10 +47,21 @@ def our_env():
     return env
 
 
+@functools.cache
+def known_fields():
+    """The field names this tshark release has (`tshark -G fields`)."""
+    out = subprocess.run(["tshark", "-G", "fields"], capture_output=True, text=True, check=False)
+    return {ln.split("\t")[2] for ln in out.stdout.split("\n") if ln.startswith("F\t")}
+
+
 def field_list(protocols):
+    """The fields to ask tshark for: all of ours that this tshark release knows (a field added in
+    a later release, such as `tcp.analysis.partial_ack` in 4.6, makes `-e` fail on an older one;
+    for such a release the reference column is empty, as the field does not exist there)."""
+    known = known_fields()
     out = [KEY]
     for p in protocols:
-        out += PROTOCOLS[p]
+        out += [f for f in PROTOCOLS[p] if f in known]
     return out
 
 

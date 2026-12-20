@@ -14,6 +14,9 @@ pub(crate) enum Source {
     FrameNumber,
     /// All values the dissector recorded under this name.
     Direct(&'static str),
+    /// A field that only says "this was found" (tshark's `FT_NONE`, such as the TCP analysis
+    /// flags): one true value per frame that has the field.
+    Present(&'static str),
     /// Values of several dissector fields, in order (`ip.addr` = `ip.src` then `ip.dst`).
     Union(&'static [&'static str]),
     /// `(value of base & mask) >> shift`, one value per value of `base`. A [`FieldType::Bool`]
@@ -47,6 +50,11 @@ impl FieldDef {
         match self.source {
             Source::FrameNumber => vec![Value::Uint(frame_number)],
             Source::Direct(n) => direct(self.ty, n, fields),
+            Source::Present(n) => fields
+                .get_all(n)
+                .next()
+                .map(|_| vec![Value::Bool(true)])
+                .unwrap_or_default(),
             Source::Union(names) => names
                 .iter()
                 .flat_map(|n| direct(self.ty, n, fields))
@@ -390,6 +398,146 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("tcp.urgent_pointer"),
     },
     FieldDef {
+        name: "tcp.stream",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.stream"),
+    },
+    FieldDef {
+        name: "tcp.seq",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.seq"),
+    },
+    FieldDef {
+        name: "tcp.ack",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.ack"),
+    },
+    FieldDef {
+        name: "tcp.nxtseq",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.nxtseq"),
+    },
+    FieldDef {
+        name: "tcp.analysis.acks_frame",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.analysis.acks_frame"),
+    },
+    FieldDef {
+        name: "tcp.analysis.duplicate_ack_num",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.analysis.duplicate_ack_num"),
+    },
+    FieldDef {
+        name: "tcp.analysis.duplicate_ack_frame",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.analysis.duplicate_ack_frame"),
+    },
+    FieldDef {
+        name: "tcp.analysis.rto_frame",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.analysis.rto_frame"),
+    },
+    FieldDef {
+        name: "tcp.analysis.bytes_in_flight",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.analysis.bytes_in_flight"),
+    },
+    FieldDef {
+        name: "tcp.analysis.push_bytes_sent",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.analysis.push_bytes_sent"),
+    },
+    FieldDef {
+        name: "tcp.analysis.flags",
+        ty: FieldType::Bool,
+        source: Source::Present("tcp.analysis.flags"),
+    },
+    FieldDef {
+        name: "tcp.analysis.reused_ports",
+        ty: FieldType::Bool,
+        source: Source::Present("tcp.analysis.reused_ports"),
+    },
+    FieldDef {
+        name: "tcp.analysis.retransmission",
+        ty: FieldType::Bool,
+        source: Source::Present("tcp.analysis.retransmission"),
+    },
+    FieldDef {
+        name: "tcp.analysis.fast_retransmission",
+        ty: FieldType::Bool,
+        source: Source::Present("tcp.analysis.fast_retransmission"),
+    },
+    FieldDef {
+        name: "tcp.analysis.spurious_retransmission",
+        ty: FieldType::Bool,
+        source: Source::Present("tcp.analysis.spurious_retransmission"),
+    },
+    FieldDef {
+        name: "tcp.analysis.out_of_order",
+        ty: FieldType::Bool,
+        source: Source::Present("tcp.analysis.out_of_order"),
+    },
+    FieldDef {
+        name: "tcp.analysis.lost_segment",
+        ty: FieldType::Bool,
+        source: Source::Present("tcp.analysis.lost_segment"),
+    },
+    FieldDef {
+        name: "tcp.analysis.ack_lost_segment",
+        ty: FieldType::Bool,
+        source: Source::Present("tcp.analysis.ack_lost_segment"),
+    },
+    FieldDef {
+        name: "tcp.analysis.window_update",
+        ty: FieldType::Bool,
+        source: Source::Present("tcp.analysis.window_update"),
+    },
+    FieldDef {
+        name: "tcp.analysis.window_full",
+        ty: FieldType::Bool,
+        source: Source::Present("tcp.analysis.window_full"),
+    },
+    FieldDef {
+        name: "tcp.analysis.keep_alive",
+        ty: FieldType::Bool,
+        source: Source::Present("tcp.analysis.keep_alive"),
+    },
+    FieldDef {
+        name: "tcp.analysis.keep_alive_ack",
+        ty: FieldType::Bool,
+        source: Source::Present("tcp.analysis.keep_alive_ack"),
+    },
+    FieldDef {
+        name: "tcp.analysis.zero_window",
+        ty: FieldType::Bool,
+        source: Source::Present("tcp.analysis.zero_window"),
+    },
+    FieldDef {
+        name: "tcp.analysis.zero_window_probe",
+        ty: FieldType::Bool,
+        source: Source::Present("tcp.analysis.zero_window_probe"),
+    },
+    FieldDef {
+        name: "tcp.analysis.zero_window_probe_ack",
+        ty: FieldType::Bool,
+        source: Source::Present("tcp.analysis.zero_window_probe_ack"),
+    },
+    FieldDef {
+        name: "tcp.analysis.duplicate_ack",
+        ty: FieldType::Bool,
+        source: Source::Present("tcp.analysis.duplicate_ack"),
+    },
+    FieldDef {
+        name: "tcp.analysis.partial_ack",
+        ty: FieldType::Bool,
+        source: Source::Present("tcp.analysis.partial_ack"),
+    },
+    FieldDef {
+        name: "tcp.analysis.ambiguous_ack",
+        ty: FieldType::Bool,
+        source: Source::Present("tcp.analysis.ambiguous_ack"),
+    },
+    FieldDef {
         name: "tcp.len",
         ty: FieldType::Uint(32),
         source: Source::Direct("tcp.len"),
@@ -660,7 +808,7 @@ mod tests {
             );
             let names: Vec<&str> = match f.source {
                 Source::FrameNumber => vec![],
-                Source::Direct(n) | Source::Bits(n, _, _) => vec![n],
+                Source::Direct(n) | Source::Present(n) | Source::Bits(n, _, _) => vec![n],
                 Source::DnsBits { .. } => vec!["dns.flags"],
                 Source::Union(l) => l.to_vec(),
             };
