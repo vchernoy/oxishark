@@ -5,6 +5,8 @@
 //! messages and exit codes (1 for bad arguments). Options tshark knows but we do not implement
 //! exit with 2 so scripts can tell "wrong" from "not yet supported".
 
+use oxishark_core::Compat;
+
 /// What to put around each printed value (`-E quote=`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Quote {
@@ -259,12 +261,48 @@ fn apply(opts: &mut Options, c: char, arg: &str) -> Result<(), CliError> {
     Ok(())
 }
 
+/// What one `-e` argument asks for.
+pub(crate) struct FieldSpec<'a> {
+    /// The field; empty for a blank column.
+    pub(crate) name: &'a str,
+    /// `field#N` (4.6): only the values in the Nth protocol layer, counting from 1.
+    pub(crate) nth: Option<usize>,
+}
+
+/// Reads an `-e` argument. 4.2.2 takes it literally; 4.6 ignores spaces around the name, accepts
+/// an empty one (a blank column) and the `name#N` form.
+pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
+    let known = |name: &str| oxishark_core::table::is_supported_field(name);
+    if compat == Compat::V42 {
+        return known(raw).then_some(FieldSpec {
+            name: raw,
+            nth: None,
+        });
+    }
+    let text = raw.trim();
+    if text.is_empty() {
+        return Some(FieldSpec {
+            name: "",
+            nth: None,
+        });
+    }
+    let (name, nth) = match text.rsplit_once('#') {
+        Some((name, n)) => {
+            let ok = !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+            let n = n.parse::<i32>().ok().filter(|_| ok)?;
+            (name.trim(), Some(usize::try_from(n).ok()?))
+        }
+        None => (text, None),
+    };
+    known(name).then_some(FieldSpec { name, nth })
+}
+
 /// Parses everything after the program name.
 ///
 /// # Errors
 ///
 /// A [`CliError`] with tshark's exit code and (where we know it) its message.
-pub(crate) fn parse(args: &[String]) -> Result<Command, CliError> {
+pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError> {
     let mut opts = Options::default();
     let mut it = args.iter();
     while let Some(a) = it.next().map(String::as_str) {
@@ -314,12 +352,12 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, CliError> {
             }
         }
     }
-    check(&opts)?;
+    check(&opts, compat)?;
     Ok(Command::Run(opts))
 }
 
 /// Cross-option validation, in the order tshark reports it.
-fn check(o: &Options) -> Result<(), CliError> {
+fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     let fmt = o.format.as_deref();
     let wants_fields = matches!(fmt, Some("fields" | "ek" | "json" | "pdml"));
     if !o.fields.is_empty() && !wants_fields {
@@ -336,7 +374,7 @@ fn check(o: &Options) -> Result<(), CliError> {
         .fields
         .iter()
         .map(String::as_str)
-        .filter(|f| !oxishark_core::table::is_supported_field(f))
+        .filter(|f| field_spec(f, compat).is_none())
         .collect();
     if !invalid.is_empty() && fmt == Some("fields") {
         return Err(bad(format!(
@@ -371,7 +409,10 @@ mod tests {
     use super::*;
 
     fn p(a: &[&str]) -> Result<Command, CliError> {
-        parse(&a.iter().map(ToString::to_string).collect::<Vec<_>>())
+        parse(
+            &a.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            Compat::V42,
+        )
     }
 
     fn run(a: &[&str]) -> Options {
