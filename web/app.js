@@ -8,6 +8,8 @@ const status = (msg, err = false) => {
 
 let worker;
 let columns = [];
+// One tab-joined string per frame (the cells never contain a tab): far smaller than an array of
+// cells per row when the capture has millions of frames.
 let rows = [];
 let shown = [];
 let page = 0;
@@ -22,7 +24,7 @@ function render() {
   const body = table.createTBody();
   for (const r of part) {
     const tr = body.insertRow();
-    for (const cell of r) tr.insertCell().textContent = cell;
+    for (const cell of r.split("\t")) tr.insertCell().textContent = cell;
   }
   $("pager").hidden = false;
   $("range").textContent = shown.length
@@ -33,27 +35,29 @@ function render() {
 
 function applyFilter() {
   const q = $("filter").value.toLowerCase();
-  shown = q ? rows.filter((r) => r.some((c) => c.toLowerCase().includes(q))) : rows;
+  shown = q ? rows.filter((r) => r.toLowerCase().includes(q)) : rows;
   page = 0;
   render();
 }
 
 function onMessage({ data }) {
-  if (data.type === "progress") {
-    status(`reading ${(data.done / 2 ** 20).toFixed(0)} / ${(data.total / 2 ** 20).toFixed(0)} MiB`);
-  } else if (data.type === "parsing") {
-    status("parsing...");
+  if (data.type === "columns") {
+    columns = data.columns;
+    rows = [];
+    $("filter").disabled = true;
+  } else if (data.type === "rows") {
+    // Rows arrive in batches while the file is read; the table is drawn at the end.
+    for (const line of data.tsv.split("\n")) if (line) rows.push(line);
+  } else if (data.type === "progress") {
+    status(`reading ${(data.done / 2 ** 20).toFixed(0)} / ${(data.total / 2 ** 20).toFixed(0)} MiB, ` +
+      `${data.frames.toLocaleString()} frames`);
   } else if (data.type === "error") {
     status(`error: ${data.message}`, true);
-  } else if (data.type === "result") {
-    const res = JSON.parse(data.json);
-    if (!res.ok) { status(`error: ${res.error}`, true); return; }
-    columns = res.columns;
-    rows = res.rows;
+  } else if (data.type === "done") {
     $("filter").disabled = false;
     $("filter").value = "";
     applyFilter();
-    status(`${rows.length} frames parsed in ${data.ms.toFixed(0)} ms` + (res.warning ? `; warning: ${res.warning}` : ""));
+    status(`${rows.length} frames parsed in ${data.ms.toFixed(0)} ms` + (data.warning ? `; warning: ${data.warning}` : ""));
   }
 }
 
