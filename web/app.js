@@ -178,6 +178,7 @@ function draw() {
     const tr = document.createElement("div");
     tr.className = i % 2 ? "r odd" : "r";
     tr.dataset.row = String(i);
+    if (i === selected) tr.classList.add("selected");
     columns.forEach((_, c) => {
       const td = document.createElement("div");
       td.className = "c";
@@ -213,7 +214,85 @@ function gotRows({ indices, json }) {
   scheduleDraw();
 }
 
+// Keep focus on the viewport. Virtual rows are replaced during scrolling.
+let selected = -1;
+let detailsId = 0;
+let types = new Map();
+
+function clearDetails() {
+  selected = -1;
+  detailsId++;
+  $("details").hidden = true;
+  $("fields").replaceChildren();
+  $("rows").querySelector(".selected")?.classList.remove("selected");
+}
+
+function selectRow(index) {
+  if (!worker || index < 0 || index >= rowCount()) return;
+  selected = index;
+  $("details").hidden = false;
+  $("fields").replaceChildren();
+  $("details-title").textContent = "Frame " + (frameAt(index) + 1);
+  const viewport = $("viewport");
+  viewport.focus({ preventScroll: true });
+  const g = geometry();
+  const available = Math.max(1, Math.floor(viewport.clientHeight / ROW_H));
+  if (index < g.first || index >= g.first + available) {
+    const first = Math.max(0, index - Math.floor(available / 2));
+    viewport.scrollTop = g.spacerH === MAX_SPACER
+      ? first * (g.spacerH - viewport.clientHeight) / Math.max(1, g.count - g.visible + 1)
+      : first * ROW_H;
+  }
+  lastKey = "";
+  scheduleDraw();
+  worker.postMessage({ type: "details", id: ++detailsId, index: frameAt(index) });
+}
+
+function renderDetails(data) {
+  if (data.id !== detailsId) return;
+  const groups = new Map();
+  for (const [layer, name, values] of JSON.parse(data.json)) {
+    if (!groups.has(layer)) {
+      const group = document.createElement("details");
+      group.open = true;
+      group.append(Object.assign(document.createElement("summary"), { textContent: layer.toUpperCase() }));
+      $("fields").append(group);
+      groups.set(layer, group);
+    }
+    for (const value of values) {
+      const line = document.createElement("div");
+      const button = document.createElement("button");
+      button.textContent = name;
+      const literal = types.get(name) === "string" ? JSON.stringify(value) : value;
+      const expression = name + " == " + literal;
+      button.title = "Filter on " + expression;
+      button.addEventListener("click", () => insertFilter(expression));
+      line.append(button, Object.assign(document.createElement("code"), { textContent: value }));
+      groups.get(layer).append(line);
+    }
+  }
+  $("details").scrollTop = 0;
+}
+
+$("rows").addEventListener("click", event => {
+  const row = event.target.closest(".r");
+  if (row) selectRow(Number(row.dataset.row));
+});
+$("viewport").addEventListener("keydown", event => {
+  if (event.key === "Enter") selectRow(selected < 0 ? geometry().first : selected);
+  else if (selected >= 0 && event.key === "ArrowDown") selectRow(selected + 1);
+  else if (selected >= 0 && event.key === "ArrowUp") selectRow(selected - 1);
+  else if (event.key === "Escape") clearDetails();
+  else return;
+  event.preventDefault();
+});
+$("hide-details").addEventListener("click", () => {
+  clearDetails();
+  $("viewport").focus();
+});
+
 function resetView() {
+  clearDetails();
   view.all = true;
   view.n = 0;
   scanId = 0;
@@ -225,6 +304,7 @@ function resetView() {
 function gotScan(m) {
   if (m.id < scanId) return; // a cancelled scan's leftover
   if (m.id > scanId) {
+    clearDetails();
     scanId = m.id;
     lastKey = ""; // A new filter may match different frames with the same count.
     view.all = m.all;
@@ -269,6 +349,7 @@ function onMessage({ data }) {
     inflight.clear();
     resetView();
     setColumns(data.columns);
+    types = new Map(data.fields.map(([name, type]) => [name, type]));
     completion.reset(data.fields, data.columns);
     $("filter").disabled = false;
     $("filter").value = "";
@@ -281,6 +362,8 @@ function onMessage({ data }) {
       (data.storage.stored && data.storage.keepRequested && !data.storage.restored ? "; kept for your next visit" : "") +
       (note ? `; NOT kept for your next visit: ${note}` : ""), Boolean(note));
     scheduleDraw();
+  } else if (data.type === "details") {
+    renderDetails(data);
   } else if (data.type === "scan") {
     gotScan(data);
   } else if (data.type === "filter-error") {

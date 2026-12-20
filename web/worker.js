@@ -423,6 +423,15 @@ self.onmessage = async ({ data }) => {
       self.postMessage({ type: "closed" });
     }
     else if (data.type === "filter") await filter(data.id, data.text);
+    else if (data.type === "details" && session) {
+      let bytes = new Uint8Array();
+      if (mode === "opfs") {
+        const [off, len] = session.locate(Uint32Array.of(data.index));
+        readSpool(off, len);
+        bytes = readBuf.subarray(0, len);
+      }
+      self.postMessage({ type: "details", id: data.id, json: session.details(data.index, bytes) });
+    }
     else if (data.type === "rows" && session) {
       self.postMessage({ type: "rows", id: data.id, indices: data.indices, json: rowsOf(data.indices) });
     }

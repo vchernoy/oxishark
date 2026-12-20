@@ -90,8 +90,14 @@
 <main>
   <div id="grid">
     <div id="head"><div id="headrow"></div></div>
-    <div id="viewport" tabindex="0"><div id="spacer"><div id="rows"></div></div></div>
+    <div id="viewport" aria-label="Packets. Press Enter for details." tabindex="0"><div id="spacer"><div id="rows"></div></div></div>
   </div>
+  <aside id="details" aria-labelledby="details-title" hidden>
+    <button id="hide-details">Close details</button>
+    <strong id="details-title" aria-live="polite"></strong>
+    <p>Click a field to filter. Use ↑ and ↓ in the table to change frames.</p>
+    <div id="fields"></div>
+  </aside>
 </main>
 <footer>
   Same fields as <code>oxishark table</code> / <code>tshark -T fields</code>; the filter is the Wireshark display filter language

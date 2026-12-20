@@ -449,6 +449,21 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("tcp.analysis.duplicate_ack_frame"),
     },
     FieldDef {
+        name: "tcp.analysis.ack_rtt",
+        ty: FieldType::Time,
+        source: Source::Direct("tcp.analysis.ack_rtt"),
+    },
+    FieldDef {
+        name: "tcp.analysis.initial_rtt",
+        ty: FieldType::Time,
+        source: Source::Direct("tcp.analysis.initial_rtt"),
+    },
+    FieldDef {
+        name: "tcp.analysis.rto",
+        ty: FieldType::Time,
+        source: Source::Direct("tcp.analysis.rto"),
+    },
+    FieldDef {
         name: "tcp.analysis.rto_frame",
         ty: FieldType::Uint(32),
         source: Source::Direct("tcp.analysis.rto_frame"),

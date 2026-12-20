@@ -262,8 +262,12 @@ the per-conversation cost is in `docs/benchmarks.md`.
 so `Session` works out each TCP frame's conversation fields once when the frame arrives and stores them (an `Annotation`,
 about 100 bytes) next to the frame.
 
-**Not done.** The analysis fields shown as relative times (`tcp.analysis.ack_rtt`, `initial_rtt`, `rto`) cannot be
-used in display filters yet; the other analysis fields can. MPTCP, SCPS and the contiguity fields of 4.6
+Relative times in filters use decimal seconds. With tshark 4.6.10, run
+`tshark -r web/examples/varied.pcap -T fields -e frame.number -Y "tcp.analysis.ack_rtt == 0.000012000"`
+and repeat with `tcp.analysis.initial_rtt == 0.000022000`. The first matches are frames 2 and 3,
+respectively. On `web/examples/bad.pcap`, `tcp.analysis.rto == 0.010000000` matches frame 5.
+
+**Not done.** MPTCP, SCPS and the contiguity fields of 4.6
 (`tcp.analysis.flow`) are not produced.
 
 ## TCP reassembly of HTTP (issue #31, step 3)

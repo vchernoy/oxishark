@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { patchWorker } from "./patch-worker.mjs";
 import { serve } from "./serve.mjs";
 import { checkCompletion } from "./completion.mjs";
+import { checkDetails } from "./details.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const require = createRequire(import.meta.url);
@@ -567,6 +568,7 @@ try {
       await page.click(c.button);
       await page.waitForSelector("#rows .TCP");
     }
+    if (examples) await checkDetails(page, cli, c.file, tsv, setFilter);
     await checkTable(page, c, tsv);
     await checkFilters(page, c, tsv);
     if (c.name === "small") await checkCompletion(page, tsv, expr => cliMatches(c.file, expr));
