@@ -154,6 +154,12 @@ fn table(path: &str, prefs: oxishark_core::Prefs) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// One `-z` statistic being computed.
+enum Stat {
+    Table(oxishark_core::stats::Table),
+    Io(oxishark_core::iostat::IoStat),
+}
+
 fn cli_reader(path: &str) -> Result<CaptureReader<Box<dyn Read>>, ExitCode> {
     match open_capture(path) {
         Ok(r) => Ok(r),
@@ -195,9 +201,27 @@ fn run(o: &Options) -> ExitCode {
     };
     let mut tables = Vec::with_capacity(o.stats.len());
     for spec in &o.stats {
-        match filter::compile_stat(spec) {
-            Ok(f) => tables.push((oxishark_core::stats::Table::new(spec.clone()), f)),
-            Err(code) => return code,
+        match spec {
+            args::StatArg::Table(spec) => match filter::compile_stat(spec) {
+                Ok(f) => tables.push((
+                    Stat::Table(oxishark_core::stats::Table::new(spec.clone())),
+                    vec![f],
+                )),
+                Err(code) => return code,
+            },
+            args::StatArg::Io(spec) => {
+                let mut fs = Vec::with_capacity(spec.columns.len());
+                for c in &spec.columns {
+                    match filter::compile_stat_text(c) {
+                        Ok(f) => fs.push(f),
+                        Err(code) => return code,
+                    }
+                }
+                tables.push((
+                    Stat::Io(oxishark_core::iostat::IoStat::new(spec.clone())),
+                    fs,
+                ));
+            }
         }
     }
     let compat = compat();
@@ -210,6 +234,7 @@ fn run(o: &Options) -> ExitCode {
     let limit = o.count.map_or(u64::MAX, u64::from);
     let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
     let mut row = Vec::new();
+    let mut matched: Vec<bool> = Vec::new();
     let mut result = Sink::Ok;
     if format == Some("fields") {
         output::push_preamble(&mut row, o);
@@ -228,10 +253,23 @@ fn run(o: &Options) -> ExitCode {
                 } else {
                     oxishark_core::dissect::dissect_as(&fr, compat)
                 };
-                for (table, f) in &mut tables {
-                    table.frame(&fr);
-                    if filter::passes(&fr, f.as_ref(), &dissected) {
-                        table.add(&fr, &dissected);
+                for (stat, fs) in &mut tables {
+                    match stat {
+                        Stat::Table(table) => {
+                            table.frame(&fr);
+                            if filter::passes(&fr, fs.first().and_then(Option::as_ref), &dissected)
+                            {
+                                table.add(&fr, &dissected);
+                            }
+                        }
+                        Stat::Io(io) => {
+                            matched.clear();
+                            matched.extend(
+                                fs.iter()
+                                    .map(|f| filter::passes(&fr, f.as_ref(), &dissected)),
+                            );
+                            io.add(&fr, &matched);
+                        }
                     }
                 }
                 if format.is_some() && filter::passes(&fr, display_filter.as_ref(), &dissected) {
@@ -271,8 +309,12 @@ fn run(o: &Options) -> ExitCode {
         }
     }
     // Statistics are printed when the capture is done, last registered first (as tshark does).
-    for (table, _) in tables.iter().rev() {
-        if let Sink::Failed(code) = sink(out.write_all(table.render(compat).as_bytes())) {
+    for (stat, _) in tables.iter().rev() {
+        let text = match stat {
+            Stat::Table(t) => t.render(compat),
+            Stat::Io(t) => t.render(compat),
+        };
+        if let Sink::Failed(code) = sink(out.write_all(text.as_bytes())) {
             return code;
         }
     }
