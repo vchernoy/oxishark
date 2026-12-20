@@ -372,8 +372,27 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
   - a `101` response with an `Upgrade` header (the last one of the message, name in any case, no space before the colon, non-empty value):
     `h2c` goes to HTTP/2, `websocket` to WebSocket, any other value to nothing. A `101` without it, or another code with it, changes nothing.
   The segment that carries the preface or the `101` itself keeps its own fields.
-- **Differences, each with an issue**: port 9955 (AllJoyn) claims a `POST` #97; port 8080 and
-  header-only segments after three binary bytes, reassembly on #98. Port 443 (TLS) is not owned in our table: DNS on 53/5353 against 443 is
+- **HART-IP on TCP port 5094 takes binary segments from HTTP** (found with the oracle, identical on 4.2.2, 4.4.19, 4.6.4 and 4.6.10; #98).
+  Only the effect on HTTP is modelled, not the HART-IP fields. The port counts when no lower port of the segment is HTTP's, DNS's or another
+  dissector's (80 with 5094: HTTP first; 8080 or a free port with 5094: HART-IP first, and what it does not take goes on to HTTP). A message has an
+  8-byte header: version, message type, message id, status, sequence (2 bytes), and the length, a big-endian number at bytes 6 and 7 that
+  counts the header. A segment (the start of a direction, or what follows the end of a message) starts a message when its second byte is 0 to 3
+  or 15 and its third is 0 to 3 (the first and the rest do not matter), with reassembly on at 3 bytes, with it off only at 8. A segment that HART-IP
+  takes has no `http.*` fields and does not bind the conversation. Then:
+  - **The length**: the segments that follow take part until the message has its length in bytes, and HTTP sees nothing of them. A segment that
+    ends the message and has bytes after it is taken as a whole; what is after the end must itself start a message (as above) or it is dropped; a
+    message that follows one in the same segment is not looked at again. A length from 1 to 7 ends the message at once and drops the rest of the
+    segment. A length of 0 takes every later segment of the direction with reassembly on, and nothing more with it off.
+  - **A header cut short** (reassembly on): fewer than 8 bytes at the end of a segment wait for the next segment, which is joined to them; if the
+    joined header does not start a message (second and third byte as above) the whole next segment is dropped. With reassembly off these bytes are
+    dropped.
+  - The case of #98: a request on port 8080, then three bytes `00 01 02`, then a segment of header lines only (`Host: a`): with reassembly on the
+    headers are joined to the three bytes, the joined header gets a huge length, and HTTP never sees them; with reassembly off three bytes are not a
+    message and the headers are HTTP.
+  Not modelled: the HART-IP fields themselves and `tcp.reassembled.length` and the other reassembly fields tshark shows on the segment that completes
+  a message; and what is left of a segment after the end of a message that does not start another one, which tshark hands on to HTTP as if it were a
+  segment of its own (with reassembly on, a rest that begins with printable text is held back and joined to the next segment there).
+- **Differences, each with an issue**: port 443 (TLS) is not owned in our table: DNS on 53/5353 against 443 is
   read as DNS where tshark gives it to TLS (#90).
 
 ## Statistics: `-z conv,*` and `-z endpoints,*` (issue #27)

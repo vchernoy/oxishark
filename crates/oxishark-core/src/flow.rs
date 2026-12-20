@@ -239,6 +239,9 @@ pub struct TcpSeg {
     /// messages; `mdns` for 5353.
     pub(crate) dns: bool,
     pub(crate) mdns: bool,
+    /// Port 5094 is reached before any port that decides the segment (see `http::hart_reached`),
+    /// so the HART-IP dissector looks at the payload first.
+    pub(crate) hart: crate::http::Hart,
     /// The HTTP in the payload handed the conversation to another protocol (HTTP/2 or an
     /// upgrade the HTTP dissector does not follow).
     pub(crate) http_switch: bool,
@@ -333,6 +336,8 @@ struct Dir {
     reasm: Option<Box<crate::reasm::Pending>>,
     /// DNS over TCP in this direction (see [`DnsTcp`]).
     dns: Option<Box<DnsTcp>>,
+    /// What HART-IP is reading in this direction (see `hart::feed`).
+    hart: Option<Box<crate::hart::State>>,
 }
 
 impl Dir {
@@ -361,6 +366,7 @@ impl Dir {
             prev_push: false,
             reasm: None,
             dns: None,
+            hart: None,
         }
     }
 }
@@ -934,6 +940,18 @@ impl Conv {
         desegment: bool,
         ann: &mut Annotation,
     ) {
+        if let Some(payload) = payload.filter(|_| match seg.hart {
+            crate::http::Hart::No => false,
+            crate::http::Hart::Always => true,
+            crate::http::Hart::UntilBound => !self.http_bound,
+        }) {
+            // A segment HART-IP takes never reaches HTTP: no fields, no binding, no reassembly.
+            let (fwd, _) = self.pair(dir);
+            if crate::hart::feed(&mut fwd.hart, payload, desegment) {
+                ann.strip_http |= seg.http_candidate;
+                return;
+            }
+        }
         let upgraded = self.http_upgraded;
         if upgraded {
             ann.strip_http = true;

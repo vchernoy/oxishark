@@ -21,7 +21,7 @@ STREAMS = 500
 # Ports of dissectors that are not implemented here. Dissectors that reassemble on their own
 # (SMTP, IMAP, POP, SMB, SIP, X11, TLS on 443 ...) are left out: with TCP reassembly on, what
 # they join is theirs, not a detection question.
-OWNED = [22, 53, 80, 123, 1900, 5353, 5355, 8080, 9000, 111, 389, 502]
+OWNED = [22, 53, 80, 123, 1900, 5353, 5355, 8080, 9000, 111, 389, 502, 5094]
 
 
 def _text(rnd, n):

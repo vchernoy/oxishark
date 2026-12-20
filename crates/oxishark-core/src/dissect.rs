@@ -1693,12 +1693,14 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
             .is_some_and(|r| r > payload.len());
         let owner = crate::http::tcp_owner(src, dst, payload, f.compat());
         let candidate = owner == crate::http::Owner::Http;
+        let hart = crate::http::hart_reached(src, dst, f.compat());
         if let Some(sg) = f.2.as_deref_mut() {
             // Where the payload is, for the reassembly (which sees it again, through the frame).
             sg.app = true;
             sg.http_candidate = candidate;
             sg.dns = owner == crate::http::Owner::Dns;
             sg.mdns = [src, dst].contains(&5353);
+            sg.hart = hart;
             sg.cut = cut;
             sg.payload_at = payload.as_ptr() as usize;
             sg.payload_len = payload.len();
