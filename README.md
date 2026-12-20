@@ -82,7 +82,7 @@ from `tshark -v`), so the agreement is the same on both versions:
 | `corpus/generated` (random, including truncated and corrupted ones, ICMP errors with an embedded packet, DNS, HTTP, raw IP, edge cases `edge_seed1..2`) | 24645 | **100%** | **100%** | **100%** |
 | `corpus/detect` (generated, flow fields: HTTP and DNS on ports tshark owns, on free ports by heuristics, in bound conversations, HTTP/2 and `101` upgrades; `make corpus`) | about 2400 | 100% | gated in CI | 100% |
 | flags `-r -T fields -e -E -c -n -q` (`make oracle`, `flags`) on the same sets, output compared byte for byte | about 4100 runs | 100% | 100% | 100% |
-| statistics `-z conv,ip\|ipv6\|tcp\|udp` and `-z endpoints,*` (`make oracle`, `stats`; each table byte for byte; [`docs/tshark-behaviour.md`](docs/tshark-behaviour.md)) | 624 tables on `synthetic`, `loopback`, `generated`, `reasm`, `reasm_edge` | 100% | not checked | 99.4% (4 tables, one frame, [#101](../../issues/101)) |
+| statistics `-z conv,ip\|ipv6\|tcp\|udp` and `-z endpoints,*` (`make oracle`, `stats`; each table byte for byte; [`docs/tshark-behaviour.md`](docs/tshark-behaviour.md)) | 696 runs on `synthetic`, `loopback`, `generated`, `reasm`, `reasm_edge` | 100% | not checked | 100% |
 | display filters `-Y` (`make oracle`, `filters.py`): the set of passing frames, ~230 fixed and seeded random expressions | see `docs/tshark-behaviour.md` | 100% (dissection differences are tracked as issues) | 100% | not checked |
 
 Before this work, `generated` was at 99.99% (4.2.2) and 99.94% (4.6.10), and the report showed IPv6 at 99.8% (on the current corpora it was already
