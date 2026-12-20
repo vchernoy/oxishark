@@ -4,6 +4,7 @@
 
 #![allow(clippy::expect_used)]
 
+use oxishark_core::iostat::{IoSpec, IoStat};
 use oxishark_core::stats::{Spec, Table};
 use oxishark_core::{Compat, Flows, Limits, Prefs, read_capture};
 use std::path::Path;
@@ -87,4 +88,41 @@ fn source_routes_must_be_fully_captured_even_with_an_invalid_pointer() {
             }
         }
     }
+}
+
+/// `io,stat` with only the default column (the filter columns need the filter engine, which the
+/// oracle covers), in the order tshark prints several statistics: the last one given first.
+fn render_io(args: &[&str], compat: Compat) -> String {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/loopback/http_keepalive.pcap");
+    let bytes = std::fs::read(path).expect("corpus file");
+    let cap = read_capture(&bytes).expect("capture");
+    let mut stats: Vec<IoStat> = args
+        .iter()
+        .map(|a| IoStat::new(IoSpec::parse(a, compat).expect("io,stat").expect("valid")))
+        .collect();
+    for fr in &cap.frames {
+        for s in &mut stats {
+            s.add(fr, &[true], true);
+        }
+    }
+    stats.iter().rev().map(|s| s.render(compat)).collect()
+}
+
+#[test]
+fn tshark_4_2_io_stat_text() {
+    let want = include_str!("golden/iostat_keepalive_4.2.txt");
+    assert_eq!(
+        render_io(&["io,stat,0.0005", "io,stat,0"], Compat::V42),
+        want
+    );
+}
+
+#[test]
+fn tshark_4_6_io_stat_text() {
+    let want = include_str!("golden/iostat_keepalive_4.6.txt");
+    assert_eq!(
+        render_io(&["io,stat,1", "io,stat,0.0005"], Compat::V46),
+        want
+    );
 }

@@ -467,6 +467,30 @@ Open: a complete CIPSO option (kind 134) with malformed content gives no tap on 
 - The tables keep one row per conversation, as tshark does; memory grows with the number of conversations (about 100
   bytes each), not with the capture.
 
+## Statistics: `-z io,stat,<interval>[,<filter>...]` (issue #27)
+
+All of this was found by running tshark 4.2.2 and 4.6.10 on random timelines, intervals and columns
+(`tools/oracle/stats.py` compares the real corpora; the layout rules come from a random search that
+compares `tshark -z io,stat,...` with oxishark byte for byte).
+
+- **Interval.** Read like `strtod`, taken as microseconds rounded half up. An interval below 5e-7 (but not 0) or too large is an error
+  (rc 1; rc 10 on 4.2.2). 0, a negative one or NaN: the whole capture is one row. So is an interval of at least the capture's duration.
+- **Rows.** `ceil(duration / interval)` rows. A frame goes to row `time / interval` counted from the first frame; one that falls
+  on the last boundary (or beyond) is not counted at all (`io,stat,0` counts everything). The *current* row only moves forward: a
+  frame stamped before it (a capture out of time order) is counted in the current row. The duration is the largest relative time.
+- **Frames.** Every frame of the capture counts, whatever `-Y` says (tshark ignores it), `-c` limits it. A column is `Frames and bytes`,
+  with an empty filter or a display filter; the bytes are `frame.len`. Commas split the columns (4.6 keeps `{a,b}` together).
+- **Layout.** The table is drawn between `=` lines whose width follows the widest of: the interval label, the
+  columns (`Frames` at least 6 wide, `Bytes` at least 5, wider with the counts), and the longest filter text (wrapped
+  at width - 11). The interval label has as many decimals as the interval (4.6 keeps written decimals such as `1.0`).
+  4.2.2 prints `Duration: 2.     0` for whole-second intervals (`%d.%6d`), 4.6 `2.000000`; 4.2.2 labels the columns
+  `Col 1:`, 4.6 `Col  1:`; text rounding is half down in 4.2.2 and half up for the duration in 4.6. The full set of rules
+  is in `crates/oxishark-core/src/iostat.rs`. A whole-capture table narrower than 34 is drawn 35 wide (34 stays).
+- **Frames the tap never sees.** An ICMP/ICMPv6 error whose quoted packet was cut by the snap length is missing from
+  `io,stat` (not from `conv,*`): see `quote_cut_short` in `dissect.rs` and issue #176 for the part of the rule that is not known.
+- Not done: `COUNT/SUM/MIN/MAX/AVG/LOAD(field)` columns, integer intervals written with a dot on 4.2.2 (`1.0`, `1.` print
+  `1.000000` there), durations of 100000 s and more with fractional intervals.
+
 ## Corpus limitations
 
 The hand-made corpus: 20 files, plus random sets (`gen_random.py`) and edge cases (`gen_edge.py`, part of it committed as
