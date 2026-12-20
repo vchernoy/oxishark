@@ -229,12 +229,13 @@ fn parse_e(opts: &mut Options, s: &str) -> Result<(), CliError> {
 
 /// Preferences for the reassembly steps that are not implemented: only `FALSE` is accepted (and
 /// changes nothing), because that is what the dissector always does.
-const OFF_PREFS: &[&str] = &["tcp.desegment_tcp_streams", "ip.defragment"];
+const OFF_PREFS: &[&str] = &["ip.defragment"];
 
 /// Preferences that can be switched either way.
 const SEQ_PREFS: &[&str] = &[
     "tcp.analyze_sequence_numbers",
     "tcp.relative_sequence_numbers",
+    "tcp.desegment_tcp_streams",
 ];
 
 /// Applies one `-o name:value` to `prefs`.
@@ -259,6 +260,7 @@ pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<(), CliError> {
     match name {
         "tcp.analyze_sequence_numbers" => prefs.analyze = value,
         "tcp.relative_sequence_numbers" => prefs.relative = value,
+        "tcp.desegment_tcp_streams" => prefs.desegment = value,
         _ if OFF_PREFS.contains(&name) && !value => {}
         _ => return Err(unknown()),
     }

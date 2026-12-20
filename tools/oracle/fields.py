@@ -74,6 +74,13 @@ PROTOCOLS = {
         "tcp.analysis.partial_ack",
         "tcp.analysis.ambiguous_ack",
     ],
+    # TCP reassembly (only with tcp.desegment_tcp_streams, see MODES["reasm"])
+    "tcp_reasm": [
+        "tcp.reassembled.length",
+        "tcp.segment.count",
+        "tcp.segment",
+        "tcp.segments",
+    ],
     "udp": ["udp.srcport", "udp.dstport", "udp.length", "udp.checksum"],
     "dns": [
         "dns.id",
@@ -121,4 +128,15 @@ TSHARK_OPTS_FLOWS = [
     "-o",
     "tcp.relative_sequence_numbers:TRUE",
 ]
-MODES = {"stage0": TSHARK_OPTS_STAGE0, "flows": TSHARK_OPTS_FLOWS}
+# Reassembly on (tshark's default): the frame that completes an HTTP message carries it.
+TSHARK_OPTS_REASM = [
+    "-o",
+    "tcp.desegment_tcp_streams:TRUE",
+    "-o",
+    "ip.defragment:FALSE",
+    "-o",
+    "tcp.analyze_sequence_numbers:TRUE",
+    "-o",
+    "tcp.relative_sequence_numbers:TRUE",
+]
+MODES = {"stage0": TSHARK_OPTS_STAGE0, "flows": TSHARK_OPTS_FLOWS, "reasm": TSHARK_OPTS_REASM}

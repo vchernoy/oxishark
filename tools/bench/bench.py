@@ -168,49 +168,71 @@ def mem(cs, repeats):
 # Conversation-heavy captures (issue #31): the sequence analysis on, as tshark's defaults, and the
 # fields it feeds. tshark keeps every conversation for the whole run; oxishark bounds its table.
 FLOW_FIELDS = ["frame.number", "tcp.stream", "tcp.seq", "tcp.ack", "tcp.analysis.flags"]
-FLOW_OPTS = [
-    "-o",
-    "tcp.analyze_sequence_numbers:TRUE",
-    "-o",
-    "tcp.relative_sequence_numbers:TRUE",
-    "-o",
-    "tcp.desegment_tcp_streams:FALSE",
-]
-FLOW_ARGS = [*FLOW_OPTS, "-r", "-", "-T", "fields", *[a for f in FLOW_FIELDS for a in ("-e", f)]]
-FLOW_TOOLS = {
-    "tshark": ["tshark", *FLOW_ARGS],
-    "oxishark, no bound": [
-        "env",
-        "OXISHARK_MAX_FLOWS=0",
-        "OXISHARK_MAX_SEGMENTS=0",
-        OURS,
-        *FLOW_ARGS,
-    ],
-    "oxishark, default bound": [OURS, *FLOW_ARGS],
-}
+# With TCP reassembly on (`flows --http`): the same plus the fields it adds.
+REASM_FIELDS = [*FLOW_FIELDS, "tcp.reassembled.length", "tcp.segment.count", "http.request.method"]
 
 
-def flow_capture(frames, flows):
-    path = f"{DATA}/flows_{frames}_{flows}.pcap"
+def flow_tools(fields, desegment):
+    args = [
+        "-o",
+        "tcp.analyze_sequence_numbers:TRUE",
+        "-o",
+        "tcp.relative_sequence_numbers:TRUE",
+        "-o",
+        f"tcp.desegment_tcp_streams:{'TRUE' if desegment else 'FALSE'}",
+        "-r",
+        "-",
+        "-T",
+        "fields",
+        *[a for f in fields for a in ("-e", f)],
+    ]
+    return {
+        "tshark": ["tshark", *args],
+        "oxishark, no bound": [
+            "env",
+            "OXISHARK_MAX_FLOWS=0",
+            "OXISHARK_MAX_SEGMENTS=0",
+            "OXISHARK_MAX_REASM_BYTES=0",
+            OURS,
+            *args,
+        ],
+        "oxishark, default bound": [OURS, *args],
+    }
+
+
+FLOW_TOOLS = flow_tools(FLOW_FIELDS, False)
+REASM_TOOLS = flow_tools(REASM_FIELDS, True)
+
+
+def flow_capture(frames, flows, http=False):
+    path = f"{DATA}/flows_{frames}_{flows}{'_http' if http else ''}.pcap"
     if not os.path.exists(path):
         os.makedirs(DATA, exist_ok=True)
         print(f"generating {path} ...", file=sys.stderr)
         subprocess.run(
-            [sys.executable, f"{ROOT}/tools/bench/gen_flows.py", path, str(frames), str(flows)],
+            [
+                sys.executable,
+                f"{ROOT}/tools/bench/gen_flows.py",
+                path,
+                str(frames),
+                str(flows),
+                *(["http"] if http else []),
+            ],
             check=True,
         )
     return path
 
 
-def flows(frames, flow_counts, repeats):
+def flows(frames, flow_counts, repeats, http=False):
     """Peak memory and time as the number of concurrent conversations grows."""
     print("| frames | conversations | file MB | tool | peak RSS MiB (median) | CPU s | wall s |")
     print("|---:|---:|---:|---|---:|---:|---:|")
     for n in flow_counts:
-        path = flow_capture(frames, n)
+        path = flow_capture(frames, n, http)
+        tools = REASM_TOOLS if http else FLOW_TOOLS
         mb = os.path.getsize(path) / 1e6
-        for tool in FLOW_TOOLS:
-            rs = [run_once(tool, path, "devnull", FLOW_TOOLS) for _ in range(repeats)]
+        for tool in tools:
+            rs = [run_once(tool, path, "devnull", tools) for _ in range(repeats)]
             rss = statistics.median(r[2] for r in rs) / 1024
             cpu = statistics.median(r[1] for r in rs)
             wall = statistics.median(r[0] for r in rs)
@@ -227,6 +249,11 @@ def main():
     ap.add_argument(
         "--flows", default="1000,100000,200000,600000", help="conversation counts, flows mode"
     )
+    ap.add_argument(
+        "--http",
+        action="store_true",
+        help="flows mode: every conversation is an endless chunked HTTP message, reassembly on",
+    )
     ap.add_argument("--sizes", default=",".join(map(str, DEFAULT_SIZES)))
     ap.add_argument("--repeats", type=int, default=5)
     ap.add_argument(
@@ -237,7 +264,7 @@ def main():
         sys.exit("build first: cargo build --release")
     print("\n".join(machine()) + "\n")
     if a.mode == "flows":
-        flows(a.frames, [int(n) for n in a.flows.split(",")], max(2, min(a.repeats, 3)))
+        flows(a.frames, [int(n) for n in a.flows.split(",")], max(2, min(a.repeats, 3)), a.http)
         return
     sizes = [int(s) for s in a.sizes.split(",")]
     (speed if a.mode == "speed" else mem)(cases(sizes, a.mawi), a.repeats)

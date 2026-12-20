@@ -94,6 +94,8 @@ pub struct Prefs {
     /// `tcp.relative_sequence_numbers`: show sequence numbers relative to the first seen
     /// (only in effect together with `analyze`).
     pub relative: bool,
+    /// `tcp.desegment_tcp_streams`: reassemble HTTP messages that span TCP segments.
+    pub desegment: bool,
 }
 
 impl Default for Prefs {
@@ -102,6 +104,7 @@ impl Default for Prefs {
         Self {
             analyze: true,
             relative: true,
+            desegment: true,
         }
     }
 }
@@ -113,6 +116,9 @@ pub struct Limits {
     pub max_flows: usize,
     /// The most unacknowledged segments kept over all conversations.
     pub max_segments: usize,
+    /// The most bytes the reassembly holds over all conversations (what a message in the making
+    /// keeps: header bytes, segment list, fields).
+    pub max_reasm_bytes: usize,
 }
 
 impl Default for Limits {
@@ -120,6 +126,7 @@ impl Default for Limits {
         Self {
             max_flows: 100_000,
             max_segments: 2_000_000,
+            max_reasm_bytes: 64 << 20,
         }
     }
 }
@@ -184,6 +191,15 @@ pub struct TcpSeg {
     pub(crate) in_error: bool,
     /// A SACK option was reached while reading the options.
     pub(crate) sack_option: bool,
+    /// The payload was handed to the application protocols (no RST, options sane).
+    pub(crate) app: bool,
+    /// The payload looks like HTTP to tshark (a port it owns, or its heuristic).
+    pub(crate) http_candidate: bool,
+    /// The capture ends before the end of the payload (snaplen).
+    pub(crate) cut: bool,
+    /// Where the payload lies: while dissecting its address, afterwards its offset in the frame.
+    pub(crate) payload_at: usize,
+    pub(crate) payload_len: usize,
 }
 
 impl TcpSeg {
@@ -255,6 +271,8 @@ struct Dir {
     sack: Vec<(u32, u32)>,
     push_bytes_sent: u32,
     push_set_last: bool,
+    /// The HTTP message being reassembled in this direction.
+    reasm: Option<Box<crate::reasm::Pending>>,
 }
 
 impl Dir {
@@ -281,6 +299,7 @@ impl Dir {
             sack: Vec::new(),
             push_bytes_sent: 0,
             push_set_last: false,
+            reasm: None,
         }
     }
 }
@@ -298,6 +317,10 @@ struct Conv {
     stream: u32,
     dirs: [Dir; 2],
     completeness: u8,
+    /// The HTTP requests not answered yet (which were HEAD ones).
+    heads: crate::reasm::Heads,
+    /// tshark's heuristic took the conversation for HTTP: every segment of it goes to HTTP.
+    http_bound: bool,
     ts_first_rtt: Ns,
     ts_mru_syn: Ns,
     /// The frame that last touched the conversation (for eviction).
@@ -368,7 +391,7 @@ struct Ta {
 
 /// The fields a conversation adds to a TCP frame. Small and `Copy`, so a viewer can keep one per
 /// frame and apply it whenever the frame is dissected again.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Annotation {
     analyze: bool,
     show_seq: bool,
@@ -383,6 +406,19 @@ pub struct Annotation {
     drop_payload: bool,
     ta: TaOut,
     initial_rtt: Ns,
+    /// The segment took part in an HTTP message that spans segments: the HTTP fields of its own
+    /// bytes are replaced by the ones of the messages that end in it.
+    strip_http: bool,
+    reasm: Option<Box<ReasmNote>>,
+}
+
+/// What the reassembly adds to the frame that ends a message.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ReasmNote {
+    /// `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments`.
+    tcp: Vec<(&'static str, String)>,
+    /// The HTTP fields of the finished messages.
+    http: Vec<(&'static str, String)>,
 }
 
 /// The part of [`Ta`] that is shown.
@@ -426,12 +462,24 @@ impl Annotation {
         if self.analyze && self.show_analysis && self.ta.exists {
             self.analysis_fields(&mut out);
         }
+        if let Some(r) = &self.reasm {
+            out.extend(r.tcp.iter().cloned());
+        }
         // Right after the TCP fields: where the dissector said they end.
         let at = f.segment().map_or(f.0.len(), |s| s.at).min(f.0.len());
         if self.drop_payload {
             f.0.truncate(at);
+        } else if self.strip_http {
+            let mut i = 0;
+            f.0.retain(|(name, _)| {
+                i += 1;
+                i <= at || !name.starts_with("http.")
+            });
         }
         f.0.splice(at..at, out);
+        if let Some(r) = self.reasm.as_ref().filter(|_| !self.drop_payload) {
+            f.0.extend(r.http.iter().cloned());
+        }
     }
 
     fn analysis_fields(&self, out: &mut Vec<(&'static str, String)>) {
@@ -541,6 +589,8 @@ impl Annotation {
 pub fn depends_on_flows(name: &str) -> bool {
     matches!(name, "tcp.stream" | "tcp.seq" | "tcp.ack" | "tcp.nxtseq")
         || name.starts_with("tcp.analysis.")
+        || name.starts_with("tcp.reassembled.")
+        || name.starts_with("tcp.segment")
         || name.starts_with("http.")
         || name.starts_with("dns.")
 }
@@ -555,6 +605,8 @@ pub struct Flows {
     streams: u32,
     /// Unacknowledged segments held over all conversations.
     segments: usize,
+    /// Bytes held by the reassembly over all conversations.
+    reasm_bytes: usize,
     /// Conversations dropped to stay within [`Limits`].
     evicted: u64,
 }
@@ -569,6 +621,7 @@ impl Flows {
             map: HashMap::default(),
             streams: 0,
             segments: 0,
+            reasm_bytes: 0,
             evicted: 0,
         }
     }
@@ -597,6 +650,12 @@ impl Flows {
         self.segments
     }
 
+    /// Bytes held now for messages that are not complete yet, over all conversations.
+    #[must_use]
+    pub fn reasm_bytes(&self) -> usize {
+        self.reasm_bytes
+    }
+
     /// Conversations dropped so far to stay within the limits.
     #[must_use]
     pub fn evicted(&self) -> u64 {
@@ -607,6 +666,7 @@ impl Flows {
     fn enforce_limits(&mut self) {
         while self.map.len() > self.limits.max_flows.max(1)
             || self.segments > self.limits.max_segments
+            || self.reasm_bytes > self.limits.max_reasm_bytes
         {
             let mut seen: Vec<u32> = self.map.values().map(|c| c.last_frame).collect();
             let drop = (seen.len() / 10).max(1);
@@ -616,15 +676,18 @@ impl Flows {
             };
             let mut gone = 0usize;
             let mut released = 0usize;
+            let mut released_reasm = 0usize;
             self.map.retain(|_, c| {
                 let keep = c.last_frame > cut || gone >= drop;
                 if !keep {
                     gone += 1;
                     released += c.dirs.iter().map(|d| d.segs.len()).sum::<usize>();
+                    released_reasm += c.reasm_size();
                 }
                 keep
             });
             self.segments = self.segments.saturating_sub(released);
+            self.reasm_bytes = self.reasm_bytes.saturating_sub(released_reasm);
             self.evicted += gone as u64;
             if gone == 0 {
                 break;
@@ -636,7 +699,12 @@ impl Flows {
     /// conversation adds to it; `None` when the frame has no TCP segment with a conversation.
     pub fn annotate(&mut self, fr: &Frame<'_>, f: &Fields) -> Option<Annotation> {
         let seg = f.segment()?;
-        Some(self.process(fr.number, fr.ts_sec, fr.ts_nsec, seg))
+        let payload = seg
+            .payload_at
+            .checked_add(seg.payload_len)
+            .filter(|_| seg.app && !seg.cut && !seg.in_error)
+            .and_then(|end| fr.data.get(seg.payload_at..end));
+        Some(self.process(fr.number, fr.ts_sec, fr.ts_nsec, seg, payload))
     }
 
     /// Dissects `fr` like [`dissect_as`] and adds the conversation fields.
@@ -648,7 +716,14 @@ impl Flows {
         f
     }
 
-    fn process(&mut self, frame_no: u64, secs: u64, nanos: u32, seg: &TcpSeg) -> Annotation {
+    fn process(
+        &mut self,
+        frame_no: u64,
+        secs: u64,
+        nanos: u32,
+        seg: &TcpSeg,
+        payload: Option<&[u8]>,
+    ) -> Annotation {
         let frame = u32::try_from(frame_no).unwrap_or(u32::MAX);
         let ts = i64::try_from(secs)
             .unwrap_or(i64::MAX / 2_000_000_000)
@@ -703,11 +778,14 @@ impl Flows {
             }
         }
         let mut before = conv.dirs.iter().map(|d| d.segs.len()).sum::<usize>();
+        let mut before_reasm = conv.reasm_size();
         if start_new {
             // The old conversation (and its unacknowledged segments) is replaced.
             *conv = Conv::new(next_stream(), seg.compat);
             self.segments = self.segments.saturating_sub(before);
+            self.reasm_bytes = self.reasm_bytes.saturating_sub(before_reasm);
             before = 0;
+            before_reasm = 0;
             ta = Some(Ta {
                 flags: flag::REUSED_PORTS,
                 ..Ta::default()
@@ -715,10 +793,39 @@ impl Flows {
             fresh = true;
         }
         conv.last_frame = frame;
-        let ann = conv.segment(seg, dir, frame, ts, prefs, ta, fresh);
+        let mut ann = conv.segment(seg, dir, frame, ts, prefs, ta, fresh);
+        if let Some(payload) = payload.filter(|_| prefs.desegment) {
+            let input = crate::reasm::Input {
+                frame,
+                seq: seg.seq,
+                fin: flags & FIN != 0,
+                payload,
+                candidate: seg.http_candidate || conv.http_bound,
+                flagged: ann.drop_payload,
+            };
+            let mut heads = conv.heads;
+            let (fwd, _) = conv.pair(dir);
+            let o = crate::reasm::feed(&mut fwd.reasm, &input, seg.compat, &mut heads);
+            conv.heads = heads;
+            conv.http_bound |= seg.http_candidate;
+            if o.touched {
+                ann.strip_http = true;
+                if !o.tcp.is_empty() || !o.http.is_empty() {
+                    ann.reasm = Some(Box::new(ReasmNote {
+                        tcp: o.tcp,
+                        http: o.http,
+                    }));
+                }
+            }
+        }
         let after = conv.dirs.iter().map(|d| d.segs.len()).sum::<usize>();
+        let after_reasm = conv.reasm_size();
         self.segments = (self.segments + after).saturating_sub(before);
-        if self.map.len() > self.limits.max_flows || self.segments > self.limits.max_segments {
+        self.reasm_bytes = (self.reasm_bytes + after_reasm).saturating_sub(before_reasm);
+        if self.map.len() > self.limits.max_flows
+            || self.segments > self.limits.max_segments
+            || self.reasm_bytes > self.limits.max_reasm_bytes
+        {
             self.enforce_limits();
         }
         ann
@@ -731,10 +838,21 @@ impl Conv {
             stream,
             dirs: [Dir::new(compat), Dir::new(compat)],
             completeness: 0,
+            heads: crate::reasm::Heads::default(),
+            http_bound: false,
             ts_first_rtt: 0,
             ts_mru_syn: 0,
             last_frame: 0,
         }
+    }
+
+    /// Bytes the reassembly holds for this conversation.
+    fn reasm_size(&self) -> usize {
+        self.dirs
+            .iter()
+            .filter_map(|d| d.reasm.as_deref())
+            .map(crate::reasm::Pending::size)
+            .sum()
     }
 
     /// Splits the two directions into (this segment's, the other one's).
@@ -822,6 +940,8 @@ impl Conv {
             drop_payload: false,
             ta: TaOut::default(),
             initial_rtt: 0,
+            strip_http: false,
+            reasm: None,
         };
         if s.bogus_header {
             return out;

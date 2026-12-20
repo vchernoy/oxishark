@@ -156,6 +156,12 @@ fn valid_header_start(l: &[u8]) -> bool {
         })
 }
 
+/// Whether the line that starts at `at` and ends before `next` is terminated for a dissector that
+/// can ask for more data: a lone CR at the very end may be the start of a CRLF.
+fn terminated(d: &[u8], at: usize, text: &[u8], next: usize) -> bool {
+    next > at + text.len() && !(next == d.len() && d.last() == Some(&b'\r'))
+}
+
 /// How a header section ended.
 enum End {
     /// A blank line; the offset after it.
@@ -172,6 +178,7 @@ fn headers(
     d: &[u8],
     mut pos: usize,
     mut first: Option<&[u8]>,
+    desegment: bool,
     f: &mut Fields,
 ) -> (Option<u64>, bool, End) {
     let (mut length, mut chunked, mut folded) = (None, false, false);
@@ -180,8 +187,9 @@ fn headers(
         let (text, next) = match first.take() {
             Some(t) => (t, pos),
             None => match line(d, pos) {
-                Some(l) => l,
-                None => return (length, chunked, End::Stop),
+                // A reassembling dissector waits for the end of a line it has only part of.
+                Some((t, n)) if !desegment || terminated(d, pos, t, n) => (t, n),
+                _ => return (length, chunked, End::Stop),
             },
         };
         pos = next;
@@ -228,15 +236,16 @@ fn headers(
     }
 }
 
-/// Offset just after a chunked body that starts at `pos` (the end of data if it is cut short). The
-/// chunk size is the leading hex digits of the line (none: zero, which ends the body).
-fn chunked_end(d: &[u8], mut pos: usize) -> usize {
+/// Offset just after a chunked body that starts at `pos`, and whether the body is complete (the
+/// last chunk and its trailers are all there); if it is cut short the offset is the end of the
+/// data. The chunk size is the leading hex digits of the line (none: zero, which ends the body).
+fn chunked_end(d: &[u8], mut pos: usize) -> (usize, bool) {
     loop {
         let Some((size_line, next)) = line(d, pos) else {
-            return d.len();
+            return (d.len(), false);
         };
         if size_line.is_empty() {
-            return d.len();
+            return (d.len(), false);
         }
         let size = size_line
             .iter()
@@ -244,24 +253,138 @@ fn chunked_end(d: &[u8], mut pos: usize) -> usize {
             .try_fold(0usize, |acc, v| {
                 acc.checked_mul(16)?.checked_add(v as usize)
             });
-        let Some(size) = size else { return d.len() };
+        let Some(size) = size else {
+            return (d.len(), false);
+        };
         if size == 0 {
             // trailers up to a blank line
             let mut at = next;
             while let Some((t, after)) = line(d, at) {
                 at = after;
                 if t.is_empty() {
-                    break;
+                    return (at, true);
                 }
             }
-            return at;
+            return (at, false);
         }
         pos = next.saturating_add(size);
         // the line end after the chunk data
         pos = match line(d, pos) {
             Some((_, after)) => after,
-            None => return d.len(),
+            None => return (d.len(), false),
         };
+    }
+}
+
+/// What one step over a message found.
+enum Step {
+    /// Not an HTTP message: the rest is payload.
+    NotMessage,
+    /// A message start was found at the offset (a request or status line cut the headers short).
+    Next(usize),
+    /// The data ends before the message does and the rest is not a known length.
+    Incomplete(Need),
+    /// The message ends at this offset (which may lie beyond the data: a body not yet received).
+    Done(usize),
+    /// The body has no length: it runs to the end of the stream (a response) or of the data.
+    Rest { response: bool, body: usize },
+}
+
+/// What the dissector asks of the TCP reassembly when a message is incomplete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Need {
+    /// One more segment, then ask again (headers or chunks not complete).
+    OneMore,
+    /// The chunks of a chunked body are not complete: one more segment, then ask again.
+    Chunks,
+    /// The message is this many bytes in all (from its start).
+    Bytes(usize),
+    /// Until the sender's FIN; the body starts at this offset of the message.
+    Fin(usize),
+}
+
+/// One message starting at `pos`: its fields go to `f`.
+fn message(
+    d: &[u8],
+    pos: usize,
+    (cut, desegment, head, skipped): (bool, bool, bool, bool),
+    f: &mut Fields,
+) -> Step {
+    let Some((first, after_first)) = line(d, pos) else {
+        return Step::NotMessage;
+    };
+    if cut && after_first == d.len() && d.ends_with(b"\r") {
+        return Step::Incomplete(Need::OneMore); // the line may go on with the missing LF
+    }
+    if desegment && !terminated(d, pos, first, after_first) {
+        // A line cut short is waited for, unless a blank line was skipped in front of it.
+        return if skipped {
+            Step::NotMessage
+        } else {
+            Step::Incomplete(Need::OneMore)
+        };
+    }
+    let (kind_request, status) = (request_line(first, f), status_line(first, f));
+    let kind_response = status.is_some();
+    // A response to a HEAD request has no body whatever its headers say.
+    let head_reply = head && kind_response;
+    let no_body = status == Some(true);
+    let notify = kind_request
+        && matches!(
+            method(first),
+            Some(b"NOTIFY" | b"SUBSCRIBE" | b"UNSUBSCRIBE")
+        );
+    let (length, chunked, end) = if kind_request || kind_response {
+        headers(d, after_first, None, desegment, f)
+    } else if valid_header_start(first) {
+        headers(d, after_first, Some(first), desegment, f)
+    } else {
+        return Step::NotMessage;
+    };
+    let body = match end {
+        // Header lines with no request or status line before them are not waited for.
+        End::Stop if desegment && !(kind_request || kind_response) => return Step::Done(d.len()),
+        End::Stop => return Step::Incomplete(Need::OneMore),
+        End::Next(at) => return Step::Next(at),
+        End::Blank(body) => body,
+    };
+    if head_reply {
+        Step::Done(body)
+    } else if chunked {
+        if cut {
+            return Step::NotMessage; // the chunks cannot be walked to their end
+        }
+        match chunked_end(d, body) {
+            (end, true) => Step::Done(end),
+            _ => Step::Incomplete(Need::Chunks),
+        }
+    } else if let Some(n) = length {
+        // A length is honoured also for the codes that carry no body (1xx, 204, 304): it takes
+        // the bytes that follow, but nothing is waited for.
+        let end = body.saturating_add(usize::try_from(n).unwrap_or(usize::MAX));
+        Step::Done(if no_body {
+            end.min(d.len().max(body))
+        } else {
+            end
+        })
+    } else if no_body || (kind_request && !notify) {
+        Step::Done(body)
+    } else {
+        Step::Rest {
+            response: kind_response,
+            body,
+        }
+    }
+}
+
+/// Skips one blank line in front of a message.
+fn skip_blank(d: &[u8], pos: usize) -> usize {
+    if d.get(pos..).is_some_and(|r| r.starts_with(b"\r\n")) {
+        pos + 2
+    } else if d.get(pos..).is_some_and(|r| r.starts_with(b"\n")) {
+        pos + 1
+    } else {
+        pos
     }
 }
 
@@ -270,57 +393,59 @@ fn chunked_end(d: &[u8], mut pos: usize) -> usize {
 pub(crate) fn dissect(d: &[u8], single: bool, cut: bool, f: &mut Fields) {
     let mut pos = 0usize;
     while pos < d.len() {
-        // a single blank line before a message is skipped
-        if d.get(pos..).is_some_and(|r| r.starts_with(b"\r\n")) {
-            pos += 2;
-        } else if d.get(pos..).is_some_and(|r| r.starts_with(b"\n")) {
-            pos += 1;
+        pos = skip_blank(d, pos);
+        // A chunked body cut short by the capture is not walked: the body takes the rest.
+        match message(d, pos, (cut, false, false, false), f) {
+            Step::NotMessage | Step::Rest { .. } | Step::Incomplete(_) => return,
+            Step::Next(at) => pos = at,
+            Step::Done(end) => {
+                if single {
+                    return;
+                }
+                pos = end;
+            }
         }
-        let Some((first, after_first)) = line(d, pos) else {
-            return;
-        };
-        if cut && after_first == d.len() && d.ends_with(b"\r") {
-            return; // the line may go on with the missing LF: tshark waits for more data
+    }
+}
+
+/// Where the first message in `d` ends, or what the dissector wants before it can say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Extent {
+    /// Not HTTP: no fields, no reassembly.
+    NotMessage,
+    /// The message is complete and ends at this offset.
+    Complete(usize),
+    /// More data is needed.
+    More(Need),
+}
+
+/// The extent of the message at the start of `d` (a reassembled PDU or a segment), with its fields
+/// added to `f`. `head`: the last request on the connection was a HEAD one. Several `Next` steps (a message cut short by another) are skipped.
+pub(crate) fn extent(d: &[u8], head: bool, f: &mut Fields) -> (Extent, usize) {
+    let mut pos = 0usize;
+    loop {
+        if pos >= d.len() {
+            return (Extent::NotMessage, pos);
         }
-        let (kind_request, status) = (request_line(first, f), status_line(first, f));
-        let kind_response = status.is_some();
-        let no_body = status == Some(true);
-        let notify = kind_request
-            && matches!(
-                method(first),
-                Some(b"NOTIFY" | b"SUBSCRIBE" | b"UNSUBSCRIBE")
-            );
-        let (length, chunked, end) = if kind_request || kind_response {
-            headers(d, after_first, None, f)
-        } else if valid_header_start(first) {
-            headers(d, after_first, Some(first), f)
-        } else {
-            return; // not a message: the rest is payload
-        };
-        let body = match end {
-            End::Stop => return,
-            End::Next(at) => {
+        let before = pos;
+        pos = skip_blank(d, pos);
+        let start = pos;
+        return match message(d, pos, (false, true, head, pos > before), f) {
+            Step::NotMessage => (Extent::NotMessage, start),
+            Step::Next(at) => {
                 pos = at;
                 continue;
             }
-            End::Blank(body) => body,
-        };
-        if single {
-            return;
-        }
-        pos = if no_body {
-            body
-        } else if chunked {
-            if cut {
-                return; // the chunks cannot be walked to their end: the body takes the rest
-            }
-            chunked_end(d, body)
-        } else if let Some(n) = length {
-            body.saturating_add(usize::try_from(n).unwrap_or(usize::MAX))
-        } else if kind_request && !notify {
-            body
-        } else {
-            return; // no length: the body runs to the end of the data
+            Step::Incomplete(need) => (Extent::More(need), start),
+            Step::Done(end) if end > d.len() => (Extent::More(Need::Bytes(end)), start),
+            Step::Done(end) => (Extent::Complete(end), start),
+            Step::Rest {
+                response: true,
+                body,
+            } => (Extent::More(Need::Fin(body.saturating_sub(start))), start),
+            Step::Rest {
+                response: false, ..
+            } => (Extent::Complete(d.len()), start),
         };
     }
 }

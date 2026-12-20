@@ -265,10 +265,59 @@ the per-conversation cost is in `docs/benchmarks.md`.
 so `Session` works out each TCP frame's conversation fields once when the frame arrives and stores them (an `Annotation`,
 about 100 bytes) next to the frame.
 
-**Not done.** Reassembly (`tcp.reassembled.*`, HTTP over several segments) is not part of this step: `-o
-tcp.desegment_tcp_streams:TRUE` is still refused. The analysis fields shown as relative times (`tcp.analysis.ack_rtt`,
-`initial_rtt`, `rto`) cannot be used in display filters yet; the other analysis fields can. MPTCP, SCPS and the
-contiguity fields of 4.6 (`tcp.analysis.flow`) are not produced.
+**Not done.** The analysis fields shown as relative times (`tcp.analysis.ack_rtt`, `initial_rtt`, `rto`) cannot be
+used in display filters yet; the other analysis fields can. MPTCP, SCPS and the contiguity fields of 4.6
+(`tcp.analysis.flow`) are not produced.
+
+## TCP reassembly of HTTP (issue #31, step 3)
+
+Implemented in `crates/oxishark-core/src/reasm.rs` (and the message scanner in `http.rs`); on by default, as in tshark,
+and switched off with `-o tcp.desegment_tcp_streams:FALSE` (the stage 0 and flows oracle modes do that). Checked by
+`run_all.py compare reasm --mode reasm` (tshark with `tcp.desegment_tcp_streams:TRUE`): 100% of the cells, including
+`tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments` and the `http.*` fields, on the generated
+HTTP conversations of `corpus/reasm/` (one request at a time, no loss, segments cut at the MSS or at random places;
+tshark 4.2.2 and 4.6.10; `tools/corpus/gen_reasm.py`). `corpus/reasm_edge/` (pipelined messages, loss, reordering,
+repeats, tiny segments) agrees on 99.97% of the cells; `make oracle` prints it, see "Known differences" below.
+
+**What is produced.** The frame that completes a message carries the message's fields (`http.*`) and
+`tcp.reassembled.length` (the bytes of the message), `tcp.segment.count`, `tcp.segment` (the frame numbers, one value
+each) and `tcp.segments` (present). The earlier frames of the message carry no `http.*` field at all.
+`tcp.reassembled_in` (shown on the earlier frames, naming the completing one) is **not** produced: it needs a second
+pass, and oxishark, like `tshark` without `-2`, dissects each frame once as it arrives (the browser build computes
+each frame once too, so there is nothing to patch afterwards). A message in one segment is not reassembly: no
+`tcp.reassembled.*`.
+
+**When the HTTP dissector asks for more.** The rules below were found by comparing; they are tshark's behaviour as
+observed, not necessarily its intent.
+- The headers are cut (no blank line yet), or the last line is unterminated: one more segment is awaited, and the
+  segment that completes the headers joins the message whole, so `tcp.reassembled.length` counts all bytes received in
+  order up to its end.
+- A chunked body waits for the last chunk (`0` and the trailer). With a `Content-Length` the body is waited for
+  exactly; the length is then exact and bytes after it start a new message. A response without length runs to the
+  FIN: the frame with the FIN completes it (a FIN that arrives when the headers were completed by a later segment and
+  nothing followed does not).
+- A response to `HEAD` has no body whatever its `Content-Length`; the request a response belongs to is the newest
+  one seen in the conversation (not the oldest), ignoring `NOTIFY`, `SUBSCRIBE` and `UNSUBSCRIBE`. A
+  `Content-Length` on a 1xx, 204 or 304 response is honoured by the stage 0 scanner too, but never waited for.
+- Port 80 and the heuristic: on port 80 any unterminated first line is waited for. Elsewhere tshark's heuristic must
+  recognise the first segment; once it did the conversation is bound to HTTP and every later segment of it goes to
+  the HTTP dissector, a partial first line included. Port 443 goes to TLS and behaves differently; it is not covered.
+- A segment that is flagged by the analysis as retransmission, out of order or keep-alive shows no `http.*`, but a
+  flagged segment that completes a message keeps its `tcp.reassembled.*` fields. A retransmission of the first segment
+  does not join the message; one in the middle is listed in `tcp.segment` and counted.
+- Segments with holes are kept as ranges; a message completes when the ranges cover it.
+
+**Bounds.** A message in the making holds its bytes only while its headers or chunks are incomplete (at most 256 KiB
+per message, then it is given up and its segments show no `http.*`); a `Content-Length` or FIN-ended body keeps only
+the offsets and the list of frame numbers (at most 65,536 listed, the count keeps going). All held bytes over all
+conversations are limited by `Limits::max_reasm_bytes` (64 MiB, `OXISHARK_MAX_REASM_BYTES`, 0 = no bound): past it the
+conversations seen longest ago are dropped. Numbers in `docs/benchmarks.md`.
+
+**Known differences** (all on `corpus/reasm_edge/`; each is one GitHub issue with a reproduction):
+pipelined messages: the part after the first complete message is handled differently by tshark (#86); loss,
+reordering and repeated segments: hole completion, head state and duplicate frame numbers in `tcp.segment` (#87); the
+random HTTP segments of `corpus/generated` with reassembly on (#88); flagged segments on `web/examples/bad.pcap` (#93); `tcp.reassembled_in` (#89); port 443 (#90);
+tshark 4.6.0 to 4.6.9 not verified here (#91).
 
 ## Corpus limitations
 

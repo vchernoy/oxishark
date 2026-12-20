@@ -4,6 +4,8 @@ __pycache__/
 *.pyc
 # Regenerable test data (see Makefile: `make corpus`)
 /corpus/generated/
+/corpus/reasm/
+/corpus/reasm_edge/
 /corpus/loopback/http_big.pcap
 /bench-data/
 # cargo-fuzz (nightly, separate from the main workspace): see CONTRIBUTING.md

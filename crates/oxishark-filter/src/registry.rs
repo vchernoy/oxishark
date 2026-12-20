@@ -538,6 +538,26 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Present("tcp.analysis.ambiguous_ack"),
     },
     FieldDef {
+        name: "tcp.reassembled.length",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.reassembled.length"),
+    },
+    FieldDef {
+        name: "tcp.segment.count",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.segment.count"),
+    },
+    FieldDef {
+        name: "tcp.segment",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.segment"),
+    },
+    FieldDef {
+        name: "tcp.segments",
+        ty: FieldType::Bool,
+        source: Source::Present("tcp.segments"),
+    },
+    FieldDef {
         name: "tcp.len",
         ty: FieldType::Uint(32),
         source: Source::Direct("tcp.len"),

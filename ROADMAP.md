@@ -13,7 +13,7 @@ recorded in `docs/tshark-behaviour.md`). The agreement threshold in `make oracle
 - **DNS** (UDP/TCP on 53, mDNS, LLMNR): `dns.id/flags/count.*/qry.name/qry.type/a`. 99.98% on 8400 frames of `corpus/generated`.
 - **HTTP/1.x** within a single segment (`http.request.method/uri/version`, `http.response.code`, `http.host`,
   `http.content_length`): several messages in a segment, chunked, guessing on any port. 100% on 3000 HTTP segments of
-  `corpus/generated` (on 4.2.2 and 4.6.10). No TCP reassembly.
+  `corpus/generated` (on 4.2.2 and 4.6.10).
 
 - **TCP conversations** ([#31](../../issues/31)): `tcp.stream` numbering, relative `tcp.seq`/`tcp.ack`/`tcp.nxtseq`
   and the `tcp.analysis.*` fields (retransmission, fast and spurious retransmission, out-of-order, lost segment,
@@ -21,18 +21,24 @@ recorded in `docs/tshark-behaviour.md`). The agreement threshold in `make oracle
   ambiguous ACK on 4.6). 100% on the generated conversation corpus (`flows_seed*.pcap`, an option scan) against tshark
   4.2.2 and 4.6.10 (`compare --mode flows`); `-o tcp.analyze_sequence_numbers` and `-o tcp.relative_sequence_numbers`
   accept TRUE and FALSE; display filters on the new fields. The table is bounded (100,000 conversations, 2,000,000
-  unacknowledged segments), see `docs/benchmarks.md`. Next: TCP reassembly.
+  unacknowledged segments), see `docs/benchmarks.md`.
+- **TCP reassembly of HTTP** ([#31](../../issues/31)): `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`,
+  `tcp.segments` and `http.*` on the frame that completes a message (Content-Length, chunked, to the FIN, HEAD,
+  heuristic binding), `-o tcp.desegment_tcp_streams` TRUE/FALSE. 100% on the generated conversations of `corpus/reasm`
+  (tshark 4.2.2 and 4.6.10), 99.97% on `corpus/reasm_edge` (pipelining, loss, reordering: [#86](../../issues/86),
+  [#87](../../issues/87), [#88](../../issues/88)); held bytes bounded (64 MiB), see `docs/benchmarks.md`. Not done:
+  `tcp.reassembled_in` ([#89](../../issues/89)), port 443 ([#90](../../issues/90)).
 
 - **Flag steps 1-3 and part of step 4.** `oxishark -r file|- -T fields -e field... -E header|separator|occurrence|aggregator|quote|bom -c N -n -q`
   produce the same stdout as `tshark 4.2.2`, byte for byte: 100% on `synthetic` and `loopback`, 99.95% of rows on
   `generated` (the remainder is individual misparsed cells, not flags). Exit codes on garbage
   arguments and corrupt files match tshark (`make oracle`, the `flags` command). Additionally accepted is
-  `-o pref:FALSE` for four reassembly prefs (step 5 so far covers only this part).
+  `-o pref:FALSE` for `ip.defragment` and `-o pref:TRUE|FALSE` for the TCP sequence and desegmentation prefs (step 5 so far covers only this part).
 
 ## Next: parsing coverage
 
 1. **Stage 1: HTTP/1.1**, reassembly of TCP streams and IP fragments (a comparison mode with tshark's
-   reassembly enabled). The conversation table it needs exists now (#31); the stream table (`-z conv,tcp`) is #27.
+   reassembly enabled). The conversation table and TCP reassembly of HTTP exist now (#31); the stream table (`-z conv,tcp`) is #27.
 2. TLS handshake without decryption (version, SNI, ciphers, certificate fields).
 
 ## tshark-compatible flags and output formats
