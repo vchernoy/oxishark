@@ -370,7 +370,6 @@ struct Ta {
 /// frame and apply it whenever the frame is dissected again.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Annotation {
-    at: usize,
     analyze: bool,
     show_seq: bool,
     stream: u32,
@@ -427,7 +426,8 @@ impl Annotation {
         if self.analyze && self.show_analysis && self.ta.exists {
             self.analysis_fields(&mut out);
         }
-        let at = self.at.min(f.0.len());
+        // Right after the TCP fields: where the dissector said they end.
+        let at = f.segment().map_or(f.0.len(), |s| s.at).min(f.0.len());
         if self.drop_payload {
             f.0.truncate(at);
         }
@@ -811,7 +811,6 @@ impl Conv {
             nxtseq = Some(seq.wrapping_add(len).wrapping_add(adv));
         }
         let mut out = Annotation {
-            at: s.at,
             analyze: prefs.analyze,
             show_seq: !s.seq_shown,
             stream: self.stream,

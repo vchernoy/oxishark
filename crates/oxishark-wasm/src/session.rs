@@ -2,7 +2,10 @@
 //!
 //! The capture is pushed in chunks ([`Session::streaming`], [`Session::push`], [`Session::finish`])
 //! and only the captured bytes of each frame are kept, in segments of 64 MiB (no giant
-//! reallocation, no copy of the file). The page never receives the whole table. It opens a [`Session`], sets a display filter,
+//! reallocation, no copy of the file). In the spooled mode ([`Session::spooled`]) even those are
+//! not kept: the page takes the captured bytes after each push ([`Session::take_spool`]), stores
+//! them outside the Wasm heap (OPFS) and hands them back for the frames it wants to scan or draw,
+//! so Wasm memory holds only the compact per-frame index. The page never receives the whole table. It opens a [`Session`], sets a display filter,
 //! asks for the matching frame indices a slice of frames at a time (so a long scan can be
 //! interleaved with other messages and cancelled), and fetches only the rows it draws.
 
@@ -17,6 +20,18 @@ use wasm_bindgen::prelude::wasm_bindgen;
 /// Segment size of the frame arena; a larger frame gets a segment of its own.
 const SEGMENT: usize = if cfg!(test) { 200 } else { 64 * 1024 * 1024 };
 
+/// A byte offset or count as a JS number: exact below 2^53, far above any file the page can hold.
+#[allow(clippy::cast_precision_loss)]
+fn js_num(x: u64) -> f64 {
+    x as f64
+}
+
+/// The inverse of [`js_num`] for a JS number that came from it (negative or NaN gives 0).
+#[allow(clippy::cast_sign_loss)]
+fn from_js(x: f64) -> u64 {
+    x.max(0.0) as u64
+}
+
 /// Everything about a stored frame except its position in the file.
 struct Meta {
     number: u64,
@@ -24,9 +39,10 @@ struct Meta {
     ts_nsec: u32,
     orig_len: u32,
     linktype: u32,
-    /// Segment and byte range of the captured data.
-    seg: u32,
-    start: u32,
+    /// Where the captured data is. In memory mode `seg << 32 | start` (segment and offset in it),
+    /// in spooled mode the offset in the spooled stream, which holds the captured bytes of all
+    /// frames back to back.
+    off: u64,
     len: u32,
     /// Index into `Store::notes` of what the frame's TCP conversation adds, or `NO_NOTE`.
     note: u32,
@@ -39,13 +55,29 @@ const NO_NOTE: u32 = u32::MAX;
 struct Store {
     metas: Vec<Meta>,
     segs: Vec<Vec<u8>>,
+    /// Spooled mode: the captured bytes not yet taken by the page.
+    spool: Option<Spool>,
     /// The conversation fields of the TCP frames, worked out once when the frame arrived (the
     /// conversation state cannot be replayed for a single frame).
     notes: Vec<Annotation>,
 }
 
+/// Bookkeeping of the spooled mode.
+#[derive(Default)]
+struct Spool {
+    pending: Vec<u8>,
+    /// Bytes already taken by the page.
+    taken: u64,
+}
+
 impl Store {
     fn add(&mut self, fr: &Frame<'_>, note: Option<Annotation>) {
+        if let Some(sp) = self.spool.as_mut() {
+            let off = sp.taken + sp.pending.len() as u64;
+            sp.pending.extend_from_slice(fr.data);
+            self.push_meta(fr, off, note);
+            return;
+        }
         let fits = self
             .segs
             .last()
@@ -58,6 +90,10 @@ impl Store {
         if let Some(s) = self.segs.last_mut() {
             s.extend_from_slice(fr.data);
         }
+        self.push_meta(fr, (seg as u64) << 32 | start as u64, note);
+    }
+
+    fn push_meta(&mut self, fr: &Frame<'_>, off: u64, note: Option<Annotation>) {
         let note = note.map_or(NO_NOTE, |a| {
             self.notes.push(a);
             u32::try_from(self.notes.len() - 1).unwrap_or(NO_NOTE)
@@ -68,21 +104,16 @@ impl Store {
             ts_nsec: fr.ts_nsec,
             orig_len: fr.orig_len,
             linktype: fr.linktype,
-            seg: seg as u32,
-            start: start as u32,
+            off,
             len: fr.data.len() as u32,
             note,
         });
     }
 
-    fn len(&self) -> usize {
-        self.metas.len()
-    }
-
-    /// The frame's fields: dissected, plus what its conversation adds.
-    fn fields(&self, i: usize) -> Option<(Frame<'_>, Fields)> {
-        let fr = self.frame(i)?;
-        let mut f = dissect_as(&fr, Compat::default());
+    /// The fields of frame `i` (whose bytes are in `fr`): dissected, plus what its conversation
+    /// adds.
+    fn fields(&self, i: usize, fr: &Frame<'_>) -> Fields {
+        let mut f = dissect_as(fr, Compat::default());
         if let Some(a) = self
             .metas
             .get(i)
@@ -90,24 +121,45 @@ impl Store {
         {
             a.apply(&mut f);
         }
-        Some((fr, f))
+        f
     }
 
+    fn len(&self) -> usize {
+        self.metas.len()
+    }
+
+    /// The frame held in memory (memory mode only).
     fn frame(&self, i: usize) -> Option<Frame<'_>> {
+        if self.spool.is_some() {
+            return None;
+        }
         let m = self.metas.get(i)?;
-        let start = m.start as usize;
+        let start = (m.off & 0xffff_ffff) as usize;
         let data = self
             .segs
-            .get(m.seg as usize)?
+            .get((m.off >> 32) as usize)?
             .get(start..start + m.len as usize)?;
-        Some(Frame {
+        Some(Self::with_data(m, data))
+    }
+
+    /// The frame `i` whose captured bytes are at `bytes[off - base..]` (spooled mode: `bytes` is a
+    /// piece of the spooled stream starting at `base`).
+    fn frame_in<'a>(&'a self, i: usize, bytes: &'a [u8], base: u64) -> Option<Frame<'a>> {
+        let m = self.metas.get(i)?;
+        let start = usize::try_from(m.off.checked_sub(base)?).ok()?;
+        let data = bytes.get(start..start.checked_add(m.len as usize)?)?;
+        Some(Self::with_data(m, data))
+    }
+
+    fn with_data<'a>(m: &Meta, data: &'a [u8]) -> Frame<'a> {
+        Frame {
             number: m.number,
             ts_sec: m.ts_sec,
             ts_nsec: m.ts_nsec,
             orig_len: m.orig_len,
             linktype: m.linktype,
             data,
-        })
+        }
     }
 }
 
@@ -125,8 +177,12 @@ pub struct Session {
 impl Session {
     /// A session waiting for chunks.
     fn empty() -> Self {
+        Self::with_store(Store::default())
+    }
+
+    fn with_store(store: Store) -> Self {
         Self {
-            store: Store::default(),
+            store,
             parser: Some(ChunkParser::new()),
             warning: None,
             filter: None,
@@ -235,16 +291,26 @@ impl Session {
     }
 
     fn scan_range(&self, start: usize, count: usize) -> Vec<u32> {
+        self.scan_with(start, count, |i| self.store.frame(i))
+    }
+
+    /// Indices in `[start, start + count)` whose frame (as given by `get`) passes the filter.
+    fn scan_with<'a>(
+        &self,
+        start: usize,
+        count: usize,
+        get: impl Fn(usize) -> Option<Frame<'a>>,
+    ) -> Vec<u32> {
         let end = start.saturating_add(count).min(self.store.len());
         let mut hits = Vec::new();
         for i in start..end {
-            let Some((fr, fields)) = self.store.fields(i) else {
+            let Some(fr) = get(i) else {
                 continue;
             };
             let pass = self
                 .filter
                 .as_ref()
-                .is_none_or(|f| f.matches_reference(fr.number, &fields));
+                .is_none_or(|f| f.matches_reference(fr.number, &self.store.fields(i, &fr)));
             if pass {
                 hits.push(u32::try_from(i).unwrap_or(u32::MAX));
             }
@@ -253,17 +319,94 @@ impl Session {
     }
 
     fn rows_json(&self, indices: &[u32]) -> String {
+        self.rows_with(indices, |i| self.store.frame(i))
+    }
+
+    fn rows_with<'a>(&self, indices: &[u32], get: impl Fn(usize) -> Option<Frame<'a>>) -> String {
         let mut out = String::from("[");
         let mut first = true;
         for &i in indices {
-            let Some((fr, fields)) = self.store.fields(i as usize) else {
+            let Some(fr) = get(i as usize) else {
                 continue;
             };
             if !first {
                 out.push(',');
             }
             first = false;
-            push_json_row(&mut out, &row_cells(&fr, &fields));
+            push_json_row(
+                &mut out,
+                &row_cells(&fr, &self.store.fields(i as usize, &fr)),
+            );
+        }
+        out.push(']');
+        out
+    }
+
+    /// `[offset, bytes, n]` of the longest run of frames from `start` (at most `count`) whose
+    /// captured bytes, contiguous in the spooled stream, are at most `max_bytes` (one frame
+    /// at least); `[0, 0, 0]` past the end.
+    fn plan_range(&self, start: usize, count: usize, max_bytes: usize) -> [f64; 3] {
+        let Some(first) = self.store.metas.get(start) else {
+            return [0.0, 0.0, 0.0];
+        };
+        let end = start.saturating_add(count).min(self.store.len());
+        let mut last = start;
+        let mut bytes = u64::from(first.len);
+        while last + 1 < end {
+            let Some(next) = self.store.metas.get(last + 1) else {
+                break;
+            };
+            let grown = next.off + u64::from(next.len) - first.off;
+            if grown > max_bytes as u64 {
+                break;
+            }
+            bytes = grown;
+            last += 1;
+        }
+        [
+            js_num(first.off),
+            js_num(bytes),
+            js_num((last - start + 1) as u64),
+        ]
+    }
+
+    /// `(offset, len)` pairs, flattened, of the known frames among `indices`.
+    fn locate_all(&self, indices: &[u32]) -> Vec<f64> {
+        let mut out = Vec::with_capacity(indices.len() * 2);
+        for &i in indices {
+            if let Some(m) = self.store.metas.get(i as usize) {
+                out.push(js_num(m.off));
+                out.push(f64::from(m.len));
+            }
+        }
+        out
+    }
+
+    /// Rows for `indices` whose bytes are `blob`, the captured bytes of the known ones back to
+    /// back in the order of `indices` (see [`Session::locate`]).
+    fn rows_from_blob(&self, indices: &[u32], blob: &[u8]) -> String {
+        let mut at = 0usize;
+        let mut out = String::from("[");
+        let mut first = true;
+        for &i in indices {
+            let Some(m) = self.store.metas.get(i as usize) else {
+                continue;
+            };
+            let end = at + m.len as usize;
+            let data = blob.get(at..end);
+            at = end;
+            let Some(data) = data else {
+                continue;
+            };
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            let fr = Store::with_data(m, data);
+            push_json_row(
+                &mut out,
+                &row_cells(&fr, &self.store.fields(i as usize, &fr)),
+            );
         }
         out.push(']');
         out
@@ -290,6 +433,19 @@ impl Session {
         Self::empty()
     }
 
+    /// Like [`Session::streaming`], but the captured bytes are not kept: after each
+    /// [`Session::push`] (and [`Session::finish`]) the page takes them with
+    /// [`Session::take_spool`] and stores them elsewhere (OPFS). Wasm memory then holds only the
+    /// index (about 40 bytes per frame). Scanning and rows need the bytes handed back:
+    /// [`Session::plan`] + [`Session::scan_bytes`], [`Session::locate`] + [`Session::rows_bytes`].
+    #[must_use]
+    pub fn spooled() -> Session {
+        Self::with_store(Store {
+            spool: Some(Spool::default()),
+            ..Store::default()
+        })
+    }
+
     /// Feeds the next chunk of the file, in order.
     ///
     /// # Errors
@@ -312,6 +468,53 @@ impl Session {
     #[must_use]
     pub fn frames(&self) -> u32 {
         u32::try_from(self.store.len()).unwrap_or(u32::MAX)
+    }
+
+    /// Spooled mode: the captured bytes of the frames parsed since the last call (empty
+    /// otherwise). Concatenated, in order, they are the spooled stream the offsets refer to.
+    pub fn take_spool(&mut self) -> Vec<u8> {
+        self.store.spool.as_mut().map_or_else(Vec::new, |sp| {
+            let out = std::mem::take(&mut sp.pending);
+            sp.taken += out.len() as u64;
+            out
+        })
+    }
+
+    /// Bytes the index holds in Wasm memory (metadata only).
+    #[must_use]
+    pub fn index_bytes(&self) -> f64 {
+        js_num((self.store.metas.capacity() * std::mem::size_of::<Meta>()) as u64)
+    }
+
+    /// Spooled mode: `[offset, bytes, n]`, the run of up to `count` frames from `start` that fits
+    /// `max_bytes` (at least one frame): read `bytes` bytes at `offset` of the spooled stream and
+    /// pass them to [`Session::scan_bytes`] for `start` and `n`.
+    #[must_use]
+    pub fn plan(&self, start: u32, count: u32, max_bytes: u32) -> Vec<f64> {
+        self.plan_range(start as usize, count as usize, max_bytes as usize)
+            .to_vec()
+    }
+
+    /// Spooled mode: like [`Session::scan`] for the frames `[start, start + count)`, whose
+    /// bytes (as planned by [`Session::plan`]) are `bytes`, read from `base` of the stream.
+    #[must_use]
+    pub fn scan_bytes(&self, start: u32, count: u32, bytes: &[u8], base: f64) -> Vec<u32> {
+        self.scan_with(start as usize, count as usize, |i| {
+            self.store.frame_in(i, bytes, from_js(base))
+        })
+    }
+
+    /// Spooled mode: `[offset, len, ...]` for each known frame of `indices`, in order.
+    #[must_use]
+    pub fn locate(&self, indices: &[u32]) -> Vec<f64> {
+        self.locate_all(indices)
+    }
+
+    /// Spooled mode: like [`Session::rows`]; `blob` holds the bytes of the known frames of
+    /// `indices` (see [`Session::locate`]) back to back.
+    #[must_use]
+    pub fn rows_bytes(&self, indices: &[u32], blob: &[u8]) -> String {
+        self.rows_from_blob(indices, blob)
     }
 
     /// `{"columns":[..],"total":N,"warning":null|".."}`.
@@ -478,6 +681,55 @@ mod tests {
                 .info_json()
                 .contains("truncated record after frame 42")
         );
+    }
+
+    #[test]
+    fn spooled_session_matches_the_in_memory_one() {
+        let mut f = capture();
+        let body = f.get(24..).unwrap().to_vec();
+        for _ in 0..30 {
+            f.extend(&body);
+        }
+        let whole = Session::from_bytes(&f).unwrap();
+        for piece in [1, 7, 100_000] {
+            let mut s = Session::spooled();
+            let mut stream = Vec::new();
+            for c in f.chunks(piece) {
+                s.push(c).unwrap();
+                stream.extend(s.take_spool());
+            }
+            s.finish().unwrap();
+            stream.extend(s.take_spool());
+            assert_eq!(s.info_json(), whole.info_json());
+            assert!(s.store.segs.is_empty(), "no frame bytes kept in Wasm");
+            // Rows through locate + blob, in a shuffled order with an unknown index.
+            let ids = [5u32, 0, 61, 5, 99, 30];
+            let pairs = s.locate_all(&ids);
+            let mut blob = Vec::new();
+            for p in pairs.chunks(2) {
+                let (off, len) = (from_js(p[0]) as usize, from_js(p[1]) as usize);
+                blob.extend(&stream[off..off + len]);
+            }
+            assert_eq!(s.rows_from_blob(&ids, &blob), whole.rows_json(&ids));
+            // Filtered scan in planned runs of at most 150 bytes.
+            for text in ["udp.dstport == 53", "udp.dstport == 9"] {
+                s.apply_filter(text);
+                let mut w = Session::from_bytes(&f).unwrap();
+                w.apply_filter(text);
+                let mut hits = Vec::new();
+                let mut at = 0;
+                while at < s.store.len() {
+                    let [off, bytes, n] = s.plan_range(at, 1000, 150);
+                    assert!(n >= 1.0);
+                    let n = from_js(n) as usize;
+                    let (off, bytes) = (from_js(off) as usize, from_js(bytes) as usize);
+                    let run = &stream[off..off + bytes];
+                    hits.extend(s.scan_with(at, n, |i| s.store.frame_in(i, run, off as u64)));
+                    at += n;
+                }
+                assert_eq!(hits, w.scan_range(0, usize::MAX), "{text}");
+            }
+        }
     }
 
     #[test]
