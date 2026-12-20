@@ -185,11 +185,19 @@ fn run(o: &Options) -> ExitCode {
             return ExitCode::from(3);
         }
     };
+    let mut tables = Vec::with_capacity(o.stats.len());
+    for spec in &o.stats {
+        match filter::compile_stat(spec) {
+            Ok(f) => tables.push((oxishark_core::stats::Table::new(spec.clone()), f)),
+            Err(code) => return code,
+        }
+    }
     let compat = compat();
     let mut flows = oxishark_core::Flows::new(o.prefs, limits());
     let fields = o.format.as_deref() == Some("fields");
-    let use_flows =
-        display_filter.is_some() || o.fields.iter().any(|f| oxishark_core::depends_on_flows(f));
+    let use_flows = display_filter.is_some()
+        || !tables.is_empty()
+        || o.fields.iter().any(|f| oxishark_core::depends_on_flows(f));
     let limit = o.count.map_or(u64::MAX, u64::from);
     let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
     let mut row = Vec::new();
@@ -211,6 +219,12 @@ fn run(o: &Options) -> ExitCode {
                 } else {
                     oxishark_core::dissect::dissect_as(&fr, compat)
                 };
+                for (table, f) in &mut tables {
+                    table.frame(&fr);
+                    if filter::passes(&fr, f.as_ref(), &dissected) {
+                        table.add(&fr, &dissected);
+                    }
+                }
                 if fields && filter::passes(&fr, display_filter.as_ref(), &dissected) {
                     row.clear();
                     output::push_row(&mut row, &fr, &dissected, o, compat);
@@ -229,6 +243,12 @@ fn run(o: &Options) -> ExitCode {
         Sink::Failed(code) => return code,
         Sink::Closed => return ExitCode::SUCCESS,
         Sink::Ok => {}
+    }
+    // Statistics are printed when the capture is done, last registered first (as tshark does).
+    for (table, _) in tables.iter().rev() {
+        if let Sink::Failed(code) = sink(out.write_all(table.render(compat).as_bytes())) {
+            return code;
+        }
     }
     if let Sink::Failed(code) = sink(out.flush()) {
         return code;

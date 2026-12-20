@@ -347,6 +347,47 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
   header-only segments after three binary bytes, reassembly on #98. Port 443 (TLS) is not owned in our table: DNS on 53/5353 against 443 is
   read as DNS where tshark gives it to TLS (#90).
 
+## Statistics: `-z conv,*` and `-z endpoints,*` (issue #27)
+
+Implemented in `crates/oxishark-core/src/stats.rs` (`conv,ip`, `conv,ipv6`, `conv,tcp`, `conv,udp` and the same four
+`endpoints,*`, each with an optional display filter after the protocol: `-z conv,tcp,tcp.port==80`). The tables are
+tshark's text byte for byte; `python3 tools/oracle/run_all.py stats <corpus>` runs every table on every file of a corpus
+with tshark's default preferences (IP defragmentation off on both sides, see below) and counts the tables that are
+identical. `make oracle` gates `synthetic`, `loopback`, `reasm` and `reasm_edge` at 100%.
+
+**Output.**
+- Rows are sorted by falling packet count (both directions); equal counts stay in order of first sight. A conversation
+  is `src <-> dst` of its first packet, `<-` counts the other direction. `frame.len` is the byte count, not the captured
+  length. Times are relative to the first frame of the capture, `start` has nine decimals and the duration four, both
+  computed with the same `double` arithmetic as tshark.
+- Byte counts print as `format_size`: `7556 bytes`, `11 kB`, `3 MB` (a unit from 10 000 on, powers of 1000).
+- Several `-z` options print their tables in the **reverse** order of the command line, after the packet output.
+- **[4.6]** the endpoint tables use another layout (byte counts with units, other column widths); the conversation
+  tables are the same in every release.
+
+**What a tap receives** (found by comparing against tshark; the rules live in the dissector, `Taps` in `dissect.rs`):
+- IPv4 and IPv6: once per IP header, after the header and its options (IPv6: its extension headers) were read without
+  an exception. **[4.2]** an IPv4 header whose options are cut short by the capture throws before the tap; **[4.4, 4.6.0-4.6.9]**
+  it throws only when the "option goes past the end of the options" note reaches beyond the captured bytes; **[4.6.10]** it
+  is always tapped. An IPv6 extension header cut short throws on every release. With a loose or strict source route the
+  destination is the last address of the route, which is also the destination TCP and UDP see.
+- TCP: a conversation is a `tcp.stream`, so a reused port pair is two rows. **[4.2]** a segment reaches the tap only if
+  its options were read without an exception, **[4.4, 4.6]** as soon as the header length is at least 20. A bogus
+  header length never does.
+- UDP: once the checksum field was read and `udp.length` is at least 8 (or the packet is an IPv6 jumbogram).
+- A packet quoted inside an ICMP error is queued with the "error packet" flag, which tshark's conversation code mistakes
+  for "display filter ignored" (the two flags share a bit): the packet creates the row (and so fixes the order and the
+  direction of the conversation) and moves its start time, but is **not counted**. A row with no counted frames is
+  never printed.
+
+**Not done / known differences:**
+- IP defragmentation (tshark's default `ip.defragment:TRUE`): a reassembled UDP datagram is counted once, on the last
+  fragment, with the length of that fragment; we do not reassemble, so `conv,udp` and `endpoints,udp` differ on
+  fragmented datagrams ([#100](../../issues/100)). The oracle runs both sides with `-o ip.defragment:FALSE`.
+- tshark 4.6.4 and 4.6.10 do not tap an IPv4 header cut inside a loose source route option, which we do ([#101](../../issues/101), 4 of 624 tables on each); 4.4.19 agrees on all but the same 4 tables.
+- The tables keep one row per conversation, as tshark does; memory grows with the number of conversations (about 100
+  bytes each), not with the capture.
+
 ## Corpus limitations
 
 The hand-made corpus: 20 files, plus random sets (`gen_random.py`) and edge cases (`gen_edge.py`, part of it committed as

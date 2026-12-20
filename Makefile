@@ -59,6 +59,13 @@ oracle:
 	@# too but other seeds show the known differences #95 #98, so it is only reported.
 	@if [ -d corpus/detect ]; then python3 tools/oracle/run_all.py compare detect --mode flows --min 100; fi
 	@if [ -d corpus/detect ]; then echo "detect with reassembly (reported, known differences: #95 #98):"; python3 tools/oracle/run_all.py compare detect --mode reasm --min 99; fi
+	@# Statistics (-z conv,* and endpoints,*): the tables byte for byte, tshark vs oxishark (tools/oracle/stats.py).
+	@# IP defragmentation is off on both sides (not implemented, see docs/tshark-behaviour.md).
+	python3 tools/oracle/run_all.py stats synthetic --min 100
+	python3 tools/oracle/run_all.py stats loopback --min 100
+	@if [ -d corpus/reasm ]; then python3 tools/oracle/run_all.py stats reasm --min 100; fi
+	@if [ -d corpus/reasm_edge ]; then python3 tools/oracle/run_all.py stats reasm_edge --min 100; fi
+	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py stats generated --min 98; fi
 	@# Display filters (-Y): the set of frames that pass, tshark -Y vs oxishark -Y (see tools/oracle/filters.py).
 	@# ~230 fixed expressions per corpus, then seeded random ones; cases the dissector gets wrong are
 	@# listed as known gaps with their issue number and kept out of the count, never skipped silently.

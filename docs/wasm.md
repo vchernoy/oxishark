@@ -79,7 +79,7 @@ as `oxishark -Y`; currently its reference evaluator, so the page and the CLI agr
   (up to 4000). Above 500 000 rows the spacer would exceed browser element-height limits, so the scroll position is mapped
   proportionally to the row number (the wheel then jumps more than one row per notch; the scrollbar still reaches every row).
   Columns are resized by dragging the right edge of a header cell.
-- **No database**: every filter walks all the frames again (from memory or from the OPFS spool, see "Browser storage"); there is no query index beyond the per-frame offsets.
+- **No database**: the index is the per-frame offsets plus a compact per-frame summary (see "Per-frame summary"); a filter walks all the frames, but only dissects the ones the summary cannot decide.
 - CSP and network: unchanged; the worker, the Wasm and the examples are all same-origin and the browser check asserts that
   there are no other requests.
 
@@ -112,7 +112,7 @@ indexed again without the original file (see "Stored captures"). The file is `ox
 the page's private OPFS; it is only readable by this origin and nothing is uploaded. The record headers cost 24 bytes
 per frame, 8 more than a pcap record header, so the spool is a little larger than the capture for small frames.
 
-**Index.** (Wasm memory only; it is rebuilt from the spool when a stored capture is reopened.) `Meta` has 48 bytes per frame (it was 40 before the conversation fields of #31; 41.9 measured then, with the
+**Index.** (Wasm memory only; it is rebuilt from the spool when a stored capture is reopened, summaries included.) `Meta` has 48 bytes per frame (it was 40 before the conversation fields of #31; 41.9 measured then, with the
 growth slack of the vector). It has no protocol summary: the table cells are produced by dissecting the frame again,
 exactly as in memory mode, so rows and filters are identical in both modes by construction (`browser.mjs` runs the same comparisons with `-Y` in both).
 The fields that depend on the conversation (`tcp.stream`, relative `tcp.seq`/`tcp.ack`, `tcp.analysis.*`) cannot be
@@ -125,6 +125,37 @@ so costs 144 bytes per frame in Wasm memory, which is why `MAX_FRAMES` is now 8 
 limit was 16 777 216 when the index was 40 bytes per frame).
 A filter is therefore still a full pass over the capture (re-dissecting every frame), not a lookup in the index; the
 index only makes that pass possible without the frame bytes in memory.
+
+**Per-frame summary (issue #94).** Next to its `Meta`, every frame has a 36-byte summary (`crates/oxishark-wasm/src/summary.rs`):
+the protocol bits of `oxishark_filter::registry::PROTOCOLS`, `ip.src`/`ip.dst` (IPv6 pairs in a side table), ports, `tcp.flags`,
+`tcp.len`, `tcp.stream`, `ip.proto`/`ipv6.nxt`, `ip.ttl`/`ipv6.hlim`, ICMP/ICMPv6 type and code, `arp.opcode`, the 18
+`tcp.analysis.*` flags; `frame.len`, `frame.cap_len` and `frame.time_epoch` come from `Meta`. It is built from the frame's
+final field list (dissection plus the conversation fields) while the capture is parsed or restored, so nothing extra is stored in
+OPFS and nothing needs versioning. A filter is evaluated on it as follows:
+
+- The values of the fields the filter reads are decoded from the summary into a small field list and the *reference tests* run on
+  it (`Filter::matches_partial`, `crates/oxishark-filter/src/partial.rs`), with three-valued logic: a test on a field the summary
+  does not cover (`dns.*`, `http.*`, `eth.*`, `tcp.seq`, ...) is unknown; `false and unknown` is false, `true or unknown` is true,
+  `not`/`xor` of unknown is unknown. A definite answer is returned as it is; an unknown one means "dissect the frame and ask
+  `matches_reference`", exactly as before. So `tcp.port == 443`, `ip.addr == 10.1.2.0/24 and udp`, `dns` need no dissection at all,
+  and `udp and dns.qry.name contains "x"` dissects only the UDP frames.
+- The summary is trusted only if it is exact: `Summary::build` decodes what it just stored and compares it with the original text of
+  every covered field; a frame whose field repeats (an ICMP error quoting a packet), whose value or text does not fit (a TCP length
+  above 65535, an unusual notation), or with two fields wanting the same slot gets no usable summary and is dissected, as before.
+  In `corpus/` and the examples 92 % of the frames have a usable summary (the rest are the deliberately broken edge cases).
+- In OPFS mode the worker asks `Session.scan_begin` (decides what it can), then reads the spool and dissects only the
+  frames it is told are undecided (`plan_pending` / `scan_pending`), and takes the hits with `scan_take`; a step whose frames are all
+  decided reads nothing from OPFS.
+- `?summary=off` in the page's URL (and `measure.mjs --no-summary`) turns the summaries off for comparisons.
+
+Checks that the answers are the reference's: a Rust test (`summaries_agree_with_the_reference_evaluator`) builds filters from every
+registered field and protocol with values found in the data, plus random `and`/`or`/`xor`/`not` combinations, and runs them over
+every committed capture (corpus, examples) and over random byte mutations of them (truncated and corrupt frames): every answer
+the summary gives equals `matches_reference`, the protocol bits equal `protocol_present`, filters on covered fields are always
+decided for a usable summary, and the staged scan equals full dissection. `check.mjs` runs the oracle's ~230 fixed expressions
+(`tools/oracle/filters.py list`) through Wasm in memory and spooled mode with the summaries on and off, requires identical hits, and
+compares a subset with `oxishark -Y`, which `make oracle` already compares with tshark (the Wasm path is thus tied to tshark through
+the CLI and the reference evaluator).
 
 **Reading back.** A scan step asks `Session.plan(start, count, 16 MiB)` for the byte range of the next run of frames
 (contiguous, so one read), reads it from OPFS into a reused buffer and calls `Session.scan_bytes`. Steps stay about 25 ms,
@@ -202,6 +233,31 @@ open of the 4 M file took 45 s on `main` and 50 s here, so the record headers co
 Reopening reads the spool (sequential, cached by the OS) and indexes it again, which is the dissection cost of a first open
 without the file read and the write to disk; peak memory of all browser processes was 1.73 GiB (4 M) and 2.45 GiB (8 M).
 Nothing has to be uploaded or picked again, and the rows and filters equal the first open's.
+
+Per-frame summary (issue #94), `node tools/wasm/measure.mjs file.pcap [--no-summary]`, the same files, same shared 4-core machine (timings
+vary by up to 2x between runs; each pair below was measured back to back):
+
+| Filter | 4 M frames, summary off | 4 M, on | 8 M, off | 8 M, on |
+|---|---|---|---|---|
+| `tcp.port == 443` | 28.8 s | 4.9 s | 87.2 s | 9.2 s |
+| `udp and ip.addr == 10.1.2.0/24` | 26.1 s | 6.5 s | 40.5 s | 12.8 s |
+| `dns` | 27.7 s | 0.65 s | 52.8 s | 1.2 s |
+| `tcp.flags.syn == 1 and ip.src == 10.1.2.3` | 25.2 s | 4.2 s | 41.8 s | 9.2 s |
+| `tcp.len > 0 and dns.qry.name contains "example"` (needs dissection of most TCP frames) | 28.3 s | 19.5 s | 51.6 s | 45.4 s |
+
+Hit counts are identical in both columns (601 547 / 0 / 250 986 / 0 / 0 at 4 M; 1 203 117 / 0 / 501 958 / 0 / 0 at 8 M). A filter that
+the summary decides is limited by decoding it (about 1 - 1.5 us per frame: the decoded field list is evaluated by the reference tests),
+no longer by dissection or the OPFS read. Costs:
+
+- **Memory:** 36 bytes per frame for the summary (41.9 B/frame as allocated, with the growth slack of the vector and the IPv6 side
+  table; 160 MiB at 4 M, 320 MiB at 8 M). The whole index as reported by `index_bytes()` is now 184.5 B/frame on this capture
+  (48 B `Meta`, 36 B summary, 96 B conversation note per TCP frame, slack): 704 MiB at 4 M and 1408 MiB at 8 M (the earlier
+  "48 B/frame" figure counted `Meta` only). Peak memory of all browser processes at 8 M was 2.8 GiB (2.45 GiB before).
+- **Open and reopen:** building and verifying the summary costs about 2 us per frame natively (against about 4.5 us for the
+  dissection itself), and more in Wasm; the first open of the 4 M file took 55 - 73 s here against 50 s without summaries, the
+  8 M file 133 - 166 s against 77 s, and reopening a stored 4 M capture 45 s against 27 s (93 s against 50 s at 8 M). The filter
+  speed-up pays for this after one or two filters on a large file; the verification could be made cheaper if open time matters more.
+- `MAX_FRAMES` stays 8 388 608: at 8 M frames the index is 1.4 GiB, within the 4 GiB of Wasm memory.
 
 Rows at the end of a 4 M or 8 M table (random access into the spool): 63 - 127 ms. In OPFS mode the whole browser
 (page, worker, Wasm, GPU) stays near 1 GiB however large the capture, instead of growing with it; the cost is the

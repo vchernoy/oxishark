@@ -5,6 +5,7 @@ coverage   which fields actually occur in the corpus (no values at all = blind s
 selftest   check of the comparator itself: swapped cells must be caught
 compare    our analyzer (target/release/oxishark) against tshark over the whole corpus
 flags      the same flags -> tshark and oxishark, byte-for-byte stdout comparison (see flags.py)
+stats      `-z` statistics (conv, endpoints): byte-for-byte stdout comparison (see stats.py)
 """
 
 import argparse
@@ -19,6 +20,7 @@ from collections import defaultdict
 sys.path.insert(0, os.path.dirname(__file__))
 import compare
 import flags
+import stats
 import tshark_table
 from fields import KEY, MODES, PROTOCOLS
 
@@ -95,6 +97,10 @@ def cmd_selftest():
     rep, ex, mf = compare.compare(cols, rows, cols, rows[:-2], protos)
     assert mf == 2
     print("4. missing frames are recorded (2) -- ok")
+
+
+def cmd_stats():
+    stats.main(ARGS.subdir or "synthetic", ARGS.min if ARGS.min is not None else 100.0)
 
 
 def cmd_flags():
@@ -176,7 +182,7 @@ def cmd_compare():
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("command", choices=["ref", "coverage", "selftest", "compare", "flags"])
+    ap.add_argument("command", choices=["ref", "coverage", "selftest", "compare", "flags", "stats"])
     ap.add_argument("subdir", nargs="?", help="only corpus/<subdir>/ (for compare)")
     ap.add_argument(
         "--mode",
@@ -197,4 +203,5 @@ if __name__ == "__main__":
         "selftest": cmd_selftest,
         "compare": cmd_compare,
         "flags": cmd_flags,
+        "stats": cmd_stats,
     }[ARGS.command]()

@@ -712,6 +712,10 @@ def main():
         cmd_unsupported()
     elif cmd == "fuzz":
         cmd_fuzz(int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4]))
+    elif (
+        cmd == "list"
+    ):  # the fixed expressions, one per line (tools/wasm/check.mjs runs them through Wasm)
+        print("\n".join(FIXED))
     elif cmd == "all":  # everything, threshold 100: what `make oracle` calls
         cmd_unsupported()
         for sub in ("synthetic", "loopback", "generated"):
