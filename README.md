@@ -62,6 +62,9 @@ or `-t dd` (previous displayed frame). UTC modes are `-t u` (clock),
 `-t ud` (calendar date and clock) and `-t udoy` (year, ordinal day and clock).
 For nanosecond pcap, `-t u` follows TShark 4.6.10 and prints only seven
 fractional digits. The dated UTC modes retain all nine digits.
+Use `-u hms` with `-t d` or `-t dd` to show hours, minutes and seconds.
+The default `-u s` prints seconds. Prefer seconds for gaps longer than
+2147483647 seconds because the reference HMS output wraps.
 Only original frame bytes are available, including unredacted payloads.
 
 ### Inspect raw offsets

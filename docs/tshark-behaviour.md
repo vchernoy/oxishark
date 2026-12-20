@@ -861,6 +861,15 @@ precision, always append Z and prefix the clock with a calendar or ordinal
 date and a space. For example 951782400 seconds gives `2000-02-29` or
 `2000/060`, while 4107542400 gives `2100-03-01` or `2100/060`.
 
+On 4.6.10 `--hexdump time -u hms` affects `-t d` and `-t dd` only.
+Relative, epoch and UTC modes keep the same output as `-u s`. The
+first missing delta stays blank. A negative delta starts with a minus
+and a space. 3661.012145 seconds prints as `1h  1m  1.012145s`.
+Hours continue past 24. For very large classic pcap gaps the observed
+hours and seconds components follow signed 32-bit seconds, while minutes
+follow the unsigned magnitude. A gap of 2147483648.000100 seconds
+prints as `-596523h 14m -8.000100s`.
+
 ### Simultaneous fields and capture output (#47)
 
 On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, running

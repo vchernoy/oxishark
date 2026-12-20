@@ -31,6 +31,13 @@ def cases(version):
             for mode in ("e", "r", "d", "dd", "u", "ud", "udoy"):
                 flags = ["--hexdump", "time", "-t", mode]
                 yield bytes(timed), flags
+                yield bytes(timed), [*flags, "-u", "hms"]
+                if mode in ("d", "dd"):
+                    yield bytes(timed), [*flags, "-u", "s"]
+                    yield (
+                        bytes(timed),
+                        [*flags, "-u", "hms", "-Y", "frame.number == 2 || frame.number == 4"],
+                    )
                 yield bytes(timed), [*flags, "-Y", "frame.number == 2 || frame.number == 4"]
         yield data, ["--hexdump", "time"]
     header = struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 262144, 1)

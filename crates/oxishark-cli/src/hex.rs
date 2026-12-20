@@ -80,7 +80,9 @@ impl Clock {
         nanos: bool,
     ) {
         if opts.hex_time {
-            self.write(out, nanos, opts.time_format.unwrap_or_default());
+            let time = opts.time_format.unwrap_or_default();
+            let hms = opts.hms == Some(true) && matches!(time, Time::Delta | Time::DisplayedDelta);
+            self.write(out, nanos, time, hms);
         }
         packet(
             out,
@@ -90,17 +92,22 @@ impl Clock {
         );
     }
 
-    fn write(&mut self, out: &mut Vec<u8>, nanos: bool, mode: Time) {
+    fn write(&mut self, out: &mut Vec<u8>, nanos: bool, mode: Time, hms: bool) {
         self.displayed = self.previous;
         if let Some(delta) = self.current {
             if delta < 0 {
                 out.push(b'-');
+                if hms {
+                    out.push(b' ');
+                }
             }
             let magnitude = delta.unsigned_abs();
             let seconds = magnitude / 1_000_000_000;
             let fraction = magnitude % 1_000_000_000;
             let dated = matches!(mode, Time::UtcDate | Time::UtcOrdinal);
-            if dated || mode == Time::Utc {
+            if hms {
+                write_hms(out, seconds);
+            } else if dated || mode == Time::Utc {
                 // Absolute seconds originate in the unsigned capture timestamp.
                 if dated {
                     let day = crate::calendar::date(
@@ -128,10 +135,26 @@ impl Clock {
             } else {
                 let _ = write!(out, ".{:06}", fraction / 1000);
             }
-            if dated {
+            if hms {
+                out.push(b's');
+            } else if dated {
                 out.push(b'Z');
             }
         }
         out.push(b'\n');
     }
+}
+
+// In the 4.6.10 output the hours and seconds components use signed
+// 32-bit seconds. Minutes and the choice of components use the magnitude.
+fn write_hms(out: &mut Vec<u8>, seconds: u128) {
+    let signed = i32::from_ne_bytes(u32::try_from(seconds).unwrap_or_default().to_ne_bytes());
+    let minutes = seconds / 60 % 60;
+    if seconds >= 3600 {
+        let _ = write!(out, "{}h {minutes:2}m ", signed / 3600);
+    } else if seconds >= 60 {
+        let _ = write!(out, "{minutes}m ");
+    }
+    let width = if seconds >= 60 { 2 } else { 1 };
+    let _ = write!(out, "{:width$}", signed % 60);
 }
