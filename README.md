@@ -173,6 +173,12 @@ defects (drafts, nothing sent): [`docs/upstream/`](docs/upstream/).
 - TCP options: MP_JOIN (MPTCP subtype 2) with length 4 or more throws a data-dependent exception, not modeled.
 - Not verified on real traffic: IPv6 (the development environment had no IPv6 on `lo`), packet loss and reordering.
 
+## Capture overview
+
+`oxishark summary corpus/loopback/http_keepalive.pcap` emits a single JSON
+object with capture totals, TCP streams and analysis flags linked to frame
+numbers. See the [v1 contract and limits](docs/summary.md).
+
 ## Streaming JSON and Elasticsearch bulk output
 
 ```sh

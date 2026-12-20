@@ -8,7 +8,7 @@ fn date(seconds: u64, offset: i32) -> String {
     crate::calendar::date(seconds, offset, false)
 }
 
-fn string(out: &mut Vec<u8>, text: &str) {
+pub(crate) fn string(out: &mut Vec<u8>, text: &str) {
     out.push(b'"');
     for b in text.bytes() {
         match b {
