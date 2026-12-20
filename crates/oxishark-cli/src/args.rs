@@ -35,6 +35,8 @@ pub(crate) enum Occurrence {
 pub(crate) struct Options {
     /// `-r` value; `-` means standard input.
     pub(crate) input: Option<String>,
+    pub(crate) destination: Option<String>,
+    pub(crate) capture_format: Option<String>,
     /// `-T` value, validated against tshark's list of formats.
     pub(crate) format: Option<String>,
     /// Fixed offset east of UTC in seconds for the JSON/EK index date only.
@@ -73,6 +75,8 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             input: None,
+            destination: None,
+            capture_format: None,
             format: None,
             index_offset: None,
             fields: Vec::new(),
@@ -279,6 +283,8 @@ pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<(), CliError> {
 /// Applies one option with its argument.
 fn apply(opts: &mut Options, c: char, arg: &str) -> Result<(), CliError> {
     match c {
+        'w' => opts.destination = Some(arg.to_string()),
+        'F' => opts.capture_format = Some(arg.to_string()),
         'r' => opts.input = Some(arg.to_string()),
         'T' => {
             if !FORMATS.contains(&arg) {
@@ -484,11 +490,26 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
             invalid.join("\n\t")
         )));
     }
+    if o.destination.is_some() {
+        if !matches!(
+            o.capture_format.as_deref(),
+            None | Some("pcapng" | "pcap" | "nsecpcap")
+        ) {
+            return Err(unsupported(
+                "supported capture formats: pcapng, pcap, nsecpcap",
+            ));
+        }
+        if fmt.is_some() || !o.stats.is_empty() {
+            return Err(unsupported("cannot combine -w with -T or -z yet"));
+        }
+    } else if o.capture_format.is_some() {
+        return Err(unsupported("-F requires -w"));
+    }
     match fmt {
         Some("fields") => {}
         Some("json" | "ek") if !o.fields.is_empty() => {}
         Some("json" | "ek") => return Err(unsupported("JSON and EK currently require -e fields")),
-        None if o.quiet => {}
+        None if o.quiet || o.destination.is_some() => {}
         Some(other) => {
             return Err(unsupported(format!(
                 "output format -T {other} is not supported yet"

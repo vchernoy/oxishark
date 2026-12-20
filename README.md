@@ -51,6 +51,19 @@ The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 
 [Try a migration from tshark](docs/migration.md) and compare output, elapsed time and peak memory.
 
+### Save selected packets
+
+```sh
+oxishark -r input.pcap -Y 'udp' -w selected.pcapng
+oxishark -r input.pcap -F pcap -w - > selected.pcap
+```
+
+Writing currently requires classic pcap input. Use a new path or stdout
+(`-w -`). The default is pcapng. Choose `-F pcap` for microseconds or
+`-F nsecpcap` for nanoseconds. The CLI refuses existing paths and does
+not mix capture bytes with text or statistics. Discard partial files on
+error. Packet bytes include the original payload, even when filtered.
+
 ## Shell completion
 
 With `oxishark` on your PATH, add the matching line to your shell startup file.

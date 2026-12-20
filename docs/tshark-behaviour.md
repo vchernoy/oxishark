@@ -643,6 +643,17 @@ The supported subset includes unprotected data with a zero-OUI SNAP header.
 It does not decode management bodies, aggregated frames or protected payloads.
 Compared with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10.
 
+## Capture output (#47)
+
+On Linux with `web/examples/varied.pcap`, `-Y udp -w - -F pcap` keeps
+the original link type and snapshot length and writes little-endian
+records. With `-F nsecpcap` the fractional seconds use nanoseconds.
+An empty selection still produces a header. With tshark 4.6.10 the
+default pcapng output includes the producer version in its section
+header. The interface block omits if_tsresol for microsecond input
+and sets it to 9 for nanosecond input. Enhanced packet blocks store the
+high timestamp word first. OxiShark omits the producer option.
+
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still
