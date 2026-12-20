@@ -13,7 +13,7 @@ _oxishark() {
         prev=-E
     fi
     case $prev in
-        -r|-w|table) compopt -o filenames; mapfile -t COMPREPLY < <(compgen -f -- "$cur"); return ;;
+        -r|-w|table|summary) compopt -o filenames; mapfile -t COMPREPLY < <(compgen -f -- "$cur"); return ;;
         -e) mapfile -t COMPREPLY < <(oxishark --list-output-fields "$cur"); return ;;
         -Y)
             prefix=${cur%"${cur##*[!a-zA-Z0-9_.]}"}
@@ -24,11 +24,12 @@ _oxishark() {
         -t) choices='e r d dd u ud udoy' ;;
         --hexdump) choices='frames all ascii delimit noascii time' ;;
         -G) choices='fields protocols ftypes dissector-tables decodes' ;;
-        -T) choices='fields json ek' ;;
+        -T) choices='fields json jsonraw ek' ;;
         -E) choices='header=y header=n quote=d quote=s quote=n occurrence=f occurrence=l occurrence=a bom=y bom=n separator= aggregator=' ;;
-        -z) choices='conv,ip conv,ipv6 conv,tcp conv,udp endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp' ;;
+        -z) choices='conv,eth conv,ip conv,ipv6 conv,tcp conv,udp endpoints,eth endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp io,stat,0 io,stat,1 plen,tree' ;;
         --completions) choices='bash zsh fish' ;;
-        *) choices='-r -w -F -G -d -x -S -t -u --hexdump -Y -T -e -E -c -n -P -q -Q -l -z -o -h -v --help --version --reference --index-offset --completions table' ;;
+        *) choices='-r -w -F -G -d -x -S -t -u --hexdump -Y -T -e -E -c -n -P -q -Q -l -z -o -h -v --help --version --reference --index-offset --completions'
+           if (( COMP_CWORD == 1 )); then choices+=' table summary'; fi ;;
     esac
     while IFS= read -r name; do
         [[ $name != "$key" ]] && COMPREPLY+=("${name#"$key"}")
