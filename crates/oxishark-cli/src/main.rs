@@ -380,7 +380,7 @@ fn stream(
     }
     match result {
         Sink::Failed(code) => return code,
-        Sink::Closed => return ExitCode::SUCCESS,
+        Sink::Closed => return capture_status(compat, reader.warning()),
         Sink::Ok => {}
     }
     finish(&mut out, format, printed, &tables, compat, reader.warning())
@@ -408,6 +408,10 @@ fn finish(
     if let Sink::Failed(code) = sink(out.flush()) {
         return code;
     }
+    capture_status(compat, warning)
+}
+
+fn capture_status(compat: oxishark_core::Compat, warning: Option<&str>) -> ExitCode {
     if let Some(w) = warning {
         eprintln!("oxishark: The capture file appears to have been cut short: {w}.");
         // 4.6 reports a damaged capture with its own exit code; 4.2 used the generic 2.

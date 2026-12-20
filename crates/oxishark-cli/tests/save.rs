@@ -118,10 +118,14 @@ fn reject_mixed_binary_and_text_stdout() {
     assert_eq!(out.stdout, b"");
 }
 
-#[test]
-fn closed_field_pipe_keeps_saving() {
-    let path = std::env::temp_dir().join(format!("oxishark-pipe-{}.pcap", std::process::id()));
+fn closed_field_pipe(truncated: bool, version: &str, expected: i32) {
+    let path = std::env::temp_dir().join(format!(
+        "oxishark-pipe-{}-{truncated}-{version}.pcap",
+        std::process::id()
+    ));
     let mut child = cli()
+        .env("OXISHARK_COMPAT", version)
+        .stderr(Stdio::piped())
         .args([
             "-r-",
             "-Pl",
@@ -138,14 +142,30 @@ fn closed_field_pipe_keeps_saving() {
     drop(child.stdout.take());
     let (mut data, _) = convert(&["-r-", "-Fnsecpcap", "-w-"]);
     data.extend_from_within(24..);
+    let mut input = data.clone();
+    if truncated {
+        input.extend_from_slice(&[1, 2, 3]);
+    }
     child
         .stdin
         .take()
         .expect("input")
-        .write_all(&data)
+        .write_all(&input)
         .expect("send");
-    assert!(child.wait().expect("finish").success());
+    let output = child.wait_with_output().expect("finish");
     let bytes = std::fs::read(&path).expect("saved");
     std::fs::remove_file(path).expect("cleanup");
     assert_eq!(bytes, data);
+    assert_eq!(output.status.code(), Some(expected));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr).contains("cut short"),
+        truncated
+    );
+}
+
+#[test]
+fn closed_field_pipe_keeps_saving_and_reports_truncation() {
+    closed_field_pipe(false, "4.6.10", 0);
+    closed_field_pipe(true, "4.6.10", 14);
+    closed_field_pipe(true, "4.2.2", 2);
 }
