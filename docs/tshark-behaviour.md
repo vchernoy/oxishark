@@ -763,3 +763,12 @@ differences retain the minus sign before zero. Reproduce with the generated
 four-record captures in `tools/oracle/hex_dump.py`, with and without the
 filter selecting records two and four. TShark 4.0.17, 4.2.2 and 4.4.19
 reject the time option.
+
+### Simultaneous fields and capture output (#47)
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, running
+`tshark -n -r corpus/loopback/dns_loopback.pcap -T fields -e frame.number -E header=y -E bom=y -w out.pcapng`
+prints just the two frame numbers (hex 31 0a 32 0a), with or without
+`-P`. A named capture destination suppresses both preamble elements while
+retaining the matching field rows. OxiShark reserves binary stdout for
+capture-only use.
