@@ -83,7 +83,7 @@ CASES = [
     fields(F_BASIC) + ["-E", "separator=/s"],
     fields(F_BASIC) + ["-E", "separator=/t", "-E", "header=y"],
     fields(F_BASIC) + ["-E", "separator=;"],
-    fields(F_BASIC) + ["-E", "separator=ab"],
+    fields(F_BASIC) + ["-E", "separator=#"],
     fields(F_BASIC) + ["-E", "quote=d"],
     fields(F_BASIC) + ["-E", "quote=s", "-E", "header=y"],
     fields(F_BASIC) + ["-E", "quote=n"],
@@ -108,6 +108,8 @@ CASES = [
 
 # Только tshark 4.2.2 (эталон проекта): особенности, которые не обязаны держаться в других версиях.
 QUIRKS_422 = [
+    fields(F_BASIC)
+    + ["-E", "separator=ab"],  # 4.2.2: берётся первый байт; 4.6 экранирует разделитель в значениях
     fields(["ip.src", "frame.number", "ip.src"]),  # повтор -e: заполняется только последний
     fields(["frame.number", "frame.number"]) + ["-E", "header=y"],
     fields(F_BASIC) + ["-E", "header=yes"],  # значение опции -E читается по первому символу
@@ -127,8 +129,6 @@ BAD_ARGS = [
     fields(["nosuch.field"]),
     fields(["ip.src", "nosuch.field"]),
     fields(["IP.SRC"]),
-    fields(["ip.src "]),
-    fields(["ip.src,ip.dst"]),
     ["-T", "bogus", "-e", "ip.src"],
     ["-T", "Fields", "-e", "ip.src"],
     ["-T"],
@@ -158,6 +158,8 @@ BAD_ARGS = [
 # То же, но только на tshark 4.2.2: в других версиях разбор имён полей и текст ошибок менялся
 # (например, синтаксис `поле#N` для номера вхождения).
 BAD_ARGS_422 = [
+    fields(["ip.src "]),
+    fields(["ip.src,ip.dst"]),
     fields(["ip.src#1"]),
     fields([""]),
     fields(["ip.src"]) + ["-c", "99999999999999999999"],
@@ -167,7 +169,7 @@ BAD_ARGS_422 = [
 
 def tshark_version():
     out = subprocess.run(["tshark", "-v"], capture_output=True, text=True, check=False).stdout
-    return out.split()[2] if out.startswith("TShark") else "?"
+    return out.split()[2].rstrip(".") if out.startswith("TShark") else "?"
 
 
 def run(cmd, data):
@@ -272,7 +274,7 @@ def main(subdir, minimum):
     print(
         f"совпало строк/случаев: {same}/{total} ({pct:.2f}%), расхождений кода возврата: {bad_rc}"
     )
-    for name, args, what, e, g in failures[:3]:
+    for name, args, what, e, g in failures[:30]:
         shown = " ".join(args)[:90]
         print(f"   {name}: {shown}: {what}\n      tshark {e[:100]}\n      ours   {g[:100]}")
     if bad_rc or pct < minimum:
