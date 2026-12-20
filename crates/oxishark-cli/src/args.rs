@@ -154,6 +154,8 @@ fn unsupported(message: impl Into<String>) -> CliError {
 pub(crate) enum StatArg {
     /// `plen,tree`.
     Lengths,
+    /// `ptype,tree`.
+    Types,
     /// `conv,*` and `endpoints,*`.
     Table(oxishark_core::stats::Spec),
     /// `io,stat,*`.
@@ -404,6 +406,10 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         },
         'Y' => opts.display_filter = Some(arg.to_string()),
         'z' => {
+            if arg == "ptype,tree" {
+                opts.stats.push(StatArg::Types);
+                return Ok(());
+            }
             if arg == "plen,tree" {
                 opts.stats.push(StatArg::Lengths);
                 return Ok(());
@@ -429,7 +435,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
             }
             let Some(spec) = oxishark_core::stats::Spec::parse(arg) else {
                 return Err(unsupported(format!(
-                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat and plen,tree are supported yet"
+                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat and plen,tree or ptype,tree are supported yet"
                 )));
             };
             opts.stats.push(StatArg::Table(spec));

@@ -1,4 +1,4 @@
-//! Packet length distribution and burst rates for `-z plen,tree`.
+//! IPv4 transport types, packet length distribution and burst rates for `-z plen,tree`.
 
 use crate::Frame;
 use std::collections::BTreeMap;
@@ -60,7 +60,15 @@ impl Row {
     }
 
     #[allow(clippy::cast_precision_loss)] // Display values are rounded to two to four decimals.
-    fn write(&self, out: &mut String, name: &str, total: Option<u64>, elapsed: i128) {
+    fn write(
+        &self,
+        out: &mut String,
+        name: &str,
+        total: Option<u64>,
+        elapsed: i128,
+        type_width: Option<usize>,
+    ) {
+        let width = type_width.unwrap_or(19);
         let count = self.count as f64;
         let absent = if total.is_none() { "" } else { "-" };
         let (avg, min, max, burst, start) = if self.count == 0 {
@@ -80,6 +88,11 @@ impl Row {
                 format!("{:.3}", self.start as f64 / 1e9),
             )
         };
+        let (avg, min, max) = if type_width.is_none() {
+            (avg, min, max)
+        } else {
+            Default::default()
+        };
         let rate = if elapsed == 0 {
             String::new()
         } else {
@@ -92,7 +105,7 @@ impl Row {
         };
         let _ = writeln!(
             out,
-            "{name:<19}{:<14}{avg:<14}{min:<14}{max:<14}{rate:<14}{percent:<14}{burst:<14}{start:<13}",
+            "{name:<width$}{:<14}{avg:<14}{min:<14}{max:<14}{rate:<14}{percent:<14}{burst:<14}{start:<13}",
             self.count
         );
     }
@@ -122,13 +135,81 @@ impl Lengths {
             "=".repeat(130)
         );
         self.all
-            .write(&mut out, "Packet Lengths", None, self.elapsed);
+            .write(&mut out, "Packet Lengths", None, self.elapsed, None);
         for (i, (row, lo)) in self.rows.iter().zip(BOUNDS).enumerate() {
             let name = BOUNDS.get(i + 1).map_or_else(
                 || format!(" {lo} and greater"),
                 |hi| format!(" {lo}-{}", hi - 1),
             );
-            row.write(&mut out, &name, Some(self.all.count), self.elapsed);
+            row.write(&mut out, &name, Some(self.all.count), self.elapsed, None);
+        }
+        let _ = writeln!(out, "\n{rule}");
+        out
+    }
+}
+
+/// IPv4 protocol type statistics for `-z ptype,tree`.
+#[derive(Default)]
+pub struct Types {
+    first: Option<i128>,
+    base: Option<i128>,
+    elapsed: i128,
+    all: Row,
+    rows: Vec<(&'static str, Row)>,
+}
+
+impl Types {
+    /// Use every frame for the time origin and count each outer IPv4 tap.
+    pub fn add(&mut self, frame: &Frame<'_>, fields: &crate::Fields) {
+        let ns = i128::from(frame.ts_sec) * 1_000_000_000 + i128::from(frame.ts_nsec);
+        let elapsed = ns - *self.base.get_or_insert(ns);
+        for _ in fields.5.ip.iter().filter(|ip| ip.src.is_v4() && !ip.error) {
+            let legacy = fields.compat() == crate::Compat::V42;
+            let name = if fields.5.udp.iter().any(|udp| legacy || !udp.error) {
+                " UDP"
+            } else if fields.get("tcp.dstport").is_some()
+                && (legacy || fields.get("icmp.type").is_none())
+            {
+                " TCP"
+            } else {
+                " NONE"
+            };
+            self.elapsed = elapsed - *self.first.get_or_insert(elapsed);
+            self.all.add(0, elapsed);
+            if let Some((_, row)) = self.rows.iter_mut().find(|(k, _)| *k == name) {
+                row.add(0, elapsed);
+            } else {
+                let mut row = Row::default();
+                row.add(0, elapsed);
+                self.rows.push((name, row));
+            }
+        }
+    }
+
+    /// Render only the transport types encountered in the capture.
+    #[must_use]
+    pub fn render(&self, compat: crate::Compat) -> String {
+        let (title, name, width) = if matches!(compat, crate::Compat::V42) {
+            ("IPv4 Statistics/IP Protocol Types", "IP Protocol Types", 19)
+        } else {
+            (
+                "IPv4 Statistics / IP Protocol Types",
+                "IPv4 Statistics/IP Protocol Types",
+                35,
+            )
+        };
+        let rule = "-".repeat(width + 111);
+        let mut out = format!(
+            "\n{}\n{title}:\n{:<width$}Count         Average       Min Val       Max Val       Rate (ms)     Percent       Burst Rate    Burst Start  \n{rule}\n",
+            "=".repeat(width + 111),
+            "Topic / Item"
+        );
+        self.all
+            .write(&mut out, name, None, self.elapsed, Some(width));
+        let mut rows: Vec<_> = self.rows.iter().collect();
+        rows.sort_by_key(|(name, row)| std::cmp::Reverse((row.count, *name)));
+        for (k, row) in rows {
+            row.write(&mut out, k, Some(self.all.count), self.elapsed, Some(width));
         }
         let _ = writeln!(out, "\n{rule}");
         out
@@ -157,6 +238,17 @@ mod tests {
             row.add(60, slot * 5_000_000);
         }
         assert!(row.window.len() <= 20);
+    }
+
+    #[test]
+    fn types_use_versioned_headings_and_omit_absent_rows() {
+        let types = Types::default();
+        for (compat, width) in [(crate::Compat::V42, 130), (crate::Compat::V46, 146)] {
+            let text = types.render(compat);
+            assert_eq!(text.lines().count(), 8);
+            assert_eq!(text.lines().nth(1).map(str::len), Some(width));
+            assert!(!text.contains(" NONE"));
+        }
     }
 
     #[test]

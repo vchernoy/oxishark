@@ -405,6 +405,16 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
 - **Differences, each with an issue**: port 443 (TLS) is not owned in our table: DNS on 53/5353 against 443 is
   read as DNS where tshark gives it to TLS (#90).
 
+## IPv4 transport types (`-z ptype,tree`, #57)
+
+With `-n -q -o ip.defragment:FALSE -z ptype,tree -r web/examples/varied.pcap`,
+4.2.2 and 4.2.6 show 387 TCP, 104 UDP and 40 NONE. On 4.4.19 and
+4.6.10 the four quoted UDP packets count towards NONE (100 UDP and 44
+NONE). The 4.2 heading is shorter. The 4.0.17 package lacks this tree.
+On synthetic/rawip_101.pcap a tie puts UDP before TCP. The rate uses the
+span of IPv4 tap events (blank for the single one in arp_icmp.pcap),
+while the burst times use the capture origin, like packet lengths.
+
 ## Packet lengths (`-z plen,tree`, #57)
 
 With `-n -q -o ip.defragment:FALSE` on TShark 4.6.10, the packet length
