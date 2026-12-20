@@ -166,7 +166,8 @@ def generate(out_dir, seed):
             + ["tcp_late", "tcp_stop", "tcp_dns", "udp_dns", "udp_dns", "udp_http", "tcp_http_srv"]
         )
         # Known differences stay out of the corpus (see docs/tshark-behaviour.md); there are none
-        # left for TCP. UDP 9955 is AllJoyn's (ARDP) port in tshark, a rule of its own that is not modelled.
+        # left for TCP. UDP 9955 is AllJoyn's (ARDP) port in tshark, a rule of its own that is
+        # not modelled.
         udp_avoid = {9955} if kind.startswith("udp") else set()
         server = rnd.choice([53, 5353]) if kind == "tcp_dns" else port(udp_avoid)
         swap = rnd.random() < 0.3  # the server port is the lower one or the higher one
