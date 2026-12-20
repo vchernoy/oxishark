@@ -436,6 +436,42 @@ fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<String>, bool, usize) {
     (out, threw, at)
 }
 
+/// Whether the expert info for an IPv4 option that runs past the end of the options (`hl` bytes of
+/// header in all, not what was captured) reaches beyond the captured bytes, so that tshark 4.4 to
+/// 4.6.9 throws before the IP tap.
+fn option_past_end(d: &[u8], hl: usize) -> bool {
+    let (mut pos, mut length) = (20usize, hl - 20);
+    while length > 0 {
+        let Some(opt) = byte(d, pos) else { return false };
+        length -= 1;
+        if opt > 1 {
+            if length == 0 {
+                return false;
+            }
+            let Some(len) = byte(d, pos + 1).map(usize::from) else {
+                return false;
+            };
+            length -= 1;
+            if len < 2 {
+                return false; // expert info over the two bytes just read
+            }
+            if len - 2 > length {
+                // The expert info of "goes past end of options" covers the rest of the header: it
+                // throws when that is not all captured.
+                return pos + length > d.len();
+            }
+            pos += len;
+            length -= len - 2;
+        } else {
+            pos += 1;
+        }
+        if opt == 0 {
+            return false;
+        }
+    }
+    false
+}
+
 /// Second walk (`dissect_ip_options`): each route option with a valid pointer adds its last address.
 /// Returns false when tshark throws on the way.
 fn route_options(d: &[u8], hl: usize, out: &mut Vec<String>) -> bool {
@@ -572,8 +608,16 @@ fn ipv4(d: &[u8], rem: usize, quoted: bool, f: &mut Fields) {
     if threw {
         return; // an exception in the options: nothing above IP is dissected
     }
-    // 4.2 throws on a header cut short before the tap; 4.4 and 4.6 reach it.
-    if !(f.compat() == Compat::V42 && d.len() < hl) {
+    // 4.2 throws on a header cut short before the tap; 4.4 and 4.6.0-4.6.9 do so only when an
+    // option claims more bytes than the options area has; 4.6.10 and newer reach the tap.
+    let cut = d.len() < hl;
+    let skip = cut
+        && match f.compat() {
+            Compat::V42 => true,
+            Compat::V44 | Compat::V46Early => option_past_end(d, hl),
+            Compat::V46 => false,
+        };
+    if !skip {
         f.tap_ip(quoted);
     }
     if frag != Some(0) {
