@@ -1469,6 +1469,10 @@ mod tests {
                 // The scan as the page runs it (summaries first, then the optimized evaluator, checked against the reference).
                 if k % 25 == 0 && n == s.store.len() {
                     assert_eq!(s.scan_range(0, usize::MAX), want, "{name}: filter {e}");
+                    // And every frame dissected lazily, keeping only what the filter reads.
+                    s.use_summary = false;
+                    assert_eq!(s.scan_range(0, usize::MAX), want, "{name}: lazy {e}");
+                    s.use_summary = true;
                 }
             }
         }
