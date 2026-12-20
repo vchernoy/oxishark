@@ -50,7 +50,7 @@ CASES = [
     ["-z", "io,stat,0"],
     ["-z", "io,stat,1"],
     ["-z", "io,stat,0.1,tcp,udp,frame.len > 100"],
-    ["-z", "io,stat,0.0125,ip,,ipv6.version"],
+    ["-z", "io,stat,0.0125,ip,,ipv6"],
     ["-z", "io,stat,0.25,tcp.port == 80,icmp"],
     ["-z", "io,stat,0.001"],
     ["-z", "io,stat,0.5", "-z", "io,stat,0,tcp"],
