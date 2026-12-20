@@ -36,6 +36,8 @@ pub(crate) struct Options {
     /// `-r` value; `-` means standard input.
     pub(crate) input: Option<String>,
     pub(crate) hex: Option<crate::hex::Ascii>,
+    pub(crate) hex_time: bool,
+    pub(crate) time_format: Option<crate::hex::Time>,
     pub(crate) packet_separator: Option<String>,
     pub(crate) comments: Vec<String>,
     pub(crate) destination: Option<String>,
@@ -62,6 +64,7 @@ pub(crate) struct Options {
     pub(crate) count: Option<u32>,
     /// `-q` or `-Q` for saved captures.
     pub(crate) quiet: bool,
+    pub(crate) print_packets: bool,
     /// Flush each printed packet with `-l`.
     pub(crate) line_buffered: bool,
     /// `-Y`: display filter expression.
@@ -79,6 +82,8 @@ impl Default for Options {
         Self {
             input: None,
             hex: None,
+            hex_time: false,
+            time_format: None,
             packet_separator: None,
             comments: Vec::new(),
             destination: None,
@@ -94,6 +99,7 @@ impl Default for Options {
             occurrence: Occurrence::All,
             count: None,
             quiet: false,
+            print_packets: false,
             line_buffered: false,
             display_filter: None,
             reference: false,
@@ -147,7 +153,7 @@ pub(crate) enum StatArg {
 }
 
 /// Short options that take an argument in tshark 4.2.
-const WITH_ARG: &str = "abBcCdDeEfFgGHiIjJKLmNoOPrRsStTuwWXYz";
+const WITH_ARG: &str = "abBcCdDeEfFgGHiIjJKLmNoOrRsStTuwWXYz";
 /// Short options without an argument in tshark 4.2 (besides `n`, `q`, `Q`, `l`, `h`, `v`).
 const FLAGS: &str = "2AdDGIJKLMpPSUVx";
 
@@ -299,6 +305,16 @@ pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<(), CliError> {
 fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), CliError> {
     match c {
         'w' => opts.destination = Some(arg.to_string()),
+        't' => {
+            use crate::hex::Time;
+            opts.time_format = Some(match arg {
+                "e" => Time::Epoch,
+                "r" => Time::Relative,
+                "d" => Time::Delta,
+                "dd" => Time::DisplayedDelta,
+                _ => return Err(unsupported("supported -t modes are e, r, d and dd")),
+            });
+        }
         'S' => opts.packet_separator = Some(arg.to_owned()),
         'F' => opts.capture_format = Some(arg.to_string()),
         'r' => opts.input = Some(arg.to_string()),
@@ -502,6 +518,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                     opts.hex.get_or_insert_default();
                 }
                 'l' => opts.line_buffered = true,
+                'P' => opts.print_packets = true,
                 'q' | 'Q' => opts.quiet = true,
                 'h' => return Ok(Command::Help),
                 'v' => return Ok(Command::Version),
@@ -513,12 +530,18 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
         }
     }
     check_layers(&opts, unique_keys, layer_filter)?;
-    check_hex(&mut opts)?;
+    check_hex(&mut opts, compat)?;
     check(&opts, compat)?;
     Ok(Command::Run(Box::new(opts)))
 }
 
-fn check_hex(opts: &mut Options) -> Result<(), CliError> {
+fn check_hex(opts: &mut Options, compat: Compat) -> Result<(), CliError> {
+    if opts.hex_time && matches!(compat, Compat::V42 | Compat::V44) {
+        return Err(bad("--hexdump time requires the 4.6 profile"));
+    }
+    if opts.time_format.is_some() && !opts.hex_time {
+        return Err(unsupported("-t currently requires --hexdump time"));
+    }
     if opts.hex.is_some() {
         if opts.destination.is_some()
             || !matches!(opts.format.as_deref(), None | Some("tabs" | "text"))
@@ -537,6 +560,7 @@ fn set_hex(opts: &mut Options, value: &str) -> Result<(), CliError> {
     let mode = opts.hex.get_or_insert_default();
     match value {
         "frames" | "all" => {}
+        "time" => opts.hex_time = true,
         "ascii" => *mode = Ascii::Plain,
         "delimit" => *mode = Ascii::Delimited,
         "noascii" => *mode = Ascii::Hidden,
@@ -570,6 +594,33 @@ fn check_layers(
         return Err(bad(
             r#"--no-duplicate-keys can only be used with "-T json" and "-T jsonraw""#,
         ));
+    }
+    Ok(())
+}
+
+fn check_destination(o: &Options, fmt: Option<&str>) -> Result<(), CliError> {
+    if o.print_packets && fmt != Some("fields") {
+        return Err(unsupported("-P currently requires -T fields"));
+    }
+    if o.destination.is_some() {
+        if !matches!(
+            o.capture_format.as_deref(),
+            None | Some("pcapng" | "pcap" | "nsecpcap")
+        ) {
+            return Err(unsupported(
+                "supported capture formats: pcapng, pcap, nsecpcap",
+            ));
+        }
+        if !matches!(fmt, None | Some("fields")) || !o.stats.is_empty() {
+            return Err(unsupported(
+                "only -T fields without -z can be combined with -w",
+            ));
+        }
+        if fmt.is_some() && o.destination.as_deref() == Some("-") {
+            return Err(unsupported("cannot mix capture bytes and fields on stdout"));
+        }
+    } else if o.capture_format.is_some() {
+        return Err(unsupported("-F requires -w"));
     }
     Ok(())
 }
@@ -613,21 +664,7 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
             return Err(bad("--capture-comment requires pcapng output"));
         }
     }
-    if o.destination.is_some() {
-        if !matches!(
-            o.capture_format.as_deref(),
-            None | Some("pcapng" | "pcap" | "nsecpcap")
-        ) {
-            return Err(unsupported(
-                "supported capture formats: pcapng, pcap, nsecpcap",
-            ));
-        }
-        if fmt.is_some() || !o.stats.is_empty() {
-            return Err(unsupported("cannot combine -w with -T or -z yet"));
-        }
-    } else if o.capture_format.is_some() {
-        return Err(unsupported("-F requires -w"));
-    }
+    check_destination(o, fmt)?;
     match fmt {
         Some("text" | "tabs") if o.hex.is_some() => {}
         Some("fields" | "jsonraw") => {}

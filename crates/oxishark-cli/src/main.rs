@@ -22,9 +22,10 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>... [-E header=y|n] [-E separator=<c>]\n\
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-n] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        oxishark -G fields|protocols|ftypes\n\
-       oxishark -r <pcap|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap] -w <new-file|->\n\
+       oxishark -r <pcap|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap] -w <new-file|-> [ -P -T fields -e <field> ]\n\
        oxishark -r <ethernet.pcap> -T jsonraw -j frame [-Y <filter>]\n\
-       oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii] [-S <separator>]\n\
+       oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd] [-S <separator>]\n\
+       oxishark -G dissector-tables|decodes\n\
        oxishark --completions bash|zsh|fish\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 
@@ -211,6 +212,17 @@ fn field_plan(
     }
 }
 
+impl Sink {
+    // A consumer like head can close the text pipe before the capture is complete.
+    fn read_more(&self, saving: bool) -> bool {
+        match self {
+            Self::Ok => true,
+            Self::Closed => saving,
+            Self::Failed(_) => false,
+        }
+    }
+}
+
 fn write_packet(out: &mut impl Write, row: &[u8], flush: bool) -> Sink {
     match out.write_all(row) {
         Ok(()) if flush => sink(out.flush()),
@@ -225,6 +237,11 @@ fn prepare_output(
     if o.format.as_deref() == Some("jsonraw") && !matches!(header, Some((1, _, _))) {
         return Err(std::io::Error::other(
             "jsonraw requires classic Ethernet pcap input",
+        ));
+    }
+    if o.hex_time && header.is_none() {
+        return Err(std::io::Error::other(
+            "--hexdump time requires classic pcap",
         ));
     }
     save::open(o, header)
@@ -317,6 +334,8 @@ fn stream(
     mut reader: CaptureReader<Box<dyn Read>>,
     display_filter: Option<&oxishark_filter::Filter>,
 ) -> ExitCode {
+    let mut clock = hex::Clock::default();
+    let nanos = matches!(reader.pcap_header(), Some((_, _, true)));
     let mut capture = match prepare_output(o, reader.pcap_header()) {
         Ok(writer) => writer,
         Err(e) => {
@@ -340,17 +359,20 @@ fn stream(
     let mut row = Vec::new();
     let mut matched: Vec<bool> = Vec::new();
     let mut result = Sink::Ok;
-    if format == Some("fields") {
+    if format == Some("fields") && capture.is_none() {
         output::push_preamble(&mut row, o);
         result = sink(out.write_all(&row));
     }
     // With -c the reader stops before it would reach the damaged part.
     let mut dissected = oxishark_core::Fields::default();
     let mut seen = 0u64;
-    while seen < limit && matches!(result, Sink::Ok) {
+    while seen < limit && result.read_more(capture.is_some()) {
         match reader.next_frame() {
             Ok(Some(fr)) => {
                 seen += 1;
+                if o.hex_time {
+                    clock.observe(&fr, o.time_format.unwrap_or_default());
+                }
                 // Every frame goes through the conversation table, shown or not, unless nothing
                 // asked for can depend on it.
                 plan.extract(&fr, compat, &mut dissected, !tables.is_empty());
@@ -367,16 +389,13 @@ fn stream(
                         if let Err(e) = writer.packet(&fr) {
                             return save::failure(&e);
                         }
-                        continue;
+                        if format.is_none() || matches!(result, Sink::Closed) {
+                            continue;
+                        }
                     }
                     row.clear();
                     if let Some(mode) = o.hex {
-                        hex::packet(
-                            &mut row,
-                            fr.data,
-                            mode,
-                            o.packet_separator.as_deref().unwrap_or_default(),
-                        );
+                        clock.packet(&mut row, fr.data, mode, o, nanos);
                     } else if format == Some("fields") {
                         output::push_row(&mut row, &fr, &dissected, o, compat, &selectors);
                     } else {
@@ -406,7 +425,7 @@ fn stream(
     }
     match result {
         Sink::Failed(code) => return code,
-        Sink::Closed => return ExitCode::SUCCESS,
+        Sink::Closed => return capture_status(compat, reader.warning()),
         Sink::Ok => {}
     }
     finish(&mut out, format, printed, &tables, compat, reader.warning())
@@ -438,6 +457,10 @@ fn finish(
     if let Sink::Failed(code) = sink(out.flush()) {
         return code;
     }
+    capture_status(compat, warning)
+}
+
+fn capture_status(compat: oxishark_core::Compat, warning: Option<&str>) -> ExitCode {
     if let Some(w) = warning {
         eprintln!("oxishark: The capture file appears to have been cut short: {w}.");
         // 4.6 reports a damaged capture with its own exit code; 4.2 used the generic 2.

@@ -56,6 +56,9 @@ The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 `oxishark -r input.pcap -Y dns -x` prints the captured bytes and ASCII
 of each matching frame. Use `--hexdump delimit` for ASCII between pipes,
 `--hexdump noascii` for hex only, or `-S "---"` to mark frame boundaries.
+With the 4.6 profile on classic pcap, `--hexdump time` adds a timestamp.
+Use `-t r` (relative, default), `-t e` (epoch), `-t d` (previous input frame)
+or `-t dd` (previous displayed frame). Other time formats remain unsupported.
 Only original frame bytes are available, including unredacted payloads.
 
 ### Inspect raw offsets
@@ -68,11 +71,20 @@ UDP DNS, ICMP echo and header-only TCP. Other layouts may fail with
 exit code 2. Discard partial output on error. Full raw trees are pending.
 A layer filter does not redact the payload.
 
+### Inspect the reference profile
+
+Use `-G fields` and `-G protocols` for output field metadata and parent
+protocols. Use `-G ftypes` for the TShark type glossary.
+`-G dissector-tables` and `-G decodes` show eight selected reference tables
+and 25 or 26 bindings, depending on the profile. The Decode As column describes
+TShark. OxiShark does not implement the `-d` override yet.
+
 ### Save selected packets
 
 ```sh
 oxishark -r input.pcap -Y 'udp' -w selected.pcapng
 oxishark -r input.pcap -F pcap -w - > selected.pcap
+oxishark -r input.pcap -Y udp -w udp.pcapng -P -T fields -e frame.number
 ```
 
 Writing currently requires classic pcap input. Use a new path or stdout
@@ -80,6 +92,11 @@ Writing currently requires classic pcap input. Use a new path or stdout
 `-F nsecpcap` for nanoseconds. The CLI refuses existing paths and does
 not mix capture bytes with text or statistics. Discard partial files on
 error. Packet bytes include the original payload, even when filtered.
+
+For a named destination, add `-T fields -e …` to print the matching input
+rows to stdout in the same pass. The optional `-P` currently requires this
+format. Saving suppresses the field header and BOM even with `-E header=y`
+and `-E bom=y`. Closing the text pipe early still lets the capture finish writing.
 
 Use `--capture-comment "lab run"` with pcapng output. Repeat it for
 multiple comments. Each nonempty comment can contain up to 65535 UTF-8

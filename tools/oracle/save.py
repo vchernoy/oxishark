@@ -62,6 +62,24 @@ def check():
                 )
                 if before != after:
                     raise SystemExit(f"saved timestamps or lengths differ for {fmt}, {expr}")
+                for switch in ([], ["-P"]):
+                    named = path.with_suffix(".printed" if switch else ".fields")
+                    rows = subprocess.check_output(
+                        [
+                            CLI,
+                            "-r",
+                            source,
+                            *switch,
+                            *fields,
+                            "-Eheader=y",
+                            "-Ebom=y",
+                            *args,
+                            named,
+                        ],
+                        env=env,
+                    )
+                    if rows != before or named.read_bytes() != path.read_bytes():
+                        raise SystemExit(f"print and write differ for {switch}, {fmt}, {expr}")
     print(f"saved pcap, nsecpcap and pcapng match tshark {tshark_table.version()}")
 
 

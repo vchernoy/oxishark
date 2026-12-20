@@ -529,3 +529,27 @@ fn dump_selected_frames_with_separator() {
     assert!(out.ends_with("|.....5....|\nend\n"));
     assert_eq!(out.lines().count(), 4);
 }
+
+#[test]
+fn filtered_hex_time() {
+    for (mode, expected) in [
+        ("d", "1.000000"),
+        ("dd", ""),
+        ("r", "1.000000"),
+        ("e", "2.000000"),
+    ] {
+        let args = [
+            "-r-",
+            "--hexdump",
+            "time",
+            "-t",
+            mode,
+            "-Y",
+            "frame.number == 2",
+        ];
+        let (code, out, err) = run_as("4.6.10", &args, &sample_pcap());
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(out.lines().next(), Some(expected));
+        assert_eq!(run_as("4.4", &args, &sample_pcap()).0, Some(1));
+    }
+}

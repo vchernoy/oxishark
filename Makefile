@@ -69,9 +69,9 @@ oracle:
 	@if [ -d corpus/generated ]; then echo "random HTTP with reassembly (reported, #88):"; python3 tools/oracle/run_all.py compare generated --mode reasm --min 99; fi
 	@# Protocol detection (#32): HTTP and DNS where tshark picks them by heuristics and conversation, on
 	@# ports of other dissectors and free ones. Gated without reassembly; with it the corpus is clean
-	@# too but other seeds show the known differences #95 #98, so it is only reported.
+	@# too but other seeds show the known difference #98, so it is only reported.
 	@if [ -d corpus/detect ]; then python3 tools/oracle/run_all.py compare detect --mode flows --min 100; fi
-	@if [ -d corpus/detect ]; then echo "detect with reassembly (reported, known differences: #95 #98):"; python3 tools/oracle/run_all.py compare detect --mode reasm --min 99; fi
+	@if [ -d corpus/detect ]; then echo "detect with reassembly (reported, known difference: #98):"; python3 tools/oracle/run_all.py compare detect --mode reasm --min 99; fi
 	@# Statistics (-z conv,* and endpoints,*): the tables byte for byte, tshark vs oxishark (tools/oracle/stats.py).
 	@# IP defragmentation is off on both sides (not implemented, see docs/tshark-behaviour.md).
 	python3 tools/oracle/run_all.py stats synthetic --min 100

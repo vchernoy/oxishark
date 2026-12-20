@@ -124,7 +124,21 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     A name longer than 255 bytes gives `<name too long>` (4.2.2: `<Name too long>`); a pointer loop and an unknown label type
     are also special strings with different capitalization in the two versions; we do not replicate them.
   - TCP: each message is preceded by a two-byte length; a segment can carry several messages, and a length that is too short
-    ends the message, with the remainder read as the next one.
+    ends the message, with the remainder read as the next one. A length that announces more than the segment carries (issue #95; observed on 4.2.2, 4.4.19, 4.6.4 and 4.6.10 with
+    `-T fields -e frame.number -e dns.id -e tcp.reassembled.length -e tcp.segment` on scapy captures of one flow with the messages
+    cut at chosen places, and on 10 captures of 40 randomly segmented flows each; the cases are in `crates/oxishark-core/tests/dns_tcp.rs`).
+    Sequence numbers are not looked at (a gap or a repeated number changes nothing), only the order of the frames; a repeated or
+    reordered segment that tshark flags as such can still take part in a reassembly there, which we do not reproduce:
+    - **Reassembly off** (`-o tcp.desegment_tcp_streams:FALSE`), and only with `tcp.analyze_sequence_numbers` on (default;
+      with it off every segment is read from its own first byte): the message is dissected as far as the segment goes (`dns.id`,
+      no `dns.qry.name` if the question is cut), and the missing bytes are taken from the start of the next segments of the same
+      direction, which show no `dns.*` fields; the segment in which they end continues with the next length after them. A single
+      last byte (half a length) is dropped: the next segment starts with a new length. A length of 0 shows nothing.
+    - **Reassembly on**: an unfinished message is not dissected; the frame that completes it shows it, with
+      `tcp.reassembled.length` (length including the two bytes), `tcp.segment.count`, `tcp.segment` (the frames, starting with
+      the one that began the message) and `tcp.segments`. Whole messages after it in the same frame are shown too; an unfinished one
+      at its end begins a new reassembly that starts at this frame. When only one byte (half a length) was waiting, the
+      reassembly takes the whole next segment and `tcp.reassembled.length` is the size of the one byte plus that segment.
   - `dns.a` is taken from the first 4 bytes of data for any data length >= 1, and the record class must be IN (1; for
     mDNS the high bit of the class is ignored). Records with names in the data (NS, CNAME, SOA, PTR, MX, SRV, ...) and OPT
     are dissected: a name or option past the end of the message ends the parsing (tshark: "Malformed Packet"), and the other records
@@ -358,7 +372,7 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
   - a `101` response with an `Upgrade` header (the last one of the message, name in any case, no space before the colon, non-empty value):
     `h2c` goes to HTTP/2, `websocket` to WebSocket, any other value to nothing. A `101` without it, or another code with it, changes nothing.
   The segment that carries the preface or the `101` itself keeps its own fields.
-- **Differences, each with an issue**: DNS over TCP continues a message across segments (also with reassembly off) #95; port 9955 (AllJoyn) claims a `POST` #97; port 8080 and
+- **Differences, each with an issue**: port 9955 (AllJoyn) claims a `POST` #97; port 8080 and
   header-only segments after three binary bytes, reassembly on #98. Port 443 (TLS) is not owned in our table: DNS on 53/5353 against 443 is
   read as DNS where tshark gives it to TLS (#90).
 
@@ -724,6 +738,20 @@ Run `python3 tools/oracle/reports.py` after a release build to compare supported
 rows in order, print coverage and list the other names in
 `target/oracle/missing-fields.txt`. Other glossary reports remain unsupported.
 
+### Dispatch reports (#54)
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 the eight selected rows of
+`tshark -G dissector-tables` match byte for byte across releases.
+`tshark -G decodes` uses decimal selectors through 4.4.19 and zero-padded
+hex for Ethertype, GRE and PPP in 4.6.10. UDP 8472 maps to VXLAN on the
+last two releases. The 4.0 and 4.2 binaries list bindings in a different
+order. OxiShark sorts by table name and numeric selector. The oracle
+applies this ordering to the selected reference rows and compares every
+byte of each row. On 4.6.10 the selection covers 8 of 678 tables and
+26 of 13503 bindings. Counts depend on the installed reference profiles.
+These are reference registrations. They do not imply complete dissection
+or configurable dispatch in OxiShark.
+
 ### Field types (#54)
 
 Running `tshark -G ftypes` on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
@@ -746,3 +774,25 @@ from 65536 to 65537 bytes and the full byte range.
 OxiShark currently has only the original frame data source. Its dumps
 do not include extra buffers created by other analyzers. Timestamp
 preambles, summary lines and verbose protocol trees remain unsupported.
+
+### Hex timestamps (#59)
+
+With TShark 4.6.10, `--hexdump time` adds a line before each displayed
+frame. On classic pcap the fractional part has six or nine digits according
+to the magic number. The default and `-t r` use the first input timestamp.
+Mode `e` prints epoch seconds. Mode `d` uses the preceding captured frame
+and `dd` uses the preceding displayed frame. A missing predecessor produces
+a blank line. Equal timestamps produce a numeric zero. Negative subsecond
+differences retain the minus sign before zero. Reproduce with the generated
+four-record captures in `tools/oracle/hex_dump.py`, with and without the
+filter selecting records two and four. TShark 4.0.17, 4.2.2 and 4.4.19
+reject the time option.
+
+### Simultaneous fields and capture output (#47)
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, running
+`tshark -n -r corpus/loopback/dns_loopback.pcap -T fields -e frame.number -E header=y -E bom=y -w out.pcapng`
+prints just the two frame numbers (hex 31 0a 32 0a), with or without
+`-P`. A named capture destination suppresses both preamble elements while
+retaining the matching field rows. OxiShark reserves binary stdout for
+capture-only use.
