@@ -5,7 +5,7 @@ use oxishark_core::{Compat, table};
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-fn family(compat: Compat) -> &'static str {
+pub(crate) fn family(compat: Compat) -> &'static str {
     match compat {
         // The 4.0 and 4.2 dissection profiles coincide but the reports differ.
         Compat::V42

@@ -588,6 +588,16 @@ For `GET /`, the version exists and is empty. Replacing the host in the syntheti
 HTTP request with an embedded tab yields a JSON tab escape, distinct from a literal
 backslash followed by t. The oracle tests this and reports generated response URIs (#64).
 
+## Raw frame JSON (#77)
+
+With `-T jsonraw -j frame`, protocol bytes and offsets remain visible
+even for layers represented by a filtered placeholder. On 4.0.17,
+4.2.2, 4.2.6 and 4.4.19 the raw array has five elements. The 4.6.10
+binary appends zero and omits the first time delta and the first
+displayed delta independently. Selecting frame 2 alone in dns_basic.pcap
+shows only the former. In 4.0.17 the epoch field has type 25 and follows
+offset_shift, and time_utc is absent. See tools/oracle/raw_json.py.
+
 ## IP tunnels (#80)
 
 `python3 tools/oracle/tunnels.py` generates IPv4 and IPv6 packets encapsulated
