@@ -43,7 +43,7 @@ struct Pieces<'a> {
 impl Read for Pieces<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.n += 1;
-        if self.interrupt && self.n.is_multiple_of(3) {
+        if self.interrupt && self.n % 3 == 0 {
             return Err(io::ErrorKind::Interrupted.into());
         }
         let want = self.sizes[self.n % self.sizes.len()].min(buf.len());

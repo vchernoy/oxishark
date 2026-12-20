@@ -2,7 +2,7 @@
 //!
 //! The compression is recognised by the first bytes of the input, not by the file name, so a
 //! compressed capture read from the standard input works as well. Decompression is streaming: the
-//! memory used is the decoder's window (32 KiB for gzip, the frame's window size for zstd), never
+//! memory used is the decoder's window (32 KiB for gzip; for zstd the frame's window, at most 128 MiB, 8 MiB at the `zstd` tool's default level), never
 //! the size of the file.
 //!
 //! ```
@@ -16,10 +16,8 @@
 //! ```
 
 use flate2::read::MultiGzDecoder;
-use ruzstd::decoding::errors::{FrameDecoderError, ReadFrameHeaderError};
-use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
 use std::fmt;
-use std::io::{self, Read};
+use std::io::{self, BufReader, Read};
 
 /// The compression of an input, as recognised by its first bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,53 +91,28 @@ pub fn reader<'a, R: Read + 'a>(mut src: R) -> io::Result<(Compression, Box<dyn 
     let r: Box<dyn Read + 'a> = match kind {
         Compression::None => Box::new(src),
         Compression::Gzip => Box::new(Gzip(MultiGzDecoder::new(src))),
-        Compression::Zstd => Box::new(Zstd {
-            src,
-            dec: FrameDecoder::new(),
-            in_frame: false,
-        }),
+        Compression::Zstd => Box::new(Zstd(zstd::stream::read::Decoder::with_buffer(
+            BufReader::new(src),
+        )?)),
     };
     Ok((kind, r))
 }
 
-/// The compressed input: remembers whether its end was reached (to tell a truncated stream from a
-/// corrupt one) and can look one byte ahead (to tell the end of the input from another frame).
+/// The compressed input: remembers whether its end was reached, to tell a truncated stream from a
+/// corrupt one.
 struct Source<R> {
     inner: R,
-    ahead: Option<u8>,
     eof: bool,
 }
 
 impl<R: Read> Source<R> {
     fn new(inner: R) -> Self {
-        Self {
-            inner,
-            ahead: None,
-            eof: false,
-        }
-    }
-
-    /// True if no byte is left.
-    fn at_end(&mut self) -> io::Result<bool> {
-        if self.ahead.is_some() {
-            return Ok(false);
-        }
-        let mut b = [0u8; 1];
-        if self.read(&mut b)? == 0 {
-            return Ok(true);
-        }
-        self.ahead = Some(b[0]);
-        Ok(false)
+        Self { inner, eof: false }
     }
 }
 
 impl<R: Read> Read for Source<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if let (Some(b), Some(first)) = (self.ahead, buf.first_mut()) {
-            *first = b;
-            self.ahead = None;
-            return Ok(1);
-        }
         loop {
             match self.inner.read(buf) {
                 Ok(0) if !buf.is_empty() => {
@@ -186,86 +159,20 @@ impl<R: Read> Read for Gzip<R> {
     }
 }
 
-/// Streaming zstd decoder over every frame of the input (the `ruzstd` streaming decoder reads only
-/// one frame).
-struct Zstd<R: Read> {
-    src: Source<R>,
-    dec: FrameDecoder,
-    in_frame: bool,
-}
-
-impl<R: Read> Zstd<R> {
-    fn error(&self, e: FrameDecoderError) -> io::Error {
-        if self.src.eof {
-            truncated(Compression::Zstd)
-        } else {
-            corrupt(Compression::Zstd, e)
-        }
-    }
-
-    /// Starts the next frame; `Ok(false)` at the end of the input.
-    fn next_frame(&mut self) -> io::Result<bool> {
-        loop {
-            if self.src.at_end()? {
-                return Ok(false);
-            }
-            match self.dec.reset(&mut self.src) {
-                Ok(()) => return Ok(true),
-                Err(FrameDecoderError::ReadFrameHeaderError(ReadFrameHeaderError::SkipFrame {
-                    length,
-                    ..
-                })) => {
-                    let skipped = io::copy(
-                        &mut (&mut self.src).take(u64::from(length)),
-                        &mut io::sink(),
-                    )?;
-                    if skipped < u64::from(length) {
-                        return Err(truncated(Compression::Zstd));
-                    }
-                }
-                Err(e) => return Err(self.error(e)),
-            }
-        }
-    }
-}
+/// Streaming zstd decoder (libzstd): every frame in order, skippable frames skipped, content
+/// checksums checked.
+struct Zstd<R: Read>(zstd::stream::read::Decoder<'static, BufReader<Source<R>>>);
 
 impl<R: Read> Read for Zstd<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if buf.is_empty() {
-            return Ok(0);
-        }
-        loop {
-            if !self.in_frame {
-                if !self.next_frame()? {
-                    return Ok(0);
-                }
-                self.in_frame = true;
+        self.0.read(buf).map_err(|e| {
+            if self.0.get_ref().get_ref().eof || e.kind() == io::ErrorKind::UnexpectedEof {
+                truncated(Compression::Zstd)
+            } else if e.kind() == io::ErrorKind::Interrupted {
+                e
+            } else {
+                corrupt(Compression::Zstd, e)
             }
-            if self.dec.can_collect() == 0 && !self.dec.is_finished() {
-                if let Err(e) = self
-                    .dec
-                    .decode_blocks(&mut self.src, BlockDecodingStrategy::UptoBytes(buf.len()))
-                {
-                    return Err(self.error(e));
-                }
-            }
-            let n = self.dec.read(buf)?;
-            if n > 0 {
-                return Ok(n);
-            }
-            if self.dec.is_finished() && self.dec.can_collect() == 0 {
-                // The content checksum, when the frame has one, covers the decoded bytes, which
-                // have all been handed out by now.
-                if let (Some(want), Some(got)) = (
-                    self.dec.get_checksum_from_data(),
-                    self.dec.get_calculated_checksum(),
-                ) {
-                    if want != got {
-                        return Err(corrupt(Compression::Zstd, "content checksum mismatch"));
-                    }
-                }
-                self.in_frame = false;
-            }
-        }
+        })
     }
 }

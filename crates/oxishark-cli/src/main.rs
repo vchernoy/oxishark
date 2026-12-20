@@ -78,19 +78,31 @@ fn read_error(path: &str, e: &std::io::Error) -> String {
     }
 }
 
-/// A capture being read. A compressed capture cut short (its decompressor fails with
-/// `UnexpectedEof`) ends like a capture cut short in a record: the frames before the cut are kept
-/// and the end is a warning, not a read error.
+/// How a compressed capture ended early, besides what the capture reader itself reports.
+enum End {
+    /// gzip data cut short: reported like a capture cut short in a record.
+    CutShort(String),
+    /// Corrupt compressed data (bad data, failed CRC or checksum): the frames before it are kept,
+    /// and the exit code is that of a damaged capture (tshark 4.6.4 gives 14, as for a cut record).
+    Corrupt(String),
+}
+
+/// A capture being read: the frames before a compression problem are kept and the problem is a
+/// warning at the end, not a read error.
 struct Reader {
     inner: CaptureReader<Box<dyn Read>>,
-    cut_short: Option<String>,
+    end: Option<End>,
 }
 
 impl Reader {
     fn next_frame(&mut self) -> std::io::Result<Option<oxishark_core::Frame<'_>>> {
         match self.inner.next_frame() {
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                self.cut_short = Some(e.to_string());
+                self.end = Some(End::CutShort(e.to_string()));
+                Ok(None)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                self.end = Some(End::Corrupt(e.to_string()));
                 Ok(None)
             }
             r => r,
@@ -103,7 +115,42 @@ impl Reader {
 
     /// Why reading stopped early, once `next_frame` has returned `None`.
     fn warning(&self) -> Option<&str> {
-        self.inner.warning().or(self.cut_short.as_deref())
+        self.inner.warning().or(match &self.end {
+            Some(End::CutShort(w) | End::Corrupt(w)) => Some(w.as_str()),
+            None => None,
+        })
+    }
+
+    /// The message for a capture that stopped early, once `next_frame` has returned `None`.
+    fn report(&self) -> Option<String> {
+        let cut = match &self.end {
+            Some(End::CutShort(w)) => Some(w.as_str()),
+            _ => None,
+        };
+        match (&self.end, self.inner.warning().or(cut)) {
+            (Some(End::Corrupt(e)), _) => Some(format!(
+                "The capture file appears to be damaged or corrupt: {e}."
+            )),
+            (_, Some(w)) => Some(format!(
+                "The capture file appears to have been cut short: {w}."
+            )),
+            (_, None) => None,
+        }
+    }
+}
+
+/// Ends a zstd stream quietly where it is cut short. Observed with tshark 4.6.4: a `.zst` capture cut
+/// inside its second frame, where the first frame ends on a record boundary, prints the frames of the
+/// first frame and exits with 0 (no truncation reported); a cut that leaves a partial record is
+/// reported as a capture cut short in a record.
+struct QuietZstdEnd(Box<dyn Read>);
+
+impl Read for QuietZstdEnd {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self.0.read(buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(0),
+            r => r,
+        }
     }
 }
 
@@ -111,16 +158,18 @@ impl Reader {
 /// compressed capture is decompressed on the fly (recognised by its first bytes, not its name).
 fn open_capture(path: &str) -> Result<Reader, (String, bool)> {
     let src = open_input(path).map_err(|e| (e, false))?;
-    let (_, src) =
+    let (kind, src) =
         oxishark_core::compress::reader(src).map_err(|e| (read_error(path, &e), false))?;
+    let src: Box<dyn Read> = if kind == oxishark_core::compress::Compression::Zstd {
+        Box::new(QuietZstdEnd(src))
+    } else {
+        src
+    };
     let inner = CaptureReader::new(src).map_err(|e| match e {
         OpenError::Io(e) => (read_error(path, &e), false),
         OpenError::Format(e) => (e.to_string(), true),
     })?;
-    Ok(Reader {
-        inner,
-        cut_short: None,
-    })
+    Ok(Reader { inner, end: None })
 }
 
 /// How writing the output ended.
@@ -319,8 +368,8 @@ fn run(o: &Options) -> ExitCode {
     if let Sink::Failed(code) = sink(out.flush()) {
         return code;
     }
-    if let Some(w) = reader.warning() {
-        eprintln!("oxishark: The capture file appears to have been cut short: {w}.");
+    if let Some(w) = reader.report() {
+        eprintln!("oxishark: {w}");
         // 4.6 reports a damaged capture with its own exit code; 4.2 used the generic 2.
         return ExitCode::from(compat.truncated_exit_code());
     }

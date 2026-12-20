@@ -288,7 +288,7 @@ impl Decoder {
             };
         }
         let blen = r.u32(input, 4).unwrap_or(0) as usize;
-        if blen < 12 || !blen.is_multiple_of(4) {
+        if blen < 12 || blen % 4 != 0 {
             return self.bad_block();
         }
         if input.len() < blen {

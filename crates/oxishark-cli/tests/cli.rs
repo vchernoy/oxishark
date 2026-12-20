@@ -520,26 +520,42 @@ fn compressed_captures_read_like_the_uncompressed_file() {
 fn truncated_and_corrupt_compressed_captures() {
     let args = ["-r", "-", "-T", "fields", "-e", "frame.number"];
     for name in ["edge_seed100.pcap.gz", "edge_seed100.pcap.zst"] {
+        let gzip = name.ends_with("gz");
         let (_, data) = compressed(name);
         let (_, all, _) = run(&args, &data);
-        // Cut in the second member/frame: the frames of the first are printed, then the capture is
-        // reported cut short, with the exit code of a capture cut short in a record.
+        // Cut in the second member/frame (the first ends on a record boundary). gzip: the frames
+        // before the cut are printed, then the capture is reported cut short in a record. zstd: the
+        // stream ends quietly after the first frame, as tshark 4.6.4 does.
         let cut = &data[..data.len() - 100];
         for (compat, code) in [("4.2", 2), ("4.6", 14)] {
             let (rc, out, err) = run_as(compat, &args, cut);
-            assert_eq!(rc, Some(code), "{name} {compat}: {err}");
             assert!(!out.is_empty() && all.starts_with(&out), "{name}");
-            assert!(err.contains("cut short"), "{err}");
+            if gzip {
+                assert_eq!(rc, Some(code), "{name} {compat}: {err}");
+                assert!(err.contains("cut short"), "{err}");
+            } else {
+                assert_eq!(rc, Some(0), "{name} {compat}: {err}");
+                assert!(out.len() < all.len(), "{name}");
+            }
         }
-        // Cut inside the file header: nothing can be decoded, like a truncated pcap header.
+        // Cut inside the file header: gzip cannot be read (like a truncated pcap header); zstd
+        // yields no bytes, which is an empty capture.
         let (rc, out, err) = run(&args, &data[..6]);
-        assert_eq!((rc, out.as_str()), (Some(3), ""), "{name}: {err}");
-        // A flipped bit in the last checksum: the data before it is printed, then a read error.
+        assert_eq!(
+            (rc, out.as_str()),
+            (Some(if gzip { 3 } else { 0 }), ""),
+            "{name}: {err}"
+        );
+        // A flipped bit in the last checksum: the frames are printed, and the capture is reported
+        // damaged with the exit code of a damaged capture.
         let mut bad = data.clone();
         let n = bad.len();
         bad[n - 2] ^= 0x10;
-        let (rc, _, err) = run(&args, &bad);
-        assert_eq!(rc, Some(2), "{name}: {err}");
-        assert!(err.contains("corrupt"), "{err}");
+        for (compat, code) in [("4.2", 2), ("4.6", 14)] {
+            let (rc, out, err) = run_as(compat, &args, &bad);
+            assert_eq!(rc, Some(code), "{name} {compat}: {err}");
+            assert_eq!(out, all, "{name}");
+            assert!(err.contains("corrupt"), "{err}");
+        }
     }
 }

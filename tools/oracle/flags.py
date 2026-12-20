@@ -20,6 +20,7 @@ import gzip
 import itertools
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -211,7 +212,12 @@ def line_score(a, b):
 
 
 def excerpt(b):
-    return repr(b[:120])
+    lines = b.split(b"\n")
+    return (
+        f"{len(lines) - 1} lines, last {lines[-2][:40]!r}: {b[:80]!r}"
+        if len(lines) > 1
+        else repr(b[:120])
+    )
 
 
 def truncated_files(src, tmp):
@@ -233,36 +239,50 @@ def tshark_reads_zstd():
     return "zstd" in out.lower() or "zstandard" in out.lower()
 
 
+def record_boundary(data):
+    """The pcap record or pcapng block boundary nearest to the middle of `data`."""
+    if data[:4] == b"\x0a\x0d\x0d\x0a":
+        order = "<" if data[8:12] == b"\x4d\x3c\x2b\x1a" else ">"
+        off, size = 0, lambda o: struct.unpack(order + "I", data[o + 4 : o + 8])[0]
+    else:
+        order = "<" if data[:4] in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1") else ">"
+        off, size = 24, lambda o: 16 + struct.unpack(order + "I", data[o + 8 : o + 12])[0]
+    bounds = []
+    while off + 16 <= len(data):
+        off += size(off)
+        bounds.append(off)
+    return min(bounds, key=lambda b: abs(b - len(data) // 2))
+
+
 def compressed_files(tmp):
     """Compressed copies of a few synthetic files (issue #55): gzip always, zstd when both the
-    `zstd` tool and tshark support it. Each is also written in two members/frames, cut short in
-    its second half, and with a flipped bit in its last checksum byte. tshark reads them by path."""
+    `zstd` tool and tshark support it. Each is also written in two members/frames, split in the
+    middle (`2.`) or on the record boundary nearest to it (`b2.`), then cut short in its second
+    member/frame and with a flipped bit in its last checksum byte. tshark reads them by path."""
     out = []
     zstd_ok = shutil.which("zstd") is not None and tshark_reads_zstd()
+
+    def zst(b):
+        return subprocess.run(["zstd", "-q", "-c"], input=b, capture_output=True, check=True).stdout
+
+    def gz(b):
+        return gzip.compress(b, mtime=0)
+
     for name in ("tcp_http.pcap", "edge_seed100.pcap", "rawip_mixed.pcapng"):
         data = Path(f"{ROOT}/corpus/synthetic/{name}").read_bytes()
-        half = len(data) // 2
-        variants = {
-            "gz": gzip.compress(data, mtime=0),
-            "2.gz": gzip.compress(data[:half], mtime=0) + gzip.compress(data[half:], mtime=0),
-        }
-        if zstd_ok:
-
-            def zst(b):
-                return subprocess.run(
-                    ["zstd", "-q", "-c"], input=b, capture_output=True, check=True
-                ).stdout
-
-            variants["zst"] = zst(data)
-            variants["2.zst"] = zst(data[:half]) + zst(data[half:])
-        for ext in list(variants):
-            if not ext.startswith("2."):
+        variants = {}
+        for ext, z in (("gz", gz), ("zst", zst)):
+            if ext == "zst" and not zstd_ok:
                 continue
-            whole = variants[ext]
-            variants[f"cut.{ext}"] = whole[: len(whole) - max(len(whole) // 4, 9)]
-            flipped = bytearray(whole)
-            flipped[-2] ^= 0x10
-            variants[f"bad.{ext}"] = bytes(flipped)
+            variants[ext] = z(data)
+            for split, at in (("2", len(data) // 2), ("b2", record_boundary(data))):
+                whole = z(data[:at]) + z(data[at:])
+                second = len(z(data[at:]))
+                variants[f"{split}.{ext}"] = whole
+                variants[f"cut.{split}.{ext}"] = whole[: len(whole) - max(second // 3, 9)]
+                flipped = bytearray(whole)
+                flipped[-2] ^= 0x10
+                variants[f"bad.{split}.{ext}"] = bytes(flipped)
         for ext, b in variants.items():
             p = f"{tmp}/{name}.{ext}"
             Path(p).write_bytes(b)
