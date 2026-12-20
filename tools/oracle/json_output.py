@@ -4,6 +4,7 @@ Use json_output.py rather than json.py to avoid shadowing Python's JSON parser.
 """
 
 import json
+import struct
 import subprocess
 from pathlib import Path
 
@@ -28,6 +29,24 @@ def packets(fmt, data):
         raise ValueError("EK requires newline-terminated pairs")
     items = [json.loads(line, object_pairs_hook=unique) for line in lines]
     return list(zip(items[::2], items[1::2], strict=True))
+
+
+def repeated():
+    """An ICMP error with two distinct ip.src values, a single value and neither."""
+
+    def ip(src, proto, body):
+        return (
+            struct.pack(">BBHHHBBH", 69, 0, 20 + len(body), 0, 0, 64, proto, 0)
+            + bytes([192, 0, 2, src, 192, 0, 2, 3])
+            + body
+        )
+
+    inner = ip(2, 17, struct.pack(">HHHH", 40000, 40001, 8, 0))
+    header = bytes(12) + b"\x08\x00"
+    packets = [header + ip(1, 1, b"\x03\x03" + bytes(6) + inner), header + inner, header]
+    return struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1) + b"".join(
+        struct.pack("<IIII", t, 0, len(p), len(p)) + p for t, p in enumerate(packets, 1)
+    )
 
 
 def captures():
@@ -122,6 +141,13 @@ def main():
                     *extra,
                 ],
             )
+        # Repeating the selector is different from multiple values in one frame.
+        selectors = ["-eip.src", "-eframe.number", "-eip.src", "-eudp.dstport"]
+        for occurrence in ("a", "f", "l"):
+            flags = [*selectors, "-E", f"occurrence={occurrence}"]
+            compare("quoted", repeated(), fmt, flags)
+            if fmt == "json":
+                compare("quoted", repeated(), fmt, [*flags, "--no-duplicate-keys"])
         frames = excluded = 0
         for name, data in captures():
             n, k = compare(name, data, fmt, args)
