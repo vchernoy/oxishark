@@ -212,12 +212,18 @@ is `OXISHARK_MAX_FLOWS=0 OXISHARK_MAX_SEGMENTS=0 OXISHARK_MAX_REASM_BYTES=0`.
 
 | conversations | file MB | tool | peak RSS MiB | CPU s |
 |---:|---:|---|---:|---:|
-| 1,000 | 490 | tshark | 923.7 | 41.5 |
-| 1,000 | 490 | oxishark, no bound | 381.3 | 13.4 |
-| 1,000 | 490 | oxishark, default bound | 76.6 | 9.3 |
-| 100,000 | 342 | tshark | 1067.3 | 12.7 |
-| 100,000 | 342 | oxishark, no bound | 564.5 | 3.2 |
-| 100,000 | 342 | oxishark, default bound | 130.7 | 2.6 |
+| 1,000 | 490 | tshark | 924.5 | 56.8 |
+| 1,000 | 490 | oxishark, no bound | 381.3 | 17.8 |
+| 1,000 | 490 | oxishark, default bound | 76.7 | 14.4 |
+| 100,000 | 342 | tshark | 1067.3 | 20.3 |
+| 100,000 | 342 | oxishark, no bound | 564.5 | 5.1 |
+| 100,000 | 342 | oxishark, default bound | 131.8 | 4.7 |
+
+The payload of these captures is now `x` bytes, not zero bytes (issue #32): like tshark, an unterminated first line
+that starts with a byte that is not printable is no longer waited for, so a zero payload stopped being the worst case
+(100,000 conversations went to 153 MiB with it, 131 MiB with the baseline's payload). The CPU column was measured on a
+busier machine than the numbers of the earlier revision (the same tshark run took 41.5 s then, 56.8 s now); the
+baseline binary gives the same memory on the new captures (130.8 MiB for 100,000 conversations).
 
 With the bound the held bytes stay at 64 MiB and the whole process under 131 MiB; without it they grow with the capture
 (381 MiB for 1,000 never-ending messages: 450 data segments of 1000 bytes each, kept up to the 256 KiB cap), as in

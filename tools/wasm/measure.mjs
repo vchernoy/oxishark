@@ -1,6 +1,7 @@
 // Measures the web page on one capture in headless Chromium: time to the first rows, whole-file
 // open time, time of a few filter scans, peak memory of the browser's processes, OPFS and index sizes.
-// Usage: node tools/wasm/measure.mjs file.pcap [--memory]   (--memory: block OPFS, measure the in-memory path)
+// Usage: node tools/wasm/measure.mjs file.pcap [--memory] [--reopen]   (--memory: block OPFS, measure the in-memory path;
+//        --reopen: after the measurements close the capture, reload the page and reopen the stored copy without the file)
 // Needs `playwright` (NODE_PATH is honoured). Generate captures with tools/bench/gen.py.
 import { createRequire } from "node:module";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
@@ -93,6 +94,19 @@ for (const f of FILTERS) {
   await page.waitForFunction(() => /done:/.test(document.getElementById("progress").textContent), null, { timeout: 900000 });
   console.log(`filter "${f}": ${(await page.textContent("#progress")).replace(/^done: /, "")}; wall ${Date.now() - t} ms`);
   await page.fill("#filter", "");
+}
+if (process.argv.includes("--reopen") && !memoryOnly) {
+  await page.click("#close");
+  await page.reload();
+  await page.waitForSelector("#stored-list .open-stored");
+  const t2 = Date.now();
+  await page.click("#stored-list .open-stored");
+  await page.waitForFunction(() => /frames restored|error/.test(document.getElementById("status").textContent), null, { timeout: 900000 });
+  await page.waitForFunction(() => document.querySelector("#rows .r .c")?.textContent !== "", null, { timeout: 60000 });
+  console.log(`reopened from the stored copy: ${await page.textContent("#status")}; wall ${Date.now() - t2} ms; index ${(Number(await page.$eval("#storage", (e) => e.dataset.indexBytes)) / 2 ** 20).toFixed(0)} MiB`);
+  await page.fill("#filter", FILTERS[0]);
+  await page.waitForFunction(() => /done:/.test(document.getElementById("progress").textContent), null, { timeout: 900000 });
+  console.log(`filter "${FILTERS[0]}" after reopening: ${(await page.textContent("#progress")).replace(/^done: /, "")}`);
 }
 clearInterval(sampler);
 peak = Math.max(peak, treeRss(pid));

@@ -343,8 +343,7 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
   - a `101` response with an `Upgrade` header (the last one of the message, name in any case, no space before the colon, non-empty value):
     `h2c` goes to HTTP/2, `websocket` to WebSocket, any other value to nothing. A `101` without it, or another code with it, changes nothing.
   The segment that carries the preface or the `101` itself keeps its own fields.
-- **Differences, each with an issue**: DNS over TCP continues a message across segments (also with reassembly off) #95; a UDP/1900
-  datagram that starts with the HTTP/2 preface uses up a `tcp.stream` number #96; port 9955 (AllJoyn) claims a `POST` #97; port 8080 and
+- **Differences, each with an issue**: DNS over TCP continues a message across segments (also with reassembly off) #95; port 9955 (AllJoyn) claims a `POST` #97; port 8080 and
   header-only segments after three binary bytes, reassembly on #98. Port 443 (TLS) is not owned in our table: DNS on 53/5353 against 443 is
   read as DNS where tshark gives it to TLS (#90).
 
@@ -449,3 +448,12 @@ dissected frame). What expressions mean was fixed by comparing with `tshark -Y` 
   look-ahead); group repetitions give up after about a thousand nested steps instead of overflowing the stack.
 - Known limitation: string values in `Fields` are already escaped (`\a`, `\032`, U+FFFD for broken UTF-8), so a filter on such
   text sees the escaped form while tshark sees the original bytes.
+
+## SSDP and TCP stream numbering (#96)
+
+On UDP port 1900 the HTTP dissector hands an HTTP/2 preface to HTTP/2. The datagram
+has no `tcp.stream`, but the next TCP conversation starts at 1 instead of 0
+(tshark 4.2.2 and 4.6.10 in #96, also reproduced on 4.4.19). On 4.4.19, sending
+the same preface twice on one UDP conversation still reserves only one number.
+The first 16 bytes (`PRI * HTTP/2.0\r\n`) suffice. The first 15 do not.
+See `ssdp_http2_reserves_one_stream_per_udp_conversation` in `tests/flows.rs`.

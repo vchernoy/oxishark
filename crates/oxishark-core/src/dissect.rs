@@ -95,6 +95,8 @@ pub struct Fields(
     pub(crate) Option<Box<TcpSeg>>,
     /// Addresses of the innermost IP header seen.
     pub(crate) Option<(Addr, Addr)>,
+    /// SSDP ports when HTTP hands the datagram to HTTP/2 (see #96).
+    pub(crate) Option<(u16, u16)>,
     /// Whether the HTTP in this payload hands the conversation to another protocol.
     pub(crate) crate::http::Switch,
 );
@@ -110,6 +112,7 @@ impl Fields {
         Self(
             Vec::new(),
             compat,
+            None,
             None,
             None,
             crate::http::Switch::default(),
@@ -232,6 +235,7 @@ pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
     let mut f = Fields(
         Vec::new(),
         compat,
+        None,
         None,
         None,
         crate::http::Switch::default(),
@@ -735,6 +739,10 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
     }
     for (port, is_dst) in order {
         match port {
+            1900 if payload.starts_with(b"PRI * HTTP/2.0\r\n") => {
+                f.4 = Some((src, dst));
+                return;
+            }
             1900 => return crate::http::dissect(payload, true, cut, f), // SSDP is HTTP over UDP
             53 | 5353 | 5355 => {
                 return crate::dns::dissect(payload, [src, dst].contains(&5353), f);
@@ -1059,7 +1067,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         if candidate {
             crate::http::dissect(payload, false, cut, f);
             if let Some(sg) = f.2.as_deref_mut() {
-                sg.http_switch = f.4.switched;
+                sg.http_switch = f.5.switched;
             }
         }
         if owner == crate::http::Owner::Dns {

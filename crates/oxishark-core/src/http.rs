@@ -257,7 +257,7 @@ fn headers(
             }
             length = parsed; // a bad value cancels an earlier good one
         } else if name.eq_ignore_ascii_case(b"upgrade") {
-            f.4.upgrade = !value.is_empty();
+            f.5.upgrade = !value.is_empty();
         } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
             chunked |= String::from_utf8_lossy(value)
                 .to_ascii_lowercase()
@@ -357,7 +357,7 @@ fn message(
             Step::Incomplete(Need::OneMore)
         };
     }
-    f.4.upgrade = false;
+    f.5.upgrade = false;
     let fields_before = f.0.len();
     let (kind_request, status) = (request_line(first, f), status_line(first, f));
     let kind_response = status.is_some();
@@ -379,7 +379,7 @@ fn message(
     } else {
         return Step::NotMessage;
     };
-    f.4.switched |= switching && f.4.upgrade;
+    f.5.switched |= switching && f.5.upgrade;
     let body = match end {
         // Header lines with no request or status line before them are not waited for.
         End::Stop if desegment && !(kind_request || kind_response) => return Step::Done(d.len()),
@@ -434,7 +434,7 @@ pub(crate) fn dissect(d: &[u8], single: bool, cut: bool, f: &mut Fields) {
     while pos < d.len() {
         pos = skip_blank(d, pos);
         if d.get(pos..).is_some_and(|r| h2_start(r, f.compat())) {
-            f.4.switched = true;
+            f.5.switched = true;
             return;
         }
         // A chunked body cut short by the capture is not walked: the body takes the rest.
@@ -473,7 +473,7 @@ pub(crate) fn extent(d: &[u8], head: bool, f: &mut Fields) -> (Extent, usize) {
         let before = pos;
         pos = skip_blank(d, pos);
         if d.get(pos..).is_some_and(|r| h2_start(r, f.compat())) {
-            f.4.switched = true;
+            f.5.switched = true;
             return (Extent::NotMessage, pos);
         }
         let start = pos;

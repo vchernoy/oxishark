@@ -36,6 +36,7 @@ def main() -> None:
     sub(
         root / "app.js",
         [
+            ('from "./store.js"', f'from "./store.js{q}"'),
             ('new Worker("worker.js"', f'new Worker("worker.js{q}"'),
             ("fetch(`examples/${name}`)", f"fetch(`examples/${{name}}{q}`)"),
         ],
@@ -44,6 +45,7 @@ def main() -> None:
         root / "worker.js",
         [
             ('from "./pkg/oxishark_wasm.js"', f'from "./pkg/oxishark_wasm.js{q}"'),
+            ('from "./store.js"', f'from "./store.js{q}"'),
             ("init()", f"init({{ module_or_path: new URL({wasm!r}, import.meta.url) }})"),
         ],
     )

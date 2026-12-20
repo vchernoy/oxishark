@@ -16,6 +16,17 @@ For every field we have declared supported, the oracle compares our value with i
 value. The goal is set as a number and checked automatically, so new dissectors can be
 handed to agents: "bring the divergences for protocol X down to zero".
 
+## Install the CLI
+
+With stable Rust and Cargo installed, build from source (no crates.io release yet).
+
+```bash
+git clone https://github.com/vchernoy/oxishark.git
+cd oxishark
+cargo install --locked --path crates/oxishark-cli
+oxishark table corpus/synthetic/tcp_http.pcap
+```
+
 ## Quick start
 
 ```bash
@@ -38,6 +49,7 @@ from `tshark -v`), so the agreement is the same on both versions:
 | `corpus/synthetic` (hand-made and the edge cases of `edge_seed100`: IPv4 options, IPv6 fragments, UDP lengths, short and malformed TCP, DNS heuristics, DNS names, truncation at every length) | 1371 | 100% | 100% | 100% |
 | `corpus/loopback` (real Linux kernel traffic; another 114 frames in the optional `http_big`) | 162 | 100% | 100% | 100% |
 | `corpus/generated` (random, including truncated and corrupted ones, ICMP errors with an embedded packet, DNS, HTTP, raw IP, edge cases `edge_seed1..2`) | 24645 | **100%** | **100%** | **100%** |
+| `corpus/detect` (generated, flow fields: HTTP and DNS on ports tshark owns, on free ports by heuristics, in bound conversations, HTTP/2 and `101` upgrades; `make corpus`) | about 2400 | 100% | gated in CI | 100% |
 | flags `-r -T fields -e -E -c -n -q` (`make oracle`, `flags`) on the same sets, output compared byte for byte | about 4100 runs | 100% | 100% | 100% |
 | display filters `-Y` (`make oracle`, `filters.py`): the set of passing frames, ~230 fixed and seeded random expressions | see `docs/tshark-behaviour.md` | 100% (dissection differences are tracked as issues) | 100% | not checked |
 

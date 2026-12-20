@@ -6,8 +6,9 @@ const OVERSCAN = 10; // rows drawn above and below the visible window
 const MAX_SPACER = 10_000_000; // px; browsers cap element height (about 33M), stay far below
 const CACHE_MAX = 4000; // rows kept on the page; the worker has all of them
 const MIN_COL = 40;
-const SPOOL_DIR = "oxishark-spool"; // OPFS directory of web/worker.js
 const RETIRE_MS = 1500; // how long a closing worker may take to delete its stored file
+
+import { forgetCapture, listCaptures, openDir, purgeStale } from "./store.js";
 
 const $ = (id) => document.getElementById(id);
 const status = (msg, err = false) => {
@@ -205,13 +206,15 @@ function gotScan(m) {
 
 function onMessage({ data }) {
   if (data.type === "progress") {
-    status(`reading ${(data.done / 2 ** 20).toFixed(0)} / ${(data.total / 2 ** 20).toFixed(0)} MiB, ${data.frames.toLocaleString()} frames`);
+    status(`${data.restoring ? "restoring" : "reading"} ${(data.done / 2 ** 20).toFixed(0)} / ${(data.total / 2 ** 20).toFixed(0)} MiB, ${data.frames.toLocaleString()} frames`);
   } else if (data.type === "parsing") {
     status("parsing...");
   } else if (data.type === "error") {
     status(`error: ${data.message}`, true);
+    refreshStored();
   } else if (data.type === "opened") {
     showStorage(data.storage);
+    refreshStored();
     total = data.total;
     cache.clear();
     inflight.clear();
@@ -222,7 +225,7 @@ function onMessage({ data }) {
     showFilterError(null);
     $("progress").textContent = "";
     $("scanbar").hidden = true;
-    status(`${total} frames parsed in ${data.ms.toFixed(0)} ms` + (data.warning ? `; warning: ${data.warning}` : ""));
+    status(`${total} frames ${data.storage.restored ? "restored from browser storage" : "parsed"} in ${data.ms.toFixed(0)} ms` + (data.warning ? `; warning: ${data.warning}` : ""));
     scheduleDraw();
   } else if (data.type === "scan") {
     gotScan(data);
@@ -248,49 +251,92 @@ const mib = (n) => `${(n / 2 ** 20).toFixed(n < 2 ** 20 ? 1 : 0)} MiB`;
 
 function showStorage(st) {
   $("close").hidden = !st;
+  $("forget").hidden = !st?.stored;
   // For tests and tooling: the storage mode and sizes as data attributes.
   $("storage").dataset.mode = st?.mode ?? "";
   $("storage").dataset.indexBytes = String(st?.indexBytes ?? 0);
+  $("storage").dataset.stored = st?.stored ? "true" : "false";
+  $("storage").dataset.storedId = st?.stored ?? "";
   if (!st) {
     $("storage").textContent = "";
     $("storage").className = "";
   } else if (st.mode === "opfs") {
+    const kept = st.stored
+      ? "kept in this browser for your next visit (\"forget\" deletes it)"
+      : `not kept after you close it${st.keepNote ? ` (${st.keepNote})` : ""}`;
     $("storage").textContent = `stored in this browser (private file storage, ${mib(st.fileBytes)} at most); ` +
-      `index in memory: ${mib(st.indexBytes)}. Nothing is uploaded.`;
-    $("storage").className = "";
+      `index in memory: ${mib(st.indexBytes)}; ${kept}. Nothing is uploaded.`;
+    $("storage").className = st.keepNote ? "err" : "";
   } else {
     $("storage").textContent = `kept in memory only (browser file storage unavailable: ${st.reason ?? "unknown"}); ` +
       "large captures are limited by memory.";
     $("storage").className = "err";
   }
+  $("close").textContent = st?.stored ? "close" : "close and delete stored data";
+  $("close").title = st?.stored
+    ? "Close the capture; its stored copy stays in this browser so you can open it again without the file"
+    : "Close the capture and delete everything the page stored for it in this browser";
 }
 
-// Asks a worker to delete its stored file and waits (bounded) for it before terminating it.
-function retire(w) {
+const when = (ms) => new Date(ms).toLocaleString();
+
+/** Lists the captures kept in this browser, each with "open" and "forget". */
+async function refreshStored() {
+  const box = $("stored-list");
+  let items = [];
+  try {
+    items = await listCaptures(await openDir(false));
+  } catch { /* no private storage here, or nothing stored */ }
+  $("stored").hidden = items.length === 0;
+  box.replaceChildren(...items.map((c) => {
+    const li = document.createElement("li");
+    li.dataset.id = c.id;
+    const label = document.createElement("span");
+    label.textContent = `${c.name}: ${c.frames.toLocaleString()} frames, ${mib(c.fileBytes)}, saved ${when(c.saved)}` +
+      (c.usable ? "" : ` (stored by an incompatible version, format ${c.format})`);
+    const openBtn = Object.assign(document.createElement("button"), { textContent: "open", className: "open-stored", disabled: !c.usable });
+    openBtn.title = "Open this capture again without choosing the file";
+    openBtn.addEventListener("click", () => openStored(c.id));
+    const forgetBtn = Object.assign(document.createElement("button"), { textContent: "forget", className: "forget-stored" });
+    forgetBtn.title = "Delete the stored copy from this browser";
+    forgetBtn.addEventListener("click", async () => {
+      const dir = await openDir(false);
+      if (await forgetCapture(dir, c.id)) {
+        status(`Forgot ${c.name}.`);
+      } else {
+        status(`${c.name} is open in another tab; close it there first.`, true);
+      }
+      refreshStored();
+    });
+    li.append(label, " ", openBtn, " ", forgetBtn);
+    return li;
+  }));
+}
+
+// Asks a worker to close (and delete its stored file when `forget` or when it is not a kept copy) and waits
+// (bounded) for it before terminating it.
+function retire(w, forget = false) {
   return new Promise((resolve) => {
     const finish = () => { clearTimeout(timer); w.terminate(); resolve(); };
     const timer = setTimeout(finish, RETIRE_MS);
     w.onmessage = ({ data }) => { if (data.type === "closed") finish(); };
     w.onerror = finish;
-    w.postMessage({ type: "close" });
+    w.postMessage({ type: "close", forget });
   });
 }
 
 let purged = Promise.resolve(); // the page-load purge: an open waits for it
 
-/** Removes files a closed tab or a crash left in the private storage (files held by another tab stay). */
-async function purgeStale() {
+/** Removes what a closed tab or a crash left unfinished (finished stored captures and files held by another tab stay). */
+async function purgeOnLoad() {
   try {
-    const root = await navigator.storage.getDirectory();
-    const dir = await root.getDirectoryHandle(SPOOL_DIR);
-    for await (const name of dir.keys()) {
-      try { await dir.removeEntry(name); } catch { /* in use by another tab */ }
-    }
+    await purgeStale(await openDir(false));
   } catch { /* no private storage here, or nothing stored */ }
+  await refreshStored();
 }
 
-// One path for both a picked file and a built-in example: a Blob goes to a fresh Worker.
-async function open(blob, name) {
+/** Starts a fresh Worker and resets the page for a capture; `message` is the first thing the worker is told. */
+async function begin(message, what) {
   const old = worker;
   worker = null;
   if (old) await retire(old);
@@ -304,14 +350,24 @@ async function open(blob, name) {
   inflight.clear();
   filterSeq = 0;
   resetView();
-  status(`reading ${name}...`);
-  worker.postMessage({ type: "open", blob });
+  status(what);
+  worker.postMessage(message);
 }
 
-$("close").addEventListener("click", async () => {
+// One path for both a picked file and a built-in example: a Blob goes to a fresh Worker.
+// Only a file the user picked is kept for the next visit (and only if the box is ticked).
+function open(blob, name, keep) {
+  return begin({ type: "open", blob, name, lastModified: blob.lastModified ?? 0, keep }, `reading ${name}...`);
+}
+
+function openStored(id) {
+  return begin({ type: "open-stored", id }, "restoring from browser storage...");
+}
+
+async function closeCapture(forget) {
   const old = worker;
   worker = null;
-  if (old) await retire(old);
+  if (old) await retire(old, forget);
   total = 0;
   $("file").value = ""; // the same file can be picked again
   cache.clear();
@@ -324,14 +380,20 @@ $("close").addEventListener("click", async () => {
   $("progress").textContent = "";
   $("scanbar").hidden = true;
   $("range").textContent = "";
+  const kept = !forget && $("storage").dataset.stored === "true";
   showStorage(null);
-  status("Closed; stored data deleted. Choose a capture file.");
+  status(kept ? "Closed; the stored copy stays in this browser. Choose a capture file or open a stored one."
+    : "Closed; stored data deleted. Choose a capture file.");
   scheduleDraw();
-});
+  await refreshStored();
+}
+
+$("close").addEventListener("click", () => closeCapture(false));
+$("forget").addEventListener("click", () => closeCapture(true));
 
 $("file").addEventListener("change", (ev) => {
   const file = ev.target.files[0];
-  if (file) open(file, file.name);
+  if (file) open(file, file.name, $("keep").checked);
 });
 
 for (const btn of document.querySelectorAll("button[data-example]")) {
@@ -341,7 +403,7 @@ for (const btn of document.querySelectorAll("button[data-example]")) {
     try {
       const res = await fetch(`examples/${name}`); // same origin, shipped with the page
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      open(await res.blob(), name);
+      open(await res.blob(), name, false);
     } catch (e) {
       status(`error: cannot load example ${name}: ${e.message}`, true);
     }
@@ -358,4 +420,4 @@ $("filter").addEventListener("input", () => {
 
 $("viewport").addEventListener("scroll", scheduleDraw, { passive: true });
 new ResizeObserver(scheduleDraw).observe($("viewport"));
-purged = purgeStale();
+purged = purgeOnLoad();

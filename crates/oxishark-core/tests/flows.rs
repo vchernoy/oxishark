@@ -347,3 +347,47 @@ fn unacked_segments_of_one_flow_are_bounded_too() {
     }
     assert!(flows.segments() <= 20);
 }
+
+#[test]
+fn ssdp_http2_reserves_one_stream_per_udp_conversation() {
+    let mut flows = Flows::new(Prefs::default(), Limits::default());
+    let mut number = 0;
+    let mut stream = |data: &[u8]| {
+        number += 1;
+        let fr = Frame {
+            number,
+            ts_sec: number,
+            ts_nsec: 0,
+            orig_len: data.len() as u32,
+            linktype: 1,
+            data,
+        };
+        flows
+            .dissect(&fr, Compat::V44)
+            .get("tcp.stream")
+            .map(str::to_owned)
+    };
+    let udp = |port: u16, payload: &[u8]| {
+        let len = (8 + payload.len()) as u16;
+        let mut p = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 8, 0, 0x45, 0];
+        p.extend((20 + len).to_be_bytes());
+        p.extend([0, 1, 0, 0, 64, 17, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2]);
+        p.extend(port.to_be_bytes());
+        p.extend(1900u16.to_be_bytes());
+        p.extend(len.to_be_bytes());
+        p.extend([0, 0]);
+        p.extend(payload);
+        p
+    };
+    let preface = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+    assert_eq!(stream(&udp(50000, preface)), None);
+    assert_eq!(stream(&udp(50000, preface)), None);
+    assert_eq!(stream(&udp(50001, b"PRI * HTTP/2.0\r")), None);
+    let tcp = Seg::new((1, 50000), (2, 1900), 1, 0, SYN, 0);
+    assert_eq!(stream(&tcp.bytes()).as_deref(), Some("1"));
+    assert_eq!(stream(&udp(50002, b"PRI * HTTP/2.0\r\n")), None);
+    assert_eq!(
+        stream(&Seg::new(C, S, 1, 0, SYN, 0).bytes()).as_deref(),
+        Some("3")
+    );
+}
