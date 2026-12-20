@@ -90,7 +90,10 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
   types with a wrong length only produce a note. All of these were found by a kind × len scan on both versions.
 - **DNS** (`crates/oxishark-core/src/dns.rs`):
   - Names: a label 0x40..0x7f other than 0x41 gives `<Unknown extended label>` and returns
-    the length up to the label byte (as the first label this is an exception); 0x41 is a bit-string label `\[xHH../N]` (it is not part of the name length, so
+    the length up to the label byte (as the first label this is an exception; reached through a compression pointer it is an exception too:
+    observed with tshark 4.6.4 on `edge_seed1.pcap` frame 2923 and `edge_seed2.pcap` frames 2665 and 2841, where a question name `c0 20` points
+    at a byte 0x61 or 0x62 and tshark shows neither `dns.qry.name` nor `dns.qry.type`, and frame 2831 of `edge_seed1.pcap`, whose answer
+    name points back at `03 www 42` and shows no `dns.a`); 0x41 is a bit-string label `\[xHH../N]` (it is not part of the name length, so
     only `name[..number of characters of the ordinary labels]` is output, and a name consisting of one such label throws an exception); 0x80 is an exception; a pointer
     loop: `<Name contains a pointer that loops>` for a pointer to `offset+2` (a tshark typo, fixed in master) or after
     255 jumps; a name of 254 characters or more: `<Name too long>`. The root is `<Root>`.

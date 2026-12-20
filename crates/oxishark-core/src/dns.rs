@@ -75,7 +75,11 @@ fn name(d: &[u8], start: usize) -> Option<(String, usize)> {
                 pos += 2 + n;
             }
             0x40..=0x7f => {
-                used.get_or_insert_with(|| pos + 1 - start);
+                // Observed: reached through a pointer, such a label ends the dissection.
+                if used.is_some() {
+                    return None;
+                }
+                used = Some(pos + 1 - start);
                 special = Some("<Unknown extended label>");
                 break;
             }
