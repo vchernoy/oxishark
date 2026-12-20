@@ -826,7 +826,11 @@ fn route_options(d: &[u8], hl: usize, out: &mut Vec<String>) -> bool {
             }
             match opt {
                 131 | 137 => {
-                    // The option dissector reads the pointer from its own bytes.
+                    // Even an invalid pointer does not exempt the rest of a
+                    // source route from the capture-length check (#101).
+                    if pos + optlen > d.len() {
+                        return false;
+                    }
                     let Some(ptr) = byte(d, pos + 2).filter(|_| optlen >= 3).map(usize::from)
                     else {
                         return false;

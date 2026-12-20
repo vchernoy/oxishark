@@ -382,7 +382,11 @@ identical. `make oracle` gates `synthetic`, `loopback`, `reasm` and `reasm_edge`
 
 **What a tap receives** (found by comparing against tshark; the rules live in the dissector, `Taps` in `dissect.rs`):
 - IPv4 and IPv6: once per IP header, after the header and its options (IPv6: its extension headers) were read without
-  an exception. **[4.2]** an IPv4 header whose options are cut short by the capture throws before the tap; **[4.4, 4.6.0-4.6.9]**
+  an exception. A loose or strict source route (131 or 137) must be fully captured even when its pointer
+  is invalid ([#101](../../issues/101)). On a 40-byte IPv4 header with a single 20-byte route, pointer 3 and
+  14 to 19 option bytes captured, neither IP table has a row. At 20 bytes both do. Reproduced with
+  `-n -q -z conv,ip -z endpoints,ip` on 4.2.2, 4.4.19 and 4.6.10.
+  For truncation after the option walker finishes without an exception, **[4.2]** an IPv4 header whose options are cut short by the capture throws before the tap; **[4.4, 4.6.0-4.6.9]**
   it throws only when the "option goes past the end of the options" note reaches beyond the captured bytes; **[4.6.10]** it
   is always tapped. An IPv6 extension header cut short throws on every release. With a loose or strict source route the
   destination is the last address of the route, which is also the destination TCP and UDP see.
@@ -399,7 +403,6 @@ identical. `make oracle` gates `synthetic`, `loopback`, `reasm` and `reasm_edge`
 - IP defragmentation (tshark's default `ip.defragment:TRUE`): a reassembled UDP datagram is counted once, on the last
   fragment, with the length of that fragment; we do not reassemble, so `conv,udp` and `endpoints,udp` differ on
   fragmented datagrams ([#100](../../issues/100)). The oracle runs both sides with `-o ip.defragment:FALSE`.
-- tshark 4.6.4 and 4.6.10 do not tap an IPv4 header cut inside a loose source route option, which we do ([#101](../../issues/101), 4 of 624 tables on each); 4.4.19 agrees on all but the same 4 tables.
 - The tables keep one row per conversation, as tshark does; memory grows with the number of conversations (about 100
   bytes each), not with the capture.
 
