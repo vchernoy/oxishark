@@ -31,9 +31,7 @@ def dispatch():
         table, value, *_ = row.split(b"\t")
         if table in selectors and int(value, 0) in selectors[table]:
             selected.append((table, int(value, 0), row))
-    print(
-        f"Dispatch {len(selectors)}/{len(tables)} tables, {len(selected)}/{len(decodes)} decodes"
-    )
+    print(f"Dispatch {len(selectors)}/{len(tables)} tables, {len(selected)}/{len(decodes)} decodes")
     return [
         ("dissector-tables", [r for r in tables if r.split(b"\t")[0] in selectors]),
         ("decodes", [row for _, _, row in sorted(selected)]),
