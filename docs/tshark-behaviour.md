@@ -490,6 +490,8 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   filter MIN/MAX/AVG give 66, 252 and 90 (integer division). The same-field
   spelling is the subset implemented here. The title is at least as wide as
   the operator name, with an extra space on the left for odd padding.
+  Width includes intermediate values. Lengths 1034 then 42 leave both MIN
+  and AVG four digits wide, while reversing them leaves both three wide.
   With narrow columns the minimum table width is 30 plus the displayed time
   length for a whole capture and 25 plus the interval label's numeric width
   otherwise. A single spare character becomes two.

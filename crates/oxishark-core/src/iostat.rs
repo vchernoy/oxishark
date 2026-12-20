@@ -186,7 +186,7 @@ impl IoSpec {
 #[derive(Debug, Clone)]
 pub struct IoStat {
     spec: IoSpec,
-    aggregates: Vec<Option<(Aggregate, String)>>,
+    aggregates: Vec<Option<(Aggregate, String, usize)>>,
     /// Timestamp of the first frame, nanoseconds since the epoch.
     base: Option<i128>,
     /// Time of the last frame relative to the first, microseconds (the duration).
@@ -236,7 +236,9 @@ impl IoStat {
             aggregates: spec
                 .columns
                 .iter()
-                .map(|col| Aggregate::parse(col).map(|(op, name)| (op, name.to_owned())))
+                .map(|col| {
+                    Aggregate::parse(col).map(|(op, name)| (op, name.to_owned(), op.title().len()))
+                })
                 .collect(),
             spec,
             base: None,
@@ -280,12 +282,14 @@ impl IoStat {
         self.cur = idx;
         let n = self.spec.columns.len();
         let cells = self.buckets.entry(idx).or_insert_with(|| vec![[0, 0]; n]);
-        for ((cell, &m), agg) in cells.iter_mut().zip(matches).zip(&self.aggregates) {
+        for ((cell, &m), agg) in cells.iter_mut().zip(matches).zip(&mut self.aggregates) {
             if !m {
                 continue;
             }
-            if let Some((op, name)) = agg {
+            if let Some((op, name, width)) = agg {
                 op.update(cell, fr, fields, name);
+                // MIN and AVG can shrink after the column has already widened.
+                *width = (*width).max(digits(op.value(*cell)));
             } else {
                 cell[0] += 1;
                 cell[1] += u64::from(fr.orig_len);
@@ -374,15 +378,13 @@ impl Layout {
             .aggregates
             .iter()
             .map(|a| match a {
-                Some((op, _)) => (op.title().len(), 0),
+                Some((_, _, width)) => (*width, 0),
                 None => (6, 5),
             })
             .collect();
         for cells in io.buckets.range(..self.nint).map(|(_, c)| c) {
             for ((c, (f, b)), agg) in cells.iter().zip(&mut widths).zip(&io.aggregates) {
-                if let Some((op, _)) = agg {
-                    *f = (*f).max(digits(op.value(*c)));
-                } else {
+                if agg.is_none() {
                     *f = (*f).max(digits(c[0]));
                     *b = (*b).max(digits(c[1]));
                 }
@@ -463,7 +465,7 @@ impl Layout {
         let mut h2 = format!("| {:<w$}", "Interval", w = inner - 1);
         for (i, (&(f, b), agg)) in widths.iter().zip(&io.aggregates).enumerate() {
             let _ = write!(h1, "|{:<w$}", i + 1, w = span((f, b)) - 1);
-            if let Some((op, _)) = agg {
+            if let Some((op, _, _)) = agg {
                 let _ = write!(h2, "| {} ", centre(op.title(), f));
             } else {
                 let _ = write!(h2, "| {} | {} ", centre("Frames", f), centre("Bytes", b));
@@ -481,7 +483,7 @@ impl Layout {
             let mut line = self.label_cell(i);
             let cells = io.buckets.get(&i).unwrap_or(&empty);
             for ((c, &(f, b)), agg) in cells.iter().zip(&widths).zip(&io.aggregates) {
-                if let Some((op, _)) = agg {
+                if let Some((op, _, _)) = agg {
                     let _ = write!(line, "{:>fw$} |", op.value(*c), fw = f + 1);
                     continue;
                 }
