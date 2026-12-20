@@ -158,6 +158,8 @@ pub(crate) enum StatArg {
     Table(oxishark_core::stats::Spec),
     /// `io,stat,*`.
     Io(oxishark_core::iostat::IoSpec),
+    /// `io,phs[,<filter>]`.
+    Phs(Option<String>),
 }
 
 /// Short options that take an argument in tshark 4.2.
@@ -405,6 +407,11 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         'z' => {
             if arg == "plen,tree" {
                 opts.stats.push(StatArg::Lengths);
+                return Ok(());
+            }
+            if arg == "io,phs" || arg.starts_with("io,phs,") {
+                let filter = arg.strip_prefix("io,phs,").map(str::to_string);
+                opts.stats.push(StatArg::Phs(filter));
                 return Ok(());
             }
             if let Some(io) = oxishark_core::iostat::IoSpec::parse(arg, compat) {

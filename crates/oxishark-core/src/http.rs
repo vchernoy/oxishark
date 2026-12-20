@@ -29,6 +29,8 @@ pub(crate) struct Switch {
     upgrade: bool,
     /// The conversation is no longer HTTP from the next segment on.
     pub(crate) switched: bool,
+    /// The `Content-Type` of the message read last: 0 none, 1 `text/...`, 2 anything else.
+    pub(crate) ctype: u8,
 }
 
 /// Request methods tshark recognises (identical on 4.2 and 4.6).
@@ -278,6 +280,12 @@ fn headers(
                 f.set("http.content_length", n);
             }
             length = parsed; // a bad value cancels an earlier good one
+        } else if name.eq_ignore_ascii_case(b"content-type") {
+            f.7.ctype = if value.len() >= 5 && value[..5].eq_ignore_ascii_case(b"text/") {
+                1
+            } else {
+                2
+            };
         } else if name.eq_ignore_ascii_case(b"upgrade") {
             f.7.upgrade = !value.is_empty();
         } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
@@ -380,6 +388,7 @@ fn message(
         };
     }
     f.7.upgrade = false;
+    f.7.ctype = 0;
     let fields_before = f.0.len();
     let (kind_request, status) = (
         request_line(first, pos + first.len() == d.len(), f),
@@ -397,12 +406,14 @@ fn message(
             method(first),
             Some(b"NOTIFY" | b"SUBSCRIBE" | b"UNSUBSCRIBE")
         );
+    if !(kind_request || kind_response || valid_header_start(first)) {
+        return Step::NotMessage;
+    }
+    f.proto("http");
     let (length, chunked, end) = if kind_request || kind_response {
         headers(d, after_first, None, desegment, f)
-    } else if valid_header_start(first) {
-        headers(d, after_first, Some(first), desegment, f)
     } else {
-        return Step::NotMessage;
+        headers(d, after_first, Some(first), desegment, f)
     };
     f.7.switched |= switching && f.7.upgrade;
     let body = match end {
@@ -565,7 +576,7 @@ pub(crate) enum Owner {
 /// Whether another dissector owns `port` of a segment (`dst`: it is the destination port). The
 /// table is the union over releases; found by scanning all ports (`tools/oracle/scan_tcp.py`) on
 /// 4.2.2, 4.4.19 and 4.6.10: a few ports belong to some releases only, one only as source port.
-fn claimed(port: u16, dst: bool, compat: Compat) -> bool {
+pub(crate) fn claimed(port: u16, dst: bool, compat: Compat) -> bool {
     if OTHER_PORTS.binary_search(&port).is_err() {
         return false;
     }

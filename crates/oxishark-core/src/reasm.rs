@@ -56,6 +56,9 @@ pub(crate) struct Pending {
     frames: Vec<(usize, u32)>,
     /// The headers' fields, once the headers are complete.
     fields: Pairs,
+    /// The protocols of the headers, and the `Content-Type` kind (see `Switch::ctype`).
+    chain: Vec<&'static str>,
+    ctype: u8,
 }
 
 impl Pending {
@@ -199,6 +202,8 @@ pub(crate) struct Outcome {
     pub tcp: Pairs,
     /// The HTTP fields of the messages that end in this segment.
     pub http: Pairs,
+    /// The protocols tshark shows for them, `tcp.segments` where the reassembly ends.
+    pub chain: Vec<&'static str>,
 }
 
 fn scratch(compat: crate::dissect::Compat) -> Fields {
@@ -241,6 +246,7 @@ fn scan(
                     heads.pop();
                 }
                 note_methods(&tmp.0, heads);
+                out.chain.extend(tmp.11.iter().copied());
                 out.http.extend(tmp.0);
                 off += e.max(1);
             }
@@ -267,6 +273,8 @@ fn scan(
                     held: if keep { tail.to_vec() } else { Vec::new() },
                     early: Vec::new(),
                     frames: vec![(0, frame)],
+                    ctype: tmp.7.ctype,
+                    chain: if keep { Vec::new() } else { tmp.11 },
                     fields: if keep { Vec::new() } else { tmp.0 },
                 }));
                 out.touched = true;
@@ -366,6 +374,8 @@ pub(crate) fn feed(
                                 heads.pop();
                             }
                             note_methods(&tmp.0, heads);
+                            p.ctype = tmp.7.ctype;
+                            p.chain = tmp.11;
                             p.fields = tmp.0;
                             p.held = Vec::new();
                             p.early = Vec::new();
@@ -391,6 +401,16 @@ pub(crate) fn feed(
         out.tcp
             .extend(p.frames.iter().map(|(_, n)| ("tcp.segment", n.to_string())));
         out.tcp.push(("tcp.segments", "1".to_string()));
+        if !again {
+            out.chain.extend(p.chain.iter().copied());
+            // A body that came in other segments than the headers is dissected on its own.
+            match p.ctype {
+                1 => out.chain.push("data-text-lines"),
+                2 => out.chain.push("data"),
+                _ => {}
+            }
+        }
+        out.chain.push("tcp.segments");
         bound = true;
         if again {
             // The whole segment joined the message: what follows the first message in it is read

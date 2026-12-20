@@ -219,6 +219,8 @@ pub struct TcpSeg {
     pub(crate) sack: Vec<(u32, u32)>,
     /// Where in the frame's field list the flow fields go (right after the TCP ones).
     pub(crate) at: usize,
+    /// The same position in the chain of protocols.
+    pub(crate) chain_at: usize,
     /// An option threw after the point where the analysis is shown: no payload dissection.
     pub(crate) late_throw: bool,
     /// The sequence number was already shown (a header quoted in an IPv4 error).
@@ -496,6 +498,9 @@ pub struct Annotation {
     /// The analysis marked the segment as one whose payload is not dissected (a retransmission,
     /// out-of-order or keep-alive): the application protocol fields are dropped.
     drop_payload: bool,
+    /// The protocols above TCP are not in the chain: `drop_payload`, or a retransmission seen as
+    /// spurious or a zero window probe, which tshark does not hand to the application either.
+    drop_chain: bool,
     ta: TaOut,
     initial_rtt: Ns,
     /// The segment took part in an HTTP message that spans segments: the HTTP fields of its own
@@ -517,6 +522,8 @@ struct ReasmNote {
     /// A DNS over TCP segment that takes part in a message of other segments: the DNS fields of
     /// the plain dissection are replaced by these.
     dns: Option<Vec<(&'static str, String)>>,
+    /// The protocols of the messages, as the chain shows them.
+    chain: Vec<&'static str>,
 }
 
 /// The part of [`Ta`] that is shown.
@@ -565,6 +572,13 @@ impl Annotation {
         }
         // Right after the TCP fields: where the dissector said they end.
         let at = f.segment().map_or(f.0.len(), |s| s.at).min(f.0.len());
+        let chain_at = f.segment().map_or(f.11.len(), |s| s.chain_at).min(f.11.len());
+        if self.drop_chain || self.strip_http || self.reasm.is_some() {
+            f.11.truncate(chain_at);
+            if let Some(r) = self.reasm.as_ref().filter(|_| !self.drop_chain) {
+                f.11.extend(r.chain.iter().copied());
+            }
+        }
         if self.drop_payload {
             f.0.truncate(at);
         } else if self.reasm.as_ref().is_some_and(|r| r.dns.is_some()) {
@@ -998,6 +1012,7 @@ impl Conv {
                         tcp: o.tcp,
                         http: o.http,
                         dns: None,
+                        chain: o.chain,
                     }));
                 }
             }
@@ -1042,6 +1057,7 @@ impl Conv {
             let skip = st.need;
             st.need = crate::dns::dissect_tcp(payload, skip, seg.mdns, &mut scratch);
             if skip > 0 {
+                note.chain = scratch.11.clone();
                 note.dns = Some(scratch.0);
                 ann.reasm = Some(Box::new(note));
             }
@@ -1087,6 +1103,10 @@ impl Conv {
         if tail < data.len() {
             st.buf = data.split_off(tail);
             st.frames = vec![frame];
+        }
+        note.chain = scratch.11.clone();
+        if length.is_some() {
+            note.chain.push("tcp.segments");
         }
         note.dns = Some(scratch.0);
         ann.reasm = Some(Box::new(note));
@@ -1198,6 +1218,7 @@ impl Conv {
             show_ack: false,
             show_analysis: false,
             drop_payload: false,
+            drop_chain: false,
             ta: TaOut::default(),
             initial_rtt: 0,
             strip_http: false,
@@ -1228,6 +1249,11 @@ impl Conv {
             && ta.is_some_and(|t| {
                 t.flags & (flag::RETRANSMISSION | flag::OUT_OF_ORDER | flag::KEEP_ALIVE) != 0
             });
+        out.drop_chain = out.drop_payload
+            || prefs.analyze
+                && ta.is_some_and(|t| {
+                    t.flags & (flag::SPURIOUS_RETRANSMISSION | flag::ZERO_WINDOW_PROBE) != 0
+                });
         out.initial_rtt = self.handshake_rtt;
         if let Some(t) = ta {
             out.ta = TaOut {
