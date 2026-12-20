@@ -457,3 +457,15 @@ fn the_4_4_profile_has_the_4_6_command_line_and_the_4_2_dissection() {
     assert_eq!(Compat::V46Early.truncated_exit_code(), 14);
     assert_eq!(Compat::V46.truncated_exit_code(), 14);
 }
+
+#[test]
+fn a_request_ending_before_the_uri_has_no_version() {
+    let mut segment = tcp(5, 20);
+    segment.extend(b"GET");
+    let data = eth([8, 0], &ipv4(6, &[], &segment));
+    for compat in [Compat::V42, Compat::V44, Compat::V46] {
+        let fields = run(&data, compat);
+        assert_eq!(fields.get("http.request.uri"), Some(""));
+        assert_eq!(fields.get("http.request.version"), None);
+    }
+}
