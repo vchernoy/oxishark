@@ -275,7 +275,7 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
                 let fs = spec
                     .columns
                     .iter()
-                    .map(|c| filter::compile_stat_text(oxishark_core::iostat::column_filter(c)))
+                    .map(|c| filter::compile_io(c))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok((
                     Stat::Io(oxishark_core::iostat::IoStat::new(spec.clone())),

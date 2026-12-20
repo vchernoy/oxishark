@@ -179,7 +179,8 @@ defects (drafts, nothing sent): [`docs/upstream/`](docs/upstream/).
 
 For example, `-q -z "io,stat,0,SUM(ip.len)ip.len > 20,AVG(udp.length)udp.length"`
 sums IPv4 lengths on matching frames and averages UDP lengths over
-the whole capture. The filter must start with the measured field.
+the whole capture. The filter must mention the measured field as an operand,
+as in `-z 'io,stat,0,SUM(ip.len)udp && (ip.len > 0)'`.
 All occurrences in a selected frame contribute, including quoted packets.
 `SUM`, `MIN`, `MAX` and integer `AVG` accept `frame.number`, `frame.len`,
 `frame.cap_len`, `ip.len`, `ip.ttl`, `ip.proto`, `ipv6.plen`, `ipv6.hlim`,

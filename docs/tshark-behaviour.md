@@ -544,8 +544,12 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   `-qn -z io,stat,0,COUNT(tcp.srcport)tcp.srcport`, the count is 24. On 4.6.10
   changing just the filter to `tcp` gives zero. Likewise `SUM(frame.len)` alone
   gives zero, while `SUM(frame.len)frame.len` gives 2172. For that explicit
-  filter MIN/MAX/AVG give 66, 252 and 90 (integer division). The implemented filter starts
-  with the measured field. In an ICMP error with an outer IPv4 length
+  filter MIN/MAX/AVG give 66, 252 and 90 (integer division). The filter must reference
+  the measured field. With `-n -q -o ip.defragment:FALSE -r web/examples/varied.pcap`
+  and `-z 'io,stat,0,SUM(ip.len)udp && (ip.len > 0)'` all five profiles
+  give 28048. On 4.6.10 `SUM(ip.len)udp` alone gives zero but the same column
+  alongside `SUM(ip.len)ip.len` gives 28048. This cross-column dependency
+  remains unsupported. In an ICMP error with an outer IPv4 length
   of 56 and an inner IPv4 length of 28, `SUM(ip.len)ip.len == 28` counts
   both values. Add a second frame with length 28 and the sum is 112
   with integer average 37. The filter selects frames, then each value
