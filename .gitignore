@@ -1,0 +1,7 @@
+/target/
+__pycache__/
+.ruff_cache/
+*.pyc
+# Regenerable test data (see Makefile: `make corpus`)
+/corpus/generated/
+/corpus/loopback/http_big.pcap

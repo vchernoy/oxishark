@@ -1,0 +1,81 @@
+//! TSV output in the format `oracle/compare.py` reads: header row, one row per frame,
+//! columns named after tshark fields. Columns missing here count as "unsupported".
+
+use crate::capture::Frame;
+use crate::dissect::dissect;
+
+/// Every field stage 0 can emit. Keep in sync with the "supported" set in `oracle/fields.py`.
+pub const COLUMNS: &[&str] = &[
+    "frame.number",
+    "frame.len",
+    "frame.cap_len",
+    "frame.time_epoch",
+    "eth.dst",
+    "eth.src",
+    "eth.type",
+    "arp.opcode",
+    "arp.src.hw_mac",
+    "arp.src.proto_ipv4",
+    "arp.dst.proto_ipv4",
+    "ip.version",
+    "ip.hdr_len",
+    "ip.len",
+    "ip.id",
+    "ip.flags",
+    "ip.frag_offset",
+    "ip.ttl",
+    "ip.proto",
+    "ip.checksum",
+    "ip.src",
+    "ip.dst",
+    "ipv6.version",
+    "ipv6.plen",
+    "ipv6.nxt",
+    "ipv6.hlim",
+    "ipv6.src",
+    "ipv6.dst",
+    "icmp.type",
+    "icmp.code",
+    "icmpv6.type",
+    "icmpv6.code",
+    "tcp.srcport",
+    "tcp.dstport",
+    "tcp.seq_raw",
+    "tcp.ack_raw",
+    "tcp.hdr_len",
+    "tcp.flags",
+    "tcp.window_size_value",
+    "tcp.checksum",
+    "tcp.urgent_pointer",
+    "tcp.len",
+    "tcp.options.mss_val",
+    "tcp.options.wscale.shift",
+    "tcp.options.timestamp.tsval",
+    "udp.srcport",
+    "udp.dstport",
+    "udp.length",
+    "udp.checksum",
+];
+
+/// Renders frames as TSV: a header row of [`COLUMNS`], then one row per frame.
+#[must_use]
+pub fn to_tsv(frames: &[Frame]) -> String {
+    let mut out = COLUMNS.join("\t");
+    out.push('\n');
+    for fr in frames {
+        let fields = dissect(fr);
+        let row: Vec<String> = COLUMNS
+            .iter()
+            .map(|c| {
+                if *c == "frame.number" {
+                    fr.number.to_string()
+                } else {
+                    fields.get(c).unwrap_or("").to_string()
+                }
+            })
+            .collect();
+        out.push_str(&row.join("\t"));
+        out.push('\n');
+    }
+    out
+}

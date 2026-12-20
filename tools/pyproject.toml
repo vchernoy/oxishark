@@ -1,0 +1,15 @@
+# Config for the Python tooling in this directory (the oracle and corpus generators).
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "PL"]
+ignore = [
+  "PLR0913", # many arguments: acceptable in small CLI tools
+  "PLR2004", # magic numbers: protocol constants are the point of these scripts
+  "PLR0917", # positional arguments
+  "PLR0915", # long functions: the corpus generators are linear scripts
+  "PLR0912",
+  "PLW0603", # global statement
+]
