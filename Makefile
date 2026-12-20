@@ -39,13 +39,11 @@ oracle:
 	@# Flags (-r -T fields -e -E -c -n -q): same arguments to tshark and oxishark, stdout byte for byte.
 	python3 tools/oracle/run_all.py flags synthetic --min 100
 	python3 tools/oracle/run_all.py flags loopback --min 100
-	@# generated (random + nested ICMP errors + DNS + HTTP): 99.99% on tshark 4.2.2, 99.94% on 4.6.10 (CI has
-	@# 4.6.x): the versions differ on TCP cut at 14-15 bytes, errors quoted inside errors, and a few
-	@# DNS records with bad lengths.
-	@# Threshold is the floor across both versions.
-	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py compare generated --min 99.9; fi
-	@# flags on generated: line agreement differs only by single dissected cells, not flag handling.
-	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py flags generated --min 99.5; fi
+	@# generated (random + edge cases + nested ICMP errors + DNS + HTTP): 100% on tshark 4.2.2 and 4.6.10
+	@# (CI has 4.6.x). oxishark imitates the release it is compared with (OXISHARK_COMPAT, set by the
+	@# oracle from `tshark -v`), so the threshold is the same on both.
+	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py compare generated --min 100; fi
+	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py flags generated --min 100; fi
 
 # oxishark against several tshark versions (issue #37; slow, downloads ~40 MB, not in `make ci`).
 # Needs `make corpus` for the generated corpus. Writes docs/tshark-versions.md and target/oracle/versions.json.

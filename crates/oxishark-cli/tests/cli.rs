@@ -28,8 +28,15 @@ fn sample_pcap() -> Vec<u8> {
     p
 }
 
+/// Runs oxishark imitating tshark 4.2.2 (what most of these tests describe).
 fn run(args: &[&str], stdin: &[u8]) -> (Option<i32>, String, String) {
+    run_as("4.2", args, stdin)
+}
+
+/// Runs oxishark imitating the given tshark release (`OXISHARK_COMPAT`).
+fn run_as(compat: &str, args: &[&str], stdin: &[u8]) -> (Option<i32>, String, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+        .env("OXISHARK_COMPAT", compat)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -212,4 +219,39 @@ fn garbage_arguments_do_not_panic() {
         let (rc, _, _) = run(&args, &cap);
         assert!(matches!(rc, Some(c) if c != 101), "{args:?} -> {rc:?}");
     }
+}
+
+#[test]
+fn tshark_46_differs_in_exit_code_escaping_and_field_names() {
+    let cap = sample_pcap();
+    // A capture cut inside a record: 2 on 4.2, 14 on 4.6; the first frame is printed either way.
+    let cut = &cap[..cap.len() - 5];
+    let args = ["-r", "-", "-T", "fields", "-e", "frame.number"];
+    assert_eq!(run_as("4.2", &args, cut).0, Some(2));
+    assert_eq!(
+        run_as("4.6", &args, cut),
+        (Some(14), "1\n".into(), run_as("4.6", &args, cut).2)
+    );
+    // 4.6 accepts blanks around a field name, an empty name, and `name#N`; 4.2 rejects them.
+    for field in ["ip.ttl ", "ip.ttl#1", ""] {
+        let args = ["-r", "-", "-T", "fields", "-e", field];
+        assert_eq!(run_as("4.2", &args, &cap).0, Some(1), "4.2 {field:?}");
+        assert_eq!(run_as("4.6", &args, &cap).0, Some(0), "4.6 {field:?}");
+    }
+    let (_, out, _) = run_as(
+        "4.6",
+        &[
+            "-r", "-", "-T", "fields", "-e", "ip.ttl#1", "-e", "ip.ttl#2",
+        ],
+        &cap,
+    );
+    assert_eq!(out, "64\t\n64\t\n");
+    assert_eq!(
+        run_as("4.6", &["-r", "-", "-T", "fields", "-e", "#1"], &cap).0,
+        Some(1)
+    );
+    assert_eq!(
+        run_as("4.6", &["-r", "-", "-T", "fields", "-e", "ip.ttl#x"], &cap).0,
+        Some(1)
+    );
 }

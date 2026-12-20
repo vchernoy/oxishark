@@ -11,7 +11,7 @@ oxishark, then looks at WHERE they disagree, not only at the percentage:
 Each cell is put in one class:
   all-agree          every version and oxishark give the same value
   we-differ          every version agrees with the others, oxishark does not: most likely OUR bug
-  disputed-we-match  versions disagree among themselves, oxishark equals at least one of them
+  disputed-we-match  versions disagree among themselves, oxishark equals one of them
   disputed-we-differ versions disagree and oxishark equals none of them
 
 "Natural noise" is the pairwise disagreement between versions on the same cells; it is the yardstick
@@ -137,22 +137,42 @@ def table(version, pcap_data, cols):
     return rows, unsupported
 
 
-def our_table(pcap):
-    r = subprocess.run([OURS, "table", pcap], capture_output=True, text=True, check=False)
+def our_env(version):
+    """oxishark imitates the release it is compared with (OXISHARK_COMPAT, by full version)."""
+    return {**os.environ, "OXISHARK_COMPAT": version}
+
+
+def our_table(pcap, version):
+    r = subprocess.run(
+        [OURS, "table", pcap],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=our_env(version),
+    )
     if r.returncode != 0:
         sys.exit(f"oxishark failed on {pcap}: {r.stderr.strip()}")
-    tmp = f"{ROOT}/target/oracle/versions-ours.tsv"
+    tmp = f"{ROOT}/target/oracle/versions-ours-{version}.tsv"
     os.makedirs(os.path.dirname(tmp), exist_ok=True)
     Path(tmp).write_text(r.stdout)
     return compare.read_tsv(tmp)
 
 
-def classify(values, ours):
-    """values: {version: comparable value}; ours: our value."""
+def ours_view(ours_by):
+    """One value if oxishark gives the same under every imitated release, else one per release."""
+    if len(set(ours_by.values())) == 1:
+        return {"oxishark": next(iter(ours_by.values()))}
+    return {f"oxishark@{v}": o for v, o in ours_by.items()}
+
+
+def classify(values, ours_by):
+    """values: {version: comparable value}; ours_by: {version: our value imitating that version}."""
     distinct = set(values.values())
     if len(distinct) == 1:
-        return "all-agree" if ours in distinct else "we-differ"
-    return "disputed-we-match" if ours in distinct else "disputed-we-differ"
+        ok = all(o in distinct for o in ours_by.values())
+        return "all-agree" if ok else "we-differ"
+    match = any(ours_by[v] == x for v, x in values.items() if v in ours_by)
+    return "disputed-we-match" if match else "disputed-we-differ"
 
 
 class Pairs:
@@ -163,11 +183,16 @@ class Pairs:
         self.diff = Counter()
         self.total = Counter()
 
-    def add(self, vals):
+    def add(self, vals, ours_by):
+        """oxishark against a version is measured with oxishark imitating that very version."""
+        both = {**vals, "oxishark": None}
         for a, b in itertools.combinations(self.names, 2):
             if a in vals and b in vals:
                 self.total[a, b] += 1
                 self.diff[a, b] += vals[a] != vals[b]
+            elif b == "oxishark" and a in both and a in ours_by:
+                self.total[a, b] += 1
+                self.diff[a, b] += vals[a] != ours_by[a]
 
     def pct(self, a, b):
         key = (a, b) if (a, b) in self.total else (b, a)
@@ -206,9 +231,11 @@ def collect_cells(versions, corpora):
         files = corpus_files(corpus)
         for f in files:
             data = Path(f).read_bytes()
-            ocols, orows = our_table(f)
+            otabs = {}
+            for ver in versions:
+                ocols, orows = our_table(f, ver)
+                otabs[ver] = {r[KEY]: r for r in orows}
             fields = [x for p in PROTOCOLS for x in PROTOCOLS[p] if x in ocols]
-            ours = {r[KEY]: r for r in orows}
             tabs = {}
             with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as ex:
                 futs = {n: ex.submit(table, v, data, [KEY, *fields]) for n, v in versions.items()}
@@ -224,15 +251,15 @@ def collect_cells(versions, corpora):
                         for ver, t in tabs.items()
                         if fld not in unsupported[ver]
                     }
-                    o = compare.norm(ours.get(n, {}).get(fld, ""))
-                    if not vals or (o == "" and all(x == "" for x in vals.values())):
+                    ours_by = {v: compare.norm(otabs[v].get(n, {}).get(fld, "")) for v in versions}
+                    if not vals or all(x == "" for x in [*vals.values(), *ours_by.values()]):
                         continue
-                    both = {**vals, "oxishark": o}
-                    cls = classify(vals, o)
+                    both = {**vals, **ours_view(ours_by)}
+                    cls = classify(vals, ours_by)
                     cc[cls] += 1
                     classes[cls] += 1
                     by_field[fld][cls] += 1
-                    pairs.add(both)
+                    pairs.add(vals, ours_by)
                     if cls != "all-agree" and len(examples[cls]) < 2000:
                         examples[cls].append((fld, os.path.basename(f), n, both))
         per_corpus[corpus] = {"classes": dict(cc), "files": len(files)}
@@ -258,8 +285,8 @@ def collect_flags(versions, corpora):
     for corpus in corpora:
         for f in corpus_files(corpus):
             data = Path(f).read_bytes()
-            jobs += [(corpus, f, data, a, "out") for a in flags.CASES + flags.QUIRKS_422]
-            jobs += [(corpus, f, data, a, "bad") for a in flags.BAD_ARGS + flags.BAD_ARGS_422]
+            jobs += [(corpus, f, data, a, "out") for a in flags.CASES + flags.QUIRKS]
+            jobs += [(corpus, f, data, a, "bad") for a in flags.BAD_ARGS]
 
     def work(job):
         _corpus, f, data, args, _kind = job
@@ -267,7 +294,11 @@ def collect_flags(versions, corpora):
         for n, v in versions.items():
             rc, out, _ = v.run(args, data)
             outs[n] = (rc, out)
-        outs["oxishark"] = flags.run([OURS, "-r", f, *args], b"")
+        for n in versions:
+            r = subprocess.run(
+                [OURS, "-r", f, *args], capture_output=True, check=False, env=our_env(n)
+            )
+            outs[f"oxishark@{n}"] = (r.returncode, r.stdout)
         return job, outs
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as ex:
@@ -275,15 +306,18 @@ def collect_flags(versions, corpora):
     for (corpus, f, _data, args, kind), outs in results:
         if kind == "bad":
             # Only "failed with empty stdout" is compared: error texts are not ours to copy.
-            vals = {n: (rc != 0, out == b"") for n, (rc, out) in outs.items()}
+            allv = {n: (rc != 0, out == b"") for n, (rc, out) in outs.items()}
         else:
-            vals = dict(outs)
-        cls = classify({n: v for n, v in vals.items() if n != "oxishark"}, vals["oxishark"])
+            allv = dict(outs)
+        vals = {n: allv[n] for n in versions}
+        ours_by = {n: allv[f"oxishark@{n}"] for n in versions}
+        cls = classify(vals, ours_by)
         classes[cls] += 1
         per_corpus[corpus][cls] += 1
-        pairs.add(vals)
+        pairs.add(vals, ours_by)
         if cls != "all-agree" and len(examples[cls]) < 2000:
-            shown = {n: repr(v[1][:60]) if kind == "out" else v for n, v in outs.items()}
+            view = {**vals, **ours_view(ours_by)}
+            shown = {n: repr(v[1][:60]) if kind == "out" else v for n, v in view.items()}
             examples[cls].append((" ".join(args)[:110], os.path.basename(f), kind, shown))
     return (
         {
@@ -397,6 +431,8 @@ def render(meta, info, cells, cell_ex, cell_pairs, fl, fl_ex, fl_pairs):
         "dropped. A field a version does not know is left out for that version.",
         "- Flag cases: every case of `flags.py` (including the 4.2.2-specific ones), exact "
         "stdout and exit status; for invalid-argument cases only 'failed with empty stdout'.",
+        "- oxishark runs once per version with `OXISHARK_COMPAT=<that version>` (it imitates the "
+        "release it is compared with), so each version is measured against its own imitation.",
         "- Classes: `all-agree`, `we-differ` (all versions agree, we differ: likely our bug), "
         "`disputed-we-match` (versions disagree, we equal one of them), `disputed-we-differ`.",
         f"- Corpora: {', '.join(meta['corpora'])}; {meta['files']} files.",

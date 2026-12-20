@@ -155,3 +155,7 @@ gen_http.generate(OUT, SEED)
 import gen_rawip  # noqa: E402
 
 gen_rawip.generate(OUT, SEED)
+
+import gen_edge  # noqa: E402
+
+gen_edge.generate(OUT, SEED)

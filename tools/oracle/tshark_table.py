@@ -3,6 +3,7 @@
 
 import argparse
 import functools
+import os
 import struct
 import subprocess
 import sys
@@ -30,6 +31,20 @@ def doubles_backslashes():
         check=False,
     )
     return r.stdout.strip() == b"\\\\"
+
+
+@functools.cache
+def version():
+    """`4.2.2` for tshark 4.2.2 (the first number after the program name in `tshark -v`)."""
+    out = subprocess.run(["tshark", "-v"], capture_output=True, text=True, check=False).stdout
+    return out.split()[2].rstrip(".") if out.startswith("TShark") else "?"
+
+
+def our_env():
+    """Environment for oxishark: imitate the tshark release compared against (by full version)."""
+    env = dict(os.environ)
+    env["OXISHARK_COMPAT"] = version()
+    return env
 
 
 def field_list(protocols):
