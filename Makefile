@@ -42,6 +42,7 @@ oracle:
 	python3 tools/oracle/run_all.py selftest
 	python3 tools/oracle/decode_as.py
 	python3 tools/oracle/reports.py
+	python3 tools/oracle/preferences.py
 	python3 -m unittest discover -s tools/oracle -p 'test_metrics.py'
 	python3 -m unittest discover -s tools/oracle -p 'test_heldout.py'
 	python3 tools/oracle/versions.py --check-metrics

@@ -81,6 +81,9 @@ A layer filter does not redact the payload.
 
 Use `-G fields` and `-G protocols` for output field metadata and parent
 protocols. Use `-G ftypes` for the TShark type glossary.
+`-G defaultprefs` lists the defaults for the three supported TCP switches.
+For those switches, only case-insensitive `TRUE` enables the option. Leading
+spaces and tabs are skipped. Other values, including `TRUE `, disable it.
 `-G dissector-tables` and `-G decodes` show eight selected reference tables
 and 25 or 26 bindings, depending on the profile. The Decode As column describes
 TShark. For `-T fields`, OxiShark accepts DNS overrides on either UDP

@@ -60,6 +60,14 @@ pub(crate) fn handle(args: &[String], compat: Compat) -> Option<ExitCode> {
     let version = family(compat);
     let mut out = io::stdout().lock();
     let result = match name {
+        "defaultprefs" => {
+            crate::args::preference_defaults()
+                .into_iter()
+                .try_for_each(|(name, enabled)| {
+                    let value = if enabled { "TRUE" } else { "FALSE" };
+                    writeln!(out, "#{name}: {value}")
+                })
+        }
         "fields" => versioned(&mut out, version, include_str!("fields.txt")),
         "ftypes" => versioned(&mut out, version, include_str!("ftypes.txt")),
         "dissector-tables" => out.write_all(include_bytes!("tables.tsv")),

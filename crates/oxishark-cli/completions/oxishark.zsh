@@ -11,7 +11,7 @@ _oxishark() {
         -u) compadd s hms ;;
         -t) compadd e r d dd u ud udoy ;;
         --hexdump) compadd frames all ascii delimit noascii time ;;
-        -G) compadd fields protocols ftypes dissector-tables decodes ;;
+        -G) compadd fields protocols ftypes dissector-tables decodes defaultprefs ;;
         -T) compadd fields json jsonraw ek ;;
         -E) compadd header=y header=n quote=d quote=s quote=n occurrence=f occurrence=l occurrence=a bom=y bom=n separator= aggregator= ;;
         -z) compadd conv,eth conv,ip conv,ipv6 conv,tcp conv,udp endpoints,eth endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp io,stat,0 io,stat,1 plen,tree ;;
