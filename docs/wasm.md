@@ -1,91 +1,93 @@
-# oxishark в браузере (WebAssembly)
+# oxishark in the browser (WebAssembly)
 
-Страница `web/` разбирает pcap/pcapng у пользователя в браузере. Файл никуда не отправляется:
-страница обращается только к собственному серверу за статикой (`index.html`, `app.js`, `worker.js`,
-`pkg/*.wasm`), а CSP в `index.html` запрещает любые другие соединения (`connect-src 'self'`).
-`tools/wasm/browser.mjs` проверяет в Chromium, что при разборе других запросов нет.
+The `web/` page parses the user's pcap/pcapng in the browser. The file is never uploaded: the page only
+requests static files from its own server (`index.html`, `app.js`, `worker.js`, `pkg/*.wasm`), and the CSP in
+`index.html` forbids any other connection (`connect-src 'self'`). `tools/wasm/browser.mjs` checks in Chromium
+that no other requests are made while parsing.
 
-## Устройство
+## Layout
 
 ```
-crates/oxishark-wasm   cdylib: StreamParser (куски файла на входе, строки TSV на выходе; ChunkParser + dissect из oxishark-core)
-                       и parse_capture(bytes) -> JSON (весь файл сразу, read_capture)
-web/                   index.html, app.js (таблица, фильтр, страницы), worker.js (чтение файла кусками, StreamParser)
-web/examples/          три встроенных примера: small.pcap, varied.pcap, bad.pcap (в git)
-tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), serve.mjs (статика)
+crates/oxishark-wasm   cdylib: StreamParser (file chunks in, TSV rows out; ChunkParser + dissect from oxishark-core)
+                       and parse_capture(bytes) -> JSON (whole file at once, read_capture)
+web/                   index.html, app.js (table, filter, pages), worker.js (reads the file in chunks, StreamParser)
+web/examples/          three built-in examples: small.pcap, varied.pcap, bad.pcap (in git)
+tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), serve.mjs (static server)
 ```
 
-- `oxishark-core` остался без зависимостей, `unsafe_code = "forbid"`: он собирается под
-  `wasm32-unknown-unknown` как есть. Зависимость `wasm-bindgen` только у `oxishark-wasm`.
-- У `oxishark-wasm` те же lints, кроме `unsafe_code = "deny"` вместо `forbid`: макрос `#[wasm_bindgen]`
-  порождает `unsafe`-обвязку, а `forbid` нельзя ослабить локально. Собственный код крейта без `unsafe`.
-- Формат ответа `parse_capture`: `{"ok":true,"columns":[...],"rows":[[...],...],"warning":null|"..."}` или
-  `{"ok":false,"error":"..."}`. Столбцы и ячейки те же, что в `oxishark table` (повторяющиеся поля через `|`).
-- `StreamParser` (его использует страница): `push(chunk) -> String` и `finish() -> String` возвращают строки TSV
-  (ячейки через табуляцию, `\n` в конце строки, без заголовка) для кадров, которые удалось закончить;
-  `columns()` даёт заголовок, `error()` (не pcap/pcapng или пустой файл), `warning()` (файл оборван) и `frames()`
-  читаются после вызовов. Склейка заголовка и строк побайтно равна выводу `oxishark table`.
-- `cargo deny`: у транзитивной `unicode-ident` лицензия `(MIT OR Apache-2.0) AND Unicode-3.0`, поэтому
-  `Unicode-3.0` добавлена в `deny.toml` (это зависимость времени сборки макроса, в `.wasm` кода нет).
+- `oxishark-core` has no dependencies and `unsafe_code = "forbid"`: it builds for `wasm32-unknown-unknown`
+  as is. Only `oxishark-wasm` depends on `wasm-bindgen`.
+- `oxishark-wasm` has the same lints except `unsafe_code = "deny"` instead of `forbid`: the `#[wasm_bindgen]`
+  macro expands to `unsafe` glue, and `forbid` cannot be relaxed locally. The crate's own code has no `unsafe`.
+- `parse_capture` reply format: `{"ok":true,"columns":[...],"rows":[[...],...],"warning":null|"..."}` or
+  `{"ok":false,"error":"..."}`. Columns and cells are the same as in `oxishark table` (repeated fields joined
+  with `|`).
+- `StreamParser` (what the page uses): `push(chunk) -> String` and `finish() -> String` return TSV rows (cells
+  joined with a tab, `\n` after each row, no header) for the frames completed so far. `StreamParser.columns()`
+  gives the header; `error()` (not a pcap/pcapng, or an empty file), `warning()` (the file ends early) and
+  `frames()` are read after the calls. Header plus rows are byte for byte the output of `oxishark table`.
+- `cargo deny`: the transitive `unicode-ident` is licensed `(MIT OR Apache-2.0) AND Unicode-3.0`, so
+  `Unicode-3.0` is allowed in `deny.toml` (it is a build-time dependency of the macro; no such code is in the
+  `.wasm`).
 
-## Сборка и проверка
+## Build and check
 
 ```
 rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version =0.2.130 --locked   # версия как у крейта wasm-bindgen
-make wasm            # tools/wasm/build.sh -> web/pkg/ (не в git)
+cargo install wasm-bindgen-cli --version =0.2.130 --locked   # same version as the wasm-bindgen crate
+make wasm            # tools/wasm/build.sh -> web/pkg/ (not in git)
 make wasm-check      # + cargo build --release + node tools/wasm/check.mjs
 node tools/wasm/serve.mjs 8080   # http://127.0.0.1:8080/
-node tools/wasm/browser.mjs corpus/synthetic/tcp_http.pcap shot.png   # нужен playwright
-node tools/wasm/browser.mjs --examples shots/   # нажимает все три кнопки примеров, снимок каждого в shots/
+node tools/wasm/browser.mjs corpus/synthetic/tcp_http.pcap shot.png   # needs playwright
+node tools/wasm/browser.mjs --examples shots/   # clicks all three example buttons, a screenshot of each in shots/
+node tools/wasm/browser.mjs --all               # every corpus file through the page, first and last page vs the CLI
 ```
 
-`check.mjs` запускает Wasm в Node на всех `corpus/**/*.pcap[ng]` и сравнивает таблицу с выводом
-`oxishark table` построчно, ячейка в ячейку (22 файла, 290 кадров в репозитории; на `corpus/generated`
-ещё 7984 кадра: 0 расхождений). Файл, который CLI отвергает, должен отвергнуть и Wasm. В CI это задача `wasm`.
+`check.mjs` runs the Wasm in Node on every `corpus/**/*.pcap[ng]` and compares its table with the output of
+`oxishark table`, cell for cell, through both entry points: `parse_capture`, and `StreamParser` with chunks of
+1, 7, 64 and 4096 bytes and 1 MiB, plus every truncation point of the small files (rows and warning). A file
+the CLI rejects must be rejected by the Wasm too. In CI this is the `wasm` job. `browser.mjs --all` opens every
+corpus file through the page and compares the first and the last page with the CLI (a file the CLI rejects must
+show an error on the page).
 
-## Примеры («попробовать на примере»)
+## Examples ("try an example")
 
-Три кнопки над таблицей загружают файлы из `web/examples/` (fetch на тот же origin, CSP не менялась)
-и передают их в тот же Worker, что и выбранный файл. Файлы лежат в git и попадают в сборку как часть
-`web/` (`pages.yml` публикует весь каталог; `tools/wasm/build.sh` проверяет, что они на месте).
+Three buttons above the table load files from `web/examples/` (a same-origin fetch, the CSP is unchanged) and
+hand them to the same Worker as a picked file. The files are in git and ship as part of `web/` (`pages.yml`
+publishes the whole directory; `tools/wasm/build.sh` checks that they exist).
 
-| Файл | Размер | Что внутри | Откуда |
+| File | Size | Contents | Source |
 |---|---|---|---|
-| `small.pcap` | 518 Б, 5 кадров | рукопожатие TCP, HTTP GET и ответ 200: с него удобно начать | копия `corpus/synthetic/tcp_http.pcap` (`gen_synthetic.py`) |
-| `varied.pcap` | около 1,1 МБ, 531 кадр | настоящий трафик loopback: HTTP (keep-alive, 404, POST, JSON, крупные ответы), DNS (A, AAAA, NXDOMAIN), UDP (эхо, ICMP port unreachable), TCP: отказ в соединении и RST, ICMP ping, TLS 1.2/1.3 (`openssl s_server` с самоподписанным сертификатом, curl и `openssl s_client`) | снят заново `tools/corpus/gen_examples.py` (root, dumpcap, openssl, curl, scapy); только локальный трафик контейнера и имена example.com / localhost |
-| `bad.pcap` | около 22 КБ, 182 кадра | ретрансмиты, дубликаты и перестановка сегментов TCP, усечённые на разных смещениях кадры, испорченные заголовки (IHL, длины, смещение данных TCP, версия IP, ethertype, циклическая ссылка в DNS), случайный мусор | `gen_examples.py bad`, детерминированно (scapy, seed 38) |
+| `small.pcap` | 518 B, 5 frames | TCP handshake, HTTP GET and a 200 reply: a good first file | copy of `corpus/synthetic/tcp_http.pcap` (`gen_synthetic.py`) |
+| `varied.pcap` | about 1.1 MB, 531 frames | real loopback traffic: HTTP (keep-alive, 404, POST, JSON, large replies), DNS (A, AAAA, NXDOMAIN), UDP (echo, ICMP port unreachable), TCP connection refused and RST, ICMP ping, TLS 1.2/1.3 (`openssl s_server` with a self-signed certificate, curl and `openssl s_client`) | recaptured by `tools/corpus/gen_examples.py` (root, dumpcap, openssl, curl, scapy); only local container traffic and the names example.com / localhost |
+| `bad.pcap` | about 22 KB, 182 frames | TCP retransmits, duplicates and reordered segments, frames truncated at various offsets, corrupted headers (IHL, lengths, TCP data offset, IP version, ethertype, a DNS compression loop), random noise | `gen_examples.py bad`, deterministic (scapy, seed 38) |
 
-Пересборка: `python3 tools/corpus/gen_examples.py` (или с одним из имён `small`, `varied`, `bad` после
-каталога вывода). `varied.pcap` каждый раз записывается заново, поэтому байты различаются; после
-пересъёмки проверьте `node tools/wasm/browser.mjs --examples`. В `corpus/` примеры не лежат, оракул
-(`make oracle`) их не сравнивает; таблицу страницы с `oxishark table` сверяет `browser.mjs`.
+Regenerate: `python3 tools/corpus/gen_examples.py` (or with one of `small`, `varied`, `bad` after the output
+directory). `varied.pcap` is recorded anew every time, so its bytes differ; after recapturing run
+`node tools/wasm/browser.mjs --examples`. The examples are not in `corpus/`, so the oracle (`make oracle`) does
+not compare them; `browser.mjs` compares the page's table with `oxishark table`.
 
-## Большие файлы
+## Large files
 
-Размера файла страница не ограничивает (прежние 1 ГиБ, `MAX_BYTES`, убраны). Файл не попадает в память
-целиком ни в JS, ни в Wasm:
+The page does not limit the file size (the former 1 GiB `MAX_BYTES` is gone). The file is never held whole,
+neither in JS nor in Wasm memory:
 
-- worker читает его кусками по 4 МиБ (`File.slice().arrayBuffer()`) и сразу передаёт каждый кусок в
-  `StreamParser.push`. Тот же разборщик (`ChunkParser` в `oxishark-core`), что у CLI (`CaptureReader`), хранит
-  только байты незаконченной записи; готовые кадры разбираются по срезам этого буфера без копирования;
-- строки возвращаются пачкой на каждый кусок и уходят на основную страницу `postMessage`; больше нет одного
-  огромного JSON и массива массивов ячеек: страница хранит одну строку (ячейки через табуляцию) на кадр, около
-  250 байт на кадр;
-- память Wasm не зависит от размера файла (кусок 4 МиБ, запись, строки пачки); растёт только память вкладки под
-  таблицу: ~250 МиБ на 1 млн кадров. Измерено в headless Chromium (158): файл 1,7 ГБ (4 млн кадров) разобран за
-  39 с, куча страницы 1,0 ГиБ, весь процесс renderer 1,3 ГиБ; 425 МБ (1 млн кадров) за 10 с, куча 257 МиБ.
-  Предел теперь не размер файла, а число кадров, которое вкладка может держать в памяти (выше 4 млн кадров
-  не измерялось);
-- таблица выводится страницами по 500 строк, фильтр (подстрока без учёта регистра) работает по всем строкам.
+- the worker reads it in 4 MiB slices (`File.slice().arrayBuffer()`) and pushes each slice straight into
+  `StreamParser.push`. The same parser (`ChunkParser` in `oxishark-core`) that the CLI uses (`CaptureReader`)
+  keeps only the bytes of the unfinished record, and complete frames are dissected as slices of that buffer
+  without copying;
+- rows come back as one batch per slice and are sent to the main thread with `postMessage`; there is no longer
+  one huge JSON or an array of cell arrays: the page keeps one string per frame (cells joined with a tab), about
+  250 bytes per frame;
+- Wasm memory does not depend on the file size (a 4 MiB slice, one record, the rows of one batch); only the
+  tab's memory for the table grows: about 250 MiB per million frames. Measured in headless Chromium (158): a
+  1.7 GB file (4 million frames) was parsed in 39 s, with a 1.0 GiB page heap and 1.3 GiB for the whole renderer
+  process; 425 MB (1 million frames) took 10 s with a 257 MiB heap. The limit is now the number of frames the
+  tab can hold in memory, not the file size (not measured above 4 million frames);
+- the table shows pages of 500 rows; the filter (case-insensitive substring) works over all rows.
 
-Проверки: `tools/wasm/check.mjs` прогоняет `StreamParser` с кусками в 1, 7, 64, 4096 байт и 1 МиБ и на обрезках
-малых файлов в каждой позиции и сверяет с `oxishark table` (строки и предупреждение);
-`tools/wasm/browser.mjs --all` открывает через страницу все файлы `corpus/` и сверяет первую и последнюю страницы
-с CLI (файл, который CLI отвергает, должен дать ошибку на странице).
+## Publishing on GitHub Pages
 
-## Публикация на GitHub Pages
-
-Workflow `.github/workflows/pages.yml` собирает `web/` и выкладывает его через `actions/deploy-pages`
-(по push в `main` и вручную). **Владелец репозитория должен один раз включить Pages:
-Settings -> Pages -> Source: GitHub Actions.** Без этого шаг `deploy` падает, остальные проверки не затронуты.
+The workflow `.github/workflows/pages.yml` builds `web/` and publishes it with `actions/deploy-pages` (on push
+to `main` and manually). **The repository owner must enable Pages once: Settings -> Pages -> Source: GitHub
+Actions.** Without it the `deploy` step fails; other checks are unaffected.

@@ -61,10 +61,10 @@ tshark (черновики, ничего не отправлено): [`docs/upst
 
 ## Бенчмарки
 
-`make bench`, `make bench-mem`, `make bench-mawi` сравнивают скорость и память с tshark на одних и тех же
-аргументах `-T fields`; результаты и выводы в [docs/benchmarks.md](docs/benchmarks.md). Кратко: на
-текущем наборе протоколов oxishark быстрее tshark в ~8-25 раз, но на больших файлах с крупными
-кадрами занимает больше памяти (читает файл целиком).
+`make bench`, `make bench-mem`, `make bench-mawi` compare speed and memory with tshark on identical `-T fields`
+arguments; results and conclusions are in [docs/benchmarks.md](docs/benchmarks.md). In short: on the current set of
+protocols oxishark is about 8-25 times faster than tshark, reads the capture as a stream, and its memory does not
+depend on the file size (about 13 MiB against 1.7 GiB for tshark on a 1.7 GB file).
 
 ## Структура
 
