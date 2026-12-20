@@ -71,6 +71,14 @@ UDP DNS, ICMP echo and header-only TCP. Other layouts may fail with
 exit code 2. Discard partial output on error. Full raw trees are pending.
 A layer filter does not redact the payload.
 
+### Inspect the reference profile
+
+Use `-G fields` and `-G protocols` for output field metadata and parent
+protocols. Use `-G ftypes` for the TShark type glossary.
+`-G dissector-tables` and `-G decodes` show eight selected reference tables
+and 25 or 26 bindings, depending on the profile. The Decode As column describes
+TShark. OxiShark does not implement the `-d` override yet.
+
 ### Save selected packets
 
 ```sh

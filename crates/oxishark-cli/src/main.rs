@@ -25,6 +25,7 @@ const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>...
        oxishark -r <pcap|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap] -w <new-file|->\n\
        oxishark -r <ethernet.pcap> -T jsonraw -j frame [-Y <filter>]\n\
        oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd] [-S <separator>]\n\
+       oxishark -G dissector-tables|decodes\n\
        oxishark --completions bash|zsh|fish\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 

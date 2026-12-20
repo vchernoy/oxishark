@@ -700,6 +700,20 @@ Run `python3 tools/oracle/reports.py` after a release build to compare supported
 rows in order, print coverage and list the other names in
 `target/oracle/missing-fields.txt`. Other glossary reports remain unsupported.
 
+### Dispatch reports (#54)
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 the eight selected rows of
+`tshark -G dissector-tables` match byte for byte across releases.
+`tshark -G decodes` uses decimal selectors through 4.4.19 and zero-padded
+hex for Ethertype, GRE and PPP in 4.6.10. UDP 8472 maps to VXLAN on the
+last two releases. The 4.0 and 4.2 binaries list bindings in a different
+order. OxiShark sorts by table name and numeric selector. The oracle
+applies this ordering to the selected reference rows and compares every
+byte of each row. On 4.6.10 the selection covers 8 of 678 tables and
+26 of 13503 bindings. Counts depend on the installed reference profiles.
+These are reference registrations. They do not imply complete dissection
+or configurable dispatch in OxiShark.
+
 ### Field types (#54)
 
 Running `tshark -G ftypes` on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10

@@ -1,5 +1,5 @@
 //! Reference metadata observed with the tshark binaries (see docs/tshark-behaviour.md).
-//! fields.txt and ftypes.txt use pipes to preserve empty trailing columns. Each row begins
+//! fields.txt, decodes.txt and ftypes.txt use pipes to preserve empty trailing columns. Each row begins
 //! with its release families or "*" for all releases.
 use oxishark_core::{Compat, table};
 use std::io::{self, Write};
@@ -62,6 +62,8 @@ pub(crate) fn handle(args: &[String], compat: Compat) -> Option<ExitCode> {
     let result = match name {
         "fields" => versioned(&mut out, version, include_str!("fields.txt")),
         "ftypes" => versioned(&mut out, version, include_str!("ftypes.txt")),
+        "dissector-tables" => out.write_all(include_bytes!("tables.tsv")),
+        "decodes" => versioned(&mut out, version, include_str!("decodes.txt")),
         "protocols" => protocols(&mut out, version),
         _ => return None,
     };
