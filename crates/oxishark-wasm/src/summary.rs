@@ -184,7 +184,8 @@ fn protocol_bits(fields: &Fields) -> u32 {
             "ssdp" => "http",
             other => other,
         };
-        let any = bit(gate).is_some_and(|g| seen & (1 << g) != 0);
+        let any =
+            fields.fieldless_protocol(gate) || bit(gate).is_some_and(|g| seen & (1 << g) != 0);
         let on = any
             && match *p {
                 "ip" | "dns" | "mdns" | "llmnr" | "http" | "ssdp" => protocol_present(p, fields),

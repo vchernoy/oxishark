@@ -7,9 +7,12 @@
 mod args;
 mod completion;
 mod filter;
+mod hex;
 mod json;
 mod output;
+mod raw;
 mod reports;
+mod save;
 
 use args::{Command, Options};
 use oxishark_core::{CaptureReader, OpenError};
@@ -18,7 +21,10 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>... [-E header=y|n] [-E separator=<c>]\n\
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-n] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
-       oxishark -G fields|protocols\n\
+       oxishark -G fields|protocols|ftypes\n\
+       oxishark -r <pcap|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap] -w <new-file|->\n\
+       oxishark -r <ethernet.pcap> -T jsonraw -j frame [-Y <filter>]\n\
+       oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii] [-S <separator>]\n\
        oxishark --completions bash|zsh|fish\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 
@@ -158,12 +164,6 @@ fn table(path: &str, prefs: oxishark_core::Prefs) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// One `-z` statistic being computed.
-enum Stat {
-    Table(oxishark_core::stats::Table),
-    Io(oxishark_core::iostat::IoStat),
-}
-
 fn cli_reader(path: &str) -> Result<CaptureReader<Box<dyn Read>>, ExitCode> {
     match open_capture(path) {
         Ok(r) => Ok(r),
@@ -183,6 +183,10 @@ fn cli_reader(path: &str) -> Result<CaptureReader<Box<dyn Read>>, ExitCode> {
             Err(ExitCode::from(3))
         }
     }
+}
+
+fn needs_flows(o: &Options) -> bool {
+    !o.stats.is_empty() || o.fields.iter().any(|f| oxishark_core::depends_on_flows(f))
 }
 
 fn field_plan(
@@ -214,14 +218,32 @@ fn write_packet(out: &mut impl Write, row: &[u8], flush: bool) -> Sink {
     }
 }
 
-/// The `-z` statistics with the display filters of their columns.
-type Tables = Vec<(Stat, Vec<Option<oxishark_filter::Filter>>)>;
+fn prepare_output(
+    o: &Options,
+    header: Option<(u32, u32, bool)>,
+) -> std::io::Result<Option<save::Writer>> {
+    if o.format.as_deref() == Some("jsonraw") && !matches!(header, Some((1, _, _))) {
+        return Err(std::io::Error::other(
+            "jsonraw requires classic Ethernet pcap input",
+        ));
+    }
+    save::open(o, header)
+}
 
-fn compile_stats(o: &Options) -> Result<Tables, ExitCode> {
-    let mut tables = Vec::with_capacity(o.stats.len());
-    for spec in &o.stats {
-        match spec {
-            args::StatArg::Table(spec) => tables.push((
+/// One `-z` statistic being computed.
+enum Stat {
+    Table(oxishark_core::stats::Table),
+    Io(oxishark_core::iostat::IoStat),
+}
+
+/// The `-z` statistics with the display filters of their columns.
+type StatTable = (Stat, Vec<Option<oxishark_filter::Filter>>);
+
+fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
+    o.stats
+        .iter()
+        .map(|spec| match spec {
+            args::StatArg::Table(spec) => Ok((
                 Stat::Table(oxishark_core::stats::Table::new(spec.clone())),
                 vec![filter::compile_stat(spec)?],
             )),
@@ -231,19 +253,18 @@ fn compile_stats(o: &Options) -> Result<Tables, ExitCode> {
                     .iter()
                     .map(|c| filter::compile_stat_text(c))
                     .collect::<Result<Vec<_>, _>>()?;
-                tables.push((
+                Ok((
                     Stat::Io(oxishark_core::iostat::IoStat::new(spec.clone())),
                     fs,
-                ));
+                ))
             }
-        }
-    }
-    Ok(tables)
+        })
+        .collect()
 }
 
 /// Hands one frame to every statistic.
 fn feed(
-    tables: &mut Tables,
+    tables: &mut [StatTable],
     fr: &oxishark_core::Frame<'_>,
     dissected: &oxishark_core::Fields,
     o: &Options,
@@ -283,12 +304,28 @@ fn run(o: &Options) -> ExitCode {
     };
     // tshark treats an empty input as a capture with no packets (header and BOM are still printed;
     // 14 with the 4.6 profile): `CaptureReader` accepts it and yields no frames.
-    let mut reader = match cli_reader(path) {
+    let reader = match cli_reader(path) {
         Ok(r) => r,
         Err(code) => return code,
     };
-    let mut tables = match compile_stats(o) {
-        Ok(t) => t,
+    stream(o, path, reader, display_filter.as_ref())
+}
+
+fn stream(
+    o: &Options,
+    path: &str,
+    mut reader: CaptureReader<Box<dyn Read>>,
+    display_filter: Option<&oxishark_filter::Filter>,
+) -> ExitCode {
+    let mut capture = match prepare_output(o, reader.pcap_header()) {
+        Ok(writer) => writer,
+        Err(e) => {
+            eprintln!("oxishark: cannot prepare output: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut tables = match stat_tables(o) {
+        Ok(tables) => tables,
         Err(code) => return code,
     };
     let compat = compat();
@@ -296,9 +333,7 @@ fn run(o: &Options) -> ExitCode {
     let selectors = output::resolve(o, compat);
     let format = o.format.as_deref();
     let mut printed = false;
-    let use_flows = display_filter.is_some()
-        || !tables.is_empty()
-        || o.fields.iter().any(|f| oxishark_core::depends_on_flows(f));
+    let use_flows = display_filter.is_some() || needs_flows(o);
     let plan = field_plan(format, use_flows, &selectors);
     let limit = o.count.map_or(u64::MAX, u64::from);
     let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
@@ -325,13 +360,32 @@ fn run(o: &Options) -> ExitCode {
                     }
                 }
                 feed(&mut tables, &fr, &dissected, o, &mut matched);
-                if format.is_some() && filter::passes(&fr, display_filter.as_ref(), &dissected, o) {
+                if (format.is_some() || capture.is_some())
+                    && filter::passes(&fr, display_filter, &dissected, o)
+                {
+                    if let Some(writer) = &mut capture {
+                        if let Err(e) = writer.packet(&fr) {
+                            return save::failure(&e);
+                        }
+                        continue;
+                    }
                     row.clear();
-                    if format == Some("fields") {
+                    if let Some(mode) = o.hex {
+                        hex::packet(
+                            &mut row,
+                            fr.data,
+                            mode,
+                            o.packet_separator.as_deref().unwrap_or_default(),
+                        );
+                    } else if format == Some("fields") {
                         output::push_row(&mut row, &fr, &dissected, o, compat, &selectors);
                     } else {
                         dissected = dissected.into_structured();
-                        json::packet(&mut row, &fr, &dissected, o, compat, &selectors, printed);
+                        if let Err(code) =
+                            json::packet(&mut row, &fr, &dissected, o, compat, &selectors, printed)
+                        {
+                            return code;
+                        }
                     }
                     printed = true;
                     result = write_packet(&mut out, &row, o.line_buffered);
@@ -345,12 +399,28 @@ fn run(o: &Options) -> ExitCode {
             }
         }
     }
+    if let Some(mut writer) = capture {
+        if let Err(e) = writer.flush() {
+            return save::failure(&e);
+        }
+    }
     match result {
         Sink::Failed(code) => return code,
         Sink::Closed => return ExitCode::SUCCESS,
         Sink::Ok => {}
     }
-    if format == Some("json") {
+    finish(&mut out, format, printed, &tables, compat, reader.warning())
+}
+
+fn finish(
+    out: &mut impl Write,
+    format: Option<&str>,
+    printed: bool,
+    tables: &[StatTable],
+    compat: oxishark_core::Compat,
+    warning: Option<&str>,
+) -> ExitCode {
+    if matches!(format, Some("json" | "jsonraw")) {
         if let Sink::Failed(code) = sink(out.write_all(if printed { b"\n]\n" } else { b"[]\n" })) {
             return code;
         }
@@ -368,7 +438,7 @@ fn run(o: &Options) -> ExitCode {
     if let Sink::Failed(code) = sink(out.flush()) {
         return code;
     }
-    if let Some(w) = reader.warning() {
+    if let Some(w) = warning {
         eprintln!("oxishark: The capture file appears to have been cut short: {w}.");
         // 4.6 reports a damaged capture with its own exit code; 4.2 used the generic 2.
         return ExitCode::from(compat.truncated_exit_code());

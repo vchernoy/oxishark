@@ -35,6 +35,11 @@ pub(crate) enum Occurrence {
 pub(crate) struct Options {
     /// `-r` value; `-` means standard input.
     pub(crate) input: Option<String>,
+    pub(crate) hex: Option<crate::hex::Ascii>,
+    pub(crate) packet_separator: Option<String>,
+    pub(crate) comments: Vec<String>,
+    pub(crate) destination: Option<String>,
+    pub(crate) capture_format: Option<String>,
     /// `-T` value, validated against tshark's list of formats.
     pub(crate) format: Option<String>,
     /// Fixed offset east of UTC in seconds for the JSON/EK index date only.
@@ -73,6 +78,11 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             input: None,
+            hex: None,
+            packet_separator: None,
+            comments: Vec::new(),
+            destination: None,
+            capture_format: None,
             format: None,
             index_offset: None,
             fields: Vec::new(),
@@ -97,7 +107,7 @@ impl Default for Options {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     /// Dissect and print.
-    Run(Options),
+    Run(Box<Options>),
     /// `-h` / `--help`.
     Help,
     /// `-v` / `--version`.
@@ -288,6 +298,9 @@ pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<(), CliError> {
 /// Applies one option with its argument.
 fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), CliError> {
     match c {
+        'w' => opts.destination = Some(arg.to_string()),
+        'S' => opts.packet_separator = Some(arg.to_owned()),
+        'F' => opts.capture_format = Some(arg.to_string()),
         'r' => opts.input = Some(arg.to_string()),
         'T' => {
             if !FORMATS.contains(&arg) {
@@ -371,6 +384,20 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     known(name).then_some(FieldSpec { name, nth })
 }
 
+fn comment<'a>(
+    long: &'a str,
+    it: &mut impl Iterator<Item = &'a String>,
+) -> Result<String, CliError> {
+    let value = long
+        .strip_prefix("capture-comment=")
+        .or_else(|| it.next().map(String::as_str))
+        .ok_or_else(|| bad("missing --capture-comment value"))?;
+    if value.len() > usize::from(u16::MAX) {
+        return Err(bad("capture comment exceeds 65535 bytes"));
+    }
+    Ok(value.to_owned())
+}
+
 fn index_offset(text: &str) -> Result<i32, CliError> {
     let invalid = || bad("--index-offset requires +HH:MM or -HH:MM, up to 23:59");
     let [sign @ (b'+' | b'-'), h1, h2, b':', m1, m2] = *text.as_bytes() else {
@@ -396,7 +423,7 @@ fn index_offset(text: &str) -> Result<i32, CliError> {
 pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError> {
     let mut opts = Options::default();
     let mut unique_keys = false;
-    let mut layer_filter = false;
+    let mut layer_filter = None;
     let mut it = args.iter();
     while let Some(a) = it.next().map(String::as_str) {
         if a == "--" {
@@ -408,6 +435,18 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             break;
         }
         if let Some(long) = a.strip_prefix("--") {
+            if long == "capture-comment" || long.starts_with("capture-comment=") {
+                opts.comments.push(comment(long, &mut it)?);
+                continue;
+            }
+            if long == "hexdump" || long.starts_with("hexdump=") {
+                let value = long
+                    .strip_prefix("hexdump=")
+                    .or_else(|| it.next().map(String::as_str))
+                    .ok_or_else(|| bad("missing --hexdump option"))?;
+                set_hex(&mut opts, value)?;
+                continue;
+            }
             match long {
                 "index-offset" => {
                     opts.index_offset = Some(index_offset(
@@ -447,7 +486,11 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                     rest
                 };
                 if matches!(c, 'j' | 'J') {
-                    layer_filter = true;
+                    layer_filter = Some(if c == 'j' && arg == "frame" && layer_filter.is_none() {
+                        "frame"
+                    } else {
+                        "other"
+                    });
                 } else {
                     apply(&mut opts, c, arg, compat)?;
                 }
@@ -455,6 +498,9 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             }
             match c {
                 'n' => {}
+                'x' => {
+                    opts.hex.get_or_insert_default();
+                }
                 'l' => opts.line_buffered = true,
                 'q' | 'Q' => opts.quiet = true,
                 'h' => return Ok(Command::Help),
@@ -466,8 +512,54 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             }
         }
     }
+    check_layers(&opts, unique_keys, layer_filter)?;
+    check_hex(&mut opts)?;
+    check(&opts, compat)?;
+    Ok(Command::Run(Box::new(opts)))
+}
+
+fn check_hex(opts: &mut Options) -> Result<(), CliError> {
+    if opts.hex.is_some() {
+        if opts.destination.is_some()
+            || !matches!(opts.format.as_deref(), None | Some("tabs" | "text"))
+        {
+            return Err(unsupported("hex output requires text or tabs without -w"));
+        }
+        opts.format.get_or_insert_with(|| "text".to_string());
+    } else if opts.packet_separator.is_some() {
+        return Err(unsupported("-S currently requires -x or --hexdump"));
+    }
+    Ok(())
+}
+
+fn set_hex(opts: &mut Options, value: &str) -> Result<(), CliError> {
+    use crate::hex::Ascii;
+    let mode = opts.hex.get_or_insert_default();
+    match value {
+        "frames" | "all" => {}
+        "ascii" => *mode = Ascii::Plain,
+        "delimit" => *mode = Ascii::Delimited,
+        "noascii" => *mode = Ascii::Hidden,
+        _ => {
+            return Err(unsupported(format!(
+                "unsupported --hexdump option: {value}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn check_layers(
+    opts: &Options,
+    unique_keys: bool,
+    layer_filter: Option<&str>,
+) -> Result<(), CliError> {
     // tshark applies -j/-J only to full trees. An explicit -e list takes precedence.
-    if layer_filter
+    if opts.format.as_deref() == Some("jsonraw") {
+        if layer_filter != Some("frame") {
+            return Err(unsupported("jsonraw currently requires -j frame"));
+        }
+    } else if layer_filter.is_some()
         && (opts.fields.is_empty() || !matches!(opts.format.as_deref(), Some("ek" | "json")))
     {
         return Err(unsupported(
@@ -479,15 +571,14 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             r#"--no-duplicate-keys can only be used with "-T json" and "-T jsonraw""#,
         ));
     }
-    check(&opts, compat)?;
-    Ok(Command::Run(opts))
+    Ok(())
 }
 
 /// Cross-option validation, in the order tshark reports it.
 fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     let fmt = o.format.as_deref();
-    if o.index_offset.is_some() && !matches!(fmt, Some("json" | "ek")) {
-        return Err(bad("--index-offset requires -T json or -T ek"));
+    if o.index_offset.is_some() && !matches!(fmt, Some("json" | "ek" | "jsonraw")) {
+        return Err(bad("--index-offset requires -T json, -T jsonraw or -T ek"));
     }
     let wants_fields = matches!(fmt, Some("fields" | "ek" | "json" | "pdml"));
     if !o.fields.is_empty() && !wants_fields {
@@ -512,11 +603,37 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
             invalid.join("\n\t")
         )));
     }
+    if !o.comments.is_empty() {
+        if o.destination.is_none() {
+            return Err(bad(
+                "Capture comments were specified, but you aren't writing a capture file.",
+            ));
+        }
+        if !matches!(o.capture_format.as_deref(), None | Some("pcapng")) {
+            return Err(bad("--capture-comment requires pcapng output"));
+        }
+    }
+    if o.destination.is_some() {
+        if !matches!(
+            o.capture_format.as_deref(),
+            None | Some("pcapng" | "pcap" | "nsecpcap")
+        ) {
+            return Err(unsupported(
+                "supported capture formats: pcapng, pcap, nsecpcap",
+            ));
+        }
+        if fmt.is_some() || !o.stats.is_empty() {
+            return Err(unsupported("cannot combine -w with -T or -z yet"));
+        }
+    } else if o.capture_format.is_some() {
+        return Err(unsupported("-F requires -w"));
+    }
     match fmt {
-        Some("fields") => {}
+        Some("text" | "tabs") if o.hex.is_some() => {}
+        Some("fields" | "jsonraw") => {}
         Some("json" | "ek") if !o.fields.is_empty() => {}
         Some("json" | "ek") => return Err(unsupported("JSON and EK currently require -e fields")),
-        None if o.quiet => {}
+        None if o.quiet || o.destination.is_some() => {}
         Some(other) => {
             return Err(unsupported(format!(
                 "output format -T {other} is not supported yet"
@@ -549,7 +666,7 @@ mod tests {
 
     fn run(a: &[&str]) -> Options {
         match p(a) {
-            Ok(Command::Run(o)) => o,
+            Ok(Command::Run(o)) => *o,
             other => panic!("{a:?}: {other:?}"),
         }
     }

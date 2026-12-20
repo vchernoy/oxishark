@@ -251,9 +251,8 @@ fn has_prefix(fields: &Fields, name: &str) -> bool {
         .any(|(n, _)| n.strip_prefix(name).is_some_and(|r| r.starts_with('.')))
 }
 
-/// Is protocol `name` present in this frame? tshark shows a protocol whenever its dissector ran;
-/// we can only see that through the fields it produced, so a protocol that ran but yielded no
-/// field (a TCP header cut before the ports) counts as absent.
+/// Does the protocol match a bare display filter, including known
+/// truncated headers that yield no named fields?
 #[must_use]
 pub fn protocol_present(name: &str, fields: &Fields) -> bool {
     match name {
@@ -266,7 +265,7 @@ pub fn protocol_present(name: &str, fields: &Fields) -> bool {
         // SSDP is HTTP over UDP port 1900: the fields are `http.*`, the protocol is `ssdp`.
         "ssdp" => has_prefix(fields, "http") && udp_port_is(fields, "1900"),
         "http" => has_prefix(fields, "http") && !udp_port_is(fields, "1900"),
-        _ => has_prefix(fields, name),
+        _ => fields.fieldless_protocol(name) || has_prefix(fields, name),
     }
 }
 
@@ -1094,5 +1093,61 @@ mod tests {
         assert_eq!(resp, Some(vec![Value::Bool(true)]));
         let op = lookup("dns.flags.opcode").map(|d| d.values(1, &f));
         assert_eq!(op, Some(vec![Value::Uint(0)]));
+    }
+}
+
+#[cfg(test)]
+mod presence_tests {
+    use super::protocol_present;
+    use oxishark_core::{Compat, Fields, Frame, dissect::dissect_into};
+
+    #[test]
+    fn fieldless_headers_do_not_create_columns_or_leak_between_frames() {
+        let mut fields = Fields::default();
+        for (kind, size, proto, expected) in [
+            (0x0806u16, 2, "arp", true),
+            (0x0806, 1, "arp", false),
+            (0x86dd, 0, "ipv6", true),
+            (0x0806, 0, "ipv6", false),
+        ] {
+            let mut packet = vec![0u8; 12];
+            packet.extend(kind.to_be_bytes());
+            packet.resize(14 + size, 0);
+            let frame = Frame {
+                number: 1,
+                ts_sec: 0,
+                ts_nsec: 0,
+                orig_len: 60,
+                linktype: 1,
+                data: &packet,
+            };
+            dissect_into(&frame, Compat::V46, &mut fields, false);
+            assert_eq!(protocol_present(proto, &fields), expected);
+            assert!(!super::has_prefix(&fields, proto));
+        }
+    }
+
+    #[test]
+    fn complete_ipv6_header_can_select_icmpv6_without_its_type() {
+        for (next, options, expected) in [
+            (58, &[][..], true),
+            (60, &[58, 0, 1, 4, 0, 0, 0, 0], true),
+            (60, &[58, 0, 1, 4, 0, 0, 0], false),
+            (60, &[58, 0, 0, 0, 0, 0, 0, 0], false),
+        ] {
+            let mut data = vec![0x60, 0, 0, 0, 0, 16, next, 64];
+            data.resize(40, 0);
+            data.extend_from_slice(options);
+            let fields = oxishark_core::dissect(&Frame {
+                number: 1,
+                ts_sec: 0,
+                ts_nsec: 0,
+                orig_len: 56,
+                linktype: 229,
+                data: &data,
+            });
+            assert_eq!(protocol_present("icmpv6", &fields), expected);
+            assert_eq!(fields.get("icmpv6.type"), None);
+        }
     }
 }

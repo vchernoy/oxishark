@@ -559,8 +559,12 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   expressions use `!=` only together with a presence check.
 - **A bare field** (`dns.a`) is true if the frame has it; **a bare boolean sub-field** (`tcp.flags.syn`) exists on every
   TCP frame (`tcp.flags.syn == 1` tests the value); **a bare protocol** (`dns`) is true if the protocol was
-  dissected. We only see fields, so a protocol tshark dissected without producing a field (a cut ARP header, an empty
-  IPv6 frame, a continuation of an HTTP body) is absent for us: issue #43.
+  dissected. On 4.2.2, 4.4.19 and 4.6.10, varying captured payload lengths after Ethernet,
+  `-Y arp` starts matching at two bytes, `-Y ipv6` at zero. With next header 58,
+  `-Y icmpv6` matches a complete 40-byte IPv6 header without any ICMPv6 bytes. This also
+  holds after a complete destination options header containing a single PadN option
+  (8 and 16 bytes tested), but not after the same length of Pad1 bytes. Other extension
+  chains and fieldless HTTP continuations remain outside this rule (#43).
 - **DNS-like protocol names:** the fields are always `dns.*`, but the bare name depends on the UDP ports: 53 is `dns`,
   5353 `mdns`, 5355 `llmnr`; when a datagram has two known ports the lower one wins. `llmnr` has no
   `dns.flags.recdesired/authoritative/recavail`; `rcode`, `authoritative`, `recavail` exist only in responses
@@ -608,6 +612,16 @@ For `GET /`, the version exists and is empty. Replacing the host in the syntheti
 HTTP request with an embedded tab yields a JSON tab escape, distinct from a literal
 backslash followed by t. The oracle tests this and reports generated response URIs (#64).
 
+## Raw frame JSON (#77)
+
+With `-T jsonraw -j frame`, protocol bytes and offsets remain visible
+even for layers represented by a filtered placeholder. On 4.0.17,
+4.2.2, 4.2.6 and 4.4.19 the raw array has five elements. The 4.6.10
+binary appends zero and omits the first time delta and the first
+displayed delta independently. Selecting frame 2 alone in dns_basic.pcap
+shows only the former. In 4.0.17 the epoch field has type 25 and follows
+offset_shift, and time_utc is absent. See tools/oracle/raw_json.py.
+
 ## IP tunnels (#80)
 
 `python3 tools/oracle/tunnels.py` generates IPv4 and IPv6 packets encapsulated
@@ -621,6 +635,18 @@ On 4.4 and 4.6, consecutive IP headers start separate layers for `ip.src#2`
 or `ipv6.src#2`. The generated IPv6 `ip.version` is part of the IPv6 layer.
 For IPv4 inside IPv6, `-e ip.version` prints `6,4`, while `-e ip.version#1`
 prints `4,6`. The two families count their layers independently.
+
+## Ethernet bridge taps (#181)
+
+The synthetic GRE type 0x6558 and UDP/4789 cases in tools/oracle/bridges.py
+contribute an additional Ethernet address pair when 14 inner header bytes
+are available. A keyed GRE header moves that boundary by four bytes.
+Both Ethernet pairs count the full original frame length. With VXLAN
+the inner header starts eight bytes into the UDP payload. Both directions
+of port 4789 worked on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10. Port
+8472 contributed the additional pair only on the latter two releases.
+Port 4790 did not match this layout. This implementation stops after
+the bridged Ethernet header and does not decode its payload.
 
 ## Linux cooked link headers
 
@@ -667,6 +693,22 @@ The supported subset includes unprotected data with a zero-OUI SNAP header.
 It does not decode management bodies, aggregated frames or protected payloads.
 Compared with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10.
 
+## Capture output (#47)
+
+On Linux with `web/examples/varied.pcap`, `-Y udp -w - -F pcap` keeps
+the original link type and snapshot length and writes little-endian
+records. With `-F nsecpcap` the fractional seconds use nanoseconds.
+An empty selection still produces a header. With tshark 4.6.10 the
+default pcapng output includes the producer version in its section
+header. The interface block omits if_tsresol for microsecond input
+and sets it to 9 for nanosecond input. Enhanced packet blocks store the
+high timestamp word first. OxiShark omits the producer option.
+
+On 4.6.10, repeated `--capture-comment` arguments produce ordered option
+code 1 records in the section header. Each length counts UTF-8 bytes
+before padding to four bytes. An empty comment adds no option. A comment
+without `-w` or with classic pcap output returns exit code 1.
+
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still
@@ -681,3 +723,26 @@ metadata in `fields.txt` and `protocols.tsv` comes from these binary reports.
 Run `python3 tools/oracle/reports.py` after a release build to compare supported
 rows in order, print coverage and list the other names in
 `target/oracle/missing-fields.txt`. Other glossary reports remain unsupported.
+
+### Field types (#54)
+
+Running `tshark -G ftypes` on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
+printed the same 46 identifiers in order. Character and integer widths
+use bytes in 4.0.17 and bits thereafter. Only the two tested 4.2 releases
+omit the space before `bits` in FT_UINT64 and FT_INT8. The listing is
+reference metadata and includes types absent from the selected fields.
+
+## Hexadecimal frame dumps (#59, #61)
+
+For `-x`, 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 agree on 16 bytes
+per line, lowercase hex and printable ASCII from space through tilde.
+`--hexdump noascii` keeps the spaces before the omitted text.
+`--hexdump delimit` wraps the text in pipes. A separator line follows
+each selected frame, including a zero-byte record. With `-S` the line
+contains the given text. The offset width uses the last byte position,
+with at least four digits. See tools/oracle/hex_dump.py for the change
+from 65536 to 65537 bytes and the full byte range.
+
+OxiShark currently has only the original frame data source. Its dumps
+do not include extra buffers created by other analyzers. Timestamp
+preambles, summary lines and verbose protocol trees remain unsupported.

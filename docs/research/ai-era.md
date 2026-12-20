@@ -115,7 +115,7 @@ frame.number  frame.time_epoch      tcp.srcport tcp.dstport tcp.flags tcp.len me
 3             1797734081.754369000  49664       8765        0x0010    0
 4             1797734081.754458000  49664       8765        0x0018    86      GET    /small.txt
 5             1797734081.754464000  8765        49664       0x0010    0
-6             1797734081.755189000  8765        49664       0x0018    186                         200
+6             1797734081.755189000  8765        49664       0x0018    186
 ```
 
 (The output is real, the columns are aligned by hand for readability.)
@@ -163,20 +163,21 @@ packet, which is not a loss on the network).
 **Example (real output).** The data for a summary can already be extracted from the current build. From `http_keepalive.pcap`
 it is visible that there are two connections (`49664` and `49674` to `8765`), each with `GET /small.txt`, a `200` response, then
 FIN from both sides. The times of the first and last frame of connection 1: `1797734081.754334` and `1797734081.755378`, that is,
-about 1.04 ms. The request body is 86 bytes, the response 186 bytes plus 6 bytes of data.
+about 1.04 ms. The request occupies 86 bytes of TCP payload. The response spans 186 and 6 bytes.
+The CLI reports the status on the final segment (frames 8 and 20).
 
 **Mock-up, the result of the `flows` tool on the same file**, assembled by hand from the real fields above:
 
 ```json
 {"schema_version":"1","flows":[
  {"id":1,"proto":"tcp","a":"127.0.0.1:49664","b":"127.0.0.1:8765","start":1797734081.754334,"dur_ms":1.04,
-  "pkts":[12,12],"state":"closed_fin","http":[{"frame":4,"method":"GET","uri":"/small.txt","status":200,"resp_frame":6}]},
+  "pkts":[6,6],"state":"closed_fin","http":[{"frame":4,"method":"GET","uri":"/small.txt","status":200,"resp_frame":8}]},
  {"id":2,"proto":"tcp","a":"127.0.0.1:49674","b":"127.0.0.1:8765","start":1797734081.755499,"dur_ms":0.78,
-  "pkts":[12,12],"state":"closed_fin","http":[{"frame":16,"method":"GET","uri":"/small.txt","status":200,"resp_frame":18}]}],
+  "pkts":[6,6],"state":"closed_fin","http":[{"frame":16,"method":"GET","uri":"/small.txt","status":200,"resp_frame":20}]}],
  "anomalies":[],"notes":["24 frames, 0 malformed, no retransmissions detected"]}
 ```
 
-Here the number of packets per direction (12/12) in the mock-up is set from the number of frames per connection, while `state`,
+Each connection has six frames in each direction, grouped by port pair and sender. The proposed `state`,
 `dur_ms` and the list of anomalies require code that does not exist yet. On `corpus/synthetic/malformed.pcap` the real output already
 shows what the signs of corruption look like (frame 1 is 13 bytes and has no `eth.type`; frames 2-6 have an
 IP header, but not all of them have TCP ports), and `anomalies` would be built from these:
@@ -329,8 +330,7 @@ the work of an agent outside, which needs only a reliable `-Y`). Live capture (R
 1. **Summaries and the stream table (4.2)** as the first step. This is the distinguishing gain, it fits into the already planned
    Stage 1 (the stream table and TCP reassembly) and provides the data for everything else. Start with `overview` and `flows` without
    anomaly detectors; then add detectors one at a time, **verifying each against tshark** (`tcp.analysis.retransmission`
-   and others), which preserves the project's principle. For this we will have to add `frame.time_relative` and `tcp.seq` (they do not exist now;
-   there are `frame.time_epoch` and `tcp.seq_raw`, which is enough to start).
+   and others), which preserves the project's principle. Start with the existing `frame.time_epoch`, `tcp.seq` and `tcp.seq_raw` fields.
 2. **A thin MCP server (4.1)** on top of the finished summaries: 5-7 tools, stdio, a schema with `schema_version`, hand-written JSON
    with no dependencies. Release it after item 1, otherwise the server will be yet another "dump into the context" wrapper.
 3. **The AI-dissector process (4.3)**: formalize it in CONTRIBUTING and in `tools/oracle` (a hidden set, an oracle report in
