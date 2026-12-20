@@ -2,6 +2,7 @@
 
 import json
 import os
+import struct
 import subprocess
 from pathlib import Path
 
@@ -21,14 +22,26 @@ def check():
         ("web/examples/varied.pcap", ["-c", "3"]),
     ]
     for path, options in cases:
-        args = ["-n", "-T", "jsonraw", "-j", "frame", *options]
-        expected = subprocess.check_output(
-            ["tshark", "-r", "-", *args], env=env, input=(ROOT / path).read_bytes()
-        )
-        actual = subprocess.check_output([CLI, "-r", ROOT / path, *args], env=env)
-        if json.loads(expected) != json.loads(actual) or expected != actual:
-            raise SystemExit(f"raw JSON differs for {path} {options} with {env['OXISHARK_COMPAT']}")
-    print(f"jsonraw -j frame: {len(cases)} exact cases on {env['OXISHARK_COMPAT']}")
+        compare(env, (ROOT / path).read_bytes(), path, options)
+
+    # Repeat the first Ethernet/IPv4 DNS query with conflicting registrations
+    # and two unregistered ports. No transport checksum validation is requested.
+    capture = (ROOT / "corpus/loopback/dns_loopback.pcap").read_bytes()
+    record = capture[24 : 40 + int.from_bytes(capture[32:36], "little")]
+    ports = (53, 5353, 5355, 55225)
+    queries = b"".join(
+        record[:50] + struct.pack(">HH", src, dst) + record[54:] for src in ports for dst in ports
+    )
+    compare(env, capture[:24] + queries, "DNS port pairs", [])
+    print(f"jsonraw -j frame: {len(cases) + 1} exact cases on {env['OXISHARK_COMPAT']}")
+
+
+def compare(env, data, path, options):
+    args = ["-n", "-r", "-", "-T", "jsonraw", "-j", "frame", *options]
+    expected = subprocess.check_output(["tshark", *args], env=env, input=data)
+    actual = subprocess.check_output([CLI, *args], env=env, input=data)
+    if json.loads(expected) != json.loads(actual) or expected != actual:
+        raise SystemExit(f"raw JSON differs for {path} {options} with {env['OXISHARK_COMPAT']}")
 
 
 if __name__ == "__main__":

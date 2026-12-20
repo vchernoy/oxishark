@@ -110,7 +110,19 @@ pub(crate) fn layers(
     match protocol {
         "17" if size >= 20 && length("udp.length")? == size && f.get("dns.id").is_some() => {
             layer("udp", 8)?;
-            layer("dns", size.checked_sub(8)?)
+            // udp_app tries registered ports in ascending order. Heuristic
+            // DNS has none of these ports and uses the ordinary DNS name.
+            let ports = [length("udp.srcport")?, length("udp.dstport")?];
+            let name = if ports.contains(&53) {
+                "dns"
+            } else if ports.contains(&5353) {
+                "mdns"
+            } else if ports.contains(&5355) {
+                "llmnr"
+            } else {
+                "dns"
+            };
+            layer(name, size.checked_sub(8)?)
         }
         "1" if size >= 8 && matches!(f.get("icmp.type"), Some("0" | "8")) => layer("icmp", size),
         "58" if size >= 8 && matches!(f.get("icmpv6.type"), Some("128" | "129")) => {
