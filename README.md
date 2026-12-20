@@ -190,6 +190,9 @@ Use `oxishark -n -q -r file.pcap -o ip.defragment:FALSE -z ptype,tree`
 for IPv4 counts, rates and bursts by transport type. The unfiltered report
 recognizes TCP, UDP and NONE. Use the same fragment setting in TShark.
 Other port types such as SCTP are outside this subset.
+Use `-n -q -z ip_hosts,tree` for the IPv4 address distribution. The
+unfiltered tree counts both endpoints, even on loopback, and keeps
+one row with up to twenty burst buckets per distinct IPv4 address.
 
 ### Known gaps
 - Use `oxishark -n -q -r file.pcap -z plen,tree` for packet length counts,

@@ -156,6 +156,8 @@ pub(crate) enum StatArg {
     Lengths,
     /// `ptype,tree`.
     Types,
+    /// `ip_hosts,tree`.
+    Hosts,
     /// `conv,*` and `endpoints,*`.
     Table(oxishark_core::stats::Spec),
     /// `io,stat,*`.
@@ -406,6 +408,10 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         },
         'Y' => opts.display_filter = Some(arg.to_string()),
         'z' => {
+            if arg == "ip_hosts,tree" {
+                opts.stats.push(StatArg::Hosts);
+                return Ok(());
+            }
             if arg == "ptype,tree" {
                 opts.stats.push(StatArg::Types);
                 return Ok(());
@@ -435,7 +441,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
             }
             let Some(spec) = oxishark_core::stats::Spec::parse(arg) else {
                 return Err(unsupported(format!(
-                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat and plen,tree or ptype,tree are supported yet"
+                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, plen,tree, ptype,tree and ip_hosts,tree are supported yet"
                 )));
             };
             opts.stats.push(StatArg::Table(spec));
