@@ -37,6 +37,7 @@ def main() -> None:
         root / "app.js",
         [
             ('from "./store.js"', f'from "./store.js{q}"'),
+            ('from "./complete.js"', f'from "./complete.js{q}"'),
             ('new Worker("worker.js"', f'new Worker("worker.js{q}"'),
             ("fetch(`examples/${name}`)", f"fetch(`examples/${{name}}{q}`)"),
         ],

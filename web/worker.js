@@ -16,7 +16,7 @@
 // Messages in:  {type:"open", blob, name, lastModified, keep} | {type:"open-stored", id} | {type:"filter", id, text} |
 //               {type:"rows", id, indices} | {type:"close", forget}
 // Messages out: progress, opened, scan, filter-error, rows, closed, error (see handlers below).
-import init, { Session } from "./pkg/oxishark_wasm.js";
+import init, { Session, filter_fields } from "./pkg/oxishark_wasm.js";
 import { FORMAT, evict, forgetCapture, listCaptures, manifestName, openDir, purgeStale, readManifest, spoolName, writeManifest } from "./store.js";
 
 const SLICE = 4 * 1024 * 1024;
@@ -148,7 +148,7 @@ function announce(t0, extra) {
   const info = JSON.parse(session.info());
   total = info.total;
   self.postMessage({
-    type: "opened", columns: info.columns, total, warning: info.warning, ms: performance.now() - t0,
+    type: "opened", fields: JSON.parse(filter_fields()), columns: info.columns, total, warning: info.warning, ms: performance.now() - t0,
     storage: { mode, indexBytes: session.index_bytes(), ...extra },
   });
   return info;

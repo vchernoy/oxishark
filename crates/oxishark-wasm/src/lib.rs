@@ -18,6 +18,54 @@ use oxishark_core::{Flows, Limits, Prefs, read_capture};
 use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
 
+/// Completion vocabulary for the browser, as [name, type, operators] triples.
+/// Protocols and fields are both legal presence tests.
+#[wasm_bindgen]
+#[must_use]
+pub fn filter_fields() -> String {
+    use oxishark_filter::{registry, value::FieldType};
+    let mut out = String::from("[");
+    let mut add = |name: &str, kind: &str, ops: &str| {
+        if out.len() > 1 {
+            out.push(',');
+        }
+        out.push('[');
+        push_json_str(&mut out, name);
+        let _ = write!(out, r#","{kind}","{ops}"]"#);
+    };
+    for protocol in registry::PROTOCOLS {
+        add(protocol, "protocol", "");
+    }
+    for field in registry::fields() {
+        let (kind, ops) = match field.ty {
+            FieldType::Uint(_) => ("integer", "== != < <= > >= in &"),
+            FieldType::Bool => ("boolean", "== !="),
+            FieldType::Str => ("string", "== != < <= > >= in contains matches"),
+            FieldType::Mac => ("mac", "== != < <= > >= in contains"),
+            FieldType::Ipv4 => ("ipv4", "== != < <= > >= in"),
+            FieldType::Ipv6 => ("ipv6", "== != < <= > >= in"),
+            FieldType::Time => ("time", "== != < <= > >= in"),
+        };
+        add(field.name, kind, ops);
+    }
+    out.push(']');
+    out
+}
+
+#[test]
+fn completion_names_are_presence_tests() {
+    use oxishark_filter::{Filter, registry};
+    let json = filter_fields();
+    for name in registry::PROTOCOLS
+        .iter()
+        .copied()
+        .chain(registry::fields().iter().map(|f| f.name))
+    {
+        assert!(json.contains(&format!(r#"["{name}","#)));
+        assert!(Filter::parse(name).is_ok(), "{name}");
+    }
+}
+
 /// Appends `s` as a JSON string literal.
 pub(crate) fn push_json_str(out: &mut String, s: &str) {
     out.push('"');

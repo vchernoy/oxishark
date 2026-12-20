@@ -10,7 +10,10 @@ const RETIRE_MS = 1500; // how long a closing worker may take to delete its stor
 
 import { forgetCapture, listCaptures, openDir, purgeStale } from "./store.js";
 
+import { setupCompletion } from "./complete.js";
+
 const $ = (id) => document.getElementById(id);
+const completion = setupCompletion($("filter"), $("choices"), $("error-position"));
 const status = (msg, err = false) => {
   $("status").textContent = msg;
   $("status").className = err ? "err" : "";
@@ -157,6 +160,7 @@ function request(indices) {
 
 function gotRows({ indices, json }) {
   const rows = JSON.parse(json);
+  completion.observe(rows);
   if (cache.size + rows.length > CACHE_MAX) cache.clear();
   indices.forEach((f, k) => {
     inflight.delete(f);
@@ -220,6 +224,7 @@ function onMessage({ data }) {
     inflight.clear();
     resetView();
     setColumns(data.columns);
+    completion.reset(data.fields, data.columns);
     $("filter").disabled = false;
     $("filter").value = "";
     showFilterError(null);
@@ -239,6 +244,7 @@ function onMessage({ data }) {
 function showFilterError(e) {
   const box = $("filter-msg");
   box.hidden = !e;
+  completion.mark(e?.offset);
   $("filter").classList.toggle("invalid", Boolean(e));
   $("filter").setAttribute("aria-invalid", e ? "true" : "false");
   if (e) {
@@ -337,6 +343,8 @@ async function purgeOnLoad() {
 
 /** Starts a fresh Worker and resets the page for a capture; `message` is the first thing the worker is told. */
 async function begin(message, what) {
+  completion.reset();
+  $("filter").disabled = true;
   const old = worker;
   worker = null;
   if (old) await retire(old);
@@ -374,6 +382,7 @@ async function closeCapture(forget) {
   inflight.clear();
   resetView();
   setColumns([]);
+  completion.reset();
   $("filter").value = "";
   $("filter").disabled = true;
   showFilterError(null);

@@ -30,7 +30,11 @@
   <div class="bar">
     <input id="file" type="file" accept=".pcap,.pcapng,.cap">
     <label title="Keep a copy of the file in this browser's private storage so you can open it again later without choosing it. Nothing is uploaded; you can forget it at any time."><input id="keep" type="checkbox" checked> keep for next visit</label>
-    <input id="filter" type="search" placeholder="display filter, e.g. tcp.port == 80 and ip.addr == 10.0.0.0/8" aria-label="display filter" spellcheck="false" autocomplete="off" disabled>
+    <div class="filter-box">
+      <input id="filter" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="choices" aria-describedby="filter-msg" placeholder="display filter, e.g. tcp.port == 80 and ip.addr == 10.0.0.0/8" aria-label="display filter" spellcheck="false" autocomplete="off" disabled>
+      <div id="error-position" aria-hidden="true" hidden></div>
+      <div id="choices" role="listbox" aria-label="Filter suggestions" hidden></div>
+    </div>
     <span id="status" role="status">Choose a capture file.</span>
   </div>
   <div id="filter-msg" class="err" role="alert" hidden></div>
