@@ -13,6 +13,15 @@
    disconnect, double-click the file and repeat the test. This version runs from `file://`, uses
    memory only, and requires neither a service worker nor a server.
 
+To check just the standalone download, save
+[oxishark.html.sha256](https://vchernoy.xyz/oxishark/pkg/oxishark.html.sha256)
+beside `oxishark.html`. In that directory run `sha256sum -c oxishark.html.sha256`
+(Linux) or `shasum -a 256 -c oxishark.html.sha256` (macOS). Check for
+`oxishark.html: OK` before opening the file. If a deployment changed between
+downloads, download both again. A checksum from the same host detects corruption.
+To verify the publisher independently, compare with a build from a trusted
+revision using the instructions below.
+
 The page and its blob worker share a Content Security Policy (CSP) with
 `default-src 'none'` and `connect-src 'none'`. The worker initializes Wasm directly from bytes.
 The standalone file authorizes its inline CSS and script by SHA-256 hash. External links only
@@ -68,7 +77,9 @@ another 7984 frames: 0 differences). A file the CLI rejects must also be rejecte
 
 `make wasm` uses Cargo.lock, a matching wasm-bindgen CLI and the esbuild version locked
 in `tools/wasm/package-lock.json`. The CI web artifact includes `web/pkg/oxishark.html` and
-`web/pkg/SHA256SUMS`. For a release, attach the standalone file and its checksum together.
+`web/pkg/SHA256SUMS`. The separate `oxishark-standalone` artifact contains only the HTML
+and its adjacent checksum. For a release, use a successful CI run on the
+release commit, extract this artifact, verify the pair and attach both files.
 
 To compare with Pages, download [SHA256SUMS](https://vchernoy.xyz/oxishark/pkg/SHA256SUMS)
 to a separate location. In a clean checkout of the revision in its header, use the listed

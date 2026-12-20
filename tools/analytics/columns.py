@@ -26,6 +26,9 @@ def command(cli, capture, fields):
 
 def read_batches(stream, fields, size):
     rows = csv.reader(stream, delimiter="\t", strict=True)
+    # A bare newline denotes one absent field. csv.reader returns [] for it.
+    if len(fields) == 1:
+        rows = (row or [""] for row in rows)
     while batch := list(islice(rows, size)):
         columns = zip(*batch, strict=True)
         yield {

@@ -71,11 +71,20 @@ UDP DNS, ICMP echo and header-only TCP. Other layouts may fail with
 exit code 2. Discard partial output on error. Full raw trees are pending.
 A layer filter does not redact the payload.
 
+### Inspect the reference profile
+
+Use `-G fields` and `-G protocols` for output field metadata and parent
+protocols. Use `-G ftypes` for the TShark type glossary.
+`-G dissector-tables` and `-G decodes` show eight selected reference tables
+and 25 or 26 bindings, depending on the profile. The Decode As column describes
+TShark. OxiShark does not implement the `-d` override yet.
+
 ### Save selected packets
 
 ```sh
 oxishark -r input.pcap -Y 'udp' -w selected.pcapng
 oxishark -r input.pcap -F pcap -w - > selected.pcap
+oxishark -r input.pcap -Y udp -w udp.pcapng -P -T fields -e frame.number
 ```
 
 Writing currently requires classic pcap input. Use a new path or stdout
@@ -83,6 +92,11 @@ Writing currently requires classic pcap input. Use a new path or stdout
 `-F nsecpcap` for nanoseconds. The CLI refuses existing paths and does
 not mix capture bytes with text or statistics. Discard partial files on
 error. Packet bytes include the original payload, even when filtered.
+
+For a named destination, add `-T fields -e …` to print the matching input
+rows to stdout in the same pass. The optional `-P` currently requires this
+format. Saving suppresses the field header and BOM even with `-E header=y`
+and `-E bom=y`. Closing the text pipe early still lets the capture finish writing.
 
 Use `--capture-comment "lab run"` with pcapng output. Repeat it for
 multiple comments. Each nonempty comment can contain up to 65535 UTF-8
@@ -136,7 +150,7 @@ defects (drafts, nothing sent): [`docs/upstream/`](docs/upstream/).
   per stream, we do not; header line continuation (`\t` at the start of a line), an empty `Host:`, and a body with
   `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of
   `gen_random` this affects a handful of cells.
-- Statistics: only `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP so far (`io,stat`, `io,phs`, `expert`, `follow` and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); UDP tables on fragmented datagrams differ because IP defragmentation is not implemented ([#100](../../issues/100)).
+- Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, and `-z io,stat,<interval>[,<filter>...]` (frames and bytes columns only) so far (`io,phs`, `expert`, `follow` and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); UDP tables on fragmented datagrams differ because IP defragmentation is not implemented ([#100](../../issues/100)).
 - DNS: record types with their own dissection in tshark (SRV, NAPTR, DNSKEY ...) are checked only for the absence of exceptions
   based on the total length; the ports claimed by other UDP dissectors come from a scan (`tools/oracle/scan_ports.py`), not from
   their code; port 5000 with 4 bytes of data is not modeled.

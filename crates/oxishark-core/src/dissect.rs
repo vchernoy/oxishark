@@ -207,9 +207,18 @@ pub(crate) struct Taps {
     pub(crate) udp: Vec<TapUdp>,
     /// Source and destination of every Ethernet header whose 14 bytes were captured.
     pub(crate) eth: Vec<(Addr, Addr)>,
+    /// The frame is an ICMP error whose quoted packet the capture cut short: tshark's `io,stat` tap
+    /// does not see such a frame (see `docs/tshark-behaviour.md`).
+    pub(crate) io_skipped: bool,
 }
 
 impl Fields {
+    /// Whether tshark's `io,stat` tap would miss this frame (an ICMP error with a quote the capture cut).
+    #[must_use]
+    pub fn io_tap_skipped(&self) -> bool {
+        self.5.io_skipped
+    }
+
     /// Additional protocol matches when a header produces no named fields.
     #[must_use]
     pub fn fieldless_protocol(&self, name: &str) -> bool {
@@ -430,6 +439,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     next.5.ip.clear();
     next.5.udp.clear();
     next.5.eth.clear();
+    next.5.io_skipped = false;
     next.5.disabled = !collect_stats;
     *fields = next;
 }
@@ -1297,6 +1307,14 @@ fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: boo
     });
     // tshark before 4.6.10 also unpacks an error quoted inside an error (`4|4|3`, to any depth); later
     // releases stop after one level and shows the rest as data.
+    if carries_packet && !quoted && !f.5.disabled && d.len() >= 8 {
+        f.5.io_skipped = quote_cut_short(
+            d.get(8..).unwrap_or_default(),
+            reported.map(|r| r.saturating_sub(8)),
+            v6,
+            kind,
+        );
+    }
     if carries_packet && (!quoted || f.compat().follows_nested_errors()) {
         if let Some(inner) = d.get(8..).filter(|i| !i.is_empty()) {
             let mut rem = reported.map_or(0, |r| r.saturating_sub(8));
@@ -1310,6 +1328,64 @@ fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: boo
             }
             quoted_packet(inner, rem, v6, f);
         }
+    }
+}
+
+/// Whether the capture ended inside the packet an ICMP error quotes, in a place where tshark's
+/// dissection of the quote fails, so that the frame never reaches the `io,stat` tap. Observed: an
+/// error cut by the snap length is lost from the moment the quote starts until the whole frame is
+/// there (for an IPv4 or IPv6 packet quoted in ICMP, an IPv6 one in `ICMPv6`; any other version
+/// nibble is fine), except that a quote whose inner IP header is complete and carries a protocol tshark has
+/// no dissector for (here: 147 and above) is fine. A frame that is short on the wire counts,
+/// except an `ICMPv6` error or an ICMP redirect with no quote at all.
+fn quote_cut_short(quote: &[u8], reported: Option<usize>, v6: bool, kind: Option<u8>) -> bool {
+    let Some(reported) = reported else {
+        return false;
+    };
+    if quote.is_empty() && reported == 0 {
+        return v6 || kind == Some(5);
+    }
+    if quote.len() >= reported {
+        return false;
+    }
+    let needed = match quote.first() {
+        Some(b) if b >> 4 == 6 => quote_needed_v6(quote),
+        Some(b) if b >> 4 == 4 && !v6 => {
+            let header = usize::from(b & 0x0f) * 4;
+            quote.get(9).map(|&p| header + transport_min(p))
+        }
+        None => return true,
+        // An IPv4 packet quoted in ICMPv6, or any other version nibble: fine.
+        _ => return false,
+    };
+    needed.is_none_or(|n| quote.len() < n)
+}
+
+/// How much of a quoted IPv6 packet must be there for tshark's dissection to succeed (`None`: the
+/// chain of headers is itself cut).
+fn quote_needed_v6(quote: &[u8]) -> Option<usize> {
+    let mut at = 40;
+    let mut next = *quote.get(6)?;
+    while matches!(next, 0 | 43 | 60) {
+        next = *quote.get(at)?;
+        at += (usize::from(*quote.get(at + 1)?) + 1) * 8;
+    }
+    if next == 44 {
+        next = *quote.get(at)?;
+        at += 8;
+    }
+    Some(at + transport_min(next))
+}
+
+/// The bytes of a header tshark must see to dissect the protocol without an exception;
+/// `usize::MAX` for the protocols whose whole packet it wants (an approximation), 0 for one it has
+/// no dissector for.
+fn transport_min(proto: u8) -> usize {
+    match proto {
+        6 => 20,
+        17 | 1 | 58 => 8,
+        147.. => 0,
+        _ => usize::MAX / 2,
     }
 }
 
@@ -1741,7 +1817,7 @@ mod address_tests {
 
 #[cfg(test)]
 mod reuse_tests {
-    use super::{Compat, Fields, Frame, dissect_as, dissect_into};
+    use super::{Compat, Fields, Frame, dissect_as, dissect_into, quote_cut_short};
 
     #[test]
     fn reuse_clears_fields_and_taps_between_packets() {
@@ -1774,6 +1850,31 @@ mod reuse_tests {
         assert_eq!(fields.0, dissect_as(&empty, Compat::V42).0);
         assert_eq!(fields.0.capacity(), capacity);
         assert!(fields.5.ip.is_empty() && fields.5.udp.is_empty());
+    }
+
+    #[test]
+    fn quotes_cut_by_the_snap_length() {
+        let udp = |n: usize| -> Vec<u8> {
+            let mut q = vec![
+                0x45, 0, 0, 28, 0, 0, 0, 0, 64, 17, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+            ];
+            q.extend([0, 1, 0, 2, 0, 8, 0, 0]);
+            q.truncate(n);
+            q
+        };
+        // cut inside the quoted UDP header: lost; whole: counted
+        assert!(quote_cut_short(&udp(24), Some(28), false, Some(3)));
+        assert!(!quote_cut_short(&udp(28), Some(28), false, Some(3)));
+        // nothing quoted: lost only for ICMPv6 and redirects
+        assert!(quote_cut_short(&[], Some(0), true, Some(1)));
+        assert!(quote_cut_short(&[], Some(0), false, Some(5)));
+        assert!(!quote_cut_short(&[], Some(0), false, Some(3)));
+        // a protocol tshark does not know, behind a complete header: counted
+        let mut other = udp(24);
+        other[9] = 253;
+        assert!(!quote_cut_short(&other, Some(28), false, Some(3)));
+        // an IPv4 packet quoted in ICMPv6 is never a problem
+        assert!(!quote_cut_short(&udp(24), Some(28), true, Some(1)));
     }
 
     #[test]

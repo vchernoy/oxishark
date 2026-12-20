@@ -11,12 +11,12 @@ _oxishark() {
         -F) choices='pcapng pcap nsecpcap' ;;
         -t) choices='e r d dd' ;;
         --hexdump) choices='frames all ascii delimit noascii time' ;;
-        -G) choices='fields protocols ftypes' ;;
+        -G) choices='fields protocols ftypes dissector-tables decodes' ;;
         -T) choices='fields json ek' ;;
         -E) choices='header=y header=n quote=d quote=s quote=n occurrence=f occurrence=l occurrence=a bom=y bom=n separator= aggregator=' ;;
         -z) choices='conv,ip conv,ipv6 conv,tcp conv,udp endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp' ;;
         --completions) choices='bash zsh fish' ;;
-        *) choices='-r -w -F -G -x -S -t --hexdump -Y -T -e -E -c -n -q -Q -l -z -o -h -v --help --version --reference --index-offset --completions table' ;;
+        *) choices='-r -w -F -G -x -S -t --hexdump -Y -T -e -E -c -n -P -q -Q -l -z -o -h -v --help --version --reference --index-offset --completions table' ;;
     esac
     mapfile -t COMPREPLY < <(compgen -W "$choices" -- "$cur")
 }

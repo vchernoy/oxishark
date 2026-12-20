@@ -8,6 +8,7 @@ pub mod dissect;
 mod dns;
 pub mod flow;
 mod http;
+pub mod iostat;
 mod ports;
 mod reasm;
 pub mod stats;

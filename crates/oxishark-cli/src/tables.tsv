@@ -1,0 +1,8 @@
+ethertype	Ethertype	FT_UINT16	BASE_HEX	Ethertype	Decode As supported
+gre.proto	GRE protocol type	FT_UINT16	BASE_HEX	GRE	Decode As not supported
+ip.proto	IP protocol	FT_UINT8	BASE_DEC	IPv4	Decode As supported
+null.type	Null type	FT_UINT32	BASE_DEC	Null	Decode As not supported
+ppp.protocol	PPP protocol	FT_UINT16	BASE_HEX	PPP	Decode As not supported
+tcp.port	TCP port	FT_UINT16	BASE_DEC	TCP	Decode As supported
+udp.port	UDP port	FT_UINT16	BASE_DEC	UDP	Decode As supported
+wtap_encap	Wiretap encapsulation type	FT_UINT32	BASE_DEC	Frame	Decode As not supported
