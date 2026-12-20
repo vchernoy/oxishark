@@ -79,6 +79,10 @@ A layer filter does not redact the payload.
 
 ### Inspect the reference profile
 
+Use `-G values` for the reference value names of supported output fields,
+including protocol numbers and DNS query types. These describe TShark
+labels and do not change the numeric output of `-T fields`.
+
 Use `-G fields` and `-G protocols` for output field metadata and parent
 protocols. Use `-G ftypes` for the TShark type glossary.
 `-G defaultprefs` lists the defaults for the three supported TCP switches.
