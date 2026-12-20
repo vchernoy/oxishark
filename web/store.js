@@ -10,6 +10,11 @@
 // Wasm keeps no index on disk: opening a stored capture indexes the spool again (so a new oxishark
 // version never reads a stale index), which is why the manifest only has to describe the spool.
 //
+// Fallback: where OPFS cannot be used (WebKit private tabs and some iOS configurations make
+// navigator.storage.getDirectory() fail) a kept capture is the original file's bytes in IndexedDB,
+// one record per capture (metadata plus the file's bytes). It is indexed again from the blob on open, in
+// memory, exactly like a freshly picked file.
+//
 // Nothing here talks to a server; the files are readable only by this origin.
 
 export const SPOOL_DIR = "oxishark-spool";
@@ -109,4 +114,74 @@ export async function evict(dir, need, keepId = null) {
     if (await forgetCapture(dir, c.id)) freed += c.spoolBytes ?? 0;
   }
   return freed;
+}
+
+// ---- IndexedDB fallback -------------------------------------------------------------------------
+
+export const IDB_NAME = "oxishark-keep";
+const IDB_STORE = "captures";
+
+/** Opens the IndexedDB database of kept blobs. Rejects where IndexedDB is unavailable. */
+export function idbOpen() {
+  return new Promise((resolve, reject) => {
+    if (!globalThis.indexedDB) return reject(new Error("IndexedDB is not available here"));
+    let req;
+    try { req = indexedDB.open(IDB_NAME, 1); } catch (e) { return reject(e); }
+    req.onupgradeneeded = () => req.result.createObjectStore(IDB_STORE, { keyPath: "id" });
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error("cannot open IndexedDB"));
+    req.onblocked = () => reject(new Error("IndexedDB is blocked by another tab"));
+  });
+}
+
+/** Runs `fn(objectStore)` in a transaction and resolves with its request's result once the transaction completes. */
+async function idbRun(mode, fn) {
+  const db = await idbOpen();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, mode);
+      let result;
+      const req = fn(tx.objectStore(IDB_STORE));
+      if (req) req.onsuccess = () => { result = req.result; };
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = () => reject(tx.error ?? req?.error);
+      tx.onabort = () => reject(tx.error ?? new Error("the IndexedDB transaction was aborted"));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+/** Stores a record `{id, name, ..., data}`. */
+export const idbPut = (rec) => idbRun("readwrite", (os) => os.put(rec));
+/** The record of capture `id` (with its data), or undefined. */
+export const idbGet = (id) => idbRun("readonly", (os) => os.get(id));
+export const idbDelete = (id) => idbRun("readwrite", (os) => os.delete(id));
+/** Every kept record without its data. */
+export async function idbList() {
+  const all = await idbRun("readonly", (os) => os.getAll());
+  return (all ?? []).map(({ data, ...meta }) => meta);
+}
+
+// ---- Both backends ------------------------------------------------------------------------------
+
+/** Every kept capture of both backends, newest first: [{...manifest, usable, backend: "opfs" | "idb"}]. */
+export async function listAll() {
+  const out = [];
+  try {
+    out.push(...(await listCaptures(await openDir(false))).map((c) => ({ ...c, backend: "opfs" })));
+  } catch { /* no private file storage here, or nothing stored */ }
+  try {
+    out.push(...(await idbList()).map((c) => ({ ...c, usable: c.format === FORMAT, backend: "idb" })));
+  } catch { /* no IndexedDB here, or nothing stored */ }
+  return out.sort((a, b) => (b.lastOpened ?? 0) - (a.lastOpened ?? 0));
+}
+
+/** Deletes the kept capture `c` (an entry of listAll); false when another tab holds it open. */
+export async function forgetAny(c) {
+  if (c.backend === "idb") {
+    await idbDelete(c.id);
+    return true;
+  }
+  return forgetCapture(await openDir(false), c.id);
 }
