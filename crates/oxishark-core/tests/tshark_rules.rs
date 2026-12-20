@@ -176,7 +176,7 @@ fn ipv6_fragment_header_hides_the_upper_layer_unless_it_is_the_whole_datagram() 
 fn short_tcp_headers_depend_on_the_tshark_release() {
     let d = eth([8, 0], &ipv4(6, &[], &tcp(5, 14)));
     assert_eq!(run(d.clone(), Compat::V42).get("tcp.seq_raw"), None);
-    assert_eq!(run(d.clone(), Compat::V46).get("tcp.seq_raw"), Some("5"));
+    assert_eq!(run(d, Compat::V46).get("tcp.seq_raw"), Some("5"));
     // 16 bytes: both get as far as the window.
     let d = eth([8, 0], &ipv4(6, &[], &tcp(5, 16)));
     assert_eq!(
