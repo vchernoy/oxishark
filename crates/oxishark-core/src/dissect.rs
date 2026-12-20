@@ -6,6 +6,7 @@
 //! structural problem. This mirrors what tshark does (see `docs/tshark-behaviour.md`).
 
 use crate::capture::Frame;
+use crate::flow::{Addr, TcpSeg};
 
 /// TCP ports tshark hands to its HTTP dissector; elsewhere it guesses, see `http::heuristic`.
 const HTTP_TCP_PORTS: [u16; 10] = [80, 3128, 3132, 5985, 8080, 8088, 11371, 1900, 2869, 2710];
@@ -59,12 +60,26 @@ impl Compat {
 
 /// Ordered (name, value) pairs for one frame, plus the tshark release being imitated.
 #[derive(Debug, Default, Clone)]
-pub struct Fields(pub Vec<(&'static str, String)>, pub(crate) Compat);
+pub struct Fields(
+    pub Vec<(&'static str, String)>,
+    pub(crate) Compat,
+    /// The TCP segment of this frame, for the conversation table.
+    pub(crate) Option<Box<TcpSeg>>,
+    /// Addresses of the innermost IP header seen.
+    pub(crate) Option<(Addr, Addr)>,
+);
 
 impl Fields {
     /// The release whose quirks this dissection follows.
     pub(crate) fn compat(&self) -> Compat {
         self.1
+    }
+    /// The TCP segment found in this frame, if any.
+    pub(crate) fn segment(&self) -> Option<&TcpSeg> {
+        self.2.as_deref()
+    }
+    fn set_addrs(&mut self, src: Option<&[u8]>, dst: Option<&[u8]>) {
+        self.3 = src.and_then(Addr::new).zip(dst.and_then(Addr::new));
     }
     #[allow(clippy::needless_pass_by_value)] // callers pass plain integers
     pub(crate) fn set(&mut self, name: &'static str, value: impl ToString) {
@@ -174,7 +189,7 @@ pub fn dissect(frame: &Frame<'_>) -> Fields {
 /// Dissects one frame like the given tshark release does.
 #[must_use]
 pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
-    let mut f = Fields(Vec::new(), compat);
+    let mut f = Fields(Vec::new(), compat, None, None);
     f.set("frame.len", frame.orig_len);
     f.set("frame.cap_len", frame.data.len());
     f.set(
@@ -454,6 +469,7 @@ fn ipv4(d: &[u8], rem: usize, quoted: bool, f: &mut Fields) {
     if let Some(a) = slice(d, 12, 4) {
         f.set("ip.src", ipv4_addr(a));
     }
+    f.set_addrs(slice(d, 12, 4), slice(d, 16, 4));
     let (dsts, threw) = ipv4_dst(d, hl, f.compat());
     for a in dsts {
         f.set("ip.dst", a);
@@ -516,6 +532,7 @@ fn ipv6(d: &[u8], rem: usize, quoted: bool, f: &mut Fields) {
     if let Some(a) = slice(d, 24, 16) {
         f.set("ipv6.dst", ipv6_addr(a));
     }
+    f.set_addrs(slice(d, 8, 16), slice(d, 24, 16));
     let (Some(plen), Some(mut nh)) = (plen, nxt) else {
         return;
     };
@@ -726,7 +743,6 @@ fn option_throws(kind: u8, len: usize, opt: &[u8], compat: Compat) -> bool {
                 _ => len == 2,
             }
         }
-        78 => len == 16,
         _ => false,
     }
 }
@@ -737,27 +753,87 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> bool {
     let opts = d.get(20..hl.min(d.len())).unwrap_or(&[]);
     let mut pos = 0usize;
     let mut sack = Sack::default();
-    while let Some(&kind) = opts.get(pos) {
+    let declared = hl - 20;
+    let mut eol = false;
+    // Reading a byte that the header declares but the capture does not hold throws.
+    while pos < declared {
+        let Some(&kind) = opts.get(pos) else {
+            return false;
+        };
+        if eol && kind != 0 {
+            // "Non-zero header padding" is noted over the whole rest of the options: a capture
+            // that ends before them throws.
+            return opts.len() >= declared;
+        }
         match kind {
-            0 => break,
+            0 => {
+                eol = true;
+                pos += 1;
+            }
             1 => pos += 1,
             _ => {
+                if pos + 1 >= declared {
+                    break; // the length byte lies past the end of the options
+                }
                 let Some(&olen) = opts.get(pos + 1) else {
-                    break;
+                    return false;
                 };
                 let olen = usize::from(olen);
                 // Too short, or reaching past the end of the header's option area: tshark notes
                 // it and stops reading options (no exception).
-                if olen < 2 || pos + olen > hl - 20 {
+                if olen < 2 {
                     break;
                 }
+                if pos + olen > declared {
+                    // Noted over the rest of the options except the two bytes read: a capture
+                    // that ends before that throws.
+                    return opts.len() + 2 >= declared;
+                }
+                // The option's own bytes are cut off: its fields are read as far as they go, then
+                // the dissector throws.
+                // Options with a fixed length only read their body when the length is the right one.
+                let fixed = match kind {
+                    2 | 28 => Some(4),
+                    3 => Some(3),
+                    4 => Some(2),
+                    8 => Some(10),
+                    19 => Some(18),
+                    78 => Some(16),
+                    _ => None,
+                };
+                let cut = pos + olen > opts.len() && fixed.is_none_or(|n| n == olen);
                 let opt = opts.get(pos..).unwrap_or(&[]);
                 if kind == 5 {
-                    if sack_throws(opt, olen, be32(d, 8).unwrap_or(0), &mut sack) {
+                    if let Some(sg) = f.2.as_deref_mut() {
+                        sg.sack_option = true;
+                    }
+                    let first = sack.0.len();
+                    let threw = sack_throws(opt, olen, be32(d, 8).unwrap_or(0), &mut sack);
+                    // The blocks are kept for the bytes-in-flight count (three at most), also when
+                    // the option then throws.
+                    // 4.2 keeps three blocks, 4.6 four.
+                    let keep = if f.compat() == Compat::V42 { 3 } else { 4 };
+                    if let Some(sg) = f.2.as_deref_mut() {
+                        sg.sack = sack
+                            .0
+                            .get(first..)
+                            .unwrap_or(&[])
+                            .iter()
+                            .copied()
+                            .take(keep)
+                            .collect();
+                    }
+                    if threw {
                         return false;
                     }
                 } else if option_throws(kind, olen, opt, f.compat()) {
                     return false;
+                } else if kind == 78 && olen == 16 {
+                    // Riverbed's option throws, but only in the check that follows the options:
+                    // the sequence analysis is still shown, the payload is not dissected.
+                    if let Some(sg) = f.2.as_deref_mut() {
+                        sg.late_throw = true;
+                    }
                 }
                 match (kind, olen) {
                     (2, 4) => {
@@ -768,6 +844,9 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> bool {
                     (3, 3) => {
                         if let Some(val) = byte(opt, 2) {
                             f.set("tcp.options.wscale.shift", val);
+                            if let Some(sg) = f.2.as_deref_mut() {
+                                sg.wscale = Some(val.min(14));
+                            }
                         }
                     }
                     (8, 10) => {
@@ -777,6 +856,9 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> bool {
                     }
                     _ => {}
                 }
+                if cut {
+                    return false;
+                }
                 pos += olen;
             }
         }
@@ -784,17 +866,49 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> bool {
     true
 }
 
+/// Records where the conversation fields go: right after the TCP ones.
+fn mark_end(f: &mut Fields) {
+    let at = f.0.len();
+    if let Some(sg) = f.2.as_deref_mut() {
+        sg.at = at;
+    }
+}
+
 /// `fragmented`: IPv4 first fragment (MF set) -- tshark cannot know the segment length then.
+#[allow(clippy::too_many_lines)]
 fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mut Fields) {
     if let (Some(src), Some(dst)) = (be16(d, 0), be16(d, 2)) {
         f.set("tcp.srcport", src);
         f.set("tcp.dstport", dst);
+    }
+    // A TCP header quoted in an IPv4 error shows its sequence number right away (as it is, the
+    // conversation does not exist for it unless the quote is long enough, see below).
+    if quote == Quote::InV4 {
+        if let Some(v) = be32(d, 4) {
+            f.set("tcp.seq", v);
+        }
     }
     // 4.2 reads the window (bytes 14-16) before it adds seq/ack: ports only below 16 bytes.
     // 4.6 gets as far as the flags with 14 bytes.
     let least = if f.compat() == Compat::V42 { 16 } else { 14 };
     if d.len() < least {
         return;
+    }
+    // From here on there is a conversation (and so a stream number) for the segment.
+    if let (Some((src, dst)), Some(sport), Some(dport)) = (f.3, be16(d, 0), be16(d, 2)) {
+        let mut seg = TcpSeg::new(
+            src,
+            dst,
+            (sport, dport),
+            (be32(d, 4).unwrap_or(0), be32(d, 8).unwrap_or(0)),
+            be16(d, 12).map_or(0, |v| v & 0x0fff),
+            be16(d, 14),
+            quote == Quote::InV4,
+        );
+        seg.compat = f.compat();
+        seg.has_window = d.len() >= 16;
+        seg.in_error = quote != Quote::No;
+        f.2 = Some(Box::new(seg));
     }
     // tshark leaves the raw sequence number out of a TCP segment quoted inside an IPv4 packet.
     if let Some(v) = be32(d, 4).filter(|_| quote != Quote::InV4) {
@@ -813,7 +927,15 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
             f.set("tcp.len", r);
         }
         f.set("tcp.hdr_len", h);
+        if let Some(sg) = f.2.as_deref_mut() {
+            sg.bogus_header = true;
+            sg.seglen = tcp_len(h).and_then(|r| u32::try_from(r).ok());
+        }
+        mark_end(f);
         return;
+    }
+    if let Some(sg) = f.2.as_deref_mut() {
+        sg.seglen = hl.and_then(tcp_len).and_then(|r| u32::try_from(r).ok());
     }
     if let Some(v) = be32(d, 8) {
         f.set("tcp.ack_raw", v);
@@ -833,11 +955,24 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
     if let Some(v) = be16(d, 18) {
         f.set("tcp.urgent_pointer", v);
     }
-    let Some(hl) = hl else { return };
+    let Some(hl) = hl else {
+        mark_end(f);
+        return;
+    };
     if let Some(r) = tcp_len(hl) {
         f.set("tcp.len", r);
     }
-    if !tcp_options(d, hl, f) {
+    // An exception in the options (also one from the end of the capture) means the sequence
+    // analysis, which is shown after them, and the payload dissectors are not reached.
+    if d.len() < 20 || !tcp_options(d, hl, f) {
+        mark_end(f);
+        return;
+    }
+    if let Some(sg) = f.2.as_deref_mut() {
+        sg.options_ok = true;
+    }
+    mark_end(f);
+    if f.segment().is_some_and(|sg| sg.late_throw) {
         return;
     }
     // A segment with RST set is not handed to the application protocols.

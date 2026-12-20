@@ -159,3 +159,7 @@ gen_rawip.generate(OUT, SEED)
 import gen_edge  # noqa: E402
 
 gen_edge.generate(OUT, SEED)
+
+import gen_flows  # noqa: E402
+
+gen_flows.generate(OUT, SEED)

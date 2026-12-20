@@ -23,7 +23,7 @@ const MAX_BYTES = 3 * 1024 * 1024 * 1024;
 // OPFS mode: only the index is in Wasm memory (about 40 bytes per frame, doubled while the
 // vector grows), so the file size is limited by the browser's storage quota, not by memory.
 // The frame count is limited instead, well below what 4 GiB of Wasm memory could hold.
-const MAX_FRAMES = 16_777_216;
+const MAX_FRAMES = 8_388_608;
 const SPOOL_DIR = "oxishark-spool";
 // A scan step takes about this long, so a new message (another filter, a rows request) waits at
 // most that long.

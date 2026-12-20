@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import compare
 import flags
 import tshark_table
-from fields import KEY, PROTOCOLS
+from fields import KEY, MODES, PROTOCOLS
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FILES = sorted(glob.glob(f"{ROOT}/corpus/*/*.pcap") + glob.glob(f"{ROOT}/corpus/*/*.pcapng"))
@@ -117,7 +117,7 @@ def cmd_compare():
     print(f"{'file':34} {'frames':>6}  {'agreement':>12}")
     for f in files:
         r = subprocess.run(
-            [pk, "table", f],
+            [pk, "table", f, *MODES[ARGS.mode]],
             capture_output=True,
             text=True,
             check=False,
@@ -130,7 +130,7 @@ def cmd_compare():
             t.write(r.stdout)
         oc, orows = compare.read_tsv(t.name)
         os.unlink(t.name)
-        rc, rr = tshark_table.run(f)
+        rc, rr = tshark_table.run(f, extra_opts=MODES[ARGS.mode])
         rep, ex, mf = compare.compare(rc, rr, oc, orows, protos)
         a = sum(x["agree"] for x in rep.values())
         c = sum(x["cells"] for x in rep.values())
@@ -178,6 +178,12 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("command", choices=["ref", "coverage", "selftest", "compare", "flags"])
     ap.add_argument("subdir", nargs="?", help="only corpus/<subdir>/ (for compare)")
+    ap.add_argument(
+        "--mode",
+        choices=sorted(MODES),
+        default="stage0",
+        help="tshark preferences for compare: stage0 (all off) or flows (sequence analysis on)",
+    )
     ap.add_argument(
         "--min", type=float, help="agreement threshold, %%; below it the exit code is 1"
     )

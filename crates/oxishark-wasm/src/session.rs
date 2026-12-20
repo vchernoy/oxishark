@@ -10,9 +10,9 @@
 //! interleaved with other messages and cancelled), and fetches only the rows it draws.
 
 use crate::{push_json_row, push_json_str, row_cells};
-use oxishark_core::dissect::dissect;
+use oxishark_core::dissect::{Compat, Fields, dissect_as};
 use oxishark_core::table::COLUMNS;
-use oxishark_core::{ChunkParser, Frame, Poll};
+use oxishark_core::{Annotation, ChunkParser, Flows, Frame, Limits, Poll, Prefs};
 use oxishark_filter::{ErrorKind, Filter};
 use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -44,7 +44,11 @@ struct Meta {
     /// frames back to back.
     off: u64,
     len: u32,
+    /// Index into `Store::notes` of what the frame's TCP conversation adds, or `NO_NOTE`.
+    note: u32,
 }
+
+const NO_NOTE: u32 = u32::MAX;
 
 /// The frames of a capture: metadata per frame, bytes in a few big segments.
 #[derive(Default)]
@@ -53,6 +57,9 @@ struct Store {
     segs: Vec<Vec<u8>>,
     /// Spooled mode: the captured bytes not yet taken by the page.
     spool: Option<Spool>,
+    /// The conversation fields of the TCP frames, worked out once when the frame arrived (the
+    /// conversation state cannot be replayed for a single frame).
+    notes: Vec<Annotation>,
 }
 
 /// Bookkeeping of the spooled mode.
@@ -64,11 +71,11 @@ struct Spool {
 }
 
 impl Store {
-    fn add(&mut self, fr: &Frame<'_>) {
+    fn add(&mut self, fr: &Frame<'_>, note: Option<Annotation>) {
         if let Some(sp) = self.spool.as_mut() {
             let off = sp.taken + sp.pending.len() as u64;
             sp.pending.extend_from_slice(fr.data);
-            self.push_meta(fr, off);
+            self.push_meta(fr, off, note);
             return;
         }
         let fits = self
@@ -83,10 +90,14 @@ impl Store {
         if let Some(s) = self.segs.last_mut() {
             s.extend_from_slice(fr.data);
         }
-        self.push_meta(fr, (seg as u64) << 32 | start as u64);
+        self.push_meta(fr, (seg as u64) << 32 | start as u64, note);
     }
 
-    fn push_meta(&mut self, fr: &Frame<'_>, off: u64) {
+    fn push_meta(&mut self, fr: &Frame<'_>, off: u64, note: Option<Annotation>) {
+        let note = note.map_or(NO_NOTE, |a| {
+            self.notes.push(a);
+            u32::try_from(self.notes.len() - 1).unwrap_or(NO_NOTE)
+        });
         self.metas.push(Meta {
             number: fr.number,
             ts_sec: fr.ts_sec,
@@ -95,7 +106,22 @@ impl Store {
             linktype: fr.linktype,
             off,
             len: fr.data.len() as u32,
+            note,
         });
+    }
+
+    /// The fields of frame `i` (whose bytes are in `fr`): dissected, plus what its conversation
+    /// adds.
+    fn fields(&self, i: usize, fr: &Frame<'_>) -> Fields {
+        let mut f = dissect_as(fr, Compat::default());
+        if let Some(a) = self
+            .metas
+            .get(i)
+            .and_then(|m| self.notes.get(m.note as usize))
+        {
+            a.apply(&mut f);
+        }
+        f
     }
 
     fn len(&self) -> usize {
@@ -144,6 +170,8 @@ pub struct Session {
     parser: Option<ChunkParser>,
     warning: Option<String>,
     filter: Option<Filter>,
+    /// Conversation state while frames come in (see `Store::notes`).
+    flows: Flows,
 }
 
 impl Session {
@@ -158,6 +186,7 @@ impl Session {
             parser: Some(ChunkParser::new()),
             warning: None,
             filter: None,
+            flows: Flows::new(Prefs::default(), Limits::default()),
         }
     }
 
@@ -170,7 +199,9 @@ impl Session {
             match p.poll() {
                 Ok(Poll::Frame) => {
                     if let Some(fr) = p.frame() {
-                        self.store.add(&fr);
+                        let fields = dissect_as(&fr, Compat::default());
+                        let note = self.flows.annotate(&fr, &fields);
+                        self.store.add(&fr, note);
                     }
                 }
                 Ok(Poll::NeedInput | Poll::End) => return Ok(()),
@@ -279,7 +310,7 @@ impl Session {
             let pass = self
                 .filter
                 .as_ref()
-                .is_none_or(|f| f.matches_reference(fr.number, &dissect(&fr)));
+                .is_none_or(|f| f.matches_reference(fr.number, &self.store.fields(i, &fr)));
             if pass {
                 hits.push(u32::try_from(i).unwrap_or(u32::MAX));
             }
@@ -288,10 +319,10 @@ impl Session {
     }
 
     fn rows_json(&self, indices: &[u32]) -> String {
-        Self::rows_with(indices, |i| self.store.frame(i))
+        self.rows_with(indices, |i| self.store.frame(i))
     }
 
-    fn rows_with<'a>(indices: &[u32], get: impl Fn(usize) -> Option<Frame<'a>>) -> String {
+    fn rows_with<'a>(&self, indices: &[u32], get: impl Fn(usize) -> Option<Frame<'a>>) -> String {
         let mut out = String::from("[");
         let mut first = true;
         for &i in indices {
@@ -302,7 +333,10 @@ impl Session {
                 out.push(',');
             }
             first = false;
-            push_json_row(&mut out, &row_cells(&fr));
+            push_json_row(
+                &mut out,
+                &row_cells(&fr, &self.store.fields(i as usize, &fr)),
+            );
         }
         out.push(']');
         out
@@ -368,7 +402,11 @@ impl Session {
                 out.push(',');
             }
             first = false;
-            push_json_row(&mut out, &row_cells(&Store::with_data(m, data)));
+            let fr = Store::with_data(m, data);
+            push_json_row(
+                &mut out,
+                &row_cells(&fr, &self.store.fields(i as usize, &fr)),
+            );
         }
         out.push(']');
         out
@@ -545,6 +583,65 @@ mod tests {
         assert_eq!(s.apply_filter(" "), "{\"ok\":true}");
         assert_eq!(s.scan_range(1, 10), vec![1]);
         assert!(s.rows_json(&[1, 7]).starts_with("[[\"2\","));
+    }
+
+    /// A pcap with a SYN, the same SYN again (a retransmission) and a segment of another stream.
+    fn tcp_capture() -> Vec<u8> {
+        let mut v = vec![
+            0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0,
+            0,
+        ];
+        for (sport, secs) in [(1000u16, 1u32), (1000, 2), (2000, 3)] {
+            let mut f = vec![0u8; 12];
+            f.extend([0x08, 0x00]);
+            f.extend([
+                0x45, 0, 0, 40, 0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2,
+            ]);
+            f.extend(sport.to_be_bytes());
+            f.extend(80u16.to_be_bytes());
+            f.extend(777u32.to_be_bytes());
+            f.extend([0, 0, 0, 0, 0x50, 0x02, 0x20, 0, 0, 0, 0, 0]);
+            let n = f.len() as u32;
+            v.extend(secs.to_le_bytes());
+            v.extend([0; 4]);
+            v.extend(n.to_le_bytes());
+            v.extend(n.to_le_bytes());
+            v.extend(f);
+        }
+        v
+    }
+
+    #[test]
+    fn conversation_fields_survive_random_access() {
+        let mut s = Session::from_bytes(&tcp_capture()).unwrap();
+        let col = |name: &str| COLUMNS.iter().position(|c| *c == name).unwrap();
+        let cell = |rows: &str, row: usize, name: &str| {
+            let rows: Vec<Vec<String>> = rows
+                .trim_matches(['[', ']'])
+                .split("],[")
+                .map(|r| {
+                    r.trim_matches(['[', ']'])
+                        .split("\",\"")
+                        .map(|c| c.trim_matches('"').to_owned())
+                        .collect()
+                })
+                .collect();
+            rows[row][col(name)].clone()
+        };
+        // Ask for the last frame first, then the others: the stream numbers do not depend on it.
+        let last = s.rows_json(&[2]);
+        assert_eq!(cell(&last, 0, "tcp.stream"), "1");
+        let rows = s.rows_json(&[0, 1]);
+        assert_eq!(cell(&rows, 0, "tcp.stream"), "0");
+        assert_eq!(cell(&rows, 1, "tcp.stream"), "0");
+        assert_eq!(cell(&rows, 1, "tcp.analysis.retransmission"), "1");
+        assert_eq!(
+            s.apply_filter("tcp.analysis.retransmission"),
+            "{\"ok\":true}"
+        );
+        assert_eq!(s.scan_range(0, 10), vec![1]);
+        assert_eq!(s.apply_filter("tcp.stream == 1"), "{\"ok\":true}");
+        assert_eq!(s.scan_range(0, 10), vec![2]);
     }
 
     #[test]

@@ -6,6 +6,7 @@
 pub mod capture;
 pub mod dissect;
 mod dns;
+pub mod flow;
 mod http;
 mod ports;
 pub mod table;
@@ -14,3 +15,4 @@ pub use capture::{
     Capture, CaptureError, CaptureReader, ChunkParser, Frame, OpenError, Poll, read_capture,
 };
 pub use dissect::{Compat, Fields, dissect, dissect_as};
+pub use flow::{Annotation, Flows, Limits, Prefs, depends_on_flows};

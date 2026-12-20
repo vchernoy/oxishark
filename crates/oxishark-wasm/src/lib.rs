@@ -12,9 +12,9 @@
 mod session;
 
 use oxishark_core::Frame;
-use oxishark_core::dissect::dissect;
-use oxishark_core::read_capture;
+use oxishark_core::dissect::{Compat, Fields};
 use oxishark_core::table::COLUMNS;
+use oxishark_core::{Flows, Limits, Prefs, read_capture};
 use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
 
@@ -38,8 +38,7 @@ pub(crate) fn push_json_str(out: &mut String, s: &str) {
 }
 
 /// The table cells of one frame, in [`COLUMNS`] order (the rule of `table::to_tsv`).
-pub(crate) fn row_cells(fr: &Frame<'_>) -> Vec<String> {
-    let fields = dissect(fr);
+pub(crate) fn row_cells(fr: &Frame<'_>, fields: &Fields) -> Vec<String> {
     COLUMNS
         .iter()
         .map(|c| {
@@ -86,11 +85,13 @@ pub fn capture_to_json(bytes: &[u8]) -> String {
         push_json_str(&mut out, c);
     }
     out.push_str("],\"rows\":[");
+    let mut flows = Flows::new(Prefs::default(), Limits::default());
     for (n, fr) in cap.frames.iter().enumerate() {
         if n > 0 {
             out.push(',');
         }
-        push_json_row(&mut out, &row_cells(fr));
+        let fields = flows.dissect(fr, Compat::default());
+        push_json_row(&mut out, &row_cells(fr, &fields));
     }
     out.push_str("],\"warning\":");
     match &cap.warning {

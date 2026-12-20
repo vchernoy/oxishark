@@ -5,7 +5,7 @@
 //! messages and exit codes (1 for bad arguments). Options tshark knows but we do not implement
 //! exit with 2 so scripts can tell "wrong" from "not yet supported".
 
-use oxishark_core::Compat;
+use oxishark_core::{Compat, Prefs};
 
 /// What to put around each printed value (`-E quote=`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +59,8 @@ pub(crate) struct Options {
     pub(crate) display_filter: Option<String>,
     /// `--reference` / `--no-optimize`: evaluate the filter with the plain reference path.
     pub(crate) reference: bool,
+    /// `-o tcp.analyze_sequence_numbers:` and `-o tcp.relative_sequence_numbers:`.
+    pub(crate) prefs: Prefs,
 }
 
 impl Default for Options {
@@ -77,6 +79,7 @@ impl Default for Options {
             quiet: false,
             display_filter: None,
             reference: false,
+            prefs: Prefs::default(),
         }
     }
 }
@@ -224,26 +227,42 @@ fn parse_e(opts: &mut Options, s: &str) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Preferences that switch tshark's reassembly and analysis off. This is what the dissector
-/// always does, so `-o <pref>:FALSE` is accepted (and changes nothing); anything else is not yet
-/// supported.
-const OFF_PREFS: &[&str] = &[
-    "tcp.desegment_tcp_streams",
-    "ip.defragment",
+/// Preferences for the reassembly steps that are not implemented: only `FALSE` is accepted (and
+/// changes nothing), because that is what the dissector always does.
+const OFF_PREFS: &[&str] = &["tcp.desegment_tcp_streams", "ip.defragment"];
+
+/// Preferences that can be switched either way.
+const SEQ_PREFS: &[&str] = &[
     "tcp.analyze_sequence_numbers",
     "tcp.relative_sequence_numbers",
 ];
 
-fn check_pref(arg: &str) -> Result<(), CliError> {
-    match arg.split_once(':') {
-        Some((name, value)) if OFF_PREFS.contains(&name) && value.eq_ignore_ascii_case("false") => {
-            Ok(())
-        }
-        _ => Err(unsupported(format!(
-            "-o {arg}: only {} with value FALSE are supported yet",
+/// Applies one `-o name:value` to `prefs`.
+pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<(), CliError> {
+    let unknown = || {
+        unsupported(format!(
+            "-o {arg}: only {} (TRUE or FALSE) and {} (FALSE) are supported yet",
+            SEQ_PREFS.join(", "),
             OFF_PREFS.join(", ")
-        ))),
+        ))
+    };
+    let Some((name, value)) = arg.split_once(':') else {
+        return Err(unknown());
+    };
+    let value = if value.eq_ignore_ascii_case("true") {
+        true
+    } else if value.eq_ignore_ascii_case("false") {
+        false
+    } else {
+        return Err(unknown());
+    };
+    match name {
+        "tcp.analyze_sequence_numbers" => prefs.analyze = value,
+        "tcp.relative_sequence_numbers" => prefs.relative = value,
+        _ if OFF_PREFS.contains(&name) && !value => {}
+        _ => return Err(unknown()),
     }
+    Ok(())
 }
 
 /// Applies one option with its argument.
@@ -262,7 +281,7 @@ fn apply(opts: &mut Options, c: char, arg: &str) -> Result<(), CliError> {
         'e' => opts.fields.push(arg.to_string()),
         'E' => parse_e(opts, arg)?,
         'c' => opts.count = Some(parse_count(arg)?),
-        'o' => check_pref(arg)?,
+        'o' => apply_pref(&mut opts.prefs, arg)?,
         'Y' => opts.display_filter = Some(arg.to_string()),
         _ => return Err(unsupported(format!("option -{c} is not supported yet"))),
     }
@@ -558,6 +577,19 @@ mod tests {
                 .code,
             2
         );
+        let Ok(Command::Run(o)) = p(&[
+            "-r",
+            "x",
+            "-q",
+            "-o",
+            "tcp.analyze_sequence_numbers:FALSE",
+            "-o",
+            "tcp.relative_sequence_numbers:false",
+        ]) else {
+            panic!("prefs");
+        };
+        assert!(!o.prefs.analyze && !o.prefs.relative);
+        assert!(p(&["-r", "x", "-q", "-o", "tcp.relative_sequence_numbers:TRUE"]).is_ok());
         assert_eq!(p(&["-r", "x", "-q", "-o", "nonsense"]).unwrap_err().code, 2);
         assert_eq!(p(&["--version"]), Ok(Command::Version));
     }

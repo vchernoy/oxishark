@@ -2,7 +2,8 @@
 //! columns named after tshark fields. Columns missing here count as "unsupported".
 
 use crate::capture::Frame;
-use crate::dissect::{Compat, dissect_as};
+use crate::dissect::{Compat, Fields};
+use crate::flow::{Flows, Limits, Prefs};
 
 /// Every field stage 0 can emit. Keep in sync with the "supported" set in `oracle/fields.py`.
 pub const COLUMNS: &[&str] = &[
@@ -51,6 +52,37 @@ pub const COLUMNS: &[&str] = &[
     "tcp.options.mss_val",
     "tcp.options.wscale.shift",
     "tcp.options.timestamp.tsval",
+    "tcp.stream",
+    "tcp.seq",
+    "tcp.ack",
+    "tcp.nxtseq",
+    "tcp.analysis.flags",
+    "tcp.analysis.reused_ports",
+    "tcp.analysis.retransmission",
+    "tcp.analysis.fast_retransmission",
+    "tcp.analysis.spurious_retransmission",
+    "tcp.analysis.out_of_order",
+    "tcp.analysis.lost_segment",
+    "tcp.analysis.ack_lost_segment",
+    "tcp.analysis.window_update",
+    "tcp.analysis.window_full",
+    "tcp.analysis.keep_alive",
+    "tcp.analysis.keep_alive_ack",
+    "tcp.analysis.zero_window",
+    "tcp.analysis.zero_window_probe",
+    "tcp.analysis.zero_window_probe_ack",
+    "tcp.analysis.duplicate_ack",
+    "tcp.analysis.duplicate_ack_num",
+    "tcp.analysis.duplicate_ack_frame",
+    "tcp.analysis.acks_frame",
+    "tcp.analysis.ack_rtt",
+    "tcp.analysis.initial_rtt",
+    "tcp.analysis.rto",
+    "tcp.analysis.rto_frame",
+    "tcp.analysis.bytes_in_flight",
+    "tcp.analysis.push_bytes_sent",
+    "tcp.analysis.partial_ack",
+    "tcp.analysis.ambiguous_ack",
     "udp.srcport",
     "udp.dstport",
     "udp.length",
@@ -81,7 +113,7 @@ pub fn is_supported_field(name: &str) -> bool {
 /// `frame.number` comes from the frame itself, everything else from the dissector. An empty value
 /// is a value (`Host:` with nothing after it): it shows as an empty place between aggregators.
 #[must_use]
-pub fn field_values(fr: &Frame<'_>, fields: &crate::dissect::Fields, name: &str) -> Vec<String> {
+pub fn field_values(fr: &Frame<'_>, fields: &Fields, name: &str) -> Vec<String> {
     if name == "frame.number" {
         return vec![fr.number.to_string()];
     }
@@ -99,7 +131,7 @@ pub fn field_values(fr: &Frame<'_>, fields: &crate::dissect::Fields, name: &str)
 #[must_use]
 pub fn field_layer_values(
     fr: &Frame<'_>,
-    fields: &crate::dissect::Fields,
+    fields: &Fields,
     name: &str,
     layer: usize,
 ) -> Vec<String> {
@@ -137,7 +169,7 @@ pub fn write_tsv_header(out: &mut impl std::io::Write) -> std::io::Result<()> {
     out.write_all(b"\n")
 }
 
-/// Dissects `fr` and writes its TSV row.
+/// Writes the TSV row of a frame already dissected into `fields`.
 ///
 /// # Errors
 ///
@@ -145,9 +177,8 @@ pub fn write_tsv_header(out: &mut impl std::io::Write) -> std::io::Result<()> {
 pub fn write_tsv_row(
     out: &mut impl std::io::Write,
     fr: &Frame<'_>,
-    compat: Compat,
+    fields: &Fields,
 ) -> std::io::Result<()> {
-    let fields = dissect_as(fr, compat);
     for (i, c) in COLUMNS.iter().enumerate() {
         if i > 0 {
             out.write_all(b"\t")?;
@@ -166,14 +197,23 @@ pub fn write_tsv_row(
     out.write_all(b"\n")
 }
 
-/// Renders frames as TSV: a header row of [`COLUMNS`], then one row per frame.
+/// Renders frames (in file order) as TSV with tshark's default preferences: a header row of
+/// [`COLUMNS`], then one row per frame.
 #[must_use]
 pub fn to_tsv(frames: &[Frame<'_>], compat: Compat) -> String {
+    to_tsv_with(frames, compat, Prefs::default())
+}
+
+/// [`to_tsv`] with the sequence analysis preferences given.
+#[must_use]
+pub fn to_tsv_with(frames: &[Frame<'_>], compat: Compat, prefs: Prefs) -> String {
     let mut out = Vec::new();
+    let mut flows = Flows::new(prefs, Limits::default());
     // Writing to a Vec cannot fail.
     let _ = write_tsv_header(&mut out);
     for fr in frames {
-        let _ = write_tsv_row(&mut out, fr, compat);
+        let fields = flows.dissect(fr, compat);
+        let _ = write_tsv_row(&mut out, fr, &fields);
     }
     String::from_utf8_lossy(&out).into_owned()
 }

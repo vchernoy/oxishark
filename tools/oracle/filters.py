@@ -26,7 +26,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
-from fields import TSHARK_OPTS_STAGE0
+from fields import TSHARK_OPTS_FLOWS
 from tshark_table import our_env, version
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -72,6 +72,13 @@ TYPES = {
     "icmpv6.code": "u",
     "tcp.srcport": "u",
     "tcp.dstport": "u",
+    "tcp.stream": "u",
+    "tcp.seq": "u",
+    "tcp.ack": "u",
+    "tcp.nxtseq": "u",
+    "tcp.analysis.acks_frame": "u",
+    "tcp.analysis.duplicate_ack_num": "u",
+    "tcp.analysis.bytes_in_flight": "u",
     "tcp.seq_raw": "u",
     "tcp.ack_raw": "u",
     "tcp.hdr_len": "u",
@@ -241,6 +248,34 @@ FIXED = [
     "tcp.flags.reset == 1",
     "tcp.flags.push == 1",
     "tcp.flags.ack",
+    "tcp.stream == 0",
+    "tcp.stream == 3 and tcp.len > 0",
+    "tcp.stream in {1, 5, 9}",
+    "tcp.stream > tcp.srcport",
+    "tcp.seq == 1",
+    "tcp.seq > 1000",
+    "tcp.ack == 1 and tcp.flags.ack == 1",
+    "tcp.nxtseq > 1",
+    "tcp.nxtseq == tcp.seq",
+    "tcp.analysis.flags",
+    "tcp.analysis.retransmission",
+    "tcp.analysis.fast_retransmission",
+    "tcp.analysis.spurious_retransmission",
+    "tcp.analysis.out_of_order",
+    "tcp.analysis.lost_segment",
+    "tcp.analysis.ack_lost_segment",
+    "tcp.analysis.duplicate_ack",
+    "tcp.analysis.duplicate_ack_num >= 3",
+    "tcp.analysis.window_update",
+    "tcp.analysis.window_full",
+    "tcp.analysis.zero_window",
+    "tcp.analysis.zero_window_probe",
+    "tcp.analysis.keep_alive",
+    "tcp.analysis.keep_alive_ack",
+    "tcp.analysis.reused_ports",
+    "tcp.analysis.acks_frame",
+    "tcp.analysis.bytes_in_flight > 1000",
+    "tcp.analysis.flags and not tcp.analysis.retransmission",
     "tcp.seq_raw == 0",
     "tcp.seq_raw > 1000000000",
     "tcp.ack_raw > 0",
@@ -409,7 +444,7 @@ def tshark(data, expr):
         "tshark",
         "-r",
         "-",
-        *TSHARK_OPTS_STAGE0,
+        *TSHARK_OPTS_FLOWS,
         "-Y",
         expr,
         "-T",
@@ -422,7 +457,7 @@ def tshark(data, expr):
 
 
 def ours(path, expr):
-    cmd = [OURS, "-r", path, *TSHARK_OPTS_STAGE0, "-Y", expr, "-T", "fields", "-e", "frame.number"]
+    cmd = [OURS, "-r", path, *TSHARK_OPTS_FLOWS, "-Y", expr, "-T", "fields", "-e", "frame.number"]
     r = subprocess.run(cmd, capture_output=True, check=False, env=our_env())
     return r.returncode, r.stdout.split()
 
