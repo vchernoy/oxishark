@@ -612,6 +612,18 @@ or `ipv6.src#2`. The generated IPv6 `ip.version` is part of the IPv6 layer.
 For IPv4 inside IPv6, `-e ip.version` prints `6,4`, while `-e ip.version#1`
 prints `4,6`. The two families count their layers independently.
 
+## Ethernet bridge taps (#181)
+
+The synthetic GRE type 0x6558 and UDP/4789 cases in tools/oracle/bridges.py
+contribute an additional Ethernet address pair when 14 inner header bytes
+are available. A keyed GRE header moves that boundary by four bytes.
+Both Ethernet pairs count the full original frame length. With VXLAN
+the inner header starts eight bytes into the UDP payload. Both directions
+of port 4789 worked on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10. Port
+8472 contributed the additional pair only on the latter two releases.
+Port 4790 did not match this layout. This implementation stops after
+the bridged Ethernet header and does not decode its payload.
+
 ## Linux cooked link headers
 
 Run `tshark -r corpus/synthetic/sll2.pcap -T fields -e frame.cap_len -e sll.pkttype -e sll.hatype -e sll.ifindex -e sll.etype -e sll.halen -e sll.src.eth`.
