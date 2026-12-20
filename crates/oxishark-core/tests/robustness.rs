@@ -355,3 +355,70 @@ fn http_is_guessed_on_free_ports_but_not_on_claimed_ones() {
     let f = dissect(&frame(text.clone(), text.len() as u32));
     assert_eq!(f.get("http.request.method"), None);
 }
+
+const RAW_LINKTYPES: [u32; 5] = [101, 228, 229, 12, 14];
+
+fn raw_frame(linktype: u32, data: Vec<u8>, orig: u32) -> Frame {
+    Frame {
+        linktype,
+        ..frame(data, orig)
+    }
+}
+
+#[test]
+fn raw_ip_prefixes_mutations_and_noise_are_safe() {
+    let mut rng = Rng(0x5eed_1234_abcd_0001);
+    // The same packets without the 14-byte Ethernet header.
+    let bases: Vec<Vec<u8>> = [sample_tcp(), sample_v6(), sample_icmp_error(), sample_dns()]
+        .into_iter()
+        .map(|p| p[14..].to_vec())
+        .collect();
+    for lt in RAW_LINKTYPES {
+        for base in &bases {
+            for n in 0..=base.len() {
+                let _ = dissect(&raw_frame(lt, base[..n].to_vec(), base.len() as u32));
+                let _ = dissect(&raw_frame(lt, base[..n].to_vec(), 65535));
+            }
+            for _ in 0..20_000 {
+                let mut d = base.clone();
+                for _ in 0..=(rng.next() % 4) {
+                    let i = (rng.next() as usize) % d.len();
+                    d[i] = rng.next() as u8;
+                }
+                d.truncate((rng.next() as usize) % (d.len() + 1));
+                let _ = dissect(&raw_frame(lt, d, rng.next() as u32));
+            }
+        }
+        for _ in 0..20_000 {
+            let len = (rng.next() % 100) as usize;
+            let d: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
+            let _ = dissect(&raw_frame(lt, d, rng.next() as u32));
+        }
+    }
+}
+
+#[test]
+fn raw_ip_picks_the_dissector_by_linktype_and_version() {
+    let v4 = sample_tcp()[14..].to_vec();
+    let v6 = sample_v6()[14..].to_vec();
+    let n = |lt: u32, d: &[u8]| dissect(&raw_frame(lt, d.to_vec(), d.len() as u32));
+    for lt in [101, 12, 14] {
+        assert_eq!(n(lt, &v4).get("ip.src"), Some("10.0.0.1"));
+        assert_eq!(n(lt, &v6).get("ipv6.hlim"), Some("64"));
+        // Fewer than 8 captured bytes and unknown versions give no IP fields at all.
+        assert_eq!(n(lt, &v4[..7]).get("ip.version"), None);
+        let mut odd = v4.clone();
+        odd[0] = 0x55;
+        assert_eq!(n(lt, &odd).get("ip.version"), None);
+        assert_eq!(n(lt, &[]).get("frame.cap_len"), Some("0"));
+    }
+    // 228 and 229 always use their own dissector.
+    let mut odd = v4.clone();
+    odd[0] = 0x55;
+    assert_eq!(n(228, &odd).get("ip.version"), Some("5"));
+    assert_eq!(n(228, &v4[..1]).get("ip.hdr_len"), Some("20"));
+    assert_eq!(n(228, &v6).get_all("ip.version").count(), 1);
+    assert_eq!(n(229, &v4).get("ipv6.version"), Some("4"));
+    assert_eq!(n(229, &v4).get("ip.src"), None);
+    assert_eq!(n(229, &[]).get("ip.version"), None);
+}
