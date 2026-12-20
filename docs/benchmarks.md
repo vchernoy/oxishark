@@ -2,7 +2,9 @@
 
 Reproduce: `make bench` (speed, generated files), `make bench-mem` (peak memory), `make bench-mawi` (real MAWI
 traffic, speed and memory). Not run in CI (noisy, slow); there is a manual `Benchmark (manual)` workflow for MAWI
-with a cache of the downloaded file.
+with a cache of the downloaded file. The deterministic regression check (`make perf-check`, nightly `Performance
+check` workflow) is described in [Regular performance check](#regular-performance-check); profiles are in
+[profiling.md](profiling.md).
 
 ## Method
 
@@ -284,3 +286,42 @@ dissection (dissecting only the fields the filter reads), which is not done; it 
 
 - Speed (about 300k frames/s, about 125 MB/s) is limited mostly by dissection and building strings per field
   (`field_values` returns a `Vec<String>` per cell); no profiling under perf was done.
+
+## Regular performance check
+
+Issue #42. Wall time on a shared CI runner moves by 10-30% from one run to the next (see the min-max columns above),
+so a threshold on it either misses real regressions or cries wolf. `tools/bench/regress.py` therefore gates on
+counts that do not depend on the load of the machine:
+
+| metric | source | threshold | what it catches |
+|---|---|---:|---|
+| `ir` | instructions executed, valgrind callgrind | 2% | CPU cost: extra work per frame |
+| `alloc_blocks`, `alloc_bytes` | valgrind dhat, totals | 2% | extra clones, `to_vec`, `format!` on the hot path |
+| `heap_peak_bytes` | dhat, at the maximum | 5% | memory held longer or growing with the input |
+| `wasm_mem_after_open`, `wasm_index_bytes` | wasm linear memory after `new Session(bytes)` in Node | 5% | wasm memory |
+
+The same binary on the same input gives the same numbers (two runs differ by one instruction in 10^9), so no repeats
+are needed and 2-5% is a real change, not noise. A change smaller than a fixed absolute amount (1 M instructions, 500
+blocks, 50 KB) is ignored. Wall time, CPU time, peak RSS and the CPU-time ratio against tshark (`info_*` in the JSON)
+are recorded for the log and never fail the check: the ratio to tshark is stable enough to read (0.14 on the
+standard file) but depends on the tshark version the runner has, so it cannot be a gate. Instruction counts do not
+see cache misses and I/O; the manual MAWI benchmark above stays the measure of absolute speed.
+
+Workloads are the three captures of [profiling.md](profiling.md) (20,000 frames each, generated and deterministic)
+plus the wasm open. Run it with `make perf-check` (needs valgrind; `make perf-check BASE=old.json` also compares).
+
+The `Performance check` workflow (`.github/workflows/perf.yml`):
+
+- **nightly (03:17 UTC) on `main`**: measures, compares with `latest.json` on the `perf-data` branch, writes the
+  result to `history/<date>-<sha>.json` there (the stored history; a long-term chart can read it) and uploads it as an
+  artifact (90 days). On a regression it files an issue labelled `performance` with the table and the run link, unless
+  one is open already. `latest.json` moves only when there is no regression, so a slow drift cannot be absorbed night
+  after night.
+- **dispatch with `base_ref`**: builds that ref and the selected one in the same job and compares them. Use it on a
+  branch before merging, or to find which commit caused a nightly regression (bisect by hand with the base).
+- **dispatch with `reset_baseline`**: accepts the current numbers (an intended change).
+- If the environment (valgrind, rustc, libc) or the workload size differs from the baseline's, the numbers are not
+  compared and the run only records a new baseline.
+
+Checked with an artificial regression (an extra `format!` per value in `field_values`): `fields13` instructions
++9.5%, allocations +7.7%, `flows_tcp_analysis` instructions +3.1% — all reported as `REGRESSION`, exit code 1.

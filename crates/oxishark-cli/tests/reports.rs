@@ -40,3 +40,18 @@ fn reports_follow_the_profile_and_registry() {
         );
     }
 }
+
+#[test]
+fn type_widths_follow_the_report_family() {
+    for (version, width) in [
+        ("4.0", "8 bytes"),
+        ("4.2", "64bits"),
+        ("4.4", "64 bits"),
+        ("4.6", "64 bits"),
+    ] {
+        let rows = report(version, &["-G", "ftypes"]);
+        assert_eq!(rows, report(version, &["-Gftypes"]));
+        assert_eq!(rows.lines().count(), 46);
+        assert!(rows.contains(&format!("FT_UINT64\tUnsigned integer ({width})\n")));
+    }
+}

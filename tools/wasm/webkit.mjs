@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "./serve.mjs";
+import { checkMobile } from "./mobile.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const { webkit } = createRequire(import.meta.url)("playwright");
@@ -126,6 +127,7 @@ const base = `http://127.0.0.1:${server.address().port}/`;
 const browser = await webkit.launch();
 const profile = mkdtempSync(join(tmpdir(), "oxishark-webkit-"));
 try {
+  await checkMobile(browser, base);
   const probe = await browser.newContext(); // does this WebKit give an ephemeral context OPFS at all?
   const pp = await probe.newPage();
   await pp.goto(base);

@@ -1,0 +1,168 @@
+name: Performance check
+
+# Deterministic regression check (tools/bench/regress.py): instruction counts (callgrind) and
+# allocation counts (dhat) on fixed generated captures, plus the wasm memory after opening one.
+# These do not depend on the load of the shared runner, so the thresholds are tight and no
+# repeat runs are needed. See docs/benchmarks.md, section "Regular performance check".
+#
+# nightly:   measure main, compare with the stored baseline on the `perf-data` branch, file an
+#            issue on a regression, store the result in the history.
+# dispatch:  with `base_ref`, build that ref and this one in the same job and compare them (use it
+#            to check a branch before merging); without it, the same as nightly. `reset_baseline`
+#            accepts the current numbers as the new baseline.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "Compare this ref (branch, tag or SHA) with the selected ref in one job; no history is written"
+        default: ""
+      reset_baseline:
+        description: "Accept the current numbers as the new baseline (nightly mode only)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf
+  cancel-in-progress: false
+
+env:
+  WASM_BINDGEN_VERSION: "0.2.130"
+
+jobs:
+  perf:
+    name: instruction and allocation counts
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write # the perf-data branch
+      issues: write # the regression issue
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        id: bindgen
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-${{ env.WASM_BINDGEN_VERSION }}
+      - if: steps.bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version =$WASM_BINDGEN_VERSION --locked
+      - run: sudo apt-get update && sudo apt-get install -y valgrind
+
+      - name: Build and measure this ref
+        run: |
+          cargo build --release --locked
+          cargo build --locked -p oxishark-wasm --target wasm32-unknown-unknown --release
+          wasm-bindgen --target nodejs --no-typescript --out-dir wasm-node-pkg \
+            target/wasm32-unknown-unknown/release/oxishark_wasm.wasm
+          python3 tools/bench/regress.py measure --out new.json --wasm-pkg wasm-node-pkg
+
+      - name: Build and measure the base ref (dispatch with base_ref)
+        if: inputs.base_ref != ''
+        run: |
+          git worktree add ../base-src "${{ inputs.base_ref }}"
+          cd ../base-src
+          cargo build --release --locked
+          cargo build --locked -p oxishark-wasm --target wasm32-unknown-unknown --release
+          wasm-bindgen --target nodejs --no-typescript --out-dir wasm-node-pkg \
+            target/wasm32-unknown-unknown/release/oxishark_wasm.wasm
+          # the generators and the script of THIS ref measure both, so the workloads are identical
+          python3 "$GITHUB_WORKSPACE/tools/bench/regress.py" measure --out "$GITHUB_WORKSPACE/base.json" \
+            --binary target/release/oxishark --wasm-pkg wasm-node-pkg
+
+      - name: Compare the two refs
+        if: inputs.base_ref != ''
+        run: python3 tools/bench/regress.py compare base.json new.json --md report.md | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Fetch the stored baseline
+        if: inputs.base_ref == ''
+        run: |
+          if git ls-remote --exit-code --heads origin perf-data >/dev/null; then
+            git fetch origin perf-data
+            git show origin/perf-data:latest.json > base.json || rm -f base.json
+          fi
+
+      - name: Compare with the baseline
+        id: cmp
+        if: inputs.base_ref == ''
+        run: |
+          set +e
+          if [ -f base.json ] && [ "${{ inputs.reset_baseline }}" != "true" ]; then
+            python3 tools/bench/regress.py compare base.json new.json --md report.md | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          else
+            echo "No baseline (or reset requested): recording this run as the baseline." | tee report.md
+            echo "status=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: File an issue on a regression
+        if: inputs.base_ref == '' && steps.cmp.outputs.status == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Performance regression on main ($(git rev-parse --short HEAD))"
+          open=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&labels=performance&per_page=100" \
+            --jq '[.[] | select(.title | startswith("Performance regression on main"))] | length')
+          if [ "$open" != "0" ]; then
+            echo "An open regression issue exists already; not filing another."
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/labels" -f name=performance -f color=d93f0b >/dev/null 2>&1 || true
+          {
+            echo "The nightly performance check found a regression against the stored baseline."
+            echo
+            cat report.md
+            echo
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "Reproduce locally: \`make perf-check\` (needs valgrind). To find the commit, run the"
+            echo "\`Performance check\` workflow with \`base_ref\` set to a known good commit. If the change"
+            echo "is intended, run it with \`reset_baseline\`."
+            echo
+            echo "---"
+            echo "_Generated by [Claude Code](https://claude.ai/code)_"
+          } > issue.md
+          gh api "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -F body=@issue.md -f 'labels[]=performance'
+
+      - name: Store the result (perf-data branch)
+        if: inputs.base_ref == '' && github.ref == 'refs/heads/main'
+        run: |
+          status="${{ steps.cmp.outputs.status }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          src=$(git rev-parse --short HEAD)
+          cp new.json /tmp/new.json
+          if git ls-remote --exit-code --heads origin perf-data >/dev/null; then
+            git checkout -f -B perf-data origin/perf-data
+          else
+            git checkout --orphan perf-data && git rm -rf . >/dev/null
+          fi
+          mkdir -p history
+          cp /tmp/new.json "history/$(date -u +%F)-$src.json"
+          # the baseline moves only when there is no regression, so that a slow drift cannot be
+          # absorbed night after night; `reset_baseline` accepts a regression on purpose
+          if [ "$status" != "1" ] || [ "${{ inputs.reset_baseline }}" = "true" ]; then
+            cp /tmp/new.json latest.json
+          fi
+          git add -A history latest.json
+          git commit -m "perf: $(date -u +%F) $src" || true
+          git push origin perf-data
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf-results
+          path: |
+            new.json
+            base.json
+            report.md
+          retention-days: 90

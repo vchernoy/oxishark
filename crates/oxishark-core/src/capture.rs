@@ -112,8 +112,16 @@ enum Step {
 
 enum State {
     Start,
-    Pcap { r: Rd, nanos: bool, linktype: u32 },
-    Pcapng { r: Rd, ifaces: Vec<Iface> },
+    Pcap {
+        r: Rd,
+        nanos: bool,
+        linktype: u32,
+        snaplen: u32,
+    },
+    Pcapng {
+        r: Rd,
+        ifaces: Vec<Iface>,
+    },
     Done,
 }
 
@@ -196,12 +204,16 @@ impl Decoder {
             r,
             nanos,
             linktype: linktype & 0x0fff_ffff,
+            snaplen: r.u32(input, 16).unwrap_or_default(),
         };
         Ok(Step::Skip(self.eat(24)))
     }
 
     fn pcap_record(&mut self, input: &[u8], eof: bool) -> Step {
-        let State::Pcap { r, nanos, linktype } = self.state else {
+        let State::Pcap {
+            r, nanos, linktype, ..
+        } = self.state
+        else {
             return Step::End;
         };
         if input.is_empty() {
@@ -649,6 +661,21 @@ impl<R: Read> CaptureReader<R> {
             }
         }
         Ok(r)
+    }
+
+    /// Classic pcap link type, snapshot length and nanosecond precision flag. Call before reading frames.
+    /// Empty sources and pcapng have no global pcap header.
+    #[must_use]
+    pub fn pcap_header(&self) -> Option<(u32, u32, bool)> {
+        match self.p.dec.state {
+            State::Pcap {
+                linktype,
+                snaplen,
+                nanos,
+                ..
+            } => Some((linktype, snaplen, nanos)),
+            _ => None,
+        }
     }
 
     /// True if the source had no bytes at all.

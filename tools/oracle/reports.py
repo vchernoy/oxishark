@@ -28,7 +28,8 @@ def check():
         or (r.startswith(b"P\t") and r.split(b"\t")[2] in parents)
     ]
     protocols = [r for r in report(["tshark", "-G", "protocols"]) if r.split(b"\t")[2] in parents]
-    for name, want in [("fields", expected), ("protocols", protocols)]:
+    types = report(["tshark", "-G", "ftypes"])
+    for name, want in [("fields", expected), ("protocols", protocols), ("ftypes", types)]:
         got = report([CLI, "-G", name])
         if got != want:
             for index, (a, b) in enumerate(zip(got, want, strict=False)):
@@ -39,7 +40,7 @@ def check():
     missing.parent.mkdir(parents=True, exist_ok=True)
     missing.write_bytes(b"".join(n + b"\n" for n in sorted(fields - names)))
     print(
-        f"tshark {tshark_table.version()}: {len(parents)} protocols, "
+        f"tshark {tshark_table.version()}: {len(types)} types, {len(parents)} protocols, "
         f"{len(supported)}/{len(fields)} fields "
         f"({len(supported) / len(fields):.3%}), missing names in {missing}"
     )

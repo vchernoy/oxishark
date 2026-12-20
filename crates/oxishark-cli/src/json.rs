@@ -49,7 +49,7 @@ pub(crate) fn packet(
     compat: Compat,
     selectors: &[Selector<'_>],
     printed: bool,
-) {
+) -> Result<(), std::process::ExitCode> {
     let ek = opts.format.as_deref() == Some("ek");
     let typed = matches!(compat, Compat::V42 | Compat::V44);
     let day = date(fr.ts_sec, opts.index_offset.unwrap_or_default());
@@ -68,6 +68,17 @@ pub(crate) fn packet(
             out.extend(b"    \"_type\": \"doc\",\n");
         }
         out.extend(b"    \"_score\": null,\n    \"_source\": {\n      \"layers\": {");
+    }
+    if opts.format.as_deref() == Some("jsonraw") {
+        if crate::raw::layers(out, fr, fields, crate::reports::family(compat), printed).is_none() {
+            eprintln!(
+                "oxishark: unsupported raw layer layout at frame {}",
+                fr.number
+            );
+            return Err(std::process::ExitCode::from(2));
+        }
+        out.extend(b"\n      }\n    }\n  }");
+        return Ok(());
     }
     let mut any = false;
     for (name, values) in selected(fr, fields, selectors).flatten() {
@@ -113,6 +124,7 @@ pub(crate) fn packet(
         }
         out.extend(b"}\n    }\n  }");
     }
+    Ok(())
 }
 
 #[test]

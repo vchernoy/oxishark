@@ -16,6 +16,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { patchWorker } from "./patch-worker.mjs";
 import { serve } from "./serve.mjs";
+import { checkMobile } from "./mobile.mjs";
 import { checkExports, download } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
 import { checkDetails } from "./details.mjs";
@@ -112,7 +113,7 @@ async function checkFilters(page, c, tsv) {
 
 async function checkColors(page) {
   const first = page.locator("#rows .r").first();
-  assert.equal(await first.locator(".c").first().getAttribute("data-protocol"), "TCP");
+  assert.equal(await first.getAttribute("data-protocol"), "TCP");
   assert.equal(await page.locator("#rows .HTTP").count(), 2);
   for (const colorScheme of ["dark", "light"]) {
     await page.emulateMedia({ colorScheme });
@@ -622,6 +623,7 @@ try {
     await page.close();
   }
   if (!examples) await checkPrivacy(browser, server);
+  if (examples) await checkMobile(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkStorage(browser, `http://127.0.0.1:${server.address().port}/`, join(root, "web/examples/varied.pcap"));
 } finally {
   await browser.close();
