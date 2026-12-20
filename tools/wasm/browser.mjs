@@ -176,7 +176,7 @@ async function checkBig(page, file, copies) {
   if (Math.max(...gaps) > 2000) fail(`[big] main thread stalled for ${Math.max(...gaps).toFixed(0)} ms`);
 }
 
-const SPOOL_DIR = "oxishark-spool"; // web/worker.js
+const SPOOL_DIR = "oxishark-spool"; // web/store.js
 
 /** Files in the page's OPFS spool directory: [{name, size}]. */
 const opfsFiles = (page) => page.evaluate(async (dirName) => {
@@ -184,17 +184,39 @@ const opfsFiles = (page) => page.evaluate(async (dirName) => {
   let dir;
   try { dir = await root.getDirectoryHandle(dirName); } catch { return []; }
   const out = [];
-  for await (const [name, h] of dir.entries()) out.push({ name, size: (await h.getFile()).size });
+  for await (const [name, h] of dir.entries()) {
+    try { out.push({ name, size: (await h.getFile()).size }); } catch { /* removed meanwhile */ }
+  }
   return out;
 }, SPOOL_DIR);
-const storageInfo = (page) => page.$eval("#storage", (e) => ({ mode: e.dataset.mode, index: Number(e.dataset.indexBytes), text: e.textContent }));
+const spools = async (page) => (await opfsFiles(page)).filter((f) => f.name.endsWith(".spool"));
+const manifests = async (page) => (await opfsFiles(page)).filter((f) => f.name.endsWith(".json"));
+const storageInfo = (page) => page.$eval("#storage", (e) => ({ mode: e.dataset.mode, index: Number(e.dataset.indexBytes), stored: e.dataset.stored === "true", text: e.textContent }));
 const openFile = async (page, file) => {
   await page.setInputFiles("#file", []); // picking the same file again fires no change event otherwise
   await page.evaluate(() => { document.getElementById("status").textContent = "reading..."; });
   await page.setInputFiles("#file", file);
-  await page.waitForFunction(() => /frames parsed|error/.test(document.getElementById("status").textContent), null, { timeout: 120000 });
+  await page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 120000 });
   await page.waitForFunction(() => document.querySelector("#rows .r .c")?.textContent !== "", null, { timeout: 10000 });
 };
+/** Opens the first stored capture of the list (the page restores it without a file). */
+const openStoredFirst = async (page, name = null) => {
+  const sel = name ? `#stored-list li:has-text("${name}") .open-stored` : "#stored-list .open-stored";
+  await page.evaluate(() => { document.getElementById("status").textContent = "restoring..."; });
+  await page.click(sel);
+  await page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 120000 });
+};
+const openStoredFirstBy = async (page, id) => {
+  await page.evaluate(() => { document.getElementById("status").textContent = "restoring..."; });
+  await page.click(`#stored-list li[data-id="${id}"] .open-stored`);
+  await page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 120000 });
+};
+/** A copy of `file` under another name (a stored capture is identified by name, size and date). */
+function copyAs(file, name) {
+  const path = join(mkdtempSync(join(tmpdir(), "oxishark-copy-")), name);
+  writeFileSync(path, readFileSync(file));
+  return path;
+}
 /** Waits until `fn` returns a truthy value (polling), for cleanups that finish a moment after the click. */
 async function until(fn, ms = 5000) {
   const end = Date.now() + ms;
@@ -203,6 +225,16 @@ async function until(fn, ms = 5000) {
     if (v || Date.now() > end) return v;
     await new Promise((r) => setTimeout(r, 50));
   }
+}
+
+/** A new tab of `ctx` whose worker script is prefixed with `patch` (a fresh script fetch each time). */
+async function patchedTab(ctx, patch, newTab) {
+  await ctx.unroute("**/worker.js").catch(() => {});
+  await ctx.route("**/worker.js", async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, body: `${patch}\n${await res.text()}`, headers: { ...res.headers(), "cache-control": "no-store" } });
+  });
+  return newTab(ctx);
 }
 
 /** The filters and rows of `file` as shown by `page` equal the CLI's (frames in the page = `want` of `tsv`). */
@@ -233,55 +265,146 @@ async function checkStorage(browser, base, file) {
     return page;
   };
 
-  // 1. Spooling: one file in OPFS with the captured bytes, a compact index, filters over spooled data.
+  // 1. Spooling: a spool file and its manifest in OPFS, a compact index, filters over spooled data.
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 700 } });
   const a = await newTab(ctx);
   await openFile(a, file);
   const st = await storageInfo(a);
-  const files = await opfsFiles(a);
+  const files = await spools(a);
   const captured = readFileSync(file).length;
   if (st.mode !== "opfs") fail(`[storage] mode ${st.mode}: ${st.text}`);
-  if (files.length !== 1 || files[0].size === 0 || files[0].size > captured) fail("[storage] expected one non-empty spool file no bigger than the capture", files);
+  // The spool has a 24-byte record header per frame where a pcap has 16: at most 8 bytes per frame more than the file.
+  if (files.length !== 1 || (await manifests(a)).length !== 1 || files[0].size === 0 || files[0].size > captured + 8 * frames) fail("[storage] expected one non-empty spool file (about the capture's size) and its manifest", await opfsFiles(a));
+  if (!st.stored) fail("[storage] a picked file is not kept for the next visit", st);
   if (st.index <= 0 || st.index > frames * 160) fail(`[storage] index ${st.index} bytes for ${frames} frames is not compact (at most 48 B per frame plus 96 B per TCP frame expected)`);
   console.log(`[storage] ${frames} frames: spool file ${files[0]?.size} B of ${captured} B, index ${st.index} B in Wasm (${(st.index / frames).toFixed(0)} B/frame)`);
   await sameAsCli(a, "storage/opfs", file, filters);
 
-  // 2. A second tab loads the page: it purges stale files, but a file held open by tab A stays and works.
-  await a.evaluate(async (dirName) => { // a stale file nobody holds open
+  // 2. A second tab loads the page: it purges unfinished files, but a capture held open by tab A stays and works.
+  await a.evaluate(async (dirName) => { // an interrupted copy nobody holds open, and a manifest without its spool
     const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(dirName);
-    const fh = await dir.getFileHandle("capture-stale.spool", { create: true });
-    const w = await fh.createWritable();
-    await w.write(new Uint8Array(1000));
-    await w.close();
+    for (const name of ["capture-stale.spool", "capture-orphan.json"]) {
+      const fh = await dir.getFileHandle(name, { create: true });
+      const w = await fh.createWritable();
+      await w.write(new Uint8Array(1000));
+      await w.close();
+    }
   }, SPOOL_DIR);
-  if ((await opfsFiles(a)).length !== 2) fail("[storage] could not plant a stale file");
+  if ((await opfsFiles(a)).length !== 4) fail("[storage] could not plant the stale files");
   const b = await newTab(ctx);
-  await until(async () => (await opfsFiles(b)).length === 1);
+  await until(async () => (await opfsFiles(b)).length === 2);
   const left = await opfsFiles(b);
-  if (left.length !== 1 || left[0].name === "capture-stale.spool") fail("[storage] page load did not purge exactly the stale file", left);
-  else console.log("[storage] page load removed the stale file and left the file tab A holds open");
+  if (left.length !== 2 || left.some((f) => /stale|orphan/.test(f.name))) fail("[storage] page load did not purge exactly the unfinished files", left);
+  else console.log("[storage] page load removed the unfinished files and left the capture tab A holds open");
   await setFilter(a, "udp", cliMatches(file, "udp").length);
   await setFilter(a, "", frames);
+  // The same file in tab B: A holds the stored copy (locked), so B keeps its own next to it.
   await openFile(b, file);
-  if ((await opfsFiles(b)).length !== 2) fail("[storage] two tabs should hold two spool files", await opfsFiles(b));
-  await b.click("#close"); // a tab that closes its capture leaves nothing behind
-  if (!(await until(async () => (await opfsFiles(a)).length === 1))) fail("[storage] tab B's close left its file", await opfsFiles(a));
+  if ((await spools(b)).length !== 2) fail("[storage] two tabs should hold two spool files", await opfsFiles(b));
+  // Tab B can neither forget nor open the capture A holds open (the browser's lock on the file); its own copy it can.
+  const aId = await a.$eval("#storage", (e) => e.dataset.storedId);
+  const bId = await b.$eval("#storage", (e) => e.dataset.storedId);
+  await b.click("#close");
+  await until(async () => (await b.$$("#stored-list li")).length === 2);
+  await b.click(`#stored-list li[data-id="${aId}"] .forget-stored`);
+  await until(async () => /another tab/.test(await b.textContent("#status")));
+  if (!/another tab/.test(await b.textContent("#status")) || (await spools(a)).length !== 2) fail("[storage] tab B did not refuse to forget a capture that tab A holds open", { status: await b.textContent("#status"), files: (await opfsFiles(b)).map((f) => f.name) });
+  else console.log("[storage] another tab cannot forget a capture that is open here (the browser's file lock)");
+  await b.evaluate(() => { document.getElementById("status").textContent = "restoring..."; });
+  await b.click(`#stored-list li[data-id="${aId}"] .open-stored`);
+  await b.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 30000 });
+  const lockMsg = await b.textContent("#status");
+  if (!/error.*another tab/.test(lockMsg)) fail("[storage] opening a capture another tab holds did not explain the lock", lockMsg);
+  else console.log(`[storage] opening a capture held by another tab: "${lockMsg}"`);
+  await openStoredFirstBy(b, bId);
+  await b.click("#forget"); // B's own copy
+  if (!(await until(async () => (await spools(a)).length === 1))) fail("[storage] tab B's forget left its copy", await opfsFiles(a));
+  if (!(await until(async () => (await manifests(a)).length === 1))) fail("[storage] the manifest of the forgotten copy stays", await opfsFiles(a));
   await b.close();
 
-  // 3. Opening another file replaces the spool file; closing deletes it and resets the page.
-  const before = (await opfsFiles(a)).map((f) => f.name);
-  await openFile(a, file);
-  const after = await until(async () => { const f = await opfsFiles(a); return f.length === 1 ? f : null; });
-  if (!after || before.includes(after[0].name)) fail("[storage] reopening did not replace the spool file", after);
-  await sameAsCli(a, "storage/reopened", file, [filters[0]]);
+  // 3. Closing keeps the stored copy; it reopens from the list (also after a reload) without the file, same rows.
   await a.click("#close");
+  await until(async () => (await a.$$("#stored-list li")).length === 1);
+  if ((await spools(a)).length !== 1 || !/stays/.test(await a.textContent("#status"))) fail("[storage] close should keep the stored copy", await a.textContent("#status"));
+  await a.reload();
+  await a.waitForSelector("#stored-list .open-stored");
+  const t0 = Date.now();
+  await openStoredFirst(a);
+  await a.waitForFunction(() => document.querySelector("#rows .r .c")?.textContent !== "", null, { timeout: 10000 });
+  const restoreMs = Date.now() - t0;
+  const restoredStatus = await a.textContent("#status");
+  if (!/restored from browser storage/.test(restoredStatus) || (await totalRows(a)) !== frames) fail("[storage] restoring did not give the capture back", restoredStatus);
+  await sameAsCli(a, "storage/restored", file, [...filters, "tcp.stream == 1"]);
+  await checkTable(a, { name: "restored" }, tsv);
+  console.log(`[storage] reopened from the stored copy after a reload without the file: ${restoredStatus} (${restoreMs} ms)`);
+  // Picking the same file again replaces its stored copy: still one.
+  await openFile(a, file);
+  const replaced = await until(async () => ((await spools(a)).length === 1 && (await manifests(a)).length === 1) || null);
+  if (!replaced) fail("[storage] opening the same file again should replace its stored copy", await opfsFiles(a));
+  // Forget deletes the copy and resets the page.
+  await a.click("#forget");
   const gone = await until(async () => (await opfsFiles(a)).length === 0);
   const filterOff = await a.$eval("#filter", (e) => e.disabled);
   const closedStatus = await a.textContent("#status");
-  if (!gone || !filterOff || !/Closed/.test(closedStatus) || (await totalRows(a)) !== 0) fail("[storage] close did not delete the file and reset the page", { gone, filterOff, closedStatus });
-  else console.log("[storage] close button deleted the spool file and reset the table");
+  if (!gone || !filterOff || !/deleted/.test(closedStatus) || (await totalRows(a)) !== 0 || (await a.$$("#stored-list li")).length !== 0) fail("[storage] forget did not delete the copy and reset the page", { gone, filterOff, closedStatus });
+  else console.log("[storage] forget deleted the stored copy and reset the table");
+  // Not keeping: the box unticked leaves nothing behind; a built-in example is never kept.
+  await a.uncheck("#keep");
+  await openFile(a, file);
+  const unkept = await storageInfo(a);
+  if (unkept.stored || (await manifests(a)).length !== 0 || !/not kept/.test(unkept.text)) fail("[storage] a file opened with the box unticked was kept", unkept);
+  await a.click("#close");
+  if (!(await until(async () => (await opfsFiles(a)).length === 0))) fail("[storage] close left an unkept capture", await opfsFiles(a));
+  await a.check("#keep");
+  await a.click('button[data-example="small.pcap"]');
+  await a.waitForFunction(() => /frames parsed|error/.test(document.getElementById("status").textContent), null, { timeout: 30000 });
+  if ((await storageInfo(a)).stored || (await manifests(a)).length !== 0) fail("[storage] an example was kept");
+  await a.click("#close");
+  await until(async () => (await opfsFiles(a)).length === 0);
   await openFile(a, file); // the page works again after a close
-  if ((await totalRows(a)) !== frames || (await opfsFiles(a)).length !== 1) fail("[storage] cannot reopen after close");
+  if ((await totalRows(a)) !== frames || (await spools(a)).length !== 1) fail("[storage] cannot reopen after close");
+  await a.click("#forget");
+  await until(async () => (await opfsFiles(a)).length === 0);
+
+  // 3b. Quota: with too little free room the oldest stored captures that nobody has open are evicted.
+  const copies = ["old-a.pcap", "old-b.pcap", "new-c.pcap"].map((n) => copyAs(file, n));
+  for (const c of copies.slice(0, 2)) {
+    await openFile(a, c);
+    await a.click("#close");
+    await until(async () => (await a.$$("#stored-list li")).length >= 1);
+  }
+  if ((await spools(a)).length !== 2) fail("[storage] expected two stored captures before the quota test", await opfsFiles(a));
+  // The page of tab Q reports a quota that fits two copies, not three.
+  const limited = `const q = ${Math.round(captured * 2.4)}; navigator.storage.estimate = async () => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("${SPOOL_DIR}", { create: true });
+    let usage = 0;
+    for await (const [, h] of dir.entries()) usage += (await h.getFile()).size;
+    return { quota: q, usage };
+  };`;
+  await a.close();
+  const q = await patchedTab(ctx, limited, newTab);
+  await openFile(q, copies[2]);
+  await until(async () => (await q.$$eval("#stored-list li span", (e) => e.some((x) => /new-c/.test(x.textContent)))));
+  const names = (await q.$$eval("#stored-list li span", (e) => e.map((x) => x.textContent))).join("|");
+  if ((await spools(q)).length !== 2 || /old-a/.test(names) || !/old-b/.test(names) || !/new-c/.test(names)) fail("[storage] the quota did not evict exactly the oldest capture", names);
+  else console.log(`[storage] quota: the oldest stored capture was evicted to make room (${names.replace(/saved [^|]*/g, "").slice(0, 120)})`);
+  await q.click("#close");
+  for (const n of ["old-b", "new-c"]) await q.click(`#stored-list li:has-text("${n}") .forget-stored`);
+  if (!(await until(async () => (await opfsFiles(q)).length === 0))) fail("[storage] could not forget the stored captures", await opfsFiles(q));
+  // A write refused midway (the browser's real quota) evicts what nobody has open and retries once.
+  await openFile(q, copies[0]);
+  await q.click("#close");
+  await q.close();
+  const once = "let thrown = false; const w = FileSystemSyncAccessHandle.prototype.write; FileSystemSyncAccessHandle.prototype.write = function (...a) { if (!thrown) { thrown = true; throw new DOMException('quota', 'QuotaExceededError'); } return w.apply(this, a); };";
+  const r = await patchedTab(ctx, once, newTab);
+  await openFile(r, copies[1]);
+  await until(async () => (await r.$$eval("#stored-list li span", (e) => e.some((x) => /old-b/.test(x.textContent)))));
+  const rs = await storageInfo(r);
+  const rNames = (await r.$$eval("#stored-list li span", (e) => e.map((x) => x.textContent))).join("|");
+  if (rs.mode !== "opfs" || !rs.stored || /old-a/.test(rNames)) fail("[storage] a refused write did not evict and retry", { rs, rNames });
+  else console.log("[storage] a write refused for quota evicted an unused stored capture and the retry kept the new one in OPFS");
+  await r.click("#forget");
+  await until(async () => (await opfsFiles(r)).length === 0);
   await ctx.close();
 
   // 4. Fallbacks to memory: no OPFS at all, and a quota failure while spooling. Same results, a clear message.

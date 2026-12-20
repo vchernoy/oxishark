@@ -218,9 +218,9 @@ impl Table {
             error: p.error,
         };
         match self.spec.proto {
-            Proto::Ip => f.4.ip.iter().filter(|p| p.src.is_v4()).map(plain).collect(),
+            Proto::Ip => f.5.ip.iter().filter(|p| p.src.is_v4()).map(plain).collect(),
             Proto::Ipv6 => {
-                f.4.ip
+                f.5.ip
                     .iter()
                     .filter(|p| !p.src.is_v4())
                     .map(plain)
@@ -251,7 +251,7 @@ impl Table {
                 }]
             }
             Proto::Udp => {
-                f.4.udp
+                f.5.udp
                     .iter()
                     .map(|u| Hit {
                         src: u.src,

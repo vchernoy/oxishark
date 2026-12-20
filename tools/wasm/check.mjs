@@ -39,6 +39,34 @@ function stream(bytes, chunk) {
   return { tsv, error: null, warning: info.warning, frames: info.total, columns: info.columns };
 }
 
+// What the page does to reopen a stored capture: spool the file (as the worker does), then index the
+// spooled stream again in `chunk`-byte pieces, without the original file; rows are read back from the stream.
+function restored(bytes, chunk) {
+  const first = Session.spooled();
+  const parts = [];
+  try {
+    first.push(bytes);
+    first.finish();
+  } catch (e) {
+    first.free();
+    return { error: String(e) };
+  }
+  parts.push(first.take_spool());
+  const stored = Buffer.concat(parts);
+  const warning = JSON.parse(first.info()).warning;
+  first.free();
+  const s = Session.spooled();
+  for (let off = 0; off < stored.length; off += chunk) s.restore(stored.subarray(off, off + chunk));
+  s.finish_restore(warning ?? undefined);
+  const info = JSON.parse(s.info());
+  const all = Uint32Array.from({ length: info.total }, (_, i) => i);
+  const spans = s.locate(all);
+  const blob = Buffer.concat(Array.from({ length: spans.length / 2 }, (_, k) => stored.subarray(spans[2 * k], spans[2 * k] + spans[2 * k + 1])));
+  const tsv = JSON.parse(s.rows_bytes(all, blob)).map((r) => r.join("\t") + "\n").join("");
+  s.free();
+  return { tsv, warning: info.warning, frames: info.total, error: null };
+}
+
 const header = JSON.parse(parse_capture(readFileSync(join(root, "corpus/synthetic/tcp_http.pcap")))).columns.join("\t") + "\n";
 // The CLI's table for `bytes` (written to a file: `table` reads files): null if it rejects them.
 const tmp = mkdtempSync(join(tmpdir(), "oxishark-check-"));
@@ -76,6 +104,13 @@ for (const input of inputs) {
       if (s.error || header + s.tsv !== want.text || s.warning !== want.warning || s.frames !== res.rows.length) {
         bad += 1;
         console.log(`FAIL ${f}: Session with ${chunk}-byte chunks differs from the CLI (error ${s.error}, warning ${s.warning} vs ${want.warning})`);
+      }
+    }
+    for (const chunk of [1, 4096, 1 << 20].filter((c) => c > 1 || bytes.length <= 100000)) {
+      const r = restored(bytes, chunk);
+      if (r.error || header + r.tsv !== want.text || r.warning !== want.warning || r.frames !== res.rows.length) {
+        bad += 1;
+        console.log(`FAIL ${f}: a stored capture restored in ${chunk}-byte chunks differs from the CLI (error ${r.error})`);
       }
     }
     // Cut anywhere: same rows and warning as the CLI on the same cut file (small files only).

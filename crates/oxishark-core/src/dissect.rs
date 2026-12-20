@@ -110,6 +110,8 @@ pub struct Fields(
     pub(crate) Option<Box<TcpSeg>>,
     /// Addresses of the innermost IP header seen.
     pub(crate) Option<(Addr, Addr)>,
+    /// SSDP ports when HTTP hands the datagram to HTTP/2 (see #96).
+    pub(crate) Option<(u16, u16)>,
     /// What tshark's statistics taps would see in this frame.
     pub(crate) Taps,
 );
@@ -152,7 +154,7 @@ impl Fields {
     /// The TCP segment found in this frame, if any.
     /// An empty list for a dissection of a piece of a payload (the reassembly's).
     pub(crate) fn scratch(compat: Compat) -> Self {
-        Self(Vec::new(), compat, None, None, Taps::default())
+        Self(Vec::new(), compat, None, None, None, Taps::default())
     }
     pub(crate) fn segment(&self) -> Option<&TcpSeg> {
         self.2.as_deref()
@@ -163,7 +165,7 @@ impl Fields {
     /// The IP header just dissected reached its tap.
     fn tap_ip(&mut self, error: bool) {
         if let Some((src, dst)) = self.3 {
-            self.4.ip.push(TapIp { src, dst, error });
+            self.5.ip.push(TapIp { src, dst, error });
         }
     }
     #[allow(clippy::needless_pass_by_value)] // callers pass plain integers
@@ -274,7 +276,7 @@ pub fn dissect(frame: &Frame<'_>) -> Fields {
 /// Dissects one frame like the given tshark release does.
 #[must_use]
 pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
-    let mut f = Fields(Vec::new(), compat, None, None, Taps::default());
+    let mut f = Fields(Vec::new(), compat, None, None, None, Taps::default());
     f.set("frame.len", frame.orig_len);
     f.set("frame.cap_len", frame.data.len());
     f.set(
@@ -802,7 +804,7 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
     let Some((src, dst)) = ports else { return };
     if length.is_some() && be16(d, 6).is_some() {
         if let Some((a, b)) = f.3 {
-            f.4.udp.push(TapUdp {
+            f.5.udp.push(TapUdp {
                 src: a,
                 dst: b,
                 sport: src,
@@ -839,6 +841,10 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
     }
     for (port, is_dst) in order {
         match port {
+            1900 if payload.starts_with(b"PRI * HTTP/2.0\r\n") => {
+                f.4 = Some((src, dst));
+                return;
+            }
             1900 => return crate::http::dissect(payload, true, cut, f), // SSDP is HTTP over UDP
             53 | 5353 | 5355 => {
                 return crate::dns::dissect(payload, [src, dst].contains(&5353), f);

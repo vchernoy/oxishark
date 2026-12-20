@@ -50,6 +50,38 @@ struct Meta {
 
 const NO_NOTE: u32 = u32::MAX;
 
+/// Bytes of the record header the spooled stream puts before the captured bytes of each frame:
+/// `ts_sec` (u64), `ts_nsec`, `orig_len`, `linktype`, `len` (u32 each), all little endian. The
+/// header makes the stream self-describing, so a stored capture can be indexed again without the
+/// original file ([`Session::restore`]).
+const SPOOL_HDR: usize = 24;
+/// The spooled stream format, kept in the manifest of a stored capture (`web/store.js`).
+const SPOOL_FORMAT: u32 = 1;
+/// A record longer than this is taken as a corrupt stream (a captured frame is far shorter).
+const MAX_RECORD: usize = 1 << 28;
+
+/// The record header of `fr`.
+fn spool_header(fr: &Frame<'_>) -> [u8; SPOOL_HDR] {
+    let mut h = [0u8; SPOOL_HDR];
+    let (a, rest) = h.split_at_mut(8);
+    a.copy_from_slice(&fr.ts_sec.to_le_bytes());
+    for (chunk, v) in rest.chunks_exact_mut(4).zip([
+        fr.ts_nsec,
+        fr.orig_len,
+        fr.linktype,
+        u32::try_from(fr.data.len()).unwrap_or(u32::MAX),
+    ]) {
+        chunk.copy_from_slice(&v.to_le_bytes());
+    }
+    h
+}
+
+/// The little-endian u32 at `at`.
+fn le32(b: &[u8], at: usize) -> Option<u32> {
+    let end = at.checked_add(4)?;
+    Some(u32::from_le_bytes(b.get(at..end)?.try_into().ok()?))
+}
+
 /// The frames of a capture: metadata per frame, bytes in a few big segments.
 #[derive(Default)]
 struct Store {
@@ -73,6 +105,7 @@ struct Spool {
 impl Store {
     fn add(&mut self, fr: &Frame<'_>, note: Option<Annotation>) {
         if let Some(sp) = self.spool.as_mut() {
+            sp.pending.extend_from_slice(&spool_header(fr));
             let off = sp.taken + sp.pending.len() as u64;
             sp.pending.extend_from_slice(fr.data);
             self.push_meta(fr, off, note);
@@ -91,6 +124,12 @@ impl Store {
             s.extend_from_slice(fr.data);
         }
         self.push_meta(fr, (seg as u64) << 32 | start as u64, note);
+    }
+
+    /// Indexes a frame whose bytes are already in the spooled stream at `off` (restoring a stored
+    /// capture): nothing is queued for the page.
+    fn add_stored(&mut self, fr: &Frame<'_>, off: u64, note: Option<Annotation>) {
+        self.push_meta(fr, off, note);
     }
 
     fn push_meta(&mut self, fr: &Frame<'_>, off: u64, note: Option<Annotation>) {
@@ -172,6 +211,10 @@ pub struct Session {
     filter: Option<Filter>,
     /// Conversation state while frames come in (see `Store::notes`).
     flows: Flows,
+    /// Restoring a stored capture: the bytes of the unfinished record and the stream offset of
+    /// its first byte.
+    restore_buf: Vec<u8>,
+    restore_pos: u64,
 }
 
 impl Session {
@@ -187,7 +230,69 @@ impl Session {
             warning: None,
             filter: None,
             flows: Flows::new(Prefs::default(), Limits::default()),
+            restore_buf: Vec::new(),
+            restore_pos: 0,
         }
+    }
+
+    /// Indexes the records of a spooled stream that arrive in chunks, exactly as parsing the
+    /// original file would have (same dissection, same conversation state).
+    fn restore_chunk(&mut self, chunk: &[u8]) -> Result<(), String> {
+        let mut buf = std::mem::take(&mut self.restore_buf);
+        buf.extend_from_slice(chunk);
+        let mut at = 0usize;
+        let result = loop {
+            let Some(rest) = buf.get(at..) else {
+                break Ok(());
+            };
+            let (Some(sec_lo), Some(sec_hi), Some(nsec), Some(orig), Some(link), Some(len)) = (
+                le32(rest, 0),
+                le32(rest, 4),
+                le32(rest, 8),
+                le32(rest, 12),
+                le32(rest, 16),
+                le32(rest, 20),
+            ) else {
+                break Ok(());
+            };
+            let len = len as usize;
+            if len > MAX_RECORD {
+                break Err("the stored capture is corrupt (record too long)".to_owned());
+            }
+            let Some(data) = rest.get(SPOOL_HDR..SPOOL_HDR + len) else {
+                break Ok(());
+            };
+            let fr = Frame {
+                number: self.store.len() as u64 + 1,
+                ts_sec: u64::from(sec_hi) << 32 | u64::from(sec_lo),
+                ts_nsec: nsec,
+                orig_len: orig,
+                linktype: link,
+                data,
+            };
+            let fields = dissect_as(&fr, Compat::default());
+            let note = self.flows.annotate(&fr, &fields);
+            self.store
+                .add_stored(&fr, self.restore_pos + at as u64 + SPOOL_HDR as u64, note);
+            at += SPOOL_HDR + len;
+        };
+        buf.drain(..at.min(buf.len()));
+        self.restore_pos += at as u64;
+        self.restore_buf = buf;
+        result
+    }
+
+    /// The end of a restored stream.
+    fn finish_restore_inner(&mut self, warning: Option<String>) -> Result<(), String> {
+        if !self.restore_buf.is_empty() {
+            return Err("the stored capture is truncated".to_owned());
+        }
+        if let Some(sp) = self.store.spool.as_mut() {
+            sp.taken = self.restore_pos;
+        }
+        self.parser = None;
+        self.warning = warning;
+        Ok(())
     }
 
     /// Moves the frames the parser has complete into the store.
@@ -436,7 +541,7 @@ impl Session {
     /// Like [`Session::streaming`], but the captured bytes are not kept: after each
     /// [`Session::push`] (and [`Session::finish`]) the page takes them with
     /// [`Session::take_spool`] and stores them elsewhere (OPFS). Wasm memory then holds only the
-    /// index (about 40 bytes per frame). Scanning and rows need the bytes handed back:
+    /// index (about 48 bytes per frame). Scanning and rows need the bytes handed back:
     /// [`Session::plan`] + [`Session::scan_bytes`], [`Session::locate`] + [`Session::rows_bytes`].
     #[must_use]
     pub fn spooled() -> Session {
@@ -444,6 +549,40 @@ impl Session {
             spool: Some(Spool::default()),
             ..Store::default()
         })
+    }
+
+    /// The oxishark version of this build (the manifest of a stored capture records it).
+    #[must_use]
+    pub fn version() -> String {
+        env!("CARGO_PKG_VERSION").to_owned()
+    }
+
+    /// The format of the spooled stream ([`Session::take_spool`]); a stored capture of another
+    /// format cannot be restored.
+    #[must_use]
+    pub fn spool_format() -> u32 {
+        SPOOL_FORMAT
+    }
+
+    /// Spooled mode: indexes the next chunk of a stored spooled stream (what
+    /// [`Session::take_spool`] produced earlier, in order) instead of parsing a capture file. The
+    /// result equals the session that spooled it. Call [`Session::finish_restore`] at the end.
+    ///
+    /// # Errors
+    ///
+    /// A message when the stream is corrupt.
+    pub fn restore(&mut self, chunk: &[u8]) -> Result<(), String> {
+        self.restore_chunk(chunk)
+    }
+
+    /// Ends [`Session::restore`]; `warning` is the one the capture reader gave when it was
+    /// first parsed.
+    ///
+    /// # Errors
+    ///
+    /// A message when the stream ended inside a record.
+    pub fn finish_restore(&mut self, warning: Option<String>) -> Result<(), String> {
+        self.finish_restore_inner(warning)
     }
 
     /// Feeds the next chunk of the file, in order.
@@ -730,6 +869,64 @@ mod tests {
                 assert_eq!(hits, w.scan_range(0, usize::MAX), "{text}");
             }
         }
+    }
+
+    #[test]
+    fn restored_session_equals_the_original() {
+        // UDP and TCP frames (the TCP ones carry conversation fields), a cut record at the end.
+        let mut f = capture();
+        let body = f.get(24..).unwrap().to_vec();
+        for _ in 0..10 {
+            f.extend(&body);
+        }
+        let tcp = tcp_capture();
+        for _ in 0..5 {
+            f.extend(tcp.get(24..).unwrap());
+        }
+        f.extend([1, 2, 3]);
+        let mut orig = Session::spooled();
+        orig.push(&f).unwrap();
+        orig.finish().unwrap();
+        let stream = orig.take_spool();
+        let all: Vec<u32> = (0..orig.frames()).collect();
+        let pairs = orig.locate_all(&all);
+        let want_rows = {
+            let mut blob = Vec::new();
+            for p in pairs.chunks(2) {
+                let (off, len) = (from_js(p[0]) as usize, from_js(p[1]) as usize);
+                blob.extend(&stream[off..off + len]);
+            }
+            orig.rows_from_blob(&all, &blob)
+        };
+        for piece in [1, 5, 31, 100_000] {
+            let mut r = Session::spooled();
+            for c in stream.chunks(piece) {
+                r.restore(c).unwrap();
+            }
+            r.finish_restore(orig.warning.clone()).unwrap();
+            assert_eq!(r.info_json(), orig.info_json(), "piece {piece}");
+            assert_eq!(r.store.len(), orig.store.len());
+            for (a, b) in r.store.metas.iter().zip(&orig.store.metas) {
+                assert_eq!(
+                    (a.number, a.ts_sec, a.ts_nsec, a.orig_len),
+                    (b.number, b.ts_sec, b.ts_nsec, b.orig_len)
+                );
+                assert_eq!(
+                    (a.linktype, a.off, a.len, a.note),
+                    (b.linktype, b.off, b.len, b.note)
+                );
+            }
+            let mut blob = Vec::new();
+            for p in r.locate_all(&all).chunks(2) {
+                let (off, len) = (from_js(p[0]) as usize, from_js(p[1]) as usize);
+                blob.extend(&stream[off..off + len]);
+            }
+            assert_eq!(r.rows_from_blob(&all, &blob), want_rows, "piece {piece}");
+        }
+        // A stream cut inside a record is refused.
+        let mut r = Session::spooled();
+        r.restore(stream.get(..stream.len() - 1).unwrap()).unwrap();
+        assert!(r.finish_restore(None).is_err());
     }
 
     #[test]

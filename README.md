@@ -16,6 +16,17 @@ For every field we have declared supported, the oracle compares our value with i
 value. The goal is set as a number and checked automatically, so new dissectors can be
 handed to agents: "bring the divergences for protocol X down to zero".
 
+## Install the CLI
+
+With stable Rust and Cargo installed, build from source (no crates.io release yet).
+
+```bash
+git clone https://github.com/vchernoy/oxishark.git
+cd oxishark
+cargo install --locked --path crates/oxishark-cli
+oxishark table corpus/synthetic/tcp_http.pcap
+```
+
 ## Quick start
 
 ```bash

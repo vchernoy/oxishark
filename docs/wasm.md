@@ -10,7 +10,7 @@ the page contacts only its own server for static assets (`index.html`, `app.js`,
 ```
 crates/oxishark-wasm   cdylib: `Session` (push a capture in chunks, set a display filter, scan, fetch rows) and
                        parse_capture(bytes) -> JSON (whole table at once; used by check.mjs)
-web/                   index.html, app.js (virtual table, filter box), worker.js (reads the file, spools it to OPFS, scans with the filter, serves rows)
+web/                   index.html, app.js (virtual table, filter box, list of stored captures), worker.js (reads the file, spools it to OPFS, scans with the filter, serves rows), store.js (stored captures in OPFS: manifest, forget, purge, eviction)
 web/examples/          three built-in examples: small.pcap, varied.pcap, bad.pcap (in git)
 tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), measure.mjs (sizes and timings), serve.mjs (static server), stamp.py (deploy)
 ```
@@ -103,13 +103,16 @@ each complete frame depends on the storage mode, which the page shows under the 
 | scan / rows | the worker reads the bytes back from OPFS and hands them to Wasm, which dissects them again | dissect straight from the arena |
 | limit | storage quota, and 8 388 608 frames (`MAX_FRAMES`) | 3 GiB (`MAX_BYTES`, Wasm linear memory is 4 GiB) |
 
-**Spooling.** After each `push` the worker calls `Session.take_spool()` (the captured bytes of the frames parsed by
-that push, link-layer data only, no pcap headers) and writes them to the spool file through a synchronous access handle
-(`createSyncAccessHandle`, available in workers) at the next offset. The `Meta.off` of every frame is its offset in
-that stream, so frames are contiguous and in order. The file is `oxishark-spool/capture-<uuid>.spool` in the page's
-private OPFS; it is only readable by this origin and nothing is uploaded.
+**Spooling.** After each `push` the worker calls `Session.take_spool()` (for each frame parsed by that push a
+24-byte record header, then its captured bytes; no pcap headers) and writes them to the spool file through a
+synchronous access handle (`createSyncAccessHandle`, available in workers) at the next offset. The `Meta.off` of every
+frame is the offset of its bytes in that stream, so frames are contiguous and in order. The header (`ts_sec` u64,
+`ts_nsec`, `orig_len`, `linktype`, `len` u32, little endian) makes the stream self-describing: a stored capture can be
+indexed again without the original file (see "Stored captures"). The file is `oxishark-spool/capture-<uuid>.spool` in
+the page's private OPFS; it is only readable by this origin and nothing is uploaded. The record headers cost 24 bytes
+per frame, 8 more than a pcap record header, so the spool is a little larger than the capture for small frames.
 
-**Index.** `Meta` has 48 bytes per frame (it was 40 before the conversation fields of #31; 41.9 measured then, with the
+**Index.** (Wasm memory only; it is rebuilt from the spool when a stored capture is reopened.) `Meta` has 48 bytes per frame (it was 40 before the conversation fields of #31; 41.9 measured then, with the
 growth slack of the vector). It has no protocol summary: the table cells are produced by dissecting the frame again,
 exactly as in memory mode, so rows and filters are identical in both modes by construction (`browser.mjs` runs the same comparisons with `-Y` in both).
 The fields that depend on the conversation (`tcp.stream`, relative `tcp.seq`/`tcp.ack`, `tcp.analysis.*`) cannot be
@@ -128,12 +131,39 @@ index only makes that pass possible without the frame bytes in memory.
 the scan is cancelled between steps exactly as in memory mode. Rows for the table are fetched with
 `Session.locate(indices)` (one read per visible row) and `Session.rows_bytes`.
 
-**Cleanup.** The spool file is removed (1) when the "close and delete stored data" button is pressed, (2) when another
-capture is opened (the page asks the old worker to delete its file, waits up to 1.5 s, then terminates it; a new worker
-also deletes every unlocked file in the directory before creating its own), and (3) on every page load for files left by
-a closed tab or a crash. A file that another tab still holds open is locked by the browser (it cannot be deleted), so
-a second tab never removes the first one's capture. A tab killed without a clean close leaves its file until the
-next page load or open in any tab.
+**Stored captures (reopening without uploading, issue #34).** A capture opened from the file picker stays in OPFS after
+the tab is closed (the "keep for next visit" box, ticked by default; the built-in examples are never kept). It is two
+files in `oxishark-spool/`: `capture-<id>.spool` (the spooled stream above) and `capture-<id>.json`, the manifest
+(`format`, `oxishark` version, name, size and date of the picked file, frame count, spool size, reader warning, saved
+and last-opened times), which the worker writes last: a spool without a manifest is an interrupted copy, not a capture.
+The page lists the stored captures (`web/store.js`) with an "open" and a "forget" button each, and the open capture has
+"close" (keeps the copy) and "forget this capture" (closes and deletes it).
+
+- **Reopening** (`open-stored` in `worker.js`, `Session.restore` + `finish_restore`): the worker reads the spool in 4 MiB
+  slices and Wasm indexes the records again (dissection and the conversation state as when the file was first parsed),
+  so the result, rows and filters are identical to the first open (`check.mjs` compares every corpus file with the CLI
+  after a spool/restore round trip; `browser.mjs` does the same through the page). Only the spool is stored, not the
+  index: the index is derived data, so a new oxishark version (which may dissect differently) never reads a stale one
+  and no index version needs migrating. The manifest's `format` (also `Session.spool_format()`) covers the stream layout;
+  a capture of another format is listed as incompatible and can only be forgotten. The spool size is checked against
+  the manifest, and the frame count after indexing; a mismatch is reported with advice to forget and reopen the file.
+- **Quota.** Before copying a file the worker compares its size with `navigator.storage.estimate()`; if there is too
+  little room it evicts stored captures, least recently opened first, until the file fits (the open capture and any
+  capture another tab holds are never touched); if it still does not fit it falls back to memory as before. A write
+  refused with `QuotaExceededError` midway evicts every stored capture nobody has open and retries once before the
+  memory fallback. A copy that cannot be kept (the manifest write fails) is used for this visit and removed on close,
+  and the page says so. Picking the same file again (same name, size and modified time) replaces its stored copy.
+  There is no expiry: a stored capture stays until it is forgotten or evicted. The browser may still clear the origin's
+  storage on its own under pressure (best-effort storage; `navigator.storage.persist()` is not requested).
+- **Cleanup of unfinished files.** The page-load purge and every new open remove files that are not part of a finished
+  capture: a spool without a manifest, a manifest without a spool, unreadable manifests (left by a closed tab or a
+  crash). Finished captures are kept. Anything another tab holds open is locked by the browser (it cannot be deleted),
+  so a second tab never removes or forgets the first one's capture and cannot open it either: it reports "this capture
+  is open in another tab". An unkept capture (an example, the box unticked, a failed manifest write) is deleted when it
+  is closed or replaced; "forget" deletes the spool first and then the manifest, so a failed delete leaves a capture
+  that is still complete.
+- **Private windows.** Most browsers discard a private window's storage when it closes, so a stored capture does not
+  survive there; the page works as before and the list is empty on the next visit.
 
 **Fallback.** The memory mode is used, with the reason printed in the page, when `navigator.storage.getDirectory` or
 `createSyncAccessHandle` is missing (a `file://` page has an opaque origin and no OPFS: that is the standalone-file case
@@ -145,12 +175,6 @@ No fallback changes the CSP or adds a request: OPFS is local storage and the pag
 **Private windows.** A private (incognito) window reports a large quota, but Chromium caps what a page may write there:
 in headless Chromium's non-persistent context the first write past about 1 GiB fails with `QuotaExceededError`. The
 fallback handles it (a capture under 3 GiB falls back to memory mode; a larger one is refused with that explanation).
-
-**Not done: reopening without uploading.** Issue #34 also asks to keep the capture across visits. This build
-deliberately deletes everything on page load and on the next open (stale files must not pile up in the user's
-storage), so a revisit still needs the file again. Persisting it needs a stable file name, an index file with a format
-version and the oxishark version (the dissection can change between versions), an expiry and a visible list of stored
-captures; that is a separate piece of work.
 
 ### Measured (headless Chromium 1243, 4 cores shared with other jobs, so timings vary by about 1.5x between runs)
 
@@ -166,6 +190,19 @@ file.pcap [--memory]` with a persistent browser profile (the default non-persist
 | 8 M | 3.17 GiB | opfs | 17.4 s | 320 MiB | 1.36 GiB | 43.5 s |
 | 8 M | 3.17 GiB | memory | refused: over `MAX_BYTES` | | | |
 
+Reopening a stored capture (issue #34), `node tools/wasm/measure.mjs file.pcap --reopen`, same files, 4 cores shared with
+other jobs (these runs were noisier than the table above: the same scan took 25 - 56 s on `main` across runs, and a first
+open of the 4 M file took 45 s on `main` and 50 s here, so the record headers cost nothing measurable):
+
+| Frames | Open from the file (and save) | Reopen from the stored copy, after a page reload | Spool in OPFS | Index in Wasm | Scan `tcp.port == 443` after reopening |
+|---|---|---|---|---|---|
+| 4 M | 50.5 s | 26.9 s | 1.61 GiB (24 B per frame more than a pcap's 16: +32 MiB over `main`) | 192 MiB | 33.4 s (25.5 s before closing) |
+| 8 M | 76.9 s | 50.2 s | 3.23 GiB | 384 MiB | 59.8 s (95.4 s before closing, busy machine) |
+
+Reopening reads the spool (sequential, cached by the OS) and indexes it again, which is the dissection cost of a first open
+without the file read and the write to disk; peak memory of all browser processes was 1.73 GiB (4 M) and 2.45 GiB (8 M).
+Nothing has to be uploaded or picked again, and the rows and filters equal the first open's.
+
 Rows at the end of a 4 M or 8 M table (random access into the spool): 63 - 127 ms. In OPFS mode the whole browser
 (page, worker, Wasm, GPU) stays near 1 GiB however large the capture, instead of growing with it; the cost is the
 write to disk while parsing (about 1.2x to 2.3x the memory-mode open time here; raw `createSyncAccessHandle` writes
@@ -176,10 +213,12 @@ and `MAX_FRAMES = 8 388 608` (index and conversation fields at most 1.2 GB, with
 the vectors' growth copies); the measurements here were made at 41.9 bytes of index per frame at 1, 4 and 8 M, before the
 conversation fields were added (48 bytes, and 96 more for a TCP frame; not re-measured in a browser).
 
-`tools/wasm/browser.mjs` additionally checks (in Chromium): the mode is `opfs` for every example, one spool file whose
-size is at most the capture's, the index at most 80 bytes per frame, filters and rows over spooled data against
-`oxishark -Y`, the stale-file purge on page load, a second tab's file left alone, the file replaced on reopen and deleted
-by the close button, both memory fallbacks (no `getDirectory`; `QuotaExceededError` from `write`) with the same filter
+`tools/wasm/browser.mjs` additionally checks (in Chromium): the mode is `opfs` for every example, one spool file (at most
+8 bytes per frame larger than the capture) and its manifest, the index at most 160 bytes per frame, filters and rows over
+spooled data against `oxishark -Y`, the purge of unfinished files on page load, a second tab's capture left alone (it can
+neither forget nor open it), reopening a stored capture after a page reload without the file (rows and filters against
+`-Y`), the same file picked again replacing its copy, "forget", the unticked box and the examples leaving nothing behind,
+eviction of the oldest stored capture under a small reported quota and after a refused write, both memory fallbacks (no `getDirectory`; `QuotaExceededError` from `write`) with the same filter
 results, and a copy of `web/` stamped by `tools/wasm/stamp.py` (the deployment's `?v=<commit>` URLs) loading and spooling.
 
 ## Publishing on GitHub Pages

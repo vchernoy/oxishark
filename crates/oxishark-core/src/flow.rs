@@ -352,17 +352,34 @@ struct Conv {
 struct Key {
     a: (Addr, u16),
     b: (Addr, u16),
+    udp: bool,
 }
 
 impl Key {
     /// The key and which side (0 or 1) the source is.
     fn of(s: &TcpSeg) -> (Self, usize) {
-        let from = (s.src, s.sport);
-        let to = (s.dst, s.dport);
+        Self::endpoints((s.src, s.sport), (s.dst, s.dport), false)
+    }
+
+    fn endpoints(from: (Addr, u16), to: (Addr, u16), udp: bool) -> (Self, usize) {
         if from <= to {
-            (Self { a: from, b: to }, 0)
+            (
+                Self {
+                    a: from,
+                    b: to,
+                    udp,
+                },
+                0,
+            )
         } else {
-            (Self { a: to, b: from }, 1)
+            (
+                Self {
+                    a: to,
+                    b: from,
+                    udp,
+                },
+                1,
+            )
         }
     }
 }
@@ -718,6 +735,19 @@ impl Flows {
     /// Takes the next frame (in file order), already dissected into `f`, and returns what its
     /// conversation adds to it; `None` when the frame has no TCP segment with a conversation.
     pub fn annotate(&mut self, fr: &Frame<'_>, f: &Fields) -> Option<Annotation> {
+        // HTTP/2 on SSDP allocates TCP conversation data once per UDP conversation,
+        // without displaying tcp.stream. Share the table's eviction and numbering.
+        if let (Some((sport, dport)), Some((src, dst))) = (f.4, f.3) {
+            let (key, _) = Key::endpoints((src, sport), (dst, dport), true);
+            let conv = self.map.entry(key).or_insert_with(|| {
+                let stream = self.streams;
+                self.streams = stream.wrapping_add(1);
+                Conv::new(stream, f.compat())
+            });
+            conv.last_frame = u32::try_from(fr.number).unwrap_or(u32::MAX);
+            self.enforce_limits();
+            return None;
+        }
         let seg = f.segment()?;
         let payload = seg
             .payload_at
