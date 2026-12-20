@@ -57,8 +57,6 @@ processing the rest of the file.
 ## Speed: generated files
 
 | frames | MB | sink | tool | median, s | min-max, s | frames/s | MB/s | oxishark/tshark |
-=======
->>>>>>> ee63591 (docs/benchmarks.md: resolve leftover merge conflict markers (keep the post-streaming version))
 |---:|---:|---|---|---:|---|---:|---:|---:|
 | 10000 | 4.3 | /dev/null | tshark | 0.378 | 0.377-0.380 | 26,443 | 11.3 | |
 | 10000 | 4.3 | /dev/null | oxishark | 0.034 | 0.033-0.034 | 293,976 | 125.2 | 0.09 |
