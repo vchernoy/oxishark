@@ -535,8 +535,12 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   expressions use `!=` only together with a presence check.
 - **A bare field** (`dns.a`) is true if the frame has it; **a bare boolean sub-field** (`tcp.flags.syn`) exists on every
   TCP frame (`tcp.flags.syn == 1` tests the value); **a bare protocol** (`dns`) is true if the protocol was
-  dissected. We only see fields, so a protocol tshark dissected without producing a field (a cut ARP header, an empty
-  IPv6 frame, a continuation of an HTTP body) is absent for us: issue #43.
+  dissected. On 4.2.2, 4.4.19 and 4.6.10, varying captured payload lengths after Ethernet,
+  `-Y arp` starts matching at two bytes, `-Y ipv6` at zero. With next header 58,
+  `-Y icmpv6` matches a complete 40-byte IPv6 header without any ICMPv6 bytes. This also
+  holds after a complete destination options header containing a single PadN option
+  (8 and 16 bytes tested), but not after the same length of Pad1 bytes. Other extension
+  chains and fieldless HTTP continuations remain outside this rule (#43).
 - **DNS-like protocol names:** the fields are always `dns.*`, but the bare name depends on the UDP ports: 53 is `dns`,
   5353 `mdns`, 5355 `llmnr`; when a datagram has two known ports the lower one wins. `llmnr` has no
   `dns.flags.recdesired/authoritative/recavail`; `rcode`, `authoritative`, `recavail` exist only in responses
