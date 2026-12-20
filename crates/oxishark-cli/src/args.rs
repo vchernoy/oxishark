@@ -37,6 +37,8 @@ pub(crate) struct Options {
     pub(crate) input: Option<String>,
     /// `-T` value, validated against tshark's list of formats.
     pub(crate) format: Option<String>,
+    /// Fixed offset east of UTC in seconds for the JSON/EK index date only.
+    pub(crate) index_offset: Option<i32>,
     /// `-e` values in order.
     pub(crate) fields: Vec<String>,
     /// `-E header=y`.
@@ -70,6 +72,7 @@ impl Default for Options {
         Self {
             input: None,
             format: None,
+            index_offset: None,
             fields: Vec::new(),
             header: false,
             bom: false,
@@ -337,6 +340,23 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     known(name).then_some(FieldSpec { name, nth })
 }
 
+fn index_offset(text: &str) -> Result<i32, CliError> {
+    let invalid = || bad("--index-offset requires +HH:MM or -HH:MM, up to 23:59");
+    let [sign @ (b'+' | b'-'), h1, h2, b':', m1, m2] = *text.as_bytes() else {
+        return Err(invalid());
+    };
+    if ![h1, h2, m1, m2].iter().all(u8::is_ascii_digit) {
+        return Err(invalid());
+    }
+    let pair = |a: u8, b: u8| i32::from(a - b'0') * 10 + i32::from(b - b'0');
+    let (h, m) = (pair(h1, h2), pair(m1, m2));
+    if h >= 24 || m >= 60 {
+        return Err(invalid());
+    }
+    let seconds = h * 3600 + m * 60;
+    Ok(if sign == b'-' { -seconds } else { seconds })
+}
+
 /// Parses everything after the program name.
 ///
 /// # Errors
@@ -358,6 +378,13 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
         }
         if let Some(long) = a.strip_prefix("--") {
             match long {
+                "index-offset" => {
+                    opts.index_offset = Some(index_offset(
+                        it.next()
+                            .ok_or_else(|| bad("missing --index-offset value"))?,
+                    )?);
+                    continue;
+                }
                 "no-duplicate-keys" => {
                     // Selected JSON fields already have unique keys and array values.
                     unique_keys = true;
@@ -427,6 +454,9 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
 /// Cross-option validation, in the order tshark reports it.
 fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     let fmt = o.format.as_deref();
+    if o.index_offset.is_some() && !matches!(fmt, Some("json" | "ek")) {
+        return Err(bad("--index-offset requires -T json or -T ek"));
+    }
     let wants_fields = matches!(fmt, Some("fields" | "ek" | "json" | "pdml"));
     if !o.fields.is_empty() && !wants_fields {
         return Err(bad(

@@ -329,3 +329,35 @@ fn selected_json_and_bulk_records() {
     );
     assert_eq!(run(&["-r-", "-Tek", "-enosuch"], &cap).0, Some(1));
 }
+
+#[test]
+fn json_index_offset_crosses_midnight_without_shifting_timestamps() {
+    let cap = sample_pcap();
+    let tokyo = include_bytes!("../../../corpus/synthetic/tcp_http.pcap");
+    for fmt in ["-Tjson", "-Tek"] {
+        let args = ["-r-", fmt, "-eframe.time_epoch", "-c1"];
+        for (input, offset, utc, shifted) in [
+            (cap.as_slice(), "-03:30", "1970-01-01", "1969-12-31"),
+            (tokyo.as_slice(), "+09:00", "2023-11-14", "2023-11-15"),
+        ] {
+            let (status, base, _) = run(&args, input);
+            assert_eq!(status, Some(0));
+            assert!(base.contains(utc));
+            let mut local = args.to_vec();
+            local.extend(["--index-offset", offset]);
+            let (status, text, _) = run(&local, input);
+            assert_eq!(status, Some(0));
+            assert_eq!(text, base.replace(utc, shifted));
+        }
+    }
+    for invalid in ["+24:00", "-00:60", "09:00", "+a0:00", "+9:00", "🦀"] {
+        assert_eq!(
+            run(
+                &["-r-", "-Tek", "-eip.src", "--index-offset", invalid],
+                &cap
+            )
+            .0,
+            Some(1)
+        );
+    }
+}
