@@ -438,3 +438,27 @@ fn load_completion_scripts() {
         }
     }
 }
+
+#[test]
+fn repeated_layer_selectors_keep_the_last_position_across_frames() {
+    let (code, out, err) = run_as(
+        "4.6",
+        &[
+            "-r",
+            "-",
+            "-T",
+            "fields",
+            "-e",
+            "ip.ttl#1",
+            "-e",
+            "frame.number",
+            "-e",
+            "ip.ttl#2",
+            "-e",
+            "ip.ttl#1",
+        ],
+        &sample_pcap(),
+    );
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(out, "\t1\t\t64\n\t2\t\t64\n");
+}
