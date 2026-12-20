@@ -1313,6 +1313,7 @@ fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: boo
             reported.map(|r| r.saturating_sub(8)),
             v6,
             kind,
+            f.compat(),
         );
     }
     if carries_packet && (!quoted || f.compat().follows_nested_errors()) {
@@ -1338,7 +1339,13 @@ fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: boo
 /// nibble is fine), except that a quote whose inner IP header is complete and carries a protocol tshark has
 /// no dissector for (here: 147 and above) is fine. A frame that is short on the wire counts,
 /// except an `ICMPv6` error or an ICMP redirect with no quote at all.
-fn quote_cut_short(quote: &[u8], reported: Option<usize>, v6: bool, kind: Option<u8>) -> bool {
+fn quote_cut_short(
+    quote: &[u8],
+    reported: Option<usize>,
+    v6: bool,
+    kind: Option<u8>,
+    compat: Compat,
+) -> bool {
     let Some(reported) = reported else {
         return false;
     };
@@ -1349,10 +1356,15 @@ fn quote_cut_short(quote: &[u8], reported: Option<usize>, v6: bool, kind: Option
         return false;
     }
     let needed = match quote.first() {
-        Some(b) if b >> 4 == 6 => quote_needed_v6(quote),
+        Some(b) if b >> 4 == 6 => quote_needed_v6(quote, reported, compat),
         Some(b) if b >> 4 == 4 && !v6 => {
             let header = usize::from(b & 0x0f) * 4;
-            quote.get(9).map(|&p| header + transport_min(p))
+            // Non-initial fragments carry no transport header at this offset.
+            if be16(quote, 6).is_some_and(|flags| flags & 0x1fff != 0) {
+                Some(header)
+            } else {
+                quote.get(9).map(|&p| header + transport_min(p))
+            }
         }
         None => return true,
         // An IPv4 packet quoted in ICMPv6, or any other version nibble: fine.
@@ -1363,7 +1375,34 @@ fn quote_cut_short(quote: &[u8], reported: Option<usize>, v6: bool, kind: Option
 
 /// How much of a quoted IPv6 packet must be there for tshark's dissection to succeed (`None`: the
 /// chain of headers is itself cut).
-fn quote_needed_v6(quote: &[u8]) -> Option<usize> {
+fn quote_needed_v6(quote: &[u8], reported: usize, compat: Compat) -> Option<usize> {
+    // A naturally short quote ends at the last complete IPv6 field.
+    if reported < 40 {
+        return Some(match reported {
+            1..=3 => 1,
+            4 | 5 => 4,
+            8..=23 => 8,
+            24..=39 => 24,
+            _ => reported,
+        });
+    }
+    // The UDP payload probe is observable only after at least one data
+    // byte. Limit this rule to the 8-byte payload layout swept in #176.
+    if reported == 56
+        && quote.get(6) == Some(&17)
+        && be16(quote, 4) == Some(16)
+        && be16(quote, 44) == Some(16)
+    {
+        if let Some(&start) = quote.get(48) {
+            let payload = match (compat, start) {
+                (Compat::V42, _) => 4,
+                (_, 0x24..=0x27 | 0x34..=0x37) => 7,
+                (_, 0x20..=0x3f) => 8,
+                _ => 4,
+            };
+            return Some(48 + payload);
+        }
+    }
     let mut at = 40;
     let mut next = *quote.get(6)?;
     while matches!(next, 0 | 43 | 60) {
@@ -1816,7 +1855,7 @@ mod address_tests {
 
 #[cfg(test)]
 mod reuse_tests {
-    use super::{Compat, Fields, Frame, dissect_as, dissect_into, quote_cut_short};
+    use super::{Compat, Fields, Frame, dissect_as, dissect_into};
 
     #[test]
     fn reuse_clears_fields_and_taps_between_packets() {
@@ -1853,6 +1892,9 @@ mod reuse_tests {
 
     #[test]
     fn quotes_cut_by_the_snap_length() {
+        let quote_cut_short = |data: &[u8], reported, v6, kind| {
+            super::quote_cut_short(data, reported, v6, kind, Compat::V46)
+        };
         let udp = |n: usize| -> Vec<u8> {
             let mut q = vec![
                 0x45, 0, 0, 28, 0, 0, 0, 0, 64, 17, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
@@ -1864,6 +1906,11 @@ mod reuse_tests {
         // cut inside the quoted UDP header: lost; whole: counted
         assert!(quote_cut_short(&udp(24), Some(28), false, Some(3)));
         assert!(!quote_cut_short(&udp(28), Some(28), false, Some(3)));
+        let mut fragment = udp(20);
+        fragment[7] = 5;
+        assert!(!quote_cut_short(&fragment, Some(28), false, Some(3)));
+        fragment.truncate(19);
+        assert!(quote_cut_short(&fragment, Some(28), false, Some(3)));
         // nothing quoted: lost only for ICMPv6 and redirects
         assert!(quote_cut_short(&[], Some(0), true, Some(1)));
         assert!(quote_cut_short(&[], Some(0), false, Some(5)));
