@@ -15,7 +15,7 @@ name = "oxishark"
 path = "src/main.rs"
 
 [dependencies]
-oxishark-core.workspace = true
+oxishark-core = { workspace = true, features = ["compression"] }
 oxishark-filter.workspace = true
 
 [lints]

@@ -16,8 +16,10 @@ Cases where tshark versions differ run on both: oxishark imitates the version (C
 
 import concurrent.futures
 import glob
+import gzip
 import itertools
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -225,6 +227,49 @@ def truncated_files(src, tmp):
     return out
 
 
+def tshark_reads_zstd():
+    """True if `tshark -v` lists Zstandard support (the build decides, not the version)."""
+    out = subprocess.run(["tshark", "-v"], capture_output=True, text=True, check=False).stdout
+    return "zstd" in out.lower() or "zstandard" in out.lower()
+
+
+def compressed_files(tmp):
+    """Compressed copies of a few synthetic files (issue #55): gzip always, zstd when both the
+    `zstd` tool and tshark support it. Each is also written in two members/frames, cut short in
+    its second half, and with a flipped bit in its last checksum byte. tshark reads them by path."""
+    out = []
+    zstd_ok = shutil.which("zstd") is not None and tshark_reads_zstd()
+    for name in ("tcp_http.pcap", "edge_seed100.pcap", "rawip_mixed.pcapng"):
+        data = Path(f"{ROOT}/corpus/synthetic/{name}").read_bytes()
+        half = len(data) // 2
+        variants = {
+            "gz": gzip.compress(data, mtime=0),
+            "2.gz": gzip.compress(data[:half], mtime=0) + gzip.compress(data[half:], mtime=0),
+        }
+        if zstd_ok:
+
+            def zst(b):
+                return subprocess.run(
+                    ["zstd", "-q", "-c"], input=b, capture_output=True, check=True
+                ).stdout
+
+            variants["zst"] = zst(data)
+            variants["2.zst"] = zst(data[:half]) + zst(data[half:])
+        for ext in list(variants):
+            if not ext.startswith("2."):
+                continue
+            whole = variants[ext]
+            variants[f"cut.{ext}"] = whole[: len(whole) - max(len(whole) // 4, 9)]
+            flipped = bytearray(whole)
+            flipped[-2] ^= 0x10
+            variants[f"bad.{ext}"] = bytes(flipped)
+        for ext, b in variants.items():
+            p = f"{tmp}/{name}.{ext}"
+            Path(p).write_bytes(b)
+            out.append(p)
+    return out
+
+
 def main(subdir, minimum):
     if not os.path.exists(OURS):
         sys.exit("no binary: cargo build --release")
@@ -239,6 +284,7 @@ def main(subdir, minimum):
         jobs += [(os.path.basename(f), a, f, data, "out") for a in cases]
         bad = BAD_ARGS
         jobs += [(os.path.basename(f), a, f, data, "bad") for a in bad]
+    by_path = set()  # inputs tshark reads by path rather than through stdin
     with tempfile.TemporaryDirectory() as tmp:
         if subdir == "synthetic":
             # Corrupted and truncated inputs: compare exit code and stdout.
@@ -246,6 +292,13 @@ def main(subdir, minimum):
                 d = Path(p).read_bytes()
                 for a in (fields(F_BASIC), fields(F_BASIC) + ["-c", "1"]):
                     jobs.append((os.path.basename(p), a, p, d, "out"))
+            # Compressed captures: the same output as the uncompressed file, and tshark's exit
+            # codes on archives cut short or corrupt.
+            for p in compressed_files(tmp):
+                d = Path(p).read_bytes()
+                for a in (fields(F_BASIC), fields(F_WIDE) + ["-E", "header=y"]):
+                    jobs.append((os.path.basename(p), a, p, d, "out"))
+                by_path.add(p)
             junk = f"{tmp}/junk.bin"
             Path(junk).write_bytes(bytes(range(256)))
             jobs.append(("junk.bin", fields(["ip.src"]), junk, bytes(range(256)), "out"))
@@ -260,6 +313,8 @@ def main(subdir, minimum):
             ):  # tshark has no file even through stdin: call it by path
                 exp = run(["tshark", "-r", path, *args], b"")
                 got = run([OURS, "-r", path, *args], b"")
+            elif path in by_path:  # `tshark -r f.pcap.gz`, as users run it
+                exp = run(["tshark", "-r", path, *args], b"")
             return name, args, kind, exp, got
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as ex:

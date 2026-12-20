@@ -78,12 +78,48 @@ fn read_error(path: &str, e: &std::io::Error) -> String {
     }
 }
 
-/// Opens `path` as a capture. `Err` carries the message and the format-error flag.
-fn open_capture(path: &str) -> Result<CaptureReader<Box<dyn Read>>, (String, bool)> {
+/// A capture being read. A compressed capture cut short (its decompressor fails with
+/// `UnexpectedEof`) ends like a capture cut short in a record: the frames before the cut are kept
+/// and the end is a warning, not a read error.
+struct Reader {
+    inner: CaptureReader<Box<dyn Read>>,
+    cut_short: Option<String>,
+}
+
+impl Reader {
+    fn next_frame(&mut self) -> std::io::Result<Option<oxishark_core::Frame<'_>>> {
+        match self.inner.next_frame() {
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                self.cut_short = Some(e.to_string());
+                Ok(None)
+            }
+            r => r,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.inner.is_empty()
+    }
+
+    /// Why reading stopped early, once `next_frame` has returned `None`.
+    fn warning(&self) -> Option<&str> {
+        self.inner.warning().or(self.cut_short.as_deref())
+    }
+}
+
+/// Opens `path` as a capture. `Err` carries the message and the format-error flag. A gzip or zstd
+/// compressed capture is decompressed on the fly (recognised by its first bytes, not its name).
+fn open_capture(path: &str) -> Result<Reader, (String, bool)> {
     let src = open_input(path).map_err(|e| (e, false))?;
-    CaptureReader::new(src).map_err(|e| match e {
+    let (_, src) =
+        oxishark_core::compress::reader(src).map_err(|e| (read_error(path, &e), false))?;
+    let inner = CaptureReader::new(src).map_err(|e| match e {
         OpenError::Io(e) => (read_error(path, &e), false),
         OpenError::Format(e) => (e.to_string(), true),
+    })?;
+    Ok(Reader {
+        inner,
+        cut_short: None,
     })
 }
 
@@ -156,7 +192,7 @@ fn table(path: &str, prefs: oxishark_core::Prefs) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn cli_reader(path: &str) -> Result<CaptureReader<Box<dyn Read>>, ExitCode> {
+fn cli_reader(path: &str) -> Result<Reader, ExitCode> {
     match open_capture(path) {
         Ok(r) => Ok(r),
         Err((e, false)) => {

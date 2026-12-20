@@ -11,6 +11,14 @@ keywords = ["pcap", "network", "packet", "dissector"]
 categories = ["network-programming", "parser-implementations"]
 
 [dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
+# Pure-Rust zstd decoder. 0.8.2 and later need Rust 1.87; the workspace MSRV is 1.85.
+ruzstd = { version = "=0.8.1", default-features = false, features = ["std", "hash"], optional = true }
 
 [lints]
 workspace = true
+
+[features]
+# Transparent reading of gzip and zstd compressed captures (`compress` module). Off by default so
+# the WebAssembly build stays small; the command-line tool turns it on.
+compression = ["dep:flate2", "dep:ruzstd"]

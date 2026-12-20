@@ -4,6 +4,8 @@
 //! packet yields the fields that could be read before the data ran out, never a panic.
 
 pub mod capture;
+#[cfg(feature = "compression")]
+pub mod compress;
 pub mod dissect;
 mod dns;
 pub mod flow;
