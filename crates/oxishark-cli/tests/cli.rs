@@ -402,6 +402,12 @@ fn load_completion_scripts() {
             &["--norc", "-c"][..],
             r#"
             source <(oxishark --completions bash)
+            COMP_WORDS=(oxishark -E header =); COMP_CWORD=3
+            _oxishark && [[ ${COMPREPLY[*]} == "y n" ]] || exit 1
+            COMP_WORDS=(oxishark -E quote = s); COMP_CWORD=4
+            _oxishark && [[ ${COMPREPLY[*]} == s ]] || exit 1
+            COMP_WORDS=(oxishark -E occurrence=); COMP_CWORD=2
+            _oxishark && [[ ${COMPREPLY[*]} == "occurrence=f occurrence=l occurrence=a" ]] || exit 1
             COMP_WORDS=(oxishark -T fie); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[0]} == fields ]] || exit 1
             COMP_WORDS=(oxishark -G fty)
