@@ -313,6 +313,7 @@ pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
     let rem = frame.orig_len as usize;
     match frame.linktype {
         1 => ethernet(frame.data, rem, &mut f),
+        113 | 276 => cooked(frame.data, rem, frame.linktype == 276, &mut f),
         // DLT_RAW (12 and 14 on different BSDs) and LINKTYPE_RAW: the version nibble picks the
         // dissector, any other version (and an empty frame) gives no fields beyond `frame.*`.
         // tshark's raw dissector also ignores a frame with fewer than 8 captured bytes.
@@ -348,7 +349,7 @@ pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
 /// when the capture was truncated, may be less than `d.len()` never).
 fn ethernet(d: &[u8], rem: usize, f: &mut Fields) {
     // tshark emits no eth.* field at all for a header shorter than 14 bytes.
-    let (Some(dst), Some(src), Some(mut t)) = (slice(d, 0, 6), slice(d, 6, 6), be16(d, 12)) else {
+    let (Some(dst), Some(src), Some(t)) = (slice(d, 0, 6), slice(d, 6, 6), be16(d, 12)) else {
         return;
     };
     f.set("eth.dst", mac(dst));
@@ -357,7 +358,70 @@ fn ethernet(d: &[u8], rem: usize, f: &mut Fields) {
         return; // 802.3 length field: LLC, not handled
     }
     f.set("eth.type", format!("0x{t:04x}")); // outer type, as tshark reports it
-    let mut off = 14usize;
+    eth_payload(d, rem, t, 14, f);
+}
+
+/// Linux cooked capture. tshark reads packet type and hardware type before
+/// emitting either. SLL2 also reads the protocol and interface index up front.
+fn cooked(data: &[u8], rem: usize, v2: bool, f: &mut Fields) {
+    let (addr, len, protocol) = if v2 {
+        let (Some(kind), Some(index), Some(hardware), Some(packet)) =
+            (be16(data, 0), be32(data, 4), be16(data, 8), byte(data, 10))
+        else {
+            return;
+        };
+        if f.compat().dissects_like_42() && data.len() < 12 {
+            return;
+        }
+        cooked_protocol(kind, f);
+        f.set("sll.ifindex", index);
+        f.set("sll.hatype", hardware);
+        f.set("sll.pkttype", packet);
+        (12, byte(data, 11).map(u16::from), Some(kind))
+    } else {
+        let (Some(packet), Some(hardware)) = (be16(data, 0), be16(data, 2)) else {
+            return;
+        };
+        f.set("sll.pkttype", packet);
+        f.set("sll.hatype", hardware);
+        (6, be16(data, 4), be16(data, 14))
+    };
+    let Some(len) = len else { return };
+    f.set("sll.halen", len);
+    match len {
+        4 => {
+            if let Some(ip) = slice(data, addr, 4) {
+                f.set("sll.src.ipv4", ipv4_addr(ip));
+            }
+        }
+        6 => {
+            if let Some(eth) = slice(data, addr, 6) {
+                f.set("sll.src.eth", mac(eth));
+            }
+        }
+        _ => {}
+    }
+    let Some(kind) = protocol else { return };
+    if !v2 {
+        cooked_protocol(kind, f);
+    }
+    if kind > 0x0600 {
+        eth_payload(data, rem, kind, if v2 { 20 } else { 16 }, f);
+    }
+}
+
+fn cooked_protocol(kind: u16, f: &mut Fields) {
+    f.set(
+        if kind > 0x0600 {
+            "sll.etype"
+        } else {
+            "sll.ltype"
+        },
+        format!("0x{kind:04x}"),
+    );
+}
+
+fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields) {
     while matches!(t, 0x8100 | 0x88a8 | 0x9100) {
         let Some(inner) = be16(d, off + 2) else {
             return;
