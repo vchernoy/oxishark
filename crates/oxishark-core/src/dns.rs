@@ -359,15 +359,52 @@ pub(crate) fn dissect(d: &[u8], mdns: bool, f: &mut Fields) {
 }
 
 /// `DNS` over TCP: each message is preceded by its two byte length, and a segment may hold
-/// several (or a length that cuts one short: the rest is then read as the next message).
-pub(crate) fn dissect_tcp(d: &[u8], mdns: bool, f: &mut Fields) {
-    let mut pos = 0usize;
+/// several. The first `skip` bytes are the end of a message that began in an earlier segment of
+/// the same direction (they show nothing). A message whose length runs past the end of the
+/// segment is dissected as far as it goes. Returns the bytes of such a message that are still
+/// to come in the following segments (0 when the segment ends between messages or with a lone
+/// byte, which is dropped).
+pub(crate) fn dissect_tcp(d: &[u8], skip: usize, mdns: bool, f: &mut Fields) -> usize {
+    if skip >= d.len() {
+        return skip - d.len();
+    }
+    let mut pos = skip;
     while let Some(len) = be16(d, pos) {
         let start = pos + 2;
-        let end = (start + usize::from(len)).min(d.len());
-        if let Some(msg) = d.get(start..end) {
+        let end = start + usize::from(len);
+        if let Some(msg) = d.get(start..end.min(d.len())) {
             dissect(msg, mdns, f);
         }
-        pos = start + usize::from(len);
+        if end > d.len() {
+            return end - d.len();
+        }
+        pos = end;
     }
+    0
+}
+
+/// Dissects every complete length-prefixed message at the start of `d` (a message of length 0
+/// shows nothing) and returns where the unconsumed rest begins: an incomplete message, or a single
+/// byte that could be the start of a length.
+pub(crate) fn dissect_pdus(d: &[u8], mdns: bool, f: &mut Fields) -> usize {
+    let mut pos = 0usize;
+    while let Some(len) = be16(d, pos) {
+        let end = pos + 2 + usize::from(len);
+        let Some(msg) = d.get(pos + 2..end) else {
+            break;
+        };
+        dissect(msg, mdns, f);
+        pos = end;
+    }
+    pos
+}
+
+/// `d` starts with a message that was waiting for its end. If `d` completes it, dissects it and
+/// the whole messages after it and returns the length of the first message with its two byte
+/// length, and where the unconsumed rest begins.
+pub(crate) fn dissect_completed(d: &[u8], mdns: bool, f: &mut Fields) -> Option<(usize, usize)> {
+    let need = 2 + usize::from(be16(d, 0)?);
+    dissect(d.get(2..need)?, mdns, f);
+    let more = dissect_pdus(d.get(need..)?, mdns, f);
+    Some((need, need + more))
 }

@@ -51,6 +51,43 @@ The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 
 [Try a migration from tshark](docs/migration.md) and compare output, elapsed time and peak memory.
 
+### Hex dumps
+
+`oxishark -r input.pcap -Y dns -x` prints the captured bytes and ASCII
+of each matching frame. Use `--hexdump delimit` for ASCII between pipes,
+`--hexdump noascii` for hex only, or `-S "---"` to mark frame boundaries.
+With the 4.6 profile on classic pcap, `--hexdump time` adds a timestamp.
+Use `-t r` (relative, default), `-t e` (epoch), `-t d` (previous input frame)
+or `-t dd` (previous displayed frame). Other time formats remain unsupported.
+Only original frame bytes are available, including unredacted payloads.
+
+### Inspect raw offsets
+
+`oxishark -r corpus/synthetic/dns_basic.pcap -T jsonraw -j frame` includes
+the original bytes and protocol offsets. This initial subset requires
+complete untagged Ethernet frames in classic pcap with no padding, IP
+options, extension headers or fragments. It handles Ethernet/IPv4 ARP,
+UDP DNS, ICMP echo and header-only TCP. Other layouts may fail with
+exit code 2. Discard partial output on error. Full raw trees are pending.
+A layer filter does not redact the payload.
+
+### Save selected packets
+
+```sh
+oxishark -r input.pcap -Y 'udp' -w selected.pcapng
+oxishark -r input.pcap -F pcap -w - > selected.pcap
+```
+
+Writing currently requires classic pcap input. Use a new path or stdout
+(`-w -`). The default is pcapng. Choose `-F pcap` for microseconds or
+`-F nsecpcap` for nanoseconds. The CLI refuses existing paths and does
+not mix capture bytes with text or statistics. Discard partial files on
+error. Packet bytes include the original payload, even when filtered.
+
+Use `--capture-comment "lab run"` with pcapng output. Repeat it for
+multiple comments. Each nonempty comment can contain up to 65535 UTF-8
+bytes and will be visible to anyone who receives the capture.
+
 ## Shell completion
 
 With `oxishark` on your PATH, add the matching line to your shell startup file.

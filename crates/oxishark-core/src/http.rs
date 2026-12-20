@@ -557,7 +557,7 @@ pub(crate) enum Owner {
     Http2,
     /// A dissector this crate does not have: nothing is added.
     Other,
-    /// Port 9955 and a payload AllJoyn takes: like [`Owner::Other`], and the conversation stays
+    /// Port 9955 and a payload `AllJoyn` takes: like [`Owner::Other`], and the conversation stays
     /// with that dissector, so later segments are not HTTP either.
     Alljoyn,
 }
@@ -584,7 +584,7 @@ fn claimed(port: u16, dst: bool, compat: Compat) -> bool {
     }
 }
 
-/// The TCP port of AllJoyn (ARDP) that takes some payloads before HTTP can see them.
+/// The TCP port of `AllJoyn` (ARDP) that takes some payloads before HTTP can see them.
 const ALLJOYN_PORT: u16 = 9955;
 
 /// Whether the dissector of [`ALLJOYN_PORT`] takes a payload: found by trying every value of the

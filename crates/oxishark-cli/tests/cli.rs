@@ -404,6 +404,8 @@ fn load_completion_scripts() {
             source <(oxishark --completions bash)
             COMP_WORDS=(oxishark -T fie); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[0]} == fields ]] || exit 1
+            COMP_WORDS=(oxishark -G fty)
+            _oxishark && [[ ${COMPREPLY[0]} == ftypes ]] || exit 1
             COMP_WORDS=(oxishark -e tcp.srcp)
             _oxishark && [[ ${COMPREPLY[0]} == tcp.srcport ]] || exit 1
             COMP_WORDS=(oxishark -Y "ip.src == 1.2.3.4 and tc")
@@ -489,4 +491,65 @@ fn line_buffered_output_arrives_before_stdin_closes() {
     assert!(child.wait().unwrap().success());
     reader.join().unwrap();
     assert_eq!(lines, [Ok("1".to_owned()), Ok("2".to_owned())]);
+}
+
+#[test]
+fn raw_frame_json_rejects_unknown_spans_and_full_trees() {
+    let pcap = sample_pcap();
+    for args in [
+        &["-r", "-", "-T", "jsonraw"][..],
+        &["-r", "-", "-T", "jsonraw", "-j", "ip"],
+        &["-r", "-", "-T", "jsonraw", "-j", "frame"],
+    ] {
+        let (code, out, err) = run(args, &pcap);
+        assert_eq!(code, Some(2));
+        assert_eq!(out, "");
+        assert_ne!(err, "");
+    }
+}
+
+#[test]
+fn dump_selected_frames_with_separator() {
+    let (code, out, err) = run(
+        &[
+            "-r",
+            "-",
+            "-x",
+            "--hexdump",
+            "delimit",
+            "-S",
+            "end",
+            "-Y",
+            "frame.number == 2",
+        ],
+        &sample_pcap(),
+    );
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.starts_with("0000  aa bb cc 00 00 02"));
+    assert!(out.ends_with("|.....5....|\nend\n"));
+    assert_eq!(out.lines().count(), 4);
+}
+
+#[test]
+fn filtered_hex_time() {
+    for (mode, expected) in [
+        ("d", "1.000000"),
+        ("dd", ""),
+        ("r", "1.000000"),
+        ("e", "2.000000"),
+    ] {
+        let args = [
+            "-r-",
+            "--hexdump",
+            "time",
+            "-t",
+            mode,
+            "-Y",
+            "frame.number == 2",
+        ];
+        let (code, out, err) = run_as("4.6.10", &args, &sample_pcap());
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(out.lines().next(), Some(expected));
+        assert_eq!(run_as("4.4", &args, &sample_pcap()).0, Some(1));
+    }
 }

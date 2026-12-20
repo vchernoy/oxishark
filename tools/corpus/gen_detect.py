@@ -165,12 +165,10 @@ def generate(out_dir, seed):
             ["tcp_http"] * 5
             + ["tcp_late", "tcp_stop", "tcp_dns", "udp_dns", "udp_dns", "udp_http", "tcp_http_srv"]
         )
-        # Known differences stay out of the corpus (see docs/tshark-behaviour.md). DNS over TCP
-        # reassembles a message that continues in the next segment, also with TCP reassembly off:
-        # HTTP stays off the DNS ports and DNS over TCP carries whole messages only.
-        # UDP 9955 is read as DNS by tshark, a rule of its own that is not modelled.
+        # Known differences stay out of the corpus (see docs/tshark-behaviour.md); there are none
+        # left for TCP. UDP 9955 is read as DNS by tshark, a rule of its own that is not modelled.
         udp_avoid = {9955} if kind.startswith("udp") else set()
-        server = rnd.choice([53, 5353]) if kind == "tcp_dns" else port({53, 5353} | udp_avoid)
+        server = rnd.choice([53, 5353]) if kind == "tcp_dns" else port(udp_avoid)
         swap = rnd.random() < 0.3  # the server port is the lower one or the higher one
         cp, sp = (server, client) if swap else (client, server)
         if kind.startswith("tcp"):
@@ -241,7 +239,16 @@ def generate(out_dir, seed):
                 for _ in range(rnd.randrange(1, 4)):  # a segment can carry several messages
                     m = _dns_msg(rnd)
                     first += struct.pack(">H", len(m)) + m
+                if rnd.random() < 0.25:  # a length that announces more than the segment carries
+                    m = _dns_msg(rnd)
+                    first += struct.pack(">H", len(m) + rnd.randrange(1, 80)) + m
                 emit(seg(first))
+                off = len(first)
+                for _ in range(rnd.randrange(0, 3)):  # more segments: the rest, or new messages
+                    m = _dns_msg(rnd)
+                    more = rnd.choice([m, struct.pack(">H", len(m)) + m, _text(rnd, 20)])
+                    emit(seg(more, seq_off=off))
+                    off += len(more)
                 m = _dns_msg(rnd)
                 emit(seg(struct.pack(">H", len(m)) + m, to_server=False))
         elif kind == "udp_dns":
