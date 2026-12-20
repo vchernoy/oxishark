@@ -1374,7 +1374,14 @@ fn ipv4_layer<'a>(
     }
     ipv4_taps(d, rem, hl, quoted, total, f);
     if frag != Some(0) {
-        return None; // non-first fragment: no upper layer without reassembly
+        // Non-first fragment: no upper layer without reassembly, the rest is plain data.
+        if !quoted {
+            let end = total.map_or(d.len(), |t| (t as usize).min(rem).min(d.len()));
+            let cap = end.saturating_sub(hl);
+            let rep = total.map_or(0, |t| (t as usize).min(rem).saturating_sub(hl));
+            f.unclaimed(cap, rep);
+        }
+        return None;
     }
     let (Some(proto), Some(total)) = (proto, total) else {
         return None;
@@ -1394,7 +1401,12 @@ fn ipv4_layer<'a>(
     match proto {
         1 => icmp(payload, reported, quoted, f, false),
         4 | 41 => return Some((payload, reported?, proto == 41)),
-        47 => return gre(payload, reported?, f),
+        47 => {
+            if !quoted {
+                f.proto("gre");
+            }
+            return gre(payload, reported?, f);
+        }
         6 => tcp(
             payload,
             reported,
@@ -1403,9 +1415,58 @@ fn ipv4_layer<'a>(
             f,
         ),
         17 => udp(payload, reported, (false, quoted), f),
+        _ if !quoted => ip_other(proto, payload.len(), reported.unwrap_or(0), f),
         _ => {}
     }
     None
+}
+
+/// The IP protocols tshark has a dissector for (besides the ones handled above); any other
+/// payload goes to `data`.
+const IP_PROTOS: &[(u8, &str)] = &[
+    (2, "igmp"),
+    (9, "igrp"),
+    (33, "dccp"),
+    (36, "xtp"),
+    (46, "rsvp"),
+    (48, "dsr"),
+    (50, "esp"),
+    (53, "swipe"),
+    (54, "nhrp"),
+    (62, "mipv6"),
+    (80, "clnp"),
+    (83, "vines_frp"),
+    (88, "eigrp"),
+    (89, "ospf"),
+    (93, "ax25"),
+    (97, "etherip"),
+    (103, "pim"),
+    (106, "lwl4"),
+    (108, "ipcomp"),
+    (112, "vrrp"),
+    (113, "pgm"),
+    (115, "l2tp"),
+    (132, "sctp"),
+    (134, "rsvp"),
+    (135, "mipv6"),
+    (136, "udplite"),
+    (137, "mpls"),
+    (139, "hip"),
+    (140, "shim6"),
+    (143, "eth"),
+    (173, "ax4000"),
+    (224, "ncs"),
+];
+
+fn ip_other(proto: u8, cap: usize, rep: usize, f: &mut Fields) {
+    match IP_PROTOS.binary_search_by_key(&proto, |e| e.0) {
+        Ok(at) => {
+            if let Some(&(_, name)) = IP_PROTOS.get(at) {
+                f.proto(name);
+            }
+        }
+        Err(_) => f.unclaimed(cap, rep),
+    }
 }
 
 fn ipv6_layer<'a>(
@@ -1479,7 +1540,12 @@ fn ipv6_layer<'a>(
     let reported = claimed.checked_sub(40 + ext);
     match nh {
         4 | 41 => return Some((payload, reported?, nh == 41)),
-        47 => return gre(payload, reported?, f),
+        47 => {
+            if !quoted {
+                f.proto("gre");
+            }
+            return gre(payload, reported?, f);
+        }
         6 => tcp(
             payload,
             reported,
@@ -1501,6 +1567,7 @@ fn ipv6_layer<'a>(
             }
             icmp(payload, reported, quoted, f, true);
         }
+        _ if !quoted => ip_other(nh, payload.len(), reported.unwrap_or(0), f),
         _ => {}
     }
     None
@@ -2155,7 +2222,6 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
             }
         }
         if candidate {
-            let at = f.11.len();
             crate::http::dissect(payload, false, cut, f);
 
             if let Some(sg) = f.2.as_deref_mut() {

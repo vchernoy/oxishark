@@ -407,6 +407,11 @@ fn message(
             Some(b"NOTIFY" | b"SUBSCRIBE" | b"UNSUBSCRIBE")
         );
     if !(kind_request || kind_response || valid_header_start(first)) {
+        // Observed: any first line that starts with `HTTP/` is taken for a reply, whatever
+        // follows, but yields no field.
+        if first.starts_with(b"HTTP/") {
+            f.proto("http");
+        }
         return Step::NotMessage;
     }
     f.proto("http");

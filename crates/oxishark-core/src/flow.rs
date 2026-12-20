@@ -501,6 +501,9 @@ pub struct Annotation {
     /// The protocols above TCP are not in the chain: `drop_payload`, or a retransmission seen as
     /// spurious or a zero window probe, which tshark does not hand to the application either.
     drop_chain: bool,
+    /// The conversation is HTTP's by the heuristic and this segment has a payload that no message
+    /// of the reassembly covers: tshark still shows it as `http`.
+    bound_chain: bool,
     ta: TaOut,
     initial_rtt: Ns,
     /// The segment took part in an HTTP message that spans segments: the HTTP fields of its own
@@ -573,7 +576,10 @@ impl Annotation {
         // Right after the TCP fields: where the dissector said they end.
         let at = f.segment().map_or(f.0.len(), |s| s.at).min(f.0.len());
         let chain_at = f.segment().map_or(f.11.len(), |s| s.chain_at).min(f.11.len());
-        if self.drop_chain || self.strip_http || self.reasm.is_some() {
+        if self.bound_chain && !self.drop_chain {
+            f.11.truncate(chain_at);
+            f.11.push("http");
+        } else if self.drop_chain || self.strip_http || self.reasm.is_some() {
             f.11.truncate(chain_at);
             if let Some(r) = self.reasm.as_ref().filter(|_| !self.drop_chain) {
                 f.11.extend(r.chain.iter().copied());
@@ -1005,6 +1011,13 @@ impl Conv {
             // bound to HTTP: the plain dissection saw no message in it, the reassembly did.
             let found_in_bound = !seg.http_candidate && !o.http.is_empty();
             self.http_bound |= seg.http_candidate;
+            ann.bound_chain = !o.touched
+                && !found_in_bound
+                && payload
+                    .first()
+                    .is_some_and(|b| (0x20..0x7f).contains(b) || matches!(b, b'\r' | b'\n' | b'\t'))
+                && !seg.http_candidate
+                && self.http_bound;
             if o.touched || found_in_bound {
                 ann.strip_http = true;
                 if !o.tcp.is_empty() || !o.http.is_empty() {
@@ -1219,6 +1232,7 @@ impl Conv {
             show_analysis: false,
             drop_payload: false,
             drop_chain: false,
+            bound_chain: false,
             ta: TaOut::default(),
             initial_rtt: 0,
             strip_http: false,
