@@ -27,26 +27,8 @@ pub(crate) fn push_row(
     o: &Options,
     compat: Compat,
 ) {
-    let cells = o.fields.iter().enumerate().map(|(i, name)| {
-        // tshark 4.2.2 fills a repeated `-e` only in its last position; earlier ones are blank.
-        if o.fields
-            .get(i + 1..)
-            .is_some_and(|rest| rest.contains(name))
-        {
-            return Vec::new();
-        }
-        let Some(spec) = field_spec(name, compat) else {
-            return Vec::new();
-        };
-        if spec.name.is_empty() {
-            return cell(&[], o, compat);
-        }
-        let values = match spec.nth {
-            Some(n) => field_layer_values(fr, dissected, spec.name, n),
-            None => field_values(fr, dissected, spec.name),
-        };
-        cell(&values, o, compat)
-    });
+    let cells = selected(fr, dissected, o, compat)
+        .map(|item| item.map_or_else(Vec::new, |(_, values)| cell(&values, o, compat)));
     join_into(out, cells, o.separator);
     out.push(b'\n');
 }
@@ -106,4 +88,31 @@ fn cell(values: &[String], o: &Options, compat: Compat) -> Vec<u8> {
     body.insert(0, q);
     body.push(q);
     body
+}
+
+/// Preserve blank columns for duplicate selectors in TSV, omit them in JSON.
+pub(crate) fn selected<'a>(
+    fr: &'a Frame<'_>,
+    dissected: &'a Fields,
+    o: &'a Options,
+    compat: Compat,
+) -> impl Iterator<Item = Option<(&'a str, Vec<String>)>> + 'a {
+    o.fields.iter().enumerate().map(move |(i, name)| {
+        // tshark 4.2.2 fills a repeated `-e` only in its last position; earlier ones are blank.
+        if o.fields
+            .get(i + 1..)
+            .is_some_and(|rest| rest.contains(name))
+        {
+            return None;
+        }
+        let spec = field_spec(name, compat)?;
+        if spec.name.is_empty() {
+            return Some((name.as_str(), Vec::new()));
+        }
+        let values = match spec.nth {
+            Some(n) => field_layer_values(fr, dissected, spec.name, n),
+            None => field_values(fr, dissected, spec.name),
+        };
+        Some((name.as_str(), values))
+    })
 }

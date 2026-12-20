@@ -47,9 +47,11 @@ const METHODS: &[&str] = &[
 
 /// A value as tshark shows an ASCII string: cut at a NUL, the C escapes for `\a \b \t \n \v \f \r`
 /// (other control characters stay as they are), bytes above 0x7f become U+FFFD.
-fn ascii(b: &[u8]) -> String {
+fn ascii(f: &mut Fields, name: &'static str, b: &[u8]) {
+    let mut escaped = false;
     let mut out = String::new();
     for &c in b.iter().take_while(|&&c| c != 0) {
+        escaped |= (7..=13).contains(&c);
         match c {
             0x07 => out.push_str("\\a"),
             0x08 => out.push_str("\\b"),
@@ -62,7 +64,22 @@ fn ascii(b: &[u8]) -> String {
             _ => out.push(char::from(c)),
         }
     }
-    out
+    if escaped {
+        let raw = b
+            .iter()
+            .copied()
+            .take_while(|&c| c != 0)
+            .map(|c| {
+                if c.is_ascii() {
+                    char::from(c)
+                } else {
+                    char::REPLACEMENT_CHARACTER
+                }
+            })
+            .collect();
+        f.6.push((name, f.get_all(name).count(), raw));
+    }
+    f.set(name, out);
 }
 
 /// One line without its terminator, and the offset after it. The line ends at the first CR or LF
@@ -91,14 +108,19 @@ fn is_start(l: &[u8]) -> bool {
 }
 
 /// Request line `METHOD SP URI SP VERSION`; the fields are split at the first two spaces and the
-/// URI and version are emitted even when empty.
-fn request_line(l: &[u8], f: &mut Fields) -> bool {
+/// URI can be present and empty even when there is no version field.
+fn request_line(l: &[u8], truncated: bool, f: &mut Fields) -> bool {
     let Some(m) = method(l) else { return false };
     let mut parts = l.splitn(3, |&c| c == b' ');
     parts.next();
-    f.set("http.request.method", ascii(m));
-    f.set("http.request.uri", ascii(parts.next().unwrap_or(&[])));
-    f.set("http.request.version", ascii(parts.next().unwrap_or(&[])));
+    ascii(f, "http.request.method", m);
+    let uri = parts.next().unwrap_or(&[]);
+    ascii(f, "http.request.uri", uri);
+    // tshark emits an empty URI but no version when the payload ends in the
+    // request before the URI starts (edge_seed100 frames 767, 768, 1113).
+    if !truncated || l.len() > m.len() + 1 {
+        ascii(f, "http.request.version", parts.next().unwrap_or(&[]));
+    }
     true
 }
 
@@ -217,7 +239,7 @@ fn headers(
             .count();
         let value = value.get(lead..).unwrap_or(&[]);
         if name.eq_ignore_ascii_case(b"host") {
-            f.set("http.host", ascii(value));
+            ascii(f, "http.host", value);
         } else if name.eq_ignore_ascii_case(b"content-length") {
             let digits = value.trim_ascii_end();
             let parsed = std::str::from_utf8(digits)
@@ -324,7 +346,10 @@ fn message(
             Step::Incomplete(Need::OneMore)
         };
     }
-    let (kind_request, status) = (request_line(first, f), status_line(first, f));
+    let (kind_request, status) = (
+        request_line(first, pos + first.len() == d.len(), f),
+        status_line(first, f),
+    );
     let kind_response = status.is_some();
     // A response to a HEAD request has no body whatever its headers say.
     let head_reply = head && kind_response;

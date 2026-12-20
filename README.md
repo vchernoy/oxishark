@@ -88,6 +88,19 @@ defects (drafts, nothing sent): [`docs/upstream/`](docs/upstream/).
 - TCP options: MP_JOIN (MPTCP subtype 2) with length 4 or more throws a data-dependent exception, not modeled.
 - Not verified on real traffic: IPv6 (the development environment had no IPv6 on `lo`), packet loss and reordering.
 
+## Streaming JSON and Elasticsearch bulk output
+
+```sh
+oxishark -r capture.pcap -T json -e frame.number -e ip.src -e dns.a
+oxishark -r capture.pcap -T ek -e frame.number -e tcp.srcport -e http.host
+```
+
+Both formats currently require explicit `-e` fields. Values are arrays of strings,
+including repeated values. Absent fields are omitted. EK writes an index record
+and a document per frame. Index dates use UTC (compare with `TZ=UTC tshark`).
+Set `OXISHARK_COMPAT` for the target release. The 4.2 and 4.4 profiles include
+`_type`. Full protocol trees and `-T jsonraw` remain open in [#77](https://github.com/vchernoy/oxishark/issues/77).
+
 ## Benchmarks
 
 `make bench`, `make bench-mem`, `make bench-mawi` compare speed and memory with tshark on the same

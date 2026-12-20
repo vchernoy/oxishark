@@ -114,6 +114,8 @@ pub struct Fields(
     pub(crate) Option<(u16, u16)>,
     /// What tshark's statistics taps would see in this frame.
     pub(crate) Taps,
+    /// Original control characters for structured output, only when TSV escapes them.
+    pub(crate) Vec<(&'static str, usize, String)>,
 );
 
 /// A packet queued for the IP taps. `error`: it is the copy quoted in an ICMP error, which the
@@ -147,6 +149,23 @@ pub(crate) struct Taps {
 }
 
 impl Fields {
+    /// Restore HTTP control characters before JSON serialization. Call after filtering.
+    /// A literal backslash followed by a letter must stay distinct from a control character.
+    #[must_use]
+    pub fn into_structured(mut self) -> Self {
+        for (name, occurrence, value) in self.6.drain(..) {
+            if let Some((_, text)) = self
+                .0
+                .iter_mut()
+                .filter(|(n, _)| *n == name)
+                .nth(occurrence)
+            {
+                *text = value;
+            }
+        }
+        self
+    }
+
     /// The release whose quirks this dissection follows.
     pub(crate) fn compat(&self) -> Compat {
         self.1
@@ -154,7 +173,15 @@ impl Fields {
     /// The TCP segment found in this frame, if any.
     /// An empty list for a dissection of a piece of a payload (the reassembly's).
     pub(crate) fn scratch(compat: Compat) -> Self {
-        Self(Vec::new(), compat, None, None, None, Taps::default())
+        Self(
+            Vec::new(),
+            compat,
+            None,
+            None,
+            None,
+            Taps::default(),
+            Vec::new(),
+        )
     }
     pub(crate) fn segment(&self) -> Option<&TcpSeg> {
         self.2.as_deref()
@@ -276,7 +303,7 @@ pub fn dissect(frame: &Frame<'_>) -> Fields {
 /// Dissects one frame like the given tshark release does.
 #[must_use]
 pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
-    let mut f = Fields(Vec::new(), compat, None, None, None, Taps::default());
+    let mut f = Fields::scratch(compat);
     f.set("frame.len", frame.orig_len);
     f.set("frame.cap_len", frame.data.len());
     f.set(

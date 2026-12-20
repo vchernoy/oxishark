@@ -6,6 +6,7 @@
 
 mod args;
 mod filter;
+mod json;
 mod output;
 
 use args::{Command, Options};
@@ -13,7 +14,7 @@ use oxishark_core::{CaptureReader, OpenError};
 use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: oxishark -r <file|-> -T fields -e <field>... [-E header=y|n] [-E separator=<c>]\n\
+const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>... [-E header=y|n] [-E separator=<c>]\n\
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-n] [-q] [-Y <display filter>] [--reference]\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 
@@ -153,6 +154,27 @@ fn table(path: &str, prefs: oxishark_core::Prefs) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn cli_reader(path: &str) -> Result<CaptureReader<Box<dyn Read>>, ExitCode> {
+    match open_capture(path) {
+        Ok(r) => Ok(r),
+        Err((e, false)) => {
+            eprintln!("oxishark: {e}");
+            Err(ExitCode::from(3))
+        }
+        Err((e, true)) => {
+            let what = if path == "-" {
+                "The standard input".to_string()
+            } else {
+                format!("The file \"{path}\"")
+            };
+            eprintln!(
+                "oxishark: {what} isn't a capture file in a format oxishark understands ({e})."
+            );
+            Err(ExitCode::from(3))
+        }
+    }
+}
+
 /// Streams the capture and prints what `o` asks for, frame by frame. Exit codes follow tshark: 3 if
 /// the file cannot be opened or is not a capture, 2 if it ends in the middle of a record (the
 /// frames before it are still printed; 14 with the 4.6 profile).
@@ -167,23 +189,9 @@ fn run(o: &Options) -> ExitCode {
     };
     // tshark treats an empty input as a capture with no packets (header and BOM are still printed;
     // 14 with the 4.6 profile): `CaptureReader` accepts it and yields no frames.
-    let mut reader = match open_capture(path) {
+    let mut reader = match cli_reader(path) {
         Ok(r) => r,
-        Err((e, false)) => {
-            eprintln!("oxishark: {e}");
-            return ExitCode::from(3);
-        }
-        Err((e, true)) => {
-            let what = if path == "-" {
-                "The standard input".to_string()
-            } else {
-                format!("The file \"{path}\"")
-            };
-            eprintln!(
-                "oxishark: {what} isn't a capture file in a format oxishark understands ({e})."
-            );
-            return ExitCode::from(3);
-        }
+        Err(code) => return code,
     };
     let mut tables = Vec::with_capacity(o.stats.len());
     for spec in &o.stats {
@@ -194,7 +202,8 @@ fn run(o: &Options) -> ExitCode {
     }
     let compat = compat();
     let mut flows = oxishark_core::Flows::new(o.prefs, limits());
-    let fields = o.format.as_deref() == Some("fields");
+    let format = o.format.as_deref();
+    let mut printed = false;
     let use_flows = display_filter.is_some()
         || !tables.is_empty()
         || o.fields.iter().any(|f| oxishark_core::depends_on_flows(f));
@@ -202,7 +211,7 @@ fn run(o: &Options) -> ExitCode {
     let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
     let mut row = Vec::new();
     let mut result = Sink::Ok;
-    if fields {
+    if format == Some("fields") {
         output::push_preamble(&mut row, o);
         result = sink(out.write_all(&row));
     }
@@ -225,9 +234,21 @@ fn run(o: &Options) -> ExitCode {
                         table.add(&fr, &dissected);
                     }
                 }
-                if fields && filter::passes(&fr, display_filter.as_ref(), &dissected) {
+                if format.is_some() && filter::passes(&fr, display_filter.as_ref(), &dissected) {
                     row.clear();
-                    output::push_row(&mut row, &fr, &dissected, o, compat);
+                    if format == Some("fields") {
+                        output::push_row(&mut row, &fr, &dissected, o, compat);
+                    } else {
+                        json::packet(
+                            &mut row,
+                            &fr,
+                            &dissected.into_structured(),
+                            o,
+                            compat,
+                            printed,
+                        );
+                    }
+                    printed = true;
                     result = sink(out.write_all(&row));
                 }
             }
@@ -243,6 +264,11 @@ fn run(o: &Options) -> ExitCode {
         Sink::Failed(code) => return code,
         Sink::Closed => return ExitCode::SUCCESS,
         Sink::Ok => {}
+    }
+    if format == Some("json") {
+        if let Sink::Failed(code) = sink(out.write_all(if printed { b"\n]\n" } else { b"[]\n" })) {
+            return code;
+        }
     }
     // Statistics are printed when the capture is done, last registered first (as tshark does).
     for (table, _) in tables.iter().rev() {
