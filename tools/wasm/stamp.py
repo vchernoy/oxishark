@@ -8,6 +8,7 @@ internal reference makes all files of one deploy change URL together.
 
 Run it on the CI copy only (pages.yml); the committed sources stay unstamped.
 """
+
 import pathlib
 import sys
 
@@ -24,18 +25,28 @@ def sub(path: pathlib.Path, pairs: list[tuple[str, str]]) -> None:
 def main() -> None:
     root, v = pathlib.Path(sys.argv[1]), sys.argv[2][:12]
     q = f"?v={v}"
-    sub(root / "index.html", [
-        ('href="style.css"', f'href="style.css{q}"'),
-        ('src="app.js"', f'src="app.js{q}"'),
-    ])
-    sub(root / "app.js", [
-        ('new Worker("worker.js"', f'new Worker("worker.js{q}"'),
-        ("fetch(`examples/${name}`)", f"fetch(`examples/${{name}}{q}`)"),
-    ])
-    sub(root / "worker.js", [
-        ('from "./pkg/oxishark_wasm.js"', f'from "./pkg/oxishark_wasm.js{q}"'),
-        ("init()", f'init({{ module_or_path: new URL("./pkg/oxishark_wasm_bg.wasm{q}", import.meta.url) }})'),
-    ])
+    wasm = f"./pkg/oxishark_wasm_bg.wasm{q}"
+    sub(
+        root / "index.html",
+        [
+            ('href="style.css"', f'href="style.css{q}"'),
+            ('src="app.js"', f'src="app.js{q}"'),
+        ],
+    )
+    sub(
+        root / "app.js",
+        [
+            ('new Worker("worker.js"', f'new Worker("worker.js{q}"'),
+            ("fetch(`examples/${name}`)", f"fetch(`examples/${{name}}{q}`)"),
+        ],
+    )
+    sub(
+        root / "worker.js",
+        [
+            ('from "./pkg/oxishark_wasm.js"', f'from "./pkg/oxishark_wasm.js{q}"'),
+            ("init()", f"init({{ module_or_path: new URL({wasm!r}, import.meta.url) }})"),
+        ],
+    )
     print(f"stamped {root} with {v}")
 
 
