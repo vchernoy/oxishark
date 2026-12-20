@@ -82,9 +82,21 @@ pub(crate) fn layers(
         Some(())
     };
     layer("eth", 14)?;
-    let payload = data.get(14..)?;
+    // Each tag spans the TCI and following EtherType. Accept an outer
+    // service tag and/or one customer tag without duplicating layer keys.
+    let mut ethernet = data.get(12..)?;
+    if ethernet.starts_with(&[0x88, 0xa8]) {
+        layer("ieee8021ad", 4)?;
+        ethernet = ethernet.get(4..)?;
+    }
+    if matches!(ethernet.get(..2), Some([0x81 | 0x91, 0])) {
+        layer("vlan", 4)?;
+        ethernet = ethernet.get(4..)?;
+    }
+    let kind = ethernet.get(..2)?;
+    let payload = ethernet.get(2..)?;
     let length = |name| f.get(name)?.parse::<usize>().ok();
-    let (protocol, size) = match data.get(12..14)? {
+    let (protocol, size) = match kind {
         [8, 6]
             if payload.len() == 28
                 && payload.get(4..6)? == [6, 4]
