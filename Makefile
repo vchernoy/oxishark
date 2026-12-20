@@ -41,6 +41,7 @@ oracle:
 	cargo build --release
 	python3 tools/oracle/run_all.py selftest
 	python3 tools/oracle/decode_as.py
+	python3 tools/oracle/udp_fragments.py
 	python3 tools/oracle/reports.py
 	python3 -m unittest discover -s tools/oracle -p 'test_metrics.py'
 	python3 -m unittest discover -s tools/oracle -p 'test_heldout.py'

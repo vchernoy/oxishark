@@ -288,6 +288,7 @@ pub(crate) struct Taps {
     pub(crate) ip: Vec<TapIp>,
     /// Source, destination, ports of every UDP header that reached its tap.
     pub(crate) udp: Vec<TapUdp>,
+    pub(crate) fragment: Option<crate::stats::fragments::Fragment>,
     /// Source and destination of every Ethernet header whose 14 bytes were captured.
     pub(crate) eth: Vec<(Addr, Addr)>,
     /// The frame is an ICMP error whose quoted packet the capture cut short: tshark's `io,stat` tap
@@ -528,6 +529,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     next.0.clear();
     next.5.ip.clear();
     next.5.udp.clear();
+    next.5.fragment = None;
     next.5.eth.clear();
     next.5.io_skipped = false;
     next.5.disabled = !collect_stats;
@@ -1151,6 +1153,43 @@ fn gre<'a>(d: &'a [u8], rem: usize, f: &mut Fields) -> Option<(&'a [u8], usize, 
     }
 }
 
+fn ipv4_taps(d: &[u8], rem: usize, hl: usize, quoted: bool, total: Option<u16>, f: &mut Fields) {
+    // A header cut short inside its options: whether the tap is reached depends on the release
+    // ("Cut-short IPv4 headers with options" in docs/tshark-behaviour.md).
+    let cut = d.len() < hl;
+    let skip = cut
+        && match f.compat() {
+            Compat::V42 => true,
+            Compat::V44 | Compat::V46Early | Compat::V46 => ip_tap_skipped(d, hl, f.compat()),
+        };
+    if !skip {
+        f.tap_ip(quoted);
+    }
+    if quoted || f.5.disabled || byte(d, 9) != Some(17) {
+        return;
+    }
+    let (Some(id), Some(word), Some(size)) = (be16(d, 4), be16(d, 6), total) else {
+        return;
+    };
+    let offset = word & 0x1fff;
+    let more = word & 0x2000 != 0;
+    if offset == 0 && !more {
+        return;
+    }
+    let size = usize::from(size);
+    // A short capture leaves the original UDP hit on the first fragment.
+    if size > d.len().min(rem) {
+        return;
+    }
+    let len = size.saturating_sub(hl);
+    f.5.fragment = Some(crate::stats::fragments::Fragment {
+        id,
+        offset,
+        len: len as u16,
+        more,
+    });
+}
+
 fn ipv4_layer<'a>(
     d: &'a [u8],
     rem: usize,
@@ -1221,17 +1260,7 @@ fn ipv4_layer<'a>(
     if threw {
         return None; // an exception in the options: nothing above IP is dissected
     }
-    // A header cut short inside its options: whether the tap is reached depends on the release
-    // ("Cut-short IPv4 headers with options" in docs/tshark-behaviour.md).
-    let cut = d.len() < hl;
-    let skip = cut
-        && match f.compat() {
-            Compat::V42 => true,
-            Compat::V44 | Compat::V46Early | Compat::V46 => ip_tap_skipped(d, hl, f.compat()),
-        };
-    if !skip {
-        f.tap_ip(quoted);
-    }
+    ipv4_taps(d, rem, hl, quoted, total, f);
     if frag != Some(0) {
         return None; // non-first fragment: no upper layer without reassembly
     }

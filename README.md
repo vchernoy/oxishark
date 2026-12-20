@@ -182,7 +182,14 @@ All occurrences in a selected frame contribute, including quoted packets.
   per stream, we do not; header line continuation (`\t` at the start of a line), an empty `Host:`, and a body with
   `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of
   `gen_random` this affects a handful of cells.
-- Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, and `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described below) so far (`io,phs`, `expert`, `follow` and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); UDP tables on fragmented datagrams differ because IP defragmentation is not implemented ([#100](../../issues/100)).
+- Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, and `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above) so far (`io,phs`, `expert`, `follow` and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
+- Unfiltered `-z conv,udp` and `-z endpoints,udp` (alone or with unfiltered IPv4
+  tables) count a fragmented datagram on the frame that completes it. Use
+  `-o ip.defragment:FALSE` to retain the first-fragment view. Explicit TRUE
+  is limited to those statistics. Other output, filters and mixed modes still
+  see individual fragments. The tracker keeps no payload and stops with a
+  diagnostic at more than 4096 pending datagrams. Overlapping conflicting
+  content and reuse of an ID before completion are outside this model.
 - DNS: record types with their own dissection in tshark (SRV, NAPTR, DNSKEY ...) are checked only for the absence of exceptions
   based on the total length; the ports claimed by other UDP dissectors come from a scan (`tools/oracle/scan_ports.py`), not from
   their code; port 5000 with 4 bytes of data is not modeled.
