@@ -1,15 +1,17 @@
-// Web Worker: reads the picked file in slices, hands the bytes to the Wasm parser and then answers
-// the page's queries: set a display filter and scan the frames in small steps, fetch table rows.
+// Web Worker: reads the picked file in slices and pushes each slice into the Wasm incremental
+// parser (the file is never held whole, in JS or in Wasm; only the frames are kept in Wasm), then
+// answers the page's queries: set a display filter and scan the frames in small steps, fetch rows.
 //
 // Messages in:  {type:"open", blob} | {type:"filter", id, text} | {type:"rows", id, indices}
 // Messages out: progress, parsing, opened, scan, filter-error, rows, error (see handlers below).
 import init, { Session } from "./pkg/oxishark_wasm.js";
 
-const SLICE = 32 * 1024 * 1024;
-// A JS typed array and Wasm linear memory both hold a copy of the capture, plus the parsed frames.
-// Past this size the 4 GiB Wasm limit is likely to be hit, so we refuse early with a clear message
-// instead of crashing the tab.
-const MAX_BYTES = 1024 * 1024 * 1024;
+const SLICE = 4 * 1024 * 1024;
+// The captured bytes of every frame (about the size of the file) plus ~32 bytes of bookkeeping per
+// frame stay in Wasm linear memory, which is limited to 4 GiB. Past this size that is likely to
+// run out, so we refuse early with a clear message instead of crashing the tab. (Before streaming
+// the limit was 1 GiB, because the whole file was copied into Wasm memory too.)
+const MAX_BYTES = 3 * 1024 * 1024 * 1024;
 // A scan step takes about this long, so a new message (another filter, a rows request) waits at
 // most that long.
 const STEP_MS = 25;
@@ -35,19 +37,20 @@ async function open(file) {
   generation += 1;
   session?.free();
   session = null;
-  let bytes = new Uint8Array(file.size);
-  for (let off = 0; off < file.size; off += SLICE) {
-    const buf = await file.slice(off, off + SLICE).arrayBuffer();
-    bytes.set(new Uint8Array(buf), off);
-    self.postMessage({ type: "progress", done: Math.min(off + SLICE, file.size), total: file.size });
-  }
-  self.postMessage({ type: "parsing" });
   const t0 = performance.now();
+  const next = Session.streaming();
   try {
-    session = new Session(bytes);
-  } finally {
-    bytes = null; // the capture now lives in Wasm memory only
+    for (let off = 0; off < file.size; off += SLICE) {
+      const buf = await file.slice(off, off + SLICE).arrayBuffer();
+      next.push(new Uint8Array(buf));
+      self.postMessage({ type: "progress", done: Math.min(off + SLICE, file.size), total: file.size, frames: next.frames() });
+    }
+    next.finish();
+  } catch (e) {
+    next.free();
+    throw e;
   }
+  session = next;
   const info = JSON.parse(session.info());
   total = info.total;
   self.postMessage({ type: "opened", columns: info.columns, total, warning: info.warning, ms: performance.now() - t0 });

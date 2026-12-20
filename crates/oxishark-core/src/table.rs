@@ -81,7 +81,7 @@ pub fn is_supported_field(name: &str) -> bool {
 /// `frame.number` comes from the frame itself, everything else from the dissector. An empty value
 /// is a value (`Host:` with nothing after it): it shows as an empty place between aggregators.
 #[must_use]
-pub fn field_values(fr: &Frame, fields: &crate::dissect::Fields, name: &str) -> Vec<String> {
+pub fn field_values(fr: &Frame<'_>, fields: &crate::dissect::Fields, name: &str) -> Vec<String> {
     if name == "frame.number" {
         return vec![fr.number.to_string()];
     }
@@ -98,7 +98,7 @@ pub fn field_values(fr: &Frame, fields: &crate::dissect::Fields, name: &str) -> 
 /// quoted inside an ICMP error is the second `ip` layer.
 #[must_use]
 pub fn field_layer_values(
-    fr: &Frame,
+    fr: &Frame<'_>,
     fields: &crate::dissect::Fields,
     name: &str,
     layer: usize,
@@ -127,25 +127,53 @@ pub fn field_layer_values(
     out
 }
 
+/// Writes the TSV header row ([`COLUMNS`]).
+///
+/// # Errors
+///
+/// Only the errors of `out`.
+pub fn write_tsv_header(out: &mut impl std::io::Write) -> std::io::Result<()> {
+    out.write_all(COLUMNS.join("\t").as_bytes())?;
+    out.write_all(b"\n")
+}
+
+/// Dissects `fr` and writes its TSV row.
+///
+/// # Errors
+///
+/// Only the errors of `out`.
+pub fn write_tsv_row(
+    out: &mut impl std::io::Write,
+    fr: &Frame<'_>,
+    compat: Compat,
+) -> std::io::Result<()> {
+    let fields = dissect_as(fr, compat);
+    for (i, c) in COLUMNS.iter().enumerate() {
+        if i > 0 {
+            out.write_all(b"\t")?;
+        }
+        if *c == "frame.number" {
+            write!(out, "{}", fr.number)?;
+        } else {
+            for (k, v) in fields.get_all(c).enumerate() {
+                if k > 0 {
+                    out.write_all(b"|")?;
+                }
+                out.write_all(v.as_bytes())?;
+            }
+        }
+    }
+    out.write_all(b"\n")
+}
+
 /// Renders frames as TSV: a header row of [`COLUMNS`], then one row per frame.
 #[must_use]
-pub fn to_tsv(frames: &[Frame], compat: Compat) -> String {
-    let mut out = COLUMNS.join("\t");
-    out.push('\n');
+pub fn to_tsv(frames: &[Frame<'_>], compat: Compat) -> String {
+    let mut out = Vec::new();
+    // Writing to a Vec cannot fail.
+    let _ = write_tsv_header(&mut out);
     for fr in frames {
-        let fields = dissect_as(fr, compat);
-        let row: Vec<String> = COLUMNS
-            .iter()
-            .map(|c| {
-                if *c == "frame.number" {
-                    fr.number.to_string()
-                } else {
-                    fields.get_all(c).collect::<Vec<_>>().join("|")
-                }
-            })
-            .collect();
-        out.push_str(&row.join("\t"));
-        out.push('\n');
+        let _ = write_tsv_row(&mut out, fr, compat);
     }
-    out
+    String::from_utf8_lossy(&out).into_owned()
 }

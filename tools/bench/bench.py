@@ -17,7 +17,6 @@ import re
 import statistics
 import subprocess
 import sys
-import time
 
 import mawi
 
@@ -55,23 +54,35 @@ def capture(frames):
     return path
 
 
+# ru_maxrss of a child includes the memory of the process that forked it (the high-water mark
+# carries over the exec), so measuring from this script, which holds big outputs (digests of
+# 100+ MB), reports that instead of the tool's. A tiny fresh interpreter does the fork/wait4
+# instead; its own ~10 MiB is the floor of every measured peak.
+HELPER = (
+    "import os,subprocess,sys,time\n"
+    "t=time.perf_counter()\n"
+    "p=subprocess.Popen(sys.argv[1:],stderr=subprocess.DEVNULL,env={**os.environ,'LC_ALL':'C'})\n"
+    "_,st,ru=os.wait4(p.pid,0)\n"
+    "print(time.perf_counter()-t,ru.ru_utime+ru.ru_stime,ru.ru_maxrss,os.waitstatus_to_exitcode(st),file=sys.stderr)\n"
+)
+
+
 def run_once(tool, path, sink):
     """Returns (wall s, cpu s, peak RSS KiB, returncode)."""
     out = subprocess.DEVNULL if sink == "devnull" else open(f"{DATA}/out.txt", "wb")  # noqa: SIM115
     with open(path, "rb") as fin:
-        t0 = time.perf_counter()
-        p = subprocess.Popen(
-            TOOLS[tool],
+        p = subprocess.run(
+            [sys.executable, "-I", "-S", "-c", HELPER, *TOOLS[tool]],
             stdin=fin,
             stdout=out,
-            stderr=subprocess.DEVNULL,
-            env={**os.environ, "LC_ALL": "C"},
+            stderr=subprocess.PIPE,
+            text=True,
+            check=True,
         )
-        _, status, ru = os.wait4(p.pid, 0)
-        wall = time.perf_counter() - t0
     if out is not subprocess.DEVNULL:
         out.close()
-    return wall, ru.ru_utime + ru.ru_stime, ru.ru_maxrss, os.waitstatus_to_exitcode(status)
+    wall, cpu, rss, code = p.stderr.split()
+    return float(wall), float(cpu), int(rss), int(code)
 
 
 def digest(tool, path):

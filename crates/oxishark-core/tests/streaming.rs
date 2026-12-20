@@ -1,0 +1,326 @@
+//! `CaptureReader` against `read_capture`: the same frames, warning and errors for the same bytes,
+//! whatever the source does with them (1-byte reads, odd chunk sizes, interrupted reads), and for
+//! every truncation point of the corpus files.
+
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+
+use oxishark_core::{CaptureReader, ChunkParser, Frame, OpenError, Poll, read_capture};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+
+type Row = (u64, u64, u32, u32, u32, Vec<u8>);
+
+fn row(f: &Frame<'_>) -> Row {
+    (
+        f.number,
+        f.ts_sec,
+        f.ts_nsec,
+        f.orig_len,
+        f.linktype,
+        f.data.to_vec(),
+    )
+}
+
+/// What a read of `bytes` produced: frames, warning, or the open error.
+type Outcome = Result<(Vec<Row>, Option<String>), String>;
+
+fn whole(bytes: &[u8]) -> Outcome {
+    match read_capture(bytes) {
+        Ok(cap) => Ok((cap.frames.iter().map(row).collect(), cap.warning)),
+        Err(e) => Err(e.0),
+    }
+}
+
+/// Hands out `bytes` in pieces of the sizes in `sizes` (cycled), failing with `Interrupted` now
+/// and then when `interrupt` is set.
+struct Pieces<'a> {
+    bytes: &'a [u8],
+    sizes: &'a [usize],
+    n: usize,
+    interrupt: bool,
+}
+
+impl Read for Pieces<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.n += 1;
+        if self.interrupt && self.n % 3 == 0 {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let want = self.sizes[self.n % self.sizes.len()].min(buf.len());
+        let take = want.min(self.bytes.len());
+        let (head, tail) = self.bytes.split_at(take);
+        buf[..take].copy_from_slice(head);
+        self.bytes = tail;
+        Ok(take)
+    }
+}
+
+fn streamed(bytes: &[u8], sizes: &[usize], interrupt: bool) -> Outcome {
+    let src = Pieces {
+        bytes,
+        sizes,
+        n: 0,
+        interrupt,
+    };
+    let mut r = match CaptureReader::new(src) {
+        Ok(r) => r,
+        Err(OpenError::Format(e)) => return Err(e.0),
+        Err(OpenError::Io(e)) => panic!("io error: {e}"),
+    };
+    let mut frames = Vec::new();
+    while let Some(f) = r.next_frame().unwrap() {
+        frames.push(row(&f));
+    }
+    // After the end it stays at the end.
+    assert!(r.next_frame().unwrap().is_none());
+    Ok((frames, r.warning().map(str::to_owned)))
+}
+
+/// Same outcome as `read_capture`, except that an empty source is a capture without frames there.
+fn expect_same(bytes: &[u8], sizes: &[usize], interrupt: bool, what: &str) {
+    let want = if bytes.is_empty() {
+        Ok((Vec::new(), None))
+    } else {
+        whole(bytes)
+    };
+    assert_eq!(
+        streamed(bytes, sizes, interrupt),
+        want,
+        "{what}: sizes {sizes:?}"
+    );
+}
+
+fn corpus_files() -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if matches!(
+                p.extension().and_then(|e| e.to_str()),
+                Some("pcap" | "pcapng")
+            ) {
+                out.push(p);
+            }
+        }
+    }
+    let mut paths = Vec::new();
+    walk(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus"),
+        &mut paths,
+    );
+    paths.sort();
+    let files: Vec<_> = paths
+        .into_iter()
+        .map(|p| {
+            let b = std::fs::read(&p).unwrap();
+            (p, b)
+        })
+        .collect();
+    assert!(!files.is_empty(), "no corpus files");
+    files
+}
+
+const PATTERNS: &[&[usize]] = &[
+    &[1],
+    &[2],
+    &[3],
+    &[7],
+    &[16],
+    &[1, 5, 2, 1000],
+    &[4096],
+    &[usize::MAX],
+];
+
+#[test]
+fn corpus_files_read_the_same_in_any_chunking() {
+    for (p, bytes) in corpus_files() {
+        for sizes in PATTERNS {
+            // 1-byte reads of the biggest files would take minutes for nothing new.
+            if bytes.len() > 20_000 && sizes[0] < 7
+                || bytes.len() > 300_000 && sizes.len() > 1 && sizes[0] == 1
+            {
+                continue;
+            }
+            expect_same(&bytes, sizes, false, &p.display().to_string());
+            if bytes.len() < 100_000 {
+                expect_same(&bytes, sizes, true, &p.display().to_string());
+            }
+        }
+    }
+}
+
+#[test]
+fn every_cut_point_gives_the_same_result() {
+    for (p, bytes) in corpus_files() {
+        // Every offset for small files; a prime stride, without 1-byte reads (and the last bytes) for the big ones.
+        let big = bytes.len() > 8000;
+        // About 20 cuts (at a prime stride) for the big ones: corpus/generated has multi-MB files.
+        let stride = if big { (bytes.len() / 20) | 1 } else { 1 };
+        let mut cuts: Vec<usize> = (0..=bytes.len()).step_by(stride).collect();
+        cuts.extend(bytes.len().saturating_sub(if big { 3 } else { 40 })..=bytes.len());
+        for cut in cuts {
+            let part = &bytes[..cut];
+            let name = format!("{} cut at {cut}", p.display());
+            if !big {
+                expect_same(part, &[1], false, &name);
+            }
+            expect_same(part, &[usize::MAX], false, &name);
+            expect_same(part, &[5, 3], true, &name);
+        }
+    }
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+}
+
+#[test]
+fn damaged_files_read_the_same() {
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    for (p, bytes) in corpus_files().into_iter().filter(|(_, b)| b.len() < 8000) {
+        for round in 0..300 {
+            let mut d = bytes.clone();
+            for _ in 0..=(rng.next() % 4) {
+                let i = (rng.next() as usize) % d.len();
+                d[i] = rng.next() as u8;
+            }
+            let sizes = [1 + (rng.next() as usize) % 40];
+            expect_same(&d, &sizes, false, &format!("{} round {round}", p.display()));
+        }
+    }
+}
+
+#[test]
+fn garbage_and_tiny_inputs() {
+    let mut rng = Rng(7);
+    for len in 0..64 {
+        for _ in 0..50 {
+            let d: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
+            expect_same(&d, &[3], false, "random");
+        }
+    }
+    for magic in [
+        &[0xd4u8, 0xc3, 0xb2, 0xa1][..],
+        &[0xa1, 0xb2, 0xc3, 0xd4],
+        &[0x4d, 0x3c, 0xb2, 0xa1],
+        &[0xa1, 0xb2, 0x3c, 0x4d],
+        &[0x0a, 0x0d, 0x0d, 0x0a],
+    ] {
+        for extra in 0..40 {
+            let mut d = magic.to_vec();
+            d.extend((0..extra).map(|_| rng.next() as u8));
+            expect_same(&d, &[1], false, "magic and noise");
+            expect_same(&d, &[usize::MAX], false, "magic and noise");
+        }
+    }
+}
+
+#[test]
+fn empty_source_is_an_empty_capture() {
+    let mut r = CaptureReader::new(&[][..]).unwrap();
+    assert!(r.is_empty());
+    assert!(r.next_frame().unwrap().is_none());
+    assert!(r.warning().is_none());
+    assert!(read_capture(&[]).is_err());
+}
+
+#[test]
+fn huge_record_length_does_not_allocate_it() {
+    // A pcap whose first record claims 4 GiB: the reader must give up at the end of the 40 bytes
+    // it has, with the same warning as for the whole buffer, not allocate what the field says.
+    let mut d = vec![
+        0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0, 0,
+    ];
+    d.extend([
+        0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    ]);
+    d.extend([1, 2, 3, 4]);
+    expect_same(&d, &[usize::MAX], false, "4 GiB record");
+}
+
+#[test]
+fn io_error_is_reported() {
+    struct Bad(usize);
+    impl Read for Bad {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.0 == 0 {
+                return Err(io::Error::other("boom"));
+            }
+            self.0 -= 1;
+            let magic = [
+                0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0,
+                0, 0,
+            ];
+            buf[..magic.len()].copy_from_slice(&magic);
+            Ok(magic.len())
+        }
+    }
+    let mut r = CaptureReader::new(Bad(1)).unwrap();
+    assert!(r.next_frame().is_err());
+}
+
+/// The push interface: `feed` pieces, `poll` after each, `finish` at the end.
+fn pushed(bytes: &[u8], piece: usize) -> Outcome {
+    let mut p = ChunkParser::new();
+    let mut frames = Vec::new();
+    let drain = |p: &mut ChunkParser, frames: &mut Vec<Row>| -> Result<(), String> {
+        loop {
+            match p.poll().map_err(|e| e.0)? {
+                Poll::Frame => frames.push(row(&p.frame().unwrap())),
+                Poll::NeedInput | Poll::End => return Ok(()),
+            }
+        }
+    };
+    for part in bytes.chunks(piece) {
+        p.feed(part);
+        drain(&mut p, &mut frames)?;
+    }
+    p.finish();
+    drain(&mut p, &mut frames)?;
+    assert!(p.frame().is_none());
+    Ok((frames, p.warning().map(str::to_owned)))
+}
+
+#[test]
+fn push_parser_agrees_with_read_capture() {
+    for (p, bytes) in corpus_files()
+        .into_iter()
+        .filter(|(_, b)| b.len() < 100_000)
+    {
+        for piece in [1, 2, 5, 64, 1000, 1 << 20] {
+            if bytes.len() > 8000 && piece < 5 {
+                continue;
+            }
+            let want = whole(&bytes);
+            assert_eq!(pushed(&bytes, piece), want, "{} piece {piece}", p.display());
+            // Cut anywhere (not for the big ones).
+            if bytes.len() <= 8000 {
+                for cut in (0..bytes.len()).step_by(7) {
+                    let part = &bytes[..cut];
+                    let want = if part.is_empty() {
+                        Ok((Vec::new(), None))
+                    } else {
+                        whole(part)
+                    };
+                    assert_eq!(
+                        pushed(part, piece),
+                        want,
+                        "{} cut {cut} piece {piece}",
+                        p.display()
+                    );
+                }
+            }
+        }
+    }
+}

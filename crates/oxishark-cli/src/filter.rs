@@ -30,13 +30,7 @@ pub(crate) fn compile(o: &Options) -> Result<Option<Filter>, ExitCode> {
     }
 }
 
-/// The frames that pass `filter` (all of them without one), in order.
-pub(crate) fn passing<'a>(
-    frames: &'a [Frame],
-    filter: Option<&'a Filter>,
-    compat: Compat,
-) -> impl Iterator<Item = &'a Frame> {
-    frames.iter().filter(move |fr| {
-        filter.is_none_or(|f| f.matches_reference(fr.number, &dissect_as(fr, compat)))
-    })
+/// True if `fr` passes `filter` (every frame does without one).
+pub(crate) fn passes(fr: &Frame<'_>, filter: Option<&Filter>, compat: Compat) -> bool {
+    filter.is_none_or(|f| f.matches_reference(fr.number, &dissect_as(fr, compat)))
 }

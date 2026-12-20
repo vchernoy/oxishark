@@ -10,5 +10,7 @@ mod http;
 mod ports;
 pub mod table;
 
-pub use capture::{Capture, CaptureError, Frame, read_capture};
+pub use capture::{
+    Capture, CaptureError, CaptureReader, ChunkParser, Frame, OpenError, Poll, read_capture,
+};
 pub use dissect::{Compat, Fields, dissect, dissect_as};

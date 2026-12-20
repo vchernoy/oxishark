@@ -93,7 +93,7 @@ fn tcp(header_nibble: u8, len: usize) -> Vec<u8> {
     p
 }
 
-fn run(data: Vec<u8>, compat: Compat) -> oxishark_core::Fields {
+fn run(data: &[u8], compat: Compat) -> oxishark_core::Fields {
     let orig = data.len() as u32;
     let frame = Frame {
         number: 1,
@@ -116,12 +116,12 @@ fn source_route_gives_the_last_address_as_destination() {
     let opts = [131, 7, 4, 192, 0, 2, 9, 0];
     let d = eth([8, 0], &ipv4(17, &opts, &udp(1, 2, 8, &[])));
     for c in [Compat::V42, Compat::V46] {
-        assert_eq!(all(&run(d.clone(), c), "ip.dst"), ["192.0.2.9"]);
+        assert_eq!(all(&run(&d, c), "ip.dst"), ["192.0.2.9"]);
     }
     // A pointer that is not a multiple of four is no route: the header address stays.
     let opts = [131, 7, 5, 192, 0, 2, 9, 0];
     let d = eth([8, 0], &ipv4(17, &opts, &udp(1, 2, 8, &[])));
-    assert_eq!(all(&run(d, Compat::V46), "ip.dst"), ["10.0.0.2"]);
+    assert_eq!(all(&run(&d, Compat::V46), "ip.dst"), ["10.0.0.2"]);
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn a_cut_ip_option_stops_the_dissection_above_ip() {
     // Record Route of length 2 (the minimum is 3): the walk throws, UDP is not reached.
     let opts = [7, 2, 4, 0];
     let d = eth([8, 0], &ipv4(17, &opts, &udp(1, 2, 8, &[])));
-    let f = run(d, Compat::V46);
+    let f = run(&d, Compat::V46);
     assert_eq!(f.get("ip.proto"), Some("17"));
     assert_eq!(f.get("udp.srcport"), None);
 }
@@ -138,13 +138,13 @@ fn a_cut_ip_option_stops_the_dissection_above_ip() {
 fn udp_length_below_eight_ends_the_dissection() {
     for len in [0u16, 7] {
         let d = eth([8, 0], &ipv4(17, &[], &udp(5, 6, len, &[1, 2, 3, 4])));
-        let f = run(d, Compat::V46);
+        let f = run(&d, Compat::V46);
         assert_eq!(f.get("udp.length"), Some(len.to_string().as_str()));
         assert_eq!(f.get("udp.checksum"), None);
     }
     // IPv6 reads length 0 as a jumbogram: the checksum is there.
     let d = eth([0x86, 0xdd], &ipv6(17, &udp(5, 6, 0, &[1, 2, 3, 4])));
-    assert_eq!(run(d, Compat::V46).get("udp.checksum"), Some("0x1234"));
+    assert_eq!(run(&d, Compat::V46).get("udp.checksum"), Some("0x1234"));
 }
 
 #[test]
@@ -153,7 +153,7 @@ fn udp_payload_is_limited_to_udp_length() {
     let mut dns = vec![0x12, 0x34, 0x01, 0, 0, 1, 0, 0, 0, 0, 0, 0];
     dns.extend(b"\x03www\x00\x00\x01\x00\x01");
     let d = eth([8, 0], &ipv4(17, &[], &udp(4000, 53, 20, &dns)));
-    let f = run(d, Compat::V46);
+    let f = run(&d, Compat::V46);
     assert_eq!(f.get("dns.id"), Some("0x1234"));
     assert_eq!(f.get("dns.qry.name"), None);
 }
@@ -167,20 +167,20 @@ fn ipv6_fragment_header_hides_the_upper_layer_unless_it_is_the_whole_datagram() 
         p.extend(udp(1, 2, 8, &[]));
         eth([0x86, 0xdd], &ipv6(44, &p))
     };
-    assert_eq!(run(frag(0), Compat::V46).get("udp.srcport"), Some("1"));
-    assert_eq!(run(frag(1), Compat::V46).get("udp.srcport"), None); // first fragment, more follow
-    assert_eq!(run(frag(8), Compat::V46).get("udp.srcport"), None); // not the first
+    assert_eq!(run(&frag(0), Compat::V46).get("udp.srcport"), Some("1"));
+    assert_eq!(run(&frag(1), Compat::V46).get("udp.srcport"), None); // first fragment, more follow
+    assert_eq!(run(&frag(8), Compat::V46).get("udp.srcport"), None); // not the first
 }
 
 #[test]
 fn short_tcp_headers_depend_on_the_tshark_release() {
     let d = eth([8, 0], &ipv4(6, &[], &tcp(5, 14)));
-    assert_eq!(run(d.clone(), Compat::V42).get("tcp.seq_raw"), None);
-    assert_eq!(run(d, Compat::V46).get("tcp.seq_raw"), Some("5"));
+    assert_eq!(run(&d, Compat::V42).get("tcp.seq_raw"), None);
+    assert_eq!(run(&d, Compat::V46).get("tcp.seq_raw"), Some("5"));
     // 16 bytes: both get as far as the window.
     let d = eth([8, 0], &ipv4(6, &[], &tcp(5, 16)));
     assert_eq!(
-        run(d, Compat::V42).get("tcp.window_size_value"),
+        run(&d, Compat::V42).get("tcp.window_size_value"),
         Some("100")
     );
 }
@@ -188,7 +188,7 @@ fn short_tcp_headers_depend_on_the_tshark_release() {
 #[test]
 fn bogus_tcp_header_length_stops_after_the_field() {
     let d = eth([8, 0], &ipv4(6, &[], &tcp(4, 24)));
-    let f = run(d, Compat::V46);
+    let f = run(&d, Compat::V46);
     assert_eq!(f.get("tcp.hdr_len"), Some("16"));
     assert_eq!(f.get("tcp.len"), Some("8"));
     assert_eq!(f.get("tcp.flags"), None);
@@ -205,9 +205,9 @@ fn an_error_quoted_inside_an_error_is_followed_only_by_older_releases() {
         body = next;
     }
     let d = eth([8, 0], &ipv4(1, &[], &body));
-    assert_eq!(all(&run(d.clone(), Compat::V42), "ip.proto").len(), 4);
-    assert_eq!(all(&run(d.clone(), Compat::V46Early), "ip.proto").len(), 4);
-    assert_eq!(all(&run(d, Compat::V46), "ip.proto").len(), 2);
+    assert_eq!(all(&run(&d, Compat::V42), "ip.proto").len(), 4);
+    assert_eq!(all(&run(&d, Compat::V46Early), "ip.proto").len(), 4);
+    assert_eq!(all(&run(&d, Compat::V46), "ip.proto").len(), 2);
 }
 
 fn dns_datagram(sport: u16, dport: u16, flags: u16, qd: u16, tail: &[u8]) -> Vec<u8> {
@@ -225,19 +225,19 @@ fn dns_datagram(sport: u16, dport: u16, flags: u16, qd: u16, tail: &[u8]) -> Vec
 #[test]
 fn dns_on_unknown_ports_needs_the_heuristic_to_match() {
     let q = b"\x03www\x00\x00\x01\x00\x01";
-    let f = run(dns_datagram(40000, 40001, 0x0100, 1, q), Compat::V46);
+    let f = run(&dns_datagram(40000, 40001, 0x0100, 1, q), Compat::V46);
     assert_eq!(f.get("dns.qry.name"), Some("www"));
     // Opcode set, no room for the question, or no question at all: not DNS.
     assert_eq!(
-        run(dns_datagram(40000, 40001, 0x2800, 1, q), Compat::V46).get("dns.id"),
+        run(&dns_datagram(40000, 40001, 0x2800, 1, q), Compat::V46).get("dns.id"),
         None
     );
     assert_eq!(
-        run(dns_datagram(40000, 40001, 0x0100, 1, &q[..3]), Compat::V46).get("dns.id"),
+        run(&dns_datagram(40000, 40001, 0x0100, 1, &q[..3]), Compat::V46).get("dns.id"),
         None
     );
     assert_eq!(
-        run(dns_datagram(40000, 40001, 0x0100, 0, q), Compat::V46).get("dns.id"),
+        run(&dns_datagram(40000, 40001, 0x0100, 0, q), Compat::V46).get("dns.id"),
         None
     );
 }
@@ -247,20 +247,20 @@ fn the_lower_port_picks_the_dissector_first() {
     let q = b"\x03www\x00\x00\x01\x00\x01";
     // 1194 (OpenVPN) is lower than 5355 (LLMNR) and owns the datagram.
     assert_eq!(
-        run(dns_datagram(1194, 5355, 0x0100, 1, q), Compat::V46).get("dns.id"),
+        run(&dns_datagram(1194, 5355, 0x0100, 1, q), Compat::V46).get("dns.id"),
         None
     );
     assert_eq!(
-        run(dns_datagram(1500, 5355, 0x0100, 1, q), Compat::V46).get("dns.id"),
+        run(&dns_datagram(1500, 5355, 0x0100, 1, q), Compat::V46).get("dns.id"),
         Some("0x1234")
     );
     // 853 belongs to a dissector only on 4.2.
     assert_eq!(
-        run(dns_datagram(40000, 853, 0x0100, 1, q), Compat::V42).get("dns.id"),
+        run(&dns_datagram(40000, 853, 0x0100, 1, q), Compat::V42).get("dns.id"),
         None
     );
     assert_eq!(
-        run(dns_datagram(40000, 853, 0x0100, 1, q), Compat::V46).get("dns.id"),
+        run(&dns_datagram(40000, 853, 0x0100, 1, q), Compat::V46).get("dns.id"),
         Some("0x1234")
     );
 }
@@ -269,20 +269,20 @@ fn the_lower_port_picks_the_dissector_first() {
 fn dns_extended_labels_and_bitstrings() {
     // 0x42 is an extended label of unknown kind: the name is replaced, type/class follow the byte.
     let f = run(
-        dns_datagram(4000, 53, 0x0100, 1, b"\x03www\x42\x00\x01\x00\x01"),
+        &dns_datagram(4000, 53, 0x0100, 1, b"\x03www\x42\x00\x01\x00\x01"),
         Compat::V46,
     );
     assert_eq!(f.get("dns.qry.name"), Some("<Unknown extended label>"));
     assert_eq!(f.get("dns.qry.type"), Some("1"));
     // As the very first label it leaves too little to be a name: the exception ends the dissection.
     let f = run(
-        dns_datagram(4000, 53, 0x0100, 1, b"\x42\x00\x01\x00\x01"),
+        &dns_datagram(4000, 53, 0x0100, 1, b"\x42\x00\x01\x00\x01"),
         Compat::V46,
     );
     assert_eq!(f.get("dns.qry.name"), None);
     // A bitstring counts for no length: tshark prints only the characters of the real labels.
     let f = run(
-        dns_datagram(
+        &dns_datagram(
             4000,
             53,
             0x0100,
@@ -294,7 +294,7 @@ fn dns_extended_labels_and_bitstrings() {
     assert_eq!(f.get("dns.qry.name"), Some("www\\[xf"));
     // Label type 0x80 throws.
     let f = run(
-        dns_datagram(4000, 53, 0x0100, 1, b"\x80\x00\x00\x01\x00\x01"),
+        &dns_datagram(4000, 53, 0x0100, 1, b"\x80\x00\x00\x01\x00\x01"),
         Compat::V46,
     );
     assert_eq!(f.get("dns.qry.name"), None);
@@ -317,11 +317,11 @@ fn dns_txt_strings_must_add_up_to_the_data_length() {
     };
     // 1 + 3 = 4 bytes of strings in a 4 byte record: fine, the next record is read.
     assert_eq!(
-        run(record(b"\x03abc", 4), Compat::V46).get("dns.a"),
+        run(&record(b"\x03abc", 4), Compat::V46).get("dns.a"),
         Some("1.2.3.4")
     );
     // The string claims one byte more than the record has: tshark reads on and fails.
-    assert_eq!(run(record(b"\x04abc", 4), Compat::V46).get("dns.a"), None);
+    assert_eq!(run(&record(b"\x04abc", 4), Compat::V46).get("dns.a"), None);
 }
 
 #[test]
@@ -332,7 +332,7 @@ fn dns_record_without_data_reads_nothing() {
         [8, 0],
         &ipv4(17, &[], &udp(53, 4000, 8 + m.len() as u16, &m)),
     );
-    assert_eq!(run(d, Compat::V46).get("dns.a"), None);
+    assert_eq!(run(&d, Compat::V46).get("dns.a"), None);
 }
 
 fn tcp_with_options(options: &[u8]) -> Vec<u8> {
@@ -350,16 +350,16 @@ fn a_short_sack_option_throws_but_only_inside_the_header() {
     // so the HTTP request after the header is never reached.
     let short = [5, 6, 0, 0, 0, 0, 1, 1];
     assert_eq!(
-        run(tcp_with_options(&short), Compat::V46).get("http.request.method"),
+        run(&tcp_with_options(&short), Compat::V46).get("http.request.method"),
         None
     );
     // The same option claiming more bytes than the header has is only noted: no exception.
     let past_end = [1, 1, 5, 6];
-    let f = run(tcp_with_options(&past_end), Compat::V46);
+    let f = run(&tcp_with_options(&past_end), Compat::V46);
     assert_eq!(f.get("http.request.method"), Some("GET"));
     // A whole block does not throw.
     let whole = [5, 10, 0, 0, 0, 1, 0, 0, 0, 2, 1, 1, 1, 1, 1, 1, 1, 1];
-    let f = run(tcp_with_options(&whole[..12]), Compat::V46);
+    let f = run(&tcp_with_options(&whole[..12]), Compat::V46);
     assert_eq!(f.get("http.request.method"), Some("GET"));
 }
 
@@ -367,15 +367,15 @@ fn a_short_sack_option_throws_but_only_inside_the_header() {
 fn some_tcp_options_throw_only_on_some_releases() {
     let opt21 = [21, 6, 0, 0, 0, 0, 1, 1];
     assert_eq!(
-        run(tcp_with_options(&opt21), Compat::V42).get("http.request.method"),
+        run(&tcp_with_options(&opt21), Compat::V42).get("http.request.method"),
         None
     );
     assert_eq!(
-        run(tcp_with_options(&opt21), Compat::V46Early).get("http.request.method"),
+        run(&tcp_with_options(&opt21), Compat::V46Early).get("http.request.method"),
         None
     );
     assert_eq!(
-        run(tcp_with_options(&opt21), Compat::V46).get("http.request.method"),
+        run(&tcp_with_options(&opt21), Compat::V46).get("http.request.method"),
         Some("GET")
     );
 }

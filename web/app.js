@@ -203,7 +203,7 @@ function gotScan(m) {
 
 function onMessage({ data }) {
   if (data.type === "progress") {
-    status(`reading ${(data.done / 2 ** 20).toFixed(0)} / ${(data.total / 2 ** 20).toFixed(0)} MiB`);
+    status(`reading ${(data.done / 2 ** 20).toFixed(0)} / ${(data.total / 2 ** 20).toFixed(0)} MiB, ${data.frames.toLocaleString()} frames`);
   } else if (data.type === "parsing") {
     status("parsing...");
   } else if (data.type === "error") {

@@ -8,7 +8,7 @@ the page contacts only its own server for static assets (`index.html`, `app.js`,
 ## Layout
 
 ```
-crates/oxishark-wasm   cdylib: `Session` (open a capture, set a display filter, scan, fetch rows) and
+crates/oxishark-wasm   cdylib: `Session` (push a capture in chunks, set a display filter, scan, fetch rows) and
                        parse_capture(bytes) -> JSON (whole table at once; used by check.mjs)
 web/                   index.html, app.js (virtual table, filter box), worker.js (reads the file, scans with the filter, serves rows)
 web/examples/          three built-in examples: small.pcap, varied.pcap, bad.pcap (in git)
@@ -37,7 +37,8 @@ node tools/wasm/browser.mjs --examples shots/   # clicks all three example butto
 ```
 
 `check.mjs` runs Wasm in Node on every `corpus/**/*.pcap[ng]` and compares the table with the output of
-`oxishark table` row by row, cell by cell (22 files, 290 frames in the repository; on `corpus/generated`
+`oxishark table` row by row, cell by cell, through `parse_capture` and through `Session.streaming()` with chunks of
+1, 7, 64 and 4096 bytes and 1 MiB (plus every truncation point of the small files, rows and warning) (22 files, 290 frames in the repository; on `corpus/generated`
 another 7984 frames: 0 differences). A file the CLI rejects must also be rejected by Wasm. In CI this is the `wasm` job.
 
 ## Examples ("try it with an example")
@@ -62,8 +63,8 @@ recapturing, run `node tools/wasm/browser.mjs --examples`. The examples are not 
 The filter box takes the Wireshark display filter language implemented by `crates/oxishark-filter` (the same engine
 as `oxishark -Y`; currently its reference evaluator, so the page and the CLI agree by construction).
 
-- **Wasm API** (`crates/oxishark-wasm/src/session.rs`): `new Session(bytes)` parses the capture and keeps the frames in
-  Wasm memory; `info()` gives the columns and the frame count; `set_filter(text)` returns `{"ok":true}` or
+- **Wasm API** (`crates/oxishark-wasm/src/session.rs`): `Session.streaming()` + `push(chunk)` + `finish()` parse the capture chunk by chunk and keep the frames (their captured
+  bytes, not the file) in Wasm memory (`new Session(bytes)` does the same for a whole buffer); `info()` gives the columns and the frame count; `set_filter(text)` returns `{"ok":true}` or
   `{"ok":false,"kind","offset","message"}` (kind `unsupported` is valid syntax that is not implemented yet; after an error
   the previous filter stays active); `scan(start, count)` returns the indices of the frames in that range that pass;
   `rows(indices)` returns the table rows (JSON) for just those frames. The page never receives the whole table.
@@ -89,17 +90,23 @@ about 45 MB) where a second filter replaces the first one mid-scan and the resul
 
 ## Large files
 
-`read_capture` takes the whole file as a single slice; there is no streaming parse (related to #9). Therefore:
+The file is never held whole, neither in JS nor in Wasm memory:
 
-- the worker reads the file in 32 MiB chunks (`File.slice`), shows progress and assembles a single `Uint8Array`;
-- then the bytes are copied into Wasm linear memory, and the result (JSON) is written there too; for
-  dense traffic it is several times larger than the file. The Wasm memory limit is 4 GiB;
-- so the page refuses up front for files larger than **1 GiB** (`MAX_BYTES` in `web/worker.js`),
-  and larger captures need the CLI. The real ceiling depends on the browser and the traffic density;
+- the worker reads it in 4 MiB slices (`File.slice().arrayBuffer()`) and pushes each slice straight into
+  `Session.push`. The same parser (`ChunkParser` in `oxishark-core`) that the CLI uses (`CaptureReader`) keeps only the
+  bytes of the unfinished record; each complete frame is dissected as a slice of its buffer and then its captured bytes
+  are copied once into a segmented arena (segments of 64 MiB, so there is no huge reallocation) with about 32 bytes of
+  bookkeeping per frame. Filters and row requests dissect frames from that arena;
+- before streaming, the bytes were copied into a `Uint8Array`, then into Wasm memory, and the parsed frames came on top
+  (about 2.4 times the file), which is why the page refused files over 1 GiB. Now Wasm memory holds about the file size
+  (captured bytes) plus the bookkeeping, so the limit is `MAX_BYTES = 3 GiB` in `web/worker.js` (Wasm linear memory is
+  4 GiB). Beyond it the page says so and recommends the CLI, whose memory does not depend on the file size;
 - the table is virtual (see above) and the filter scans the frames held in the tab's memory.
 
-True streaming parsing (in chunks, without the whole file in memory) would require changes in `oxishark-core`
-(an iterator over records) and is done together with #9.
+Measured in headless Chromium (158) on generated captures: a 425 MB file (1 million frames) opens in 1.2 s and the
+renderer process holds 0.85 GiB; a 1.7 GB file (4 million frames, over the former limit) opens in 4.6 s with 2.4 GiB for
+the whole renderer process, and a filter scan over all 4 million frames takes 10.7 s. Files between 3 GiB and 4 GiB and
+captures made of tiny frames (more bookkeeping per byte) have not been measured.
 
 ## Publishing on GitHub Pages
 
