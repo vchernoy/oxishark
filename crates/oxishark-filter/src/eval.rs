@@ -83,7 +83,7 @@ fn in_set(def: &FieldDef, items: &[SetItem], fr: &Frame<'_>) -> bool {
     })
 }
 
-fn test(t: &Test, fr: &Frame<'_>) -> bool {
+pub(crate) fn test(t: &Test, fr: &Frame<'_>) -> bool {
     match t {
         Test::Present(d) => !d.values(fr.number, fr.fields).is_empty(),
         Test::BitAnd(d, mask) => d
