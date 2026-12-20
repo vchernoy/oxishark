@@ -39,3 +39,5 @@ When a crash is found:
 4. Fix it with a minimal change, in a separate PR.
 
 Next (not done): a differential mode against tshark on the same inputs.
+
+CI skips the heavy jobs for pull requests that change only Markdown files; any other change runs the full CI.
