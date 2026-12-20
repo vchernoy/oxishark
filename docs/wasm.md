@@ -1,9 +1,31 @@
 # oxishark in the browser (WebAssembly)
 
-The `web/` page parses the user's pcap/pcapng in the browser. The file is never sent anywhere:
-the page contacts only its own server for static assets (`index.html`, `app.js`, `worker.js`,
-`pkg/*.wasm`), and the CSP in `index.html` forbids any other connections (`connect-src 'self'`).
-`tools/wasm/browser.mjs` checks in Chromium that parsing makes no other requests.
+## Verify local processing
+
+1. Open the [hosted page](https://vchernoy.xyz/oxishark/) in a clean browser profile over HTTPS.
+   Wait for **Works offline**. The service worker caches the app, including the three public examples.
+   Disconnect Wi-Fi or choose **Offline** in DevTools → Network and reload the page.
+2. Clear the Network log, pick a capture and enter `frame.number == 1`. Try the examples too.
+   Expect no network traffic. A `blob:` worker URL refers to bytes in the tab.
+   With **keep for next visit** checked, the browser stores a private local copy when supported.
+   Click **forget** to delete it. The offline app cache is separate from capture storage.
+3. Alternatively, download [oxishark.html](https://vchernoy.xyz/oxishark/pkg/oxishark.html),
+   disconnect, double-click the file and repeat the test. This version runs from `file://`, uses
+   memory only, and requires neither a service worker nor a server.
+
+The page and its blob worker share a Content Security Policy (CSP) with
+`default-src 'none'` and `connect-src 'none'`. The worker initializes Wasm directly from bytes.
+The standalone file authorizes its inline CSS and script by SHA-256 hash. External links only
+navigate when clicked. Browser-managed service worker installation and update checks on the
+hosted page can contact the origin for static files. The worker caches a fixed list of assets,
+never a user file. Close all tabs of the app to activate a waiting update.
+
+The CI browser check tests the built site, offline reload and the standalone file.
+A reverse proxy can modify the delivered HTML. In particular, disable Cloudflare Web Analytics
+injection for this site to prevent a blocked third-party script attempt (see #62).
+Set `Content-Security-Policy: frame-ancestors 'none'` at the HTTP edge to prohibit embedding.
+Browsers ignore that directive in a meta tag. GitHub Pages does not configure this header
+from the files in this directory.
 
 ## Layout
 
@@ -27,6 +49,7 @@ tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), measu
 ## Building and checking
 
 ```
+# Also install Node.js with npm and Python 3.
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version =0.2.130 --locked   # same version as the wasm-bindgen crate
 make wasm            # tools/wasm/build.sh -> web/pkg/ (not in git)
@@ -41,9 +64,31 @@ node tools/wasm/browser.mjs --examples shots/   # clicks all three example butto
 1, 7, 64 and 4096 bytes and 1 MiB (plus every truncation point of the small files, rows and warning) (22 files, 290 frames in the repository; on `corpus/generated`
 another 7984 frames: 0 differences). A file the CLI rejects must also be rejected by Wasm. In CI this is the `wasm` job.
 
+### Verify a build
+
+`make wasm` uses Cargo.lock, a matching wasm-bindgen CLI and the esbuild version locked
+in `tools/wasm/package-lock.json`. The CI web artifact includes `web/pkg/oxishark.html` and
+`web/pkg/SHA256SUMS`. For a release, attach the standalone file and its checksum together.
+
+To compare with Pages, download [SHA256SUMS](https://vchernoy.xyz/oxishark/pkg/SHA256SUMS)
+to a separate location. In a clean checkout of the revision in its header, use the listed
+Rust, wasm-bindgen and Node versions and the same Linux build environment as Pages.
+Run `make wasm` and compare the hashes for the Wasm and standalone HTML. For the whole site,
+reproduce the deployment URL stamping **on a copy**:
+
+```sh
+site=$(mktemp -d)
+cp -R web/. "$site/"
+python3 tools/wasm/stamp.py "$site" "$(git rev-parse HEAD)"
+(cd "$site" && sha256sum -c /path/to/downloaded/SHA256SUMS)
+```
+
+The versions in the header help reproduce a given build. Different compilers can produce
+different bytes. For an independent check, use a trusted source revision.
+
 ## Examples ("try it with an example")
 
-The three buttons above the table load files from `web/examples/` (a fetch to the same origin, the CSP is unchanged)
+The three buttons above the table use the bytes embedded at build time from `web/examples/`
 and pass them to the same Worker as a file the user picks. The files are in git and are part of the build as part of
 `web/` (`pages.yml` publishes the whole directory; `tools/wasm/build.sh` checks that they are present).
 
@@ -85,8 +130,7 @@ as `oxishark -Y`; currently its reference evaluator, so the page and the CLI agr
   proportionally to the row number (the wheel then jumps more than one row per notch; the scrollbar still reaches every row).
   Columns are resized by dragging the right edge of a header cell.
 - **No database**: the index is the per-frame offsets plus a compact per-frame summary (see "Per-frame summary"); a filter walks all the frames, but only dissects the ones the summary cannot decide.
-- CSP and network: unchanged; the worker, the Wasm and the examples are all same-origin and the browser check asserts that
-  there are no other requests.
+- The worker code, Wasm and examples are bundled into `pkg/app.js`. Run `make wasm` after changing the JS sources.
 
 `tools/wasm/browser.mjs` covers all of this in Chromium: the first rows and the total against `oxishark table`; 11 filters
 against `oxishark -Y` on each example (counts and rendered rows); three invalid or unsupported filters; scrolling to the
@@ -206,7 +250,7 @@ The page lists the stored captures (`web/store.js`) with an "open" and a "forget
 of issue #62; some private modes and older Safari), when `navigator.storage.estimate()` says there is less free quota than
 the file's size, or when a write fails with a quota error midway (the worker then parses again without OPFS). In
 memory mode a file over `MAX_BYTES` is refused with a message that names the storage problem and recommends the CLI.
-No fallback changes the CSP or adds a request: OPFS is local storage and the page still issues only same-origin GETs.
+Neither storage mode needs network requests while opening or filtering a file.
 
 **Private windows.** A private (incognito) window reports a large quota, but Chromium caps what a page may write there:
 in headless Chromium's non-persistent context the first write past about 1 GiB fails with `QuotaExceededError`. The
