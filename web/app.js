@@ -60,7 +60,7 @@ colors.addEventListener("change", () => {
   try { localStorage.setItem("oxishark.colors", colors.checked ? "on" : "off"); } catch { /* session only */ }
 });
 
-// The table has no protocol column. Prefer the outer ICMP packet over quoted
+// The protocol gutter is independent of field cells. Prefer the outer ICMP packet over quoted
 // headers and prefer application fields over their transport.
 let field;
 function labelRow(row, cells) {
@@ -74,12 +74,12 @@ function labelRow(row, cells) {
     Number(cells[field["frame.cap_len"]]) < Number(cells[field["frame.len"]]);
   if (warning || proto) {
     row.classList.add(warning ? "Warning" : proto);
-    row.firstChild.dataset.protocol = (warning ? "! " : "") + proto;
+    row.dataset.protocol = (warning ? "! " : "") + proto;
   }
 }
 
 function defaultWidth(name) {
-  if (name === "frame.number") return 158;
+  if (name === "frame.number") return 120;
   const wide = /time|src|dst|addr|mac|name|uri|host/.test(name) ? 150 : 90;
   return clamp(Math.round(name.length * 7.5 + 24), wide, 240);
 }
@@ -107,8 +107,9 @@ function totalWidth() {
 function applyWidths() {
   const cells = $("headrow").children;
   widths.forEach((w, i) => { cells[i].style.width = `${w}px`; });
-  $("headrow").style.width = `${totalWidth()}px`;
-  $("spacer").style.width = `${totalWidth()}px`;
+  const width = `calc(${totalWidth()}px + var(--protocol-width))`;
+  $("headrow").style.width = width;
+  $("spacer").style.width = width;
   lastKey = "";
   scheduleDraw();
 }
