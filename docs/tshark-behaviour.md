@@ -536,3 +536,33 @@ A four-byte address is `sll.src.ipv4`, a six-byte address is `sll.src.eth`.
 Protocol 0x0600 still appears as `sll.ltype`, 0x0601 as `sll.etype`.
 These tests cover IP and ARP payloads. Other address bytes, padding, trailers
 and special hardware encapsulations are outside the supported field set.
+
+## BSD null, loopback and PPP
+
+On `corpus/synthetic/null.pcap`, compare `-T fields -e null.family -e null.type -e ip.src -e ipv6.src`
+with the same flags on `loop.pcap`. Both use a four-byte header. For link type 108
+the family is big-endian, even for unknown families. For type 0, tshark recognizes
+both byte orders. Family 2 carries IPv4 and 24, 28 and 30 carry IPv6. The value
+1500 appears as a family, while 1501 appears as `null.type` 0x05dd for type 0.
+A header cut before the fourth byte yields no family or type.
+
+On `corpus/synthetic/ppp.pcap`, use `-T fields -e ppp.address -e ppp.control -e ppp.protocol`.
+The first eight frames exercise IPv4 and IPv6 with all combinations of address/control
+and protocol field compression (RFC 1661). The 0xff address appears on its own at
+one captured byte. The protocol appears only once the entire one- or two-byte field
+is available. Observed on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10.
+
+## Radiotap and IEEE 802.11
+
+For the prefix sweep in `corpus/synthetic/radiotap.pcap`, compare
+`-T fields -e frame.cap_len -e radiotap.version -e radiotap.length -e wlan.fc.type -e wlan.ra -e wlan.ta -e wlan.bssid`.
+The radiotap version and length appear at four bytes. With an eight-byte radiotap
+header, the frame type appears at ten bytes, receiver at 18 and transmitter
+and BSSID at 32 on a normal data frame. The first ten packets exercise all
+four distribution system directions, QoS data and protected frames. The
+four-address case has no BSSID. An ACK has a receiver only, an RTS also
+has a transmitter. The declared length locates the 802.11 frame.
+
+The supported subset includes unprotected data with a zero-OUI SNAP header.
+It does not decode management bodies, aggregated frames or protected payloads.
+Compared with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10.

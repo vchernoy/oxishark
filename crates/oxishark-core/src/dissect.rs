@@ -231,17 +231,40 @@ pub(crate) fn slice(d: &[u8], o: usize, n: usize) -> Option<&[u8]> {
     d.get(o..o.checked_add(n)?)
 }
 
-fn mac(b: &[u8]) -> String {
-    b.iter()
-        .map(|x| format!("{x:02x}"))
-        .collect::<Vec<_>>()
-        .join(":")
+fn mac(bytes: &[u8]) -> String {
+    fn hex(nibble: u8) -> char {
+        char::from(if nibble < 10 {
+            b'0' + nibble
+        } else {
+            b'a' + (nibble - 10)
+        })
+    }
+    let mut out = String::with_capacity(17);
+    for &byte in bytes {
+        if !out.is_empty() {
+            out.push(':');
+        }
+        out.push(hex(byte >> 4));
+        out.push(hex(byte & 15));
+    }
+    out
 }
-fn ipv4_addr(b: &[u8]) -> String {
-    b.iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(".")
+
+fn ipv4_addr(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(15);
+    for &byte in bytes {
+        if !out.is_empty() {
+            out.push('.');
+        }
+        if byte >= 100 {
+            out.push(char::from(b'0' + byte / 100));
+        }
+        if byte >= 10 {
+            out.push(char::from(b'0' + byte / 10 % 10));
+        }
+        out.push(char::from(b'0' + byte % 10));
+    }
+    out
 }
 
 /// RFC 5952 text form: lowercase, no leading zeros, longest zero run (>= 2 groups) as `::`.
@@ -312,7 +335,10 @@ pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
     );
     let rem = frame.orig_len as usize;
     match frame.linktype {
+        0 | 108 => loopback(frame.data, rem, frame.linktype == 108, &mut f),
         1 => ethernet(frame.data, rem, &mut f),
+        127 => radiotap(frame.data, rem, &mut f),
+        9 => ppp(frame.data, rem, &mut f),
         113 | 276 => cooked(frame.data, rem, frame.linktype == 276, &mut f),
         // DLT_RAW (12 and 14 on different BSDs) and LINKTYPE_RAW: the version nibble picks the
         // dissector, any other version (and an empty frame) gives no fields beyond `frame.*`.
@@ -359,6 +385,196 @@ fn ethernet(d: &[u8], rem: usize, f: &mut Fields) {
     }
     f.set("eth.type", format!("0x{t:04x}")); // outer type, as tshark reports it
     eth_payload(d, rem, t, 14, f);
+}
+
+/// Radiotap integers are little endian. Skip all presence words before the
+/// optional aligned TSFT and flags. Other metadata ends at the stated length.
+fn radiotap(data: &[u8], rem: usize, f: &mut Fields) {
+    let (Some(version), Some(length)) = (byte(data, 0), be16(data, 2)) else {
+        return;
+    };
+    let length = usize::from(length.swap_bytes());
+    f.set("radiotap.version", version);
+    f.set("radiotap.length", length);
+    let Some(header) = data.get(..length) else {
+        return;
+    };
+    let Some(first) = be32(header, 4).map(u32::swap_bytes) else {
+        return;
+    };
+    let mut offset = 8;
+    let mut word = first;
+    while word & 0x8000_0000 != 0 {
+        let Some(next) = be32(header, offset) else {
+            return;
+        };
+        word = next.swap_bytes();
+        offset += 4;
+    }
+    if first & 1 != 0 {
+        offset = offset.next_multiple_of(8) + 8;
+    }
+    let flags = if first & 2 != 0 {
+        let Some(bits) = byte(header, offset) else {
+            return;
+        };
+        f.set("radiotap.flags", format!("0x{bits:02x}"));
+        bits
+    } else {
+        0
+    };
+    let len = rem
+        .saturating_sub(length)
+        .saturating_sub(if flags & 16 != 0 { 4 } else { 0 });
+    if let Some(payload) = data.get(length..) {
+        wlan(
+            payload.get(..len).unwrap_or(payload),
+            len,
+            flags & 32 != 0,
+            f,
+        );
+    }
+}
+
+fn wlan(data: &[u8], rem: usize, padded: bool, f: &mut Fields) {
+    let (Some(fc), Some(flags)) = (byte(data, 0), byte(data, 1)) else {
+        return;
+    };
+    let kind = (fc >> 2) & 3;
+    let subtype = fc >> 4;
+    f.set("wlan.fc.type", kind);
+    f.set("wlan.fc.subtype", subtype);
+    let Some(receiver) = slice(data, 4, 6) else {
+        return;
+    };
+    f.set("wlan.ra", mac(receiver));
+    let Some(sender) = slice(data, 10, 6) else {
+        return;
+    };
+    if kind == 1 {
+        if matches!(subtype,2..=5|8..=11|15) {
+            f.set("wlan.ta", mac(sender));
+        }
+        match subtype {
+            10 => f.set("wlan.bssid", mac(receiver)),
+            14 => f.set("wlan.bssid", mac(sender)),
+            _ => {}
+        }
+        return;
+    }
+    if kind == 3 {
+        return;
+    }
+    let direction = if kind == 2 { flags & 3 } else { 0 };
+    let mut offset = if direction == 3 { 30usize } else { 24 };
+    if data.len() < offset {
+        return;
+    }
+    let Some(third) = slice(data, 16, 6) else {
+        return;
+    };
+    let (dst, src, bss) = match direction {
+        0 => (receiver, sender, Some(third)),
+        1 => (third, sender, Some(receiver)),
+        2 => (receiver, third, Some(sender)),
+        _ => {
+            let Some(fourth) = slice(data, 24, 6) else {
+                return;
+            };
+            (third, fourth, None)
+        }
+    };
+    f.set("wlan.ta", mac(sender));
+    f.set("wlan.da", mac(dst));
+    f.set("wlan.sa", mac(src));
+    if let Some(bssid) = bss {
+        f.set("wlan.bssid", mac(bssid));
+    }
+    // Do not treat protected, null data, later fragments or aggregates as SNAP.
+    if kind != 2
+        || flags & 0x40 != 0
+        || subtype & 4 != 0
+        || byte(data, 22).is_some_and(|v| v & 15 != 0)
+    {
+        return;
+    }
+    if subtype & 8 != 0 {
+        if byte(data, offset).is_some_and(|v| v & 0x80 != 0) {
+            return;
+        }
+        offset += if flags & 0x80 != 0 { 6 } else { 2 };
+    }
+    if padded {
+        offset = offset.next_multiple_of(4);
+    }
+    if slice(data, offset, 6) == Some(&[0xaa, 0xaa, 3, 0, 0, 0]) {
+        if let Some(protocol) = be16(data, offset + 6) {
+            eth_payload(data, rem, protocol, offset + 8, f);
+        }
+    }
+}
+
+fn loopback(data: &[u8], rem: usize, network_order: bool, f: &mut Fields) {
+    let Some(mut family) = be32(data, 0) else {
+        return;
+    };
+    if !network_order {
+        // LINKTYPE_NULL uses host byte order. tshark also recognizes an
+        // Ethernet type above 1500 and small swapped family values.
+        if family.trailing_zeros() >= 16 {
+            family = family.swap_bytes();
+        }
+        if family > 1500 {
+            let kind = u16::try_from(family & 0xffff).unwrap_or_default();
+            f.set("null.type", format!("0x{kind:04x}"));
+            eth_payload(data, rem, kind, 4, f);
+            return;
+        }
+        if family.trailing_zeros() >= 8 {
+            family >>= 8;
+        }
+    }
+    f.set("null.family", family);
+    let Some(payload) = data.get(4..) else { return };
+    match family {
+        2 => ipv4(payload, rem.saturating_sub(4), false, f),
+        24 | 28 | 30 => ipv6(payload, rem.saturating_sub(4), false, f),
+        _ => {}
+    }
+}
+
+// RFC 1661 sections 6.5 and 6.6: the address/control pair can be absent,
+// and an odd first protocol octet is the complete compressed protocol.
+fn ppp(data: &[u8], rem: usize, f: &mut Fields) {
+    let mut offset = 0;
+    if data.first() == Some(&0xff) {
+        f.set("ppp.address", "0xff");
+        let Some(control) = byte(data, 1) else { return };
+        f.set("ppp.control", format!("0x{control:02x}"));
+        offset = 2;
+    }
+    let Some(first) = byte(data, offset) else {
+        return;
+    };
+    let kind = if first & 1 == 1 {
+        offset += 1;
+        u16::from(first)
+    } else {
+        let Some(kind) = be16(data, offset) else {
+            return;
+        };
+        offset += 2;
+        kind
+    };
+    f.set("ppp.protocol", format!("0x{kind:04x}"));
+    let Some(payload) = data.get(offset..) else {
+        return;
+    };
+    match kind {
+        0x21 => ipv4(payload, rem.saturating_sub(offset), false, f),
+        0x57 => ipv6(payload, rem.saturating_sub(offset), false, f),
+        _ => {}
+    }
 }
 
 /// Linux cooked capture. tshark reads packet type and hardware type before
@@ -1266,6 +1482,24 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         }
         if owner == crate::http::Owner::Dns {
             crate::dns::dissect_tcp(payload, [src, dst].contains(&5353), f);
+        }
+    }
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::{ipv4_addr, mac};
+    use std::net::Ipv4Addr;
+
+    #[test]
+    fn every_octet_matches_standard_formatting() {
+        for octet in 0..=u8::MAX {
+            let ip = [0, octet, 100, 255];
+            assert_eq!(ipv4_addr(&ip), Ipv4Addr::from(ip).to_string());
+            assert_eq!(
+                mac(&[0, 1, octet, 10, 16, 255]),
+                format!("00:01:{octet:02x}:0a:10:ff")
+            );
         }
     }
 }

@@ -1,6 +1,6 @@
 //! `-T fields` rendering, byte-compatible with tshark 4.2.2 (and 4.6.x with `Compat::V46`).
 
-use crate::args::{Occurrence, Options, Quote, field_spec};
+use crate::args::{FieldSpec, Occurrence, Options, Quote, field_spec};
 use oxishark_core::table::{field_layer_values, field_values};
 use oxishark_core::{Compat, Fields, Frame};
 
@@ -26,8 +26,9 @@ pub(crate) fn push_row(
     dissected: &Fields,
     o: &Options,
     compat: Compat,
+    selectors: &[Selector<'_>],
 ) {
-    let cells = selected(fr, dissected, o, compat)
+    let cells = selected(fr, dissected, selectors)
         .map(|item| item.map_or_else(Vec::new, |(_, values)| cell(&values, o, compat)));
     join_into(out, cells, o.separator);
     out.push(b'\n');
@@ -90,29 +91,41 @@ fn cell(values: &[String], o: &Options, compat: Compat) -> Vec<u8> {
     body
 }
 
+/// Keep the original spelling for JSON keys. Only the last occurrence of
+/// each identical raw selector emits a value, even for layer selectors.
+pub(crate) type Selector<'a> = Option<(&'a str, FieldSpec<'a>)>;
+
+pub(crate) fn resolve(o: &Options, compat: Compat) -> Vec<Selector<'_>> {
+    let mut seen = std::collections::HashSet::new();
+    let mut plan: Vec<_> = o
+        .fields
+        .iter()
+        .rev()
+        .map(|raw| {
+            let name = raw.as_str();
+            if !seen.insert(name) {
+                return None;
+            }
+            Some((name, field_spec(name, compat)?))
+        })
+        .collect();
+    plan.reverse();
+    plan
+}
+
 /// Preserve blank columns for duplicate selectors in TSV, omit them in JSON.
 pub(crate) fn selected<'a>(
     fr: &'a Frame<'_>,
     dissected: &'a Fields,
-    o: &'a Options,
-    compat: Compat,
+    selectors: &'a [Selector<'a>],
 ) -> impl Iterator<Item = Option<(&'a str, Vec<String>)>> + 'a {
-    o.fields.iter().enumerate().map(move |(i, name)| {
-        // tshark 4.2.2 fills a repeated `-e` only in its last position; earlier ones are blank.
-        if o.fields
-            .get(i + 1..)
-            .is_some_and(|rest| rest.contains(name))
-        {
-            return None;
-        }
-        let spec = field_spec(name, compat)?;
-        if spec.name.is_empty() {
-            return Some((name.as_str(), Vec::new()));
-        }
+    selectors.iter().map(move |entry| {
+        let (name, spec) = entry.as_ref()?;
         let values = match spec.nth {
+            _ if spec.name.is_empty() => Vec::new(),
             Some(n) => field_layer_values(fr, dissected, spec.name, n),
             None => field_values(fr, dissected, spec.name),
         };
-        Some((name.as_str(), values))
+        Some((*name, values))
     })
 }

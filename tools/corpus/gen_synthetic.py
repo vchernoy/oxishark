@@ -146,6 +146,12 @@ gen_rawip.synthetic(OUT)
 import gen_cooked  # noqa: E402
 
 gen_cooked.synthetic(OUT)
+import gen_loop  # noqa: E402
+
+gen_loop.synthetic(OUT)
+import gen_radio  # noqa: E402
+
+gen_radio.synthetic(OUT)
 # A small, committed sample of the rules found against tshark: IPv4 options, IPv6 fragments, UDP
 # lengths, short TCP headers, DNS heuristics and names (the big random set is in gen_random.py).
 import gen_edge  # noqa: E402
