@@ -182,6 +182,8 @@ pub struct IoStat {
     base: Option<i128>,
     /// Time of the last frame relative to the first, microseconds (the duration).
     last_us: i64,
+    /// The current interval: the highest one any frame reached so far.
+    cur: u64,
     /// Interval number -> (frames, bytes) per column; only intervals that hold a frame.
     buckets: BTreeMap<u64, Vec<[u64; 2]>>,
 }
@@ -225,6 +227,7 @@ impl IoStat {
             spec,
             base: None,
             last_us: 0,
+            cur: 0,
             buckets: BTreeMap::new(),
         }
     }
@@ -236,21 +239,25 @@ impl IoStat {
     }
 
     /// Counts one frame (every frame of the capture, shown or not); `matches[i]` says whether
-    /// column `i`'s filter accepted it.
-    pub fn add(&mut self, fr: &Frame<'_>, matches: &[bool]) {
+    /// column `i`'s filter accepted it. `tapped` is false for a frame tshark's tap never sees.
+    pub fn add(&mut self, fr: &Frame<'_>, matches: &[bool], tapped: bool) {
         let ns = i128::from(fr.ts_sec) * 1_000_000_000 + i128::from(fr.ts_nsec);
         let base = *self.base.get_or_insert(ns);
         // microseconds, half up
         let us = i64::try_from((ns - base + 500).div_euclid(1000)).unwrap_or(i64::MAX);
-        self.last_us = us;
-        let Ok(us) = u64::try_from(us) else {
-            return;
-        };
+        if !tapped {
+            return; // the frame sets the time reference, nothing else
+        }
+        self.last_us = self.last_us.max(us);
+        // tshark keeps a current interval that only moves forward: a frame stamped before it (a
+        // capture that is not in time order) is counted in the current one.
         let idx = if self.spec.interval_us == 0 {
             0
         } else {
-            us / self.spec.interval_us
+            u64::try_from(us).map_or(0, |u| u / self.spec.interval_us)
         };
+        let idx = idx.max(self.cur);
+        self.cur = idx;
         let n = self.spec.columns.len();
         let cells = self.buckets.entry(idx).or_insert_with(|| vec![[0, 0]; n]);
         for (cell, &m) in cells.iter_mut().zip(matches) {
@@ -353,8 +360,9 @@ impl Layout {
             .map(|f| if f.is_empty() { 16 } else { f.len() })
             .max()
             .unwrap_or(0);
-        let floor = if self.whole { 35 } else { 0 };
         let natural = self.header_cell() + 2 + body;
+        // A whole-capture table narrower than 34 is drawn 35 wide (34 stays as it is).
+        let floor = if self.whole && natural < 34 { 35 } else { 0 };
         let need = (longest + 11).min(102);
         // A text that is just one column too wide for the table gets two.
         self.width = if need == natural + 1 { need + 1 } else { need }

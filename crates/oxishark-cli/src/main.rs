@@ -294,8 +294,12 @@ fn run(o: &Options) -> ExitCode {
                     match stat {
                         Stat::Table(table) => {
                             table.frame(&fr);
-                            if filter::passes(&fr, fs.first().and_then(Option::as_ref), &dissected, o)
-                            {
+                            if filter::passes(
+                                &fr,
+                                fs.first().and_then(Option::as_ref),
+                                &dissected,
+                                o,
+                            ) {
                                 table.add(&fr, &dissected);
                             }
                         }
@@ -305,7 +309,7 @@ fn run(o: &Options) -> ExitCode {
                                 fs.iter()
                                     .map(|f| filter::passes(&fr, f.as_ref(), &dissected, o)),
                             );
-                            io.add(&fr, &matched);
+                            io.add(&fr, &matched, !dissected.io_tap_skipped());
                         }
                     }
                 }
