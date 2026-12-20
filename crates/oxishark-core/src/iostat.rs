@@ -18,7 +18,7 @@ use aggregate::Aggregate;
 /// Display filter for a column, without the supported aggregate prefix.
 #[must_use]
 pub fn column_filter(column: &str) -> &str {
-    Aggregate::parse(column).map_or(column, |(_, field)| field)
+    Aggregate::parse(column).map_or(column, |(_, _, filter)| filter)
 }
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -237,7 +237,8 @@ impl IoStat {
                 .columns
                 .iter()
                 .map(|col| {
-                    Aggregate::parse(col).map(|(op, name)| (op, name.to_owned(), op.title().len()))
+                    Aggregate::parse(col)
+                        .map(|(op, name, _)| (op, name.to_owned(), op.title().len()))
                 })
                 .collect(),
             spec,

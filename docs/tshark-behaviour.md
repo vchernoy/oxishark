@@ -527,8 +527,14 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   `-qn -z io,stat,0,COUNT(tcp.srcport)tcp.srcport`, the count is 24. On 4.6.10
   changing just the filter to `tcp` gives zero. Likewise `SUM(frame.len)` alone
   gives zero, while `SUM(frame.len)frame.len` gives 2172. For that explicit
-  filter MIN/MAX/AVG give 66, 252 and 90 (integer division). The same-field
-  spelling is the subset implemented here. The title is at least as wide as
+  filter MIN/MAX/AVG give 66, 252 and 90 (integer division). The implemented filter starts
+  with the measured field. In an ICMP error with an outer IPv4 length
+  of 56 and an inner IPv4 length of 28, `SUM(ip.len)ip.len == 28` counts
+  both values. Add a second frame with length 28 and the sum is 112
+  with integer average 37. The filter selects frames, then each value
+  on that frame contributes. Width is updated after each frame. An outer
+  length of 1034 and inner length 28 on the first frame leave MIN and AVG
+  three digits wide (28 and 531). The title is at least as wide as
   the operator name, with an extra space on the left for odd padding.
   Width includes intermediate values. Lengths 1034 then 42 leave both MIN
   and AVG four digits wide, while reversing them leaves both three wide.
@@ -561,7 +567,7 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   4.6.10 a first byte in 0x20–0x3f raises the requirement to eight, except
   0x24–0x27 and 0x34–0x37 which require seven. The sweep uses unregistered
   ports. Other payload lengths and nested protocol chains need separate tests.
-- Not done: `COUNT/SUM/MIN/MAX/AVG/LOAD(field)` columns, integer intervals written with a dot on 4.2.2 (`1.0`, `1.` print
+- Not done: `LOAD(field)`, unrestricted aggregate filters and field types, integer intervals written with a dot on 4.2.2 (`1.0`, `1.` print
   `1.000000` there).
 - For two packets spaced 123456.5 seconds apart, `-q -n -z io,stat,0.5` draws a
   39-character frame with 246913 data rows in 4.2.2 and 4.6.10. The interval
