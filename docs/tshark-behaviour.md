@@ -777,6 +777,16 @@ byte of each row. On 4.6.10 the selection covers 8 of 678 tables and
 These are reference registrations. They do not imply complete dissection
 or configurable dispatch in OxiShark.
 
+### UDP Decode As (#48)
+
+With `-d udp.port==60000,dns`, TShark selects ordinary DNS for both directions
+before consulting the static port bindings. For example, a query from 5353
+to 60000 now matches `-Y dns` and stops matching `-Y mdns`. The UDP fields
+retain the original ports. Run `python3 tools/oracle/decode_as.py` after a
+release build to compare the first query from the loopback fixture under
+24 port combinations. Rules for ports 67, 5353 and 60000 are each tested
+without filtering, with `dns` and with `mdns or llmnr`.
+
 ### Field types (#54)
 
 Running `tshark -G ftypes` on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10

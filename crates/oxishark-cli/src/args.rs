@@ -69,6 +69,7 @@ pub(crate) struct Options {
     pub(crate) line_buffered: bool,
     /// `-Y`: display filter expression.
     pub(crate) display_filter: Option<String>,
+    pub(crate) dns_port: Option<u16>,
     /// `--reference` / `--no-optimize`: evaluate the filter with the plain reference path.
     pub(crate) reference: bool,
     /// `-o tcp.analyze_sequence_numbers:` and `-o tcp.relative_sequence_numbers:`.
@@ -102,6 +103,7 @@ impl Default for Options {
             print_packets: false,
             line_buffered: false,
             display_filter: None,
+            dns_port: None,
             reference: false,
             prefs: Prefs::default(),
             stats: Vec::new(),
@@ -301,9 +303,25 @@ pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<(), CliError> {
     Ok(())
 }
 
+fn decode_dns(opts: &mut Options, arg: &str) -> Result<(), CliError> {
+    if opts.dns_port.is_some() {
+        return Err(unsupported("only one -d rule is supported"));
+    }
+    let port = arg
+        .strip_prefix("udp.port==")
+        .and_then(|v| v.strip_suffix(",dns"))
+        .ok_or_else(|| unsupported("supported Decode As rule: udp.port==N,dns"))?;
+    if !port.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad("expected a decimal UDP port"));
+    }
+    opts.dns_port = Some(port.parse().map_err(|_| bad("invalid UDP port"))?);
+    Ok(())
+}
+
 /// Applies one option with its argument.
 fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), CliError> {
     match c {
+        'd' => decode_dns(opts, arg)?,
         'w' => opts.destination = Some(arg.to_string()),
         't' => {
             use crate::hex::Time;
@@ -663,6 +681,9 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
         if !matches!(o.capture_format.as_deref(), None | Some("pcapng")) {
             return Err(bad("--capture-comment requires pcapng output"));
         }
+    }
+    if o.dns_port.is_some() && fmt != Some("fields") {
+        return Err(unsupported("Decode As currently requires -T fields"));
     }
     check_destination(o, fmt)?;
     match fmt {

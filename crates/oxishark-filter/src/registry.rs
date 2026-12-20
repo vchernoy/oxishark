@@ -220,6 +220,9 @@ pub const PROTOCOLS: &[&str] = &[
 /// `mdns`, 5355 `llmnr`, and when both ports of a datagram are registered the lower one wins
 /// (Wireshark tries the lower port first). TCP and unregistered ports are plain `dns`.
 pub(crate) fn dns_kind(fields: &Fields) -> &'static str {
+    if fields.forced_dns() {
+        return "dns";
+    }
     let port = |n: &str| fields.get_all(n).next().and_then(|v| v.parse::<u32>().ok());
     let (Some(a), Some(b)) = (port("udp.srcport"), port("udp.dstport")) else {
         return "dns";
