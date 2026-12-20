@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-async function download(page, format) {
+export async function download(page, format, timeout) {
   await page.selectOption("#export-format", format);
-  const [file] = await Promise.all([page.waitForEvent("download"), page.click("#export")]);
+  const [file] = await Promise.all([page.waitForEvent("download", { timeout }), page.click("#export")]);
   assert.equal(file.suggestedFilename(), "oxishark." + format);
   const data = readFileSync(await file.path(), "utf8");
   await file.delete();
