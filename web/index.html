@@ -42,6 +42,15 @@
       <div id="choices" role="listbox" aria-label="Filter suggestions" hidden></div>
     </div>
     <button id="help-toggle" aria-label="Filter help" aria-controls="filter-help" aria-expanded="false">?</button>
+    <span>
+      <select id="export-format" aria-label="Export format">
+        <option value="csv">CSV</option>
+        <option value="json">JSON</option>
+      </select>
+      <button id="export" disabled>Export</button>
+      <button id="cancel-export" hidden>Cancel export</button>
+    </span>
+    <span id="export-progress" role="status"></span>
     <span id="status" role="status">Choose a capture file.</span>
   </div>
   <div id="filter-msg" class="err" role="alert" hidden></div>

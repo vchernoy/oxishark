@@ -1,6 +1,7 @@
 // Main thread: file picker, worker plumbing, display filter, virtual-scrolling table.
 // Only the rows in view are in the DOM; the worker holds the capture (its frame bytes in the
 // browser's private file storage when available) and answers row requests. Nothing leaves the page.
+import { csvLine } from "./csv.mjs";
 import workerSource from "./pkg/worker.txt";
 import small from "./examples/small.pcap";
 import varied from "./examples/varied.pcap";
@@ -221,6 +222,66 @@ function resetView() {
   lastKey = "";
 }
 
+// Snapshot the displayed frame order, including only hits already received.
+// Negative request IDs keep export replies (even cancelled ones) out of the viewport cache.
+let exporting = null;
+function finishExport(message) {
+  exporting = null;
+  $("export-progress").textContent = message;
+  $("cancel-export").hidden = true;
+  $("export").disabled = $("filter").disabled;
+}
+
+function advanceExport(rows = []) {
+  const job = exporting;
+  try {
+    let text = "";
+    for (const row of rows) {
+      if (!row || row.length !== columns.length) throw new Error("Incomplete row");
+      if (job.csv) text += csvLine(row);
+      else {
+        if (job.done) text += ",";
+        text += JSON.stringify(Object.fromEntries(columns.map((key, i) => [key, row[i]])));
+      }
+      job.done++;
+    }
+    if (text) job.parts.push(new Blob([text]));
+    if (job.done < job.count) {
+      $("export-progress").textContent = `Exporting ${job.done}/${job.count}${job.note}`;
+      const end = Math.min(job.done + 128, job.count);
+      const indices = job.ids ? job.ids.subarray(job.done, end)
+        : Uint32Array.from({ length: end - job.done }, (_, i) => job.done + i);
+      worker.postMessage({ type: "rows", id: job.id, indices });
+      return;
+    }
+    if (!job.csv) job.parts.push("]");
+    const file = new Blob(job.parts, { type: job.csv ? "text/csv;charset=utf-8" : "application/json" });
+    const link = document.createElement("a");
+    link.download = job.csv ? "oxishark.csv" : "oxishark.json";
+    const url = URL.createObjectURL(file);
+    link.href = url;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    finishExport(`Exported ${job.count} rows${job.note}`);
+  } catch (error) {
+    finishExport(`Export failed: ${error.message}`);
+  }
+}
+
+$("export").addEventListener("click", () => {
+  const csv = $("export-format").value === "csv";
+  exporting = {
+    csv, id: -(++requestSeq), count: rowCount(), done: 0,
+    ids: view.all ? null : view.ids.slice(0, view.n),
+    parts: [csv ? csvLine(columns) : "["],
+    note: $("scanbar").hidden ? "" : " (partial results at export start)",
+  };
+  $("export").disabled = true;
+  $("cancel-export").hidden = false;
+  advanceExport();
+});
+$("cancel-export").addEventListener("click", () => finishExport("Export cancelled"));
+
 // A new valid filter starts a new scan: the first message of it replaces the table content.
 function gotScan(m) {
   if (m.id < scanId) return; // a cancelled scan's leftover
@@ -259,6 +320,7 @@ function onMessage({ data }) {
   } else if (data.type === "parsing") {
     status("parsing...");
   } else if (data.type === "error") {
+    if (exporting) finishExport("Export failed");
     status(`error: ${data.message}`, true);
     refreshStored();
   } else if (data.type === "opened") {
@@ -271,6 +333,7 @@ function onMessage({ data }) {
     setColumns(data.columns);
     completion.reset(data.fields, data.columns);
     $("filter").disabled = false;
+    $("export").disabled = false;
     $("filter").value = "";
     showFilterError(null);
     $("progress").textContent = "";
@@ -286,7 +349,8 @@ function onMessage({ data }) {
   } else if (data.type === "filter-error") {
     if (data.id === filterSeq) showFilterError(data);
   } else if (data.type === "rows") {
-    gotRows(data);
+    if (data.id >= 0) gotRows(data);
+    else if (exporting?.id === data.id) advanceExport(JSON.parse(data.json));
   }
 }
 
@@ -438,6 +502,8 @@ async function purgeOnLoad() {
 
 /** Starts a fresh Worker and resets the page for a capture; `message` is the first thing the worker is told. */
 async function begin(message, what) {
+  finishExport("");
+  $("export").disabled = true;
   completion.reset();
   $("filter").disabled = true;
   const old = worker;
@@ -448,7 +514,10 @@ async function begin(message, what) {
   showStorage(null);
   worker = new Worker(workerURL);
   worker.onmessage = onMessage;
-  worker.onerror = (e) => status(`worker failed: ${e.message}`, true);
+  worker.onerror = (e) => {
+    if (exporting) finishExport("Export failed");
+    status(`worker failed: ${e.message}`, true);
+  };
   total = 0;
   cache.clear();
   inflight.clear();
@@ -469,6 +538,8 @@ function openStored(id, backend) {
 }
 
 async function closeCapture(forget) {
+  finishExport("");
+  $("export").disabled = true;
   const old = worker;
   worker = null;
   if (old) await retire(old, forget);
