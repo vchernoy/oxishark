@@ -205,6 +205,8 @@ pub fn parse_hex_bytes(t: &str) -> Option<Vec<u8>> {
 }
 
 fn parse_time(t: &str) -> Option<i128> {
+    let negative = t.starts_with('-');
+    let t = t.strip_prefix('-').unwrap_or(t);
     let (int, frac) = t.split_once('.').unwrap_or((t, ""));
     if int.is_empty() || !int.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -217,7 +219,8 @@ fn parse_time(t: &str) -> Option<i128> {
     for (i, b) in frac.bytes().take(9).enumerate() {
         nanos += i128::from(b - b'0') * 10i128.pow(8 - i as u32);
     }
-    secs.checked_mul(1_000_000_000)?.checked_add(nanos)
+    let value = secs.checked_mul(1_000_000_000)?.checked_add(nanos)?;
+    Some(if negative { -value } else { value })
 }
 
 /// Reads a literal of type `ty` from its text. `quoted` is true for a `"string"` token.

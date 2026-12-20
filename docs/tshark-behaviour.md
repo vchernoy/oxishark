@@ -392,6 +392,16 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
   Not modelled: the HART-IP fields themselves and `tcp.reassembled.length` and the other reassembly fields tshark shows on the segment that completes
   a message; and what is left of a segment after the end of a message that does not start another one, which tshark hands on to HTTP as if it were a
   segment of its own (with reassembly on, a rest that begins with printable text is held back and joined to the next segment there).
+- **Port 9955 (AllJoyn) takes some requests** (found with the oracle, identical on 4.2.2, 4.4.19, 4.6.4 and 4.6.10; #97). On a segment
+  with 9955 as either port, and no lower port that is HTTP's, a payload goes to AllJoyn when its first byte is even and not zero and its
+  second byte without the top bit is at least 17; nothing else counts, not the length (two bytes are enough). So `POST`, `HEAD`, `PUT`,
+  `DELETE`, `TRACE`, `PATCH`, `NOTIFY`, `LOCK` and status lines (`HTTP/...`) are taken, and `GET`, `OPTIONS`, `CONNECT`, `M-SEARCH` and
+  `SUBSCRIBE` (odd first byte) stay HTTP. A taken segment has no `http.*` fields. With reassembly off that is all: each segment is judged
+  alone and the conversation is not bound. With reassembly on, AllJoyn then holds the direction for as many bytes as its own message
+  header says (the length at bytes 4 to 7, big-endian, plus a fixed part that grows with the second byte; 156 plus the length for a second byte of
+  `O`), so every later segment of that direction, HTTP-shaped or not, shows nothing; the other direction is not affected. A conversation
+  that HTTP bound before the first taken segment is not affected. Only the case where the length field is huge (any text, so every
+  HTTP request and status line) is modelled: the direction is held for good. A short binary message, after which HTTP shows again, is not.
 - **Differences, each with an issue**: port 443 (TLS) is not owned in our table: DNS on 53/5353 against 443 is
   read as DNS where tshark gives it to TLS (#90).
 
@@ -733,6 +743,15 @@ It does not decode management bodies, aggregated frames or protected payloads.
 Compared with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10.
 
 ## Capture output (#47)
+
+In classic pcap the low 16 bits identify the link type. Bit 26 signals a
+declared FCS length in 16-bit words in the high nibble. See the
+[pcap header specification](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcap-06.html#section-4).
+For a network word of `0x24000001`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and
+4.6.10 rewrite the classic network word as 1 and produce an Ethernet pcapng
+interface without an FCS option. The CLI follows that conversion. Use
+`CaptureReader::pcap_fcs_length` before conversion to retain the declaration.
+The record bytes themselves are unchanged. See `tools/oracle/save.py`.
 
 On Linux with `web/examples/varied.pcap`, `-Y udp -w - -F pcap` keeps
 the original link type and snapshot length and writes little-endian

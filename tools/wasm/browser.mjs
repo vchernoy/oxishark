@@ -199,11 +199,11 @@ async function checkBig(page, file, copies) {
   });
   const first = large ? 'http.request.method == "GET"' : "tcp", last = "dns.qry.name contains \"example\" and udp";
   const want = cliMatches(big, last);
+  const number = large ? cliMatches(big, first)[0] : null;
   await page.fill("#filter", first);
   if (large) {
     // Switch from within the page as soon as a real hit is visible. A
     // fixed sleep could silently test two completed scans instead.
-    const number = cliMatches(big, first)[0];
     const changed = await page.waitForFunction(([expected, next]) => {
       const progress = document.querySelector("#progress").textContent;
       if (!progress.startsWith("filtering:") ||

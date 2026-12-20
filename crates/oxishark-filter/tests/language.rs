@@ -350,3 +350,19 @@ fn long_chains_are_bounded() {
             .matches_reference(1, &tcp_syn())
     );
 }
+
+#[test]
+fn detail_literals_round_trip() {
+    let t = fields(&[
+        ("tcp.analysis.ack_rtt", "-0.000000001"),
+        ("tcp.analysis.initial_rtt", "-1.25"),
+        ("http.request.uri", "é\x01f\"\\u0001\n"),
+    ]);
+    assert!(passes("tcp.analysis.ack_rtt == -0.000000001", 1, &t));
+    assert!(passes("tcp.analysis.initial_rtt < -1", 1, &t));
+    assert!(passes(
+        r#"http.request.uri == "é\x01f\"\\u0001\x0a""#,
+        1,
+        &t
+    ));
+}

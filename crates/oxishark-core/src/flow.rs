@@ -235,6 +235,8 @@ pub struct TcpSeg {
     pub(crate) app: bool,
     /// The payload looks like HTTP to tshark (a port it owns, or its heuristic).
     pub(crate) http_candidate: bool,
+    /// Port 9955 and a payload that `AllJoyn` takes (see `http::alljoyn_takes`).
+    pub(crate) alljoyn: bool,
     /// The port is one DNS owns over TCP (53, 5353), so the payload is read as length-prefixed
     /// messages; `mdns` for 5353.
     pub(crate) dns: bool,
@@ -334,6 +336,8 @@ struct Dir {
     prev_push: bool,
     /// The HTTP message being reassembled in this direction.
     reasm: Option<Box<crate::reasm::Pending>>,
+    /// Reassembly on: `AllJoyn` took a segment of this direction (port 9955), and keeps it.
+    alljoyn: bool,
     /// DNS over TCP in this direction (see [`DnsTcp`]).
     dns: Option<Box<DnsTcp>>,
     /// What HART-IP is reading in this direction (see `hart::feed`).
@@ -365,6 +369,7 @@ impl Dir {
             since_push: 0,
             prev_push: false,
             reasm: None,
+            alljoyn: false,
             dns: None,
             hart: None,
         }
@@ -948,6 +953,18 @@ impl Conv {
             // A segment HART-IP takes never reaches HTTP: no fields, no binding, no reassembly.
             let (fwd, _) = self.pair(dir);
             if crate::hart::feed(&mut fwd.hart, payload, desegment) {
+                ann.strip_http |= seg.http_candidate;
+                return;
+            }
+        }
+        if desegment {
+            // With reassembly AllJoyn keeps what it took: from then on this direction is its
+            // own, a segment HTTP would take by itself included, whatever the other direction
+            // or the conversation went on to do.
+            let bound = self.http_bound;
+            let (fwd, _) = self.pair(dir);
+            fwd.alljoyn |= seg.alljoyn && !bound;
+            if fwd.alljoyn {
                 ann.strip_http |= seg.http_candidate;
                 return;
             }

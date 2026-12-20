@@ -20,5 +20,9 @@ Each failing category contains a capture, column names, expected and actual TSV,
 and differing rows and fields. From the repository root run
 `python3 tools/oracle/heldout.py --replay path/to/heldout/gre` to compare the
 current CLI with the frozen expectation, without regenerating the input.
+Replay sets OXISHARK_COMPAT from tshark-version.txt in the category directory.
+Older bundles use the explicit environment override or the installed version.
+A nonzero CLI exit fails the category even with matching stdout. Inspect
+exit-code.txt and stderr.txt for diagnostics. Other categories still run.
 Promote the failed case to a permanent regression test in the follow-up issue.
 Subsequent runs use fresh inputs even if the issue remains open.
