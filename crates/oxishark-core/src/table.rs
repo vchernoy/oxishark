@@ -2,7 +2,7 @@
 //! columns named after tshark fields. Columns missing here count as "unsupported".
 
 use crate::capture::Frame;
-use crate::dissect::dissect;
+use crate::dissect::{Compat, dissect_as};
 
 /// Every field stage 0 can emit. Keep in sync with the "supported" set in `oracle/fields.py`.
 pub const COLUMNS: &[&str] = &[
@@ -78,8 +78,8 @@ pub fn is_supported_field(name: &str) -> bool {
 
 /// All values of field `name` in a dissected frame, in dissection order (empty if absent).
 ///
-/// `frame.number` comes from the frame itself, everything else from the dissector. Empty strings
-/// count as absent: tshark prints nothing for them either.
+/// `frame.number` comes from the frame itself, everything else from the dissector. An empty value
+/// is a value (`Host:` with nothing after it): it shows as an empty place between aggregators.
 #[must_use]
 pub fn field_values(fr: &Frame, fields: &crate::dissect::Fields, name: &str) -> Vec<String> {
     if name == "frame.number" {
@@ -88,18 +88,18 @@ pub fn field_values(fr: &Frame, fields: &crate::dissect::Fields, name: &str) -> 
     fields
         .0
         .iter()
-        .filter(|(n, v)| *n == name && !v.is_empty())
+        .filter(|(n, _)| *n == name)
         .map(|(_, v)| v.clone())
         .collect()
 }
 
 /// Renders frames as TSV: a header row of [`COLUMNS`], then one row per frame.
 #[must_use]
-pub fn to_tsv(frames: &[Frame]) -> String {
+pub fn to_tsv(frames: &[Frame], compat: Compat) -> String {
     let mut out = COLUMNS.join("\t");
     out.push('\n');
     for fr in frames {
-        let fields = dissect(fr);
+        let fields = dissect_as(fr, compat);
         let row: Vec<String> = COLUMNS
             .iter()
             .map(|c| {

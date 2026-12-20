@@ -15,6 +15,15 @@ const USAGE: &str = "usage: oxishark -r <file|-> -T fields -e <field>... [-E hea
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-n] [-q]\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 
+/// The tshark release to imitate where releases differ: `OXISHARK_COMPAT=4.2` or `=4.6` (the
+/// default). The oracle sets it from the version of the tshark it compares against.
+fn compat() -> oxishark_core::Compat {
+    std::env::var("OXISHARK_COMPAT")
+        .ok()
+        .and_then(|v| oxishark_core::Compat::parse(&v))
+        .unwrap_or_default()
+}
+
 fn read_input(path: &str) -> Result<Vec<u8>, String> {
     if path == "-" {
         let mut buf = Vec::new();
@@ -49,7 +58,7 @@ fn table(path: &str) -> ExitCode {
             if let Some(warning) = &cap.warning {
                 eprintln!("oxishark: warning: {warning}");
             }
-            print!("{}", oxishark_core::table::to_tsv(&cap.frames));
+            print!("{}", oxishark_core::table::to_tsv(&cap.frames, compat()));
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -61,7 +70,7 @@ fn table(path: &str) -> ExitCode {
 
 /// Reads the capture and prints what `o` asks for. Exit codes follow tshark: 3 if the file cannot
 /// be opened or is not a capture, 2 if it ends in the middle of a record (the frames before it are
-/// still printed).
+/// still printed; 14 with the 4.6 profile).
 fn run(o: &Options) -> ExitCode {
     let Some(path) = o.input.as_deref() else {
         return ExitCode::from(2);
@@ -73,7 +82,7 @@ fn run(o: &Options) -> ExitCode {
             return ExitCode::from(3);
         }
     };
-    // tshark treats an empty input as a capture with no packets (header and BOM are still printed).
+    // tshark treats an empty input as a capture with no packets (header and BOM are still printed; 14 with the 4.6 profile).
     let parsed = if bytes.is_empty() {
         Ok(oxishark_core::Capture::default())
     } else {
@@ -96,7 +105,7 @@ fn run(o: &Options) -> ExitCode {
     let limit = o.count.map_or(usize::MAX, |n| n as usize);
     let frames = cap.frames.get(..limit.min(cap.frames.len())).unwrap_or(&[]);
     if o.format.as_deref() == Some("fields") {
-        let rendered = output::render_fields(frames, o);
+        let rendered = output::render_fields(frames, o, compat());
         let mut stdout = std::io::stdout().lock();
         if let Err(e) = stdout.write_all(&rendered).and_then(|()| stdout.flush()) {
             if e.kind() != std::io::ErrorKind::BrokenPipe {
@@ -109,7 +118,12 @@ fn run(o: &Options) -> ExitCode {
     if let Some(w) = &cap.warning {
         if limit > cap.frames.len() {
             eprintln!("oxishark: The capture file appears to have been cut short: {w}.");
-            return ExitCode::from(2);
+            // 4.6 reports a damaged capture with its own exit code; 4.2 used the generic 2.
+            return ExitCode::from(if compat() == oxishark_core::Compat::V42 {
+                2
+            } else {
+                14
+            });
         }
     }
     ExitCode::SUCCESS
@@ -122,7 +136,7 @@ fn main() -> ExitCode {
             return table(path);
         }
     }
-    match args::parse(&argv) {
+    match args::parse(&argv, compat()) {
         Ok(Command::Run(o)) => run(&o),
         Ok(Command::Help) => {
             println!("{USAGE}");

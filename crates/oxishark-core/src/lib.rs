@@ -7,7 +7,8 @@ pub mod capture;
 pub mod dissect;
 mod dns;
 mod http;
+mod ports;
 pub mod table;
 
 pub use capture::{Capture, CaptureError, Frame, read_capture};
-pub use dissect::{Fields, dissect};
+pub use dissect::{Compat, Fields, dissect, dissect_as};

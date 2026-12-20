@@ -116,7 +116,13 @@ def cmd_compare():
     failed = []
     print(f"{'файл':34} {'кадров':>6}  {'согласие':>12}")
     for f in files:
-        r = subprocess.run([pk, "table", f], capture_output=True, text=True, check=False)
+        r = subprocess.run(
+            [pk, "table", f],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=tshark_table.our_env(),
+        )
         if r.returncode != 0:
             failed.append((rel(f), r.stderr.strip()))
             continue
