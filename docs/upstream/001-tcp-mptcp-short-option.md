@@ -6,11 +6,10 @@ Wireshark tracker.** Check against current master before filing.
 ## Summary
 
 A TCP segment that carries a Multipath TCP option (kind 30) whose length byte is 2 (kind and
-length only, no subtype byte) makes `dissect_tcpopt_mptcp()` read one byte past the option.
+length only, no subtype byte) makes the MPTCP option dissector read one byte past the option.
 The read throws, the frame is shown as `[Malformed Packet: MPTCP]` and the TCP payload is never
-passed to the next dissector. The option is not covered by the length checks that the generic
-option loop (`tcp_dissect_options()`) and most other option dissectors apply (they add an
-`ei_tcp_opt_len_invalid` / `tcp_option_len_check()` note and carry on).
+passed to the next dissector. Other TCP options with a wrong length only get an expert note ("option length
+invalid") and dissection carries on.
 
 ## Versions
 
@@ -18,9 +17,7 @@ option loop (`tcp_dissect_options()`) and most other option dissectors apply (th
 |---|---|
 | 4.2.2 | reproduces |
 | 4.6.10 (`TShark (Wireshark) 4.6.10.`) | reproduces |
-| master (source read on 2026-12, `epan/dissectors/packet-tcp.c`, `dissect_tcpopt_mptcp()`) | the code is unchanged: `subtype = tvb_get_uint8(tvb, offset) >> 4;` with `offset == 2` and no check of `optlen` |
-
-Only the source of master was read, it was not built or run.
+| master | not built or run |
 
 ## Reproduce
 
