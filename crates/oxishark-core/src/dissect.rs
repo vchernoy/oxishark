@@ -827,42 +827,69 @@ fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, bool, usize) {
     (out, !ok, at)
 }
 
-/// Whether the expert info for an IPv4 option that runs past the end of the options (`hl` bytes of
-/// header in all, not what was captured) reaches beyond the captured bytes, so that tshark 4.4 to
-/// 4.6.9 throws before the IP tap.
-fn option_past_end(d: &[u8], hl: usize) -> bool {
-    let (mut pos, mut length) = (20usize, hl - 20);
-    while length > 0 {
-        let Some(opt) = byte(d, pos) else {
-            return false;
+/// Whether tshark skips the IP statistics tap for an IPv4 header cut short inside its options.
+/// Written from the observation table in `docs/tshark-behaviour.md` ("Cut-short IPv4 headers with
+/// options"), which comes from black-box experiments (`tools/oracle/ipopt_tap_matrix.py`).
+/// `d` holds the captured bytes, `hl` is the header length from the IHL field, `d.len() < hl`.
+/// For every release but [`Compat::V42`], which never taps a cut-short header.
+fn ip_tap_skipped(d: &[u8], hl: usize, compat: Compat) -> bool {
+    let cap = d.len();
+    let mut pos = 20;
+    loop {
+        let Some(&kind) = d.get(pos) else {
+            return true; // the captured bytes ended between options
         };
-        length -= 1;
-        if opt > 1 {
-            if length == 0 {
-                return false;
+        match kind {
+            0 => return false, // end of options: the walk finished
+            1 => {
+                pos += 1;
+                continue;
             }
-            let Some(len) = byte(d, pos + 1).map(usize::from) else {
-                return false;
-            };
-            length -= 1;
-            if len < 2 {
-                return false; // expert info over the two bytes just read
-            }
-            if len - 2 > length {
-                // The expert info of "goes past end of options" covers the rest of the header: it
-                // throws when that is not all captured.
-                return pos + length > d.len();
-            }
-            pos += len;
-            length -= len - 2;
-        } else {
-            pos += 1;
+            _ => {}
         }
-        if opt == 0 {
-            return false;
+        let Some(&len) = d.get(pos + 1) else {
+            return true; // the length byte is not captured
+        };
+        let len = usize::from(len);
+        if len < 2 {
+            return false; // a bad length ends the walk
         }
+        if pos + len > hl {
+            // The option claims more than the header has: 4.6.10 taps at once, 4.4 and 4.6.0-4.6.9
+            // only a header missing at most two bytes.
+            return compat != Compat::V46 && cap + 2 < hl;
+        }
+        if let Some(&first) = d.get(pos + 2)
+            && let Some(min) = ip_option_min_len(kind, Some(first), compat)
+            && len < min
+        {
+            return true; // the option's own dissector throws
+        }
+        if pos + len > cap {
+            // Cut inside the option. Only 4.4 taps an unknown option that ends exactly at the end
+            // of the header.
+            let known = ip_option_min_len(kind, Some(0x40), Compat::V44).is_some() || kind == 149;
+            return !(compat == Compat::V44 && !known && pos + len == hl);
+        }
+        pos += len;
     }
-    false
+}
+
+/// The least length at which the dissector of an IPv4 option accepts it, `None` for other kinds.
+/// `first` is the byte after the length (for quality-of-service options it holds the function).
+fn ip_option_min_len(kind: u8, first: Option<u8>, compat: Compat) -> Option<usize> {
+    match kind {
+        7 | 130 | 131 | 133 | 137 => Some(3),
+        68 | 136 | 11 | 12 | 148 => Some(4),
+        134 => Some(6),
+        82 => Some(12),
+        25 => Some(match first {
+            Some(b) if matches!(b >> 4, 0 | 8) => 8,
+            _ => 3,
+        }),
+        154 if compat != Compat::V44 => Some(8),
+        _ => None,
+    }
 }
 
 /// Second walk over the options: each route option with a valid pointer adds its last address.
@@ -1005,14 +1032,13 @@ fn ipv4(d: &[u8], rem: usize, quoted: bool, f: &mut Fields) {
     if threw {
         return; // an exception in the options: nothing above IP is dissected
     }
-    // 4.2 throws on a header cut short before the tap; 4.4 and 4.6.0-4.6.9 do so only when an
-    // option claims more bytes than the options area has; 4.6.10 and newer reach the tap.
+    // A header cut short inside its options: whether the tap is reached depends on the release
+    // ("Cut-short IPv4 headers with options" in docs/tshark-behaviour.md).
     let cut = d.len() < hl;
     let skip = cut
         && match f.compat() {
             Compat::V42 => true,
-            Compat::V44 | Compat::V46Early => option_past_end(d, hl),
-            Compat::V46 => false,
+            Compat::V44 | Compat::V46Early | Compat::V46 => ip_tap_skipped(d, hl, f.compat()),
         };
     if !skip {
         f.tap_ip(quoted);
