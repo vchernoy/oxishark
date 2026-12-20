@@ -22,11 +22,11 @@ HEX = re.compile(r"^0x[0-9a-fA-F]+$")
 
 
 def norm(v):
-    v = v.strip()
+    # Text is compared as is: letter case, spaces and escapes are part of the value. Only hex
+    # numbers are read as numbers (tshark and we may pad or case them differently).
     if not v:
         return ""
-    parts = (part.strip().lower() for part in v.split("|"))
-    return "|".join(str(int(p, 16)) if HEX.match(p) else p for p in parts)
+    return "|".join(str(int(p, 16)) if HEX.match(p) else p for p in v.split("|"))
 
 
 def equal(field, a, b):

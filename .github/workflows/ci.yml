@@ -81,19 +81,25 @@ jobs:
         run: tools/wasm/build.sh
       - run: cargo build --release
       - name: Wasm in Node vs `oxishark table` on corpus/
-        run: node tools/wasm/check.mjs
+        run: |
+          node tools/wasm/check.mjs
+          node tools/wasm/check.mjs web/examples
       - name: Page in headless Chromium vs `oxishark table`
         run: |
           mkdir -p /tmp/pw && cd /tmp/pw && npm install playwright --no-save --no-audit --no-fund
           npx playwright install --with-deps chromium
           cd "$GITHUB_WORKSPACE"
-          NODE_PATH=/tmp/pw/node_modules node tools/wasm/browser.mjs corpus/synthetic/tcp_http.pcap web-screenshot.png
+          export NODE_PATH=/tmp/pw/node_modules
+          node tools/wasm/browser.mjs corpus/synthetic/tcp_http.pcap web-screenshot.png
+          mkdir -p web-examples-shots
+          node tools/wasm/browser.mjs --examples web-examples-shots
       - uses: actions/upload-artifact@v4
         with:
           name: web
           path: |
             web
             web-screenshot.png
+            web-examples-shots
 
   oracle:
     name: tshark comparison

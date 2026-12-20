@@ -8,7 +8,9 @@ use oxishark_filter::{ErrorKind, Filter};
 use oxishark_core::Fields;
 
 fn fields(pairs: &[(&'static str, &str)]) -> Fields {
-    Fields(pairs.iter().map(|&(n, v)| (n, v.to_string())).collect())
+    let mut f = Fields::default();
+    f.0 = pairs.iter().map(|&(n, v)| (n, v.to_string())).collect();
+    f
 }
 
 /// An IPv4/TCP SYN to port 80, TTL 64.
@@ -332,4 +334,19 @@ fn deep_nesting_is_refused_not_overflowed() {
     assert!(Filter::parse(&deep).is_err());
     let nots = format!("{}ip", "not ".repeat(10_000));
     assert!(Filter::parse(&nots).is_err());
+}
+
+#[test]
+fn long_chains_are_bounded() {
+    let long = "ip and ".repeat(100_000) + "ip";
+    assert!(Filter::parse(&long).is_err());
+    let ok = "ip and ".repeat(2_000) + "ip";
+    let f = Filter::parse(&ok).unwrap();
+    assert!(f.matches_reference(1, &tcp_syn()));
+    let ors = "arp or ".repeat(2_000) + "tcp";
+    assert!(
+        Filter::parse(&ors)
+            .unwrap()
+            .matches_reference(1, &tcp_syn())
+    );
 }

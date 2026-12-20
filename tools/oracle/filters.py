@@ -26,6 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
 from fields import TSHARK_OPTS_STAGE0
+from tshark_table import our_env
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OURS = f"{ROOT}/target/release/oxishark"
@@ -126,20 +127,12 @@ GENERATED_UNITS = [
 # (юнит, номер кадра) -> issue. Выражение, у которого расходятся ТОЛЬКО такие кадры, считается
 # "известным" и не валит порог, но печатается с номером issue. Остальное падает как обычно.
 #   #43: протокол был разобран, но полей нет (голое ipv6/arp/icmpv6/http)
-#   #44: dns.a на разных кадрах
-#   #45: у tshark второе значение dns.qry.name `<Unknown extended label>`
-KNOWN_GAPS = {
-    ("synthetic", 98): 43,
-    ("dns_seed1.pcap", 37): 43,
-    ("http_seed1.pcap", 1144): 43,
-    ("nested_seed1.pcap", 957): 43,
-    ("nested_seed1.pcap", 422): 43,
-    ("random_seed1.pcap", 1389): 43,
-    ("dns_seed1.pcap", 152): 45,
-    ("dns_seed1.pcap", 138): 44,
-    ("dns_seed1.pcap", 775): 44,
-    ("dns_seed1.pcap", 1018): 44,
-}
+# Сейчас пусто: #44 (dns.a) и #45 (dns.qry.name) больше не воспроизводятся после #36.
+KNOWN_GAPS = {}
+# #43 найден по определению: tshark считает, что протокол есть, а полей у нас нет. Это кадры, где
+# голое имя протокола у tshark истинно, а у нас ложно (для протоколов, наличие которых мы выводим
+# только из их полей). Ошибочное правило наличия для dns/mdns/llmnr/ip сюда не попадает.
+PRESENCE_GAP_PROTOCOLS = ["eth", "arp", "ipv6", "icmp", "icmpv6", "tcp", "udp", "http", "ssdp"]
 
 FIXED = [
     # протоколы
@@ -425,7 +418,7 @@ def tshark(data, expr):
 
 def ours(path, expr):
     cmd = [OURS, "-r", path, *TSHARK_OPTS_STAGE0, "-Y", expr, "-T", "fields", "-e", "frame.number"]
-    r = subprocess.run(cmd, capture_output=True, check=False)
+    r = subprocess.run(cmd, capture_output=True, check=False, env=our_env())
     return r.returncode, r.stdout.split()
 
 
@@ -450,9 +443,9 @@ def compare_one(path, data, expr, known):
 
 
 def known_frames(name, path, data):
-    """Кадры известных расхождений юнита: список выше и кадры `http` без полей http.* (#43)."""
+    """Кадры известных расхождений юнита: список выше и кадры #43 (см. PRESENCE_GAP_PROTOCOLS)."""
     known = {f: n for (u, f), n in KNOWN_GAPS.items() if u == name}
-    for proto in ("http", "ssdp"):
+    for proto in PRESENCE_GAP_PROTOCOLS:
         _, theirs = tshark(data, proto)
         _, mine = ours(path, proto)
         known.update({int(f): 43 for f in set(theirs) - set(mine)})
@@ -542,7 +535,9 @@ def cmd_unsupported():
 
 def value_pool(path):
     """Значения полей по самому корпусу (по таблице oxishark): откуда брать литералы."""
-    r = subprocess.run([OURS, "table", path], capture_output=True, text=True, check=True)
+    r = subprocess.run(
+        [OURS, "table", path], capture_output=True, text=True, check=True, env=our_env()
+    )
     lines = r.stdout.split("\n")
     cols = lines[0].split("\t")
     pool = {c: set() for c in cols}

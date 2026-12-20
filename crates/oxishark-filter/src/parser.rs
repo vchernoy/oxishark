@@ -211,9 +211,12 @@ struct Parser {
     i: usize,
     end: usize,
     depth: usize,
+    /// Boolean operators built so far; a long chain makes a deep tree for the evaluator.
+    ops: usize,
 }
 
 const MAX_DEPTH: usize = 200;
+const MAX_OPS: usize = 5000;
 
 impl Parser {
     fn peek(&self) -> Option<&Tok> {
@@ -243,6 +246,14 @@ impl Parser {
         }
     }
 
+    fn count_op(&mut self) -> Result<(), FilterError> {
+        self.ops += 1;
+        if self.ops > MAX_OPS {
+            return err(ErrorKind::Syntax, self.pos(), "expression is too complex");
+        }
+        Ok(())
+    }
+
     fn expr(&mut self) -> Result<Expr, FilterError> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
@@ -255,6 +266,7 @@ impl Parser {
         let mut lhs = self.xor()?;
         while matches!(self.peek(), Some(Tok::OrOr)) || self.word_is("or") {
             self.i += 1;
+            self.count_op()?;
             lhs = Expr::Or(Box::new(lhs), Box::new(self.xor()?));
         }
         self.depth -= 1;
@@ -265,6 +277,7 @@ impl Parser {
         let mut lhs = self.and()?;
         while matches!(self.peek(), Some(Tok::XorXor)) || self.word_is("xor") {
             self.i += 1;
+            self.count_op()?;
             lhs = Expr::Xor(Box::new(lhs), Box::new(self.and()?));
         }
         Ok(lhs)
@@ -274,6 +287,7 @@ impl Parser {
         let mut lhs = self.not()?;
         while matches!(self.peek(), Some(Tok::AndAnd)) || self.word_is("and") {
             self.i += 1;
+            self.count_op()?;
             lhs = Expr::And(Box::new(lhs), Box::new(self.not()?));
         }
         Ok(lhs)
@@ -282,6 +296,7 @@ impl Parser {
     fn not(&mut self) -> Result<Expr, FilterError> {
         if matches!(self.peek(), Some(Tok::Not)) || self.word_is("not") {
             self.i += 1;
+            self.count_op()?;
             self.depth += 1;
             if self.depth > MAX_DEPTH {
                 return err(
@@ -658,6 +673,7 @@ pub fn parse(src: &str) -> Result<Expr, FilterError> {
         i: 0,
         end: src.len(),
         depth: 0,
+        ops: 0,
     };
     let e = p.expr()?;
     if p.i < p.toks.len() {

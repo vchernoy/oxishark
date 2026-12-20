@@ -1,11 +1,12 @@
 //! `-Y` display filter integration: compile once, then keep the frames that pass.
 //!
 //! Kept apart from reading and output so those can change without touching it. Only the
-//! reference evaluator exists so far, so `--reference` / `--no-optimize` select the one path
-//! there is; when an optimized path appears, this module is where the switch lives.
+//! reference evaluator exists so far, so `--reference` / `--no-optimize` (`Options::reference`)
+//! select the one path there is; when an optimized path appears, this module is where the switch
+//! lives.
 
 use crate::args::Options;
-use oxishark_core::{Frame, dissect};
+use oxishark_core::{Compat, Frame, dissect_as};
 use oxishark_filter::{ErrorKind, Filter};
 use std::process::ExitCode;
 
@@ -33,9 +34,9 @@ pub(crate) fn compile(o: &Options) -> Result<Option<Filter>, ExitCode> {
 pub(crate) fn passing<'a>(
     frames: &'a [Frame],
     filter: Option<&'a Filter>,
-    _reference: bool,
+    compat: Compat,
 ) -> impl Iterator<Item = &'a Frame> {
-    frames
-        .iter()
-        .filter(move |fr| filter.is_none_or(|f| f.matches_reference(fr.number, &dissect(fr))))
+    frames.iter().filter(move |fr| {
+        filter.is_none_or(|f| f.matches_reference(fr.number, &dissect_as(fr, compat)))
+    })
 }

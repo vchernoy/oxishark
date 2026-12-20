@@ -10,7 +10,7 @@
 отдельных полей (они считаются в `compare`), а не из-за флагов, поэтому порог чуть ниже.
 
 Случаи ошибок (мусорные аргументы, битые файлы) сравниваются по коду возврата и stdout.
-Случаи, зависящие от версии tshark (особенности 4.2.2), запускаются только на ней.
+Случаи, где версии tshark различаются, идут на обеих: oxishark подражает версии (Compat).
 """
 
 import concurrent.futures
@@ -22,11 +22,13 @@ import sys
 import tempfile
 from pathlib import Path
 
+import tshark_table
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OURS = f"{ROOT}/target/release/oxishark"
-PINNED_TSHARK = "4.2.2"
 
 F_BASIC = ["frame.number", "frame.len", "eth.src", "ip.src", "tcp.srcport"]
+F_TEXT = ["frame.number", "ip.dst", "dns.qry.name", "dns.a", "http.host"]
 F_WIDE = [
     "frame.cap_len",
     "frame.time_epoch",
@@ -94,6 +96,13 @@ CASES = [
     fields(F_BASIC) + ["-E", "aggregator=/s", "-E", "quote=d"],
     fields(F_BASIC) + ["-E", "bom=y"],
     fields(F_BASIC) + ["-E", "bom=y", "-E", "header=y", "-E", "quote=d"],
+    # Values with commas, backslashes, quotes and repeated fields: 4.6 escapes them, 4.2 does not.
+    fields(F_TEXT),
+    fields(F_TEXT) + ["-E", "separator=,"],
+    fields(F_TEXT) + ["-E", "separator=;", "-E", "aggregator=;"],
+    fields(F_TEXT) + ["-E", "separator=/s", "-E", "quote=s"],
+    fields(F_TEXT) + ["-E", "quote=d", "-E", "separator=,"],
+    fields(F_TEXT) + ["-E", "quote=n", "-E", "occurrence=a", "-E", "aggregator=,"],
     fields(F_BASIC) + ["-c", "1"],
     fields(F_BASIC) + ["-c", "3", "-E", "header=y"],
     fields(F_BASIC) + ["-c", "1000000"],
@@ -106,8 +115,22 @@ CASES = [
     ["-nq", "-o", "ip.defragment:false"],
 ]
 
-# Только tshark 4.2.2 (эталон проекта): особенности, которые не обязаны держаться в других версиях.
-QUIRKS_422 = [
+# Особенности, где 4.2.2 и 4.6 ведут себя по-разному: oxishark подражает выбранной версии
+# (OXISHARK_COMPAT, его ставит оракул по `tshark -v`), поэтому проверяются на обеих.
+QUIRKS = [
+    # имена полей: 4.6 терпит пробелы, пустое имя и `поле#N`; 4.2.2 такое отвергает
+    fields(["ip.src "]),
+    fields(["ip.src#1"]),
+    fields(["ip.src#2"]),
+    fields(["ip.src #0"]),
+    fields(["frame.number", ""]),
+    fields(["ip.src,ip.dst"]),
+    fields(["ip.src#"]),
+    fields(["ip.src#1#2"]),
+    fields(["ip.src#2147483648"]),
+    fields(["ip.dst#1", "ip.dst#2", "ip.dst#3"]) + ["-E", "header=y"],
+    fields(["ip.src"]) + ["-c", "99999999999999999999"],
+    fields(["ip.src"]) + ["-c", "2147483648"],
     fields(F_BASIC)
     + ["-E", "separator=ab"],  # 4.2.2: берётся первый байт; 4.6 экранирует разделитель в значениях
     fields(["ip.src", "frame.number", "ip.src"]),  # повтор -e: заполняется только последний
@@ -155,25 +178,14 @@ BAD_ARGS = [
 ]
 
 
-# То же, но только на tshark 4.2.2: в других версиях разбор имён полей и текст ошибок менялся
-# (например, синтаксис `поле#N` для номера вхождения).
-BAD_ARGS_422 = [
-    fields(["ip.src "]),
-    fields(["ip.src,ip.dst"]),
-    fields(["ip.src#1"]),
-    fields([""]),
-    fields(["ip.src"]) + ["-c", "99999999999999999999"],
-    fields(["ip.src"]) + ["-c", "2147483648"],
-]
-
-
 def tshark_version():
-    out = subprocess.run(["tshark", "-v"], capture_output=True, text=True, check=False).stdout
-    return out.split()[2].rstrip(".") if out.startswith("TShark") else "?"
+    return tshark_table.version()
 
 
 def run(cmd, data):
-    r = subprocess.run(cmd, input=data, capture_output=True, check=False)
+    r = subprocess.run(
+        cmd, input=data, capture_output=True, check=False, env=tshark_table.our_env()
+    )
     return r.returncode, r.stdout
 
 
@@ -219,14 +231,12 @@ def main(subdir, minimum):
     files = sorted(
         glob.glob(f"{ROOT}/corpus/{subdir}/*.pcap") + glob.glob(f"{ROOT}/corpus/{subdir}/*.pcapng")
     )
-    cases = CASES + (QUIRKS_422 if ver == PINNED_TSHARK else [])
-    if ver != PINNED_TSHARK:
-        print(f"tshark {ver} != {PINNED_TSHARK}: случаи, зависящие от версии, пропущены")
+    cases = CASES + QUIRKS
     jobs = []  # (имя, args, путь, данные, kind)
     for f in files:
         data = Path(f).read_bytes()
         jobs += [(os.path.basename(f), a, f, data, "out") for a in cases]
-        bad = BAD_ARGS + (BAD_ARGS_422 if ver == PINNED_TSHARK else [])
+        bad = BAD_ARGS
         jobs += [(os.path.basename(f), a, f, data, "bad") for a in bad]
     with tempfile.TemporaryDirectory() as tmp:
         if subdir == "synthetic":
@@ -262,9 +272,7 @@ def main(subdir, minimum):
                 failures.append((name, args, f"rc {erc} vs {grc}", excerpt(eout), excerpt(gout)))
             continue
         s, t = line_score(eout, gout)
-        # Код возврата при обрыве посреди записи зависит от версии: 4.2.2 даёт 2, 4.6.4 даёт 14.
-        rc_is_version_specific = name.startswith("cut_") and ver != PINNED_TSHARK
-        if erc != grc and not rc_is_version_specific:
+        if erc != grc:
             bad_rc += 1
             failures.append((name, args, f"rc {erc} vs {grc}", "", ""))
         same += s

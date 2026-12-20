@@ -91,7 +91,8 @@ const PIECES: &[&str] = &[
 ];
 
 fn sample_fields() -> Fields {
-    Fields(vec![
+    let mut f = Fields::default();
+    f.0 = vec![
         ("ip.version", "4".to_string()),
         ("ip.src", "10.1.2.3".to_string()),
         ("ip.ttl", "64".to_string()),
@@ -101,7 +102,8 @@ fn sample_fields() -> Fields {
         ("dns.qry.name", "a.b".to_string()),
         ("eth.src", "00:11:22:33:44:55".to_string()),
         ("frame.time_epoch", "1.000000001".to_string()),
-    ])
+    ];
+    f
 }
 
 fn exercise(src: &str) {

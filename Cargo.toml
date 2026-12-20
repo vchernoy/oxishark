@@ -34,6 +34,8 @@ panic = "warn"
 cast_possible_truncation = "allow"
 module_name_repetitions = "allow"
 multiple_crate_versions = "warn"
+# Nursery lint: flags clones whose source is not used afterwards (needless copies on the hot path).
+redundant_clone = "warn"
 
 [profile.release]
 lto = "thin"

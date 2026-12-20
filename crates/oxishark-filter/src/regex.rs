@@ -51,6 +51,8 @@ pub struct Regex {
 
 const MAX_REPEAT: u32 = 1000;
 const STEP_BUDGET: usize = 2_000_000;
+/// Nesting of match calls (group repetitions recurse once per iteration) before a match gives up.
+const MAX_DEPTH: usize = 1200;
 
 struct Parser<'a> {
     s: &'a [u8],
@@ -349,6 +351,7 @@ impl Regex {
         let mut m = Matcher {
             text,
             steps: 0,
+            depth: 0,
             fold: true,
         };
         (0..=text.len()).any(|start| {
@@ -361,6 +364,7 @@ impl Regex {
 struct Matcher<'a> {
     text: &'a [u8],
     steps: usize,
+    depth: usize,
     /// Case-insensitive matching (changed by `(?i)` / `(?-i)` while walking a sequence).
     fold: bool,
 }
@@ -404,9 +408,29 @@ impl Matcher<'_> {
     /// Matches `node` at `pos`, then calls `k` with the position after it.
     fn node(&mut self, node: &Node, pos: usize, k: Cont<'_>) -> bool {
         self.steps += 1;
-        if self.steps > STEP_BUDGET {
+        if self.steps > STEP_BUDGET || self.depth >= MAX_DEPTH {
             return false;
         }
+        self.depth += 1;
+        let r = self.node_inner(node, pos, k);
+        self.depth -= 1;
+        r
+    }
+
+    /// Length of the text one match of a single-character node at `pos` consumes.
+    fn single(&self, node: &Node, pos: usize) -> Option<usize> {
+        let (b, n) = (*self.text.get(pos)?, self.char_len(pos)?);
+        match node {
+            Node::Byte(c) if b == *c || (self.fold && b.eq_ignore_ascii_case(c)) => Some(1),
+            Node::Any if b != b'\n' => Some(n),
+            Node::Class(items, negate) if (n == 1 && self.class_hit(items, b)) != *negate => {
+                Some(n)
+            }
+            _ => None,
+        }
+    }
+
+    fn node_inner(&mut self, node: &Node, pos: usize, k: Cont<'_>) -> bool {
         match node {
             Node::Byte(c) => match self.text.get(pos) {
                 Some(&b) if b == *c || (self.fold && b.eq_ignore_ascii_case(c)) => k(self, pos + 1),
@@ -497,6 +521,9 @@ impl Matcher<'_> {
             return false;
         }
         let (min, max, lazy) = bounds;
+        if matches!(node, Node::Byte(_) | Node::Any | Node::Class(..)) {
+            return self.repeat_single(node, bounds, pos, k);
+        }
         let can_more = max.is_none_or(|m| count < m);
         let more = |m: &mut Matcher<'_>, k: Cont<'_>| {
             can_more
@@ -515,6 +542,42 @@ impl Matcher<'_> {
             k(self, pos) || more(self, k)
         } else {
             more(self, &mut *k) || k(self, pos)
+        }
+    }
+}
+
+impl Matcher<'_> {
+    /// `x*`, `x+`, `x{n,m}` on a single-character `x`: walked in a loop (no recursion per
+    /// character), then the continuation is tried from the longest (greedy) or shortest (lazy).
+    fn repeat_single(
+        &mut self,
+        node: &Node,
+        (min, max, lazy): (u32, Option<u32>, bool),
+        pos: usize,
+        k: Cont<'_>,
+    ) -> bool {
+        let mut ends = vec![pos];
+        let mut at = pos;
+        while max.is_none_or(|m| (ends.len() as u32) <= m) {
+            self.steps += 1;
+            if self.steps > STEP_BUDGET {
+                return false;
+            }
+            let Some(n) = self.single(node, at) else {
+                break;
+            };
+            at += n;
+            ends.push(at);
+        }
+        let first = min as usize;
+        if ends.len() <= first {
+            return false;
+        }
+        let candidates = ends.get(first..).unwrap_or(&[]);
+        if lazy {
+            candidates.iter().any(|&e| k(self, e))
+        } else {
+            candidates.iter().rev().any(|&e| k(self, e))
         }
     }
 }
@@ -563,6 +626,18 @@ mod tests {
         ] {
             assert!(Regex::new(p).is_err(), "{p}");
         }
+    }
+
+    #[test]
+    fn long_text_does_not_overflow_the_stack() {
+        let text = "a".repeat(200_000);
+        assert!(m("^a*$", &text));
+        assert!(m("^(a|b)*$", &"ab".repeat(100)));
+        assert!(
+            !m("^(a|b)*$", &"ab".repeat(100_000)),
+            "group loops give up past MAX_DEPTH"
+        );
+        assert!(m("a.*?z$", &format!("a{}z", "b".repeat(100_000))));
     }
 
     #[test]

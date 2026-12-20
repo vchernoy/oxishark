@@ -10,7 +10,8 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     if let Ok(f) = Filter::parse(src) {
-        let fields = Fields(vec![
+        let mut fields = Fields::default();
+        fields.0 = vec![
             ("ip.version", "4".to_string()),
             ("ip.src", "10.1.2.3".to_string()),
             ("ip.ttl", "64".to_string()),
@@ -18,7 +19,7 @@ fuzz_target!(|data: &[u8]| {
             ("tcp.flags", "0x0012".to_string()),
             ("dns.qry.name", "a.example".to_string()),
             ("eth.src", "00:11:22:33:44:55".to_string()),
-        ]);
+        ];
         let _ = f.matches_reference(1, &fields);
         let _ = f.matches_reference(2, &Fields::default());
     }

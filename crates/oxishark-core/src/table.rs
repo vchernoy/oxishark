@@ -2,7 +2,7 @@
 //! columns named after tshark fields. Columns missing here count as "unsupported".
 
 use crate::capture::Frame;
-use crate::dissect::dissect;
+use crate::dissect::{Compat, dissect_as};
 
 /// Every field stage 0 can emit. Keep in sync with the "supported" set in `oracle/fields.py`.
 pub const COLUMNS: &[&str] = &[
@@ -78,8 +78,8 @@ pub fn is_supported_field(name: &str) -> bool {
 
 /// All values of field `name` in a dissected frame, in dissection order (empty if absent).
 ///
-/// `frame.number` comes from the frame itself, everything else from the dissector. Empty strings
-/// count as absent: tshark prints nothing for them either.
+/// `frame.number` comes from the frame itself, everything else from the dissector. An empty value
+/// is a value (`Host:` with nothing after it): it shows as an empty place between aggregators.
 #[must_use]
 pub fn field_values(fr: &Frame, fields: &crate::dissect::Fields, name: &str) -> Vec<String> {
     if name == "frame.number" {
@@ -88,18 +88,52 @@ pub fn field_values(fr: &Frame, fields: &crate::dissect::Fields, name: &str) -> 
     fields
         .0
         .iter()
-        .filter(|(n, v)| *n == name && !v.is_empty())
+        .filter(|(n, _)| *n == name)
         .map(|(_, v)| v.clone())
         .collect()
 }
 
+/// The values of `name` inside its `layer`-th protocol instance (counting from 1), as `field#N`
+/// selects them. An instance is a run of consecutive fields of the same protocol, so the packet
+/// quoted inside an ICMP error is the second `ip` layer.
+#[must_use]
+pub fn field_layer_values(
+    fr: &Frame,
+    fields: &crate::dissect::Fields,
+    name: &str,
+    layer: usize,
+) -> Vec<String> {
+    if name == "frame.number" {
+        return if layer == 1 {
+            vec![fr.number.to_string()]
+        } else {
+            Vec::new()
+        };
+    }
+    let proto = name.split('.').next().unwrap_or(name);
+    let mut count = 0;
+    let mut prev: Option<&str> = None;
+    let mut out = Vec::new();
+    for (n, v) in &fields.0 {
+        let p = n.split('.').next().unwrap_or(n);
+        if p == proto && prev != Some(proto) {
+            count += 1;
+        }
+        prev = Some(p);
+        if count == layer && *n == name {
+            out.push(v.clone());
+        }
+    }
+    out
+}
+
 /// Renders frames as TSV: a header row of [`COLUMNS`], then one row per frame.
 #[must_use]
-pub fn to_tsv(frames: &[Frame]) -> String {
+pub fn to_tsv(frames: &[Frame], compat: Compat) -> String {
     let mut out = COLUMNS.join("\t");
     out.push('\n');
     for fr in frames {
-        let fields = dissect(fr);
+        let fields = dissect_as(fr, compat);
         let row: Vec<String> = COLUMNS
             .iter()
             .map(|c| {
