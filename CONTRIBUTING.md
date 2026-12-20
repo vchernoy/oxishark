@@ -11,7 +11,7 @@
    случаи добавляйте в `tools/corpus/gen_edge.py`, тест на правило в `crates/oxishark-core/tests/tshark_rules.rs`.
    Похожее на дефект самого tshark (воспроизводится на новейшей 4.6.x) оформляется черновиком в `docs/upstream/`: ничего
    в трекер Wireshark не отправляется.
-3a. Новое поле можно фильтровать, когда оно добавлено в реестр `crates/oxishark-filter/src/registry.rs` (имя, тип, откуда значение); тест там проверяет, что имя есть в `COLUMNS`. Для `-Y` ещё добавьте выражения с ним в `tools/oracle/filters.py`.
+3a. A field becomes filterable once it is in the registry `crates/oxishark-filter/src/registry.rs` (name, type, where the value comes from); a test there checks that the name is in `COLUMNS`. Also add expressions using it to `tools/oracle/filters.py`.
 5. Паники недопустимы: доступ к байтам только через `get`, тест на устойчивость должен проходить.
 
 ## Фаззинг
@@ -25,7 +25,7 @@ cd fuzz && cargo +nightly fuzz run read_capture -- -dict=dictionary.dict
 ```
 
 Цели: `read_capture` (pcap/pcapng), `dissect_frame` (первый байт выбирает linktype, остальное кадр),
-`cli_table` (разбор файла и вывод TSV), `filter_parse` (любой текст как отображаемый фильтр: разбор и вычисление без паник). Начальный корпус `make fuzz-seed` копирует из `corpus/` в
+`cli_table` (разбор файла и вывод TSV), `filter_parse` (any text as a display filter: parse and evaluate without panics). Начальный корпус `make fuzz-seed` копирует из `corpus/` в
 `fuzz/corpus/` (в git не входит). Ночной запуск: `.github/workflows/fuzz.yml` (по 30 минут на цель,
 корпус в `actions/cache`, при падении артефакт `fuzz-crash-<цель>`).
 

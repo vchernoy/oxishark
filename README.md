@@ -22,7 +22,7 @@
 cargo build --release
 target/release/oxishark table corpus/synthetic/tcp_http.pcap   # TSV: колонка на поле
 target/release/oxishark -r corpus/synthetic/tcp_http.pcap -T fields -e frame.number -e ip.src -E header=y   # как tshark
-target/release/oxishark -r corpus/synthetic/tcp_http.pcap -Y 'tcp.port == 80 and ip.src == 10.0.0.0/8' -T fields -e frame.number   # отображаемый фильтр
+target/release/oxishark -r corpus/synthetic/tcp_http.pcap -Y 'tcp.port == 80 and ip.src == 10.0.0.0/8' -T fields -e frame.number   # display filter
 make ci                                                         # fmt, clippy, tests, docs, deny, oracle
 ```
 
@@ -39,7 +39,7 @@ oxishark подражает выбранной версии tshark (профил
 | `corpus/loopback` (настоящий трафик ядра Linux; ещё 114 кадров в необязательном `http_big`) | 162 | 100% | 100% | 100% |
 | `corpus/generated` (случайные, в т.ч. усечённые и испорченные, ICMP-ошибки с вложенным пакетом, DNS, HTTP, raw IP, граничные случаи `edge_seed1..2`) | 24645 | **100%** | **100%** | **100%** |
 | флаги `-r -T fields -e -E -c -n -q` (`make oracle`, `flags`) на тех же наборах, вывод побайтно | около 4100 запусков | 100% | 100% | 100% |
-| отображаемые фильтры `-Y` (`make oracle`, `filters.py`): множество прошедших кадров, ~230 выражений на корпус и случайные | см. `docs/tshark-behaviour.md` | 100% (известные расхождения разбора вынесены в issue) | проверяет CI | не проверялось |
+| display filters `-Y` (`make oracle`, `filters.py`): the set of passing frames, ~230 fixed and seeded random expressions | see `docs/tshark-behaviour.md` | 100% (dissection differences are tracked as issues) | 100% | not checked |
 
 До этой работы на `generated` было 99.99% (4.2.2) и 99.94% (4.6.10), IPv6 в отчёте показывал 99.8% (на текущих корпусах он уже был
 100%); оракул сравнивал текст без учёта регистра, теперь учитывает.
@@ -72,7 +72,7 @@ tshark (черновики, ничего не отправлено): [`docs/upst
 
 ```
 crates/oxishark-core   библиотека: чтение pcap/pcapng, разборщики, TSV-вывод
-crates/oxishark-filter язык отображаемых фильтров (`-Y`): разбор, реестр полей, эталонный вычислитель; без зависимостей
+crates/oxishark-filter display filter language (`-Y`): parser, field registry, reference evaluator; no dependencies
 crates/oxishark-cli    бинарник `oxishark`
 crates/oxishark-wasm   обёртка для браузера (wasm-bindgen): байты файла -> JSON таблицы
 web/                   статическая страница: разбор pcap в браузере, файл не уходит с машины (docs/wasm.md); `web/examples/` - три примера для кнопок на странице (`tools/corpus/gen_examples.py`)

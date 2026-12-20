@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Сверка отображаемых фильтров (`-Y`, issue #35): множество номеров кадров, прошедших фильтр,
-у `tshark -r - -Y expr -T fields -e frame.number` и у `oxishark -r file -Y expr ...`.
+"""Display-filter check (`-Y`, issue #35): the set of frame numbers that pass the filter must be the
+same for `tshark -r - -Y expr -T fields -e frame.number` and `oxishark -r file -Y expr ...`.
 
-Корпус каталога склеивается `mergecap -a` в один pcapng (один запуск tshark на выражение, а не
-по файлу на выражение); оба инструмента читают один и тот же файл. Три проверки:
+The files of a corpus directory are merged with `mergecap -a` into one pcapng (one tshark run per
+expression instead of one per file and expression); both tools read the same file. Checks:
 
-  fixed   ~100 выражений на поддерживаемых полях (+ заведомо битые: оба должны отказать)
-  fuzz    случайные выражения (фиксированный seed) против tshark: эталонный вычислитель
-  unsup   синтаксис Wireshark, который мы пока не умеем: должен давать код 2 ("not supported yet")
+  fixed        ~230 expressions on supported fields (plus some invalid ones: both must refuse)
+  fuzz         seeded random expressions against tshark: the reference evaluator vs the real thing
+  unsupported  Wireshark syntax we do not implement yet must exit with code 2 ("not supported yet")
+  all          everything above with threshold 100 (what `make oracle` runs)
 
-Метрика: доля совпавших случаев (выражение x корпус). Порог для fixed на synthetic и loopback 100.
+Metric: share of agreeing cases (expression x corpus unit). The fixed threshold is 100.
 
-Расхождения, вызванные разбором полей (а не языком фильтров), не прячутся: они записаны в
-KNOWN_DISSECTOR_GAPS с номером issue и исключаются из подсчёта явно, с выводом в отчёте.
+Differences caused by dissection (not by the filter language) are not hidden: they are recorded
+below with an issue number, left out of the count explicitly and printed in the report.
 """
 
 import concurrent.futures
@@ -31,10 +32,11 @@ from tshark_table import our_env, version
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OURS = f"{ROOT}/target/release/oxishark"
 WORKERS = os.cpu_count() or 4
-FAILURES = []  # проверки идут все, итог по концу: так CI показывает расхождения всех корпусов
+# All checks run and the verdict comes at the end, so CI shows the differences of every corpus.
+FAILURES = []
 
-# Типы полей (как в crates/oxishark-filter/src/registry.rs); u = целое, h = целое, шестнадцатеричное
-# в выводе, s = строка, v4/v6/mac = адреса, t = время.
+# Field types (as in crates/oxishark-filter/src/registry.rs): u = integer, h = integer printed in
+# hex, s = string, v4/v6/mac = addresses, t = time.
 TYPES = {
     "frame.number": "u",
     "frame.len": "u",
@@ -114,8 +116,8 @@ DERIVED_UINT = ["dns.flags.opcode", "dns.flags.rcode"]
 MULTI = {"ip.addr": "v4", "tcp.port": "u", "udp.port": "u", "eth.addr": "mac", "ipv6.addr": "v6"}
 PROTOS = ["frame", "eth", "arp", "ip", "ipv6", "icmp", "icmpv6", "tcp", "udp", "dns", "http"]
 PROTOS += ["mdns", "llmnr", "ssdp"]
-# Файлы generated гоняются по одному: tshark помнит состояние потоков (угадывание HTTP/DNS) между
-# кадрами, и склейка seed1+seed2 переносила бы его из файла в файл. Нам нужен независимый разбор.
+# Files of `generated` run one by one: tshark remembers stream state (HTTP/DNS guessing) between
+# frames, and merging seed1+seed2 would carry it from file to file. We need independent dissection.
 GENERATED_UNITS = [
     "dns_seed1",
     "http_seed1",
@@ -124,20 +126,21 @@ GENERATED_UNITS = [
     "rawip_101_seed1",
 ]
 
-# Расхождения из-за разбора полей в oxishark-core, а не языка фильтров (чинит другой агент).
-# (юнит, номер кадра) -> issue. Выражение, у которого расходятся ТОЛЬКО такие кадры, считается
-# "известным" и не валит порог, но печатается с номером issue. Остальное падает как обычно.
-#   #43: протокол был разобран, но полей нет (голое ipv6/arp/icmpv6/http)
-#   #64: tshark 4.6 ставит http.request.uri и на кадр ответа
-# Сейчас пусто: #44 (dns.a) и #45 (dns.qry.name) больше не воспроизводятся после #36.
+# Differences caused by field dissection in oxishark-core, not by the filter language.
+# (unit, frame number) -> issue. An expression whose differing frames are ALL such frames counts as
+# "known": it does not fail the threshold but is printed with its issue number. Anything else fails.
+#   #43: a protocol was dissected but yielded no fields (bare ipv6/arp/icmpv6/http)
+#   #64: tshark 4.6 also sets http.request.uri on the response frame
+# Empty for now: #44 (dns.a) and #45 (dns.qry.name) no longer reproduce after #36.
 KNOWN_GAPS = {}
-# #43 найден по определению: tshark считает, что протокол есть, а полей у нас нет. Это кадры, где
-# голое имя протокола у tshark истинно, а у нас ложно (для протоколов, наличие которых мы выводим
-# только из их полей). Ошибочное правило наличия для dns/mdns/llmnr/ip сюда не попадает.
+# #43 is found by definition: tshark says the protocol is there, we have no fields for it. These are
+# the frames where the bare protocol name is true for tshark and false for us (for protocols whose
+# presence we infer only from their fields). A wrong presence rule for dns/mdns/llmnr/ip is not
+# covered by this.
 PRESENCE_GAP_PROTOCOLS = ["eth", "arp", "ipv6", "icmp", "icmpv6", "tcp", "udp", "http", "ssdp"]
 
 FIXED = [
-    # протоколы
+    # protocols
     "frame",
     "eth",
     "arp",
@@ -157,7 +160,7 @@ FIXED = [
     "(ip) && (udp)",
     "",
     " ",
-    # целые, все операторы и написания
+    # integers, all operators and spellings
     "ip.ttl == 64",
     "ip.ttl eq 64",
     "ip.ttl != 64 && ip.ttl",
@@ -304,7 +307,7 @@ FIXED = [
     "http.content_length > 10",
     "http.content_length == 0",
     "http and not tcp.port == 80",
-    # адреса
+    # addresses
     "ip.src == 10.0.0.1",
     "ip.src == 10.0.0.0/8",
     "ip.src == 192.168.0.0/16",
@@ -333,7 +336,7 @@ FIXED = [
     "arp.src.hw_mac == 00:11:22:33:44:55",
     "arp.src.proto_ipv4 == 10.0.0.1",
     "arp.dst.proto_ipv4 == 10.0.0.0/24",
-    # сочетания и приоритеты
+    # combinations and precedence
     "ip.ttl == 64 and tcp or udp",
     "ip.ttl == 64 and (tcp or udp)",
     "not tcp and not udp",
@@ -350,7 +353,7 @@ FIXED = [
     "tcp && udp",
 ]
 
-# Заведомо неверные выражения: tshark отказывает (код 4), мы тоже (код 4).
+# Invalid expressions: tshark refuses (exit 4) and so do we (exit 4).
 BAD = [
     "ip.ttl ==",
     "(",
@@ -385,7 +388,7 @@ BAD = [
     "ip.ttl == 99999999999",
 ]
 
-# Синтаксис Wireshark, который мы не умеем: код 2 ("not supported yet"), у tshark он допустим.
+# Wireshark syntax we do not implement: exit 2 ("not supported yet"); tshark accepts it.
 UNSUPPORTED = [
     "ip.ttl + 1 == 65",
     "ip.src[0:1] == 0a",
@@ -425,7 +428,7 @@ def ours(path, expr):
 
 
 def compare_one(path, data, expr, known):
-    """-> (статус, подробности): ok | known | diff | unsupported | badrc."""
+    """-> (status, details): ok | known | diff | unsupported | badrc."""
     trc, tout = tshark(data, expr)
     orc, oout = ours(path, expr)
     if orc == 2 and trc == 0:
@@ -440,17 +443,17 @@ def compare_one(path, data, expr, known):
             return "known", (sorted(issues), sorted(wrong)[:6])
         return "diff", (sorted(a - b, key=int)[:5], sorted(b - a, key=int)[:5], len(a), len(b))
     if trc != 0 and orc == 4:
-        return "ok", (None, None)  # оба отказали
+        return "ok", (None, None)  # both refused
     return "badrc", (trc, orc)
 
 
 def response_frames(path):
-    """Кадры-ответы HTTP по нашему разбору (у tshark 4.6 на них ещё и http.request.uri, #64)."""
+    """HTTP response frames by our dissection (tshark 4.6 puts http.request.uri on them, #64)."""
     return {int(f): 64 for f in ours(path, "http.response.code")[1]}
 
 
 def known_frames(name, path, data):
-    """Кадры известных расхождений юнита: список выше и кадры #43 (см. PRESENCE_GAP_PROTOCOLS)."""
+    """Frames of known differences of a unit: the table above and the #43 presence gaps."""
     known = {f: n for (u, f), n in KNOWN_GAPS.items() if u == name}
     for proto in PRESENCE_GAP_PROTOCOLS:
         _, theirs = tshark(data, proto)
@@ -481,7 +484,7 @@ def run_cases(name, path, exprs):
     responses = response_frames(path) if not version().startswith("4.2") else {}
 
     def one(e):
-        # tshark 4.6: http.request.uri копируется в кадр ответа (#64); у нас этого нет.
+        # tshark 4.6 copies http.request.uri into the response frame (#64); we do not.
         k = {**responses, **known} if "http.request.uri" in e else known
         return (e, *compare_one(path, data, e, k))
 
@@ -496,26 +499,26 @@ def report(title, results, minimum):
     counted = len(results) - len(known)
     pct = 100 * ok / max(counted, 1)
     print(
-        f"{title}: {ok}/{counted} совпало ({pct:.2f}%), непустых результатов: {nontrivial}, "
-        f"известных расхождений в разборе (не в счёте): {len(known)}"
+        f"{title}: {ok}/{counted} agree ({pct:.2f}%), non-empty results: {nontrivial}, "
+        f"known dissection differences (not counted): {len(known)}"
     )
     for e, _, (issues, frames) in known[:12]:
-        print(f"   known #{issues}: {e!r}: кадры {frames}")
+        print(f"   known #{issues}: {e!r}: frames {frames}")
     bad = [r for r in results if r[1] not in ("ok", "known")]
     for e, st, det in bad[:25]:
         print(f"   {st}: {e!r}: {det}")
     if pct < minimum:
-        FAILURES.append(f"{title} {pct:.2f}% < порога {minimum}%")
+        FAILURES.append(f"{title} {pct:.2f}% < threshold {minimum}%")
 
 
 def units(sub, tmp):
-    """[(имя, путь)]: склейка каталога или, для generated, отдельные файлы."""
+    """[(name, path)]: the merged directory or, for generated, single files."""
     if sub == "generated":
         paths = [f"{ROOT}/corpus/generated/{n}.pcap" for n in GENERATED_UNITS]
         return [(os.path.basename(p), p) for p in paths if os.path.exists(p)]
     files = corpus_files(sub)
     if not files:
-        sys.exit(f"нет файлов в corpus/{sub}")
+        sys.exit(f"no files in corpus/{sub}")
     return [(sub, merge(sub, files, tmp))]
 
 
@@ -536,19 +539,19 @@ def cmd_unsupported():
             orc, _ = ours(path, e)
             trc, _ = tshark(data, e)
             if orc != 2:
-                bad.append((e, f"наш код {orc} (tshark {trc}), ждали 2"))
-    print(f"filters/unsupported: {len(UNSUPPORTED) - len(bad)}/{len(UNSUPPORTED)} дают код 2")
+                bad.append((e, f"our exit code {orc} (tshark {trc}), expected 2"))
+    print(f"filters/unsupported: {len(UNSUPPORTED) - len(bad)}/{len(UNSUPPORTED)} exit with code 2")
     for e, why in bad:
         print(f"   {e!r}: {why}")
     if bad:
         FAILURES.append("filters/unsupported")
 
 
-# --- случайные выражения -------------------------------------------------------------------
+# --- random expressions -------------------------------------------------------------------
 
 
 def value_pool(path):
-    """Значения полей по самому корпусу (по таблице oxishark): откуда брать литералы."""
+    """Field values found in the corpus (from the oxishark table): the source of literals."""
     r = subprocess.run(
         [OURS, "table", path], capture_output=True, text=True, check=True, env=our_env()
     )
@@ -622,7 +625,7 @@ def atom(rng, pool):  # noqa: PLR0911, PLR0912
         if kind < 0.3:
             return f"{f} contains {lit(rng, ty, pf, pool)[:5]}"
         op = rng.choice(["==", "!="])
-    else:  # строка
+    else:  # string
         if kind < 0.4:
             v = lit(rng, "s", pf, pool).strip('"')
             piece = v[: rng.randint(1, max(1, len(v)))] if v else "a"
@@ -634,7 +637,9 @@ def atom(rng, pool):  # noqa: PLR0911, PLR0912
             return f'{f} matches "{pre}{piece}{post}"'
         op = rng.choice(["==", "==", "!="])
     rhs = lit(rng, ty, pf, pool)
-    if op == "!=":  # на отсутствующем поле 4.2 даёт false, другие версии могли иначе: страхуемся
+    if (
+        op == "!="
+    ):  # on an absent field 4.2 gives false, other versions may differ: guard with presence
         return f"({f} && {f} != {rhs})"
     return f"{f} {op} {rhs}"
 
@@ -645,12 +650,12 @@ def expr(rng, pool, depth):
     k = rng.random()
     if k < 0.15:
         return f"not ({expr(rng, pool, depth - 1)})"
-    op = rng.choice(["and", "or", "&&", "||"])  # xor: tshark 4.2.2 падает на вложенных
+    op = rng.choice(["and", "or", "&&", "||"])  # no xor: tshark 4.2.2 crashes on nested ones
     return f"({expr(rng, pool, depth - 1)}) {op} ({expr(rng, pool, depth - 1)})"
 
 
 def cmd_fuzz(per_unit, seed, minimum):
-    """per_unit случайных выражений на каждый юнит корпуса; литералы берутся из его значений."""
+    """per_unit random expressions for each corpus unit; literals come from its values."""
     results = []
     with tempfile.TemporaryDirectory() as tmp:
         all_units = [u for sub in ("synthetic", "loopback", "generated") for u in units(sub, tmp)]
@@ -664,7 +669,7 @@ def cmd_fuzz(per_unit, seed, minimum):
 
 def main():
     if not os.path.exists(OURS):
-        sys.exit("нет бинарника: cargo build --release")
+        sys.exit("no binary: cargo build --release")
     cmd = sys.argv[1]
     if cmd == "fixed":
         cmd_fixed(sys.argv[2], float(sys.argv[3]))
@@ -672,7 +677,7 @@ def main():
         cmd_unsupported()
     elif cmd == "fuzz":
         cmd_fuzz(int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4]))
-    elif cmd == "all":  # всё сразу, порог 100: так вызывает `make oracle`
+    elif cmd == "all":  # everything, threshold 100: what `make oracle` calls
         cmd_unsupported()
         for sub in ("synthetic", "loopback", "generated"):
             if sub == "generated" and not os.path.isdir(f"{ROOT}/corpus/generated"):

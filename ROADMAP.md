@@ -40,7 +40,7 @@
 | 3 (готово) | `-E header=y`, `separator=`, `occurrence=f\|l\|a`, `aggregator=`, `quote=` | то же, по матрице опций | уже используем `header=y`, `occurrence=a`, `aggregator=\|`; остальные проверить |
 | 4 (готово) | `-c N`, `-n`, `-q` | то же | `-n` отключает разрешение имён, у нас его и нет |
 | 5 | `-o ключ:значение` (сначала `tcp.desegment_tcp_streams`, `ip.defragment`, `tcp.relative_sequence_numbers`) | то же при каждом значении | сейчас оракул вызывает tshark с набором таких опций; у нас должно быть то же |
-| 6 (готово: эталон) | `-Y выражение` (отображаемый фильтр), `--reference` | множество номеров кадров, прошедших фильтр (`tools/oracle/filters.py`) | свой движок, крейт `oxishark-filter` ([#35](../../issues/35)): сначала эталонный вычислитель, оптимизации по одной после него |
+| 6 (reference done) | `-Y expr` (display filter), `--reference` | the set of frame numbers that pass (`tools/oracle/filters.py`) | own engine, crate `oxishark-filter` ([#35](../../issues/35)): the reference evaluator first, optimizations one at a time after it |
 | 7 | `-T json` | сравнение после нормализации (см. ниже) | значения строками; **дубли ключей** (`ip.addr`, `tcp.port`); ключи со свободным текстом (`"Queries"`, `"GET / HTTP/1.1\r\n"`) |
 | 8 | `-T ek` (и `-T jsonraw`) | то же | поля переименованы (`dns_dns_qry_name`), булевы значения настоящие, есть служебное поле `text` |
 | 9 | вывод по умолчанию (строка-резюме на кадр) | текстовое сравнение | колонка Info формируется по протоколу, это отдельная работа на каждый протокол |
