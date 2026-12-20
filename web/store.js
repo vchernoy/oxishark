@@ -22,6 +22,7 @@ const ID_RE = /^capture-(.+)\.(spool|json)$/;
 
 /** The directory of stored captures (created on demand). Throws where OPFS is unavailable. */
 export async function openDir(create = true) {
+  if (location.protocol === "file:") throw new Error("standalone file");
   if (!globalThis.navigator?.storage?.getDirectory) throw new Error("the Origin Private File System is not available here");
   const root = await navigator.storage.getDirectory();
   return root.getDirectoryHandle(SPOOL_DIR, { create });

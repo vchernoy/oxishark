@@ -3,13 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; worker-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; connect-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; worker-src 'self' blob:; img-src 'self'; manifest-src 'self'">
+<meta name="referrer" content="no-referrer">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
 <title>oxishark in the browser</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
-  <h1>oxishark</h1>
+  <h1>oxishark <small id="offline" hidden>Works offline</small></h1>
   <p>Analyze <code>.pcap</code> and <code>.pcapng</code> files locally with Wireshark display filters.
      Extract fields from large captures with the streaming Rust CLI and
      <a href="https://github.com/vchernoy/oxishark#comparison-results-against-tshark">compare supported fields with tshark</a>.</p>
@@ -19,7 +22,10 @@
     <a href="https://github.com/vchernoy/oxishark/blob/main/docs/benchmarks.md">View benchmarks</a>
     <a href="https://github.com/vchernoy/oxishark">Explore GitHub</a>
   </nav>
-  <p>Your capture stays in this browser. <a href="https://github.com/vchernoy/oxishark/issues/62">Privacy checks</a>
+  <p><strong>Your capture stays in this browser.</strong> Disconnect after loading and check DevTools → Network while filtering.
+     <a href="https://github.com/vchernoy/oxishark/blob/main/docs/wasm.md#verify-local-processing">Privacy checks</a>
+     · <a download href="pkg/oxishark.html">Download offline HTML</a>
+     · <a href="pkg/SHA256SUMS">SHA-256</a>
      · <a href="https://github.com/vchernoy/oxishark/blob/main/docs/wasm.md#large-files-and-browser-storage-opfs">Browser limits</a>
      depend on local storage quota, with a 3 GiB fallback in memory.</p>
   <div class="bar examples">
@@ -63,6 +69,6 @@
   Same fields as <code>oxishark table</code> / <code>tshark -T fields</code>; the filter is the Wireshark display filter language
   of <code>oxishark -Y</code>. Drag the edge of a column header to resize it. See <code>docs/wasm.md</code>.
 </footer>
-<script type="module" src="app.js"></script>
+<script src="pkg/app.js"></script>
 </body>
 </html>

@@ -1,0 +1,10 @@
+{
+  "name": "oxishark capture analyzer",
+  "short_name": "oxishark",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#164e63",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
