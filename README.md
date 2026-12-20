@@ -81,6 +81,9 @@ A layer filter does not redact the payload.
 
 Use `-G fields` and `-G protocols` for output field metadata and parent
 protocols. Use `-G ftypes` for the TShark type glossary.
+`-G defaultprefs` lists the defaults for the three supported TCP switches.
+For those switches, only case-insensitive `TRUE` enables the option. Leading
+spaces and tabs are skipped. Other values, including `TRUE `, disable it.
 `-G dissector-tables` and `-G decodes` show eight selected reference tables
 and 25 or 26 bindings, depending on the profile. The Decode As column describes
 TShark. For `-T fields`, OxiShark accepts DNS overrides on either UDP
@@ -173,6 +176,11 @@ All occurrences in a selected frame contribute, including quoted packets.
 `SUM`, `MIN`, `MAX` and integer `AVG` accept `frame.number`, `frame.len`,
 `frame.cap_len`, `ip.len`, `ip.ttl`, `ip.proto`, `ipv6.plen`, `ipv6.hlim`,
 `udp.srcport`, `udp.dstport` and `udp.length`.
+
+Use `oxishark -n -q -r file.pcap -o ip.defragment:FALSE -z ptype,tree`
+for IPv4 counts, rates and bursts by transport type. The unfiltered report
+recognizes TCP, UDP and NONE. Use the same fragment setting in TShark.
+Other port types such as SCTP are outside this subset.
 
 ### Known gaps
 - Use `oxishark -n -q -r file.pcap -z plen,tree` for packet length counts,

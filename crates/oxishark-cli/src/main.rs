@@ -23,7 +23,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>... [-E header=y|n] [-E separator=<c>]\n\
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns]... [-n] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
-       oxishark -G fields|protocols|ftypes\n\
+       oxishark -G fields|protocols|ftypes|defaultprefs\n\
        oxishark -r <pcap|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap] -w <new-file|-> [ -P -T fields -e <field> ]\n\
        oxishark -r <ethernet.pcap> -T jsonraw -j frame [-Y <filter>]\n\
        oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
@@ -318,6 +318,7 @@ fn prepare_output(
 
 /// One `-z` statistic being computed.
 enum Stat {
+    Types(Box<oxishark_core::lengths::Types>),
     Lengths(Box<oxishark_core::lengths::Lengths>),
     Table(oxishark_core::stats::Table),
     Io(oxishark_core::iostat::IoStat),
@@ -330,6 +331,7 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
     o.stats
         .iter()
         .map(|spec| match spec {
+            args::StatArg::Types => Ok((Stat::Types(Box::default()), Vec::new())),
             args::StatArg::Lengths => Ok((Stat::Lengths(Box::default()), Vec::new())),
             args::StatArg::Table(spec) => Ok((
                 Stat::Table(oxishark_core::stats::Table::new(spec.clone())),
@@ -360,6 +362,7 @@ fn feed(
 ) {
     for (stat, fs) in tables {
         match stat {
+            Stat::Types(t) => t.add(fr, dissected),
             Stat::Lengths(t) => t.add(fr, !dissected.io_tap_skipped()),
             Stat::Table(table) => {
                 table.frame(fr);
@@ -523,6 +526,7 @@ fn finish(
     // Statistics are printed when the capture is done, last registered first (as tshark does).
     for (stat, _) in tables.iter().rev() {
         let text = match stat {
+            Stat::Types(t) => t.render(compat),
             Stat::Lengths(t) => t.render(),
             Stat::Table(t) => t.render(compat),
             Stat::Io(t) => t.render(compat),

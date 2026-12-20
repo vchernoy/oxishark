@@ -100,6 +100,7 @@ def main(subdir, minimum):
     # The 4.0 reference package does not provide the packet length statistics tap.
     if not ver.startswith("4.0."):
         jobs.extend((f, ["-z", "plen,tree"]) for f in files)
+        jobs.extend((f, ["-z", "ptype,tree"]) for f in files)
 
     def work(ix_job):
         ix, (path, args) = ix_job
