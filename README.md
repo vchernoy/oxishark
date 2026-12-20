@@ -1,104 +1,104 @@
 # oxishark
 
-Анализатор сетевого трафика на Rust, каждое поле которого сверяется с tshark.
+A network traffic analyzer in Rust, every field of which is checked against tshark.
 *A packet analyzer in safe Rust whose every dissected field is checked against tshark's output.*
 
-**Состояние: этап 0, DNS и HTTP.** Читает `pcap` и `pcapng`, разбирает raw IP и Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
-(с расширениями), ICMP, ICMPv6, TCP (порты, seq/ack, флаги, окно, опции MSS/WScale/Timestamp), UDP, DNS
-(UDP/TCP: заголовок, вопросы, адреса A), HTTP/1.x (метод, URI, версия, код, `Host`, `Content-Length`; в одном сегменте). Без `unsafe` и без внешних зависимостей. Не умеет пока: пересборку потоков,
-линк-типы кроме Ethernet и raw IP (101, 228, 229, 12, 14); Linux cooked и BSD null впереди.
+**Status: stage 0, DNS and HTTP.** Reads `pcap` and `pcapng`, dissects raw IP and Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
+(with extension headers), ICMP, ICMPv6, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options), UDP, DNS
+(UDP/TCP: header, questions, A addresses), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`; within a single segment). No `unsafe` and no external dependencies. Not supported yet: stream reassembly,
+link types other than Ethernet and raw IP (101, 228, 229, 12, 14); Linux cooked and BSD null are next.
 
-## Идея
+## The idea
 
-Разбор протоколов это работа с недоверенными байтами: ошибки памяти в Wireshark находят
-регулярно. Здесь разборщики на безопасном Rust, а правильность определяет **оракул**: tshark.
-Для каждого поля, которое мы заявили как поддерживаемое, оракул сравнивает наше значение с его
-значением. Цель задана числом и проверяется автоматически, поэтому новые разборщики можно
-поручать агентам: «довести расхождения по протоколу X до нуля».
+Protocol dissection means handling untrusted bytes: memory-safety bugs in Wireshark are found
+regularly. Here the dissectors are written in safe Rust, and correctness is decided by an **oracle**: tshark.
+For every field we have declared supported, the oracle compares our value with its
+value. The goal is set as a number and checked automatically, so new dissectors can be
+handed to agents: "bring the divergences for protocol X down to zero".
 
-## Быстрый старт
+## Quick start
 
 ```bash
 cargo build --release
-target/release/oxishark table corpus/synthetic/tcp_http.pcap   # TSV: колонка на поле
-target/release/oxishark -r corpus/synthetic/tcp_http.pcap -T fields -e frame.number -e ip.src -E header=y   # как tshark
+target/release/oxishark table corpus/synthetic/tcp_http.pcap   # TSV: one column per field
+target/release/oxishark -r corpus/synthetic/tcp_http.pcap -T fields -e frame.number -e ip.src -E header=y   # like tshark
 target/release/oxishark -r corpus/synthetic/tcp_http.pcap -Y 'tcp.port == 80 and ip.src == 10.0.0.0/8' -T fields -e frame.number   # display filter
 make ci                                                         # fmt, clippy, tests, docs, deny, oracle
 ```
 
-Для оракула нужны `tshark` и `scapy` (`pip install -r tools/requirements.txt`).
+The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 
-## Результат сверки с tshark
+## Comparison results against tshark
 
-oxishark подражает выбранной версии tshark (профиль `Compat`, переменная `OXISHARK_COMPAT=4.2|4.6.4|4.6.10`, оракул ставит её
-по `tshark -v`), поэтому согласие на обеих версиях одно:
+oxishark imitates the chosen tshark version (the `Compat` profile, the variable `OXISHARK_COMPAT=4.2|4.6.4|4.6.10`, which the oracle sets
+from `tshark -v`), so the agreement is the same on both versions:
 
-| Набор | Кадров | tshark 4.2.2 | tshark 4.6.4 (CI) | tshark 4.6.10 |
+| Set | Frames | tshark 4.2.2 | tshark 4.6.4 (CI) | tshark 4.6.10 |
 |---|---|---|---|---|
-| `corpus/synthetic` (руками и граничные случаи `edge_seed100`: IPv4 options, фрагменты IPv6, длины UDP, короткие и битые TCP, эвристика DNS, имена DNS, обрезка на каждой длине) | 1371 | 100% | 100% | 100% |
-| `corpus/loopback` (настоящий трафик ядра Linux; ещё 114 кадров в необязательном `http_big`) | 162 | 100% | 100% | 100% |
-| `corpus/generated` (случайные, в т.ч. усечённые и испорченные, ICMP-ошибки с вложенным пакетом, DNS, HTTP, raw IP, граничные случаи `edge_seed1..2`) | 24645 | **100%** | **100%** | **100%** |
-| флаги `-r -T fields -e -E -c -n -q` (`make oracle`, `flags`) на тех же наборах, вывод побайтно | около 4100 запусков | 100% | 100% | 100% |
+| `corpus/synthetic` (hand-made and the edge cases of `edge_seed100`: IPv4 options, IPv6 fragments, UDP lengths, short and malformed TCP, DNS heuristics, DNS names, truncation at every length) | 1371 | 100% | 100% | 100% |
+| `corpus/loopback` (real Linux kernel traffic; another 114 frames in the optional `http_big`) | 162 | 100% | 100% | 100% |
+| `corpus/generated` (random, including truncated and corrupted ones, ICMP errors with an embedded packet, DNS, HTTP, raw IP, edge cases `edge_seed1..2`) | 24645 | **100%** | **100%** | **100%** |
+| flags `-r -T fields -e -E -c -n -q` (`make oracle`, `flags`) on the same sets, output compared byte for byte | about 4100 runs | 100% | 100% | 100% |
 | display filters `-Y` (`make oracle`, `filters.py`): the set of passing frames, ~230 fixed and seeded random expressions | see `docs/tshark-behaviour.md` | 100% (dissection differences are tracked as issues) | 100% | not checked |
 
-До этой работы на `generated` было 99.99% (4.2.2) и 99.94% (4.6.10), IPv6 в отчёте показывал 99.8% (на текущих корпусах он уже был
-100%); оракул сравнивал текст без учёта регистра, теперь учитывает.
+Before this work, `generated` was at 99.99% (4.2.2) and 99.94% (4.6.10), and the report showed IPv6 at 99.8% (on the current corpora it was already
+100%); the oracle used to compare text case-insensitively, and now it is case-sensitive.
 
-Оговорка: правила для «битых» кадров подбирались по расхождениям, в том числе на `generated` и `edge`. Честная проверка обобщения
-это свежие семена (`python3 tools/corpus/gen_random.py corpus/gen3 7`, `python3 tools/corpus/gen_edge.py corpus/gen3 11`)
-или чужие образцы трафика: на `gen_edge` с новыми семенами расхождений нет, на `gen_random` 7 и 8 остаётся несколько ячеек HTTP.
-Подробности и найденные особенности tshark: [`docs/tshark-behaviour.md`](docs/tshark-behaviour.md); похожее на дефекты
-tshark (черновики, ничего не отправлено): [`docs/upstream/`](docs/upstream/).
+Caveat: the rules for "malformed" frames were tuned against divergences, including on `generated` and `edge`. An honest test of generalization
+is fresh seeds (`python3 tools/corpus/gen_random.py corpus/gen3 7`, `python3 tools/corpus/gen_edge.py corpus/gen3 11`)
+or other people's traffic samples: with new seeds `gen_edge` shows no divergences, while `gen_random` 7 and 8 still leave a few HTTP cells.
+Details and the tshark quirks found: [`docs/tshark-behaviour.md`](docs/tshark-behaviour.md); things that look like tshark
+defects (drafts, nothing sent): [`docs/upstream/`](docs/upstream/).
 
-### Известные пробелы
-- HTTP: нет пересборки TCP (сообщение, растянутое на несколько сегментов, не склеивается), угадывание порта
-  «помнится» у tshark за потоком, у нас нет; продолжение строк заголовка (`\t` в начале строки), пустой `Host:` и тело с
-  `Transfer-Encoding: chunked`, в котором дальше идёт ещё одно сообщение; HTTP/2 и HTTPS не разбираются. На свежих семенах
-  `gen_random` это единицы ячеек.
-- DNS: типы записей с собственным разбором в tshark (SRV, NAPTR, DNSKEY ...) проверяются только на отсутствие исключений
-  по общей длине; порты, которые забирают другие разборщики UDP, взяты из скана (`tools/oracle/scan_ports.py`), а не из
-  их кода; порт 5000 на 4 байтах данных не смоделирован.
-- Опции TCP: MP_JOIN (MPTCP подтип 2) с длиной от 4 бросает исключение в зависимости от данных, не смоделировано.
-- Не проверено на настоящем трафике: IPv6 (в окружении разработки не было IPv6 на `lo`), потери и перестановки пакетов.
+### Known gaps
+- HTTP: no TCP reassembly (a message spread over several segments is not stitched together); tshark "remembers" port guessing
+  per stream, we do not; header line continuation (`\t` at the start of a line), an empty `Host:`, and a body with
+  `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of
+  `gen_random` this affects a handful of cells.
+- DNS: record types with their own dissection in tshark (SRV, NAPTR, DNSKEY ...) are checked only for the absence of exceptions
+  based on the total length; the ports claimed by other UDP dissectors come from a scan (`tools/oracle/scan_ports.py`), not from
+  their code; port 5000 with 4 bytes of data is not modeled.
+- TCP options: MP_JOIN (MPTCP subtype 2) with length 4 or more throws a data-dependent exception, not modeled.
+- Not verified on real traffic: IPv6 (the development environment had no IPv6 on `lo`), packet loss and reordering.
 
-## Бенчмарки
+## Benchmarks
 
-`make bench`, `make bench-mem`, `make bench-mawi` сравнивают скорость и память с tshark на одних и тех же
-аргументах `-T fields`; результаты и выводы в [docs/benchmarks.md](docs/benchmarks.md). Кратко: на
-текущем наборе протоколов oxishark быстрее tshark в ~8-25 раз, но на больших файлах с крупными
-кадрами занимает больше памяти (читает файл целиком).
+`make bench`, `make bench-mem`, `make bench-mawi` compare speed and memory with tshark on the same
+`-T fields` arguments; results and conclusions are in [docs/benchmarks.md](docs/benchmarks.md). In brief: on the
+current set of protocols oxishark is ~8-25 times faster than tshark, but on large files with big
+frames it uses more memory (it reads the whole file).
 
-## Структура
+## Structure
 
 ```
-crates/oxishark-core   библиотека: чтение pcap/pcapng, разборщики, TSV-вывод
+crates/oxishark-core   library: pcap/pcapng reading, dissectors, TSV output
 crates/oxishark-filter display filter language (`-Y`): parser, field registry, reference evaluator; no dependencies
-crates/oxishark-cli    бинарник `oxishark`
-crates/oxishark-wasm   обёртка для браузера (wasm-bindgen): байты файла -> JSON таблицы
-web/                   статическая страница: разбор pcap в браузере, файл не уходит с машины (docs/wasm.md); `web/examples/` - три примера для кнопок на странице (`tools/corpus/gen_examples.py`)
-tools/oracle           сверка с tshark (Python): fields.py, tshark_table.py, compare.py, run_all.py, flags.py (флаги CLI), filters.py (`-Y`)
-tools/corpus           генераторы тестовых данных (scapy, снимки с loopback)
-corpus/                тестовые pcap (см. corpus/README.md)
-docs/                  заметки о поведении tshark
+crates/oxishark-cli    the `oxishark` binary
+crates/oxishark-wasm   browser wrapper (wasm-bindgen): file bytes -> table JSON
+web/                   static page: parse pcap in the browser, the file never leaves the machine (docs/wasm.md); `web/examples/` - three examples for the buttons on the page (`tools/corpus/gen_examples.py`)
+tools/oracle           comparison with tshark (Python): fields.py, tshark_table.py, compare.py, run_all.py, flags.py (CLI flags), filters.py (`-Y`)
+tools/corpus           test data generators (scapy, loopback captures)
+corpus/                test pcaps (see corpus/README.md)
+docs/                  notes on tshark behavior
 ```
 
-## Качество кода
+## Code quality
 
 - `unsafe_code = "forbid"`; clippy `pedantic` + `indexing_slicing`/`unwrap_used`/`expect_used`/`panic`
-  как предупреждения, в CI `-D warnings`. Любой доступ к байтам через `get(..)`, паник на входе нет.
-- Тесты `crates/oxishark-core/tests/robustness.rs`: все префиксы известных пакетов, 200 тыс.
-  случайных искажений, случайные байты и мусорные файлы. Настоящий фаззинг (`cargo-fuzz`) в планах.
-- `cargo deny` (лицензии, advisories), `ruff` для Python, `rustfmt`, `.editorconfig`.
+  as warnings, `-D warnings` in CI. All byte access goes through `get(..)`, no panics on input.
+- Tests in `crates/oxishark-core/tests/robustness.rs`: all prefixes of known packets, 200 thousand
+  random mutations, random bytes and garbage files. Real fuzzing (`cargo-fuzz`) is planned.
+- `cargo deny` (licenses, advisories), `ruff` for Python, `rustfmt`, `.editorconfig`.
 
-## Планы
+## Plans
 
-Подробно: [`ROADMAP.md`](ROADMAP.md). Коротко:
+In detail: [`ROADMAP.md`](ROADMAP.md). In brief:
 
-1. Этап 1: пересборка TCP, таблица потоков (DNS и HTTP/1.1 уже есть).
-2. Флаги и форматы вывода, совместимые с tshark (`-r`, `-T fields -e`, `-Y`, `-T json`, `-T ek` и далее),
-   каждый проверяется запуском tshark с теми же флагами и сравнением вывода.
-3. `cargo-fuzz`; MCP-сервер для агентов; сборка в WASM (сделана: `docs/wasm.md`, страница `web/`).
+1. Stage 1: TCP reassembly, a stream table (DNS and HTTP/1.1 are already there).
+2. tshark-compatible flags and output formats (`-r`, `-T fields -e`, `-Y`, `-T json`, `-T ek` and so on),
+   each checked by running tshark with the same flags and comparing the output.
+3. `cargo-fuzz`; an MCP server for agents; a WASM build (done: `docs/wasm.md`, the `web/` page).
 
-## Лицензия
+## License
 
-`MIT OR Apache-2.0`, на выбор.
+`MIT OR Apache-2.0`, at your option.

@@ -1,83 +1,83 @@
-# Дорожная карта
+# Roadmap
 
-Принцип для всего ниже: **каждая возможность проверяется одинаково**. Берём один и тот же файл и
-одни и те же флаги, запускаем `tshark` и `oxishark`, сравниваем вывод. Расхождение это баг (или
-записанное в `docs/tshark-behaviour.md` осознанное отличие). Порог согласия в `make oracle` только растёт.
+The principle for everything below: **every feature is verified the same way**. Take the same file and
+the same flags, run `tshark` and `oxishark`, compare the output. A divergence is a bug (or a deliberate difference
+recorded in `docs/tshark-behaviour.md`). The agreement threshold in `make oracle` only goes up.
 
-## Сделано
+## Done
 
-- **Этап 0.** pcap/pcapng, Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6, ICMP, ICMPv6, TCP, UDP.
-  Сверка полей: 100% на ручных и снятых с loopback файлах, 99.83% на 3000 случайных кадров.
-- **Вложенные пакеты в ICMP/ICMPv6-ошибках** и поля с несколькими значениями (`4|12`).
-  99.99% на 5400 кадров `corpus/generated` (с 2400 ошибками с вложением).
-- **DNS** (UDP/TCP на 53, mDNS, LLMNR): `dns.id/flags/count.*/qry.name/qry.type/a`. 99.98% на 8400 кадров `corpus/generated`.
-- **HTTP/1.x** в пределах одного сегмента (`http.request.method/uri/version`, `http.response.code`, `http.host`,
-  `http.content_length`): несколько сообщений в сегменте, chunked, угадывание на любых портах. 100% на 3000 HTTP-сегментов
-  `corpus/generated` (на 4.2.2 и 4.6.10). Без пересборки TCP.
+- **Stage 0.** pcap/pcapng, Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6, ICMP, ICMPv6, TCP, UDP.
+  Field comparison: 100% on the hand-made and loopback-captured files, 99.83% on 3000 random frames.
+- **Embedded packets in ICMP/ICMPv6 errors** and fields with several values (`4|12`).
+  99.99% on 5400 frames of `corpus/generated` (with 2400 errors carrying an embedded packet).
+- **DNS** (UDP/TCP on 53, mDNS, LLMNR): `dns.id/flags/count.*/qry.name/qry.type/a`. 99.98% on 8400 frames of `corpus/generated`.
+- **HTTP/1.x** within a single segment (`http.request.method/uri/version`, `http.response.code`, `http.host`,
+  `http.content_length`): several messages in a segment, chunked, guessing on any port. 100% on 3000 HTTP segments of
+  `corpus/generated` (on 4.2.2 and 4.6.10). No TCP reassembly.
 
-- **Шаги 1-3 флагов и часть шага 4.** `oxishark -r файл|- -T fields -e поле... -E header|separator|occurrence|aggregator|quote|bom -c N -n -q`
-  дают тот же stdout, что `tshark 4.2.2`, байт в байт: 100% на `synthetic` и `loopback`, 99.95% строк на
-  `generated` (остаток это отдельные неверно разобранные ячейки, не флаги). Коды возврата на мусорных
-  аргументах и битых файлах совпадают с tshark (`make oracle`, команда `flags`). Дополнительно принимается
-  `-o pref:FALSE` для четырёх префов пересборки (шаг 5 пока только в этой части).
+- **Flag steps 1-3 and part of step 4.** `oxishark -r file|- -T fields -e field... -E header|separator|occurrence|aggregator|quote|bom -c N -n -q`
+  produce the same stdout as `tshark 4.2.2`, byte for byte: 100% on `synthetic` and `loopback`, 99.95% of rows on
+  `generated` (the remainder is individual misparsed cells, not flags). Exit codes on garbage
+  arguments and corrupt files match tshark (`make oracle`, the `flags` command). Additionally accepted is
+  `-o pref:FALSE` for four reassembly prefs (step 5 so far covers only this part).
 
-## Ближайшее: полнота разбора
+## Next: parsing coverage
 
-1. **Этап 1: HTTP/1.1**, пересборка TCP-потоков и IP-фрагментов (режим сверки с включённой
-   пересборкой tshark), таблица потоков.
-2. TLS-рукопожатие без расшифровки (версия, SNI, шифры, поля сертификата).
+1. **Stage 1: HTTP/1.1**, reassembly of TCP streams and IP fragments (a comparison mode with tshark's
+   reassembly enabled), a stream table.
+2. TLS handshake without decryption (version, SNI, ciphers, certificate fields).
 
-## Флаги и форматы вывода, совместимые с tshark
+## tshark-compatible flags and output formats
 
-Сейчас единственная команда `oxishark table <файл>` (внутренний TSV для оракула). Цель: CLI, который
-принимает те же флаги, что `tshark`, и выдаёт тот же вывод. Добавляем по одному, от простого
-к сложному. Для каждого шага проверка это сравнение с `tshark` на всём корпусе с теми же флагами.
+For now the only command is `oxishark table <file>` (an internal TSV for the oracle). The goal: a CLI that
+accepts the same flags as `tshark` and produces the same output. We add them one at a time, from simple
+to complex. For every step the check is a comparison with `tshark` on the whole corpus with the same flags.
 
-| Шаг | Флаги | Как сравниваем | Что известно про tshark |
+| Step | Flags | How we compare | What is known about tshark |
 |---|---|---|---|
-| 1 (готово) | `-r файл` | чтение pcap/pcapng, коды возврата и сообщения об ошибках на битых файлах | tshark пишет предупреждение про root в stderr |
-| 2 (готово) | `-T fields -e поле ...` | побайтное сравнение stdout | самый простой формат: значения строками, для отсутствующих полей пустая ячейка |
-| 3 (готово) | `-E header=y`, `separator=`, `occurrence=f\|l\|a`, `aggregator=`, `quote=` | то же, по матрице опций | уже используем `header=y`, `occurrence=a`, `aggregator=\|`; остальные проверить |
-| 4 (готово) | `-c N`, `-n`, `-q` | то же | `-n` отключает разрешение имён, у нас его и нет |
-| 5 | `-o ключ:значение` (сначала `tcp.desegment_tcp_streams`, `ip.defragment`, `tcp.relative_sequence_numbers`) | то же при каждом значении | сейчас оракул вызывает tshark с набором таких опций; у нас должно быть то же |
+| 1 (done) | `-r file` | reading pcap/pcapng, exit codes and error messages on corrupt files | tshark prints a warning about root to stderr |
+| 2 (done) | `-T fields -e field ...` | byte-for-byte comparison of stdout | the simplest format: values as strings, an empty cell for absent fields |
+| 3 (done) | `-E header=y`, `separator=`, `occurrence=f\|l\|a`, `aggregator=`, `quote=` | same, across the option matrix | we already use `header=y`, `occurrence=a`, `aggregator=\|`; check the rest |
+| 4 (done) | `-c N`, `-n`, `-q` | same | `-n` disables name resolution, and we have none |
+| 5 | `-o key:value` (first `tcp.desegment_tcp_streams`, `ip.defragment`, `tcp.relative_sequence_numbers`) | same, with each value | the oracle currently calls tshark with a set of such options; we must do the same |
 | 6 (reference done) | `-Y expr` (display filter), `--reference` | the set of frame numbers that pass (`tools/oracle/filters.py`) | own engine, crate `oxishark-filter` ([#35](../../issues/35)): the reference evaluator first, optimizations one at a time after it |
-| 7 | `-T json` | сравнение после нормализации (см. ниже) | значения строками; **дубли ключей** (`ip.addr`, `tcp.port`); ключи со свободным текстом (`"Queries"`, `"GET / HTTP/1.1\r\n"`) |
-| 8 | `-T ek` (и `-T jsonraw`) | то же | поля переименованы (`dns_dns_qry_name`), булевы значения настоящие, есть служебное поле `text` |
-| 9 | вывод по умолчанию (строка-резюме на кадр) | текстовое сравнение | колонка Info формируется по протоколу, это отдельная работа на каждый протокол |
-| 10 | `-V` (подробное дерево), `-x` (hex dump) | текстовое сравнение | самый тяжёлый шаг: дерево с человекочитаемыми подписями |
-| 11 | `-z` (статистика: `conv,tcp`, `io,stat`, `follow,tcp`) | текстовое сравнение | после таблицы потоков |
+| 7 | `-T json` | comparison after normalization (see below) | values as strings; **duplicate keys** (`ip.addr`, `tcp.port`); keys with free text (`"Queries"`, `"GET / HTTP/1.1\r\n"`) |
+| 8 | `-T ek` (and `-T jsonraw`) | same | fields renamed (`dns_dns_qry_name`), real boolean values, an extra `text` field |
+| 9 | default output (a summary line per frame) | text comparison | the Info column is built per protocol, which is separate work for every protocol |
+| 10 | `-V` (verbose tree), `-x` (hex dump) | text comparison | the heaviest step: a tree with human-readable labels |
+| 11 | `-z` (statistics: `conv,tcp`, `io,stat`, `follow,tcp`) | text comparison | after the stream table |
 
-**Нормализация для JSON/EK.** Читать с хуком, который сохраняет дубли ключей (стандартный парсер
-молча теряет все, кроме последнего); числа-строки приводить к одному виду; ключи со свободным
-текстом пропускать и сравнивать вложенные поля с именами вида `протокол.поле`.
+**Normalization for JSON/EK.** Read with a hook that preserves duplicate keys (the standard parser
+silently drops all but the last); bring numeric strings to one form; skip keys with free
+text and compare nested fields named like `protocol.field`.
 
-**Правила проверки.**
-- Сравниваем только то, что объявлено поддерживаемым: список полей в `tools/oracle/fields.py`
-  растёт вместе с реализацией. Формат без реализованных полей считается «непокрытым», а не «неверным».
-- На каждый шаг добавляется строка в `make oracle` с порогом и тест на мусорных аргументах (CLI не
-  должен паниковать).
-- Версия tshark фиксируется (сейчас 4.2.2, как в Ubuntu 24.04). При смене версии пересмотреть
+**Verification rules.**
+- We compare only what is declared supported: the field list in `tools/oracle/fields.py`
+  grows along with the implementation. A format with no implemented fields counts as "uncovered", not "wrong".
+- Each step adds a line to `make oracle` with a threshold and a test on garbage arguments (the CLI must
+  not panic).
+- The tshark version is pinned (currently 4.2.2, as in Ubuntu 24.04). When the version changes, revisit
   `docs/tshark-behaviour.md`.
 
-## Дальше
+## Later
 
-- `cargo-fuzz` для разборщиков и читателей файлов.
-- MCP-сервер для агентов (открыть файл, сводка, список потоков, поиск по фильтру, показать пакет).
-- Сборка в WASM: разбор в браузере, файл не покидает компьютер.
-- Живой захват (отдельный крейт; нужны права `CAP_NET_RAW`).
+- `cargo-fuzz` for the dissectors and file readers.
+- An MCP server for agents (open a file, summary, list of streams, search by filter, show a packet).
+- A WASM build: parsing in the browser, the file never leaves the computer.
+- Live capture (a separate crate; needs the `CAP_NET_RAW` capability).
 
-## План работы (GitHub issues)
+## Work plan (GitHub issues)
 
-Порядок и критерии готовности — в issues; #6 и #7 идут параллельно, каждый в своей ветке и PR.
+The order and completion criteria are in the issues; #6 and #7 run in parallel, each in its own branch and PR.
 
-| # | Направление | Порядок |
+| # | Track | Order |
 |---|---|---|
-| [#6](../../issues/6) | Флаги вывода, совместимые с tshark | параллельно с #7 |
-| [#7](../../issues/7) | ICMP-вложенные пакеты → DNS → HTTP → пересборка TCP | параллельно с #6 |
-| [#8](../../issues/8) | Бенчмарк скорости против tshark | после #6 |
-| [#9](../../issues/9) | Профилирование памяти против tshark | после #8 |
-| [#10](../../issues/10) | Фаззинг (cargo-fuzz) | независимо |
-| [#11](../../issues/11) | Релиз на crates.io, английский README | после #6, #7 |
-| [#12](../../issues/12) | Исследование: параллельный разбор по соединениям | отдельно, когда никто не меняет код: после #6, #7, #8 |
-| [#13](../../issues/13) | Исследование: система плагинов | после основных направлений |
-| [#18](../../issues/18) | Исследование: что лучше tshark в эпоху AI, см. [`docs/research/ai-era.md`](docs/research/ai-era.md) | решение владельца |
+| [#6](../../issues/6) | tshark-compatible output flags | parallel with #7 |
+| [#7](../../issues/7) | ICMP embedded packets → DNS → HTTP → TCP reassembly | parallel with #6 |
+| [#8](../../issues/8) | Speed benchmark against tshark | after #6 |
+| [#9](../../issues/9) | Memory profiling against tshark | after #8 |
+| [#10](../../issues/10) | Fuzzing (cargo-fuzz) | independent |
+| [#11](../../issues/11) | Release on crates.io, English README | after #6, #7 |
+| [#12](../../issues/12) | Research: parallel parsing by connection | separate, when nobody is changing the code: after #6, #7, #8 |
+| [#13](../../issues/13) | Research: plugin system | after the main tracks |
+| [#18](../../issues/18) | Research: what beats tshark in the AI era, see [`docs/research/ai-era.md`](docs/research/ai-era.md) | owner's decision |
