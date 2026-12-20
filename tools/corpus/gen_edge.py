@@ -80,6 +80,11 @@ def options(rnd, hl):
     return bytes(out[: hl - 20])
 
 
+def link_header_cuts(packet, header_length):
+    """Every prefix through the complete link header, preserving reported size."""
+    return [(packet[:i], len(packet)) for i in range(header_length + 1)]
+
+
 def generate(out_dir, seed, scale=1.0):
     rnd = random.Random(f"edge{seed}")
     frames = []  # (frame bytes, reported length)

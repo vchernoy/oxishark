@@ -906,6 +906,47 @@ impl Session {
         self.scan_range(start as usize, count as usize)
     }
 
+    /// Present fields of one zero-based frame as [layer, name, values] triples.
+    /// In spooled mode pass its captured bytes from the range given by locate.
+    #[must_use]
+    pub fn details(&self, index: u32, bytes: &[u8]) -> String {
+        let i = index as usize;
+        let frame = if self.store.spool.is_some() {
+            self.store
+                .metas
+                .get(i)
+                .and_then(|m| self.store.frame_in(i, bytes, m.off))
+        } else {
+            self.store.frame(i)
+        };
+        let Some(frame) = frame else {
+            return "[]".into();
+        };
+        let fields = self.store.fields(i, &frame);
+        let mut out = String::from("[");
+        for &name in COLUMNS {
+            let values = oxishark_core::table::field_values(&frame, &fields, name);
+            if values.is_empty() {
+                continue;
+            }
+            if out.len() > 1 {
+                out.push(',');
+            }
+            out.push('[');
+            push_json_str(
+                &mut out,
+                name.split_once('.').map_or(name, |(layer, _)| layer),
+            );
+            out.push(',');
+            push_json_str(&mut out, name);
+            out.push(',');
+            push_json_row(&mut out, &values);
+            out.push(']');
+        }
+        out.push(']');
+        out
+    }
+
     /// JSON array of table rows for the given frame indices (unknown indices are skipped).
     #[must_use]
     pub fn rows(&self, indices: &[u32]) -> String {
@@ -1080,6 +1121,11 @@ mod tests {
                 blob.extend(&stream[off..off + len]);
             }
             assert_eq!(s.rows_from_blob(&ids, &blob), whole.rows_json(&ids));
+            let details = whole.details(5, &[]);
+            assert!(details.contains(r#"["frame","frame.number",["6"]]"#));
+            assert_eq!(s.details(5, &blob), details);
+            assert_eq!(s.details(5, &[]), "[]");
+            assert_eq!(whole.details(u32::MAX, &[]), "[]");
             // Filtered scan in planned runs of at most 150 bytes.
             for text in ["udp.dstport == 53", "udp.dstport == 9"] {
                 s.apply_filter(text);

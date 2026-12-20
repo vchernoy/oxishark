@@ -3,10 +3,10 @@
 A network traffic analyzer in Rust, every field of which is checked against tshark.
 *A packet analyzer in safe Rust whose every dissected field is checked against tshark's output.*
 
-**Status: stage 0, DNS and HTTP.** Reads `pcap` and `pcapng`, dissects raw IP and Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
+**Status: stage 0, DNS and HTTP.** Reads `pcap` and `pcapng`, dissects raw IP, Linux cooked (SLL and SLL2), Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
 (with extension headers), ICMP, ICMPv6, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options, stream numbers, relative seq/ack and tshark's sequence analysis: `tcp.stream`, `tcp.analysis.*`), UDP, DNS
 (UDP/TCP: header, questions, A addresses), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`; within a single segment). No `unsafe` and no external dependencies. Not supported yet: stream reassembly,
-link types other than Ethernet and raw IP (101, 228, 229, 12, 14); Linux cooked and BSD null are next.
+BSD null, PPP and radiotap. Supported link types are 1, 12, 14, 101, 113, 228, 229 and 276.
 
 ## The idea
 
@@ -51,6 +51,21 @@ The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 
 [Try a migration from tshark](docs/migration.md) and compare output, elapsed time and peak memory.
 
+## Shell completion
+
+With `oxishark` on your PATH, add the matching line to your shell startup file.
+
+| Shell | Startup file | Line |
+| --- | --- | --- |
+| Bash 4+ | `~/.bashrc` | `source <(oxishark --completions bash)` |
+| Zsh | `~/.zshrc`, after `autoload -Uz compinit && compinit` | `source <(oxishark --completions zsh)` |
+| Fish | `~/.config/fish/config.fish` | `oxishark --completions fish | source` |
+
+Press Tab after `-r` for files or after `-T` for formats. Inside a quoted
+`-Y` filter, completion uses the browser vocabulary (`--list-fields [prefix]`).
+For `-e`, it uses output columns (`--list-output-fields [prefix]`). For example,
+`tcp.port` tests both ports in filters, while output selects `tcp.srcport` or `tcp.dstport`.
+
 ## Comparison results against tshark
 
 [Field coverage, non-empty cells and exact rows by corpus and tshark release](docs/tshark-versions.md#compatibility-counts)
@@ -62,7 +77,7 @@ from `tshark -v`), so the agreement is the same on both versions:
 
 | Set | Frames | tshark 4.2.2 | tshark 4.6.4 (CI) | tshark 4.6.10 |
 |---|---|---|---|---|
-| `corpus/synthetic` (hand-made and the edge cases of `edge_seed100`: IPv4 options, IPv6 fragments, UDP lengths, short and malformed TCP, DNS heuristics, DNS names, truncation at every length) | 1371 | 100% | 100% | 100% |
+| `corpus/synthetic` (hand-made and the edge cases of `edge_seed100`: IPv4 options, IPv6 fragments, UDP lengths, short and malformed TCP, DNS heuristics, DNS names, truncation at every length) | 1433 | 100% | gated in CI | 100% |
 | `corpus/loopback` (real Linux kernel traffic; another 114 frames in the optional `http_big`) | 162 | 100% | 100% | 100% |
 | `corpus/generated` (random, including truncated and corrupted ones, ICMP errors with an embedded packet, DNS, HTTP, raw IP, edge cases `edge_seed1..2`) | 24645 | **100%** | **100%** | **100%** |
 | `corpus/detect` (generated, flow fields: HTTP and DNS on ports tshark owns, on free ports by heuristics, in bound conversations, HTTP/2 and `101` upgrades; `make corpus`) | about 2400 | 100% | gated in CI | 100% |

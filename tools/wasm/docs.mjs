@@ -1,0 +1,73 @@
+// Build static pages only. No Markdown renderer or external resources in the browser.
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path/posix";
+import { Marked } from "marked";
+
+const read = path => readFileSync(path, "utf8");
+const repo = "https://github.com/vchernoy/oxishark";
+const csp = read("web/index.html").match(/<meta http-equiv="Content-Security-Policy"[^>]+>/)[0];
+const pages = new Map([["README.md", "index.html"]]);
+for (const file of readdirSync("docs").sort()) {
+  if (file.endsWith(".md")) pages.set("docs/" + file, basename(file, ".md") + ".html");
+}
+const escape = text => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+const titles = new Map([...pages.keys()].map(path => [path, escape(read(path).match(/^# (.+)$/m)[1])]));
+const contents = [...pages].slice(1).map(([path, output]) =>
+  `<li><a href="${output}">${titles.get(path)}</a></li>`).join("\n");
+
+function link(source, href) {
+  if (/^https?:\/\//.test(href) || href.startsWith("#")) return href;
+  if (/^\.\.\/\.\.\/issues\/\d+$/.test(href)) return repo + href.slice(5);
+  const [relative, anchor] = href.split("#");
+  const path = join(dirname(source), relative);
+  if (pages.has(path)) return pages.get(path) + (anchor ? "#" + anchor : "");
+  if (path.startsWith("../") || path.startsWith("/") || path.includes(":")) throw Error(href);
+  return repo + (path.endsWith("/") ? "/tree/main/" : "/blob/main/") + path + (anchor ? "#" + anchor : "");
+}
+
+mkdirSync("web/docs", { recursive: true });
+for (const [source, output] of pages) {
+  const ids = new Set();
+  const markdown = new Marked({ renderer: {
+    html({ text }) { return escape(text); },
+    image({ text }) { return escape(text); },
+    link({ href, tokens }) {
+      if (href.startsWith("mailto:")) return this.parser.parseInline(tokens);
+      return `<a href="${escape(link(source, href))}">${this.parser.parseInline(tokens)}</a>`;
+    },
+    heading({ depth, tokens, text }) {
+      const slug = text.toLowerCase().replace(/[^\p{L}\p{N}_ -]/gu, "").replace(/ +/g, "-");
+      let id = slug;
+      for (let i = 1; ids.has(id); i++) id = slug + "-" + i;
+      ids.add(id);
+      return `<h${depth} id="${id}">${this.parser.parseInline(tokens)}</h${depth}>\n`;
+    },
+  } });
+  writeFileSync("web/docs/" + output, `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+${csp}
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${titles.get(source)} · oxishark</title>
+<link rel="stylesheet" href="../docs.css">
+</head><body>
+<nav><a href="../index.html">Analyzer</a> · <a href="index.html">Documentation</a> · <a href="privacy.html">Privacy</a></nav>
+${source === "README.md" ? "<h2>Guides</h2><ul>" + contents + "</ul>" : ""}
+<main>${markdown.parse(read(source))}</main>
+</body></html>\n`);
+}
+
+// Validate the generated links and the analyzer's entry points on every build.
+const files = new Map(["index.html", ...Array.from(pages.values(), p => "docs/" + p)]
+  .map(path => [path, read("web/" + path)]));
+for (const [source, html] of files) {
+  for (const [, href] of html.matchAll(/<a [^>]*href="([^"]+)"/g)) {
+    if (/^https?:/.test(href) || href.startsWith("pkg/")) continue;
+    const [relative, anchor] = href.split("#");
+    const target = relative ? join(dirname(source), relative) : source;
+    if (!files.has(target) || (anchor && !files.get(target).includes(` id="${anchor}"`))) {
+      throw Error(`${source}: broken link to ${href}`);
+    }
+  }
+}

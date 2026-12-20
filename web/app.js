@@ -1,6 +1,7 @@
 // Main thread: file picker, worker plumbing, display filter, virtual-scrolling table.
 // Only the rows in view are in the DOM; the worker holds the capture (its frame bytes in the
 // browser's private file storage when available) and answers row requests. Nothing leaves the page.
+import { csvLine } from "./csv.mjs";
 import workerSource from "./pkg/worker.txt";
 import small from "./examples/small.pcap";
 import varied from "./examples/varied.pcap";
@@ -178,6 +179,7 @@ function draw() {
     const tr = document.createElement("div");
     tr.className = i % 2 ? "r odd" : "r";
     tr.dataset.row = String(i);
+    if (i === selected) tr.classList.add("selected");
     columns.forEach((_, c) => {
       const td = document.createElement("div");
       td.className = "c";
@@ -213,7 +215,85 @@ function gotRows({ indices, json }) {
   scheduleDraw();
 }
 
+// Keep focus on the viewport. Virtual rows are replaced during scrolling.
+let selected = -1;
+let detailsId = 0;
+let types = new Map();
+
+function clearDetails() {
+  selected = -1;
+  detailsId++;
+  $("details").hidden = true;
+  $("fields").replaceChildren();
+  $("rows").querySelector(".selected")?.classList.remove("selected");
+}
+
+function selectRow(index) {
+  if (!worker || index < 0 || index >= rowCount()) return;
+  selected = index;
+  $("details").hidden = false;
+  $("fields").replaceChildren();
+  $("details-title").textContent = "Frame " + (frameAt(index) + 1);
+  const viewport = $("viewport");
+  viewport.focus({ preventScroll: true });
+  const g = geometry();
+  const available = Math.max(1, Math.floor(viewport.clientHeight / ROW_H));
+  if (index < g.first || index >= g.first + available) {
+    const first = Math.max(0, index - Math.floor(available / 2));
+    viewport.scrollTop = g.spacerH === MAX_SPACER
+      ? first * (g.spacerH - viewport.clientHeight) / Math.max(1, g.count - g.visible + 1)
+      : first * ROW_H;
+  }
+  lastKey = "";
+  scheduleDraw();
+  worker.postMessage({ type: "details", id: ++detailsId, index: frameAt(index) });
+}
+
+function renderDetails(data) {
+  if (data.id !== detailsId) return;
+  const groups = new Map();
+  for (const [layer, name, values] of JSON.parse(data.json)) {
+    if (!groups.has(layer)) {
+      const group = document.createElement("details");
+      group.open = true;
+      group.append(Object.assign(document.createElement("summary"), { textContent: layer.toUpperCase() }));
+      $("fields").append(group);
+      groups.set(layer, group);
+    }
+    for (const value of values) {
+      const line = document.createElement("div");
+      const button = document.createElement("button");
+      button.textContent = name;
+      const literal = types.get(name) === "string" ? JSON.stringify(value) : value;
+      const expression = name + " == " + literal;
+      button.title = "Filter on " + expression;
+      button.addEventListener("click", () => insertFilter(expression));
+      line.append(button, Object.assign(document.createElement("code"), { textContent: value }));
+      groups.get(layer).append(line);
+    }
+  }
+  $("details").scrollTop = 0;
+}
+
+$("rows").addEventListener("click", event => {
+  const row = event.target.closest(".r");
+  if (row) selectRow(Number(row.dataset.row));
+});
+$("viewport").addEventListener("keydown", event => {
+  if (event.key === "Enter") selectRow(selected < 0 ? geometry().first : selected);
+  else if (selected >= 0 && event.key === "ArrowDown") selectRow(selected + 1);
+  else if (selected >= 0 && event.key === "ArrowUp") selectRow(selected - 1);
+  else if (event.key === "Escape") clearDetails();
+  else return;
+  event.preventDefault();
+});
+$("hide-details").addEventListener("click", () => {
+  clearDetails();
+  $("viewport").focus();
+});
+
 function resetView() {
+  clearDetails();
   view.all = true;
   view.n = 0;
   scanId = 0;
@@ -221,10 +301,71 @@ function resetView() {
   lastKey = "";
 }
 
+// Snapshot the displayed frame order, including only hits already received.
+// Negative request IDs keep export replies (even cancelled ones) out of the viewport cache.
+let exporting = null;
+function finishExport(message) {
+  exporting = null;
+  $("export-progress").textContent = message;
+  $("cancel-export").hidden = true;
+  $("export").disabled = $("filter").disabled;
+}
+
+function advanceExport(rows = []) {
+  const job = exporting;
+  try {
+    let text = "";
+    for (const row of rows) {
+      if (!row || row.length !== columns.length) throw new Error("Incomplete row");
+      if (job.csv) text += csvLine(row);
+      else {
+        if (job.done) text += ",";
+        text += JSON.stringify(Object.fromEntries(columns.map((key, i) => [key, row[i]])));
+      }
+      job.done++;
+    }
+    if (text) job.parts.push(new Blob([text]));
+    if (job.done < job.count) {
+      $("export-progress").textContent = `Exporting ${job.done}/${job.count}${job.note}`;
+      const end = Math.min(job.done + 128, job.count);
+      const indices = job.ids ? job.ids.subarray(job.done, end)
+        : Uint32Array.from({ length: end - job.done }, (_, i) => job.done + i);
+      worker.postMessage({ type: "rows", id: job.id, indices });
+      return;
+    }
+    if (!job.csv) job.parts.push("]");
+    const file = new Blob(job.parts, { type: job.csv ? "text/csv;charset=utf-8" : "application/json" });
+    const link = document.createElement("a");
+    link.download = job.csv ? "oxishark.csv" : "oxishark.json";
+    const url = URL.createObjectURL(file);
+    link.href = url;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    finishExport(`Exported ${job.count} rows${job.note}`);
+  } catch (error) {
+    finishExport(`Export failed: ${error.message}`);
+  }
+}
+
+$("export").addEventListener("click", () => {
+  const csv = $("export-format").value === "csv";
+  exporting = {
+    csv, id: -(++requestSeq), count: rowCount(), done: 0,
+    ids: view.all ? null : view.ids.slice(0, view.n),
+    parts: [csv ? csvLine(columns) : "["],
+    note: $("scanbar").hidden ? "" : " (partial results at export start)",
+  };
+  $("export").disabled = true;
+  $("cancel-export").hidden = false;
+  advanceExport();
+});
+$("cancel-export").addEventListener("click", () => finishExport("Export cancelled"));
+
 // A new valid filter starts a new scan: the first message of it replaces the table content.
 function gotScan(m) {
   if (m.id < scanId) return; // a cancelled scan's leftover
   if (m.id > scanId) {
+    clearDetails();
     scanId = m.id;
     lastKey = ""; // A new filter may match different frames with the same count.
     view.all = m.all;
@@ -259,6 +400,7 @@ function onMessage({ data }) {
   } else if (data.type === "parsing") {
     status("parsing...");
   } else if (data.type === "error") {
+    if (exporting) finishExport("Export failed");
     status(`error: ${data.message}`, true);
     refreshStored();
   } else if (data.type === "opened") {
@@ -269,8 +411,10 @@ function onMessage({ data }) {
     inflight.clear();
     resetView();
     setColumns(data.columns);
+    types = new Map(data.fields.map(([name, type]) => [name, type]));
     completion.reset(data.fields, data.columns);
     $("filter").disabled = false;
+    $("export").disabled = false;
     $("filter").value = "";
     showFilterError(null);
     $("progress").textContent = "";
@@ -281,12 +425,15 @@ function onMessage({ data }) {
       (data.storage.stored && data.storage.keepRequested && !data.storage.restored ? "; kept for your next visit" : "") +
       (note ? `; NOT kept for your next visit: ${note}` : ""), Boolean(note));
     scheduleDraw();
+  } else if (data.type === "details") {
+    renderDetails(data);
   } else if (data.type === "scan") {
     gotScan(data);
   } else if (data.type === "filter-error") {
     if (data.id === filterSeq) showFilterError(data);
   } else if (data.type === "rows") {
-    gotRows(data);
+    if (data.id >= 0) gotRows(data);
+    else if (exporting?.id === data.id) advanceExport(JSON.parse(data.json));
   }
 }
 
@@ -438,6 +585,8 @@ async function purgeOnLoad() {
 
 /** Starts a fresh Worker and resets the page for a capture; `message` is the first thing the worker is told. */
 async function begin(message, what) {
+  finishExport("");
+  $("export").disabled = true;
   completion.reset();
   $("filter").disabled = true;
   const old = worker;
@@ -448,7 +597,10 @@ async function begin(message, what) {
   showStorage(null);
   worker = new Worker(workerURL);
   worker.onmessage = onMessage;
-  worker.onerror = (e) => status(`worker failed: ${e.message}`, true);
+  worker.onerror = (e) => {
+    if (exporting) finishExport("Export failed");
+    status(`worker failed: ${e.message}`, true);
+  };
   total = 0;
   cache.clear();
   inflight.clear();
@@ -469,6 +621,8 @@ function openStored(id, backend) {
 }
 
 async function closeCapture(forget) {
+  finishExport("");
+  $("export").disabled = true;
   const old = worker;
   worker = null;
   if (old) await retire(old, forget);

@@ -24,9 +24,8 @@ use wasm_bindgen::prelude::wasm_bindgen;
 #[wasm_bindgen]
 #[must_use]
 pub fn filter_fields() -> String {
-    use oxishark_filter::{registry, value::FieldType};
     let mut out = String::from("[");
-    let mut add = |name: &str, kind: &str, ops: &str| {
+    let add = |name: &str, kind: &str, ops: &str| {
         if out.len() > 1 {
             out.push(',');
         }
@@ -34,21 +33,7 @@ pub fn filter_fields() -> String {
         push_json_str(&mut out, name);
         let _ = write!(out, r#","{kind}","{ops}"]"#);
     };
-    for protocol in registry::PROTOCOLS {
-        add(protocol, "protocol", "");
-    }
-    for field in registry::fields() {
-        let (kind, ops) = match field.ty {
-            FieldType::Uint(_) => ("integer", "== != < <= > >= in &"),
-            FieldType::Bool => ("boolean", "== !="),
-            FieldType::Str => ("string", "== != < <= > >= in contains matches"),
-            FieldType::Mac => ("mac", "== != < <= > >= in contains"),
-            FieldType::Ipv4 => ("ipv4", "== != < <= > >= in"),
-            FieldType::Ipv6 => ("ipv6", "== != < <= > >= in"),
-            FieldType::Time => ("time", "== != < <= > >= in"),
-        };
-        add(field.name, kind, ops);
-    }
+    oxishark_filter::registry::completions(add);
     out.push(']');
     out
 }
