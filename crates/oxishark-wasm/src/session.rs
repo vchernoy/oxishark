@@ -9,6 +9,7 @@
 //! asks for the matching frame indices a slice of frames at a time (so a long scan can be
 //! interleaved with other messages and cancelled), and fetches only the rows it draws.
 
+use crate::summary::{FrameInfo, Need, Summary, resolve};
 use crate::{push_json_row, push_json_str, row_cells};
 use oxishark_core::dissect::{Compat, Fields, dissect_as};
 use oxishark_core::table::COLUMNS;
@@ -49,6 +50,17 @@ struct Meta {
 }
 
 const NO_NOTE: u32 = u32::MAX;
+
+impl Meta {
+    fn info(&self) -> FrameInfo {
+        FrameInfo {
+            orig_len: self.orig_len,
+            cap_len: self.len,
+            ts_sec: self.ts_sec,
+            ts_nsec: self.ts_nsec,
+        }
+    }
+}
 
 /// Bytes of the record header the spooled stream puts before the captured bytes of each frame:
 /// `ts_sec` (u64), `ts_nsec`, `orig_len`, `linktype`, `len` (u32 each), all little endian. The
@@ -92,6 +104,10 @@ struct Store {
     /// The conversation fields of the TCP frames, worked out once when the frame arrived (the
     /// conversation state cannot be replayed for a single frame).
     notes: Vec<Annotation>,
+    /// What filters can use without dissecting the frame (see [`crate::summary`]): one per frame.
+    summaries: Vec<Summary>,
+    /// IPv6 address pairs the summaries point to.
+    v6: Vec<[u8; 32]>,
 }
 
 /// Bookkeeping of the spooled mode.
@@ -103,12 +119,12 @@ struct Spool {
 }
 
 impl Store {
-    fn add(&mut self, fr: &Frame<'_>, note: Option<Annotation>) {
+    fn add(&mut self, fr: &Frame<'_>, note: Option<Annotation>, summary: Summary) {
         if let Some(sp) = self.spool.as_mut() {
             sp.pending.extend_from_slice(&spool_header(fr));
             let off = sp.taken + sp.pending.len() as u64;
             sp.pending.extend_from_slice(fr.data);
-            self.push_meta(fr, off, note);
+            self.push_meta(fr, off, note, summary);
             return;
         }
         let fits = self
@@ -123,16 +139,17 @@ impl Store {
         if let Some(s) = self.segs.last_mut() {
             s.extend_from_slice(fr.data);
         }
-        self.push_meta(fr, (seg as u64) << 32 | start as u64, note);
+        self.push_meta(fr, (seg as u64) << 32 | start as u64, note, summary);
     }
 
     /// Indexes a frame whose bytes are already in the spooled stream at `off` (restoring a stored
     /// capture): nothing is queued for the page.
-    fn add_stored(&mut self, fr: &Frame<'_>, off: u64, note: Option<Annotation>) {
-        self.push_meta(fr, off, note);
+    fn add_stored(&mut self, fr: &Frame<'_>, off: u64, note: Option<Annotation>, summary: Summary) {
+        self.push_meta(fr, off, note, summary);
     }
 
-    fn push_meta(&mut self, fr: &Frame<'_>, off: u64, note: Option<Annotation>) {
+    fn push_meta(&mut self, fr: &Frame<'_>, off: u64, note: Option<Annotation>, summary: Summary) {
+        self.summaries.push(summary);
         let note = note.map_or(NO_NOTE, |a| {
             self.notes.push(a);
             u32::try_from(self.notes.len() - 1).unwrap_or(NO_NOTE)
@@ -215,6 +232,24 @@ pub struct Session {
     /// its first byte.
     restore_buf: Vec<u8>,
     restore_pos: u64,
+    /// The field names the current filter reads (what a summary must decode).
+    needed: Vec<Need>,
+    /// The names among them that a summary covers.
+    known: Vec<&'static str>,
+    /// Answer from the summaries where they can (default), or dissect every frame.
+    use_summary: bool,
+    /// A scan in progress in spooled mode: see [`Session::scan_begin`].
+    stage: Stage,
+}
+
+/// The state of a staged scan.
+#[derive(Default)]
+struct Stage {
+    hits: Vec<u32>,
+    /// Frames the summaries could not decide, ascending.
+    pending: Vec<u32>,
+    /// How many of `pending` are done.
+    done: usize,
 }
 
 impl Session {
@@ -232,6 +267,36 @@ impl Session {
             flows: Flows::new(Prefs::default(), Limits::default()),
             restore_buf: Vec::new(),
             restore_pos: 0,
+            needed: Vec::new(),
+            known: Vec::new(),
+            use_summary: true,
+            stage: Stage::default(),
+        }
+    }
+
+    fn summary_bytes_inner(&self) -> u64 {
+        (self.store.summaries.capacity() * std::mem::size_of::<Summary>()
+            + self.store.v6.capacity() * std::mem::size_of::<[u8; 32]>()) as u64
+    }
+
+    /// The frame's final fields as the dissector gives them (conversation fields applied), the
+    /// conversation note, and its summary; the frame is added to the index.
+    fn index_frame(flows: &mut Flows, store: &mut Store, fr: &Frame<'_>, off: Option<u64>) {
+        let mut fields = dissect_as(fr, Compat::default());
+        let note = flows.annotate(fr, &fields);
+        if let Some(a) = &note {
+            a.apply(&mut fields);
+        }
+        let info = FrameInfo {
+            orig_len: fr.orig_len,
+            cap_len: u32::try_from(fr.data.len()).unwrap_or(u32::MAX),
+            ts_sec: fr.ts_sec,
+            ts_nsec: fr.ts_nsec,
+        };
+        let summary = Summary::build(&fields, info, &mut store.v6);
+        match off {
+            Some(off) => store.add_stored(fr, off, note, summary),
+            None => store.add(fr, note, summary),
         }
     }
 
@@ -270,10 +335,8 @@ impl Session {
                 linktype: link,
                 data,
             };
-            let fields = dissect_as(&fr, Compat::default());
-            let note = self.flows.annotate(&fr, &fields);
-            self.store
-                .add_stored(&fr, self.restore_pos + at as u64 + SPOOL_HDR as u64, note);
+            let off = self.restore_pos + at as u64 + SPOOL_HDR as u64;
+            Self::index_frame(&mut self.flows, &mut self.store, &fr, Some(off));
             at += SPOOL_HDR + len;
         };
         buf.drain(..at.min(buf.len()));
@@ -304,9 +367,7 @@ impl Session {
             match p.poll() {
                 Ok(Poll::Frame) => {
                     if let Some(fr) = p.frame() {
-                        let fields = dissect_as(&fr, Compat::default());
-                        let note = self.flows.annotate(&fr, &fields);
-                        self.store.add(&fr, note);
+                        Self::index_frame(&mut self.flows, &mut self.store, &fr, None);
                     }
                 }
                 Ok(Poll::NeedInput | Poll::End) => return Ok(()),
@@ -368,10 +429,13 @@ impl Session {
     fn apply_filter(&mut self, text: &str) -> String {
         if text.trim().is_empty() {
             self.filter = None;
+            self.needed.clear();
+            self.known.clear();
             return "{\"ok\":true}".to_owned();
         }
         match Filter::parse(text) {
             Ok(f) => {
+                (self.needed, self.known) = resolve(&f.field_names());
                 self.filter = Some(f);
                 "{\"ok\":true}".to_owned()
             }
@@ -395,11 +459,51 @@ impl Session {
         }
     }
 
-    fn scan_range(&self, start: usize, count: usize) -> Vec<u32> {
-        self.scan_with(start, count, |i| self.store.frame(i))
+    /// Does the frame `fr` (number `i + 1`, all its bytes) pass the filter? The reference
+    /// evaluator on the dissected frame.
+    fn reference_pass(&self, i: usize, fr: &Frame<'_>) -> bool {
+        self.filter
+            .as_ref()
+            .is_none_or(|f| f.matches_reference(fr.number, &self.store.fields(i, fr)))
     }
 
-    /// Indices in `[start, start + count)` whose frame (as given by `get`) passes the filter.
+    /// What the summary of frame `i` says about the filter: `Some(answer)` (the reference
+    /// evaluator's), or `None` when the frame has to be dissected.
+    fn summary_verdict(&self, i: usize) -> Option<bool> {
+        if !self.use_summary {
+            return None;
+        }
+        let f = self.filter.as_ref()?;
+        let (m, s) = (self.store.metas.get(i)?, self.store.summaries.get(i)?);
+        let fields = if s.valid() {
+            s.fields(&self.needed, m.info(), &self.store.v6)
+        } else {
+            Fields::default()
+        };
+        f.matches_partial(m.number, &fields, &s.view(&self.known))
+    }
+
+    /// Memory mode: indices in `[start, start + count)` that pass the filter.
+    fn scan_range(&self, start: usize, count: usize) -> Vec<u32> {
+        let end = start.saturating_add(count).min(self.store.len());
+        let mut hits = Vec::new();
+        for i in start..end {
+            let pass = match self.summary_verdict(i) {
+                Some(b) => b,
+                None => match self.store.frame(i) {
+                    Some(fr) => self.reference_pass(i, &fr),
+                    None => continue,
+                },
+            };
+            if pass {
+                hits.push(u32::try_from(i).unwrap_or(u32::MAX));
+            }
+        }
+        hits
+    }
+
+    /// Indices in `[start, start + count)` whose frame (as given by `get`) passes the filter,
+    /// dissecting every frame (no summary).
     fn scan_with<'a>(
         &self,
         start: usize,
@@ -412,14 +516,83 @@ impl Session {
             let Some(fr) = get(i) else {
                 continue;
             };
-            let pass = self
-                .filter
-                .as_ref()
-                .is_none_or(|f| f.matches_reference(fr.number, &self.store.fields(i, &fr)));
-            if pass {
+            if self.reference_pass(i, &fr) {
                 hits.push(u32::try_from(i).unwrap_or(u32::MAX));
             }
         }
+        hits
+    }
+
+    /// Starts a staged scan of `[start, start + count)` (spooled mode): the frames the summaries
+    /// decide are settled now, the others are left for [`Session::plan_pending`] and
+    /// [`Session::scan_pending`]. Returns how many are left.
+    fn begin_scan(&mut self, start: usize, count: usize) -> usize {
+        let end = start.saturating_add(count).min(self.store.len());
+        let mut stage = Stage::default();
+        for i in start..end {
+            let id = u32::try_from(i).unwrap_or(u32::MAX);
+            let verdict = if self.filter.is_none() {
+                Some(true)
+            } else {
+                self.summary_verdict(i)
+            };
+            match verdict {
+                Some(true) => stage.hits.push(id),
+                Some(false) => {}
+                None => stage.pending.push(id),
+            }
+        }
+        let left = stage.pending.len();
+        self.stage = stage;
+        left
+    }
+
+    /// `[offset, bytes, n]` of the next run of undecided frames of the staged scan: the bytes
+    /// from the first of them to the last that still fits `max_bytes` (one frame at least), `n`
+    /// frames among them; `[0, 0, 0]` when none are left.
+    fn plan_pending_run(&self, max_bytes: usize) -> [f64; 3] {
+        let mut rest = self.stage.pending.iter().skip(self.stage.done);
+        let Some(first) = rest.next().and_then(|&i| self.store.metas.get(i as usize)) else {
+            return [0.0, 0.0, 0.0];
+        };
+        let mut bytes = u64::from(first.len);
+        let mut n = 1u64;
+        for &i in rest {
+            let Some(m) = self.store.metas.get(i as usize) else {
+                break;
+            };
+            let grown = m.off + u64::from(m.len) - first.off;
+            if grown > max_bytes as u64 {
+                break;
+            }
+            bytes = grown;
+            n += 1;
+        }
+        [js_num(first.off), js_num(bytes), js_num(n)]
+    }
+
+    /// Dissects the undecided frames whose bytes lie in `bytes` (read from `base` of the
+    /// stream); returns how many it settled.
+    fn resolve_pending(&mut self, bytes: &[u8], base: u64) -> usize {
+        let mut settled = 0;
+        while let Some(&i) = self.stage.pending.get(self.stage.done) {
+            let Some(fr) = self.store.frame_in(i as usize, bytes, base) else {
+                break;
+            };
+            if self.reference_pass(i as usize, &fr) {
+                self.stage.hits.push(i);
+            }
+            self.stage.done += 1;
+            settled += 1;
+        }
+        settled
+    }
+
+    /// The hits of the staged scan, ascending; ends the stage.
+    fn take_staged(&mut self) -> Vec<u32> {
+        let mut hits = std::mem::take(&mut self.stage.hits);
+        hits.sort_unstable();
+        self.stage = Stage::default();
         hits
     }
 
@@ -619,10 +792,55 @@ impl Session {
         })
     }
 
-    /// Bytes the index holds in Wasm memory (metadata only).
+    /// Bytes the index holds in Wasm memory: per-frame metadata, summaries, conversation notes.
     #[must_use]
     pub fn index_bytes(&self) -> f64 {
-        js_num((self.store.metas.capacity() * std::mem::size_of::<Meta>()) as u64)
+        js_num(
+            (self.store.metas.capacity() * std::mem::size_of::<Meta>()
+                + self.store.notes.capacity() * std::mem::size_of::<Annotation>())
+                as u64
+                + self.summary_bytes_inner(),
+        )
+    }
+
+    /// Bytes of the per-frame summaries (part of [`Session::index_bytes`]).
+    #[must_use]
+    pub fn summary_bytes(&self) -> f64 {
+        js_num(self.summary_bytes_inner())
+    }
+
+    /// Turns the use of the summaries on (the default) or off: off, every scan dissects every
+    /// frame, as before the summaries existed. The results are the same.
+    pub fn set_summary(&mut self, on: bool) {
+        self.use_summary = on;
+    }
+
+    /// Spooled mode: starts a scan of the frames `[start, start + count)` and answers what the
+    /// summaries can; returns how many frames are left to dissect. Then, until
+    /// [`Session::plan_pending`] says `[0, 0, 0]`: read the planned bytes from the spool and pass
+    /// them to [`Session::scan_pending`]; finally [`Session::scan_take`] gives the hits.
+    pub fn scan_begin(&mut self, start: u32, count: u32) -> u32 {
+        u32::try_from(self.begin_scan(start as usize, count as usize)).unwrap_or(u32::MAX)
+    }
+
+    /// Spooled mode: `[offset, bytes, n]`, the next run of frames [`Session::scan_begin`] left
+    /// undecided, at most `max_bytes` of the spooled stream (one frame at least); `n` of them
+    /// lie in it. `[0, 0, 0]` when none are left.
+    #[must_use]
+    pub fn plan_pending(&self, max_bytes: u32) -> Vec<f64> {
+        self.plan_pending_run(max_bytes as usize).to_vec()
+    }
+
+    /// Spooled mode: dissects the undecided frames in `bytes` (read at `base` of the stream, as
+    /// planned by [`Session::plan_pending`]); returns how many it settled.
+    pub fn scan_pending(&mut self, bytes: &[u8], base: f64) -> u32 {
+        u32::try_from(self.resolve_pending(bytes, from_js(base))).unwrap_or(u32::MAX)
+    }
+
+    /// Spooled mode: the indices that pass, ascending, of the scan [`Session::scan_begin`]
+    /// started (after all its undecided frames are settled).
+    pub fn scan_take(&mut self) -> Vec<u32> {
+        self.take_staged()
     }
 
     /// Spooled mode: `[offset, bytes, n]`, the run of up to `count` frames from `start` that fits
@@ -935,5 +1153,320 @@ mod tests {
         assert_eq!(s.finish(), Err("file too short".to_owned()));
         let mut s = Session::streaming();
         assert!(s.push(b"not a capture").is_err());
+    }
+
+    /// Capture files the differential test runs on: the committed corpus and the web examples
+    /// (and the generated corpus when `make corpus` has made it).
+    fn corpus_files() -> Vec<std::path::PathBuf> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut out = Vec::new();
+        for dir in [
+            "corpus/synthetic",
+            "corpus/loopback",
+            "corpus/reasm",
+            "corpus/reasm_edge",
+            "corpus/generated",
+            "web/examples",
+        ] {
+            let Ok(rd) = std::fs::read_dir(root.join(dir)) else {
+                continue;
+            };
+            let mut v: Vec<_> = rd
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|e| e == "pcap" || e == "pcapng"))
+                .collect();
+            v.sort();
+            out.extend(v);
+        }
+        out
+    }
+
+    /// A tiny deterministic generator (xorshift), so the test has no dependencies.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+    }
+
+    /// Filter atoms built from the fields and values the capture really has, plus every
+    /// protocol and field on its own.
+    fn atoms(s: &Session) -> Vec<String> {
+        use oxishark_filter::registry::{PROTOCOLS, fields};
+        use oxishark_filter::value::FieldType;
+        let mut pool: std::collections::BTreeMap<&'static str, Vec<String>> =
+            std::collections::BTreeMap::new();
+        for (i, m) in s.store.metas.iter().enumerate() {
+            // Some value of every kind of frame: the first few distinct values per field.
+            let _ = m;
+            if i % 7 != 0 && i > 200 {
+                continue;
+            }
+            // The summary-less route: the metadata and notes are enough for `fields` only with
+            // the bytes, which the memory mode keeps.
+            let Some(fr) = s.store.frame(i) else {
+                continue;
+            };
+            for (n, v) in s.store.fields(i, &fr).0 {
+                let e = pool.entry(n).or_default();
+                if e.len() < 5 && !e.contains(&v) {
+                    e.push(v);
+                }
+            }
+        }
+        let mut out: Vec<String> = PROTOCOLS.iter().map(|p| (*p).to_owned()).collect();
+        for d in fields() {
+            out.push(d.name.to_owned());
+            let mut deps = Vec::new();
+            d.each_dependency(|n| deps.push(n));
+            let values: Vec<String> = deps
+                .iter()
+                .flat_map(|n| pool.get(n).cloned().unwrap_or_default())
+                .collect();
+            // Bits and unions: the values of the dependencies are not values of the field; the
+            // plain numbers 0 and 1 and a few common ones cover them.
+            let lits: Vec<String> = match d.ty {
+                FieldType::Str => values.iter().take(3).map(|v| format!("\"{v}\"")).collect(),
+                FieldType::Bool => vec!["1".into(), "0".into()],
+                FieldType::Time => Vec::new(),
+                _ => values
+                    .iter()
+                    .take(4)
+                    .cloned()
+                    .chain(["0".to_owned(), "1".to_owned(), "80".to_owned()])
+                    .collect(),
+            };
+            for l in lits {
+                let ops: &[&str] = match d.ty {
+                    FieldType::Str => &["==", "!=", "contains"],
+                    FieldType::Bool | FieldType::Mac | FieldType::Ipv4 | FieldType::Ipv6 => {
+                        &["==", "!="]
+                    }
+                    _ => &["==", "!=", ">", "<=", "in"],
+                };
+                for op in ops {
+                    out.push(if *op == "in" {
+                        format!("{} in {{{l}}}", d.name)
+                    } else {
+                        format!("{} {op} {l}", d.name)
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    /// Whatever the summaries decide is what the reference evaluator says on the dissected
+    /// frame, for filters built from every field and protocol and random combinations, on every
+    /// committed capture, on its mutations (random byte changes: truncated, corrupt, odd
+    /// frames) and in the staged scan of the spooled mode.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn summaries_agree_with_the_reference_evaluator() {
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        let mut inputs: Vec<(String, Vec<u8>)> = Vec::new();
+        for path in corpus_files() {
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            if bytes.len() < 4_000_000 {
+                for k in 0..3 {
+                    let mut m = bytes.clone();
+                    for _ in 0..(10 + 40 * k) {
+                        let at = 24 + rng.below(m.len().saturating_sub(24).max(1));
+                        if let Some(b) = m.get_mut(at) {
+                            *b = rng.next() as u8;
+                        }
+                    }
+                    inputs.push((format!("{name} mutated {k}"), m));
+                }
+            }
+            inputs.push((name, bytes));
+        }
+        let (mut frames, mut valid, mut decided, mut asked) = (0usize, 0usize, 0usize, 0usize);
+        for (name, bytes) in &inputs {
+            let Ok(mut s) = Session::from_bytes(bytes) else {
+                continue; // a mutation that is no longer a capture
+            };
+            let atoms = atoms(&s);
+            let mut exprs = atoms.clone();
+            for _ in 0..400 {
+                let (a, b, c) = (
+                    rng.below(atoms.len()),
+                    rng.below(atoms.len()),
+                    rng.below(atoms.len()),
+                );
+                let (ops, nots) = ([" and ", " or ", " xor "], ["", "not "]);
+                exprs.push(format!(
+                    "{}({}) {} {}({}){}",
+                    nots[rng.below(2)],
+                    atoms[a],
+                    ops[rng.below(3)].trim(),
+                    nots[rng.below(2)],
+                    atoms[b],
+                    if rng.below(3) == 0 {
+                        format!(" {} ({})", ["and", "or"][rng.below(2)], atoms[c])
+                    } else {
+                        String::new()
+                    }
+                ));
+            }
+            // The reference answer needs every frame dissected once, not once per filter.
+            // Filters on summarised fields (and protocols) are always decided for a usable summary.
+            // The protocol bits equal the registry's answer for every protocol.
+            for (i, m) in s.store.metas.iter().enumerate().take(3000) {
+                let _ = m;
+                let fr = s.store.frame(i).unwrap();
+                let f = s.store.fields(i, &fr);
+                let view = s.store.summaries[i].view(&[]);
+                for p in oxishark_filter::registry::PROTOCOLS {
+                    assert_eq!(
+                        oxishark_filter::partial::View::protocol(&view, p),
+                        Some(oxishark_filter::registry::protocol_present(p, &f)),
+                        "{name}: frame {} protocol {p}",
+                        i + 1
+                    );
+                }
+            }
+            for e in [
+                "tcp.port == 443",
+                "udp.srcport in {53, 123}",
+                "ip.addr == 10.0.0.0/8 and not ip.ttl < 5",
+                "ipv6.dst",
+                "tcp.flags.syn == 1 and tcp.flags.ack == 0",
+                "tcp.stream == 1 or icmp.type == 8",
+                "frame.len > 100 and frame.cap_len < 1500",
+                "tcp.analysis.retransmission or tcp.analysis.flags",
+                "ip.proto == 6 and tcp.len > 0",
+                "udp and not dns",
+                "http or tcp",
+            ] {
+                s.apply_filter(e);
+                for i in 0..s.store.len() {
+                    if s.store.summaries.get(i).is_some_and(Summary::valid) {
+                        assert!(
+                            s.summary_verdict(i).is_some(),
+                            "{name}: frame {} filter {e} not decided",
+                            i + 1
+                        );
+                    }
+                }
+            }
+            let n = s.store.len().min(3000);
+            let dissected: Vec<Fields> = (0..n)
+                .map(|i| s.store.fields(i, &s.store.frame(i).unwrap()))
+                .collect();
+            frames += s.store.len();
+            let v = s.store.summaries.iter().filter(|x| x.valid()).count();
+            valid += v;
+            if v * 100 < s.store.len() * 95 {
+                eprintln!("{name}: {v} of {} usable", s.store.len());
+            }
+            for (k, e) in exprs.iter().enumerate() {
+                if !s.apply_filter(e).contains("\"ok\":true") {
+                    continue;
+                }
+                let filter = Filter::parse(e).unwrap();
+                let mut want = Vec::new();
+                for (i, f) in dissected.iter().enumerate() {
+                    let reference = filter.matches_reference(i as u64 + 1, f);
+                    if reference {
+                        want.push(i as u32);
+                    }
+                    if let Some(b) = s.summary_verdict(i) {
+                        decided += 1;
+                        assert_eq!(b, reference, "{name}: frame {} filter {e}", i + 1);
+                    }
+                    asked += 1;
+                }
+                // The scan as the page runs it (summaries first, then the reference).
+                if k % 25 == 0 && n == s.store.len() {
+                    assert_eq!(s.scan_range(0, usize::MAX), want, "{name}: filter {e}");
+                }
+            }
+        }
+        // The summaries are really used: most frames are usable and most questions are decided.
+        assert!(
+            valid * 100 >= frames * 85,
+            "only {valid} of {frames} summaries are usable"
+        );
+        eprintln!(
+            "{frames} frames, {valid} usable summaries; {decided} of {asked} answers from summaries"
+        );
+    }
+
+    /// The staged scan of the spooled mode gives the same hits as dissecting everything, in the
+    /// same order, for chunked runs, and reads only the bytes of the frames it could not decide.
+    #[test]
+    fn staged_scan_equals_full_dissection() {
+        let mut f = capture();
+        let body = f.get(24..).unwrap().to_vec();
+        for _ in 0..30 {
+            f.extend(&body);
+        }
+        let tcp = tcp_capture();
+        for _ in 0..10 {
+            f.extend(tcp.get(24..).unwrap());
+        }
+        let mut s = Session::spooled();
+        let mut stream = Vec::new();
+        for c in f.chunks(777) {
+            s.push(c).unwrap();
+            stream.extend(s.take_spool());
+        }
+        s.finish().unwrap();
+        stream.extend(s.take_spool());
+        let mut whole = Session::from_bytes(&f).unwrap();
+        for text in [
+            "udp.dstport == 53",
+            "tcp",
+            "tcp.analysis.retransmission",
+            "udp.port == 9 or dns.qry.name contains \"x\"",
+            "tcp and dns.qry.name contains \"x\"",
+            "ip.addr == 10.0.0.0/8 and not tcp.flags.syn",
+        ] {
+            whole.apply_filter(text);
+            let want = whole.scan_range(0, usize::MAX);
+            for on in [true, false] {
+                s.apply_filter(text);
+                s.use_summary = on;
+                let mut hits = Vec::new();
+                let mut read = 0u64;
+                let mut at = 0;
+                while at < s.store.len() {
+                    let n = 17.min(s.store.len() - at);
+                    let mut left = s.begin_scan(at, n);
+                    while left > 0 {
+                        let [off, bytes, k] = s.plan_pending_run(150);
+                        assert!(k >= 1.0);
+                        let (off, len) = (from_js(off) as usize, from_js(bytes) as usize);
+                        read += len as u64;
+                        let done =
+                            s.resolve_pending(stream.get(off..off + len).unwrap(), off as u64);
+                        assert!(done >= 1);
+                        left -= done;
+                    }
+                    hits.extend(s.take_staged());
+                    at += n;
+                }
+                assert_eq!(hits, want, "{text} summary {on}");
+                if on && text.starts_with("udp.dstport") {
+                    assert_eq!(
+                        read, 0,
+                        "a filter on summarised fields reads no frame bytes"
+                    );
+                }
+            }
+        }
     }
 }
