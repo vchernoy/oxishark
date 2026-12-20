@@ -28,10 +28,12 @@ OURS = f"{ROOT}/target/release/oxishark"
 CASES = [
     ["-z", z]
     for z in (
+        "conv,eth",
         "conv,ip",
         "conv,ipv6",
         "conv,tcp",
         "conv,udp",
+        "endpoints,eth",
         "endpoints,ip",
         "endpoints,ipv6",
         "endpoints,tcp",
@@ -40,6 +42,8 @@ CASES = [
 ] + [
     ["-z", "conv,tcp,tcp.port == 80 || tcp.port == 8080"],
     ["-z", "conv,ip,ip.addr == 10.0.0.0/8"],
+    ["-z", "conv,eth,eth.type == 0x0800"],
+    ["-z", "endpoints,eth,eth.type == 0x0806"],
     ["-z", "endpoints,udp,udp.dstport == 53"],
     ["-z", "conv,tcp", "-z", "endpoints,ip", "-z", "conv,udp"],
 ]
