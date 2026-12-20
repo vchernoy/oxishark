@@ -905,6 +905,13 @@ also covers a range overlapping a single selector.
 
 ### Field types (#54)
 
+Filtering `tshark -G values` by column two for the declared output fields
+produced 1304 rows on 4.0.17, 1311 on both 4.2.2 and 4.2.6, 1320 on
+4.4.19 and 1354 on 4.6.10. Only the last of these included `icmp.type`.
+The comparison in `tools/oracle/reports.py` includes the E rows, duplicate
+values, ordering and trailing spaces. The table in `values.txt` uses
+`\s` for a final space in the PPP entry for 79.
+
 Running `tshark -G ftypes` on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
 printed the same 46 identifiers in order. Character and integer widths
 use bytes in 4.0.17 and bits thereafter. Only the two tested 4.2 releases

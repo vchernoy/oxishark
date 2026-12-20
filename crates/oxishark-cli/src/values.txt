@@ -1,0 +1,1441 @@
+*|V|arp.opcode|1|request
+*|V|arp.opcode|2|reply
+*|V|arp.opcode|3|reverse request
+*|V|arp.opcode|4|reverse reply
+*|V|arp.opcode|5|drarp request
+*|V|arp.opcode|6|drarp reply
+*|V|arp.opcode|7|drarp error
+*|V|arp.opcode|8|inverse request
+*|V|arp.opcode|9|inverse reply
+*|V|arp.opcode|10|arp nak
+*|V|arp.opcode|11|mars request
+*|V|arp.opcode|12|mars multi
+*|V|arp.opcode|13|mars mserv
+*|V|arp.opcode|14|mars join
+*|V|arp.opcode|15|mars leave
+*|V|arp.opcode|16|mars nak
+*|V|arp.opcode|17|mars unserv
+*|V|arp.opcode|18|mars sjoin
+*|V|arp.opcode|19|mars sleave
+*|V|arp.opcode|20|mars grouplist request
+*|V|arp.opcode|21|mars grouplist reply
+*|V|arp.opcode|22|mars redirect map
+*|V|arp.opcode|23|mapos unarp
+*|V|arp.opcode|24|experimental 1
+*|V|arp.opcode|25|experimental 2
+*|V|arp.opcode|0|reserved
+*|V|arp.opcode|65535|reserved
+4.0|E|dns.qry.type|88|dns_types_description_vals|[Binary Search]
+4.2|E|dns.qry.type|91|dns_types_vals|[Binary Search]
+4.4|E|dns.qry.type|93|dns_types_vals|[Binary Search]
+4.6|E|dns.qry.type|94|dns_types_vals|[Binary Search]
+*|V|dns.qry.type|0|Unused
+4.0|V|dns.qry.type|1|A (Host Address)
+4.0|V|dns.qry.type|2|NS (authoritative Name Server)
+4.0|V|dns.qry.type|3|MD (Mail Destination)
+4.0|V|dns.qry.type|4|MF (Mail Forwarder)
+4.0|V|dns.qry.type|5|CNAME (Canonical NAME for an alias)
+4.0|V|dns.qry.type|6|SOA (Start Of a zone of Authority)
+4.0|V|dns.qry.type|7|MB (MailBox domain name)
+4.0|V|dns.qry.type|8|MG (Mail Group member)
+4.0|V|dns.qry.type|9|MR (Mail Rename domain)
+4.0|V|dns.qry.type|10|NULL RR
+4.0|V|dns.qry.type|11|WKS (Well Known Service)
+4.0|V|dns.qry.type|12|PTR (domain name PoinTeR)
+4.0|V|dns.qry.type|13|HINFO (host information)
+4.0|V|dns.qry.type|14|MINFO (Mailbox or mail list information)
+4.0|V|dns.qry.type|15|MX (Mail eXchange)
+4.0|V|dns.qry.type|16|TXT (Text strings)
+4.0|V|dns.qry.type|17|RP (Responsible Person)
+4.0|V|dns.qry.type|18|AFSDB (AFS Data Base location)
+4.0|V|dns.qry.type|19|X25 (XX.25 PSDN address)
+4.0|V|dns.qry.type|20|ISDN (ISDN address)
+4.0|V|dns.qry.type|21|RT (Route Through)
+4.0|V|dns.qry.type|22|NSAP (NSAP address)
+4.0|V|dns.qry.type|23|NSAP-PTR (NSAP domain name pointer)
+4.0|V|dns.qry.type|24|SIG (security signature)
+4.0|V|dns.qry.type|25|KEY (security key)
+4.0|V|dns.qry.type|26|PX (X.400 mail mapping information)
+4.0|V|dns.qry.type|27|GPOS (Geographical Position)
+4.0|V|dns.qry.type|28|AAAA (IPv6 Address)
+4.0|V|dns.qry.type|29|LOC (Location Information)
+4.0|V|dns.qry.type|30|NXT (Next Domain)
+4.0|V|dns.qry.type|31|EID (Endpoint Identifier)
+4.0|V|dns.qry.type|32|NIMLOC (Nimrod Locator)
+4.0|V|dns.qry.type|33|SRV (Server Selection)
+4.0|V|dns.qry.type|34|ATMA (ATM Address)
+4.0|V|dns.qry.type|35|NAPTR (Naming Authority Pointer)
+4.0|V|dns.qry.type|36|KX (Key Exchanger)
+4.2,4.4,4.6|V|dns.qry.type|1|A
+4.2,4.4,4.6|V|dns.qry.type|2|NS
+4.2,4.4,4.6|V|dns.qry.type|3|MD
+4.2,4.4,4.6|V|dns.qry.type|4|MF
+4.2,4.4,4.6|V|dns.qry.type|5|CNAME
+4.2,4.4,4.6|V|dns.qry.type|6|SOA
+4.2,4.4,4.6|V|dns.qry.type|7|MB
+4.2,4.4,4.6|V|dns.qry.type|8|MG
+4.2,4.4,4.6|V|dns.qry.type|9|MR
+4.2,4.4,4.6|V|dns.qry.type|10|NULL
+4.2,4.4,4.6|V|dns.qry.type|11|WKS
+4.2,4.4,4.6|V|dns.qry.type|12|PTR
+4.2,4.4,4.6|V|dns.qry.type|13|HINFO
+4.2,4.4,4.6|V|dns.qry.type|14|MINFO
+4.2,4.4,4.6|V|dns.qry.type|15|MX
+4.2,4.4,4.6|V|dns.qry.type|16|TXT
+4.2,4.4,4.6|V|dns.qry.type|17|RP
+4.2,4.4,4.6|V|dns.qry.type|18|AFSDB
+4.2,4.4,4.6|V|dns.qry.type|19|X25
+4.2,4.4,4.6|V|dns.qry.type|20|ISDN
+4.2,4.4,4.6|V|dns.qry.type|21|RT
+4.2,4.4,4.6|V|dns.qry.type|22|NSAP
+4.2,4.4,4.6|V|dns.qry.type|23|NSAP-PTR
+4.2,4.4,4.6|V|dns.qry.type|24|SIG
+4.2,4.4,4.6|V|dns.qry.type|25|KEY
+4.2,4.4,4.6|V|dns.qry.type|26|PX
+4.2,4.4,4.6|V|dns.qry.type|27|GPOS
+4.2,4.4,4.6|V|dns.qry.type|28|AAAA
+4.2,4.4,4.6|V|dns.qry.type|29|LOC
+4.2,4.4,4.6|V|dns.qry.type|30|NXT
+4.2,4.4,4.6|V|dns.qry.type|31|EID
+4.2,4.4,4.6|V|dns.qry.type|32|NIMLOC
+4.2,4.4,4.6|V|dns.qry.type|33|SRV
+4.2,4.4,4.6|V|dns.qry.type|34|ATMA
+4.2,4.4,4.6|V|dns.qry.type|35|NAPTR
+4.2,4.4,4.6|V|dns.qry.type|36|KX
+*|V|dns.qry.type|37|CERT
+4.0|V|dns.qry.type|38|A6 (OBSOLETE - use AAAA)
+4.2,4.4,4.6|V|dns.qry.type|38|A6
+*|V|dns.qry.type|39|DNAME
+*|V|dns.qry.type|40|SINK
+*|V|dns.qry.type|41|OPT
+*|V|dns.qry.type|42|APL
+4.0|V|dns.qry.type|43|DS (Delegation Signer)
+4.0|V|dns.qry.type|44|SSHFP (SSH Key Fingerprint)
+4.2,4.4,4.6|V|dns.qry.type|43|DS
+4.2,4.4,4.6|V|dns.qry.type|44|SSHFP
+*|V|dns.qry.type|45|IPSECKEY
+4.0|V|dns.qry.type|46|RRSIG (Resource Record Signature)
+4.0|V|dns.qry.type|47|NSEC (Next Secure)
+4.0|V|dns.qry.type|48|DNSKEY (DNS Public Key)
+4.2,4.4,4.6|V|dns.qry.type|46|RRSIG
+4.2,4.4,4.6|V|dns.qry.type|47|NSEC
+4.2,4.4,4.6|V|dns.qry.type|48|DNSKEY
+*|V|dns.qry.type|49|DHCID
+*|V|dns.qry.type|50|NSEC3
+*|V|dns.qry.type|51|NSEC3PARAM
+*|V|dns.qry.type|52|TLSA
+4.0|V|dns.qry.type|55|HIP (Host Identity Protocol)
+4.2,4.4,4.6|V|dns.qry.type|55|HIP
+*|V|dns.qry.type|57|RKEY
+4.0|V|dns.qry.type|58|TALINK (Trust Anchor LINK)
+4.0|V|dns.qry.type|59|CDS (Child DS)
+4.0|V|dns.qry.type|60|CDNSKEY (DNSKEY(s) the Child wants reflected in DS)
+4.0|V|dns.qry.type|61|OPENPGPKEY (OpenPGP Key)
+4.0|V|dns.qry.type|62|CSYNC (Child-to-Parent Synchronization)
+4.2,4.4,4.6|V|dns.qry.type|58|TALINK
+4.2,4.4,4.6|V|dns.qry.type|59|CDS
+4.2,4.4,4.6|V|dns.qry.type|60|CDNSKEY
+4.2,4.4,4.6|V|dns.qry.type|61|OPENPGPKEY
+4.2,4.4,4.6|V|dns.qry.type|62|CSYNC
+*|V|dns.qry.type|63|ZONEMD
+4.0|V|dns.qry.type|64|SVCB (General Purpose Service Endpoints)
+4.0|V|dns.qry.type|65|HTTPS (HTTPS Specific Service Endpoints)
+4.2,4.4,4.6|V|dns.qry.type|64|SVCB
+4.2,4.4,4.6|V|dns.qry.type|65|HTTPS
+4.6|V|dns.qry.type|66|DSYNC
+*|V|dns.qry.type|99|SPF
+*|V|dns.qry.type|100|UINFO
+*|V|dns.qry.type|101|UID
+*|V|dns.qry.type|102|GID
+*|V|dns.qry.type|103|UNSPEC
+4.0|V|dns.qry.type|104|NID (NodeID)
+4.0|V|dns.qry.type|105|L32 (Locator32)
+4.0|V|dns.qry.type|106|L64 (Locator64)
+4.0|V|dns.qry.type|107|LP (Locator FQDN)
+4.2,4.4,4.6|V|dns.qry.type|104|NID
+4.2,4.4,4.6|V|dns.qry.type|105|L32
+4.2,4.4,4.6|V|dns.qry.type|106|L64
+4.2,4.4,4.6|V|dns.qry.type|107|LP
+*|V|dns.qry.type|108|EUI48
+*|V|dns.qry.type|109|EUI64
+4.0|V|dns.qry.type|249|TKEY (Transaction Key)
+4.0|V|dns.qry.type|250|TSIG (Transaction Signature)
+4.0|V|dns.qry.type|251|IXFR (incremental transfer)
+4.0|V|dns.qry.type|252|AXFR (transfer of an entire zone)
+4.0|V|dns.qry.type|253|MAILB (mailbox-related RRs)
+4.0|V|dns.qry.type|254|MAILA (mail agent RRs)
+4.0|V|dns.qry.type|255|* (A request for all records the server/cache has available)
+4.2,4.4,4.6|V|dns.qry.type|249|TKEY
+4.2,4.4,4.6|V|dns.qry.type|250|TSIG
+4.2,4.4,4.6|V|dns.qry.type|251|IXFR
+4.2,4.4,4.6|V|dns.qry.type|252|AXFR
+4.2,4.4,4.6|V|dns.qry.type|253|MAILB
+4.2,4.4,4.6|V|dns.qry.type|254|MAILA
+4.2,4.4,4.6|V|dns.qry.type|255|ANY
+*|V|dns.qry.type|256|URI
+4.0|V|dns.qry.type|257|CAA (Certification Authority Restriction)
+4.0|V|dns.qry.type|32768|TA (DNSSEC Trust Authorities)
+4.0|V|dns.qry.type|32769|DLV (DNSSEC Lookaside Validation)
+4.2,4.4,4.6|V|dns.qry.type|257|CAA
+4.2,4.4,4.6|V|dns.qry.type|258|AVC
+4.2,4.4,4.6|V|dns.qry.type|259|DOA
+4.2,4.4,4.6|V|dns.qry.type|260|AMTRELAY
+4.4,4.6|V|dns.qry.type|261|RESINFO
+4.4,4.6|V|dns.qry.type|262|WALLET
+4.2,4.4,4.6|V|dns.qry.type|32768|TA
+4.2,4.4,4.6|V|dns.qry.type|32769|DLV
+*|V|dns.qry.type|65281|WINS
+*|V|dns.qry.type|65282|WINS-R
+*|V|dns.qry.type|65422|XPF
+*|V|eth.type|0x800|IPv4
+*|V|eth.type|0x86dd|IPv6
+*|V|eth.type|0x8100|802.1Q Virtual LAN
+*|V|eth.type|0x8102|Simple Loop Protection Protocol
+*|V|eth.type|0x8103|Virtual LACP
+*|V|eth.type|0x8104|Simple Loop Protection Protocol (old)
+*|V|eth.type|0x806|ARP
+*|V|eth.type|0x872d|Cisco Wireless Lan Context Control Protocol
+*|V|eth.type|0x8783|Motorola Media Independent Network Transport
+*|V|eth.type|0x2452|IEEE 802.11 (Centrino promiscuous)
+*|V|eth.type|0x600|XNS Internet Datagram Protocol
+*|V|eth.type|0x805|X.25 Layer 3
+*|V|eth.type|0x842|Wake on LAN
+*|V|eth.type|0x8f0|WiMax Mac-to-Mac
+*|V|eth.type|0x3e3f|EPL_V1
+*|V|eth.type|0x8035|RARP
+*|V|eth.type|0x8038|DEC LanBridge
+*|V|eth.type|0x809b|AppleTalk LLAP bridging
+*|V|eth.type|0x80d5|SNA-over-Ethernet
+*|V|eth.type|0x80e1|EtherNet/IP Device Level Ring
+*|V|eth.type|0x80f3|AARP
+*|V|eth.type|0x8137|Netware IPX/SPX
+*|V|eth.type|0xbad|Vines IP
+*|V|eth.type|0xbaf|Vines Echo
+*|V|eth.type|0x1984|Netmon Train
+*|V|eth.type|0x9000|Loopback
+*|V|eth.type|0x885a|Foundry proprietary
+*|V|eth.type|0x80ff|Wellfleet Compression Protocol
+*|V|eth.type|0x8181|Spanning Tree Protocol
+*|V|eth.type|0x81fd|Cabletron Interswitch Message Protocol
+*|V|eth.type|0x81ff|Cabletron SFVLAN 1.8 Tag-Based Flood
+*|V|eth.type|0x8204|QNX 6 QNET protocol
+*|V|eth.type|0x8863|PPPoE Discovery
+*|V|eth.type|0x8864|PPPoE Session
+*|V|eth.type|0x886c|HomePNA, wlan link local tunnel
+*|V|eth.type|0x886d|Intel ANS probe
+*|V|eth.type|0x886f|MS NLB heartbeat
+*|V|eth.type|0x8870|Jumbo LLC
+*|V|eth.type|0x8874|Broadcom tag
+*|V|eth.type|0x887b|Homeplug
+*|V|eth.type|0x88e1|Homeplug AV
+*|V|eth.type|0x88e3|MRP
+*|V|eth.type|0x88a8|802.1ad Provider Bridge (Q-in-Q)
+*|V|eth.type|0x88e5|802.1AE (MACsec)
+4.0,4.2|V|eth.type|0x893a|1905.1a Convergent Digital Home Network for Heterogenous Technologies
+4.4,4.6|V|eth.type|0x893a|1905.1a Convergent Digital Home Network for Heterogeneous Technologies
+*|V|eth.type|0x88e7|802.1ah Provider Backbone Bridge (mac-in-mac)
+*|V|eth.type|0x893f|802.1br Bridge Port Extension E-Tag
+*|V|eth.type|0x888e|802.1X Authentication
+4.2,4.4,4.6|V|eth.type|0x8890|Fortinet FGCP (FortiGate Cluster Protocol) HB (HeartBeat)
+*|V|eth.type|0x88c7|802.11i Pre-Authentication
+*|V|eth.type|0x8847|MPLS label switched packet
+*|V|eth.type|0x8848|MPLS multicast label switched packet
+*|V|eth.type|0x3c07|3Com NBP Datagram
+*|V|eth.type|0x6000|DEC proto
+*|V|eth.type|0x6001|DEC DNA Dump/Load
+*|V|eth.type|0x6002|DEC DNA Remote Console
+*|V|eth.type|0x6003|DEC DNA Routing
+*|V|eth.type|0x6004|DEC LAT
+*|V|eth.type|0x6005|DEC Diagnostics
+*|V|eth.type|0x6006|DEC Customer use
+*|V|eth.type|0x6007|DEC LAVC/SCA
+*|V|eth.type|0x8041|DEC LAST
+*|V|eth.type|0x6558|Transparent Ethernet bridging
+*|V|eth.type|0x2001|Cisco Group Management Protocol
+*|V|eth.type|0x22e5|Gigamon Header
+*|V|eth.type|0x22ea|802.1Qat Multiple Stream Reservation Protocol
+*|V|eth.type|0x88f6|802.1ak Multiple Mac Registration Protocol
+*|V|eth.type|0x894f|Network Service Header
+*|V|eth.type|0x8988|PA HB Backup
+*|V|eth.type|0x22f0|IEEE 1722 Audio Video Transport Protocol
+*|V|eth.type|0x22f1|Robust Header Compression(RoHC)
+*|V|eth.type|0x22f3|Transparent Interconnection of Lots of Links
+*|V|eth.type|0x22f4|Intermediate System to Intermediate System
+*|V|eth.type|0x8808|MAC Control
+*|V|eth.type|0x8809|Slow Protocols
+*|V|eth.type|0x9021|Real-Time Media Access Control
+*|V|eth.type|0x9022|Real-Time Configuration Protocol
+*|V|eth.type|0x8881|CDMA2000 A10 Unstructured byte stream
+*|V|eth.type|0x8884|ATM over Ethernet
+*|V|eth.type|0x8892|PROFINET
+*|V|eth.type|0x8899|Realtek Layer 2 Protocols
+*|V|eth.type|0x88a2|ATA over Ethernet
+*|V|eth.type|0x88a4|EtherCAT frame
+*|V|eth.type|0x88a1|Telkonet powerline
+*|V|eth.type|0x88ab|ETHERNET Powerlink v2
+*|V|eth.type|0x88ad|XiMeta Technology
+*|V|eth.type|0x889b|CSM_ENCAPS Protocol
+*|V|eth.type|0x88b5|Local Experimental Ethertype 1
+*|V|eth.type|0x88b6|Local Experimental Ethertype 2
+*|V|eth.type|0x88b7|IEEE 802a OUI Extended Ethertype
+*|V|eth.type|0x88b8|IEC 61850/GOOSE
+*|V|eth.type|0x88b9|IEC 61850/GSE management services
+*|V|eth.type|0x88ba|IEC 61850/SV (Sampled Value Transmission
+*|V|eth.type|0x88ca|Transparent Inter Process Communication
+*|V|eth.type|0x88cc|802.1 Link Layer Discovery Protocol (LLDP)
+*|V|eth.type|0x88d2|CDMA2000 A10 3GPP2 Packet
+*|V|eth.type|0x891d|TTEthernet Protocol Control Frame
+*|V|eth.type|0x88d8|Circuit Emulation Services over Ethernet (MEF8)
+*|V|eth.type|0x88d9|Link Layer Topology Discovery (LLTD)
+*|V|eth.type|0x88dc|(WAVE) Short Message Protocol (WSM)
+*|V|eth.type|0x88de|VMware Lab Manager
+*|V|eth.type|0x8819|Cirrus Cobranet Packet
+*|V|eth.type|0x8133|Juniper Netscreen Redundant Protocol
+*|V|eth.type|0x9104|EERO Broadcast Packet
+*|V|eth.type|0x8021|PPP IP Control Protocol
+*|V|eth.type|0xc021|PPP Link Control Protocol
+*|V|eth.type|0xc023|PPP Password Authentication Protocol
+*|V|eth.type|0x80fd|PPP Compression Control Protocol
+*|V|eth.type|0xcafe|Veritas Low Latency Transport (not officially registered)
+4.0|V|eth.type|0x8902|IEEE 802.1ag Connectivity Fault Management (CFM) protocol
+4.2,4.4,4.6|V|eth.type|0x8902|IEEE 802.1Q Connectivity Fault Management (CFM) protocol
+*|V|eth.type|0x8903|Data Center Ethernet (DCE) protocol(Cisco)
+*|V|eth.type|0x8906|Fibre Channel over Ethernet
+*|V|eth.type|0x890d|IEEE 802.11 data encapsulation
+*|V|eth.type|0x8911|LINX IPC Protocol
+*|V|eth.type|0x8914|FCoE Initialization Protocol
+*|V|eth.type|0x8917|Media Independent Handover Protocol
+*|V|eth.type|0x88ee|Ethernet Local Management Interface (MEF16)
+*|V|eth.type|0x88f7|PTPv2 over Ethernet (IEEE1588)
+*|V|eth.type|0x88f8|Network Controller Sideband Interface
+*|V|eth.type|0x88fb|Parallel Redundancy Protocol (PRP) and HSR Supervision (IEC62439 Part 3)
+*|V|eth.type|0x8901|Flow Layer Internal Protocol
+*|V|eth.type|0x8915|RDMA over Converged Ethernet
+*|V|eth.type|0xd00d|Digium TDM over Ethernet Protocol
+*|V|eth.type|0x88b4|WAI Authentication Protocol
+*|V|eth.type|0x8926|VN-Tag
+*|V|eth.type|0x892b|Schweitzer Engineering Labs Layer 2 Protocol
+*|V|eth.type|0x892f|High-availability Seamless Redundancy (IEC62439 Part 3)
+*|V|eth.type|0x8ff|AX.25
+*|V|eth.type|0x8909|CiscoMetaData
+*|V|eth.type|0x8947|GeoNetworking
+*|V|eth.type|0xc0de|eXpressive Internet Protocol
+*|V|eth.type|0xc0df|Neighborhood Watch Protocol
+*|V|eth.type|0x892d|bluecom Protocol
+*|V|eth.type|0x9100|QinQ: old non-standard 802.1ad
+4.0|V|eth.type|0x99fe|Technically Enhanced Capture Module Protocol (TECMP)
+4.2,4.4,4.6|V|eth.type|0x99fe|Technically Enhanced Capture Module Protocol (TECMP) or ASAM Capture Module Protocol (CMP)
+*|V|eth.type|0xa0ed|6LoWPAN
+4.0|V|eth.type|0xd28b|Arista Timestamp
+4.2,4.4,4.6|V|eth.type|0xd28b|Arista Vendor Specific Protocol
+*|V|eth.type|0xaefe|eCPRI
+*|V|eth.type|0xb4e3|CableLabs Layer-3 Protocol
+*|V|eth.type|0xe555|EXos internal Extra Header
+4.4,4.6|V|eth.type|0xfbae|Allied Telesis Autonomous Management Framework
+4.4,4.6|V|eth.type|0xfbac|Allied Telesis Resiliency Link
+*|V|eth.type|0xfff2|Cisco ACI ARP gleaning
+*|V|eth.type|0xf1c1|802.1CB Frame Replication and Elimination for Reliability
+4.6|V|icmp.type|0|Echo (ping) reply
+4.6|V|icmp.type|1|Reserved
+4.6|V|icmp.type|2|Reserved
+4.6|V|icmp.type|3|Destination unreachable
+4.6|V|icmp.type|4|Source quench (flow control)
+4.6|V|icmp.type|5|Redirect
+4.6|V|icmp.type|6|Alternate host address
+4.6|V|icmp.type|8|Echo (ping) request
+4.6|V|icmp.type|9|Router advertisement
+4.6|V|icmp.type|10|Router solicitation
+4.6|V|icmp.type|11|Time-to-live exceeded
+4.6|V|icmp.type|12|Parameter problem
+4.6|V|icmp.type|13|Timestamp request
+4.6|V|icmp.type|14|Timestamp reply
+4.6|V|icmp.type|15|Information request
+4.6|V|icmp.type|16|Information reply
+4.6|V|icmp.type|17|Address mask request
+4.6|V|icmp.type|18|Address mask reply
+4.6|V|icmp.type|19|Reserved (for security)
+4.6|V|icmp.type|30|Traceroute
+4.6|V|icmp.type|31|Datagram Conversion Error
+4.6|V|icmp.type|32|Mobile Host Redirect
+4.6|V|icmp.type|33|IPv6 Where-Are-You
+4.6|V|icmp.type|34|IPv6 I-Am-Here
+4.6|V|icmp.type|35|Mobile Registration Request
+4.6|V|icmp.type|36|Mobile Registration Reply
+4.6|V|icmp.type|37|Domain Name Request
+4.6|V|icmp.type|38|Domain Name Reply
+4.6|V|icmp.type|39|SKIP
+4.6|V|icmp.type|40|Photuris
+4.6|V|icmp.type|41|Experimental mobility protocols
+4.6|V|icmp.type|42|Extended Echo request
+4.6|V|icmp.type|43|Extended Echo reply
+*|V|icmpv6.type|1|Destination Unreachable
+*|V|icmpv6.type|2|Packet Too Big
+*|V|icmpv6.type|3|Time Exceeded
+*|V|icmpv6.type|4|Parameter Problem
+*|V|icmpv6.type|100|Private experimentation
+*|V|icmpv6.type|101|Private experimentation
+*|V|icmpv6.type|127|Reserved for expansion of ICMPv6 error messages
+*|V|icmpv6.type|128|Echo (ping) request
+*|V|icmpv6.type|129|Echo (ping) reply
+*|V|icmpv6.type|130|Multicast Listener Query
+*|V|icmpv6.type|131|Multicast Listener Report
+*|V|icmpv6.type|132|Multicast Listener Done
+*|V|icmpv6.type|133|Router Solicitation
+*|V|icmpv6.type|134|Router Advertisement
+*|V|icmpv6.type|135|Neighbor Solicitation
+*|V|icmpv6.type|136|Neighbor Advertisement
+*|V|icmpv6.type|137|Redirect
+*|V|icmpv6.type|138|Router Renumbering
+*|V|icmpv6.type|139|Node Information Query
+*|V|icmpv6.type|140|Node Information Reply
+*|V|icmpv6.type|141|Inverse Neighbor Discovery Solicitation
+*|V|icmpv6.type|142|Inverse Neighbor Discovery Advertisement
+*|V|icmpv6.type|143|Multicast Listener Report Message v2
+*|V|icmpv6.type|144|Home Agent Address Discovery Request
+*|V|icmpv6.type|145|Home Agent Address Discovery Reply
+*|V|icmpv6.type|146|Mobile Prefix Solicitation
+*|V|icmpv6.type|147|Mobile Prefix Advertisement
+*|V|icmpv6.type|148|Certification Path Solicitation
+*|V|icmpv6.type|149|Certification Path Advertisement
+*|V|icmpv6.type|150|Experimental Mobility
+*|V|icmpv6.type|151|Multicast Router Advertisement
+*|V|icmpv6.type|152|Multicast Router Solicitation
+*|V|icmpv6.type|153|Multicast Router Termination
+*|V|icmpv6.type|154|FMIPv6
+*|V|icmpv6.type|155|RPL Control
+*|V|icmpv6.type|156|Locator Update
+*|V|icmpv6.type|157|Duplicate Address Request
+*|V|icmpv6.type|158|Duplicate Address Confirmation
+*|V|icmpv6.type|159|MPL Control Message
+*|V|icmpv6.type|160|Extended Echo request
+*|V|icmpv6.type|161|Extended Echo reply
+*|V|icmpv6.type|200|Private experimentation
+*|V|icmpv6.type|201|Private experimentation
+*|V|icmpv6.type|255|Reserved for expansion of ICMPv6 informational messages
+*|V|wlan.fc.type|0|Management frame
+*|V|wlan.fc.type|1|Control frame
+*|V|wlan.fc.type|2|Data frame
+*|V|wlan.fc.type|3|Extension frame
+*|V|wlan.fc.type|0x0|PV1 QoS Data - with one SID
+*|V|wlan.fc.type|0x1|PV1 Management
+*|V|wlan.fc.type|0x2|PV1 Control
+*|V|wlan.fc.type|0x3|PV1 QoS Data - no SIDs
+*|V|wlan.fc.type|0x4|PV1 Reserved
+*|V|wlan.fc.type|0x5|PV1 Reserved
+*|V|wlan.fc.type|0x6|PV1 Reserved
+*|V|wlan.fc.type|0x7|PV1 Extension (currently reserved)
+*|V|wlan.fc.subtype|0x0|Action
+*|V|wlan.fc.subtype|0x1|Action No Ack
+*|V|wlan.fc.subtype|0x2|PV1 Probe Response
+*|V|wlan.fc.subtype|0x3|Resource Allocation
+*|V|wlan.fc.subtype|0x4|Reserved
+*|V|wlan.fc.subtype|0x5|Reserved
+*|V|wlan.fc.subtype|0x6|Reserved
+*|V|wlan.fc.subtype|0x7|Reserved
+*|V|wlan.fc.subtype|0x0|STACK
+*|V|wlan.fc.subtype|0x1|BAT
+*|V|wlan.fc.subtype|0x2|Reserved
+*|V|wlan.fc.subtype|0x3|Reserved
+*|V|wlan.fc.subtype|0x4|Reserved
+*|V|wlan.fc.subtype|0x5|Reserved
+*|V|wlan.fc.subtype|0x6|Reserved
+*|V|wlan.fc.subtype|0x7|Reserved
+*|E|ip.proto|225|ipproto_val|[Direct (indexed) Access]
+*|V|ip.proto|0|IPv6 Hop-by-Hop Option
+*|V|ip.proto|1|ICMP
+*|V|ip.proto|2|IGMP
+*|V|ip.proto|3|GGP
+*|V|ip.proto|4|IPIP
+*|V|ip.proto|5|Stream
+*|V|ip.proto|6|TCP
+*|V|ip.proto|7|CBT
+*|V|ip.proto|8|EGP
+*|V|ip.proto|9|IGRP
+*|V|ip.proto|10|BBN RCC
+*|V|ip.proto|11|Network Voice
+*|V|ip.proto|12|PUP
+*|V|ip.proto|13|ARGUS
+*|V|ip.proto|14|EMCON
+*|V|ip.proto|15|XNET
+*|V|ip.proto|16|CHAOS
+*|V|ip.proto|17|UDP
+*|V|ip.proto|18|Multiplex
+*|V|ip.proto|19|DCN Measurement
+*|V|ip.proto|20|Host Monitoring
+*|V|ip.proto|21|Packet radio
+*|V|ip.proto|22|IDP
+*|V|ip.proto|23|Trunk-1
+*|V|ip.proto|24|Trunk-2
+*|V|ip.proto|25|Leaf-1
+*|V|ip.proto|26|Leaf-2
+*|V|ip.proto|27|Reliable Data
+*|V|ip.proto|28|IRT
+*|V|ip.proto|29|ISO TP4
+*|V|ip.proto|30|Bulk Data
+*|V|ip.proto|31|MFE NSP
+*|V|ip.proto|32|Merit Internodal
+*|V|ip.proto|33|Datagram Congestion Control Protocol
+*|V|ip.proto|34|3rd Party Connect
+*|V|ip.proto|35|Inter-Domain Policy Routing Protocol
+*|V|ip.proto|36|XTP
+*|V|ip.proto|37|Datagram delivery
+*|V|ip.proto|38|Control Message
+*|V|ip.proto|39|TP++
+*|V|ip.proto|40|IL
+*|V|ip.proto|41|IPv6
+*|V|ip.proto|42|Source demand routing
+*|V|ip.proto|43|Routing Header for IPv6
+*|V|ip.proto|44|Fragment Header for IPv6
+*|V|ip.proto|45|Inter-Domain Routing Protocol
+*|V|ip.proto|46|Reservation Protocol
+*|V|ip.proto|47|Generic Routing Encapsulation
+*|V|ip.proto|48|Dynamic source routing
+*|V|ip.proto|49|BNA
+*|V|ip.proto|50|Encap Security Payload
+*|V|ip.proto|51|Authentication Header
+*|V|ip.proto|52|INSLP
+*|V|ip.proto|53|SWIPE
+*|V|ip.proto|54|NBMA ARP
+*|V|ip.proto|55|IP Mobility
+*|V|ip.proto|56|TLSP Kryptonet
+*|V|ip.proto|57|SKIP
+*|V|ip.proto|58|ICMPv6
+*|V|ip.proto|59|No Next Header for IPv6
+*|V|ip.proto|60|Destination Options for IPv6
+*|V|ip.proto|61|any host internal protocol
+*|V|ip.proto|62|Mobile IPv6 (old)
+*|V|ip.proto|63|any local network
+*|V|ip.proto|64|SATNET EXPAK
+*|V|ip.proto|65|Kryptolan
+*|V|ip.proto|66|Remote Virtual Disk
+*|V|ip.proto|67|IPPC
+*|V|ip.proto|68|any distributed file system
+*|V|ip.proto|69|SATNET Monitoring
+*|V|ip.proto|70|VISA
+*|V|ip.proto|71|IPCV
+*|V|ip.proto|72|CPNX
+*|V|ip.proto|73|CPHB
+*|V|ip.proto|74|Wang Span
+*|V|ip.proto|75|Packet Video
+*|V|ip.proto|76|Backroom SATNET Mon
+*|V|ip.proto|77|Sun ND Protocol
+*|V|ip.proto|78|Wideband Mon
+*|V|ip.proto|79|Wideband Expak
+*|V|ip.proto|80|ISO Internet Protocol
+*|V|ip.proto|81|VMTP
+*|V|ip.proto|82|Secure VMTP
+*|V|ip.proto|83|VINES
+*|V|ip.proto|84|TTP
+*|V|ip.proto|85|NSFNET IGP
+*|V|ip.proto|86|Dissimilar Gateway
+*|V|ip.proto|87|TCF
+*|V|ip.proto|88|EIGRP
+*|V|ip.proto|89|OSPF IGP
+*|V|ip.proto|90|Sprite RPC
+*|V|ip.proto|91|Locus ARP
+*|V|ip.proto|92|Multicast Transport
+*|V|ip.proto|93|AX.25 Frames
+*|V|ip.proto|94|IP in IP
+*|V|ip.proto|95|MICP
+*|V|ip.proto|96|Semaphore
+*|V|ip.proto|97|Ether in IP
+*|V|ip.proto|98|ENCAP
+*|V|ip.proto|99|any private encryption scheme
+*|V|ip.proto|100|GMTP
+*|V|ip.proto|101|Ipsilon Flow
+*|V|ip.proto|102|PNNI over IP
+*|V|ip.proto|103|PIM
+*|V|ip.proto|104|ARIS
+*|V|ip.proto|105|SCPS
+*|V|ip.proto|106|QNX
+*|V|ip.proto|107|Active Networks
+*|V|ip.proto|108|IPComp
+*|V|ip.proto|109|Sitara Networks
+*|V|ip.proto|110|Compaq Peer
+*|V|ip.proto|111|IPX IN IP
+*|V|ip.proto|112|VRRP
+*|V|ip.proto|113|PGM
+*|V|ip.proto|114|any 0-hop protocol
+*|V|ip.proto|115|Layer 2 Tunneling
+*|V|ip.proto|116|DDX
+*|V|ip.proto|117|IATP
+*|V|ip.proto|118|STP
+*|V|ip.proto|119|SpectraLink
+*|V|ip.proto|120|UTI
+*|V|ip.proto|121|SMP
+*|V|ip.proto|122|SM
+*|V|ip.proto|123|PTP
+*|V|ip.proto|124|ISIS over IP
+*|V|ip.proto|125|FIRE
+*|V|ip.proto|126|CRTP
+*|V|ip.proto|127|CRUDP
+*|V|ip.proto|128|SSCOPMCE
+*|V|ip.proto|129|IPLT
+*|V|ip.proto|130|Secure Packet
+*|V|ip.proto|131|PIPE
+*|V|ip.proto|132|SCTP
+*|V|ip.proto|133|Fibre Channel
+*|V|ip.proto|134|RSVP E2EI
+*|V|ip.proto|135|Mobile IPv6
+*|V|ip.proto|136|UDPLite
+*|V|ip.proto|137|MPLS in IP
+*|V|ip.proto|138|MANET
+*|V|ip.proto|139|HIP
+*|V|ip.proto|140|Shim6 header
+*|V|ip.proto|141|WESP
+*|V|ip.proto|142|ROHC
+*|V|ip.proto|143|Ethernet
+4.0,4.2|V|ip.proto|144|Unassigned
+4.0,4.2|V|ip.proto|145|Unassigned
+4.0,4.2|V|ip.proto|146|Unassigned
+4.0,4.2|V|ip.proto|147|Unassigned
+4.4,4.6|V|ip.proto|144|AGGFRAG
+4.4,4.6|V|ip.proto|145|NSH
+4.4,4.6|V|ip.proto|146|Homa
+4.4,4.6|V|ip.proto|147|Bit-stream Emulation
+*|V|ip.proto|148|Unassigned
+*|V|ip.proto|149|Unassigned
+*|V|ip.proto|150|Unassigned
+*|V|ip.proto|151|Unassigned
+*|V|ip.proto|152|Unassigned
+*|V|ip.proto|153|Unassigned
+*|V|ip.proto|154|Unassigned
+*|V|ip.proto|155|Unassigned
+*|V|ip.proto|156|Unassigned
+*|V|ip.proto|157|Unassigned
+*|V|ip.proto|158|Unassigned
+*|V|ip.proto|159|Unassigned
+*|V|ip.proto|160|Unassigned
+*|V|ip.proto|161|Unassigned
+*|V|ip.proto|162|Unassigned
+*|V|ip.proto|163|Unassigned
+*|V|ip.proto|164|Unassigned
+*|V|ip.proto|165|Unassigned
+*|V|ip.proto|166|Unassigned
+*|V|ip.proto|167|Unassigned
+*|V|ip.proto|168|Unassigned
+*|V|ip.proto|169|Unassigned
+*|V|ip.proto|170|Unassigned
+*|V|ip.proto|171|Unassigned
+*|V|ip.proto|172|Unassigned
+*|V|ip.proto|173|AX/4000 Testframe
+*|V|ip.proto|174|Unassigned
+*|V|ip.proto|175|Unassigned
+*|V|ip.proto|176|Unassigned
+*|V|ip.proto|177|Unassigned
+*|V|ip.proto|178|Unassigned
+*|V|ip.proto|179|Unassigned
+*|V|ip.proto|180|Unassigned
+*|V|ip.proto|181|Unassigned
+*|V|ip.proto|182|Unassigned
+*|V|ip.proto|183|Unassigned
+*|V|ip.proto|184|Unassigned
+*|V|ip.proto|185|Unassigned
+*|V|ip.proto|186|Unassigned
+*|V|ip.proto|187|Unassigned
+*|V|ip.proto|188|Unassigned
+*|V|ip.proto|189|Unassigned
+*|V|ip.proto|190|Unassigned
+*|V|ip.proto|191|Unassigned
+*|V|ip.proto|192|Unassigned
+*|V|ip.proto|193|Unassigned
+*|V|ip.proto|194|Unassigned
+*|V|ip.proto|195|Unassigned
+*|V|ip.proto|196|Unassigned
+*|V|ip.proto|197|Unassigned
+*|V|ip.proto|198|Unassigned
+*|V|ip.proto|199|Unassigned
+*|V|ip.proto|200|Unassigned
+*|V|ip.proto|201|Unassigned
+*|V|ip.proto|202|Unassigned
+*|V|ip.proto|203|Unassigned
+*|V|ip.proto|204|Unassigned
+*|V|ip.proto|205|Unassigned
+*|V|ip.proto|206|Unassigned
+*|V|ip.proto|207|Unassigned
+*|V|ip.proto|208|Unassigned
+*|V|ip.proto|209|Unassigned
+*|V|ip.proto|210|Unassigned
+*|V|ip.proto|211|Unassigned
+*|V|ip.proto|212|Unassigned
+*|V|ip.proto|213|Unassigned
+*|V|ip.proto|214|Unassigned
+*|V|ip.proto|215|Unassigned
+*|V|ip.proto|216|Unassigned
+*|V|ip.proto|217|Unassigned
+*|V|ip.proto|218|Unassigned
+*|V|ip.proto|219|Unassigned
+*|V|ip.proto|220|Unassigned
+*|V|ip.proto|221|Unassigned
+*|V|ip.proto|222|Unassigned
+*|V|ip.proto|223|Unassigned
+*|V|ip.proto|224|Novell NCS Heartbeat
+*|E|ipv6.nxt|225|ipproto_val|[Direct (indexed) Access]
+*|V|ipv6.nxt|0|IPv6 Hop-by-Hop Option
+*|V|ipv6.nxt|1|ICMP
+*|V|ipv6.nxt|2|IGMP
+*|V|ipv6.nxt|3|GGP
+*|V|ipv6.nxt|4|IPIP
+*|V|ipv6.nxt|5|Stream
+*|V|ipv6.nxt|6|TCP
+*|V|ipv6.nxt|7|CBT
+*|V|ipv6.nxt|8|EGP
+*|V|ipv6.nxt|9|IGRP
+*|V|ipv6.nxt|10|BBN RCC
+*|V|ipv6.nxt|11|Network Voice
+*|V|ipv6.nxt|12|PUP
+*|V|ipv6.nxt|13|ARGUS
+*|V|ipv6.nxt|14|EMCON
+*|V|ipv6.nxt|15|XNET
+*|V|ipv6.nxt|16|CHAOS
+*|V|ipv6.nxt|17|UDP
+*|V|ipv6.nxt|18|Multiplex
+*|V|ipv6.nxt|19|DCN Measurement
+*|V|ipv6.nxt|20|Host Monitoring
+*|V|ipv6.nxt|21|Packet radio
+*|V|ipv6.nxt|22|IDP
+*|V|ipv6.nxt|23|Trunk-1
+*|V|ipv6.nxt|24|Trunk-2
+*|V|ipv6.nxt|25|Leaf-1
+*|V|ipv6.nxt|26|Leaf-2
+*|V|ipv6.nxt|27|Reliable Data
+*|V|ipv6.nxt|28|IRT
+*|V|ipv6.nxt|29|ISO TP4
+*|V|ipv6.nxt|30|Bulk Data
+*|V|ipv6.nxt|31|MFE NSP
+*|V|ipv6.nxt|32|Merit Internodal
+*|V|ipv6.nxt|33|Datagram Congestion Control Protocol
+*|V|ipv6.nxt|34|3rd Party Connect
+*|V|ipv6.nxt|35|Inter-Domain Policy Routing Protocol
+*|V|ipv6.nxt|36|XTP
+*|V|ipv6.nxt|37|Datagram delivery
+*|V|ipv6.nxt|38|Control Message
+*|V|ipv6.nxt|39|TP++
+*|V|ipv6.nxt|40|IL
+*|V|ipv6.nxt|41|IPv6
+*|V|ipv6.nxt|42|Source demand routing
+*|V|ipv6.nxt|43|Routing Header for IPv6
+*|V|ipv6.nxt|44|Fragment Header for IPv6
+*|V|ipv6.nxt|45|Inter-Domain Routing Protocol
+*|V|ipv6.nxt|46|Reservation Protocol
+*|V|ipv6.nxt|47|Generic Routing Encapsulation
+*|V|ipv6.nxt|48|Dynamic source routing
+*|V|ipv6.nxt|49|BNA
+*|V|ipv6.nxt|50|Encap Security Payload
+*|V|ipv6.nxt|51|Authentication Header
+*|V|ipv6.nxt|52|INSLP
+*|V|ipv6.nxt|53|SWIPE
+*|V|ipv6.nxt|54|NBMA ARP
+*|V|ipv6.nxt|55|IP Mobility
+*|V|ipv6.nxt|56|TLSP Kryptonet
+*|V|ipv6.nxt|57|SKIP
+*|V|ipv6.nxt|58|ICMPv6
+*|V|ipv6.nxt|59|No Next Header for IPv6
+*|V|ipv6.nxt|60|Destination Options for IPv6
+*|V|ipv6.nxt|61|any host internal protocol
+*|V|ipv6.nxt|62|Mobile IPv6 (old)
+*|V|ipv6.nxt|63|any local network
+*|V|ipv6.nxt|64|SATNET EXPAK
+*|V|ipv6.nxt|65|Kryptolan
+*|V|ipv6.nxt|66|Remote Virtual Disk
+*|V|ipv6.nxt|67|IPPC
+*|V|ipv6.nxt|68|any distributed file system
+*|V|ipv6.nxt|69|SATNET Monitoring
+*|V|ipv6.nxt|70|VISA
+*|V|ipv6.nxt|71|IPCV
+*|V|ipv6.nxt|72|CPNX
+*|V|ipv6.nxt|73|CPHB
+*|V|ipv6.nxt|74|Wang Span
+*|V|ipv6.nxt|75|Packet Video
+*|V|ipv6.nxt|76|Backroom SATNET Mon
+*|V|ipv6.nxt|77|Sun ND Protocol
+*|V|ipv6.nxt|78|Wideband Mon
+*|V|ipv6.nxt|79|Wideband Expak
+*|V|ipv6.nxt|80|ISO Internet Protocol
+*|V|ipv6.nxt|81|VMTP
+*|V|ipv6.nxt|82|Secure VMTP
+*|V|ipv6.nxt|83|VINES
+*|V|ipv6.nxt|84|TTP
+*|V|ipv6.nxt|85|NSFNET IGP
+*|V|ipv6.nxt|86|Dissimilar Gateway
+*|V|ipv6.nxt|87|TCF
+*|V|ipv6.nxt|88|EIGRP
+*|V|ipv6.nxt|89|OSPF IGP
+*|V|ipv6.nxt|90|Sprite RPC
+*|V|ipv6.nxt|91|Locus ARP
+*|V|ipv6.nxt|92|Multicast Transport
+*|V|ipv6.nxt|93|AX.25 Frames
+*|V|ipv6.nxt|94|IP in IP
+*|V|ipv6.nxt|95|MICP
+*|V|ipv6.nxt|96|Semaphore
+*|V|ipv6.nxt|97|Ether in IP
+*|V|ipv6.nxt|98|ENCAP
+*|V|ipv6.nxt|99|any private encryption scheme
+*|V|ipv6.nxt|100|GMTP
+*|V|ipv6.nxt|101|Ipsilon Flow
+*|V|ipv6.nxt|102|PNNI over IP
+*|V|ipv6.nxt|103|PIM
+*|V|ipv6.nxt|104|ARIS
+*|V|ipv6.nxt|105|SCPS
+*|V|ipv6.nxt|106|QNX
+*|V|ipv6.nxt|107|Active Networks
+*|V|ipv6.nxt|108|IPComp
+*|V|ipv6.nxt|109|Sitara Networks
+*|V|ipv6.nxt|110|Compaq Peer
+*|V|ipv6.nxt|111|IPX IN IP
+*|V|ipv6.nxt|112|VRRP
+*|V|ipv6.nxt|113|PGM
+*|V|ipv6.nxt|114|any 0-hop protocol
+*|V|ipv6.nxt|115|Layer 2 Tunneling
+*|V|ipv6.nxt|116|DDX
+*|V|ipv6.nxt|117|IATP
+*|V|ipv6.nxt|118|STP
+*|V|ipv6.nxt|119|SpectraLink
+*|V|ipv6.nxt|120|UTI
+*|V|ipv6.nxt|121|SMP
+*|V|ipv6.nxt|122|SM
+*|V|ipv6.nxt|123|PTP
+*|V|ipv6.nxt|124|ISIS over IP
+*|V|ipv6.nxt|125|FIRE
+*|V|ipv6.nxt|126|CRTP
+*|V|ipv6.nxt|127|CRUDP
+*|V|ipv6.nxt|128|SSCOPMCE
+*|V|ipv6.nxt|129|IPLT
+*|V|ipv6.nxt|130|Secure Packet
+*|V|ipv6.nxt|131|PIPE
+*|V|ipv6.nxt|132|SCTP
+*|V|ipv6.nxt|133|Fibre Channel
+*|V|ipv6.nxt|134|RSVP E2EI
+*|V|ipv6.nxt|135|Mobile IPv6
+*|V|ipv6.nxt|136|UDPLite
+*|V|ipv6.nxt|137|MPLS in IP
+*|V|ipv6.nxt|138|MANET
+*|V|ipv6.nxt|139|HIP
+*|V|ipv6.nxt|140|Shim6 header
+*|V|ipv6.nxt|141|WESP
+*|V|ipv6.nxt|142|ROHC
+*|V|ipv6.nxt|143|Ethernet
+4.0,4.2|V|ipv6.nxt|144|Unassigned
+4.0,4.2|V|ipv6.nxt|145|Unassigned
+4.0,4.2|V|ipv6.nxt|146|Unassigned
+4.0,4.2|V|ipv6.nxt|147|Unassigned
+4.4,4.6|V|ipv6.nxt|144|AGGFRAG
+4.4,4.6|V|ipv6.nxt|145|NSH
+4.4,4.6|V|ipv6.nxt|146|Homa
+4.4,4.6|V|ipv6.nxt|147|Bit-stream Emulation
+*|V|ipv6.nxt|148|Unassigned
+*|V|ipv6.nxt|149|Unassigned
+*|V|ipv6.nxt|150|Unassigned
+*|V|ipv6.nxt|151|Unassigned
+*|V|ipv6.nxt|152|Unassigned
+*|V|ipv6.nxt|153|Unassigned
+*|V|ipv6.nxt|154|Unassigned
+*|V|ipv6.nxt|155|Unassigned
+*|V|ipv6.nxt|156|Unassigned
+*|V|ipv6.nxt|157|Unassigned
+*|V|ipv6.nxt|158|Unassigned
+*|V|ipv6.nxt|159|Unassigned
+*|V|ipv6.nxt|160|Unassigned
+*|V|ipv6.nxt|161|Unassigned
+*|V|ipv6.nxt|162|Unassigned
+*|V|ipv6.nxt|163|Unassigned
+*|V|ipv6.nxt|164|Unassigned
+*|V|ipv6.nxt|165|Unassigned
+*|V|ipv6.nxt|166|Unassigned
+*|V|ipv6.nxt|167|Unassigned
+*|V|ipv6.nxt|168|Unassigned
+*|V|ipv6.nxt|169|Unassigned
+*|V|ipv6.nxt|170|Unassigned
+*|V|ipv6.nxt|171|Unassigned
+*|V|ipv6.nxt|172|Unassigned
+*|V|ipv6.nxt|173|AX/4000 Testframe
+*|V|ipv6.nxt|174|Unassigned
+*|V|ipv6.nxt|175|Unassigned
+*|V|ipv6.nxt|176|Unassigned
+*|V|ipv6.nxt|177|Unassigned
+*|V|ipv6.nxt|178|Unassigned
+*|V|ipv6.nxt|179|Unassigned
+*|V|ipv6.nxt|180|Unassigned
+*|V|ipv6.nxt|181|Unassigned
+*|V|ipv6.nxt|182|Unassigned
+*|V|ipv6.nxt|183|Unassigned
+*|V|ipv6.nxt|184|Unassigned
+*|V|ipv6.nxt|185|Unassigned
+*|V|ipv6.nxt|186|Unassigned
+*|V|ipv6.nxt|187|Unassigned
+*|V|ipv6.nxt|188|Unassigned
+*|V|ipv6.nxt|189|Unassigned
+*|V|ipv6.nxt|190|Unassigned
+*|V|ipv6.nxt|191|Unassigned
+*|V|ipv6.nxt|192|Unassigned
+*|V|ipv6.nxt|193|Unassigned
+*|V|ipv6.nxt|194|Unassigned
+*|V|ipv6.nxt|195|Unassigned
+*|V|ipv6.nxt|196|Unassigned
+*|V|ipv6.nxt|197|Unassigned
+*|V|ipv6.nxt|198|Unassigned
+*|V|ipv6.nxt|199|Unassigned
+*|V|ipv6.nxt|200|Unassigned
+*|V|ipv6.nxt|201|Unassigned
+*|V|ipv6.nxt|202|Unassigned
+*|V|ipv6.nxt|203|Unassigned
+*|V|ipv6.nxt|204|Unassigned
+*|V|ipv6.nxt|205|Unassigned
+*|V|ipv6.nxt|206|Unassigned
+*|V|ipv6.nxt|207|Unassigned
+*|V|ipv6.nxt|208|Unassigned
+*|V|ipv6.nxt|209|Unassigned
+*|V|ipv6.nxt|210|Unassigned
+*|V|ipv6.nxt|211|Unassigned
+*|V|ipv6.nxt|212|Unassigned
+*|V|ipv6.nxt|213|Unassigned
+*|V|ipv6.nxt|214|Unassigned
+*|V|ipv6.nxt|215|Unassigned
+*|V|ipv6.nxt|216|Unassigned
+*|V|ipv6.nxt|217|Unassigned
+*|V|ipv6.nxt|218|Unassigned
+*|V|ipv6.nxt|219|Unassigned
+*|V|ipv6.nxt|220|Unassigned
+*|V|ipv6.nxt|221|Unassigned
+*|V|ipv6.nxt|222|Unassigned
+*|V|ipv6.nxt|223|Unassigned
+*|V|ipv6.nxt|224|Novell NCS Heartbeat
+*|V|null.type|0x800|IPv4
+*|V|null.type|0x86dd|IPv6
+*|V|null.type|0x8100|802.1Q Virtual LAN
+*|V|null.type|0x8102|Simple Loop Protection Protocol
+*|V|null.type|0x8103|Virtual LACP
+*|V|null.type|0x8104|Simple Loop Protection Protocol (old)
+*|V|null.type|0x806|ARP
+*|V|null.type|0x872d|Cisco Wireless Lan Context Control Protocol
+*|V|null.type|0x8783|Motorola Media Independent Network Transport
+*|V|null.type|0x2452|IEEE 802.11 (Centrino promiscuous)
+*|V|null.type|0x600|XNS Internet Datagram Protocol
+*|V|null.type|0x805|X.25 Layer 3
+*|V|null.type|0x842|Wake on LAN
+*|V|null.type|0x8f0|WiMax Mac-to-Mac
+*|V|null.type|0x3e3f|EPL_V1
+*|V|null.type|0x8035|RARP
+*|V|null.type|0x8038|DEC LanBridge
+*|V|null.type|0x809b|AppleTalk LLAP bridging
+*|V|null.type|0x80d5|SNA-over-Ethernet
+*|V|null.type|0x80e1|EtherNet/IP Device Level Ring
+*|V|null.type|0x80f3|AARP
+*|V|null.type|0x8137|Netware IPX/SPX
+*|V|null.type|0xbad|Vines IP
+*|V|null.type|0xbaf|Vines Echo
+*|V|null.type|0x1984|Netmon Train
+*|V|null.type|0x9000|Loopback
+*|V|null.type|0x885a|Foundry proprietary
+*|V|null.type|0x80ff|Wellfleet Compression Protocol
+*|V|null.type|0x8181|Spanning Tree Protocol
+*|V|null.type|0x81fd|Cabletron Interswitch Message Protocol
+*|V|null.type|0x81ff|Cabletron SFVLAN 1.8 Tag-Based Flood
+*|V|null.type|0x8204|QNX 6 QNET protocol
+*|V|null.type|0x8863|PPPoE Discovery
+*|V|null.type|0x8864|PPPoE Session
+*|V|null.type|0x886c|HomePNA, wlan link local tunnel
+*|V|null.type|0x886d|Intel ANS probe
+*|V|null.type|0x886f|MS NLB heartbeat
+*|V|null.type|0x8870|Jumbo LLC
+*|V|null.type|0x8874|Broadcom tag
+*|V|null.type|0x887b|Homeplug
+*|V|null.type|0x88e1|Homeplug AV
+*|V|null.type|0x88e3|MRP
+*|V|null.type|0x88a8|802.1ad Provider Bridge (Q-in-Q)
+*|V|null.type|0x88e5|802.1AE (MACsec)
+4.0,4.2|V|null.type|0x893a|1905.1a Convergent Digital Home Network for Heterogenous Technologies
+4.4,4.6|V|null.type|0x893a|1905.1a Convergent Digital Home Network for Heterogeneous Technologies
+*|V|null.type|0x88e7|802.1ah Provider Backbone Bridge (mac-in-mac)
+*|V|null.type|0x893f|802.1br Bridge Port Extension E-Tag
+*|V|null.type|0x888e|802.1X Authentication
+4.2,4.4,4.6|V|null.type|0x8890|Fortinet FGCP (FortiGate Cluster Protocol) HB (HeartBeat)
+*|V|null.type|0x88c7|802.11i Pre-Authentication
+*|V|null.type|0x8847|MPLS label switched packet
+*|V|null.type|0x8848|MPLS multicast label switched packet
+*|V|null.type|0x3c07|3Com NBP Datagram
+*|V|null.type|0x6000|DEC proto
+*|V|null.type|0x6001|DEC DNA Dump/Load
+*|V|null.type|0x6002|DEC DNA Remote Console
+*|V|null.type|0x6003|DEC DNA Routing
+*|V|null.type|0x6004|DEC LAT
+*|V|null.type|0x6005|DEC Diagnostics
+*|V|null.type|0x6006|DEC Customer use
+*|V|null.type|0x6007|DEC LAVC/SCA
+*|V|null.type|0x8041|DEC LAST
+*|V|null.type|0x6558|Transparent Ethernet bridging
+*|V|null.type|0x2001|Cisco Group Management Protocol
+*|V|null.type|0x22e5|Gigamon Header
+*|V|null.type|0x22ea|802.1Qat Multiple Stream Reservation Protocol
+*|V|null.type|0x88f6|802.1ak Multiple Mac Registration Protocol
+*|V|null.type|0x894f|Network Service Header
+*|V|null.type|0x8988|PA HB Backup
+*|V|null.type|0x22f0|IEEE 1722 Audio Video Transport Protocol
+*|V|null.type|0x22f1|Robust Header Compression(RoHC)
+*|V|null.type|0x22f3|Transparent Interconnection of Lots of Links
+*|V|null.type|0x22f4|Intermediate System to Intermediate System
+*|V|null.type|0x8808|MAC Control
+*|V|null.type|0x8809|Slow Protocols
+*|V|null.type|0x9021|Real-Time Media Access Control
+*|V|null.type|0x9022|Real-Time Configuration Protocol
+*|V|null.type|0x8881|CDMA2000 A10 Unstructured byte stream
+*|V|null.type|0x8884|ATM over Ethernet
+*|V|null.type|0x8892|PROFINET
+*|V|null.type|0x8899|Realtek Layer 2 Protocols
+*|V|null.type|0x88a2|ATA over Ethernet
+*|V|null.type|0x88a4|EtherCAT frame
+*|V|null.type|0x88a1|Telkonet powerline
+*|V|null.type|0x88ab|ETHERNET Powerlink v2
+*|V|null.type|0x88ad|XiMeta Technology
+*|V|null.type|0x889b|CSM_ENCAPS Protocol
+*|V|null.type|0x88b5|Local Experimental Ethertype 1
+*|V|null.type|0x88b6|Local Experimental Ethertype 2
+*|V|null.type|0x88b7|IEEE 802a OUI Extended Ethertype
+*|V|null.type|0x88b8|IEC 61850/GOOSE
+*|V|null.type|0x88b9|IEC 61850/GSE management services
+*|V|null.type|0x88ba|IEC 61850/SV (Sampled Value Transmission
+*|V|null.type|0x88ca|Transparent Inter Process Communication
+*|V|null.type|0x88cc|802.1 Link Layer Discovery Protocol (LLDP)
+*|V|null.type|0x88d2|CDMA2000 A10 3GPP2 Packet
+*|V|null.type|0x891d|TTEthernet Protocol Control Frame
+*|V|null.type|0x88d8|Circuit Emulation Services over Ethernet (MEF8)
+*|V|null.type|0x88d9|Link Layer Topology Discovery (LLTD)
+*|V|null.type|0x88dc|(WAVE) Short Message Protocol (WSM)
+*|V|null.type|0x88de|VMware Lab Manager
+*|V|null.type|0x8819|Cirrus Cobranet Packet
+*|V|null.type|0x8133|Juniper Netscreen Redundant Protocol
+*|V|null.type|0x9104|EERO Broadcast Packet
+*|V|null.type|0x8021|PPP IP Control Protocol
+*|V|null.type|0xc021|PPP Link Control Protocol
+*|V|null.type|0xc023|PPP Password Authentication Protocol
+*|V|null.type|0x80fd|PPP Compression Control Protocol
+*|V|null.type|0xcafe|Veritas Low Latency Transport (not officially registered)
+4.0|V|null.type|0x8902|IEEE 802.1ag Connectivity Fault Management (CFM) protocol
+4.2,4.4,4.6|V|null.type|0x8902|IEEE 802.1Q Connectivity Fault Management (CFM) protocol
+*|V|null.type|0x8903|Data Center Ethernet (DCE) protocol(Cisco)
+*|V|null.type|0x8906|Fibre Channel over Ethernet
+*|V|null.type|0x890d|IEEE 802.11 data encapsulation
+*|V|null.type|0x8911|LINX IPC Protocol
+*|V|null.type|0x8914|FCoE Initialization Protocol
+*|V|null.type|0x8917|Media Independent Handover Protocol
+*|V|null.type|0x88ee|Ethernet Local Management Interface (MEF16)
+*|V|null.type|0x88f7|PTPv2 over Ethernet (IEEE1588)
+*|V|null.type|0x88f8|Network Controller Sideband Interface
+*|V|null.type|0x88fb|Parallel Redundancy Protocol (PRP) and HSR Supervision (IEC62439 Part 3)
+*|V|null.type|0x8901|Flow Layer Internal Protocol
+*|V|null.type|0x8915|RDMA over Converged Ethernet
+*|V|null.type|0xd00d|Digium TDM over Ethernet Protocol
+*|V|null.type|0x88b4|WAI Authentication Protocol
+*|V|null.type|0x8926|VN-Tag
+*|V|null.type|0x892b|Schweitzer Engineering Labs Layer 2 Protocol
+*|V|null.type|0x892f|High-availability Seamless Redundancy (IEC62439 Part 3)
+*|V|null.type|0x8ff|AX.25
+*|V|null.type|0x8909|CiscoMetaData
+*|V|null.type|0x8947|GeoNetworking
+*|V|null.type|0xc0de|eXpressive Internet Protocol
+*|V|null.type|0xc0df|Neighborhood Watch Protocol
+*|V|null.type|0x892d|bluecom Protocol
+*|V|null.type|0x9100|QinQ: old non-standard 802.1ad
+4.0|V|null.type|0x99fe|Technically Enhanced Capture Module Protocol (TECMP)
+4.2,4.4,4.6|V|null.type|0x99fe|Technically Enhanced Capture Module Protocol (TECMP) or ASAM Capture Module Protocol (CMP)
+*|V|null.type|0xa0ed|6LoWPAN
+4.0|V|null.type|0xd28b|Arista Timestamp
+4.2,4.4,4.6|V|null.type|0xd28b|Arista Vendor Specific Protocol
+*|V|null.type|0xaefe|eCPRI
+*|V|null.type|0xb4e3|CableLabs Layer-3 Protocol
+*|V|null.type|0xe555|EXos internal Extra Header
+4.4,4.6|V|null.type|0xfbae|Allied Telesis Autonomous Management Framework
+4.4,4.6|V|null.type|0xfbac|Allied Telesis Resiliency Link
+*|V|null.type|0xfff2|Cisco ACI ARP gleaning
+*|V|null.type|0xf1c1|802.1CB Frame Replication and Elimination for Reliability
+*|V|null.family|2|IP
+*|V|null.family|7|OSI
+*|V|null.family|16|Appletalk
+*|V|null.family|23|Netware IPX/SPX
+*|V|null.family|24|IPv6
+*|V|null.family|28|IPv6
+*|V|null.family|30|IPv6
+*|E|ppp.protocol|133|ppp_vals|[Binary Search]
+*|V|ppp.protocol|1|Padding Protocol
+*|V|ppp.protocol|3|ROHC small-CID
+*|V|ppp.protocol|5|ROHC large-CID
+*|V|ppp.protocol|33|Internet Protocol version 4
+*|V|ppp.protocol|35|OSI Network Layer
+*|V|ppp.protocol|37|Xerox NS IDP
+*|V|ppp.protocol|39|DECnet Phase IV
+*|V|ppp.protocol|41|Appletalk
+*|V|ppp.protocol|43|Novell IPX
+*|V|ppp.protocol|45|Van Jacobson Compressed TCP/IP
+*|V|ppp.protocol|47|Van Jacobson Uncompressed TCP/IP
+*|V|ppp.protocol|49|Bridging PDU
+*|V|ppp.protocol|51|Stream Protocol (ST-II)
+*|V|ppp.protocol|53|Banyan Vines
+*|V|ppp.protocol|57|AppleTalk EDDP
+*|V|ppp.protocol|59|AppleTalk SmartBuffered
+*|V|ppp.protocol|61|Multi-Link
+*|V|ppp.protocol|63|NETBIOS Framing
+*|V|ppp.protocol|65|Cisco Systems
+*|V|ppp.protocol|67|Ascom Timeplex
+*|V|ppp.protocol|69|Fujitsu Link Backup and Load Balancing (LBLB)
+*|V|ppp.protocol|71|DCA Remote Lan
+*|V|ppp.protocol|73|Serial Data Transport Protocol (PPP-SDTP)
+*|V|ppp.protocol|75|SNA over 802.2
+*|V|ppp.protocol|77|SNA
+*|V|ppp.protocol|79|IPv6 Header Compression\s
+*|V|ppp.protocol|81|KNX Bridging Data
+*|V|ppp.protocol|83|Encryption
+*|V|ppp.protocol|85|Individual Link Encryption
+*|V|ppp.protocol|87|Internet Protocol version 6
+*|V|ppp.protocol|89|PPP Muxing
+*|V|ppp.protocol|91|Vendor-Specific Network Protocol (VSNP)
+*|V|ppp.protocol|93|TRILL Network Protocol (TNP)
+*|V|ppp.protocol|97|RTP IPHC Full Header
+*|V|ppp.protocol|99|RTP IPHC Compressed TCP
+*|V|ppp.protocol|101|RTP IPHC Compressed Non TCP
+*|V|ppp.protocol|103|RTP IPHC Compressed UDP 8
+*|V|ppp.protocol|105|RTP IPHC Compressed RTP 8
+*|V|ppp.protocol|111|Stampede Bridging
+*|V|ppp.protocol|115|MP+ Protocol
+*|V|ppp.protocol|193|NTCITS IPI
+*|V|ppp.protocol|251|Single link compression in multilink
+*|V|ppp.protocol|253|Compressed datagram
+*|V|ppp.protocol|513|802.1d Hello Packets
+*|V|ppp.protocol|515|IBM Source Routing BPDU
+*|V|ppp.protocol|517|DEC LANBridge100 Spanning Tree
+*|V|ppp.protocol|519|Cisco Discovery Protocol
+*|V|ppp.protocol|521|Netcs Twin Routing
+*|V|ppp.protocol|523|STP - Scheduled Transfer Protocol
+*|V|ppp.protocol|525|EDP - Extreme Discovery Protocol
+*|V|ppp.protocol|529|Optical Supervisory Channel Protocol (OSCP)
+*|V|ppp.protocol|531|Optical Supervisory Channel Protocol (OSCP)
+*|V|ppp.protocol|561|Luxcom
+*|V|ppp.protocol|563|Sigma Network Systems
+*|V|ppp.protocol|565|Apple Client Server Protocol
+*|V|ppp.protocol|641|MPLS Unicast
+*|V|ppp.protocol|643|MPLS Multicast
+*|V|ppp.protocol|645|IEEE p1284.4 standard - data packets
+*|V|ppp.protocol|647|ETSI TETRA Network Protocol Type 1
+*|V|ppp.protocol|649|Multichannel Flow Treatment Protocol
+*|V|ppp.protocol|8291|RTP IPHC Compressed TCP No Delta
+*|V|ppp.protocol|8293|RTP IPHC Context State
+*|V|ppp.protocol|8295|RTP IPHC Compressed UDP 16
+*|V|ppp.protocol|8297|RTP IPHC Compressed RTP 16
+*|V|ppp.protocol|16385|Cray Communications Control Protocol
+*|V|ppp.protocol|16387|CDPD Mobile Network Registration Protocol
+*|V|ppp.protocol|16389|Expand accelerator protocol
+*|V|ppp.protocol|16391|ODSICP NCP
+*|V|ppp.protocol|16393|DOCSIS DLL
+*|V|ppp.protocol|16395|Cetacean Network Detection Protocol
+*|V|ppp.protocol|16417|Stacker LZS
+*|V|ppp.protocol|16419|RefTek Protocol
+*|V|ppp.protocol|16421|Fibre Channel
+*|V|ppp.protocol|16423|EMIT Protocols
+*|V|ppp.protocol|16475|Vendor-Specific Protocol (VSP)
+*|V|ppp.protocol|16477|TRILL Link State Protocol (TLSP)
+*|V|ppp.protocol|32801|Internet Protocol Control Protocol
+*|V|ppp.protocol|32803|OSI Network Layer Control Protocol
+*|V|ppp.protocol|32805|Xerox NS IDP Control Protocol
+*|V|ppp.protocol|32807|DECnet Phase IV Control Protocol
+*|V|ppp.protocol|32809|AppleTalk Control Protocol
+*|V|ppp.protocol|32811|Novell IPX Control Protocol
+*|V|ppp.protocol|32817|Bridging NCP
+*|V|ppp.protocol|32819|Stream Protocol Control Protocol
+*|V|ppp.protocol|32821|Banyan Vines Control Protocol
+*|V|ppp.protocol|32829|Multi-Link Control Protocol
+*|V|ppp.protocol|32831|NETBIOS Framing Control Protocol
+*|V|ppp.protocol|32833|Cisco Systems Control Protocol
+*|V|ppp.protocol|32835|Ascom Timeplex
+*|V|ppp.protocol|32837|Fujitsu LBLB Control Protocol
+*|V|ppp.protocol|32839|DCA Remote Lan Network Control Protocol (RLNCP)
+*|V|ppp.protocol|32841|Serial Data Control Protocol (PPP-SDCP)
+*|V|ppp.protocol|32843|SNA over 802.2 Control Protocol
+*|V|ppp.protocol|32845|SNA Control Protocol
+*|V|ppp.protocol|32847|IP6 Header Compression Control Protocol
+*|V|ppp.protocol|32849|KNX Bridging Control Protocol
+*|V|ppp.protocol|32851|Encryption Control Protocol
+*|V|ppp.protocol|32853|Individual Link Encryption Control Protocol
+*|V|ppp.protocol|32855|IPv6 Control Protocol
+*|V|ppp.protocol|32857|PPP Muxing Control Protocol
+*|V|ppp.protocol|32859|Vendor-Specific Network Control Protocol (VSNCP)
+*|V|ppp.protocol|32861|TRILL Network Control Protocol
+*|V|ppp.protocol|32879|Stampede Bridging Control Protocol
+*|V|ppp.protocol|32883|MP+ Control Protocol
+*|V|ppp.protocol|32961|NTCITS IPI Control Protocol
+*|V|ppp.protocol|33019|Single link compression in multilink control
+*|V|ppp.protocol|33021|Compression Control Protocol
+*|V|ppp.protocol|33287|Cisco Discovery Protocol Control Protocol
+*|V|ppp.protocol|33289|Netcs Twin Routing
+*|V|ppp.protocol|33291|STP - Control Protocol
+*|V|ppp.protocol|33293|EDPCP - Extreme Discovery Protocol Control Protocol
+*|V|ppp.protocol|33333|Apple Client Server Protocol Control
+*|V|ppp.protocol|33409|MPLS Control Protocol
+*|V|ppp.protocol|33413|IEEE p1284.4 standard - Protocol Control
+*|V|ppp.protocol|33415|ETSI TETRA TNP1 Control Protocol
+*|V|ppp.protocol|33417|Multichannel Flow Treatment Protocol
+*|V|ppp.protocol|49185|Link Control Protocol
+*|V|ppp.protocol|49187|Password Authentication Protocol
+*|V|ppp.protocol|49189|Link Quality Report
+*|V|ppp.protocol|49191|Shiva Password Authentication Protocol
+*|V|ppp.protocol|49193|Callback Control Protocol (CBCP)
+*|V|ppp.protocol|49195|BACP Bandwidth Allocation Control Protocol
+*|V|ppp.protocol|49197|BAP Bandwidth Allocation Protocol
+*|V|ppp.protocol|49243|Vendor-Specific Authentication Protocol (VSAP)
+*|V|ppp.protocol|49281|Container Control Protocol
+*|V|ppp.protocol|49699|Challenge Handshake Authentication Protocol
+*|V|ppp.protocol|49701|RSA Authentication Protocol
+*|V|ppp.protocol|49703|Extensible Authentication Protocol
+*|V|ppp.protocol|49705|Mitsubishi Security Information Exchange Protocol (SIEP)
+*|V|ppp.protocol|49775|Stampede Bridging Authorization Protocol
+*|V|ppp.protocol|49793|Proprietary Authentication Protocol
+*|V|ppp.protocol|49795|Proprietary Authentication Protocol
+*|V|ppp.protocol|50305|Proprietary Node ID Authentication Protocol
+*|V|sll.pkttype|0|Unicast to us
+*|V|sll.pkttype|1|Broadcast
+*|V|sll.pkttype|2|Multicast
+*|V|sll.pkttype|3|Unicast to another host
+*|V|sll.pkttype|4|Sent by us
+*|V|sll.hatype|0|NET/ROM pseudo
+*|V|sll.hatype|1|Ethernet
+*|V|sll.hatype|2|Experimental Ethernet
+*|V|sll.hatype|3|AX.25
+*|V|sll.hatype|4|ProNET
+*|V|sll.hatype|5|Chaos
+*|V|sll.hatype|6|IEEE 802
+*|V|sll.hatype|7|ARCNET
+*|V|sll.hatype|8|Hyperchannel
+*|V|sll.hatype|9|Lanstar
+*|V|sll.hatype|10|Autonet Short Address
+*|V|sll.hatype|11|Localtalk
+*|V|sll.hatype|12|LocalNet
+*|V|sll.hatype|13|Ultra link
+*|V|sll.hatype|14|SMDS
+*|V|sll.hatype|15|Frame Relay DLCI
+*|V|sll.hatype|16|ATM
+*|V|sll.hatype|17|HDLC
+*|V|sll.hatype|18|Fibre Channel
+*|V|sll.hatype|19|ATM (RFC 2225)
+*|V|sll.hatype|20|Serial Line
+*|V|sll.hatype|21|ATM
+*|V|sll.hatype|22|MIL-STD-188-220
+*|V|sll.hatype|23|Metricom STRIP
+*|V|sll.hatype|24|IEEE 1394.1995
+*|V|sll.hatype|25|MAPOS
+*|V|sll.hatype|26|Twinaxial
+*|V|sll.hatype|27|EUI-64
+*|V|sll.hatype|28|HIPARP
+*|V|sll.hatype|29|IP and ARP over ISO 7816-3
+*|V|sll.hatype|30|ARPSec
+*|V|sll.hatype|31|IPsec tunnel
+*|V|sll.hatype|32|InfiniBand
+*|V|sll.hatype|33|TIA-102 Project 25 CAI
+*|V|sll.hatype|34|Wiegand Interface
+*|V|sll.hatype|35|Pure IP
+*|V|sll.hatype|36|Experimental 1
+*|V|sll.hatype|37|HFI
+4.4,4.6|V|sll.hatype|38|Unified Bus
+*|V|sll.hatype|256|Experimental 2
+*|V|sll.hatype|257|AEthernet
+*|V|sll.hatype|260|Notional KISS type
+*|V|sll.hatype|264|ADAPT
+*|V|sll.hatype|270|ROSE
+*|V|sll.hatype|271|CCITT X.25
+*|V|sll.hatype|272|Boards with X.25 in firmware
+*|V|sll.hatype|280|Controller Area Network
+*|V|sll.hatype|512|PPP
+*|V|sll.hatype|513|Cisco HDLC
+*|V|sll.hatype|516|LAPB
+*|V|sll.hatype|517|Digital's DDCMP protocol
+*|V|sll.hatype|518|Raw HDLC
+*|V|sll.hatype|519|Raw IP
+*|V|sll.hatype|768|IPIP tunnel
+*|V|sll.hatype|769|IP6IP6 tunnel
+*|V|sll.hatype|770|Frame Relay Access Device
+*|V|sll.hatype|771|SKIP vif
+*|V|sll.hatype|772|Loopback
+*|V|sll.hatype|774|Fiber Distributed Data Interface
+*|V|sll.hatype|775|AP1000 BIF
+*|V|sll.hatype|776|sit0 device - IPv6-in-IPv4
+*|V|sll.hatype|777|IP over DDP tunneller
+*|V|sll.hatype|778|GRE over IP
+*|V|sll.hatype|779|PIMSM register interface
+*|V|sll.hatype|780|High Performance Parallel Interface
+*|V|sll.hatype|781|Nexus 64Mbps Ash
+*|V|sll.hatype|782|Acorn Econet
+*|V|sll.hatype|783|Linux-IrDA
+*|V|sll.hatype|784|Point to point fibrechannel
+*|V|sll.hatype|785|Fibrechannel arbitrated loop
+*|V|sll.hatype|786|Fibrechannel public loop
+*|V|sll.hatype|787|Fibrechannel fabric
+*|V|sll.hatype|800|Magic type ident for TR
+*|V|sll.hatype|801|IEEE 802.11
+*|V|sll.hatype|802|IEEE 802.11 + Prism2 header
+*|V|sll.hatype|803|IEEE 802.11 + radiotap header
+*|V|sll.hatype|804|IEEE 802.15.4
+*|V|sll.hatype|805|IEEE 802.15.4 network monitor
+*|V|sll.hatype|820|PhoNet media type
+*|V|sll.hatype|821|PhoNet pipe header
+*|V|sll.hatype|822|CAIF media type
+*|V|sll.hatype|823|GRE over IPv6
+*|V|sll.hatype|824|Netlink
+*|V|sll.hatype|825|IPv6 over LoWPAN
+*|V|sll.hatype|826|Vsock monitor header
+*|V|sll.hatype|65535|Void type, nothing is known
+*|V|sll.hatype|65534|zero header length
+*|V|sll.ltype|0x1|Raw 802.3
+*|V|sll.ltype|0x3|Ethernet
+*|V|sll.ltype|0x4|802.2 LLC
+*|V|sll.ltype|0x7|PPP (HDLC)
+*|V|sll.ltype|0xc|CAN
+*|V|sll.ltype|0xd|CAN FD
+*|V|sll.ltype|0x17|IrDA LAP
+*|V|sll.ltype|0xf5|ISI
+*|V|sll.ltype|0xf6|IEEE 802.15.4
+4.2,4.4,4.6|V|sll.ltype|0xfa|MCTP
+*|V|sll.etype|0x800|IPv4
+*|V|sll.etype|0x86dd|IPv6
+*|V|sll.etype|0x8100|802.1Q Virtual LAN
+*|V|sll.etype|0x8102|Simple Loop Protection Protocol
+*|V|sll.etype|0x8103|Virtual LACP
+*|V|sll.etype|0x8104|Simple Loop Protection Protocol (old)
+*|V|sll.etype|0x806|ARP
+*|V|sll.etype|0x872d|Cisco Wireless Lan Context Control Protocol
+*|V|sll.etype|0x8783|Motorola Media Independent Network Transport
+*|V|sll.etype|0x2452|IEEE 802.11 (Centrino promiscuous)
+*|V|sll.etype|0x600|XNS Internet Datagram Protocol
+*|V|sll.etype|0x805|X.25 Layer 3
+*|V|sll.etype|0x842|Wake on LAN
+*|V|sll.etype|0x8f0|WiMax Mac-to-Mac
+*|V|sll.etype|0x3e3f|EPL_V1
+*|V|sll.etype|0x8035|RARP
+*|V|sll.etype|0x8038|DEC LanBridge
+*|V|sll.etype|0x809b|AppleTalk LLAP bridging
+*|V|sll.etype|0x80d5|SNA-over-Ethernet
+*|V|sll.etype|0x80e1|EtherNet/IP Device Level Ring
+*|V|sll.etype|0x80f3|AARP
+*|V|sll.etype|0x8137|Netware IPX/SPX
+*|V|sll.etype|0xbad|Vines IP
+*|V|sll.etype|0xbaf|Vines Echo
+*|V|sll.etype|0x1984|Netmon Train
+*|V|sll.etype|0x9000|Loopback
+*|V|sll.etype|0x885a|Foundry proprietary
+*|V|sll.etype|0x80ff|Wellfleet Compression Protocol
+*|V|sll.etype|0x8181|Spanning Tree Protocol
+*|V|sll.etype|0x81fd|Cabletron Interswitch Message Protocol
+*|V|sll.etype|0x81ff|Cabletron SFVLAN 1.8 Tag-Based Flood
+*|V|sll.etype|0x8204|QNX 6 QNET protocol
+*|V|sll.etype|0x8863|PPPoE Discovery
+*|V|sll.etype|0x8864|PPPoE Session
+*|V|sll.etype|0x886c|HomePNA, wlan link local tunnel
+*|V|sll.etype|0x886d|Intel ANS probe
+*|V|sll.etype|0x886f|MS NLB heartbeat
+*|V|sll.etype|0x8870|Jumbo LLC
+*|V|sll.etype|0x8874|Broadcom tag
+*|V|sll.etype|0x887b|Homeplug
+*|V|sll.etype|0x88e1|Homeplug AV
+*|V|sll.etype|0x88e3|MRP
+*|V|sll.etype|0x88a8|802.1ad Provider Bridge (Q-in-Q)
+*|V|sll.etype|0x88e5|802.1AE (MACsec)
+4.0,4.2|V|sll.etype|0x893a|1905.1a Convergent Digital Home Network for Heterogenous Technologies
+4.4,4.6|V|sll.etype|0x893a|1905.1a Convergent Digital Home Network for Heterogeneous Technologies
+*|V|sll.etype|0x88e7|802.1ah Provider Backbone Bridge (mac-in-mac)
+*|V|sll.etype|0x893f|802.1br Bridge Port Extension E-Tag
+*|V|sll.etype|0x888e|802.1X Authentication
+4.2,4.4,4.6|V|sll.etype|0x8890|Fortinet FGCP (FortiGate Cluster Protocol) HB (HeartBeat)
+*|V|sll.etype|0x88c7|802.11i Pre-Authentication
+*|V|sll.etype|0x8847|MPLS label switched packet
+*|V|sll.etype|0x8848|MPLS multicast label switched packet
+*|V|sll.etype|0x3c07|3Com NBP Datagram
+*|V|sll.etype|0x6000|DEC proto
+*|V|sll.etype|0x6001|DEC DNA Dump/Load
+*|V|sll.etype|0x6002|DEC DNA Remote Console
+*|V|sll.etype|0x6003|DEC DNA Routing
+*|V|sll.etype|0x6004|DEC LAT
+*|V|sll.etype|0x6005|DEC Diagnostics
+*|V|sll.etype|0x6006|DEC Customer use
+*|V|sll.etype|0x6007|DEC LAVC/SCA
+*|V|sll.etype|0x8041|DEC LAST
+*|V|sll.etype|0x6558|Transparent Ethernet bridging
+*|V|sll.etype|0x2001|Cisco Group Management Protocol
+*|V|sll.etype|0x22e5|Gigamon Header
+*|V|sll.etype|0x22ea|802.1Qat Multiple Stream Reservation Protocol
+*|V|sll.etype|0x88f6|802.1ak Multiple Mac Registration Protocol
+*|V|sll.etype|0x894f|Network Service Header
+*|V|sll.etype|0x8988|PA HB Backup
+*|V|sll.etype|0x22f0|IEEE 1722 Audio Video Transport Protocol
+*|V|sll.etype|0x22f1|Robust Header Compression(RoHC)
+*|V|sll.etype|0x22f3|Transparent Interconnection of Lots of Links
+*|V|sll.etype|0x22f4|Intermediate System to Intermediate System
+*|V|sll.etype|0x8808|MAC Control
+*|V|sll.etype|0x8809|Slow Protocols
+*|V|sll.etype|0x9021|Real-Time Media Access Control
+*|V|sll.etype|0x9022|Real-Time Configuration Protocol
+*|V|sll.etype|0x8881|CDMA2000 A10 Unstructured byte stream
+*|V|sll.etype|0x8884|ATM over Ethernet
+*|V|sll.etype|0x8892|PROFINET
+*|V|sll.etype|0x8899|Realtek Layer 2 Protocols
+*|V|sll.etype|0x88a2|ATA over Ethernet
+*|V|sll.etype|0x88a4|EtherCAT frame
+*|V|sll.etype|0x88a1|Telkonet powerline
+*|V|sll.etype|0x88ab|ETHERNET Powerlink v2
+*|V|sll.etype|0x88ad|XiMeta Technology
+*|V|sll.etype|0x889b|CSM_ENCAPS Protocol
+*|V|sll.etype|0x88b5|Local Experimental Ethertype 1
+*|V|sll.etype|0x88b6|Local Experimental Ethertype 2
+*|V|sll.etype|0x88b7|IEEE 802a OUI Extended Ethertype
+*|V|sll.etype|0x88b8|IEC 61850/GOOSE
+*|V|sll.etype|0x88b9|IEC 61850/GSE management services
+*|V|sll.etype|0x88ba|IEC 61850/SV (Sampled Value Transmission
+*|V|sll.etype|0x88ca|Transparent Inter Process Communication
+*|V|sll.etype|0x88cc|802.1 Link Layer Discovery Protocol (LLDP)
+*|V|sll.etype|0x88d2|CDMA2000 A10 3GPP2 Packet
+*|V|sll.etype|0x891d|TTEthernet Protocol Control Frame
+*|V|sll.etype|0x88d8|Circuit Emulation Services over Ethernet (MEF8)
+*|V|sll.etype|0x88d9|Link Layer Topology Discovery (LLTD)
+*|V|sll.etype|0x88dc|(WAVE) Short Message Protocol (WSM)
+*|V|sll.etype|0x88de|VMware Lab Manager
+*|V|sll.etype|0x8819|Cirrus Cobranet Packet
+*|V|sll.etype|0x8133|Juniper Netscreen Redundant Protocol
+*|V|sll.etype|0x9104|EERO Broadcast Packet
+*|V|sll.etype|0x8021|PPP IP Control Protocol
+*|V|sll.etype|0xc021|PPP Link Control Protocol
+*|V|sll.etype|0xc023|PPP Password Authentication Protocol
+*|V|sll.etype|0x80fd|PPP Compression Control Protocol
+*|V|sll.etype|0xcafe|Veritas Low Latency Transport (not officially registered)
+4.0|V|sll.etype|0x8902|IEEE 802.1ag Connectivity Fault Management (CFM) protocol
+4.2,4.4,4.6|V|sll.etype|0x8902|IEEE 802.1Q Connectivity Fault Management (CFM) protocol
+*|V|sll.etype|0x8903|Data Center Ethernet (DCE) protocol(Cisco)
+*|V|sll.etype|0x8906|Fibre Channel over Ethernet
+*|V|sll.etype|0x890d|IEEE 802.11 data encapsulation
+*|V|sll.etype|0x8911|LINX IPC Protocol
+*|V|sll.etype|0x8914|FCoE Initialization Protocol
+*|V|sll.etype|0x8917|Media Independent Handover Protocol
+*|V|sll.etype|0x88ee|Ethernet Local Management Interface (MEF16)
+*|V|sll.etype|0x88f7|PTPv2 over Ethernet (IEEE1588)
+*|V|sll.etype|0x88f8|Network Controller Sideband Interface
+*|V|sll.etype|0x88fb|Parallel Redundancy Protocol (PRP) and HSR Supervision (IEC62439 Part 3)
+*|V|sll.etype|0x8901|Flow Layer Internal Protocol
+*|V|sll.etype|0x8915|RDMA over Converged Ethernet
+*|V|sll.etype|0xd00d|Digium TDM over Ethernet Protocol
+*|V|sll.etype|0x88b4|WAI Authentication Protocol
+*|V|sll.etype|0x8926|VN-Tag
+*|V|sll.etype|0x892b|Schweitzer Engineering Labs Layer 2 Protocol
+*|V|sll.etype|0x892f|High-availability Seamless Redundancy (IEC62439 Part 3)
+*|V|sll.etype|0x8ff|AX.25
+*|V|sll.etype|0x8909|CiscoMetaData
+*|V|sll.etype|0x8947|GeoNetworking
+*|V|sll.etype|0xc0de|eXpressive Internet Protocol
+*|V|sll.etype|0xc0df|Neighborhood Watch Protocol
+*|V|sll.etype|0x892d|bluecom Protocol
+*|V|sll.etype|0x9100|QinQ: old non-standard 802.1ad
+4.0|V|sll.etype|0x99fe|Technically Enhanced Capture Module Protocol (TECMP)
+4.2,4.4,4.6|V|sll.etype|0x99fe|Technically Enhanced Capture Module Protocol (TECMP) or ASAM Capture Module Protocol (CMP)
+*|V|sll.etype|0xa0ed|6LoWPAN
+4.0|V|sll.etype|0xd28b|Arista Timestamp
+4.2,4.4,4.6|V|sll.etype|0xd28b|Arista Vendor Specific Protocol
+*|V|sll.etype|0xaefe|eCPRI
+*|V|sll.etype|0xb4e3|CableLabs Layer-3 Protocol
+*|V|sll.etype|0xe555|EXos internal Extra Header
+4.4,4.6|V|sll.etype|0xfbae|Allied Telesis Autonomous Management Framework
+4.4,4.6|V|sll.etype|0xfbac|Allied Telesis Resiliency Link
+*|V|sll.etype|0xfff2|Cisco ACI ARP gleaning
+*|V|sll.etype|0xf1c1|802.1CB Frame Replication and Elimination for Reliability

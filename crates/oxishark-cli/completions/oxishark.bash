@@ -23,7 +23,7 @@ _oxishark() {
         -u) choices='s hms' ;;
         -t) choices='e r d dd u ud udoy' ;;
         --hexdump) choices='frames all ascii delimit noascii time' ;;
-        -G) choices='fields protocols ftypes dissector-tables decodes defaultprefs' ;;
+        -G) choices='fields protocols ftypes dissector-tables decodes defaultprefs values' ;;
         -T) choices='fields json jsonraw ek' ;;
         -E) choices='header=y header=n quote=d quote=s quote=n occurrence=f occurrence=l occurrence=a bom=y bom=n separator= aggregator=' ;;
         -z) choices='conv,eth conv,ip conv,ipv6 conv,tcp conv,udp endpoints,eth endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp io,stat,0 io,stat,1 plen,tree' ;;
