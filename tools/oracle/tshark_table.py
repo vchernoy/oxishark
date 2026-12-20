@@ -22,7 +22,7 @@ def run(pcap, protocols=None, extra_opts=None):
     cmd = [
         "tshark",
         "-r",
-        pcap,
+        "-",  # read the capture from stdin, see below
         "-T",
         "fields",
         "-E",
@@ -39,7 +39,11 @@ def run(pcap, protocols=None, extra_opts=None):
     cmd += TSHARK_OPTS_STAGE0 if extra_opts is None else extra_opts
     for c in cols:
         cmd += ["-e", c]
-    r = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    # The capture goes in through stdin on purpose: Ubuntu ships an AppArmor profile for tshark
+    # that denies reading files outside a few locations ("You don't have permission to read the
+    # file"), which breaks any checkout path. A pipe is not subject to it.
+    with open(pcap, "rb") as capture:
+        r = subprocess.run(cmd, stdin=capture, capture_output=True, text=True, check=False)
     if r.returncode != 0:
         sys.exit(f"tshark failed ({r.returncode}):\n{r.stderr}")
     lines = r.stdout.splitlines()

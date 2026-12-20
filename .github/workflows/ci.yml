@@ -75,18 +75,4 @@ jobs:
         run: |
           python3 tools/corpus/gen_random.py corpus/generated 1
           python3 tools/corpus/gen_random.py corpus/generated 2
-      - name: DEBUG tshark file access (temporary)
-        continue-on-error: true
-        run: |
-          id; pwd
-          namei -l corpus/loopback/http_small.pcapng
-          ls -l corpus/loopback | head
-          for f in corpus/synthetic/dns_basic.pcap corpus/loopback/http_small.pcapng corpus/generated/random_seed1.pcap; do
-            echo "== $f"; wc -c < "$f"; tshark -r "$f" 2>&1 | head -3
-          done
-          cp corpus/loopback/http_small.pcapng /tmp/x.pcapng
-          echo "== copy in /tmp"; tshark -r /tmp/x.pcapng 2>&1 | head -3
-          echo "== with sudo"; sudo tshark -r corpus/loopback/http_small.pcapng 2>&1 | head -2
-          echo "== apparmor"; sudo aa-status 2>&1 | head -15 || true
-          sudo dmesg 2>&1 | grep -i -E "apparmor|denied" | tail -5 || true
       - run: make oracle
