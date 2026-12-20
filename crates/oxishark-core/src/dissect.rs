@@ -346,6 +346,7 @@ pub fn dissect_into(frame: &Frame<'_>, compat: Compat, fields: &mut Fields, coll
     next.0.clear();
     next.5.ip.clear();
     next.5.udp.clear();
+    next.5.eth.clear();
     next.5.disabled = !collect_stats;
     *fields = next;
     fill(frame, fields);
@@ -402,8 +403,10 @@ fn ethernet(d: &[u8], rem: usize, f: &mut Fields) {
     let (Some(dst), Some(src), Some(t)) = (slice(d, 0, 6), slice(d, 6, 6), be16(d, 12)) else {
         return;
     };
-    if let Some(pair) = Addr::new(src).zip(Addr::new(dst)) {
-        f.5.eth.push(pair);
+    if !f.5.disabled {
+        if let Some(pair) = Addr::new(src).zip(Addr::new(dst)) {
+            f.5.eth.push(pair);
+        }
     }
     f.set("eth.dst", mac(dst));
     f.set("eth.src", mac(src));
@@ -1566,5 +1569,24 @@ mod reuse_tests {
         assert_eq!(fields.0, dissect_as(&empty, Compat::V42).0);
         assert_eq!(fields.0.capacity(), capacity);
         assert!(fields.5.ip.is_empty() && fields.5.udp.is_empty());
+    }
+
+    #[test]
+    fn reuse_clears_the_ethernet_tap() {
+        let mut data = [0u8; 14];
+        data[13] = 0x01;
+        let frame = Frame {
+            number: 1,
+            ts_sec: 0,
+            ts_nsec: 0,
+            linktype: 1,
+            orig_len: 14,
+            data: &data,
+        };
+        let mut fields = Fields::default();
+        for enabled in [true, true, false, true] {
+            dissect_into(&frame, Compat::V46, &mut fields, enabled);
+            assert_eq!(fields.5.eth.len(), usize::from(enabled));
+        }
     }
 }
