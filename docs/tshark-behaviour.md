@@ -917,6 +917,14 @@ byte of each row. On 4.6.10 the selection covers 8 of 678 tables and
 These are reference registrations. They do not imply complete dissection
 or configurable dispatch in OxiShark.
 
+### Endpoint aliases (#123)
+
+Running `-n -r corpus/synthetic/dns_basic.pcap -T fields -e eth.addr -e ip.addr -e udp.port`
+shows destination then source for Ethernet and source then destination for
+IPv4 and UDP. The first packet has `10.0.0.5,10.0.0.1` and `53124,53`.
+The flags comparison includes IPv6 and TCP pairs and captures with
+more than one header of the same protocol.
+
 ### UDP Decode As (#48)
 
 With `-d udp.port==60000,dns`, TShark selects ordinary DNS for both directions

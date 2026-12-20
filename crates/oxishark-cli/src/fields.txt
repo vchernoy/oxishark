@@ -16,6 +16,7 @@
 *|F|Destination|eth.dst|FT_ETHER|eth||0x0|Destination Hardware Address
 *|F|Source|eth.src|FT_ETHER|eth||0x0|Source Hardware Address
 *|F|Type|eth.type|FT_UINT16|eth|BASE_HEX|0x0|
+*|F|Address|eth.addr|FT_ETHER|eth||0x0|Source or Destination Hardware Address
 *|P|Frame|frame
 4.0|F|Epoch Time|frame.time_epoch|FT_RELATIVE_TIME|frame||0x0|Epoch time when this frame was captured
 4.2,4.4,4.6|F|Epoch Arrival Time|frame.time_epoch|FT_ABSOLUTE_TIME|frame||0x0|Absolute time when this frame was captured, in Epoch time (also known as Unix time)
@@ -53,6 +54,7 @@
 *|F|Identification|ip.id|FT_UINT16|ip|BASE_HEX_DEC|0x0|
 *|F|Destination Address|ip.dst|FT_IPv4|ip||0x0|
 *|F|Source Address|ip.src|FT_IPv4|ip||0x0|
+*|F|Source or Destination Address|ip.addr|FT_IPv4|ip||0x0|
 4.0,4.2|F|Flags|ip.flags|FT_UINT8|ip|BASE_HEX|0xe0|Flags (3 bits)
 4.4,4.6|F|Flags|ip.flags|FT_UINT8|ip|BASE_HEX|0xe0|
 4.0,4.2|F|Fragment Offset|ip.frag_offset|FT_UINT16|ip|BASE_DEC|0x1fff|Fragment offset (13 bits)
@@ -67,6 +69,7 @@
 *|F|Hop Limit|ipv6.hlim|FT_UINT8|ipv6|BASE_DEC|0x0|
 *|F|Source Address|ipv6.src|FT_IPv6|ipv6||0x0|Source IPv6 Address
 *|F|Destination Address|ipv6.dst|FT_IPv6|ipv6||0x0|Destination IPv6 Address
+*|F|Source or Destination Address|ipv6.addr|FT_IPv6|ipv6||0x0|
 *|P|Null/Loopback|null
 *|F|Type|null.type|FT_UINT16|null|BASE_HEX|0x0|
 *|F|Family|null.family|FT_UINT32|null|BASE_DEC|0x0|
@@ -90,6 +93,7 @@
 *|P|Transmission Control Protocol|tcp
 *|F|Source Port|tcp.srcport|FT_UINT16|tcp|BASE_PT_TCP|0x0|
 *|F|Destination Port|tcp.dstport|FT_UINT16|tcp|BASE_PT_TCP|0x0|
+*|F|Source or Destination Port|tcp.port|FT_UINT16|tcp|BASE_PT_TCP|0x0|
 *|F|Stream index|tcp.stream|FT_UINT32|tcp|BASE_DEC|0x0|
 *|F|Sequence Number|tcp.seq|FT_UINT32|tcp|BASE_DEC|0x0|
 *|F|Sequence Number (raw)|tcp.seq_raw|FT_UINT32|tcp|BASE_DEC|0x0|This shows the raw value of the sequence number
@@ -141,5 +145,6 @@
 *|P|User Datagram Protocol|udp
 *|F|Source Port|udp.srcport|FT_UINT16|udp|BASE_PT_UDP|0x0|
 *|F|Destination Port|udp.dstport|FT_UINT16|udp|BASE_PT_UDP|0x0|
+*|F|Source or Destination Port|udp.port|FT_UINT16|udp|BASE_PT_UDP|0x0|
 *|F|Length|udp.length|FT_UINT16|udp|BASE_DEC|0x0|Length in octets including this header and the data
 *|F|Checksum|udp.checksum|FT_UINT16|udp|BASE_HEX|0x0|Details at: https://www.wireshark.org/docs/wsug_html_chunked/ChAdvChecksums.html

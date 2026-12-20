@@ -69,6 +69,7 @@ def fields(names):
 # Cases where the output must match byte for byte (on any tshark 4.x version).
 CASES = [
     fields(["frame.number"]),
+    fields(["eth.addr", "ip.addr", "ipv6.addr", "tcp.port", "udp.port"]),
     fields(F_BASIC),
     fields(F_WIDE),
     fields(F_WIDE[::-1]),

@@ -129,10 +129,41 @@ pub const COLUMNS: &[&str] = &[
     "http.content_length",
 ];
 
+/// Endpoint selectors available to -e in addition to the fixed TSV schema.
+pub const ENDPOINTS: &[(&str, &str, &str)] = &[
+    ("eth.addr", "eth.dst", "eth.src"),
+    ("ip.addr", "ip.src", "ip.dst"),
+    ("ipv6.addr", "ipv6.src", "ipv6.dst"),
+    ("tcp.port", "tcp.srcport", "tcp.dstport"),
+    ("udp.port", "udp.srcport", "udp.dstport"),
+];
+
+/// True if the selector needs both endpoint fields.
+#[must_use]
+pub fn is_endpoint(name: &str) -> bool {
+    ENDPOINTS.iter().any(|&(alias, _, _)| alias == name)
+}
+
+fn sources(name: &str) -> (&str, &str) {
+    ENDPOINTS
+        .iter()
+        .find(|&&(alias, _, _)| alias == name)
+        .map_or((name, name), |&(_, a, b)| (a, b))
+}
+
+/// Endpoint pairs retain the frame's dissection order, including quotes.
+pub fn output_values<'a>(fields: &'a Fields, name: &'a str) -> impl Iterator<Item = &'a str> {
+    let (a, b) = sources(name);
+    fields
+        .0
+        .iter()
+        .filter_map(move |(n, v)| (*n == a || *n == b).then_some(v.as_str()))
+}
+
 /// True if `name` is a field this analyzer can emit (the oracle's "supported" set).
 #[must_use]
 pub fn is_supported_field(name: &str) -> bool {
-    COLUMNS.contains(&name)
+    COLUMNS.contains(&name) || is_endpoint(name)
 }
 
 /// All values of field `name` in a dissected frame, in dissection order (empty if absent).
@@ -144,12 +175,7 @@ pub fn field_values(fr: &Frame<'_>, fields: &Fields, name: &str) -> Vec<String> 
     if name == "frame.number" {
         return vec![fr.number.to_string()];
     }
-    fields
-        .0
-        .iter()
-        .filter(|(n, _)| *n == name)
-        .map(|(_, v)| v.clone())
-        .collect()
+    output_values(fields, name).map(str::to_owned).collect()
 }
 
 /// The values of `name` inside its `layer`-th protocol instance (counting from 1), as `field#N`
@@ -181,6 +207,7 @@ pub fn field_layer_iter<'a>(
     name: &'a str,
     layer: usize,
 ) -> impl Iterator<Item = &'a str> {
+    let (a, b) = sources(name);
     let proto = name.split('.').next().unwrap_or(name);
     let mut count = 0;
     let mut prev: Option<&str> = None;
@@ -211,14 +238,14 @@ pub fn field_layer_iter<'a>(
                     v4 += 1;
                 }
                 let current = if proto == "ipv6" { v6 } else { v4 };
-                return (current == layer && *n == name).then_some(v.as_str());
+                return (current == layer && (*n == a || *n == b)).then_some(v.as_str());
             }
             let p = n.split('.').next().unwrap_or(n);
             if p == proto && prev != Some(proto) {
                 count += 1;
             }
             prev = Some(p);
-            (count == layer && *n == name).then_some(v.as_str())
+            (count == layer && (*n == a || *n == b)).then_some(v.as_str())
         })
         .chain(generated)
 }
