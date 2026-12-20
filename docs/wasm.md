@@ -147,10 +147,24 @@ each complete frame depends on the storage mode, which the page shows under the 
 | | `opfs` (preferred) | `memory` (fallback) |
 |---|---|---|
 | Wasm API | `Session.spooled()` | `Session.streaming()` |
-| frame bytes | spooled to a file in the Origin Private File System | copied once into 64 MiB arena segments in Wasm memory |
+| frame bytes | spooled to a file in the Origin Private File System | copied once into 1 MiB arena segments in Wasm memory |
 | Wasm memory | the index only: one 48-byte `Meta` per frame (number, timestamp, original length, link type, offset, length, conversation note), plus 96 bytes of conversation fields for each TCP frame | the index plus the bytes of all frames |
 | scan / rows | the worker reads the bytes back from OPFS and hands them to Wasm, which dissects them again | dissect straight from the arena |
 | limit | storage quota, and 8 388 608 frames (`MAX_FRAMES`) | 3 GiB (`MAX_BYTES`, Wasm linear memory is 4 GiB) |
+
+**Single-buffer imports.** Calling `new Session(bytes)` copies the input into Wasm.
+The parser consumes 64 KiB chunks so its input buffer need only hold a chunk and
+any incomplete record. The in-memory store grows in 1 MiB segments, with a
+dedicated segment for larger frames. This reduces space lost to vector growth.
+Linear memory includes the input, parser buffers, stored bytes, index and allocator
+slack. It stays at its high-water mark after temporary buffers are freed.
+
+With `python3 tools/bench/gen.py bench-data/gen_20000.pcap 20000` (8,513,808
+bytes), three fresh Node processes per build measured 40 MiB before and 28.75 MiB
+after this change immediately after construction. The index remained 4,521,984
+bytes. This measures the Wasm memory buffer, not the process RSS. Opening times
+varied under load. The summary now uses the binary addresses of the innermost IP
+header when available and verifies the resulting fields against their original text.
 
 **Spooling.** After each `push` the worker calls `Session.take_spool()` (for each frame parsed by that push a
 24-byte record header, then its captured bytes; no pcap headers) and writes them to the spool file through a

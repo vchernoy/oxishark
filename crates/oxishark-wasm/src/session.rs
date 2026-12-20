@@ -1,7 +1,7 @@
 //! A parsed capture held in Wasm memory, queried by the page in small steps.
 //!
 //! The capture is pushed in chunks ([`Session::streaming`], [`Session::push`], [`Session::finish`])
-//! and only the captured bytes of each frame are kept, in segments of 64 MiB (no giant
+//! and only the captured bytes of each frame are kept, in segments of 1 MiB (no giant
 //! reallocation, no copy of the file). In the spooled mode ([`Session::spooled`]) even those are
 //! not kept: the page takes the captured bytes after each push ([`Session::take_spool`]), stores
 //! them outside the Wasm heap (OPFS) and hands them back for the frames it wants to scan or draw,
@@ -19,7 +19,7 @@ use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
 
 /// Segment size of the frame arena; a larger frame gets a segment of its own.
-const SEGMENT: usize = if cfg!(test) { 200 } else { 64 * 1024 * 1024 };
+const SEGMENT: usize = if cfg!(test) { 200 } else { 1024 * 1024 };
 
 /// A byte offset or count as a JS number: exact below 2^53, far above any file the page can hold.
 #[allow(clippy::cast_precision_loss)]
@@ -404,7 +404,11 @@ impl Session {
     /// Parses `bytes`; the error is the reader's message.
     fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         let mut s = Self::empty();
-        s.push_chunk(bytes)?;
+        // Wasm already holds the input slice. Bound the additional parser
+        // buffer instead of feeding it another full capture-sized copy.
+        for chunk in bytes.chunks(64 * 1024) {
+            s.push_chunk(chunk)?;
+        }
         s.finish_input()?;
         Ok(s)
     }
