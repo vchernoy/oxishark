@@ -235,6 +235,10 @@ pub struct TcpSeg {
     pub(crate) app: bool,
     /// The payload looks like HTTP to tshark (a port it owns, or its heuristic).
     pub(crate) http_candidate: bool,
+    /// The port is one DNS owns over TCP (53, 5353), so the payload is read as length-prefixed
+    /// messages; `mdns` for 5353.
+    pub(crate) dns: bool,
+    pub(crate) mdns: bool,
     /// The HTTP in the payload handed the conversation to another protocol (HTTP/2 or an
     /// upgrade the HTTP dissector does not follow).
     pub(crate) http_switch: bool,
@@ -286,6 +290,17 @@ struct Unacked {
     resent: bool,
 }
 
+/// What a direction of a DNS over TCP conversation carries over from one segment to the next.
+#[derive(Debug, Default, Clone)]
+struct DnsTcp {
+    /// Without reassembly: bytes of a message begun in an earlier segment, still to come.
+    need: usize,
+    /// With reassembly: the bytes of an unfinished message (or a lone byte that starts a length),
+    /// the frames they came in.
+    buf: Vec<u8>,
+    frames: Vec<u32>,
+}
+
 /// One direction of a conversation.
 #[derive(Debug, Clone)]
 struct Dir {
@@ -316,6 +331,8 @@ struct Dir {
     prev_push: bool,
     /// The HTTP message being reassembled in this direction.
     reasm: Option<Box<crate::reasm::Pending>>,
+    /// DNS over TCP in this direction (see [`DnsTcp`]).
+    dns: Option<Box<DnsTcp>>,
 }
 
 impl Dir {
@@ -343,6 +360,7 @@ impl Dir {
             since_push: 0,
             prev_push: false,
             reasm: None,
+            dns: None,
         }
     }
 }
@@ -485,6 +503,9 @@ struct ReasmNote {
     tcp: Vec<(&'static str, String)>,
     /// The HTTP fields of the finished messages.
     http: Vec<(&'static str, String)>,
+    /// A DNS over TCP segment that takes part in a message of other segments: the DNS fields of
+    /// the plain dissection are replaced by these.
+    dns: Option<Vec<(&'static str, String)>>,
 }
 
 /// The part of [`Ta`] that is shown.
@@ -535,6 +556,12 @@ impl Annotation {
         let at = f.segment().map_or(f.0.len(), |s| s.at).min(f.0.len());
         if self.drop_payload {
             f.0.truncate(at);
+        } else if self.reasm.as_ref().is_some_and(|r| r.dns.is_some()) {
+            let mut i = 0;
+            f.0.retain(|(name, _)| {
+                i += 1;
+                i <= at || !name.starts_with("dns.")
+            });
         } else if self.strip_http {
             let mut i = 0;
             f.0.retain(|(name, _)| {
@@ -548,6 +575,9 @@ impl Annotation {
         }
         if !self.drop_payload {
             f.0.extend(self.bound_http.iter().cloned());
+            if let Some(dns) = self.reasm.as_ref().and_then(|r| r.dns.as_ref()) {
+                f.0.extend(dns.iter().cloned());
+            }
         }
     }
 
@@ -877,6 +907,7 @@ impl Flows {
         conv.last_frame = frame;
         let mut ann = conv.segment(seg, dir, frame, ts, prefs, ta, fresh);
         conv.http(seg, dir, (frame, payload), prefs.desegment, &mut ann);
+        conv.dns(seg, dir, (frame, payload), prefs, &mut ann);
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let after_reasm = conv.reasm_size();
         self.segments = (self.segments + after).saturating_sub(before);
@@ -931,6 +962,7 @@ impl Conv {
                     ann.reasm = Some(Box::new(ReasmNote {
                         tcp: o.tcp,
                         http: o.http,
+                        dns: None,
                     }));
                 }
             }
@@ -946,6 +978,83 @@ impl Conv {
             }
             self.http_bound |= seg.http_candidate;
         }
+    }
+
+    /// DNS over TCP. Without reassembly a message whose length runs past the end of a segment
+    /// takes the start of the next segments of the same direction as its rest (only with
+    /// `tcp.analyze_sequence_numbers`). With reassembly the
+    /// segments are held until the message is complete, and the frame that completes it shows it.
+    fn dns(
+        &mut self,
+        seg: &TcpSeg,
+        dir: usize,
+        (frame, payload): (u32, Option<&[u8]>),
+        prefs: Prefs,
+        ann: &mut Annotation,
+    ) {
+        let Some(payload) = payload.filter(|p| seg.dns && !ann.drop_payload && !p.is_empty())
+        else {
+            return;
+        };
+        let (fwd, _) = self.pair(dir);
+        let st = fwd.dns.get_or_insert_with(Box::default);
+        let mut scratch = crate::dissect::Fields::scratch(seg.compat);
+        let mut note = ReasmNote::default();
+        if !prefs.desegment {
+            if !prefs.analyze {
+                return; // tshark carries the message over only with the sequence analysis on
+            }
+            let skip = st.need;
+            st.need = crate::dns::dissect_tcp(payload, skip, seg.mdns, &mut scratch);
+            if skip > 0 {
+                note.dns = Some(scratch.0);
+                ann.reasm = Some(Box::new(note));
+            }
+            return;
+        }
+        let had = !st.buf.is_empty();
+        let known = st.buf.len() >= 2;
+        let mut data = std::mem::take(&mut st.buf);
+        data.extend_from_slice(payload);
+        let mut frames = std::mem::take(&mut st.frames);
+        frames.push(frame);
+        // `length`: the length of the reassembled data; `tail`: where the rest, which starts a new
+        // unfinished message, begins.
+        let done = if !had {
+            Some((
+                None,
+                crate::dns::dissect_pdus(&data, seg.mdns, &mut scratch),
+            ))
+        } else if known {
+            crate::dns::dissect_completed(&data, seg.mdns, &mut scratch).map(|(n, t)| (Some(n), t))
+        } else {
+            Some(crate::dns::dissect_pdus(&data, seg.mdns, &mut scratch))
+                .filter(|&end| end > 0)
+                .map(|end| (Some(data.len()), end))
+        };
+        let Some((length, tail)) = done else {
+            // Still unfinished: the segment shows nothing of DNS.
+            st.buf = data;
+            st.frames = frames;
+            note.dns = Some(Vec::new());
+            ann.reasm = Some(Box::new(note));
+            return;
+        };
+        if let Some(length) = length {
+            note.tcp = vec![
+                ("tcp.reassembled.length", length.to_string()),
+                ("tcp.segment.count", frames.len().to_string()),
+            ];
+            note.tcp
+                .extend(frames.iter().map(|n| ("tcp.segment", n.to_string())));
+            note.tcp.push(("tcp.segments", "1".to_string()));
+        }
+        if tail < data.len() {
+            st.buf = data.split_off(tail);
+            st.frames = vec![frame];
+        }
+        note.dns = Some(scratch.0);
+        ann.reasm = Some(Box::new(note));
     }
 
     fn new(stream: u32, compat: Compat) -> Self {
