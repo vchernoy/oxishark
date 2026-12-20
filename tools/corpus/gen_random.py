@@ -137,3 +137,9 @@ for i in range(1500):
     pkts.append(p)
 wrpcap(os.path.join(OUT, f"random_seed{SEED}.pcap"), pkts)
 print("ok", len(pkts))
+
+# ICMP/ICMPv6 errors that quote a packet (own seeded RNG: the frames above stay unchanged).
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gen_nested  # noqa: E402
+
+gen_nested.generate(OUT, SEED)

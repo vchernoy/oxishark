@@ -93,7 +93,7 @@ pub fn to_tsv(frames: &[Frame]) -> String {
                 if *c == "frame.number" {
                     fr.number.to_string()
                 } else {
-                    fields.get(c).unwrap_or("").to_string()
+                    fields.get_all(c).collect::<Vec<_>>().join("|")
                 }
             })
             .collect();
