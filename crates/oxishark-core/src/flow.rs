@@ -17,7 +17,7 @@
 //! where the result can differ from tshark, which keeps everything.
 
 // Sequence numbers wrap and are compared as signed differences, time differences are taken in
-// signed nanoseconds, and the analysis state mirrors tshark's flag-per-fact structures.
+// signed nanoseconds, and the analysis state is a set of per-direction facts.
 #![allow(
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
@@ -69,7 +69,7 @@ const FIN: u16 = 0x001;
 const RST: u16 = 0x004;
 const PSH: u16 = 0x008;
 
-/// The most unacknowledged segments remembered per direction (tshark's own bound).
+/// The most unacknowledged segments remembered per direction (the bound tshark shows).
 const MAX_UNACKED: usize = 10_000;
 
 /// Sequence numbers wrap: comparisons are modulo 2^32.
@@ -408,7 +408,7 @@ impl Hasher for Fx {
     }
 }
 
-/// What the sequence analysis found for one segment (tshark's "acked" structure).
+/// What the sequence analysis found for one segment.
 #[derive(Debug, Clone, Copy, Default)]
 struct Ta {
     flags: u16,
@@ -1048,53 +1048,14 @@ impl Conv {
         fresh: bool,
         seglen: Option<u32>,
     ) {
-        let flags = s.flags;
-        let mut comp = if fresh { 0 } else { self.completeness };
-        let data = seglen.unwrap_or(0) > 0;
-        if fresh && flags & (SYN | ACK) == SYN {
-            comp |= COMPLETE_SYN;
-            if data {
-                comp |= COMPLETE_DATA;
-            }
-        }
-        if flags & (SYN | ACK) == SYN | ACK {
-            comp |= COMPLETE_SYNACK;
-        }
-        if flags & (SYN | ACK) == ACK {
-            comp |= if data { COMPLETE_DATA } else { COMPLETE_ACK };
-        }
-        if flags & (FIN | ACK) == FIN | ACK {
-            comp |= COMPLETE_FIN;
-        }
-        if flags & RST != 0 {
-            comp |= COMPLETE_RST;
-        }
-        self.completeness = comp;
-        if flags & SYN != 0 {
-            if flags & ACK == 0 {
-                self.ts_mru_syn = ts;
-            }
-            let (fwd, _) = self.pair(dir);
-            fwd.is_first_ack = true;
-        }
-        if prefs.analyze && flags & (SYN | ACK) == ACK {
-            if self.ts_mru_syn != 0 && self.ts_first_rtt == 0 {
-                self.ts_first_rtt = ts - self.ts_mru_syn;
-            }
-            let (fwd, _) = self.pair(dir);
-            fwd.is_first_ack = false;
-        }
+        let _ = (s, dir, ts, prefs, fresh, seglen);
+        todo!("reimplement")
     }
 
     /// Window scaling is used only if both ends offered it.
     fn verify_window_scaling(&mut self, is_synack: bool, dir: usize) {
-        let (fwd, rev) = self.pair(dir);
-        if fwd.win_scale == -1 {
-            fwd.win_scale = -2;
-            rev.win_scale = -2;
-        } else if is_synack && rev.win_scale == -2 {
-            fwd.win_scale = -2;
-        }
+        let _ = (is_synack, dir);
+        todo!("reimplement")
     }
 
     /// The sequence analysis of one segment; the findings go into `ta`.
@@ -1108,374 +1069,8 @@ impl Conv {
         seglen: u32,
         ta: &mut Option<Ta>,
     ) {
-        let first_rtt = self.ts_first_rtt;
-        let v42 = s.compat == Compat::V42;
-        let (fwd, rev) = self.pair(dir);
-        let (seq, ack, flags, window) = (s.seq, s.ack, s.flags, u32::from(s.window));
-        let synfinrst = flags & (SYN | FIN | RST);
-        if flags & ACK != 0 {
-            rev.valid_bif = true;
-        }
-        macro_rules! ta {
-            () => {
-                ta.get_or_insert_with(Ta::default)
-            };
-        }
-        let mut skip_to_finished = false;
-        // Zero window probe: one byte at the next expected number, into a zero window.
-        if seglen == 1 && seq == fwd.nextseq && rev.window == 0 {
-            ta!().flags |= flag::ZERO_WINDOW_PROBE;
-            skip_to_finished = true;
-        }
-        if !skip_to_finished {
-            if window == 0 && flags & (RST | FIN | SYN) == 0 {
-                ta!().flags |= flag::ZERO_WINDOW;
-            }
-            // A hole before this segment.
-            if fwd.nextseq != 0 && gt(seq, fwd.nextseq) && flags & RST == 0 {
-                ta!().flags |= flag::LOST_PACKET;
-                fwd.valid_bif = false;
-            }
-            // Keep-alive: no data (or one byte) starting one below the next expected number.
-            if seglen <= 1 && seq == fwd.nextseq.wrapping_sub(1) && synfinrst == 0 {
-                ta!().flags |= flag::KEEP_ALIVE;
-            }
-            // Window update: a bare segment, same numbers as before, new window.
-            if seglen == 0
-                && window != 0
-                && window != fwd.window
-                && seq == fwd.nextseq
-                && ack == fwd.lastack
-                && synfinrst == 0
-            {
-                ta!().flags |= flag::WINDOW_UPDATE;
-            }
-            // Window full: the data ends exactly at the edge of the window the peer advertised.
-            if seglen > 0 && rev.win_scale != -1 && synfinrst == 0 {
-                let shift = if rev.is_first_ack || rev.win_scale == -2 {
-                    0
-                } else {
-                    rev.win_scale
-                };
-                let edge = rev
-                    .lastack
-                    .wrapping_add(rev.window.wrapping_shl(u32::from(shift.unsigned_abs())));
-                if seq.wrapping_add(seglen) == edge {
-                    ta!().flags |= flag::WINDOW_FULL;
-                }
-            }
-            // The ACK of a keep-alive.
-            if seglen == 0
-                && window != 0
-                && window == fwd.window
-                && seq == fwd.nextseq
-                && ack == fwd.lastack
-                && rev.last_flags & flag::KEEP_ALIVE != 0
-                && synfinrst == 0
-            {
-                ta!().flags |= flag::KEEP_ALIVE_ACK;
-                skip_to_finished = true;
-            }
-            // The ACK of a zero window probe (the probe's byte may or may not be taken).
-            if !skip_to_finished
-                && seglen == 0
-                && window == 0
-                && window == fwd.window
-                && seq == fwd.nextseq
-                && (ack == fwd.lastack || ack == fwd.lastack.wrapping_add(1))
-                && rev.last_flags & flag::ZERO_WINDOW_PROBE != 0
-                && synfinrst == 0
-            {
-                ta!().flags |= flag::ZERO_WINDOW_PROBE_ACK;
-                if ack == fwd.lastack.wrapping_add(1) {
-                    rev.nextseq = ack;
-                    rev.maxseq_to_be_acked = ack;
-                }
-                skip_to_finished = true;
-            }
-            // Duplicate ACK: a bare segment repeating the previous numbers and window.
-            if !skip_to_finished
-                && seglen == 0
-                && window != 0
-                && window == fwd.window
-                && seq == fwd.nextseq
-                && ack == fwd.lastack
-                && synfinrst == 0
-            {
-                fwd.dupacknum += 1;
-                let t = ta!();
-                t.flags |= flag::DUPLICATE_ACK;
-                t.dupack_num = fwd.dupacknum;
-                t.dupack_frame = fwd.lastnondupack;
-            }
-        }
-        // A changed ACK number ends a run of duplicates.
-        if ack != fwd.lastack {
-            fwd.lastnondupack = frame;
-            fwd.dupacknum = 0;
-        }
-        // An ACK beyond everything the other side was seen to send.
-        if rev.maxseq_to_be_acked != 0 && gt(ack, rev.maxseq_to_be_acked) && flags & ACK != 0 {
-            let reopening = ack == fwd.lastack.wrapping_add(1)
-                && seq == fwd.nextseq
-                && rev.last_flags & flag::ZERO_WINDOW_PROBE != 0;
-            if reopening {
-                // The probe's byte was taken: the window opens again.
-                rev.nextseq = ack;
-                rev.maxseq_to_be_acked = ack;
-                ta!().flags |= flag::WINDOW_UPDATE;
-            } else if v42 {
-                let mut inside_unacked = false;
-                let mut tail = ack;
-                for u in &rev.segs {
-                    if gt(ack, u.seq) && le(ack, u.nextseq) {
-                        inside_unacked = true;
-                    }
-                    if tail == u.seq {
-                        tail = u.nextseq;
-                    }
-                }
-                if inside_unacked {
-                    rev.maxseq_to_be_acked = if gt(tail, ack) { ack } else { tail };
-                } else {
-                    rev.maxseq_to_be_acked = tail;
-                    ta!().flags |= flag::ACK_LOST_PACKET;
-                }
-                ta!();
-            } else {
-                // 4.6 walks the unacknowledged segments (newest first) looking for the run of
-                // contiguous segments above the ACK, and moves the limit to its right edge.
-                let (mut left, mut right) = (0u32, 0u32);
-                for u in &rev.segs {
-                    if left == right {
-                        left = u.seq;
-                        right = u.nextseq;
-                    }
-                    if ge(u.seq, ack) {
-                        if u.nextseq != left {
-                            right = u.nextseq;
-                        }
-                        left = u.seq;
-                    }
-                }
-                rev.maxseq_to_be_acked = if ack == left && gt(right, ack) {
-                    right
-                } else {
-                    ack
-                };
-                ta!().flags |= flag::ACK_LOST_PACKET;
-            }
-        }
-        // Retransmission, fast retransmission, spurious retransmission or out-of-order.
-        if seglen > 0 || flags & (SYN | FIN) != 0 {
-            let mut seq_not_advanced = fwd.nextseq != 0 && lt(seq, fwd.nextseq);
-            let keepalive = ta.is_some_and(|t| t.flags & flag::KEEP_ALIVE != 0);
-            if !keepalive {
-                if seglen > 1 && fwd.nextseq.wrapping_sub(1) == seq {
-                    seq_not_advanced = false;
-                }
-                if seglen > 0 && rev.lastack != 0 && le(seq.wrapping_add(seglen), rev.lastack) {
-                    ta!().flags |= flag::SPURIOUS_RETRANSMISSION;
-                } else if !v42 {
-                    if seq_not_advanced {
-                        // 4.6 measures both tests from the last segment seen from the other side.
-                        let t = if ts > rev.lastack_time {
-                            (ts - rev.lastack_time) as u64
-                        } else {
-                            0
-                        };
-                        let next_end = seq.wrapping_add(seglen);
-                        let fast = t < 20_000_000
-                            && rev.dupacknum >= 2
-                            && (rev.lastack == seq
-                                || (!rev.sack.is_empty()
-                                    && !rev.sack.iter().any(|&(l, r)| seq >= l && next_end <= r)));
-                        if fast {
-                            ta!().flags |= flag::FAST_RETRANSMISSION;
-                        } else {
-                            let thres = if first_rtt == 0 {
-                                3_000_000
-                            } else {
-                                first_rtt as u64
-                            };
-                            let mut already_seen = false;
-                            for u in &mut fwd.segs {
-                                if ge(seq, u.seq) && le(next_end, u.nextseq) {
-                                    already_seen = true;
-                                    u.karn = true;
-                                    ta!();
-                                    break;
-                                }
-                            }
-                            let adv = u32::from(flags & (SYN | FIN) != 0);
-                            let ooo = t < thres
-                                && !already_seen
-                                && (fwd.nextseq != next_end.wrapping_add(adv)
-                                    || fwd.lastacklen == 0);
-                            if ooo {
-                                ta!().flags |= flag::OUT_OF_ORDER;
-                            } else {
-                                let rto = ts.wrapping_sub(fwd.nextseq_time);
-                                let rto_frame = fwd.nextseq_frame;
-                                let t = ta!();
-                                t.flags |= flag::RETRANSMISSION;
-                                t.rto = rto;
-                                t.rto_frame = rto_frame;
-                                for u in &fwd.segs {
-                                    if ge(u.seq, seq) {
-                                        t.rto = ts.wrapping_sub(u.ts);
-                                        t.rto_frame = u.frame;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    let since_ack = ts.wrapping_sub(rev.lastack_time) as u64;
-                    if seq_not_advanced
-                        && rev.dupacknum >= 2
-                        && rev.lastack == seq
-                        && since_ack < 20_000_000
-                    {
-                        ta!().flags |= flag::FAST_RETRANSMISSION;
-                    } else {
-                        let since_next = ts.wrapping_sub(fwd.nextseq_time) as u64;
-                        let thres = if first_rtt == 0 {
-                            3_000_000
-                        } else {
-                            first_rtt as u64
-                        };
-                        let already_seen = fwd
-                            .segs
-                            .iter()
-                            .any(|u| ge(seq, u.seq) && le(seq.wrapping_add(seglen), u.nextseq));
-                        let adv = u32::from(flags & (SYN | FIN) != 0);
-                        let ooo = seq_not_advanced
-                            && since_next < thres
-                            && !already_seen
-                            && (fwd.nextseq != seq.wrapping_add(seglen).wrapping_add(adv)
-                                || fwd.lastacklen == 0);
-                        if ooo {
-                            ta!().flags |= flag::OUT_OF_ORDER;
-                        } else if seq_not_advanced {
-                            let t = ta!();
-                            t.flags |= flag::RETRANSMISSION;
-                            t.rto = ts.wrapping_sub(fwd.nextseq_time);
-                            t.rto_frame = fwd.nextseq_frame;
-                            for u in &fwd.segs {
-                                if ge(u.seq, seq) {
-                                    t.rto = ts.wrapping_sub(u.ts);
-                                    t.rto_frame = u.frame;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // Remember this segment until it is acknowledged.
-        let mut nextseq = seq.wrapping_add(seglen);
-        if (seglen > 0 || flags & (SYN | FIN) != 0) && fwd.segs.len() < MAX_UNACKED {
-            if flags & (SYN | FIN) != 0 {
-                nextseq = nextseq.wrapping_add(1);
-            }
-            let karn = ta.is_some_and(|t| {
-                t.flags
-                    & (flag::RETRANSMISSION
-                        | flag::FAST_RETRANSMISSION
-                        | flag::SPURIOUS_RETRANSMISSION)
-                    != 0
-            });
-            fwd.segs.push_front(Unacked {
-                frame,
-                seq,
-                nextseq,
-                ts,
-                karn,
-            });
-        }
-        let adv = u32::from(flags & (SYN | FIN) != 0);
-        if fwd.nextseq == 0 || gt(nextseq, fwd.nextseq.wrapping_add(adv)) {
-            fwd.lastacklen = seglen as u8;
-        }
-        let probe = ta.is_some_and(|t| t.flags & flag::ZERO_WINDOW_PROBE != 0);
-        if (gt(nextseq, fwd.nextseq) || fwd.nextseq == 0) && !probe {
-            fwd.nextseq = nextseq;
-            fwd.nextseq_frame = frame;
-            fwd.nextseq_time = ts;
-        }
-        if (seq == fwd.maxseq_to_be_acked || fwd.maxseq_to_be_acked == 0) && !probe {
-            fwd.maxseq_to_be_acked = fwd.nextseq;
-        }
-        fwd.window = window;
-        fwd.lastack = ack;
-        fwd.lastack_time = ts;
-        fwd.last_flags = ta.map_or(0, |t| t.flags);
-        // Forget what this ACK acknowledges.
-        let mut i = 0usize;
-        while let Some(u) = rev.segs.get_mut(i) {
-            if ack == u.nextseq {
-                let t = ta!();
-                t.frame_acked = u.frame;
-                t.rtt = ts.wrapping_sub(u.ts);
-                if !v42 {
-                    t.partial = false;
-                    t.karn = u.karn;
-                }
-            } else if gt(ack, u.seq) && le(ack, u.nextseq) {
-                u.seq = ack;
-                if !v42 {
-                    // 4.6 notes a partial ACK in the analysis as well.
-                    let t = ta!();
-                    t.frame_acked = u.frame;
-                    t.rtt = ts.wrapping_sub(u.ts);
-                    t.partial = true;
-                    t.karn = u.karn;
-                }
-                continue;
-            } else if gt(u.nextseq, ack) {
-                i += 1;
-                continue;
-            }
-            rev.segs.remove(i);
-        }
-        // Bytes in flight after this segment, less what the peer's SACK blocks say arrived.
-        if seglen != 0 && !fwd.segs.is_empty() && fwd.valid_bif {
-            let base = fwd.base_seq;
-            let mut it = fwd.segs.iter();
-            let (mut first, mut last) = it.next().map_or((0, 0), |u| {
-                (u.seq.wrapping_sub(base), u.nextseq.wrapping_sub(base))
-            });
-            for u in it {
-                last = last.max(u.nextseq.wrapping_sub(base));
-                first = first.min(u.seq.wrapping_sub(base));
-            }
-            let mut in_flight = last.wrapping_sub(first);
-            for &(l, r) in &rev.sack {
-                in_flight = in_flight.wrapping_sub(r.wrapping_sub(l));
-            }
-            let t = ta!();
-            if in_flight > 0 && in_flight < 2_000_000_000 {
-                t.bytes_in_flight = if flags & (SYN | FIN) != 0 {
-                    in_flight - 1
-                } else {
-                    in_flight
-                };
-            }
-            let push = flags & PSH != 0;
-            if push && !fwd.push_set_last {
-                fwd.push_bytes_sent = fwd.push_bytes_sent.wrapping_add(seglen);
-                fwd.push_set_last = true;
-            } else if push {
-                fwd.push_bytes_sent = seglen;
-            } else if fwd.push_set_last {
-                fwd.push_bytes_sent = seglen;
-                fwd.push_set_last = false;
-            } else {
-                fwd.push_bytes_sent = fwd.push_bytes_sent.wrapping_add(seglen);
-            }
-            t.push_bytes_sent = fwd.push_bytes_sent;
-        }
+        let _ = (s, dir, frame, ts, seglen, ta);
+        todo!("reimplement")
     }
 }
 

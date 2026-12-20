@@ -4,8 +4,8 @@ use std::fmt::Write;
 
 use crate::dissect::{Compat, Fields, be16, byte, slice};
 
-/// Appends `text` to a name under construction the way tshark's `snprintf` calls do: a piece
-/// that does not fit switches all further output off.
+/// Appends `text` to a name under construction: a piece that does not fit in the remaining room
+/// switches all further output off (as tshark's output shows).
 fn put(out: &mut Vec<u8>, room: &mut usize, text: &[u8]) {
     if *room > 0 {
         if text.len() <= *room {
@@ -17,88 +17,11 @@ fn put(out: &mut Vec<u8>, room: &mut usize, text: &[u8]) {
     }
 }
 
-/// Reads a (possibly compressed) domain name at `start` the way tshark's `expand_dns_name` and
-/// `get_dns_name` do; returns its text and the offset just after the name in the record it was
-/// read from. `None` is a thrown exception (the dissection ends there).
+/// Reads a (possibly compressed) domain name at `start` as tshark prints it; returns its text and
+/// the offset just after the name in the record it was read from. `None` is a thrown exception (the dissection ends there).
 fn name(d: &[u8], start: usize) -> Option<(String, usize)> {
-    const MAX_NAME: usize = 255;
-    let mut out: Vec<u8> = Vec::new();
-    let mut room = MAX_NAME;
-    // Only label bytes and dots count towards the length tshark prints; the text of a bitstring
-    // label sits in the buffer but is not counted (so it is cut off, or the name looks empty).
-    let mut counted = 0usize;
-    let (mut pos, mut len, mut pointers) = (start, None::<i64>, 0u32);
-    let distance =
-        |from: usize, to: usize| i64::try_from(to).unwrap_or(0) - i64::try_from(from).unwrap_or(0);
-    let replaced: Option<&str> = loop {
-        let component = usize::from(byte(d, pos)?);
-        pos += 1;
-        if component == 0 {
-            break None;
-        }
-        match component & 0xc0 {
-            0 => {
-                if out.is_empty() {
-                    room = room.saturating_sub(1);
-                } else if room > 0 {
-                    out.push(b'.');
-                    counted += 1;
-                    room -= 1;
-                }
-                for &b in slice(d, pos, component)? {
-                    if room > 0 {
-                        out.push(b);
-                        counted += 1;
-                        room -= 1;
-                    }
-                }
-                pos += component;
-            }
-            0x40 if component & 0x3f == 1 => {
-                // Bitstring label (RFC 2673).
-                let bits = usize::from(byte(d, pos)?);
-                pos += 1;
-                let bytes = bits.saturating_sub(1) / 8 + 1;
-                put(&mut out, &mut room, b"\\[x");
-                for &b in slice(d, pos, bytes)? {
-                    put(&mut out, &mut room, format!("{b:02x}").as_bytes());
-                }
-                pos += bytes;
-                put(&mut out, &mut room, format!("/{bits}]").as_bytes());
-            }
-            0x40 => {
-                // The label length is unknown, so the name ends here (and what follows is garbage).
-                len = Some(distance(start, pos));
-                break Some("<Unknown extended label>");
-            }
-            0x80 => return None,
-            _ => {
-                let target = (component & 0x3f) << 8 | usize::from(byte(d, pos)?);
-                pos += 1;
-                pointers += 1;
-                let here = *len.get_or_insert(distance(start, pos));
-                if target == pos + 2 || pointers > 255 {
-                    len = Some(here);
-                    break Some("<Name contains a pointer that loops>");
-                }
-                pos = target;
-            }
-        }
-    };
-    let len = len.unwrap_or_else(|| distance(start, pos));
-    let text = match replaced {
-        Some(t) => t.to_string(),
-        None if room == 0 => "<Name too long>".to_string(),
-        None => render(out.get(..counted).unwrap_or(&out)),
-    };
-    // `get_dns_name`: an empty name of up to two bytes is the root; other short ones are errors.
-    if replaced.is_none() && out.is_empty() && room > 0 && len <= 2 {
-        return Some(("<Root>".to_string(), usize::try_from(len).ok()? + start));
-    }
-    if len < 2 || (len > 2 && counted == 0 && replaced.is_none()) {
-        return None;
-    }
-    Some((text, usize::try_from(len).ok()? + start))
+    let _ = (d, start);
+    todo!("reimplement")
 }
 
 /// Characters tshark shows as `\uXXXX` instead of themselves (`GLib`'s "not printable"): C1
@@ -246,7 +169,7 @@ fn opt_options_fit(d: &[u8], at: usize, rdlen: usize) -> bool {
     true
 }
 
-/// tshark's DNS heuristic for datagrams on ports nobody owns (`dissect_dns_heur`).
+/// tshark's DNS heuristic for datagrams on ports nobody owns.
 pub(crate) fn heuristic(d: &[u8], reported: usize) -> bool {
     let (Some(flags), Some(qd), Some(an), Some(ns), Some(ar)) =
         (be16(d, 2), be16(d, 4), be16(d, 6), be16(d, 8), be16(d, 10))
