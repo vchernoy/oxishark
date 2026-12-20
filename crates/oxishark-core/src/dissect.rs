@@ -7,6 +7,9 @@
 
 use crate::capture::Frame;
 
+/// TCP ports tshark hands to its HTTP dissector; elsewhere it guesses, see `http::heuristic`.
+const HTTP_TCP_PORTS: [u16; 10] = [80, 3128, 3132, 5985, 8080, 8088, 11371, 1900, 2869, 2710];
+
 /// Whether a packet sits inside an ICMP error, and in which IP version.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Quote {
@@ -435,6 +438,10 @@ fn udp(d: &[u8], f: &mut Fields) {
         return;
     };
     if let Some(payload) = d.get(8..) {
+        let cut = be16(d, 4).is_some_and(|l| usize::from(l).saturating_sub(8) > payload.len());
+        if [src, dst].contains(&1900) {
+            crate::http::dissect(payload, true, cut, f); // SSDP is HTTP over UDP
+        }
         if [src, dst].iter().any(|p| matches!(p, 53 | 5353 | 5355)) {
             crate::dns::dissect(payload, [src, dst].contains(&5353), f);
         }
@@ -520,7 +527,19 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
             }
         }
     }
-    if let (Some(src), Some(dst), Some(payload)) = (be16(d, 0), be16(d, 2), d.get(hl..)) {
+    // A segment with RST set is not handed to the application protocols.
+    let reset = byte(d, 13).is_some_and(|b| b & 0x04 != 0);
+    if let (Some(src), Some(dst), Some(payload), false) =
+        (be16(d, 0), be16(d, 2), d.get(hl..), reset)
+    {
+        if [src, dst].iter().any(|p| HTTP_TCP_PORTS.contains(p))
+            || crate::http::heuristic(src, dst, payload)
+        {
+            let cut = reported
+                .and_then(|r| r.checked_sub(hl))
+                .is_some_and(|r| r > payload.len());
+            crate::http::dissect(payload, false, cut, f);
+        }
         if [src, dst].iter().any(|p| matches!(p, 53 | 5353)) {
             crate::dns::dissect_tcp(payload, [src, dst].contains(&5353), f);
         }

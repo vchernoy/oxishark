@@ -94,7 +94,7 @@ fn render(raw: &[u8]) -> String {
     out
 }
 
-fn push_char(c: char, out: &mut String) {
+pub(crate) fn push_char(c: char, out: &mut String) {
     match c {
         '\x07' => out.push_str("\\a"),
         '\x08' => out.push_str("\\b"),

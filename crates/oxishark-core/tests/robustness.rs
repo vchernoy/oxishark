@@ -117,6 +117,48 @@ fn sample_dns() -> Vec<u8> {
     p
 }
 
+/// Ethernet + IPv4 + TCP (port 80) carrying `payload`.
+fn sample_http(payload: &[u8]) -> Vec<u8> {
+    let mut p = vec![
+        0xaa, 0xbb, 0xcc, 0, 0, 2, 0xaa, 0xbb, 0xcc, 0, 0, 1, 0x08, 0x00,
+    ];
+    let total = 20 + 20 + payload.len();
+    p.extend([
+        0x45,
+        0,
+        0,
+        total as u8,
+        0,
+        1,
+        0,
+        0,
+        64,
+        6,
+        0,
+        0,
+        10,
+        0,
+        0,
+        1,
+        10,
+        0,
+        0,
+        2,
+    ]);
+    p.extend([
+        0xc3, 0x50, 0, 80, 0, 0, 0, 1, 0, 0, 0, 1, 0x50, 0x18, 0x20, 0, 0, 0, 0, 0,
+    ]);
+    p.extend(payload);
+    p
+}
+
+fn http_request() -> Vec<u8> {
+    sample_http(
+        b"POST /a HTTP/1.1\r\nHost: x.test\r\nContent-Length: 3\r\n\r\nabcGET /b HTTP/1.0\r\n\r\n\
+          HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\nNOTIFY * HTTP/1.1\n\n",
+    )
+}
+
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -135,6 +177,7 @@ fn every_prefix_of_known_packets_is_safe() {
         sample_icmp_error(),
         sample_icmpv6_error(),
         sample_dns(),
+        http_request(),
     ] {
         for n in 0..=base.len() {
             let _ = dissect(&frame(base[..n].to_vec(), base.len() as u32));
@@ -152,6 +195,7 @@ fn random_mutations_are_safe() {
         sample_icmp_error(),
         sample_icmpv6_error(),
         sample_dns(),
+        http_request(),
     ] {
         for _ in 0..200_000 {
             let mut d = base.clone();
@@ -274,4 +318,40 @@ fn dns_names_questions_and_addresses() {
     assert_eq!(f.get("dns.qry.name"), Some("example.com"));
     assert_eq!(f.get("dns.qry.type"), Some("1"));
     assert_eq!(f.get("dns.a"), Some("93.184.216.34"));
+}
+
+#[test]
+fn http_messages_in_one_segment() {
+    let data = http_request();
+    let f = dissect(&frame(data.clone(), data.len() as u32));
+    assert_eq!(
+        f.get_all("http.request.method").collect::<Vec<_>>(),
+        ["POST", "GET", "NOTIFY"]
+    );
+    assert_eq!(
+        f.get_all("http.request.uri").collect::<Vec<_>>(),
+        ["/a", "/b", "*"]
+    );
+    assert_eq!(f.get("http.host"), Some("x.test"));
+    assert_eq!(f.get("http.content_length"), Some("3"));
+    assert_eq!(f.get("http.response.code"), Some("200"));
+}
+
+#[test]
+fn http_is_guessed_on_free_ports_but_not_on_claimed_ones() {
+    let mut data = http_request();
+    data[34 + 2] = 0x23; // destination port 0x2350: not an HTTP port, nobody else owns it either
+    data[34 + 3] = 0x50;
+    let f = dissect(&frame(data.clone(), data.len() as u32));
+    assert_eq!(f.get("http.request.method"), Some("POST"));
+    data[34 + 2] = 0;
+    data[34 + 3] = 22; // SSH
+    let f = dissect(&frame(data.clone(), data.len() as u32));
+    assert_eq!(f.get("http.request.method"), None);
+    let mut text = http_request();
+    text[54] = b'X'; // no longer starts with a method
+    text[34 + 3] = 0x50;
+    text[34 + 2] = 0x23;
+    let f = dissect(&frame(text.clone(), text.len() as u32));
+    assert_eq!(f.get("http.request.method"), None);
 }

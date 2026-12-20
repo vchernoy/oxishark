@@ -147,3 +147,7 @@ gen_nested.generate(OUT, SEED)
 import gen_dns  # noqa: E402
 
 gen_dns.generate(OUT, SEED)
+
+import gen_http  # noqa: E402
+
+gen_http.generate(OUT, SEED)

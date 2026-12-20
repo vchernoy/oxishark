@@ -39,7 +39,7 @@ oracle:
 	@# Flags (-r -T fields -e -E -c -n -q): same arguments to tshark and oxishark, stdout byte for byte.
 	python3 tools/oracle/run_all.py flags synthetic --min 100
 	python3 tools/oracle/run_all.py flags loopback --min 100
-	@# generated (random + nested ICMP errors + DNS): 99.98% on tshark 4.2.2, 99.95% on 4.6.10 (CI has
+	@# generated (random + nested ICMP errors + DNS + HTTP): 99.99% on tshark 4.2.2, 99.94% on 4.6.10 (CI has
 	@# 4.6.x): the versions differ on TCP cut at 14-15 bytes, errors quoted inside errors, and a few
 	@# DNS records with bad lengths.
 	@# Threshold is the floor across both versions.

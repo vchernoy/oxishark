@@ -62,6 +62,12 @@ pub const COLUMNS: &[&str] = &[
     "dns.qry.name",
     "dns.qry.type",
     "dns.a",
+    "http.request.method",
+    "http.request.uri",
+    "http.request.version",
+    "http.response.code",
+    "http.host",
+    "http.content_length",
 ];
 
 /// True if `name` is a field this analyzer can emit (the oracle's "supported" set).
