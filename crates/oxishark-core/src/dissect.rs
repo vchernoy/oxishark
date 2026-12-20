@@ -21,7 +21,7 @@ pub struct Fields(pub Vec<(&'static str, String)>);
 
 impl Fields {
     #[allow(clippy::needless_pass_by_value)] // callers pass plain integers
-    fn set(&mut self, name: &'static str, value: impl ToString) {
+    pub(crate) fn set(&mut self, name: &'static str, value: impl ToString) {
         self.0.push((name, value.to_string()));
     }
     /// First value recorded under `name`, if any.
@@ -42,17 +42,17 @@ impl Fields {
     }
 }
 
-fn byte(d: &[u8], o: usize) -> Option<u8> {
+pub(crate) fn byte(d: &[u8], o: usize) -> Option<u8> {
     d.get(o).copied()
 }
-fn be16(d: &[u8], o: usize) -> Option<u16> {
+pub(crate) fn be16(d: &[u8], o: usize) -> Option<u16> {
     Some(u16::from_be_bytes([*d.get(o)?, *d.get(o.checked_add(1)?)?]))
 }
-fn be32(d: &[u8], o: usize) -> Option<u32> {
+pub(crate) fn be32(d: &[u8], o: usize) -> Option<u32> {
     let s: [u8; 4] = d.get(o..o.checked_add(4)?)?.try_into().ok()?;
     Some(u32::from_be_bytes(s))
 }
-fn slice(d: &[u8], o: usize, n: usize) -> Option<&[u8]> {
+pub(crate) fn slice(d: &[u8], o: usize, n: usize) -> Option<&[u8]> {
     d.get(o..o.checked_add(n)?)
 }
 
@@ -221,6 +221,11 @@ fn ipv4_options_complete(d: &[u8], hl: usize) -> bool {
 fn ipv4(d: &[u8], rem: usize, quoted: bool, f: &mut Fields) {
     let Some(b0) = byte(d, 0) else { return };
     f.set("ip.version", b0 >> 4);
+    if b0 >> 4 == 6 && !quoted {
+        // Ethernet type 0x0800 carrying an IPv6 packet: the `ip` dissector hands it over to `ipv6`.
+        ipv6(d, rem, false, f);
+        return;
+    }
     if b0 >> 4 != 4 {
         return; // "Bogus IPv4 version": tshark emits only the version
     }
@@ -426,6 +431,14 @@ fn udp(d: &[u8], f: &mut Fields) {
     if let Some(v) = be16(d, 6) {
         f.set("udp.checksum", format!("0x{v:04x}"));
     }
+    let (Some(src), Some(dst)) = (be16(d, 0), be16(d, 2)) else {
+        return;
+    };
+    if let Some(payload) = d.get(8..) {
+        if [src, dst].iter().any(|p| matches!(p, 53 | 5353 | 5355)) {
+            crate::dns::dissect(payload, [src, dst].contains(&5353), f);
+        }
+    }
 }
 
 /// `fragmented`: IPv4 first fragment (MF set) -- tshark cannot know the segment length then.
@@ -505,6 +518,11 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
                 }
                 pos += olen;
             }
+        }
+    }
+    if let (Some(src), Some(dst), Some(payload)) = (be16(d, 0), be16(d, 2), d.get(hl..)) {
+        if [src, dst].iter().any(|p| matches!(p, 53 | 5353)) {
+            crate::dns::dissect_tcp(payload, [src, dst].contains(&5353), f);
         }
     }
 }

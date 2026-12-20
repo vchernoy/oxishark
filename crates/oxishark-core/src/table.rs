@@ -55,6 +55,13 @@ pub const COLUMNS: &[&str] = &[
     "udp.dstport",
     "udp.length",
     "udp.checksum",
+    "dns.id",
+    "dns.flags",
+    "dns.count.queries",
+    "dns.count.answers",
+    "dns.qry.name",
+    "dns.qry.type",
+    "dns.a",
 ];
 
 /// True if `name` is a field this analyzer can emit (the oracle's "supported" set).
