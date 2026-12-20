@@ -597,6 +597,21 @@ fn udp_decode_as_dns() {
     let (status, out, err) = run(&opts, &capture);
     assert_eq!(status, Some(0), "{err}");
     assert_eq!(out, "0xbeef\n");
+    for format in ["-Tjson", "-Tek"] {
+        let (status, text, err) = run(
+            &[
+                "-r-",
+                "-c1",
+                format,
+                "-edns.id",
+                "-Ydns",
+                "-dudp.port==60000,dns",
+            ],
+            &capture,
+        );
+        assert_eq!(status, Some(0), "{err}");
+        assert!(text.contains("0xbeef"));
+    }
     opts.push("-dudp.port==54,dns");
     assert_eq!(run(&opts, &capture).1, "0xbeef\n");
     for rule in ["-dudp.port==59999-60000,dns", "-dudp.port==59999:2,dns"] {

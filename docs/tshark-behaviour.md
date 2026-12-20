@@ -915,7 +915,9 @@ On the same 24 port pairs, `udp.port==60000-61000,dns` matches 14
 frames with `-Y dns`, as does `udp.port==60000:1001,dns`. The shorter
 `60000:1000` selector leaves out port 61000 and gives 10 frames.
 Repeated `-d` bindings to DNS at 60000 and 67 give 17. The oracle
-also covers a range overlapping a single selector.
+also covers a range overlapping a single selector. With `-T json` and
+`-T ek` the same filters retain the same packets. The oracle compares
+the complete selected-field output, including DNS IDs and query names.
 
 ### Field types (#54)
 
