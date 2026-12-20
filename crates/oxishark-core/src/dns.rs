@@ -20,8 +20,97 @@ fn put(out: &mut Vec<u8>, room: &mut usize, text: &[u8]) {
 /// Reads a (possibly compressed) domain name at `start` as tshark prints it; returns its text and
 /// the offset just after the name in the record it was read from. `None` is a thrown exception (the dissection ends there).
 fn name(d: &[u8], start: usize) -> Option<(String, usize)> {
-    let _ = (d, start);
-    todo!("reimplement")
+    const BUDGET: usize = 255;
+    const MAX_POINTERS: usize = 255;
+    let mut text: Vec<u8> = Vec::new();
+    let mut room = BUDGET;
+    // Bytes of ordinary labels and dots that made it into `text`.
+    let mut shown = 0usize;
+    let mut pieces = 0usize;
+    let mut pos = start;
+    // Fixed by the first pointer: how far the name reaches where it was read.
+    let mut used: Option<usize> = None;
+    let mut pointers = 0usize;
+    let mut special: Option<&'static str> = None;
+    loop {
+        let b = *d.get(pos)?;
+        match b {
+            0 => {
+                used.get_or_insert_with(|| pos + 1 - start);
+                break;
+            }
+            0x01..=0x3f => {
+                let len = usize::from(b);
+                let label = d.get(pos + 1..pos + 1 + len)?;
+                if pieces == 0 {
+                    // The first label pays for a separator that is never shown.
+                    room = room.saturating_sub(1);
+                } else if room > 0 {
+                    text.push(b'.');
+                    room -= 1;
+                    shown += 1;
+                }
+                for &c in label {
+                    if room == 0 {
+                        break;
+                    }
+                    text.push(c);
+                    room -= 1;
+                    shown += 1;
+                }
+                pieces += 1;
+                pos += 1 + len;
+            }
+            0x41 => {
+                let bits = usize::from(*d.get(pos + 1)?);
+                let n = if bits == 0 { 1 } else { (bits - 1) / 8 + 1 };
+                let raw = d.get(pos + 2..pos + 2 + n)?;
+                let mut piece = String::from("\\[x");
+                for c in raw {
+                    let _ = write!(piece, "{c:02x}");
+                }
+                let _ = write!(piece, "/{bits}]");
+                put(&mut text, &mut room, piece.as_bytes());
+                pieces += 1;
+                pos += 2 + n;
+            }
+            0x40..=0x7f => {
+                used.get_or_insert_with(|| pos + 1 - start);
+                special = Some("<Unknown extended label>");
+                break;
+            }
+            0x80..=0xbf => return None,
+            _ => {
+                let low = *d.get(pos + 1)?;
+                let target = usize::from(b & 0x3f) << 8 | usize::from(low);
+                used.get_or_insert_with(|| pos + 2 - start);
+                pointers += 1;
+                if target == pos + 4 || pointers > MAX_POINTERS {
+                    special = Some("<Name contains a pointer that loops>");
+                    break;
+                }
+                pos = target;
+            }
+        }
+    }
+    let used = used.unwrap_or(0);
+    if special.is_none() && room == 0 {
+        special = Some("<Name too long>");
+    }
+    if let Some(s) = special {
+        if used < 2 {
+            return None;
+        }
+        return Some((s.to_string(), start + used));
+    }
+    if text.is_empty() && used <= 2 {
+        return Some(("<Root>".to_string(), start + used));
+    }
+    if used < 2 || (used > 2 && shown == 0) {
+        return None;
+    }
+    let shown = text.get(..shown.min(text.len())).unwrap_or(&[]);
+    Some((render(shown), start + used))
 }
 
 /// Characters tshark shows as `\uXXXX` instead of themselves (`GLib`'s "not printable"): C1

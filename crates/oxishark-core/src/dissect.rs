@@ -384,8 +384,57 @@ fn arp(d: &[u8], f: &mut Fields) {
 /// A read past the captured bytes (or an option dissector given too few bytes) throws: what was added
 /// so far stays, nothing above IP is dissected (the second value is true).
 fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<String>, bool, usize) {
-    let _ = (d, hl, compat);
-    todo!("reimplement")
+    // First pass: find the first loose/strict source route and check its pointer.
+    let mut route = None;
+    let mut pos = 20usize;
+    while pos < hl {
+        let Some(kind) = byte(d, pos) else {
+            return (Vec::new(), true, 16);
+        };
+        match kind {
+            0 => break,
+            1 => {
+                pos += 1;
+                continue;
+            }
+            _ => {}
+        }
+        if pos + 1 >= hl {
+            break;
+        }
+        let Some(len) = byte(d, pos + 1).map(usize::from) else {
+            return (Vec::new(), true, 16);
+        };
+        if len < 2 || pos + len > hl {
+            break;
+        }
+        if kind == 131 || kind == 137 {
+            let Some(ptr) = byte(d, pos + 2).map(usize::from) else {
+                return (Vec::new(), true, 16);
+            };
+            if ptr >= 4 && ptr % 4 == 0 && ptr <= len {
+                route = Some(pos + len - 4);
+            }
+            break;
+        }
+        pos += len;
+    }
+    let at = route.unwrap_or(16);
+    let Some(addr) = slice(d, at, 4) else {
+        return (Vec::new(), true, at);
+    };
+    let mut out = Vec::new();
+    if route.is_none() {
+        out.push(ipv4_addr(addr));
+    }
+    if hl <= 20 {
+        return (out, false, at);
+    }
+    if compat == Compat::V42 && d.len() < hl {
+        return (out, true, at);
+    }
+    let ok = route_options(d, hl, &mut out);
+    (out, !ok, at)
 }
 
 /// Whether the expert info for an IPv4 option that runs past the end of the options (`hl` bytes of

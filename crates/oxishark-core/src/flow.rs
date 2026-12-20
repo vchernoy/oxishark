@@ -257,10 +257,10 @@ type Ns = i64;
 struct Unacked {
     frame: u32,
     seq: u32,
-    nextseq: u32,
+    next_seq: u32,
     ts: Ns,
-    /// The segment was retransmitted (an ACK for it is ambiguous, in Karn's sense).
-    karn: bool,
+    /// The segment was sent again (an ACK for it is ambiguous).
+    resent: bool,
 }
 
 /// One direction of a conversation.
@@ -269,28 +269,28 @@ struct Dir {
     base_seq: u32,
     base_set: bool,
     /// Window scale shift; -1 unknown, -2 not in use.
-    win_scale: i16,
+    scale: i16,
     /// Last window seen (as sent), `u32::MAX` before the first.
     window: u32,
-    valid_bif: bool,
-    is_first_ack: bool,
-    last_flags: u16,
+    flight_ok: bool,
+    awaiting_first_ack: bool,
+    prev_flags: u16,
     /// FIN seen from this side (for the completeness bits only the conversation matters).
     // Sequence analysis state.
-    nextseq: u32,
-    nextseq_frame: u32,
-    nextseq_time: Ns,
-    maxseq_to_be_acked: u32,
-    lastack: u32,
-    lastack_time: Ns,
-    lastnondupack: u32,
-    dupacknum: u32,
-    lastacklen: u8,
+    next_seq: u32,
+    next_seq_frame: u32,
+    next_seq_ts: Ns,
+    ackable_edge: u32,
+    last_ack: u32,
+    last_ts: Ns,
+    dup_run_frame: u32,
+    dup_count: u32,
+    last_len: u8,
     /// Newest first, as the analysis walks it.
-    segs: VecDeque<Unacked>,
+    unacked: VecDeque<Unacked>,
     sack: Vec<(u32, u32)>,
-    push_bytes_sent: u32,
-    push_set_last: bool,
+    since_push: u32,
+    prev_push: bool,
     /// The HTTP message being reassembled in this direction.
     reasm: Option<Box<crate::reasm::Pending>>,
 }
@@ -300,25 +300,25 @@ impl Dir {
         Self {
             base_seq: 0,
             base_set: false,
-            win_scale: -1,
+            scale: -1,
             window: u32::MAX,
             // 4.2 starts out trusting the bytes-in-flight figure, 4.6 waits for an ACK.
-            valid_bif: compat == Compat::V42,
-            is_first_ack: false,
-            last_flags: 0,
-            nextseq: 0,
-            nextseq_frame: 0,
-            nextseq_time: 0,
-            maxseq_to_be_acked: 0,
-            lastack: 0,
-            lastack_time: 0,
-            lastnondupack: 0,
-            dupacknum: 0,
-            lastacklen: 0,
-            segs: VecDeque::new(),
+            flight_ok: compat == Compat::V42,
+            awaiting_first_ack: false,
+            prev_flags: 0,
+            next_seq: 0,
+            next_seq_frame: 0,
+            next_seq_ts: 0,
+            ackable_edge: 0,
+            last_ack: 0,
+            last_ts: 0,
+            dup_run_frame: 0,
+            dup_count: 0,
+            last_len: 0,
+            unacked: VecDeque::new(),
             sack: Vec::new(),
-            push_bytes_sent: 0,
-            push_set_last: false,
+            since_push: 0,
+            prev_push: false,
             reasm: None,
         }
     }
@@ -341,8 +341,8 @@ struct Conv {
     heads: crate::reasm::Heads,
     /// tshark's heuristic took the conversation for HTTP: every segment of it goes to HTTP.
     http_bound: bool,
-    ts_first_rtt: Ns,
-    ts_mru_syn: Ns,
+    handshake_rtt: Ns,
+    last_syn_ts: Ns,
     /// The frame that last touched the conversation (for eviction).
     last_frame: u32,
 }
@@ -423,7 +423,7 @@ struct Ta {
     /// 4.6: the ACK covers only part of a segment.
     partial: bool,
     /// 4.6: the ACK is for a retransmitted segment.
-    karn: bool,
+    ambiguous: bool,
 }
 
 /// The fields a conversation adds to a TCP frame. Small and `Copy`, so a viewer can keep one per
@@ -718,7 +718,7 @@ impl Flows {
                 let keep = c.last_frame > cut || gone >= drop;
                 if !keep {
                     gone += 1;
-                    released += c.dirs.iter().map(|d| d.segs.len()).sum::<usize>();
+                    released += c.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
                     released_reasm += c.reasm_size();
                 }
                 keep
@@ -803,7 +803,7 @@ impl Flows {
                 start_new = true;
             } else if let Some(d) = conv.dirs.get_mut(dir) {
                 // A repeated SYN: carry on from the highest sequence number acknowledged.
-                d.nextseq = d.maxseq_to_be_acked;
+                d.next_seq = d.ackable_edge;
                 ta.get_or_insert_with(Ta::default);
             }
         } else if flags & (SYN | ACK) == SYN {
@@ -827,7 +827,7 @@ impl Flows {
                 start_new = true;
             }
         }
-        let mut before = conv.dirs.iter().map(|d| d.segs.len()).sum::<usize>();
+        let mut before = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let mut before_reasm = conv.reasm_size();
         if start_new {
             // The old conversation (and its unacknowledged segments) is replaced.
@@ -868,7 +868,7 @@ impl Flows {
                 }
             }
         }
-        let after = conv.dirs.iter().map(|d| d.segs.len()).sum::<usize>();
+        let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let after_reasm = conv.reasm_size();
         self.segments = (self.segments + after).saturating_sub(before);
         self.reasm_bytes = (self.reasm_bytes + after_reasm).saturating_sub(before_reasm);
@@ -890,8 +890,8 @@ impl Conv {
             completeness: 0,
             heads: crate::reasm::Heads::default(),
             http_bound: false,
-            ts_first_rtt: 0,
-            ts_mru_syn: 0,
+            handshake_rtt: 0,
+            last_syn_ts: 0,
             last_frame: 0,
         }
     }
@@ -962,9 +962,9 @@ impl Conv {
             if let Some(t) = ta.as_mut().filter(|t| t.flags & flag::WINDOW_UPDATE != 0) {
                 t.flags = (t.flags & !flag::WINDOW_UPDATE) | flag::DUPLICATE_ACK;
                 let (fwd, _) = self.pair(dir);
-                fwd.dupacknum += 1;
-                t.dupack_num = fwd.dupacknum;
-                t.dupack_frame = fwd.lastnondupack;
+                fwd.dup_count += 1;
+                t.dupack_num = fwd.dup_count;
+                t.dupack_frame = fwd.dup_run_frame;
             }
         }
         if prefs.analyze && prefs.relative && if v42 { seglen.is_some() } else { !s.in_error } {
@@ -1002,7 +1002,7 @@ impl Conv {
         {
             let (fwd, _) = self.pair(dir);
             if let Some(sh) = s.wscale {
-                fwd.win_scale = i16::from(sh);
+                fwd.scale = i16::from(sh);
             }
             fwd.sack.clone_from(&s.sack);
         }
@@ -1017,7 +1017,7 @@ impl Conv {
             && ta.is_some_and(|t| {
                 t.flags & (flag::RETRANSMISSION | flag::OUT_OF_ORDER | flag::KEEP_ALIVE) != 0
             });
-        out.initial_rtt = self.ts_first_rtt;
+        out.initial_rtt = self.handshake_rtt;
         if let Some(t) = ta {
             out.ta = TaOut {
                 exists: true,
@@ -1031,7 +1031,7 @@ impl Conv {
                 bytes_in_flight: t.bytes_in_flight,
                 push_bytes_sent: t.push_bytes_sent,
                 partial: t.partial,
-                karn: t.karn,
+                karn: t.ambiguous,
             };
         }
         out
@@ -1048,14 +1048,61 @@ impl Conv {
         fresh: bool,
         seglen: Option<u32>,
     ) {
-        let _ = (s, dir, ts, prefs, fresh, seglen);
-        todo!("reimplement")
+        let flags = s.flags;
+        let has_data = seglen.is_some_and(|n| n > 0);
+        let syn = flags & SYN != 0;
+        let ack = flags & ACK != 0;
+        if fresh {
+            self.completeness = 0;
+        }
+        if syn && !ack {
+            if fresh {
+                self.completeness |= COMPLETE_SYN;
+                if has_data {
+                    self.completeness |= COMPLETE_DATA;
+                }
+            }
+            self.last_syn_ts = ts;
+        }
+        if syn && ack {
+            self.completeness |= COMPLETE_SYNACK;
+        }
+        if ack && !syn {
+            self.completeness |= if has_data {
+                COMPLETE_DATA
+            } else {
+                COMPLETE_ACK
+            };
+        }
+        if flags & (FIN | ACK) == FIN | ACK {
+            self.completeness |= COMPLETE_FIN;
+        }
+        if flags & RST != 0 {
+            self.completeness |= COMPLETE_RST;
+        }
+        let rtt_open = self.last_syn_ts != 0 && self.handshake_rtt == 0;
+        let handshake_start = self.last_syn_ts;
+        let (fwd, _) = self.pair(dir);
+        if syn {
+            fwd.awaiting_first_ack = true;
+        }
+        if prefs.analyze && ack && !syn {
+            fwd.awaiting_first_ack = false;
+            if rtt_open {
+                self.handshake_rtt = ts - handshake_start;
+            }
+        }
     }
 
     /// Window scaling is used only if both ends offered it.
     fn verify_window_scaling(&mut self, is_synack: bool, dir: usize) {
-        let _ = (is_synack, dir);
-        todo!("reimplement")
+        let (fwd, rev) = self.pair(dir);
+        if fwd.scale == -1 {
+            fwd.scale = -2;
+            rev.scale = -2;
+        } else if is_synack && rev.scale == -2 {
+            fwd.scale = -2;
+        }
     }
 
     /// The sequence analysis of one segment; the findings go into `ta`.
@@ -1069,8 +1116,310 @@ impl Conv {
         seglen: u32,
         ta: &mut Option<Ta>,
     ) {
-        let _ = (s, dir, frame, ts, seglen, ta);
-        todo!("reimplement")
+        use flag::{
+            ACK_LOST_PACKET, DUPLICATE_ACK, FAST_RETRANSMISSION, KEEP_ALIVE, KEEP_ALIVE_ACK,
+            LOST_PACKET, OUT_OF_ORDER, RETRANSMISSION, SPURIOUS_RETRANSMISSION, WINDOW_FULL,
+            WINDOW_UPDATE, ZERO_WINDOW, ZERO_WINDOW_PROBE, ZERO_WINDOW_PROBE_ACK,
+        };
+        const FAST_WINDOW: Ns = 20_000_000;
+        fn mark(ta: &mut Option<Ta>, bits: u16) {
+            ta.get_or_insert_with(Ta::default).flags |= bits;
+        }
+        fn has(ta: Option<&Ta>, bits: u16) -> bool {
+            ta.is_some_and(|t| t.flags & bits != 0)
+        }
+
+        let v42 = s.compat == Compat::V42;
+        let flags = s.flags;
+        let (seq, ack) = (s.seq, s.ack);
+        let window = u32::from(s.window);
+        let synfin = u32::from(flags & (SYN | FIN) != 0);
+        let plain = flags & (SYN | FIN | RST) == 0;
+        let acking = flags & ACK != 0;
+        let threshold = if self.handshake_rtt != 0 {
+            self.handshake_rtt
+        } else {
+            3_000_000
+        };
+        let (me, peer) = self.pair(dir);
+
+        if acking {
+            peer.flight_ok = true;
+        }
+
+        // Classification: the first matches end it early.
+        'classify: {
+            let at_next = seq == me.next_seq;
+            let same_ack = ack == me.last_ack;
+            if seglen == 1 && at_next && peer.window == 0 {
+                mark(ta, ZERO_WINDOW_PROBE);
+                break 'classify;
+            }
+            if window == 0 && plain {
+                mark(ta, ZERO_WINDOW);
+            }
+            if me.next_seq != 0 && gt(seq, me.next_seq) && flags & RST == 0 {
+                mark(ta, LOST_PACKET);
+                me.flight_ok = false;
+            }
+            if seglen <= 1 && seq == me.next_seq.wrapping_sub(1) && plain {
+                mark(ta, KEEP_ALIVE);
+            }
+            if seglen == 0 && window != 0 && window != me.window && at_next && same_ack && plain {
+                mark(ta, WINDOW_UPDATE);
+            }
+            if seglen > 0 && peer.scale != -1 && plain {
+                let shift = if peer.scale == -2 || peer.awaiting_first_ack {
+                    0
+                } else {
+                    u32::try_from(peer.scale).unwrap_or(0)
+                };
+                let edge = peer.last_ack.wrapping_add(peer.window.wrapping_shl(shift));
+                if seq.wrapping_add(seglen) == edge {
+                    mark(ta, WINDOW_FULL);
+                }
+            }
+            let quiet = seglen == 0 && window == me.window && at_next && plain;
+            if quiet && window != 0 && same_ack && peer.prev_flags & KEEP_ALIVE != 0 {
+                mark(ta, KEEP_ALIVE_ACK);
+                break 'classify;
+            }
+            let ack_plus_one = ack == me.last_ack.wrapping_add(1);
+            if quiet
+                && window == 0
+                && (same_ack || ack_plus_one)
+                && peer.prev_flags & ZERO_WINDOW_PROBE != 0
+            {
+                mark(ta, ZERO_WINDOW_PROBE_ACK);
+                if ack_plus_one {
+                    peer.next_seq = ack;
+                    peer.ackable_edge = ack;
+                }
+                break 'classify;
+            }
+            if quiet && window != 0 && same_ack {
+                me.dup_count += 1;
+                let t = ta.get_or_insert_with(Ta::default);
+                t.flags |= DUPLICATE_ACK;
+                t.dupack_num = me.dup_count;
+                t.dupack_frame = me.dup_run_frame;
+            }
+        }
+
+        if ack != me.last_ack {
+            me.dup_run_frame = frame;
+            me.dup_count = 0;
+        }
+
+        // An ACK beyond anything seen from the other side.
+        if acking && peer.ackable_edge != 0 && gt(ack, peer.ackable_edge) {
+            ta.get_or_insert_with(Ta::default);
+            if ack == me.last_ack.wrapping_add(1)
+                && seq == me.next_seq
+                && peer.prev_flags & ZERO_WINDOW_PROBE != 0
+            {
+                peer.next_seq = ack;
+                peer.ackable_edge = ack;
+                mark(ta, WINDOW_UPDATE);
+            } else if v42 {
+                let inside = peer
+                    .unacked
+                    .iter()
+                    .any(|u| gt(ack, u.seq) && le(ack, u.next_seq));
+                if inside {
+                    peer.ackable_edge = ack;
+                } else {
+                    mark(ta, ACK_LOST_PACKET);
+                    let mut edge = ack;
+                    for u in &peer.unacked {
+                        if u.seq == edge {
+                            edge = u.next_seq;
+                        }
+                    }
+                    peer.ackable_edge = edge;
+                }
+            } else {
+                mark(ta, ACK_LOST_PACKET);
+                let mut run: Option<(u32, u32)> = None;
+                for u in &peer.unacked {
+                    if !ge(u.seq, ack) {
+                        continue;
+                    }
+                    run = match run {
+                        Some((lo, hi)) if u.next_seq == lo => Some((u.seq, hi)),
+                        _ => Some((u.seq, u.next_seq)),
+                    };
+                }
+                peer.ackable_edge = match run {
+                    Some((lo, hi)) if lo == ack && gt(hi, ack) => hi,
+                    _ => ack,
+                };
+            }
+        }
+
+        // Retransmissions, fast and spurious ones, and segments out of order.
+        if (seglen > 0 || synfin != 0) && !has(ta.as_ref(), KEEP_ALIVE) {
+            let end = seq.wrapping_add(seglen);
+            let behind = me.next_seq != 0
+                && lt(seq, me.next_seq)
+                && !(seglen > 1 && seq == me.next_seq.wrapping_sub(1));
+            let full_end = end.wrapping_add(synfin);
+            let ooo_shape = full_end != me.next_seq || me.last_len == 0;
+            let rto_of = |me: &Dir| {
+                let mut rto = (ts - me.next_seq_ts, me.next_seq_frame);
+                for u in &me.unacked {
+                    if ge(u.seq, seq) {
+                        rto = (ts - u.ts, u.frame);
+                    }
+                }
+                rto
+            };
+            if seglen > 0 && peer.last_ack != 0 && le(end, peer.last_ack) {
+                mark(ta, SPURIOUS_RETRANSMISSION);
+            } else if v42 {
+                let since_peer = ts - peer.last_ts;
+                let covered = me
+                    .unacked
+                    .iter()
+                    .any(|u| ge(seq, u.seq) && le(end, u.next_seq));
+                if behind && peer.dup_count >= 2 && peer.last_ack == seq && since_peer < FAST_WINDOW
+                {
+                    mark(ta, FAST_RETRANSMISSION);
+                } else if behind && ts - me.next_seq_ts < threshold && !covered && ooo_shape {
+                    mark(ta, OUT_OF_ORDER);
+                } else if behind {
+                    let (rto, rto_frame) = rto_of(me);
+                    let t = ta.get_or_insert_with(Ta::default);
+                    t.flags |= RETRANSMISSION;
+                    t.rto = rto;
+                    t.rto_frame = rto_frame;
+                }
+            } else if behind {
+                let since_peer = (ts - peer.last_ts).max(0);
+                let sack_misses = !peer.sack.is_empty()
+                    && !peer.sack.iter().any(|&(l, r)| le(l, seq) && ge(r, end));
+                if since_peer < FAST_WINDOW
+                    && peer.dup_count >= 2
+                    && (peer.last_ack == seq || sack_misses)
+                {
+                    mark(ta, FAST_RETRANSMISSION);
+                } else {
+                    let holder = me
+                        .unacked
+                        .iter_mut()
+                        .find(|u| ge(seq, u.seq) && le(full_end, u.next_seq));
+                    let found = holder.is_some();
+                    if let Some(u) = holder {
+                        u.resent = true;
+                        ta.get_or_insert_with(Ta::default);
+                    }
+                    if since_peer < threshold && !found && ooo_shape {
+                        mark(ta, OUT_OF_ORDER);
+                    } else {
+                        let (rto, rto_frame) = rto_of(me);
+                        let t = ta.get_or_insert_with(Ta::default);
+                        t.flags |= RETRANSMISSION;
+                        t.rto = rto;
+                        t.rto_frame = rto_frame;
+                    }
+                }
+            }
+        }
+
+        // Bookkeeping.
+        let probe = has(ta.as_ref(), ZERO_WINDOW_PROBE);
+        let resent = has(
+            ta.as_ref(),
+            RETRANSMISSION | FAST_RETRANSMISSION | SPURIOUS_RETRANSMISSION,
+        );
+        let mut recorded = false;
+        if (seglen > 0 || synfin != 0) && me.unacked.len() < MAX_UNACKED {
+            me.unacked.push_front(Unacked {
+                frame,
+                seq,
+                next_seq: seq.wrapping_add(seglen).wrapping_add(synfin),
+                ts,
+                resent,
+            });
+            recorded = true;
+        }
+        let end = seq
+            .wrapping_add(seglen)
+            .wrapping_add(if recorded { synfin } else { 0 });
+        if me.next_seq == 0 || gt(end, me.next_seq.wrapping_add(synfin)) {
+            me.last_len = seglen.to_le_bytes()[0];
+        }
+        if !probe {
+            if me.next_seq == 0 || gt(end, me.next_seq) {
+                me.next_seq = end;
+                me.next_seq_frame = frame;
+                me.next_seq_ts = ts;
+            }
+            if me.ackable_edge == 0 || seq == me.ackable_edge {
+                me.ackable_edge = me.next_seq;
+            }
+        }
+        me.window = window;
+        me.last_ack = ack;
+        me.last_ts = ts;
+        me.prev_flags = ta.map_or(0, |t| t.flags);
+
+        // What this ACK acknowledges of the other side's segments.
+        let mut i = 0;
+        while let Some(u) = peer.unacked.get_mut(i) {
+            if ack == u.next_seq {
+                let t = ta.get_or_insert_with(Ta::default);
+                t.frame_acked = u.frame;
+                t.rtt = ts - u.ts;
+                if !v42 {
+                    t.partial = false;
+                    t.ambiguous = u.resent;
+                }
+                peer.unacked.remove(i);
+            } else if gt(ack, u.seq) && le(ack, u.next_seq) {
+                u.seq = ack;
+                if !v42 {
+                    let t = ta.get_or_insert_with(Ta::default);
+                    t.frame_acked = u.frame;
+                    t.rtt = ts - u.ts;
+                    t.partial = true;
+                    t.ambiguous = u.resent;
+                }
+                i += 1;
+            } else if gt(u.next_seq, ack) {
+                i += 1;
+            } else {
+                peer.unacked.remove(i);
+            }
+        }
+
+        // Bytes in flight and bytes since the last PSH.
+        if seglen > 0 && !me.unacked.is_empty() && me.flight_ok {
+            let base = me.base_seq;
+            let mut lo = u32::MAX;
+            let mut hi = 0u32;
+            for u in &me.unacked {
+                lo = lo.min(u.seq.wrapping_sub(base));
+                hi = hi.max(u.next_seq.wrapping_sub(base));
+            }
+            let mut flight = hi.wrapping_sub(lo);
+            for &(l, r) in &peer.sack {
+                flight = flight.wrapping_sub(r.wrapping_sub(l));
+            }
+            let push = flags & PSH != 0;
+            // After a PSH the count starts again from this segment.
+            me.since_push = if me.prev_push {
+                seglen
+            } else {
+                me.since_push.wrapping_add(seglen)
+            };
+            me.prev_push = push;
+            let t = ta.get_or_insert_with(Ta::default);
+            if flight > 0 && flight < 2_000_000_000 {
+                t.bytes_in_flight = flight - synfin;
+            }
+            t.push_bytes_sent = me.since_push;
+        }
     }
 }
 
