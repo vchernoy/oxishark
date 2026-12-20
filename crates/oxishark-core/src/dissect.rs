@@ -167,13 +167,13 @@ pub fn ipv6_addr(b: &[u8]) -> String {
 
 /// Dissects one frame into tshark-named fields, following the newest tshark ([`Compat::V46`]).
 #[must_use]
-pub fn dissect(frame: &Frame) -> Fields {
+pub fn dissect(frame: &Frame<'_>) -> Fields {
     dissect_as(frame, Compat::default())
 }
 
 /// Dissects one frame like the given tshark release does.
 #[must_use]
-pub fn dissect_as(frame: &Frame, compat: Compat) -> Fields {
+pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
     let mut f = Fields(Vec::new(), compat);
     f.set("frame.len", frame.orig_len);
     f.set("frame.cap_len", frame.data.len());
@@ -183,7 +183,7 @@ pub fn dissect_as(frame: &Frame, compat: Compat) -> Fields {
     );
     let rem = frame.orig_len as usize;
     match frame.linktype {
-        1 => ethernet(&frame.data, rem, &mut f),
+        1 => ethernet(frame.data, rem, &mut f),
         // DLT_RAW (12 and 14 on different BSDs) and LINKTYPE_RAW: the version nibble picks the
         // dissector, any other version (and an empty frame) gives no fields beyond `frame.*`.
         // tshark's raw dissector also ignores a frame with fewer than 8 captured bytes.
@@ -193,15 +193,15 @@ pub fn dissect_as(frame: &Frame, compat: Compat) -> Fields {
             .map(|b| b >> 4)
             .filter(|_| frame.data.len() >= 8)
         {
-            Some(4) => ipv4(&frame.data, rem, false, &mut f),
-            Some(6) => ipv6(&frame.data, rem, false, &mut f),
+            Some(4) => ipv4(frame.data, rem, false, &mut f),
+            Some(6) => ipv6(frame.data, rem, false, &mut f),
             _ => {}
         },
         // LINKTYPE_IPV4: always the IPv4 dissector, which hands version 6 over to IPv6 (tshark
         // 4.6 repeats `ip.version` then, as for Ethernet; 4.2.2 does not: not in the corpus).
-        228 => ipv4(&frame.data, rem, false, &mut f),
+        228 => ipv4(frame.data, rem, false, &mut f),
         // LINKTYPE_IPV6: always the IPv6 dissector, whatever the version nibble says.
-        229 => ipv6(&frame.data, rem, false, &mut f),
+        229 => ipv6(frame.data, rem, false, &mut f),
         _ => {}
     }
     f

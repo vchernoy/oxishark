@@ -8,7 +8,8 @@ mod args;
 mod output;
 
 use args::{Command, Options};
-use std::io::{Read, Write};
+use oxishark_core::{CaptureReader, OpenError};
+use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: oxishark -r <file|-> -T fields -e <field>... [-E header=y|n] [-E separator=<c>]\n\
@@ -24,14 +25,14 @@ fn compat() -> oxishark_core::Compat {
         .unwrap_or_default()
 }
 
-fn read_input(path: &str) -> Result<Vec<u8>, String> {
+/// Output buffer size: rows are written to the standard output in blocks of this size.
+const OUT_BUF: usize = 64 * 1024;
+
+/// Opens the input: a file, or the standard input for `-`. The capture is read from it in chunks
+/// (`CaptureReader`), never as a whole.
+fn open_input(path: &str) -> Result<Box<dyn Read>, String> {
     if path == "-" {
-        let mut buf = Vec::new();
-        std::io::stdin()
-            .lock()
-            .read_to_end(&mut buf)
-            .map_err(|e| format!("Error reading the standard input: {e}"))?;
-        return Ok(buf);
+        return Ok(Box::new(std::io::stdin().lock()));
     }
     match std::fs::metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -42,55 +43,111 @@ fn read_input(path: &str) -> Result<Vec<u8>, String> {
         }
         _ => {}
     }
-    std::fs::read(path).map_err(|e| format!("The file \"{path}\" could not be opened: {e}."))
+    std::fs::File::open(path)
+        .map(|f| Box::new(f) as Box<dyn Read>)
+        .map_err(|e| format!("The file \"{path}\" could not be opened: {e}."))
 }
 
-fn table(path: &str) -> ExitCode {
-    let bytes = match read_input(path) {
-        Ok(bytes) => bytes,
+fn read_error(path: &str, e: &std::io::Error) -> String {
+    if path == "-" {
+        format!("Error reading the standard input: {e}")
+    } else {
+        format!("The file \"{path}\" could not be read: {e}.")
+    }
+}
+
+/// Opens `path` as a capture. `Err` carries the message and the format-error flag.
+fn open_capture(path: &str) -> Result<CaptureReader<Box<dyn Read>>, (String, bool)> {
+    let src = open_input(path).map_err(|e| (e, false))?;
+    CaptureReader::new(src).map_err(|e| match e {
+        OpenError::Io(e) => (read_error(path, &e), false),
+        OpenError::Format(e) => (e.to_string(), true),
+    })
+}
+
+/// How writing the output ended.
+enum Sink {
+    Ok,
+    /// The reader of the pipe went away: stop quietly.
+    Closed,
+    Failed(ExitCode),
+}
+
+fn sink(r: std::io::Result<()>) -> Sink {
+    match r {
+        Ok(()) => Sink::Ok,
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Sink::Closed,
         Err(e) => {
-            eprintln!("oxishark: {e}");
-            return ExitCode::from(2);
-        }
-    };
-    match oxishark_core::read_capture(&bytes) {
-        Ok(cap) => {
-            if let Some(warning) = &cap.warning {
-                eprintln!("oxishark: warning: {warning}");
-            }
-            print!("{}", oxishark_core::table::to_tsv(&cap.frames, compat()));
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("oxishark: {path}: {e}");
-            ExitCode::from(1)
+            eprintln!("oxishark: write error: {e}");
+            Sink::Failed(ExitCode::from(2))
         }
     }
 }
 
-/// Reads the capture and prints what `o` asks for. Exit codes follow tshark: 3 if the file cannot
-/// be opened or is not a capture, 2 if it ends in the middle of a record (the frames before it are
-/// still printed; 14 with the 4.6 profile).
+fn table(path: &str) -> ExitCode {
+    let mut reader = match open_capture(path) {
+        Ok(r) => r,
+        Err((e, format)) if format => {
+            eprintln!("oxishark: {path}: {e}");
+            return ExitCode::from(1);
+        }
+        Err((e, _)) => {
+            eprintln!("oxishark: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    if reader.is_empty() {
+        // Unlike `-r`, the oracle's table has always refused an empty file.
+        eprintln!("oxishark: {path}: file too short");
+        return ExitCode::from(1);
+    }
+    let compat = compat();
+    let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
+    // The header is written even for a capture with no frames.
+    let mut result = sink(oxishark_core::table::write_tsv_header(&mut out));
+    while matches!(result, Sink::Ok) {
+        match reader.next_frame() {
+            Ok(Some(fr)) => {
+                result = sink(oxishark_core::table::write_tsv_row(&mut out, &fr, compat));
+            }
+            Ok(None) => break,
+            Err(e) => {
+                let _ = out.flush();
+                eprintln!("oxishark: {}", read_error(path, &e));
+                return ExitCode::from(2);
+            }
+        }
+    }
+    if let Sink::Failed(code) = result {
+        return code;
+    }
+    if matches!(result, Sink::Ok) {
+        if let Sink::Failed(code) = sink(out.flush()) {
+            return code;
+        }
+    }
+    if let Some(warning) = reader.warning() {
+        eprintln!("oxishark: warning: {warning}");
+    }
+    ExitCode::SUCCESS
+}
+
+/// Streams the capture and prints what `o` asks for, frame by frame. Exit codes follow tshark: 3 if
+/// the file cannot be opened or is not a capture, 2 if it ends in the middle of a record (the
+/// frames before it are still printed; 14 with the 4.6 profile).
 fn run(o: &Options) -> ExitCode {
     let Some(path) = o.input.as_deref() else {
         return ExitCode::from(2);
     };
-    let bytes = match read_input(path) {
-        Ok(b) => b,
-        Err(e) => {
+    // tshark treats an empty input as a capture with no packets (header and BOM are still printed;
+    // 14 with the 4.6 profile): `CaptureReader` accepts it and yields no frames.
+    let mut reader = match open_capture(path) {
+        Ok(r) => r,
+        Err((e, false)) => {
             eprintln!("oxishark: {e}");
             return ExitCode::from(3);
         }
-    };
-    // tshark treats an empty input as a capture with no packets (header and BOM are still printed; 14 with the 4.6 profile).
-    let parsed = if bytes.is_empty() {
-        Ok(oxishark_core::Capture::default())
-    } else {
-        oxishark_core::read_capture(&bytes)
-    };
-    let cap = match parsed {
-        Ok(c) => c,
-        Err(e) => {
+        Err((e, true)) => {
             let what = if path == "-" {
                 "The standard input".to_string()
             } else {
@@ -102,29 +159,52 @@ fn run(o: &Options) -> ExitCode {
             return ExitCode::from(3);
         }
     };
-    let limit = o.count.map_or(usize::MAX, |n| n as usize);
-    let frames = cap.frames.get(..limit.min(cap.frames.len())).unwrap_or(&[]);
-    if o.format.as_deref() == Some("fields") {
-        let rendered = output::render_fields(frames, o, compat());
-        let mut stdout = std::io::stdout().lock();
-        if let Err(e) = stdout.write_all(&rendered).and_then(|()| stdout.flush()) {
-            if e.kind() != std::io::ErrorKind::BrokenPipe {
-                eprintln!("oxishark: write error: {e}");
+    let compat = compat();
+    let fields = o.format.as_deref() == Some("fields");
+    let limit = o.count.map_or(u64::MAX, u64::from);
+    let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
+    let mut row = Vec::new();
+    let mut result = Sink::Ok;
+    if fields {
+        output::push_preamble(&mut row, o);
+        result = sink(out.write_all(&row));
+    }
+    // With -c the reader stops before it would reach the damaged part.
+    let mut seen = 0u64;
+    while seen < limit && matches!(result, Sink::Ok) {
+        match reader.next_frame() {
+            Ok(Some(fr)) => {
+                seen += 1;
+                if fields {
+                    row.clear();
+                    output::push_row(&mut row, &fr, o, compat);
+                    result = sink(out.write_all(&row));
+                }
+            }
+            Ok(None) => break,
+            Err(e) => {
+                let _ = out.flush();
+                eprintln!("oxishark: {}", read_error(path, &e));
                 return ExitCode::from(2);
             }
         }
     }
-    // With -c the reader stops before it would reach the damaged part.
-    if let Some(w) = &cap.warning {
-        if limit > cap.frames.len() {
-            eprintln!("oxishark: The capture file appears to have been cut short: {w}.");
-            // 4.6 reports a damaged capture with its own exit code; 4.2 used the generic 2.
-            return ExitCode::from(if compat() == oxishark_core::Compat::V42 {
-                2
-            } else {
-                14
-            });
-        }
+    match result {
+        Sink::Failed(code) => return code,
+        Sink::Closed => return ExitCode::SUCCESS,
+        Sink::Ok => {}
+    }
+    if let Sink::Failed(code) = sink(out.flush()) {
+        return code;
+    }
+    if let Some(w) = reader.warning() {
+        eprintln!("oxishark: The capture file appears to have been cut short: {w}.");
+        // 4.6 reports a damaged capture with its own exit code; 4.2 used the generic 2.
+        return ExitCode::from(if compat == oxishark_core::Compat::V42 {
+            2
+        } else {
+            14
+        });
     }
     ExitCode::SUCCESS
 }

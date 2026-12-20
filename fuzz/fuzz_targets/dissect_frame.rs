@@ -17,7 +17,7 @@ fuzz_target!(|input: &[u8]| {
         ts_nsec: 0,
         orig_len: data.len() as u32,
         linktype,
-        data: data.to_vec(),
+        data,
     };
     let _ = dissect(&frame);
 });

@@ -23,7 +23,7 @@ make fuzz-smoke                    # каждая цель по 45 с (FUZZ_TIME
 cd fuzz && cargo +nightly fuzz run read_capture -- -dict=dictionary.dict
 ```
 
-Цели: `read_capture` (pcap/pcapng), `dissect_frame` (первый байт выбирает linktype, остальное кадр),
+Цели: `read_capture` (pcap/pcapng; заодно сверяет потоковый `CaptureReader` с `read_capture` при разной нарезке чтения), `dissect_frame` (первый байт выбирает linktype, остальное кадр),
 `cli_table` (разбор файла и вывод TSV). Начальный корпус `make fuzz-seed` копирует из `corpus/` в
 `fuzz/corpus/` (в git не входит). Ночной запуск: `.github/workflows/fuzz.yml` (по 30 минут на цель,
 корпус в `actions/cache`, при падении артефакт `fuzz-crash-<цель>`).
