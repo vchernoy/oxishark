@@ -1,4 +1,4 @@
-//! Field aggregates for the explicit FIELD filter form.
+//! Field aggregates for the filters starting with the measured field.
 use crate::{Fields, Frame};
 
 #[derive(Clone, Copy, Debug)]
@@ -11,21 +11,40 @@ pub(super) enum Aggregate {
 }
 
 impl Aggregate {
-    pub(super) fn parse(column: &str) -> Option<(Self, &str)> {
+    pub(super) fn parse(column: &str) -> Option<(Self, &str, &str)> {
         let (op, rest) = column.split_once('(')?;
         let (field, filter) = rest.split_once(')')?;
-        if field != filter.trim() || !crate::table::is_supported_field(field) {
+        let filter = filter.trim();
+        let rest = filter.strip_prefix(field)?;
+        if !rest.is_empty() && !rest.starts_with([' ', '\t', '=', '!', '<', '>']) {
             return None;
         }
+        if !crate::table::is_supported_field(field) {
+            return None;
+        }
+        let numeric = matches!(
+            field,
+            "frame.number"
+                | "frame.len"
+                | "frame.cap_len"
+                | "ip.len"
+                | "ip.ttl"
+                | "ip.proto"
+                | "ipv6.plen"
+                | "ipv6.hlim"
+                | "udp.srcport"
+                | "udp.dstport"
+                | "udp.length"
+        );
         let op = match op {
             "COUNT" => Self::Count,
-            "SUM" if field == "frame.len" => Self::Sum,
-            "MIN" if field == "frame.len" => Self::Min,
-            "MAX" if field == "frame.len" => Self::Max,
-            "AVG" if field == "frame.len" => Self::Avg,
+            "SUM" if numeric => Self::Sum,
+            "MIN" if numeric => Self::Min,
+            "MAX" if numeric => Self::Max,
+            "AVG" if numeric => Self::Avg,
             _ => return None,
         };
-        Some((op, field))
+        Some((op, field, filter))
     }
 
     pub(super) fn title(self) -> &'static str {
@@ -39,20 +58,31 @@ impl Aggregate {
     }
 
     pub(super) fn update(self, cell: &mut [u64; 2], fr: &Frame<'_>, fields: &Fields, name: &str) {
-        let len = u64::from(fr.orig_len);
-        let [value, samples] = cell;
-        match self {
-            Self::Count => {
-                *value += if name == "frame.number" {
-                    1
-                } else {
-                    fields.get_all(name).count() as u64
+        match name {
+            "frame.number" => self.add(cell, fr.number),
+            "frame.len" => self.add(cell, u64::from(fr.orig_len)),
+            "frame.cap_len" => self.add(cell, fr.data.len() as u64),
+            _ => {
+                // The filter selects a frame. Every occurrence on that frame contributes.
+                for text in fields.get_all(name) {
+                    if matches!(self, Self::Count) {
+                        self.add(cell, 1);
+                    } else if let Ok(number) = text.parse() {
+                        self.add(cell, number);
+                    }
                 }
             }
-            Self::Sum | Self::Avg => *value += len,
-            Self::Min if *samples == 0 => *value = len,
-            Self::Min => *value = (*value).min(len),
-            Self::Max => *value = (*value).max(len),
+        }
+    }
+
+    fn add(self, cell: &mut [u64; 2], number: u64) {
+        let [value, samples] = cell;
+        match self {
+            Self::Count => *value += 1,
+            Self::Sum | Self::Avg => *value = value.wrapping_add(number),
+            Self::Min if *samples == 0 => *value = number,
+            Self::Min => *value = (*value).min(number),
+            Self::Max => *value = (*value).max(number),
         }
         *samples += 1;
     }
@@ -63,5 +93,42 @@ impl Aggregate {
         } else {
             value
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_lengths_contribute_to_each_numeric_column() {
+        let frame = Frame {
+            number: 1,
+            ts_sec: 0,
+            ts_nsec: 0,
+            linktype: 1,
+            orig_len: 70,
+            data: &[],
+        };
+        let mut fields = Fields::default();
+        fields
+            .0
+            .extend([("ip.len", "56".to_owned()), ("ip.len", "28".to_owned())]);
+        for (op, expected) in [
+            (Aggregate::Count, 2),
+            (Aggregate::Sum, 84),
+            (Aggregate::Min, 28),
+            (Aggregate::Max, 56),
+            (Aggregate::Avg, 42),
+        ] {
+            let mut cell = [0, 0];
+            op.update(&mut cell, &frame, &fields, "ip.len");
+            assert_eq!(op.value(cell), expected);
+        }
+        assert_eq!(
+            super::super::column_filter("SUM(ip.len)ip.len == 28"),
+            "ip.len == 28"
+        );
+        assert!(Aggregate::parse("SUM(ip.len)ip.length").is_none());
     }
 }

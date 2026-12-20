@@ -163,6 +163,16 @@ or other people's traffic samples: with new seeds `gen_edge` shows no divergence
 Details and the tshark quirks found: [`docs/tshark-behaviour.md`](docs/tshark-behaviour.md); things that look like tshark
 defects (drafts, nothing sent): [`docs/upstream/`](docs/upstream/).
 
+## Interval statistics
+
+For example, `-q -z "io,stat,0,SUM(ip.len)ip.len > 20,AVG(udp.length)udp.length"`
+sums IPv4 lengths on matching frames and averages UDP lengths over
+the whole capture. The filter must start with the measured field.
+All occurrences in a selected frame contribute, including quoted packets.
+`SUM`, `MIN`, `MAX` and integer `AVG` accept `frame.number`, `frame.len`,
+`frame.cap_len`, `ip.len`, `ip.ttl`, `ip.proto`, `ipv6.plen`, `ipv6.hlim`,
+`udp.srcport`, `udp.dstport` and `udp.length`.
+
 ### Known gaps
 - Use `oxishark -n -q -r file.pcap -z plen,tree` for packet length counts,
   averages, rates and 100 ms bursts in the default size ranges. Only the
@@ -171,7 +181,7 @@ defects (drafts, nothing sent): [`docs/upstream/`](docs/upstream/).
   per stream, we do not; header line continuation (`\t` at the start of a line), an empty `Host:`, and a body with
   `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of
   `gen_random` this affects a handful of cells.
-- Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, and `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and `SUM`, `MIN`, `MAX`, `AVG` for `frame.len` with that same explicit filter, e.g. `-z "io,stat,0,SUM(frame.len)frame.len"`) so far (`io,phs`, `expert`, `follow` and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); UDP tables on fragmented datagrams differ because IP defragmentation is not implemented ([#100](../../issues/100)).
+- Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, and `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described below) so far (`io,phs`, `expert`, `follow` and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); UDP tables on fragmented datagrams differ because IP defragmentation is not implemented ([#100](../../issues/100)).
 - DNS: record types with their own dissection in tshark (SRV, NAPTR, DNSKEY ...) are checked only for the absence of exceptions
   based on the total length; the ports claimed by other UDP dissectors come from a scan (`tools/oracle/scan_ports.py`), not from
   their code; port 5000 with 4 bytes of data is not modeled.
