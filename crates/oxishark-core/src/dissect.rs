@@ -1642,6 +1642,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
             // Where the payload is, for the reassembly (which sees it again, through the frame).
             sg.app = true;
             sg.http_candidate = candidate;
+            sg.alljoyn = owner == crate::http::Owner::Alljoyn;
             sg.cut = cut;
             sg.payload_at = payload.as_ptr() as usize;
             sg.payload_len = payload.len();
