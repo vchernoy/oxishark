@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Statistics comparison (`-z`): the same arguments -> tshark and oxishark -> byte-for-byte stdout.
+
+What we compare: `-q -z conv,*`, `-z endpoints,*` (and the other `-z` of ROADMAP step 11 as they are
+implemented). Every case runs on every file of a corpus subdirectory with tshark's default
+preferences (sequence analysis and desegmentation on), so the TCP conversations are the ones of
+`tcp.stream`. tshark reads the file through stdin (AppArmor); oxishark alternates between a path
+and stdin.
+
+Metrics: a table is *identical* if the stdout is the same byte for byte; lines are counted too, to
+see how far off a differing table is. The threshold applies to identical tables.
+"""
+
+import concurrent.futures
+import glob
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import tshark_table
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+OURS = f"{ROOT}/target/release/oxishark"
+
+# One statistic per run, so a failure names its table; the last case asks for several at once to
+# check the order they are printed in (tshark prints the last one given first).
+CASES = [
+    ["-z", z]
+    for z in (
+        "conv,ip",
+        "conv,ipv6",
+        "conv,tcp",
+        "conv,udp",
+        "endpoints,ip",
+        "endpoints,ipv6",
+        "endpoints,tcp",
+        "endpoints,udp",
+    )
+] + [
+    ["-z", "conv,tcp,tcp.port == 80 || tcp.port == 8080"],
+    ["-z", "conv,ip,ip.addr == 10.0.0.0/8"],
+    ["-z", "endpoints,udp,udp.dstport == 53"],
+    ["-z", "conv,tcp", "-z", "endpoints,ip", "-z", "conv,udp"],
+]
+
+
+def run(cmd, data):
+    r = subprocess.run(
+        cmd, input=data, capture_output=True, check=False, env=tshark_table.our_env()
+    )
+    return r.returncode, r.stdout
+
+
+def line_score(a, b):
+    """(matching lines, total lines) for two outputs."""
+    la, lb = a.split(b"\n"), b.split(b"\n")
+    return sum(x == y for x, y in zip(la, lb, strict=False)), max(len(la), len(lb))
+
+
+def first_diff(a, b):
+    la, lb = a.split(b"\n"), b.split(b"\n")
+    for i in range(max(len(la), len(lb))):
+        x = la[i] if i < len(la) else b"<missing>"
+        y = lb[i] if i < len(lb) else b"<missing>"
+        if x != y:
+            return f"line {i + 1}\n      tshark {x[:150]!r}\n      ours   {y[:150]!r}"
+    return ""
+
+
+def main(subdir, minimum):
+    if not os.path.exists(OURS):
+        sys.exit("no binary: cargo build --release")
+    ver = tshark_table.version()
+    files = sorted(
+        glob.glob(f"{ROOT}/corpus/{subdir}/*.pcap") + glob.glob(f"{ROOT}/corpus/{subdir}/*.pcapng")
+    )
+    jobs = [(f, a) for f in files for a in CASES]
+
+    def work(ix_job):
+        ix, (path, args) = ix_job
+        data = Path(path).read_bytes()
+        # IP defragmentation is not implemented (tracked in the issues named in the docs): both
+        # sides read the fragments as they are.
+        base = ["-q", "-n", "-o", "ip.defragment:FALSE", *args]
+        exp = run(["tshark", "-r", "-", *base], data)
+        got = run([OURS, "-r", "-", *base], data) if ix % 2 else run([OURS, "-r", path, *base], b"")
+        return os.path.basename(path), args, exp, got
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as ex:
+        results = list(ex.map(work, enumerate(jobs)))
+    same = lines = lines_total = 0
+    failures = []
+    for name, args, (erc, eout), (grc, gout) in results:
+        s, t = line_score(eout, gout)
+        lines += s
+        lines_total += t
+        if erc == grc and eout == gout:
+            same += 1
+        else:
+            failures.append((name, args, f"rc {erc} vs {grc}" if erc != grc else "", eout, gout))
+    pct = 100 * same / max(len(results), 1)
+    print(f"stats/{subdir}: {len(results)} runs, tshark {ver}")
+    print(
+        f"identical tables: {same}/{len(results)} ({pct:.2f}%), "
+        f"matching lines {lines}/{lines_total} ({100 * lines / max(lines_total, 1):.2f}%)"
+    )
+    for name, args, rc, e, g in failures[: int(os.environ.get("STATS_FAILS", "30"))]:
+        print(f"   {name}: {' '.join(args)[:90]} {rc}\n    {first_diff(e, g)}")
+    if pct < minimum:
+        sys.exit(f"FAIL: stats/{subdir} {pct:.2f}% < threshold {minimum}%")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], float(sys.argv[2]))

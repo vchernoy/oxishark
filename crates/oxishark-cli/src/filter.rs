@@ -34,3 +34,20 @@ pub(crate) fn compile(o: &Options) -> Result<Option<Filter>, ExitCode> {
 pub(crate) fn passes(fr: &Frame<'_>, filter: Option<&Filter>, fields: &Fields) -> bool {
     filter.is_none_or(|f| f.matches_reference(fr.number, fields))
 }
+
+/// Parses the filter of a `-z` statistic. tshark reports a bad one as a failure to register the tap
+/// and exits with 1.
+pub(crate) fn compile_stat(spec: &oxishark_core::stats::Spec) -> Result<Option<Filter>, ExitCode> {
+    let Some(src) = spec.filter.as_deref() else {
+        return Ok(None);
+    };
+    match Filter::parse(src) {
+        Ok(f) => Ok(Some(f)),
+        Err(e) => {
+            eprintln!(
+                "oxishark: Couldn't register the statistics tap: Filter \"{src}\" is invalid - {e}"
+            );
+            Err(ExitCode::from(1))
+        }
+    }
+}

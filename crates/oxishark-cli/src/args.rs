@@ -61,6 +61,8 @@ pub(crate) struct Options {
     pub(crate) reference: bool,
     /// `-o tcp.analyze_sequence_numbers:` and `-o tcp.relative_sequence_numbers:`.
     pub(crate) prefs: Prefs,
+    /// `-z` statistics in the order given (tshark prints them in the reverse order).
+    pub(crate) stats: Vec<oxishark_core::stats::Spec>,
 }
 
 impl Default for Options {
@@ -80,6 +82,7 @@ impl Default for Options {
             display_filter: None,
             reference: false,
             prefs: Prefs::default(),
+            stats: Vec::new(),
         }
     }
 }
@@ -285,6 +288,14 @@ fn apply(opts: &mut Options, c: char, arg: &str) -> Result<(), CliError> {
         'c' => opts.count = Some(parse_count(arg)?),
         'o' => apply_pref(&mut opts.prefs, arg)?,
         'Y' => opts.display_filter = Some(arg.to_string()),
+        'z' => {
+            let Some(spec) = oxishark_core::stats::Spec::parse(arg) else {
+                return Err(unsupported(format!(
+                    "-z {arg}: only conv,ip|ipv6|tcp|udp and endpoints,ip|ipv6|tcp|udp are supported yet"
+                )));
+            };
+            opts.stats.push(spec);
+        }
         _ => return Err(unsupported(format!("option -{c} is not supported yet"))),
     }
     Ok(())
@@ -453,6 +464,25 @@ mod tests {
             Ok(Command::Run(o)) => o,
             other => panic!("{a:?}: {other:?}"),
         }
+    }
+
+    #[test]
+    fn statistics_in_order() {
+        let o = run(&[
+            "-r",
+            "x.pcap",
+            "-q",
+            "-z",
+            "conv,tcp",
+            "-zendpoints,udp,udp.port==53",
+        ]);
+        assert_eq!(o.stats.len(), 2);
+        assert_eq!(o.stats[1].filter.as_deref(), Some("udp.port==53"));
+        // Valid in tshark but not implemented here: "not supported yet", never a panic.
+        assert_eq!(
+            p(&["-r", "x", "-q", "-z", "io,phs"]).err().map(|e| e.code),
+            Some(2)
+        );
     }
 
     #[test]
