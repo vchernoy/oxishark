@@ -3,7 +3,7 @@
 //! Two entry points, with the same columns ([`oxishark_core::table::COLUMNS`]) and the same cell
 //! text as the CLI (repeated fields joined with `|`):
 //!
-//! - [`session::Session`]: the file is pushed in chunks and only the frames are kept in Wasm
+//! - `Session`: the file is pushed in chunks and only the frames are kept in Wasm
 //!   memory, never the file; the page then filters and fetches rows. This is what the page uses.
 //! - [`parse_capture`]: the whole file at once, JSON out (kept for small inputs and tests).
 //!
