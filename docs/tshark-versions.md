@@ -20,138 +20,129 @@ How they are obtained: `tools/oracle/fetch_tshark.py` downloads .deb files into 
 
 - Table cells: `(file, frame, field)` for every field oxishark supports (`fields.py`), values normalised as in `run_all.py compare`; cells where everyone is empty are dropped. A field a version does not know is left out for that version.
 - Flag cases: every case of `flags.py` (including the 4.2.2-specific ones), exact stdout and exit status; for invalid-argument cases only 'failed with empty stdout'.
+- oxishark runs once per version with `OXISHARK_COMPAT=<that version>` (it imitates the release it is compared with), so each version is measured against its own imitation.
 - Classes: `all-agree`, `we-differ` (all versions agree, we differ: likely our bug), `disputed-we-match` (versions disagree, we equal one of them), `disputed-we-differ`.
-- Corpora: synthetic, loopback, generated; 42 files.
+- Corpora: synthetic, loopback, generated; 45 files.
 
 ## Table cells
 
 | class | all | synthetic | loopback | generated |
 |---|---|---|---|---|
-| all-agree | 313787 (99.86%) | 2431 | 1467 | 309889 |
-| we-differ | 36 (0.01%) | 0 | 0 | 36 |
-| disputed-we-match | 398 (0.13%) | 0 | 0 | 398 |
+| all-agree | 496456 (99.75%) | 20662 | 1467 | 474327 |
+| we-differ | 0 (0.00%) | 0 | 0 | 0 |
+| disputed-we-match | 1263 (0.25%) | 50 | 0 | 1213 |
 | disputed-we-differ | 0 (0.00%) | 0 | 0 | 0 |
 
 Pairwise disagreement, % of cells where either side is non-empty (version-to-version is the natural noise; the oxishark row is our distance):
 
 | | 4.0.17 | 4.2.2 | 4.2.6 | 4.4.19 | 4.6.10 | oxishark |
 |---|---|---|---|---|---|---|
-| **4.0.17** |  | 0.08 | 0.08 | 0.08 | 0.13 | 0.09 |
-| **4.2.2** | 0.08 |  | 0.00 | 0.00 | 0.05 | 0.01 |
-| **4.2.6** | 0.08 | 0.00 |  | 0.00 | 0.05 | 0.01 |
-| **4.4.19** | 0.08 | 0.00 | 0.00 |  | 0.04 | 0.02 |
-| **4.6.10** | 0.13 | 0.05 | 0.05 | 0.04 |  | 0.06 |
-| **oxishark** | 0.09 | 0.01 | 0.01 | 0.02 | 0.06 |  |
+| **4.0.17** |  | 0.07 | 0.07 | 0.07 | 0.25 | 0.07 |
+| **4.2.2** | 0.07 |  | 0.00 | 0.00 | 0.18 | 0.00 |
+| **4.2.6** | 0.07 | 0.00 |  | 0.00 | 0.18 | 0.00 |
+| **4.4.19** | 0.07 | 0.00 | 0.00 |  | 0.18 | 0.00 |
+| **4.6.10** | 0.25 | 0.18 | 0.18 | 0.18 |  | 0.00 |
+| **oxishark** | 0.07 | 0.00 | 0.00 | 0.00 | 0.00 |  |
 
-Between versions: mean 0.05%, max 0.13%. Oxishark against a version: mean 0.04%, min 0.01%, max 0.09%.
+Between versions: mean 0.10%, max 0.25%. Oxishark against a version: mean 0.01%, min 0.00%, max 0.07%.
 
 ### Where all versions agree and we differ (likely our bugs)
 
-| field | cells |
-|---|---|
-| `dns.qry.name` | 8 |
-| `dns.qry.type` | 8 |
-| `dns.a` | 6 |
-| `dns.id` | 3 |
-| `dns.flags` | 3 |
-| `dns.count.queries` | 3 |
-| `dns.count.answers` | 3 |
-| `ip.dst` | 1 |
-| `udp.checksum` | 1 |
-
-Examples (file, frame: value per participant, `-` is empty):
-
-- `dns.qry.name` dns_seed1.pcap #152: 4.0.17 `café.org.it’s.local|<unknown extended label>`, 4.2.2 `café.org.it’s.local|<unknown extended label>`, 4.2.6 `café.org.it’s.local|<unknown extended label>`, 4.4.19 `café.org.it’s.local|<unknown extended label>`, 4.6.10 `café.org.it’s.local|<unknown extended label>`, oxishark `café.org.it’s.local`
-- `dns.qry.name` dns_seed1.pcap #1243: 4.0.17 `com|<unknown extended label>`, 4.2.2 `com|<unknown extended label>`, 4.2.6 `com|<unknown extended label>`, 4.4.19 `com|<unknown extended label>`, 4.6.10 `com|<unknown extended label>`, oxishark `com`
-- `dns.qry.name` dns_seed1.pcap #1422: 4.0.17 `d>">)[!$ r+!kg/vitjb0b<<^:equm$?z%o5bwk}qtq,%~""?c.upper|d>">)[!$ r+!kg/vitjb0b<<^:equm$?z%o5bwk}qtq,%~""?c.upper|<unknown extended label>`, 4.2.2 `d>">)[!$ r+!kg/vitjb0b<<^:equm$?z%o5bwk}qtq,%~""?c.upper|d>">)[!$ r+!kg/vitjb0b<<^:equm$?z%o5bwk}qtq,%~""?c.upper|<unknown extended label>`, 4.2.6 `d>">)[!$ r+!kg/vitjb0b<<^:equm$?z%o5bwk}qtq,%~""?c.upper|d>">)[!$ r+!kg/vitjb0b<<^:equm$?z%o5bwk}qtq,%~""?c.upper|<unknown extended label>`, 4.4.19 `d>">)[!$ r+!kg/vitjb0b<<^:equm$?z%o5bwk}qtq,%~""?c.upper|d>">)[!$ r+!kg/vitjb0b<<^:equm$?z%o5bwk}qtq,%~""?c.upper|<unknown extended label>`, 4.6.10 `d>">)[!$ r+!kg/vitjb0b<<^:equm$?z%o5bwk}qtq,%~""?c.upper|d>">)[!$ r+!kg/vitjb0b<<^:equm$?z%o5bwk}qtq,%~""?c.upper|<unknown extended label>`, oxishark `d>">)[!$ r+!kg/vitjb0b<<^:equm$?z%o5bwk}qtq,%~""?c.upper|d>">)[!$ r+!kg/vitjb0b<<^:equm$?z%o5bwk}qtq,%~""?c.upper`
-- `dns.qry.type` dns_seed1.pcap #152: 4.0.17 `41|11117`, 4.2.2 `41|11117`, 4.2.6 `41|11117`, 4.4.19 `41|11117`, 4.6.10 `41|11117`, oxishark `41`
-- `dns.qry.type` dns_seed1.pcap #1243: 4.0.17 `1|17746`, 4.2.2 `1|17746`, 4.2.6 `1|17746`, 4.4.19 `1|17746`, 4.6.10 `1|17746`, oxishark `1`
-- `dns.qry.type` dns_seed1.pcap #1422: 4.0.17 `28|5|30287`, 4.2.2 `28|5|30287`, 4.2.6 `28|5|30287`, 4.4.19 `28|5|30287`, 4.6.10 `28|5|30287`, oxishark `28|5`
-- `dns.a` dns_seed1.pcap #138: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `71.177.196.112|246.219.49.65`
-- `dns.a` dns_seed1.pcap #775: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `112.146.18.6`
-- `dns.a` dns_seed1.pcap #1018: 4.0.17 `17.214.213.53`, 4.2.2 `17.214.213.53`, 4.2.6 `17.214.213.53`, 4.4.19 `17.214.213.53`, 4.6.10 `17.214.213.53`, oxishark `-`
-- `dns.id` dns_seed2.pcap #493: 4.0.17 `33424`, 4.2.2 `33424`, 4.2.6 `33424`, 4.4.19 `33424`, 4.6.10 `33424`, oxishark `-`
-- `dns.id` dns_seed2.pcap #514: 4.0.17 `7531`, 4.2.2 `7531`, 4.2.6 `7531`, 4.4.19 `7531`, 4.6.10 `7531`, oxishark `-`
-- `dns.id` dns_seed2.pcap #669: 4.0.17 `29487`, 4.2.2 `29487`, 4.2.6 `29487`, 4.4.19 `29487`, 4.6.10 `29487`, oxishark `-`
-- `dns.flags` dns_seed2.pcap #493: 4.0.17 `33152`, 4.2.2 `33152`, 4.2.6 `33152`, 4.4.19 `33152`, 4.6.10 `33152`, oxishark `-`
-- `dns.flags` dns_seed2.pcap #514: 4.0.17 `33792`, 4.2.2 `33792`, 4.2.6 `33792`, 4.4.19 `33792`, 4.6.10 `33792`, oxishark `-`
-- `dns.flags` dns_seed2.pcap #669: 4.0.17 `288`, 4.2.2 `288`, 4.2.6 `288`, 4.4.19 `288`, 4.6.10 `288`, oxishark `-`
-- `dns.count.queries` dns_seed2.pcap #493: 4.0.17 `0`, 4.2.2 `0`, 4.2.6 `0`, 4.4.19 `0`, 4.6.10 `0`, oxishark `-`
-- `dns.count.queries` dns_seed2.pcap #514: 4.0.17 `0`, 4.2.2 `0`, 4.2.6 `0`, 4.4.19 `0`, 4.6.10 `0`, oxishark `-`
-- `dns.count.queries` dns_seed2.pcap #669: 4.0.17 `1`, 4.2.2 `1`, 4.2.6 `1`, 4.4.19 `1`, 4.6.10 `1`, oxishark `-`
-- `dns.count.answers` dns_seed2.pcap #493: 4.0.17 `2`, 4.2.2 `2`, 4.2.6 `2`, 4.4.19 `2`, 4.6.10 `2`, oxishark `-`
-- `dns.count.answers` dns_seed2.pcap #514: 4.0.17 `2`, 4.2.2 `2`, 4.2.6 `2`, 4.4.19 `2`, 4.6.10 `2`, oxishark `-`
-- `dns.count.answers` dns_seed2.pcap #669: 4.0.17 `0`, 4.2.2 `0`, 4.2.6 `0`, 4.4.19 `0`, 4.6.10 `0`, oxishark `-`
-- `udp.checksum` rawip_dlt12_seed2.pcap #326: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `31349`
-- `ip.dst` rawip_seed2.pcapng #17: 4.0.17 `217.186.114.238|86.176.224.45`, 4.2.2 `217.186.114.238|86.176.224.45`, 4.2.6 `217.186.114.238|86.176.224.45`, 4.4.19 `217.186.114.238|86.176.224.45`, 4.6.10 `217.186.114.238|86.176.224.45`, oxishark `217.186.114.238`
+None.
 
 ### Disputed fields (the versions disagree among themselves)
 
 | field | disputed cells | we match some version |
 |---|---|---|
-| `http.request.method` | 63 | 63 |
-| `http.request.uri` | 58 | 58 |
-| `http.request.version` | 50 | 50 |
+| `tcp.hdr_len` | 119 | 119 |
+| `tcp.seq_raw` | 100 | 100 |
+| `tcp.ack_raw` | 98 | 98 |
+| `tcp.flags` | 98 | 98 |
+| `dns.id` | 91 | 91 |
+| `dns.flags` | 91 | 91 |
+| `dns.count.queries` | 91 | 91 |
+| `dns.count.answers` | 91 | 91 |
+| `http.request.method` | 80 | 80 |
+| `http.request.uri` | 75 | 75 |
+| `http.request.version` | 67 | 67 |
+| `dns.a` | 54 | 54 |
 | `http.host` | 44 | 44 |
-| `tcp.ack_raw` | 32 | 32 |
-| `tcp.hdr_len` | 32 | 32 |
-| `tcp.flags` | 32 | 32 |
+| `tcp.len` | 41 | 41 |
+| `dns.qry.name` | 38 | 38 |
+| `dns.qry.type` | 38 | 38 |
 | `http.response.code` | 29 | 29 |
-| `tcp.seq_raw` | 28 | 28 |
-| `dns.a` | 9 | 9 |
-| `tcp.len` | 7 | 7 |
 | `http.content_length` | 7 | 7 |
 | `ip.version` | 6 | 6 |
+| `ip.dst` | 4 | 4 |
 | `ip.hdr_len` | 1 | 1 |
 
 Examples (file, frame: value per participant, `-` is empty):
 
-- `dns.a` dns_seed1.pcap #268: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `97.102.195.169`, 4.6.10 `97.102.195.169`, oxishark `-`
-- `dns.a` dns_seed1.pcap #827: 4.0.17 `44.220.157.61`, 4.2.2 `44.220.157.61`, 4.2.6 `44.220.157.61`, 4.4.19 `44.220.157.61|142.219.17.240`, 4.6.10 `44.220.157.61|142.219.17.240`, oxishark `44.220.157.61`
-- `tcp.seq_raw` http_seed1.pcap #190: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `1`, oxishark `-`
-- `tcp.seq_raw` http_seed1.pcap #309: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `1`, oxishark `-`
-- `tcp.ack_raw` http_seed1.pcap #190: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `1`, oxishark `-`
-- `tcp.ack_raw` http_seed1.pcap #309: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `1`, oxishark `-`
-- `tcp.hdr_len` http_seed1.pcap #190: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `20`, oxishark `-`
-- `tcp.hdr_len` http_seed1.pcap #309: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `20`, oxishark `-`
-- `tcp.flags` http_seed1.pcap #190: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `24`, oxishark `-`
-- `tcp.flags` http_seed1.pcap #309: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `24`, oxishark `-`
-- `tcp.len` http_seed1.pcap #190: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `217`, oxishark `-`
-- `tcp.len` http_seed1.pcap #309: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `106`, oxishark `-`
-- `http.request.method` http_seed1.pcap #9: 4.0.17 `subscribe`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `-`
-- `http.request.method` http_seed1.pcap #21: 4.0.17 `m-search`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `-`
-- `http.request.uri` http_seed1.pcap #9: 4.0.17 `index.html`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `-`
-- `http.request.uri` http_seed1.pcap #21: 4.0.17 `?q=1&r=2`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `-`
-- `http.request.version` http_seed1.pcap #9: 4.0.17 `http/1.1`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `-`
-- `http.request.version` http_seed1.pcap #21: 4.0.17 `junk words`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `-`
+- `ip.dst` edge_seed100.pcap #809: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `10.0.0.9`, 4.6.10 `10.0.0.9`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `10.0.0.9`
+- `ip.dst` edge_seed1.pcap #3553: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `10.0.0.9`, 4.6.10 `10.0.0.9`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `10.0.0.9`
+- `tcp.seq_raw` edge_seed100.pcap #137: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `5`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `5`
+- `tcp.seq_raw` edge_seed100.pcap #664: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `5`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `5`
+- `tcp.ack_raw` edge_seed100.pcap #119: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `6`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `6`
+- `tcp.ack_raw` edge_seed100.pcap #664: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `6`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `6`
+- `tcp.hdr_len` edge_seed100.pcap #119: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `24`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `24`
+- `tcp.hdr_len` edge_seed100.pcap #137: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `12`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `12`
+- `tcp.flags` edge_seed100.pcap #119: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `24`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `24`
+- `tcp.flags` edge_seed100.pcap #664: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `24`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `24`
+- `tcp.len` edge_seed100.pcap #137: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `2`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `2`
+- `tcp.len` edge_seed100.pcap #664: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `18`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `18`
+- `dns.id` edge_seed100.pcap #146: 4.0.17 `7258`, 4.2.2 `7258`, 4.2.6 `7258`, 4.4.19 `7258`, 4.6.10 `-`, oxishark@4.0.17 `7258`, oxishark@4.2.2 `7258`, oxishark@4.2.6 `7258`, oxishark@4.4.19 `7258`, oxishark@4.6.10 `-`
+- `dns.id` edge_seed100.pcap #148: 4.0.17 `7755`, 4.2.2 `7755`, 4.2.6 `7755`, 4.4.19 `7755`, 4.6.10 `-`, oxishark@4.0.17 `7755`, oxishark@4.2.2 `7755`, oxishark@4.2.6 `7755`, oxishark@4.4.19 `7755`, oxishark@4.6.10 `-`
+- `dns.flags` edge_seed100.pcap #146: 4.0.17 `34179`, 4.2.2 `34179`, 4.2.6 `34179`, 4.4.19 `34179`, 4.6.10 `-`, oxishark@4.0.17 `34179`, oxishark@4.2.2 `34179`, oxishark@4.2.6 `34179`, oxishark@4.4.19 `34179`, oxishark@4.6.10 `-`
+- `dns.flags` edge_seed100.pcap #148: 4.0.17 `32768`, 4.2.2 `32768`, 4.2.6 `32768`, 4.4.19 `32768`, 4.6.10 `-`, oxishark@4.0.17 `32768`, oxishark@4.2.2 `32768`, oxishark@4.2.6 `32768`, oxishark@4.4.19 `32768`, oxishark@4.6.10 `-`
+- `dns.count.queries` edge_seed100.pcap #146: 4.0.17 `0`, 4.2.2 `0`, 4.2.6 `0`, 4.4.19 `0`, 4.6.10 `-`, oxishark@4.0.17 `0`, oxishark@4.2.2 `0`, oxishark@4.2.6 `0`, oxishark@4.4.19 `0`, oxishark@4.6.10 `-`
+- `dns.count.queries` edge_seed100.pcap #148: 4.0.17 `0`, 4.2.2 `0`, 4.2.6 `0`, 4.4.19 `0`, 4.6.10 `-`, oxishark@4.0.17 `0`, oxishark@4.2.2 `0`, oxishark@4.2.6 `0`, oxishark@4.4.19 `0`, oxishark@4.6.10 `-`
+- `dns.count.answers` edge_seed100.pcap #146: 4.0.17 `2`, 4.2.2 `2`, 4.2.6 `2`, 4.4.19 `2`, 4.6.10 `-`, oxishark@4.0.17 `2`, oxishark@4.2.2 `2`, oxishark@4.2.6 `2`, oxishark@4.4.19 `2`, oxishark@4.6.10 `-`
+- `dns.count.answers` edge_seed100.pcap #148: 4.0.17 `2`, 4.2.2 `2`, 4.2.6 `2`, 4.4.19 `2`, 4.6.10 `-`, oxishark@4.0.17 `2`, oxishark@4.2.2 `2`, oxishark@4.2.6 `2`, oxishark@4.4.19 `2`, oxishark@4.6.10 `-`
+- `dns.qry.name` edge_seed100.pcap #149: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `www.example.com`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `www.example.com`
+- `dns.qry.name` edge_seed1.pcap #2084: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `www.example.com`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `www.example.com`
+- `dns.qry.type` edge_seed100.pcap #149: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `1`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `1`
+- `dns.qry.type` edge_seed1.pcap #2084: 4.0.17 `-`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `1`, oxishark@4.0.17 `-`, oxishark@4.2.2 `-`, oxishark@4.2.6 `-`, oxishark@4.4.19 `-`, oxishark@4.6.10 `1`
+- `dns.a` edge_seed100.pcap #146: 4.0.17 `1.2.3.4|1.2.3.4|1.2.3.4|1.2.3.4`, 4.2.2 `1.2.3.4|1.2.3.4|1.2.3.4|1.2.3.4`, 4.2.6 `1.2.3.4|1.2.3.4|1.2.3.4|1.2.3.4`, 4.4.19 `1.2.3.4|1.2.3.4|1.2.3.4|1.2.3.4`, 4.6.10 `-`, oxishark@4.0.17 `1.2.3.4|1.2.3.4|1.2.3.4|1.2.3.4`, oxishark@4.2.2 `1.2.3.4|1.2.3.4|1.2.3.4|1.2.3.4`, oxishark@4.2.6 `1.2.3.4|1.2.3.4|1.2.3.4|1.2.3.4`, oxishark@4.4.19 `1.2.3.4|1.2.3.4|1.2.3.4|1.2.3.4`, oxishark@4.6.10 `-`
+- `dns.a` edge_seed100.pcap #148: 4.0.17 `1.2.3.4|1.2.3.4|1.2.3.4|1.2.3.4`, 4.2.2 `1.2.3.4|1.2.3.4|1.2.3.4|1.2.3.4`, 4.2.6 `1.2.3.4|1.2.3.4|1.2.3.4|1.2.3.4`, 4.4.19 `1.2.3.4|1.2.3.4|1.2.3.4|1.2.3.4`, 4.6.10 `-`, oxishark@4.0.17 `1.2.3.4|1.2.3.4|1.2.3.4|1.2.3.4`, oxishark@4.2.2 `1.2.3.4|1.2.3.4|1.2.3.4|1.2.3.4`, oxishark@4.2.6 `1.2.3.4|1.2.3.4|1.2.3.4|1.2.3.4`, oxishark@4.4.19 `1.2.3.4|1.2.3.4|1.2.3.4|1.2.3.4`, oxishark@4.6.10 `-`
+- `http.request.method` edge_seed100.pcap #779: 4.0.17 `GET`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `-`
+- `http.request.method` edge_seed1.pcap #3523: 4.0.17 `GET`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `-`
+- `http.request.uri` edge_seed100.pcap #779: 4.0.17 `/`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `-`
+- `http.request.uri` edge_seed1.pcap #3523: 4.0.17 `/`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `-`
+- `http.request.version` edge_seed100.pcap #779: 4.0.17 `HTTP/1.1`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `-`
+- `http.request.version` edge_seed1.pcap #3523: 4.0.17 `HTTP/1.1`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `-`
 - `http.response.code` http_seed1.pcap #53: 4.0.17 `100`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `-`
 - `http.response.code` http_seed1.pcap #69: 4.0.17 `301`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `-`
 - `http.host` http_seed1.pcap #21: 4.0.17 `caf��`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `-`
 - `http.host` http_seed1.pcap #53: 4.0.17 `example.org|h:80`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `-`
+- `http.content_length` http_seed1.pcap #80: 4.0.17 `12`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `-`
+- `http.content_length` http_seed1.pcap #202: 4.0.17 `12`, 4.2.2 `-`, 4.2.6 `-`, 4.4.19 `-`, 4.6.10 `-`, oxishark `-`
+- `ip.version` nested_seed1.pcap #867: 4.0.17 `4|4|3`, 4.2.2 `4|4|3`, 4.2.6 `4|4|3`, 4.4.19 `4|4|3`, 4.6.10 `4|4`, oxishark@4.0.17 `4|4|3`, oxishark@4.2.2 `4|4|3`, oxishark@4.2.6 `4|4|3`, oxishark@4.4.19 `4|4|3`, oxishark@4.6.10 `4|4`
+- `ip.version` nested_seed1.pcap #997: 4.0.17 `4|4|14`, 4.2.2 `4|4|14`, 4.2.6 `4|4|14`, 4.4.19 `4|4|14`, 4.6.10 `4|4`, oxishark@4.0.17 `4|4|14`, oxishark@4.2.2 `4|4|14`, oxishark@4.2.6 `4|4|14`, oxishark@4.4.19 `4|4|14`, oxishark@4.6.10 `4|4`
+- `ip.hdr_len` nested_seed2.pcap #88: 4.0.17 `20|20|16`, 4.2.2 `20|20|16`, 4.2.6 `20|20|16`, 4.4.19 `20|20|16`, 4.6.10 `20|20`, oxishark@4.0.17 `20|20|16`, oxishark@4.2.2 `20|20|16`, oxishark@4.2.6 `20|20|16`, oxishark@4.4.19 `20|20|16`, oxishark@4.6.10 `20|20`
 
 ## Flags
 
-3234 (file, case) runs per participant.
+4005 (file, case) runs per participant.
 
 | class | all | synthetic | loopback | generated |
 |---|---|---|---|---|
-| all-agree | 3051 (94.34%) | 1325 | 296 | 1430 |
+| all-agree | 3603 (89.96%) | 1559 | 332 | 1712 |
 | we-differ | 0 (0.00%) | 0 | 0 | 0 |
-| disputed-we-match | 180 (5.57%) | 61 | 12 | 107 |
-| disputed-we-differ | 3 (0.09%) | 0 | 0 | 3 |
+| disputed-we-match | 402 (10.04%) | 132 | 24 | 246 |
+| disputed-we-differ | 0 (0.00%) | 0 | 0 | 0 |
 
 Pairwise disagreement, % of runs:
 
 | | 4.0.17 | 4.2.2 | 4.2.6 | 4.4.19 | 4.6.10 | oxishark |
 |---|---|---|---|---|---|---|
-| **4.0.17** |  | 0.00 | 0.00 | 4.73 | 5.66 | 0.09 |
-| **4.2.2** | 0.00 |  | 0.00 | 4.73 | 5.66 | 0.09 |
-| **4.2.6** | 0.00 | 0.00 |  | 4.73 | 5.66 | 0.09 |
-| **4.4.19** | 4.73 | 4.73 | 4.73 |  | 0.93 | 4.82 |
-| **4.6.10** | 5.66 | 5.66 | 5.66 | 0.93 |  | 5.66 |
-| **oxishark** | 0.09 | 0.09 | 0.09 | 4.82 | 5.66 |  |
+| **4.0.17** |  | 0.75 | 0.75 | 9.29 | 10.04 | 0.75 |
+| **4.2.2** | 0.75 |  | 0.00 | 9.09 | 9.84 | 0.00 |
+| **4.2.6** | 0.75 | 0.00 |  | 9.09 | 9.84 | 0.00 |
+| **4.4.19** | 9.29 | 9.09 | 9.09 |  | 1.42 | 9.09 |
+| **4.6.10** | 10.04 | 9.84 | 9.84 | 1.42 |  | 0.00 |
+| **oxishark** | 0.75 | 0.00 | 0.00 | 9.09 | 0.00 |  |
 
-Between versions: mean 3.21%, max 5.66%. Oxishark against a version: mean 2.15%, min 0.09%, max 5.66%.
+Between versions: mean 6.01%, max 10.04%. Oxishark against a version: mean 1.97%, min 0.00%, max 9.09%.
 
 ### Flag cases where all versions agree and we differ
 
@@ -159,8 +150,5 @@ None.
 
 ### Flag cases where the versions disagree and we match none
 
-2 distinct argument lists (one example file each, first 25):
-
-- `-T fields -e frame.cap_len -e frame.time_epoch -e eth.type -e arp.opcode -e ip.ttl -e ip.flags -e ip.proto -e ` on `rawip_seed2.pcapng` (out): 4.0.17=b'33\t1700000000.000000000\t\t\t247\t0x00\t0\t123.154.133.51\t\t\t\t\t\t\n21'; 4.2.2=b'33\t1700000000.000000000\t\t\t247\t0x00\t0\t123.154.133.51\t\t\t\t\t\t\n21'; 4.2.6=b'33\t1700000000.000000000\t\t\t247\t0x00\t0\t123.154.133.51\t\t\t\t\t\t\n21'; 4.4.19=b'33\t1700000000.000000000\t\t\t247\t0x00\t0\t123.154.133.51\t\t\t\t\t\t\n21'; 4.6.10=b'33\t1700000000.000000000\t\t\t247\t0x00\t0\t123.154.133.51\t\t\t\t\t\t\n21'; oxishark=b'33\t1700000000.000000000\t\t\t247\t0x00\t0\t123.154.133.51\t\t\t\t\t\t\n21'
-- `-T fields -e udp.dstport -e udp.length -e tcp.len -e tcp.flags -e icmp.type -e ipv6.src -e ip.dst -e ip.proto ` on `rawip_seed2.pcapng` (out): 4.0.17=b'\t\t\t\t\t\t123.154.133.51\t0\t0x00\t247\t\t\t1700000000.000000000\t33\n\t\t'; 4.2.2=b'\t\t\t\t\t\t123.154.133.51\t0\t0x00\t247\t\t\t1700000000.000000000\t33\n\t\t'; 4.2.6=b'\t\t\t\t\t\t123.154.133.51\t0\t0x00\t247\t\t\t1700000000.000000000\t33\n\t\t'; 4.4.19=b'\t\t\t\t\t\t123.154.133.51\t0\t0x00\t247\t\t\t1700000000.000000000\t33\n\t\t'; 4.6.10=b'\t\t\t\t\t\t123.154.133.51\t0\t0x00\t247\t\t\t1700000000.000000000\t33\n\t\t'; oxishark=b'\t\t\t\t\t\t123.154.133.51\t0\t0x00\t247\t\t\t1700000000.000000000\t33\n\t\t'
+None.
 
