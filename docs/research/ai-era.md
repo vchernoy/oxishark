@@ -1,109 +1,109 @@
-# Исследование: что принципиально лучше tshark/Wireshark в эпоху AI
+# Research: what is fundamentally better than tshark/Wireshark in the AI era
 
-Статус: исследование (issue [#18](../../../../issues/18)), реализации нет. Связано с [#6](../../../../issues/6) (форматы вывода),
-[#8](../../../../issues/8) (бенчмарки), [#13](../../../../issues/13) (плагины), [#23](../../../../issues/23) (браузер, Wasm).
-Дата: 2026-12-20. Данные о внешних проектах взяты из веб-поиска; код чужих репозиториев не скачивался и не запускался,
-поэтому состояние и качество этих проектов не проверялось.
+Status: research (issue [#18](../../../../issues/18)), not implemented. Related to [#6](../../../../issues/6) (output formats),
+[#8](../../../../issues/8) (benchmarks), [#13](../../../../issues/13) (plugins), [#23](../../../../issues/23) (browser, Wasm).
+Date: 2026-12-20. Data about external projects comes from web search; the code of other people's repositories was not downloaded or run,
+so the state and quality of those projects was not verified.
 
-## 1. Короткий вывод
+## 1. Summary
 
-tshark отвечает на вопрос «покажи мне пакеты». Агент, как и человек-аналитик, спрашивает другое: «что случилось в этой
-сессии и почему». Пакетный дамп для модели плох: он слишком велик, избыточен и формат не стабилен. Принципиально
-новое лежит в трёх слоях над разбором:
+tshark answers the question "show me the packets". An agent, like a human analyst, asks something different: "what happened in this
+session and why". A packet dump is bad for a model: it is too large, redundant, and the format is not stable. What is fundamentally
+new lies in three layers above dissection:
 
-1. **Слой смысла**: сводки (соединения, хронология, аномалии) вместо потока пакетов. Уменьшение размера на 1-3 порядка.
-2. **Слой контракта**: стабильная схема JSON и MCP-инструменты с ограниченным ответом, а не вызов `tshark` со строкой.
-3. **Слой доверия**: правильность разборщиков определяется оракулом (это уже есть), а безопасность чужих файлов даёт
-   safe Rust плюс, при необходимости, песочница Wasm. Это то, чего у Wireshark нет по построению (C, ~3000 разборщиков
-   с историей ошибок памяти и бесконечных циклов).
+1. **The meaning layer**: summaries (connections, timeline, anomalies) instead of a stream of packets. A size reduction of 1-3 orders of magnitude.
+2. **The contract layer**: a stable JSON schema and MCP tools with bounded responses, instead of invoking `tshark` with a string.
+3. **The trust layer**: the correctness of the dissectors is determined by the oracle (this already exists), and the safety of untrusted files comes from
+   safe Rust plus, where needed, the Wasm sandbox. This is what Wireshark does not have by construction (C, ~3000 dissectors
+   with a history of memory errors and infinite loops).
 
-Просто «быстрее и экономнее по памяти» (#8, #9) остаётся хорошей, но не отличительной целью: у Wireshark и Zeek
-скорость достаточна, а выигрыш в 2-5 раз не меняет способ работы.
+Simply "faster and leaner on memory" (#8, #9) remains a good but not a distinguishing goal: for Wireshark and Zeek
+speed is sufficient, and a 2-5x gain does not change the way of working.
 
-## 2. Что есть на рынке (проверено поиском, код не запускался)
+## 2. What is on the market (checked by search, code not run)
 
-| Проект | Что это | Замечание |
+| Project | What it is | Note |
 |---|---|---|
-| bx33661/Wireshark-MCP (PyPI `wireshark-mcp`) | MCP-сервер, обёртка над tshark и утилитами Wireshark, MIT | самый заметный; зависит от установленного tshark |
-| Kx96xx/tshark-mcp (PyPI `tshark-mcp-server`) | MCP только на чтение, по описанию 63 инструмента, по умолчанию 34 | то же: вызов tshark |
-| kylecui/NetForensicMCP, inovacc/sharkline (Go), khuynh22/mcp-wireshark, 0xkoda/WireMCP | ещё обёртки над tshark, WireMCP про живой захват | все требуют tshark; зрелость неизвестна |
-| zeek-mcp (npm) | MCP над логами Zeek, по описанию README | работает с готовыми логами, а не с pcap |
-| Zeek | разбирает pcap в логи (`conn.log` и др.), JSON включается `LogAscii::use_json=T` | это уже «сводка»; нет оракула, нет контракта для агентов |
-| Arkime | индексирует сессии из полного захвата, веб-интерфейс | сервис, а не библиотека |
-| Suricata (EVE JSON) | IDS, пишет события и метаданные протоколов в JSON | сигнатуры, не разбор «по полям» |
-| Malcolm (CISA/INL) | сборка Zeek + Suricata + Arkime + OpenSearch, Community ID для связи наборов | ИИ-слоя в найденных источниках не видно |
-| Wireshark 4.6.x | релизы в 2026 году; в заметках о версиях не найдено MCP/LLM-функций | упоминается волна отчётов об уязвимостях, найденных с помощью AI |
+| bx33661/Wireshark-MCP (PyPI `wireshark-mcp`) | an MCP server, a wrapper over tshark and the Wireshark utilities, MIT | the most visible; depends on an installed tshark |
+| Kx96xx/tshark-mcp (PyPI `tshark-mcp-server`) | a read-only MCP, 63 tools by its description, 34 by default | same: it invokes tshark |
+| kylecui/NetForensicMCP, inovacc/sharkline (Go), khuynh22/mcp-wireshark, 0xkoda/WireMCP | more wrappers over tshark, WireMCP is about live capture | all require tshark; maturity unknown |
+| zeek-mcp (npm) | an MCP over Zeek logs, according to the README | works with ready-made logs, not with pcap |
+| Zeek | turns pcap into logs (`conn.log` and others), JSON is enabled with `LogAscii::use_json=T` | this is already a "summary"; no oracle, no contract for agents |
+| Arkime | indexes sessions from full capture, web interface | a service, not a library |
+| Suricata (EVE JSON) | an IDS, writes events and protocol metadata as JSON | signatures, not "per-field" dissection |
+| Malcolm (CISA/INL) | a bundle of Zeek + Suricata + Arkime + OpenSearch, Community ID to link the datasets | no AI layer visible in the sources found |
+| Wireshark 4.6.x | releases in 2026; no MCP/LLM features found in the release notes | a wave of AI-assisted vulnerability reports is mentioned |
 
-Вывод по ландшафту.
-- Ниша «MCP над pcap» уже занята, но **только обёртками над tshark**. Они наследуют его недостатки: вывод `-T json`
-  огромен (см. ниже), схема зависит от версии tshark, каждый вопрос запускает процесс и перечитывает файл, чужой файл
-  разбирает C-код.
-- У Zeek и Suricata уже есть понятие «сводка по соединению» (conn.log, flow), но они не отвечают за корректность
-  полей и не делают «сначала смысл, потом детали» для модели.
-- Свободная ниша: **один бинарник без зависимостей, стабильная схема, сводки по умолчанию, проверенные оракулом поля,
-  безопасный разбор**. Это то, на чём у oxishark есть преимущество.
-- Давление на Wireshark: advisories 2025-2026 это в основном падения и бесконечные циклы отдельных разборщиков на
-  кривых входных данных (MEGACO, MONGO, Kafka, SSH, TLS, SDP, HTTP3 и др.), часть достижима через открытие
-  capture-файла. Раз AI-поиск ошибок удешевился, поток таких отчётов будет расти.
+Conclusions on the landscape.
+- The "MCP over pcap" niche is already taken, but **only by wrappers over tshark**. They inherit its drawbacks: `-T json`
+  output is huge (see below), the schema depends on the tshark version, every question launches a process and rereads the file, and untrusted files are
+  dissected by C code.
+- Zeek and Suricata already have the notion of a "connection summary" (conn.log, flow), but they are not responsible for the correctness of
+  fields and do not do "meaning first, details later" for a model.
+- The free niche: **a single binary with no dependencies, a stable schema, summaries by default, oracle-verified fields,
+  and safe dissection**. This is where oxishark has an advantage.
+- Pressure on Wireshark: the 2025-2026 advisories are mostly crashes and infinite loops in individual dissectors on
+  malformed input (MEGACO, MONGO, Kafka, SSH, TLS, SDP, HTTP3 and others), some of them reachable by opening a
+  capture file. Now that AI bug hunting has become cheaper, the flow of such reports will grow.
 
-Источники: страницы PyPI/GitHub проектов (`wireshark-mcp`, `tshark-mcp`, NetForensicMCP, sharkline, WireMCP), документация
-Zeek по JSON-логам и conn.log, README Malcolm, [Wireshark security advisories](https://www.wireshark.org/security/index),
-заметки о версиях Wireshark 4.6.
+Sources: the PyPI/GitHub pages of the projects (`wireshark-mcp`, `tshark-mcp`, NetForensicMCP, sharkline, WireMCP), the Zeek documentation
+on JSON logs and conn.log, the Malcolm README, [Wireshark security advisories](https://www.wireshark.org/security/index),
+the Wireshark 4.6 release notes.
 
-## 3. Чем сейчас плох tshark для агента (замер)
+## 3. What is wrong with tshark for an agent today (measured)
 
-Файл `corpus/loopback/http_keepalive.pcap`: 24 кадра, 2580 байт, две HTTP-сессии по keep-alive.
+The file `corpus/loopback/http_keepalive.pcap`: 24 frames, 2580 bytes, two keep-alive HTTP sessions.
 
-| Представление | Размер | Примерно токенов* |
+| Representation | Size | Approx. tokens* |
 |---|---|---|
-| исходный pcap | 2 580 байт | не годится (бинарный) |
-| `tshark -T json` | 144 880 байт, 8 452 слова | порядка 35-40 тыс. |
-| `oxishark -T fields` (11 полей, TSV) | 1 661 слово | порядка 4-5 тыс. |
-| сводка по соединениям (макет ниже) | 10-15 строк | порядка 300-500 |
+| the original pcap | 2,580 bytes | not usable (binary) |
+| `tshark -T json` | 144,880 bytes, 8,452 words | on the order of 35-40 thousand |
+| `oxishark -T fields` (11 fields, TSV) | 1,661 words | on the order of 4-5 thousand |
+| a connection summary (mock-up below) | 10-15 lines | on the order of 300-500 |
 
-\* оценка из расчёта 3-4 символа на токен, не замер.
+\* an estimate at 3-4 characters per token, not a measurement.
 
-Файл в 2,5 КБ даёт в `-T json` 145 КБ (рост в ~56 раз). Реальный захват в 100 МБ в таком виде не попадёт в контекст
-ни при каких условиях. Значит, нужен не «дамп поменьше», а другой тип ответа.
+A 2.5 KB file produces 145 KB in `-T json` (growth of ~56 times). A real 100 MB capture in this form would not fit in the context
+under any circumstances. So what is needed is not a "smaller dump" but a different type of response.
 
-## 4. Направления
+## 4. Directions
 
-Общие оценки трудоёмкости: S = дни, M = 1-3 недели, L = месяц и больше. Это ориентиры для одного разработчика.
+General effort estimates: S = days, M = 1-3 weeks, L = a month or more. These are guidelines for a single developer.
 
-### 4.1. MCP-сервер / API для агентов со стабильной схемой JSON
+### 4.1. An MCP server / API for agents with a stable JSON schema
 
-**Что получает агент.** Небольшой набор инструментов с типизированными аргументами и ограниченным ответом:
+**What the agent gets.** A small set of tools with typed arguments and bounded responses:
 
-- `open(path) -> capture_id` (метаданные: формат, тип канала, число кадров, интервал времени, предупреждения о повреждениях);
-- `summary(capture_id, level)`: см. 4.2;
-- `flows(capture_id, filter, sort, limit)`: таблица соединений;
-- `packets(capture_id, flow|filter, fields, offset, limit)`: страницы пакетов с явным списком полей;
-- `packet(capture_id, n)`: один кадр, дерево полей;
-- `find(capture_id, filter)`: номера кадров по отображаемому фильтру (в духе `-Y`);
-- `explain_field(name)`: описание поля, тип, источник в RFC (помогает модели не выдумывать).
+- `open(path) -> capture_id` (metadata: format, link type, number of frames, time interval, warnings about corruption);
+- `summary(capture_id, level)`: see 4.2;
+- `flows(capture_id, filter, sort, limit)`: a table of connections;
+- `packets(capture_id, flow|filter, fields, offset, limit)`: pages of packets with an explicit list of fields;
+- `packet(capture_id, n)`: one frame, the field tree;
+- `find(capture_id, filter)`: frame numbers by display filter (in the spirit of `-Y`);
+- `explain_field(name)`: a field description, type, RFC source (helps the model not to make things up).
 
-Каждый ответ содержит `truncated: true/false`, `next_cursor` и `schema_version`.
+Every response contains `truncated: true/false`, `next_cursor` and `schema_version`.
 
-**Чем лучше tshark.**
-- Контракт: схема версионируется и проверяется тестами (в tshark формат JSON зависит от версии и содержит дубли ключей
-  вроде `ip.addr`, см. ROADMAP, шаг 7: стандартный парсер их теряет).
-- Ограниченный размер ответа и курсоры: модель сама решает, углубляться или нет.
-- Файл открывается один раз, повторные вопросы не перечитывают его (tshark-обёртки запускают процесс на каждый вопрос).
-- Ошибки структурные (код, кадр, смещение), а не строка из stderr.
-- Безопасность агентного использования: только чтение, нет вызова оболочки и произвольных аргументов (у обёрток над
-  tshark аргументы приходится фильтровать, иначе возможна инъекция флагов).
+**How it beats tshark.**
+- Contract: the schema is versioned and checked by tests (in tshark the JSON format depends on the version and contains duplicate keys
+  like `ip.addr`, see ROADMAP, step 7: a standard parser loses them).
+- Bounded response size and cursors: the model decides for itself whether to go deeper.
+- The file is opened once, and repeated questions do not reread it (tshark wrappers launch a process per question).
+- Errors are structured (code, frame, offset), not a string from stderr.
+- Safety of agent use: read-only, no shell invocation or arbitrary arguments (with wrappers over
+  tshark the arguments have to be filtered, otherwise flag injection is possible).
 
-**Кто ещё.** Обёртки над tshark (см. раздел 2). Нативного MCP на собственном разборщике найдено не было.
+**Who else.** Wrappers over tshark (see section 2). No native MCP on its own dissector was found.
 
-**Трудоёмкость и риски.** M для минимального сервера (stdio, JSON-RPC, 5-7 инструментов). Основной риск: политика
-нулевых зависимостей. Протокол MCP это JSON-RPC поверх stdio, его можно реализовать вручную в ~500 строк без крейтов,
-но нужен собственный JSON-писатель/читатель (в проекте уже есть вывод, парсер нужен только для запросов). Второй риск:
-дрейф протокола MCP (спецификация молодая), поэтому ядро должно быть библиотекой с чистым API, а MCP тонким слоем.
-Третий: схема, выданная однажды, становится обязательством; нужен явный `schema_version` и политика «только
-добавлять поля».
+**Effort and risks.** M for a minimal server (stdio, JSON-RPC, 5-7 tools). The main risk: the policy of
+zero dependencies. The MCP protocol is JSON-RPC over stdio, and it can be implemented by hand in ~500 lines without crates,
+but it needs its own JSON writer/reader (the project already has output; a parser is needed only for requests). The second risk:
+MCP protocol drift (the specification is young), so the core must be a library with a clean API and MCP a thin layer.
+The third: a schema once published becomes an obligation; an explicit `schema_version` and an "only
+add fields" policy are needed.
 
-**Пример (реальный вывод текущей сборки).** То, что агент мог бы получать как «страницу пакетов» уже сегодня
-(`corpus/loopback/http_keepalive.pcap`, первые 6 кадров, поля выбраны явно):
+**Example (real output of the current build).** What an agent could receive as a "page of packets" already today
+(`corpus/loopback/http_keepalive.pcap`, the first 6 frames, fields chosen explicitly):
 
 ```
 $ oxishark -r corpus/loopback/http_keepalive.pcap -T fields -e frame.number -e frame.time_epoch \
@@ -118,9 +118,9 @@ frame.number  frame.time_epoch      tcp.srcport tcp.dstport tcp.flags tcp.len me
 6             1797734081.755189000  8765        49664       0x0018    186                         200
 ```
 
-(Вывод настоящий, колонки выровнены вручную для читаемости.)
+(The output is real, the columns are aligned by hand for readability.)
 
-**Макет (mock-up, такого вывода ещё нет).** Ответ инструмента `packets`:
+**Mock-up (this output does not exist yet).** A response of the `packets` tool:
 
 ```json
 {"schema_version":"1","capture_id":"c1","total":24,"offset":0,"limit":3,"truncated":true,"next_cursor":"3",
@@ -128,44 +128,44 @@ frame.number  frame.time_epoch      tcp.srcport tcp.dstport tcp.flags tcp.len me
  "rows":[[1,1797734081.754334,"0x0002",0],[2,1797734081.754353,"0x0012",0],[3,1797734081.754369,"0x0010",0]]}
 ```
 
-### 4.2. Сводки вместо дампа: соединения, хронология, аномалии
+### 4.2. Summaries instead of a dump: connections, timeline, anomalies
 
-Это, на наш взгляд, главное направление: оно меняет тип ответа.
+In our view this is the main direction: it changes the type of the response.
 
-**Что получает агент.** Три уровня, каждый вмещается в контекст:
+**What the agent gets.** Three levels, each fitting in the context:
 
-1. `overview`: файл, интервал, число кадров и байт, протоколы (процент), топ-N хостов и пар, число соединений.
-2. `flows`: строка на соединение (пятёрка, время начала и длительность, байты и пакеты в каждую сторону, состояние
-   TCP: установлено/сброшено/не завершено, SNI и имя хоста, если видны, HTTP-запросы и коды, DNS-имена).
-3. `anomalies`: список находок с доказательствами: номера кадров, смещения, уверенность.
-   Кандидаты: повторные передачи и дубликаты ACK, потери и перестановки (по `seq`), нулевое окно, RST вместо FIN,
-   SYN без SYN/ACK, долгий разрыв между запросом и ответом, DNS без ответа или NXDOMAIN, ICMP-ошибки с вложенным
-   пакетом (уже разбираются), усечённые и повреждённые кадры (в `corpus/synthetic/malformed.pcap`), фрагменты IP без
-   конца, TLS ClientHello без ServerHello или с alert (когда будет TLS из ROADMAP).
+1. `overview`: the file, the interval, the number of frames and bytes, protocols (percent), top-N hosts and pairs, the number of connections.
+2. `flows`: a row per connection (the 5-tuple, start time and duration, bytes and packets in each direction, the TCP
+   state: established/reset/unfinished, SNI and host name if visible, HTTP requests and codes, DNS names).
+3. `anomalies`: a list of findings with evidence: frame numbers, offsets, confidence.
+   Candidates: retransmissions and duplicate ACKs, losses and reordering (by `seq`), zero window, RST instead of FIN,
+   SYN without SYN/ACK, a long gap between request and response, DNS with no answer or NXDOMAIN, ICMP errors with an embedded
+   packet (already dissected), truncated and corrupted frames (in `corpus/synthetic/malformed.pcap`), IP fragments with no
+   end, a TLS ClientHello with no ServerHello or with an alert (once the ROADMAP's TLS exists).
 
-Ключевая идея: **каждая находка ссылается на кадры**, и агент может спросить `packets(frames=[41,42,43])` для проверки.
-Модель не должна верить сводке на слово.
+The key idea: **every finding references frames**, and the agent can ask `packets(frames=[41,42,43])` to verify.
+The model must not take a summary on faith.
 
-**Чем лучше tshark.** У tshark есть `-z conv,tcp`, `-z io,stat`, Expert Info, но это текст для человека, без
-стабильной схемы, и Expert Info живёт только в GUI/`-V`. Здесь сводка это основной формат, а не побочная статистика.
-Размер ответа задан бюджетом (`max_tokens`/`max_rows`), с явным указанием, что отброшено.
+**How it beats tshark.** tshark has `-z conv,tcp`, `-z io,stat`, Expert Info, but that is text for a human, with no
+stable schema, and Expert Info lives only in the GUI/`-V`. Here the summary is the main format, not a side statistic.
+The response size is set by a budget (`max_tokens`/`max_rows`), with an explicit indication of what was dropped.
 
-**Кто ещё.** Zeek (`conn.log` с полем `history`, `weird.log`, `notice.log`) и Suricata (flow-события) дают сводки, но
-без привязки к кадрам, без бюджета размера и без проверки полей. Wireshark Expert Info (человеку). Готового
-AI-ориентированного варианта над pcap не найдено.
+**Who else.** Zeek (`conn.log` with the `history` field, `weird.log`, `notice.log`) and Suricata (flow events) give summaries, but
+with no tie to frames, no size budget and no verification of fields. Wireshark Expert Info (for a human). No ready-made
+AI-oriented option over pcap was found.
 
-**Трудоёмкость и риски.** M для сводки по соединениям (нужна таблица потоков: она в ROADMAP «Этап 1» и нужна для
-пересборки TCP в любом случае). L для хороших детекторов аномалий. Риски: (а) ложные срабатывания (повторная передача
-это эвристика, у Wireshark сложная логика `tcp.analysis.*`; её можно сверять с tshark оракулом, это плюс); (б) честность:
-сводка скрывает детали, поэтому обязательны ссылки на кадры; (в) состояния TCP при потерях в захвате (захват мог потерять
-пакет, это не потеря в сети).
+**Effort and risks.** M for a connection summary (a stream table is needed: it is in the ROADMAP under "Stage 1" and is needed for
+TCP reassembly anyway). L for good anomaly detectors. Risks: (a) false positives (a retransmission
+is a heuristic, and Wireshark has complex `tcp.analysis.*` logic; it can be checked against tshark with the oracle, which is a plus); (b) honesty:
+a summary hides details, so references to frames are mandatory; (c) TCP states when the capture has losses (the capture may have lost a
+packet, which is not a loss on the network).
 
-**Пример (реальный вывод).** Данные для сводки уже сейчас достаются из текущей сборки. Из `http_keepalive.pcap`
-видно, что это два соединения (`49664` и `49674` к `8765`), в каждом `GET /small.txt`, ответ `200`, затем
-FIN с обеих сторон. Время первого и последнего кадра соединения 1: `1797734081.754334` и `1797734081.755378`, то есть
-около 1,04 мс. Тело запроса 86 байт, ответ 186 байт плюс 6 байт данных.
+**Example (real output).** The data for a summary can already be extracted from the current build. From `http_keepalive.pcap`
+it is visible that there are two connections (`49664` and `49674` to `8765`), each with `GET /small.txt`, a `200` response, then
+FIN from both sides. The times of the first and last frame of connection 1: `1797734081.754334` and `1797734081.755378`, that is,
+about 1.04 ms. The request body is 86 bytes, the response 186 bytes plus 6 bytes of data.
 
-**Макет (mock-up), результат инструмента `flows` на том же файле**, собранный вручную из реальных полей выше:
+**Mock-up, the result of the `flows` tool on the same file**, assembled by hand from the real fields above:
 
 ```json
 {"schema_version":"1","flows":[
@@ -176,10 +176,10 @@ FIN с обеих сторон. Время первого и последнег�
  "anomalies":[],"notes":["24 frames, 0 malformed, no retransmissions detected"]}
 ```
 
-Здесь число пакетов по направлениям (12/12) в макете выставлено по количеству кадров на соединение, а `state`,
-`dur_ms` и список аномалий требуют кода, которого ещё нет. На `corpus/synthetic/malformed.pcap` настоящий вывод уже
-показывает, как выглядят признаки повреждения (кадр 1 имеет 13 байт и не содержит `eth.type`; кадры 2-6 имеют
-IP-заголовок, но TCP-порты есть не у всех), из них `anomalies` и собирались бы:
+Here the number of packets per direction (12/12) in the mock-up is set from the number of frames per connection, while `state`,
+`dur_ms` and the list of anomalies require code that does not exist yet. On `corpus/synthetic/malformed.pcap` the real output already
+shows what the signs of corruption look like (frame 1 is 13 bytes and has no `eth.type`; frames 2-6 have an
+IP header, but not all of them have TCP ports), and `anomalies` would be built from these:
 
 ```
 frame.number  frame.len  eth.type  ip.version  ip.proto  tcp.srcport
@@ -189,35 +189,35 @@ frame.number  frame.len  eth.type  ip.version  ip.proto  tcp.srcport
 4             40         0x0800    4           6         1
 ```
 
-### 4.3. Разборщики, написанные AI, с проверкой по оракулу
+### 4.3. AI-written dissectors, verified by the oracle
 
-**Что получает проект.** Метод масштабирования: агенту выдаётся задание «довести расхождения по протоколу X до
-нуля» с числовым критерием из `make oracle`. Агент пишет разборщик, оракул даёт обратную связь: список расходящихся
-полей по кадрам. Уже работает: DNS и HTTP в проекте сделаны именно так, с порогом согласия на 3000+ случайных кадров.
+**What the project gets.** A way to scale: an agent is given the task "bring the divergences for protocol X down to
+zero" with a numeric criterion from `make oracle`. The agent writes a dissector, and the oracle gives feedback: a list of diverging
+fields per frame. This already works: DNS and HTTP in the project were built exactly this way, with an agreement threshold on 3000+ random frames.
 
-**Чем лучше tshark.** У Wireshark нет автоматической проверки правильности разборщиков против эталона, новые
-разборщики принимаются ревью людей и содержат ошибки (см. advisories). Здесь эталон есть, и он машинно исполняем.
-Это единственный способ, при котором доверие к коду, написанному моделью, не зависит от доверия к модели.
+**How it beats tshark.** Wireshark has no automatic check of dissector correctness against a reference; new
+dissectors are accepted through human review and contain bugs (see the advisories). Here there is a reference, and it is machine-executable.
+This is the only way in which trust in model-written code does not depend on trust in the model.
 
-**Кто ещё.** Дифференциальное тестирование известно в сообществе (сравнение разборщиков между собой, фаззинг),
-но готового конвейера «агент пишет разборщик, tshark проверяет» в виде проекта не найдено. Отдельных
-LLM-генераторов разборщиков по RFC тоже не нашли в поиске; это направление для проверки позже.
+**Who else.** Differential testing is known in the community (comparing dissectors against each other, fuzzing),
+but a ready-made "agent writes a dissector, tshark verifies" pipeline as a project was not found. Separate
+LLM generators of dissectors from RFCs were not found in the search either; that is a direction to check later.
 
-**Трудоёмкость и риски.** S-M на то, чтобы оформить процесс (шаблон задания, список «следующих протоколов» с
-оценкой, лимиты, правила ревью); дальше каждый протокол M. Риски:
-- **Обман оракула.** Агент может подогнать вывод под корпус (в README уже сказано: правила для битых кадров
-  подбирались по расхождениям на `generated`). Решения: скрытый тестовый набор, новые случайные корпуса на каждый
-  прогон, запрет читать код оракула, метрика на кадрах «в дикой природе».
-- **Оракул неполон:** сверяются только объявленные поля; семантика вне списка полей (например, пересборка, состояние
-  потока) проверяется хуже.
-- **Версия tshark:** эталон 4.2.2 (Ubuntu 24.04), у нынешних 4.6.x вывод местами другой; нужна матрица версий.
-- **Сложные протоколы** (TLS, QUIC, HTTP/2) требуют состояния и расшифровки; это не «поле за полем».
-- **Лицензия:** разборщики пишутся по RFC и поведению tshark, а не копированием кода Wireshark (GPL); это нужно
-  зафиксировать в CONTRIBUTING, чтобы агенты не переносили код.
+**Effort and risks.** S-M to formalize the process (a task template, a list of "next protocols" with
+estimates, limits, review rules); after that each protocol is M. Risks:
+- **Gaming the oracle.** An agent can tune the output to the corpus (the README already says: the rules for malformed frames
+  were tuned against divergences on `generated`). Solutions: a hidden test set, fresh random corpora on every
+  run, a ban on reading the oracle code, a metric on frames "in the wild".
+- **The oracle is incomplete:** only declared fields are compared; semantics outside the field list (for example, reassembly, stream
+  state) are checked less well.
+- **tshark version:** the reference is 4.2.2 (Ubuntu 24.04), and the output of the current 4.6.x differs in places; a version matrix is needed.
+- **Complex protocols** (TLS, QUIC, HTTP/2) require state and decryption; this is not "field by field".
+- **License:** dissectors are written from RFCs and tshark's behavior, not by copying Wireshark code (GPL); this must
+  be recorded in CONTRIBUTING so that agents do not carry code over.
 
-**Пример (реальный вывод).** Оракул уже выдаёт числовой критерий. Для агента задание звучит как «довести `dns.*` на
-`generated` до 100%». Сейчас по README: 99.98% на 8400 кадров DNS, 100% на 3000 сегментах HTTP. Сам файл
-`corpus/loopback/dns_loopback.pcap` из настоящего трафика:
+**Example (real output).** The oracle already provides a numeric criterion. For an agent the task sounds like "bring `dns.*` on
+`generated` to 100%". Right now, per the README: 99.98% on 8400 DNS frames, 100% on 3000 HTTP segments. The file itself,
+`corpus/loopback/dns_loopback.pcap`, from real traffic:
 
 ```
 $ oxishark -r corpus/loopback/dns_loopback.pcap -T fields -e frame.number -e dns.id -e dns.flags -e dns.qry.name -e dns.a
@@ -225,40 +225,40 @@ $ oxishark -r corpus/loopback/dns_loopback.pcap -T fields -e frame.number -e dns
 2  0xbeef  0x8180  local.test  192.0.2.7
 ```
 
-**Макет (mock-up), отчёт оракула для агента** (формата сейчас нет, `make oracle` печатает проценты):
+**Mock-up, an oracle report for the agent** (this format does not exist now; `make oracle` prints percentages):
 
 ```json
 {"protocol":"tls","fields_declared":14,"agree":0.987,"worst":[{"field":"tls.handshake.extensions_server_name",
  "frames":[212,540],"ours":"example.org","tshark":"www.example.org"}],"target":1.0}
 ```
 
-### 4.4. Безопасный разбор чужих файлов: Rust и песочница Wasm
+### 4.4. Safe dissection of untrusted files: Rust and the Wasm sandbox
 
-**Что получает пользователь.** Можно открывать присланный pcap (от клиента, из почты, из honeypot, от агента)
-без риска, что кривые байты исполнят код или повесят процесс.
+**What the user gets.** The ability to open a received pcap (from a client, from email, from a honeypot, from an agent)
+without the risk that malformed bytes execute code or hang the process.
 
-**Чем лучше tshark.** Rust без `unsafe` (в проекте `unsafe_code = "forbid"`, доступ к байтам через `get(..)`) убирает
-класс ошибок памяти. Остаются:
-- бесконечные циклы и взрыв памяти (в Wireshark это значительная часть advisories: «infinite loop», «hang», «memory leak»);
-  лечится ограничениями на глубину, число элементов и бюджет на файл, плюс фаззинг (#10);
-- паники: в проекте они запрещены линтами и проверяются тестами на искажениях;
-- уязвимости в зависимостях: зависимостей нет.
+**How it beats tshark.** Rust without `unsafe` (in the project `unsafe_code = "forbid"`, byte access through `get(..)`) removes the
+class of memory errors. What remains:
+- infinite loops and memory blowup (in Wireshark this is a significant part of the advisories: "infinite loop", "hang", "memory leak");
+  addressed by limits on depth, number of elements and a per-file budget, plus fuzzing (#10);
+- panics: in the project they are forbidden by lints and checked by tests with mutations;
+- vulnerabilities in dependencies: there are no dependencies.
 
-Песочница Wasm добавляет вторую линию: даже если ошибка есть, процесс не получает доступа к файловой системе и
-сети, а время и память ограничены хостом. Для двух сценариев это важно: (1) разбор в браузере без отправки файла
-на сервер (#23, приватность), (2) плагины сторонних разборщиков (#13).
+The Wasm sandbox adds a second line: even if there is a bug, the process gets no access to the file system and
+network, and time and memory are limited by the host. This matters in two scenarios: (1) parsing in the browser without sending the file
+to a server (#23, privacy), (2) plugins with third-party dissectors (#13).
 
-**Кто ещё.** Wireshark имеет только обычные средства ОС (отдельный пользователь, контейнер); Lua-плагины не
-песочница. Rust-проекты вроде `pcap-parser`/`etherparse`/`pnet` дают безопасные библиотеки, но не сверку с tshark и
-не агентный интерфейс. Wasm-песочницы для разборщиков в готовом виде у сетевых анализаторов не найдено.
+**Who else.** Wireshark has only the usual OS means (a separate user, a container); Lua plugins are not a
+sandbox. Rust projects such as `pcap-parser`/`etherparse`/`pnet` provide safe libraries, but not comparison with tshark and
+not an agent interface. A ready-made Wasm sandbox for dissectors was not found among network analyzers.
 
-**Трудоёмкость и риски.** Rust-часть уже сделана; добавить: фаззинг (#10, S-M), лимиты ресурсов и режим «строгий
-бюджет» (S-M). Сборка ядра в Wasm: проверить `wasm32-unknown-unknown` (S, ядро без зависимостей должно собраться) и
-оболочка `wasm-bindgen` (M, но это внешняя зависимость и нарушает политику нулевых зависимостей в самом ядре;
-выносится в отдельный крейт). Wasm-песочница для сторонних плагинов (`wasmtime`) это зависимость и M-L, тема #13.
-Риск: безопасность в Rust не означает отсутствие DoS; об этом нужно честно писать.
+**Effort and risks.** The Rust part is already done; to add: fuzzing (#10, S-M), resource limits and a "strict
+budget" mode (S-M). Building the core to Wasm: check `wasm32-unknown-unknown` (S, a core with no dependencies should build) and the
+`wasm-bindgen` shell (M, but it is an external dependency and violates the zero-dependency policy in the core itself;
+it goes into a separate crate). A Wasm sandbox for third-party plugins (`wasmtime`) is a dependency and M-L, the subject of #13.
+Risk: safety in Rust does not mean no DoS; this must be stated honestly.
 
-**Пример (реальный вывод).** Намеренно повреждённый файл не роняет процесс и не выдаёт «мусорные» значения:
+**Example (real output).** A deliberately corrupted file does not crash the process and does not produce "garbage" values:
 
 ```
 $ oxishark -r corpus/synthetic/malformed.pcap -T fields -e frame.number -e frame.len -e eth.type -e ip.version -e ip.proto -e tcp.srcport
@@ -270,90 +270,90 @@ $ oxishark -r corpus/synthetic/malformed.pcap -T fields -e frame.number -e frame
 6  54  0x0800  4  6  1
 ```
 
-**Макет (mock-up):** режим с бюджетом и отчётом о повреждениях.
+**Mock-up:** a mode with a budget and a corruption report.
 
 ```
 $ oxishark open suspicious.pcap --budget 256MiB,5s
 {"ok":true,"frames":120311,"malformed":17,"limits_hit":[],"time_ms":412}
 ```
 
-### 4.5. Дополнительные направления (наши предложения)
+### 4.5. Additional directions (our suggestions)
 
-**A. Объяснение поля и протокола с доказательствами.** Инструмент `explain(frame, field)`: значение, смещение в
-кадре, ссылка на RFC и правило из `docs/tshark-behaviour.md`. Уменьшает вымысел модели. Размер S-M. Риск: поддержка
-каталога описаний.
+**A. Explaining a field and a protocol with evidence.** An `explain(frame, field)` tool: the value, the offset in the
+frame, a link to the RFC and the rule from `docs/tshark-behaviour.md`. Reduces the model's invention. Size S-M. Risk: maintaining
+the catalog of descriptions.
 
-**B. Идентификаторы для связи с остальным миром.** Community ID (используется в Zeek, Suricata, Malcolm/Arkime),
-JA3/JA4 для TLS, хэш потока. Это даёт стыковку с готовыми системами и корреляцию без пересылки pcap. Размер S на
-Community ID (нужен SHA-1, это малый код без зависимостей), M на JA4 после TLS.
+**B. Identifiers for linking with the outside world.** Community ID (used in Zeek, Suricata, Malcolm/Arkime),
+JA3/JA4 for TLS, a flow hash. This gives integration with existing systems and correlation without shipping the pcap. Size S for
+Community ID (SHA-1 is needed, a small piece of code with no dependencies), M for JA4 after TLS.
 
-**C. Экспорт в готовые форматы вместо изобретения своего.** Выдача `conn.log`-подобного JSON Lines и EVE-подобных
-событий: существующие инструменты и модели «знают» эти схемы лучше любой новой. Размер M, перекрывается с #6. Риск:
-совместимость «по духу», а не байт в байт, и оракулом (tshark) такое не проверить; тогда нужен второй оракул (Zeek).
+**C. Export to existing formats instead of inventing our own.** Emit `conn.log`-like JSON Lines and EVE-like
+events: existing tools and models "know" these schemas better than any new one. Size M, overlaps with #6. Risk:
+compatibility "in spirit", not byte for byte, and tshark cannot serve as the oracle for it; then a second oracle (Zeek) is needed.
 
-**D. Дифференциальный режим: сравнение двух захватов.** «Что изменилось между захватом до и после обновления»:
-новые соединения, исчезнувшие, изменившиеся задержки. Для агента это естественный вопрос, tshark его не решает.
-Размер M (после сводок).
+**D. A differential mode: comparing two captures.** "What changed between the capture before and after the update":
+new connections, vanished ones, changed latencies. For an agent this is a natural question, and tshark does not address it.
+Size M (after summaries).
 
-**E. Воспроизводимые «рецепты расследований».** Набор проверенных запросов (подозрительные DNS, большие передачи
-наружу, сканирование портов) поверх `flows`, которые агент вызывает как один инструмент. Размер M. Риск:
-превращение в IDS, чего делать не стоит; лучше оставаться инструментом данных.
+**E. Reproducible "investigation recipes".** A set of vetted queries (suspicious DNS, large outbound transfers,
+port scanning) on top of `flows`, which the agent calls as a single tool. Size M. Risk:
+turning into an IDS, which we should not do; it is better to remain a data tool.
 
-**F. Редактирование и обезличивание (redaction).** Перед отправкой захвата во внешнюю модель вырезать полезную
-нагрузку, заменить адреса и имена стабильными псевдонимами (с сохранением структуры). Это практический барьер при
-использовании облачных моделей: захваты содержат пароли и персональные данные. Размер M. Риск: утечки через
-оставшиеся поля, нужны тесты «ничего из списка не осталось». Для приватности это сильнее, чем просто Wasm в браузере.
+**F. Redaction and anonymization.** Before sending a capture to an external model, cut out the payload and
+replace addresses and names with stable pseudonyms (preserving the structure). This is a practical barrier when using
+cloud models: captures contain passwords and personal data. Size M. Risk: leaks through the
+remaining fields, so "nothing from the list remains" tests are needed. For privacy this is stronger than just Wasm in the browser.
 
-**G. Пересборка потока как «текст для модели».** Инструмент `stream(flow, as=text|hex, max_bytes)` (аналог
-Follow TCP Stream, `-z follow`), с обрезкой и маркировкой нетекстовых частей. Зависит от пересборки TCP (Этап 1).
-Размер M.
+**G. Stream reassembly as "text for the model".** A `stream(flow, as=text|hex, max_bytes)` tool (analogous to
+Follow TCP Stream, `-z follow`), with truncation and marking of non-text parts. Depends on TCP reassembly (Stage 1).
+Size M.
 
-**H. Не рекомендуем сейчас:** собственная языковая модель или встроенный вызов облачных LLM внутри oxishark
-(зависимости, ключи, нестабильность, приватность); генерация фильтров из естественного языка внутри CLI (это
-работа агента снаружи, ему нужен лишь надёжный `-Y`). Живой захват (ROADMAP) важен, но с AI-слоем не связан.
+**H. Not recommended for now:** our own language model or a built-in call to cloud LLMs inside oxishark
+(dependencies, keys, instability, privacy); generating filters from natural language inside the CLI (that is
+the work of an agent outside, which needs only a reliable `-Y`). Live capture (ROADMAP) is important but unrelated to the AI layer.
 
-## 5. Сводная таблица
+## 5. Summary table
 
-| Направление | Выигрыш против tshark | Конкуренты | Усилие | Риск | Зависит от |
+| Direction | Gain over tshark | Competitors | Effort | Risk | Depends on |
 |---|---|---|---|---|---|
-| 4.2 Сводки и аномалии | другой тип ответа, 1-3 порядка по размеру | Zeek, Suricata частично | M-L | ложные срабатывания | таблица потоков (Этап 1) |
-| 4.1 MCP + схема | контракт, один разбор, нет процессов | обёртки над tshark | M | схема, дрейф MCP, нулевые зависимости | 4.2 для пользы |
-| 4.3 AI-разборщики + оракул | растёт покрытие без потери доверия | не найдено | S-M процесс, M на протокол | обман оракула, версии tshark | уже есть |
-| 4.4 Безопасность, Rust + Wasm | нет класса ошибок памяти, лимиты | нет | S-M (Rust), M-L (Wasm) | DoS остаётся, зависимости Wasm | #10, #23, #13 |
-| B Community ID, JA4 | стыковка с Zeek/Suricata/Arkime | есть у них | S-M | малый | TLS для JA4 |
-| F Обезличивание | можно слать в облачную модель | не найдено | M | утечки | таблица потоков |
-| D Сравнение захватов | новый вопрос | нет | M | малый | 4.2 |
+| 4.2 Summaries and anomalies | a different type of response, 1-3 orders of magnitude in size | Zeek, Suricata partly | M-L | false positives | stream table (Stage 1) |
+| 4.1 MCP + schema | a contract, one parse, no processes | wrappers over tshark | M | schema, MCP drift, zero dependencies | 4.2 for usefulness |
+| 4.3 AI dissectors + oracle | coverage grows without losing trust | not found | S-M for the process, M per protocol | gaming the oracle, tshark versions | already exists |
+| 4.4 Safety, Rust + Wasm | no class of memory errors, limits | none | S-M (Rust), M-L (Wasm) | DoS remains, Wasm dependencies | #10, #23, #13 |
+| B Community ID, JA4 | integration with Zeek/Suricata/Arkime | they have it | S-M | small | TLS for JA4 |
+| F Anonymization | can be sent to a cloud model | not found | M | leaks | stream table |
+| D Capture comparison | a new question | none | M | small | 4.2 |
 
-## 6. Ранжированная рекомендация
+## 6. Ranked recommendation
 
-1. **Сводки и таблица потоков (4.2)** как первый шаг. Это отличительный выигрыш, вписывается в уже запланированный
-   Этап 1 (таблица потоков и пересборка TCP) и даёт данные для всего остального. Начать с `overview` и `flows` без
-   детекторов аномалий; затем добавлять по одному детектору, **каждый сверять с tshark** (`tcp.analysis.retransmission`
-   и др.), что сохраняет принцип проекта. Для этого придётся добавить `frame.time_relative` и `tcp.seq` (сейчас их нет;
-   есть `frame.time_epoch` и `tcp.seq_raw`, этого достаточно для старта).
-2. **Тонкий MCP-сервер (4.1)** поверх готовых сводок: 5-7 инструментов, stdio, схема с `schema_version`, ручной JSON
-   без зависимостей. Выпускать после п. 1, иначе сервер будет ещё одной обёрткой «дамп в контекст».
-3. **Процесс AI-разборщиков (4.3)**: оформить в CONTRIBUTING и в `tools/oracle` (скрытый набор, отчёт оракула в
-   JSON, запрет копирования кода Wireshark). Дёшево, ускоряет всё остальное, можно параллельно с п. 1.
-4. **Community ID и экспорт в знакомые схемы (B, C)**: малые усилия, сильный эффект для стыковки с экосистемой.
-5. **Безопасность (4.4):** фаззинг #10 и лимиты ресурсов сначала, Wasm-ядро в браузере (#23) как демонстрация
-   приватности, Wasm-плагины (#13) позже.
-6. **Обезличивание (F)**: после п. 1-2, как ответ на реальный вопрос «как отдать захват облачной модели».
+1. **Summaries and the stream table (4.2)** as the first step. This is the distinguishing gain, it fits into the already planned
+   Stage 1 (the stream table and TCP reassembly) and provides the data for everything else. Start with `overview` and `flows` without
+   anomaly detectors; then add detectors one at a time, **verifying each against tshark** (`tcp.analysis.retransmission`
+   and others), which preserves the project's principle. For this we will have to add `frame.time_relative` and `tcp.seq` (they do not exist now;
+   there are `frame.time_epoch` and `tcp.seq_raw`, which is enough to start).
+2. **A thin MCP server (4.1)** on top of the finished summaries: 5-7 tools, stdio, a schema with `schema_version`, hand-written JSON
+   with no dependencies. Release it after item 1, otherwise the server will be yet another "dump into the context" wrapper.
+3. **The AI-dissector process (4.3)**: formalize it in CONTRIBUTING and in `tools/oracle` (a hidden set, an oracle report in
+   JSON, a ban on copying Wireshark code). Cheap, speeds up everything else, can run in parallel with item 1.
+4. **Community ID and export to familiar schemas (B, C)**: small effort, strong effect for integration with the ecosystem.
+5. **Safety (4.4):** fuzzing #10 and resource limits first, the Wasm core in the browser (#23) as a demonstration of
+   privacy, Wasm plugins (#13) later.
+6. **Anonymization (F)**: after items 1-2, as an answer to the real question "how to hand a capture to a cloud model".
 
-Не делать первым: пересчёт скорости ради скорости (#8, #9) и встроенные LLM.
+Do not do first: re-optimizing speed for its own sake (#8, #9) and built-in LLMs.
 
-## 7. Вопросы владельцу
+## 7. Questions for the owner
 
-1. Кто целевой пользователь первого этапа: агент (MCP) или человек в терминале? От этого зависит формат сводок
-   (JSON против текста).
-2. Допустим ли собственный минимальный JSON-разбор и MCP вручную (политика нулевых зависимостей) или разрешён
-   один крейт под сервер, вынесенный в отдельный пакет?
-3. Нужна ли совместимость с Zeek/Suricata/Community ID (направления B, C) или проект остаётся «зеркалом tshark»?
-4. Допустимо ли, что сводка не имеет эталона в tshark? Для таблицы потоков есть `-z conv,tcp`, для аномалий часть
-   можно сверять через `tcp.analysis.*`, остальное придётся проверять тестами и вторым оракулом.
-5. Версия tshark-эталона: оставаться на 4.2.2 или перейти на 4.6.x (в `docs/tshark-behaviour.md` уже есть заметка про
-   4.6.10)? Матрица версий усложнит оракул.
-6. Политика оракула для AI-разборщиков: нужен ли закрытый набор, который агенты не видят?
-7. Какой уровень гарантий по безопасности мы готовы заявлять публично («нет `unsafe` и нет паник», но «DoS возможен»)?
-8. Приоритет приватности: обезличивание перед отправкой во внешние модели (F) и Wasm в браузере (#23) важнее скорости?
-9. Кто принимает решение о схеме: после публикации `schema_version=1` мы обязуемся не ломать поля.
+1. Who is the target user of the first stage: an agent (MCP) or a human in a terminal? The format of summaries depends on this
+   (JSON versus text).
+2. Is our own minimal JSON parsing and a hand-written MCP acceptable (the zero-dependency policy), or is
+   one crate for the server allowed, moved into a separate package?
+3. Is compatibility with Zeek/Suricata/Community ID (directions B, C) needed, or does the project remain a "mirror of tshark"?
+4. Is it acceptable that a summary has no tshark reference? For the stream table there is `-z conv,tcp`, for anomalies some
+   can be checked through `tcp.analysis.*`, and the rest will have to be checked by tests and a second oracle.
+5. The reference tshark version: stay on 4.2.2 or move to 4.6.x (`docs/tshark-behaviour.md` already has a note on
+   4.6.10)? A version matrix will complicate the oracle.
+6. The oracle policy for AI dissectors: is a closed set that agents do not see needed?
+7. What level of safety guarantees are we prepared to state publicly ("no `unsafe` and no panics", but "DoS is possible")?
+8. Privacy priority: are anonymization before sending to external models (F) and Wasm in the browser (#23) more important than speed?
+9. Who decides on the schema: after `schema_version=1` is published we commit not to break fields.
