@@ -157,7 +157,7 @@ mod tests {
         out.clear();
         options.quote = Quote::Double;
         cell(&mut out, std::iter::empty(), &options, Compat::V46);
-        assert!(out.is_empty());
+        assert_eq!(out, [] as [u8; 0]);
         cell(&mut out, std::iter::once(""), &options, Compat::V46);
         assert_eq!(out, b"\"\"");
         out.clear();
