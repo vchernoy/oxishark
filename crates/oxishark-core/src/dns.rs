@@ -316,7 +316,8 @@ pub(crate) fn dissect(d: &[u8], mdns: bool, f: &mut Fields) {
         let rdata = after + 10;
         let rdlen = usize::from(rdlen);
         // 4.2 builds the record's subtree over name + 10 + rdlen bytes, which throws when they
-        // are not all there; 4.6 clips it and lets the type-specific code decide.
+        // are not all there (4.0 and 4.2.x); 4.4 and 4.6 clip it and let the type-specific code
+        // decide.
         let fits = slice(d, rdata, rdlen).is_some();
         if !fits && f.compat() == Compat::V42 {
             return;

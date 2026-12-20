@@ -10,10 +10,14 @@ behaviour you want to record, once per release:
 
     python3 tools/oracle/scan_ports.py            # tshark from PATH
     python3 tools/oracle/scan_ports.py --json out.json
+    # a release unpacked by fetch_tshark.py (the capture goes through stdin)
+    python3 tools/oracle/scan_ports.py --tshark target/tshark-versions/4.4.19/root/usr/bin/tshark \\
+        --libdir target/tshark-versions/4.4.19/root/usr/lib/x86_64-linux-gnu
 """
 
 import argparse
 import json
+import os
 import struct
 import subprocess
 import tempfile
@@ -44,19 +48,29 @@ def write_pcap(path, frames):
             f.write(struct.pack("<IIII", 1, i, len(fr), len(fr)) + fr)
 
 
-def not_dns(pcap, ports):
-    out = subprocess.run(
-        ["tshark", "-r", str(pcap), "-T", "fields", "-e", "dns.id"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split("\n")
+def not_dns(pcap, ports, tshark="tshark", libdir=None):
+    env = dict(os.environ)
+    if libdir:
+        env["LD_LIBRARY_PATH"] = libdir
+    out = (
+        subprocess.run(
+            [tshark, "-r", "-", "-T", "fields", "-e", "dns.id"],
+            input=Path(pcap).read_bytes(),
+            capture_output=True,
+            check=True,
+            env=env,
+        )
+        .stdout.decode()
+        .split("\n")
+    )
     return sorted(p for p, v in zip(ports, out, strict=False) if not v.strip())
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--json", help="write the result as JSON to this file")
+    ap.add_argument("--tshark", default="tshark", help="the tshark executable (default: PATH)")
+    ap.add_argument("--libdir", help="LD_LIBRARY_PATH for an unpacked tshark")
     args = ap.parse_args()
     ports = range(1, 65536)
     result = {}
@@ -69,7 +83,7 @@ def main():
                     for p in ports
                 ]
                 write_pcap(pcap, frames)
-                result[f"{kind}|{role}"] = not_dns(pcap, ports)
+                result[f"{kind}|{role}"] = not_dns(pcap, ports, args.tshark, args.libdir)
     for key, found in result.items():
         print(key, len(found))
     if args.json:
