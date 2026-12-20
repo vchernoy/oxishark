@@ -157,4 +157,8 @@ gen_radio.synthetic(OUT)
 import gen_edge  # noqa: E402
 
 gen_edge.generate(OUT, 100, scale=0.07)
+# Timestamps that go backwards in TCP analysis (issue #125).
+import gen_backts  # noqa: E402
+
+gen_backts.generate(OUT)
 print("ok:", sorted(os.listdir(OUT)))

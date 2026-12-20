@@ -1,6 +1,6 @@
 //! tshark-style command line parsing.
 //!
-//! Mirrors what tshark 4.2.2 accepts for the supported subset (`-r -T -e -E -c -n -q`): clustered
+//! Mirrors what tshark 4.2.2 accepts for the supported subset (`-r -T -e -E -c -n -q -Q -l`): clustered
 //! short options (`-nq`), attached arguments (`-c5`, `-Tfields`), `--` and the same error
 //! messages and exit codes (1 for bad arguments). Options tshark knows but we do not implement
 //! exit with 2 so scripts can tell "wrong" from "not yet supported".
@@ -55,8 +55,10 @@ pub(crate) struct Options {
     pub(crate) occurrence: Occurrence,
     /// `-c`: stop after this many packets.
     pub(crate) count: Option<u32>,
-    /// `-q`.
+    /// `-q` or `-Q` for saved captures.
     pub(crate) quiet: bool,
+    /// Flush each printed packet with `-l`.
+    pub(crate) line_buffered: bool,
     /// `-Y`: display filter expression.
     pub(crate) display_filter: Option<String>,
     /// `--reference` / `--no-optimize`: evaluate the filter with the plain reference path.
@@ -82,6 +84,7 @@ impl Default for Options {
             occurrence: Occurrence::All,
             count: None,
             quiet: false,
+            line_buffered: false,
             display_filter: None,
             reference: false,
             prefs: Prefs::default(),
@@ -134,9 +137,9 @@ pub(crate) enum StatArg {
 }
 
 /// Short options that take an argument in tshark 4.2.
-const WITH_ARG: &str = "abBcCdDeEfFgGHiIjJKlLmNoOPrRsStTuwWXYz";
-/// Short options without an argument in tshark 4.2 (besides `n`, `q`, `h`, `v`).
-const FLAGS: &str = "2AdDGIJKLMpPQSUVx";
+const WITH_ARG: &str = "abBcCdDeEfFgGHiIjJKLmNoOPrRsStTuwWXYz";
+/// Short options without an argument in tshark 4.2 (besides `n`, `q`, `Q`, `l`, `h`, `v`).
+const FLAGS: &str = "2AdDGIJKLMpPSUVx";
 
 /// `-T` formats tshark 4.2 knows.
 const FORMATS: &[&str] = &[
@@ -452,7 +455,8 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             }
             match c {
                 'n' => {}
-                'q' => opts.quiet = true,
+                'l' => opts.line_buffered = true,
+                'q' | 'Q' => opts.quiet = true,
                 'h' => return Ok(Command::Help),
                 'v' => return Ok(Command::Version),
                 _ if FLAGS.contains(c) => {

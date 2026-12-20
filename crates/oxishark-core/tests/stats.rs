@@ -54,3 +54,37 @@ fn no_matching_packets_print_only_the_header() {
     assert_eq!(got.lines().count(), 6);
     assert!(got.starts_with("====="));
 }
+
+#[test]
+fn source_routes_must_be_fully_captured_even_with_an_invalid_pointer() {
+    for kind in [131, 137] {
+        let mut bytes = vec![
+            0x4a, 0, 0, 48, 0, 1, 0, 0, 64, 17, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2, kind, 20, 3,
+        ];
+        bytes.resize(40, 0);
+        for compat in [Compat::V42, Compat::V44, Compat::V46Early, Compat::V46] {
+            for len in 34..=40 {
+                let frame = oxishark_core::Frame {
+                    number: 1,
+                    ts_sec: 0,
+                    ts_nsec: 0,
+                    linktype: 228,
+                    orig_len: 48,
+                    data: bytes.get(..len).expect("prefix"),
+                };
+                let fields = oxishark_core::dissect::dissect_as(&frame, compat);
+                assert_eq!(fields.get("ip.dst"), Some("10.0.0.2"));
+                for spec in ["conv,ip", "endpoints,ip"] {
+                    let mut table = Table::new(Spec::parse(spec).expect("IP table"));
+                    table.frame(&frame);
+                    table.add(&frame, &fields);
+                    assert_eq!(
+                        table.render(compat).contains("10.0.0.1"),
+                        len == 40,
+                        "{compat:?} {spec} option {kind} length {len}"
+                    );
+                }
+            }
+        }
+    }
+}

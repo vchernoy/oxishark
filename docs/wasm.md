@@ -106,7 +106,7 @@ recapturing, run `node tools/wasm/browser.mjs --examples`. The examples are not 
 ## Display filters, virtual table, incremental scan
 
 The filter box takes the Wireshark display filter language implemented by `crates/oxishark-filter` (the same engine
-as `oxishark -Y`; currently its reference evaluator, so the page and the CLI agree by construction).
+as `oxishark -Y`, and the same optimized evaluator `Filter::matches`, which is held to the reference evaluator's answers by differential tests).
 
 - **Suggestions**: type a prefix, or press Down to reopen the list at the cursor. Use Up/Down to
   navigate, Enter or Tab to insert and Escape to dismiss. The worker sends the Wasm registry once per
@@ -135,7 +135,14 @@ as `oxishark -Y`; currently its reference evaluator, so the page and the CLI agr
 `tools/wasm/browser.mjs` covers all of this in Chromium: the first rows and the total against `oxishark table`; 11 filters
 against `oxishark -Y` on each example (counts and rendered rows); three invalid or unsupported filters; scrolling to the
 middle and the end of the table; the DOM row count; column resizing; and a 40x concatenation of `varied.pcap` (21 240 frames,
-about 45 MB) where a second filter replaces the first one mid-scan and the result must equal `-Y` of the second filter.
+about 45 MB). The check compares the frame numbers from the entire filtered JSON export, in order, with
+`oxishark -Y`, including rows outside the visible window.
+
+Run `OXISHARK_LARGE_TEST=1 node tools/wasm/browser.mjs --examples` for the large-file check (#33).
+It repeats the records 200 times (106,200 frames, about 225 MB), checks the middle and last rows and
+resizes a column. Once the first matching HTTP request appears while the scan is still running, the
+test switches to a DNS filter. It prints the progress at cancellation and the longest gap between
+animation frames. This test needs extra RAM for the CLI reference table and space for a temporary pcap.
 
 ## Large files and browser storage (OPFS)
 
@@ -200,7 +207,7 @@ OPFS and nothing needs versioning. A filter is evaluated on it as follows:
   it (`Filter::matches_partial`, `crates/oxishark-filter/src/partial.rs`), with three-valued logic: a test on a field the summary
   does not cover (`dns.*`, `http.*`, `eth.*`, `tcp.seq`, ...) is unknown; `false and unknown` is false, `true or unknown` is true,
   `not`/`xor` of unknown is unknown. A definite answer is returned as it is; an unknown one means "dissect the frame and ask
-  `matches_reference`", exactly as before. So `tcp.port == 443`, `ip.addr == 10.1.2.0/24 and udp`, `dns` need no dissection at all,
+  `Filter::matches`" (the optimized evaluator, equal to `matches_reference`; the summary path itself keeps running the reference tests). So `tcp.port == 443`, `ip.addr == 10.1.2.0/24 and udp`, `dns` need no dissection at all,
   and `udp and dns.qry.name contains "x"` dissects only the UDP frames.
 - The summary is trusted only if it is exact: `Summary::build` decodes what it just stored and compares it with the original text of
   every covered field; a frame whose field repeats (an ICMP error quoting a packet), whose value or text does not fit (a TCP length

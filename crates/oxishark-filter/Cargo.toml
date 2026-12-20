@@ -1,6 +1,6 @@
 [package]
 name = "oxishark-filter"
-description = "Wireshark-style display filter language for oxishark: parser, field registry and reference evaluator"
+description = "Wireshark-style display filter language for oxishark: parser, field registry, reference and optimized evaluators"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

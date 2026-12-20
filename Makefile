@@ -40,6 +40,7 @@ corpus:
 oracle:
 	cargo build --release
 	python3 tools/oracle/run_all.py selftest
+	python3 tools/oracle/reports.py
 	python3 -m unittest discover -s tools/oracle -p 'test_metrics.py'
 	python3 tools/oracle/versions.py --check-metrics
 	python3 tools/oracle/run_all.py compare synthetic --min 100
@@ -49,6 +50,7 @@ oracle:
 	python3 tools/oracle/run_all.py compare loopback --mode flows --min 100
 	@# Flags (-r -T fields -e -E -c -n -q): same arguments to tshark and oxishark, stdout byte for byte.
 	python3 tools/oracle/run_all.py flags synthetic --min 100
+	python3 tools/oracle/tunnels.py
 	python3 tools/oracle/run_all.py flags loopback --min 100
 	@# generated (random + edge cases + nested ICMP errors + DNS + HTTP): 100% on tshark 4.2.2 and 4.6.10
 	@# (CI has 4.6.x). oxishark imitates the release it is compared with (OXISHARK_COMPAT, set by the
@@ -73,7 +75,7 @@ oracle:
 	python3 tools/oracle/run_all.py stats loopback --min 100
 	@if [ -d corpus/reasm ]; then python3 tools/oracle/run_all.py stats reasm --min 100; fi
 	@if [ -d corpus/reasm_edge ]; then python3 tools/oracle/run_all.py stats reasm_edge --min 100; fi
-	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py stats generated --min 98; fi
+	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py stats generated --min 100; fi
 	@# Display filters (-Y): the set of frames that pass, tshark -Y vs oxishark -Y (see tools/oracle/filters.py).
 	@# ~230 fixed expressions per corpus, then seeded random ones; cases the dissector gets wrong are
 	@# listed as known gaps with their issue number and kept out of the count, never skipped silently.
