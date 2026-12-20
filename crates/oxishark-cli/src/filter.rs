@@ -31,15 +31,15 @@ pub(crate) fn compile(o: &Options) -> Result<Option<Filter>, ExitCode> {
 }
 
 /// True if `fr` passes `filter` (every frame does without one), by the reference evaluator when
-/// `reference` is set and by the optimized one otherwise.
+/// `--reference` is set and by the optimized one otherwise.
 pub(crate) fn passes(
     fr: &Frame<'_>,
     filter: Option<&Filter>,
     fields: &Fields,
-    reference: bool,
+    o: &Options,
 ) -> bool {
     filter.is_none_or(|f| {
-        if reference {
+        if o.reference {
             f.matches_reference(fr.number, fields)
         } else {
             f.matches(fr.number, fields)
