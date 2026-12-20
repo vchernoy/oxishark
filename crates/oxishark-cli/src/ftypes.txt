@@ -1,0 +1,65 @@
+*|FT_NONE|Label
+*|FT_PROTOCOL|Protocol
+*|FT_BOOLEAN|Boolean
+4.0|FT_CHAR|Character (1 byte)
+4.2,4.4,4.6|FT_CHAR|Character (8 bits)
+4.0|FT_UINT8|Unsigned integer (1 byte)
+4.2,4.4,4.6|FT_UINT8|Unsigned integer (8 bits)
+4.0|FT_UINT16|Unsigned integer (2 bytes)
+4.2,4.4,4.6|FT_UINT16|Unsigned integer (16 bits)
+4.0|FT_UINT24|Unsigned integer (3 bytes)
+4.2,4.4,4.6|FT_UINT24|Unsigned integer (24 bits)
+4.0|FT_UINT32|Unsigned integer (4 bytes)
+4.2,4.4,4.6|FT_UINT32|Unsigned integer (32 bits)
+4.0|FT_UINT40|Unsigned integer (5 bytes)
+4.2,4.4,4.6|FT_UINT40|Unsigned integer (40 bits)
+4.0|FT_UINT48|Unsigned integer (6 bytes)
+4.2,4.4,4.6|FT_UINT48|Unsigned integer (48 bits)
+4.0|FT_UINT56|Unsigned integer (7 bytes)
+4.2,4.4,4.6|FT_UINT56|Unsigned integer (56 bits)
+4.0|FT_UINT64|Unsigned integer (8 bytes)
+4.2|FT_UINT64|Unsigned integer (64bits)
+4.4,4.6|FT_UINT64|Unsigned integer (64 bits)
+4.0|FT_INT8|Signed integer (1 byte)
+4.2|FT_INT8|Signed integer (8bits)
+4.4,4.6|FT_INT8|Signed integer (8 bits)
+4.0|FT_INT16|Signed integer (2 bytes)
+4.2,4.4,4.6|FT_INT16|Signed integer (16 bits)
+4.0|FT_INT24|Signed integer (3 bytes)
+4.2,4.4,4.6|FT_INT24|Signed integer (24 bits)
+4.0|FT_INT32|Signed integer (4 bytes)
+4.2,4.4,4.6|FT_INT32|Signed integer (32 bits)
+4.0|FT_INT40|Signed integer (5 bytes)
+4.2,4.4,4.6|FT_INT40|Signed integer (40 bits)
+4.0|FT_INT48|Signed integer (6 bytes)
+4.2,4.4,4.6|FT_INT48|Signed integer (48 bits)
+4.0|FT_INT56|Signed integer (7 bytes)
+4.2,4.4,4.6|FT_INT56|Signed integer (56 bits)
+4.0|FT_INT64|Signed integer (8 bytes)
+4.2,4.4,4.6|FT_INT64|Signed integer (64 bits)
+*|FT_IEEE_11073_SFLOAT|IEEE-11073 floating point (16-bit)
+*|FT_IEEE_11073_FLOAT|IEEE-11073 Floating point (32-bit)
+*|FT_FLOAT|Floating point (single-precision)
+*|FT_DOUBLE|Floating point (double-precision)
+*|FT_ABSOLUTE_TIME|Date and time
+*|FT_RELATIVE_TIME|Time offset
+*|FT_STRING|Character string
+*|FT_STRINGZ|Character string
+*|FT_UINT_STRING|Character string
+*|FT_ETHER|Ethernet or other MAC address
+*|FT_BYTES|Byte sequence
+*|FT_UINT_BYTES|Byte sequence
+*|FT_IPv4|IPv4 address
+*|FT_IPv6|IPv6 address
+*|FT_IPXNET|IPX network number
+*|FT_FRAMENUM|Frame number
+*|FT_GUID|Globally Unique Identifier
+*|FT_OID|ASN.1 object identifier
+*|FT_EUI64|EUI64 address
+*|FT_AX25|AX.25 address
+*|FT_VINES|VINES address
+*|FT_REL_OID|ASN.1 relative object identifier
+*|FT_SYSTEM_ID|OSI System-ID
+*|FT_STRINGZPAD|Character string
+*|FT_FCWWN|Fibre Channel WWN
+*|FT_STRINGZTRUNC|Character string
