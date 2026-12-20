@@ -13,9 +13,11 @@
 //! (about 100 bytes), as in tshark, whose own tables are unbounded. The frames themselves are
 //! never kept.
 
+pub(crate) mod fragments;
 use crate::capture::Frame;
 use crate::dissect::{Compat, Fields, TapIp};
 use crate::flow::Addr;
+pub use fragments::UdpFragments;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 

@@ -77,6 +77,7 @@ pub(crate) struct Options {
     pub(crate) prefs: Prefs,
     /// `-z` statistics in the order given (tshark prints them in the reverse order).
     pub(crate) stats: Vec<StatArg>,
+    pub(crate) defrag: Option<bool>,
 }
 
 impl Default for Options {
@@ -109,6 +110,7 @@ impl Default for Options {
             reference: false,
             prefs: Prefs::default(),
             stats: Vec::new(),
+            defrag: None,
         }
     }
 }
@@ -394,7 +396,11 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         'e' => opts.fields.push(arg.to_string()),
         'E' => parse_e(opts, arg)?,
         'c' => opts.count = Some(parse_count(arg)?),
-        'o' => apply_pref(&mut opts.prefs, arg)?,
+        'o' => match arg.strip_prefix("ip.defragment:") {
+            Some(v) if v.eq_ignore_ascii_case("true") => opts.defrag = Some(true),
+            Some(v) if v.eq_ignore_ascii_case("false") => opts.defrag = Some(false),
+            _ => apply_pref(&mut opts.prefs, arg)?,
+        },
         'Y' => opts.display_filter = Some(arg.to_string()),
         'z' => {
             if arg == "plen,tree" {
@@ -696,8 +702,37 @@ fn check_destination(o: &Options, fmt: Option<&str>) -> Result<(), CliError> {
     Ok(())
 }
 
+impl Options {
+    pub(crate) fn udp_fragments(&self) -> bool {
+        use oxishark_core::stats::Proto;
+        if self.defrag == Some(false)
+            || self.format.is_some()
+            || self.destination.is_some()
+            || self.display_filter.is_some()
+        {
+            return false;
+        }
+        let mut udp = false;
+        for stat in &self.stats {
+            let StatArg::Table(t) = stat else {
+                return false;
+            };
+            if t.filter.is_some() || !matches!(t.proto, Proto::Udp | Proto::Ip) {
+                return false;
+            }
+            udp |= t.proto == Proto::Udp;
+        }
+        udp
+    }
+}
+
 /// Cross-option validation, in the order tshark reports it.
 fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
+    if o.defrag == Some(true) && !o.udp_fragments() {
+        return Err(unsupported(
+            "ip.defragment:TRUE requires unfiltered UDP statistics",
+        ));
+    }
     let fmt = o.format.as_deref();
     if o.index_offset.is_some() && !matches!(fmt, Some("json" | "ek" | "jsonraw")) {
         return Err(bad("--index-offset requires -T json, -T jsonraw or -T ek"));

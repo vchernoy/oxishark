@@ -361,6 +361,8 @@ fn stream(
     let use_flows = display_filter.is_some() || needs_flows(o);
     let plan = field_plan(format, use_flows, &selectors);
     let taps = !tables.is_empty();
+    let track_udp = o.udp_fragments();
+    let mut fragments = oxishark_core::stats::UdpFragments::default();
     let limit = o.count.map_or(u64::MAX, u64::from);
     let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
     let mut row = Vec::new();
@@ -387,6 +389,10 @@ fn stream(
                     if let Some(note) = flows.annotate(&fr, &dissected) {
                         note.apply(&mut dissected);
                     }
+                }
+                if track_udp && !fragments.observe(&mut dissected) {
+                    eprintln!("oxishark: too many pending IPv4 UDP datagrams");
+                    return ExitCode::from(2);
                 }
                 feed(&mut tables, &fr, &dissected, o, &mut matched);
                 if (format.is_some() || capture.is_some())

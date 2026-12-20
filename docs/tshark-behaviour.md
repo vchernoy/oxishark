@@ -511,9 +511,16 @@ from `pos` = 20 over the captured bytes; the first condition that applies decide
 Open: a complete CIPSO option (kind 134) with malformed content gives no tap on every release in the random frames; we tap it.
 
 **Not done / known differences:**
-- IP defragmentation (tshark's default `ip.defragment:TRUE`): a reassembled UDP datagram is counted once, on the last
-  fragment, with the length of that fragment; we do not reassemble, so `conv,udp` and `endpoints,udp` differ on
-  fragmented datagrams ([#100](../../issues/100)). The oracle runs both sides with `-o ip.defragment:FALSE`.
+- For `corpus/synthetic/ipv4_fragments.pcap`, TShark's default and
+  `-o ip.defragment:TRUE` count one UDP hit on the completing frame
+  (42 bytes at 0.030000000). FALSE counts 1034 bytes at zero.
+  The four IPv4 hits stay on their own frames. Reordering fragments
+  3, 1, 2, 0 still gives one UDP hit on the fourth frame, now 1034 bytes.
+  A missing middle fragment gives none. Duplicate ranges do not fill
+  holes. Truncating the first fragment by one byte leaves the UDP hit
+  on that first frame. See `tools/oracle/udp_fragments.py`. The general
+  statistics suite continues to check FALSE because the coverage tracker
+  only supplies unfiltered UDP statistics, not reconstructed payloads.
 - The tables keep one row per conversation, as tshark does; memory grows with the number of conversations (about 100
   bytes each), not with the capture.
 

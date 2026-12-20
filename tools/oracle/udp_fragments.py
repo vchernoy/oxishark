@@ -1,0 +1,64 @@
+"""Compare IPv4 fragment accounting for UDP conversation and endpoint taps (#100)."""
+
+import os
+import struct
+import subprocess
+from pathlib import Path
+
+import tshark_table
+
+ROOT = Path(__file__).resolve().parents[2]
+CLI = os.getenv("OXISHARK", ROOT / "target/release/oxishark")
+
+
+def cases():
+    data = (ROOT / "corpus/synthetic/ipv4_fragments.pcap").read_bytes()
+    records = []
+    pos = 24
+    while pos < len(data):
+        end = pos + 16 + struct.unpack_from("<I", data, pos + 8)[0]
+        records.append(data[pos:end])
+        pos = end
+    assert len(records) == 4
+    yield "original", data
+    for order in ("0", "023", "3120", "3012", "1320", "00123", "01123", "01233", "01230123"):
+        yield (
+            order,
+            data[:24]
+            + b"".join(
+                struct.pack("<II", 1, 1000 * i) + records[int(c)][8:] for i, c in enumerate(order)
+            ),
+        )
+    first = records[0]
+    yield (
+        "short",
+        (
+            data[:24]
+            + first[:8]
+            + struct.pack("<I", len(first) - 17)
+            + first[12:-1]
+            + b"".join(records[1:])
+        ),
+    )
+
+
+def check():
+    env = tshark_table.our_env()
+    total = 0
+    for name, data in cases():
+        for pref in (None, "TRUE", "FALSE"):
+            args = ["-n", "-q", "-r", "-"]
+            if pref:
+                args.extend(["-o", f"ip.defragment:{pref}"])
+            for table in ("conv,udp", "endpoints,udp", "conv,ip", "endpoints,ip"):
+                args.extend(["-z", table])
+            expected = subprocess.check_output(["tshark", *args], input=data)
+            actual = subprocess.check_output([CLI, *args], input=data, env=env)
+            if actual != expected:
+                raise SystemExit(f"IPv4 UDP statistics differ for {name}, defragment={pref}")
+            total += 1
+    print(f"IPv4 UDP statistics: {total} exact comparisons on {env['OXISHARK_COMPAT']}")
+
+
+if __name__ == "__main__":
+    check()
