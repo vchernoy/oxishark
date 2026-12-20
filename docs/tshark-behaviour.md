@@ -369,9 +369,7 @@ identical. `make oracle` gates `synthetic`, `loopback`, `reasm` and `reasm_edge`
 
 **What a tap receives** (found by comparing against tshark; the rules live in the dissector, `Taps` in `dissect.rs`):
 - IPv4 and IPv6: once per IP header, after the header and its options (IPv6: its extension headers) were read without
-  an exception. **[4.2]** an IPv4 header whose options are cut short by the capture throws before the tap; **[4.4, 4.6.0-4.6.9]**
-  it throws only when the "option goes past the end of the options" note reaches beyond the captured bytes; **[4.6.10]** it
-  is always tapped. An IPv6 extension header cut short throws on every release. With a loose or strict source route the
+  an exception. For an IPv4 header cut short inside its options see "Cut-short IPv4 headers with options" below. An IPv6 extension header cut short throws on every release. With a loose or strict source route the
   destination is the last address of the route, which is also the destination TCP and UDP see.
 - TCP: a conversation is a `tcp.stream`, so a reused port pair is two rows. **[4.2]** a segment reaches the tap only if
   its options were read without an exception, **[4.4, 4.6]** as soon as the header length is at least 20. A bogus
@@ -382,11 +380,57 @@ identical. `make oracle` gates `synthetic`, `loopback`, `reasm` and `reasm_edge`
   direction of the conversation) and moves its start time, but is **not counted**. A row with no counted frames is
   never printed.
 
+**Cut-short IPv4 headers with options** (clean-room observations from black-box experiments; they replace an earlier paragraph and
+function derived from reading Wireshark source, which broke the clean-room rule, see issue #27 and the PR that replaced them).
+
+Method: `tools/oracle/ipopt_tap_matrix.py gen` writes a LINKTYPE_RAW capture of 146432 IPv4/UDP frames (bytes built with `struct`);
+every frame carries its own number in the source address `10.a.b.c`. `run` feeds the capture to each tshark on stdin and reads which
+source addresses appear in the table of
+
+    tshark -r - -q -z conv,ip
+
+A frame whose address is missing was not given to the IP tap ("skipped"). The matrix: option kind (0, 1, 7, 11, 12, 25, 68, 82, 130,
+131, 133, 134, 136, 137, 148, 99) x claimed option length (none, 0, 1, 2, 3, 4, 7, 8, 11, 12, 40) x IHL (6, 7, 8, 10, 15) x padding after
+the option (EOL or NOP) x bytes in front of it (nothing, one NOP, three NOPs, a 3-byte unknown option) x capture length (the whole frame,
+and every cut from 20 bytes up to the header length). A second run used a random generator (random option areas, kinds 0-255, random
+capture lengths; about 800000 frames in the final run, frames holding a complete CIPSO option left out, see the open point below).
+Releases: 4.2.2, 4.4.19, 4.6.4, 4.6.10. Tapped frames of the matrix: 24320 (4.2.2), 69590 (4.4.19), 69408 (4.6.4), 76240 (4.6.10) of
+146432; of the 118272 cut frames (`cap` < `hl`) 4.2.2 taps none.
+
+Notation: `hl` is the header length (IHL x 4), `cap` the number of captured bytes, `pos` the offset of an option (options start at 20).
+Examples (option bytes, then `tapped` or `-` for 4.2.2, 4.4.19, 4.6.4, 4.6.10):
+
+| Frame (option area, `cap` of `hl`) | 4.2.2 | 4.4.19 | 4.6.4 | 4.6.10 |
+|---|---|---|---|---|
+| `00` (EOL), 21 of 24 | - | tapped | tapped | tapped |
+| `01` x 11 (NOPs), 31 of 32 | - | - | - | - |
+| `63 03` (unknown kind, length 3), 22 of 24 | - | - | - | - |
+| `63 04 04` (unknown kind ending exactly at `hl`), 23 of 24 | - | tapped | - | - |
+| `07 07 04 00 00 00` (record route, ends at 27), 26 of 32 | - | - | - | - |
+| `07 28` (record route claiming 40 bytes), 22 of 32 | - | - | - | tapped |
+| `07 28 04 00 00 00 00 00 00 00` (the same), 30 of 32 | - | tapped | tapped | tapped |
+
+Rules for `cap` < `hl` that reproduce every frame of the matrix on the four releases. 4.2.2: never tapped. Otherwise, walk the options
+from `pos` = 20 over the captured bytes; the first condition that applies decides:
+1. `pos` >= `cap` (the walk ran off the captured bytes): skipped. This includes `cap` = 20 and a chain of NOPs.
+2. Kind 0 (EOL): tapped. Kind 1 (NOP): `pos` + 1, go on.
+3. The length byte is not captured: skipped. Length below 2: tapped (a bad length ends the walk).
+4. `pos` + length > `hl` (the option claims to leave the header): **[4.6.10]** tapped; **[4.4, 4.6.0-4.6.9]** tapped only if `cap` >= `hl` - 2,
+   else skipped.
+5. A known kind whose length is below its minimum (it is judged once the byte after the length is captured): skipped. Minimums: 3 for
+   kinds 7, 130, 131, 133, 137; 4 for 11, 12, 68, 136, 148; 6 for 134; 12 for 82; kind 25: 8 when the high nibble of the byte after the
+   length is 0 or 8, else 3; kind 154: 8 on 4.6.4 and 4.6.10 only (on 4.4.19 and 4.2.2 it has no minimum). The same minimums make a
+   fully captured header give no tap on every release.
+6. `pos` + length > `cap`: skipped, except **[4.4.19]** an option of a kind that is not in {7, 11, 12, 25, 68, 82, 130, 131, 133, 134, 136,
+   137, 148, 149} and ends exactly at `hl`, which is tapped. (4.6.4 and 4.6.10 skip it.)
+7. Otherwise `pos` += length and go on.
+
+Open: a complete CIPSO option (kind 134) with malformed content gives no tap on every release in the random frames; we tap it.
+
 **Not done / known differences:**
 - IP defragmentation (tshark's default `ip.defragment:TRUE`): a reassembled UDP datagram is counted once, on the last
   fragment, with the length of that fragment; we do not reassemble, so `conv,udp` and `endpoints,udp` differ on
   fragmented datagrams ([#100](../../issues/100)). The oracle runs both sides with `-o ip.defragment:FALSE`.
-- tshark 4.6.4 and 4.6.10 do not tap an IPv4 header cut inside a loose source route option, which we do ([#101](../../issues/101), 4 of 624 tables on each); 4.4.19 agrees on all but the same 4 tables.
 - The tables keep one row per conversation, as tshark does; memory grows with the number of conversations (about 100
   bytes each), not with the capture.
 
