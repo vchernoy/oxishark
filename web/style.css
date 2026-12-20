@@ -97,3 +97,11 @@ body:has(#filter:disabled) #filter-help ul { display: none; }
 }
 #save-bar { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; max-width: 100%; }
 #save-progress.err { color: #b00020; }
+#bytes { margin: 8px 0; min-width: 0; }
+#bytes summary { padding: 6px; background: #eef2fa; font-weight: bold; cursor: pointer; }
+#bytes button { margin-top: 6px; }
+#dump { max-height: 16em; overflow: auto; padding: 6px; background: #f4f7fc; color: #142c49; font: 12px/1.6 monospace; }
+#dump span, #fields code[role=button] { cursor: pointer; }
+#fields code[role=button] { text-decoration: underline dotted; text-underline-offset: 3px; }
+#dump .marked, #fields .mapped { background: #ffe09b; color: #142c49; }
+#dump span:hover { color: white; background: #155198; }

@@ -9,6 +9,7 @@
 //!
 //! Nothing here parses packets; it only renders the core's result.
 
+mod bytes;
 mod session;
 mod summary;
 

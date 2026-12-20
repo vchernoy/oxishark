@@ -50,6 +50,7 @@ CASES = [
     ["-z", "io,stat,0"],
     ["-z", "io,stat,1"],
     ["-z", "io,stat,0,COUNT(tcp.srcport)tcp.srcport"],
+    ["-z", "io,stat,0,SUM(ip.len)udp && (ip.len > 0),MIN(frame.number)ip && frame.number"],
     ["-z", "io,stat,0,SUM(ip.len)ip.len > 20,AVG(udp.length)udp.length"],
     ["-z", "io,stat,0,MIN(frame.cap_len)frame.cap_len,MAX(frame.number)frame.number"],
     ["-z", "io,stat,0.1,udp,COUNT(frame.len)frame.len"],

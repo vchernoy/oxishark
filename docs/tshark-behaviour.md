@@ -544,8 +544,12 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   `-qn -z io,stat,0,COUNT(tcp.srcport)tcp.srcport`, the count is 24. On 4.6.10
   changing just the filter to `tcp` gives zero. Likewise `SUM(frame.len)` alone
   gives zero, while `SUM(frame.len)frame.len` gives 2172. For that explicit
-  filter MIN/MAX/AVG give 66, 252 and 90 (integer division). The implemented filter starts
-  with the measured field. In an ICMP error with an outer IPv4 length
+  filter MIN/MAX/AVG give 66, 252 and 90 (integer division). The filter must reference
+  the measured field. With `-n -q -o ip.defragment:FALSE -r web/examples/varied.pcap`
+  and `-z 'io,stat,0,SUM(ip.len)udp && (ip.len > 0)'` all five profiles
+  give 28048. On 4.6.10 `SUM(ip.len)udp` alone gives zero but the same column
+  alongside `SUM(ip.len)ip.len` gives 28048. This cross-column dependency
+  remains unsupported. In an ICMP error with an outer IPv4 length
   of 56 and an inner IPv4 length of 28, `SUM(ip.len)ip.len == 28` counts
   both values. Add a second frame with length 28 and the sum is 112
   with integer average 37. The filter selects frames, then each value
@@ -915,6 +919,13 @@ also covers a range overlapping a single selector.
 
 ### Field types (#54)
 
+Filtering `tshark -G values` by column two for the declared output fields
+produced 1304 rows on 4.0.17, 1311 on both 4.2.2 and 4.2.6, 1320 on
+4.4.19 and 1354 on 4.6.10. Only the last of these included `icmp.type`.
+The comparison in `tools/oracle/reports.py` includes the E rows, duplicate
+values, ordering and trailing spaces. The table in `values.txt` uses
+`\s` for a final space in the PPP entry for 79.
+
 Running `tshark -G ftypes` on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
 printed the same 46 identifiers in order. Character and integer widths
 use bytes in 4.0.17 and bits thereafter. Only the two tested 4.2 releases
@@ -974,3 +985,11 @@ prints just the two frame numbers (hex 31 0a 32 0a), with or without
 `-P`. A named capture destination suppresses both preamble elements while
 retaining the matching field rows. OxiShark reserves binary stdout for
 capture-only use.
+
+## Offline file permissions (#59)
+
+On Linux with 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, running
+`tshark -n -r corpus/synthetic/arp_icmp.pcap -w NEW` with and without
+`-g` created identical permission modes for fresh paths. Umasks 000,
+022 and 077 produced 0666, 0644 and 0600 respectively. OxiShark keeps
+its existing 0600 ceiling. This check covers offline input only.

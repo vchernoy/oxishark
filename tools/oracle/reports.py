@@ -54,8 +54,14 @@ def check():
     ]
     protocols = [r for r in report(["tshark", "-G", "protocols"]) if r.split(b"\t")[2] in parents]
     types = report(["tshark", "-G", "ftypes"])
+    values = [
+        r
+        for r in report(["tshark", "-G", "values"])
+        if r.partition(b"\t")[2].partition(b"\t")[0] in supported
+    ]
     for name, want in [
         ("fields", expected),
+        ("values", values),
         ("protocols", protocols),
         ("ftypes", types),
         *dispatch(),
@@ -70,7 +76,8 @@ def check():
     missing.parent.mkdir(parents=True, exist_ok=True)
     missing.write_bytes(b"".join(n + b"\n" for n in sorted(fields - names)))
     print(
-        f"tshark {tshark_table.version()}: {len(types)} types, {len(parents)} protocols, "
+        f"tshark {tshark_table.version()}: {len(values)} value rows, "
+        f"{len(types)} types, {len(parents)} protocols, "
         f"{len(supported)}/{len(fields)} fields "
         f"({len(supported) / len(fields):.3%}), missing names in {missing}"
     )

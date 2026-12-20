@@ -79,6 +79,10 @@ A layer filter does not redact the payload.
 
 ### Inspect the reference profile
 
+Use `-G values` for the reference value names of supported output fields,
+including protocol numbers and DNS query types. These describe TShark
+labels and do not change the numeric output of `-T fields`.
+
 Use `-G fields` and `-G protocols` for output field metadata and parent
 protocols. Use `-G ftypes` for the TShark type glossary.
 `-G defaultprefs` lists the defaults for the three supported TCP switches.
@@ -113,6 +117,10 @@ Writing currently requires classic pcap input. Use a new path or stdout
 `-F nsecpcap` for nanoseconds. The CLI refuses existing paths and does
 not mix capture bytes with text or statistics. Discard partial files on
 error. Packet bytes include the original payload, even when filtered.
+
+With offline input, `-g` is accepted and has no effect. On Unix OxiShark
+requests mode 0600 for new captures even with `-g`. TShark can create
+more permissive files depending on the process umask.
 
 For a named destination, add `-T fields -e …` to print the matching input
 rows to stdout in the same pass. The optional `-P` currently requires this
@@ -171,7 +179,8 @@ defects (drafts, nothing sent): [`docs/upstream/`](docs/upstream/).
 
 For example, `-q -z "io,stat,0,SUM(ip.len)ip.len > 20,AVG(udp.length)udp.length"`
 sums IPv4 lengths on matching frames and averages UDP lengths over
-the whole capture. The filter must start with the measured field.
+the whole capture. The filter must mention the measured field as an operand,
+as in `-z 'io,stat,0,SUM(ip.len)udp && (ip.len > 0)'`.
 All occurrences in a selected frame contribute, including quoted packets.
 `SUM`, `MIN`, `MAX` and integer `AVG` accept `frame.number`, `frame.len`,
 `frame.cap_len`, `ip.len`, `ip.ttl`, `ip.proto`, `ipv6.plen`, `ipv6.hlim`,
