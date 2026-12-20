@@ -70,6 +70,22 @@ def fields(names):
 CASES = [
     fields(["frame.number"]),
     fields(["eth.addr", "ip.addr", "ipv6.addr", "tcp.port", "udp.port"]),
+    [
+        "-n",
+        *fields(
+            [
+                "eth.dst_resolved",
+                "eth.src_resolved",
+                "eth.addr_resolved",
+                "ip.src_host",
+                "ip.dst_host",
+                "ip.host",
+                "ipv6.src_host",
+                "ipv6.dst_host",
+                "ipv6.host",
+            ]
+        ),
+    ],
     fields(F_BASIC),
     fields(F_WIDE),
     fields(F_WIDE[::-1]),
