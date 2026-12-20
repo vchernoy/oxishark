@@ -1,0 +1,433 @@
+//! Statistics passes (conversations, endpoints, I/O over time) over the frames of a session.
+//!
+//! The counting is the CLI's (`oxishark_core::stats::Table`, `oxishark_core::iostat::IoStat`,
+//! `-z conv,*`, `-z endpoints,*`, `-z io,stat`), so the page and the CLI cannot diverge; this
+//! module only walks the frames in small steps, like the filter scan: the page calls
+//! [`Session::stats_begin`], then [`Session::stats_step`] (memory mode) or
+//! [`Session::stats_plan`] and [`Session::stats_step_bytes`] (spooled mode) until
+//! [`Session::stats_progress`] says it is done, then reads [`Session::stats_result`]. A new
+//! [`Session::stats_begin`] or [`Session::stats_cancel`] drops a pass in progress.
+//!
+//! # Memory
+//!
+//! A table keeps one row per conversation or endpoint, at most [`MAX_ROWS`]: past that no new row
+//! is made and the result says it is truncated. An I/O pass keeps one counter pair per interval
+//! that holds a frame and stops with an error past [`MAX_ROWS`] of them (the interval is too
+//! small); the result holds at most [`MAX_ROWS`] intervals.
+
+use super::{Session, from_js, js_num};
+use crate::push_json_str;
+use oxishark_core::Frame;
+use oxishark_core::dissect::Compat;
+use oxishark_core::iostat::{IoSpec, IoStat};
+use oxishark_core::stats::{Kind, Proto, Spec, Table, UdpFragments};
+use oxishark_filter::{ErrorKind, Filter};
+use std::fmt::Write as _;
+use wasm_bindgen::prelude::wasm_bindgen;
+
+/// Most rows of a table, and most intervals of an I/O result.
+pub(super) const MAX_ROWS: usize = 20_000;
+
+enum Stat {
+    Table(Table),
+    Io(IoStat),
+}
+
+/// A statistics pass in progress.
+pub(super) struct StatRun {
+    stat: Stat,
+    filter: Option<Filter>,
+    /// IPv4 fragments of unfiltered UDP and IP tables (see the CLI's `udp_fragments`).
+    fragments: Option<UdpFragments>,
+    /// The next frame to count.
+    next: usize,
+    total: usize,
+    error: Option<String>,
+}
+
+/// `{"ok":false,"message":".."}`.
+fn failure(message: &str) -> String {
+    let mut out = String::from("{\"ok\":false,\"message\":");
+    push_json_str(&mut out, message);
+    out.push('}');
+    out
+}
+
+/// A parse error of the filter, in the shape of `set_filter`'s.
+fn filter_failure(e: &oxishark_filter::FilterError) -> String {
+    let kind = match e.kind {
+        ErrorKind::Syntax => "syntax",
+        ErrorKind::UnknownField => "unknown-field",
+        ErrorKind::Type => "type",
+        ErrorKind::Unsupported => "unsupported",
+    };
+    let mut out = format!(
+        "{{\"ok\":false,\"kind\":\"{kind}\",\"offset\":{},\"message\":",
+        e.offset
+    );
+    push_json_str(&mut out, &e.message);
+    out.push('}');
+    out
+}
+
+fn kind_name(spec: &Spec) -> (&'static str, &'static str) {
+    let kind = match spec.kind {
+        Kind::Conv => "conv",
+        Kind::Endpoints => "endpoints",
+    };
+    let proto = match spec.proto {
+        Proto::Eth => "eth",
+        Proto::Ip => "ip",
+        Proto::Ipv6 => "ipv6",
+        Proto::Tcp => "tcp",
+        Proto::Udp => "udp",
+    };
+    (kind, proto)
+}
+
+fn push_f64(out: &mut String, v: f64) {
+    let _ = write!(out, "{v}");
+}
+
+impl StatRun {
+    /// Counts frame `i` (all its bytes in `fr`).
+    fn count(&mut self, session: &Session, i: usize, fr: &Frame<'_>) {
+        let mut fields = session.store.fields(i, fr);
+        if let Some(frag) = self.fragments.as_mut() {
+            if !frag.observe(&mut fields) {
+                self.error = Some("too many pending IPv4 UDP datagrams".to_owned());
+                return;
+            }
+        }
+        let pass = self
+            .filter
+            .as_ref()
+            .is_none_or(|f| f.matches(fr.number, &fields));
+        match &mut self.stat {
+            Stat::Table(t) => {
+                t.frame(fr);
+                if pass {
+                    t.add(fr, &fields);
+                }
+            }
+            Stat::Io(io) => {
+                io.add_fields(fr, &fields, &[pass], !fields.io_tap_skipped());
+                if io.used_intervals() > MAX_ROWS {
+                    self.error = Some(format!(
+                        "more than {MAX_ROWS} intervals hold a frame; choose a larger interval"
+                    ));
+                }
+            }
+        }
+    }
+
+    fn result(&self) -> String {
+        let mut out = String::from("{\"ok\":true,");
+        match &self.stat {
+            Stat::Table(t) => {
+                let spec = t.spec();
+                let (kind, proto) = kind_name(spec);
+                let d = t.data(Compat::default());
+                let _ = write!(out, "\"kind\":\"{kind}\",\"proto\":\"{proto}\",\"title\":");
+                push_json_str(&mut out, &d.title);
+                out.push_str(",\"columns\":[");
+                for (k, c) in d.columns.iter().enumerate() {
+                    if k > 0 {
+                        out.push(',');
+                    }
+                    push_json_str(&mut out, c);
+                }
+                let _ = write!(out, "],\"truncated\":{},\"rows\":[", d.truncated);
+                for (k, row) in d.rows.iter().enumerate() {
+                    if k > 0 {
+                        out.push(',');
+                    }
+                    out.push('[');
+                    for (j, c) in row.iter().enumerate() {
+                        if j > 0 {
+                            out.push(',');
+                        }
+                        push_json_str(&mut out, &c.text);
+                    }
+                    out.push(']');
+                }
+                out.push_str("],\"keys\":[");
+                for (k, row) in d.rows.iter().enumerate() {
+                    if k > 0 {
+                        out.push(',');
+                    }
+                    out.push('[');
+                    for (j, c) in row.iter().enumerate() {
+                        if j > 0 {
+                            out.push(',');
+                        }
+                        match c.key {
+                            Some(v) => push_f64(&mut out, v),
+                            None => out.push_str("null"),
+                        }
+                    }
+                    out.push(']');
+                }
+                out.push_str("],\"selectors\":[");
+                for (k, s) in d.selectors.iter().enumerate() {
+                    if k > 0 {
+                        out.push(',');
+                    }
+                    push_json_str(&mut out, s);
+                }
+                out.push(']');
+            }
+            Stat::Io(io) => {
+                let d = io.data(Compat::default(), MAX_ROWS as u64);
+                out.push_str("\"kind\":\"io\",\"duration\":");
+                push_json_str(&mut out, &d.duration);
+                out.push_str(",\"interval\":");
+                push_json_str(&mut out, &d.interval);
+                let _ = write!(
+                    out,
+                    ",\"interval_us\":{},\"intervals\":{},\"truncated\":{},\"rows\":[",
+                    io.spec().interval_us,
+                    d.intervals,
+                    d.truncated
+                );
+                for (k, r) in d.rows.iter().enumerate() {
+                    if k > 0 {
+                        out.push(',');
+                    }
+                    out.push('[');
+                    push_json_str(&mut out, &r.start);
+                    out.push(',');
+                    push_json_str(&mut out, &r.end);
+                    let _ = write!(
+                        out,
+                        ",{},{},{},{}]",
+                        r.start_us, r.end_us, r.frames, r.bytes
+                    );
+                }
+                out.push(']');
+            }
+        }
+        out.push('}');
+        out
+    }
+}
+
+impl Session {
+    /// Counts frames from `run.next` while they are at hand (`bytes`: spooled mode, a piece of
+    /// the stream read from `base`), at most `limit`; returns how many.
+    fn advance_stats(&mut self, limit: usize, bytes: Option<(&[u8], u64)>) -> usize {
+        let Some(mut run) = self.stats.take() else {
+            return 0;
+        };
+        let mut done = 0;
+        while done < limit && run.next < run.total && run.error.is_none() {
+            let fr = match bytes {
+                None => self.store.frame(run.next),
+                Some((b, base)) => self.store.frame_in(run.next, b, base),
+            };
+            let Some(fr) = fr else {
+                break;
+            };
+            run.count(self, run.next, &fr);
+            run.next += 1;
+            done += 1;
+        }
+        self.stats = Some(run);
+        done
+    }
+}
+
+#[wasm_bindgen]
+impl Session {
+    /// Starts a statistics pass, dropping the one in progress. `spec` is `conv,<type>`,
+    /// `endpoints,<type>` (`eth`, `ip`, `ipv6`, `tcp`, `udp`) or `io,stat,<interval>` (seconds,
+    /// 0 for the whole capture), the arguments of the CLI's `-z`; `filter` is a display filter
+    /// (blank for none) that restricts the counted frames like `-z conv,tcp,<filter>` does.
+    /// Returns `{"ok":true,"total":N}` or `{"ok":false,"message":".."}` (the shape of
+    /// [`Session::set_filter`] when the filter is wrong).
+    pub fn stats_begin(&mut self, spec: &str, filter: &str) -> String {
+        self.stats = None;
+        let filter = filter.trim();
+        let compiled = if filter.is_empty() {
+            None
+        } else {
+            match Filter::parse(filter) {
+                Ok(f) => Some(f),
+                Err(e) => return filter_failure(&e),
+            }
+        };
+        let text = (!filter.is_empty()).then(|| filter.to_owned());
+        let (stat, fragments) = if let Some(io) = IoSpec::parse(spec, Compat::default()) {
+            let mut io = match io {
+                Ok(s) => s,
+                Err(e) => return failure(e.message()),
+            };
+            io.columns = vec![filter.to_owned()];
+            (Stat::Io(IoStat::new(io)), None)
+        } else if let Some(mut t) = Spec::parse(spec) {
+            t.filter = text;
+            // As the CLI does for unfiltered UDP and IP statistics: a fragmented datagram counts
+            // on the frame that completes it.
+            let frags = (filter.is_empty() && matches!(t.proto, Proto::Udp | Proto::Ip))
+                .then(UdpFragments::default);
+            (Stat::Table(Table::with_limit(t, MAX_ROWS)), frags)
+        } else {
+            return failure("unknown statistic");
+        };
+        let total = self.store.len();
+        self.stats = Some(Box::new(StatRun {
+            stat,
+            filter: compiled,
+            fragments,
+            next: 0,
+            total,
+            error: None,
+        }));
+        format!("{{\"ok\":true,\"total\":{total}}}")
+    }
+
+    /// Drops the pass in progress.
+    pub fn stats_cancel(&mut self) {
+        self.stats = None;
+    }
+
+    /// Memory mode: counts the next `budget` frames; returns how many it counted.
+    pub fn stats_step(&mut self, budget: u32) -> u32 {
+        u32::try_from(self.advance_stats(budget as usize, None)).unwrap_or(u32::MAX)
+    }
+
+    /// Spooled mode: `[offset, bytes, n]`, the run of the next frames of the pass that fits
+    /// `max_bytes` of the spooled stream (one frame at least), at most `max_frames` of them;
+    /// `[0, 0, 0]` when none are left. Read the bytes and pass them to
+    /// [`Session::stats_step_bytes`].
+    #[must_use]
+    pub fn stats_plan(&self, max_bytes: u32, max_frames: u32) -> Vec<f64> {
+        let Some(run) = self.stats.as_ref().filter(|r| r.error.is_none()) else {
+            return vec![0.0, 0.0, 0.0];
+        };
+        let left = run.total.saturating_sub(run.next);
+        self.plan_range(run.next, left.min(max_frames as usize), max_bytes as usize)
+            .to_vec()
+    }
+
+    /// Spooled mode: counts the frames whose bytes are in `bytes` (read at `base` of the stream,
+    /// as planned by [`Session::stats_plan`]); returns how many.
+    pub fn stats_step_bytes(&mut self, bytes: &[u8], base: f64) -> u32 {
+        let done = self.advance_stats(usize::MAX, Some((bytes, from_js(base))));
+        u32::try_from(done).unwrap_or(u32::MAX)
+    }
+
+    /// `[counted, total, state]` of the pass: state 0 running, 1 done, 2 failed (see
+    /// [`Session::stats_error`]), 3 none.
+    #[must_use]
+    pub fn stats_progress(&self) -> Vec<f64> {
+        match self.stats.as_ref() {
+            None => vec![0.0, 0.0, 3.0],
+            Some(r) => {
+                let state = if r.error.is_some() {
+                    2.0
+                } else if r.next >= r.total {
+                    1.0
+                } else {
+                    0.0
+                };
+                vec![js_num(r.next as u64), js_num(r.total as u64), state]
+            }
+        }
+    }
+
+    /// Why the pass failed, or an empty text.
+    #[must_use]
+    pub fn stats_error(&self) -> String {
+        self.stats
+            .as_ref()
+            .and_then(|r| r.error.clone())
+            .unwrap_or_default()
+    }
+
+    /// The table of a finished pass as JSON (see `web/stats.js` for the fields): the pass stays
+    /// until the next [`Session::stats_begin`]. `{"ok":false,..}` while it is not done.
+    #[must_use]
+    pub fn stats_result(&self) -> String {
+        match self.stats.as_ref() {
+            Some(r) if r.error.is_none() && r.next >= r.total => r.result(),
+            Some(r) => failure(r.error.as_deref().unwrap_or("the pass is not finished")),
+            None => failure("no statistics pass"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn capture() -> Vec<u8> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/synthetic/tcp_http.pcap");
+        std::fs::read(path).unwrap_or_default()
+    }
+
+    /// Runs a pass in memory mode, in steps of `budget` frames.
+    fn memory(s: &mut Session, spec: &str, filter: &str, budget: u32) -> String {
+        assert!(s.stats_begin(spec, filter).starts_with("{\"ok\":true"));
+        while s.stats_progress()[2] == 0.0 {
+            assert!(s.stats_step(budget) > 0);
+        }
+        s.stats_result()
+    }
+
+    #[test]
+    fn steps_do_not_change_the_result_and_spooled_equals_memory() {
+        let bytes = capture();
+        assert!(!bytes.is_empty());
+        let mut whole = Session::from_bytes(&bytes).unwrap_or_else(|_| unreachable!());
+        let mut spooled = Session::spooled();
+        let mut stream = Vec::new();
+        for c in bytes.chunks(4096) {
+            assert!(spooled.push(c).is_ok());
+            stream.extend(spooled.take_spool());
+        }
+        assert!(spooled.finish().is_ok());
+        stream.extend(spooled.take_spool());
+        for (spec, filter) in [
+            ("conv,tcp", ""),
+            ("conv,ip", "tcp.port == 80"),
+            ("endpoints,tcp", ""),
+            ("endpoints,eth", "udp"),
+            ("io,stat,0.1", ""),
+            ("io,stat,0", "dns"),
+        ] {
+            let want = memory(&mut whole, spec, filter, u32::MAX);
+            assert!(want.starts_with("{\"ok\":true"), "{spec}: {want}");
+            assert_eq!(memory(&mut whole, spec, filter, 7), want, "{spec} in steps");
+            assert!(
+                spooled
+                    .stats_begin(spec, filter)
+                    .starts_with("{\"ok\":true")
+            );
+            while spooled.stats_progress()[2] == 0.0 {
+                let [off, n, frames] = [0, 1, 2].map(|k| spooled.stats_plan(3000, 50)[k]);
+                assert!(frames >= 1.0);
+                let run = &stream[from_js(off) as usize..(from_js(off) + from_js(n)) as usize];
+                assert!(spooled.stats_step_bytes(run, off) >= 1);
+            }
+            assert_eq!(spooled.stats_result(), want, "{spec} spooled");
+        }
+    }
+
+    #[test]
+    fn errors_and_cancel() {
+        let mut s = Session::from_bytes(&capture()).unwrap_or_else(|_| unreachable!());
+        assert!(s.stats_begin("conv,sctp", "").contains("unknown statistic"));
+        assert!(s.stats_begin("io,stat,x", "").contains("\"ok\":false"));
+        assert!(
+            s.stats_begin("conv,tcp", "nosuch.field ==")
+                .contains("\"kind\"")
+        );
+        assert!(s.stats_begin("conv,tcp", "").starts_with("{\"ok\":true"));
+        assert!(s.stats_result().contains("not finished"));
+        s.stats_cancel();
+        assert_eq!(s.stats_progress()[2], 3.0);
+        assert!(s.stats_result().contains("no statistics pass"));
+    }
+}

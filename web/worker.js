@@ -14,10 +14,11 @@
 //    quota): the captured bytes stay in Wasm memory, which limits the file size to MAX_BYTES.
 //
 // Messages in:  {type:"open", blob, name, lastModified, keep, summary} | {type:"open-stored", id, summary} | {type:"filter", id, text} |
-//               {type:"rows", id, indices} | {type:"close", forget}
+//               {type:"rows", id, indices} | {type:"close", forget} | {type:"stats", ...} | {type:"stats-cancel"}
 // Messages out: progress, opened, scan, filter-error, rows, closed, error (see handlers below).
 import wasm from "./pkg/oxishark_wasm_bg.wasm";
 import { initSync, Session, filter_fields } from "./pkg/oxishark_wasm.js";
+import { createStats } from "./worker-stats.js";
 import { FORMAT, evict, forgetCapture, idbDelete, idbGet, idbList, idbPut, listCaptures, manifestName, openDir, purgeStale, readManifest, spoolName, writeManifest } from "./store.js";
 
 const SLICE = 4 * 1024 * 1024;
@@ -107,8 +108,15 @@ async function release(forget = false) {
 async function closeCurrent(forget = false) {
   epoch += 1;
   generation += 1;
+  stats.cancel();
   await release(forget);
 }
+
+// Statistics tabs (see worker-stats.js).
+const stats = createStats({
+  session: () => session, mode: () => mode, readSpool: (at, len) => readSpool(at, len), buffer: () => readBuf,
+  yieldToMessages, post: (m) => self.postMessage(m), stepBytes: STEP_BYTES,
+});
 
 /** Reads `len` bytes at `at` of the spool into the reused buffer. */
 function readSpool(at, len, dest = 0) {
@@ -423,6 +431,8 @@ self.onmessage = async ({ data }) => {
       self.postMessage({ type: "closed" });
     }
     else if (data.type === "filter") await filter(data.id, data.text);
+    else if (data.type === "stats") await stats.run(data.id, data.spec, data.filter);
+    else if (data.type === "stats-cancel") stats.cancel();
     else if (data.type === "details" && session) {
       let bytes = new Uint8Array();
       if (mode === "opfs") {

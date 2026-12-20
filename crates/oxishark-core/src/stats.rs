@@ -13,10 +13,12 @@
 //! (about 100 bytes), as in tshark, whose own tables are unbounded. The frames themselves are
 //! never kept.
 
+mod data;
 pub(crate) mod fragments;
 use crate::capture::Frame;
 use crate::dissect::{Compat, Fields, TapIp};
 use crate::flow::Addr;
+pub use data::{Cell, TableData};
 pub use fragments::UdpFragments;
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -152,6 +154,10 @@ pub struct Table {
     index: HashMap<Key, usize>,
     /// Timestamp of the first frame of the capture, nanoseconds since the epoch.
     base: Option<i64>,
+    /// No new row is made once there are this many (the CLI has no bound); see [`Table::with_limit`].
+    max_rows: usize,
+    /// A row was refused because of `max_rows`.
+    truncated: bool,
 }
 
 /// `secs + nanos / 1e9`, as tshark prints relative times (both parts of a negative time are negative).
@@ -187,7 +193,26 @@ impl Table {
             rows: Vec::new(),
             index: HashMap::new(),
             base: None,
+            max_rows: usize::MAX,
+            truncated: false,
         }
+    }
+
+    /// An empty table that stops making rows at `max_rows` (the web page bounds its memory this
+    /// way). Packets of rows already there are still counted; whether any packet was left out is
+    /// [`Table::truncated`].
+    #[must_use]
+    pub fn with_limit(spec: Spec, max_rows: usize) -> Self {
+        Self {
+            max_rows,
+            ..Self::new(spec)
+        }
+    }
+
+    /// Whether a new row was refused because of the limit of [`Table::with_limit`].
+    #[must_use]
+    pub fn truncated(&self) -> bool {
+        self.truncated
     }
 
     /// The statistic this table computes.
@@ -323,6 +348,10 @@ impl Table {
             if let Some(&i) = self.index.get(&rev) {
                 (i, false)
             } else {
+                if self.rows.len() >= self.max_rows {
+                    self.truncated = true;
+                    return;
+                }
                 self.rows.push(Row {
                     a: h.src,
                     b: h.dst,
@@ -369,6 +398,10 @@ impl Table {
         let i = if let Some(&i) = self.index.get(&key) {
             i
         } else {
+            if self.rows.len() >= self.max_rows {
+                self.truncated = true;
+                return;
+            }
             self.rows.push(Row {
                 a: addr,
                 b: addr,

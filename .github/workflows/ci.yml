@@ -164,6 +164,12 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           export NODE_PATH=/tmp/pw/node_modules
           node tools/wasm/webkit.mjs
+      - name: Statistics tabs vs `oxishark -z conv,*`, `endpoints,*` and `io,stat` (Chromium and WebKit)
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          export NODE_PATH=/tmp/pw/node_modules
+          node tools/wasm/stats.mjs chromium
+          node tools/wasm/stats.mjs webkit
       - name: Verify the standalone download independently of the site tree
         if: needs.changes.outputs.code == 'true'
         run: |
