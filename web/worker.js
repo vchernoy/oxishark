@@ -6,14 +6,18 @@
 //  - "opfs" (preferred): the captured bytes of the frames are spooled to a file in the Origin
 //    Private File System (written through a synchronous access handle) and Wasm keeps only a
 //    compact index (about 40 bytes per frame). Scans and rows read the bytes back from OPFS in
-//    chunks and dissect them again. Nothing leaves the browser; the file is removed on close, on
-//    the next open and (for stale ones) on the next page load.
+//    chunks and dissect them again. Nothing leaves the browser. The copy is kept for the next
+//    visit (a manifest next to it marks it as finished) until the user forgets it or the browser
+//    storage needs the room (the least recently opened copies go first); see store.js. An
+//    unfinished or unkept copy (an example, a crashed tab) is removed.
 //  - "memory" (fallback when OPFS is unavailable or fails: file:// pages, some private modes,
 //    quota): the captured bytes stay in Wasm memory, which limits the file size to MAX_BYTES.
 //
-// Messages in:  {type:"open", blob} | {type:"filter", id, text} | {type:"rows", id, indices} | {type:"close"}
-// Messages out: progress, parsing, opened, scan, filter-error, rows, closed, error (see handlers below).
+// Messages in:  {type:"open", blob, name, lastModified, keep} | {type:"open-stored", id} | {type:"filter", id, text} |
+//               {type:"rows", id, indices} | {type:"close", forget}
+// Messages out: progress, opened, scan, filter-error, rows, closed, error (see handlers below).
 import init, { Session } from "./pkg/oxishark_wasm.js";
+import { FORMAT, evict, forgetCapture, listCaptures, manifestName, openDir, purgeStale, readManifest, spoolName, writeManifest } from "./store.js";
 
 const SLICE = 4 * 1024 * 1024;
 // Memory mode: the captured bytes of every frame (about the size of the file) plus ~40 bytes of
@@ -24,7 +28,6 @@ const MAX_BYTES = 3 * 1024 * 1024 * 1024;
 // vector grows), so the file size is limited by the browser's storage quota, not by memory.
 // The frame count is limited instead, well below what 4 GiB of Wasm memory could hold.
 const MAX_FRAMES = 8_388_608;
-const SPOOL_DIR = "oxishark-spool";
 // A scan step takes about this long, so a new message (another filter, a rows request) waits at
 // most that long.
 const STEP_MS = 25;
@@ -34,7 +37,7 @@ const STEP_BYTES = 16 * 1024 * 1024;
 const ready = init();
 let session = null; // the open capture
 let building = null; // the capture being parsed (freed if a close arrives meanwhile)
-let spool = null; // {dir, name, handle}: the OPFS file of the open capture
+let spool = null; // {dir, id, handle, kept}: the OPFS file of the open capture; kept = a manifest marks it as stored
 let mode = "memory";
 let total = 0;
 let generation = 0; // bumped by every valid filter: a running scan stops when it notices
@@ -50,39 +53,37 @@ const yieldToMessages = () => new Promise((resolve) => {
 
 const mib = (n) => `${(n / 2 ** 20).toFixed(0)} MiB`;
 
-/** Removes the spool files nobody holds open (left by a closed tab or a crash). Files held by another tab are locked and stay. */
-async function purgeStale(dir) {
-  for await (const name of dir.keys()) {
-    try { await dir.removeEntry(name); } catch { /* in use by another tab */ }
-  }
+/** Free browser storage in bytes (Infinity when the browser does not say). */
+async function freeBytes() {
+  const est = await navigator.storage.estimate?.();
+  return est?.quota ? est.quota - (est.usage ?? 0) : Infinity;
 }
 
-/** Creates the spool file. Throws an Error whose message says why OPFS cannot be used. */
+/**
+ * Creates the spool file for a capture of `size` bytes, first freeing room by evicting stored
+ * captures if the browser has too little. Throws an Error whose message says why OPFS cannot be used.
+ */
 async function openSpool(size) {
-  if (!self.navigator?.storage?.getDirectory) throw new Error("the Origin Private File System is not available here");
   let dir;
-  let fh;
+  let id;
   try {
-    const est = await navigator.storage.estimate?.();
-    if (est?.quota && est.quota - (est.usage ?? 0) < size) {
-      throw new Error(`not enough browser storage (${mib(est.quota - (est.usage ?? 0))} free, ${mib(size)} needed)`);
-    }
-    const root = await navigator.storage.getDirectory();
-    dir = await root.getDirectoryHandle(SPOOL_DIR, { create: true });
+    dir = await openDir();
     await purgeStale(dir);
-    const name = `capture-${crypto.randomUUID()}.spool`;
-    fh = await dir.getFileHandle(name, { create: true });
+    let free = await freeBytes();
+    if (free < size) free += await evict(dir, size - free);
+    if (free < size) throw new Error(`not enough browser storage (${mib(free)} free, ${mib(size)} needed)`);
+    id = crypto.randomUUID();
+    const fh = await dir.getFileHandle(spoolName(id), { create: true });
     if (!fh.createSyncAccessHandle) throw new Error("synchronous access handles are not supported");
-    const handle = await fh.createSyncAccessHandle();
-    return { dir, name, handle };
+    return { dir, id, handle: await fh.createSyncAccessHandle(), kept: false };
   } catch (e) {
-    if (dir && fh) await dir.removeEntry(fh.name).catch(() => {});
+    if (dir && id) await dir.removeEntry(spoolName(id)).catch(() => {});
     throw new Error(String(e?.message ?? e));
   }
 }
 
-/** Frees the open or half-built capture and removes its OPFS file. */
-async function release() {
+/** Frees the open or half-built capture. Its OPFS file is removed unless it is a kept copy and `forget` is false. */
+async function release(forget = false) {
   session?.free();
   building?.free();
   session = null;
@@ -92,15 +93,15 @@ async function release() {
   spool = null;
   if (sp) {
     try { sp.handle.close(); } catch { /* already closed */ }
-    try { await sp.dir.removeEntry(sp.name); } catch { /* the next page load purges it */ }
+    if (forget || !sp.kept) await forgetCapture(sp.dir, sp.id); // else the next page load purges it
   }
 }
 
 /** Stops whatever is running (a scan, an open in progress) and frees the capture. */
-async function closeCurrent() {
+async function closeCurrent(forget = false) {
   epoch += 1;
   generation += 1;
-  await release();
+  await release(forget);
 }
 
 /** Reads `len` bytes at `at` of the spool into the reused buffer. */
@@ -140,13 +141,50 @@ async function parseInto(next, file, myEpoch) {
   return true;
 }
 
-async function open(file) {
+/** The `opened` message for the capture just built; `extra` goes into `storage`. */
+function announce(t0, extra) {
+  session = building;
+  building = null;
+  const info = JSON.parse(session.info());
+  total = info.total;
+  self.postMessage({
+    type: "opened", columns: info.columns, total, warning: info.warning, ms: performance.now() - t0,
+    storage: { mode, indexBytes: session.index_bytes(), ...extra },
+  });
+  return info;
+}
+
+/** Marks the finished spool as a stored capture: writes its manifest, then drops older copies of the same file. */
+async function keepCopy(file, info) {
+  const m = {
+    format: FORMAT, id: spool.id, oxishark: Session.version(), name: file.name ?? "capture", fileBytes: file.size,
+    lastModified: file.lastModified ?? 0, frames: info.total, spoolBytes: spool.handle.getSize(), warning: info.warning,
+    saved: Date.now(), lastOpened: Date.now(),
+  };
+  try {
+    await writeManifest(spool.dir, m);
+  } catch (e) {
+    await spool.dir.removeEntry(manifestName(m.id)).catch(() => {});
+    return `not kept for the next visit: ${e?.name}: ${e?.message}`;
+  }
+  spool.kept = true;
+  // Picking the same file again replaces its earlier copy.
+  for (const c of await listCaptures(spool.dir)) {
+    if (c.id !== m.id && c.name === m.name && c.fileBytes === m.fileBytes && c.lastModified === m.lastModified) {
+      await forgetCapture(spool.dir, c.id);
+    }
+  }
+  return null;
+}
+
+async function open(file, name, lastModified, keep) {
   await ready;
   await closeCurrent();
   const myEpoch = epoch;
   const t0 = performance.now();
   let reason = null; // why this is not the OPFS mode
   let tryOpfs = true;
+  let evicted = false;
   for (;;) {
     mode = "memory";
     if (tryOpfs) {
@@ -154,7 +192,7 @@ async function open(file) {
         const sp = await openSpool(file.size);
         if (epoch !== myEpoch) { // closed while the file was being created
           sp.handle.close();
-          await sp.dir.removeEntry(sp.name).catch(() => {});
+          await forgetCapture(sp.dir, sp.id);
           return;
         }
         spool = sp;
@@ -175,19 +213,77 @@ async function open(file) {
       if (epoch !== myEpoch) return; // the failure is a consequence of the close
       await release();
       if (mode !== "opfs" || !/quota/i.test(`${e?.name} ${e?.message}`)) throw e;
-      // The browser refused more data: parse again without storage (if the file fits in memory).
+      // The browser refused more data: make room (stored captures nobody has open go) and try
+      // once more, else parse again without storage (if the file fits in memory).
       reason = `${e?.name}: ${e?.message}`;
+      if (!evicted) {
+        evicted = true;
+        const dir = await openDir().catch(() => null);
+        if (dir && (await evict(dir, Infinity)) > 0) continue;
+      }
       tryOpfs = false;
     }
   }
-  session = building;
-  building = null;
-  const info = JSON.parse(session.info());
-  total = info.total;
-  self.postMessage({
-    type: "opened", columns: info.columns, total, warning: info.warning, ms: performance.now() - t0,
-    storage: { mode, reason, fileBytes: file.size, indexBytes: session.index_bytes() },
+  let kept = null;
+  if (mode === "opfs" && keep) {
+    kept = await keepCopy({ name, size: file.size, lastModified }, JSON.parse(building.info()));
+  }
+  announce(t0, {
+    reason, fileBytes: file.size, stored: spool?.kept ? spool.id : null, keepNote: kept,
   });
+}
+
+/** Opens a stored capture: indexes its spooled stream again (no file is needed). */
+async function openStored(id) {
+  await ready;
+  await closeCurrent();
+  const myEpoch = epoch;
+  const t0 = performance.now();
+  mode = "opfs";
+  let dir;
+  try {
+    dir = await openDir(false);
+  } catch {
+    throw new Error("the browser's private file storage is not available here");
+  }
+  const m = await readManifest(dir, id);
+  if (!m) throw new Error("this stored capture no longer exists");
+  if (m.format !== FORMAT || m.format !== Session.spool_format()) {
+    throw new Error(`stored by an incompatible version (format ${m.format}, oxishark ${m.oxishark}); forget it and open the file again`);
+  }
+  let handle;
+  try {
+    const fh = await dir.getFileHandle(spoolName(id));
+    handle = await fh.createSyncAccessHandle();
+  } catch (e) {
+    if (e?.name === "NoModificationAllowedError" || e?.name === "InvalidStateError") {
+      throw new Error("this capture is open in another tab of this browser");
+    }
+    throw new Error(`cannot open the stored capture: ${e?.name}: ${e?.message}`);
+  }
+  spool = { dir, id, handle, kept: true };
+  try {
+    const size = handle.getSize();
+    if (size !== m.spoolBytes) throw new Error("the stored capture is incomplete or damaged; forget it and open the file again");
+    building = Session.spooled();
+    for (let off = 0; off < size; off += SLICE) {
+      const n = Math.min(SLICE, size - off);
+      readSpool(off, n);
+      if (epoch !== myEpoch) return;
+      building.restore(readBuf.subarray(0, n));
+      if (building.frames() > MAX_FRAMES) throw new Error("the stored capture has too many frames");
+      self.postMessage({ type: "progress", done: off + n, total: size, frames: building.frames(), restoring: true });
+      await yieldToMessages();
+      if (epoch !== myEpoch) return;
+    }
+    building.finish_restore(m.warning ?? undefined);
+    if (building.frames() !== m.frames) throw new Error("the stored capture does not match its manifest; forget it and open the file again");
+  } catch (e) {
+    if (epoch === myEpoch) await release();
+    throw e;
+  }
+  writeManifest(dir, { ...m, lastOpened: Date.now() }).catch(() => {});
+  announce(t0, { reason: null, fileBytes: m.fileBytes, stored: id, keepNote: null, restored: true });
 }
 
 /** Hits of frames [start, start + step) and how many frames that covered. */
@@ -247,9 +343,10 @@ async function filter(id, text) {
 
 self.onmessage = async ({ data }) => {
   try {
-    if (data.type === "open") await open(data.blob);
+    if (data.type === "open") await open(data.blob, data.name, data.lastModified, data.keep);
+    else if (data.type === "open-stored") await openStored(data.id);
     else if (data.type === "close") {
-      await closeCurrent();
+      await closeCurrent(Boolean(data.forget));
       self.postMessage({ type: "closed" });
     }
     else if (data.type === "filter") await filter(data.id, data.text);

@@ -20,6 +20,7 @@
   </div>
   <div class="bar">
     <input id="file" type="file" accept=".pcap,.pcapng,.cap">
+    <label title="Keep a copy of the file in this browser's private storage so you can open it again later without choosing it. Nothing is uploaded; you can forget it at any time."><input id="keep" type="checkbox" checked> keep for next visit</label>
     <input id="filter" type="search" placeholder="display filter, e.g. tcp.port == 80 and ip.addr == 10.0.0.0/8" aria-label="display filter" spellcheck="false" autocomplete="off" disabled>
     <span id="status" role="status">Choose a capture file.</span>
   </div>
@@ -32,6 +33,11 @@
   <div class="bar">
     <span id="storage" role="status"></span>
     <button id="close" title="Close the capture and delete everything the page stored for it in this browser" hidden>close and delete stored data</button>
+    <button id="forget" title="Close the capture and delete its stored copy from this browser" hidden>forget this capture</button>
+  </div>
+  <div id="stored" hidden>
+    <strong>Stored in this browser</strong> (open again without the file; stays until you forget it or the browser needs the room):
+    <ul id="stored-list"></ul>
   </div>
 </header>
 <main>
