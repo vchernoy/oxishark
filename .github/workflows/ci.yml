@@ -49,6 +49,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: tools/check_conflict_markers.sh
+      - name: Check compatibility report freshness, including Markdown-only changes
+        run: python3 tools/oracle/metrics.py
 
   rust:
     name: fmt, clippy, test, doc
