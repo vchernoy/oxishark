@@ -4,9 +4,8 @@
 //! conversation table so that `tcp.stream` is known) with [`Table::add`]; at the end
 //! [`Table::render`] gives tshark's text, byte for byte.
 //!
-//! The behaviour follows `epan/conversation_table.c` and `ui/cli/tap-iousers.c` /
-//! `tap-endpoints.c` of tshark 4.2 and 4.6, and is checked against them by `make oracle`
-//! (`tools/oracle/stats.py`).
+//! The output matches `tshark -z conv,*` / `-z endpoints,*` of tshark 4.2 and 4.6 byte for byte,
+//! checked by `make oracle` (`tools/oracle/stats.py`).
 //!
 //! # Memory
 //!
@@ -149,13 +148,13 @@ pub struct Table {
     base: Option<i64>,
 }
 
-/// `secs + nanos / 1e9`, as tshark's `nstime_to_sec` (both parts of a negative time are negative).
+/// `secs + nanos / 1e9`, as tshark prints relative times (both parts of a negative time are negative).
 #[allow(clippy::cast_precision_loss)] // seconds and nanoseconds are far below 2^52
 fn to_sec(ns: i64) -> f64 {
     (ns / 1_000_000_000) as f64 + (ns % 1_000_000_000) as f64 / 1e9
 }
 
-/// tshark's `format_size(n, FORMAT_SIZE_UNIT_BYTES, 0)`: `7556 bytes`, `11 kB`, `3 MB`.
+/// A byte count as tshark prints it in these tables: `7556 bytes`, `11 kB`, `3 MB`.
 fn format_size(n: u64) -> String {
     let n = i64::try_from(n).unwrap_or(i64::MAX);
     let p = 1000i64;

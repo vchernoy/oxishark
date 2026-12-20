@@ -11,17 +11,16 @@ and the actual output, and has a tiny capture next to it.
 | [001 MPTCP option with Length 2 throws](001-tcp-mptcp-short-option.md) | `001-tcp-mptcp-short-option.pcap` | 4.2.2, 4.6.10 |
 | [002 DNS A record with RDLENGTH != 4 shows a made-up address](002-dns-a-record-short-rdlength.md) | `002-dns-a-record-short-rdlength.pcap` | 4.2.2, 4.6.10 |
 
-## Defects that were found and are already fixed on master (no report needed)
+## Other defects that were found (not filed; check current master first)
 
-The same comparison hit these in 4.6.10; the master sources (read, not run) have the fix, so
-they will go away with a later 4.6.x or 4.8 release. oxishark copies the released behaviour.
+The same comparison hit these in 4.6.10; they are expected to change in a later 4.6.x or 4.8
+release (not yet confirmed by running a newer build). oxishark copies the released behaviour.
 
-- DNS `TXT` record: `while (rr_len != 0)` with a signed counter keeps reading past the record
-  when the strings add up to more than RDLENGTH, so everything after the record is lost
-  (master: `rr_len > 0`).
-- DNS bitstring labels (`\[x...]`) are not counted in `name_len`, so the name shown is cut
-  to the length of the plain labels (or empty, which then throws); master counts them.
-- DNS compression-pointer loop check `indir_offset == offset + 2` (a pointer to the byte after
-  the pointer's own end is called a loop); master has `offset - 2`.
+- DNS `TXT` record: when the strings add up to more than RDLENGTH, reading goes on past the
+  record, so everything after it is lost.
+- DNS bitstring labels (`\[x...]`) are not counted in the name's length, so the name shown is
+  cut to the length of the plain labels (or empty, which then throws).
+- DNS compression pointer whose target is 4 bytes past the pointer's start is reported as a
+  loop (`<Name contains a pointer that loops>`).
 - A TCP SACK option shorter than 10 bytes: the D-SACK code reads eight bytes that are not there
-  and throws, which hides everything above TCP; master only does that when blocks were parsed.
+  and throws, which hides everything above TCP.

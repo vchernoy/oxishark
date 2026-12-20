@@ -17,9 +17,7 @@ the invented address is the only symptom: no expert note, no malformed flag.
 |---|---|
 | 4.2.2 | reproduces |
 | 4.6.10 (`TShark (Wireshark) 4.6.10.`) | reproduces |
-| master (source read, `epan/dissectors/packet-dns.c`, `case DNS_T_A:` / `case DNS_C_IN:`) | code looks the same: `tvb_ip_to_str(pinfo->pool, tvb, cur_offset)` and `proto_tree_add_item(rr_tree, hf_dns_a, tvb, cur_offset, 4, ...)` with no comparison against `data_len` |
-
-Only the source of master was read, it was not built or run.
+| master | not built or run |
 
 ## Reproduce
 
