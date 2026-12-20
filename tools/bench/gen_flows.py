@@ -17,9 +17,11 @@ usage: gen_flows.py <out.pcap> <frames> <flows> [http]
 import struct
 import sys
 
-PAYLOAD = bytes(1000)
+# Printable on purpose: tshark's HTTP dissector does not hold back data that starts with a byte
+# that is not printable ASCII (and neither do we), so zero bytes would not be the worst case.
+PAYLOAD = b"x" * 1000
 HEAD = b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nffffff\r\n"
-FIRST = HEAD + bytes(len(PAYLOAD) - len(HEAD))
+FIRST = HEAD + PAYLOAD[len(HEAD) :]
 MAC = bytes([2, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 2])
 
 

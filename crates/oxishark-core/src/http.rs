@@ -1,7 +1,35 @@
 //! `HTTP/1.x` messages inside one TCP segment (no stream reassembly, like tshark with
 //! `tcp.desegment_tcp_streams` off): request line, status code, `Host` and `Content-Length`.
 
-use crate::dissect::Fields;
+use crate::dissect::{Compat, Fields};
+
+/// The start of every HTTP/2 connection, sent in the clear (RFC 9113, section 3.4).
+const H2_MAGIC: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+/// Its first line.
+const H2_LINE: &[u8] = b"PRI * HTTP/2.0\r\n";
+
+/// Whether tshark's HTTP dissector takes `d` for the start of an HTTP/2 connection and hands the
+/// conversation on: all 24 bytes of the preface in 4.2, only its first line (`PRI * HTTP/2.0`
+/// and a CRLF) from 4.4 on.
+fn h2_start(d: &[u8], compat: Compat) -> bool {
+    if compat == Compat::V42 {
+        d.starts_with(H2_MAGIC)
+    } else {
+        d.starts_with(H2_LINE)
+    }
+}
+
+/// What the messages of one payload say about the conversation: tshark's HTTP dissector hands a
+/// conversation to HTTP/2 when it meets the connection preface, and after a `101` response with
+/// an `Upgrade` header to the protocol named there (`h2c`, `websocket`; for any other value
+/// nothing dissects it). Either way HTTP fields stop for the rest of the conversation.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct Switch {
+    /// The last `Upgrade` header of the message being read has a value.
+    upgrade: bool,
+    /// The conversation is no longer HTTP from the next segment on.
+    pub(crate) switched: bool,
+}
 
 /// Request methods tshark recognises (identical on 4.2 and 4.6).
 const METHODS: &[&str] = &[
@@ -228,6 +256,8 @@ fn headers(
                 f.set("http.content_length", n);
             }
             length = parsed; // a bad value cancels an earlier good one
+        } else if name.eq_ignore_ascii_case(b"upgrade") {
+            f.4.upgrade = !value.is_empty();
         } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
             chunked |= String::from_utf8_lossy(value)
                 .to_ascii_lowercase()
@@ -317,15 +347,23 @@ fn message(
         return Step::Incomplete(Need::OneMore); // the line may go on with the missing LF
     }
     if desegment && !terminated(d, pos, first, after_first) {
-        // A line cut short is waited for, unless a blank line was skipped in front of it.
-        return if skipped {
+        // A line cut short is waited for, unless a blank line was skipped in front of it or it
+        // starts with a byte that is not printable ASCII (found with the oracle: binary data is
+        // not held back, whatever the port).
+        let printable = d.get(pos).is_some_and(|b| (0x20..0x7f).contains(b));
+        return if skipped || !printable {
             Step::NotMessage
         } else {
             Step::Incomplete(Need::OneMore)
         };
     }
+    f.4.upgrade = false;
+    let fields_before = f.0.len();
     let (kind_request, status) = (request_line(first, f), status_line(first, f));
     let kind_response = status.is_some();
+    let switching =
+        f.0.get(fields_before)
+            .is_some_and(|(n, v)| *n == "http.response.code" && v == "101");
     // A response to a HEAD request has no body whatever its headers say.
     let head_reply = head && kind_response;
     let no_body = status == Some(true);
@@ -341,6 +379,7 @@ fn message(
     } else {
         return Step::NotMessage;
     };
+    f.4.switched |= switching && f.4.upgrade;
     let body = match end {
         // Header lines with no request or status line before them are not waited for.
         End::Stop if desegment && !(kind_request || kind_response) => return Step::Done(d.len()),
@@ -394,6 +433,10 @@ pub(crate) fn dissect(d: &[u8], single: bool, cut: bool, f: &mut Fields) {
     let mut pos = 0usize;
     while pos < d.len() {
         pos = skip_blank(d, pos);
+        if d.get(pos..).is_some_and(|r| h2_start(r, f.compat())) {
+            f.4.switched = true;
+            return;
+        }
         // A chunked body cut short by the capture is not walked: the body takes the rest.
         match message(d, pos, (cut, false, false, false), f) {
             Step::NotMessage | Step::Rest { .. } | Step::Incomplete(_) => return,
@@ -429,6 +472,10 @@ pub(crate) fn extent(d: &[u8], head: bool, f: &mut Fields) -> (Extent, usize) {
         }
         let before = pos;
         pos = skip_blank(d, pos);
+        if d.get(pos..).is_some_and(|r| h2_start(r, f.compat())) {
+            f.4.switched = true;
+            return (Extent::NotMessage, pos);
+        }
         let start = pos;
         return match message(d, pos, (false, true, head, pos > before), f) {
             Step::NotMessage => (Extent::NotMessage, start),
@@ -473,13 +520,75 @@ const OTHER_PORTS: &[u16] = &[
     44322, 44818, 48049, 48898, 57000,
 ];
 
-/// Whether tshark's heuristic takes a TCP segment on a port nobody owns for HTTP: the first line
-/// is terminated and is either a request (`METHOD SP ... HTTP/1.x`) or a status line
-/// (`HTTP/1.x` with a three-character code).
-pub(crate) fn heuristic(src: u16, dst: u16, d: &[u8]) -> bool {
-    if OTHER_PORTS.binary_search(&src).is_ok() || OTHER_PORTS.binary_search(&dst).is_ok() {
+/// TCP ports tshark hands to its HTTP dissector; elsewhere it guesses, see [`heuristic`].
+const HTTP_TCP_PORTS: [u16; 10] = [80, 3128, 3132, 5985, 8080, 8088, 11371, 1900, 2869, 2710];
+
+/// Which dissector tshark gives a TCP segment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Owner {
+    Http,
+    Dns,
+    /// 4.4 and later: the HTTP/2 heuristic takes the connection preface on any free port.
+    Http2,
+    /// A dissector this crate does not have: nothing is added.
+    Other,
+}
+
+/// Whether another dissector owns `port` of a segment (`dst`: it is the destination port). The
+/// table is the union over releases; found by scanning all ports (`tools/oracle/scan_tcp.py`) on
+/// 4.2.2, 4.4.19 and 4.6.10: a few ports belong to some releases only, one only as source port.
+fn claimed(port: u16, dst: bool, compat: Compat) -> bool {
+    if OTHER_PORTS.binary_search(&port).is_err() {
         return false;
     }
+    let (v42, v44, v46) = (
+        compat == Compat::V42,
+        compat == Compat::V44,
+        matches!(compat, Compat::V46 | Compat::V46Early),
+    );
+    match port {
+        502 | 4059 | 8600 | 9042 | 10809 => v46,
+        2905 | 3300 | 6566 => v44 || v46,
+        925 | 4420 | 8009 => v42 || v44,
+        29418 => v42,
+        1755 => !dst,
+        _ => true,
+    }
+}
+
+/// The dissector for a segment with these ports: the lower port is tried first, then the higher
+/// one, each against the table of ports; a port owned by another dissector ends the search. Only
+/// when neither port is owned does the HTTP heuristic look at the payload.
+pub(crate) fn tcp_owner(src: u16, dst: u16, d: &[u8], compat: Compat) -> Owner {
+    let order = if src < dst {
+        [(src, false), (dst, true)]
+    } else {
+        [(dst, true), (src, false)]
+    };
+    for (port, is_dst) in order {
+        if HTTP_TCP_PORTS.contains(&port) {
+            return Owner::Http;
+        }
+        if matches!(port, 53 | 5353) {
+            return Owner::Dns;
+        }
+        if claimed(port, is_dst, compat) {
+            return Owner::Other;
+        }
+    }
+    if heuristic(d) {
+        Owner::Http
+    } else if compat != Compat::V42 && d.starts_with(H2_MAGIC) {
+        Owner::Http2
+    } else {
+        Owner::Other
+    }
+}
+
+/// Whether tshark's heuristic takes a TCP segment on a port nobody owns for HTTP: the first line
+/// is terminated and ends in `HTTP/1.x` (a request, or anything that looks like one) or starts with
+/// `HTTP/1.` (a status line).
+fn heuristic(d: &[u8]) -> bool {
     let Some(end) = d.iter().position(|&c| c == b'\r' || c == b'\n') else {
         return false;
     };
@@ -488,15 +597,16 @@ pub(crate) fn heuristic(src: u16, dst: u16, d: &[u8]) -> bool {
         return false;
     }
     let Some(l) = d.get(..end) else { return false };
-    let version = l.len() >= 8
-        && l.get(l.len() - 8..).is_some_and(|v| {
-            v.get(..7)
-                .is_some_and(|h| h.eq_ignore_ascii_case(b"HTTP/1."))
-        });
-    if let Some(m) = method(l) {
-        return l.len() >= m.len() + 1 + 8 && version;
+    // Found with the oracle: no method is needed. A line that ends in `HTTP/1.x` (any case, any
+    // last character) and is longer than that is taken, a bare `HTTP/1.x` is not; otherwise a
+    // line starting with `HTTP/1.` (any case) is.
+    let tail = l.len().checked_sub(8).and_then(|at| l.get(at..));
+    if tail.is_some_and(|t| {
+        t.get(..7)
+            .is_some_and(|h| h.eq_ignore_ascii_case(b"HTTP/1."))
+    }) {
+        return l.len() > 8;
     }
-    // A status line: `HTTP/1.x` at the start; the odd ones (`HTTP/2`, `ICY`) only when the line
-    // also ends in `HTTP/1.x` like a request does. The status code is not checked.
-    l.starts_with(b"HTTP/1.") || ((l.starts_with(b"HTTP/") || l.starts_with(b"ICY")) && version)
+    l.get(..7)
+        .is_some_and(|h| h.eq_ignore_ascii_case(b"HTTP/1."))
 }

@@ -112,9 +112,8 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     is also an exception for these types. A wrong length (less than 2, beyond the header) silently ends the pass.
   - **[4.0-4.2]** options are parsed only if the whole header is captured; **[4.4, 4.6]** based on what is captured.
 - **DNS** (`dns.*`): UDP on ports 53, 5353 (mDNS), 5355 (LLMNR) and TCP on 53 and 5353 is dissected. On any other
-  UDP port tshark also tries a heuristic (it dissects DNS if the header looks right: opcode 0; query: one question and no
-  answers/authority; response: one question, or zero questions and at least one answer), but not on ports taken by other
-  dissectors (NBNS, NTP...). We do not know the list of taken ports, and we do not replicate the heuristic (a known gap).
+  UDP port tshark also tries a heuristic (the rule and the table of ports owned by other dissectors are in the UDP section above
+  and in "Application protocol detection" below); there is no such heuristic over TCP.
   - `dns.id` and `dns.flags` appear together, from 4 bytes; the counts as bytes become available. A question (name, type, class)
     is added whole: a truncated question gives neither `dns.qry.name` nor `dns.qry.type`.
   - With opcode 5 (UPDATE) the counts are called `dns.count.zones` and so on; there is no `dns.count.queries/answers`.
@@ -131,13 +130,9 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
 - **HTTP/1.x** (`http.*`), TCP reassembly off, each segment dissected on its own. Versions 4.2 and 4.6 are the same here,
   except for `http.request.uri` on responses (see below).
   - Where it is dissected: TCP on ports 80, 3128, 3132, 5985, 8080, 8088, 11371, 1900, 2869, 2710, UDP on 1900 (SSDP,
-    only the first message of the datagram). On the other TCP ports tshark guesses from the first line: it ends
-    with a line feed (a lone CR at the very end of the data does not count), and it is either a request (a known method, a space,
-    the line ends in `HTTP/1.` and one more character, `HTTP` in any case), or a response (`HTTP/1.` at the start; `HTTP/2`
-    and `ICY` only if the line also ends in `HTTP/1.x`). Ports taken by other dissectors are skipped
-    (a list of ~280 ports found by scanning, `OTHER_PORTS` in `http.rs`; on 4.6 it is shorter for the destination port,
-    we do not replicate that). A successful guess is remembered per stream (afterwards everything in it is dissected); in the corpus, stream ports
-    do not repeat. A segment with the RST flag is not dissected.
+    only the first message of the datagram). On the other TCP ports tshark runs a heuristic, see "Application protocol
+    detection" below. A successful guess binds the conversation to HTTP (afterwards everything in it is dissected, also with
+    reassembly off). A segment with the RST flag is not dissected.
   - Methods (case-sensitive): GET HEAD POST PUT DELETE TRACE CONNECT OPTIONS PATCH COPY LOCK MKCOL MOVE PROPFIND
     PROPPATCH UNLOCK REPORT NOTIFY SUBSCRIBE UNSUBSCRIBE M-SEARCH BCOPY BDELETE BMOVE BPROPFIND BPROPPATCH POLL SEARCH
     CHECKIN CHECKOUT UNCHECKOUT VERSION-CONTROL LABEL MERGE MKACTIVITY MKWORKSPACE UPDATE BASELINE-CONTROL.
@@ -318,6 +313,40 @@ pipelined messages: the part after the first complete message is handled differe
 reordering and repeated segments: hole completion, head state and duplicate frame numbers in `tcp.segment` (#87); the
 random HTTP segments of `corpus/generated` with reassembly on (#88); flagged segments on `web/examples/bad.pcap` (#93); `tcp.reassembled_in` (#89); port 443 (#90);
 tshark 4.6.0 to 4.6.9 not verified here (#91).
+
+## Application protocol detection (issue #32)
+
+Which dissector gets a TCP segment or a UDP datagram when the ports alone do not say. Everything here was found with the oracle on
+the corpus `corpus/detect` (`tools/corpus/gen_detect.py`, made by `make corpus`, 100% on 4.2.2 and 4.6.10 without TCP reassembly, 100%
+with it on the two seeds `make oracle` uses) and with probe captures that vary one thing at a time.
+
+- **Order** (TCP like UDP): the lower port is tried first, then the higher one; a port that has a dissector decides, the other port is
+  not looked at. Only when neither port is owned does a heuristic look at the data. Ports of HTTP: see above; 53 and 5353 are DNS; a port of
+  a dissector we do not have (`OTHER_PORTS` in `http.rs`, found by `tools/oracle/scan_tcp.py`, about 280 ports) gives nothing, not even to
+  HTTP on the other port. Examples: 6034 (X11) with 8080: nothing; 80 with 6034: HTTP; 22 with 80: nothing.
+- **The table depends on the release and on the role of the port** (scan of all 65535 ports, as source and destination, on 4.2.2, 4.4.19,
+  4.6.10): **[4.6]** also owns 502, 4059, 8600, 9042, 10809; **[4.4, 4.6]** also 2905, 3300, 6566; **[4.2, 4.4]** also 925, 4420, 8009;
+  **[4.2]** also 29418; 1755 only as the source port. Not verified: 4.0.17 and 4.6.0 to 4.6.9 (4.6.10 is assumed).
+- **The HTTP heuristic** needs no method. The first line of the segment (up to the first CR or LF; a CR that is the last byte does
+  not count, the line must be terminated) is taken when it ends in `HTTP/1.` and one more character (any case, anything before it, but
+  more than just that), or starts with `HTTP/1.` (any case). `FETCH /p HTTP/1.1`, `get / http/1.1`, `X HTTP/1.0`, `AHTTP/1.9` and
+  `http/1.1 200 OK` match; `HTTP/1.1` alone, `GET / HTTP/2.0`, `GET / HTTP/1.11`, `ICY 200 OK` and an empty first line do not. Whether
+  the match leads to HTTP fields is the dissector's business (an unknown method gives none), but **the conversation is bound anyway**.
+- **A bound conversation**: every later segment of it goes to HTTP, whatever it looks like, so a segment of header lines only
+  (`Host: a`, no request line) gives `http.host`. This holds with TCP reassembly off too (`Flows` keeps it; `oxishark table` without
+  flows does not). With reassembly on, a segment whose first byte is not printable ASCII (below 0x20, 0x7f and up) and has no line end is
+  not held back for the next segment; printable text is.
+- **Where HTTP ends in a conversation** (tshark hands it to another dissector, so no more `http.*` for the rest of it):
+  - an HTTP/2 connection preface: **[4.2]** all 24 bytes `PRI * HTTP/2.0 CRLF CRLF SM CRLF CRLF` at the start of a segment (after one blank
+    line) or right after a message; **[4.4, 4.6]** only the first line `PRI * HTTP/2.0` and a CRLF, and the whole preface at the start of a
+    segment on any free port as well (4.2: not). In a segment with a request in front, the preface after the request counts too;
+  - a `101` response with an `Upgrade` header (the last one of the message, name in any case, no space before the colon, non-empty value):
+    `h2c` goes to HTTP/2, `websocket` to WebSocket, any other value to nothing. A `101` without it, or another code with it, changes nothing.
+  The segment that carries the preface or the `101` itself keeps its own fields.
+- **Differences, each with an issue**: DNS over TCP continues a message across segments (also with reassembly off) #95; a UDP/1900
+  datagram that starts with the HTTP/2 preface uses up a `tcp.stream` number #96; port 9955 (AllJoyn) claims a `POST` #97; port 8080 and
+  header-only segments after three binary bytes, reassembly on #98. Port 443 (TLS) is not owned in our table: DNS on 53/5353 against 443 is
+  read as DNS where tshark gives it to TLS (#90).
 
 ## Corpus limitations
 

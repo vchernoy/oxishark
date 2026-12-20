@@ -54,6 +54,11 @@ oracle:
 	@if [ -d corpus/reasm ]; then python3 tools/oracle/run_all.py compare reasm --mode reasm --min 100; fi
 	@if [ -d corpus/reasm_edge ]; then echo "reasm_edge (reported, known differences: #86 #87 #93):"; python3 tools/oracle/run_all.py compare reasm_edge --mode reasm --min 99; fi
 	@if [ -d corpus/generated ]; then echo "random HTTP with reassembly (reported, #88):"; python3 tools/oracle/run_all.py compare generated --mode reasm --min 99; fi
+	@# Protocol detection (#32): HTTP and DNS where tshark picks them by heuristics and conversation, on
+	@# ports of other dissectors and free ones. Gated without reassembly; with it the corpus is clean
+	@# too but other seeds show the known differences #95 #98, so it is only reported.
+	@if [ -d corpus/detect ]; then python3 tools/oracle/run_all.py compare detect --mode flows --min 100; fi
+	@if [ -d corpus/detect ]; then echo "detect with reassembly (reported, known differences: #95 #98):"; python3 tools/oracle/run_all.py compare detect --mode reasm --min 99; fi
 	@# Display filters (-Y): the set of frames that pass, tshark -Y vs oxishark -Y (see tools/oracle/filters.py).
 	@# ~230 fixed expressions per corpus, then seeded random ones; cases the dissector gets wrong are
 	@# listed as known gaps with their issue number and kept out of the count, never skipped silently.

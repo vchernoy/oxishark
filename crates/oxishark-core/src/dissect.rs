@@ -8,9 +8,6 @@
 use crate::capture::Frame;
 use crate::flow::{Addr, TcpSeg};
 
-/// TCP ports tshark hands to its HTTP dissector; elsewhere it guesses, see `http::heuristic`.
-const HTTP_TCP_PORTS: [u16; 10] = [80, 3128, 3132, 5985, 8080, 8088, 11371, 1900, 2869, 2710];
-
 /// Whether a packet sits inside an ICMP error, and in which IP version.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Quote {
@@ -98,6 +95,8 @@ pub struct Fields(
     pub(crate) Option<Box<TcpSeg>>,
     /// Addresses of the innermost IP header seen.
     pub(crate) Option<(Addr, Addr)>,
+    /// Whether the HTTP in this payload hands the conversation to another protocol.
+    pub(crate) crate::http::Switch,
 );
 
 impl Fields {
@@ -108,7 +107,13 @@ impl Fields {
     /// The TCP segment found in this frame, if any.
     /// An empty list for a dissection of a piece of a payload (the reassembly's).
     pub(crate) fn scratch(compat: Compat) -> Self {
-        Self(Vec::new(), compat, None, None)
+        Self(
+            Vec::new(),
+            compat,
+            None,
+            None,
+            crate::http::Switch::default(),
+        )
     }
     pub(crate) fn segment(&self) -> Option<&TcpSeg> {
         self.2.as_deref()
@@ -224,7 +229,13 @@ pub fn dissect(frame: &Frame<'_>) -> Fields {
 /// Dissects one frame like the given tshark release does.
 #[must_use]
 pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
-    let mut f = Fields(Vec::new(), compat, None, None);
+    let mut f = Fields(
+        Vec::new(),
+        compat,
+        None,
+        None,
+        crate::http::Switch::default(),
+    );
     f.set("frame.len", frame.orig_len);
     f.set("frame.cap_len", frame.data.len());
     f.set(
@@ -1030,8 +1041,8 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         let cut = reported
             .and_then(|r| r.checked_sub(hl))
             .is_some_and(|r| r > payload.len());
-        let candidate = [src, dst].iter().any(|p| HTTP_TCP_PORTS.contains(p))
-            || crate::http::heuristic(src, dst, payload);
+        let owner = crate::http::tcp_owner(src, dst, payload, f.compat());
+        let candidate = owner == crate::http::Owner::Http;
         if let Some(sg) = f.2.as_deref_mut() {
             // Where the payload is, for the reassembly (which sees it again, through the frame).
             sg.app = true;
@@ -1040,10 +1051,18 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
             sg.payload_at = payload.as_ptr() as usize;
             sg.payload_len = payload.len();
         }
+        if owner == crate::http::Owner::Http2 {
+            if let Some(sg) = f.2.as_deref_mut() {
+                sg.http_switch = true;
+            }
+        }
         if candidate {
             crate::http::dissect(payload, false, cut, f);
+            if let Some(sg) = f.2.as_deref_mut() {
+                sg.http_switch = f.4.switched;
+            }
         }
-        if [src, dst].iter().any(|p| matches!(p, 53 | 5353)) {
+        if owner == crate::http::Owner::Dns {
             crate::dns::dissect_tcp(payload, [src, dst].contains(&5353), f);
         }
     }

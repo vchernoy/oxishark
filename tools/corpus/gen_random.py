@@ -177,3 +177,8 @@ gen_reasm.generate(
     name="reasm_edge",
     styles=["mss", "random", "small", "headers"],
 )
+
+import gen_detect  # noqa: E402
+
+# Protocol detection by heuristics on ports nobody owns (`corpus/detect/`, #32).
+gen_detect.generate(os.path.join(CORPUS, "detect"), SEED)
