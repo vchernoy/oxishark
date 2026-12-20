@@ -10,11 +10,20 @@
 <body>
 <header>
   <h1>oxishark</h1>
-  <p>Open a <code>.pcap</code> or <code>.pcapng</code> file. It is parsed in your browser by WebAssembly in a Web Worker:
-     the file is never uploaded anywhere.</p>
+  <p>Analyze <code>.pcap</code> and <code>.pcapng</code> files locally with Wireshark display filters.
+     Extract fields from large captures with the streaming Rust CLI and
+     <a href="https://github.com/vchernoy/oxishark#comparison-results-against-tshark">compare supported fields with tshark</a>.</p>
+  <nav class="bar" aria-label="Get started">
+    <a href="#first-example">Try an example</a>
+    <a href="https://github.com/vchernoy/oxishark#install-the-cli">Install the CLI</a>
+    <a href="https://github.com/vchernoy/oxishark/blob/main/docs/benchmarks.md">View benchmarks</a>
+    <a href="https://github.com/vchernoy/oxishark">Explore GitHub</a>
+  </nav>
+  <p>Your capture stays in this browser. <a href="https://github.com/vchernoy/oxishark/issues/62">Privacy checks</a>
+     · <a href="https://github.com/vchernoy/oxishark/blob/main/docs/wasm.md#large-files-and-browser-storage-opfs">Browser limits</a>
+     depend on local storage quota, with a 3 GiB fallback in memory.</p>
   <div class="bar examples">
-    <span>or try an example:</span>
-    <button data-example="small.pcap" title="5 frames: a TCP handshake and one HTTP request and response. Start here to see what is what.">small: one HTTP request</button>
+    <button id="first-example" data-example="small.pcap" title="5 frames: a TCP handshake and one HTTP request and response. Start here to see what is what.">small: one HTTP request</button>
     <button data-example="varied.pcap" title="About 1 MB of real loopback traffic: HTTP, DNS, UDP, TCP reset, ping, TLS. Good for trying the filter.">large: varied traffic</button>
     <button data-example="bad.pcap" title="Truncated and corrupted frames, retransmits, duplicates: parsing must not crash.">bad: broken frames</button>
   </div>
