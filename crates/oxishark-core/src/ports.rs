@@ -37,7 +37,7 @@ pub(crate) fn claimed(port: u16, dst: bool, response: bool, len: usize, compat: 
     CLAIMED.binary_search(&port).is_ok()
         || match compat {
             Compat::V42 => CLAIMED_42.binary_search(&port).is_ok(),
-            Compat::V46 => CLAIMED_46.binary_search(&port).is_ok(),
+            Compat::V46 | Compat::V46Early => CLAIMED_46.binary_search(&port).is_ok(),
         }
         // A few ports depend on the direction, on the kind of message or on its length.
         || match port {

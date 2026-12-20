@@ -24,24 +24,36 @@ enum Quote {
 pub enum Compat {
     /// tshark 4.2.x (Ubuntu 24.04's own package).
     V42,
-    /// tshark 4.6.x (the Wireshark stable PPA, and what CI installs).
+    /// tshark 4.6.10 and newer (the Wireshark stable PPA).
     #[default]
     V46,
+    /// tshark 4.6.0 to 4.6.9 (what Ubuntu 26.04 ships, and so what CI installs): as `V46`, except
+    /// that two 4.2 behaviours survive until 4.6.10 (see `docs/tshark-behaviour.md`).
+    V46Early,
 }
 
 impl Compat {
-    /// Parses `4.2` / `4.6` (also `4.2.2`, `4.6.10`, ...): anything before 4.6 is `V42`, anything
-    /// from 4.6 on is `V46`. `None` for text that is not a version.
+    /// Parses `4.2` / `4.6` (also `4.2.2`, `4.6.4`, `4.6.10`, ...): anything before 4.6 is `V42`,
+    /// `4.6.0` to `4.6.9` is `V46Early`, and `4.6.10` on (or a bare `4.6`, the newest) is `V46`.
+    /// `None` for text that is not a version.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         let mut it = text.trim().split('.');
         let major: u32 = it.next()?.parse().ok()?;
         let minor: u32 = it.next()?.parse().ok()?;
+        let patch: Option<u32> = it.next().and_then(|p| p.parse().ok());
         Some(if (major, minor) < (4, 6) {
             Self::V42
+        } else if (major, minor) == (4, 6) && patch.is_some_and(|p| p < 10) {
+            Self::V46Early
         } else {
             Self::V46
         })
+    }
+
+    /// Releases before 4.6.10 unpack an ICMP error quoted inside an ICMP error, to any depth.
+    pub(crate) fn follows_nested_errors(self) -> bool {
+        self != Self::V46
     }
 }
 
@@ -583,9 +595,9 @@ fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: boo
             matches!(t, 3 | 4 | 5 | 11 | 12)
         }
     });
-    // tshark 4.2 also unpacks an error quoted inside an error (`4|4|3`, to any depth); 4.6 stops
-    // after one level and shows the rest as data.
-    if carries_packet && (!quoted || f.compat() == Compat::V42) {
+    // tshark before 4.6.10 also unpacks an error quoted inside an error (`4|4|3`, to any depth); later
+    // releases stop after one level and shows the rest as data.
+    if carries_packet && (!quoted || f.compat().follows_nested_errors()) {
         if let Some(inner) = d.get(8..).filter(|i| !i.is_empty()) {
             let mut rem = reported.map_or(0, |r| r.saturating_sub(8));
             let mut inner = inner;
@@ -704,7 +716,7 @@ fn sack_throws(opt: &[u8], len: usize, ack: u32, st: &mut Sack) -> bool {
 /// and 4.6.10; the others only add an expert note when their length is wrong.
 fn option_throws(kind: u8, len: usize, opt: &[u8], compat: Compat) -> bool {
     match kind {
-        21 => compat == Compat::V42 && len == 6,
+        21 => compat != Compat::V46 && len == 6,
         30 => {
             // Multipath TCP: the subtype is the high nibble of the first data byte.
             let subtype = byte(opt, 2).map_or(0, |b| b >> 4);

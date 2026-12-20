@@ -41,9 +41,9 @@ def version():
 
 
 def our_env():
-    """Environment for oxishark: imitate the tshark release we compare against (4.2 or 4.6)."""
+    """Environment for oxishark: imitate the tshark release compared against (by full version)."""
     env = dict(os.environ)
-    env["OXISHARK_COMPAT"] = ".".join(version().split(".")[:2])
+    env["OXISHARK_COMPAT"] = version()
     return env
 
 

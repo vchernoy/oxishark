@@ -206,6 +206,7 @@ fn an_error_quoted_inside_an_error_is_followed_only_by_older_releases() {
     }
     let d = eth([8, 0], &ipv4(1, &[], &body));
     assert_eq!(all(&run(d.clone(), Compat::V42), "ip.proto").len(), 4);
+    assert_eq!(all(&run(d.clone(), Compat::V46Early), "ip.proto").len(), 4);
     assert_eq!(all(&run(d, Compat::V46), "ip.proto").len(), 2);
 }
 
@@ -370,7 +371,20 @@ fn some_tcp_options_throw_only_on_some_releases() {
         None
     );
     assert_eq!(
+        run(tcp_with_options(&opt21), Compat::V46Early).get("http.request.method"),
+        None
+    );
+    assert_eq!(
         run(tcp_with_options(&opt21), Compat::V46).get("http.request.method"),
         Some("GET")
     );
+}
+
+#[test]
+fn versions_map_to_profiles() {
+    assert_eq!(Compat::parse("4.2.2"), Some(Compat::V42));
+    assert_eq!(Compat::parse("4.6.4"), Some(Compat::V46Early));
+    assert_eq!(Compat::parse("4.6.10"), Some(Compat::V46));
+    assert_eq!(Compat::parse("4.6"), Some(Compat::V46));
+    assert_eq!(Compat::parse("abc"), None);
 }
