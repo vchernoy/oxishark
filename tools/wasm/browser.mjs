@@ -12,8 +12,10 @@ import { createRequire } from "node:module";
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { patchWorker } from "./patch-worker.mjs";
 import { serve } from "./serve.mjs";
+import { checkCompletion } from "./completion.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const require = createRequire(import.meta.url);
@@ -227,16 +229,6 @@ async function until(fn, ms = 5000) {
   }
 }
 
-/** A new tab of `ctx` whose worker script is prefixed with `patch` (a fresh script fetch each time). */
-async function patchedTab(ctx, patch, newTab) {
-  await ctx.unroute("**/worker.js").catch(() => {});
-  await ctx.route("**/worker.js", async (route) => {
-    const res = await route.fetch();
-    await route.fulfill({ response: res, body: `${patch}\n${await res.text()}`, headers: { ...res.headers(), "cache-control": "no-store" } });
-  });
-  return newTab(ctx);
-}
-
 /** The filters and rows of `file` as shown by `page` equal the CLI's (frames in the page = `want` of `tsv`). */
 async function sameAsCli(page, tag, file, filters) {
   const tsv = tableTsv(file);
@@ -258,8 +250,9 @@ async function checkStorage(browser, base, file) {
   const filters = ["tcp", "dns.qry.name contains \"example\"", "udp.port in {53, 9}"];
   const tsv = tableTsv(file);
   const frames = tsv.length - 1;
-  const newTab = async (ctx) => {
+  const newTab = async (ctx, patch) => {
     const page = await ctx.newPage();
+    if (patch) await patchWorker(page, patch);
     page.on("pageerror", (e) => fail("[storage] page error", String(e)));
     await page.goto(base);
     return page;
@@ -391,7 +384,7 @@ async function checkStorage(browser, base, file) {
     return { quota: q, usage };
   };`;
   await a.close();
-  const q = await patchedTab(ctx, limited, newTab);
+  const q = await newTab(ctx, limited);
   await openFile(q, copies[2]);
   await until(async () => (await q.$$eval("#stored-list li span", (e) => e.some((x) => /new-c/.test(x.textContent)))));
   const names = (await q.$$eval("#stored-list li span", (e) => e.map((x) => x.textContent))).join("|");
@@ -405,7 +398,7 @@ async function checkStorage(browser, base, file) {
   await q.click("#close");
   await q.close();
   const once = "let thrown = false; const w = FileSystemSyncAccessHandle.prototype.write; FileSystemSyncAccessHandle.prototype.write = function (...a) { if (!thrown) { thrown = true; throw new DOMException('quota', 'QuotaExceededError'); } return w.apply(this, a); };";
-  const r = await patchedTab(ctx, once, newTab);
+  const r = await newTab(ctx, once);
   await openFile(r, copies[1]);
   await until(async () => (await r.$$eval("#stored-list li span", (e) => e.some((x) => /old-b/.test(x.textContent)))));
   const rs = await storageInfo(r);
@@ -423,11 +416,7 @@ async function checkStorage(browser, base, file) {
   };
   for (const [name, patch] of Object.entries(patches)) {
     const c = await browser.newContext({ viewport: { width: 1280, height: 700 } });
-    await c.route("**/worker.js", async (route) => {
-      const res = await route.fetch();
-      await route.fulfill({ response: res, body: `${patch}\n${await res.text()}` });
-    });
-    const p = await newTab(c);
+    const p = await newTab(c, patch);
     await openFile(p, file);
     const s = await storageInfo(p);
     if (s.mode !== "memory" || !/memory only/.test(s.text)) fail(`[storage/${name}] expected the memory fallback`, s);
@@ -452,11 +441,69 @@ async function checkStorage(browser, base, file) {
   await p.click('button[data-example="varied.pcap"]');
   await p.waitForFunction(() => /frames parsed|error/.test(document.getElementById("status").textContent), null, { timeout: 30000 });
   const stampedMode = (await storageInfo(p)).mode;
-  const unstamped = urls.filter((u) => /\.(js|css|wasm|pcap)(\?|$)/.test(u) && !u.includes("?v=0123456789ab"));
+  // sw.js must keep its stable registration URL to discover new versions.
+  const unstamped = urls.filter((u) => !u.endsWith("/sw.js") && /\.(js|css|wasm|pcap)(\?|$)/.test(u) && !u.includes("?v=0123456789ab"));
   if (stampedMode !== "opfs" || /error/.test(await p.textContent("#status")) || unstamped.length) fail("[stamped] stamped copy does not work", { stampedMode, unstamped });
   else console.log(`[stamped] stamped copy loads, spools to OPFS (${await p.textContent("#status")})`);
+  await p.waitForSelector("#offline");
+  await c.setOffline(true);
+  await p.reload();
+  await p.click("#first-example");
+  await p.waitForFunction(() => /5 frames parsed/.test(document.getElementById("status").textContent));
   await c.close();
   srv.close();
+}
+
+// Watch the whole context (including workers) and the local server. A blob:
+// worker is an in-memory object, not a network request.
+async function checkPrivacy(browser, server) {
+  const base = `http://127.0.0.1:${server.address().port}/`;
+  const file = join(root, "web/examples/small.pcap");
+  const allowed = new Set(["", "index.html", "style.css", "pkg/app.js", "manifest.webmanifest", "icon.svg", "sw.js"]
+    .map((path) => base + path));
+  for (const standalone of [false, true]) {
+    const context = await browser.newContext({ offline: standalone });
+    const requests = [];
+    const record = (req) => requests.push(req.url);
+    server.on("request", record);
+    context.on("request", (r) => {
+      if (r.url().startsWith("blob:")) return;
+      if (r.method() !== "GET" || !allowed.has(r.url()) && r.url() !== standaloneURL) fail("unexpected resource", r.url());
+      requests.push(r.url());
+    });
+    const page = await context.newPage();
+    page.on("pageerror", (err) => fail("privacy check page error", String(err)));
+    page.on("console", (m) => { if (m.type() === "error") fail("privacy check console error", m.text()); });
+    const standaloneURL = pathToFileURL(join(root, "web/pkg/oxishark.html")).href;
+    await page.goto(standalone ? standaloneURL : base);
+    for (const mode of standalone ? ["standalone"] : ["online", "offline"]) {
+      if (mode === "offline") {
+        await context.setOffline(true);
+        const response = await page.reload();
+        if (!response.fromServiceWorker()) fail("offline reload missed the service worker");
+      }
+      await page.waitForSelector("#offline");
+      const csp = await page.locator("meta[http-equiv]").getAttribute("content");
+      for (const rule of ["default-src 'none'", "connect-src 'none'", "form-action 'none'", "frame-src 'none'"]) {
+        if (!csp.split("; ").includes(rule)) fail("missing CSP directive", rule);
+      }
+      if (standalone && requests.some((url) => url !== standaloneURL)) fail("standalone loaded resources", requests);
+      requests.length = 0;
+      await openFile(page, file);
+      if ((await totalRows(page)) !== 5 || /error/.test(await page.textContent("#status"))) fail("cannot parse local file", mode);
+      if (standalone && (await storageInfo(page)).mode !== "memory") fail("standalone used OPFS");
+      await sameAsCli(page, mode, file, ["http.request.method == \"GET\"", "frame.number == 3"]);
+      await page.click("#close");
+      await page.waitForFunction(() => document.getElementById("filter").disabled);
+      await page.click("#first-example");
+      await page.waitForFunction(() => /5 frames parsed/.test(document.getElementById("status").textContent));
+      await setFilter(page, "frame.number == 2", 1, 10000, "2");
+      if (requests.length) fail(`[${mode}] requests after load`, requests);
+      else console.log(`[${mode}] opened, filtered and ran example without network requests`);
+    }
+    server.off("request", record);
+    await context.close();
+  }
 }
 
 const server = await serve(0);
@@ -486,13 +533,15 @@ try {
     if (c.shot) await page.screenshot({ path: c.shot });
     await checkTable(page, c, tsv);
     await checkFilters(page, c, tsv);
+    if (c.name === "small") await checkCompletion(page, tsv);
     if (c.name === "varied") await checkBig(page, c.file, 40);
     if (errors.length) fail(`[${c.name}] page errors`, errors);
-    const foreign = requests.filter((r) => !r.startsWith("GET http://127.0.0.1"));
+    const foreign = requests.filter((r) => !r.startsWith("GET http://127.0.0.1") && !r.startsWith("GET blob:"));
     if (foreign.length) fail("unexpected requests:", foreign);
-    if (c.button && !requests.some((r) => r.endsWith(`/examples/${c.name}.pcap`))) fail("example was not fetched");
+    if (requests.some((r) => /\.(pcap|wasm)($|\?)/.test(r))) fail("example or Wasm fetched separately");
     await page.close();
   }
+  if (!examples) await checkPrivacy(browser, server);
   await checkStorage(browser, `http://127.0.0.1:${server.address().port}/`, join(root, "web/examples/varied.pcap"));
 } finally {
   await browser.close();
