@@ -677,3 +677,11 @@ metadata in `fields.txt` and `protocols.tsv` comes from these binary reports.
 Run `python3 tools/oracle/reports.py` after a release build to compare supported
 rows in order, print coverage and list the other names in
 `target/oracle/missing-fields.txt`. Other glossary reports remain unsupported.
+
+### Field types (#54)
+
+Running `tshark -G ftypes` on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
+printed the same 46 identifiers in order. Character and integer widths
+use bytes in 4.0.17 and bits thereafter. Only the two tested 4.2 releases
+omit the space before `bits` in FT_UINT64 and FT_INT8. The listing is
+reference metadata and includes types absent from the selected fields.

@@ -9,11 +9,12 @@ _oxishark() {
             while IFS= read -r name; do COMPREPLY+=("$prefix$name"); done < <(oxishark --list-fields "${cur#"$prefix"}")
             return ;;
         -F) choices='pcapng pcap nsecpcap' ;;
+        -G) choices='fields protocols ftypes' ;;
         -T) choices='fields json ek' ;;
         -E) choices='header=y header=n quote=d quote=s quote=n occurrence=f occurrence=l occurrence=a bom=y bom=n separator= aggregator=' ;;
         -z) choices='conv,ip conv,ipv6 conv,tcp conv,udp endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp' ;;
         --completions) choices='bash zsh fish' ;;
-        *) choices='-r -w -F -Y -T -e -E -c -n -q -Q -l -z -o -h -v --help --version --reference --index-offset --completions table' ;;
+        *) choices='-r -w -F -G -Y -T -e -E -c -n -q -Q -l -z -o -h -v --help --version --reference --index-offset --completions table' ;;
     esac
     mapfile -t COMPREPLY < <(compgen -W "$choices" -- "$cur")
 }
