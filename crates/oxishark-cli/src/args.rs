@@ -265,7 +265,7 @@ fn apply(opts: &mut Options, c: char, arg: &str) -> Result<(), CliError> {
 pub(crate) struct FieldSpec<'a> {
     /// The field; empty for a blank column.
     pub(crate) name: &'a str,
-    /// `field#N` (4.6): only the Nth occurrence, counting from 1.
+    /// `field#N` (4.6): only the values in the Nth protocol layer, counting from 1.
     pub(crate) nth: Option<usize>,
 }
 

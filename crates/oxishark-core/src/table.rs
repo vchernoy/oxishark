@@ -93,6 +93,40 @@ pub fn field_values(fr: &Frame, fields: &crate::dissect::Fields, name: &str) -> 
         .collect()
 }
 
+/// The values of `name` inside its `layer`-th protocol instance (counting from 1), as `field#N`
+/// selects them. An instance is a run of consecutive fields of the same protocol, so the packet
+/// quoted inside an ICMP error is the second `ip` layer.
+#[must_use]
+pub fn field_layer_values(
+    fr: &Frame,
+    fields: &crate::dissect::Fields,
+    name: &str,
+    layer: usize,
+) -> Vec<String> {
+    if name == "frame.number" {
+        return if layer == 1 {
+            vec![fr.number.to_string()]
+        } else {
+            Vec::new()
+        };
+    }
+    let proto = name.split('.').next().unwrap_or(name);
+    let mut count = 0;
+    let mut prev: Option<&str> = None;
+    let mut out = Vec::new();
+    for (n, v) in &fields.0 {
+        let p = n.split('.').next().unwrap_or(n);
+        if p == proto && prev != Some(proto) {
+            count += 1;
+        }
+        prev = Some(p);
+        if count == layer && *n == name {
+            out.push(v.clone());
+        }
+    }
+    out
+}
+
 /// Renders frames as TSV: a header row of [`COLUMNS`], then one row per frame.
 #[must_use]
 pub fn to_tsv(frames: &[Frame], compat: Compat) -> String {

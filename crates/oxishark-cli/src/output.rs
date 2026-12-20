@@ -1,7 +1,7 @@
 //! `-T fields` rendering, byte-compatible with tshark 4.2.2 (and 4.6.x with `Compat::V46`).
 
 use crate::args::{Occurrence, Options, Quote, field_spec};
-use oxishark_core::table::field_values;
+use oxishark_core::table::{field_layer_values, field_values};
 use oxishark_core::{Compat, Frame, dissect_as};
 
 /// Renders the `-T fields` output for `frames` (already limited by `-c`).
@@ -32,22 +32,14 @@ pub(crate) fn render_fields(frames: &[Frame], o: &Options, compat: Compat) -> Ve
             let Some(spec) = field_spec(name, compat) else {
                 return Vec::new();
             };
-            let values = if spec.name.is_empty() {
-                Vec::new()
-            } else {
-                field_values(fr, &dissected, spec.name)
-            };
-            match spec.nth {
-                Some(n) => cell(
-                    &n.checked_sub(1)
-                        .and_then(|i| values.get(i).cloned())
-                        .into_iter()
-                        .collect::<Vec<_>>(),
-                    o,
-                    compat,
-                ),
-                None => cell(&values, o, compat),
+            if spec.name.is_empty() {
+                return cell(&[], o, compat);
             }
+            let values = match spec.nth {
+                Some(n) => field_layer_values(fr, &dissected, spec.name, n),
+                None => field_values(fr, &dissected, spec.name),
+            };
+            cell(&values, o, compat)
         });
         join_into(&mut out, cells, o.separator);
         out.push(b'\n');
