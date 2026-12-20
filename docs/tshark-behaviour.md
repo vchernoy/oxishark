@@ -617,6 +617,17 @@ and now case, whitespace and escaping are significant (numbers in `0x...` are st
 
 ## Command-line flags (found by cross-checking with `tools/oracle/flags.py`)
 
+### Boolean preferences
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-G defaultprefs` reports
+`tcp.desegment_tcp_streams`, `tcp.analyze_sequence_numbers` and
+`tcp.relative_sequence_numbers` as TRUE. On synthetic/tcp_back_fast.pcap,
+`-o tcp.analyze_sequence_numbers:tRuE` and a leading space before TRUE
+enable analysis. Empty values, 1, yes and TRUE with a trailing space disable
+it. Omitting the colon exits 1 with `Invalid -o flag "tcp.analyze_sequence_numbers"`.
+See `tools/oracle/preferences.py`. Unknown names are a separate gap in #60.
+
+
 Everything below was verified on a real tshark. Cases where 4.2.2 and 4.6 differ are run by the oracle on both versions (previously only on 4.2.2):
 oxishark imitates the chosen version.
 

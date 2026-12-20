@@ -273,37 +273,38 @@ fn parse_e(opts: &mut Options, s: &str) -> Result<(), CliError> {
 /// changes nothing), because that is what the dissector always does.
 const OFF_PREFS: &[&str] = &["ip.defragment"];
 
-/// Preferences that can be switched either way.
-const SEQ_PREFS: &[&str] = &[
-    "tcp.analyze_sequence_numbers",
-    "tcp.relative_sequence_numbers",
-    "tcp.desegment_tcp_streams",
-];
+/// The switches that are supported without a restriction on output mode.
+pub(crate) fn preference_defaults() -> [(&'static str, bool); 3] {
+    let p = Prefs::default();
+    [
+        ("tcp.desegment_tcp_streams", p.desegment),
+        ("tcp.analyze_sequence_numbers", p.analyze),
+        ("tcp.relative_sequence_numbers", p.relative),
+    ]
+}
 
 /// Applies one `-o name:value` to `prefs`.
 pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<(), CliError> {
     let unknown = || {
         unsupported(format!(
             "-o {arg}: only {} (TRUE or FALSE) and {} (FALSE) are supported yet",
-            SEQ_PREFS.join(", "),
+            preference_defaults().map(|(name, _)| name).join(", "),
             OFF_PREFS.join(", ")
         ))
     };
     let Some((name, value)) = arg.split_once(':') else {
-        return Err(unknown());
+        return Err(bad(format!("Invalid -o flag \"{arg}\"")));
     };
-    let value = if value.eq_ignore_ascii_case("true") {
-        true
-    } else if value.eq_ignore_ascii_case("false") {
-        false
-    } else {
-        return Err(unknown());
-    };
+    // Only a case-insensitive TRUE enables supported Boolean preferences.
+    // Leading spaces are ignored, trailing spaces are significant.
+    let enabled = value
+        .trim_start_matches([' ', '\t'])
+        .eq_ignore_ascii_case("true");
     match name {
-        "tcp.analyze_sequence_numbers" => prefs.analyze = value,
-        "tcp.relative_sequence_numbers" => prefs.relative = value,
-        "tcp.desegment_tcp_streams" => prefs.desegment = value,
-        _ if OFF_PREFS.contains(&name) && !value => {}
+        "tcp.analyze_sequence_numbers" => prefs.analyze = enabled,
+        "tcp.relative_sequence_numbers" => prefs.relative = enabled,
+        "tcp.desegment_tcp_streams" => prefs.desegment = enabled,
+        _ if OFF_PREFS.contains(&name) && value.eq_ignore_ascii_case("false") => {}
         _ => return Err(unknown()),
     }
     Ok(())
@@ -975,7 +976,7 @@ mod tests {
         };
         assert!(!o.prefs.analyze && !o.prefs.relative);
         assert!(p(&["-r", "x", "-q", "-o", "tcp.relative_sequence_numbers:TRUE"]).is_ok());
-        assert_eq!(p(&["-r", "x", "-q", "-o", "nonsense"]).unwrap_err().code, 2);
+        assert_eq!(p(&["-r", "x", "-q", "-o", "nonsense"]).unwrap_err().code, 1);
         assert_eq!(p(&["--version"]), Ok(Command::Version));
     }
 }
