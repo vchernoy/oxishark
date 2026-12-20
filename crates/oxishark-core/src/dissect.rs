@@ -132,8 +132,28 @@ pub fn dissect(frame: &Frame) -> Fields {
         "frame.time_epoch",
         format!("{}.{:09}", frame.ts_sec, frame.ts_nsec),
     );
-    if frame.linktype == 1 {
-        ethernet(&frame.data, frame.orig_len as usize, &mut f);
+    let rem = frame.orig_len as usize;
+    match frame.linktype {
+        1 => ethernet(&frame.data, rem, &mut f),
+        // DLT_RAW (12 and 14 on different BSDs) and LINKTYPE_RAW: the version nibble picks the
+        // dissector, any other version (and an empty frame) gives no fields beyond `frame.*`.
+        // tshark's raw dissector also ignores a frame with fewer than 8 captured bytes.
+        12 | 14 | 101 => match frame
+            .data
+            .first()
+            .map(|b| b >> 4)
+            .filter(|_| frame.data.len() >= 8)
+        {
+            Some(4) => ipv4(&frame.data, rem, false, &mut f),
+            Some(6) => ipv6(&frame.data, rem, false, &mut f),
+            _ => {}
+        },
+        // LINKTYPE_IPV4: always the IPv4 dissector, which hands version 6 over to IPv6 (tshark
+        // 4.6 repeats `ip.version` then, as for Ethernet; 4.2.2 does not: not in the corpus).
+        228 => ipv4(&frame.data, rem, false, &mut f),
+        // LINKTYPE_IPV6: always the IPv6 dissector, whatever the version nibble says.
+        229 => ipv6(&frame.data, rem, false, &mut f),
+        _ => {}
     }
     f
 }
@@ -237,10 +257,18 @@ fn ipv4(d: &[u8], rem: usize, quoted: bool, f: &mut Fields) {
     if hl < 20 {
         return; // "Bogus IP header length": tshark stops here
     }
-    let total = be16(d, 2);
+    // `ip.len` of 0 is read as TCP segmentation offload: tshark shows the reported length of the
+    // packet instead (as a 16-bit value), skips the "Bogus IP length" check and carries on.
+    let raw_total = be16(d, 2);
+    let tso = raw_total == Some(0);
+    let total = if tso {
+        Some((rem & 0xffff) as u16)
+    } else {
+        raw_total
+    };
     if let Some(v) = total {
         f.set("ip.len", v);
-        if (v as usize) < hl {
+        if !tso && (v as usize) < hl {
             return; // "Bogus IP length": nothing after ip.len
         }
     }

@@ -151,3 +151,7 @@ gen_dns.generate(OUT, SEED)
 import gen_http  # noqa: E402
 
 gen_http.generate(OUT, SEED)
+
+import gen_rawip  # noqa: E402
+
+gen_rawip.generate(OUT, SEED)

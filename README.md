@@ -3,10 +3,10 @@
 Анализатор сетевого трафика на Rust, каждое поле которого сверяется с tshark.
 *A packet analyzer in safe Rust whose every dissected field is checked against tshark's output.*
 
-**Состояние: этап 0, DNS и HTTP.** Читает `pcap` и `pcapng`, разбирает Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
+**Состояние: этап 0, DNS и HTTP.** Читает `pcap` и `pcapng`, разбирает raw IP и Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
 (с расширениями), ICMP, ICMPv6, TCP (порты, seq/ack, флаги, окно, опции MSS/WScale/Timestamp), UDP, DNS
 (UDP/TCP: заголовок, вопросы, адреса A), HTTP/1.x (метод, URI, версия, код, `Host`, `Content-Length`; в одном сегменте). Без `unsafe` и без внешних зависимостей. Не умеет пока: пересборку потоков,
-линк-типы кроме Ethernet.
+линк-типы кроме Ethernet и raw IP (101, 228, 229, 12, 14); Linux cooked и BSD null впереди.
 
 ## Идея
 
@@ -31,9 +31,9 @@ make ci                                                         # fmt, clippy, t
 
 | Набор | Кадров | Согласие |
 |---|---|---|
-| `corpus/synthetic` (руками, в т.ч. битые кадры) | 23 | 100% |
+| `corpus/synthetic` (руками, в т.ч. битые кадры, raw IP пяти типов канала) | 239 | 100% |
 | `corpus/loopback` (настоящий трафик ядра Linux; ещё 114 кадров в необязательном `http_big`) | 51 | 100% |
-| `corpus/generated` (3000 случайных, в т.ч. усечённые и испорченные, 2400 ICMP-ошибок с вложенным пакетом, 3000 DNS-сообщений и 3000 HTTP-сегментов) | 11400 | **99.99%** |
+| `corpus/generated` (3000 случайных, в т.ч. усечённые и испорченные, 2400 ICMP-ошибок с вложенным пакетом, 3000 DNS-сообщений, 3000 HTTP-сегментов и 3963 кадра raw IP) | 15963 | **99.99%** |
 
 Оговорка: правила для «битых» кадров подбирались по расхождениям, в том числе на `generated`.
 Честная проверка обобщения это новый набор (`python3 tools/corpus/gen_random.py corpus/generated 3`)
