@@ -523,7 +523,7 @@ backslash followed by t. The oracle tests this and reports generated response UR
 Run `tshark -r corpus/synthetic/sll2.pcap -T fields -e frame.cap_len -e sll.pkttype -e sll.hatype -e sll.ifindex -e sll.etype -e sll.halen -e sll.src.eth`.
 The last 21 frames contain every prefix of the 20-byte SLL2 header. At 11 bytes
 4.6.10 prints packet type 4, hardware type 1, interface 61 and type 0x0800.
-Versions 4.0.17, 4.2.2, 4.2.6 and 4.4.19 wait for byte 12. At 12 bytes all
+Versions 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.4 (CI run 50666584437, frame 24) wait for byte 12. The precise transition between 4.6.4 and 4.6.10 is unverified. At 12 bytes all
 five also print the address length. The MAC appears at 18 bytes. On the older
 16-byte SLL header (`sll.pcap`), packet and hardware types appear together at
 4 bytes, address length at 6, the MAC at 12 and the protocol at 16.

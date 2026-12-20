@@ -370,7 +370,7 @@ fn cooked(data: &[u8], rem: usize, v2: bool, f: &mut Fields) {
         else {
             return;
         };
-        if f.compat().dissects_like_42() && data.len() < 12 {
+        if f.compat() != Compat::V46 && data.len() < 12 {
             return;
         }
         cooked_protocol(kind, f);

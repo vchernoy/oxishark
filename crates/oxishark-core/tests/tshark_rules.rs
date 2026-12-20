@@ -480,7 +480,7 @@ fn cooked_v2_cut_before_address_length() {
         linktype: 276,
         data: &[8, 0, 0, 0, 0, 0, 0, 61, 0, 1, 4],
     };
-    for compat in [Compat::V42, Compat::V44] {
+    for compat in [Compat::V42, Compat::V44, Compat::V46Early] {
         assert_eq!(dissect_as(&frame, compat).get("sll.pkttype"), None);
     }
     let fields = dissect_as(&frame, Compat::V46);
