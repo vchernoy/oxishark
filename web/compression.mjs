@@ -1,15 +1,51 @@
-// Detect by content, including captures with no filename extension.
-export async function isGzip(file) {
+import { ZstdStream } from "./pkg/oxishark_wasm.js";
+
+// Detect by content, including a leading skippable Zstandard frame.
+export async function compression(file) {
   const [a, b, c, d] = new Uint8Array(await file.slice(0, 4).arrayBuffer());
-  if (a === 0x28 && b === 0xb5 && c === 0x2f && d === 0xfd) {
-    throw new Error("zstd captures need the oxishark CLI or local decompression before opening");
+  if (a === 0x1f && b === 0x8b) return "gzip";
+  if (a === 0x28 && b === 0xb5 && c === 0x2f && d === 0xfd) return "zstd";
+  if ((a & 0xf0) === 0x50 && b === 0x2a && c === 0x4d && d === 0x18) return "zstd";
+  return null;
+}
+
+export async function* inflate(file, codec, limit) {
+  let expanded = 0;
+  for await (const bytes of codec === "gzip" ? gunzip(file) : unzstd(file)) {
+    expanded += bytes.byteLength;
+    if (expanded > limit) throw new Error(`expanded ${codec} capture exceeds the browser memory limit; use the oxishark CLI`);
+    yield { bytes, expanded };
   }
-  return a === 0x1f && b === 0x8b;
+}
+
+async function* unzstd(file) {
+  const decoder = new ZstdStream();
+  try {
+    const slice = 128 * 1024;
+    let pending = 0;
+    for (let pos = 0; pos < file.size; pos += slice) {
+      const input = await file.slice(pos, pos + slice).arrayBuffer();
+      decoder.feed(new Uint8Array(input), pos + slice >= file.size);
+      for (;;) {
+        const bytes = decoder.drain();
+        if (!bytes.length) break;
+        yield bytes;
+        // A small input may expand into many blocks. Let the worker handle close.
+        pending += bytes.length;
+        if (pending >= 4 * 1024 * 1024) {
+          pending = 0;
+          await new Promise(resolve => setTimeout(resolve, 0));
+        }
+      }
+    }
+  } finally {
+    decoder.free();
+  }
 }
 
 // Limit input per pull: even highly compressible data cannot make a single
 // decoder write queue the entire expanded capture. Cancel on early exit.
-export async function* inflate(file, limit) {
+async function* gunzip(file) {
   let decoder;
   try {
     decoder = new DecompressionStream("gzip");
@@ -26,16 +62,13 @@ export async function* inflate(file, limit) {
     },
   });
   const reader = input.pipeThrough(decoder).getReader();
-  let expanded = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read().catch(() => {
         throw new Error("cannot read gzip capture: incomplete or damaged archive");
       });
       if (done) return;
-      expanded += value.byteLength;
-      if (expanded > limit) throw new Error("expanded gzip capture exceeds the browser memory limit; use the oxishark CLI");
-      yield { bytes: value, expanded };
+      yield value;
     }
   } finally {
     await reader.cancel().catch(() => {});

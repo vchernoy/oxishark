@@ -319,28 +319,33 @@ async function sameAsCli(page, tag, file, filters) {
 }
 
 /** Browser storage: spool file and index, cleanup, a second tab, fallbacks. `file` is a few hundred frames or more. */
-function compressed(file) {
+function compressed(file, codec = "gzip") {
+  if (codec === "zstd") {
+    const buffer = execFileSync("zstd", ["-q", "-c", "--check", file], { maxBuffer: 1 << 24 });
+    return { name: "capture.zst", mimeType: "application/zstd", buffer };
+  }
   return { name: "capture.gz", mimeType: "application/gzip", buffer: gzipSync(readFileSync(file)) };
 }
 
-async function checkGzipStorage(page, file, tsv) {
-  const archive = compressed(file);
+async function checkCompressedStorage(page, file, tsv, codec) {
+  const archive = compressed(file, codec);
   const corrupt = Buffer.from(archive.buffer);
-  corrupt[corrupt.length - 8] ^= 1; // CRC
+  corrupt[corrupt.length - (codec === "gzip" ? 8 : 4)] ^= 1; // checksum
   for (const buffer of [archive.buffer.subarray(0, -4), corrupt]) {
     await page.setInputFiles("#file", []);
     await page.evaluate(() => { document.getElementById("status").textContent = ""; });
     await page.setInputFiles("#file", { ...archive, buffer });
-    await page.waitForFunction(() => /error.*gzip/.test(document.getElementById("status").textContent));
+    await page.waitForFunction(kind => document.getElementById("status").textContent.startsWith("error") &&
+      document.getElementById("status").textContent.includes(kind), codec);
     assert.deepEqual(await opfsFiles(page), []);
   }
   await openFile(page, archive);
   assert.equal((await storageInfo(page)).stored, true);
-  await checkTable(page, { name: "gzip" }, tsv);
+  await checkTable(page, { name: codec }, tsv);
   await page.click("#close");
   await page.reload();
   await openStoredFirst(page, archive.name);
-  await checkTable(page, { name: "gzip restored" }, tsv);
+  await checkTable(page, { name: codec + " restored" }, tsv);
   await page.click("#forget");
   await until(async () => (await opfsFiles(page)).length === 0);
 }
@@ -360,7 +365,7 @@ async function checkStorage(browser, base, file) {
   // 1. Spooling: a spool file and its manifest in OPFS, a compact index, filters over spooled data.
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 700 } });
   const a = await newTab(ctx);
-  await checkGzipStorage(a, file, tsv);
+  for (const codec of ["gzip", "zstd"]) await checkCompressedStorage(a, file, tsv, codec);
   await openFile(a, file);
   const st = await storageInfo(a);
   const files = await spools(a);
@@ -662,8 +667,10 @@ async function checkPrivacy(browser, server) {
       await sameAsCli(page, mode, file, ["http.request.method == \"GET\"", "frame.number == 3"]);
       await checkExports(page, cli, file, tableTsv(file), setFilter);
       await checkPrivateStats(page, file);
-      await openFile(page, { ...compressed(file), name: "no-extension" });
-      await checkTable(page, { name: mode + " gzip" }, tableTsv(file));
+      for (const codec of ["gzip", "zstd"]) {
+        await openFile(page, { ...compressed(file, codec), name: "no-extension" });
+        await checkTable(page, { name: mode + " " + codec }, tableTsv(file));
+      }
       await page.click("#close");
       await page.waitForFunction(() => document.getElementById("filter").disabled);
       await page.click("#first-example");

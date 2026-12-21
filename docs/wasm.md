@@ -52,8 +52,8 @@ web/examples/          three built-in examples: small.pcap, varied.pcap, bad.pca
 tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), measure.mjs (sizes and timings), serve.mjs (static server), stamp.py (deploy)
 ```
 
-- `oxishark-core` was not changed and remains dependency-free with `unsafe_code = "forbid"`: it builds for
-  `wasm32-unknown-unknown` as is. Only `oxishark-wasm` depends on `wasm-bindgen`.
+- The web build enables the optional `compression` feature of `oxishark-core` for
+  the same libzstd decoder used by the CLI. Only `oxishark-wasm` depends on `wasm-bindgen`.
 - `oxishark-wasm` has the same lints, except `unsafe_code = "deny"` instead of `forbid`: the `#[wasm_bindgen]` macro
   generates `unsafe` glue, and `forbid` cannot be relaxed locally. The crate's own code has no `unsafe`.
 - Response format: `{"ok":true,"columns":[...],"rows":[[...],...],"warning":null|"..."}` or
@@ -64,7 +64,8 @@ tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), measu
 ## Building and checking
 
 ```
-# Also install Node.js with npm and Python 3.
+# Install Node.js with npm, Python 3, Clang with the wasm32 target and llvm-ar.
+# Tests also use the zstd command to generate archives.
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version =0.2.130 --locked   # same version as the wasm-bindgen crate
 make wasm            # tools/wasm/build.sh -> web/pkg/ (not in git)
@@ -89,7 +90,7 @@ release commit, extract this artifact, verify the pair and attach both files.
 
 To compare with Pages, download [SHA256SUMS](https://vchernoy.xyz/oxishark/pkg/SHA256SUMS)
 to a separate location. In a clean checkout of the revision in its header, use the listed
-Rust, wasm-bindgen and Node versions and the same Linux build environment as Pages.
+Rust, Clang, wasm-bindgen and Node versions and the same Linux build environment as Pages.
 Run `make wasm` and compare the hashes for the Wasm and standalone HTML. For the whole site,
 reproduce the deployment URL stamping **on a copy**:
 
@@ -222,16 +223,20 @@ one of the top-level `||` operands of the box, so typing by hand keeps working a
 
 ## Large files and browser storage (OPFS)
 
-For gzip pcap and pcapng files the worker detects the first two bytes
-(`1f 8b`) regardless of the name. It feeds 16 KiB slices to the browser's
-`DecompressionStream("gzip")` locally. Progress reports expanded MiB and
+The worker detects compressed pcap and pcapng by content, regardless of
+the file name. It feeds 16 KiB gzip slices to the browser's
+`DecompressionStream("gzip")`. For zstd it passes 128 KiB slices to
+`ZstdStream` inside the local Wasm module and drains at most 128 KiB per
+call. The decoder accepts concatenated and skippable frames and checks
+content checksums where present. Its window can take up to 128 MiB.
+Both codecs work offline. Progress reports expanded MiB and
 frames because the final size is unknown. The memory limit applies to
 expanded data. When OPFS runs out of space, the worker retries in memory
 without evicting older captures to accommodate an unknown size. With
 **keep for next visit**, OPFS stores frame records as usual. The IndexedDB
 fallback copies the original compressed bytes and decompresses again on
-reopen. An incomplete or damaged gzip stream fails the import. For zstd
-or browsers without gzip support, decompress locally first or use the CLI.
+reopen. A decoder error stops the import and discards the partial spool.
+On browsers without gzip support, decompress gzip locally first or use the CLI.
 
 For uncompressed files the worker reads 4 MiB slices
 (`File.slice().arrayBuffer()`) and pushes each slice into `Session.push`; the same parser (`ChunkParser` in
