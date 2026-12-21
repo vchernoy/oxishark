@@ -387,3 +387,16 @@ results, and a copy of `web/` stamped by `tools/wasm/stamp.py` (the deployment's
 The workflow `.github/workflows/pages.yml` builds `web/` and deploys it via `actions/deploy-pages`
 (on push to `main` and manually). **The repository owner must enable Pages once:
 Settings -> Pages -> Source: GitHub Actions.** Without that, the `deploy` step fails; the other checks are unaffected.
+
+## Inspect frame bytes
+
+Open a packet and expand **Frame bytes** below its fields. Click an underlined
+value to locate its bytes, or click a byte to find the smallest mapped field.
+Field names still apply filters. Copy hex, printable ASCII or the combined
+dump to the clipboard. Copied bytes can contain sensitive payload data.
+
+The preview shows up to 4096 captured bytes of the current frame. It uses
+eight bytes per line on narrow screens and sixteen otherwise. Fixed offsets
+cover common Ethernet, VLAN-encapsulated IP, raw IPv4 and IPv6 headers and
+directly carried TCP, UDP and ICMP headers. Repeated fields and unmapped
+values have no highlight. No ranges are added to the capture index.

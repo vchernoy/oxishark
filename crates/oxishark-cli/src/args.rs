@@ -156,6 +156,8 @@ pub(crate) enum StatArg {
     Lengths,
     /// `ptype,tree`.
     Types,
+    /// `ip_hosts,tree`.
+    Hosts,
     /// `conv,*` and `endpoints,*`.
     Table(oxishark_core::stats::Spec),
     /// `io,stat,*`.
@@ -406,6 +408,10 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         },
         'Y' => opts.display_filter = Some(arg.to_string()),
         'z' => {
+            if arg == "ip_hosts,tree" {
+                opts.stats.push(StatArg::Hosts);
+                return Ok(());
+            }
             if arg == "ptype,tree" {
                 opts.stats.push(StatArg::Types);
                 return Ok(());
@@ -435,7 +441,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
             }
             let Some(spec) = oxishark_core::stats::Spec::parse(arg) else {
                 return Err(unsupported(format!(
-                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat and plen,tree or ptype,tree are supported yet"
+                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, plen,tree, ptype,tree and ip_hosts,tree are supported yet"
                 )));
             };
             opts.stats.push(StatArg::Table(spec));
@@ -451,6 +457,7 @@ pub(crate) struct FieldSpec<'a> {
     pub(crate) name: &'a str,
     /// `field#N` (4.6): only the values in the Nth protocol layer, counting from 1.
     pub(crate) nth: Option<usize>,
+    pub(crate) endpoint: bool,
 }
 
 /// Reads an `-e` argument. 4.2.2 takes it literally; 4.6 ignores spaces around the name, accepts
@@ -460,6 +467,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     if compat.legacy_cli() {
         return known(raw).then_some(FieldSpec {
             name: raw,
+            endpoint: oxishark_core::table::is_endpoint(raw),
             nth: None,
         });
     }
@@ -467,6 +475,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     if text.is_empty() {
         return Some(FieldSpec {
             name: "",
+            endpoint: false,
             nth: None,
         });
     }
@@ -478,7 +487,11 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
         }
         None => (text, None),
     };
-    known(name).then_some(FieldSpec { name, nth })
+    known(name).then_some(FieldSpec {
+        name,
+        nth,
+        endpoint: oxishark_core::table::is_endpoint(name),
+    })
 }
 
 fn comment<'a>(
@@ -778,8 +791,10 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
             return Err(bad("--capture-comment requires pcapng output"));
         }
     }
-    if o.dns_ports.is_some() && fmt != Some("fields") {
-        return Err(unsupported("Decode As currently requires -T fields"));
+    if o.dns_ports.is_some() && !matches!(fmt, Some("fields" | "json" | "ek")) {
+        return Err(unsupported(
+            "Decode As currently requires -T fields, json or ek",
+        ));
     }
     check_destination(o, fmt)?;
     match fmt {
