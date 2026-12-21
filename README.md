@@ -239,7 +239,10 @@ DNS and NTP over UDP, empty UDP datagrams, UDP payloads classified as
 `data`, ICMP echo, header-only TCP and the SCTP common header alone or
 with one four-byte SHUTDOWN ACK, COOKIE ACK or SHUTDOWN COMPLETE chunk
 with zero flags. DCCP Data headers can use either sequence number
-length, without options or payload. Use complete frames except for ARP,
+length, without options or payload. Raw output also handles eight-byte
+ESP headers and terminal AH (12 or 24 bytes, next header 59) over
+IPv4 and IPv6, including capture cuts. Use complete frames except for
+these headers, ARP,
 IPv4 and IPv6 echo, these SCTP and DCCP layouts, UDP headers and
 unclaimed UDP data. An ARP
 capture can end anywhere after the EtherType if the original ARP

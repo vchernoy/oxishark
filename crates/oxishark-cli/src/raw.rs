@@ -377,6 +377,47 @@ fn udp_cut(
     Some(())
 }
 
+fn arp_span(
+    out: &mut Vec<u8>,
+    fields: &Fields,
+    bytes: &[u8],
+    start: usize,
+    missing: usize,
+    legacy: bool,
+) -> Option<()> {
+    if bytes.get(4).is_some_and(|n| *n != 6)
+        || bytes.get(5).is_some_and(|n| *n != 4)
+        || (missing == 0 && fields.get("arp.opcode").is_none())
+    {
+        return None;
+    }
+    transport_span(out, bytes, start, missing, legacy, "arp", 2);
+    Some(())
+}
+
+// A terminal AH is a separate layer on IPv4 and part of the IPv6 span.
+fn terminal_ah(bytes: &[u8], missing: usize) -> Option<()> {
+    let length = match bytes.len().checked_add(missing)? {
+        12 => 1,
+        24 => 4,
+        _ => return None,
+    };
+    let expected = [59, length, 0, 0];
+    bytes
+        .iter()
+        .zip(expected)
+        .all(|(&a, b)| a == b)
+        .then_some(())
+}
+
+fn esp_header(out: &mut Vec<u8>, bytes: &[u8], start: usize, missing: usize, legacy: bool) {
+    if bytes.len() < 4 {
+        out.extend(b",\n        \"esp_raw\": ");
+        raw_value(out, bytes, start, legacy, "        ");
+    }
+    transport_span(out, bytes, start, missing, legacy, "esp", 4);
+}
+
 pub(crate) fn layers(
     out: &mut Vec<u8>,
     fr: &Frame<'_>,
@@ -408,20 +449,7 @@ pub(crate) fn layers(
     let length = |name| f.get(name)?.parse::<usize>().ok();
     let (protocol, size) = match kind {
         0x0806 if wire.checked_sub(ip_start)? == 28 => {
-            if payload.get(4).is_some_and(|n| *n != 6)
-                || payload.get(5).is_some_and(|n| *n != 4)
-                || (missing == 0 && f.get("arp.opcode").is_none())
-            {
-                return None;
-            }
-            if payload.len() >= 2 {
-                layer("arp", payload.len())?;
-            }
-            if missing != 0 {
-                out.push(b',');
-                short_marker(out, legacy);
-            }
-            return Some(());
+            return arp_span(out, f, payload, offset, missing, legacy);
         }
         0x0800
             if length("ip.len")? == wire.checked_sub(ip_start)?
@@ -433,6 +461,17 @@ pub(crate) fn layers(
             (f.get("ip.proto")?, payload.len().checked_sub(20)?)
         }
         0x86dd if length("ipv6.plen")?.checked_add(40)? == wire.checked_sub(ip_start)? => {
+            if f.get("ipv6.nxt") == Some("51") {
+                let ah = payload.get(40..)?;
+                terminal_ah(ah, missing)?;
+                let include = missing == 0 || (ah.len() >= 2 && !matches!(family, "4.0" | "4.2"));
+                layer("ipv6", if include { payload.len() } else { 40 })?;
+                if missing != 0 {
+                    out.push(b',');
+                    short_marker(out, legacy);
+                }
+                return Some(());
+            }
             layer("ipv6", 40)?;
             (f.get("ipv6.nxt")?, payload.len().checked_sub(40)?)
         }
@@ -441,6 +480,16 @@ pub(crate) fn layers(
     match protocol {
         "1" if kind == 0x0800 => echo(out, fr, ip_start, offset, false, legacy),
         "58" if kind == 0x86dd => echo(out, fr, ip_start, offset, true, legacy),
+        "50" if size.checked_add(missing)? == 8 => {
+            esp_header(out, data.get(offset..)?, offset, missing, legacy);
+            Some(())
+        }
+        "51" => {
+            let ah = data.get(offset..)?;
+            terminal_ah(ah, missing)?;
+            transport_span(out, ah, offset, missing, legacy, "ah", 2);
+            Some(())
+        }
         "33" => dccp(out, data.get(offset..)?, offset, missing, legacy),
         "132" => sctp(out, data.get(offset..)?, offset, missing, legacy),
         "17" if missing != 0 => udp_cut(out, fr, f, offset, family),

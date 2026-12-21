@@ -138,6 +138,24 @@ def ntp_cases(env):
     return count + 3
 
 
+def ipsec_cuts(env):
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    for v6 in (False, True):
+        for spi, seq in ((1, 0), (0x12345678, 0xFFFFFFFF)):
+            pair = struct.pack(">II", spi, seq)
+            for proto, header in (
+                (50, pair),
+                (51, bytes([59, 1, 0, 0]) + pair),
+                (51, bytes([59, 4, 0, 0]) + pair + bytes(range(12))),
+            ):
+                for cut in range(len(header) + 1):
+                    data.extend(ah.record(v6, proto, header, cut))
+    cases = ([], ["-Y", "ah"], ["-Y", "esp"], ["--no-duplicate-keys"])
+    for args in cases:
+        compare(env, data, "AH and ESP header cuts", args)
+    return len(cases)
+
+
 def dccp_cuts(env):
     data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
     for v6 in (False, True):
@@ -299,7 +317,7 @@ def check():
     ]:
         compare(env, mixed, "mixed timestamps", ["-Y", expr] if expr else [])
     extra = packet_options(env) + link_cases(env) + echo_cases(env) + udp_cuts(env) + arp_cuts(env)
-    extra += sctp_cuts(env) + dccp_cuts(env)
+    extra += sctp_cuts(env) + dccp_cuts(env) + ipsec_cuts(env)
     # Link type 101 now works for bare IP. Mislabeled Ethernet must still fail.
     invalid_raw = subprocess.run(
         [CLI, "-n", "-r", "-", "-T", "jsonraw", "-j", "frame"],
