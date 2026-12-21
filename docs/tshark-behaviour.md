@@ -1355,6 +1355,13 @@ Explicit SSDP assignments also obey the switch. With both disable and
 enable, 4.0 disables SSDP and later versions enable it in either order.
 See `ssdp_switches` in `tools/oracle/decode_as.py`.
 
+With `--disable-protocol mdns`, the first query from dns_loopback.pcap
+sent from UDP 5353 to 5355 matches `llmnr`. Sent to 61000 it matches
+`dns` through payload detection. Neither matches `mdns`. The same
+switch disables explicit mDNS assignments. With both switches, 4.0
+disables mDNS and later profiles enable it in either order. See
+`mdns_switches` in `tools/oracle/decode_as.py`.
+
 ### UDP Decode As (#48)
 
 With `-d udp.port==60000,vxlan`, an eight-byte VXLAN header followed by an

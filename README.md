@@ -365,9 +365,10 @@ oxishark -r input.pcap -d udp.port==60000,mdns -Y mdns -T fields -e frame.number
 oxishark -r input.pcap -d udp.port==60000,dns -Y dns -T fields -e frame.number -e dns.qry.name
 ```
 
-Use `--disable-protocol` with `vxlan`, `ntp` or `ssdp` to skip that
+Use `--disable-protocol` with `vxlan`, `ntp`, `ssdp` or `mdns` to skip that
 dissector on its usual ports and in explicit UDP overrides. The other
-port and then payload heuristics can still select a dissector. NTP
+port and then payload heuristics can still select a dissector. For example, a UDP query
+on port 5353 may still match `dns` with mDNS disabled. NTP
 controls also apply to individual TCP segments on port 123. This does
 not change TCP reassembly. Use one switch per protocol. If you also
 use `--enable-protocol` for the same protocol, the 4.0 profile keeps
