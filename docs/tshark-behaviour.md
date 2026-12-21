@@ -1845,6 +1845,21 @@ An invalid first path takes precedence over a duplicate. On Linux with
 any of its owner read, write or execute bits gave "not a writable directory"
 when tested as an unprivileged user.
 
+### Ethernet and UDP labels (#123)
+
+With `-n -T fields -e eth -e udp`, 4.0.17, 4.2.2 and 4.2.6 label an
+Ethernet II header with the source and destination MAC addresses. The
+4.4.19 and 4.6.10 binaries print `eth`. All five print `IEEE 802.3 Ethernet`
+with a trailing space for lengths 1 through 1500 and use Ethernet Unknown
+with both addresses for 1501 through 1535. Zero follows Ethernet II.
+The UDP label appears with both ports at four captured UDP bytes and is
+also present in an ICMP quote. See `tools/oracle/record_fields.py`.
+
+As with separate port columns, compare fragmented input with
+`-o ip.defragment:FALSE`. On `corpus/synthetic/ipv4_fragments.pcap` the
+default 4.6.10 dissection moves the 5000 to 6000 label from frame 1 to
+frame 4 (the existing #100 distinction).
+
 ### Selected DNS header flags (#123)
 
 Run `python3 tools/oracle/dns_flags.py` with each reference binary on PATH.

@@ -415,6 +415,7 @@ fn field_plan(
         && selectors.iter().flatten().all(|(_, spec)| {
             spec.nth.is_none()
                 && spec.bits.is_none()
+                && !matches!(spec.name, "udp" | "eth")
                 && !spec.endpoint
                 && !oxishark_core::depends_on_flows(spec.name)
         });

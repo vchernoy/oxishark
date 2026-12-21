@@ -160,6 +160,50 @@ pub(crate) fn add_protocols(
                 }
                 text
             }
+            "udp" => {
+                // Ports are emitted together. Include a UDP header inside an
+                // ICMP quote, even though it is not in the hierarchy chain.
+                let labels = fields
+                    .get_all("udp.srcport")
+                    .zip(fields.get_all("udp.dstport"))
+                    .map(|(src, dst)| {
+                        (
+                            name,
+                            format!("User Datagram Protocol, Src Port: {src}, Dst Port: {dst}"),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                fields.0.extend(labels);
+                continue;
+            }
+            "eth" => {
+                // The outer Ethernet header may carry an IEEE 802.3 length
+                // instead of an EtherType. The supported tunnel payloads
+                // use Ethernet II. Pair the addresses in dissection order.
+                let outer = (fr.linktype == 1)
+                    .then(|| fr.data.get(12..14)?.try_into().ok().map(u16::from_be_bytes))
+                    .flatten();
+                let labels = fields
+                    .get_all("eth.src")
+                    .zip(fields.get_all("eth.dst"))
+                    .enumerate()
+                    .map(|(i, (src, dst))| {
+                        let text = match (i, outer) {
+                            (0, Some(1..=1500)) => "IEEE 802.3 Ethernet ".to_owned(),
+                            (0, Some(1501..=1535)) => {
+                                format!("Ethernet Unknown, Src: {src}, Dst: {dst}")
+                            }
+                            _ if compat == Compat::V42 => {
+                                format!("Ethernet II, Src: {src}, Dst: {dst}")
+                            }
+                            _ => name.to_owned(),
+                        };
+                        (name, text)
+                    })
+                    .collect::<Vec<_>>();
+                fields.0.extend(labels);
+                continue;
+            }
             _ if !fields.chain().contains(&name) => continue,
             "sll" if fr.linktype == 276 => "Linux cooked capture v2".to_owned(),
             "sll" => "Linux cooked capture v1".to_owned(),
