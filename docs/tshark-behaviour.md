@@ -1648,6 +1648,13 @@ own element. A duplicate selector keeps its last position. See
 `tools/oracle/pdml.py` for XML comparisons with the producer name and
 generation time checked separately, including metacharacters in DNS names.
 
+On `corpus/synthetic/dns_basic.pcap` with `-Tpdml -eip.src`, adding
+`-j tcp` or `-J "ip.src udp"` retains the selected column. With
+`-j frame -J dns`, 4.0.17 warns that the second filter overwrites
+the first, while later releases are silent. With `-j no_such_layer`,
+4.0.17 still prints the tree and exits successfully. The other four
+versions report an invalid field, return 1 and write no XML.
+
 ## Ethernet snoop input (#55)
 
 `python3 tools/oracle/snoop.py` generates RFC 1761 version 2 in network

@@ -170,7 +170,9 @@ oxishark -nr corpus/synthetic/dns_basic.pcap -T pdml -e frame.number -e udp.port
 Each packet contains general information and one XML field per selected
 value. Use `-E occurrence=f` or `-E occurrence=l` to keep the first or last
 value. Display timestamps use UTC. The root identifies OxiShark and records
-the input path and generation time. Full protocol trees and combining PDML
+the input path and generation time. Explicit fields take precedence over
+`-j` and `-J`. Use protocol and field names from `--list-fields`.
+Full protocol trees and combining PDML
 with statistics are not supported.
 
 ### Inspect raw offsets

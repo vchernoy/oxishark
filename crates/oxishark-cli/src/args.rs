@@ -706,7 +706,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
     let mut opts = Options::default();
     let mut resolve = false;
     let mut hosts = Vec::new();
-    let mut layer_filter = None;
+    let mut layers = Vec::new();
     let mut temp_set = false;
     let mut it = args.iter();
     while let Some(a) = it.next().map(String::as_str) {
@@ -745,8 +745,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                         opts.capture_dns = matches!(arg, "nd" | "dn");
                         resolve = arg == "n";
                     }
-                    'j' if arg == "frame" && layer_filter.is_none() => layer_filter = Some("frame"),
-                    'j' | 'J' => layer_filter = Some("other"),
+                    'j' | 'J' => layers.push((c, arg)),
                     _ => apply(&mut opts, c, arg, compat)?,
                 }
                 break;
@@ -773,7 +772,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             }
         }
     }
-    check_layers(&opts, layer_filter)?;
+    check_layers(&opts, &layers, compat)?;
     check_hex(&mut opts, compat)?;
     check(&opts, compat)?;
     load_hosts(&mut opts, hosts, resolve, compat)?;
@@ -866,17 +865,43 @@ fn set_hex(opts: &mut Options, value: &str) -> Result<(), CliError> {
     Ok(())
 }
 
-fn check_layers(opts: &Options, layer_filter: Option<&str>) -> Result<(), CliError> {
+fn check_pdml_layers(layers: &[(char, &str)], compat: Compat) -> Result<(), CliError> {
+    if compat == Compat::V40 {
+        for _ in layers.iter().skip(1) {
+            eprintln!(
+                "oxishark: -j or -J was already specified. Overwriting previous protocol filter."
+            );
+        }
+        return Ok(());
+    }
+    for name in layers
+        .iter()
+        .flat_map(|(_, list)| list.split_ascii_whitespace())
+    {
+        if !oxishark_filter::registry::PROTOCOLS.contains(&name)
+            && field_spec(name, compat).is_none()
+        {
+            return Err(bad(format!(
+                "Some fields aren't valid or aren't supported yet:\n\t{name}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn check_layers(opts: &Options, layers: &[(char, &str)], compat: Compat) -> Result<(), CliError> {
     // tshark applies -j/-J only to full trees. An explicit -e list takes precedence.
     if opts.format.as_deref() == Some("jsonraw") {
-        if layer_filter != Some("frame") {
+        if layers != [('j', "frame")] {
             return Err(unsupported("jsonraw currently requires -j frame"));
         }
-    } else if layer_filter.is_some()
+    } else if opts.format.as_deref() == Some("pdml") && !opts.fields.is_empty() {
+        check_pdml_layers(layers, compat)?;
+    } else if !layers.is_empty()
         && (opts.fields.is_empty() || !matches!(opts.format.as_deref(), Some("ek" | "json")))
     {
         return Err(unsupported(
-            "layer filters require selected JSON or EK fields",
+            "layer filters require selected JSON, PDML or EK fields",
         ));
     }
     if opts.unique_keys && !matches!(opts.format.as_deref(), Some("json" | "jsonraw")) {
