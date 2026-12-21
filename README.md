@@ -204,7 +204,7 @@ for the protocols in `-G protocols`, sorted by row. The flags reflect TShark
 defaults. OxiShark implements only a subset of those decoders.
 
 For `-T fields`, `-T json` and `-T ek` with selected fields, OxiShark
-accepts DNS, NTP and raw data overrides on either UDP endpoint.
+accepts DNS, NTP, SSDP and raw data overrides on either UDP endpoint.
 Use `-d udp.port==53,data` to keep the UDP header and skip application
 decoding for traffic on port 53. Use a decimal port, an inclusive range (`60000-61000`) or a
 start and count (`60000:1001`). Repeated `-d` rules combine and take
@@ -212,6 +212,7 @@ priority over normal port assignments. The last rule for a port wins.
 When both endpoints have overrides, the lower port wins.
 
 ```sh
+oxishark -r input.pcap -d udp.port==42000,ssdp -Y ssdp -T fields -e frame.number -e http.request.method
 oxishark -r input.pcap -d udp.port==60000,ntp -Y ntp -T fields -e frame.number -e ntp.flags
 oxishark -r input.pcap -d udp.port==60000,dns -Y dns -T fields -e frame.number -e dns.qry.name
 ```

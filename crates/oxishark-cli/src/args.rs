@@ -328,7 +328,7 @@ pub(super) fn decode_udp(opts: &mut Options, arg: &str) -> Result<(), CliError> 
     use oxishark_core::dissect::UdpProtocol;
     let invalid_rule = || {
         unsupported(
-            "supported Decode As rules: udp.port==N,dns, udp.port==N,ntp or udp.port==N,data",
+            "supported Decode As rules: udp.port==N,dns, udp.port==N,ntp, udp.port==N,ssdp or udp.port==N,data",
         )
     };
     let (selector, protocol) = arg
@@ -339,6 +339,7 @@ pub(super) fn decode_udp(opts: &mut Options, arg: &str) -> Result<(), CliError> 
         "data" => UdpProtocol::Data,
         "dns" => UdpProtocol::Dns,
         "ntp" => UdpProtocol::Ntp,
+        "ssdp" => UdpProtocol::Ssdp,
         _ => return Err(invalid_rule()),
     };
     let port = |s: &str| {

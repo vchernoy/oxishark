@@ -265,6 +265,8 @@ pub enum UdpProtocol {
     Dns,
     /// Network Time Protocol.
     Ntp,
+    /// Simple Service Discovery Protocol.
+    Ssdp,
 }
 
 /// Inclusive UDP Decode As ranges. Clones share the lookup table.
@@ -307,6 +309,20 @@ impl UdpPorts {
         {
             range.fill(Some(protocol));
         }
+    }
+
+    /// Whether SSDP conversation tracking may be needed. Check once at startup.
+    #[must_use]
+    pub fn has_ssdp(&self) -> bool {
+        self.protocol == UdpProtocol::Ssdp
+            || self
+                .extra
+                .as_ref()
+                .is_some_and(|ports| ports.contains(&Some(UdpProtocol::Ssdp)))
+    }
+
+    fn selected(&self, a: u16, b: u16) -> Option<UdpProtocol> {
+        self.lookup(a.min(b)).or_else(|| self.lookup(a.max(b)))
     }
 
     fn lookup(&self, port: u16) -> Option<UdpProtocol> {
@@ -386,6 +402,13 @@ pub(crate) struct Taps {
 }
 
 impl Fields {
+    pub(crate) fn uses_ssdp(&self, a: u16, b: u16) -> bool {
+        match self.10.as_ref().and_then(|bnd| bnd.ports.selected(a, b)) {
+            Some(protocol) => protocol == UdpProtocol::Ssdp,
+            None => a == 1900 || b == 1900,
+        }
+    }
+
     /// Whether an explicit UDP port binding selected ordinary DNS.
     #[must_use]
     pub fn forced_dns(&self) -> bool {
@@ -2267,6 +2290,28 @@ fn ntp_udp(payload: &[u8], reported: usize, f: &mut Fields) {
     ntp_flags(payload, f);
 }
 
+fn ssdp_udp(payload: &[u8], cut: bool, ports: (u16, u16), f: &mut Fields) {
+    if payload.starts_with(b"PRI * HTTP/2.0\r\n") {
+        f.4 = Some(ports);
+        return f.proto("http2");
+    }
+    // SSDP is HTTP over UDP
+    let at = f.11.len();
+    crate::http::dissect(payload, true, cut, f);
+    // The port alone does not add SSDP. A recognized request,
+    // status line or header contributes the HTTP layer here.
+    let recognized = f.11.get(at) == Some(&"http");
+    f.11.truncate(at);
+    if recognized {
+        f.proto("ssdp");
+        if incomplete_ssdp_header(payload) {
+            f.exception(cut);
+        }
+    } else if cut && payload.len() < 2 {
+        f.exception(true);
+    }
+}
+
 /// tshark's choice of application dissector for a datagram: the lower port first, then the
 /// higher one, then the heuristics. A port owned by some other dissector ends the search
 /// (that dissector is not implemented here, so nothing is added).
@@ -2274,11 +2319,8 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
     f.12 = reported;
     if let Some(binding) = &mut f.10 {
         // Explicit overrides precede ordinary registrations on either port.
-        match binding
-            .ports
-            .lookup(src.min(dst))
-            .or_else(|| binding.ports.lookup(src.max(dst)))
-        {
+        match binding.ports.selected(src, dst) {
+            Some(UdpProtocol::Ssdp) => return ssdp_udp(payload, cut, (src, dst), f),
             Some(UdpProtocol::Data) => return,
             Some(UdpProtocol::Dns) => {
                 binding.matched = true;
@@ -2302,28 +2344,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
                 return;
             }
             123 => return ntp_udp(payload, reported, f),
-            1900 if payload.starts_with(b"PRI * HTTP/2.0\r\n") => {
-                f.4 = Some((src, dst));
-                return f.proto("http2");
-            }
-            1900 => {
-                // SSDP is HTTP over UDP
-                let at = f.11.len();
-                crate::http::dissect(payload, true, cut, f);
-                // The port alone does not add SSDP. A recognized request,
-                // status line or header contributes the HTTP layer here.
-                let recognized = f.11.get(at) == Some(&"http");
-                f.11.truncate(at);
-                if recognized {
-                    f.proto("ssdp");
-                    if incomplete_ssdp_header(payload) {
-                        f.exception(cut);
-                    }
-                } else if cut && payload.len() < 2 {
-                    f.exception(true);
-                }
-                return;
-            }
+            1900 => return ssdp_udp(payload, cut, (src, dst), f),
             53 | 5353 | 5355 => {
                 let name = match port {
                     5353 => "mdns",

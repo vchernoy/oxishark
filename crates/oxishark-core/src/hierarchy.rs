@@ -26,7 +26,7 @@ impl SsdpConversations {
         let Some(udp) = fields.5.udp.last() else {
             return true;
         };
-        if udp.error || udp.payload_len == 0 || ![udp.sport, udp.dport].contains(&1900) {
+        if udp.error || udp.payload_len == 0 || !fields.uses_ssdp(udp.sport, udp.dport) {
             return true;
         }
         let mut pair = [(udp.src, udp.sport), (udp.dst, udp.dport)];
