@@ -1543,6 +1543,10 @@ nodes as `:0`. IPv6 addresses have brackets. The reverse direction adds
 a tab before the decimal byte count (before the hex digits for raw).
 ASCII preserves CR, LF and bytes 32 through 126, replacing the others
 with dots. A truncated payload contributes only the captured bytes.
+For `-z follow,udp,hex,0`, each direction has its own uppercase hex offset
+starting at zero. A new datagram starts a fresh line. Lines hold up to 16
+bytes in two groups of eight, with lowercase hex digits and a printable
+column (bytes 32 through 126). Every reverse line starts with a tab.
 
 ### Temporary directory validation (#59)
 
