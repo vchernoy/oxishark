@@ -1,8 +1,8 @@
-//! Transparent reading of compressed capture files: gzip (RFC 1952) and Zstandard (RFC 8878).
+//! Transparent reading of compressed capture files: gzip (RFC 1952), LZ4 frames and Zstandard (RFC 8878).
 //!
 //! The compression is recognised by the first bytes of the input, not by the file name, so a
 //! compressed capture read from the standard input works as well. Decompression is streaming: the
-//! memory used is the decoder's window (32 KiB for gzip; for zstd the frame's window, at most 128 MiB, 8 MiB at the `zstd` tool's default level), never
+//! memory used is the decoder's window (32 KiB for gzip, blocks up to 4 MiB for LZ4; for zstd the frame's window, at most 128 MiB, 8 MiB at the `zstd` tool's default level), never
 //! the size of the file.
 //!
 //! ```
@@ -16,8 +16,9 @@
 //! ```
 
 use flate2::read::MultiGzDecoder;
+use lz4_flex::frame::FrameDecoder;
 use std::fmt;
-use std::io::{self, Read};
+use std::io::{self, BufRead, BufReader, Read};
 use zstd::stream::raw::{Decoder as ZstdDecoder, InBuffer, Operation, OutBuffer};
 
 /// The compression of an input, as recognised by its first bytes.
@@ -27,6 +28,8 @@ pub enum Compression {
     None,
     /// gzip, magic `1f 8b`. Concatenated members are read one after another, like `zcat`.
     Gzip,
+    /// LZ4 frame format. Consecutive frames form a single capture.
+    Lz4,
     /// Zstandard, magic `28 b5 2f fd` (or a skippable frame first). Concatenated frames are read one
     /// after another, like `zstdcat`.
     Zstd,
@@ -37,6 +40,7 @@ impl fmt::Display for Compression {
         f.write_str(match self {
             Self::None => "uncompressed",
             Self::Gzip => "gzip",
+            Self::Lz4 => "lz4",
             Self::Zstd => "zstd",
         })
     }
@@ -55,7 +59,9 @@ pub fn detect(prefix: &[u8]) -> Compression {
         Some(m) => {
             let m = u32::from_le_bytes(m);
             // Skippable frames: 0x184D2A50..=0x184D2A5F (RFC 8878, 3.1.2).
-            if m == ZSTD_MAGIC || m & 0xFFFF_FFF0 == 0x184D_2A50 {
+            if m == 0x184D_2204 {
+                Compression::Lz4
+            } else if m == ZSTD_MAGIC || m & 0xFFFF_FFF0 == 0x184D_2A50 {
                 Compression::Zstd
             } else {
                 Compression::None
@@ -92,6 +98,10 @@ pub fn reader<'a, R: Read + 'a>(mut src: R) -> io::Result<(Compression, Box<dyn 
     let r: Box<dyn Read + 'a> = match kind {
         Compression::None => Box::new(src),
         Compression::Gzip => Box::new(Gzip(MultiGzDecoder::new(src))),
+        Compression::Lz4 => Box::new(Lz4 {
+            decoder: FrameDecoder::new(BufReader::new(src)),
+            finished: false,
+        }),
         Compression::Zstd => Box::new(Zstd::new(src)?),
     };
     Ok((kind, r))
@@ -137,6 +147,43 @@ fn corrupt(kind: Compression, detail: impl fmt::Display) -> io::Error {
         io::ErrorKind::InvalidData,
         format!("the {kind} compressed data is corrupt ({detail})"),
     )
+}
+
+// The decoder returns zero at a frame boundary and also on a short
+// block header. Only an actual source EOF inside a frame means truncation.
+// Peek between frames so a split capture continues across that boundary.
+struct Lz4<R: Read> {
+    decoder: FrameDecoder<BufReader<Source<R>>>,
+    finished: bool,
+}
+
+impl<R: Read> Read for Lz4<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.finished || buf.is_empty() {
+            return Ok(0);
+        }
+        loop {
+            match self.decoder.read(buf) {
+                Ok(0) if self.decoder.get_ref().get_ref().eof => {
+                    return Err(truncated(Compression::Lz4));
+                }
+                Ok(0) => {
+                    if self.decoder.get_mut().fill_buf()?.is_empty() {
+                        self.finished = true;
+                        return Ok(0);
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+                    return Err(truncated(Compression::Lz4));
+                }
+                Err(e) if matches!(e.get_ref(), Some(cause) if cause.is::<lz4_flex::frame::Error>()) =>
+                {
+                    return Err(corrupt(Compression::Lz4, e));
+                }
+                other => return other,
+            }
+        }
+    }
 }
 
 struct Gzip<R: Read>(MultiGzDecoder<Source<R>>);
