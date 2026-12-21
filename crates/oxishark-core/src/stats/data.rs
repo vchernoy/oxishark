@@ -245,7 +245,8 @@ mod tests {
                 .map(|l| l.split_whitespace().collect())
                 .collect();
             let d = t.data(Compat::default());
-            assert!(!d.rows.is_empty());
+            assert_eq!(d.rows.len(), printed.len());
+            assert!(d.rows.len() > 1);
             assert_eq!(printed.len(), d.rows.len());
             for (p, row) in printed.iter().zip(&d.rows) {
                 let cells: Vec<&str> = row.iter().flat_map(|c| c.text.split_whitespace()).collect();
