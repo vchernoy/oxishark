@@ -367,10 +367,16 @@ mod tests {
         std::fs::read(path).unwrap_or_default()
     }
 
+    /// The state of the pass (see `stats_progress`).
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn state(s: &Session) -> u8 {
+        s.stats_progress()[2] as u8
+    }
+
     /// Runs a pass in memory mode, in steps of `budget` frames.
     fn memory(s: &mut Session, spec: &str, filter: &str, budget: u32) -> String {
         assert!(s.stats_begin(spec, filter).starts_with("{\"ok\":true"));
-        while s.stats_progress()[2] == 0.0 {
+        while state(s) == 0 {
             assert!(s.stats_step(budget) > 0);
         }
         s.stats_result()
@@ -405,7 +411,7 @@ mod tests {
                     .stats_begin(spec, filter)
                     .starts_with("{\"ok\":true")
             );
-            while spooled.stats_progress()[2] == 0.0 {
+            while state(&spooled) == 0 {
                 let [off, n, frames] = [0, 1, 2].map(|k| spooled.stats_plan(3000, 50)[k]);
                 assert!(frames >= 1.0);
                 let run = &stream[from_js(off) as usize..(from_js(off) + from_js(n)) as usize];
@@ -427,7 +433,7 @@ mod tests {
         assert!(s.stats_begin("conv,tcp", "").starts_with("{\"ok\":true"));
         assert!(s.stats_result().contains("not finished"));
         s.stats_cancel();
-        assert_eq!(s.stats_progress()[2], 3.0);
+        assert_eq!(state(&s), 3);
         assert!(s.stats_result().contains("no statistics pass"));
     }
 }
