@@ -31,9 +31,11 @@ never a user file. Close all tabs of the app to activate a waiting update.
 
 The CI browser check tests the built site, offline reload and the standalone file.
 In each mode it monitors requests while a local capture is open, including
-CSV and JSON export, conversations, endpoints and the I/O chart. It compares
-the filtered statistics and downloaded rows with CLI output and
-exercises cancellation and empty results. A download leaves a separate copy
+CSV and JSON export, capture downloads, conversations, endpoints and the I/O
+chart. It checks pcapng, pcap and nanosecond pcap files byte for byte against
+CLI output, using both downloads and an in-memory substitute for the system
+file picker. It also compares filtered statistics and exported rows with the CLI
+and exercises cancellation and empty results. A download leaves a separate copy
 on disk that closing the capture does not remove.
 A reverse proxy can modify the delivered HTML. In particular, keep the automatic injection of Cloudflare
 Web Analytics off for this site (it is set to "Enable with JS Snippet installation", and the snippet is not
@@ -64,7 +66,7 @@ tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), measu
 ## Building and checking
 
 ```
-# Install Node.js with npm, Python 3, Clang with the wasm32 target and llvm-ar.
+# Install Node.js with npm, Python 3, Clang with the wasm32 target and a compatible archiver.
 # Tests also use the zstd command to generate archives.
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version =0.2.130 --locked   # same version as the wasm-bindgen crate
@@ -100,6 +102,12 @@ cp -R web/. "$site/"
 python3 tools/wasm/stamp.py "$site" "$(git rev-parse HEAD)"
 (cd "$site" && sha256sum -c /path/to/downloaded/SHA256SUMS)
 ```
+
+The browser build maps the local Cargo registry source directory to
+`/oxishark-deps` in Rust source locations embedded in Wasm. The built module
+is checked for the original path before bundling. To check independence from
+the build directory, repeat the build with a different absolute `CARGO_HOME`
+and compare the two sets of checksums at the same revision.
 
 The versions in the header help reproduce a given build. Different compilers can produce
 different bytes. For an independent check, use a trusted source revision.
@@ -208,10 +216,12 @@ the page applies to every tab, like `-z conv,tcp,<filter>`. The counting is the 
   `stats_progress()`, `stats_result()` (JSON), `stats_cancel()`. A new filter, tab, type or interval
   cancels a running pass; the worker serves other messages between two steps.
 - Filtered conversations and endpoints skip dissection when the frame summary rules out a
-  match. Before each OPFS read, `stats_skip` consumes consecutive nonmatches within the
-  step budget without reading their bytes. The first input timestamp still sets the origin.
-  Matches and uncertain frames need full dissection for the table counters. I/O also needs
-  the tap status of nonmatches to determine interval boundaries. Use `?summary=off` to compare
+  match. The first input timestamp still sets the origin. I/O counts frames and bytes
+  directly from the index when the summary determines the filter result and guarantees
+  the I/O tap sees the frame. Even nonmatches advance the interval clock. ICMP errors
+  with a truncated quote can miss the tap, so both ICMP families, incomplete summaries
+  and uncertain matches use full dissection for I/O. Before each OPFS read, `stats_skip`
+  consumes consecutive indexed results within the step budget. Use `?summary=off` to compare
   with full dissection. The page shows progress and a cancel button in either mode.
 - **Memory**: a table keeps one row per conversation or endpoint, at most 20,000; past that no new row is
   made and the page says the table is truncated (use a filter). An I/O pass keeps one counter pair per

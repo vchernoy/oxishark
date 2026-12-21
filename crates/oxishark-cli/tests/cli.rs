@@ -721,6 +721,31 @@ fn filtered_hex_time() {
 }
 
 #[test]
+fn udp_decode_as_priority() {
+    let mut capture = include_bytes!("../../../corpus/loopback/dns_loopback.pcap").to_vec();
+    capture
+        .get_mut(74..78)
+        .expect("UDP ports")
+        .copy_from_slice(&[0xee, 0x48, 0xea, 0x60]);
+    let args = ["-r-", "-c1", "-Tfields", "-entp.flags", "-Yntp"];
+    for rules in [
+        ["-dudp.port==61000,dns", "-dudp.port==60000,ntp"],
+        ["-dudp.port==60000,ntp", "-dudp.port==61000,dns"],
+        ["-dudp.port==60000:1001,dns", "-dudp.port==60000,ntp"],
+    ] {
+        let mut opts = args.to_vec();
+        opts.extend(rules);
+        let (code, out, err) = run(&opts, &capture);
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(out, "0xbe\n");
+        opts.push("-dudp.port==60000,dns");
+        let (code, out, err) = run(&opts, &capture);
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(out, "");
+    }
+}
+
+#[test]
 fn udp_decode_as_dns() {
     let mut capture = include_bytes!("../../../corpus/loopback/dns_loopback.pcap").to_vec();
     // Make the first query compete with the built-in mDNS registration.

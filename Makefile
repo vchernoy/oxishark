@@ -50,6 +50,7 @@ oracle:
 	python3 -m unittest discover -s tools/oracle -p 'test_metrics.py'
 	python3 -m unittest discover -s tools/oracle -p 'test_reports.py'
 	python3 -m unittest discover -s tools/oracle -p 'test_heldout.py'
+	python3 -m unittest discover -s tools/oracle -p 'test_private_holdout.py'
 	python3 tools/oracle/versions.py --check-metrics
 	python3 tools/oracle/run_all.py compare synthetic --min 100
 	python3 tools/oracle/run_all.py compare loopback --min 100
@@ -63,6 +64,7 @@ oracle:
 	python3 tools/oracle/save.py
 	python3 tools/oracle/hex_dump.py
 	python3 tools/oracle/packet_blocks.py
+	python3 tools/oracle/snoop.py
 	python3 tools/oracle/summary.py
 	python3 tools/oracle/run_all.py flags loopback --min 100
 	@# generated (random + edge cases + nested ICMP errors + DNS + HTTP): 100% on tshark 4.2.2 and 4.6.10
@@ -103,6 +105,7 @@ oracle:
 	python3 tools/oracle/filters.py all
 	python3 tools/oracle/json_output.py
 	python3 tools/oracle/raw_json.py
+	python3 tools/oracle/link_aggregates.py
 	python3 tools/oracle/long_io.py
 	python3 tools/oracle/io_dot.py
 
