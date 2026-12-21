@@ -66,7 +66,7 @@ tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), measu
 ## Building and checking
 
 ```
-# Install Node.js with npm, Python 3, Clang with the wasm32 target and llvm-ar.
+# Install Node.js with npm, Python 3, Clang with the wasm32 target and a compatible archiver.
 # Tests also use the zstd command to generate archives.
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version =0.2.130 --locked   # same version as the wasm-bindgen crate
@@ -102,6 +102,12 @@ cp -R web/. "$site/"
 python3 tools/wasm/stamp.py "$site" "$(git rev-parse HEAD)"
 (cd "$site" && sha256sum -c /path/to/downloaded/SHA256SUMS)
 ```
+
+The browser build maps the local Cargo registry source directory to
+`/oxishark-deps` in Rust source locations embedded in Wasm. The built module
+is checked for the original path before bundling. To check independence from
+the build directory, repeat the build with a different absolute `CARGO_HOME`
+and compare the two sets of checksums at the same revision.
 
 The versions in the header help reproduce a given build. Different compilers can produce
 different bytes. For an independent check, use a trusted source revision.
