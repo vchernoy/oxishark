@@ -73,8 +73,29 @@ def cases(version):
     yield bytes(records), ["--hexdump", "frames"]
 
 
+def local_clock(env):
+    # One second before and at each US DST boundary in 2024.
+    header = struct.pack("<IHHIIII", 0xA1B23C4D, 2, 4, 0, 0, 262144, 1)
+    timed = header + b"".join(
+        struct.pack("<IIII", sec, 123456789, 1, 1) + b"x"
+        for sec in (0, 1710053999, 1710054000, 1730613599, 1730613600, 4294967295)
+    )
+    for zone in ("UTC", "America/New_York", "Asia/Kathmandu", ""):
+        for mode in ("a", "ad", "adoy"):
+            args = ["-n", "-r", "-", "--hexdump", "time", "-t", mode]
+            for data in (timed, mixed()):
+                expected = subprocess.check_output(
+                    ["tshark", *args], input=data, env=dict(env, TZ=zone)
+                )
+                actual = subprocess.check_output([CLI, *args], input=data, env=dict(env, TZ=zone))
+                if expected != actual:
+                    raise SystemExit(f"local clock differs for {mode} in TZ={zone}")
+
+
 def check():
     env = tshark_table.our_env()
+    if env["OXISHARK_COMPAT"].startswith("4.6."):
+        local_clock(env)
     for data, flags in cases(env["OXISHARK_COMPAT"]):
         args = ["-n", "-r", "-", *TSHARK_OPTS_STAGE0, *flags]
         expected = subprocess.check_output(["tshark", *args], input=data)
