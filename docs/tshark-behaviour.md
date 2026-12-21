@@ -1360,6 +1360,10 @@ by Simple, Enhanced and obsolete blocks, `-T fields -e frame.section_number
 keys in JSON. The glossary lists both unsigned decimal fields after
 `frame.cap_len` among the supported frame fields.
 
+On the same profiles, `-Y "frame.interface_id == 0"` selects frames 1, 3,
+4 and 6 of the two-section file and none of the classic pcap file.
+`-Y "frame.section_number == 2 && frame.interface_id == 1"` selects frame 5.
+
 ### Stopping a pipe (#315)
 
 On Linux with TShark 4.6.10, pipe the bytes of

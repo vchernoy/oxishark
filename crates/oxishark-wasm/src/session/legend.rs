@@ -12,6 +12,7 @@ use wasm_bindgen::prelude::wasm_bindgen;
 pub(super) struct Counter {
     filters: Vec<Filter>,
     counts: Vec<u32>,
+    pub(super) interface: bool,
 }
 
 impl Counter {
@@ -36,6 +37,11 @@ impl Session {
         };
         self.store.counter = Counter {
             counts: vec![0; filters.len()],
+            interface: filters.iter().any(|f| {
+                super::PacketInterface::COLUMNS
+                    .iter()
+                    .any(|name| f.references_field(name))
+            }),
             filters,
         };
         true

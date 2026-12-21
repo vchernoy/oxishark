@@ -297,6 +297,16 @@ static FIELDS: &[FieldDef] = &[
         source: Source::FrameNumber,
     },
     FieldDef {
+        name: "frame.section_number",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("frame.section_number"),
+    },
+    FieldDef {
+        name: "frame.interface_id",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("frame.interface_id"),
+    },
+    FieldDef {
         name: "frame.len",
         ty: FieldType::Uint(32),
         source: Source::Direct("frame.len"),
