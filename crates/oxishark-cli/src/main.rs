@@ -30,7 +30,7 @@ use oxishark_core::{CaptureReader, OpenError};
 use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: oxishark -r <file|-> [--temp-dir <dir>] [--log-level <level>] [--disable-protocol vxlan|ntp|ssdp|mdns] [--enable-protocol vxlan|ntp|ssdp|mdns] -T fields|json|ek|pdml -e <field>... [-E header=y|n] [-E separator=<c>]\n\
+const USAGE: &str = "usage: oxishark -r <file|-> [-X read_format:<reader>] [--temp-dir <dir>] [--log-level <level>] [--disable-protocol vxlan|ntp|ssdp|mdns] [--enable-protocol vxlan|ntp|ssdp|mdns] -T fields|json|ek|pdml -e <field>... [-E header=y|n] [-E separator=<c>]\n\
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|ntp|ssdp|vxlan|data]... [-n | -N n -H <hosts>] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        oxishark -G help|fields|protocols|ftypes|defaultprefs|currentprefs\n\
        oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|snoop] [-g] [--compress gzip|lz4|none] -w <new-file|-> [ -P -T fields -e <field> ]\n\
@@ -697,6 +697,21 @@ fn run(o: &Options) -> ExitCode {
     };
     let reader = match cli_reader(path, o.destination.is_none()) {
         Ok(mut reader) => {
+            if o.read_format
+                .is_some_and(|fmt| !fmt.matches(reader.inner.record_format()))
+            {
+                let source = if path == "-" {
+                    "The standard input".to_owned()
+                } else {
+                    format!("The file \"{path}\"")
+                };
+                eprintln!("oxishark: {source} isn't a capture file in the requested format.");
+                return ExitCode::from(if compat() == oxishark_core::Compat::V40 {
+                    2
+                } else {
+                    3
+                });
+            }
             if o.log_info {
                 eprintln!("oxishark: [Capture INFO] Opened offline input");
             }
