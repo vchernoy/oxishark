@@ -149,6 +149,52 @@ impl Lengths {
     }
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum HopKey {
+    Address(crate::flow::Addr),
+    Limit(u8),
+}
+
+#[derive(Default)]
+struct HopNode {
+    row: Row,
+    children: BTreeMap<HopKey, HopNode>,
+}
+
+impl HopNode {
+    fn add(&mut self, ip: &crate::dissect::TapIp, elapsed: i128) {
+        let mut node = self;
+        for key in [
+            HopKey::Address(ip.src),
+            HopKey::Limit(ip.ttl),
+            HopKey::Address(ip.dst),
+        ] {
+            node = node.children.entry(key).or_default();
+            node.row.add(0, elapsed);
+        }
+    }
+
+    // Siblings sort by descending count, then descending display text.
+    fn flatten<'a>(&'a self, rows: &mut Vec<(String, &'a Row, u64)>, parent: u64, depth: usize) {
+        let mut children: Vec<_> = self
+            .children
+            .iter()
+            .map(|(key, node)| {
+                let text = match key {
+                    HopKey::Address(addr) => addr.text(),
+                    HopKey::Limit(n) => n.to_string(),
+                };
+                (text, node)
+            })
+            .collect();
+        children.sort_unstable_by(|(a, x), (b, y)| (y.row.count, b).cmp(&(x.row.count, a)));
+        for (key, child) in children {
+            rows.push((format!("{:depth$}{key}", ""), &child.row, parent));
+            child.flatten(rows, child.row.count, depth + 1);
+        }
+    }
+}
+
 /// Transport types (IPv4 by default) or address counts for one IP family.
 #[derive(Default)]
 pub struct Types {
@@ -160,6 +206,7 @@ pub struct Types {
     ipv6: bool,
     hosts: Option<BTreeMap<crate::flow::Addr, Row>>,
     destinations: Option<BTreeMap<crate::flow::Addr, Row>>,
+    hops: Option<Box<HopNode>>,
 }
 
 impl Types {
@@ -187,6 +234,16 @@ impl Types {
         Self {
             ipv6: true,
             ..Self::hosts()
+        }
+    }
+
+    /// Group packets by source, TTL or hop limit, then destination.
+    #[must_use]
+    pub fn hop_limits(ipv6: bool) -> Self {
+        Self {
+            ipv6,
+            hops: Some(Box::default()),
+            ..Self::default()
         }
     }
 
@@ -220,6 +277,10 @@ impl Types {
         {
             self.elapsed = elapsed - *self.first.get_or_insert(elapsed);
             self.all.add(0, elapsed);
+            if let Some(hops) = &mut self.hops {
+                hops.add(ip, elapsed);
+                continue;
+            }
             if let Some(hosts) = &mut self.hosts {
                 hosts.entry(ip.src).or_default().add(0, elapsed);
                 self.destinations
@@ -258,7 +319,18 @@ impl Types {
     /// Render only the types or addresses encountered in the capture.
     #[must_use]
     pub fn render(&self, compat: crate::Compat) -> String {
-        let (label, rows): (_, Vec<(_, _)>) = if let Some(hosts) = &self.hosts {
+        let mut nested = Vec::new();
+        let (label, rows): (_, Vec<(_, _)>) = if let Some(hops) = &self.hops {
+            hops.flatten(&mut nested, self.all.count, 1);
+            (
+                if self.ipv6 {
+                    "Source Hop Limits"
+                } else {
+                    "Source TTLs"
+                },
+                Vec::new(),
+            )
+        } else if let Some(hosts) = &self.hosts {
             (
                 if self.destinations.is_some() {
                     "Source and Destination Addresses"
@@ -306,6 +378,7 @@ impl Types {
             .iter()
             .flat_map(|(_, entries)| entries)
             .map(|(k, _)| k.len() + 2)
+            .chain(nested.iter().map(|(k, _, _)| k.len() + 2))
             .fold(minimum, usize::max);
         let rule = "-".repeat(width + 111);
         let mut out = format!(
@@ -320,6 +393,9 @@ impl Types {
             for (k, row) in rows {
                 row.write(&mut out, k, Some(self.all.count), self.elapsed, Some(width));
             }
+        }
+        for (key, row, parent) in nested {
+            row.write(&mut out, &key, Some(parent), self.elapsed, Some(width));
         }
         let _ = writeln!(out, "\n{rule}");
         out
@@ -375,6 +451,7 @@ mod tests {
         let mut fields = crate::Fields::default();
         let addr = crate::flow::Addr::new(&[127, 0, 0, 1]).unwrap_or_default();
         fields.5.ip.push(crate::dissect::TapIp {
+            ttl: 64,
             src: addr,
             dst: addr,
             error: false,

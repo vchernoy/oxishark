@@ -155,6 +155,21 @@ def ipv4_versions():
         header_hierarchy(link, prefix, cases)
 
 
+def hop_limits():
+    """Tied counts, repeated destinations, and percentages within a limit."""
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    for v6 in (False, True):
+        for limit, dst in ((1, 1), (2, 1), (10, 2), (64, 2), (10, 2), (10, 3), (10, 9), (111, 2)):
+            packet = bytearray(ah.record(v6, 17, bytes.fromhex("0001000200080000"), 8))
+            packet[16 + 14 + (7 if v6 else 8)] = limit
+            packet[-9] = dst
+            data.extend(packet)
+    args = ["-nr-", "-q", "-z", "ip_ttl,tree", "-z", "ipv6_hop,tree"]
+    ref, got = [run([exe, *args], data) for exe in ("tshark", OURS)]
+    if ref[0] or ref != got:
+        sys.exit(f"Source TTL or hop limit differs: {first_diff(ref[1], got[1])}")
+
+
 def transport_types():
     data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
     header = struct.pack(">HH", 5000, 6000) + bytes([4]) + bytes(11)
@@ -186,12 +201,16 @@ def main(subdir, minimum):
     if not ver.startswith("4.0."):
         if subdir == "synthetic":
             transport_types()
+            hop_limits()
         jobs.extend((f, ["-z", "plen,tree"]) for f in files)
         jobs.extend((f, ["-z", "ptype,tree"]) for f in files)
         jobs.extend((f, ["-z", "ipv6_ptype,tree"]) for f in files)
         jobs.extend((f, ["-z", "ip_hosts,tree"]) for f in files)
         jobs.extend((f, ["-z", "ipv6_hosts,tree"]) for f in files)
         for suffix in ("", ",frame.number > 1"):
+            jobs.extend(
+                (f, ["-z", "ip_ttl,tree" + suffix, "-z", "ipv6_hop,tree" + suffix]) for f in files
+            )
             jobs.extend(
                 (f, ["-z", "ip_srcdst,tree" + suffix, "-z", "ipv6_srcdst,tree" + suffix])
                 for f in files

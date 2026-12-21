@@ -516,6 +516,16 @@ start of 2.000. As with IPv4, 4.2 uses the shorter heading and the
 4.0.17 package lacks this tree. The stats checks compare both an
 unfiltered tree and a separate filter in a multi-table command.
 
+## Source TTLs and hop limits (#57)
+
+With `-nr docs/samples/dns_basic.pcap -q -z ip_ttl,tree -z ipv6_hop,tree`,
+the two IPv4 packets share TTL 64. The single IPv6 packet has hop
+limit 64 and burst start 2.000. Each destination percentage uses its
+parent TTL count. In the `hop_limits` fixture in `tools/oracle/stats.py`,
+two of the four packets at TTL 10 share a destination, giving 50%.
+Ties sort by descending label text, with 64 before 2 before 111.
+The installed 4.0.17 lacks both reports.
+
 ## Separate source and destination addresses (#57)
 
 With `-nr docs/samples/dns_basic.pcap -q -z ip_srcdst,tree`, 192.0.2.1
