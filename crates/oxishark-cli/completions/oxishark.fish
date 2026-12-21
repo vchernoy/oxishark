@@ -28,3 +28,4 @@ complete -c oxishark -f -s c -s n -s q -s Q -s l -s o -s h -s v -l help -l versi
 complete -c oxishark -s u -x -a 's hms'
 complete -c oxishark -s t -x -a 'e r d dd u ud udoy'
 complete -c oxishark -s d -x
+complete -c oxishark -l temp-dir -x -a '(__fish_complete_directories)'
