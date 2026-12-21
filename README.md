@@ -65,7 +65,10 @@ of each matching frame. Use `--hexdump delimit` for ASCII between pipes,
 `--hexdump noascii` for hex only, or `-S "---"` to mark frame boundaries.
 With the 4.6 profile, `--hexdump time` adds a timestamp. For pcapng it
 uses each interface’s resolution and leaves the line blank for simple
-packet blocks.
+packet blocks. The reader applies signed `if_tsoffset` values in seconds
+to both Enhanced Packet Blocks and obsolete Packet Blocks. If the adjusted
+timestamp falls before the Unix epoch or overflows unsigned seconds,
+reading stops with a warning and keeps earlier frames.
 Use `-t r` (relative, default), `-t e` (epoch), `-t d` (previous input frame)
 or `-t dd` (previous displayed frame). UTC modes are `-t u` (clock),
 `-t ud` (calendar date and clock) and `-t udoy` (year, ordinal day and clock).

@@ -61,6 +61,7 @@ oracle:
 	python3 tools/oracle/bridges.py
 	python3 tools/oracle/save.py
 	python3 tools/oracle/hex_dump.py
+	python3 tools/oracle/packet_blocks.py
 	python3 tools/oracle/summary.py
 	python3 tools/oracle/run_all.py flags loopback --min 100
 	@# generated (random + edge cases + nested ICMP errors + DNS + HTTP): 100% on tshark 4.2.2 and 4.6.10
