@@ -26,6 +26,6 @@ fn queries_and_bad_lengths_do_not_supply_names() {
             0, 1, flags, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, b'a', 0, 0, 1, 0, class, 0, 0, 0, 1, 0, size,
         ];
         msg.extend([192, 0, 2, 1, 0]);
-        assert!(dns_addresses(&msg).is_empty());
+        assert_eq!(dns_addresses(&msg), Vec::new());
     }
 }
