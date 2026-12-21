@@ -24,6 +24,7 @@ import { checkCompletion } from "./completion.mjs";
 import { checkDetails } from "./details.mjs";
 import { checkSave, checkSaveCancel, checkSaveStorage } from "./save.mjs";
 import { checkComposition, checkLegend, chipFiltersMatchColors } from "./legend.mjs";
+import { checkRules, checkRulesBig } from "./rules.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const require = createRequire(import.meta.url);
@@ -250,6 +251,7 @@ async function checkBig(page, file, copies) {
   // Include off-screen rows in the comparison, in order.
   const numbers = JSON.parse(await download(page, "json", large ? 180000 : undefined)).map(row => row["frame.number"]);
   assert.deepEqual(numbers, want);
+  if (!large) await checkRulesBig(page, big, "big");
 }
 
 const SPOOL_DIR = "oxishark-spool"; // web/store.js
@@ -753,6 +755,7 @@ try {
     await checkTable(page, c, tsv);
     await checkFilters(page, c, tsv);
     await checkLegend(page, c.file, c.name);
+    await checkRules(page, c.file, c.name);
     if (c.name === "varied") await checkExports(page, cli, c.file, tsv, setFilter);
     if (c.name === "varied") {
       const frames = tsv.length - 1;

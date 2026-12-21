@@ -8,7 +8,7 @@ p { margin: 4px 0 8px; }
 header, footer, #stored, #reopen { overflow-wrap: anywhere; }
 .bar > * { max-width: 100%; box-sizing: border-box; }
 #files { margin-block: 8px; padding-block: 8px; border-block: 1px solid #c8cdd5; }
-.filter-box { position: relative; min-width: 0; flex: 1 1 360px; max-width: 640px; }
+.filter-box { position: relative; min-width: 0; flex: 1 1 240px; max-width: 640px; }
 #filter, #error-position { box-sizing: border-box; width: 100%; font: 14px/20px ui-monospace, monospace;
   padding: 4px 6px; border: 1px solid #9299a5; border-radius: 3px; }
 #error-position { position: absolute; inset: 0; white-space: pre; overflow: hidden;
@@ -48,6 +48,7 @@ main { padding: 8px 16px; flex: 1 1 auto; min-height: 240px; display: flex; }
 #legend .chip:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 #legend .n { margin-left: 5px; font-variant-numeric: tabular-nums; }
 #legend .n:empty { display: none; }
+#legend .user { display: contents; }
 #legend[hidden] { display: none; }
 .DNS { --tint: #e4deff; }
 .HTTP { --tint: #d3f3d5; }
@@ -56,6 +57,17 @@ main { padding: 8px 16px; flex: 1 1 auto; min-height: 240px; display: flex; }
 .ARP { --tint: #ffedbf; }
 .ICMP { --tint: #ffdfc7; }
 .Warning { --tint: #ffcdd6; }
+/* The palette of the user's coloring rules (rules.mjs PALETTE, same order). */
+.u0 { --tint: #fff3a3; }
+.u1 { --tint: #ffd8a8; }
+.u2 { --tint: #ffc2c2; }
+.u3 { --tint: #ffcfe8; }
+.u4 { --tint: #e0d0ff; }
+.u5 { --tint: #c4dcff; }
+.u6 { --tint: #b8f0f4; }
+.u7 { --tint: #c6f0c2; }
+.u8 { --tint: #e2f3a8; }
+.u9 { --tint: #dcdfe4; }
 @media (prefers-color-scheme: dark) {
   .DNS { --tint: #413368; }
   .HTTP { --tint: #18472f; }
@@ -64,6 +76,16 @@ main { padding: 8px 16px; flex: 1 1 auto; min-height: 240px; display: flex; }
   .ARP { --tint: #55461e; }
   .ICMP { --tint: #5e341f; }
   .Warning { --tint: #69233a; }
+  .u0 { --tint: #5a4f0f; }
+  .u1 { --tint: #61401a; }
+  .u2 { --tint: #692626; }
+  .u3 { --tint: #66284d; }
+  .u4 { --tint: #45306e; }
+  .u5 { --tint: #1f3f73; }
+  .u6 { --tint: #0f4f55; }
+  .u7 { --tint: #1f512a; }
+  .u8 { --tint: #46510f; }
+  .u9 { --tint: #3b4049; }
   #legend, #viewport { color: #f8fafc; }
   #viewport, .r { background: #181b22; }
   .r.odd { --stripe: #232833; }
@@ -161,3 +183,35 @@ main [hidden] { display: none !important; }
   #stats .scroll { max-height: 50vh; }
 }
 body.stats-open #legend, body.stats-open #range, body.stats-open #scanbar { display: none; }
+
+/* Coloring rules (rules.mjs, rules-ui.mjs). */
+#highlight-bar { display: inline-flex; gap: 6px; align-items: center; }
+#rules { font-size: 13px; margin: 6px 0; max-width: 100%; }
+#rules summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+#rules-msg { margin: 4px 0; font: 12px ui-monospace, monospace; }
+#rules-msg button, .rule-err button { font-family: monospace; cursor: pointer; margin-right: 4px; }
+#rules-list { list-style: none; margin: 4px 0; padding: 0; }
+.rule { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; padding: 4px 0; border-top: 1px solid #c8cdd5; }
+.rule .swatch { width: 16px; height: 16px; border-radius: 3px; border: 1px solid #0004; background-color: var(--tint); flex: none; }
+.rule .expr { flex: 1 1 260px; min-width: 0; font: 13px/20px ui-monospace, monospace; }
+.rule .name { flex: 0 1 160px; min-width: 0; }
+.rule input[type=text], .rule select { box-sizing: border-box; padding: 3px 5px; border: 1px solid #9299a5; border-radius: 3px; }
+.rule .invalid { outline: 2px solid #b00020; }
+.rule button { cursor: pointer; }
+.rule-count { font-variant-numeric: tabular-nums; color: #555; }
+.rule-err { flex: 1 0 100%; font: 12px ui-monospace, monospace; }
+#rules-list .rule-on { display: inline-flex; align-items: center; justify-content: center; }
+@media (prefers-color-scheme: dark) {
+  .rule .swatch { border-color: #fff6; }
+  .rule-count { color: #b8c0cc; }
+  .rule { border-color: #343945; }
+}
+@media (max-width: 740px) {
+  #highlight, #highlight-color, #help-toggle, #rules summary { min-width: 44px; min-height: 44px; }
+  #rules summary { display: flex; align-items: center; }
+  .rule input[type=text], .rule select, .rule button { min-height: 44px; font-size: 16px; }
+  .rule button { min-width: 44px; }
+  .rule .rule-on { min-width: 44px; min-height: 44px; }
+  .rule input[type=checkbox] { width: 24px; height: 24px; }
+  .rule .name, .rule .expr { flex: 1 1 100%; }
+}

@@ -58,6 +58,10 @@
       <div id="choices" role="listbox" aria-label="Filter suggestions" hidden></div>
     </div>
     <button id="help-toggle" aria-label="Filter help" aria-controls="filter-help" aria-expanded="false">?</button>
+    <span id="highlight-bar">
+      <select id="highlight-color" aria-label="Highlight color" disabled></select>
+      <button id="highlight" disabled title="Make a coloring rule of the filter text: frames that match it get the chosen color but stay in the table. Rules are kept only in this browser.">Highlight</button>
+    </span>
     <span>
       <select id="export-format" aria-label="Export format">
         <option value="csv">CSV</option>
@@ -83,6 +87,18 @@
     <span id="save-progress" role="status"></span>
   </div>
   <div id="filter-msg" class="err" role="alert" hidden></div>
+  <div id="rules-msg" class="err" role="alert" hidden></div>
+  <details id="rules">
+    <summary>Coloring rules (<span id="rules-count">0</span>)</summary>
+    <p>Frames that match a rule's display filter get its color but stay in the table. The first matching rule wins, and your rules
+      come before the built-in protocol colors and the Warning color. <strong>Highlight</strong> adds the filter text above as a new rule
+      at the top. Rules are saved only in this browser (local storage) and are never sent anywhere. Up to 20 rules; each one costs a
+      filter evaluation per row shown and one pass over the capture for its count.</p>
+    <p id="rules-note">Open a capture to add or change rules.</p>
+    <p id="rules-empty">No rules yet. Type a display filter above and press <strong>Highlight</strong>.</p>
+    <ol id="rules-list"></ol>
+    <span id="rules-status" role="status"></span>
+  </details>
   <section id="filter-help" aria-label="Display filter reference" hidden>
     <p>Use lowercase names. A name alone checks for presence. Compare with
       <code>== != &lt; &lt;= &gt; &gt;=</code> or <code>eq ne lt le gt ge</code>.

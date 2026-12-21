@@ -21,6 +21,15 @@ use oxishark_core::{Flows, Limits, Prefs, read_capture};
 use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
 
+/// Checks a list of display filters (one per line) without a capture: a JSON array with one
+/// entry per line, `{"ok":true}` or `{"ok":false,"kind":..,"offset":N,"message":..}` with the
+/// "did you mean" names of the filter box. The page uses it before it saves a coloring rule.
+#[wasm_bindgen]
+#[must_use]
+pub fn check_filters(text: &str) -> String {
+    session::rules::check_json(text)
+}
+
 /// Completion vocabulary for the browser, as [name, type, operators] triples.
 /// Protocols and fields are both legal presence tests.
 #[wasm_bindgen]
