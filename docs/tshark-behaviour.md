@@ -2242,6 +2242,16 @@ tagged Ethernet and raw IP.
 
 ### Raw UDP spans (#77)
 
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, with
+`-T jsonraw -j frame`, a UDP header cut after zero to three bytes
+has only `_ws.short_raw` after IP. At four to seven bytes `udp_raw`
+covers the available header first. For ports 60000 and 61000 and a
+32-byte payload of 0x99, the first four captured payload bytes suffice
+for `data_raw`. With 32 zero bytes the boundary is ten. Before that,
+the short marker follows the eight-byte UDP span. With a three-byte
+payload, a single captured byte suffices for `data_raw`. See `udp_cuts`
+in `tools/oracle/raw_json.py` and #468 for a separate DTLS case.
+
 With `-T jsonraw -j frame`, the eight-byte UDP header is followed
 by `ntp_raw` covering the entire NTP payload. This includes control
 and private messages, tails beyond byte 48 and short messages.

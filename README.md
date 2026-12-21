@@ -225,8 +225,11 @@ tag (0x88a8) and/or stacked VLAN tags (0x8100 or 0x9100), with no padding, IP
 options, extension headers or fragments. It handles Ethernet/IPv4 ARP,
 DNS and NTP over UDP, empty UDP datagrams, UDP payloads classified as
 `data`, ICMP echo and header-only TCP. Use complete frames except for
-IPv4 and IPv6 echo, where the capture can end anywhere after the IP
-header. A truncated header shows `_ws.short_raw` if the missing bytes
+IPv4 and IPv6 echo, UDP headers and unclaimed UDP data, where the
+capture can end after the IP header. A cut UDP datagram must have at
+least eight bytes on the wire and its length, when visible, must
+match the IP payload. On 4.4 and 4.6 profiles, cut UDP payloads
+starting with 0x20 through 0x3f are unsupported because of possible DTLS. A truncated header shows `_ws.short_raw` if the missing bytes
 were present on the wire. Other layouts may fail with
 exit code 2. Discard partial output on error. Full raw trees are pending.
 Repeated VLAN tags produce duplicate keys by default. Use `--no-duplicate-keys`

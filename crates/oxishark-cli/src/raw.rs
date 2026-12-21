@@ -270,10 +270,55 @@ fn echo(
         if *required > wire {
             span(out, "_ws.malformed", &[], ip_start, legacy);
         } else {
-            out.extend(b"\n        \"_ws.short_raw\": ");
-            raw_value(out, &[], 0, legacy, "        ");
+            short_marker(out, legacy);
         }
     }
+    Some(())
+}
+
+fn short_marker(out: &mut Vec<u8>, legacy: bool) {
+    out.extend(b"\n        \"_ws.short_raw\": ");
+    raw_value(out, &[], 0, legacy, "        ");
+}
+
+fn udp_cut(
+    out: &mut Vec<u8>,
+    fr: &Frame<'_>,
+    fields: &Fields,
+    start: usize,
+    family: &str,
+) -> Option<()> {
+    let legacy = family != "4.6";
+    let wire = usize::try_from(fr.orig_len).ok()?.checked_sub(start)?;
+    let bytes = fr.data.get(start..)?;
+    if wire < 8 || (bytes.len() >= 6 && fields.get("udp.length")?.parse::<usize>().ok()? != wire) {
+        return None;
+    }
+    // The node starts after both ports, even if the checksum is missing.
+    if bytes.len() >= 4 {
+        out.push(b',');
+        span(out, "udp", bytes.get(..bytes.len().min(8))?, start, legacy);
+    }
+    if let Some(payload) = bytes.get(8..) {
+        // Newer releases can insert DTLS spans for these prefixes (#468).
+        if matches!(family, "4.4" | "4.6") && matches!(payload.first(), Some(0x20..=0x3f)) {
+            return None;
+        }
+        if fields.chain().ends_with(&["udp", "data"]) {
+            // For a possible DNS message TShark inspects the counts before
+            // falling back to data. A short capture can stop at this probe.
+            let probing = wire > 20 && payload.len() < 10 && payload.get(2)? & 0x78 == 0;
+            if !probing {
+                out.push(b',');
+                span(out, "data", payload, start + 8, legacy);
+                return Some(());
+            }
+        } else if !fields.chain().ends_with(&["udp", "_ws.short"]) {
+            return None;
+        }
+    }
+    out.push(b',');
+    short_marker(out, legacy);
     Some(())
 }
 
@@ -333,6 +378,7 @@ pub(crate) fn layers(
     match protocol {
         "1" if kind == 0x0800 => echo(out, fr, ip_start, offset, false, legacy),
         "58" if kind == 0x86dd => echo(out, fr, ip_start, offset, true, legacy),
+        "17" if missing != 0 => udp_cut(out, fr, f, offset, family),
         _ if missing != 0 => None,
         "17" if size == 8 && length("udp.length")? == size => layer("udp", 8),
         "17" if size > 8
