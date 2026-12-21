@@ -104,9 +104,16 @@ fn metadata(out: &mut Vec<u8>, position: crate::json::Position<'_>, family: &str
     out.extend(b"\n        }");
 }
 
-// Group only repeated customer tags. Single layers retain the ordinary shape.
-fn grouped_vlans(out: &mut Vec<u8>, bytes: &[u8], start: usize, legacy: bool) {
-    out.extend(b",\n        \"vlan_raw\": [");
+// Group repeated four-byte VLAN tags or MPLS entries only on request.
+fn stack(out: &mut Vec<u8>, bytes: &[u8], start: usize, legacy: bool, unique: bool, name: &str) {
+    if !unique || bytes.len() <= 4 {
+        for (i, tag) in bytes.chunks_exact(4).enumerate() {
+            out.push(b',');
+            span(out, name, tag, start + i * 4, legacy);
+        }
+        return;
+    }
+    let _ = write!(out, ",\n        \"{name}_raw\": [");
     for (i, tag) in bytes.chunks_exact(4).enumerate() {
         if i != 0 {
             out.push(b',');
@@ -114,12 +121,15 @@ fn grouped_vlans(out: &mut Vec<u8>, bytes: &[u8], start: usize, legacy: bool) {
         out.extend(b"\n          ");
         raw_value(out, tag, start + i * 4, legacy, "          ");
     }
-    out.extend(b"\n        ],\n        \"vlan\": [");
+    let _ = write!(out, "\n        ],\n        \"{name}\": [");
     for (i, _) in bytes.chunks_exact(4).enumerate() {
         if i != 0 {
             out.push(b',');
         }
-        out.extend(b"\n          {\n            \"filtered\": \"vlan\"\n          }");
+        let _ = write!(
+            out,
+            "\n          {{\n            \"filtered\": \"{name}\"\n          }}"
+        );
     }
     out.extend(b"\n        ]");
 }
@@ -217,14 +227,7 @@ fn ethernet_span(
         offset += 4;
     }
     let tags = data.get(start..offset)?;
-    if unique_keys && tags.len() > 4 {
-        grouped_vlans(out, tags, start, legacy);
-    } else {
-        for (i, tag) in tags.chunks_exact(4).enumerate() {
-            out.push(b',');
-            span(out, "vlan", tag, start + i * 4, legacy);
-        }
-    }
+    stack(out, tags, start, legacy, unique_keys, "vlan");
     Some((
         offset,
         u16::from_be_bytes(ethernet.get(..2)?.try_into().ok()?),
@@ -272,6 +275,43 @@ fn echo(
         } else {
             short_marker(out, legacy);
         }
+    }
+    Some(())
+}
+
+// A complete label contributes a span even if the next header is cut.
+fn mpls(
+    out: &mut Vec<u8>,
+    bytes: &[u8],
+    start: usize,
+    missing: usize,
+    legacy: bool,
+    unique: bool,
+) -> Option<()> {
+    let mut size = 0;
+    let mut bottom = false;
+    for entry in bytes.chunks_exact(4) {
+        if size >= 64 * 4 || u16::from_be_bytes(entry.get(..2)?.try_into().ok()?) == 0 {
+            return None; // over the field limit or special-purpose label
+        }
+        size += 4;
+        if entry.get(2)? & 1 != 0 {
+            bottom = true;
+            break;
+        }
+    }
+    stack(out, bytes.get(..size)?, start, legacy, unique, "mpls");
+    let rest = bytes.get(size..)?;
+    out.push(b',');
+    if bottom && !rest.is_empty() {
+        if rest.first()? >> 4 != 15 {
+            return None;
+        }
+        span(out, "data", rest, start + size, legacy);
+    } else if rest.len().checked_add(missing)? < (if bottom { 1 } else { 4 }) {
+        span(out, "_ws.malformed", &[], start, legacy);
+    } else {
+        short_marker(out, legacy);
     }
     Some(())
 }
@@ -448,6 +488,9 @@ pub(crate) fn layers(
     };
     let length = |name| f.get(name)?.parse::<usize>().ok();
     let (protocol, size) = match kind {
+        0x8847 | 0x8848 if fr.linktype == 1 => {
+            return mpls(out, payload, offset, missing, legacy, unique_keys);
+        }
         0x0806 if wire.checked_sub(ip_start)? == 28 => {
             return arp_span(out, f, payload, offset, missing, legacy);
         }
