@@ -146,6 +146,22 @@
       page scroll inside the table.</p>
     <p id="columns-note">Open a capture to change the columns.</p>
     <div id="columns-tools">
+      <fieldset id="layouts">
+        <legend>Named layouts</legend>
+        <label>Row density <select id="density"><option value="20">Compact</option><option value="30">Comfortable</option></select></label>
+        <button id="layout-reset">Reset view</button>
+        <div class="bar">
+          <label>Name <input id="layout-name" maxlength="50" size="15" autocomplete="off"></label>
+          <button id="layout-save">Save new</button>
+        </div>
+        <div class="bar">
+          <select id="layout-list" aria-label="Saved layouts"></select>
+          <button id="layout-load">Load</button>
+          <button id="layout-delete">Delete</button>
+        </div>
+        <small>Local to this browser. Saves columns, widths, time format, density and inspector position. Filters are excluded.</small>
+        <div role="status" id="layout-status"></div>
+      </fieldset>
       <div class="bar">
         <label>Layout <select id="preset"><option value="summary">Summary</option><option value="all">All fields</option><option value="custom">Custom</option></select></label>
         <label>Time format <select id="time-format"></select></label>

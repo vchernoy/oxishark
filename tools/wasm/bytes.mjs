@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { checkLayouts } from "./layouts.mjs";
 import { serve } from "./serve.mjs";
 
 const { chromium, webkit } = createRequire(import.meta.url)("playwright");
@@ -129,3 +130,5 @@ try {
     } finally { await browser.close(); }
   }
 } finally { server.close(); }
+
+await checkLayouts();

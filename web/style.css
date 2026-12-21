@@ -35,9 +35,9 @@ main { padding: 8px 16px; flex: 1 1 auto; min-height: 240px; display: flex; }
 .grip { position: absolute; right: 0; top: 0; bottom: 0; width: 6px; cursor: col-resize; touch-action: none; }
 .grip:hover { background: #9ca3af; }
 #viewport { flex: 1; overflow: auto; position: relative; min-height: 0; }
-#spacer { position: relative; }
+#spacer { position: relative; overflow: clip; }
 #rows { position: absolute; left: 0; }
-.r { display: flex; height: 20px; line-height: 20px; border-bottom: 1px solid #eee; box-sizing: border-box; white-space: nowrap; }
+.r { display: flex; height: var(--row-height, 20px); line-height: var(--row-height, 20px); border-bottom: 1px solid #eee; box-sizing: border-box; white-space: nowrap; }
 .r.odd { --stripe: #fafafa; background: var(--stripe); }
 .c { flex: none; box-sizing: border-box; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; }
 #headrow::before, .r::before {
@@ -438,3 +438,7 @@ main { flex-direction:column; }
 #field-actions { max-width:min(90vw, 32rem); box-sizing:border-box; background:var(--page); color:inherit; border:1px solid var(--edge); }
 #field-actions pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:20vh; overflow:auto; }
 #field-actions::backdrop { background:#0007; }
+
+#layouts { min-width:0; margin:6px 0; border:1px solid var(--edge); }
+#layouts select, #layouts input { max-width:100%; box-sizing:border-box; }
+#layout-status { overflow-wrap:anywhere; }

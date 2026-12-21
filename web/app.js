@@ -8,6 +8,7 @@ import { headings, sizes, summary } from "./summary.mjs";
 import { classify } from "./legend.mjs";
 import { setupLegend } from "./legend-ui.mjs";
 import { setupRules } from "./rules-ui.mjs";
+import { setupLayouts } from "./layouts.mjs";
 import { setupColumns } from "./columns-ui.mjs";
 import { TIME_FIELD, TIME_FORMATS } from "./columns.mjs";
 import workerSource from "./pkg/worker.txt";
@@ -19,7 +20,7 @@ const samples = { "small.pcap": small, "varied.pcap": varied, "bad.pcap": bad };
 // A blob worker inherits the document CSP, including connect-src 'none'.
 // The URL is shared by successive workers and released when the page unloads.
 const workerURL = URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }));
-const ROW_H = 20; // px, must match .r in style.css
+let rowHeight = 20;
 const OVERSCAN = 10; // rows drawn above and below the visible window
 const MAX_SPACER = 10_000_000; // px; browsers cap element height (about 33M), stay far below
 const CACHE_MAX = 4000; // rows kept on the page; the worker has all of them
@@ -189,16 +190,20 @@ function startResize(ev, col) {
 function geometry() {
   const vp = $("viewport");
   const vh = vp.clientHeight;
-  const visible = Math.ceil(vh / ROW_H) + 1;
+  const visible = Math.ceil(vh / rowHeight) + 1;
   const count = rowCount();
-  const scaled = count * ROW_H > MAX_SPACER;
-  const spacerH = scaled ? MAX_SPACER : count * ROW_H;
+  const scaled = count * rowHeight > MAX_SPACER;
+  const spacerH = scaled ? MAX_SPACER : count * rowHeight;
   const st = vp.scrollTop;
   const first = clamp(
-    scaled ? Math.round((st / Math.max(1, spacerH - vh)) * (count - visible + 1)) : Math.floor(st / ROW_H),
+    scaled ? Math.round((st / Math.max(1, spacerH - vh)) * (count - visible + 1)) : Math.floor(st / rowHeight),
     0, Math.max(0, count - 1),
   );
-  return { count, spacerH, first, visible, top: scaled ? st : first * ROW_H };
+  // At the end of a scaled list align the last row with the bottom edge.
+  // Otherwise the partial first row adds height to the spacer on every redraw.
+  const atEnd = scaled && first + visible - 1 >= count;
+  const top = atEnd ? spacerH - (count - first) * rowHeight : scaled ? st : first * rowHeight;
+  return { count, spacerH, first, visible, top };
 }
 
 let lastKey = "";
@@ -228,7 +233,7 @@ function draw() {
   lastKey = key;
 
   const rows = $("rows");
-  rows.style.top = `${g.top - (g.first - from) * ROW_H}px`;
+  rows.style.top = `${g.top - (g.first - from) * rowHeight}px`;
   const frag = document.createDocumentFragment();
   for (let i = from; i < to; i++) {
     const cells = cache.get(frameAt(i));
@@ -320,12 +325,12 @@ function revealSelected() {
   const index = selected;
   const viewport = $("viewport");
   const g = geometry();
-  const available = Math.max(1, Math.floor(viewport.clientHeight / ROW_H));
+  const available = Math.max(1, Math.floor(viewport.clientHeight / rowHeight));
   if (index < g.first || index >= g.first + available) {
     const first = Math.max(0, index - Math.floor(available / 2));
     viewport.scrollTop = g.spacerH === MAX_SPACER
       ? first * (g.spacerH - viewport.clientHeight) / Math.max(1, g.count - g.visible + 1)
-      : first * ROW_H;
+      : first * rowHeight;
   }
 }
 
@@ -894,6 +899,30 @@ const columnsUi = setupColumns({
     completion.reset(fieldEntries, names);
     cache.clear();
     inflight.clear();
+    lastKey = "";
+    scheduleDraw();
+  },
+});
+
+setupLayouts({
+  $, storage, columnsUi,
+  sizes: () => displayed.map((name, i) => [name, widths[i]]),
+  resizeInspector,
+  applyWidths(entries) {
+    widthOf.clear();
+    for (const [name, size] of entries) widthOf.set(name, size);
+    setColumns(columns, visible, timeMode);
+  },
+  density(height) {
+    const first = geometry().first;
+    rowHeight = height;
+    $("grid").style.setProperty("--row-height", height + "px");
+    const g = geometry();
+    $("spacer").style.height = g.spacerH + "px";
+    const vp = $("viewport");
+    vp.scrollTop = g.count * height > MAX_SPACER
+      ? first * (g.spacerH - vp.clientHeight) / Math.max(1, g.count - g.visible + 1)
+      : first * height;
     lastKey = "";
     scheduleDraw();
   },

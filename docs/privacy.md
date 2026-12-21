@@ -65,3 +65,5 @@ the next visit. See the [verification instructions](wasm.md#verify-local-process
 and [privacy tracking issue](https://github.com/vchernoy/oxishark/issues/62).
 
 Choosing Light or Dark saves only that preference in local storage (`oxishark.theme`). System removes it. Copy value writes the selected field to the system clipboard only on request.
+
+Named layouts (`oxishark.layouts.v1`) include the name you enter, field names, widths, time format, row density and inspector settings. Choose names that do not disclose sensitive information. The browser stores them separately from captures. Delete a layout under View → Columns. When local storage is blocked, changes last only in the current tab.
