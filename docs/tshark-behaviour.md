@@ -1888,6 +1888,19 @@ A trailing LF adds no last empty line. CR before LF remains part of
 the preceding line. Fields output escapes tab, LF and CR. Starting with
 4.4.19 in this matrix it also doubles literal backslashes.
 
+### Packet flags in pcapng (#55)
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, Enhanced and obsolete
+Packet Blocks expose the first four-byte flags option (code 2).
+`-T fields -e frame.packet_flags -e frame.packet_flags_direction` shows
+both the full word and its low two bits padded to eight hex digits.
+The next three, four and seven bits give reception type, FCS length and
+reserved bits respectively. The high byte carries eight error flags.
+In selected output 4.0 uses 0 and 1 for these flags, later versions use
+False and True. A missing option leaves all thirteen columns empty.
+See `flag_columns` in `tools/oracle/record_fields.py` for both byte
+orders, repeated options, individual bit patterns and absent values.
+
 ### Queue, packet ID and drop count (#55)
 
 Use `-Tfields -eframe.interface_queue -eframe.packet_id -eframe.drop_count`

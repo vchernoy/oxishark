@@ -111,6 +111,10 @@ For pcapng packet metadata, use `-T fields -e frame.interface_queue`
 `-e frame.packet_id -e frame.drop_count`. The CLI shows zero when
 recorded and leaves missing values blank. In older Packet Blocks the
 drop count comes from the header if no option supplies it.
+Use `-e frame.packet_flags -e frame.packet_flags_direction` for the raw
+flags and direction. Additional `frame.packet_flags_*` columns cover
+reception type, FCS length, reserved bits and eight link errors. These
+packet option columns are available for selection only.
 
 Use `-T fields -e frame.comment` or `-T json -e frame.comment`
 to read UTF-8 comments in pcapng Enhanced Packet Blocks and Packet

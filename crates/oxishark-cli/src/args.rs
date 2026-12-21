@@ -559,7 +559,7 @@ fn follow_udp(opts: &mut Options, rest: &str) -> Result<(), CliError> {
 }
 
 pub(crate) use oxishark_filter::registry::PROTOCOLS as OUTPUT_PROTOCOLS;
-pub(crate) const PACKET_COLUMNS: [&str; 3] = oxishark_core::capture::RecordInfo::PACKET_COLUMNS;
+pub(crate) const PACKET_COLUMNS: &[&str] = &oxishark_core::capture::RecordInfo::PACKET_COLUMNS;
 pub(crate) const COMMENT: &str = "frame.comment";
 pub(crate) const IF_DESCRIPTION: &str = "frame.interface_description";
 pub(crate) const IF_NAME: &str = "frame.interface_name";

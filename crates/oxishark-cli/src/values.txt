@@ -366,6 +366,22 @@
 4.4,4.6|V|eth.type|0xfbac|Allied Telesis Resiliency Link
 *|V|eth.type|0xfff2|Cisco ACI ARP gleaning
 *|V|eth.type|0xf1c1|802.1CB Frame Replication and Elimination for Reliability
+*|V|frame.packet_flags_direction|0x0|Unknown
+*|V|frame.packet_flags_direction|0x1|Inbound
+*|V|frame.packet_flags_direction|0x2|Outbound
+*|V|frame.packet_flags_reception_type|0|Not specified
+*|V|frame.packet_flags_reception_type|1|Unicast
+*|V|frame.packet_flags_reception_type|2|Multicast
+*|V|frame.packet_flags_reception_type|3|Broadcast
+*|V|frame.packet_flags_reception_type|4|Promiscuous
+*|T|frame.packet_flags_crc_error|Set|Not set
+*|T|frame.packet_flags_packet_too_error|Set|Not set
+*|T|frame.packet_flags_packet_too_short_error|Set|Not set
+*|T|frame.packet_flags_wrong_inter_frame_gap_error|Set|Not set
+*|T|frame.packet_flags_unaligned_frame_error|Set|Not set
+*|T|frame.packet_flags_start_frame_delimiter_error|Set|Not set
+*|T|frame.packet_flags_preamble_error|Set|Not set
+*|T|frame.packet_flags_symbol_error|Set|Not set
 4.6|V|icmp.type|0|Echo (ping) reply
 4.6|V|icmp.type|1|Reserved
 4.6|V|icmp.type|2|Reserved
