@@ -856,7 +856,16 @@ oxishark imitates the chosen version.
   exit 0 up to 4.2.6, exit 3 from 4.4. A bad header checksum gives exit
   2 on 4.0.17 and 3 on later releases. The read-only CLI follows the
   pipe results for simple independent blocks. The decoder, summary and
-  capture writer keep strict errors. See #421 for partial stored blocks.
+  capture writer keep strict errors.
+- **Partial stored blocks (#421).** With the same DNS capture in a
+  stored block (descriptor `60 40 82`), drop the last nine bytes.
+  `-nr- -Tfields -eframe.number` prints frame 1 and exits 2 through
+  4.4, 14 on 4.6. At exactly 111 payload bytes, the end of packet 1,
+  4.0 and 4.2 exit 0. One more byte restores the error. At 24 bytes
+  the same distinction holds without rows. With only 4 to 23 bytes of
+  pcap header, 4.0.17 exits 2 and the others exit 3. The read-only CLI
+  recovers the first independent stored block with this exact descriptor,
+  bounded at 64 KiB. Checksummed and subsequent blocks remain strict.
 - **Known oxishark differences:** a field we cannot handle but tshark knows is an error for us too
   (not an empty column): a silently empty column would distort the comparison. Our error message
   texts are our own; the exit code and stdout match. Without `-T` (text output) it is still exit code 2, "not supported".
