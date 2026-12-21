@@ -864,6 +864,15 @@ displayed delta independently. Selecting frame 2 alone in dns_basic.pcap
 shows only the former. In 4.0.17 the epoch field has type 25 and follows
 offset_shift, and time_utc is absent. See tools/oracle/raw_json.py.
 
+For pcapng Enhanced Packet Blocks and obsolete Packet Blocks without
+packet options, `-T jsonraw -j frame` inserts `frame.section_number_raw`
+and `frame.interface_id_raw` before the encapsulation. Both use the
+same synthetic type 7 tuple as the frame number. The following
+`frame.interface_id_tree` contains only `"filtered": "frame.interface_id"`,
+even for a named interface. Checked with 4.0.17, 4.2.2, 4.2.6, 4.4.19 and
+4.6.10 using `tools/oracle/raw_json.py`, including opposite-endian sections,
+two timestamp resolutions and a filter skipping the first packet.
+
 For UDP DNS queries, `-T jsonraw -j frame` labels both the raw layer and
 its filtered placeholder according to the lowest registered DNS-family port.
 Port 53 selects dns, 5353 mdns and 5355 llmnr in either direction. Two
