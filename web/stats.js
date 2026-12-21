@@ -1,4 +1,4 @@
-// Statistics tabs of the page: Conversations, Endpoints and I/O (packets and bytes over time).
+// Statistics tabs of the page: Conversations, Endpoints, Protocols and I/O (packets and bytes over time).
 // The worker counts (the CLI's `-z conv,*`, `-z endpoints,*`, `-z io,stat`, see worker-stats.js); this
 // file draws the result: sortable tables, a click on a row sets the display filter, and an inline SVG
 // chart (no library, no external request, nothing inline that the CSP forbids).
@@ -63,6 +63,7 @@ export function setupStats({ $, send, select, filterText }) {
   interval.value = "1";
 
   const spec = () => {
+    if (tab === "protocols") return "io,phs";
     if (tab === "io") return `io,stat,${interval.value}`;
     return `${tab === "conversations" ? "conv" : "endpoints"},${type.value}`;
   };
@@ -164,6 +165,11 @@ export function setupStats({ $, send, select, filterText }) {
     body.dataset.key = shown.key ?? ""; // for tests: which pass the table on screen is for
     note.className = "";
     const time = `${ms.toFixed(0)} ms`;
+    if (data.kind === "phs") {
+      note.textContent = data.rows.length ? `Protocol hierarchy counted in ${time}` : "No matching protocols.";
+      drawHierarchy(data);
+      return;
+    }
     if (data.kind === "io") {
       note.textContent = `${data.intervals.toLocaleString("en-US")} intervals of ${data.interval} s over ${data.duration} s, counted in ${time}`;
       if (data.truncated) {
@@ -180,6 +186,24 @@ export function setupStats({ $, send, select, filterText }) {
       note.className = "err";
     }
     drawTable(data);
+  }
+
+  function drawHierarchy(data) {
+    const tbody = el("tbody");
+    const upto = Math.min(data.rows.length, limit);
+    for (const [depth, name, frames, bytes] of data.rows.slice(0, upto)) {
+      const label = "  ".repeat(Math.min(depth, 16)) + (depth > 16 ? "..." : "") + name;
+      tbody.append(el("tr", {},
+        el("th", { scope: "row", textContent: label, "aria-label": `${name}, level ${depth + 1}` }),
+        el("td", { className: "num", textContent: frames }),
+        el("td", { className: "num", textContent: bytes })));
+    }
+    const title = "Protocol hierarchy";
+    const table = el("table", { className: "stats hierarchy", id: "stats-table" },
+      el("caption", { textContent: "Parent counts include their children." }),
+      header(["Protocol", "Frames", "Bytes"], false), tbody);
+    body.append(el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": title }, table),
+      more(data.rows.length, upto, drawHierarchy.bind(null, data)) ?? "");
   }
 
   function order(data) {

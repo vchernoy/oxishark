@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cli, cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
+import { cli, cliHierarchy, cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
 import { serve } from "./serve.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
@@ -51,6 +51,9 @@ async function checkFile(page, file) {
         same(`${name} ${what},${type}${filter ? `,${filter}` : ""}`, got, cliTable(file, what, type, filter));
       }
     }
+    const protocols = await pageTable(page, "protocols", { filter });
+    assert.deepEqual(protocols, cliHierarchy(file, filter), `${name} io,phs ${filter}`);
+    console.log(`[${browserName}] ${name} io,phs ${filter}: ${protocols.length} rows equal`);
     for (const interval of INTERVALS) {
       const got = await pageTable(page, "io", { interval, filter });
       const want = cliIo(file, interval, filter);
@@ -102,18 +105,19 @@ async function checkPhone(browser, file) {
     await page.goto(base);
     await page.setInputFiles("#file", file);
     await page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
-    for (const [tab, type] of [["conversations", "tcp"], ["endpoints", "ip"], ["io", "ip"]]) {
+    for (const [tab, type] of [["conversations", "tcp"], ["endpoints", "ip"], ["protocols", "ip"], ["io", "ip"]]) {
       await pageTable(page, tab, { type, interval: "0.1", filter: "" });
       const m = await page.evaluate(() => {
         const doc = document.documentElement;
         const scroll = document.querySelector("#stats .scroll");
         const svg = document.querySelector("#stats-chart svg");
         const tabs = [...document.querySelectorAll("#tabs [role=tab]")].map((t) => t.getBoundingClientRect().right);
-        return { width: doc.clientWidth, content: doc.scrollWidth, tabs: Math.max(...tabs), scroll: scroll && scroll.scrollWidth > scroll.clientWidth, svg: svg && svg.getBoundingClientRect().right };
+        return { region: scroll?.getBoundingClientRect().right, width: doc.clientWidth, content: doc.scrollWidth, tabs: Math.max(...tabs), scroll: scroll && scroll.scrollWidth > scroll.clientWidth, svg: svg && svg.getBoundingClientRect().right };
       });
       assert.equal(m.content, m.width, `${tab}: the page scrolls sideways`);
       assert.ok(m.tabs <= m.width + 1, `${tab}: the tab strip is wider than the screen`);
       if (tab === "io") assert.ok(m.svg !== null && m.svg <= m.width, "the chart does not fit the screen");
+      else if (tab === "protocols") assert.ok(m.region <= m.width, "hierarchy region exceeds viewport");
       else assert.ok(m.scroll, `${tab}: the table should scroll inside its own container`);
     }
     console.log(`[${browserName}] phone layout: 390 px, tabs, tables scroll in their container, chart fits`);

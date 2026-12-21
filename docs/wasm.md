@@ -209,13 +209,20 @@ filter scan or another save is running.
   `oxishark table` reads the result back with the same number of frames.
 ## Statistics tabs (conversations, endpoints, I/O)
 
-Next to the packet table, the tabs **Conversations**, **Endpoints** and **I/O** show what
-`oxishark -z conv,<type>`, `-z endpoints,<type>` and `-z io,stat,<interval>` print. The display filter of
+Next to the packet table, the tabs **Conversations**, **Endpoints**, **Protocols** and **I/O** show what
+`oxishark -z conv,<type>`, `-z endpoints,<type>`, `-z io,phs` and `-z io,stat,<interval>` print. The display filter of
 the page applies to every tab, like `-z conv,tcp,<filter>`. The counting is the CLI's own code
-(`oxishark_core::stats::Table` and `oxishark_core::iostat::IoStat`), so the page and the CLI cannot diverge.
+(`stats::Table`, `hierarchy::Hierarchy` and `iostat::IoStat` in `oxishark_core`).
+
+**Protocols** shows each protocol under its parent, in order of first appearance.
+Counts include descendants. Bytes use the reported frame length. A protocol can appear
+under several parents. Each path has its own totals. A pass stops if more than 20,000
+rows would be needed. Narrow the display filter to reduce the tree. The summary can
+skip definite nonmatches. Matching packets still need their full protocol chain.
+The [CLI limitations](https://github.com/vchernoy/oxishark/issues/199) apply.
 
 - **Wasm API** (`Session`): `stats_begin(spec, filter)` (`spec` is `conv,tcp`, `endpoints,eth`,
-  `io,stat,1`, ...), then `stats_step(budget)` (memory mode) or `stats_skip(budget)`,
+  `io,phs`, `io,stat,1`, ...), then `stats_step(budget)` (memory mode) or `stats_skip(budget)`,
   `stats_plan(max_bytes, max_frames)` and
   `stats_step_bytes(bytes, base)` (spooled mode, bytes read back from OPFS like the filter scan),
   `stats_progress()`, `stats_result()` (JSON), `stats_cancel()`. A new filter, tab, type or interval
@@ -236,7 +243,7 @@ the page applies to every tab, like `-z conv,tcp,<filter>`. The counting is the 
   content security policy is unchanged); many intervals share a pixel column.
 - **Check**: `node tools/wasm/stats.mjs chromium|webkit` compares every cell of every table with the CLI
   on the examples and corpus files, with and without a filter, and checks the phone layout.
-- Not yet: the protocol hierarchy tab (`-z io,phs`, #199), follow TCP stream and expert info.
+- Follow TCP stream and expert info are still pending.
 
 ## Row-color legend (clickable chips)
 

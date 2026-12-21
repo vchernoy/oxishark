@@ -18,7 +18,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { patchWorker } from "./patch-worker.mjs";
 import { serve } from "./serve.mjs";
 import { checkMobile } from "./mobile.mjs";
-import { cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
+import { cliHierarchy, cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
 import { checkExports, download } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
 import { checkDetails } from "./details.mjs";
@@ -592,6 +592,9 @@ async function checkPrivateStats(page, file) {
     assert.ok(rows.length > 0, tab);
     assert.deepEqual(rows.map(words), cliTable(file, what, "ip", filter));
   }
+  const protocols = await pageTable(page, "protocols", { filter });
+  assert.ok(protocols.length > 0);
+  assert.deepEqual(protocols, cliHierarchy(file, filter));
   const rows = await pageTable(page, "io", { interval: "1", filter });
   const expected = cliIo(file, "1", filter);
   assert.deepEqual(rows.map(words), expected.map(([a, b, n, size]) => [a, "<>", b, n, size]));

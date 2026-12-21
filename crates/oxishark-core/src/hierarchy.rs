@@ -54,10 +54,32 @@ impl Hierarchy {
         self.filter.as_deref().filter(|f| !f.is_empty())
     }
 
+    /// Add one matching frame as seen by the protocol hierarchy tap.
+    pub fn add_frame(&mut self, fields: &crate::Fields, bytes: u32, compat: Compat) {
+        if fields.io_tap_skipped() {
+            return;
+        }
+        // 4.6 has no tcp.segments pseudo-protocol.
+        let chain = fields.chain().iter().copied().filter(|name| {
+            *name != "tcp.segments" || !matches!(compat, Compat::V46 | Compat::V46Early)
+        });
+        self.count(chain, u64::from(bytes));
+    }
+
+    /// Number of distinct paths, excluding the optional frame root.
+    #[must_use]
+    pub fn paths(&self) -> usize {
+        self.nodes.len().saturating_sub(1)
+    }
+
     /// Counts one frame of `bytes` bytes whose protocols are `chain`, outermost first.
     pub fn add(&mut self, chain: &[&'static str], bytes: u64) {
+        self.count(chain.iter().copied(), bytes);
+    }
+
+    fn count(&mut self, chain: impl Iterator<Item = &'static str>, bytes: u64) {
         let mut at = 0usize;
-        for &name in chain {
+        for name in chain {
             let found = self
                 .nodes
                 .get(at)
@@ -95,23 +117,35 @@ impl Hierarchy {
              Protocol Hierarchy Statistics\n",
         );
         let _ = write!(out, "Filter: {}\n\n", self.filter.as_deref().unwrap_or(""));
-        let frame = frame_line(self, compat, shows_frame);
-        if let Some((frames, bytes)) = frame {
-            line(&mut out, 0, "frame", frames, bytes);
-        }
-        self.lines(0, usize::from(frame.is_some()), &mut out);
+        self.visit(compat, shows_frame, |level, name, frames, bytes| {
+            line(&mut out, level, name, frames, bytes);
+        });
         out.push_str("===================================================================\n");
         out
     }
 
-    fn lines(&self, at: usize, level: usize, out: &mut String) {
+    /// Visit rows in display order, with depth, protocol, frames and reported bytes.
+    pub fn visit(
+        &self,
+        compat: Compat,
+        shows_frame: bool,
+        mut emit: impl FnMut(usize, &str, u64, u64),
+    ) {
+        let frame = frame_line(self, compat, shows_frame);
+        if let Some((frames, bytes)) = frame {
+            emit(0, "frame", frames, bytes);
+        }
+        self.lines(0, usize::from(frame.is_some()), &mut emit);
+    }
+
+    fn lines(&self, at: usize, level: usize, emit: &mut impl FnMut(usize, &str, u64, u64)) {
         let Some(node) = self.nodes.get(at) else {
             return;
         };
         for &c in &node.children {
             if let Some(child) = self.nodes.get(c) {
-                line(out, level, child.name, child.frames, child.bytes);
-                self.lines(c, level + 1, out);
+                emit(level, child.name, child.frames, child.bytes);
+                self.lines(c, level + 1, emit);
             }
         }
     }
