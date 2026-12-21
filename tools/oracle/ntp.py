@@ -29,6 +29,20 @@ def hierarchy(env):
                     data.extend(record_bytes)
                     number += 1
                     args.extend(["-z", f"io,phs,frame.number=={number}"])
+    # Inspect trailing bytes after complete headers. A control request
+    # with a nonzero count need not read the same padding as an empty one.
+    for mode, size, count in ((3, 48, 0), (6, 12, 0), (6, 12, 1), (6, 12, 5), (7, 4, 0)):
+        header = bytes([32 + mode]) + bytes(size - 2) + bytes([count])
+        for length in (1, 3, 4, 5, 20, 24, 25, 28, 32, 52):
+            tail = (
+                (struct.pack(">HH", 0x1234, 16) + bytes(length))[:length]
+                if mode == 3
+                else bytes(length)
+            )
+            for cut in sorted({0, min(4, length), min(5, length), length - 1, length}):
+                data.extend(packet(True, 123, 42000, header + tail, size + cut))
+                number += 1
+                args.extend(["-z", f"io,phs,frame.number=={number}"])
     want = subprocess.check_output(["tshark", *args], input=data, env=env)
     got = subprocess.check_output([CLI, *args], input=data, env=env)
     if want != got or want.count(b"Filter:") != number:
