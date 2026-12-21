@@ -653,9 +653,9 @@ def fieldless_headers():
     env = our_env()
     for path, number, proto in cases:
         expr = f"frame.number == {number} and {proto}"
-        args = ["-nr", path, *TSHARK_OPTS_STAGE0, "-Y", expr, "-Tfields", "-eframe.number"]
+        args = ["-nr-", *TSHARK_OPTS_STAGE0, "-Y", expr, "-Tfields", "-eframe.number"]
         for cmd in (["tshark"], [OURS], [OURS, "--reference"]):
-            result = subprocess.check_output([*cmd, *args], env=env)
+            result = subprocess.check_output([*cmd, *args], input=path.read_bytes(), env=env)
             if result.split() != [str(number).encode()]:
                 sys.exit(f"fieldless header: {cmd} {path.name} {expr}: {result!r}")
     print(f"Fieldless headers: {len(cases)} exact selections with both evaluators")
