@@ -367,6 +367,7 @@ fn run(o: &Options) -> ExitCode {
     stream(o, path, reader, display_filter.as_ref())
 }
 
+#[allow(clippy::too_many_lines)]
 fn stream(
     o: &Options,
     path: &str,
@@ -475,7 +476,14 @@ fn stream(
         Sink::Ok => {}
     }
     let mentions_frame = mentions_frame(o);
-    finish(&mut out, format, printed, &tables, (compat, mentions_frame), reader.warning())
+    finish(
+        &mut out,
+        format,
+        printed,
+        &tables,
+        (compat, mentions_frame),
+        reader.warning(),
+    )
 }
 
 fn finish(

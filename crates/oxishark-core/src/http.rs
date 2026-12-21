@@ -281,7 +281,10 @@ fn headers(
             }
             length = parsed; // a bad value cancels an earlier good one
         } else if name.eq_ignore_ascii_case(b"content-type") {
-            f.7.ctype = if value.len() >= 5 && value[..5].eq_ignore_ascii_case(b"text/") {
+            f.7.ctype = if value
+                .get(..5)
+                .is_some_and(|v| v.eq_ignore_ascii_case(b"text/"))
+            {
                 1
             } else {
                 2

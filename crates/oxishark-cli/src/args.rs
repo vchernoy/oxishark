@@ -838,9 +838,15 @@ mod tests {
         assert!(
             matches!(&o.stats[1], StatArg::Table(t) if t.filter.as_deref() == Some("udp.port==53"))
         );
+        // io,phs takes everything after the first comma as its filter.
+        let o = run(&["-r", "x", "-q", "-z", "io,phs", "-z", "io,phs,a,b"]);
+        assert!(matches!(&o.stats[0], StatArg::Phs(None)));
+        assert!(matches!(&o.stats[1], StatArg::Phs(Some(f)) if f == "a,b"));
         // Valid in tshark but not implemented here: "not supported yet", never a panic.
         assert_eq!(
-            p(&["-r", "x", "-q", "-z", "io,phs"]).err().map(|e| e.code),
+            p(&["-r", "x", "-q", "-z", "io,graph"])
+                .err()
+                .map(|e| e.code),
             Some(2)
         );
     }

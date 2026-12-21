@@ -575,7 +575,10 @@ impl Annotation {
         }
         // Right after the TCP fields: where the dissector said they end.
         let at = f.segment().map_or(f.0.len(), |s| s.at).min(f.0.len());
-        let chain_at = f.segment().map_or(f.11.len(), |s| s.chain_at).min(f.11.len());
+        let chain_at = f
+            .segment()
+            .map_or(f.11.len(), |s| s.chain_at)
+            .min(f.11.len());
         if self.bound_chain && !self.drop_chain {
             f.11.truncate(chain_at);
             f.11.push("http");
@@ -1013,9 +1016,9 @@ impl Conv {
             self.http_bound |= seg.http_candidate;
             ann.bound_chain = !o.touched
                 && !found_in_bound
-                && payload
-                    .first()
-                    .is_some_and(|b| (0x20..0x7f).contains(b) || matches!(b, b'\r' | b'\n' | b'\t'))
+                && payload.first().is_some_and(|b| {
+                    (0x20..0x7f).contains(b) || matches!(b, b'\r' | b'\n' | b'\t')
+                })
                 && !seg.http_candidate
                 && self.http_bound;
             if o.touched || found_in_bound {
@@ -1070,7 +1073,7 @@ impl Conv {
             let skip = st.need;
             st.need = crate::dns::dissect_tcp(payload, skip, seg.mdns, &mut scratch);
             if skip > 0 {
-                note.chain = scratch.11.clone();
+                note.chain.clone_from(&scratch.11);
                 note.dns = Some(scratch.0);
                 ann.reasm = Some(Box::new(note));
             }
@@ -1117,7 +1120,7 @@ impl Conv {
             st.buf = data.split_off(tail);
             st.frames = vec![frame];
         }
-        note.chain = scratch.11.clone();
+        note.chain.clone_from(&scratch.11);
         if length.is_some() {
             note.chain.push("tcp.segments");
         }

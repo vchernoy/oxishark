@@ -888,9 +888,7 @@ fn ppp(data: &[u8], rem: usize, f: &mut Fields) {
 /// Linux cooked capture. tshark reads packet type and hardware type before
 /// emitting either. SLL2 also reads the protocol and interface index up front.
 fn cooked(data: &[u8], rem: usize, v2: bool, f: &mut Fields) {
-    if !f.layer("sll", (data.len(), rem), 4, if v2 { 20 } else { 16 }) {
-        return;
-    }
+    let _ = f.layer("sll", (data.len(), rem), 4, if v2 { 20 } else { 16 });
     let (addr, len, protocol) = if v2 {
         let (Some(kind), Some(index), Some(hardware), Some(packet)) =
             (be16(data, 0), be32(data, 4), be16(data, 8), byte(data, 10))
@@ -1296,15 +1294,14 @@ fn ipv4_taps(d: &[u8], rem: usize, hl: usize, quoted: bool, total: Option<u16>, 
     });
 }
 
+#[allow(clippy::too_many_lines)]
 fn ipv4_layer<'a>(
     d: &'a [u8],
     rem: usize,
     quoted: bool,
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
-    if !quoted && !f.layer("ip", (d.len(), rem), 1, 20) {
-        return None;
-    }
+    let mut cut = !quoted && !f.layer("ip", (d.len(), rem), 1, 20);
     let b0 = byte(d, 0)?;
     f.set("ip.version", b0 >> 4);
     if b0 >> 4 == 6 && !quoted {
@@ -1316,9 +1313,9 @@ fn ipv4_layer<'a>(
     }
     let hl = ((b0 & 0x0f) as usize) * 4;
     f.set("ip.hdr_len", hl);
-    if !quoted && hl > 20 && !f.check((d.len(), rem), hl) {
-        return None;
-    }
+    // A header cut inside its options still shows what is there (and feeds the taps), but
+    // nothing above it.
+    cut |= !cut && !quoted && hl > 20 && !f.check((d.len(), rem), hl);
     if hl < 20 {
         return None; // "Bogus IP header length": tshark stops here
     }
@@ -1373,6 +1370,9 @@ fn ipv4_layer<'a>(
         return None; // an exception in the options: nothing above IP is dissected
     }
     ipv4_taps(d, rem, hl, quoted, total, f);
+    if cut {
+        return None;
+    }
     if frag != Some(0) {
         // Non-first fragment: no upper layer without reassembly, the rest is plain data.
         if !quoted {
@@ -2082,12 +2082,13 @@ fn mark_end(f: &mut Fields) {
 fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mut Fields) {
     if quote == Quote::No {
         let rep = reported.unwrap_or(d.len());
-        if !f.layer("tcp", (d.len(), rep), 4, 20) {
-            return;
-        }
-        if let Some(hl) = byte(d, 12).map(|b| usize::from(b >> 4) * 4).filter(|h| *h >= 20) {
-            if !f.check((d.len(), rep), hl) {
-                return;
+        // A cut header still shows the fields it has; the exception is already in the chain.
+        if f.layer("tcp", (d.len(), rep), 4, 20) {
+            if let Some(hl) = byte(d, 12)
+                .map(|b| usize::from(b >> 4) * 4)
+                .filter(|h| *h >= 20)
+            {
+                let _ = f.check((d.len(), rep), hl);
             }
         }
     }
@@ -2236,7 +2237,9 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
             crate::http::Owner::Other | crate::http::Owner::Alljoyn | crate::http::Owner::Http2
         ) && !payload.is_empty()
         {
-            let rep = reported.and_then(|r| r.checked_sub(hl)).unwrap_or(payload.len());
+            let rep = reported
+                .and_then(|r| r.checked_sub(hl))
+                .unwrap_or(payload.len());
             match owner {
                 crate::http::Owner::Http2 => f.proto("http2"),
                 crate::http::Owner::Alljoyn => f.proto("ardp"),

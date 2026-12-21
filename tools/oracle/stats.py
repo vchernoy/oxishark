@@ -65,6 +65,18 @@ CASES = [
     ["-z", "io,stat,0.5", "-z", "io,stat,0,tcp"],
 ]
 
+# Protocol hierarchy statistics. The chain of every frame has to match tshark's, so these are
+# counted apart from the tables above: the mismatches left (each with an issue, listed in
+# docs/tshark-behaviour.md) are kept out of the 100% of CASES, and PHS_MIN is what is reached per
+# corpus, as the percentage of matching lines (never lowered, only raised as the issues are fixed).
+PHS_CASES = [
+    ["-z", "io,phs"],
+    ["-z", "io,phs,tcp"],
+    ["-z", "io,phs,ip.addr == 10.0.0.1 || ipv6"],
+    ["-Y", "udp", "-z", "io,phs"],
+]
+PHS_MIN = {}  # filled in below
+
 
 def run(cmd, data):
     r = subprocess.run(
@@ -97,6 +109,8 @@ def main(subdir, minimum):
         glob.glob(f"{ROOT}/corpus/{subdir}/*.pcap") + glob.glob(f"{ROOT}/corpus/{subdir}/*.pcapng")
     )
     jobs = [(f, a) for f in files for a in CASES]
+    n_plain = len(jobs)
+    jobs += [(f, a) for f in files for a in PHS_CASES]
     # The 4.0 reference package does not provide the packet length statistics tap.
     if not ver.startswith("4.0."):
         jobs.extend((f, ["-z", "plen,tree"]) for f in files)
@@ -115,6 +129,9 @@ def main(subdir, minimum):
         results = list(ex.map(work, enumerate(jobs)))
     same = lines = lines_total = 0
     failures = []
+    phs = [r for r in results if r[1] in PHS_CASES]
+    results = [r for r in results if r[1] not in PHS_CASES]
+    del n_plain
     for name, args, (erc, eout), (grc, gout) in results:
         s, t = line_score(eout, gout)
         lines += s
@@ -132,8 +149,17 @@ def main(subdir, minimum):
     )
     for name, args, rc, e, g in failures[: int(os.environ.get("STATS_FAILS", "30"))]:
         print(f"   {name}: {' '.join(args)[:90]} {rc}\n    {first_diff(e, g)}")
+    phs_same = sum(1 for _, _, e, g in phs if e == g)
+    pl = [line_score(e[1], g[1]) for _, _, e, g in phs]
+    phs_pct = 100 * sum(x for x, _ in pl) / max(sum(y for _, y in pl), 1)
+    print(f"io,phs: identical tables {phs_same}/{len(phs)}, matching lines {phs_pct:.2f}%")
+    for name, args, e, g in [r for r in phs if r[2] != r[3]][:5]:
+        print(f"   {name}: {' '.join(args)[:90]}\n    {first_diff(e[1], g[1])}")
     if pct < minimum:
         sys.exit(f"FAIL: stats/{subdir} {pct:.2f}% < threshold {minimum}%")
+    phs_min = PHS_MIN.get(subdir, 100.0)
+    if phs_pct < phs_min:
+        sys.exit(f"FAIL: stats/{subdir} io,phs {phs_pct:.2f}% < threshold {phs_min}%")
 
 
 if __name__ == "__main__":

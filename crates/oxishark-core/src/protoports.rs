@@ -522,7 +522,12 @@ fn bit(compat: Compat) -> u8 {
 }
 
 /// The protocol a port selects, as destination (`dst`) or source port.
-pub(crate) fn name(table: &'static [(u16, u8, u8, &'static str)], port: u16, dst: bool, compat: Compat) -> Option<&'static str> {
+pub(crate) fn name(
+    table: &'static [(u16, u8, u8, &'static str)],
+    port: u16,
+    dst: bool,
+    compat: Compat,
+) -> Option<&'static str> {
     let start = table.partition_point(|e| e.0 < port);
     table
         .get(start..)?
