@@ -251,6 +251,8 @@ pub type DnsPorts = UdpPorts;
 /// Applications supported by UDP Decode As rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UdpProtocol {
+    /// Treat the payload as uninterpreted bytes.
+    Data,
     /// Ordinary unicast DNS.
     Dns,
     /// Network Time Protocol.
@@ -1775,6 +1777,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
             .lookup(src.min(dst))
             .or_else(|| binding.ports.lookup(src.max(dst)))
         {
+            Some(UdpProtocol::Data) => return,
             Some(UdpProtocol::Dns) => {
                 binding.matched = true;
                 return crate::dns::dissect(payload, false, f);

@@ -27,5 +27,12 @@ complete -c oxishark -l completions -x -a 'bash zsh fish'
 complete -c oxishark -f -s c -s n -s q -s Q -s l -s o -s h -s v -l help -l version -l reference -l index-offset
 complete -c oxishark -s u -x -a 's hms'
 complete -c oxishark -s t -x -a 'e r d dd u ud udoy'
-complete -c oxishark -s d -x
 complete -c oxishark -l temp-dir -x -a '(__fish_complete_directories)'
+complete -c oxishark -s d -x -a '(oxishark --complete-decode-as (commandline -ct))'
+function __oxishark_glossary
+    set -l text (commandline -ct)
+    if string match -q 'fields,*' -- "$text"
+        oxishark -G "$text" 2>/dev/null | string replace -r '^' 'fields,'
+    end
+end
+complete -c oxishark -s G -x -a '(__oxishark_glossary)'
