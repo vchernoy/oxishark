@@ -1,7 +1,7 @@
 // The columns menu (issue #225; the model is in columns.mjs): search the supported fields, add, remove and
 // reorder columns, pick the time format. The worker applies the choice to the rows (`layout` message) and
 // answers with the names of a row's cells; the preference is saved only after it accepted it.
-import { COMPACT, MAX_COLUMNS, TIME_FORMATS, load, save, search } from "./columns.mjs";
+import { COMPACT, MAX_COLUMNS, TIME_FORMATS, load, save, sanitize, search } from "./columns.mjs";
 
 /**
  * `host`: {$, storage, send(message), changed({names, visible, time})}: `changed` is called when the worker has
@@ -10,6 +10,15 @@ import { COMPACT, MAX_COLUMNS, TIME_FORMATS, load, save, search } from "./column
 export function setupColumns(host) {
   const { $ } = host;
   let prefs = load(host.storage);
+  // Keep the last custom list independent of the live preset, including pre-preset preferences.
+  const key = "oxishark.preset";
+  let saved = prefs.columns ? prefs : null;
+  let preset = saved ? "custom" : prefs.time !== "raw" ? "all" : "summary";
+  try {
+    const last = sanitize(JSON.parse(host.storage.getItem("oxishark.custom")));
+    if (!saved && last.columns) saved = last;
+    if (!prefs.columns && host.storage.getItem(key) === "all") preset = "all";
+  } catch { /* session only */ }
   let available = [];
   let connected = false;
   let seq = 0;
@@ -39,7 +48,11 @@ export function setupColumns(host) {
 
   function render() {
     const custom = prefs.columns !== null;
-    $("columns-count").textContent = custom ? String(prefs.columns.length) : "all";
+    $("columns-count").textContent = custom ? String(prefs.columns.length) : preset;
+    $("preset").value = preset;
+    $("columns-default").textContent = preset === "summary"
+      ? "Summary shows relative time. CSV and JSON export all fields with epoch time. Changing the time format opens All fields."
+      : "Every field is a column. Adding one starts from the short list.";
     $("time-format").value = prefs.time;
     $("columns-note").hidden = connected;
     const list = $("column-list");
@@ -114,14 +127,24 @@ export function setupColumns(host) {
   };
   const remove = (k) => set({ ...prefs, columns: prefs.columns.filter((_, i) => i !== k) }, `Removed ${prefs.columns[k]}`);
 
+  $("preset").addEventListener("change", () => {
+    const view = $("preset").value;
+    if (view === "custom") set(saved ?? { columns: COMPACT.filter(n => available.includes(n)), time: "raw" }, "Custom columns");
+    else set({ columns: null, time: "raw", summary: view === "summary" }, "View changed");
+  });
   $("column-search").addEventListener("input", showResults);
   $("time-format").addEventListener("change", () => set({ ...prefs, time: $("time-format").value }, "Time format changed"));
   $("columns-compact").addEventListener("click", () => set({ ...prefs, columns: COMPACT.filter((n) => available.includes(n)) }, "Short list of columns"));
-  $("columns-reset").addEventListener("click", () => set({ columns: null, time: "raw" }, "Every field, epoch time"));
+  $("columns-reset").addEventListener("click", async () => {
+    if (await set({ columns: null, time: "raw" }, "Every field, epoch time")) return;
+    saved = null;
+    try { host.storage.removeItem("oxishark.custom"); } catch { /* session only */ }
+  });
   render();
 
   return {
     /** The saved choice, as it will be sent when a capture is opened. */
+    summary: () => preset === "summary",
     prefs: () => ({ ...prefs }),
     /** Whether `name` is a column now. */
     has: (name) => prefs.columns === null || prefs.columns.includes(name),
@@ -159,7 +182,13 @@ export function setupColumns(host) {
       pending = null;
       if (!m.result.ok) return resolve(m.result.message);
       if (!m.timeOk) return resolve("the time format is not supported");
-      prefs = next;
+      preset = next.columns ? "custom" : next.summary ? "summary" : "all";
+      prefs = { columns: next.columns, time: next.time };
+      if (prefs.columns) saved = prefs;
+      try {
+        host.storage.setItem(key, preset);
+        if (saved) host.storage.setItem("oxishark.custom", JSON.stringify(saved));
+      } catch { /* session only */ }
       save(host.storage, prefs);
       host.changed({ names: m.result.columns, visible: m.result.visible, time: prefs.time });
       resolve(null);

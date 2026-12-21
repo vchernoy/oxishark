@@ -18,7 +18,7 @@ import { checkMobile } from "./mobile.mjs";
 import { checkSave } from "./save.mjs";
 import { checkContrast, checkLegend } from "./legend.mjs";
 import { checkScheme } from "./scheme.mjs";
-import { checkColumns } from "./columns.mjs";
+import { checkColumns, checkSummary } from "./columns.mjs";
 import { checkRules } from "./rules.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
@@ -67,6 +67,7 @@ async function sameTable(page, tag) {
 
 async function newTab(ctx, base) {
   const page = await ctx.newPage();
+  await page.addInitScript(() => localStorage.setItem("oxishark.preset", "all"));
   page.on("pageerror", (e) => fail("page error", String(e)));
   await page.goto(base);
   return page;
@@ -116,6 +117,7 @@ async function keepFlow(ctx, base, tag, expectMode) {
 /** With every kind of storage broken the page must say that the capture is not kept. */
 async function visibleFailure(ctx, base) {
   const page = await ctx.newPage();
+  await page.addInitScript(() => localStorage.setItem("oxishark.preset", "all"));
   page.on("pageerror", (e) => fail("page error", String(e)));
   // The worker is a blob: URL made by the page; prefix its source (see patch-worker.mjs).
   const patch = "IDBFactory.prototype.open = () => { throw new DOMException('disk is full', 'QuotaExceededError'); };\n" +
@@ -161,6 +163,7 @@ const base = `http://127.0.0.1:${server.address().port}/`;
 const browser = await webkit.launch();
 const profile = mkdtempSync(join(tmpdir(), "oxishark-webkit-"));
 try {
+  await checkSummary(browser, base);
   await checkMobile(browser, base);
   const probe = await browser.newContext(); // does this WebKit give an ephemeral context OPFS at all?
   const pp = await probe.newPage();

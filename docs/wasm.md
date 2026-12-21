@@ -318,12 +318,16 @@ on/off, move up/down, delete) and lets you edit them. `tshark` itself has no suc
 
 ## Table columns and time format (#225)
 
-The table shows every field by default (what `oxishark table` prints) with the nine-digit epoch time. The **Table
-columns** section below the coloring rules changes that, for this browser only:
+Open **View → Columns** to switch layouts. **Summary** shows the frame number, time since the first captured
+frame (even after filtering), source, destination, protocol, wire length and a short description. Hover over a length
+to see captured bytes. A dash marks unavailable data. Summary exports the complete raw table with epoch time.
+
+**All fields** shows the columns of `oxishark table`. **Custom** recalls your last column selection, or starts
+with a short list. Choosing a different time format in Summary opens All fields.
 
 - **Columns.** Search the supported fields (the same names `-T fields -e <field>` takes, and the endpoint selectors such as
   `ip.addr`), **Add** them, move them up or down, remove them. **Short list** picks a set that suits a phone (frame
-  number, time, length, addresses and ports); **Reset to every field** restores the default. At most 32 columns. The
+  number, time, length, addresses and ports); **Reset to every field** clears the custom list and opens All fields. At most 32 columns. The
   details panel has a **+ column** button on every field line. The first field added from the default starts the short list.
 - **Time format.** The time column (`frame.time_epoch`) defaults to nine fractional digits. Choose
   `e` to use each packet's recorded precision or `r` for seconds since the first timestamp.
@@ -339,9 +343,9 @@ columns** section below the coloring rules changes that, for this browser only:
   and six otherwise. Reopen the original capture to recover precision missing from older copies.
 - **Cells** come from the Wasm module (`Session.set_columns`, `set_time_format`): the same fields as the table, so a
   column costs the dissection of the rows drawn, as before. Colors still use hidden extra fields (protocol, ports, flags,
-  lengths) so a short list does not change them. The JSON and CSV exports use the shown columns and the time format.
-- **Storage: local only.** The choice is kept in `localStorage` (key `oxishark.columns`: column names and time format),
-  never sent anywhere, not part of a stored capture, removed by Reset or by clearing site data. See [privacy](privacy.md).
+  lengths) so a short list does not change them. In Custom and All fields, JSON and CSV exports use the shown columns and time format.
+- **Storage: local only.** The preset, current columns and last custom list use `oxishark.preset`, `oxishark.columns` and
+  `oxishark.custom` in localStorage. Reset clears the list. Clearing site data also resets the preset. See [privacy](privacy.md).
 - **Phone layout:** the controls are at least 44 x 44 px and nothing overflows (`tools/wasm/mobile.mjs`).
 - **Checks** (`tools/wasm/columns.mjs`, run by `browser.mjs` in Chromium and by `webkit.mjs` in WebKit): the rows and the JSON
   and CSV exports equal `oxishark -T fields -e <fields>` cell by cell for the short list, added, moved and removed columns;

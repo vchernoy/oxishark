@@ -93,7 +93,7 @@ async function rowsAre(page, want, colors, what) {
 async function pick(page, file) {
   await page.setInputFiles("#file", file);
   await page.waitForFunction(() => /frames (parsed|restored)/.test(document.getElementById("status").textContent), null, { timeout: 30000 });
-  await page.evaluate(() => { document.getElementById("columns").open = true; });
+  await page.evaluate(() => { document.getElementById("view").open = true; document.getElementById("columns").open = true; });
 }
 
 /** Adds `name` through the search box and its "Add" button. */
@@ -225,6 +225,7 @@ export async function checkColumns(page, file, tag) {
   await rowsAre(page, cliCells(file, COMPACT).map((r, i) => r.map((c, j) => (j === t ? ud[i] : c))), colors, `[${tag}] after reload`);
 
   // The details panel adds a column.
+  await page.click("#view > summary");
   await page.click("#rows .r");
   await page.waitForSelector('#fields .addcol[aria-label="Add ip.ttl as a column"]');
   await page.click('#fields .addcol[aria-label="Add ip.ttl as a column"]');
@@ -252,4 +253,57 @@ export async function checkColumns(page, file, tag) {
   page.off("request", onRequest);
   assert.deepEqual(foreign, [], `[${tag}] requests left the page`);
   console.log(`[${tag}] columns: short list, search, add, reorder, remove, ${TIME_FORMATS.length} time formats, exports, reload, details action, limit ${MAX_COLUMNS} and reset as -T fields and -t`);
+}
+
+/** Fresh profile: the summary is a projection of the table, not a new export schema. */
+export async function checkSummary(browser, base) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  try {
+    await page.goto(base);
+    await page.click("#first-example");
+    await page.waitForSelector("#grid.summary .HTTP");
+    const row = page.locator("#rows .HTTP").first();
+    const request = ["4", "0.030000", "10.0.0.5", "93.184.216.34", "HTTP", "119", "GET /index.html"];
+    assert.deepEqual(await row.locator(".c").allTextContents(), request);
+    assert.match(await row.locator(".c").nth(5).getAttribute("title"), /Wire: 119 bytes, captured: 119/);
+    assert.ok(await page.$eval("#viewport", e => e.scrollWidth <= e.clientWidth));
+    await page.fill("#filter", 'http.request.method == "GET"');
+    await page.waitForFunction(() => document.querySelector("#displayed").textContent === "1 of 5 displayed");
+    assert.deepEqual(await row.locator(".c").allTextContents(), request);
+    const tableRows = table(join(root, "web/examples/small.pcap"));
+    const obj = Object.fromEntries(tableRows[0].map((name, i) => [name, tableRows[4][i]]));
+    assert.deepEqual(JSON.parse(await download(page, "json")), [obj]);
+    assert.equal(await download(page, "csv"), csvLine(tableRows[0]) + csvLine(tableRows[4]));
+    await page.click("#close");
+    await page.click('[data-example="varied.pcap"]');
+    await page.waitForSelector("#grid.summary .TCP");
+    assert.ok(await page.$eval("#viewport", e => e.clientHeight >= 15 * 20));
+    await page.$eval("#viewport", e => { e.scrollTop = 2000; });
+    // Scrolling renders placeholders before the worker supplies the new window.
+    await page.waitForFunction(() => document.querySelector('#rows [data-row="104"] .c')?.textContent === "105");
+    await page.click('#rows [data-row="104"] .c:first-child');
+    await page.waitForSelector('#rows .selected[data-row="104"]');
+    const position = () => page.$eval("#viewport", e => [e.scrollTop, document.querySelector(".r.selected")?.dataset.row]);
+    const before = await position();
+    assert.equal(before[1], "104");
+    await page.click("#view > summary");
+    await page.click("#columns summary");
+    assert.deepEqual(await position(), before);
+    await page.selectOption("#preset", "custom");
+    await headerIs(page, COMPACT);
+    await page.selectOption("#time-format", "ud");
+    await page.waitForFunction(() => document.querySelector("#headrow").textContent.includes("-t ud"));
+    for (const view of ["summary", "all", "custom"]) {
+      await page.selectOption("#preset", view);
+      await page.waitForFunction(v => document.querySelector("#columns-count").textContent === v, view === "custom" ? String(COMPACT.length) : view);
+    }
+    await headerIs(page, COMPACT);
+    assert.equal(await page.inputValue("#time-format"), "ud");
+    assert.deepEqual(errors, []);
+    console.log("[summary] HTTP exchange, time origin, raw exports, visible rows, selection and saved columns ok");
+  } finally {
+    await page.close();
+  }
 }

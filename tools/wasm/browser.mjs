@@ -25,7 +25,7 @@ import { checkDetails } from "./details.mjs";
 import { checkSave, checkSaveCancel, checkSaveStorage } from "./save.mjs";
 import { checkComposition, checkContrast, checkLegend, chipFiltersMatchColors } from "./legend.mjs";
 import { checkScheme } from "./scheme.mjs";
-import { checkColumns } from "./columns.mjs";
+import { checkColumns, checkSummary } from "./columns.mjs";
 import { checkRules, checkRulesBig } from "./rules.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
@@ -363,6 +363,7 @@ async function checkStorage(browser, base, file) {
   const frames = tsv.length - 1;
   const newTab = async (ctx, patch) => {
     const page = await ctx.newPage();
+    await page.addInitScript(() => localStorage.setItem("oxishark.preset", "all"));
     if (patch) await patchWorker(page, patch);
     page.on("pageerror", (e) => fail("[storage] page error", String(e)));
     await page.goto(base);
@@ -389,6 +390,7 @@ async function checkStorage(browser, base, file) {
   await sameAsCli(a, "storage/opfs", file, filters);
   // The same filters with the summaries off (every frame dissected): same results.
   const off = await ctx.newPage();
+  await off.addInitScript(() => localStorage.setItem("oxishark.preset", "all"));
   off.on("pageerror", (e) => fail("[storage] page error", String(e)));
   await off.goto(`${base}?summary=off`);
   await off.check("#keep");
@@ -642,6 +644,7 @@ async function checkPrivacy(browser, server) {
       requests.push(r.url());
     });
     const page = await context.newPage();
+    await page.addInitScript(() => localStorage.setItem("oxishark.preset", "all"));
     page.on("websocket", () => fail("unexpected WebSocket in privacy check"));
     page.on("pageerror", (err) => fail("privacy check page error", String(err)));
     page.on("console", (m) => { if (m.type() === "error") fail("privacy check console error", m.text()); });
@@ -740,6 +743,7 @@ async function checkSaveFallbacks(browser, base) {
   for (const [tag, patch] of [["save/memory", noOpfs], ["save/low-storage", lowQuota]]) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 700 } });
     const page = await ctx.newPage();
+    await page.addInitScript(() => localStorage.setItem("oxishark.preset", "all"));
     await patchWorker(page, patch);
     page.on("pageerror", (e) => fail(`[${tag}] page error`, String(e)));
     await page.goto(base);
@@ -758,6 +762,7 @@ const browser = await chromium.launch();
 try {
   for (const c of cases) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 700 }, deviceScaleFactor: 1 });
+    await page.addInitScript(() => localStorage.setItem("oxishark.preset", "all"));
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e)));
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
@@ -808,6 +813,7 @@ try {
   }
   if (!examples) await checkPrivacy(browser, server);
   if (!examples) checkLegendFilters();
+  if (examples) await checkSummary(browser, `http://127.0.0.1:${server.address().port}/`);
   if (examples) await checkMobile(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkStorage(browser, `http://127.0.0.1:${server.address().port}/`, join(root, "web/examples/varied.pcap"));
   if (!examples) await checkSaveFallbacks(browser, `http://127.0.0.1:${server.address().port}/`);

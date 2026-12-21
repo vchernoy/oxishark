@@ -120,7 +120,7 @@ async function clearFilter(page, frames) {
 async function pick(page, file, timeout = 30000) {
   await page.setInputFiles("#file", file);
   await page.waitForFunction(() => /frames (parsed|restored)/.test(document.getElementById("status").textContent), null, { timeout });
-  await page.evaluate(() => { document.getElementById("rules").open = true; });
+  await page.evaluate(() => { document.getElementById("view").open = true; document.getElementById("rules").open = true; });
 }
 
 const countsDone = (page, n) => page.waitForFunction((k) => {

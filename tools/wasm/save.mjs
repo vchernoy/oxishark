@@ -30,6 +30,8 @@ async function selectFilter(page, filter, frames, total) {
   }, total, { timeout: 30000 });
   if (!filter) return;
   await page.fill("#filter", filter);
+  // The suggestion list can cover Save when the toolbar wraps (WebKit).
+  if (await page.isVisible("#choices")) await page.press("#filter", "Escape");
   await page.waitForFunction(([n]) => {
     const b = document.getElementById("save");
     return !b.disabled && /done:/.test(document.getElementById("progress").textContent) &&

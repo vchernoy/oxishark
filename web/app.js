@@ -4,6 +4,7 @@
 import { clearBytes, showBytes } from "./bytes.js";
 import { csvLine } from "./csv.mjs";
 import { filterString } from "./literal.mjs";
+import { headings, sizes, summary } from "./summary.mjs";
 import { classify } from "./legend.mjs";
 import { setupLegend } from "./legend-ui.mjs";
 import { setupRules } from "./rules-ui.mjs";
@@ -33,6 +34,7 @@ import { setupStats } from "./stats.js";
 const $ = (id) => document.getElementById(id);
 const completion = setupCompletion($("filter"), $("choices"), $("error-position"));
 const status = (msg, err = false) => {
+  $("status").hidden = false;
   $("status").textContent = msg;
   $("status").className = err ? "err" : "";
 };
@@ -82,9 +84,10 @@ colors.addEventListener("change", () => {
   try { localStorage.setItem("oxishark.colors", colors.checked ? "on" : "off"); } catch { /* session only */ }
 });
 
-let field;
-function labelRow(row, cells) {
-  const { proto, warning, color } = classify(cells, field);
+let field, firstEpoch, precision;
+let compact = false;
+let displayed = [];
+function labelRow(row, cells, { proto, warning, color }) {
   // A rule of the user wins over the protocol color and the Warning color; the gutter still names the protocol.
   const user = rulesUi.colorOf(cells.rule);
   if (user >= 0) {
@@ -105,12 +108,17 @@ function setColumns(names, shown = names.length, time = "raw") {
   visible = shown;
   timeMode = time;
   field = Object.fromEntries(names.map((name, i) => [name, i]));
-  widths = names.slice(0, shown).map((name) => widthOf.get(name) ?? defaultWidth(name));
+  compact = names.length > 0 && columnsUi.summary();
+  $("grid").classList.toggle("summary", compact);
+  displayed = compact ? headings : names.slice(0, shown);
+  widths = displayed.map((name, i) => widthOf.get(name) ?? (compact ? sizes[i] : defaultWidth(name)));
   const head = $("headrow");
   head.replaceChildren();
-  names.slice(0, shown).forEach((name, i) => {
+  displayed.forEach((name, i) => {
     const format = name === TIME_FIELD && time !== "raw" ? ` (-t ${TIME_FORMATS.find((f) => f.value === time)?.cli})` : "";
     const th = Object.assign(document.createElement("div"), { className: "h", textContent: name + format, title: name + format });
+    if (compact && name === "Length") th.title = "Wire length in bytes. Hover over a value for captured length.";
+    if (compact && name === "Time") th.title = "Seconds since the first captured frame";
     const grip = Object.assign(document.createElement("div"), { className: "grip" });
     grip.addEventListener("pointerdown", (ev) => startResize(ev, i));
     th.appendChild(grip);
@@ -141,7 +149,7 @@ function startResize(ev, col) {
   const w0 = widths[col];
   const move = (e) => {
     widths[col] = Math.max(MIN_COL, w0 + e.clientX - x0);
-    widthOf.set(columns[col], widths[col]);
+    widthOf.set(displayed[col], widths[col]);
     applyWidths();
   };
   const up = () => {
@@ -190,6 +198,7 @@ function draw() {
   }
   if (need.length) request(need, previous && Uint32Array.from(previous));
 
+  $("displayed").textContent = `${g.count} of ${total} displayed`;
   $("range").textContent = g.count
     ? `rows ${g.first + 1}-${Math.min(g.count, g.first + g.visible - 1)} of ${g.count}` : "no rows";
   const key = `${from}|${to}|${g.top}|${view.all}|${view.n}|${cache.size}|${total}`;
@@ -205,14 +214,18 @@ function draw() {
     tr.className = i % 2 ? "r odd" : "r";
     tr.dataset.row = String(i);
     if (i === selected) tr.classList.add("selected");
-    for (let c = 0; c < visible; c++) {
+    const label = cells && classify(cells, field);
+    const values = cells && compact ? summary(cells, field, firstEpoch, precision, label) : cells;
+    for (let c = 0; c < displayed.length; c++) {
       const td = document.createElement("div");
       td.className = "c";
       td.style.width = `${widths[c]}px`;
-      td.textContent = cells ? cells[c] : "";
+      td.textContent = values ? values[c] : "";
+      if (compact && cells) td.title = c === 5
+        ? `Wire: ${values[c]} bytes, captured: ${cells[field["frame.cap_len"]]} bytes` : values[c];
       tr.appendChild(td);
     }
-    if (cells) labelRow(tr, cells);
+    if (cells) labelRow(tr, cells, label);
     frag.appendChild(tr);
   }
   rows.replaceChildren(frag);
@@ -625,6 +638,7 @@ function workspace(active) {
   $("open-more").setAttribute("aria-expanded", "false");
   $("recover").hidden = true;
   $("guide").open = false;
+  $("view").open = false;
 }
 
 function openError(message) {
@@ -656,6 +670,8 @@ function onMessage({ data }) {
     cache.clear();
     inflight.clear();
     resetView();
+    firstEpoch = data.firstEpoch;
+    precision = data.digits;
     setColumns(data.columns);
     fieldEntries = data.fields;
     types = new Map(data.fields.map(([name, type]) => [name, type]));
@@ -675,10 +691,12 @@ function onMessage({ data }) {
     finishSave("");
     stats.reset(true);
     const note = data.storage.keepNote;
+    $("elapsed").textContent = `${data.storage.restored ? "Restored" : "Parsed"} in ${data.ms.toFixed(0)} ms`;
     status(`${total} frames ${data.storage.restored ? "restored from browser storage" : "parsed"} in ${data.ms.toFixed(0)} ms` +
       (data.warning ? `; warning: ${data.warning} (last complete frame: ${total})` : "") +
       (data.storage.stored && data.storage.keepRequested && !data.storage.restored ? "; kept for your next visit" : "") +
       (note ? `; NOT kept for your next visit: ${note}` : ""), Boolean(note));
+    $("status").hidden = !data.warning && !note;
     scheduleDraw();
   } else if (data.type === "save-progress") {
     gotSaveProgress(data);
@@ -752,8 +770,12 @@ function insertFilter(text, start = 0, end = $("filter").value.length) {
 }
 
 const help = $("filter-help");
+$("view").addEventListener("toggle", () => {
+  if ($("view").open) showHelp(false);
+});
 function showHelp(open) {
   help.hidden = !open;
+  if (open) $("view").open = false;
   $("help-toggle").setAttribute("aria-expanded", String(open));
 }
 try { showHelp(localStorage.getItem("oxishark.filterHelp") === "true"); } catch { /* storage unavailable */ }
@@ -819,7 +841,8 @@ function showStorage(st) {
       `large captures are limited by memory; ${kept}.`;
     $("storage").className = st.stored ? "" : "err";
   }
-  $("close").textContent = st?.stored ? "close" : "close and delete stored data";
+  $("retention").textContent = st?.stored ? "Saved locally" : "Session only";
+  $("close").textContent = "Close";
   $("close").title = st?.stored
     ? "Close the capture; its stored copy stays in this browser so you can open it again without the file"
     : "Close the capture and delete everything the page stored for it in this browser";
@@ -996,6 +1019,12 @@ document.addEventListener("keydown", ev => {
   if ($("guide").open) {
     $("guide").open = false;
     $("guide").querySelector("summary").focus();
+  } else if ($("view").open && ev.target !== $("filter")) {
+    $("view").open = false;
+    $("view").querySelector("summary").focus();
+  } else if (!help.hidden && ev.target !== $("filter")) {
+    showHelp(false);
+    $("help-toggle").focus();
   } else if (document.body.classList.contains("choosing")) {
     document.body.classList.remove("choosing");
     $("open-more").setAttribute("aria-expanded", "false");
