@@ -1400,6 +1400,37 @@ mod tests {
     }
 
     #[test]
+    fn lldp_survives_indexing() {
+        let mut data = capture();
+        let body = [2, 3, 7, 65, 66, 4, 3, 7, 67, 68, 6, 2, 0, 120, 0, 0];
+        for size in [0u32, 2, 5, 10, 13, 16] {
+            data.extend([0; 8]);
+            data.extend((14 + size).to_le_bytes());
+            data.extend(30u32.to_le_bytes());
+            data.extend([0; 12]);
+            data.extend([0x88, 0xcc]);
+            data.extend(body.iter().take(size as usize));
+        }
+        let mut session = Session::from_bytes(&data).unwrap();
+        for indexed in [true, false] {
+            session.use_summary = indexed;
+            for (expr, expected) in [
+                ("lldp", vec![2, 3, 4, 5, 6, 7]),
+                ("lldp.chassis.subtype == 7", vec![4, 5, 6, 7]),
+                ("lldp.port.subtype == 7", vec![5, 6, 7]),
+                ("lldp.time_to_live == 120", vec![7]),
+            ] {
+                assert_eq!(session.apply_filter(expr), r#"{"ok":true}"#);
+                assert_eq!(
+                    session.scan_range(0, 8),
+                    expected,
+                    "{expr}, summary={indexed}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn mpls_stack_survives_indexing() {
         let mut data = capture();
         let stack = [0x03, 0x03, 0x9c, 0x40, 0xff, 0xff, 0xf1, 0x03];

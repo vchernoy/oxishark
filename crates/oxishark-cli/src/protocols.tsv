@@ -13,6 +13,7 @@ IEEE 802.11 wireless LAN	IEEE 802.11	wlan	T	T	T
 Internet Group Management Protocol	IGMP	igmp	T	T	T
 Internet Protocol Version 4	IPv4	ip	T	T	T
 Internet Protocol Version 6	IPv6	ipv6	T	T	T
+Link Layer Discovery Protocol	LLDP	lldp	T	T	T
 Link-local Multicast Name Resolution	LLMNR	llmnr	T	T	T
 Multicast Domain Name System	mDNS	mdns	T	T	T
 MultiProtocol Label Switching Header	MPLS	mpls	T	T	T

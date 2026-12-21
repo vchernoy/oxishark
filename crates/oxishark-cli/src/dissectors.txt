@@ -23,6 +23,7 @@
 *|ip|IPv4
 4.6|ipv4|IPv4
 *|ipv6|IPv6
+*|lldp|LLDP
 *|llmnr|LLMNR
 *|mdns|mDNS
 *|mpls|MPLS

@@ -311,6 +311,13 @@ FIXED = [
     "tcp.options.mss_val",
     "tcp.options.wscale.shift",
     "tcp.options.timestamp.tsval > 0",
+    # LLDP
+    "lldp",
+    "not lldp",
+    "lldp.chassis.subtype == 4",
+    "lldp.port.subtype == 5",
+    "lldp.time_to_live == 120",
+    "lldp.port.subtype == 7 && lldp.time_to_live == 0",
     # MPLS stack
     "mpls",
     "not mpls",

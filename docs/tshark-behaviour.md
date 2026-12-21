@@ -2594,6 +2594,17 @@ bytes are available the span includes all captured AH bytes.
 See `ipsec_cuts` in `tools/oracle/raw_json.py` for 12-byte and
 24-byte AH examples and every capture boundary.
 
+### Mandatory LLDP fields (#523)
+
+In `tools/oracle/lldp.py`, the Ethernet payload
+`020704020000000001040405657468060200780000` gives chassis subtype
+4, port subtype 5 and TTL 120. With the original length preserved,
+`-Y lldp -Tfields -e lldp` prints `lldp` even at zero captured payload
+bytes. On 4.0.17, 4.2.2 and 4.2.6 the subtypes first appear at 9
+and 15 captured bytes. On 4.4.19 and 4.6.10 they appear at 3 and 12.
+All five show the lifetime from byte count 19. Both 0x88cc and 0x8942
+work with and without a VLAN tag. The 0x88b5 control has no LLDP fields.
+
 ### Ethernet MPLS label fields (#513)
 
 Using `tools/oracle/mpls.py` with `-nr- -Tfields -eframe.number

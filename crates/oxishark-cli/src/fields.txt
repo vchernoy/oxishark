@@ -137,6 +137,10 @@
 *|F|Destination Host|ipv6.dst_host|FT_STRING|ipv6||0x0|Destination IPv6 Host
 *|F|Source or Destination Address|ipv6.addr|FT_IPv6|ipv6||0x0|
 *|F|Source or Destination Host|ipv6.host|FT_STRING|ipv6||0x0|
+*|P|Link Layer Discovery Protocol|lldp
+*|F|Chassis Id Subtype|lldp.chassis.subtype|FT_UINT8|lldp|BASE_DEC|0x0|
+*|F|Port Id Subtype|lldp.port.subtype|FT_UINT8|lldp|BASE_DEC|0x0|
+*|F|Seconds|lldp.time_to_live|FT_UINT16|lldp|BASE_DEC|0x0|
 *|P|MultiProtocol Label Switching Header|mpls
 *|F|MPLS Label|mpls.label|FT_UINT32|mpls|BASE_DEC_HEX|0xfffff000|
 *|F|MPLS Experimental Bits|mpls.exp|FT_UINT32|mpls|BASE_DEC|0xe00|

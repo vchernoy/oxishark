@@ -315,6 +315,7 @@ pub(crate) fn add_protocols(
         let first = match name {
             "igmp" => Some("igmp.type"),
             "ospf" => Some("ospf.version"),
+            "lldp" => Some("lldp.chassis.subtype"),
             "vrrp" => Some("vrrp.typever"),
             "icmp" => Some("icmp.type"),
             "icmpv6" => Some("icmpv6.type"),
