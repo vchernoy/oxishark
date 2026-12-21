@@ -1,5 +1,5 @@
 # Developer entry points. `make ci` runs what CI runs.
-.PHONY: wasm wasm-check all fmt fmt-check lint test doc deny corpus oracle oracle-metrics oracle-versions bench bench-mem bench-mawi perf-check profile ci clean
+.PHONY: wasm wasm-check all fmt fmt-check lint test doc deny corpus oracle oracle-metrics oracle-versions bench bench-mem bench-mawi bench-repro perf-check profile ci clean
 
 all: ci
 
@@ -129,6 +129,11 @@ oracle-versions:
 bench:
 	cargo build --release
 	python3 tools/bench/bench.py speed
+
+# Reproducible comparison with tshark: same output, TCP sessions on and off (docs/benchmarks.md).
+bench-repro:
+	cargo build --release
+	python3 tools/bench/repro.py
 
 bench-mem:
 	cargo build --release

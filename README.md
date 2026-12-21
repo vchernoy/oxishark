@@ -380,10 +380,11 @@ aggregate percentages that are safe to paste into a bug report. Method and repro
 
 ## Benchmarks
 
-`make bench`, `make bench-mem`, `make bench-mawi` compare speed and memory with tshark on the same
-`-T fields` arguments; results and conclusions are in [docs/benchmarks.md](docs/benchmarks.md). In brief: on the
-current set of protocols oxishark is ~8-25 times faster than tshark, reads the capture as a stream, and its
-memory does not depend on the file size (about 13 MiB against 1.7 GiB for tshark on a 1.7 GB file).
+`make bench-repro` (the claim below), `make bench`, `make bench-mem`, `make bench-mawi` compare speed and memory with tshark on the same
+`-T fields` arguments; results and conclusions are in [docs/benchmarks.md](docs/benchmarks.md). In brief: with the same `-T fields` output and TCP sessions on in both, oxishark is about 10 times faster than
+tshark 4.2.2 on captures of 100 to 500 MB (9.8x to 11.9x measured) and uses 24 to 66 times less memory (about
+13 MiB against 300 to 930 MiB), because it reads the capture as a stream. Reproduce: `make bench-repro`
+([method, captures and conditions](docs/benchmarks.md#reproduce-same-output-tcp-sessions-on-in-both)).
 
 ## Structure
 
