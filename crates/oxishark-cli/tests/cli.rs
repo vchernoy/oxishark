@@ -1031,7 +1031,11 @@ fn offline_hosts_only_change_selected_host_fields() {
         run_as("4.6", &[base.as_slice(), &hosts].concat(), &pcap).1,
         numeric
     );
-    for bad in [["-N", "N"], ["-N", "n"], ["-H", "tests/missing-hosts"]] {
+    assert_eq!(
+        run_as("4.6", &[base.as_slice(), &["-N", "n"]].concat(), &pcap).1,
+        numeric
+    );
+    for bad in [["-N", "N"], ["-H", "tests/missing-hosts"]] {
         assert_ne!(
             run_as("4.6", &[base.as_slice(), &bad].concat(), &pcap).0,
             Some(0)

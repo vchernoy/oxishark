@@ -36,6 +36,7 @@ pub(crate) struct Options {
     /// Group repeated raw layers with `--no-duplicate-keys`.
     pub(crate) unique_keys: bool,
     pub(crate) hosts: crate::hosts::Hosts,
+    pub(crate) capture_names: bool,
     pub(crate) capture_dns: bool,
     /// `-r` value; `-` means standard input.
     pub(crate) input: Option<String>,
@@ -90,6 +91,7 @@ impl Default for Options {
         Self {
             unique_keys: false,
             hosts: crate::hosts::Hosts::default(),
+            capture_names: false,
             capture_dns: false,
             input: None,
             hex: None,
@@ -811,7 +813,13 @@ fn load_hosts(
             "captured DNS requires selected fields or -z hosts without -H, -d, -w or other statistics",
         ));
     }
+    opts.capture_names = resolve
+        && hosts.is_empty()
+        && !opts.fields.is_empty()
+        && opts.stats.is_empty()
+        && opts.destination.is_none();
     if resolve
+        && !opts.capture_names
         && (hosts.is_empty()
             || (opts.fields.is_empty() && opts.stats.is_empty())
             || opts
@@ -820,7 +828,7 @@ fn load_hosts(
                 .any(|stat| !matches!(stat, StatArg::Table(_) | StatArg::HostList)))
     {
         return Err(unsupported(
-            "-N n requires -H and selected fields, hosts or conversation/endpoint tables",
+            "-N n requires selected fields or -H with hosts or conversation/endpoint tables",
         ));
     }
     if !resolve && !opts.capture_dns && report {

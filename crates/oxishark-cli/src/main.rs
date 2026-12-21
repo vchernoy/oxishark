@@ -735,7 +735,10 @@ fn stream(
         dissected.collect_ip_labels();
     }
     // Keep dynamic labels out of filtering and out of the default path.
-    let mut resolved = o.capture_dns.then(|| o.clone());
+    if o.capture_names {
+        reader.inner.collect_address_names(compat, limits.max_flows);
+    }
+    let mut resolved = (o.capture_dns || o.capture_names).then(|| o.clone());
     let mut seen = 0u64;
     while seen < limit && result.read_more(capture.is_some()) {
         if let Some(writer) = capture.as_mut().filter(|_| !compat.legacy_cli()) {
@@ -746,6 +749,15 @@ fn stream(
         match reader.next_record() {
             Ok(Some((fr, info))) => {
                 seen += 1;
+                if let Some(opts) = resolved.as_mut().filter(|opts| opts.capture_names) {
+                    if !info
+                        .address_names()
+                        .all(|(addr, name)| opts.hosts.learn(addr, name, limits.max_flows))
+                    {
+                        eprintln!("oxishark: too many captured address mappings");
+                        return ExitCode::from(2);
+                    }
+                }
                 let pos = history.observe(info);
                 if let Some(times) = &mut times {
                     times.observe(&fr, info.precision.is_some());
@@ -824,7 +836,7 @@ fn stream(
                     result = write_packet(&mut out, &row, o.line_buffered);
                 }
                 // Learn only after the current row, even for hidden responses.
-                if let Some(opts) = &mut resolved {
+                if let Some(opts) = resolved.as_mut().filter(|opts| opts.capture_dns) {
                     if !opts.hosts.observe(&fr, &dissected, limits.max_flows) {
                         eprintln!("oxishark: too many DNS address mappings");
                         return ExitCode::from(2);

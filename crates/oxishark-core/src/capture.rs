@@ -1,7 +1,9 @@
 //! Readers for classic `pcap`, `pcapng` and RFC 1761 Ethernet `snoop` captures.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Read};
+use std::net::IpAddr;
 use std::ops::Range;
 
 /// One captured frame. The bytes are borrowed: from the caller's buffer ([`read_capture`]) or from
@@ -204,6 +206,7 @@ enum State {
 /// frame bytes and keeps no reference to the input between steps.
 struct Decoder {
     names: Option<InterfaceNames>,
+    addresses: Option<Box<AddressUpdates>>,
     state: State,
     /// Frames returned so far.
     count: u64,
@@ -215,6 +218,7 @@ impl Decoder {
     fn new() -> Self {
         Self {
             names: None,
+            addresses: None,
             state: State::Start,
             count: 0,
             offset: 0,
@@ -426,6 +430,14 @@ impl Decoder {
         ))
     }
 
+    fn incomplete_block(&mut self, eof: bool, size: usize) -> Step {
+        if eof {
+            self.bad_block()
+        } else {
+            Step::More(size)
+        }
+    }
+
     fn pcapng_block(&mut self, input: &[u8], eof: bool) -> Step {
         let State::Pcapng {
             r: state_r,
@@ -460,11 +472,7 @@ impl Decoder {
             return self.bad_block();
         }
         if input.len() < blen {
-            return if eof {
-                self.bad_block()
-            } else {
-                Step::More(blen)
-            };
+            return self.incomplete_block(eof, blen);
         }
         let Some(body) = input.get(8..blen - 4) else {
             return self.bad_block();
@@ -473,10 +481,7 @@ impl Decoder {
         if section {
             ifaces.clear();
             if let Some(names) = &mut self.names {
-                if !names.global {
-                    names.values.clear();
-                    names.bytes = 0;
-                }
+                names.next_section();
             }
             interface.section_number = interface.section_number.saturating_add(1);
         }
@@ -487,6 +492,9 @@ impl Decoder {
                 if self.names.as_mut().is_some_and(|names| !names.add(r, body)) {
                     return self.warn("pcapng interface names exceed the memory limit".into());
                 }
+            }
+            4 if !AddressUpdates::record(&mut self.addresses, r, body, self.offset) => {
+                return self.warn("invalid or oversized pcapng name resolution records".into());
             }
             2 | 6 => {
                 let Some((mut head, data, offset, id)) =
@@ -929,6 +937,7 @@ impl<'a> PacketComments<'a> {
 /// Capture metadata for one borrowed frame.
 #[derive(Clone, Copy, Debug)]
 pub struct RecordInfo<'a> {
+    addresses: Option<&'a AddressUpdates>,
     /// Borrowed Enhanced Packet Block after [`CaptureReader::prepare_pcapng_copy`].
     /// After [`CaptureReader::next_copy_interfaces`] the output interface ID is global.
     pub packet_block: Option<&'a [u8]>,
@@ -949,6 +958,16 @@ pub struct RecordInfo<'a> {
 }
 
 impl RecordInfo<'_> {
+    /// Address labels introduced after the previous packet, if requested.
+    pub fn address_names(&self) -> impl Iterator<Item = (IpAddr, &str)> {
+        self.addresses.into_iter().flat_map(|updates| {
+            updates
+                .records
+                .iter()
+                .map(|(&address, (_, name))| (address, name.as_str()))
+        })
+    }
+
     /// Add the requested per-record metadata to the first frame layer.
     pub fn add_fields(self, fields: &mut crate::Fields) {
         if let Some(description) = self.interface_description {
@@ -1287,6 +1306,16 @@ impl<R: Read> CaptureReader<R> {
             .map(|(frame, info)| (frame, info.precision)))
     }
 
+    /// Request names from pcapng Name Resolution Blocks before reading any frames.
+    /// Limit the number of distinct addresses between consecutive packets.
+    pub fn collect_address_names(&mut self, compat: crate::Compat, limit: usize) {
+        self.p.dec.addresses = Some(Box::new(AddressUpdates {
+            records: HashMap::new(),
+            limit,
+            last_wins: compat == crate::Compat::V40,
+        }));
+    }
+
     /// Collect pcapng interface names and descriptions. Enable before reading any frames.
     /// The 4.0 and 4.2 profiles index names across sections. Other profiles
     /// restart the list at each section. Retained entries are limited to 16 MiB.
@@ -1315,6 +1344,9 @@ impl<R: Read> CaptureReader<R> {
     ///
     /// Source I/O errors, or invalid blocks in pcapng copy mode.
     pub fn next_record(&mut self) -> io::Result<Option<(Frame<'_>, RecordInfo<'_>)>> {
+        if let Some(updates) = &mut self.p.dec.addresses {
+            updates.records.clear();
+        }
         while !self.done {
             if self.copy_packets {
                 self.check_copy_block()?;
@@ -1363,6 +1395,7 @@ impl<R: Read> CaptureReader<R> {
                         .and_then(|names| names.values.get(interface.interface_id as usize));
                     let interface_description = text.and_then(|entry| entry.description.as_deref());
                     let info = RecordInfo {
+                        addresses: self.p.dec.addresses.as_deref(),
                         packet_block,
                         interface,
                         interface_name: text.map(|entry| {
@@ -1420,6 +1453,73 @@ fn simple_packet(r: Rd, body: &[u8], ifaces: &[Iface], number: u64) -> Option<(H
     Some((head, kept))
 }
 
+#[derive(Debug)]
+struct AddressUpdates {
+    records: HashMap<IpAddr, (u64, String)>,
+    limit: usize,
+    last_wins: bool,
+}
+
+impl AddressUpdates {
+    fn record(state: &mut Option<Box<Self>>, r: Rd, body: &[u8], block: u64) -> bool {
+        state
+            .as_mut()
+            .is_none_or(|updates| updates.add(r, body, block))
+    }
+
+    fn add(&mut self, r: Rd, mut body: &[u8], block: u64) -> bool {
+        while let (Some(kind), Some(len)) = (r.u16(body, 0), r.u16(body, 2)) {
+            if kind == 0 {
+                return true;
+            }
+            let len = usize::from(len);
+            let Some(value) = body.get(4..4 + len) else {
+                return false;
+            };
+            body = body.get(4 + len.next_multiple_of(4)..).unwrap_or_default();
+            let (address, names) = match kind {
+                1 => {
+                    let Some((bytes, names)) = value.split_first_chunk::<4>() else {
+                        return false;
+                    };
+                    (IpAddr::from(*bytes), names)
+                }
+                2 => {
+                    let Some((bytes, names)) = value.split_first_chunk::<16>() else {
+                        return false;
+                    };
+                    (IpAddr::from(*bytes), names)
+                }
+                _ => continue,
+            };
+            let Some(names) = names.strip_suffix(&[0]) else {
+                return false;
+            };
+            let mut choices = names.split(|&byte| byte == 0);
+            let selected = if self.last_wins {
+                choices.next_back()
+            } else {
+                choices.next()
+            };
+            let Some(label) = selected
+                .filter(|value| !value.is_empty() && value.len() <= 255)
+                .and_then(|value| std::str::from_utf8(value).ok())
+            else {
+                return false;
+            };
+            if let Some((previous, _)) = self.records.get(&address) {
+                if !self.last_wins && *previous == block {
+                    continue;
+                }
+            } else if self.records.len() >= self.limit {
+                return false;
+            }
+            self.records.insert(address, (block, label.to_owned()));
+        }
+        false
+    }
+}
+
 #[derive(Default)]
 struct InterfaceText {
     name: Option<Box<str>>,
@@ -1433,6 +1533,13 @@ struct InterfaceNames {
 }
 
 impl InterfaceNames {
+    fn next_section(&mut self) {
+        if !self.global {
+            self.values.clear();
+            self.bytes = 0;
+        }
+    }
+
     fn add(&mut self, r: Rd, body: &[u8]) -> bool {
         let mut rest = body.get(8..).unwrap_or_default();
         let mut text = InterfaceText::default();

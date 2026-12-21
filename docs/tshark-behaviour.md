@@ -1566,6 +1566,17 @@ authority and additional sections all contribute. Later records for
 the same address replace the earlier name, including a zero TTL.
 The fixture exercises compressed names and both A and AAAA records.
 
+## Embedded pcapng names (#52)
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, reading stdin with
+`-N n -T fields -e ip.src_host -e ipv6.src_host` prints numeric
+addresses until a Name Resolution Block supplies a label. For two
+names in the same record or two records for the same address in one
+block, 4.0.17 uses the last name. The other four versions use the
+first. A later block updates both address families on every version.
+With `-n` the values remain numeric. See `tools/oracle/name_blocks.py`
+for both byte orders and a filter that hides the first three frames.
+
 ## Offline hosts files (#52)
 
 With `127.0.0.1 foo.example alias` in hosts.txt and
