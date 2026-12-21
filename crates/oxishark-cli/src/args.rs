@@ -816,14 +816,12 @@ fn long_option<'a>(
 }
 
 #[derive(Default)]
-struct Switches {
-    ntp_set: bool,
-    ssdp_set: bool,
-    vxlan_set: bool,
+struct Switches<'a> {
+    seen: Vec<&'a str>,
 }
 
-impl Switches {
-    fn apply<'a>(
+impl<'a> Switches<'a> {
+    fn apply(
         &mut self,
         a: &'a str,
         it: &mut impl Iterator<Item = &'a String>,
@@ -840,19 +838,23 @@ impl Switches {
         let protocol = inline
             .or_else(|| it.next().map(String::as_str))
             .ok_or_else(|| bad(format!("missing {option} value")))?;
-        let (seen, set): (_, fn(&mut UdpPorts, bool)) = match protocol {
-            "vxlan" => (&mut self.vxlan_set, UdpPorts::set_vxlan),
-            "ntp" => (&mut self.ntp_set, UdpPorts::set_ntp),
-            "ssdp" => (&mut self.ssdp_set, UdpPorts::set_ssdp),
+        let set: fn(&mut UdpPorts, bool) = match protocol {
+            "vxlan" => UdpPorts::set_vxlan,
+            "ntp" => UdpPorts::set_ntp,
+            "ssdp" => UdpPorts::set_ssdp,
+            "mdns" => UdpPorts::set_mdns,
             _ => {
                 return Err(unsupported(format!(
-                    "{option} currently supports only vxlan, ntp or ssdp"
+                    "{option} currently supports only vxlan, ntp, ssdp or mdns"
                 )));
             }
         };
         // Disabling wins on 4.0, enabling on later releases, per protocol.
-        if !*seen || enabled != matches!(compat, Compat::V40) {
-            *seen = true;
+        let first = !self.seen.contains(&protocol);
+        if first {
+            self.seen.push(protocol);
+        }
+        if first || enabled != matches!(compat, Compat::V40) {
             set(opts.udp_ports.get_or_insert_default(), enabled);
         }
         Ok(true)
@@ -1354,7 +1356,7 @@ mod tests {
                 assert!(p(&["-rx", "-Tfields", "-eeth.src", option, arg]).is_err());
             }
             assert!(p(&["-rx", "-Tfields", "-eeth.src", option]).is_err());
-            for protocol in ["vxlan", "ntp", "ssdp"] {
+            for protocol in ["vxlan", "ntp", "ssdp", "mdns"] {
                 assert!(p(&["-rx", "-Tfields", "-eeth.src", option, protocol]).is_ok());
             }
         }

@@ -95,6 +95,7 @@ def check():
         + switches(env)
         + ntp_switches(env)
         + ssdp_switches(env)
+        + mdns_switches(env)
     )
     print(f"UDP Decode As: {count} exact cases on {env['OXISHARK_COMPAT']}")
 
@@ -123,6 +124,28 @@ def vxlan(env):
         ):
             compare(data, env, columns, ports, expr, fmt)
     return len(rules) * 4
+
+
+def mdns_switches(env):
+    ports = (53, 5353, 5355, 60000, 61000)
+    data = capture(ports, ports)
+    disable = ["--disable-protocol", "mdns"]
+    enable = ["--enable-protocol=mdns"]
+    rules = [
+        disable,
+        enable,
+        disable + enable,
+        enable + disable,
+        ["--disable-protocol=mdns", "-d", "udp.port==60000,mdns"],
+        ["-d", "udp.port==60000,mdns", *enable],
+        [*disable, "-d", "udp.port==5353,data"],
+        [*disable, "--enable-protocol=ssdp"],
+    ]
+    columns = ["frame.number", "udp.srcport", "udp.dstport", "dns.id", "dns.qry.name"]
+    for controls in rules:
+        for expr, fmt in (("", "fields"), ("mdns", "json"), ("dns", "ek"), ("llmnr", "fields")):
+            compare(data, env, columns, (), expr, fmt, controls)
+    return 4 * len(rules)
 
 
 def ssdp_switches(env):

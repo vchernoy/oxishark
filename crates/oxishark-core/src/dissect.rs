@@ -345,7 +345,7 @@ impl IpLabels {
 #[derive(Debug, Clone)]
 struct UdpBinding {
     ports: UdpPorts,
-    matched: Option<UdpProtocol>,
+    matched: Option<&'static str>,
 }
 
 /// Original name for callers using only DNS overrides.
@@ -372,9 +372,7 @@ pub enum UdpProtocol {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UdpPorts {
     first: Option<(std::ops::RangeInclusive<u16>, UdpProtocol)>,
-    disable_vxlan: bool,
-    disable_ntp: bool,
-    disable_ssdp: bool,
+    disabled_mask: u32,
     extra: Option<std::sync::Arc<Vec<Option<UdpProtocol>>>>,
 }
 
@@ -417,26 +415,35 @@ impl UdpPorts {
 
     /// Enable or disable VXLAN on the default ports and on explicit Decode As bindings.
     pub fn set_vxlan(&mut self, enabled: bool) {
-        self.disable_vxlan = !enabled;
+        self.set_enabled(UdpProtocol::Vxlan, enabled);
     }
 
     /// Enable or disable NTP for port dispatch and explicit UDP bindings.
     pub fn set_ntp(&mut self, enabled: bool) {
-        self.disable_ntp = !enabled;
+        self.set_enabled(UdpProtocol::Ntp, enabled);
     }
 
     /// Enable or disable SSDP on port 1900 and explicit UDP bindings.
     pub fn set_ssdp(&mut self, enabled: bool) {
-        self.disable_ssdp = !enabled;
+        self.set_enabled(UdpProtocol::Ssdp, enabled);
+    }
+
+    /// Enable or disable mDNS on UDP 5353 and explicit bindings.
+    pub fn set_mdns(&mut self, enabled: bool) {
+        self.set_enabled(UdpProtocol::Mdns, enabled);
+    }
+
+    fn set_enabled(&mut self, protocol: UdpProtocol, enabled: bool) {
+        let mask = 1 << protocol as u32;
+        if enabled {
+            self.disabled_mask &= !mask;
+        } else {
+            self.disabled_mask |= mask;
+        }
     }
 
     fn disabled(&self, protocol: UdpProtocol) -> bool {
-        match protocol {
-            UdpProtocol::Vxlan => self.disable_vxlan,
-            UdpProtocol::Ntp => self.disable_ntp,
-            UdpProtocol::Ssdp => self.disable_ssdp,
-            _ => false,
-        }
+        self.disabled_mask & (1 << protocol as u32) != 0
     }
 
     fn skip_port(&self, port: u16) -> bool {
@@ -444,9 +451,10 @@ impl UdpPorts {
             return self.disabled(protocol);
         }
         match port {
-            123 => self.disable_ntp,
-            1900 => self.disable_ssdp,
-            4789 | 8472 => self.disable_vxlan,
+            123 => self.disabled(UdpProtocol::Ntp),
+            5353 => self.disabled(UdpProtocol::Mdns),
+            1900 => self.disabled(UdpProtocol::Ssdp),
+            4789 | 8472 => self.disabled(UdpProtocol::Vxlan),
             _ => false,
         }
     }
@@ -454,7 +462,7 @@ impl UdpPorts {
     /// Whether SSDP conversation tracking may be needed. Check once at startup.
     #[must_use]
     pub fn has_ssdp(&self) -> bool {
-        if self.disable_ssdp {
+        if self.disabled(UdpProtocol::Ssdp) {
             return false;
         }
         matches!(self.first, Some((_, UdpProtocol::Ssdp)))
@@ -574,7 +582,11 @@ impl Fields {
     }
 
     pub(crate) fn uses_ssdp(&self, a: u16, b: u16) -> bool {
-        if self.10.as_ref().is_some_and(|bnd| bnd.ports.disable_ssdp) {
+        if self
+            .10
+            .as_ref()
+            .is_some_and(|bnd| bnd.ports.disabled(UdpProtocol::Ssdp))
+        {
             return false;
         }
         match self.10.as_ref().and_then(|bnd| bnd.ports.selected(a, b)) {
@@ -592,20 +604,16 @@ impl Fields {
         }
     }
 
-    /// Whether an explicit UDP port binding selected ordinary DNS.
+    /// Whether UDP controls selected ordinary DNS.
     #[must_use]
     pub fn forced_dns(&self) -> bool {
         self.forced_dns_kind() == Some("dns")
     }
 
-    /// Explicitly selected DNS protocol, if any, independent of the UDP ports.
+    /// DNS protocol selected under UDP controls, including fallback after disabling mDNS.
     #[must_use]
     pub fn forced_dns_kind(&self) -> Option<&'static str> {
-        match self.10.as_ref()?.matched? {
-            UdpProtocol::Dns => Some("dns"),
-            UdpProtocol::Mdns => Some("mdns"),
-            _ => None,
-        }
+        self.10.as_ref()?.matched
     }
 
     /// Whether tshark's `io,stat` tap would miss this frame (an ICMP error with a quote the capture cut).
@@ -2773,9 +2781,10 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
             Some(UdpProtocol::Data) => return f.udp_data(payload.len(), reported),
             Some(UdpProtocol::Vxlan) => return vxlan_udp(payload, f),
             Some(kind @ (UdpProtocol::Dns | UdpProtocol::Mdns)) => {
-                binding.matched = Some(kind);
                 let mdns = kind == UdpProtocol::Mdns;
-                return dns_udp(payload, if mdns { "mdns" } else { "dns" }, mdns, f);
+                let name = if mdns { "mdns" } else { "dns" };
+                binding.matched = Some(name);
+                return dns_udp(payload, name, mdns, f);
             }
             Some(UdpProtocol::Ntp) => return ntp_udp(payload, reported, f),
             None => {}
@@ -2832,6 +2841,12 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
 
 /// The DNS dissector, under the name of the protocol that owns the port.
 fn dns_udp(payload: &[u8], name: &'static str, mdns: bool, f: &mut Fields) {
+    // The filter cannot infer a fallback to DNS or LLMNR from port 5353.
+    if let Some(binding) = &mut f.10 {
+        if binding.ports.disabled(UdpProtocol::Mdns) {
+            binding.matched = Some(name);
+        }
+    }
     // The transaction ID and flags precede the protocol node.
     if !f.check((payload.len(), f.12), 4) {
         return;
@@ -3178,7 +3193,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         let ntp = !f
             .10
             .as_ref()
-            .is_some_and(|binding| binding.ports.disable_ntp);
+            .is_some_and(|binding| binding.ports.disabled(UdpProtocol::Ntp));
         let owner = crate::http::segment_owner(src, dst, payload, f.compat(), ntp);
         let candidate = owner == crate::http::Owner::Http;
         let hart = crate::http::hart_reached(src, dst, f.compat());
