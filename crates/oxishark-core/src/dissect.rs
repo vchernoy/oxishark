@@ -375,6 +375,7 @@ pub enum UdpProtocol {
 pub struct UdpPorts {
     first: Option<(std::ops::RangeInclusive<u16>, UdpProtocol)>,
     disabled_mask: u32,
+    no_dns_heuristic: bool,
     extra: Option<std::sync::Arc<Vec<Option<UdpProtocol>>>>,
 }
 
@@ -438,6 +439,11 @@ impl UdpPorts {
     /// Enable or disable LLMNR on UDP 5355 and explicit bindings.
     pub fn set_llmnr(&mut self, enabled: bool) {
         self.set_enabled(UdpProtocol::Llmnr, enabled);
+    }
+
+    /// Disable only payload-based DNS detection on unclaimed UDP ports.
+    pub fn disable_dns_heuristic(&mut self) {
+        self.no_dns_heuristic = true;
     }
 
     fn set_enabled(&mut self, protocol: UdpProtocol, enabled: bool) {
@@ -2850,7 +2856,12 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
             _ => {}
         }
     }
-    if crate::dns::heuristic(payload, reported) {
+    if !f
+        .10
+        .as_ref()
+        .is_some_and(|binding| binding.ports.no_dns_heuristic)
+        && crate::dns::heuristic(payload, reported)
+    {
         dns_udp(payload, "dns", false, f);
     } else {
         f.udp_data(payload.len(), reported);

@@ -946,13 +946,28 @@ impl<'a> Switches<'a> {
         use oxishark_core::dissect::UdpPorts;
         let (option, inline) = a.split_once('=').map_or((a, None), |(k, v)| (k, Some(v)));
         let enabled = match option {
-            "--enable-protocol" => true,
-            "--disable-protocol" => false,
+            "--enable-protocol" | "--enable-heuristic" => true,
+            "--disable-protocol" | "--disable-heuristic" => false,
             _ => return Ok(false),
         };
         let protocol = inline
             .or_else(|| it.next().map(String::as_str))
             .ok_or_else(|| bad(format!("missing {option} value")))?;
+        if option.ends_with("-heuristic") {
+            if protocol != "dns_udp" {
+                return Err(unsupported(format!(
+                    "{option} currently supports only dns_udp"
+                )));
+            }
+            // The default is enabled. Unlike protocol switches, disabling
+            // this heuristic wins in either order on every tested profile.
+            if !enabled {
+                opts.udp_ports
+                    .get_or_insert_default()
+                    .disable_dns_heuristic();
+            }
+            return Ok(true);
+        }
         let set: fn(&mut UdpPorts, bool) = match protocol {
             "vxlan" => UdpPorts::set_vxlan,
             "ntp" => UdpPorts::set_ntp,

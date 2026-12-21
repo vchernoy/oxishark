@@ -12,6 +12,7 @@ _oxishark() {
             names=(${(f)"$(oxishark --complete-decode-as "$PREFIX")"})
             if [[ $names[1] == udp.port== ]]; then compadd -S '' -a names; else compadd -a names; fi ;;
         -N) compadd -- n d nd dn t ;;
+        --disable-heuristic|--enable-heuristic) compadd dns_udp ;;
         --disable-protocol|--enable-protocol) compadd vxlan ntp ssdp mdns llmnr ;;
         --compress) compadd gzip lz4 none ;;
         --log-level) compadd error critical warning message info debug noisy ;;
@@ -33,7 +34,7 @@ _oxishark() {
         -E) compadd header=y header=n quote=d quote=s quote=n occurrence=f occurrence=l occurrence=a bom=y bom=n separator= aggregator= ;;
         -z) compadd conv,eth conv,ip conv,ipv6 conv,tcp conv,udp endpoints,eth endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp io,stat,0 io,stat,1 plen,tree ptype,tree ipv6_ptype,tree icmp,srt icmpv6,srt ip_hosts,tree ipv6_hosts,tree hosts hosts,ipv4 hosts,ipv6 io,phs follow,udp,raw,0 follow,udp,ascii,0 follow,udp,hex,0 follow,udp,yaml,0 ;;
         --completions) compadd bash zsh fish ;;
-        *) compadd -- -r -w -W --compress --capture-comment --disable-protocol --enable-protocol -F -G -d -x -S -t -u --color --hexdump --temp-dir --log-level --log-domains -Y -T -e -E -c -n -N -H -g -P -q -Q -l -z -o -h -v --help --version --reference --index-offset --completions
+        *) compadd -- -r -w -W --compress --capture-comment --disable-protocol --enable-protocol --disable-heuristic --enable-heuristic -F -G -d -x -S -t -u --color --hexdump --temp-dir --log-level --log-domains -Y -T -e -E -c -n -N -H -g -P -q -Q -l -z -o -h -v --help --version --reference --index-offset --completions
            if (( CURRENT == 2 )); then compadd table summary; fi ;;
     esac
 }

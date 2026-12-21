@@ -507,6 +507,8 @@ const BASH_PROBE: &str = r#"
             _oxishark && [[ ${COMPREPLY[*]} == 53,dns ]] || exit 1
             COMP_WORDS=(oxishark -d udp.port==53-123,n); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[*]} == udp.port==53-123,ntp ]] || exit 1
+            COMP_WORDS=(oxishark --disable-heuristic dn)
+            _oxishark && [[ ${COMPREPLY[*]} == dns_udp ]] || exit 1
             COMP_WORDS=(oxishark --disable-protocol md)
             _oxishark && [[ ${COMPREPLY[*]} == mdns ]] || exit 1
             COMP_WORDS=(oxishark --disable-protocol ss)
