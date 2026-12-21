@@ -74,7 +74,7 @@ pub(crate) fn push_row(
             }
             continue;
         }
-        if spec.nth.is_some() && crate::args::OUTPUT_PROTOCOLS.contains(&spec.name) {
+        if spec.nth.is_some() && crate::args::is_output_protocol(spec.name) {
             continue;
         }
         if spec.name == "frame.number" {
@@ -475,7 +475,7 @@ fn direct_tsv(spec: &FieldSpec<'_>, o: &Options) -> bool {
         && spec.nth.is_none()
         && spec.bits.is_none()
         && spec.name != "frame.number"
-        && !crate::args::OUTPUT_PROTOCOLS.contains(&spec.name)
+        && !crate::args::is_output_protocol(spec.name)
         && oxishark_filter::registry::lookup(spec.name).is_some_and(|def| {
             matches!(
                 def.ty,
@@ -523,7 +523,7 @@ fn selected_values(
 ) -> Vec<String> {
     let mut values = match spec.nth {
         _ if spec.name.is_empty() => Vec::new(),
-        Some(_) if crate::args::OUTPUT_PROTOCOLS.contains(&spec.name) => Vec::new(),
+        Some(_) if crate::args::is_output_protocol(spec.name) => Vec::new(),
         Some(n) => field_layer_values(fr, dissected, spec.name, n),
         None => field_values(fr, dissected, spec.name),
     };

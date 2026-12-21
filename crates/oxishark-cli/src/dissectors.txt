@@ -1,6 +1,7 @@
 *|ah|AH
 *|arp|ARP/RARP
 *|ax25_arp|ARP/RARP
+*|dccp|DCCP
 *|dns|DNS
 *|dns.doq|DNS
 *|esp|ESP

@@ -1702,6 +1702,31 @@ fn gre<'a>(d: &'a [u8], rem: usize, f: &mut Fields) -> Option<(&'a [u8], usize, 
     }
 }
 
+// RFC 4340 section 5.1. The first nine bytes precede both sequence formats.
+fn dccp_header(data: &[u8], quoted: bool, f: &mut Fields) {
+    if !quoted {
+        f.proto("dccp");
+    }
+    let (Some(src), Some(dst)) = (be16(data, 0), be16(data, 2)) else {
+        return;
+    };
+    f.set("dccp.srcport", src);
+    f.set("dccp.dstport", dst);
+    if let Some(offset) = data.get(4) {
+        f.set("dccp.data_offset", *offset);
+    }
+    if let Some(bits) = data.get(5) {
+        f.set("dccp.ccval", bits >> 4);
+        f.set("dccp.cscov", bits & 15);
+    }
+    if let Some(sum) = be16(data, 6) {
+        f.set_text("dccp.checksum", || format!("0x{sum:04x}"));
+    }
+    if let Some(bits) = data.get(8) {
+        f.set("dccp.type", (bits >> 1) & 15);
+    }
+}
+
 // RFC 2328 A.3.1 and RFC 5340 A.3.1. Both IDs are 32 bits even over IPv6.
 fn ospf_header(data: &[u8], quoted: bool, f: &mut Fields) {
     if !quoted {
@@ -2014,6 +2039,7 @@ fn ipv4_layer<'a>(
             f,
         ),
         17 => udp(payload, reported, (false, quoted), f),
+        33 => dccp_header(payload, quoted, f),
         89 => ospf_header(payload, quoted, f),
         112 => vrrp_header(payload, quoted, f),
         132 => sctp_header(payload, quoted, f),
@@ -2086,7 +2112,6 @@ fn check_ipv6_options(d: &[u8], reported: usize, size: usize, f: &mut Fields) ->
 const IP_PROTOS: &[(u8, &str)] = &[
     (2, "igmp"),
     (9, "igrp"),
-    (33, "dccp"),
     (36, "xtp"),
     (46, "rsvp"),
     (48, "dsr"),
@@ -2291,6 +2316,7 @@ fn ipv6_layer<'a>(
             }
             icmp(payload, reported, quoted, f, true);
         }
+        33 => dccp_header(payload, quoted, f),
         89 => ospf_header(payload, quoted, f),
         112 => vrrp_header(payload, quoted, f),
         132 => sctp_header(payload, quoted, f),

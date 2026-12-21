@@ -1332,6 +1332,35 @@ mod tests {
     }
 
     #[test]
+    fn dccp_common_header_survives_indexing() {
+        let header = [0x11, 0xd7, 0x26, 0x94, 3, 0xab, 1, 0x23, 4, 0, 0, 0];
+        let mut session = header_cuts(33, 12, &header, [3, 4, 6, 8, 12]);
+        for indexed in [true, false] {
+            session.use_summary = indexed;
+            for (expr, expected) in [
+                ("dccp", vec![3, 4, 5, 6]),
+                (
+                    "dccp.port == 4567 && dccp.dstport == 9876",
+                    vec![3, 4, 5, 6],
+                ),
+                (
+                    "dccp.data_offset == 3 && dccp.ccval == 10 && dccp.cscov == 11",
+                    vec![4, 5, 6],
+                ),
+                ("dccp.checksum == 0x0123", vec![5, 6]),
+                ("dccp.type == 2", vec![6]),
+            ] {
+                assert_eq!(session.apply_filter(expr), r#"{"ok":true}"#);
+                assert_eq!(
+                    session.scan_range(0, 7),
+                    expected,
+                    "{expr}, summary={indexed}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn ospf_common_header_survives_indexing() {
         let header = [2, 1, 0, 44, 192, 0, 2, 1, 10, 0, 0, 1];
         let mut session = header_cuts(89, 44, &header, [0, 3, 4, 8, 12]);

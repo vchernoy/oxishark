@@ -159,6 +159,13 @@ pub const COLUMNS: &[&str] = &[
     "ospf.packet_length",
     "ospf.srcrouter",
     "ospf.area_id",
+    "dccp.srcport",
+    "dccp.dstport",
+    "dccp.data_offset",
+    "dccp.ccval",
+    "dccp.cscov",
+    "dccp.checksum",
+    "dccp.type",
 ];
 
 /// Endpoint selectors available to -e in addition to the fixed TSV schema.
@@ -167,6 +174,7 @@ pub const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("ip.addr", "ip.src", "ip.dst"),
     ("ipv6.addr", "ipv6.src", "ipv6.dst"),
     ("tcp.port", "tcp.srcport", "tcp.dstport"),
+    ("dccp.port", "dccp.srcport", "dccp.dstport"),
     ("sctp.port", "sctp.srcport", "sctp.dstport"),
     ("udp.port", "udp.srcport", "udp.dstport"),
     // With resolution disabled, the host fields present numeric addresses.

@@ -129,6 +129,15 @@ PROTOCOLS = {
     ],
     "ah": ["ah.next_header", "ah.length", "ah.spi", "ah.sequence"],
     "esp": ["esp.spi", "esp.sequence"],
+    "dccp": [
+        "dccp.srcport",
+        "dccp.dstport",
+        "dccp.data_offset",
+        "dccp.ccval",
+        "dccp.cscov",
+        "dccp.checksum",
+        "dccp.type",
+    ],
     "ospf": ["ospf.version", "ospf.msg", "ospf.packet_length", "ospf.srcrouter", "ospf.area_id"],
     "sctp": ["sctp.srcport", "sctp.dstport", "sctp.verification_tag"],
     "vrrp": [

@@ -311,6 +311,18 @@ FIXED = [
     "tcp.options.mss_val",
     "tcp.options.wscale.shift",
     "tcp.options.timestamp.tsval > 0",
+    # DCCP common header
+    "dccp",
+    "not dccp",
+    "dccp.port == 9876",
+    "dccp.srcport == 4567",
+    "dccp.dstport == 4567",
+    "dccp.data_offset == 3",
+    "dccp.ccval == 10",
+    "dccp.cscov == 11",
+    "dccp.checksum == 0x0123",
+    "dccp.type == 2",
+    "ipv6 && dccp.type == 15",
     # OSPF common header
     "ospf",
     "not ospf",

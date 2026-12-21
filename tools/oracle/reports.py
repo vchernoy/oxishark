@@ -19,7 +19,7 @@ def dispatch():
     selectors = {
         b"ethertype": {0x0800, 0x0806, 0x86DD},
         b"gre.proto": {0x0800, 0x6558, 0x86DD},
-        b"ip.proto": {1, 2, 4, 6, 17, 41, 47, 50, 51, 58, 89, 112, 132},
+        b"ip.proto": {1, 2, 4, 6, 17, 33, 41, 47, 50, 51, 58, 89, 112, 132},
         b"null.type": {2, 24, 28, 30},
         b"ppp.protocol": {0x21, 0x57},
         b"tcp.port": {53, 80, 123, 8080},

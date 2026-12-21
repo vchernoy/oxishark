@@ -15,6 +15,7 @@
 *|ip.proto|4|ip
 *|ip.proto|6|tcp
 *|ip.proto|17|udp
+*|ip.proto|33|dccp
 *|ip.proto|41|ipv6
 *|ip.proto|47|gre
 *|ip.proto|50|esp

@@ -1741,6 +1741,18 @@ after the IP header. With zero payload length on the wire, only the IPv6
 case matches. `esp.spi` first appears after four bytes (1 prints as
 `0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
 
+## DCCP common header (#484)
+
+With IP protocol 33 on IPv4 or IPv6, TShark 4.0.17, 4.2.2, 4.2.6,
+4.4.19 and 4.6.10 match `-Y dccp` starting at four bytes, when both
+ports first appear. `-e dccp.port` lists source then destination. The
+fifth byte supplies the data offset in words. Byte six (0xab) gives
+CCVal 10 and checksum coverage 11. The checksum appears at eight bytes
+as padded hexadecimal. Byte nine gives type 2 for both 0x04 and 0x05.
+These boundaries hold for shorter wire lengths and capture cuts in
+`python3 tools/oracle/dccp.py`. With both ports set to 40000 and 61000
+and a zero sequence, the `-e dccp` label can append `[Data] Seq=0`.
+
 ## OSPF common fields (#471)
 
 With IP protocol 89, versions 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10

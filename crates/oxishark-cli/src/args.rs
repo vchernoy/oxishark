@@ -586,7 +586,17 @@ fn follow_udp(opts: &mut Options, rest: &str) -> Result<(), CliError> {
     Ok(())
 }
 
-pub(crate) use oxishark_filter::registry::PROTOCOLS as OUTPUT_PROTOCOLS;
+// DCCP labels require relative sequence numbers from conversation state.
+pub(crate) fn output_protocols() -> impl Iterator<Item = &'static str> {
+    oxishark_filter::registry::PROTOCOLS
+        .iter()
+        .copied()
+        .filter(|p| *p != "dccp")
+}
+
+pub(crate) fn is_output_protocol(name: &str) -> bool {
+    output_protocols().any(|p| p == name)
+}
 pub(crate) const PACKET_COLUMNS: &[&str] = &oxishark_core::capture::RecordInfo::PACKET_COLUMNS;
 pub(crate) const COMMENT: &str = "frame.comment";
 pub(crate) const IF_DESCRIPTION: &str = "frame.interface_description";
@@ -618,7 +628,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
             || crate::time_fields::NAMES.contains(&raw)
             || PACKET_COLUMNS.contains(&raw)
             || matches!(raw, IF_NAME | IF_DESCRIPTION | COMMENT)
-            || OUTPUT_PROTOCOLS.contains(&raw)
+            || is_output_protocol(raw)
             || oxishark_core::table::is_supported_field(raw))
         .then_some(FieldSpec {
             direct_tsv: false,
@@ -651,7 +661,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
         || crate::time_fields::NAMES.contains(&name)
         || PACKET_COLUMNS.contains(&name)
         || matches!(name, IF_NAME | IF_DESCRIPTION | COMMENT)
-        || OUTPUT_PROTOCOLS.contains(&name)
+        || is_output_protocol(name)
         || oxishark_core::table::is_supported_field(name))
     .then_some(FieldSpec {
         direct_tsv: false,
@@ -1303,6 +1313,12 @@ mod tests {
                 .map(|e| e.code),
             Some(2)
         );
+    }
+
+    #[test]
+    fn dccp_is_a_filter_but_has_no_conversation_label() {
+        assert!(p(&["-rx", "-Tfields", "-edccp.port", "-Ydccp"]).is_ok());
+        assert!(p(&["-rx", "-Tfields", "-edccp"]).is_err());
     }
 
     #[test]
