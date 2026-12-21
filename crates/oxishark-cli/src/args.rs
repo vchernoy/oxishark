@@ -515,9 +515,9 @@ fn follow_udp(opts: &mut Options, rest: &str) -> Result<(), CliError> {
     Ok(())
 }
 
-pub(crate) const OUTPUT_PROTOCOLS: [&str; 17] = [
+pub(crate) const OUTPUT_PROTOCOLS: [&str; 20] = [
     "frame", "null", "ppp", "sll", "eth", "udp", "ip", "ipv6", "icmp", "icmpv6", "ah", "esp",
-    "dns", "mdns", "llmnr", "ntp", "arp",
+    "dns", "mdns", "llmnr", "ntp", "arp", "radiotap", "wlan", "ssdp",
 ];
 pub(crate) const COMMENT: &str = "frame.comment";
 pub(crate) const IF_NAME: &str = "frame.interface_name";

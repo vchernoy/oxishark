@@ -54,6 +54,36 @@ def arp_labels(classic):
     return cases
 
 
+def radio_labels():
+    labels = ["-eradiotap", "-ewlan"]
+    sample = (ROOT / "corpus/synthetic/radiotap.pcap").read_bytes()
+    cases = [(sample, ["-T", mode, *labels]) for mode in ("fields", "json", "ek")]
+    header = bytes.fromhex("0000080000000000")
+    frames = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 127))
+
+    def add(data):
+        frames.extend(struct.pack("<4I", 1, 0, len(data), 200) + data)
+
+    for fc in range(0, 256, 4):
+        add(header + bytes([fc]) + bytes(91))
+    for fc in (0x08, 0x88, 0x80, 0xD4, 0x74):
+        for flags in (1, 2, 4, 8, 16, 32, 64, 128, 255):
+            add(header + bytes([fc, flags]) + bytes(38))
+        for n in range(42):
+            add((header + bytes([fc, 255]) + bytes(38))[:n])
+    for fc in (0x24, 0x34, 0x54, 0x84, 0x94):
+        for n in (1, 2, 15, 16, 17, 18, 19, 20, 21, 22, 24, 28, 148, 192):
+            add(header + bytes([fc]) + bytes(n - 1))
+    for revision in range(3):
+        for bitmap in (0, 1, 2, 0x80000000):
+            add(struct.pack("<BBHI", revision, 0, 8, bitmap) + bytes(24))
+    for n in range(13):
+        add((bytes.fromhex("0100080000000000") + bytes(8))[:n])
+    cases.append((frames, ["-Tfields", *labels]))
+    cases.append((frames, ["-Tfields", *labels, "-Y", "frame.number > 10"]))
+    return cases
+
+
 def check():
     env = tshark_table.our_env()
     sections = pcapng("<", sequence=[6, 2, 3]) + pcapng(">", named=True, sequence=[3, 6, 2])
@@ -208,6 +238,7 @@ def check():
         cases.append((data, ["-Tfields", "-Y", "frame.number > 1", *short]))
     cases.extend(application_labels(classic))
     cases.extend(arp_labels(classic))
+    cases.extend(radio_labels())
     for i, (data, options) in enumerate(cases):
         args = ["-n", "-r", "-", *options]
         expected = subprocess.check_output(["tshark", *args], env=env, input=data)

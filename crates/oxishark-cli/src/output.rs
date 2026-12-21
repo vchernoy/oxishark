@@ -304,6 +304,15 @@ pub(crate) fn add_protocols(
                 continue;
             }
             "ip" | "ipv6" => continue, // Already collected by the IP dissectors.
+            "radiotap" | "wlan" => {
+                let label = if name == "wlan" {
+                    crate::radio::wlan(fr, fields, compat)
+                } else {
+                    crate::radio::radiotap(fr, fields, compat)
+                };
+                let Some(text) = label else { continue };
+                text
+            }
             _ if !fields.chain().contains(&name) => continue,
             "dns" | "mdns" | "llmnr" => {
                 dns_labels(name, fields);

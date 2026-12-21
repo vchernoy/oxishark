@@ -7,6 +7,15 @@ import tshark_table
 from ntp import CLI, packet
 
 
+def labels(data, env):
+    for mode, expr in (("fields", []), ("json", ["-Y", "ssdp"]), ("ek", [])):
+        args = ["-nr", "-", "-T", mode, "-eframe.number", "-essdp", *expr]
+        expected = subprocess.check_output(["tshark", *args], input=data)
+        actual = subprocess.check_output([CLI, *args], input=data, env=env)
+        if actual != expected:
+            raise SystemExit(f"SSDP {mode} labels differ on {env['OXISHARK_COMPAT']}")
+
+
 def check():
     env = tshark_table.our_env()
     data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
@@ -37,6 +46,7 @@ def check():
                 data.extend(packet(v6, src, dst, payload, cut))
                 number += 1
                 args.extend(["-z", f"io,phs,frame.number=={number}"])
+    labels(data, env)
     expected = subprocess.check_output(["tshark", *args], input=data)
     actual = subprocess.check_output([CLI, *args], input=data, env=env)
     if actual != expected or expected.count(b"Filter:") != number:
@@ -77,6 +87,7 @@ def conversations():
                 data.extend(datagram)
                 number += 1
                 args.extend(["-z", f"io,phs,frame.number=={number}"])
+    labels(data, env)
     expected = subprocess.check_output(["tshark", *args], input=data)
     actual = subprocess.check_output([CLI, *args], input=data, env=env)
     if actual != expected or expected.count(b"Filter:") != number + 2:
@@ -125,6 +136,7 @@ def decode_as():
                 mode,
                 "-eframe.number",
                 "-eudp.srcport",
+                "-essdp",
                 "-ehttp.request.method",
                 "-ehttp.host",
                 "-ehttp.response.code",
