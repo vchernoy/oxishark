@@ -150,25 +150,22 @@ impl Lengths {
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
-enum HopKey {
+enum PathKey {
     Address(crate::flow::Addr),
-    Limit(u8),
+    Number(u16),
+    Transport(&'static str),
 }
 
 #[derive(Default)]
-struct HopNode {
+struct PathNode {
     row: Row,
-    children: BTreeMap<HopKey, HopNode>,
+    children: BTreeMap<PathKey, PathNode>,
 }
 
-impl HopNode {
-    fn add(&mut self, ip: &crate::dissect::TapIp, elapsed: i128) {
+impl PathNode {
+    fn add(&mut self, path: [PathKey; 3], elapsed: i128) {
         let mut node = self;
-        for key in [
-            HopKey::Address(ip.src),
-            HopKey::Limit(ip.ttl),
-            HopKey::Address(ip.dst),
-        ] {
+        for key in path {
             node = node.children.entry(key).or_default();
             node.row.add(0, elapsed);
         }
@@ -181,8 +178,9 @@ impl HopNode {
             .iter()
             .map(|(key, node)| {
                 let text = match key {
-                    HopKey::Address(addr) => addr.text(),
-                    HopKey::Limit(n) => n.to_string(),
+                    PathKey::Address(addr) => addr.text(),
+                    PathKey::Transport(t) => (*t).to_owned(),
+                    PathKey::Number(n) => n.to_string(),
                 };
                 (text, node)
             })
@@ -192,6 +190,23 @@ impl HopNode {
             rows.push((format!("{:depth$}{key}", ""), &child.row, parent));
             child.flatten(rows, child.row.count, depth + 1);
         }
+    }
+}
+
+fn transport(fields: &crate::Fields) -> (&'static str, u16) {
+    let legacy = fields.compat().is_40_or_42();
+    let outer =
+        legacy || (fields.get("icmp.type").is_none() && fields.get("icmpv6.type").is_none());
+    if let Some(udp) = fields.5.udp.iter().find(|udp| legacy || !udp.error) {
+        (" UDP", udp.dport)
+    } else if let Some(port) = fields.get("tcp.dstport").filter(|_| outer) {
+        (" TCP", port.parse().unwrap_or_default())
+    } else if let Some(port) = fields.5.sctp_destination {
+        (" SCTP", port)
+    } else if let Some(port) = fields.get("dccp.dstport").filter(|_| outer) {
+        (" DCCP", port.parse().unwrap_or_default())
+    } else {
+        (" NONE", 0)
     }
 }
 
@@ -206,7 +221,8 @@ pub struct Types {
     ipv6: bool,
     hosts: Option<BTreeMap<crate::flow::Addr, Row>>,
     destinations: Option<BTreeMap<crate::flow::Addr, Row>>,
-    hops: Option<Box<HopNode>>,
+    hops: Option<Box<PathNode>>,
+    ports: Option<Box<PathNode>>,
 }
 
 impl Types {
@@ -234,6 +250,16 @@ impl Types {
         Self {
             ipv6: true,
             ..Self::hosts()
+        }
+    }
+
+    /// Group by destination address, transport type and destination port.
+    #[must_use]
+    pub fn destination_ports(ipv6: bool) -> Self {
+        Self {
+            ipv6,
+            ports: Some(Box::default()),
+            ..Self::default()
         }
     }
 
@@ -278,7 +304,14 @@ impl Types {
             self.elapsed = elapsed - *self.first.get_or_insert(elapsed);
             self.all.add(0, elapsed);
             if let Some(hops) = &mut self.hops {
-                hops.add(ip, elapsed);
+                hops.add(
+                    [
+                        PathKey::Address(ip.src),
+                        PathKey::Number(u16::from(ip.ttl)),
+                        PathKey::Address(ip.dst),
+                    ],
+                    elapsed,
+                );
                 continue;
             }
             if let Some(hosts) = &mut self.hosts {
@@ -291,21 +324,18 @@ impl Types {
                     .add(0, elapsed);
                 continue;
             }
-            let legacy = fields.compat().is_40_or_42();
-            let outer = legacy
-                || (fields.get("icmp.type").is_none() && fields.get("icmpv6.type").is_none());
-            let name = if fields.5.udp.iter().any(|udp| legacy || !udp.error) {
-                " UDP"
-            } else if fields.get("tcp.dstport").is_some() && outer {
-                " TCP"
-            } else if fields.5.sctp_ports {
-                " SCTP"
-            } else if outer && fields.get("dccp.dstport").is_some() {
-                " DCCP"
-            } else {
-                " NONE"
-            };
-
+            let (name, port) = transport(fields);
+            if let Some(ports) = &mut self.ports {
+                ports.add(
+                    [
+                        PathKey::Address(ip.dst),
+                        PathKey::Transport(name.trim_start()),
+                        PathKey::Number(port),
+                    ],
+                    elapsed,
+                );
+                continue;
+            }
             if let Some((_, row)) = self.rows.iter_mut().find(|(k, _)| *k == name) {
                 row.add(0, elapsed);
             } else {
@@ -320,7 +350,10 @@ impl Types {
     #[must_use]
     pub fn render(&self, compat: crate::Compat) -> String {
         let mut nested = Vec::new();
-        let (label, rows): (_, Vec<(_, _)>) = if let Some(hops) = &self.hops {
+        let (label, rows): (_, Vec<(_, _)>) = if let Some(ports) = &self.ports {
+            ports.flatten(&mut nested, self.all.count, 1);
+            ("Destinations and Ports", Vec::new())
+        } else if let Some(hops) = &self.hops {
             hops.flatten(&mut nested, self.all.count, 1);
             (
                 if self.ipv6 {

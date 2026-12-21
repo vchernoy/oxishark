@@ -516,6 +516,16 @@ start of 2.000. As with IPv4, 4.2 uses the shorter heading and the
 4.0.17 package lacks this tree. The stats checks compare both an
 unfiltered tree and a separate filter in a multi-table command.
 
+## Destinations and ports (#57)
+
+With `-nr docs/samples/dns_basic.pcap -q -z dests,tree -z ipv6_dests,tree`,
+the IPv4 tree groups two packets under 192.0.2.2 and UDP, with 60001
+before 53, each at 50%. The IPv6 tree shows 2001:db8::2, UDP and 53.
+On `corpus/synthetic/arp_icmp.pcap` the transport is NONE and the
+port is 0 in each tree. The SCTP cuts in `tools/oracle/stats.py`
+show port 6000 from four captured transport bytes. The installed
+4.0.17 package lacks these trees.
+
 ## Source TTLs and hop limits (#57)
 
 With `-nr docs/samples/dns_basic.pcap -q -z ip_ttl,tree -z ipv6_hop,tree`,

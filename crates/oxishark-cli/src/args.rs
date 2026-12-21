@@ -228,6 +228,7 @@ pub(crate) enum StatArg {
     Hosts(String, bool),
     SourceDestination(String, bool),
     HopLimits(String, bool),
+    DestinationPorts(String, bool),
     /// `conv,*` and `endpoints,*`.
     Table(oxishark_core::stats::Spec),
     /// `io,stat,*`.
@@ -517,6 +518,10 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
                     "ip_hosts" | "ipv6_hosts" => {
                         Some(StatArg::Hosts(filter.into(), name == "ipv6_hosts"))
                     }
+                    "dests" | "ipv6_dests" => Some(StatArg::DestinationPorts(
+                        filter.into(),
+                        name == "ipv6_dests",
+                    )),
                     "ip_ttl" | "ipv6_hop" => {
                         Some(StatArg::HopLimits(filter.into(), name == "ipv6_hop"))
                     }
@@ -566,7 +571,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
             }
             let Some(spec) = oxishark_core::stats::Spec::parse(arg) else {
                 return Err(unsupported(format!(
-                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, io,phs, icmp,srt, icmpv6,srt, plen,tree, ptype,tree, ipv6_ptype,tree, ip_hosts,tree, ipv6_hosts,tree, ip_srcdst,tree, ipv6_srcdst,tree, ip_ttl,tree, ipv6_hop,tree, hosts and follow,udp are supported yet"
+                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, io,phs, icmp,srt, icmpv6,srt, plen,tree, ptype,tree, ipv6_ptype,tree, ip_hosts,tree, ipv6_hosts,tree, ip_srcdst,tree, ipv6_srcdst,tree, ip_ttl,tree, ipv6_hop,tree, dests,tree, ipv6_dests,tree, hosts and follow,udp are supported yet"
                 )));
             };
             opts.stats.push(StatArg::Table(spec));
