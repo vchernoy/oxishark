@@ -748,7 +748,7 @@ fn run(o: &Options) -> ExitCode {
     };
     // tshark treats an empty input as a capture with no packets (header and BOM are still printed;
     // 14 with the 4.6 profile): `CaptureReader` accepts it and yields no frames.
-    let clock = match hex::Clock::new(o.time_format.filter(|_| o.hex_time)) {
+    let clock = match hex::Clock::new(o.time_format.filter(|_| o.hex_time || o.text_summary())) {
         Ok(clock) => clock,
         Err(e) => {
             eprintln!("oxishark: cannot load local time zone: {e}");
@@ -868,7 +868,7 @@ fn stream(
             reports::service_names()
         }
     });
-    let summary = matches!(format, Some("tabs" | "text")) && (o.hex.is_none() || o.print_packets);
+    let summary = o.text_summary();
     let mut history = json::History::default();
     let mut dissection = Dissection::new(o, display_filter, &tables, capture.is_some(), &selectors);
     let track_udp = o.udp_fragments();
@@ -1010,7 +1010,7 @@ fn stream(
                     let o = resolved.as_ref().unwrap_or(o);
                     row.clear();
                     if summary {
-                        let stamp = clock.summary_time();
+                        let stamp = clock.summary_time(o, compat);
                         if text::packet(&mut row, &fr, &dissected, &stamp, format == Some("tabs"))
                             .is_none()
                         {

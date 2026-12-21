@@ -108,9 +108,21 @@ impl Clock {
         self.current = base.map(|then| now - then);
     }
 
-    pub(crate) fn summary_time(&mut self) -> String {
+    pub(crate) fn summary_time(
+        &mut self,
+        opts: &crate::args::Options,
+        compat: oxishark_core::Compat,
+    ) -> String {
+        let modern = crate::reports::family(compat) == "4.6";
+        let time = opts.time_format.unwrap_or_default();
+        let hms = opts.hms == Some(true)
+            && matches!(time, Time::Relative | Time::Delta | Time::DisplayedDelta);
+        // Before 4.6 the first timed packet has a zero gap.
+        if !modern && self.previous.is_some() && self.current.is_none() {
+            self.current = Some(0);
+        }
         let mut bytes = Vec::new();
-        self.write(&mut bytes, Time::Relative, false);
+        self.write(&mut bytes, time, hms, modern);
         bytes.pop();
         String::from_utf8(bytes).unwrap_or_default()
     }
@@ -125,7 +137,7 @@ impl Clock {
         if opts.hex_time {
             let time = opts.time_format.unwrap_or_default();
             let hms = opts.hms == Some(true) && matches!(time, Time::Delta | Time::DisplayedDelta);
-            self.write(out, time, hms);
+            self.write(out, time, hms, true);
         }
         packet(
             out,
@@ -135,7 +147,7 @@ impl Clock {
         );
     }
 
-    fn write(&mut self, out: &mut Vec<u8>, mode: Time, hms: bool) {
+    fn write(&mut self, out: &mut Vec<u8>, mode: Time, hms: bool, modern: bool) {
         self.displayed = self.previous;
         if let Some(delta) = self.current {
             if delta < 0 {
@@ -176,7 +188,7 @@ impl Clock {
             } else {
                 let _ = write!(out, "{seconds}");
             }
-            if self.digits >= 7 && mode == Time::Utc {
+            if modern && self.digits >= 7 && mode == Time::Utc {
                 // TShark 4.6.10 prints only seven digits for time-only UTC.
                 let _ = write!(out, ".{:07}Z", fraction / 100);
             } else if self.digits > 0 {
@@ -186,7 +198,7 @@ impl Clock {
             }
             if hms {
                 out.push(b's');
-            } else if utc_date && (mode == Time::UtcDate || self.digits > 0) {
+            } else if modern && utc_date && (mode == Time::UtcDate || self.digits > 0) {
                 out.push(b'Z');
             }
         }

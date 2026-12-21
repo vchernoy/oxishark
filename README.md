@@ -195,7 +195,12 @@ summary followed by the packet bytes. A display filter such as
 
 This subset covers complete Ethernet IPv4 or IPv6 packets with plain
 UDP data or a single standard DNS A or AAAA question. Use numeric
-addresses, ordinary IP headers and the default relative timestamps.
+addresses and ordinary IP headers. Relative time is the default.
+For a gap since the preceding displayed packet, use
+`-T tabs -Y dns -t dd -u hms`. For the preceding input packet,
+use `-t d`. The absolute, epoch and UTC formats listed below also
+work in summaries. Here `-u hms` also applies to relative time.
+On 4.2 and newer, `-t e.3` prints epoch times to milliseconds.
 Other selected packets stop the command with status 2 and a frame
 number. Earlier rows may already have been printed.
 
