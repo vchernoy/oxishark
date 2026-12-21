@@ -65,6 +65,13 @@ with selected-field JSON output. Use
 `frame.section_number == 2 && frame.interface_id == 0` in CLI or web display
 filters to select the first interface in the second section.
 
+The CLI also supports `-e frame.interface_name` for UTF-8 pcapng interface
+names. Unnamed interfaces show `unknown`. The 4.0 and 4.2 profiles look up
+names by file-wide index. Newer profiles look up the current section.
+Only commands selecting this field collect names. The reader stops with a
+warning at 16 MiB of name entries and text. This field is not available
+in display filters or the browser table.
+
 On Unix, when reading a pipe from standard input (`-r -`) or a named
 FIFO, send SIGINT, SIGTERM or SIGHUP to finish an active capture.
 OxiShark flushes the output and prints the requested `-z` statistics
@@ -319,7 +326,7 @@ Each filter applies only to its own table.
   per stream, we do not; header line continuation (`\t` at the start of a line), an empty `Host:`, and a body with
   `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of
   `gen_random` this affects a handful of cells.
-- Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, and `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above) so far (`io,phs`, `expert`, `follow` and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
+- Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, and `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above) so far (`io,phs` protocol hierarchy is done apart from the cases listed in [#199](../../issues/199); `expert`, `follow` and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
 - `-q -z follow,udp,raw,0` or `-q -z follow,udp,ascii,0` prints a single
   numbered UDP stream on its own. Use unfragmented captures. Stream IDs start
   at zero in capture order. The first payload sets the direction. The CLI
@@ -362,6 +369,14 @@ Use `--index-offset +09:00` to match `TZ=Asia/Tokyo tshark`, or for example
 date only. It does not follow daylight saving changes or alter timestamps.
 Set `OXISHARK_COMPAT` for the target release. The 4.2 and 4.4 profiles include
 `_type`. Full protocol trees and additional `-T jsonraw` layouts remain open in [#77](https://github.com/vchernoy/oxishark/issues/77).
+
+## How we test
+
+Every CI run compares oxishark with tshark field by field on the open corpus in `corpus/`; a hidden
+holdout set (aggregate numbers only) is planned. To check your own capture, run
+`tools/compare.sh your.pcap --summary-only`: it runs both programs locally, uploads nothing and prints only
+aggregate percentages that are safe to paste into a bug report. Method and reproduction commands:
+[docs/testing.md](docs/testing.md).
 
 ## Benchmarks
 
