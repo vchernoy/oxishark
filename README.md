@@ -287,6 +287,14 @@ version 2 with microsecond timestamps and zero cumulative drops. The CLI refuses
 not mix capture bytes with text or statistics. Discard partial files on
 error. Packet bytes include the original payload, even when filtered.
 
+To include names from an explicit hosts file in pcapng, use
+`oxishark -r in.pcap -N n -H hosts.txt -T fields -e ip.host -e ipv6.host -W n -w out.pcapng`.
+**The name block may disclose addresses and names from packets hidden by
+a display filter.** Omit `-W n` to avoid adding this block. Only names seen
+on input are included. When filtering, select an IPv4 field too. The 4.2
+profile ignores host files. Captured DNS and external lookups are unavailable
+for this export.
+
 For pcapng to pcapng, use `oxishark -r in.pcapng -Y udp -w out.pcapng`.
 Each section must start with one or more Interface Description Blocks,
 followed only by Enhanced Packet Blocks. The section and interface

@@ -13,6 +13,7 @@ mod hex;
 mod hosts;
 mod json;
 mod lz4_input;
+mod nrb;
 mod output;
 mod pdml;
 #[cfg(unix)]
@@ -379,14 +380,15 @@ impl<'f> Dissection<'f> {
                 .iter()
                 .flat_map(|(_, filters)| filters.iter().flatten())
                 .any(uses_interface);
-        let lazy_filter = filter
-            .filter(|f| filter::Lazy::applies(o, taps) && !metadata && !time_fields::needed(f));
+        let lazy_filter = filter.filter(|f| {
+            !o.write_names && filter::Lazy::applies(o, taps) && !metadata && !time_fields::needed(f)
+        });
         let use_flows = if lazy_filter.is_some() {
             output_flows
         } else {
             filter.is_some() || needs_flows(o)
         };
-        let plan = if track_ssdp || o.capture_dns {
+        let plan = if track_ssdp || o.capture_dns || o.write_names {
             oxishark_core::dissect::FieldPlan::default()
         } else {
             field_plan(format, use_flows, selectors)
@@ -732,6 +734,7 @@ fn stream(
         dissected.collect_ip_labels();
     }
     // Keep dynamic labels out of filtering and out of the default path.
+    let mut names = o.write_names.then(|| nrb::Names::new(o, compat));
     let mut resolved = o.capture_dns.then(|| o.clone());
     let mut seen = 0u64;
     while seen < limit && result.read_more(capture.is_some()) {
@@ -754,6 +757,9 @@ fn stream(
                 // asked for can depend on it.
                 if !dissection.frame(&fr, o, compat, &mut dissected, &mut flows) {
                     continue;
+                }
+                if let Some(names) = &mut names {
+                    names.observe(o, &dissected);
                 }
                 if track_udp && !fragments.observe(&mut dissected) {
                     eprintln!("oxishark: too many pending IPv4 UDP datagrams");
@@ -837,7 +843,7 @@ fn stream(
         }
     }
     if let Some(mut writer) = capture {
-        if let Err(e) = writer.flush() {
+        if let Err(e) = writer.finish(names) {
             return save::failure(&e);
         }
     }

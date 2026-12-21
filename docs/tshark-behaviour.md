@@ -1617,6 +1617,17 @@ Ethernet and a raw IP interface declared before the first packet, conversion
 fails before any bytes are emitted, even with `-Y "frame.number == 1"`.
 See `from_pcapng` in `tools/oracle/save.py`.
 
+### Saving names from a hosts file (#47)
+
+With `-N n -H hosts -W n -w saved.pcapng -Tfields -eip.host -eipv6.host`
+on the dual-stack fixture in `tools/oracle/save.py`, 4.0.17, 4.4.19 and
+4.6.10 save IPv4 and IPv6 records for addresses encountered in the capture.
+An unused hosts entry is absent. The 4.2 profiles ignore the host file.
+Selecting only `frame.number` on 4.4 and 4.6 leaves only IPv6 records.
+Selecting `ip.src` and filtering to frame 1 includes names from later
+frames too. With no fields or display filter the name block is absent.
+Record order varies, so compare sorted name records and packet readback.
+
 ### Filtered pcapng to pcapng (#47)
 
 `copy_pcapng` in `tools/oracle/save.py` uses two named interfaces with

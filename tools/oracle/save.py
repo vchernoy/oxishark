@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 import tshark_table
+from captured_dns import capture as dns_capture
 from raw_json import pcapng
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -297,11 +298,87 @@ def copy_pcapng(env):
             raise SystemExit("incorrect pcapng section length or packet after refill")
 
 
+def nrb_rows(data):
+    # Compare the set of records: the reference can vary their order.
+    order = "<" if data[8:12] == bytes.fromhex("4d3c2b1a") else ">"
+    rows = []
+    while data:
+        kind, size = struct.unpack_from(order + "II", data)
+        if (
+            not 12 <= size <= len(data)
+            or struct.unpack_from(order + "I", data, size - 4)[0] != size
+        ):
+            raise SystemExit("invalid pcapng block size")
+        if kind == 4:
+            pos = 8
+            while True:
+                tag, n = struct.unpack_from(order + "HH", data, pos)
+                pos += 4
+                if not tag:
+                    break
+                if tag not in (1, 2) or pos + n > size - 4:
+                    raise SystemExit("invalid name record")
+                rows.append((tag, data[pos : pos + n]))
+                pos += (n + 3) & ~3
+        data = data[size:]
+    return sorted(rows)
+
+
+def names(env):
+
+    data = dns_capture()
+    with tempfile.TemporaryDirectory() as tmp:
+        hosts = Path(tmp) / "hosts"
+        hosts.write_text(
+            "192.0.2.1 one\\n192.0.2.2 two\\n198.51.100.5 extra\\n2001:db8::1 three\\n"
+            "2001:db8::2 four\\n10.0.0.5 source\\n10.0.0.1 dest\\n"
+        )
+        cases = [
+            (data, ["-eip.host", "-eipv6.host"]),
+            (data, ["-eip.src", "-Y", "frame.number==1"]),
+            (data, ["-eframe.number"]),
+            (data, ["-eip.len", "-c2"]),
+            (data, ["-eipv6.host"]),
+            (pcapng(">"), ["-eip.src"]),
+            (pcapng("<"), ["-eip.dst"]),
+        ]
+        for i, (source, flags) in enumerate(cases):
+            results = []
+            for tool in ("tshark", CLI):
+                path = Path(tmp) / f"{i}-{Path(tool).name}"
+                args = [
+                    tool,
+                    "-nr-",
+                    "-N",
+                    "n",
+                    "-H",
+                    str(hosts),
+                    "-W",
+                    "n",
+                    "-w",
+                    str(path),
+                    "-Tfields",
+                    *flags,
+                ]
+                text = subprocess.check_output(args, env=env, input=source)
+                saved = path.read_bytes()
+                readback = subprocess.check_output(
+                    ["tshark", "-nr-", "-Tfields", "-eframe.len", "-eframe.time_epoch"],
+                    input=saved,
+                    env=env,
+                )
+                results.append((text, nrb_rows(saved), readback))
+            if results[0] != results[1]:
+                raise SystemExit(f"NRB mismatch on {env['OXISHARK_COMPAT']} for {i}: {results}")
+        print(f"NRB: {len(cases)} exact selections, record sets and readbacks")
+
+
 def check():
     source = ROOT / "web/examples/varied.pcap"
     # Feed tshark via stdin as in tshark_table.py (Ubuntu AppArmor).
     data = source.read_bytes()
     env = tshark_table.our_env()
+    names(env)
     snoop_round_trip(env)
     multi_section(env)
     copy_comments(env)
