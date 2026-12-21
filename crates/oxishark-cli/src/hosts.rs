@@ -1,4 +1,4 @@
-//! Explicit hosts files only. No resolver, system configuration or network access.
+//! Explicit hosts files or captured DNS records. No resolver, system configuration or network access.
 use std::collections::HashMap;
 use std::io::{self, BufRead};
 use std::net::IpAddr;
@@ -25,6 +25,26 @@ impl Hosts {
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn observe(
+        &mut self,
+        frame: &oxishark_core::Frame<'_>,
+        fields: &oxishark_core::Fields,
+        limit: usize,
+    ) -> bool {
+        for ((_, port), _, data) in oxishark_core::stats::udp_datagrams(frame, fields) {
+            if port != 53 {
+                continue;
+            }
+            for (addr, owner) in oxishark_core::dns_addresses(data) {
+                if self.names.len() >= limit && !self.names.contains_key(&addr) {
+                    return false;
+                }
+                self.names.insert(addr, owner);
+            }
+        }
+        true
     }
 
     pub(crate) fn applies(&self, name: &str) -> bool {

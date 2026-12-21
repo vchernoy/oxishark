@@ -344,7 +344,7 @@ impl<'f> Dissection<'f> {
             || o.udp_ports
                 .as_ref()
                 .is_some_and(oxishark_core::dissect::UdpPorts::has_ssdp);
-        let taps = !tables.is_empty() || track_ssdp;
+        let taps = !tables.is_empty() || track_ssdp || o.capture_dns;
         let metadata = filter.is_some_and(uses_interface)
             || tables
                 .iter()
@@ -356,7 +356,7 @@ impl<'f> Dissection<'f> {
         } else {
             filter.is_some() || needs_flows(o)
         };
-        let plan = if track_ssdp {
+        let plan = if track_ssdp || o.capture_dns {
             oxishark_core::dissect::FieldPlan::default()
         } else {
             field_plan(format, use_flows, selectors)
@@ -679,6 +679,8 @@ fn stream(
     let mut result = preamble(&mut out, &mut row, o);
     // With -c the reader stops before it would reach the damaged part.
     let mut dissected = oxishark_core::Fields::default();
+    // Keep dynamic labels out of filtering and out of the default path.
+    let mut resolved = o.capture_dns.then(|| o.clone());
     let mut seen = 0u64;
     while seen < limit && result.read_more(capture.is_some()) {
         match reader.next_record() {
@@ -735,6 +737,7 @@ fn stream(
                     if let Some(times) = &mut times {
                         times.display(&mut dissected);
                     }
+                    let o = resolved.as_ref().unwrap_or(o);
                     row.clear();
                     if let Some(mode) = o.hex {
                         clock.packet(&mut row, fr.data, mode, o);
@@ -752,6 +755,13 @@ fn stream(
                     }
                     history.displayed = Some(history.captured);
                     result = write_packet(&mut out, &row, o.line_buffered);
+                }
+                // Learn only after the current row, even for hidden responses.
+                if let Some(opts) = &mut resolved {
+                    if !opts.hosts.observe(&fr, &dissected, limits.max_flows) {
+                        eprintln!("oxishark: too many DNS address mappings");
+                        return ExitCode::from(2);
+                    }
                 }
             }
             Ok(None) => break,

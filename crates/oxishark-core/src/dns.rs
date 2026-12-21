@@ -304,6 +304,44 @@ fn owner(d: &[u8], pos: usize, f: &mut Fields) -> Option<(String, usize)> {
     name(d, pos)
 }
 
+/// Address owners from one standard DNS response, in wire order. Only
+/// complete Internet A and AAAA records are returned. The caller decides
+/// which packets to trust and how long to retain these unverified names.
+#[must_use]
+pub fn dns_addresses(d: &[u8]) -> Vec<(std::net::IpAddr, String)> {
+    let mut records = Vec::new();
+    let _ = address_records(d, &mut records);
+    records
+}
+
+fn address_records(d: &[u8], records: &mut Vec<(std::net::IpAddr, String)>) -> Option<()> {
+    use std::net::IpAddr;
+    if be16(d, 2)? & 0xf800 != 0x8000 {
+        return None;
+    }
+    let mut pos = 12;
+    for _ in 0..be16(d, 4)? {
+        pos = name(d, pos)?.1 + 4;
+    }
+    let count = u32::from(be16(d, 6)?) + u32::from(be16(d, 8)?) + u32::from(be16(d, 10)?);
+    for _ in 0..count {
+        let (owner, end) = name(d, pos)?;
+        let size = usize::from(be16(d, end + 8)?);
+        let data = slice(d, end + 10, size)?;
+        pos = end + 10 + size;
+        if be16(d, end + 2)? != 1 || owner.is_empty() {
+            continue;
+        }
+        let addr = match (be16(d, end)?, size) {
+            (1, 4) => IpAddr::from(<[u8; 4]>::try_from(data).ok()?),
+            (28, 16) => IpAddr::from(<[u8; 16]>::try_from(data).ok()?),
+            _ => continue,
+        };
+        records.push((addr, owner));
+    }
+    Some(())
+}
+
 /// Adds the fields; false when the message ends before its records do.
 fn parse(d: &[u8], mdns: bool, f: &mut Fields) -> bool {
     // id and flags are added together, and only once both are present.

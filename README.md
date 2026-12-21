@@ -325,8 +325,16 @@ select just one side. The fixed `table` schema is unchanged.
 Name resolution is off by default. As with TShark `-n`, the output fields
 `ip.src_host`, `ip.dst_host`, `ip.host` and their IPv6 equivalents display
 numeric IP addresses. The fields `eth.src_resolved`, `eth.dst_resolved` and
-`eth.addr_resolved` display numeric MAC addresses. OxiShark never consults
-DNS, system hosts files or vendor databases.
+`eth.addr_resolved` display numeric MAC addresses. OxiShark never queries
+external DNS, system hosts files or vendor databases.
+
+To label subsequent packets from captured DNS responses, use
+`oxishark -r file.pcap -N nd -T fields -e frame.number -e ip.host -e ipv6.host`.
+Standard UDP responses from port 53 supply A and AAAA owners even when
+hidden by a display filter. Treat names as untrusted input. A later record
+replaces an earlier one, with no TTL expiry. The table is limited to
+`OXISHARK_MAX_FLOWS` distinct addresses. This mode supports selected
+fields without `-H`, `-d`, `-w` or statistics. Filters stay numeric.
 
 For offline IP names, use `oxishark -r file.pcap -N n -H hosts.txt -T fields -e ip.host`.
 Only explicitly named UTF-8 files are read. A line like `192.0.2.1 router.test`

@@ -10,7 +10,7 @@ _oxishark() {
         -d)
             names=(${(f)"$(oxishark --complete-decode-as "$PREFIX")"})
             if [[ $names[1] == udp.port== ]]; then compadd -S '' -a names; else compadd -a names; fi ;;
-        -N) compadd -- n ;;
+        -N) compadd -- n d nd dn ;;
         --temp-dir) _files -/ ;;
         -r|-w|-H|table|summary) _files ;;
         -e) names=(${(f)"$(oxishark --list-output-fields)"}); compadd -a names ;;
