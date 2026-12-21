@@ -516,6 +516,8 @@ fn load_completion_scripts() {
             autoload -Uz compinit; compinit -D && source <(oxishark --completions zsh) || exit 1
             # Record what the function hands to the Zsh completion system.
             compadd() { print -rl -- "$@"; }
+            words=(oxishark -G he); CURRENT=3
+            _oxishark | grep -qx help || exit 1
             words=(oxishark -z conv); CURRENT=3
             _oxishark | grep -qx conv,eth || exit 1
             _oxishark | grep -qx io,phs || exit 1
@@ -546,6 +548,7 @@ fn load_completion_scripts() {
             complete -C 'oxishark -z follow,udp,y' | grep -qx follow,udp,yaml,0; or exit 1
             complete -C 'oxishark -z io,stat,' | grep -q '^io,stat,0'; or exit 1
             complete -C 'oxishark -d udp.port==53:2,n' | grep -qx 'udp.port==53:2,ntp'; or exit 1
+            complete -C 'oxishark -G hel' | grep -qx help; or exit 1
             complete -C 'oxishark -G fields,frame.nu' | grep -q '^fields,frame.number'; or exit 1
             complete -C 'oxishark -T jsonr' | grep -q '^jsonraw'; or exit 1
             complete -C 'oxishark -e fram' | grep -qx frame; or exit 1

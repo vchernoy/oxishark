@@ -6,6 +6,13 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
     let (cmd, rest) = args.split_first()?;
     let mut out = io::stdout().lock();
     match cmd.as_str() {
+        "--complete-reports" => {
+            let version = crate::reports::family(crate::compat());
+            let _ = writeln!(out, "help");
+            for (name, _) in crate::reports::reports(version) {
+                let _ = writeln!(out, "{name}");
+            }
+        }
         "--complete-decode-as" => {
             let prefix = rest.first().map_or("", String::as_str);
             if "udp.port==".starts_with(prefix) {
