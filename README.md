@@ -63,11 +63,13 @@ The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 `oxishark -r input.pcap -Y dns -x` prints the captured bytes and ASCII
 of each matching frame. Use `--hexdump delimit` for ASCII between pipes,
 `--hexdump noascii` for hex only, or `-S "---"` to mark frame boundaries.
-With the 4.6 profile on classic pcap, `--hexdump time` adds a timestamp.
+With the 4.6 profile, `--hexdump time` adds a timestamp. For pcapng it
+uses each interface’s resolution and leaves the line blank for simple
+packet blocks.
 Use `-t r` (relative, default), `-t e` (epoch), `-t d` (previous input frame)
 or `-t dd` (previous displayed frame). UTC modes are `-t u` (clock),
 `-t ud` (calendar date and clock) and `-t udoy` (year, ordinal day and clock).
-For nanosecond pcap, `-t u` follows TShark 4.6.10 and prints only seven
+For nanosecond timestamps, `-t u` follows TShark 4.6.10 and prints only seven
 fractional digits. The dated UTC modes retain all nine digits.
 Use `-u hms` with `-t d` or `-t dd` to show hours, minutes and seconds.
 The default `-u s` prints seconds. Prefer seconds for gaps longer than

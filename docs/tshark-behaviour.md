@@ -1077,6 +1077,15 @@ precision, always append Z and prefix the clock with a calendar or ordinal
 date and a space. For example 951782400 seconds gives `2000-02-29` or
 `2000/060`, while 4107542400 gives `2100-03-01` or `2100/060`.
 
+With the mixed pcapng in `tools/oracle/hex_dump.py`, TShark 4.6.10 uses
+the current interface even for deltas. The digit count is the number of
+whole powers of ten in the units per second, capped at nine. For example,
+128 ticks per second gives two digits. Mode `u` adds Z only at seven or
+more digits and truncates to seven. At zero digits there is no decimal
+point, `ud` retains Z and `udoy` drops it. Simple packet blocks give a
+blank line. The next delta is blank too, except for `dd` when the block
+was filtered out.
+
 On 4.6.10 `--hexdump time -u hms` affects `-t d` and `-t dd` only.
 Relative, epoch and UTC modes keep the same output as `-u s`. The
 first missing delta stays blank. A negative delta starts with a minus

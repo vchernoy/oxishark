@@ -72,6 +72,7 @@ impl Rd {
 /// Everything about a frame except its bytes.
 #[derive(Debug, Clone, Copy)]
 struct Head {
+    precision: Option<u32>,
     number: u64,
     ts_sec: u64,
     ts_nsec: u32,
@@ -247,6 +248,7 @@ impl Decoder {
             };
         }
         let head = Head {
+            precision: Some(if nanos { 9 } else { 6 }),
             number: self.count + 1,
             ts_sec: u64::from(sec),
             ts_nsec: if nanos {
@@ -344,6 +346,7 @@ impl Decoder {
                     let kept = (orig as usize).min(avail);
                     let head = Head {
                         number,
+                        precision: None,
                         ts_sec: 0,
                         ts_nsec: 0,
                         orig_len: orig,
@@ -729,10 +732,23 @@ impl<R: Read> CaptureReader<R> {
     ///
     /// Only I/O errors of the source.
     pub fn next_frame(&mut self) -> io::Result<Option<Frame<'_>>> {
+        Ok(self.next_frame_with_precision()?.map(|(frame, _)| frame))
+    }
+
+    /// Like [`Self::next_frame`], also returning the number of decimal time digits
+    /// for this frame (0 to 9). A simple packet block has no timestamp (`None`).
+    ///
+    /// # Errors
+    ///
+    /// Only I/O errors of the source.
+    pub fn next_frame_with_precision(&mut self) -> io::Result<Option<(Frame<'_>, Option<u32>)>> {
         while !self.done {
             // `poll` fails only on the header, which `new` has read.
             match self.p.poll() {
-                Ok(Poll::Frame) => return Ok(self.p.frame()),
+                Ok(Poll::Frame) => {
+                    let precision = self.p.last.as_ref().and_then(|(head, _)| head.precision);
+                    return Ok(self.p.frame().map(|frame| (frame, precision)));
+                }
                 Ok(Poll::NeedInput) => self.fill()?,
                 Ok(Poll::End) | Err(_) => self.done = true,
             }
@@ -743,6 +759,7 @@ impl<R: Read> CaptureReader<R> {
 
 /// Per-interface state from an Interface Description Block.
 struct Iface {
+    precision: u32,
     linktype: u32,
     /// Timestamp units per second.
     units: u128,
@@ -768,7 +785,11 @@ fn parse_idb(r: Rd, body: &[u8]) -> Iface {
         }
         o += 4 + usize::from(len).div_ceil(4) * 4;
     }
-    Iface { linktype, units }
+    Iface {
+        linktype,
+        units,
+        precision: units.ilog10().min(9),
+    }
 }
 
 /// Parses an Enhanced Packet Block body into a frame head and the range of its bytes in `body`;
@@ -782,6 +803,7 @@ fn parse_epb(r: Rd, body: &[u8], ifaces: &[Iface], number: u64) -> Option<(Head,
     body.get(20..end)?;
     let head = Head {
         number,
+        precision: Some(iface.precision),
         ts_sec: u64::try_from(ts / iface.units).ok()?,
         ts_nsec: u32::try_from((ts % iface.units) * 1_000_000_000 / iface.units).ok()?,
         orig_len: orig,

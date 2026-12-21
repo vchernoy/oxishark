@@ -55,11 +55,23 @@ pub(crate) struct Clock {
     previous: Option<i128>,
     displayed: Option<i128>,
     current: Option<i128>,
+    digits: u32,
 }
 
 impl Clock {
     // Called before display filtering. Only write() advances displayed.
-    pub(crate) fn observe(&mut self, frame: &oxishark_core::Frame<'_>, mode: Time) {
+    pub(crate) fn observe(
+        &mut self,
+        frame: &oxishark_core::Frame<'_>,
+        precision: Option<u32>,
+        mode: Time,
+    ) {
+        let Some(digits) = precision else {
+            self.previous = None;
+            self.current = None;
+            return;
+        };
+        self.digits = digits;
         let now = i128::from(frame.ts_sec) * 1_000_000_000 + i128::from(frame.ts_nsec);
         let base = match mode {
             Time::Relative => Some(*self.first.get_or_insert(now)),
@@ -77,12 +89,11 @@ impl Clock {
         data: &[u8],
         mode: Ascii,
         opts: &crate::args::Options,
-        nanos: bool,
     ) {
         if opts.hex_time {
             let time = opts.time_format.unwrap_or_default();
             let hms = opts.hms == Some(true) && matches!(time, Time::Delta | Time::DisplayedDelta);
-            self.write(out, nanos, time, hms);
+            self.write(out, time, hms);
         }
         packet(
             out,
@@ -92,7 +103,7 @@ impl Clock {
         );
     }
 
-    fn write(&mut self, out: &mut Vec<u8>, nanos: bool, mode: Time, hms: bool) {
+    fn write(&mut self, out: &mut Vec<u8>, mode: Time, hms: bool) {
         self.displayed = self.previous;
         if let Some(delta) = self.current {
             if delta < 0 {
@@ -127,17 +138,17 @@ impl Clock {
             } else {
                 let _ = write!(out, "{seconds}");
             }
-            if nanos && mode == Time::Utc {
+            if self.digits >= 7 && mode == Time::Utc {
                 // TShark 4.6.10 prints only seven digits for time-only UTC.
                 let _ = write!(out, ".{:07}Z", fraction / 100);
-            } else if nanos {
-                let _ = write!(out, ".{fraction:09}");
-            } else {
-                let _ = write!(out, ".{:06}", fraction / 1000);
+            } else if self.digits > 0 {
+                let width = self.digits as usize;
+                let value = fraction / 10u128.pow(9 - self.digits);
+                let _ = write!(out, ".{value:0width$}");
             }
             if hms {
                 out.push(b's');
-            } else if dated {
+            } else if dated && (mode == Time::UtcDate || self.digits > 0) {
                 out.push(b'Z');
             }
         }
