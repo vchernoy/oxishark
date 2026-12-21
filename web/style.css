@@ -41,10 +41,12 @@ main { padding: 8px 16px; flex: 1 1 auto; min-height: 240px; display: flex; }
 }
 #headrow::before { content: "Protocol"; line-height: 24px; }
 .r::before { content: attr(data-protocol); }
-#legend { font-size: 12px; display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-#legend .chip { font: inherit; color: inherit; padding: 1px 5px; border: 1px solid transparent; border-radius: 3px; cursor: pointer; }
+#legend { font-size: 12px; }
+/* The chips look like the plain color labels they replaced (#257): small tinted swatches with the label. They are
+   buttons for the keyboard and assistive tech; the touch target is an invisible hit area, not a larger swatch. */
+#legend .chip { position: relative; font: inherit; color: inherit; padding: 1px 5px; border: 0; border-radius: 3px; cursor: pointer; }
 #legend .chip:disabled { cursor: default; }
-#legend .chip[aria-pressed="true"] { font-weight: bold; border-color: currentColor; box-shadow: inset 0 0 0 1px currentColor; }
+#legend .chip[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 2px; box-shadow: inset 0 0 0 1px currentColor; }
 #legend .chip:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 #legend .n { margin-left: 5px; font-variant-numeric: tabular-nums; }
 #legend .n:empty { display: none; }
@@ -97,8 +99,7 @@ body:has(#filter:disabled) #filter-help ul { display: none; }
   #filter, #error-position { font-size: 16px; }
   .bar { gap: 6px 10px; }
   #file { min-width: 0; }
-  #legend { gap: 6px; }
-  #legend .chip { min-width: 44px; min-height: 44px; max-width: 100%; box-sizing: border-box; padding: 4px 10px; text-align: left; overflow-wrap: anywhere; }
+  #legend .chip { max-width: 100%; box-sizing: border-box; text-align: left; overflow-wrap: anywhere; }
   #grid { min-height: 0; }
   #details { flex-basis: 45%; padding: 6px 0 0; }
 }
@@ -146,7 +147,7 @@ main [hidden] { display: none !important; }
 .chart .tick { fill: #4b5563; }
 @media (prefers-color-scheme: dark) {
   #tabs, #stats { border-color: #343945; }
-  #tabs [role=tab] { background: #232833; border-color: #343945; }
+  #tabs [role=tab] { background: #232833; border-color: #343945; color: #f8fafc; }
   #tabs [role=tab][aria-selected=true] { background: #181b22; border-bottom-color: #181b22; }
   #stats { color: #f8fafc; background: #181b22; }
   #stats thead th { background: #232833; }
@@ -155,6 +156,12 @@ main [hidden] { display: none !important; }
   .chart .bar { fill: #60a5fa; }
   .chart .grid { stroke: #343945; }
   .chart .tick { fill: #cbd5e1; }
+}
+@media (pointer: coarse) {
+  /* Touch: keep the swatches small, widen the tap area around them (at least 44 px wide, rows touch each other). */
+  #legend { line-height: 33px; }
+  #legend .chip { line-height: 1.4; }
+  #legend .chip::after { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: 33px; transform: translate(-50%, -50%); }
 }
 @media (max-width: 740px) {
   #tabs { padding-inline: 8px; }
