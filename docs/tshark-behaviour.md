@@ -2230,6 +2230,13 @@ does not duplicate the output. The same addresses with IDs 1 and
 immediately. The YAML output with `-o ip.defragment:FALSE` still
 shows the completed IPv6 datagram.
 
+In `ipv6_cases()`, placing an eight-byte Hop-by-Hop header, a 16-byte
+Destination Options header or both kinds before the Fragment header
+keeps the same UDP payload offsets. PadN fills the options. Both arrival
+orders yield the 35 payload bytes. A capture cut inside the final
+options header leaves no usable initial fragment even when IPv6
+defragmentation is off.
+
 On all five versions, `-o ipv6.defragment:FALSE -z follow,udp,raw,0`
 shows `0001020304050607` from the first fragment of the same datagram.
 This also holds if it arrives last or the tail is missing. Repeating

@@ -634,9 +634,9 @@ Each filter applies only to its own table.
   UDP stream on its own. By default IPv4 fragments produce one chunk
   when the datagram completes. Use `-o ip.defragment:FALSE` to show only
   the payload captured in the first IPv4 fragment. IPv6 follow also
-  waits for completion when the Fragment header immediately follows the
-  base header and points directly to UDP. The IPv4 preference does not
-  affect IPv6. By default truncated IPv6 fragments do not contribute
+  waits for completion when the Fragment header points directly to UDP.
+  Hop-by-Hop and Destination Options can precede the Fragment header.
+  The IPv4 preference does not affect IPv6. By default truncated IPv6 fragments do not contribute
   bytes. Use `-o ipv6.defragment:FALSE` for the UDP payload captured
   in each initial IPv6 fragment, including repeats and partial captures.
   The two families share a limit of 256 incomplete UDP datagrams

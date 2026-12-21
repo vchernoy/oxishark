@@ -127,12 +127,17 @@ def mixed_fragments():
 
 
 def ipv6_cases():
-    def part(start, stop, ident=1, reverse=False, cut=0):
+    def part(start, stop, ident=1, reverse=False, cut=0, options=()):
         a, b = (2, 1) if reverse else (1, 2)
         payload = bytes(range(35)) if ident == 1 else bytes(range(35, 70))
         udp = struct.pack(">4H", 60000 + a, 60000 + b, 43, 0) + payload
         frag = struct.pack(">BBHI", 17, 0, start | int(stop < len(udp)), ident) + udp[start:stop]
-        ip = bytes.fromhex("86dd60000000") + struct.pack(">HBBQQQQ", len(frag), 44, 64, 0, a, 0, b)
+        # PadN fills each complete options header up to its declared length.
+        nxt = 44
+        for kind, size in reversed(options):
+            frag = bytes([nxt, size // 8 - 1, 1, size - 4]) + bytes(size - 4) + frag
+            nxt = kind
+        ip = bytes.fromhex("86dd60000000") + struct.pack(">HBBQQQQ", len(frag), nxt, 64, 0, a, 0, b)
         frame = bytes(12) + ip + frag
         size = len(frame) - cut
         return struct.pack("<IIII", 1, 0, size, len(frame)) + frame[:size]
@@ -150,6 +155,13 @@ def ipv6_cases():
     yield "full id", first + part(0, 16, 65537) + last + part(16, 43, 65537)
     yield "both directions", first + part(0, 24, reverse=True) + last + part(24, 43, reverse=True)
     yield "other first", last + packet(b"second", 3, 4, v6=True) + first
+    for options in (((0, 8),), ((60, 16),), ((0, 16), (60, 8))):
+        head = part(0, 16, options=options)
+        tail = part(16, 43, options=options)
+        yield f"options {options}", head + tail
+        yield f"reversed options {options}", tail + head
+        yield f"short payload {options}", part(0, 16, cut=1, options=options) + tail
+        yield f"short options {options}", part(0, 16, cut=25, options=options) + tail
 
 
 def ipv6_fragments(env):
