@@ -73,6 +73,47 @@ def cases(version):
     yield bytes(records), ["--hexdump", "frames"]
 
 
+def hex_options(env):
+    options = {
+        b"all",
+        b"frames",
+        b"ascii",
+        b"delimit",
+        b"noascii",
+        b"time",
+        b"notime",
+        b"help",
+    }
+
+    def listed(text):
+        return [
+            line.split()[0]
+            for line in text.splitlines()
+            if line.split() and line.split()[0] in options
+        ]
+
+    data = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
+    for opts in (["help"], ["invalid"], ["notime"], ["time", "notime"], ["notime", "time"]):
+        args = ["-nr", "-", *(f"--hexdump={value}" for value in opts)]
+        ref, got = [
+            subprocess.run([exe, *args], input=data, capture_output=True, env=env, check=False)
+            for exe in ("tshark", CLI)
+        ]
+        if ref.returncode != got.returncode:
+            raise SystemExit(f"Hex option status differs for {opts}")
+        if opts == ["help"]:
+            if not listed(ref.stdout) or listed(ref.stdout) != listed(got.stdout):
+                raise SystemExit("Hex help options differ")
+        elif got.stdout != ref.stdout:
+            raise SystemExit(f"Hex option output differs for {opts}")
+        if (
+            ref.returncode
+            and ref.stderr[ref.stderr.rfind(b"tshark:") :].replace(b"tshark", b"oxishark")
+            != got.stderr
+        ):
+            raise SystemExit(f"Hex option diagnostic differs for {opts}")
+
+
 def local_clock(env):
     # One second before and at each US DST boundary in 2024.
     header = struct.pack("<IHHIIII", 0xA1B23C4D, 2, 4, 0, 0, 262144, 1)
@@ -96,6 +137,7 @@ def check():
     env = tshark_table.our_env()
     if env["OXISHARK_COMPAT"].startswith("4.6."):
         local_clock(env)
+    hex_options(env)
     for data, flags in cases(env["OXISHARK_COMPAT"]):
         args = ["-n", "-r", "-", *TSHARK_OPTS_STAGE0, *flags]
         expected = subprocess.check_output(["tshark", *args], input=data)

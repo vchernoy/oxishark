@@ -150,7 +150,9 @@ The browser handles gzip, Zstandard and standard LZ4 frames locally, including i
 `oxishark -r input.pcap -Y dns -x` prints the captured bytes and ASCII
 of each matching frame. Use `--hexdump delimit` for ASCII between pipes,
 `--hexdump noascii` for hex only, or `-S "---"` to mark frame boundaries.
-With the 4.6 profile, `--hexdump time` adds a timestamp. For pcapng it
+Use `--hexdump help` to list options for the current profile.
+With the 4.6 profile, `--hexdump time` adds a timestamp and
+`--hexdump notime` turns it off. The last setting wins. For pcapng it
 uses each interface’s resolution and leaves the line blank for simple
 packet blocks. The reader applies signed `if_tsoffset` values in seconds
 to both Enhanced Packet Blocks and obsolete Packet Blocks. If the adjusted
@@ -181,8 +183,9 @@ value. Use `-E occurrence=f` or `-E occurrence=l` to keep the first or last
 value. Display timestamps use UTC. The root identifies OxiShark and records
 the input path and generation time. Explicit fields take precedence over
 `-j` and `-J`. Use protocol and field names from `--list-fields`.
-Full protocol trees and combining PDML
-with statistics are not supported.
+With explicit fields, `-V`, `-O dns,ip` and `-P` leave the selected XML
+unchanged. Combining PDML with a hex dump is an error. Full protocol
+trees and combining PDML with statistics are not supported.
 
 ### Inspect raw offsets
 
