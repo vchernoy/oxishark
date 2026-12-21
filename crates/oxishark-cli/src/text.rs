@@ -1,4 +1,4 @@
-//! Numeric text and tab-separated packet summaries for plain Ethernet UDP.
+//! Numeric text and tab-separated packet summaries for Ethernet UDP and ARP.
 use oxishark_core::{Fields, Frame};
 use std::io::Write as _;
 
@@ -29,17 +29,41 @@ fn query(fields: &Fields, data: &[u8]) -> Option<String> {
     ))
 }
 
-pub(crate) fn packet(
-    out: &mut Vec<u8>,
-    frame: &Frame<'_>,
-    fields: &Fields,
-    time: &str,
-    tabs: bool,
-) -> Option<()> {
-    if frame.linktype != 1 || frame.data.len() != usize::try_from(frame.orig_len).ok()? {
+fn arp(fields: &Fields, data: &[u8]) -> Option<String> {
+    use oxishark_core::dissect::ArpOperation;
+    if data.get(14..20)? != [0, 1, 8, 0, 6, 4]
+        || !matches!(data.len(), 42 | 60)
+        || data.get(42..)?.iter().any(|b| *b != 0)
+    {
         return None;
     }
+    let source = fields.get("arp.src.proto_ipv4")?;
+    let destination = fields.get("arp.dst.proto_ipv4")?;
+    let mac = fields.get("arp.src.hw_mac")?;
+    Some(match fields.arp_operation()? {
+        ArpOperation::Opcode(1) => format!("Who has {destination}? Tell {source}"),
+        ArpOperation::Opcode(2) => format!("{source} is at {mac}"),
+        ArpOperation::Announcement => format!("ARP Announcement for {source}"),
+        ArpOperation::Probe => format!("Who has {destination}? (ARP Probe)"),
+        ArpOperation::GratuitousRequest => format!("Gratuitous ARP for {source} (Request)"),
+        ArpOperation::GratuitousReply => format!("Gratuitous ARP for {source} (Reply)"),
+        ArpOperation::Opcode(_) => return None,
+    })
+}
+
+fn summary<'a>(
+    frame: &Frame<'_>,
+    fields: &'a Fields,
+) -> Option<(&'a str, &'a str, &'static str, String)> {
     let (src, dst, start) = match frame.data.get(12..14)? {
+        [8, 6] => {
+            return Some((
+                fields.get("eth.src")?,
+                fields.get("eth.dst")?,
+                "ARP",
+                arp(fields, frame.data)?,
+            ));
+        }
         [8, 0] if frame.data.get(14) == Some(&0x45) && fields.get("ip.proto") == Some("17") => {
             (fields.get("ip.src")?, fields.get("ip.dst")?, 34)
         }
@@ -62,6 +86,20 @@ pub(crate) fn packet(
         }
         _ => return None,
     };
+    Some((src, dst, protocol, info))
+}
+
+pub(crate) fn packet(
+    out: &mut Vec<u8>,
+    frame: &Frame<'_>,
+    fields: &Fields,
+    time: &str,
+    tabs: bool,
+) -> Option<()> {
+    if frame.linktype != 1 || frame.data.len() != usize::try_from(frame.orig_len).ok()? {
+        return None;
+    }
+    let (src, dst, protocol, info) = summary(frame, fields)?;
     let sep = if tabs { '\t' } else { ' ' };
     let _ = writeln!(
         out,

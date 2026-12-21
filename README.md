@@ -190,14 +190,20 @@ compressed block or end marker in an independent single-block frame,
 even when no packets were recovered. Capture writes retain strict checks.
 The browser handles gzip, Zstandard and standard LZ4 frames locally, including in the standalone HTML.
 
-### UDP packet summaries
+### ARP and UDP packet summaries
+
+`oxishark -nr corpus/synthetic/arp_icmp.pcap -Y arp -T tabs` shows
+Ethernet MAC addresses, the IPv4 address being queried and the reply.
+ARP requests, replies, probes and announcements can be 42 bytes or
+60 bytes with zero padding. Conflict warnings across packets are
+[still missing](../../issues/521).
 
 `oxishark -nr docs/samples/dns_basic.pcap -T text` prints one line
 per packet. Use `-T tabs` for tab separators or add `-P -x` for a
 summary followed by the packet bytes. A display filter such as
 `-Y ipv6` keeps the original packet numbers and relative times.
 
-This subset covers complete Ethernet IPv4 or IPv6 packets with plain
+UDP summaries cover complete Ethernet IPv4 or IPv6 packets with plain
 UDP data or a single standard DNS A or AAAA question. Use numeric
 addresses and ordinary IP headers. Relative time is the default.
 For a gap since the preceding displayed packet, use
