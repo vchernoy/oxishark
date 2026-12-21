@@ -52,14 +52,11 @@ pub(crate) struct Position {
 impl Position {
     fn raw_supported(self) -> bool {
         use oxishark_core::capture::RecordFormat;
-        matches!(
-            self.info.format,
-            RecordFormat::Pcap
-                | RecordFormat::Snoop
-                | RecordFormat::Pcapng {
-                    packet_options: false
-                }
-        )
+        self.info.options.is_some()
+            && matches!(
+                self.info.format,
+                RecordFormat::Pcap | RecordFormat::Snoop | RecordFormat::Pcapng { .. }
+            )
     }
 }
 

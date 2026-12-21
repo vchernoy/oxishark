@@ -40,6 +40,24 @@ def pcapng(order, named=False, kind=6, options=b"", link=1, sequence=None):
     return data
 
 
+def packet_options(env):
+    count = 0
+    for order in ("<", ">"):
+        comment = struct.pack(order + "HH3sx", 1, 3, b"abc")
+        queue = struct.pack(order + "HHI", 6, 4, 7)
+        drops = struct.pack(order + "HHQ", 4, 8, 100)
+        identifier = struct.pack(order + "HHQ", 5, 8, 42)
+        layouts = [comment, comment * 2, queue, drops, identifier]
+        for direction in range(4):
+            flags = struct.pack(order + "HHI", 2, 4, direction)
+            layouts.append(comment + drops + flags + identifier + queue)
+        for i, layout in enumerate(layouts):
+            data = pcapng(order, options=layout + bytes(4)) + pcapng(order)
+            compare(env, data, f"EPB options {order} {i}", [])
+            count += 1
+    return count
+
+
 def check():
     env = dict(tshark_table.our_env(), TZ="UTC")
     cases = [
@@ -68,9 +86,12 @@ def check():
         "frame.number == 4",
     ]:
         compare(env, mixed, "mixed timestamps", ["-Y", expr] if expr else [])
+    extra = packet_options(env)
     for invalid in (
         pcapng("<", link=101),
-        pcapng("<", options=struct.pack("<HH4sI", 1, 4, b"note", 0)),
+        pcapng("<", options=struct.pack("<HH4sI", 3, 4, b"hash", 0)),
+        pcapng("<", options=struct.pack("<HHI", 4, 8, 0)),
+        pcapng("<", options=struct.pack("<HHII", 2, 4, 0x100, 0)),
     ):
         result = subprocess.run(
             [CLI, "-n", "-r", "-", "-T", "jsonraw", "-j", "frame"],
@@ -119,7 +140,9 @@ def check():
         record[:50] + struct.pack(">HH", src, dst) + record[54:] for src in ports for dst in ports
     )
     compare(env, capture[:24] + queries, "DNS port pairs", [])
-    print(f"jsonraw -j frame: {len(cases) + 11 + tagged} exact cases on {env['OXISHARK_COMPAT']}")
+    print(
+        f"jsonraw -j frame: {len(cases) + 11 + tagged + extra} exact cases on {env['OXISHARK_COMPAT']}"
+    )
 
 
 def compare(env, data, path, options):
