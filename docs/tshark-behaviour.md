@@ -1146,6 +1146,19 @@ little-endian output section even for big-endian input. OxiShark keeps
 the input byte order so that interfaces and packet blocks can be copied
 verbatim. Compare decoded section comments in `tools/oracle/save.py`.
 
+## Report discovery (#54)
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-G help` and `-G '?'`
+list reports in the same order. The list includes `dissectors` starting
+with 4.2.2. OxiShark describes only the reports it supports.
+An empty argument or uppercase HELP exits 1. The attached forms
+`-Ghelp`, `-Gfields`, `-Gprotocols`, `-Gftypes`, `-Gvalues`, `-Gdecodes`,
+`-Gdissector-tables` and `-Gheuristic-decodes` work on 4.6.10. Earlier
+releases print `-G only valid as first option` and exit 1. With no
+argument, `-G` generates the fields glossary through 4.4.19, which
+warns about deprecation. On 4.6.10 it prints usage on stdout, reports
+the missing argument on stderr and exits 1.
+
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still

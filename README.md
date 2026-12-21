@@ -242,6 +242,12 @@ Use `-G values` for the reference value names of supported output fields,
 including protocol numbers and DNS query types. These describe TShark
 labels and do not change the numeric output of `-T fields`.
 
+List supported reports with `oxishark -G help` or `oxishark -G '?'`.
+Shell completion uses the same profile-specific list. Use a space after
+`-G` for portability. Only the 4.6 profile accepts attached names such
+as `-Gftypes`. Bare `-G` prints the field glossary through 4.4 and
+returns an argument error with help on 4.6.
+
 Use `-G fields` and `-G protocols` for output field metadata and protocol
 names, including protocols that share fields. For example, look up
 `mdns` and `llmnr` as protocols and `dns.qry.name` as a field. With the 4.4 and 4.6 profiles, `-G fields,ntp.` lists matching

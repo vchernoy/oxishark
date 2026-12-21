@@ -17,7 +17,7 @@ fn report(version: &str, args: &[&str]) -> String {
 fn reports_follow_the_profile_and_registry() {
     for version in ["4.0", "4.2", "4.4", "4.6"] {
         let rows = report(version, &["-G", "fields"]);
-        assert_eq!(report(version, &["-Gfields"]), rows);
+
         let fields: Vec<_> = rows.lines().filter(|s| s.starts_with("F\t")).collect();
         let names: std::collections::HashSet<_> =
             fields.iter().filter_map(|s| s.split('\t').nth(2)).collect();
@@ -50,7 +50,7 @@ fn type_widths_follow_the_report_family() {
         ("4.6", "64 bits"),
     ] {
         let rows = report(version, &["-G", "ftypes"]);
-        assert_eq!(rows, report(version, &["-Gftypes"]));
+
         assert_eq!(rows.lines().count(), 46);
         assert!(rows.contains(&format!("FT_UINT64\tUnsigned integer ({width})\n")));
     }
@@ -59,8 +59,7 @@ fn type_widths_follow_the_report_family() {
 #[test]
 fn heuristic_registrations_follow_protocol_profiles() {
     for version in ["4.0", "4.2", "4.4", "4.6.10"] {
-        let rows = report(version, &["-Gheuristic-decodes"]);
-        assert_eq!(rows, report(version, &["-G", "heuristic-decodes"]));
+        let rows = report(version, &["-G", "heuristic-decodes"]);
         assert_eq!(
             rows.lines().count(),
             if version == "4.6.10" { 9 } else { 6 }
@@ -82,8 +81,7 @@ fn dispatch_reports_follow_selector_profiles() {
     for version in ["4.0", "4.2", "4.4", "4.6.10"] {
         let tables = report(version, &["-G", "dissector-tables"]);
         assert_eq!(tables.lines().count(), 8);
-        let rows = report(version, &["-Gdecodes"]);
-        assert_eq!(rows, report(version, &["-G", "decodes"]));
+        let rows = report(version, &["-G", "decodes"]);
         assert_eq!(
             rows.contains("udp.port\t8472\tvxlan\n"),
             matches!(version, "4.4" | "4.6.10")
@@ -173,6 +171,49 @@ fn named_dissectors_follow_protocol_names() {
                     .lines()
                     .any(|s| s.split('\t').nth(1) == Some(parent))
             );
+        }
+    }
+}
+
+#[test]
+fn report_help_and_completion_follow_profile() {
+    for version in ["4.0", "4.2", "4.4", "4.6"] {
+        let help = report(version, &["-G", "help"]);
+        assert_eq!(help, report(version, &["-G", "?"]));
+        let list = report(version, &["--complete-reports"]);
+        assert_eq!(
+            list.lines().any(|name| name == "dissectors"),
+            version != "4.0"
+        );
+        assert_eq!(
+            help.contains("fields,<prefix>"),
+            matches!(version, "4.4" | "4.6")
+        );
+        for name in list.lines() {
+            let rows = report(version, &["-G", name]);
+            assert_ne!(rows, "");
+            if name != "help" {
+                assert!(help.contains(&format!("  -G {name} ")));
+            }
+            let attached = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+                .env("OXISHARK_COMPAT", version)
+                .arg(format!("-G{name}"))
+                .output()
+                .expect("attached report");
+            if version == "4.6" {
+                assert!(attached.status.success());
+                assert_eq!(rows.as_bytes(), attached.stdout);
+            } else {
+                assert_eq!(attached.status.code(), Some(1));
+                assert_eq!(attached.stdout, b"");
+                assert_eq!(
+                    attached.stderr,
+                    b"oxishark: -G only valid as first option\n"
+                );
+            }
+        }
+        if version != "4.6" {
+            assert_eq!(report(version, &["-G"]), report(version, &["-G", "fields"]));
         }
     }
 }
