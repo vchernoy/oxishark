@@ -98,6 +98,9 @@ fn push_f64(out: &mut String, v: f64) {
 fn taps_fields(store: &Store, i: usize, fr: &Frame<'_>) -> Fields {
     let mut f = Fields::default();
     FieldPlan::default().extract(fr, Compat::default(), &mut f, true);
+    if let Some(meta) = store.metas.get(i) {
+        meta.interface.add_fields(&mut f);
+    }
     if let Some(a) = store
         .metas
         .get(i)

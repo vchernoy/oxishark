@@ -23,12 +23,26 @@ def check():
     cases.append(
         (sections, ["-Tfields", "-Y", "frame.number > 3", *fields, "-eframe.interface_id"])
     )
+    for expr in (
+        "frame.interface_id == 0",
+        "frame.section_number == 2 && frame.interface_id == 1",
+        "not frame.interface_id",
+        "udp && frame.section_number == 1",
+    ):
+        for data in (classic, sections):
+            cases.append((data, ["-Tfields", "-Y", expr, *fields]))
+        cases.append((sections, ["-Tjson", "-Y", expr, "-eframe.number"]))
+    cases.append((sections, ["-q", "-z", "conv,udp,frame.interface_id == 1"]))
     if env["OXISHARK_COMPAT"].startswith("4.6"):
         cases.append((sections, ["-Tfields", "-eframe.interface_id#1", "-eframe.section_number#2"]))
     for i, (data, options) in enumerate(cases):
         args = ["-n", "-r", "-", *options]
         expected = subprocess.check_output(["tshark", *args], env=env, input=data)
         actual = subprocess.check_output([CLI, *args], env=env, input=data)
+        if "-Y" in options:
+            reference = subprocess.check_output([CLI, "--reference", *args], env=env, input=data)
+            if actual != reference:
+                raise SystemExit(f"reference mismatch in case {i}")
         if expected != actual:
             raise SystemExit(f"record fields differ in case {i}: {args}, {env['OXISHARK_COMPAT']}")
     print(f"Record fields: {len(cases)} exact cases on {env['OXISHARK_COMPAT']}")
