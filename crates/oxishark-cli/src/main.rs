@@ -13,6 +13,7 @@ mod hex;
 mod hosts;
 mod json;
 mod lz4_input;
+mod nrb;
 mod output;
 mod pdml;
 #[cfg(unix)]
@@ -329,7 +330,10 @@ fn cli_reader(path: &str, read_only: bool) -> Result<Reader, ExitCode> {
 }
 
 fn needs_flows(o: &Options) -> bool {
-    !o.stats.is_empty() || o.fields.iter().any(|f| oxishark_core::depends_on_flows(f))
+    !o.stats.is_empty()
+        || o.fields
+            .iter()
+            .any(|f| matches!(f.as_str(), "tcp" | "http") || oxishark_core::depends_on_flows(f))
 }
 
 fn uses_interface(f: &oxishark_filter::Filter) -> bool {
@@ -376,14 +380,15 @@ impl<'f> Dissection<'f> {
                 .iter()
                 .flat_map(|(_, filters)| filters.iter().flatten())
                 .any(uses_interface);
-        let lazy_filter = filter
-            .filter(|f| filter::Lazy::applies(o, taps) && !metadata && !time_fields::needed(f));
+        let lazy_filter = filter.filter(|f| {
+            !o.write_names && filter::Lazy::applies(o, taps) && !metadata && !time_fields::needed(f)
+        });
         let use_flows = if lazy_filter.is_some() {
             output_flows
         } else {
             filter.is_some() || needs_flows(o)
         };
-        let plan = if track_ssdp || o.capture_dns {
+        let plan = if track_ssdp || o.capture_dns || o.write_names {
             oxishark_core::dissect::FieldPlan::default()
         } else {
             field_plan(format, use_flows, selectors)
@@ -705,7 +710,8 @@ fn stream(
     let (selectors, record_fields) = output::resolve(o, compat);
     let format = o.format.as_deref();
     let protocols: Vec<_> = args::OUTPUT_PROTOCOLS
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|name| {
             selectors
                 .iter()
@@ -735,6 +741,7 @@ fn stream(
         dissected.collect_ip_labels();
     }
     // Keep dynamic labels out of filtering and out of the default path.
+    let mut names = o.write_names.then(|| nrb::Names::new(o, compat));
     if o.capture_names {
         reader.inner.collect_address_names(compat, limits.max_flows);
     }
@@ -769,6 +776,9 @@ fn stream(
                 // asked for can depend on it.
                 if !dissection.frame(&fr, o, compat, &mut dissected, &mut flows) {
                     continue;
+                }
+                if let Some(names) = &mut names {
+                    names.observe(o, &dissected);
                 }
                 if track_udp && !fragments.observe(&mut dissected) {
                     eprintln!("oxishark: too many pending IPv4 UDP datagrams");
@@ -852,7 +862,7 @@ fn stream(
         }
     }
     if let Some(mut writer) = capture {
-        if let Err(e) = writer.flush() {
+        if let Err(e) = writer.finish(names) {
             return save::failure(&e);
         }
     }

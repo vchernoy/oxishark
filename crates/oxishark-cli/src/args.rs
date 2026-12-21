@@ -46,6 +46,7 @@ pub(crate) struct Options {
     pub(crate) time_format: Option<crate::hex::Time>,
     pub(crate) packet_separator: Option<String>,
     pub(crate) comments: Vec<String>,
+    pub(crate) write_names: bool,
     pub(crate) destination: Option<String>,
     pub(crate) capture_format: Option<String>,
     /// `-T` value, validated against tshark's list of formats.
@@ -100,6 +101,7 @@ impl Default for Options {
             time_format: None,
             packet_separator: None,
             comments: Vec::new(),
+            write_names: false,
             destination: None,
             capture_format: None,
             format: None,
@@ -405,6 +407,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         }
         't' => opts.time_format = Some(parse_time(arg)?),
         'S' => opts.packet_separator = Some(arg.to_owned()),
+        'W' if arg == "n" => opts.write_names = true,
         'F' => opts.capture_format = Some(arg.to_string()),
         'r' => opts.input = Some(arg.to_string()),
         'T' => {
@@ -511,25 +514,36 @@ fn follow_udp(opts: &mut Options, rest: &str) -> Result<(), CliError> {
     if opts.follow.is_some() {
         return Err(unsupported("only one UDP follow stream is supported"));
     }
-    let mut parts = rest.splitn(3, ',');
+    let mut parts = rest.split(',');
     let mode = parts.next().unwrap_or_default();
     let stream = parts.next().unwrap_or_default();
-    let mut spec = crate::follow::Spec::parse(mode, stream).ok_or_else(|| {
-        unsupported("expected follow,udp,raw|ascii|hex|yaml,<stream number>[,<chunk range>]")
-    })?;
+    let usage = || {
+        unsupported(
+            "expected follow,udp,raw|ascii|hex|yaml,<number or endpoint pair>[,<chunk range>]",
+        )
+    };
+    let target = if stream.contains(':') {
+        crate::follow::Target::pair(stream, parts.next().ok_or_else(usage)?).map_err(bad)?
+    } else {
+        if !stream.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(usage());
+        }
+        crate::follow::Target::Number(stream.parse().map_err(|_| usage())?)
+    };
+    let mut spec = crate::follow::Spec::parse(mode, target).ok_or_else(usage)?;
     if let Some(text) = parts.next() {
         spec = spec
             .with_chunks(text)
             .ok_or_else(|| bad("follow - Invalid range value."))?;
     }
+    if parts.next().is_some() {
+        return Err(bad("follow - Invalid range value."));
+    }
     opts.follow = Some(spec);
     Ok(())
 }
 
-pub(crate) const OUTPUT_PROTOCOLS: [&str; 20] = [
-    "frame", "null", "ppp", "sll", "eth", "udp", "ip", "ipv6", "icmp", "icmpv6", "ah", "esp",
-    "dns", "mdns", "llmnr", "ntp", "arp", "radiotap", "wlan", "ssdp",
-];
+pub(crate) use oxishark_filter::registry::PROTOCOLS as OUTPUT_PROTOCOLS;
 pub(crate) const COMMENT: &str = "frame.comment";
 pub(crate) const IF_DESCRIPTION: &str = "frame.interface_description";
 pub(crate) const IF_NAME: &str = "frame.interface_name";
@@ -939,6 +953,17 @@ fn check_layers(opts: &Options, layers: &[(char, &str)], compat: Compat) -> Resu
 }
 
 fn check_destination(o: &Options, fmt: Option<&str>) -> Result<(), CliError> {
+    if o.write_names
+        && (o.destination.is_none()
+            || !matches!(o.capture_format.as_deref(), None | Some("pcapng")))
+    {
+        return Err(unsupported("-W n requires pcapng output with -w"));
+    }
+    if o.write_names && o.display_filter.is_some() && !crate::nrb::selects_ip(o) {
+        return Err(unsupported(
+            "-W n with a filter requires an IPv4 field selection",
+        ));
+    }
     if o.print_packets && fmt != Some("fields") {
         return Err(unsupported("-P currently requires -T fields"));
     }

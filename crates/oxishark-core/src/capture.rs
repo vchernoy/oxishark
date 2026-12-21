@@ -958,16 +958,6 @@ pub struct RecordInfo<'a> {
 }
 
 impl RecordInfo<'_> {
-    /// Address labels introduced after the previous packet, if requested.
-    pub fn address_names(&self) -> impl Iterator<Item = (IpAddr, &str)> {
-        self.addresses.into_iter().flat_map(|updates| {
-            updates
-                .records
-                .iter()
-                .map(|(&address, (_, name))| (address, name.as_str()))
-        })
-    }
-
     /// Add the requested per-record metadata to the first frame layer.
     pub fn add_fields(self, fields: &mut crate::Fields) {
         if let Some(description) = self.interface_description {
@@ -981,6 +971,16 @@ impl RecordInfo<'_> {
                 .insert(0, ("frame.interface_name", name.to_owned()));
         }
         self.interface.add_fields(fields);
+    }
+
+    /// Address labels introduced after the previous packet, if requested.
+    pub fn address_names(&self) -> impl Iterator<Item = (IpAddr, &str)> {
+        self.addresses.into_iter().flat_map(|updates| {
+            updates
+                .records
+                .iter()
+                .map(|(&address, (_, name))| (address, name.as_str()))
+        })
     }
 }
 

@@ -291,6 +291,14 @@ version 2 with microsecond timestamps and zero cumulative drops. The CLI refuses
 not mix capture bytes with text or statistics. Discard partial files on
 error. Packet bytes include the original payload, even when filtered.
 
+To include names from an explicit hosts file in pcapng, use
+`oxishark -r in.pcap -N n -H hosts.txt -T fields -e ip.host -e ipv6.host -W n -w out.pcapng`.
+**The name block may disclose addresses and names from packets hidden by
+a display filter.** Omit `-W n` to avoid adding this block. Only names seen
+on input are included. When filtering, select an IPv4 field too. The 4.2
+profile ignores host files. Captured DNS and external lookups are unavailable
+for this export.
+
 For pcapng to pcapng, use `oxishark -r in.pcapng -Y udp -w out.pcapng`.
 Each section must start with one or more Interface Description Blocks,
 followed only by Enhanced Packet Blocks. The section and interface
@@ -363,7 +371,7 @@ number is 0. Replace it with the stream you want to follow. Inside a quoted
 `-Y` filter, completion uses `--list-fields --cli [prefix]`, including the three
 CLI time fields. Without `--cli`, `--list-fields` lists the browser vocabulary.
 For `-e`, it uses output columns (`--list-output-fields [prefix]`).
-Protocol selectors `frame`, `null`, `ppp`, `sll`, `eth`, `udp`, `ip`, `ipv6`,
+Protocol selectors `frame`, `null`, `ppp`, `sll`, `eth`, `udp`, `tcp`, `http`, `ip`, `ipv6`,
 `icmp`, `icmpv6`, `ah`, `esp`, `arp`, `dns`, `mdns`, `llmnr`, `ntp`, `ssdp`, `radiotap` and
 `wlan` print labels. For basic 802.11 over radiotap, use `-e radiotap -e wlan`
 for the capture header, frame subtype and flags.
@@ -371,6 +379,8 @@ For example, `-e dns` distinguishes queries from responses, `-e ntp`
 shows the version and mode, and `-e arp` describes requests and replies.
 Use `-n -T fields -e ip -e ipv6` for numeric address labels, including nested
 headers. A short header may show only the protocol name or IPv4 source.
+Use `-e tcp` for the ports, sequence number, acknowledgment (when flagged)
+and payload length as available. `-e http` prints `http` per decoded HTTP layer.
 Use `-e udp` for the port pair, including a UDP header quoted by ICMP.
 This follows the individual packet fields with IP defragmentation off.
 For separate columns use `-e udp.srcport -e udp.dstport`.
@@ -486,7 +496,12 @@ Each filter applies only to its own table.
 - Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z hosts`, `-z ip_hosts,tree` and `-z plen,tree`, `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TCP and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
 - `-q -z follow,udp,raw,0`, `-q -z follow,udp,ascii,0`,
   `-q -z follow,udp,hex,0` or `-q -z follow,udp,yaml,0` prints a single
-  numbered UDP stream on its own. Use unfragmented captures. Stream IDs start
+  UDP stream on its own. Use unfragmented captures. To select by numeric endpoints,
+  replace the number with two addresses including ports. For example, use
+  `-q -z follow,udp,raw,10.0.0.1:60001,10.0.0.2:60002` or
+  `-q -z 'follow,udp,ascii,[::1]:60001,[::2]:60002'`.
+  Either order selects both directions without tracking earlier streams.
+  For selection by number, stream IDs start
   at zero in capture order. The first payload sets the direction. The CLI
   keeps at most `OXISHARK_MAX_FLOWS` earlier endpoint pairs (default 100000)
   and streams payloads directly to stdout. YAML includes the original

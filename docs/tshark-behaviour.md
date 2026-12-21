@@ -1663,6 +1663,17 @@ Ethernet and a raw IP interface declared before the first packet, conversion
 fails before any bytes are emitted, even with `-Y "frame.number == 1"`.
 See `from_pcapng` in `tools/oracle/save.py`.
 
+### Saving names from a hosts file (#47)
+
+With `-N n -H hosts -W n -w saved.pcapng -Tfields -eip.host -eipv6.host`
+on the dual-stack fixture in `tools/oracle/save.py`, 4.0.17, 4.4.19 and
+4.6.10 save IPv4 and IPv6 records for addresses encountered in the capture.
+An unused hosts entry is absent. The 4.2 profiles ignore the host file.
+Selecting only `frame.number` on 4.4 and 4.6 leaves only IPv6 records.
+Selecting `ip.src` and filtering to frame 1 includes names from later
+frames too. With no fields or display filter the name block is absent.
+Record order varies, so compare sorted name records and packet readback.
+
 ### Filtered pcapng to pcapng (#47)
 
 `copy_pcapng` in `tools/oracle/save.py` uses two named interfaces with
@@ -1913,6 +1924,14 @@ nodes as `:0`. IPv6 addresses have brackets. The reverse direction adds
 a tab before the decimal byte count (before the hex digits for raw).
 ASCII preserves CR, LF and bytes 32 through 126, replacing the others
 with dots. A truncated payload contributes only the captured bytes.
+In `pairs()` in `tools/oracle/follow_udp.py`, try
+`-nr- -q -z follow,udp,raw,10.0.0.1:60001,10.0.0.2:60002` and reverse
+the endpoints. The `Filter:` line is a disjunction in argument order.
+Node 0 remains 10.0.0.2, which sends the first nonempty payload.
+With `[::1]:60001,[::2]:60002` the filter uses unbracketed IPv6 addresses
+and the node labels retain brackets. Mixed address families and zero
+or out-of-range ports return 1 on all five releases.
+
 For `-z follow,udp,hex,0`, each direction has its own uppercase hex offset
 starting at zero. A new datagram starts a fresh line. Lines hold up to 16
 bytes in two groups of eight, with lowercase hex digits and a printable
@@ -1945,6 +1964,17 @@ An invalid first path takes precedence over a duplicate. On Linux with
 4.6.10, a directory owned by the caller with mode 0700 worked. Removing
 any of its owner read, write or execute bits gave "not a writable directory"
 when tested as an unprivileged user.
+
+### TCP and HTTP column labels (#123)
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, compare
+`-n -r - -Tfields -etcp -ehttp` on the IPv4 and IPv6 header prefixes
+in `transport_labels` in `tools/oracle/record_fields.py`. At four bytes
+the TCP label shows the numeric port pair. It adds Seq when available,
+Ack when the ACK bit is set, and Len when the flags and length are
+available. An invalid 16-byte header length omits Len. The sequence
+values follow the relative-number preference. An HTTP layer prints
+the literal `http`.
 
 ### Radio and SSDP labels (#123, #417)
 

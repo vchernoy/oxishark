@@ -429,17 +429,18 @@ fn shell_completion() {
         assert!(oxishark_filter::Filter::parse(name).is_ok(), "{name}");
     }
     let (_, all, _) = run(&["--list-output-fields"], &[]);
-    for def in oxishark_filter::registry::fields() {
-        assert!(all.lines().any(|s| s == def.name), "{}", def.name);
+    let mut args = vec!["-r", "-", "-Tfields"];
+    for name in cli.lines() {
+        assert!(
+            oxishark_filter::Filter::parse_with_times(name, oxishark_core::Compat::default())
+                .is_ok(),
+            "{name}"
+        );
+        assert!(all.lines().any(|s| s == name), "{name}");
+        args.extend(["-e", name]);
     }
-    for name in [
-        "frame", "null", "ppp", "sll", "eth", "udp", "ip", "ipv6", "icmp", "icmpv6", "ah", "esp",
-        "dns", "mdns", "llmnr", "ntp", "arp", "radiotap", "wlan", "ssdp",
-    ] {
-        assert!(all.lines().any(|s| s == name));
-        let (code, _, err) = run(&["-r", "-", "-Tfields", "-e", name], &sample_pcap());
-        assert_eq!(code, Some(0), "{err}");
-    }
+    let (code, _, err) = run(&args, &sample_pcap());
+    assert_eq!(code, Some(0), "{err}");
     let (_, output, _) = run(&["--list-output-fields", "tcp."], &[]);
     assert!(output.lines().any(|name| name == "tcp.srcport"));
     assert!(output.lines().any(|name| name == "tcp.port"));
@@ -1040,6 +1041,30 @@ fn offline_hosts_only_change_selected_host_fields() {
             run_as("4.6", &[base.as_slice(), &bad].concat(), &pcap).0,
             Some(0)
         );
+    }
+}
+
+#[test]
+fn follow_udp_endpoints() {
+    let data = include_bytes!("../../../corpus/synthetic/dns_basic.pcap");
+    let args = [
+        "-nqr",
+        "-",
+        "-z",
+        "follow,udp,hex,10.0.0.1:53,10.0.0.5:53124,2",
+    ];
+    let (code, out, err) = run(&args, data);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Filter: ((ip.src eq 10.0.0.1 and udp.srcport eq 53)"));
+    assert!(out.contains("Node 0: 10.0.0.5:53124\nNode 1: 10.0.0.1:53\n\t00000000"));
+    for spec in [
+        "follow,udp,raw,10.0.0.1:53,[::1]:53",
+        "follow,udp,raw,10.0.0.1:0,10.0.0.5:53124",
+        "follow,udp,raw,10.0.0.1:65536,10.0.0.5:53124",
+    ] {
+        let (code, out, _) = run(&["-nqr", "-", "-z", spec], data);
+        assert_eq!(code, Some(1));
+        assert_eq!(out, "");
     }
 }
 
