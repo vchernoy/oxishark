@@ -417,6 +417,81 @@ fn udp_cut(
     Some(())
 }
 
+// Mandatory LLDP TLVs with an end marker and optional zero padding.
+// Return the raw span length and whether the next TLV read was cut.
+fn lldp_layout(bytes: &[u8], missing: usize, start: usize, older: bool) -> Option<(usize, bool)> {
+    let wire = bytes.len().checked_add(missing)?;
+    if wire < 14 {
+        return None;
+    }
+    let mut pos = 0;
+    for kind in 1..=3 {
+        let Some(pair) = bytes.get(pos..pos + 2) else {
+            return (missing > 0).then_some((bytes.len(), true));
+        };
+        let header = u16::from_be_bytes(pair.try_into().ok()?);
+        let len = usize::from(header & 511);
+        if header >> 9 != kind || len < 2 || (kind == 3 && len != 2) {
+            return None;
+        }
+        pos += 2 + len;
+        if pos + 2 > wire {
+            return None;
+        }
+        if pos > bytes.len() {
+            return Some((bytes.len(), true));
+        }
+    }
+    // Only an unpadded frame or the minimum Ethernet frame without FCS.
+    if wire != pos + 2 && (wire.checked_add(start)? != 60 || !matches!(start, 14 | 18)) {
+        return None;
+    }
+    let tail = bytes.get(pos..)?;
+    if tail.iter().any(|&v| v != 0) {
+        return None;
+    }
+    // Exactly at the TTL boundary there is no attempt to read the end marker.
+    let shutdown = bytes.get(pos - 2..pos)? == [0, 0];
+    let short = tail.len() == 1
+        || (missing > 0
+            && if older {
+                shutdown && tail.len() >= 2
+            } else {
+                wire == 46 && tail.len() > 2
+            });
+    let size = if older {
+        bytes.len()
+    } else {
+        bytes.len().min(pos + 2)
+    };
+    Some((size, short))
+}
+
+fn lldp_span(
+    out: &mut Vec<u8>,
+    fields: &Fields,
+    bytes: &[u8],
+    start: usize,
+    missing: usize,
+    family: &str,
+) -> Option<()> {
+    let legacy = family != "4.6";
+    let (size, short) = lldp_layout(bytes, missing, start, matches!(family, "4.0" | "4.2"))?;
+    let captured = bytes.get(..size)?;
+    out.push(b',');
+    if fields.get("lldp.chassis.subtype").is_some() {
+        span(out, "lldp", captured, start, legacy);
+    } else {
+        out.extend(b"\n        \"lldp_raw\": ");
+        raw_value(out, captured, start, legacy, "        ");
+    }
+    if short {
+        out.push(b',');
+        short_marker(out, legacy);
+    }
+    Some(())
+}
+
 fn arp_span(
     out: &mut Vec<u8>,
     fields: &Fields,
@@ -458,6 +533,22 @@ fn esp_header(out: &mut Vec<u8>, bytes: &[u8], start: usize, missing: usize, leg
     transport_span(out, bytes, start, missing, legacy, "esp", 4);
 }
 
+fn frame_span(
+    out: &mut Vec<u8>,
+    data: &[u8],
+    position: crate::json::Position<'_>,
+    family: &str,
+) -> Option<()> {
+    let legacy = family != "4.6";
+    if position.info.options?.comment {
+        span(out, "pkt_comment", &[], 0, legacy);
+        out.push(b',');
+    }
+    span(out, "frame", data, 0, legacy);
+    metadata(out, position, family);
+    Some(())
+}
+
 pub(crate) fn layers(
     out: &mut Vec<u8>,
     fr: &Frame<'_>,
@@ -470,12 +561,7 @@ pub(crate) fn layers(
     let wire = usize::try_from(fr.orig_len).ok()?;
     let missing = wire.checked_sub(data.len())?;
     let legacy = family != "4.6";
-    if position.info.options?.comment {
-        span(out, "pkt_comment", &[], 0, legacy);
-        out.push(b',');
-    }
-    span(out, "frame", data, 0, legacy);
-    metadata(out, position, family);
+    frame_span(out, data, position, family)?;
     let (mut offset, kind) = link_span(out, fr, legacy, unique_keys)?;
     let ip_start = offset;
     let payload = data.get(offset..)?;
@@ -488,6 +574,9 @@ pub(crate) fn layers(
     };
     let length = |name| f.get(name)?.parse::<usize>().ok();
     let (protocol, size) = match kind {
+        0x88cc | 0x8942 if fr.linktype == 1 => {
+            return lldp_span(out, f, payload, offset, missing, family);
+        }
         0x8847 | 0x8848 if fr.linktype == 1 => {
             return mpls(out, payload, offset, missing, legacy, unique_keys);
         }
