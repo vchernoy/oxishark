@@ -317,6 +317,7 @@ static TIME_FIELDS: [FieldDef; 3] = [
 pub(crate) enum CaptureFields {
     None,
     Times,
+    Options,
     Record,
 }
 
@@ -385,6 +386,7 @@ pub(crate) fn lookup_as(
     }
     lookup(name).or_else(|| match capture {
         CaptureFields::None => None,
+        CaptureFields::Options => PACKET_FIELDS.iter().find(|f| f.name == name),
         CaptureFields::Times => TIME_FIELDS.iter().find(|f| f.name == name),
         CaptureFields::Record => TIME_FIELDS
             .iter()

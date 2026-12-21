@@ -70,6 +70,19 @@ impl Filter {
         parser::parse_as(src, compat, registry::CaptureFields::Times).map(Self::compile)
     }
 
+    /// Parses a statistics filter with packet options and no displayed time history.
+    /// Call [`oxishark_core::capture::RecordInfo::add_packet_fields`] before evaluation.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first syntax or type error as in [`Self::parse`].
+    pub fn parse_with_options(
+        src: &str,
+        compat: oxishark_core::Compat,
+    ) -> Result<Self, FilterError> {
+        parser::parse_as(src, compat, registry::CaptureFields::Options).map(Self::compile)
+    }
+
     /// Like [`Self::parse_with_times`], also accepting pcapng packet options.
     /// Call [`oxishark_core::capture::RecordInfo::add_packet_fields`] before evaluation.
     ///

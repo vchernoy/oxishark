@@ -381,12 +381,13 @@ impl<'f> Dissection<'f> {
                 .as_ref()
                 .is_some_and(oxishark_core::dissect::UdpPorts::has_ssdp);
         let taps = !tables.is_empty() || track_ssdp || o.capture_dns;
-        let interface = filter.is_some_and(uses_interface)
-            || tables
+        let mut filters = filter.into_iter().chain(
+            tables
                 .iter()
-                .flat_map(|(_, filters)| filters.iter().flatten())
-                .any(uses_interface);
-        let packet = filter.is_some_and(|f| {
+                .flat_map(|(_, filters)| filters.iter().flatten()),
+        );
+        let interface = filters.clone().any(uses_interface);
+        let packet = filters.any(|f| {
             args::PACKET_COLUMNS
                 .iter()
                 .any(|name| f.references_field(name))
@@ -832,6 +833,9 @@ fn stream(
                 if record_fields || dissection.metadata.interface {
                     info.add_fields(&mut dissected);
                 }
+                if dissection.metadata.packet {
+                    info.add_packet_fields(&mut dissected);
+                }
                 if !feed(
                     &mut tables,
                     &fr,
@@ -845,9 +849,6 @@ fn stream(
                 }
                 if let Some(clock) = times.as_ref().filter(|_| filter_times) {
                     clock.add_fields(&mut dissected);
-                }
-                if dissection.metadata.packet {
-                    info.add_packet_fields(&mut dissected);
                 }
                 if (format.is_some() || capture.is_some())
                     && (dissection.lazy.is_some()
