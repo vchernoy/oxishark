@@ -391,7 +391,7 @@ pub(super) fn decode_udp(opts: &mut Options, arg: &str) -> Result<(), CliError> 
     use oxishark_core::dissect::UdpProtocol;
     let invalid_rule = || {
         unsupported(
-            "supported Decode As rules: udp.port==N,dns, udp.port==N,mdns, udp.port==N,ntp, udp.port==N,ssdp, udp.port==N,vxlan or udp.port==N,data",
+            "supported Decode As rules: udp.port==N,dns, udp.port==N,mdns, udp.port==N,llmnr, udp.port==N,ntp, udp.port==N,ssdp, udp.port==N,vxlan or udp.port==N,data",
         )
     };
     let (selector, protocol) = arg
@@ -402,6 +402,7 @@ pub(super) fn decode_udp(opts: &mut Options, arg: &str) -> Result<(), CliError> 
         "data" => UdpProtocol::Data,
         "dns" => UdpProtocol::Dns,
         "mdns" => UdpProtocol::Mdns,
+        "llmnr" => UdpProtocol::Llmnr,
         "ntp" => UdpProtocol::Ntp,
         "ssdp" => UdpProtocol::Ssdp,
         "vxlan" => UdpProtocol::Vxlan,
@@ -934,9 +935,10 @@ impl<'a> Switches<'a> {
             "ntp" => UdpPorts::set_ntp,
             "ssdp" => UdpPorts::set_ssdp,
             "mdns" => UdpPorts::set_mdns,
+            "llmnr" => UdpPorts::set_llmnr,
             _ => {
                 return Err(unsupported(format!(
-                    "{option} currently supports only vxlan, ntp, ssdp or mdns"
+                    "{option} currently supports only vxlan, ntp, ssdp, mdns or llmnr"
                 )));
             }
         };
@@ -1448,7 +1450,7 @@ mod tests {
                 assert!(p(&["-rx", "-Tfields", "-eeth.src", option, arg]).is_err());
             }
             assert!(p(&["-rx", "-Tfields", "-eeth.src", option]).is_err());
-            for protocol in ["vxlan", "ntp", "ssdp", "mdns"] {
+            for protocol in ["vxlan", "ntp", "ssdp", "mdns", "llmnr"] {
                 assert!(p(&["-rx", "-Tfields", "-eeth.src", option, protocol]).is_ok());
             }
         }
