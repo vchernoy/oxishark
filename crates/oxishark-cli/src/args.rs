@@ -320,7 +320,7 @@ pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<(), CliError> {
     Ok(())
 }
 
-fn decode_udp(opts: &mut Options, arg: &str) -> Result<(), CliError> {
+pub(super) fn decode_udp(opts: &mut Options, arg: &str) -> Result<(), CliError> {
     use oxishark_core::dissect::UdpProtocol;
     let invalid_rule =
         || unsupported("supported Decode As rules: udp.port==N,dns or udp.port==N,ntp");

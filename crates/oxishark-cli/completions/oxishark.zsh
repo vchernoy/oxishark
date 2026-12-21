@@ -1,6 +1,15 @@
 _oxishark() {
     local -a names
+    if [[ $words[CURRENT-1] == -G && $PREFIX == fields,* ]]; then
+        names=(${(f)"$(oxishark -G "$PREFIX" 2>/dev/null | cut -f1)"})
+        compset -P 'fields,'
+        compadd -a names
+        return
+    fi
     case $words[CURRENT-1] in
+        -d)
+            names=(${(f)"$(oxishark --complete-decode-as "$PREFIX")"})
+            if [[ $names[1] == udp.port== ]]; then compadd -S '' -a names; else compadd -a names; fi ;;
         -N) compadd -- n ;;
         --temp-dir) _files -/ ;;
         -r|-w|-H|table|summary) _files ;;

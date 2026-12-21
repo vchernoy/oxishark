@@ -207,6 +207,11 @@ The IPv4 and TCP header flags also work with `-e`, for example
 produce blank cells. The 4.0 profile prints 0 or 1 and newer profiles
 print False or True.
 
+For UDP Decode As, press Tab after `-d udp.port==53,` or a range such
+as `-d udp.port==60000:3,` for the supported protocol choices.
+With the compact glossary, `-G fields,frame.nu` completes to
+`fields,frame.number`.
+
 Press Tab after `-r`, `summary` or `table` for files, after `-T` for formats
 or after `-z` for statistics such as `plen,tree` and `io,stat,1`. Inside a quoted
 `-Y` filter, completion uses the browser vocabulary (`--list-fields [prefix]`).
