@@ -167,6 +167,75 @@ def copy_comments(env):
                 raise SystemExit("modified a damaged section")
 
 
+def multi_section(env):
+    modern = not env["OXISHARK_COMPAT"].startswith(("4.0.", "4.2."))
+    for order, other in (("<", ">"), (">", "<")):
+        section = pcapng(order, named=True, sequence=[6, 6])
+        header = section[:108]
+        middle = section.replace(b"eth0", b"mid1")
+        last = section.replace(b"eth0", b"end2")
+        source = section + middle + last
+        args = ["-n", "-r-", "-w-"]
+        size = struct.pack(order + "I", 40)
+        option = struct.pack(order + "HH4sI", 1, 4, b"note", 0)
+        annotated = header[:4] + size + header[8:24] + option + size + section[28:]
+        bad = [
+            section + annotated,
+            section + pcapng(other, named=True),
+            section + header[:-1],
+            section + header[:28],
+            section + header[:28] + section[108:],
+            source[:-3],
+        ]
+        if not modern:
+            bad.append(source)
+        for capture in bad:
+            result = subprocess.run(
+                [CLI, *args], input=capture, capture_output=True, env=env, check=False
+            )
+            if result.returncode == 0:
+                raise SystemExit("silently dropped unsupported section metadata")
+        if not modern:
+            continue
+        fields = [
+            "tshark",
+            "-nr-",
+            "-Tfields",
+            "-eframe.interface_id",
+            "-eframe.interface_name",
+            "-eframe.section_number",
+            "-eframe.time_epoch",
+            "-edns.id",
+        ]
+        for extra in (
+            [],
+            ["-Y", "frame.number > 2"],
+            ["-Y", "frame.section_number == 3"],
+            ["-Y", "frame.interface_id == 1"],
+            ["-Y", "frame.number == 0"],
+            ["-c", "3"],
+            ["--capture-comment", "multi"],
+        ):
+            expected = subprocess.check_output(["tshark", *args, *extra], input=source)
+            actual = subprocess.check_output([CLI, *args, *extra], input=source, env=env)
+            if subprocess.check_output(fields, input=actual) != subprocess.check_output(
+                fields, input=expected
+            ):
+                raise SystemExit(f"multi-section readback differs for {order} {extra}")
+            if actual.count(b"multi") != expected.count(b"multi"):
+                raise SystemExit("wrong number of section comments")
+        # Retain every IDB when earlier sections have no selected packets.
+        empty = subprocess.check_output(
+            [CLI, *args, "-Y", "frame.number == 0"], input=source, env=env
+        )
+        if empty != header + middle[28:108] + last[28:108]:
+            raise SystemExit("lost interface blocks when dropping all packets")
+        # A valid empty section may also be followed by further packets.
+        got = subprocess.check_output([CLI, *args], input=header + last, env=env)
+        if not got.startswith(header + last[28:108]):
+            raise SystemExit("lost interfaces from an empty section")
+
+
 def copy_pcapng(env):
     for order in ("<", ">"):
         options = struct.pack(order + "HH3sxI", 1, 3, b"abc", 0)
@@ -207,7 +276,7 @@ def copy_pcapng(env):
             ):
                 raise SystemExit(f"pcapng readback differs for {order} {extra}")
 
-        for bad in (data[:-1], data[:-4] + bytes(4), data + header, header + bytes(12)):
+        for bad in (data[:-1], data[:-4] + bytes(4), data + header[:-1], header + bytes(12)):
             result = subprocess.run(
                 [CLI, "-r", "-", "-w", "-"], input=bad, env=env, capture_output=True, check=False
             )
@@ -234,6 +303,7 @@ def check():
     data = source.read_bytes()
     env = tshark_table.our_env()
     snoop_round_trip(env)
+    multi_section(env)
     copy_comments(env)
     copy_pcapng(env)
     from_pcapng(env)

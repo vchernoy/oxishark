@@ -845,6 +845,7 @@ impl ChunkParser {
 pub struct CaptureReader<R> {
     src: R,
     copy_packets: bool,
+    copy_base: u32,
     p: ChunkParser,
     done: bool,
 }
@@ -929,6 +930,7 @@ impl<'a> PacketComments<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct RecordInfo<'a> {
     /// Borrowed Enhanced Packet Block after [`CaptureReader::prepare_pcapng_copy`].
+    /// After [`CaptureReader::next_copy_interfaces`] the output interface ID is global.
     pub packet_block: Option<&'a [u8]>,
     /// Requested pcapng interface name, or `unknown` for an unnamed interface.
     pub interface_name: Option<&'a str>,
@@ -984,6 +986,7 @@ impl<R: Read> CaptureReader<R> {
         let mut r = Self {
             src,
             copy_packets: false,
+            copy_base: 0,
             p: ChunkParser::new(),
             done: false,
         };
@@ -1041,7 +1044,10 @@ impl<R: Read> CaptureReader<R> {
                 continue;
             }
             let kind = r.u32(input, 0);
-            if !ifaces.is_empty() && (input.is_empty() || kind == Some(6)) {
+            if !header.is_empty()
+                && !ifaces.is_empty()
+                && (input.is_empty() || matches!(kind, Some(6 | 0x0a0d_0d0a)))
+            {
                 header.get_mut(16..24).ok_or_else(invalid)?.fill(0xff);
                 self.copy_packets = true;
                 return Ok(header);
@@ -1074,6 +1080,46 @@ impl<R: Read> CaptureReader<R> {
                 _ => return Err(invalid()),
             }
         }
+    }
+
+    /// Flatten the next pcapng section for a streaming copy. Call before
+    /// each record until this returns `None`. Write the returned interface
+    /// blocks even if no packets in this section pass the filter. This only
+    /// changes the interface ID in the borrowed output block, never the input
+    /// metadata used for filtering.
+    ///
+    /// # Errors
+    ///
+    /// Read errors, invalid sections, mixed endianness, additional section
+    /// options or an interface count that cannot fit in a packet block.
+    pub fn next_copy_interfaces(&mut self) -> io::Result<Option<Vec<u8>>> {
+        if !self.copy_packets {
+            return Ok(None);
+        }
+        while self.p.end - self.p.pos < 12 && !self.p.eof {
+            self.fill()?;
+        }
+        let State::Pcapng { r, ifaces, .. } = &self.p.dec.state else {
+            return Ok(None);
+        };
+        let input = self.p.buf.get(self.p.pos..self.p.end).unwrap_or_default();
+        if r.u32(input, 0) != Some(0x0a0d_0d0a) {
+            return Ok(None);
+        }
+        // Do not discard options or copy interface blocks into a section
+        // that would interpret their stored bytes in the opposite order.
+        if r.u32(input, 8) != Some(0x1a2b_3c4d) || r.u32(input, 4) != Some(28) {
+            return Err(io::Error::other(
+                "expected the same pcapng byte order and no additional section options",
+            ));
+        }
+        self.copy_base = u32::try_from(ifaces.len())
+            .ok()
+            .and_then(|n| self.copy_base.checked_add(n))
+            .ok_or_else(|| io::Error::other("too many pcapng interfaces"))?;
+        let mut header = self.prepare_pcapng_copy()?;
+        header.drain(..28);
+        Ok(Some(header))
     }
 
     // Poll normally skips unknown blocks. In copy mode it must never
@@ -1273,7 +1319,7 @@ impl<R: Read> CaptureReader<R> {
                     let precision = self.p.last.as_ref().and_then(|(head, _)| head.precision);
                     let packet_block = if self.copy_packets {
                         let invalid = || io::Error::other("bad pcapng packet block length");
-                        let block = self.p.buf.get(start..self.p.pos).ok_or_else(invalid)?;
+                        let block = self.p.buf.get_mut(start..self.p.pos).ok_or_else(invalid)?;
                         let State::Pcapng { r, .. } = self.p.dec.state else {
                             return Err(invalid());
                         };
@@ -1282,7 +1328,22 @@ impl<R: Read> CaptureReader<R> {
                         {
                             return Err(invalid());
                         }
-                        Some(block)
+                        if self.copy_base != 0 {
+                            let id = self
+                                .copy_base
+                                .checked_add(r.u32(block, 8).ok_or_else(invalid)?)
+                                .ok_or_else(|| io::Error::other("too many pcapng interfaces"))?;
+                            let bytes = if r.le {
+                                id.to_le_bytes()
+                            } else {
+                                id.to_be_bytes()
+                            };
+                            block
+                                .get_mut(8..12)
+                                .ok_or_else(invalid)?
+                                .copy_from_slice(&bytes);
+                        }
+                        Some(self.p.buf.get(start..self.p.pos).ok_or_else(invalid)?)
                     } else {
                         None
                     };
