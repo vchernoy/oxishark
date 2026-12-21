@@ -8,7 +8,7 @@ three payloads shows `data` and is missing from the result. The result is
 `crates/oxishark-core/src/protoports.rs`: for each release (bit 1: 4.2, 2: 4.4, 4: 4.6) the ports
 where it applies as destination and as source port.
 
-    python3 tools/oracle/scan_protocols.py 4.2.2=/usr/bin/tshark 4.4.19=<path> 4.6.10=<path> > out.rs
+    python3 tools/oracle/scan_protocols.py 4.2.2=<tshark> 4.4.19=<tshark> 4.6.10=<tshark> > out.rs
 
 Each argument is `version=path-to-tshark`; run it with every release the table should cover. The
 captures are written to a temporary directory and read through a file name (the tools are not

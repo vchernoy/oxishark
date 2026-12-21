@@ -69,8 +69,40 @@ def fields(names):
 # Cases where the output must match byte for byte (on any tshark 4.x version).
 CASES = [
     fields(["frame.number"]),
+    fields(["eth.addr", "ip.addr", "ipv6.addr", "tcp.port", "udp.port"]),
+    [
+        "-n",
+        *fields(
+            [
+                "eth.dst_resolved",
+                "eth.src_resolved",
+                "eth.addr_resolved",
+                "ip.src_host",
+                "ip.dst_host",
+                "ip.host",
+                "ipv6.src_host",
+                "ipv6.dst_host",
+                "ipv6.host",
+            ]
+        ),
+    ],
     fields(F_BASIC),
     fields(F_WIDE),
+    fields(
+        [
+            "tcp.flags.fin",
+            "tcp.flags.syn",
+            "tcp.flags.reset",
+            "tcp.flags.push",
+            "tcp.flags.ack",
+            "tcp.flags.urg",
+            "tcp.flags.ece",
+            "tcp.flags.cwr",
+            "ip.flags.rb",
+            "ip.flags.df",
+            "ip.flags.mf",
+        ]
+    ),
     fields(F_WIDE[::-1]),
     [
         "-Tfields",

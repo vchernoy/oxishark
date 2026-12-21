@@ -34,6 +34,7 @@ pub(crate) enum Occurrence {
 #[allow(clippy::struct_excessive_bools)] // one bool per command-line switch
 pub(crate) struct Options {
     /// `-r` value; `-` means standard input.
+    pub(crate) hosts: crate::hosts::Hosts,
     pub(crate) input: Option<String>,
     pub(crate) hex: Option<crate::hex::Ascii>,
     pub(crate) hex_time: bool,
@@ -83,6 +84,7 @@ pub(crate) struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            hosts: crate::hosts::Hosts::default(),
             input: None,
             hex: None,
             hex_time: false,
@@ -153,7 +155,11 @@ fn unsupported(message: impl Into<String>) -> CliError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StatArg {
     /// `plen,tree`.
-    Lengths,
+    Lengths(String),
+    /// `ptype,tree`.
+    Types,
+    /// `ip_hosts,tree`.
+    Hosts(String),
     /// `conv,*` and `endpoints,*`.
     Table(oxishark_core::stats::Spec),
     /// `io,stat,*`.
@@ -163,7 +169,7 @@ pub(crate) enum StatArg {
 }
 
 /// Short options that take an argument in tshark 4.2.
-const WITH_ARG: &str = "abBcCdDeEfFgGHiIjJKLmNoOrRsStTuwWXYz";
+const WITH_ARG: &str = "abBcCdDeEfFGHiIjJKLmNoOrRsStTuwWXYz";
 /// Short options without an argument in tshark 4.2 (besides `n`, `q`, `Q`, `l`, `h`, `v`).
 const FLAGS: &str = "2AdDGIJKLMpPSUVx";
 
@@ -275,37 +281,38 @@ fn parse_e(opts: &mut Options, s: &str) -> Result<(), CliError> {
 /// changes nothing), because that is what the dissector always does.
 const OFF_PREFS: &[&str] = &["ip.defragment"];
 
-/// Preferences that can be switched either way.
-const SEQ_PREFS: &[&str] = &[
-    "tcp.analyze_sequence_numbers",
-    "tcp.relative_sequence_numbers",
-    "tcp.desegment_tcp_streams",
-];
+/// The switches that are supported without a restriction on output mode.
+pub(crate) fn preference_defaults() -> [(&'static str, bool); 3] {
+    let p = Prefs::default();
+    [
+        ("tcp.desegment_tcp_streams", p.desegment),
+        ("tcp.analyze_sequence_numbers", p.analyze),
+        ("tcp.relative_sequence_numbers", p.relative),
+    ]
+}
 
 /// Applies one `-o name:value` to `prefs`.
 pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<(), CliError> {
     let unknown = || {
         unsupported(format!(
             "-o {arg}: only {} (TRUE or FALSE) and {} (FALSE) are supported yet",
-            SEQ_PREFS.join(", "),
+            preference_defaults().map(|(name, _)| name).join(", "),
             OFF_PREFS.join(", ")
         ))
     };
     let Some((name, value)) = arg.split_once(':') else {
-        return Err(unknown());
+        return Err(bad(format!("Invalid -o flag \"{arg}\"")));
     };
-    let value = if value.eq_ignore_ascii_case("true") {
-        true
-    } else if value.eq_ignore_ascii_case("false") {
-        false
-    } else {
-        return Err(unknown());
-    };
+    // Only a case-insensitive TRUE enables supported Boolean preferences.
+    // Leading spaces are ignored, trailing spaces are significant.
+    let enabled = value
+        .trim_start_matches([' ', '\t'])
+        .eq_ignore_ascii_case("true");
     match name {
-        "tcp.analyze_sequence_numbers" => prefs.analyze = value,
-        "tcp.relative_sequence_numbers" => prefs.relative = value,
-        "tcp.desegment_tcp_streams" => prefs.desegment = value,
-        _ if OFF_PREFS.contains(&name) && !value => {}
+        "tcp.analyze_sequence_numbers" => prefs.analyze = enabled,
+        "tcp.relative_sequence_numbers" => prefs.relative = enabled,
+        "tcp.desegment_tcp_streams" => prefs.desegment = enabled,
+        _ if OFF_PREFS.contains(&name) && value.eq_ignore_ascii_case("false") => {}
         _ => return Err(unknown()),
     }
     Ok(())
@@ -351,6 +358,7 @@ fn decode_dns(opts: &mut Options, arg: &str) -> Result<(), CliError> {
 }
 
 /// Applies one option with its argument.
+#[allow(clippy::too_many_lines)]
 fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), CliError> {
     match c {
         'd' => decode_dns(opts, arg)?,
@@ -405,9 +413,19 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         },
         'Y' => opts.display_filter = Some(arg.to_string()),
         'z' => {
-            if arg == "plen,tree" {
-                opts.stats.push(StatArg::Lengths);
-                return Ok(());
+            let (name, rest) = arg.split_once(',').unwrap_or((arg, ""));
+            let (kind, filter) = rest.split_once(',').unwrap_or((rest, ""));
+            if kind == "tree" {
+                let tree = match name {
+                    "ip_hosts" => Some(StatArg::Hosts(filter.into())),
+                    "ptype" if filter.is_empty() => Some(StatArg::Types),
+                    "plen" => Some(StatArg::Lengths(filter.into())),
+                    _ => None,
+                };
+                if let Some(tree) = tree {
+                    opts.stats.push(tree);
+                    return Ok(());
+                }
             }
             if arg == "io,phs" || arg.starts_with("io,phs,") {
                 let filter = arg.strip_prefix("io,phs,").map(str::to_string);
@@ -435,7 +453,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
             }
             let Some(spec) = oxishark_core::stats::Spec::parse(arg) else {
                 return Err(unsupported(format!(
-                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat and plen,tree are supported yet"
+                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, io,phs, plen,tree, ptype,tree and ip_hosts,tree are supported yet"
                 )));
             };
             opts.stats.push(StatArg::Table(spec));
@@ -451,22 +469,35 @@ pub(crate) struct FieldSpec<'a> {
     pub(crate) name: &'a str,
     /// `field#N` (4.6): only the values in the Nth protocol layer, counting from 1.
     pub(crate) nth: Option<usize>,
+    pub(crate) endpoint: bool,
+    pub(crate) bits: Option<(&'static oxishark_filter::registry::FieldDef, bool)>,
 }
 
 /// Reads an `-e` argument. 4.2.2 takes it literally; 4.6 ignores spaces around the name, accepts
 /// an empty one (a blank column) and the `name#N` form.
 pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
-    let known = |name: &str| oxishark_core::table::is_supported_field(name);
+    let flags = |name: &str| {
+        oxishark_filter::registry::lookup(name)
+            .filter(|def| def.is_header_flag())
+            .map(|def| (def, super::reports::family(compat) == "4.0"))
+    };
     if compat.legacy_cli() {
-        return known(raw).then_some(FieldSpec {
-            name: raw,
-            nth: None,
-        });
+        let bits = flags(raw);
+        return (bits.is_some() || oxishark_core::table::is_supported_field(raw)).then_some(
+            FieldSpec {
+                bits,
+                name: raw,
+                endpoint: oxishark_core::table::is_endpoint(raw),
+                nth: None,
+            },
+        );
     }
     let text = raw.trim();
     if text.is_empty() {
         return Some(FieldSpec {
             name: "",
+            endpoint: false,
+            bits: None,
             nth: None,
         });
     }
@@ -478,7 +509,13 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
         }
         None => (text, None),
     };
-    known(name).then_some(FieldSpec { name, nth })
+    let bits = flags(name);
+    (bits.is_some() || oxishark_core::table::is_supported_field(name)).then_some(FieldSpec {
+        bits,
+        name,
+        nth,
+        endpoint: oxishark_core::table::is_endpoint(name),
+    })
 }
 
 fn comment<'a>(
@@ -519,6 +556,8 @@ fn index_offset(text: &str) -> Result<i32, CliError> {
 /// A [`CliError`] with tshark's exit code and (where we know it) its message.
 pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError> {
     let mut opts = Options::default();
+    let mut resolve = false;
+    let mut hosts = Vec::new();
     let mut unique_keys = false;
     let mut layer_filter = None;
     let mut it = args.iter();
@@ -575,26 +614,25 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             if WITH_ARG.contains(c) {
                 let rest = cluster.get(pos + c.len_utf8()..).unwrap_or_default();
                 let arg = if rest.is_empty() {
-                    let Some(next) = it.next() else {
-                        return Err(bad(format!("option requires an argument: {c}")));
-                    };
-                    next.as_str()
+                    it.next()
+                        .ok_or_else(|| bad(format!("option requires an argument: {c}")))?
+                        .as_str()
                 } else {
                     rest
                 };
-                if matches!(c, 'j' | 'J') {
-                    layer_filter = Some(if c == 'j' && arg == "frame" && layer_filter.is_none() {
-                        "frame"
-                    } else {
-                        "other"
-                    });
-                } else {
-                    apply(&mut opts, c, arg, compat)?;
+                match c {
+                    'H' => hosts.push(arg),
+                    'N' if arg == "n" => resolve = true,
+                    'j' if arg == "frame" && layer_filter.is_none() => layer_filter = Some("frame"),
+                    'j' | 'J' => layer_filter = Some("other"),
+                    _ => apply(&mut opts, c, arg, compat)?,
                 }
                 break;
             }
             match c {
-                'n' => {}
+                // Offline capture writes keep their private mode even with -g.
+                'g' => {}
+                'n' => resolve = false,
                 'x' => {
                     opts.hex.get_or_insert_default();
                 }
@@ -613,7 +651,30 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
     check_layers(&opts, unique_keys, layer_filter)?;
     check_hex(&mut opts, compat)?;
     check(&opts, compat)?;
+    load_hosts(&mut opts, hosts, resolve, compat)?;
     Ok(Command::Run(Box::new(opts)))
+}
+
+fn load_hosts(
+    opts: &mut Options,
+    hosts: Vec<&str>,
+    resolve: bool,
+    compat: Compat,
+) -> Result<(), CliError> {
+    if resolve && (hosts.is_empty() || opts.fields.is_empty() || !opts.stats.is_empty()) {
+        return Err(unsupported(
+            "-N n requires -H and selected output fields without statistics",
+        ));
+    }
+    for path in hosts {
+        opts.hosts
+            .load(path)
+            .map_err(|_| bad(format!("Can't read host entries from \"{path}\"")))?;
+    }
+    if !resolve || crate::reports::family(compat) == "4.2" {
+        opts.hosts = crate::hosts::Hosts::default();
+    }
+    Ok(())
 }
 
 fn check_hex(opts: &mut Options, compat: Compat) -> Result<(), CliError> {
@@ -709,6 +770,19 @@ fn check_destination(o: &Options, fmt: Option<&str>) -> Result<(), CliError> {
     Ok(())
 }
 
+// Restrict fragment mode to an explicit subset. The regular display
+// filter compiler still validates syntax and field names before execution.
+fn header_filter(expr: &str) -> bool {
+    expr.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '.'))
+        .filter(|word| word.starts_with(|c: char| c.is_ascii_alphabetic()))
+        .all(|word| {
+            matches!(
+                word.split('.').next(),
+                Some("ip" | "udp" | "frame" | "and" | "or" | "not" | "in" | "xor")
+            )
+        })
+}
+
 impl Options {
     pub(crate) fn udp_fragments(&self) -> bool {
         use oxishark_core::stats::Proto;
@@ -724,7 +798,15 @@ impl Options {
             let StatArg::Table(t) = stat else {
                 return false;
             };
-            if t.filter.is_some() || !matches!(t.proto, Proto::Udp | Proto::Ip) {
+            if !matches!(t.proto, Proto::Udp | Proto::Ip) {
+                return false;
+            }
+            // The fragment tracker has no application payload. Only use
+            // header filters for UDP tables, leaving mixed modes unchanged.
+            if t.filter
+                .as_deref()
+                .is_some_and(|expr| t.proto != Proto::Udp || !header_filter(expr))
+            {
                 return false;
             }
             udp |= t.proto == Proto::Udp;
@@ -737,7 +819,7 @@ impl Options {
 fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     if o.defrag == Some(true) && !o.udp_fragments() {
         return Err(unsupported(
-            "ip.defragment:TRUE requires unfiltered UDP statistics",
+            "ip.defragment:TRUE requires UDP statistics with at most header filters",
         ));
     }
     let fmt = o.format.as_deref();
@@ -777,8 +859,10 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
             return Err(bad("--capture-comment requires pcapng output"));
         }
     }
-    if o.dns_ports.is_some() && fmt != Some("fields") {
-        return Err(unsupported("Decode As currently requires -T fields"));
+    if o.dns_ports.is_some() && !matches!(fmt, Some("fields" | "json" | "ek")) {
+        return Err(unsupported(
+            "Decode As currently requires -T fields, json or ek",
+        ));
     }
     check_destination(o, fmt)?;
     match fmt {
@@ -988,7 +1072,15 @@ mod tests {
         };
         assert!(!o.prefs.analyze && !o.prefs.relative);
         assert!(p(&["-r", "x", "-q", "-o", "tcp.relative_sequence_numbers:TRUE"]).is_ok());
-        assert_eq!(p(&["-r", "x", "-q", "-o", "nonsense"]).unwrap_err().code, 2);
+        assert_eq!(p(&["-r", "x", "-q", "-o", "nonsense"]).unwrap_err().code, 1);
         assert_eq!(p(&["--version"]), Ok(Command::Version));
     }
+}
+
+#[test]
+fn udp_header_filter_scope() {
+    assert!(header_filter("udp.port == 6000 && frame.number == 4"));
+    assert!(header_filter("ip.src == 10.0.0.1 and udp.length > 10"));
+    assert!(!header_filter("udp && dns"));
+    assert!(!header_filter("dns.qry.name == \"example.org\""));
 }

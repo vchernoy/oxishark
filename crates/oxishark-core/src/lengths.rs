@@ -1,4 +1,4 @@
-//! Packet length distribution and burst rates for `-z plen,tree`.
+//! IPv4 transport types, packet length distribution and burst rates for `-z plen,tree`.
 
 use crate::Frame;
 use std::collections::BTreeMap;
@@ -10,6 +10,7 @@ const BOUNDS: [u32; 10] = [0, 20, 40, 80, 160, 320, 640, 1280, 2560, 5120];
 #[derive(Default)]
 pub struct Lengths {
     base: Option<i128>,
+    first: Option<i128>,
     elapsed: i128,
     all: Row,
     rows: [Row; BOUNDS.len()],
@@ -60,7 +61,15 @@ impl Row {
     }
 
     #[allow(clippy::cast_precision_loss)] // Display values are rounded to two to four decimals.
-    fn write(&self, out: &mut String, name: &str, total: Option<u64>, elapsed: i128) {
+    fn write(
+        &self,
+        out: &mut String,
+        name: &str,
+        total: Option<u64>,
+        elapsed: i128,
+        type_width: Option<usize>,
+    ) {
+        let width = type_width.unwrap_or(19);
         let count = self.count as f64;
         let absent = if total.is_none() { "" } else { "-" };
         let (avg, min, max, burst, start) = if self.count == 0 {
@@ -80,6 +89,11 @@ impl Row {
                 format!("{:.3}", self.start as f64 / 1e9),
             )
         };
+        let (avg, min, max) = if type_width.is_none() {
+            (avg, min, max)
+        } else {
+            Default::default()
+        };
         let rate = if elapsed == 0 {
             String::new()
         } else {
@@ -92,7 +106,7 @@ impl Row {
         };
         let _ = writeln!(
             out,
-            "{name:<19}{:<14}{avg:<14}{min:<14}{max:<14}{rate:<14}{percent:<14}{burst:<14}{start:<13}",
+            "{name:<width$}{:<14}{avg:<14}{min:<14}{max:<14}{rate:<14}{percent:<14}{burst:<14}{start:<13}",
             self.count
         );
     }
@@ -104,7 +118,7 @@ impl Lengths {
         let ns = i128::from(frame.ts_sec) * 1_000_000_000 + i128::from(frame.ts_nsec);
         let elapsed = ns - *self.base.get_or_insert(ns);
         if tapped {
-            self.elapsed = elapsed;
+            self.elapsed = elapsed - *self.first.get_or_insert(elapsed);
             self.all.add(frame.orig_len, elapsed);
             let i = BOUNDS.partition_point(|&n| n <= frame.orig_len);
             if let Some(row) = self.rows.get_mut(i.saturating_sub(1)) {
@@ -122,13 +136,132 @@ impl Lengths {
             "=".repeat(130)
         );
         self.all
-            .write(&mut out, "Packet Lengths", None, self.elapsed);
+            .write(&mut out, "Packet Lengths", None, self.elapsed, None);
         for (i, (row, lo)) in self.rows.iter().zip(BOUNDS).enumerate() {
             let name = BOUNDS.get(i + 1).map_or_else(
                 || format!(" {lo} and greater"),
                 |hi| format!(" {lo}-{}", hi - 1),
             );
-            row.write(&mut out, &name, Some(self.all.count), self.elapsed);
+            row.write(&mut out, &name, Some(self.all.count), self.elapsed, None);
+        }
+        let _ = writeln!(out, "\n{rule}");
+        out
+    }
+}
+
+/// IPv4 statistics for `-z ptype,tree` (default) and `-z ip_hosts,tree`.
+#[derive(Default)]
+pub struct Types {
+    first: Option<i128>,
+    base: Option<i128>,
+    elapsed: i128,
+    all: Row,
+    rows: Vec<(&'static str, Row)>,
+    hosts: Option<BTreeMap<crate::flow::Addr, Row>>,
+}
+
+impl Types {
+    /// Count both endpoints instead of classifying the packet by transport.
+    #[must_use]
+    pub fn hosts() -> Self {
+        Self {
+            hosts: Some(BTreeMap::new()),
+            ..Self::default()
+        }
+    }
+
+    /// Use every frame for the time origin and count each outer IPv4 tap.
+    pub fn add(&mut self, frame: &Frame<'_>, fields: &crate::Fields) {
+        self.add_filtered(frame, fields, true);
+    }
+
+    /// Preserve the capture time origin even for frames rejected by the filter.
+    pub fn add_filtered(&mut self, frame: &Frame<'_>, fields: &crate::Fields, matched: bool) {
+        let ns = i128::from(frame.ts_sec) * 1_000_000_000 + i128::from(frame.ts_nsec);
+        let elapsed = ns - *self.base.get_or_insert(ns);
+        if !matched {
+            return;
+        }
+        for ip in fields.5.ip.iter().filter(|ip| ip.src.is_v4() && !ip.error) {
+            self.elapsed = elapsed - *self.first.get_or_insert(elapsed);
+            self.all.add(0, elapsed);
+            if let Some(hosts) = &mut self.hosts {
+                for addr in [ip.src, ip.dst] {
+                    hosts.entry(addr).or_default().add(0, elapsed);
+                }
+                continue;
+            }
+            let legacy = fields.compat() == crate::Compat::V42;
+            let name = if fields.5.udp.iter().any(|udp| legacy || !udp.error) {
+                " UDP"
+            } else if fields.get("tcp.dstport").is_some()
+                && (legacy || fields.get("icmp.type").is_none())
+            {
+                " TCP"
+            } else {
+                " NONE"
+            };
+
+            if let Some((_, row)) = self.rows.iter_mut().find(|(k, _)| *k == name) {
+                row.add(0, elapsed);
+            } else {
+                let mut row = Row::default();
+                row.add(0, elapsed);
+                self.rows.push((name, row));
+            }
+        }
+    }
+
+    /// Render only the types or addresses encountered in the capture.
+    #[must_use]
+    pub fn render(&self, compat: crate::Compat) -> String {
+        let (label, mut rows): (_, Vec<(_, _)>) = if let Some(hosts) = &self.hosts {
+            (
+                "All Addresses",
+                hosts
+                    .iter()
+                    .map(|(addr, row)| (format!(" {}", addr.text()), row))
+                    .collect(),
+            )
+        } else {
+            (
+                "IP Protocol Types",
+                self.rows
+                    .iter()
+                    .map(|(key, row)| ((*key).to_owned(), row))
+                    .collect(),
+            )
+        };
+        let (title, name) = if compat == crate::Compat::V42 {
+            (format!("IPv4 Statistics/{label}"), label.to_owned())
+        } else {
+            (
+                format!("IPv4 Statistics / {label}"),
+                format!("IPv4 Statistics/{label}"),
+            )
+        };
+        let width = rows
+            .iter()
+            .map(|(k, _)| k.len())
+            .fold(name.len(), usize::max)
+            + 2;
+        let rule = "-".repeat(width + 111);
+        let mut out = format!(
+            "\n{}\n{title}:\n{:<width$}Count         Average       Min Val       Max Val       Rate (ms)     Percent       Burst Rate    Burst Start  \n{rule}\n",
+            "=".repeat(width + 111),
+            "Topic / Item"
+        );
+        self.all
+            .write(&mut out, &name, None, self.elapsed, Some(width));
+        rows.sort_unstable_by(|(a, x), (b, y)| (y.count, b).cmp(&(x.count, a)));
+        for (k, row) in rows {
+            row.write(
+                &mut out,
+                &k,
+                Some(self.all.count),
+                self.elapsed,
+                Some(width),
+            );
         }
         let _ = writeln!(out, "\n{rule}");
         out
@@ -157,6 +290,41 @@ mod tests {
             row.add(60, slot * 5_000_000);
         }
         assert!(row.window.len() <= 20);
+    }
+
+    #[test]
+    fn types_use_versioned_headings_and_omit_absent_rows() {
+        let types = Types::default();
+        for (compat, width) in [(crate::Compat::V42, 130), (crate::Compat::V46, 146)] {
+            let text = types.render(compat);
+            assert_eq!(text.lines().count(), 8);
+            assert_eq!(text.lines().nth(1).map(str::len), Some(width));
+            assert!(!text.contains(" NONE"));
+        }
+    }
+
+    #[test]
+    fn loopback_is_counted_at_both_ends() {
+        let mut table = Types::hosts();
+        let frame = Frame {
+            number: 1,
+            linktype: 1,
+            ts_sec: 0,
+            ts_nsec: 0,
+            orig_len: 60,
+            data: &[],
+        };
+        let mut fields = crate::Fields::default();
+        let addr = crate::flow::Addr::new(&[127, 0, 0, 1]).unwrap_or_default();
+        fields.5.ip.push(crate::dissect::TapIp {
+            src: addr,
+            dst: addr,
+            error: false,
+        });
+        table.add(&frame, &fields);
+        let text = table.render(crate::Compat::V46);
+        assert!(text.contains("200.00%"));
+        assert_eq!(text.matches("127.0.0.1").count(), 1);
     }
 
     #[test]

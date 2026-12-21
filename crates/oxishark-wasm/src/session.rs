@@ -11,7 +11,7 @@
 
 use crate::summary::{FrameInfo, Need, Summary, resolve};
 use crate::{push_json_row, push_json_str, row_cells};
-use oxishark_core::dissect::{Compat, Fields, dissect_as};
+use oxishark_core::dissect::{Compat, FieldPlan, Fields, dissect_as};
 use oxishark_core::table::COLUMNS;
 use oxishark_core::{Annotation, ChunkParser, Flows, Frame, Limits, Poll, Prefs};
 use oxishark_filter::{ErrorKind, Filter};
@@ -169,7 +169,13 @@ impl Store {
     /// The fields of frame `i` (whose bytes are in `fr`): dissected, plus what its conversation
     /// adds.
     fn fields(&self, i: usize, fr: &Frame<'_>) -> Fields {
-        let mut f = dissect_as(fr, Compat::default());
+        self.fields_with(FieldPlan::default(), i, fr)
+    }
+
+    /// Like [`Store::fields`], keeping only what `plan` asks for (lazy dissection, issue #35).
+    fn fields_with(&self, plan: FieldPlan, i: usize, fr: &Frame<'_>) -> Fields {
+        let mut f = Fields::default();
+        plan.extract(fr, Compat::default(), &mut f, false);
         if let Some(a) = self
             .metas
             .get(i)
@@ -182,6 +188,14 @@ impl Store {
 
     fn len(&self) -> usize {
         self.metas.len()
+    }
+
+    fn selected<'a>(&'a self, i: usize, bytes: &'a [u8]) -> Option<Frame<'a>> {
+        if self.spool.is_some() {
+            self.frame_in(i, bytes, self.metas.get(i)?.off)
+        } else {
+            self.frame(i)
+        }
     }
 
     /// The frame held in memory (memory mode only).
@@ -236,6 +250,8 @@ pub struct Session {
     needed: Vec<Need>,
     /// The names among them that a summary covers.
     known: Vec<&'static str>,
+    /// Keeps what the current filter reads of a dissected frame (issue #35).
+    probe: FieldPlan,
     /// Answer from the summaries where they can (default), or dissect every frame.
     use_summary: bool,
     /// A scan in progress in spooled mode: see [`Session::scan_begin`].
@@ -269,6 +285,7 @@ impl Session {
             restore_pos: 0,
             needed: Vec::new(),
             known: Vec::new(),
+            probe: FieldPlan::default(),
             use_summary: true,
             stage: Stage::default(),
         }
@@ -435,11 +452,17 @@ impl Session {
             self.filter = None;
             self.needed.clear();
             self.known.clear();
+            self.probe = FieldPlan::default();
             return "{\"ok\":true}".to_owned();
         }
         match Filter::parse(text) {
             Ok(f) => {
                 (self.needed, self.known) = resolve(&f.field_names());
+                let needs = f.needs();
+                self.probe = FieldPlan::with_protocols(
+                    needs.fields.iter().copied(),
+                    needs.protocols.iter().copied(),
+                );
                 self.filter = Some(f);
                 "{\"ok\":true}".to_owned()
             }
@@ -480,7 +503,7 @@ impl Session {
     fn full_pass(&self, i: usize, fr: &Frame<'_>) -> bool {
         self.filter
             .as_ref()
-            .is_none_or(|f| f.matches(fr.number, &self.store.fields(i, fr)))
+            .is_none_or(|f| f.matches(fr.number, &self.store.fields_with(self.probe, i, fr)))
     }
 
     /// What the summary of frame `i` says about the filter: `Some(answer)` (the reference
@@ -910,19 +933,23 @@ impl Session {
         self.scan_range(start as usize, count as usize)
     }
 
+    /// One bounded hexadecimal preview with captured length and field spans.
+    /// Supply the same spooled data as for details.
+    #[must_use]
+    pub fn frame_bytes(&self, index: u32, bytes: &[u8]) -> String {
+        let i = index as usize;
+        let frame = self.store.selected(i, bytes);
+        frame
+            .as_ref()
+            .map_or_else(|| "null".into(), crate::bytes::preview)
+    }
+
     /// Present fields of one zero-based frame as [layer, name, values] triples.
     /// In spooled mode pass its captured bytes from the range given by locate.
     #[must_use]
     pub fn details(&self, index: u32, bytes: &[u8]) -> String {
         let i = index as usize;
-        let frame = if self.store.spool.is_some() {
-            self.store
-                .metas
-                .get(i)
-                .and_then(|m| self.store.frame_in(i, bytes, m.off))
-        } else {
-            self.store.frame(i)
-        };
+        let frame = self.store.selected(i, bytes);
         let Some(frame) = frame else {
             return "[]".into();
         };
@@ -1128,6 +1155,8 @@ mod tests {
             let details = whole.details(5, &[]);
             assert!(details.contains(r#"["frame","frame.number",["6"]]"#));
             assert_eq!(s.details(5, &blob), details);
+            assert_eq!(s.frame_bytes(5, &blob), whole.frame_bytes(5, &[]));
+            assert_eq!(s.frame_bytes(5, &[]), "null");
             assert_eq!(s.details(5, &[]), "[]");
             assert_eq!(whole.details(u32::MAX, &[]), "[]");
             // Filtered scan in planned runs of at most 150 bytes.
@@ -1454,6 +1483,10 @@ mod tests {
                 // The scan as the page runs it (summaries first, then the optimized evaluator, checked against the reference).
                 if k % 25 == 0 && n == s.store.len() {
                     assert_eq!(s.scan_range(0, usize::MAX), want, "{name}: filter {e}");
+                    // And every frame dissected lazily, keeping only what the filter reads.
+                    s.use_summary = false;
+                    assert_eq!(s.scan_range(0, usize::MAX), want, "{name}: lazy {e}");
+                    s.use_summary = true;
                 }
             }
         }
