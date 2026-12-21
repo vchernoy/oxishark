@@ -320,7 +320,10 @@ For offline IP names, use `oxishark -r file.pcap -N n -H hosts.txt -T fields -e 
 Only explicitly named UTF-8 files are read. A line like `192.0.2.1 router.test`
 maps an address to the first name. Unlisted addresses remain numeric.
 The 4.2 profile keeps all addresses numeric. Supported for selected fields
-in fields, JSON and EK output without statistics. Filters still use addresses.
+in fields, JSON and EK and for conversation and endpoint tables. For example,
+`oxishark -r file.pcap -q -N n -H hosts.txt -z conv,udp -z endpoints,ip`
+labels addresses after grouping. Filters still use numeric addresses. Ports
+and Ethernet addresses stay numeric.
 
 ## Comparison results against tshark
 

@@ -1459,6 +1459,15 @@ The 4.2.2 and 4.2.6 binaries kept numeric output even with `-N n`.
 The same release split appeared on IPv4 and IPv6 documentation addresses
 in selected fields, JSON and EK with outbound network calls blocked.
 
+For `-q -N n -H hosts.txt -z conv,udp -z endpoints,ip` the same split
+applies. Send a UDP datagram from 192.0.2.1:49153 to 192.0.2.2:49154.
+With `192.0.2.1 src.test` in the file, 4.0.17, 4.4.19 and 4.6.10
+print `src.test:49153` and leave the unmapped destination numeric.
+4.2.2 and 4.2.6 print both addresses numerically. UTF-8 names such as
+`café.test` are padded according to byte length. Two addresses mapped
+to the same name keep separate endpoint rows. Compared with network
+calls blocked, on IPv4 and IPv6, including TCP and UDP tables.
+
 ## Radiotap hierarchy (#277)
 
 Run `tshark -n -r corpus/synthetic/radiotap.pcap -q -z io,phs,frame.number==47`.

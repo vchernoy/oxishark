@@ -758,7 +758,7 @@ fn stream(
     let printed = history.displayed.is_some();
     finish(
         &mut out,
-        format,
+        o,
         printed,
         &tables,
         (compat, mentions_frame),
@@ -768,12 +768,13 @@ fn stream(
 
 fn finish(
     out: &mut impl Write,
-    format: Option<&str>,
+    o: &Options,
     printed: bool,
     tables: &[StatTable],
     (compat, mentions_frame): (oxishark_core::Compat, bool),
     reader_report: Option<String>,
 ) -> ExitCode {
+    let format = o.format.as_deref();
     if matches!(format, Some("json" | "jsonraw")) {
         if let Sink::Failed(code) = sink(out.write_all(if printed { b"\n]\n" } else { b"[]\n" })) {
             return code;
@@ -789,7 +790,10 @@ fn finish(
         let text = match stat {
             Stat::Types(t) => t.render(compat),
             Stat::Lengths(t) => t.render(),
-            Stat::Table(t) => t.render(compat),
+            Stat::Table(t) => t.render_with_addresses(compat, |address| {
+                let numeric = address.text();
+                o.hosts.lookup(&numeric).map_or(numeric, str::to_owned)
+            }),
             Stat::Io(t) => t.render(compat),
             Stat::Phs(t) => t.render(
                 compat,
