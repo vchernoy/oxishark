@@ -1132,6 +1132,14 @@ captures is [measured separately](tshark-versions.md#compatibility-counts).
 
 ### Dispatch reports (#54)
 
+`tshark -G dissectors` prints the registered name and the short protocol
+name separated by a tab. Selecting the 19 short names in OxiShark's
+`-G protocols` gives 35 rows on 4.2.2, 4.2.6 and 4.4.19. On 4.6.10
+there are 36 rows because both `ip` and `ipv4` map to IPv4. The
+4.0.17 binary rejects this report. Only 4.6.10 in this matrix accepts
+`-Gdissectors` as one argument. See `tools/oracle/reports.py` and the
+observed registrations in `dissectors.txt`.
+
 On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 the eight selected rows of
 `tshark -G dissector-tables` match byte for byte across releases.
 `tshark -G decodes` uses decimal selectors through 4.4.19 and zero-padded

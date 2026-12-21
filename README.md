@@ -208,7 +208,9 @@ spaces and tabs are skipped. Other values, including `TRUE `, disable it.
 and 29 or 30 bindings, depending on the profile. The Decode As column describes
 TShark. `-G heuristic-decodes` lists the reference heuristic registrations
 for the protocols in `-G protocols`, sorted by row. The flags reflect TShark
-defaults. OxiShark implements only a subset of those decoders.
+defaults. From the 4.2 profile, `-G dissectors` lists reference
+registrations for the short names in `-G protocols`. OxiShark
+implements only a subset of those decoders.
 
 For `-T fields`, `-T json` and `-T ek` with selected fields, OxiShark
 accepts DNS, NTP, SSDP and raw data overrides on either UDP endpoint.

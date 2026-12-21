@@ -149,3 +149,21 @@ fn compact_glossary_is_case_sensitive_and_profile_specific() {
         assert_eq!(result.stdout, [] as [u8; 0]);
     }
 }
+
+#[test]
+fn named_dissectors_follow_protocol_names() {
+    for version in ["4.2", "4.4", "4.6"] {
+        let rows = report(version, &["-G", "dissectors"]);
+        let protocols = report(version, &["-G", "protocols"]);
+        assert!(rows.contains("udp\tUDP\n"));
+        assert_eq!(rows.contains("ipv4\tIPv4\n"), version == "4.6");
+        for line in rows.lines() {
+            let (_, parent) = line.split_once('\t').expect("two columns");
+            assert!(
+                protocols
+                    .lines()
+                    .any(|s| s.split('\t').nth(1) == Some(parent))
+            );
+        }
+    }
+}
