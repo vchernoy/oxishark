@@ -5,7 +5,7 @@ A network traffic analyzer in Rust, every field of which is checked against tsha
 
 **Status: stage 0, DNS and HTTP.** Reads `pcap`, `pcapng` and Ethernet `snoop` version 2 (RFC 1761), plain or gzip/zstd compressed (recognised by content, streamed), dissects raw IP, Linux cooked (SLL and SLL2), BSD null and loopback, PPP, radiotap with basic 802.11 headers and unprotected SNAP data, Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
 (with extension headers), ICMP, ICMPv6, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options, stream numbers, relative seq/ack and tshark's sequence analysis: `tcp.stream`, `tcp.analysis.*`), UDP, DNS
-(UDP/TCP: header, questions, A addresses), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`; within a single segment). No `unsafe`; the only external dependencies are the pure-Rust gzip and zstd decoders of the CLI. Not supported yet: stream reassembly,
+(UDP/TCP: header, questions, A addresses), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`; within a single segment). No `unsafe`; the only external dependencies are the compression libraries (flate2 and libzstd) for the CLI and libzstd for the browser. Not supported yet: stream reassembly,
 802.11 aggregation and encrypted payloads. Supported link types are 0, 1, 9, 12, 14, 101, 108, 113, 127, 228, 229 and 276.
 
 ## The idea
@@ -96,6 +96,11 @@ For IPv4 or IPv6 Authentication Header metadata (RFC 4302), use
 `oxishark -r file.pcap -Y ah -T fields -e ah.next_header -e ah.length -e ah.spi -e ah.sequence`.
 The length is the encoded byte value (32-bit words minus two). Parsing stops
 at AH. OxiShark does not verify authentication or decode its payload.
+
+For the first byte of NTP on port 123 (UDP or an individual TCP segment), use `-Y ntp -T fields
+-e ntp.flags -e ntp.flags.li -e ntp.flags.vn -e ntp.flags.mode`.
+Private mode (7) omits the leap indicator. A match does not validate
+the rest of the message.
 
 For the two public ESP fields directly over IPv4 or IPv6, use
 `-Y esp -T fields -e esp.spi -e esp.sequence`. A truncated frame can match

@@ -1,0 +1,57 @@
+"""Compare the common NTP first octet, including control and private modes."""
+
+import struct
+import subprocess
+
+import tshark_table
+from ah import CLI, record
+
+
+def packet(v6, src, dst, payload, cut=None):
+    udp = struct.pack(">HHHH", src, dst, 8 + len(payload), 0) + payload
+    return record(v6, 17, udp, len(udp) if cut is None else 8 + cut)
+
+
+def check():
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    for v6 in (False, True):
+        for flags in range(256):
+            payload = bytes([flags]) + bytes(47)
+            data.extend(packet(v6, 42000, 123, payload))
+            data.extend(packet(v6, 123, 42000, payload))
+        for mode in range(8):
+            payload = bytes([32 + mode]) + bytes(47)
+            for cut in (0, 1, 2, 47):
+                data.extend(packet(v6, 42000, 123, payload, cut))
+                data.extend(packet(v6, 123, 42000, payload[:cut]))
+            for ports in ((42000, 42001), (53, 123), (123, 53), (123, 123)):
+                data.extend(packet(v6, *ports, payload))
+        for index, ports in enumerate(((42000, 123), (123, 42001), (53, 123), (123, 80))):
+            header = struct.pack(">HHIIHHHH", *ports, 1, 0, 0x5018, 4096, 0, 0)
+            payload = bytes([0x23 + index])
+            data.extend(record(v6, 6, header + payload, len(header) + 1))
+    filters = [
+        "",
+        "ntp",
+        "not ntp",
+        "ntp.flags == 0x23",
+        "ntp.flags.vn == 4 && ntp.flags.mode == 4",
+        "ntp.flags.li == 3",
+        "ntp.flags.mode == 7 && !ntp.flags.li",
+    ]
+    env = tshark_table.our_env()
+    for expr in filters:
+        args = ["-nr", "-", "-Tfields", "-eframe.number"]
+        for field in ("ntp.flags", "ntp.flags.li", "ntp.flags.vn", "ntp.flags.mode"):
+            args.extend(["-e", field])
+        if expr:
+            args.extend(["-Y", expr])
+        want = subprocess.check_output(["tshark", *args], input=data, env=env)
+        got = subprocess.check_output([CLI, *args], input=data, env=env)
+        if got != want:
+            raise SystemExit(f"NTP selection differs for {expr!r} on {env['OXISHARK_COMPAT']}")
+    print(f"NTP: {len(filters)} exact selections on {env['OXISHARK_COMPAT']}")
+
+
+if __name__ == "__main__":
+    check()

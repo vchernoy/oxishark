@@ -22,5 +22,5 @@ workspace = true
 
 [features]
 # Transparent reading of gzip and zstd compressed captures (`compress` module). Off by default so
-# the WebAssembly build stays small; the command-line tool turns it on.
+# core-only users can omit the codecs. The CLI and browser opt in.
 compression = ["dep:flate2", "dep:zstd"]
