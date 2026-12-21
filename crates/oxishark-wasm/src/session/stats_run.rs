@@ -99,21 +99,7 @@ fn push_f64(out: &mut String, v: f64) {
 /// The fields of frame `i` with what the statistics taps see (dissected completely, as the CLI does
 /// for `-z`), plus what its conversation adds.
 fn taps_fields(store: &Store, i: usize, fr: &Frame<'_>) -> Fields {
-    let mut f = Fields::default();
-    FieldPlan::default().extract(fr, Compat::default(), &mut f, true);
-    if let Some(a) = store
-        .metas
-        .get(i)
-        .and_then(|m| store.notes.get(m.note as usize))
-    {
-        a.apply(&mut f);
-    }
-    // Annotations refer to positions in the original dissection.
-    if let Some(meta) = store.metas.get(i) {
-        meta.interface.add_fields(&mut f);
-        store.packets.add_fields(i, &mut f);
-    }
-    f
+    store.dissect_record(FieldPlan::default(), i, fr, true)
 }
 
 fn push_hierarchy(out: &mut String, tree: &Hierarchy) {

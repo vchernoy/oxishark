@@ -14,7 +14,7 @@ mod save;
 use crate::summary::{FrameInfo, Need, Summary, resolve};
 use crate::{push_json_row, push_json_str};
 use oxishark_core::capture::PacketInterface;
-use oxishark_core::dissect::{Compat, FieldPlan, Fields, dissect_as};
+use oxishark_core::dissect::{Compat, FieldPlan, Fields};
 use oxishark_core::table::COLUMNS;
 use oxishark_core::{Annotation, ChunkParser, Flows, Frame, Limits, Poll, Prefs};
 use oxishark_filter::{ErrorKind, Filter};
@@ -278,8 +278,20 @@ impl Store {
 
     /// Like [`Store::fields`], keeping only what `plan` asks for (lazy dissection, issue #35).
     fn fields_with(&self, plan: FieldPlan, i: usize, fr: &Frame<'_>) -> Fields {
+        self.dissect_record(plan, i, fr, false)
+    }
+
+    fn dissect_record(&self, plan: FieldPlan, i: usize, fr: &Frame<'_>, taps: bool) -> Fields {
+        let packet = self.packets.get(i).unwrap_or_default();
         let mut f = Fields::default();
-        plan.extract(fr, Compat::default(), &mut f, false);
+        plan.extract_with_flags(
+            fr,
+            Compat::default(),
+            &mut f,
+            taps,
+            None,
+            packet.flags.unwrap_or_default(),
+        );
         if let Some(a) = self
             .metas
             .get(i)
@@ -290,7 +302,7 @@ impl Store {
         // Annotations refer to positions in the original dissection.
         if let Some(meta) = self.metas.get(i) {
             meta.interface.add_fields(&mut f);
-            self.packets.add_fields(i, &mut f);
+            packet.add_fields(&mut f);
         }
         f
     }
@@ -467,7 +479,15 @@ impl Session {
         off: Option<u64>,
         packet: PacketMetadata,
     ) {
-        let mut fields = dissect_as(fr, Compat::default());
+        let mut fields = Fields::default();
+        FieldPlan::default().extract_with_flags(
+            fr,
+            Compat::default(),
+            &mut fields,
+            false,
+            None,
+            packet.flags.unwrap_or_default(),
+        );
         let note = flows.annotate(fr, &fields);
         if let Some(a) = &note {
             a.apply(&mut fields);
@@ -794,7 +814,9 @@ impl Session {
         let (m, s) = (self.store.metas.get(i)?, self.store.summaries.get(i)?);
         let fields = if s.valid() {
             s.fields(needed, m.info(), &self.store.v6, |fields| {
-                self.store.packets.add_fields(i, fields);
+                if let Some(packet) = self.store.packets.get(i) {
+                    packet.add_fields(fields);
+                }
             })
         } else {
             Fields::default()

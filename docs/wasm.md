@@ -506,6 +506,8 @@ The page lists the stored captures (`web/store.js`) with an "open" and a "forget
   On timed records with options, that byte is 0x10 plus the decimal precision. A presence mask
   follows, then the selected little-endian values in bit order, from bit 0 through bit 3
   (flags and queue as u32, packet ID and drops as u64). An absent option differs from a recorded zero.
+  Ethernet dissection uses the FCS length from the flags on initial indexing, later reads,
+  statistics passes and restore. The spool retains all captured bytes, including any FCS.
   The sparse in-memory index adds two Wasm offsets and 5 to 25 encoded bytes per affected record
   before vector capacity overhead. Frames without options add no entries. Indexed filters can read
   these fields without fetching packet data. Old spools cannot recover discarded options.

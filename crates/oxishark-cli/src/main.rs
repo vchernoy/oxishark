@@ -278,8 +278,7 @@ fn table(path: &str, prefs: oxishark_core::Prefs) -> ExitCode {
     while matches!(result, Sink::Ok) {
         match reader.next_record() {
             Ok(Some((fr, info))) => {
-                let mut fields = flows.dissect(&fr, compat);
-                info.interface.add_fields(&mut fields);
+                let fields = oxishark_core::table::record_fields(&fr, &info, &mut flows, compat);
                 result = sink(oxishark_core::table::write_tsv_row(&mut out, &fr, &fields));
             }
             Ok(None) => break,

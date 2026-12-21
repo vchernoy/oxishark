@@ -1101,8 +1101,8 @@ impl RecordInfo<'_> {
         "frame.packet_flags_symbol_error",
     ];
 
-    /// Declared Ethernet FCS in octets, if the packet has a flags option.
-    pub(crate) fn packet_fcs(&self) -> usize {
+    /// Read only the first well-formed flags option for packet dissection.
+    pub(crate) fn packet_flags(&self) -> u32 {
         let r = Rd {
             le: self.comments.le,
         };
@@ -1110,7 +1110,7 @@ impl RecordInfo<'_> {
             .entries()
             .find_map(|(code, value)| {
                 if code == 2 && value.len() == 4 {
-                    return r.u32(value, 0).map(|word| ((word >> 5) & 15) as usize);
+                    return r.u32(value, 0);
                 }
                 None
             })
