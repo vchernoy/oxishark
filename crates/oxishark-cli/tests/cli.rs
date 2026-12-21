@@ -450,15 +450,8 @@ fn shell_completion() {
     }));
 }
 
-// Cargo runs these probes in CI as well. Local machines need only their own shells.
 #[cfg(unix)]
-#[test]
-fn load_completion_scripts() {
-    for (shell, flags, probe) in [
-        (
-            "bash",
-            &["--norc", "-c"][..],
-            r#"
+const BASH_PROBE: &str = r#"
             source <(oxishark --completions bash)
             COMP_WORDS=(oxishark -d udp.port == 60000 : 5,n); COMP_CWORD=6
             _oxishark && [[ ${COMPREPLY[*]} == 5,ntp ]] || exit 1
@@ -506,8 +499,14 @@ fn load_completion_scripts() {
             _oxishark && [[ ${COMPREPLY[0]} == tcp.srcport ]] || exit 1
             COMP_WORDS=(oxishark -Y "ip.src == 1.2.3.4 and tc")
             _oxishark && [[ ${COMPREPLY[0]} == "ip.src == 1.2.3.4 and tcp" ]]
-        "#,
-        ),
+        "#;
+
+// Cargo runs these probes in CI as well. Local machines need only their own shells.
+#[cfg(unix)]
+#[test]
+fn load_completion_scripts() {
+    for (shell, flags, probe) in [
+        ("bash", &["--norc", "-c"][..], BASH_PROBE),
         (
             "zsh",
             &["-fc"][..],
