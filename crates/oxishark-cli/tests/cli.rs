@@ -905,3 +905,30 @@ fn offline_hosts_only_change_selected_host_fields() {
         );
     }
 }
+
+#[test]
+fn follow_udp_standalone() {
+    let data = include_bytes!("../../../corpus/synthetic/dns_basic.pcap");
+    let args = ["-nqr", "-", "-z", "follow,udp,raw,0"];
+    let (code, out, err) = run(&args, data);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Node 0: 10.0.0.5:53124\nNode 1: 10.0.0.1:53\n"));
+    assert!(out.contains("\n\t"));
+    let (_, out, _) = run(&args, &sample_pcap());
+    assert!(out.contains("Node 0: :0\nNode 1: :0\n==="));
+    for spec in [
+        "follow,udp,raw,-1",
+        "follow,udp,ascii,0,2",
+        "follow,udp,hex,0",
+    ] {
+        assert_ne!(run(&["-nqr", "-", "-z", spec], data).0, Some(0));
+    }
+    assert_ne!(
+        run(
+            &["-nqr", "-", "-z", "follow,udp,raw,0", "-z", "conv,udp"],
+            data
+        )
+        .0,
+        Some(0)
+    );
+}

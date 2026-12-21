@@ -932,6 +932,15 @@ even for a named interface. Checked with 4.0.17, 4.2.2, 4.2.6, 4.4.19 and
 4.6.10 using `tools/oracle/raw_json.py`, including opposite-endian sections,
 two timestamp resolutions and a filter skipping the first packet.
 
+On the same five releases, Enhanced Packet Block options in either byte
+order yield these additional fields with `-T jsonraw -j frame` (see
+`packet_options` in the same script). One or more comments produce a single
+empty `pkt_comment_raw` span with a filtered `pkt_comment` before the frame.
+The queue, flags (with a filtered subtree) and packet ID precede the
+encapsulation in that order, independent of option order. The drop count
+follows the captured length. Flags 1 and 2 add `frame.p2p_dir_raw` after
+`frame.ignored_raw`, while 0 and 3 do not.
+
 Ethernet snoop v2 uses the classic pcap frame layout for these DNS
 records. A pcapng Simple Packet Block keeps section and interface metadata
 but has no time fields. In UTC the index date is 1970-01-01. On 4.6.10
@@ -1360,6 +1369,10 @@ by Simple, Enhanced and obsolete blocks, `-T fields -e frame.section_number
 keys in JSON. The glossary lists both unsigned decimal fields after
 `frame.cap_len` among the supported frame fields.
 
+On the same profiles, `-Y "frame.interface_id == 0"` selects frames 1, 3,
+4 and 6 of the two-section file and none of the classic pcap file.
+`-Y "frame.section_number == 2 && frame.interface_id == 1"` selects frame 5.
+
 ### Stopping a pipe (#315)
 
 On Linux with TShark 4.6.10, pipe the bytes of
@@ -1371,6 +1384,17 @@ writer then yielded the 632-byte conversation table and exit status 0.
 In a separate SIGINT run the child was still waiting after five seconds.
 The OxiShark test requires a prompt stop even if the writer stays idle,
 as requested in #315. It compares the complete output to ordinary EOF.
+
+### Following numbered UDP streams (#46)
+
+Observed with TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 via
+`python3 tools/oracle/follow_udp.py`. With `-n -q -o ip.defragment:FALSE`,
+`-z follow,udp,ascii,0` assigns a number even to an empty UDP datagram.
+The first payload sets Node 0. An empty or missing stream prints both
+nodes as `:0`. IPv6 addresses have brackets. The reverse direction adds
+a tab before the decimal byte count (before the hex digits for raw).
+ASCII preserves CR, LF and bytes 32 through 126, replacing the others
+with dots. A truncated payload contributes only the captured bytes.
 
 ### Temporary directory validation (#59)
 

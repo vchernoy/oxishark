@@ -75,10 +75,11 @@ function restored(bytes, chunk) {
 // in memory mode and in the spooled mode's staged scan; a subset is also compared with `oxishark -Y`.
 const filterList = spawnSync("python3", [join(root, "tools/oracle/filters.py"), "list"], { encoding: "utf8", maxBuffer: 1 << 24 }).stdout
   .split("\n").filter(Boolean).concat([
+    "frame.section_number == 1 and frame.interface_id == 0", "not frame.interface_id",
     "tcp.port == 443 or dns.qry.name contains \"example\"", "udp and dns.qry.name contains \"example\"", "tcp.len > 0 and http",
     "ip.addr == 10.0.0.0/8 and not tcp.flags.syn", "ipv6 or arp", "tcp.analysis.flags or icmp.type == 3", "frame.len > 100 and tcp.stream == 0",
   ]);
-const cliSubset = filterList.filter((_, i) => i % 13 === 0);
+const cliSubset = filterList.filter((e, i) => i % 13 === 0 || e.includes("frame.interface_id"));
 function allHits(s, stored) {
   const total = JSON.parse(s.info()).total;
   if (!stored) return Array.from(s.scan(0, total));

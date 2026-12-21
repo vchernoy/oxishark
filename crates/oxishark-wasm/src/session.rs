@@ -71,6 +71,7 @@ const NO_NOTE: u32 = u32::MAX;
 impl Meta {
     fn info(&self) -> FrameInfo {
         FrameInfo {
+            interface: self.interface,
             orig_len: self.orig_len,
             cap_len: self.len,
             ts_sec: self.ts_sec,
@@ -228,11 +229,7 @@ impl Store {
     /// The fields of frame `i` (whose bytes are in `fr`): dissected, plus what its conversation
     /// adds.
     fn fields(&self, i: usize, fr: &Frame<'_>) -> Fields {
-        let mut fields = self.fields_with(FieldPlan::default(), i, fr);
-        if let Some(meta) = self.metas.get(i) {
-            meta.interface.add_fields(&mut fields);
-        }
-        fields
+        self.fields_with(FieldPlan::default(), i, fr)
     }
 
     /// Like [`Store::fields`], keeping only what `plan` asks for (lazy dissection, issue #35).
@@ -245,6 +242,10 @@ impl Store {
             .and_then(|m| self.notes.get(m.note as usize))
         {
             a.apply(&mut f);
+        }
+        // Annotations refer to positions in the original dissection.
+        if let Some(meta) = self.metas.get(i) {
+            meta.interface.add_fields(&mut f);
         }
         f
     }
@@ -417,16 +418,15 @@ impl Session {
             a.apply(&mut fields);
         }
         let info = FrameInfo {
+            interface,
             orig_len: fr.orig_len,
-            cap_len: u32::try_from(fr.data.len()).unwrap_or(u32::MAX)
-                | if interface.section_number == 0 {
-                    0
-                } else {
-                    HAS_INTERFACE
-                },
+            cap_len: u32::try_from(fr.data.len()).unwrap_or(u32::MAX),
             ts_sec: fr.ts_sec,
             ts_nsec: fr.ts_nsec,
         };
+        if store.counter.interface {
+            interface.add_fields(&mut fields);
+        }
         store.counter.add(fr.number, &fields);
         let summary = Summary::build(&fields, info, &mut store.v6);
         match off {
@@ -1404,6 +1404,7 @@ mod tests {
         stream.extend(7u32.to_le_bytes());
         stream.push(43);
         let mut session = Session::spooled();
+        assert!(session.set_count_filters("frame.interface_id == 7\n!frame.section_number"));
         for chunk in stream.chunks(1) {
             session.restore(chunk).unwrap();
         }
@@ -1417,6 +1418,13 @@ mod tests {
         let fields = store.fields(1, &last);
         assert_eq!(fields.get("frame.section_number"), Some("2"));
         assert_eq!(fields.get("frame.interface_id"), Some("7"));
+        assert_eq!(session.filter_counts(), [1, 1]);
+        session.set_filter(
+            "frame.interface_id == 7 && frame.section_number == 2 && frame.cap_len == 1",
+        );
+        assert_eq!(session.summary_verdict(1), Some(true));
+        assert_eq!(session.summary_verdict(0), Some(false));
+        assert_eq!(session.scan_bytes(0, 2, &stream, 0.0), [1]);
     }
 
     #[test]
