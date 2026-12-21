@@ -64,6 +64,27 @@ fn tree_filters_keep_the_capture_origin_and_separate_the_tables() {
     }
 }
 
+#[test]
+fn ipv6_hosts_keep_both_endpoints_in_descending_order_on_ties() {
+    let cap = include_bytes!("../../../docs/samples/dns_basic.pcap");
+    let (code, out, err) = run(
+        &["-nq", "-r-", "-z", "ipv6_hosts,tree,frame.number == 3"],
+        cap,
+    );
+    assert_eq!(code, Some(0), "{err}");
+    let rows: Vec<_> = out
+        .lines()
+        .filter(|line| line.starts_with(" 2001:"))
+        .collect();
+    assert_eq!(rows.len(), 2);
+    for (line, address) in rows.iter().zip(["2001:db8::2", "2001:db8::1"]) {
+        assert_eq!(
+            line.split_whitespace().collect::<Vec<_>>(),
+            [address, "1", "100.00%", "0.0100", "2.000"]
+        );
+    }
+}
+
 /// Runs oxishark imitating tshark 4.2.2 (what most of these tests describe).
 fn run(args: &[&str], stdin: &[u8]) -> (Option<i32>, String, String) {
     run_as("4.2", args, stdin)

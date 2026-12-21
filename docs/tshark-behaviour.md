@@ -507,6 +507,15 @@ descending address text, not numeric order. In the 4.2 table the longest
 indented address can widen the first column beyond the All Addresses label.
 The 4.0.17 package lacks this tree.
 
+## All IPv6 addresses (`-z ipv6_hosts,tree`, #57)
+
+With `-n -q -r docs/samples/dns_basic.pcap -z ipv6_hosts,tree`, the
+single IPv6 event contributes one occurrence of 2001:db8::2 and one
+of 2001:db8::1, in that order. Both rows show 100.00% and a burst
+start of 2.000. As with IPv4, 4.2 uses the shorter heading and the
+4.0.17 package lacks this tree. The stats checks compare both an
+unfiltered tree and a separate filter in a multi-table command.
+
 ## IPv4 transport types (`-z ptype,tree`, #57)
 
 With `-n -q -o ip.defragment:FALSE -z ptype,tree -r web/examples/varied.pcap`,
