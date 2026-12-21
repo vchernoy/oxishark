@@ -1063,6 +1063,14 @@ registries contain these distinct names (including all installed protocols).
 from 4.6 in this sample. `-G protocols` prints three columns in 4.0.17
 and six on the other four releases.
 
+On 4.4.19 and 4.6.10, `tshark -G fields,frame.number` prints the name,
+a tab and `Frame Number`. The prefix is case sensitive. `fields,ntp`
+includes the protocol and `fields,ntp.` omits it. An empty prefix lists
+all names in glossary order. A missing prefix such as `IP.SRC` produces
+no rows and exits 1. The 4.0.17, 4.2.2 and 4.2.6 binaries reject even
+`fields,` with exit 1. Only 4.6.10 accepted the attached form
+`-Gfields,frame.number` in these tests.
+
 The CLI reports just these output fields and their parent protocols. The
 metadata in `fields.txt` and `protocols.tsv` comes from these binary reports.
 Run `python3 tools/oracle/reports.py` after a release build to compare supported
