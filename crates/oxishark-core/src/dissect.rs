@@ -2226,6 +2226,7 @@ fn ipv6_layer<'a>(
     let end = claimed.min(d.len());
     // Walk extension headers (hop-by-hop, routing, destination options, fragment).
     let (mut off, mut ext) = (40usize, 0usize);
+    let mut options_only = true;
     loop {
         let step = match nh {
             0 | 43 | 60 => {
@@ -2255,7 +2256,7 @@ fn ipv6_layer<'a>(
                 if word & 0xfff9 != 0 {
                     // RFC 8200 section 4.5. A cut initial fragment can still
                     // supply UDP bytes when IPv6 defragmentation is off.
-                    if !quoted && !f.5.disabled && off == 40 && byte(d, off) == Some(17) {
+                    if !quoted && !f.5.disabled && options_only && byte(d, off) == Some(17) {
                         let body = d.get(off + 8..end)?;
                         f.5.fragment = Some(crate::stats::fragments::Fragment {
                             cut: end != 40 + usize::from(plen),
@@ -2279,6 +2280,8 @@ fn ipv6_layer<'a>(
             }
             _ => break,
         };
+        // Keep routing and nested Fragment headers outside UDP Follow.
+        options_only &= matches!(nh, 0 | 60);
         nh = byte(d, off)?;
         off += step;
         ext += step;
