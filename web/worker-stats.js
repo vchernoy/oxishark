@@ -44,10 +44,13 @@ export function createStats(host) {
       const t = performance.now();
       let n;
       if (host.mode() === "opfs") {
-        const [off, bytes, frames] = s.stats_plan(host.stepBytes, step);
-        if (frames === 0) throw new Error("the statistics pass made no progress (the spool does not match the index)");
-        host.readSpool(off, bytes);
-        n = s.stats_step_bytes(host.buffer().subarray(0, bytes), off);
+        n = s.stats_skip(step);
+        if (n < step && s.stats_progress()[2] === 0) {
+          const [off, bytes, frames] = s.stats_plan(host.stepBytes, step - n);
+          if (frames === 0) throw new Error("the statistics pass made no progress (the spool does not match the index)");
+          host.readSpool(off, bytes);
+          n += s.stats_step_bytes(host.buffer().subarray(0, bytes), off);
+        }
       } else {
         n = s.stats_step(step);
       }

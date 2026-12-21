@@ -1133,6 +1133,26 @@
 *|V|ipv6.nxt|222|Unassigned
 *|V|ipv6.nxt|223|Unassigned
 *|V|ipv6.nxt|224|Novell NCS Heartbeat
+*|V|ntp.flags.li|0|no warning
+*|V|ntp.flags.li|1|last minute of the day has 61 seconds
+*|V|ntp.flags.li|2|last minute of the day has 59 seconds
+*|V|ntp.flags.li|3|unknown (clock unsynchronized)
+*|V|ntp.flags.vn|0|reserved
+*|V|ntp.flags.vn|1|NTP Version 1
+*|V|ntp.flags.vn|2|NTP Version 2
+*|V|ntp.flags.vn|3|NTP Version 3
+*|V|ntp.flags.vn|4|NTP Version 4
+*|V|ntp.flags.vn|5|reserved
+*|V|ntp.flags.vn|6|reserved
+*|V|ntp.flags.vn|7|reserved
+*|V|ntp.flags.mode|0|reserved
+*|V|ntp.flags.mode|1|symmetric active
+*|V|ntp.flags.mode|2|symmetric passive
+*|V|ntp.flags.mode|3|client
+*|V|ntp.flags.mode|4|server
+*|V|ntp.flags.mode|5|broadcast
+*|V|ntp.flags.mode|6|reserved for NTP control message
+*|V|ntp.flags.mode|7|reserved for private use
 *|V|null.type|0x800|IPv4
 *|V|null.type|0x86dd|IPv6
 *|V|null.type|0x8100|802.1Q Virtual LAN

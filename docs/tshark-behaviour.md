@@ -330,6 +330,26 @@ observed, not necessarily its intent.
   flagged segment that completes a message keeps its `tcp.reassembled.*` fields. A retransmission of the first segment
   does not join the message; one in the middle is listed in `tcp.segment` and counted.
 - Segments with holes are kept as ranges; a message completes when the ranges cover it.
+- **A segment that overlaps the end of a finished message by one byte** (issue #202; identical on 4.2.2, 4.4.19 and 4.6.10; probe
+  captures: a message of two or three segments, then a segment whose first byte is the last byte of the message). A message
+  that was put together from several segments (cut headers, a body with `Content-Length`, a first line completed by the next
+  segment) keeps its range. A later segment that starts inside that range and is not flagged by the sequence analysis (the
+  analysis flags every overlap of two bytes or more, and the segment is then dropped as above) is one more segment of the
+  message: it shows `tcp.reassembled_in` (the frame that completed the message), and its first byte, the overlapping one,
+  is not read again. The bytes after it are read as the start of the next message. Example: frame 1 `? nbonlke a pdcp lhkcoil mklinl`
+  (31 bytes, no line end), frame 2 `HTTP/1.x 301 Moved\r\nContent-Length: 0\r\n\r\n` (the two form one 72-byte
+  message on port 80), frame 3 starts at the last byte of frame 2 and holds `POST /a HTTP/1.1\r\nContent-Length: 0\r\n\r\n`:
+  tshark shows no `http.*` on frame 3, because what follows the overlapping byte is `OST /a HTTP/1.1...`, no request; with
+  `X` in front of `POST` it shows `POST`. A message that fits one segment is not such a message: a one-byte overlap after it is
+  read from the first byte on, as on a free port. The segment is not listed in `tcp.segment` of the message when its
+  overlapping bytes differ from the ones already held (a conflicting overlap, also seen on a segment that is still joining
+  the message: `tcp.segment.count` counts it, `tcp.segment` does not). Only the bytes held (headers, chunks) are compared:
+  a conflicting overlap inside a `Content-Length` body is not noticed.
+  Checked on `corpus/overlap` (`tools/corpus/gen_overlap.py`, 100% on 4.2.2 and 4.6.10 in `make oracle`; 4.4.19 agrees on the
+  `http.*` and `tcp.*reassembled*`/`tcp.segment*` cells). On 4.6.10 a *flagged* segment (overlap of two bytes or more) that completes
+  a message shows `http.*`, on 4.2.2 and 4.4.19 it does not; that part is #93 and stays out of the corpus.
+  Also seen, not modelled (separate issues): a segment that starts with a line feed is not HTTP on port 80, whatever
+  came before.
 
 **Bounds.** A message in the making holds its bytes only while its headers or chunks are incomplete (at most 256 KiB
 per message, then it is given up and its segments show no `http.*`); a `Content-Length` or FIN-ended body keeps only
@@ -410,9 +430,28 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
   - The case of #98: a request on port 8080, then three bytes `00 01 02`, then a segment of header lines only (`Host: a`): with reassembly on the
     headers are joined to the three bytes, the joined header gets a huge length, and HTTP never sees them; with reassembly off three bytes are not a
     message and the headers are HTTP.
-  Not modelled: the HART-IP fields themselves and `tcp.reassembled.length` and the other reassembly fields tshark shows on the segment that completes
-  a message; and what is left of a segment after the end of a message that does not start another one, which tshark hands on to HTTP as if it were a
-  segment of its own (with reassembly on, a rest that begins with printable text is held back and joined to the next segment there).
+  - **What follows the end of a message** (#209; identical on 4.2.2, 4.4.19 and 4.6.10, with reassembly on and off): when a segment ends a
+    message that began in an earlier segment and the bytes after it start no message (the rule above), HTTP gets those bytes as a segment of their
+    own, as if the HART-IP bytes before them were not there. Probe: a request on port 8080, a HART-IP header of length 20 with 14 bytes, then
+    6 zero bytes and `cde`, then `Host: a`: with reassembly on `cde` has no line end, so HTTP holds it and the next segment joins it (frame 4
+    shows `tcp.segment` 3,4 and `tcp.reassembled.length` 14, no `http.host`); a rest of `Host: a` + CRLF CRLF shows `http.host` on the frame
+    that ends the message; a rest that is a whole request shows its `http.request.method`; a rest that begins with a byte below 0x20, or 8
+    bytes or more that HTTP does not hold, is not held (the next segment shows its own fields). With reassembly off the rest is read as a
+    segment of its own too. Whether HTTP takes the rest is decided for the rest, as for any segment (a port of HTTP's, the heuristic, or a
+    conversation it already took). Not so for a message that ends inside the segment it started in, or inside a header joined with the next
+    segment: what follows there is read as the start of the next message, or kept as the start of a header.
+  - **Reassembly fields** (reassembly on): the segment that ends a message that took several segments shows `tcp.reassembled.length`,
+    `tcp.segment.count`, `tcp.segment` (the frames that carried the message, the first one where it began, a header cut short included) and
+    `tcp.segments` 1. The length is the length of the message, except for a header that was cut short and joined with the next segment (3 to 7
+    bytes): then it is all the bytes of the joined segments, also when the joined bytes are no header (`tcp.segment` then lists the frames
+    of the header and of the segment that joined it, the joined bytes are not read as a message) or announce a length below 8. A message
+    that fits one segment, one of length 1 to 7 and one of length 0 show none. While HTTP waits for the rest of a message (a held first line
+    without a line end), the segments that follow it join that message whole and HART-IP does not see them.
+  Checked on `corpus/hart` (`tools/corpus/gen_hart.py`: eight seeds of 400 streams each, 100% of the cells on 4.2.2 and 4.6.10, and on 4.4.19
+  except two `tcp.analysis` fields that the 4.4 profile does not fill; flows and reasm modes). Left out of the corpus because they are
+  not modelled: port 443 (TLS, #90), port 3689 (another dissector takes it), lengths 1 to 7 followed by more segments, and text that follows a
+  header joined with the next segment (the text becomes a header of its own, whose rules are not worked out). Not modelled: the HART-IP fields
+  themselves.
 - **Port 9955 (AllJoyn) takes some requests** (found with the oracle, identical on 4.2.2, 4.4.19, 4.6.4 and 4.6.10; #97). On a segment
   with 9955 as either port, and no lower port that is HTTP's, a payload goes to AllJoyn when its first byte is even and not zero and its
   second byte without the top bit is at least 17; nothing else counts, not the length (two bytes are enough). So `POST`, `HEAD`, `PUT`,
@@ -608,6 +647,17 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   otherwise. A single spare character becomes two.
 - **Interval.** Read like `strtod`, taken as microseconds rounded half up. An interval below 5e-7 (but not 0) or too large is an error
   (rc 1; rc 10 on 4.2.2). 0, a negative one or NaN: the whole capture is one row. So is an interval of at least the capture's duration.
+- **An integer interval written with a dot** (#178; `1.0`, `1.`, `2.0e0`, `0.9999999`, `1.0000000`; checked on a 19.355676 s capture with
+  `tools/oracle/io_dot.py`, 13 spellings, exact tables). The decimals are counted as the characters after the dot (`2.0e0` has three, `2.00E+0`
+  five), at most six, and only for an interval whose value is a whole number of seconds; `0.9999999` is rounded to 1 second and written with
+  six decimals; `1.5`, `.5` and `2.5e0` print as before. **4.4.19 and 4.6.10** print the interval and the row labels with the decimals written
+  (`Interval:  2.0 secs`, `| 0.0 <>  2.0 |`) and the duration with as many (`Duration: 19.4 secs`); `1.` prints as `1`. **4.2.2** prints
+  every such interval with six decimals (`Interval:  3.000000 secs`, `|  0.000000 <>  3.000000 |`, `Duration: 19.355676 secs`) **and dies with
+  SIGFPE (exit status 136, nothing printed) in roughly half of the runs**: `-z io,stat,1.0` on a 2-packet capture of 19.5 s, repeated
+  20 times, gave status 0 and SIGFPE in turns, and on a 19.4 s capture 1.0, 2.0, 3.0, 5.0, 10.0 and 0.9999999 crashed in 35 to 50 % of 20 runs each, `1.` in 3 of 20; intervals
+  like 0.5, 1.5, 2.5, 0.25 and 20.0 (not below the duration) never crashed in 20 runs each. The crash is not reproducible byte for byte, so
+  **oxishark never crashes**: it prints the table 4.2.2 prints when it survives (and exits 0). Whether to imitate the exit status was decided
+  against: a status that depends on a random event cannot be matched, and scripts that read the table need the table.
 - **Rows.** `ceil(duration / interval)` rows. A frame goes to row `time / interval` counted from the first frame; one that falls
   on the last boundary (or beyond) is not counted at all (`io,stat,0` counts everything). The *current* row only moves forward: a
   frame stamped before it (a capture out of time order) is counted in the current row. The duration is the largest relative time.
@@ -631,9 +681,19 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   appears, 4.0.17, 4.2.2 and 4.2.6 need at least four bytes. On 4.4.19 and
   4.6.10 a first byte in 0x20–0x3f raises the requirement to eight, except
   0x24–0x27 and 0x34–0x37 which require seven. The sweep uses unregistered
-  ports. Other payload lengths and nested protocol chains need separate tests.
-- Not done: `LOAD(field)`, unrestricted aggregate filters and field types, integer intervals written with a dot on 4.2.2 (`1.0`, `1.` print
-  `1.000000` there).
+  ports. Nested protocol chains need separate tests.
+- Quoted UDP payloads of 4 to 31 bytes (#204, swept on 4.2.2, 4.4.19 and 4.6.10; 4.4.19 and 4.6.10 agree). A payload of up to
+  3 bytes counts once any payload byte is there. For a longer one the frame is counted when this many payload bytes are
+  captured: 4 for a payload up to 12 bytes and 10 above that (all of 4.2.2, and 4.4/4.6 for a first byte outside
+  0x20-0x3f), but 4 whenever bits 3 to 6 of the third payload byte are set. On 4.4.19 and 4.6.10 a first byte in
+  0x20-0x3f needs more, by groups of four values. When every byte after the first is zero (the third may be non-zero):
+  0x20-23, 0x28-2b, 0x30-33, 0x38-3b need the whole payload up to 16 bytes (16 above); 0x24-27 and 0x34-37 need
+  4, 5, 5, 7, 7, 9 (9 to 14 bytes), 15 (15, 16), 16 above (4 with a non-zero third byte); 0x2c-2f and 0x3c-3f need
+  4, 5, 6, 6, 8, 8, 10 (10 to 15), 16 above. With other non-zero bytes (0xff and 0x41 tails were tried) those need
+  min(n, 13), 4 and min(n, 5). Later bytes matter in more ways than this (byte 3 changes the count for the 0x24
+  group); payloads of 32 bytes and more (the first byte 4 needs 16 there) are not modelled. `tools/oracle/quoted.py`
+  covers the modelled layouts.
+- Not done: `LOAD(field)`, unrestricted aggregate filters and field types.
 - For two packets spaced 123456.5 seconds apart, `-q -n -z io,stat,0.5` draws a
   39-character frame with 246913 data rows in 4.2.2 and 4.6.10. The interval
   column reserves up to five digits before the decimal point. In 4.2.2 and
@@ -949,16 +1009,16 @@ without `-w` or with classic pcap output returns exit code 1.
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still
-have a preceding tab. With 149 OxiShark output selectors, the observed field
+have a preceding tab. With 155 OxiShark output selectors, the observed field
 registries contain these distinct names (including all installed protocols).
 
 | TShark | Shared | Registered | Coverage |
 | --- | ---: | ---: | ---: |
-| 4.0.17 | 147 | 212439 | 0.069% |
-| 4.2.2 | 147 | 248574 | 0.059% |
-| 4.2.6 | 147 | 248598 | 0.059% |
-| 4.4.19 | 148 | 258514 | 0.057% |
-| 4.6.10 | 149 | 269527 | 0.055% |
+| 4.0.17 | 153 | 212439 | 0.072% |
+| 4.2.2 | 153 | 248574 | 0.062% |
+| 4.2.6 | 153 | 248598 | 0.062% |
+| 4.4.19 | 154 | 258514 | 0.060% |
+| 4.6.10 | 155 | 269527 | 0.058% |
 
 `tcp.analysis.partial_ack` appears from 4.4 and `tcp.analysis.ambiguous_ack`
 from 4.6 in this sample. `-G protocols` prints three columns in 4.0.17
@@ -989,7 +1049,7 @@ last two releases. The 4.0 and 4.2 binaries list bindings in a different
 order. OxiShark sorts by table name and numeric selector. The oracle
 applies this ordering to the selected reference rows and compares every
 byte of each row. On 4.6.10 the selection covers 8 of 678 tables and
-26 of 13503 bindings. Counts depend on the installed reference profiles.
+30 of 13503 bindings. Counts depend on the installed reference profiles.
 These are reference registrations. They do not imply complete dissection
 or configurable dispatch in OxiShark.
 
@@ -1066,6 +1126,17 @@ OxiShark currently has only the original frame data source. Its dumps
 do not include extra buffers created by other analyzers. Timestamp
 preambles, summary lines and verbose protocol trees remain unsupported.
 
+### Packet blocks and interface offsets (#55)
+
+Run `python3 tools/oracle/packet_blocks.py` with TShark 4.0.17, 4.2.2,
+4.2.6, 4.4.19 or 4.6.10. All five print the same frame numbers, timestamps,
+wire lengths and captured lengths on the little-endian, big-endian and
+combined inputs. Packet Blocks (type 2, drop count 42) and Enhanced Packet
+Blocks (type 6) give the same results. The microsecond interface shifts
+11.234567 by +7 seconds to `18.234567000`. The nanosecond interface shifts
+12.456789123 by -3 seconds to `9.456789123`. Each section starts a new
+interface list. Frame numbers continue across sections.
+
 ### Hex timestamps (#59)
 
 With TShark 4.6.10, `--hexdump time` adds a line before each displayed
@@ -1086,6 +1157,15 @@ to seven fractional digits and appends Z (200 ns gives `00:00:04.0000002Z`,
 precision, always append Z and prefix the clock with a calendar or ordinal
 date and a space. For example 951782400 seconds gives `2000-02-29` or
 `2000/060`, while 4107542400 gives `2100-03-01` or `2100/060`.
+
+With the mixed pcapng in `tools/oracle/hex_dump.py`, TShark 4.6.10 uses
+the current interface even for deltas. The digit count is the number of
+whole powers of ten in the units per second, capped at nine. For example,
+128 ticks per second gives two digits. Mode `u` adds Z only at seven or
+more digits and truncates to seven. At zero digits there is no decimal
+point, `ud` retains Z and `udoy` drops it. Simple packet blocks give a
+blank line. The next delta is blank too, except for `dd` when the block
+was filtered out.
 
 On 4.6.10 `--hexdump time -u hms` affects `-t d` and `-t dd` only.
 Relative, epoch and UTC modes keep the same output as `-u s`. The
@@ -1134,3 +1214,40 @@ appear then. `ah.spi` appears at eight bytes as eight hexadecimal digits
 after `0x`. `ah.sequence` appears at twelve as unsigned decimal, including
 4294967295. The same bytes after protocol 253 do not match. The CLI
 reports the four numeric fields only.
+
+## ESP outer header (#285)
+
+`python3 tools/oracle/esp.py` compares direct IPv4 and IPv6 protocol 50
+with a protocol 253 control. On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
+`-Y esp` matches even when a snap length leaves none of the eight bytes
+after the IP header. With zero payload length on the wire, only the IPv6
+case matches. `esp.spi` first appears after four bytes (1 prints as
+`0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
+
+## NTP flags (#292)
+
+`python3 tools/oracle/ntp.py` compares 1,224 Ethernet frames on TShark
+4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10. Each version exposes
+`ntp.flags` as two hexadecimal digits with a `0x` prefix. Bits 3 through
+5 give the version and the low three bits give the mode. The high two
+bits give `ntp.flags.li` except in private mode (7), where the field
+is absent. One captured payload byte suffices. No payload byte gives no
+`ntp` match. Both directions on UDP 123 match, unless a lower port
+such as 53 takes precedence. The oracle checks both IP versions, every
+first byte, actual short messages and snapshot cuts.
+
+As a separate local check, exchange two 48-byte datagrams between UDP
+loopback sockets on ephemeral ports. Use first bytes 0x23 and 0x24 and
+zero the remaining bytes except for stratum 1 in the reply. Wrap the
+received payloads with `packet` from the same script, using 42000 and
+123 as client and server ports. All five versions give leap indicator 0,
+version 4 and modes 3 then 4. Later NTP fields are outside this check.
+
+The separate detection corpus also needs flags for the bytes already
+present in a single TCP segment on port 123. Reproduce with
+`tshark -nr corpus/detect/detect_seed1.pcap -o tcp.desegment_tcp_streams:FALSE
+-Y "frame.number == 85" -T fields -e tcp.port -e ntp.flags -e tcp.payload`.
+On 4.6.10 the ports are 123 and 41978. The payload begins with 47 hex
+and the flags are `0x47`. The eight single-segment controls in the script
+cover port 123 in both directions, with lower ports 53 and 80 as controls.
+No TCP reassembly is required.

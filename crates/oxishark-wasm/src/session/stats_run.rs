@@ -17,6 +17,7 @@
 
 use super::{Session, Store, from_js, js_num};
 use crate::push_json_str;
+use crate::summary::{Need, resolve};
 use oxishark_core::Frame;
 use oxishark_core::dissect::{Compat, FieldPlan, Fields};
 use oxishark_core::iostat::{IoSpec, IoStat};
@@ -37,6 +38,9 @@ enum Stat {
 pub(super) struct StatRun {
     stat: Stat,
     filter: Option<Filter>,
+    // The statistics filter can differ from the filter in the packet tab.
+    needed: Vec<Need>,
+    known: Vec<&'static str>,
     /// IPv4 fragments of unfiltered UDP and IP tables (see the CLI's `udp_fragments`).
     fragments: Option<UdpFragments>,
     /// The next frame to count.
@@ -105,6 +109,24 @@ fn taps_fields(store: &Store, i: usize, fr: &Frame<'_>) -> Fields {
 }
 
 impl StatRun {
+    // A rejected frame still sets the origin for relative time. I/O needs
+    // the tap status even for nonmatches, so always dissect those frames.
+    fn skip_rejected(&mut self, session: &Session) -> bool {
+        let (Stat::Table(table), Some(filter)) = (&mut self.stat, &self.filter) else {
+            return false;
+        };
+        if !session.use_summary
+            || session.verdict_for(self.next, filter, &self.needed, &self.known) != Some(false)
+        {
+            return false;
+        }
+        let Some(meta) = session.store.metas.get(self.next) else {
+            return false;
+        };
+        table.frame(&Store::with_data(meta, &[]));
+        true
+    }
+
     /// Counts frame `i` (all its bytes in `fr`).
     fn count(&mut self, session: &Session, i: usize, fr: &Frame<'_>) {
         let mut fields = taps_fields(&session.store, i, fr);
@@ -243,7 +265,9 @@ impl Session {
             let Some(fr) = fr else {
                 break;
             };
-            run.count(self, run.next, &fr);
+            if !run.skip_rejected(self) {
+                run.count(self, run.next, &fr);
+            }
             run.next += 1;
             done += 1;
         }
@@ -290,7 +314,13 @@ impl Session {
             return failure("unknown statistic");
         };
         let total = self.store.len();
+        let (needed, known) = compiled
+            .as_ref()
+            .map(|f| resolve(&f.field_names()))
+            .unwrap_or_default();
         self.stats = Some(Box::new(StatRun {
+            needed,
+            known,
             stat,
             filter: compiled,
             fragments,
@@ -309,6 +339,25 @@ impl Session {
     /// Memory mode: counts the next `budget` frames; returns how many it counted.
     pub fn stats_step(&mut self, budget: u32) -> u32 {
         u32::try_from(self.advance_stats(budget as usize, None)).unwrap_or(u32::MAX)
+    }
+
+    /// Before planning a spool read, consume up to `budget` consecutive
+    /// table nonmatches from the index alone. Returns the number consumed.
+    pub fn stats_skip(&mut self, budget: u32) -> u32 {
+        let Some(mut run) = self.stats.take() else {
+            return 0;
+        };
+        let mut skipped = 0;
+        while skipped < budget
+            && run.next < run.total
+            && run.error.is_none()
+            && run.skip_rejected(self)
+        {
+            run.next += 1;
+            skipped += 1;
+        }
+        self.stats = Some(run);
+        skipped
     }
 
     /// Spooled mode: `[offset, bytes, n]`, the run of the next frames of the pass that fits
@@ -398,6 +447,25 @@ mod tests {
     }
 
     #[test]
+    fn skip_only_definite_table_rejections_within_budget() {
+        let mut s = Session::spooled();
+        assert!(s.push(&capture()).is_ok());
+        assert!(s.finish().is_ok());
+        s.set_filter("frame.number == 1");
+        s.stats_begin("conv,ip", "frame.number >= 4");
+        s.set_summary(false);
+        assert_eq!(s.stats_skip(10), 0);
+        s.set_summary(true);
+        assert_eq!(s.stats_skip(2), 2);
+        assert_eq!(s.stats_skip(10), 1);
+        assert_eq!(s.stats_skip(10), 0);
+        s.stats_begin("io,stat,1", "frame.number >= 4");
+        assert_eq!(s.stats_skip(10), 0);
+        s.stats_begin("conv,udp", "");
+        assert_eq!(s.stats_skip(10), 0);
+    }
+
+    #[test]
     fn steps_do_not_change_the_result_and_spooled_equals_memory() {
         let bytes = capture();
         assert!(bytes.len() > 24);
@@ -413,12 +481,19 @@ mod tests {
         for (spec, filter) in [
             ("conv,tcp", ""),
             ("conv,ip", "tcp.port == 80"),
+            ("conv,ip", "frame.number > 3"),
+            (
+                "endpoints,udp",
+                "udp.dstport == 53 || dns.qry.name contains \"example\"",
+            ),
             ("endpoints,tcp", ""),
             ("endpoints,eth", "udp"),
             ("io,stat,0.1", ""),
             ("io,stat,0", "dns"),
         ] {
+            whole.set_summary(false);
             let want = memory(&mut whole, spec, filter, u32::MAX);
+            whole.set_summary(true);
             assert!(want.starts_with("{\"ok\":true"), "{spec}: {want}");
             if filter.is_empty() && !spec.starts_with("io") {
                 // The taps must see the frames: an empty table here means they were switched off.
@@ -431,6 +506,9 @@ mod tests {
                     .starts_with("{\"ok\":true")
             );
             while state(&spooled) == 0 {
+                if spooled.stats_skip(11) == 11 || state(&spooled) != 0 {
+                    continue;
+                }
                 let [off, n, frames] = [0, 1, 2].map(|k| spooled.stats_plan(3000, 50)[k]);
                 assert!(frames >= 1.0);
                 let run = &stream[from_js(off) as usize..(from_js(off) + from_js(n)) as usize];

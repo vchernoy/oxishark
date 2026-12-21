@@ -3,6 +3,9 @@
 // `Session.streaming()` (the page's path: chunks in, rows out) with several chunk sizes, including
 // 1 byte, and on every truncation of the small files. Usage: node tools/wasm/check.mjs [dir-or-file ...]
 // Needs: tools/wasm/build.sh and `cargo build --release` (target/release/oxishark).
+import { gzipSync } from "node:zlib";
+import assert from "node:assert/strict";
+import { inflate, compression } from "../../web/compression.mjs";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -133,11 +136,32 @@ function cliTable(path) {
   return r.status === 0 ? { text: r.stdout, warning } : null;
 }
 
+async function unpack(blob, limit, codec) {
+  assert.equal(await compression(blob), codec);
+  const chunks = [];
+  for await (const { bytes } of inflate(blob, codec, limit)) chunks.push(bytes);
+  return Buffer.concat(chunks);
+}
+function zstd(input) {
+  const result = spawnSync("zstd", ["-q", "-c", "--check"], { input, maxBuffer: 1 << 28 });
+  assert.equal(result.status, 0, result.error?.message);
+  return result.stdout;
+}
+const zeros = Buffer.alloc(5 * 1024 * 1024);
+const skip = Buffer.from("502a4d180100000000", "hex");
+const multi = new Blob([skip, zstd(zeros), zstd(zeros)]);
+assert.deepEqual(await unpack(multi, Infinity, "zstd"), Buffer.concat([zeros, zeros]));
+await assert.rejects(unpack(multi, zeros.length, "zstd"), /memory limit/);
+await assert.rejects(unpack(new Blob([gzipSync(zeros)]), 65535, "gzip"), /memory limit/);
+
 let bad = 0, n = 0, frames = 0;
 for (const input of inputs) {
   for (const f of files(input)) {
     n += 1;
-    const bytes = readFileSync(f);
+    const original = readFileSync(f);
+    const bytes = await unpack(new Blob([gzipSync(original)]), original.length, "gzip");
+    assert.deepEqual(await unpack(new Blob([zstd(original)]), original.length, "zstd"), original, f);
+    assert.deepEqual(bytes, original, f);
     const res = JSON.parse(parse_capture(bytes));
     const want = cliTable(f);
     if (!want) {

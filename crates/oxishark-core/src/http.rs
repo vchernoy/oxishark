@@ -566,6 +566,7 @@ const HTTP_TCP_PORTS: [u16; 10] = [80, 3128, 3132, 5985, 8080, 8088, 11371, 1900
 pub(crate) enum Owner {
     Http,
     Dns,
+    Ntp,
     /// 4.4 and later: the HTTP/2 heuristic takes the connection preface on any free port.
     Http2,
     /// A dissector this crate does not have: nothing is added.
@@ -676,6 +677,9 @@ pub(crate) fn tcp_owner(src: u16, dst: u16, d: &[u8], compat: Compat) -> Owner {
         }
         if matches!(port, 53 | 5353) {
             return Owner::Dns;
+        }
+        if port == 123 {
+            return Owner::Ntp;
         }
         if port == ALLJOYN_PORT && alljoyn_takes(d) {
             return Owner::Alljoyn;

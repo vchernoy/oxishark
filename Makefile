@@ -43,6 +43,8 @@ oracle:
 	python3 tools/oracle/decode_as.py
 	python3 tools/oracle/udp_fragments.py
 	python3 tools/oracle/ah.py
+	python3 tools/oracle/esp.py
+	python3 tools/oracle/ntp.py
 	python3 tools/oracle/reports.py
 	python3 tools/oracle/preferences.py
 	python3 -m unittest discover -s tools/oracle -p 'test_metrics.py'
@@ -60,6 +62,7 @@ oracle:
 	python3 tools/oracle/bridges.py
 	python3 tools/oracle/save.py
 	python3 tools/oracle/hex_dump.py
+	python3 tools/oracle/packet_blocks.py
 	python3 tools/oracle/summary.py
 	python3 tools/oracle/run_all.py flags loopback --min 100
 	@# generated (random + edge cases + nested ICMP errors + DNS + HTTP): 100% on tshark 4.2.2 and 4.6.10
@@ -75,10 +78,14 @@ oracle:
 	@if [ -d corpus/reasm_edge ]; then echo "reasm_edge (reported, known differences: #86 #87 #93):"; python3 tools/oracle/run_all.py compare reasm_edge --mode reasm --min 99; fi
 	@if [ -d corpus/generated ]; then echo "random HTTP with reassembly (reported, #88):"; python3 tools/oracle/run_all.py compare generated --mode reasm --min 99; fi
 	@# Protocol detection (#32): HTTP and DNS where tshark picks them by heuristics and conversation, on
-	@# ports of other dissectors and free ones. Gated without reassembly; with it the corpus is clean
-	@# too but other seeds show the known difference #202, so it is only reported.
+	@# ports of other dissectors and free ones, with and without reassembly (the two seeds of the corpus).
 	@if [ -d corpus/detect ]; then python3 tools/oracle/run_all.py compare detect --mode flows --min 100; fi
-	@if [ -d corpus/detect ]; then echo "detect with reassembly (reported, known difference: #202):"; python3 tools/oracle/run_all.py compare detect --mode reasm --min 99; fi
+	@if [ -d corpus/detect ]; then python3 tools/oracle/run_all.py compare detect --mode reasm --min 100; fi
+	@# Segments that overlap the previous one by one or a few bytes, with reassembly (#202).
+	@if [ -d corpus/overlap ]; then python3 tools/oracle/run_all.py compare overlap --mode reasm --min 100; fi
+	@# HART-IP on port 5094 next to HTTP, with and without reassembly (#98, #209).
+	@if [ -d corpus/hart ]; then python3 tools/oracle/run_all.py compare hart --mode flows --min 100; fi
+	@if [ -d corpus/hart ]; then python3 tools/oracle/run_all.py compare hart --mode reasm --min 100; fi
 	@# TCP ports that take a segment by its payload (500, 199; #210), with and without reassembly.
 	@if [ -d corpus/payload_ports ]; then python3 tools/oracle/run_all.py compare payload_ports --mode flows --min 100; fi
 	@if [ -d corpus/payload_ports ]; then python3 tools/oracle/run_all.py compare payload_ports --mode reasm --min 100; fi
@@ -97,6 +104,7 @@ oracle:
 	python3 tools/oracle/json_output.py
 	python3 tools/oracle/raw_json.py
 	python3 tools/oracle/long_io.py
+	python3 tools/oracle/io_dot.py
 
 # oxishark against several tshark versions (issue #37; slow, downloads ~40 MB, not in `make ci`).
 # Needs `make corpus` for the generated corpus. Writes docs/tshark-versions.md and target/oracle/versions.json.

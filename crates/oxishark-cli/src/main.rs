@@ -109,7 +109,13 @@ struct Reader {
 
 impl Reader {
     fn next_frame(&mut self) -> std::io::Result<Option<oxishark_core::Frame<'_>>> {
-        match self.inner.next_frame() {
+        Ok(self.next_frame_with_precision()?.map(|(frame, _)| frame))
+    }
+
+    fn next_frame_with_precision(
+        &mut self,
+    ) -> std::io::Result<Option<(oxishark_core::Frame<'_>, Option<u32>)>> {
+        match self.inner.next_frame_with_precision() {
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
                 self.end = Some(End::CutShort(e.to_string()));
                 Ok(None)
@@ -400,11 +406,6 @@ fn prepare_output(
             "jsonraw requires classic Ethernet pcap input",
         ));
     }
-    if o.hex_time && header.is_none() {
-        return Err(std::io::Error::other(
-            "--hexdump time requires classic pcap",
-        ));
-    }
     save::open(o, header)
 }
 
@@ -510,7 +511,6 @@ fn stream(
     display_filter: Option<&oxishark_filter::Filter>,
 ) -> ExitCode {
     let mut clock = hex::Clock::default();
-    let nanos = matches!(reader.pcap_header(), Some((_, _, true)));
     let mut capture = match prepare_output(o, reader.pcap_header()) {
         Ok(writer) => writer,
         Err(e) => {
@@ -544,11 +544,11 @@ fn stream(
     let mut dissected = oxishark_core::Fields::default();
     let mut seen = 0u64;
     while seen < limit && result.read_more(capture.is_some()) {
-        match reader.next_frame() {
-            Ok(Some(fr)) => {
+        match reader.next_frame_with_precision() {
+            Ok(Some((fr, precision))) => {
                 seen += 1;
                 if o.hex_time {
-                    clock.observe(&fr, o.time_format.unwrap_or_default());
+                    clock.observe(&fr, precision, o.time_format.unwrap_or_default());
                 }
                 // Every frame goes through the conversation table, shown or not, unless nothing
                 // asked for can depend on it.
@@ -574,7 +574,7 @@ fn stream(
                     }
                     row.clear();
                     if let Some(mode) = o.hex {
-                        clock.packet(&mut row, fr.data, mode, o, nanos);
+                        clock.packet(&mut row, fr.data, mode, o);
                     } else if format == Some("fields") {
                         output::push_row(&mut row, &fr, &dissected, o, compat, &selectors);
                     } else {

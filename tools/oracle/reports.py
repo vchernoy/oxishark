@@ -18,11 +18,11 @@ def dispatch():
     selectors = {
         b"ethertype": {0x0800, 0x0806, 0x86DD},
         b"gre.proto": {0x0800, 0x6558, 0x86DD},
-        b"ip.proto": {1, 4, 6, 17, 41, 47, 51, 58},
+        b"ip.proto": {1, 4, 6, 17, 41, 47, 50, 51, 58},
         b"null.type": {2, 24, 28, 30},
         b"ppp.protocol": {0x21, 0x57},
-        b"tcp.port": {53, 80, 8080},
-        b"udp.port": {53, 4789, 8472},
+        b"tcp.port": {53, 80, 123, 8080},
+        b"udp.port": {53, 123, 4789, 8472},
         b"wtap_encap": {1},
     }
     tables = report(["tshark", "-G", "dissector-tables"])

@@ -31,7 +31,8 @@ never a user file. Close all tabs of the app to activate a waiting update.
 
 The CI browser check tests the built site, offline reload and the standalone file.
 In each mode it monitors requests while a local capture is open, including
-CSV and JSON export. It checks the downloaded rows against CLI output and
+CSV and JSON export, conversations, endpoints and the I/O chart. It compares
+the filtered statistics and downloaded rows with CLI output and
 exercises cancellation and empty results. A download leaves a separate copy
 on disk that closing the capture does not remove.
 A reverse proxy can modify the delivered HTML. In particular, keep the automatic injection of Cloudflare
@@ -51,8 +52,8 @@ web/examples/          three built-in examples: small.pcap, varied.pcap, bad.pca
 tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), measure.mjs (sizes and timings), serve.mjs (static server), stamp.py (deploy)
 ```
 
-- `oxishark-core` was not changed and remains dependency-free with `unsafe_code = "forbid"`: it builds for
-  `wasm32-unknown-unknown` as is. Only `oxishark-wasm` depends on `wasm-bindgen`.
+- The web build enables the optional `compression` feature of `oxishark-core` for
+  the same libzstd decoder used by the CLI. Only `oxishark-wasm` depends on `wasm-bindgen`.
 - `oxishark-wasm` has the same lints, except `unsafe_code = "deny"` instead of `forbid`: the `#[wasm_bindgen]` macro
   generates `unsafe` glue, and `forbid` cannot be relaxed locally. The crate's own code has no `unsafe`.
 - Response format: `{"ok":true,"columns":[...],"rows":[[...],...],"warning":null|"..."}` or
@@ -63,7 +64,8 @@ tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), measu
 ## Building and checking
 
 ```
-# Also install Node.js with npm and Python 3.
+# Install Node.js with npm, Python 3, Clang with the wasm32 target and llvm-ar.
+# Tests also use the zstd command to generate archives.
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version =0.2.130 --locked   # same version as the wasm-bindgen crate
 make wasm            # tools/wasm/build.sh -> web/pkg/ (not in git)
@@ -88,7 +90,7 @@ release commit, extract this artifact, verify the pair and attach both files.
 
 To compare with Pages, download [SHA256SUMS](https://vchernoy.xyz/oxishark/pkg/SHA256SUMS)
 to a separate location. In a clean checkout of the revision in its header, use the listed
-Rust, wasm-bindgen and Node versions and the same Linux build environment as Pages.
+Rust, Clang, wasm-bindgen and Node versions and the same Linux build environment as Pages.
 Run `make wasm` and compare the hashes for the Wasm and standalone HTML. For the whole site,
 reproduce the deployment URL stamping **on a copy**:
 
@@ -168,12 +170,17 @@ the page applies to every tab, like `-z conv,tcp,<filter>`. The counting is the 
 (`oxishark_core::stats::Table` and `oxishark_core::iostat::IoStat`), so the page and the CLI cannot diverge.
 
 - **Wasm API** (`Session`): `stats_begin(spec, filter)` (`spec` is `conv,tcp`, `endpoints,eth`,
-  `io,stat,1`, ...), then `stats_step(budget)` (memory mode) or `stats_plan(max_bytes, max_frames)` and
+  `io,stat,1`, ...), then `stats_step(budget)` (memory mode) or `stats_skip(budget)`,
+  `stats_plan(max_bytes, max_frames)` and
   `stats_step_bytes(bytes, base)` (spooled mode, bytes read back from OPFS like the filter scan),
   `stats_progress()`, `stats_result()` (JSON), `stats_cancel()`. A new filter, tab, type or interval
   cancels a running pass; the worker serves other messages between two steps.
-- **Cost**: a pass dissects every frame (it does not use the per-frame summaries, which hold no byte
-  counts or conversation ids), so it takes about as long as the CLI; the page shows progress and a cancel button.
+- Filtered conversations and endpoints skip dissection when the frame summary rules out a
+  match. Before each OPFS read, `stats_skip` consumes consecutive nonmatches within the
+  step budget without reading their bytes. The first input timestamp still sets the origin.
+  Matches and uncertain frames need full dissection for the table counters. I/O also needs
+  the tap status of nonmatches to determine interval boundaries. Use `?summary=off` to compare
+  with full dissection. The page shows progress and a cancel button in either mode.
 - **Memory**: a table keeps one row per conversation or endpoint, at most 20,000; past that no new row is
   made and the page says the table is truncated (use a filter). An I/O pass keeps one counter pair per
   interval that holds a frame and stops with a message past 20,000 of them (choose a larger interval).
@@ -216,7 +223,22 @@ one of the top-level `||` operands of the box, so typing by hand keeps working a
 
 ## Large files and browser storage (OPFS)
 
-The file is never held whole, neither in JS nor in Wasm memory. The worker reads it in 4 MiB slices
+The worker detects compressed pcap and pcapng by content, regardless of
+the file name. It feeds 16 KiB gzip slices to the browser's
+`DecompressionStream("gzip")`. For zstd it passes 128 KiB slices to
+`ZstdStream` inside the local Wasm module and drains at most 128 KiB per
+call. The decoder accepts concatenated and skippable frames and checks
+content checksums where present. Its window can take up to 128 MiB.
+Both codecs work offline. Progress reports expanded MiB and
+frames because the final size is unknown. The memory limit applies to
+expanded data. When OPFS runs out of space, the worker retries in memory
+without evicting older captures to accommodate an unknown size. With
+**keep for next visit**, OPFS stores frame records as usual. The IndexedDB
+fallback copies the original compressed bytes and decompresses again on
+reopen. A decoder error stops the import and discards the partial spool.
+On browsers without gzip support, decompress gzip locally first or use the CLI.
+
+For uncompressed files the worker reads 4 MiB slices
 (`File.slice().arrayBuffer()`) and pushes each slice into `Session.push`; the same parser (`ChunkParser` in
 `oxishark-core`) that the CLI uses keeps only the bytes of the unfinished record. What happens to the captured bytes of
 each complete frame depends on the storage mode, which the page shows under the filter box:

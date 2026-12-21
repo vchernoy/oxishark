@@ -116,7 +116,7 @@ mod tests {
             ["tcp", "acp", "bcp"]
         );
         let err = Filter::parse("tp").unwrap_err();
-        assert_eq!(err.suggestions("tp").unwrap().1, ["ip", "tcp"]);
+        assert_eq!(err.suggestions("tp").unwrap().1, ["ip", "ntp", "tcp"]);
         let word = "unrelated.field";
         assert!(Filter::parse(word).unwrap_err().suggestions(word).is_none());
     }

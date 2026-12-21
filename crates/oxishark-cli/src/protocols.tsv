@@ -2,6 +2,7 @@ IEEE 802.11 Radiotap Capture header	802.11 Radiotap	radiotap	T	T	T
 Authentication Header	AH	ah	T	T	T
 Address Resolution Protocol	ARP/RARP	arp	T	T	T
 Domain Name System	DNS	dns	T	T	T
+Encapsulating Security Payload	ESP	esp	T	T	T
 Ethernet	Ethernet	eth	T	T	T
 Frame	Frame	frame	T	T	F
 Hypertext Transfer Protocol	HTTP	http	T	T	T
@@ -10,6 +11,7 @@ Internet Control Message Protocol v6	ICMPv6	icmpv6	T	T	T
 IEEE 802.11 wireless LAN	IEEE 802.11	wlan	T	T	T
 Internet Protocol Version 4	IPv4	ip	T	T	T
 Internet Protocol Version 6	IPv6	ipv6	T	T	T
+Network Time Protocol	NTP	ntp	T	T	T
 Null/Loopback	Null	null	T	T	T
 Point-to-Point Protocol	PPP	ppp	T	T	T
 Linux cooked-mode capture	SLL	sll	T	T	T

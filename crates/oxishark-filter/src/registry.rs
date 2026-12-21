@@ -219,7 +219,7 @@ fn direct(ty: FieldType, name: &str, fields: &Fields) -> Vec<Value> {
 /// Protocol names usable on their own (`tcp`, `dns`).
 pub const PROTOCOLS: &[&str] = &[
     "frame", "eth", "sll", "null", "ppp", "radiotap", "wlan", "arp", "ip", "ipv6", "icmp",
-    "icmpv6", "tcp", "udp", "dns", "mdns", "llmnr", "http", "ssdp", "ah",
+    "icmpv6", "tcp", "udp", "dns", "mdns", "llmnr", "http", "ssdp", "ah", "esp", "ntp",
 ];
 
 /// Which protocol name tshark gives a frame carrying `dns.*` fields: UDP port 53 is `dns`, 5353
@@ -440,6 +440,36 @@ static FIELDS: &[FieldDef] = &[
         name: "wlan.bssid",
         ty: FieldType::Mac,
         source: Source::Direct("wlan.bssid"),
+    },
+    FieldDef {
+        name: "ntp.flags",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ntp.flags"),
+    },
+    FieldDef {
+        name: "ntp.flags.li",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ntp.flags.li"),
+    },
+    FieldDef {
+        name: "ntp.flags.vn",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ntp.flags.vn"),
+    },
+    FieldDef {
+        name: "ntp.flags.mode",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ntp.flags.mode"),
+    },
+    FieldDef {
+        name: "esp.spi",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("esp.spi"),
+    },
+    FieldDef {
+        name: "esp.sequence",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("esp.sequence"),
     },
     FieldDef {
         name: "ah.next_header",

@@ -98,7 +98,13 @@ impl Pending {
     fn add(&mut self, off: usize, data: &[u8], frame: u32) {
         let end = off + data.len();
         self.count += 1;
-        if self.frames.len() < MAX_FRAMES {
+        // A segment whose bytes differ from the ones already held (a conflicting overlap) is counted
+        // but not listed in `tcp.segment`. Only the bytes still held can be compared.
+        let conflict = self.keeps_bytes() && {
+            let n = self.contig.saturating_sub(off).min(data.len());
+            n > 0 && self.held.get(off..off + n) != data.get(..n)
+        };
+        if !conflict && self.frames.len() < MAX_FRAMES {
             let at = self.frames.partition_point(|(o, _)| *o <= off);
             self.frames.insert(at, (off, frame));
         }
@@ -280,6 +286,7 @@ fn scan(
 #[allow(clippy::too_many_lines)]
 pub(crate) fn feed(
     slot: &mut Option<Box<Pending>>,
+    done: &mut Option<(u32, u32)>,
     i: &Input<'_>,
     compat: crate::dissect::Compat,
     heads: &mut Heads,
@@ -309,6 +316,24 @@ pub(crate) fn feed(
     }
     if !joins {
         *slot = None;
+        // A segment (one the analysis did not flag, so a one-byte overlap) that starts inside the
+        // last message put together from several segments: its first byte is one more byte of
+        // that message and shows no HTTP; the bytes after it are read as the start of the next.
+        if let Some(over) = done.and_then(|(start, end)| {
+            #[allow(clippy::cast_possible_wrap)]
+            let (from_start, to_end) = (
+                i.seq.wrapping_sub(start) as i32,
+                end.wrapping_sub(i.seq) as i32,
+            );
+            usize::try_from(to_end)
+                .ok()
+                .filter(|&n| from_start >= 0 && n > 0)
+        }) {
+            out.touched = true;
+            let cut = over.min(payload.len());
+            payload = payload.get(cut..).unwrap_or(&[]);
+            seq = seq.wrapping_add(u32::try_from(cut).unwrap_or(0));
+        }
     }
     if let Some(p) = slot.as_deref_mut() {
         out.touched = true;
@@ -384,6 +409,10 @@ pub(crate) fn feed(
         }
         let Some(p) = slot.take() else { return out };
         let length = whole.or(end).unwrap_or(p.contig);
+        *done = Some((
+            p.start,
+            p.start.wrapping_add(u32::try_from(length).unwrap_or(0)),
+        ));
         out.tcp = vec![
             ("tcp.reassembled.length", length.to_string()),
             ("tcp.segment.count", p.count.to_string()),

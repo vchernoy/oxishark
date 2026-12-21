@@ -313,6 +313,10 @@ FIXED = [
     "tcp.options.timestamp.tsval > 0",
     # udp / dns
     "udp.srcport == 53",
+    "ntp",
+    "ntp.flags == 0x23",
+    "ntp.flags.mode == 7 && !ntp.flags.li",
+    "ntp.flags.vn == 4",
     "udp.dstport == 53",
     "udp.port == 53",
     "udp.port in {53, 5353, 5355}",
