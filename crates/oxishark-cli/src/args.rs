@@ -69,6 +69,7 @@ pub(crate) struct Options {
     /// Request packet coloring. Raw trees can include extra metadata.
     pub(crate) color: bool,
     pub(crate) log_info: bool,
+    pub(crate) log_capture: bool,
     pub(crate) hosts: crate::hosts::Hosts,
     pub(crate) capture_names: bool,
     pub(crate) capture_dns: bool,
@@ -130,6 +131,7 @@ impl Default for Options {
             unique_keys: false,
             color: false,
             log_info: false,
+            log_capture: true,
             hosts: crate::hosts::Hosts::default(),
             capture_names: false,
             capture_dns: false,
@@ -823,6 +825,17 @@ fn log_info(value: &str) -> Result<bool, CliError> {
     }
 }
 
+fn capture_domain(value: &str, compat: Compat) -> bool {
+    let list = value.strip_prefix('!').unwrap_or(value);
+    if list.is_empty() || (compat == Compat::V40 && list.trim_matches([',', ';']).is_empty()) {
+        return true;
+    }
+    let selected = list
+        .split([',', ';'])
+        .any(|name| name.eq_ignore_ascii_case("Capture"));
+    selected != value.starts_with('!')
+}
+
 fn long_option<'a>(
     long: &'a str,
     it: &mut impl Iterator<Item = &'a String>,
@@ -838,18 +851,24 @@ fn long_option<'a>(
         opts.compression = Some(compression(value, compat)?);
         return Ok(None);
     }
-    if long == "log-level" || long.starts_with("log-level=") {
-        let value = long
-            .strip_prefix("log-level=")
+    let (name, inline) = long
+        .split_once('=')
+        .map_or((long, None), |(n, v)| (n, Some(v)));
+    if matches!(name, "log-level" | "log-domains") {
+        let value = inline
             .or_else(|| it.next().map(String::as_str))
             .ok_or_else(|| {
                 if crate::reports::family(compat) == "4.6" {
-                    bad("option requires an argument: log-level")
+                    bad(format!("option requires an argument: {name}"))
                 } else {
-                    bad("Option \"--log-level\" requires a value.\n")
+                    bad(format!("Option \"--{name}\" requires a value.\n"))
                 }
             })?;
-        opts.log_info = log_info(value)?;
+        if name == "log-level" {
+            opts.log_info = log_info(value)?;
+        } else {
+            opts.log_capture = capture_domain(value, compat);
+        }
         return Ok(None);
     }
     if long == "temp-dir" || long.starts_with("temp-dir=") {

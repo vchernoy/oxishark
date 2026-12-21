@@ -1524,6 +1524,16 @@ with trailing whitespace give exit 1. With no value, 4.6.10 says
 `Option "--log-level" requires a value.` See `tools/oracle/log_level.py`
 for the output and first diagnostic line comparisons.
 
+With debug logging, `--log-domains` selects domains by whole name,
+ignoring ASCII case. A leading ! excludes the entire list. A comma
+or semicolon separates names, spaces are significant, and the last
+option replaces the previous list. Empty text and ! alone leave
+logging enabled. A single comma allows Main on 4.0.17 and suppresses
+Plugins on the four later builds. The oracle checks the startup domain
+when available and applies the same selections to the local Capture
+message. The diagnostic for a missing argument follows the log-level
+version split.
+
 ### Hex timestamps (#59)
 
 With TShark 4.6.10, `--hexdump time` adds a line before each displayed

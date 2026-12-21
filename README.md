@@ -460,8 +460,11 @@ For offline capture commands, `--log-level LEVEL` and `--log-level=LEVEL`
 accept error, critical, warning, message, info, debug and noisy. Case is
 ignored and the last valid setting wins. Info, debug and noisy log a
 capture-open message to stderr. This build has no plugin startup logs.
-Errors and capture diagnostics remain visible at every threshold. Log
-domains, fatal thresholds and logging switches on reports are unsupported.
+Use `--log-domains Capture` to select this domain or `--log-domains '!Capture'`
+to exclude it. Domain names are case insensitive. Separate them with commas
+or semicolons without spaces. The last list wins. Errors and capture
+diagnostics remain visible at every threshold. Fatal thresholds and logging
+switches on reports are unsupported.
 
 For offline input, `--temp-dir DIR` or `--temp-dir=DIR` checks that the
 directory exists. On Unix it must allow reading, writing and traversal.
