@@ -13,8 +13,8 @@ use std::process::ExitCode;
 
 /// Parses the `-Y` expression, if any. On failure prints tshark-style text and returns the
 /// exit code: 4 for an invalid filter (tshark's code), 2 for valid syntax not supported yet.
-pub(crate) fn compile(o: &Options) -> Result<Option<Filter>, ExitCode> {
-    let Some(src) = o.display_filter.as_deref() else {
+pub(crate) fn compile(text: Option<&str>) -> Result<Option<Filter>, ExitCode> {
+    let Some(src) = text else {
         return Ok(None);
     };
     match Filter::parse_with_record(src, crate::compat()) {

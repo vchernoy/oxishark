@@ -113,6 +113,8 @@ pub(crate) struct Options {
     pub(crate) print_packets: bool,
     /// Flush each printed packet with `-l`.
     pub(crate) line_buffered: bool,
+    pub(crate) two_pass: bool,
+    pub(crate) read_filter: Option<String>,
     /// `-Y`: display filter expression.
     pub(crate) display_filter: Option<String>,
     pub(crate) udp_ports: Option<oxishark_core::dissect::UdpPorts>,
@@ -163,6 +165,8 @@ impl Default for Options {
             quiet: false,
             print_packets: false,
             line_buffered: false,
+            two_pass: false,
+            read_filter: None,
             display_filter: None,
             udp_ports: None,
             reference: false,
@@ -492,6 +496,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         'E' => parse_e(opts, arg)?,
         'c' => opts.count = Some(parse_count(arg)?),
         'o' => apply_pref(&mut opts.prefs, &mut opts.defrag, arg)?,
+        'R' => opts.read_filter = Some(arg.to_string()),
         'Y' => opts.display_filter = Some(arg.to_string()),
         'z' => {
             if let Some(rest) = arg.strip_prefix("follow,udp,") {
@@ -1059,6 +1064,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                 break;
             }
             match c {
+                '2' => opts.two_pass = true,
                 // Offline capture writes keep their private mode even with -g.
                 'g' => {}
                 'n' => {
@@ -1356,6 +1362,11 @@ impl Options {
 
 /// Cross-option validation, in the order tshark reports it.
 fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
+    if o.read_filter.is_some() && !o.two_pass {
+        return Err(bad(
+            "-R without -2 is deprecated. For single-pass filtering use -Y.",
+        ));
+    }
     if o.follow.is_some()
         && (!o.stats.is_empty()
             || o.format.is_some()

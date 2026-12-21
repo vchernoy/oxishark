@@ -24,6 +24,7 @@ mod reports;
 mod save;
 mod summary;
 mod time_fields;
+mod two_pass;
 
 use args::{Command, Options};
 use oxishark_core::{CaptureReader, OpenError};
@@ -31,7 +32,7 @@ use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: oxishark -r <file|-> [-X read_format:<reader>] [--temp-dir <dir>] [--log-level <level>] [--log-domains <list>] [--disable-protocol vxlan|ntp|ssdp|mdns|llmnr] [--enable-protocol vxlan|ntp|ssdp|mdns|llmnr] -T fields|json|ek|pdml -e <field>... [-E header=y|n] [-E separator=<c>]\n\
-       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|llmnr|ntp|ssdp|vxlan|data]... [-n | -N n -H <hosts> | -N t] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
+       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|llmnr|ntp|ssdp|vxlan|data]... [-n | -N n -H <hosts> | -N t] [-q|-Q] [-l] [-2 [-R <read filter>]] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        [--disable-heuristic dns_udp] [--enable-heuristic dns_udp]\n\
        oxishark -G help|fields|protocols|ftypes|defaultprefs|currentprefs\n\
        oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|snoop] [-g] [--compress gzip|lz4|none] -w <new-file|-> [ -P -T fields -e <field> ]\n\
@@ -228,8 +229,16 @@ enum OpenFailure {
 /// Open the capture by magic. Summary, table and capture writes retain
 /// strict LZ4 diagnostics regardless of the CLI compatibility profile.
 fn open_capture(path: &str, read_only: bool) -> Result<Reader, (String, OpenFailure)> {
-    use oxishark_core::compress::Compression;
     let src = open_input(path).map_err(|e| (e, OpenFailure::Io))?;
+    decode_capture(path, read_only, src)
+}
+
+fn decode_capture(
+    path: &str,
+    read_only: bool,
+    src: Box<dyn Read>,
+) -> Result<Reader, (String, OpenFailure)> {
+    use oxishark_core::compress::Compression;
     let (kind, mut src) = if read_only {
         lz4_input::reader(src, compat().legacy_cli())
     } else {
@@ -323,7 +332,11 @@ fn table(path: &str, prefs: oxishark_core::Prefs) -> ExitCode {
 }
 
 fn cli_reader(path: &str, read_only: bool) -> Result<Reader, ExitCode> {
-    match open_capture(path, read_only) {
+    opened(path, open_capture(path, read_only))
+}
+
+fn opened(path: &str, input: Result<Reader, (String, OpenFailure)>) -> Result<Reader, ExitCode> {
+    match input {
         Ok(r) => Ok(r),
         Err((e, OpenFailure::Damaged)) => {
             eprintln!("oxishark: {e}");
@@ -417,12 +430,16 @@ impl<'f> Dissection<'f> {
                 && !packet
                 && !time_fields::needed(f)
         });
-        let use_flows = if lazy_filter.is_some() {
+        let use_flows = if o.two_pass || lazy_filter.is_some() {
             output_flows
         } else {
             filter.is_some() || needs_flows(o)
         };
-        let plan = if track_ssdp || o.capture_dns || o.write_names {
+        let plan = if track_ssdp
+            || o.capture_dns
+            || o.write_names
+            || (filter.is_some() && lazy_filter.is_none())
+        {
             oxishark_core::dissect::FieldPlan::default()
         } else {
             field_plan(format, use_flows, selectors)
@@ -718,7 +735,7 @@ fn run(o: &Options) -> ExitCode {
         return ExitCode::from(2);
     };
     // tshark checks the display filter before it opens the file.
-    let display_filter = match filter::compile(o) {
+    let display_filter = match filter::compile(o.display_filter.as_deref()) {
         Ok(f) => f,
         Err(code) => return code,
     };
@@ -731,7 +748,16 @@ fn run(o: &Options) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let reader = match cli_reader(path, o.destination.is_none()) {
+    let mut selection = None;
+    let input = if o.two_pass {
+        two_pass::scan(o, path, display_filter.as_ref()).map(|(reader, keep)| {
+            selection = Some(keep);
+            reader
+        })
+    } else {
+        cli_reader(path, o.destination.is_none())
+    };
+    let reader = match input {
         Ok(mut reader) => {
             if o.read_format
                 .is_some_and(|fmt| !fmt.matches(reader.inner.record_format()))
@@ -765,7 +791,14 @@ fn run(o: &Options) -> ExitCode {
     if let Some(spec) = o.follow {
         return follow::run(spec, o, path, reader);
     }
-    stream(o, path, reader, display_filter.as_ref(), clock)
+    stream(
+        o,
+        path,
+        reader,
+        display_filter.as_ref(),
+        clock,
+        selection.as_ref(),
+    )
 }
 
 fn preamble(out: &mut impl Write, row: &mut Vec<u8>, o: &Options) -> Sink {
@@ -784,6 +817,7 @@ fn stream(
     mut reader: Reader,
     display_filter: Option<&oxishark_filter::Filter>,
     mut clock: hex::Clock,
+    selection: Option<&two_pass::Selection>,
 ) -> ExitCode {
     let mut capture = match prepare_output(o, &mut reader) {
         Ok(writer) => writer,
@@ -855,7 +889,13 @@ fn stream(
             }
         }
         match reader.next_record() {
-            Ok(Some((fr, info))) => {
+            Ok(Some((mut fr, info))) => {
+                if let Some(keep) = selection {
+                    if !keep.contains(fr.number) {
+                        continue;
+                    }
+                    fr.number = seen + 1;
+                }
                 seen += 1;
                 if let Some(opts) = resolved.as_mut().filter(|opts| opts.capture_names) {
                     if !info
