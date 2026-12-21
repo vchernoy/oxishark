@@ -176,10 +176,12 @@ the page applies to every tab, like `-z conv,tcp,<filter>`. The counting is the 
   `stats_progress()`, `stats_result()` (JSON), `stats_cancel()`. A new filter, tab, type or interval
   cancels a running pass; the worker serves other messages between two steps.
 - Filtered conversations and endpoints skip dissection when the frame summary rules out a
-  match. Before each OPFS read, `stats_skip` consumes consecutive nonmatches within the
-  step budget without reading their bytes. The first input timestamp still sets the origin.
-  Matches and uncertain frames need full dissection for the table counters. I/O also needs
-  the tap status of nonmatches to determine interval boundaries. Use `?summary=off` to compare
+  match. The first input timestamp still sets the origin. I/O counts frames and bytes
+  directly from the index when the summary determines the filter result and guarantees
+  the I/O tap sees the frame. Even nonmatches advance the interval clock. ICMP errors
+  with a truncated quote can miss the tap, so both ICMP families, incomplete summaries
+  and uncertain matches use full dissection for I/O. Before each OPFS read, `stats_skip`
+  consumes consecutive indexed results within the step budget. Use `?summary=off` to compare
   with full dissection. The page shows progress and a cancel button in either mode.
 - **Memory**: a table keeps one row per conversation or endpoint, at most 20,000; past that no new row is
   made and the page says the table is truncated (use a filter). An I/O pass keeps one counter pair per

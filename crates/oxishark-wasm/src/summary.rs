@@ -436,6 +436,12 @@ impl Summary {
         self.analysis & VALID != 0
     }
 
+    /// Only ICMP errors carrying a cut quote can miss the I/O tap.
+    /// Require a complete summary and leave both ICMP families to dissection.
+    pub(crate) fn io_tap_guaranteed(&self) -> bool {
+        self.valid() && !has(self.present, Col::IcmpType) && !has(self.present, Col::Icmp6Type)
+    }
+
     /// The fields of `needs` that the frame has, as the dissector wrote them (a frame's own
     /// order is not kept: every covered name has at most one value, and reading a field does not
     /// depend on the order of different names).
