@@ -5,6 +5,7 @@ import struct
 import subprocess
 from pathlib import Path
 
+import pdml
 import tshark_table
 from fields import TSHARK_OPTS_STAGE0
 
@@ -161,8 +162,63 @@ def precision(env):
             raise SystemExit(f"Timestamp precision diagnostic differs for {mode}")
 
 
+def color(env):
+    data = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
+    options = [
+        ["-x"],
+        ["-Ttabs", "-x"],
+        ["--hexdump", "delimit"],
+        ["-Tfields", "-eframe.number", "-edns.id"],
+        ["--color", "-Tjson", "-edns.id"],
+        ["-Tek", "-edns.id", "-Y", "dns"],
+        ["-q", "-z", "conv,udp"],
+    ]
+    if env["OXISHARK_COMPAT"].startswith("4.0"):
+        options.append(["-Tjsonraw", "-j", "frame"])
+        flags = ["--color", "-edns.id"]
+        if pdml.normalized("tshark", env, data, flags) != pdml.normalized(CLI, env, data, flags):
+            raise SystemExit("color differs for selected PDML")
+    else:
+        for flags in (["-Tjsonraw", "-j", "frame"], ["-Tpdml", "-edns.id"]):
+            result = subprocess.run(
+                [CLI, "-nr", "-", "--color", *flags],
+                input=data,
+                env=env,
+                capture_output=True,
+                check=False,
+            )
+            if result.returncode != 2 or result.stdout:
+                raise SystemExit(f"expected rejection of coloring metadata for {flags}")
+    for flags in options:
+        args = ["-nr", "-", "--color", *flags]
+        ref, got = [
+            subprocess.check_output([tool, *args], input=data, env=env) for tool in ("tshark", CLI)
+        ]
+        if ref != got:
+            raise SystemExit(f"color differs for {flags}")
+    for flag in ("--color=always", "--color=never"):
+        ref, got = [
+            subprocess.run(
+                [tool, "-nr", "-", flag, "-x"],
+                input=data,
+                env=env,
+                capture_output=True,
+                check=False,
+            )
+            for tool in ("tshark", CLI)
+        ]
+        message = ref.stderr.partition(b"tshark: ")[2].split(b"\n", 1)[0]
+        if ref.returncode != got.returncode or got.stderr != b"oxishark: " + message + b"\n":
+            raise SystemExit(f"color diagnostic differs for {flag}")
+    print(
+        f"--color: {len(options)} outputs, PDML, two diagnostics on {env['OXISHARK_COMPAT']}",
+        flush=True,
+    )
+
+
 def check():
     env = tshark_table.our_env()
+    color(env)
     precision(env)
     if env["OXISHARK_COMPAT"].startswith("4.6."):
         local_clock(env)

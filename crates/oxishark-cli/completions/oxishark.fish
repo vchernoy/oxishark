@@ -21,6 +21,7 @@ complete -c oxishark -l capture-comment -x
 complete -c oxishark -s w -r -F
 complete -c oxishark -s W -x -a n
 complete -c oxishark -s F -x -a 'pcapng pcap nsecpcap snoop'
+complete -c oxishark -l color -f
 complete -c oxishark -s x -f
 complete -c oxishark -s S -x
 complete -c oxishark -l hexdump -x -a 'frames all ascii delimit noascii time'

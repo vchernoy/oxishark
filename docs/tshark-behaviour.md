@@ -1375,6 +1375,18 @@ On the six timed frames of the classic sample, filtering by
 by `frame.time_delta_displayed == 0` displays frame 1 through 4.4 and
 no frames on 4.6.10.
 
+## Color in non-summary output (#59)
+
+On `corpus/synthetic/dns_basic.pcap`, TShark 4.0.17, 4.2.2, 4.2.6,
+4.4.19 and 4.6.10 print the same selected fields, JSON and EK, hex
+dumps and UDP conversation table with and without `--color`. This held
+with a pipe and a pseudo-terminal using `TERM=xterm-256color`.
+`--color=always` and `--color=never` fail with status 1.
+From 4.2, `--color -Tpdml -edns.id` adds packet foreground and
+background attributes, and `--color -Tjsonraw -j frame` adds coloring
+rule fields. In 4.0, both formats omit this metadata. See
+`color()` in `tools/oracle/hex_dump.py`.
+
 ## Hexadecimal frame dumps (#59, #61)
 
 For `-x`, 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 agree on 16 bytes
