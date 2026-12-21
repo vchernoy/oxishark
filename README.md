@@ -105,6 +105,13 @@ Only commands selecting this field collect names. The reader stops with a
 warning at 16 MiB of name entries and text. This field is not available
 in display filters or the browser table.
 
+Use `-T fields -e frame.comment` or `-T json -e frame.comment`
+to read UTF-8 comments in pcapng Enhanced Packet Blocks and Packet
+Blocks. The CLI retains repeated comments and limits the expanded output
+to 65,536 comment values per selected frame. With profiles from 4.2,
+a multiline comment also produces the first line and each individual
+line. Comments are unavailable in display filters and the web table.
+
 On Unix, when reading a pipe from standard input (`-r -`) or a named
 FIFO, send SIGINT, SIGTERM or SIGHUP to finish an active capture.
 OxiShark flushes the output and prints the requested `-z` statistics

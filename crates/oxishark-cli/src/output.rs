@@ -73,6 +73,10 @@ pub(crate) fn push_row(
                     cell(out, std::iter::once(number.as_str()), o, compat);
                 }
             }
+        } else if spec.name == crate::args::COMMENT {
+            if spec.nth.unwrap_or(1) == 1 {
+                cell_with(out, dissected.get_all(spec.name), o, compat, comment_text);
+            }
         } else if spec.bits.is_some() {
             if let Some(values) = flag_values(spec, fr, dissected) {
                 cell(out, values.iter().map(String::as_str), o, compat);
@@ -114,12 +118,62 @@ fn append(out: &mut Vec<u8>, body: &[u8], o: &Options, compat: Compat) {
     }
 }
 
+// Only expand comments requested by -e, after display filtering. Bound
+// the number of strings produced even for an option full of newlines.
+pub(crate) fn add_comments(
+    fields: &mut Fields,
+    comments: oxishark_core::capture::PacketComments<'_>,
+    split_lines: bool,
+) -> bool {
+    let before = fields.0.len();
+    for bytes in comments.values() {
+        let bytes = bytes.split(|b| *b == 0).next().unwrap_or_default();
+        let value = String::from_utf8_lossy(bytes);
+        if let Some((first, _)) = value.split_once('\n').filter(|_| split_lines) {
+            for line in std::iter::once(first).chain(value.split_terminator('\n')) {
+                if fields.0.len() - before >= 65536 {
+                    return false;
+                }
+                fields.0.push((crate::args::COMMENT, line.to_owned()));
+            }
+        }
+        if fields.0.len() - before >= 65536 {
+            return false;
+        }
+        fields.0.push((crate::args::COMMENT, value.into_owned()));
+    }
+    let count = fields.0.len() - before;
+    fields.0.rotate_right(count);
+    true
+}
+
+fn comment_text(out: &mut Vec<u8>, body: &[u8], o: &Options, compat: Compat) {
+    for part in body.split_inclusive(|b| (7..=13).contains(b)) {
+        if let Some((&last, rest)) = part.split_last() {
+            if let Some(escaped) = last
+                .checked_sub(7)
+                .and_then(|i| b"abtnvfr".get(usize::from(i)))
+            {
+                append(out, rest, o, compat);
+                out.extend_from_slice(&[b'\\', *escaped]);
+            } else {
+                append(out, part, o, compat);
+            }
+        }
+    }
+}
+
 /// Absent values stay blank. A present empty string still receives quotes.
-fn cell<'a>(
+fn cell<'a>(out: &mut Vec<u8>, values: impl Iterator<Item = &'a str>, o: &Options, compat: Compat) {
+    cell_with(out, values, o, compat, append);
+}
+
+fn cell_with<'a>(
     out: &mut Vec<u8>,
     mut values: impl Iterator<Item = &'a str>,
     o: &Options,
     compat: Compat,
+    render: fn(&mut Vec<u8>, &[u8], &Options, Compat),
 ) {
     let first = match o.occurrence {
         Occurrence::Last => values.by_ref().last(),
@@ -134,11 +188,11 @@ fn cell<'a>(
     if let Some(q) = quote {
         out.push(q);
     }
-    append(out, value.as_bytes(), o, compat);
+    render(out, value.as_bytes(), o, compat);
     if o.occurrence == Occurrence::All {
         for next in values {
             append(out, &[o.aggregator], o, compat);
-            append(out, next.as_bytes(), o, compat);
+            render(out, next.as_bytes(), o, compat);
         }
     }
     if let Some(q) = quote {

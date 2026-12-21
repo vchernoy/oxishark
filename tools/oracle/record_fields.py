@@ -49,6 +49,33 @@ def check():
     cases.append((named, ["-Tfields", name, "-Y", "frame.number==2"]))
     if env["OXISHARK_COMPAT"].startswith("4.6"):
         cases.append((sections, ["-Tfields", "-eframe.interface_id#1", "-eframe.section_number#2"]))
+    comment = "-eframe.comment"
+    notes = b""
+    for order in ("<", ">"):
+        for kind in (6, 2):
+            for values in (
+                [b""],
+                [b'one,"', "Привет".encode()],
+                [b"A\nB\nC", b"D\r\nE\n"],
+                [b"\t\\", b"\n\n", b"end\0more"],
+            ):
+                options = b"".join(
+                    struct.pack(order + "HH", 1, len(text)) + text + bytes(-len(text) % 4)
+                    for text in values
+                )
+                notes += pcapng(order, kind=kind, options=options + bytes(4), sequence=[kind])
+    for data in (classic, records, sections, notes):
+        for mode in ("fields", "json"):
+            cases.append((data, ["-T", mode, *fields, comment]))
+    for extra in (
+        ["-Equote=d"],
+        ["-Eoccurrence=f"],
+        ["-Eoccurrence=l"],
+        ["-Y", "frame.number > 4"],
+    ):
+        cases.append((notes, ["-Tfields", *extra, comment]))
+    if env["OXISHARK_COMPAT"].startswith("4.6"):
+        cases.append((notes, ["-Tfields", comment + "#1", comment + "#2"]))
     for i, (data, options) in enumerate(cases):
         args = ["-n", "-r", "-", *options]
         expected = subprocess.check_output(["tshark", *args], env=env, input=data)

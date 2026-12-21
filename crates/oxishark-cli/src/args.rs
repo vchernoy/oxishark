@@ -502,6 +502,7 @@ fn follow_udp(opts: &mut Options, rest: &str) -> Result<(), CliError> {
     Ok(())
 }
 
+pub(crate) const COMMENT: &str = "frame.comment";
 pub(crate) const IF_NAME: &str = "frame.interface_name";
 
 /// What one `-e` argument asks for.
@@ -524,13 +525,15 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     };
     if compat.legacy_cli() {
         let bits = flags(raw);
-        return (bits.is_some() || raw == IF_NAME || oxishark_core::table::is_supported_field(raw))
-            .then_some(FieldSpec {
-                bits,
-                name: raw,
-                endpoint: oxishark_core::table::is_endpoint(raw),
-                nth: None,
-            });
+        return (bits.is_some()
+            || matches!(raw, IF_NAME | COMMENT)
+            || oxishark_core::table::is_supported_field(raw))
+        .then_some(FieldSpec {
+            bits,
+            name: raw,
+            endpoint: oxishark_core::table::is_endpoint(raw),
+            nth: None,
+        });
     }
     let text = raw.trim();
     if text.is_empty() {
@@ -550,14 +553,15 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
         None => (text, None),
     };
     let bits = flags(name);
-    (bits.is_some() || name == IF_NAME || oxishark_core::table::is_supported_field(name)).then_some(
-        FieldSpec {
-            bits,
-            name,
-            nth,
-            endpoint: oxishark_core::table::is_endpoint(name),
-        },
-    )
+    (bits.is_some()
+        || matches!(name, IF_NAME | COMMENT)
+        || oxishark_core::table::is_supported_field(name))
+    .then_some(FieldSpec {
+        bits,
+        name,
+        nth,
+        endpoint: oxishark_core::table::is_endpoint(name),
+    })
 }
 
 fn comment<'a>(
