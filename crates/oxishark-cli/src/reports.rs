@@ -20,6 +20,12 @@ pub(crate) fn family(compat: Compat) -> &'static str {
     }
 }
 
+fn listed(name: &str) -> bool {
+    table::is_supported_field(name)
+        || oxishark_filter::registry::lookup(name)
+            .is_some_and(oxishark_filter::registry::FieldDef::is_header_flag)
+}
+
 fn versioned(out: &mut impl Write, version: &str, rows: &str) -> io::Result<()> {
     for line in rows.lines() {
         let Some((versions, row)) = line.split_once('|') else {
@@ -28,12 +34,12 @@ fn versioned(out: &mut impl Write, version: &str, rows: &str) -> io::Result<()> 
         if versions != "*" && !versions.split(',').any(|v| v == version) {
             continue;
         }
-        if row.starts_with("F|") && !row.split('|').nth(2).is_some_and(table::is_supported_field) {
+        if row.starts_with("F|") && !row.split('|').nth(2).is_some_and(listed) {
             continue;
         }
         // Both enum metadata and individual values carry the field in column two.
-        if (row.starts_with("V|") || row.starts_with("E|"))
-            && !row.split('|').nth(1).is_some_and(table::is_supported_field)
+        if (row.starts_with("V|") || row.starts_with("E|") || row.starts_with("T|"))
+            && !row.split('|').nth(1).is_some_and(listed)
         {
             continue;
         }

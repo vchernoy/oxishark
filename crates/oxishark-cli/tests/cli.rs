@@ -382,11 +382,13 @@ fn shell_completion() {
     }
     let (_, output, _) = run(&["--list-output-fields", "tcp."], &[]);
     assert!(output.lines().any(|name| name == "tcp.srcport"));
-    assert!(
-        output
-            .lines()
-            .all(|name| name.starts_with("tcp.") && oxishark_core::table::is_supported_field(name))
-    );
+    assert!(output.lines().any(|name| name == "tcp.port"));
+    assert!(output.lines().all(|name| {
+        name.starts_with("tcp.")
+            && (oxishark_core::table::is_supported_field(name)
+                || oxishark_filter::registry::lookup(name)
+                    .is_some_and(oxishark_filter::registry::FieldDef::is_header_flag))
+    }));
 }
 
 // Cargo runs these probes in CI as well. Local machines need only their own shells.
@@ -597,6 +599,21 @@ fn udp_decode_as_dns() {
     let (status, out, err) = run(&opts, &capture);
     assert_eq!(status, Some(0), "{err}");
     assert_eq!(out, "0xbeef\n");
+    for format in ["-Tjson", "-Tek"] {
+        let (status, text, err) = run(
+            &[
+                "-r-",
+                "-c1",
+                format,
+                "-edns.id",
+                "-Ydns",
+                "-dudp.port==60000,dns",
+            ],
+            &capture,
+        );
+        assert_eq!(status, Some(0), "{err}");
+        assert!(text.contains("0xbeef"));
+    }
     opts.push("-dudp.port==54,dns");
     assert_eq!(run(&opts, &capture).1, "0xbeef\n");
     for rule in ["-dudp.port==59999-60000,dns", "-dudp.port==59999:2,dns"] {
@@ -615,4 +632,26 @@ fn udp_decode_as_dns() {
         invalid.push(arg);
         assert_eq!(run(&invalid, &capture).0, Some(code));
     }
+}
+
+#[test]
+fn endpoint_pairs_and_occurrences() {
+    let bytes = include_bytes!("../../../corpus/synthetic/dns_basic.pcap");
+    let args = [
+        "-r-",
+        "-c1",
+        "-Tfields",
+        "-eeth.addr",
+        "-eip.addr",
+        "-eudp.port",
+    ];
+    let (status, out, err) = run(&args, bytes);
+    assert_eq!(status, Some(0), "{err}");
+    assert_eq!(
+        out,
+        "aa:bb:cc:00:00:02,aa:bb:cc:00:00:01\t10.0.0.5,10.0.0.1\t53124,53\n"
+    );
+    let mut last = args.to_vec();
+    last.push("-Eoccurrence=l");
+    assert_eq!(run(&last, bytes).1, "aa:bb:cc:00:00:01\t10.0.0.1\t53\n");
 }

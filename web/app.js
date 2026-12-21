@@ -1,6 +1,7 @@
 // Main thread: file picker, worker plumbing, display filter, virtual-scrolling table.
 // Only the rows in view are in the DOM; the worker holds the capture (its frame bytes in the
 // browser's private file storage when available) and answers row requests. Nothing leaves the page.
+import { clearBytes, showBytes } from "./bytes.js";
 import { csvLine } from "./csv.mjs";
 import { filterString } from "./literal.mjs";
 import { classify } from "./legend.mjs";
@@ -219,6 +220,7 @@ function clearDetails() {
   selected = -1;
   detailsId++;
   $("details").hidden = true;
+  clearBytes();
   $("fields").replaceChildren();
   $("rows").querySelector(".selected")?.classList.remove("selected");
 }
@@ -227,6 +229,7 @@ function selectRow(index) {
   if (!worker || index < 0 || index >= rowCount()) return;
   selected = index;
   $("details").hidden = false;
+  clearBytes();
   $("fields").replaceChildren();
   $("details-title").textContent = "Frame " + (frameAt(index) + 1);
   const viewport = $("viewport");
@@ -247,6 +250,7 @@ function selectRow(index) {
 function renderDetails(data) {
   if (data.id !== detailsId) return;
   const groups = new Map();
+  const lines = new Map();
   for (const [layer, name, values] of JSON.parse(data.json)) {
     if (!groups.has(layer)) {
       const group = document.createElement("details");
@@ -264,9 +268,11 @@ function renderDetails(data) {
       button.title = "Filter on " + expression;
       button.addEventListener("click", () => insertFilter(expression));
       line.append(button, Object.assign(document.createElement("code"), { textContent: value }));
+      lines.set(name, values.length === 1 ? line : null);
       groups.get(layer).append(line);
     }
   }
+  showBytes(JSON.parse(data.preview), lines);
   $("details").scrollTop = 0;
 }
 

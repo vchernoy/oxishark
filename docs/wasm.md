@@ -30,8 +30,9 @@ hosted page can contact the origin for static files. The worker caches a fixed l
 never a user file. Close all tabs of the app to activate a waiting update.
 
 The CI browser check tests the built site, offline reload and the standalone file.
-A reverse proxy can modify the delivered HTML. In particular, disable Cloudflare Web Analytics
-injection for this site to prevent a blocked third-party script attempt (see #62).
+A reverse proxy can modify the delivered HTML. In particular, keep the automatic injection of Cloudflare
+Web Analytics off for this site (it is set to "Enable with JS Snippet installation", and the snippet is not
+installed on these pages); otherwise the page attempts a third-party script that the policy blocks (see #62).
 Set `Content-Security-Policy: frame-ancestors 'none'` at the HTTP edge to prohibit embedding.
 Browsers ignore that directive in a meta tag. GitHub Pages does not configure this header
 from the files in this directory.
@@ -393,3 +394,16 @@ results, and a copy of `web/` stamped by `tools/wasm/stamp.py` (the deployment's
 The workflow `.github/workflows/pages.yml` builds `web/` and deploys it via `actions/deploy-pages`
 (on push to `main` and manually). **The repository owner must enable Pages once:
 Settings -> Pages -> Source: GitHub Actions.** Without that, the `deploy` step fails; the other checks are unaffected.
+
+## Inspect frame bytes
+
+Open a packet and expand **Frame bytes** below its fields. Click an underlined
+value to locate its bytes, or click a byte to find the smallest mapped field.
+Field names still apply filters. Copy hex, printable ASCII or the combined
+dump to the clipboard. Copied bytes can contain sensitive payload data.
+
+The preview shows up to 4096 captured bytes of the current frame. It uses
+eight bytes per line on narrow screens and sixteen otherwise. Fixed offsets
+cover common Ethernet, VLAN-encapsulated IP, raw IPv4 and IPv6 headers and
+directly carried TCP, UDP and ICMP headers. Repeated fields and unmapped
+values have no highlight. No ranges are added to the capture index.

@@ -105,8 +105,14 @@
   <aside id="details" aria-labelledby="details-title" hidden>
     <button id="hide-details">Close details</button>
     <strong id="details-title" aria-live="polite"></strong>
-    <p>Click a field to filter. Use ↑ and ↓ in the table to change frames.</p>
+    <p>Click a name to filter or an underlined value to locate its bytes. Use ↑ and ↓ in the table to change frames.</p>
     <div id="fields"></div>
+    <details id="bytes" hidden>
+      <summary>Frame bytes · <span id="byte-count"></span></summary>
+      <div>Copy <button data-copy="hex">Hex</button> <button data-copy="ascii">ASCII</button>
+        <button data-copy="both">Both</button> <span id="byte-status" role="status"></span></div>
+      <pre id="dump" tabindex="0" aria-label="Frame hex and ASCII"></pre>
+    </details>
   </aside>
 </main>
 <footer>

@@ -202,10 +202,12 @@ fn field_plan(
     // outside the requested columns. Preserve those boundaries in full.
     let plain = format == Some("fields")
         && !use_flows
-        && selectors
-            .iter()
-            .flatten()
-            .all(|(_, spec)| spec.nth.is_none() && !oxishark_core::depends_on_flows(spec.name));
+        && selectors.iter().flatten().all(|(_, spec)| {
+            spec.nth.is_none()
+                && spec.bits.is_none()
+                && !spec.endpoint
+                && !oxishark_core::depends_on_flows(spec.name)
+        });
     if plain {
         oxishark_core::dissect::FieldPlan::new(
             selectors.iter().flatten().map(|(_, spec)| spec.name),
@@ -265,6 +267,10 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
     o.stats
         .iter()
         .map(|spec| match spec {
+            args::StatArg::Hosts => Ok((
+                Stat::Types(Box::new(oxishark_core::lengths::Types::hosts())),
+                Vec::new(),
+            )),
             args::StatArg::Types => Ok((Stat::Types(Box::default()), Vec::new())),
             args::StatArg::Lengths => Ok((Stat::Lengths(Box::default()), Vec::new())),
             args::StatArg::Table(spec) => Ok((
