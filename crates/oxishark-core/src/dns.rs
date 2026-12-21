@@ -287,6 +287,15 @@ pub(crate) fn heuristic(d: &[u8], reported: usize) -> bool {
 }
 
 pub(crate) fn dissect(d: &[u8], mdns: bool, f: &mut Fields) {
+    f.proto("dns");
+    if !parse(d, mdns, f) {
+        // Ran off the message: the capture ended first, or the message did.
+        f.exception(f.12 > d.len());
+    }
+}
+
+/// Adds the fields; false when the message ends before its records do.
+fn parse(d: &[u8], mdns: bool, f: &mut Fields) -> bool {
     // id and flags are added together, and only once both are present.
     if let (Some(id), Some(flags)) = (be16(d, 0), be16(d, 2)) {
         f.set("dns.id", format!("0x{id:04x}"));
@@ -303,16 +312,16 @@ pub(crate) fn dissect(d: &[u8], mdns: bool, f: &mut Fields) {
         f.set("dns.count.answers", v);
     }
     let (Some(qd), Some(an), Some(ns), Some(ar)) = (qd, an, ns, ar) else {
-        return;
+        return false;
     };
     let mut pos = 12usize;
     for _ in 0..qd {
         let Some((n, after)) = name(d, pos) else {
-            return;
+            return false;
         };
         // Name, type and class are added as one unit: a question cut anywhere inside gives nothing.
         let (Some(t), Some(_class)) = (be16(d, after), be16(d, after + 2)) else {
-            return;
+            return false;
         };
         f.set("dns.qry.name", n);
         f.set("dns.qry.type", t);
@@ -320,12 +329,12 @@ pub(crate) fn dissect(d: &[u8], mdns: bool, f: &mut Fields) {
     }
     for _ in 0..(u32::from(an) + u32::from(ns) + u32::from(ar)) {
         let Some((_, after)) = name(d, pos) else {
-            return;
+            return false;
         };
         let (Some(t), Some(class), Some(rdlen)) =
             (be16(d, after), be16(d, after + 2), be16(d, after + 8))
         else {
-            return;
+            return false;
         };
         // mDNS keeps the cache-flush flag in the top bit of the class; plain DNS does not.
         let class = if mdns { class & 0x7fff } else { class };
@@ -336,7 +345,7 @@ pub(crate) fn dissect(d: &[u8], mdns: bool, f: &mut Fields) {
         // decide.
         let fits = slice(d, rdata, rdlen).is_some();
         if !fits && f.compat() == Compat::V42 {
-            return;
+            return false;
         }
         // A record without data has nothing more to read.
         if rdlen > 0 {
@@ -351,11 +360,12 @@ pub(crate) fn dissect(d: &[u8], mdns: bool, f: &mut Fields) {
                 );
             }
             if !rdata_parses(d, t, rdata, rdlen, fits) {
-                return;
+                return false;
             }
         }
         pos = rdata + rdlen;
     }
+    true
 }
 
 /// `DNS` over TCP: each message is preceded by its two byte length, and a segment may hold
@@ -373,6 +383,7 @@ pub(crate) fn dissect_tcp(d: &[u8], skip: usize, mdns: bool, f: &mut Fields) -> 
         let start = pos + 2;
         let end = start + usize::from(len);
         if let Some(msg) = d.get(start..end.min(d.len())) {
+            f.12 = usize::from(len);
             dissect(msg, mdns, f);
         }
         if end > d.len() {
@@ -393,6 +404,7 @@ pub(crate) fn dissect_pdus(d: &[u8], mdns: bool, f: &mut Fields) -> usize {
         let Some(msg) = d.get(pos + 2..end) else {
             break;
         };
+        f.12 = msg.len();
         dissect(msg, mdns, f);
         pos = end;
     }
@@ -404,6 +416,7 @@ pub(crate) fn dissect_pdus(d: &[u8], mdns: bool, f: &mut Fields) -> usize {
 /// length, and where the unconsumed rest begins.
 pub(crate) fn dissect_completed(d: &[u8], mdns: bool, f: &mut Fields) -> Option<(usize, usize)> {
     let need = 2 + usize::from(be16(d, 0)?);
+    f.12 = need - 2;
     dissect(d.get(2..need)?, mdns, f);
     let more = dissect_pdus(d.get(need..)?, mdns, f);
     Some((need, need + more))

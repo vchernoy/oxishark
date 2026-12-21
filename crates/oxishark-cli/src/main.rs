@@ -453,6 +453,7 @@ enum Stat {
     Lengths(Box<oxishark_core::lengths::Lengths>),
     Table(oxishark_core::stats::Table),
     Io(oxishark_core::iostat::IoStat),
+    Phs(oxishark_core::hierarchy::Hierarchy),
 }
 
 /// The `-z` statistics with the display filters of their columns.
@@ -474,6 +475,10 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
             args::StatArg::Table(spec) => Ok((
                 Stat::Table(oxishark_core::stats::Table::new(spec.clone())),
                 vec![filter::compile_stat(spec)?],
+            )),
+            args::StatArg::Phs(text) => Ok((
+                Stat::Phs(oxishark_core::hierarchy::Hierarchy::new(text.clone())),
+                vec![filter::compile_phs(text.as_deref().unwrap_or(""))?],
             )),
             args::StatArg::Io(spec) => {
                 let fs = spec
@@ -509,6 +514,28 @@ fn feed(
                     table.add(fr, dissected);
                 }
             }
+            Stat::Phs(h) => {
+                if !dissected.io_tap_skipped()
+                    && filter::passes(fr, fs.first().and_then(Option::as_ref), dissected, o)
+                {
+                    let chain = dissected.chain();
+                    // 4.6 has no `tcp.segments` pseudo-protocol.
+                    if matches!(
+                        compat(),
+                        oxishark_core::Compat::V46 | oxishark_core::Compat::V46Early
+                    ) && chain.contains(&"tcp.segments")
+                    {
+                        let kept: Vec<&'static str> = chain
+                            .iter()
+                            .copied()
+                            .filter(|n| *n != "tcp.segments")
+                            .collect();
+                        h.add(&kept, u64::from(fr.orig_len));
+                    } else {
+                        h.add(chain, u64::from(fr.orig_len));
+                    }
+                }
+            }
             Stat::Io(io) => {
                 matched.clear();
                 matched.extend(
@@ -519,6 +546,27 @@ fn feed(
             }
         }
     }
+}
+
+/// Whether any filter or output field of the command line names a `frame` field: 4.2 and 4.4 then
+/// print the `frame` line of `-z io,phs`.
+fn mentions_frame(o: &Options) -> bool {
+    let has = |text: &str| {
+        text.match_indices("frame").any(|(at, _)| {
+            let before = text[..at].chars().next_back();
+            let after = text[at + 5..].chars().next();
+            !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.')
+                && !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
+        })
+    };
+    o.display_filter.as_deref().is_some_and(has)
+        || o.fields.iter().any(|f| has(f))
+        || o.stats.iter().any(|s| match s {
+            args::StatArg::Phs(f) => f.as_deref().is_some_and(has),
+            args::StatArg::Io(spec) => spec.columns.iter().any(|c| has(c)),
+            args::StatArg::Table(t) => t.filter.as_deref().is_some_and(has),
+            args::StatArg::Lengths(_) | args::StatArg::Types | args::StatArg::Hosts(_) => false,
+        })
 }
 
 /// Streams the capture and prints what `o` asks for, frame by frame. Exit codes follow tshark: 3 if
@@ -562,6 +610,7 @@ fn preamble(out: &mut impl Write, row: &mut Vec<u8>, o: &Options) -> Sink {
     sink(out.write_all(row))
 }
 
+#[allow(clippy::too_many_lines)]
 fn stream(
     o: &Options,
     path: &str,
@@ -666,8 +715,16 @@ fn stream(
         Sink::Closed => return capture_status(compat, reader.report()),
         Sink::Ok => {}
     }
+    let mentions_frame = mentions_frame(o);
     let printed = history.displayed.is_some();
-    finish(&mut out, format, printed, &tables, compat, reader.report())
+    finish(
+        &mut out,
+        format,
+        printed,
+        &tables,
+        (compat, mentions_frame),
+        reader.report(),
+    )
 }
 
 fn finish(
@@ -675,7 +732,7 @@ fn finish(
     format: Option<&str>,
     printed: bool,
     tables: &[StatTable],
-    compat: oxishark_core::Compat,
+    (compat, mentions_frame): (oxishark_core::Compat, bool),
     reader_report: Option<String>,
 ) -> ExitCode {
     if matches!(format, Some("json" | "jsonraw")) {
@@ -695,6 +752,10 @@ fn finish(
             Stat::Lengths(t) => t.render(),
             Stat::Table(t) => t.render(compat),
             Stat::Io(t) => t.render(compat),
+            Stat::Phs(t) => t.render(
+                compat,
+                oxishark_core::hierarchy::shows_frame(compat, mentions_frame),
+            ),
         };
         if let Sink::Failed(code) = sink(out.write_all(text.as_bytes())) {
             return code;
