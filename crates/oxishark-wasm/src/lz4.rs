@@ -1,4 +1,4 @@
-//! The CLI frame reader uses read_exact internally. Do not interrupt it
+//! The CLI frame reader uses `read_exact` internally. Do not interrupt it
 //! mid-header or mid-block when a browser slice ends.
 use oxishark_core::compress::Lz4;
 use std::io::{self, Read};
