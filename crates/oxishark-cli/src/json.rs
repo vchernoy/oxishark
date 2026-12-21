@@ -27,10 +27,40 @@ pub(crate) fn string(out: &mut Vec<u8>, text: &str) {
     out.push(b'"');
 }
 
+/// Timestamp presence on the preceding input and output records. An
+/// untimed record still counts for JSON separators.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct History {
+    pub captured: bool,
+    pub displayed: Option<bool>,
+}
+
+impl History {
+    pub(crate) fn observe(&mut self, info: oxishark_core::capture::RecordInfo) -> Position {
+        let previous = *self;
+        self.captured = info.precision.is_some();
+        Position { previous, info }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Position {
-    pub printed: bool,
+    pub previous: History,
     pub info: oxishark_core::capture::RecordInfo,
+}
+
+impl Position {
+    fn raw_supported(self) -> bool {
+        use oxishark_core::capture::RecordFormat;
+        matches!(
+            self.info.format,
+            RecordFormat::Pcap
+                | RecordFormat::Snoop
+                | RecordFormat::Pcapng {
+                    packet_options: false
+                }
+        )
+    }
 }
 
 /// Append one matching packet. Only JSON uses inter-packet commas.
@@ -55,7 +85,11 @@ pub(crate) fn packet(
         let millis = u128::from(fr.ts_sec) * 1000 + u128::from(fr.ts_nsec / 1_000_000);
         let _ = write!(out, r#"{{"timestamp":"{millis}","layers":{{"#);
     } else {
-        out.push(if position.printed { b',' } else { b'[' });
+        out.push(if position.previous.displayed.is_some() {
+            b','
+        } else {
+            b'['
+        });
         let _ = write!(out, "\n  {{\n    \"_index\": \"packets-{day}\",\n");
         if typed {
             out.extend(b"    \"_type\": \"doc\",\n");
@@ -63,15 +97,7 @@ pub(crate) fn packet(
         out.extend(b"    \"_score\": null,\n    \"_source\": {\n      \"layers\": {");
     }
     if opts.format.as_deref() == Some("jsonraw") {
-        use oxishark_core::capture::RecordFormat;
-        let supported = matches!(
-            position.info.format,
-            RecordFormat::Pcap
-                | RecordFormat::Pcapng {
-                    packet_options: false
-                }
-        );
-        if !supported || position.info.precision.is_none() || fr.linktype != 1 {
+        if !position.raw_supported() || fr.linktype != 1 {
             eprintln!(
                 "oxishark: unsupported jsonraw capture record at frame {}",
                 fr.number

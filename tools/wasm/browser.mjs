@@ -668,6 +668,10 @@ async function checkPrivacy(browser, server) {
       await sameAsCli(page, mode, file, ["http.request.method == \"GET\"", "frame.number == 3"]);
       await checkExports(page, cli, file, tableTsv(file), setFilter);
       await checkPrivateStats(page, file);
+      // Exercise both save paths under the same request and CSP monitors.
+      // The picker stub collects bytes in memory without opening a system dialog.
+      await checkSave(page, { cli, file, tag: mode + "/download", total: 5, filters: ["", "frame.number >= 3"] });
+      await checkSave(page, { cli, file, tag: mode + "/picker", total: 5, picker: "stub", filters: ["frame.number == 2"] });
       for (const codec of ["gzip", "zstd"]) {
         await openFile(page, { ...compressed(file, codec), name: "no-extension" });
         await checkTable(page, { name: mode + " " + codec }, tableTsv(file));
@@ -690,7 +694,7 @@ async function checkPrivacy(browser, server) {
       assert.deepEqual(await page.evaluate(() => window.copiedLengths.map(n => n > 0)), [true, true, true]);
       assert.deepEqual(await page.evaluate(() => window.blockedDirectives), []);
       if (requests.length) fail(`[${mode}] requests after load`, requests);
-      else console.log(`[${mode}] opened, filtered, exported CSV and JSON, checked statistics, inspected and copied bytes without network requests`);
+      else console.log(`[${mode}] opened, filtered, exported CSV and JSON, saved captures, checked statistics, inspected and copied bytes without network requests`);
     }
     server.off("request", record);
     await context.close();

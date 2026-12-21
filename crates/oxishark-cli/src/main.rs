@@ -23,12 +23,12 @@ use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>... [-E header=y|n] [-E separator=<c>]\n\
-       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns]... [-n | -N n -H <hosts>] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
+       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|ntp]... [-n | -N n -H <hosts>] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        oxishark -G fields|protocols|ftypes|defaultprefs|currentprefs\n\
        oxishark -r <pcap|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap] [-g] -w <new-file|-> [ -P -T fields -e <field> ]\n\
        oxishark -r <ethernet.pcap|ethernet.pcapng> -T jsonraw -j frame [-Y <filter>]\n\
        oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
-       oxishark -G dissector-tables|decodes|values\n\
+       oxishark -G dissector-tables|decodes|heuristic-decodes|values\n\
        oxishark --completions bash|zsh|fish\n\
        oxishark summary <file|->   (JSON capture overview)\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
@@ -346,7 +346,7 @@ impl<'f> Dissection<'f> {
             return lz.dissect(fr, o, compat, dissected, flows);
         }
         self.plan
-            .extract_with_dns_ports(fr, compat, dissected, self.taps, o.dns_ports.clone());
+            .extract_with_udp_ports(fr, compat, dissected, self.taps, o.udp_ports.clone());
         if self.use_flows {
             if let Some(note) = flows.annotate(fr, dissected) {
                 note.apply(dissected);
@@ -574,7 +574,7 @@ fn stream(
     let mut flows = oxishark_core::Flows::new(o.prefs, limits());
     let selectors = output::resolve(o, compat);
     let format = o.format.as_deref();
-    let mut printed = false;
+    let mut history = json::History::default();
     let taps = !tables.is_empty();
     let dissection = Dissection::new(o, display_filter, taps, capture.is_some(), &selectors);
     let track_udp = o.udp_fragments();
@@ -595,6 +595,7 @@ fn stream(
         match reader.next_record() {
             Ok(Some((fr, info))) => {
                 seen += 1;
+                let pos = history.observe(info);
                 if o.hex_time {
                     clock.observe(&fr, info.precision, o.time_format.unwrap_or_default());
                 }
@@ -627,14 +628,13 @@ fn stream(
                         output::push_row(&mut row, &fr, &dissected, o, compat, &selectors);
                     } else {
                         dissected = dissected.into_structured();
-                        let pos = json::Position { printed, info };
                         if let Err(code) =
                             json::packet(&mut row, &fr, &dissected, o, compat, &selectors, pos)
                         {
                             return code;
                         }
                     }
-                    printed = true;
+                    history.displayed = Some(history.captured);
                     result = write_packet(&mut out, &row, o.line_buffered);
                 }
             }
@@ -657,6 +657,7 @@ fn stream(
         Sink::Ok => {}
     }
     let mentions_frame = mentions_frame(o);
+    let printed = history.displayed.is_some();
     finish(
         &mut out,
         format,

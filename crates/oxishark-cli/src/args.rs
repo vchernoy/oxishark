@@ -73,7 +73,7 @@ pub(crate) struct Options {
     pub(crate) line_buffered: bool,
     /// `-Y`: display filter expression.
     pub(crate) display_filter: Option<String>,
-    pub(crate) dns_ports: Option<oxishark_core::dissect::DnsPorts>,
+    pub(crate) udp_ports: Option<oxishark_core::dissect::UdpPorts>,
     /// `--reference` / `--no-optimize`: evaluate the filter with the plain reference path.
     pub(crate) reference: bool,
     /// `-o tcp.analyze_sequence_numbers:` and `-o tcp.relative_sequence_numbers:`.
@@ -111,7 +111,7 @@ impl Default for Options {
             print_packets: false,
             line_buffered: false,
             display_filter: None,
-            dns_ports: None,
+            udp_ports: None,
             reference: false,
             prefs: Prefs::default(),
             stats: Vec::new(),
@@ -322,11 +322,19 @@ pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<(), CliError> {
     Ok(())
 }
 
-fn decode_dns(opts: &mut Options, arg: &str) -> Result<(), CliError> {
-    let selector = arg
+fn decode_udp(opts: &mut Options, arg: &str) -> Result<(), CliError> {
+    use oxishark_core::dissect::UdpProtocol;
+    let invalid_rule =
+        || unsupported("supported Decode As rules: udp.port==N,dns or udp.port==N,ntp");
+    let (selector, protocol) = arg
         .strip_prefix("udp.port==")
-        .and_then(|v| v.strip_suffix(",dns"))
-        .ok_or_else(|| unsupported("supported Decode As rule: udp.port==N,dns"))?;
+        .and_then(|s| s.split_once(','))
+        .ok_or_else(invalid_rule)?;
+    let protocol = match protocol {
+        "dns" => UdpProtocol::Dns,
+        "ntp" => UdpProtocol::Ntp,
+        _ => return Err(invalid_rule()),
+    };
     let port = |s: &str| {
         if !s.bytes().all(|b| b.is_ascii_digit()) {
             return Err(bad("expected a decimal UDP port"));
@@ -353,10 +361,12 @@ fn decode_dns(opts: &mut Options, arg: &str) -> Result<(), CliError> {
     if end < start {
         return Err(invalid());
     }
-    if let Some(ports) = &mut opts.dns_ports {
-        ports.include(start, end);
+    if let Some(ports) = &mut opts.udp_ports {
+        ports.bind(start, end, protocol);
     } else {
-        opts.dns_ports = Some(oxishark_core::dissect::DnsPorts::new(start, end));
+        opts.udp_ports = Some(oxishark_core::dissect::UdpPorts::binding(
+            start, end, protocol,
+        ));
     }
     Ok(())
 }
@@ -365,7 +375,7 @@ fn decode_dns(opts: &mut Options, arg: &str) -> Result<(), CliError> {
 #[allow(clippy::too_many_lines)]
 fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), CliError> {
     match c {
-        'd' => decode_dns(opts, arg)?,
+        'd' => decode_udp(opts, arg)?,
         'w' => opts.destination = Some(arg.to_string()),
         'u' => {
             opts.hms = Some(match arg {
@@ -858,7 +868,7 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
             return Err(bad("--capture-comment requires pcapng output"));
         }
     }
-    if o.dns_ports.is_some() && !matches!(fmt, Some("fields" | "json" | "ek")) {
+    if o.udp_ports.is_some() && !matches!(fmt, Some("fields" | "json" | "ek")) {
         return Err(unsupported(
             "Decode As currently requires -T fields, json or ek",
         ));

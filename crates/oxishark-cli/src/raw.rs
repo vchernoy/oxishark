@@ -27,7 +27,7 @@ fn span(out: &mut Vec<u8>, name: &str, bytes: &[u8], start: usize, legacy: bool)
     }
 }
 
-fn metadata(out: &mut Vec<u8>, first: bool, position: crate::json::Position, family: &str) {
+fn metadata(out: &mut Vec<u8>, position: crate::json::Position, family: &str) {
     let legacy = family != "4.6";
     let extra = if legacy { "" } else { ",\n            0" };
     let mut comma = false;
@@ -57,22 +57,24 @@ fn metadata(out: &mut Vec<u8>, first: bool, position: crate::json::Position, fam
         field("interface_id", 7);
     }
     field("encap_type", 13);
-    field("time", 24);
-    if family == "4.0" {
-        field("offset_shift", 25);
-        field("time_epoch", 25);
-    } else {
-        field("time_utc", 24);
-        field("time_epoch", 24);
-        field("offset_shift", 25);
+    if position.info.precision.is_some() {
+        field("time", 24);
+        if family == "4.0" {
+            field("offset_shift", 25);
+            field("time_epoch", 25);
+        } else {
+            field("time_utc", 24);
+            field("time_epoch", 24);
+            field("offset_shift", 25);
+        }
+        if legacy || position.previous.captured {
+            field("time_delta", 25);
+        }
+        if legacy || position.previous.displayed == Some(true) {
+            field("time_delta_displayed", 25);
+        }
+        field("time_relative", 25);
     }
-    if legacy || !first {
-        field("time_delta", 25);
-    }
-    if legacy || position.printed {
-        field("time_delta_displayed", 25);
-    }
-    field("time_relative", 25);
     field("number", 7);
     field("len", 7);
     field("cap_len", 7);
@@ -119,7 +121,7 @@ pub(crate) fn layers(
     }
     let legacy = family != "4.6";
     span(out, "frame", data, 0, legacy);
-    metadata(out, fr.number == 1, position, family);
+    metadata(out, position, family);
     out.push(b',');
     span(out, "eth", data.get(..14)?, 0, legacy);
     let mut offset = 14;

@@ -646,7 +646,17 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   length for a whole capture and 25 plus the interval label's numeric width
   otherwise. A single spare character becomes two.
 - **Interval.** Read like `strtod`, taken as microseconds rounded half up. An interval below 5e-7 (but not 0) or too large is an error
-  (rc 1; rc 10 on 4.2.2). 0, a negative one or NaN: the whole capture is one row. So is an interval of at least the capture's duration.
+  (rc 1; rc 10 on 4.2.2). 0, a negative one or NaN: the whole capture is one row. So is an interval longer than the capture.
+- **Interval equal to duration** (#305). For two frames 19.355676 seconds apart,
+  `-z io,stat,19.355676` shows duration 19.4 and interval 19.3. The first row
+  ends at 19.3. The next row contains the second frame and ends at 19.4 on
+  4.0.17, 4.2.2, 4.2.6 and 4.4.19, or 38.7 on 4.6.10. The latter end label
+  truncates twice the exact interval. A second row appears when the duration
+  rounds up at whole-capture precision (three decimals below ten seconds,
+  one otherwise), with exact ties down for this decision. For example,
+  1.234500 gives one row, 1.234501 gives two. At 9.999999 the rounded duration
+  gains a digit. Older releases leave the same padding after both headings,
+  while 4.6.10 aligns the right borders. See `tools/oracle/io_dot.py`.
 - **An integer interval written with a dot** (#178; `1.0`, `1.`, `2.0e0`, `0.9999999`, `1.0000000`; checked on a 19.355676 s capture with
   `tools/oracle/io_dot.py`, 13 spellings, exact tables). The decimals are counted as the characters after the dot (`2.0e0` has three, `2.00E+0`
   five), at most six, and only for an interval whose value is a whole number of seconds; `0.9999999` is rounded to 1 second and written with
@@ -693,6 +703,15 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   min(n, 13), 4 and min(n, 5). Later bytes matter in more ways than this (byte 3 changes the count for the 0x24
   group); payloads of 32 bytes and more (the first byte 4 needs 16 there) are not modelled. `tools/oracle/quoted.py`
   covers the modelled layouts.
+- For link headers, `tools/oracle/link_aggregates.py` compares four
+  columns per field on seven synthetic captures. On `radiotap.pcap`,
+  `SUM(radiotap.length)radiotap.length` gives 611 over 47 occurrences
+  and `SUM(radiotap.flags)radiotap.flags` gives 16 for the single
+  occurrence of `0x10`. The same input gives 37 frames with
+  `-z io,stat,0,wlan.fc.type` but zero with
+  `-z 'io,stat,0,COUNT(wlan.fc.type)wlan.fc.type'` on 4.0.17, 4.2.2,
+  4.2.6, 4.4.19 and 4.6.10. The discrepancy for this field and
+  `wlan.fc.subtype` is open in #180.
 - Not done: `LOAD(field)`, unrestricted aggregate filters and field types.
 - For two packets spaced 123456.5 seconds apart, `-q -n -z io,stat,0.5` draws a
   39-character frame with 246913 data rows in 4.2.2 and 4.6.10. The interval
@@ -913,6 +932,17 @@ even for a named interface. Checked with 4.0.17, 4.2.2, 4.2.6, 4.4.19 and
 4.6.10 using `tools/oracle/raw_json.py`, including opposite-endian sections,
 two timestamp resolutions and a filter skipping the first packet.
 
+Ethernet snoop v2 uses the classic pcap frame layout for these DNS
+records. A pcapng Simple Packet Block keeps section and interface metadata
+but has no time fields. In UTC the index date is 1970-01-01. On 4.6.10
+a timed frame immediately after an untimed one lacks `frame.time_delta_raw`.
+Its `frame.time_delta_displayed_raw` instead follows the previous displayed
+frame. For timed, timed, untimed, timed, timed records with
+`-Y "frame.number != 3"`, frame 4 therefore has only the displayed delta.
+With `-Y "frame.number == 3 || frame.number == 5"`, frame 5 has only
+the capture delta. On 4.0.17, 4.2.2, 4.2.6 and 4.4.19, timed frames
+always include both delta fields.
+
 For UDP DNS queries, `-T jsonraw -j frame` labels both the raw layer and
 its filtered placeholder according to the lowest registered DNS-family port.
 Port 53 selects dns, 5353 mdns and 5355 llmnr in either direction. Two
@@ -1062,6 +1092,15 @@ byte of each row. On 4.6.10 the selection covers 8 of 678 tables and
 These are reference registrations. They do not imply complete dissection
 or configurable dispatch in OxiShark.
 
+For `tshark -G heuristic-decodes`, selecting rows whose second column
+is one of the registered output protocols yields six rows on 4.0.17,
+4.2.2, 4.2.6 and 4.4.19. On 4.6.10 three more rows register IPv6 over
+DECT NR+ and IPv4 and Ethernet over GTP. The 4.0.17 report has three
+columns. The other releases have six, including a short name and a
+description. PPP over USB bulk is disabled in all five profiles. The
+relative order of USB and UDP varies by release. OxiShark and the oracle
+sort complete rows bytewise, preserving duplicates and flags.
+
 ### Numeric host fields (#52)
 
 On `corpus/synthetic/dns_basic.pcap`, running
@@ -1104,6 +1143,13 @@ Repeated `-d` bindings to DNS at 60000 and 67 give 17. The oracle
 also covers a range overlapping a single selector. With `-T json` and
 `-T ek` the same filters retain the same packets. The oracle compares
 the complete selected-field output, including DNS IDs and query names.
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, explicit UDP bindings
+on both endpoints select the lower port. With `-d udp.port==60000,ntp`
+and `-d udp.port==61000,dns`, the loopback query between those ports
+in either direction yields `ntp.flags` = `0xbe` in either rule order.
+When two rules set the same port, the later rule wins. With DNS assigned
+last on 60000 the same bytes yield `dns.id` = `0xbeef`.
 
 ### Field types (#54)
 
@@ -1303,6 +1349,19 @@ with a protocol 253 control. On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
 after the IP header. With zero payload length on the wire, only the IPv6
 case matches. `esp.spi` first appears after four bytes (1 prints as
 `0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
+
+## Ethernet snoop input (#55)
+
+`python3 tools/oracle/snoop.py` generates RFC 1761 version 2 in network
+byte order, with network type 4. TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and
+4.6.10 give the same field rows as the reader, including `-Y dns` and the
+Ethernet frames taken from `dns_basic.pcap`. The first six records have
+wire length 60 and captured lengths 60, 59, 58, 57, 1 and 0. The drop count
+does not affect frame numbering. The dumps exclude padding even when its
+bytes are nonzero. On 4.6.10 the epoch preamble for the second record is
+`1700000001.111111`. Cutting the input at byte count 183, just before the
+second record's final padding byte, leaves only the first frame and a
+short-read diagnostic on 4.6.10.
 
 ## NTP flags (#292)
 

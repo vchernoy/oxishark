@@ -6,13 +6,14 @@ import struct
 import subprocess
 from pathlib import Path
 
+import snoop
 import tshark_table
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = os.getenv("OXISHARK", ROOT / "target/release/oxishark")
 
 
-def pcapng(order, named=False, kind=6, options=b"", link=1):
+def pcapng(order, named=False, kind=6, options=b"", link=1, sequence=None):
     def pack(fmt, *args):
         return struct.pack(order + fmt, *args)
 
@@ -29,11 +30,13 @@ def pcapng(order, named=False, kind=6, options=b"", link=1):
         data += block(
             1, pack("HHIHHB3x", link if d == 9 else 1, 0, 65535, 9, 1, d) + name + bytes(4)
         )
-    for i in (0, 1):
-        if kind == 3:
-            return data + block(3, pack("I", n) + packet)
-        interface = pack("HH", i, 65535) if kind == 2 else pack("I", i)
-        data += block(kind, interface + pack("IIII", 1, 2, n, n) + packet + options)
+    for number, record in enumerate(sequence or [kind, kind]):
+        if record == 3:
+            data += block(3, pack("I", n) + packet)
+            continue
+        i = number % 2
+        interface = pack("HH", i, 65535) if record == 2 else pack("I", i)
+        data += block(record, interface + pack("IIII", 1, 2, n, n) + packet + options)
     return data
 
 
@@ -53,8 +56,19 @@ def check():
     for options in ([], ["-Y", "frame.number == 2"], ["--no-duplicate-keys"]):
         compare(env, sections, "mixed sections", options)
     compare(env, pcapng(">", kind=2), "obsolete packet blocks", [])
+    records = bytearray(b"snoop\0\0\0" + struct.pack(">II", 2, 4))
+    snoop.append_dns(records)
+    compare(env, records, "snoop", [])
+    compare(env, pcapng(">", sequence=[3, 3, 6]), "untimed first", [])
+    mixed = pcapng("<", sequence=[6, 6, 3, 6, 6])
+    for expr in [
+        "",
+        "frame.number != 3",
+        "frame.number == 3 || frame.number == 5",
+        "frame.number == 4",
+    ]:
+        compare(env, mixed, "mixed timestamps", ["-Y", expr] if expr else [])
     for invalid in (
-        pcapng("<", kind=3),
         pcapng("<", link=101),
         pcapng("<", options=struct.pack("<HH4sI", 1, 4, b"note", 0)),
     ):
@@ -105,7 +119,7 @@ def check():
         record[:50] + struct.pack(">HH", src, dst) + record[54:] for src in ports for dst in ports
     )
     compare(env, capture[:24] + queries, "DNS port pairs", [])
-    print(f"jsonraw -j frame: {len(cases) + 5 + tagged} exact cases on {env['OXISHARK_COMPAT']}")
+    print(f"jsonraw -j frame: {len(cases) + 11 + tagged} exact cases on {env['OXISHARK_COMPAT']}")
 
 
 def compare(env, data, path, options):
