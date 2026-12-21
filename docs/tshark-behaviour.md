@@ -1386,6 +1386,14 @@ after the IP header. With zero payload length on the wire, only the IPv6
 case matches. `esp.spi` first appears after four bytes (1 prints as
 `0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
 
+## DNS quick start (#339)
+
+With TShark 4.6.10, run `-Y dns -T fields -e frame.number -e dns.qry.name`
+on either file under `docs/samples/dns_basic.*`. The two rows are frame
+1 (`alpha.example`) and frame 3 (`beta.example`). Frame 2 is a UDP
+datagram to port 60001. `tools/oracle/first_dns.py` regenerates both
+containers and checks the same rows in the CLI and TShark.
+
 ## Converting Ethernet pcapng to classic pcap (#47)
 
 On TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-F pcap -w -` and

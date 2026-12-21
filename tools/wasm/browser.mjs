@@ -664,6 +664,22 @@ async function checkPrivacy(browser, server) {
       }
       if (standalone && requests.some((url) => url !== standaloneURL)) fail("standalone loaded resources", requests);
       requests.length = 0;
+      if (standalone) {
+        for (const ext of ["pcap", "pcapng"]) {
+          await openFile(page, join(root, "docs/samples/dns_basic." + ext));
+          assert.equal(await totalRows(page), 3);
+          await setFilter(page, "dns", 2, 30000, "1");
+          const names = await page.locator("#rows .r").evaluateAll(rows =>
+            rows.map(row => [...row.children].find(cell => cell.textContent.endsWith(".example"))?.textContent));
+          assert.deepEqual(names, ["alpha.example", "beta.example"]);
+          const rows = JSON.parse(await download(page, "json"));
+          assert.deepEqual(rows.map(row => [row["frame.number"], row["dns.qry.name"]]),
+            [["1", "alpha.example"], ["3", "beta.example"]]);
+          await page.click("#close");
+          await page.waitForFunction(() => document.getElementById("filter").disabled);
+        }
+        console.log("[standalone] verified the DNS quick start and JSON exports for pcap and pcapng");
+      }
       await openFile(page, file);
       if ((await totalRows(page)) !== 5 || /error/.test(await page.textContent("#status"))) fail("cannot parse local file", mode);
       if (standalone && (await storageInfo(page)).mode !== "memory") fail("standalone used OPFS");
