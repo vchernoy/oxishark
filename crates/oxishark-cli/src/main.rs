@@ -540,9 +540,9 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
     o.stats
         .iter()
         .map(|spec| match spec {
-            args::StatArg::Icmp => Ok((
-                Stat::Icmp(oxishark_core::stats::IcmpSrt::default()),
-                Vec::new(),
+            args::StatArg::Icmp(src) => Ok((
+                Stat::Icmp(oxishark_core::stats::IcmpSrt::new(src.clone())),
+                vec![filter::compile_stat_text(src.as_deref().unwrap_or(""))?],
             )),
             args::StatArg::HostList => Ok((Stat::HostList, Vec::new())),
             args::StatArg::Hosts(src) => Ok((
@@ -593,7 +593,7 @@ fn feed(
         let passes = || filter::passes(fr, fs.first().and_then(Option::as_ref), dissected, o);
         match stat {
             Stat::Icmp(s) => {
-                if !s.add(fr, dissected, max_flows) {
+                if !s.add_filtered(fr, dissected, max_flows, passes()) {
                     return false;
                 }
             }
@@ -638,11 +638,10 @@ fn mentions_frame(o: &Options) -> bool {
     o.display_filter.as_deref().is_some_and(has)
         || o.fields.iter().any(|f| has(f))
         || o.stats.iter().any(|s| match s {
-            args::StatArg::Phs(f) => f.as_deref().is_some_and(has),
+            args::StatArg::Phs(f) | args::StatArg::Icmp(f) => f.as_deref().is_some_and(has),
             args::StatArg::Io(spec) => spec.columns.iter().any(|c| has(c)),
             args::StatArg::Table(t) => t.filter.as_deref().is_some_and(has),
             args::StatArg::Lengths(_)
-            | args::StatArg::Icmp
             | args::StatArg::Types
             | args::StatArg::Hosts(_)
             | args::StatArg::HostList => false,

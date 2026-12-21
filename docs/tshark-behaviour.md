@@ -2277,3 +2277,11 @@ ties. The maximum starts at zero even with a negative round trip. Durations
 of 1 and 3 ms yield a median of 2.000 and a sample deviation of 1.414.
 Without requests the last frame column has no trailing spaces. Reproduce
 with `python3 tools/oracle/icmp_srt.py`.
+
+On all five versions, appending a comma to `icmp,srt` leaves the filter
+heading blank instead of printing `<none>`. In the three-pair sample,
+`-z 'icmp,srt,frame.number > 1'` yields two requests, three replies
+and 4294967295 lost. All three durations contribute, including the
+reply to the hidden request. The loss count wraps modulo 2^32.
+With `icmp.type == 0` the table is empty even though all three replies
+pass the filter. With `icmp.type == 8` all three requests count as lost.

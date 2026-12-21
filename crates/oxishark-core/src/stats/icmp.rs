@@ -36,9 +36,10 @@ impl Echo {
     }
 }
 
-/// Unfiltered `ICMPv4` echo response times for `-z icmp,srt`.
+/// `ICMPv4` echo response times for `-z icmp,srt`.
 #[derive(Default)]
 pub struct IcmpSrt {
+    filter: Option<String>,
     pending: HashMap<Key, i64>,
     requests: u64,
     samples: Vec<f64>,
@@ -47,12 +48,34 @@ pub struct IcmpSrt {
 }
 
 impl IcmpSrt {
+    /// Keep the original tap filter for display, including an explicit empty filter.
+    #[must_use]
+    pub fn new(filter: Option<String>) -> Self {
+        Self {
+            filter,
+            ..Self::default()
+        }
+    }
+
     /// Feed a frame in capture order with statistics taps enabled. Returns false
     /// if the number of pending keys would exceed `max_pending` or the number
     /// of timings would exceed one million. Stop processing on failure.
     #[must_use]
-    #[allow(clippy::cast_precision_loss)] // Milliseconds as displayed by tshark.
     pub fn add(&mut self, frame: &Frame<'_>, fields: &Fields, max_pending: usize) -> bool {
+        self.add_filtered(frame, fields, max_pending, true)
+    }
+
+    /// Like [`Self::add`], matching both sides of each exchange before
+    /// counting only those frames that pass the tap filter.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)] // Milliseconds as displayed by tshark.
+    pub fn add_filtered(
+        &mut self,
+        frame: &Frame<'_>,
+        fields: &Fields,
+        max_pending: usize,
+        passes: bool,
+    ) -> bool {
         let Some(echo) = fields.5.echo else {
             return true;
         };
@@ -62,8 +85,11 @@ impl IcmpSrt {
                 return false;
             }
             self.pending.insert(echo.key, time);
-            self.requests = self.requests.saturating_add(1);
+            self.requests = self.requests.saturating_add(u64::from(passes));
         } else if let Some(start) = self.pending.remove(&echo.key) {
+            if !passes {
+                return true;
+            }
             if self.samples.len() >= 1_000_000 {
                 return false;
             }
@@ -83,30 +109,39 @@ impl IcmpSrt {
     #[must_use]
     #[allow(clippy::cast_precision_loss)] // Percentages and time statistics use doubles.
     pub fn render(&mut self) -> String {
+        let filter = self.filter.as_deref().unwrap_or("<none>");
         let requests = self.requests;
-        let replies = self.samples.len();
-        let missing = requests.saturating_sub(replies as u64);
+        // Without a visible request TShark prints an empty table, even for matched replies.
+        let samples = if requests == 0 {
+            &mut [][..]
+        } else {
+            self.samples.as_mut_slice()
+        };
+        let replies = samples.len();
+        // A filter can hide a request but keep its reply. The displayed
+        // loss count wraps modulo 2^32 on all supported releases.
+        let missing = requests.wrapping_sub(replies as u64) & u64::from(u32::MAX);
         let loss = 100.0 * missing as f64 / requests.max(1) as f64;
         let mean = if replies == 0 {
             0.0
         } else {
-            self.samples.iter().sum::<f64>() / replies as f64
+            samples.iter().sum::<f64>() / replies as f64
         };
-        let variance = self.samples.iter().map(|x| (x - mean).powi(2)).sum::<f64>()
+        let variance = samples.iter().map(|x| (x - mean).powi(2)).sum::<f64>()
             / replies.saturating_sub(1).max(1) as f64;
         let sd = if replies < 2 { 0.0 } else { variance.sqrt() };
-        self.samples.sort_unstable_by(f64::total_cmp);
-        let center = |n: usize| self.samples.get(n / 2).copied().unwrap_or_default();
+        samples.sort_unstable_by(f64::total_cmp);
+        let center = |n: usize| samples.get(n / 2).copied().unwrap_or_default();
         let median = f64::midpoint(center(replies.saturating_sub(1)), center(replies));
-        let (min, first) = self.min;
-        let (max, last) = self.max;
+        let (min, first) = if replies == 0 { (0.0, 0) } else { self.min };
+        let (max, last) = if replies == 0 { (0.0, 0) } else { self.max };
         let width = if requests == 0 { 0 } else { 10 };
         let rule = "=".repeat(74);
         format!(
             "
 {rule}
 ICMP Service Response Time (SRT) Statistics (all times in ms):
-Filter: <none>
+Filter: {filter}
 
 Requests  Replies   Lost      % Loss
 {requests:<10}{replies:<10}{missing:<10}{loss:5.1}%
