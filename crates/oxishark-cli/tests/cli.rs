@@ -430,6 +430,7 @@ fn shell_completion() {
     }
     for name in [
         "frame", "null", "ppp", "sll", "eth", "udp", "ip", "ipv6", "icmp", "icmpv6", "ah", "esp",
+        "dns", "mdns", "llmnr", "ntp", "arp",
     ] {
         assert!(all.lines().any(|s| s == name));
         let (code, _, err) = run(&["-r", "-", "-Tfields", "-e", name], &sample_pcap());

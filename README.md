@@ -341,7 +341,9 @@ number is 0. Replace it with the stream you want to follow. Inside a quoted
 `-Y` filter, completion uses the browser vocabulary (`--list-fields [prefix]`).
 For `-e`, it uses output columns (`--list-output-fields [prefix]`).
 Protocol selectors `frame`, `null`, `ppp`, `sll`, `eth`, `udp`, `ip`, `ipv6`,
-`icmp`, `icmpv6`, `ah` and `esp` print labels.
+`icmp`, `icmpv6`, `ah`, `esp`, `arp`, `dns`, `mdns`, `llmnr` and `ntp` print labels.
+For example, `-e dns` distinguishes queries from responses, `-e ntp`
+shows the version and mode, and `-e arp` describes requests and replies.
 Use `-n -T fields -e ip -e ipv6` for numeric address labels, including nested
 headers. A short header may show only the protocol name or IPv4 source.
 Use `-e udp` for the port pair, including a UDP header quoted by ICMP.

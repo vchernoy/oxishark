@@ -1856,6 +1856,27 @@ An invalid first path takes precedence over a duplicate. On Linux with
 any of its owner read, write or execute bits gave "not a writable directory"
 when tested as an unprivileged user.
 
+### ARP and application labels (#123)
+
+With `-n -T fields` on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10:
+
+- `-e dns`, `-e mdns` and `-e llmnr` distinguish queries and responses
+  from the high bit of the flags. Four captured bytes of UDP payload
+  suffice. A UDP Decode As rule changes which column gets the label.
+- With a single payload byte, `-e ntp` gives the version and mode.
+  Versions 0 and 5 through 7 are reserved. Modes 6 and 7 appear as
+  `control` and `private`, shorter than the descriptions in `-G values`.
+- For Ethernet/IPv4 ARP, `-e arp` gives `arp` from the hardware type
+  until all four addresses arrive. Equal protocol addresses give a
+  gratuitous request or reply. A request with equal addresses and zero
+  target hardware address is an announcement. For distinct protocol
+  addresses and a zero sender IP, 4.6.10 labels a request `ARP Probe`
+  even with a nonzero target MAC. The earlier four binaries require
+  a zero target MAC to show that label.
+
+See `application_labels` and `arp_labels` in `tools/oracle/record_fields.py`
+for the exact packets and command lines.
+
 ### Numeric IP labels (#123)
 
 With `-n -T fields -e ip -e ipv6`, 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
