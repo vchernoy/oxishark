@@ -136,7 +136,7 @@ pub(crate) fn compile_stat(spec: &oxishark_core::stats::Spec) -> Result<Option<F
     let Some(src) = spec.filter.as_deref() else {
         return Ok(None);
     };
-    match Filter::parse_as(src, crate::compat()) {
+    match Filter::parse_with_options(src, crate::compat()) {
         Ok(f) => Ok(Some(f)),
         Err(e) => {
             eprintln!(
@@ -152,7 +152,7 @@ pub(crate) fn compile_stat_text(src: &str) -> Result<Option<Filter>, ExitCode> {
     if src.is_empty() {
         return Ok(None);
     }
-    match Filter::parse_as(src, crate::compat()) {
+    match Filter::parse_with_options(src, crate::compat()) {
         Ok(f) => Ok(Some(f)),
         Err(e) => {
             eprintln!(
@@ -168,7 +168,7 @@ pub(crate) fn compile_phs(src: &str) -> Result<Option<Filter>, ExitCode> {
     if src.is_empty() {
         return Ok(None);
     }
-    match Filter::parse_as(src, crate::compat()) {
+    match Filter::parse_with_options(src, crate::compat()) {
         Ok(f) => Ok(Some(f)),
         Err(e) => {
             eprintln!("oxishark: Couldn't register io,phs tap: Filter \"{src}\" is invalid - {e}");
@@ -193,6 +193,12 @@ pub(crate) fn compile_io(column: &str) -> Result<Option<Filter>, ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tap_packet_options_do_not_enable_display_history() {
+        assert!(compile_stat_text("frame.packet_id == 0").is_ok());
+        assert!(compile_stat_text("frame.time_delta_displayed > 0").is_err());
+    }
+
     #[test]
     fn aggregate_requires_a_field_operand() {
         assert!(compile_io("MIN(frame.number)ip && frame.number").is_ok());

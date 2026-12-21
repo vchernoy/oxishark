@@ -114,11 +114,12 @@ drop count comes from the header if no option supplies it.
 Use `-e frame.packet_flags -e frame.packet_flags_direction` for the raw
 flags and direction. Additional `frame.packet_flags_*` columns cover
 reception type, FCS length, reserved bits and eight link errors. Use these
-columns in CLI display filters too. For example,
+columns in CLI display and statistics filters too. For example,
 `-Y 'frame.packet_flags_direction == 1'` selects inbound packets.
 `-Y 'frame.packet_flags_crc_error == 1'` tests the error bit. A bare
-field name tests presence, including recorded zero values. These
-options are unavailable in statistics filters and the browser.
+field name tests presence, including recorded zero values. To count
+inbound UDP conversations, use `-q -z 'conv,udp,frame.packet_flags_direction == 1'`.
+The browser does not expose these options.
 
 Use `-T fields -e frame.comment` or `-T json -e frame.comment`
 to read UTF-8 comments in pcapng Enhanced Packet Blocks and Packet

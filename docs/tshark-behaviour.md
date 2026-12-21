@@ -2057,6 +2057,13 @@ to be set. Both forms work across the change in output spelling.
 `frame.packet_id > 4294967295` tests the full 64-bit value. The CLI
 comparisons in `record_fields.py` also check the reference evaluator.
 
+The five profiles accept the same packet options in statistics filters.
+With `packet_statistics()` in `tools/oracle/record_fields.py`, the
+`io,stat,0` columns `frame.interface_queue == 0`, `not frame.packet_flags`
+and `frame.drop_count == 2` select one packet each. Combining
+`-Y 'frame.packet_id == 0'` with `-z conv,udp,frame.packet_flags`
+prints one ID but counts all four flagged packets in the conversation.
+
 ### Queue, packet ID and drop count (#55)
 
 Use `-Tfields -eframe.interface_queue -eframe.packet_id -eframe.drop_count`

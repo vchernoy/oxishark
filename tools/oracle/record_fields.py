@@ -97,6 +97,49 @@ def packet_columns():
             yield data, ["-Tfields", "-Y", expr, "-eframe.number", *names]
 
 
+def packet_statistics():
+    for order in ("<", ">"):
+        data = pcapng(order, sequence=[6])
+        for index, value in enumerate((0, 1, 2, 0xFFFFFFFFFFFFFFFF), 1):
+            opts = struct.pack(
+                order + "HHIHHIHHQHHQ",
+                2,
+                4,
+                value & 0xFF000003,  # Keep the DNS payload intact with a zero FCS length.
+                6,
+                4,
+                value & 0xFFFFFFFF,
+                5,
+                8,
+                value,
+                4,
+                8,
+                value,
+            )
+            packet = bytearray(pcapng(order, sequence=[6], options=opts + bytes(4)))
+            # After the SHB and two IDBs, advance the EPB timestamp by 1 ms per packet.
+            struct.pack_into(order + "I", packet, 92 + 16, 2 + index * 1000)
+            data += packet
+        for spec in (
+            "conv,udp,frame.packet_flags_direction == 1",
+            "endpoints,ip,frame.packet_flags_crc_error == 0",
+            "io,phs,frame.packet_id > 4294967295",
+            "io,stat,0,frame.interface_queue == 0,not frame.packet_flags,frame.drop_count == 2",
+        ):
+            yield data, ["-q", "-z", spec]
+        yield (
+            data,
+            [
+                "-Tfields",
+                "-eframe.packet_id",
+                "-Y",
+                "frame.packet_id == 0",
+                "-z",
+                "conv,udp,frame.packet_flags",
+            ],
+        )
+
+
 def description_cases():
     def capture(order, options):
         # Replace the first IDB name option, retaining timestamp resolution.
@@ -251,6 +294,7 @@ def check():
     single = named[:68] + named[108:212]  # First interface and packet only.
     cases.extend(flag_columns())
     cases.extend(packet_columns())
+    cases.extend(packet_statistics())
     cases.extend(description_cases())
     name = "-eframe.interface_name"
     for data in (
