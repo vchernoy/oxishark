@@ -1066,6 +1066,17 @@ OxiShark currently has only the original frame data source. Its dumps
 do not include extra buffers created by other analyzers. Timestamp
 preambles, summary lines and verbose protocol trees remain unsupported.
 
+### Packet blocks and interface offsets (#55)
+
+Run `python3 tools/oracle/packet_blocks.py` with TShark 4.0.17, 4.2.2,
+4.2.6, 4.4.19 or 4.6.10. All five print the same frame numbers, timestamps,
+wire lengths and captured lengths on the little-endian, big-endian and
+combined inputs. Packet Blocks (type 2, drop count 42) and Enhanced Packet
+Blocks (type 6) give the same results. The microsecond interface shifts
+11.234567 by +7 seconds to `18.234567000`. The nanosecond interface shifts
+12.456789123 by -3 seconds to `9.456789123`. Each section starts a new
+interface list. Frame numbers continue across sections.
+
 ### Hex timestamps (#59)
 
 With TShark 4.6.10, `--hexdump time` adds a line before each displayed
