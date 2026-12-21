@@ -65,6 +65,13 @@ with selected-field JSON output. Use
 `frame.section_number == 2 && frame.interface_id == 0` in CLI or web display
 filters to select the first interface in the second section.
 
+The CLI also supports `-e frame.interface_name` for UTF-8 pcapng interface
+names. Unnamed interfaces show `unknown`. The 4.0 and 4.2 profiles look up
+names by file-wide index. Newer profiles look up the current section.
+Only commands selecting this field collect names. The reader stops with a
+warning at 16 MiB of name entries and text. This field is not available
+in display filters or the browser table.
+
 On Unix, when reading a pipe from standard input (`-r -`) or a named
 FIFO, send SIGINT, SIGTERM or SIGHUP to finish an active capture.
 OxiShark flushes the output and prints the requested `-z` statistics

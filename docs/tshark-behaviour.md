@@ -1393,6 +1393,18 @@ On the same profiles, `-Y "frame.interface_id == 0"` selects frames 1, 3,
 4 and 6 of the two-section file and none of the classic pcap file.
 `-Y "frame.section_number == 2 && frame.interface_id == 1"` selects frame 5.
 
+### Interface names (#55)
+
+In `tools/oracle/record_fields.py`, the first section has one interface
+`wan1`, then the second has `wan2` and `eth0`. With `-Tfields -eframe.interface_name`,
+4.0.17, 4.2.2 and 4.2.6 return `wan1`, `wan1`, `wan2`. Their interface
+numbers restart at zero, but the names use the file-wide list. On 4.4.19
+and 4.6.10 the result is `wan1`, `wan2`, `eth0`. Without if_name the
+value is `unknown` in pcapng and absent in classic pcap and snoop.
+A NUL terminates the name. For the bytes 61 ff 62 63, 4.0.17 passes
+through ff while the other releases and OxiShark use U+FFFD. Only valid
+UTF-8 names are covered by the comparison.
+
 ### Stopping a pipe (#315)
 
 On Linux with TShark 4.6.10, pipe the bytes of
