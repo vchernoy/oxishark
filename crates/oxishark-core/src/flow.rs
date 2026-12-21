@@ -937,6 +937,7 @@ impl Conv {
     /// What the conversation's HTTP state adds to a segment: the reassembly (`desegment`), the
     /// HTTP fields of a segment the heuristic would not take once it has bound the conversation,
     /// and the end of HTTP after an upgrade.
+    #[allow(clippy::too_many_lines)]
     fn http(
         &mut self,
         seg: &TcpSeg,

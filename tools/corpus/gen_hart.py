@@ -18,18 +18,27 @@ from scapy.utils import PcapWriter
 
 STREAMS = 400
 OTHER = [80, 8080, 1900, 12345, 23456, 3128, 22]  # not 443: TLS, see #90
-TEXT = [b"cde", b"Host: a\r\n\r\n", b"GET /q HTTP/1.1\r\nHost: b\r\n\r\n", b"abcdefghij", b"abcdefg",
-        b"\x01cde", b"\x80\x81\x82\x83\x84\x85\x86\x87\x88", b"cde\r\n",
-        b"POST /p HTTP/1.1\r\nContent-Length: 0\r\n\r\n"]  # fmt: skip
+TEXT = [
+    b"cde",
+    b"Host: a\r\n\r\n",
+    b"GET /q HTTP/1.1\r\nHost: b\r\n\r\n",
+    b"abcdefghij",
+    b"abcdefg",
+    b"\x01cde",
+    b"\x80\x81\x82\x83\x84\x85\x86\x87\x88",
+    b"cde\r\n",
+    b"POST /p HTTP/1.1\r\nContent-Length: 0\r\n\r\n",
+]
 
 
 def header(rnd, length, kind=None, mid=None):
-    return struct.pack(">BBBBHH", 0, rnd.choice([0, 1, 2, 3, 15]) if kind is None else kind,
-                       rnd.randrange(4) if mid is None else mid, 0, rnd.randrange(65536), length)  # fmt: skip
+    kind = rnd.choice([0, 1, 2, 3, 15]) if kind is None else kind
+    mid = rnd.randrange(4) if mid is None else mid
+    return struct.pack(">BBBBHH", 0, kind, mid, 0, rnd.randrange(65536), length)
 
 
 def message(rnd):
-    """One HART-IP message (the bytes of a header and a body) and the way it is cut into segments."""
+    """One HART-IP message (header and body bytes) and the way it is cut into segments."""
     length = rnd.choice([8, 12, 14, 20, 30, 60])
     m = header(rnd, length) + bytes(rnd.randrange(256) for _ in range(length - 8))
     return m
@@ -40,7 +49,9 @@ def segments(rnd):
     for _ in range(rnd.randrange(1, 5)):
         r = rnd.random()
         if r < 0.15:
-            out.append(rnd.choice([b"GET /p HTTP/1.1\r\n\r\n", b"GET /a HTTP/1.1\r\nHost: a\r\n\r\n"]))
+            out.append(
+                rnd.choice([b"GET /p HTTP/1.1\r\n\r\n", b"GET /a HTTP/1.1\r\nHost: a\r\n\r\n"])
+            )
         elif r < 0.75:
             m = message(rnd)
             # Cut inside the header (3 or 5 bytes, joined with the next segment) or after it. Text
