@@ -12,7 +12,7 @@ _oxishark() {
             names=(${(f)"$(oxishark --complete-decode-as "$PREFIX")"})
             if [[ $names[1] == udp.port== ]]; then compadd -S '' -a names; else compadd -a names; fi ;;
         -N) compadd -- n d nd dn ;;
-        --disable-protocol|--enable-protocol) compadd vxlan ntp ;;
+        --disable-protocol|--enable-protocol) compadd vxlan ntp ssdp ;;
         --temp-dir) _files -/ ;;
         -r|-w|-H|table|summary) _files ;;
         -e) names=(${(f)"$(oxishark --list-output-fields)"}); compadd -a names ;;

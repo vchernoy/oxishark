@@ -339,6 +339,7 @@ pub struct UdpPorts {
     first: Option<(std::ops::RangeInclusive<u16>, UdpProtocol)>,
     disable_vxlan: bool,
     disable_ntp: bool,
+    disable_ssdp: bool,
     extra: Option<std::sync::Arc<Vec<Option<UdpProtocol>>>>,
 }
 
@@ -389,10 +390,16 @@ impl UdpPorts {
         self.disable_ntp = !enabled;
     }
 
+    /// Enable or disable SSDP on port 1900 and explicit UDP bindings.
+    pub fn set_ssdp(&mut self, enabled: bool) {
+        self.disable_ssdp = !enabled;
+    }
+
     fn disabled(&self, protocol: UdpProtocol) -> bool {
         match protocol {
             UdpProtocol::Vxlan => self.disable_vxlan,
             UdpProtocol::Ntp => self.disable_ntp,
+            UdpProtocol::Ssdp => self.disable_ssdp,
             _ => false,
         }
     }
@@ -403,6 +410,7 @@ impl UdpPorts {
         }
         match port {
             123 => self.disable_ntp,
+            1900 => self.disable_ssdp,
             4789 | 8472 => self.disable_vxlan,
             _ => false,
         }
@@ -411,6 +419,9 @@ impl UdpPorts {
     /// Whether SSDP conversation tracking may be needed. Check once at startup.
     #[must_use]
     pub fn has_ssdp(&self) -> bool {
+        if self.disable_ssdp {
+            return false;
+        }
         matches!(self.first, Some((_, UdpProtocol::Ssdp)))
             || self
                 .extra
@@ -528,6 +539,9 @@ impl Fields {
     }
 
     pub(crate) fn uses_ssdp(&self, a: u16, b: u16) -> bool {
+        if self.10.as_ref().is_some_and(|bnd| bnd.ports.disable_ssdp) {
+            return false;
+        }
         match self.10.as_ref().and_then(|bnd| bnd.ports.selected(a, b)) {
             Some(protocol) => protocol == UdpProtocol::Ssdp,
             None => a == 1900 || b == 1900,

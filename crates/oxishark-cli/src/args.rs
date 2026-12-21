@@ -767,6 +767,7 @@ fn long_option<'a>(
 #[derive(Default)]
 struct Switches {
     ntp_set: bool,
+    ssdp_set: bool,
     vxlan_set: bool,
 }
 
@@ -791,9 +792,10 @@ impl Switches {
         let (seen, set): (_, fn(&mut UdpPorts, bool)) = match protocol {
             "vxlan" => (&mut self.vxlan_set, UdpPorts::set_vxlan),
             "ntp" => (&mut self.ntp_set, UdpPorts::set_ntp),
+            "ssdp" => (&mut self.ssdp_set, UdpPorts::set_ssdp),
             _ => {
                 return Err(unsupported(format!(
-                    "{option} currently supports only vxlan or ntp"
+                    "{option} currently supports only vxlan, ntp or ssdp"
                 )));
             }
         };
@@ -1286,7 +1288,9 @@ mod tests {
                 assert!(p(&["-rx", "-Tfields", "-eeth.src", option, arg]).is_err());
             }
             assert!(p(&["-rx", "-Tfields", "-eeth.src", option]).is_err());
-            assert!(p(&["-rx", "-Tfields", "-eeth.src", option, "vxlan"]).is_ok());
+            for protocol in ["vxlan", "ntp", "ssdp"] {
+                assert!(p(&["-rx", "-Tfields", "-eeth.src", option, protocol]).is_ok());
+            }
         }
     }
 

@@ -350,7 +350,7 @@ oxishark -r input.pcap -d udp.port==60000,mdns -Y mdns -T fields -e frame.number
 oxishark -r input.pcap -d udp.port==60000,dns -Y dns -T fields -e frame.number -e dns.qry.name
 ```
 
-Use `--disable-protocol vxlan` or `--disable-protocol ntp` to skip that
+Use `--disable-protocol` with `vxlan`, `ntp` or `ssdp` to skip that
 dissector on its usual ports and in explicit UDP overrides. The other
 port and then payload heuristics can still select a dissector. NTP
 controls also apply to individual TCP segments on port 123. This does

@@ -94,6 +94,7 @@ def check():
         + vxlan(env)
         + switches(env)
         + ntp_switches(env)
+        + ssdp_switches(env)
     )
     print(f"UDP Decode As: {count} exact cases on {env['OXISHARK_COMPAT']}")
 
@@ -122,6 +123,41 @@ def vxlan(env):
         ):
             compare(data, env, columns, ports, expr, fmt)
     return len(rules) * 4
+
+
+def ssdp_switches(env):
+    data = bytearray(capture()[:24])
+    for v6 in (False, True):
+        for src, dst in (
+            (1900, 60000),
+            (60000, 1900),
+            (60000, 60001),
+            (60001, 60000),
+            (1900, 5353),
+            (5353, 1900),
+        ):
+            for payload in (
+                b"M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n\r\n",
+                b"HTTP/1.1 200 OK\r\n\r\n",
+            ):
+                data.extend(packet(v6, src, dst, payload))
+    disable = ["--disable-protocol", "ssdp"]
+    enable = ["--enable-protocol=ssdp"]
+    rules = [
+        disable,
+        enable,
+        disable + enable,
+        enable + disable,
+        ["--disable-protocol=ssdp", "-d", "udp.port==60001,ssdp"],
+        ["-d", "udp.port==60001,ssdp", *enable],
+        [*disable, "-d", "udp.port==1900,data"],
+        [*enable, "--disable-protocol=ntp"],
+    ]
+    columns = ["frame.number", "ssdp", "http.request.method", "http.response.code", "dns.id"]
+    for controls in rules:
+        for expr, fmt in (("", "fields"), ("ssdp", "json"), ("not ssdp", "ek"), ("mdns", "fields")):
+            compare(data, env, columns, (), expr, fmt, controls)
+    return 4 * len(rules)
 
 
 def ntp_switches(env):
