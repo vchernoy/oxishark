@@ -346,6 +346,11 @@ to see captured bytes. A dash marks unavailable data. Summary exports the comple
 **All fields** shows the columns of `oxishark table`. **Custom** recalls your last column selection, or starts
 with a short list. Choosing a different time format in Summary opens All fields.
 
+- **Named layouts.** Open View → Columns. Adjust the widths by dragging the edges of the headings.
+  Choose Compact (20 px) or Comfortable (30 px), then enter a name and choose Save new. Load restores
+  the columns, time format, widths, density, inspector split and open panes. Use Reset view to return to
+  Summary and Compact without deleting layouts. Changing the density keeps the list virtualized.
+  Existing custom columns remain available. Saving a layout never includes the current display filter.
 - **Columns.** Search the supported fields (the same names `-T fields -e <field>` takes, and the endpoint selectors such as
   `ip.addr`), **Add** them, move them up or down, remove them. **Short list** picks a set that suits a phone (frame
   number, time, length, addresses and ports); **Reset to every field** clears the custom list and opens All fields. At most 32 columns. The

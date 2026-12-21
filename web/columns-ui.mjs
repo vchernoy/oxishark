@@ -145,6 +145,7 @@ export function setupColumns(host) {
 
   return {
     /** The saved choice, as it will be sent when a capture is opened. */
+    restore: next => set(next, "Layout applied"),
     summary: () => preset === "summary",
     prefs: () => ({ ...prefs }),
     /** Whether `name` is a column now. */
