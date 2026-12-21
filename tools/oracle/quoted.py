@@ -27,7 +27,7 @@ def samples():
         quote = inner + udp + bytes([first]) + bytes(7)
         for captured in range(48, 57):
             yield quote, captured
-    # Payloads of 4 to 31 bytes (#204): the first byte, a zero or 0xff tail, and a flagged third byte.
+    # Payloads of 4 to 31 bytes (#204): the first byte, three kinds of tail.
     for length in range(4, 32):
         inner = header(8 + length, 17)
         udp = struct.pack(">HHHH", 61234, 60000, 8 + length, 0)
