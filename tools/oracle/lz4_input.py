@@ -28,8 +28,37 @@ def frame(data, *, stored=False):
     return bytes.fromhex("04224d18604082") + blocks + bytes(4)
 
 
+def damaged(env):
+    data = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
+    packed = frame(data)
+    args = ["-nr-", "-Tfields", "-eframe.number"]
+    # Feed a pipe. A seekable stream behaves differently on 4.4 (#420).
+    for sample in (
+        packed[:-2],
+        packed[:-9],
+        packed[:6] + b"\x83" + packed[7:],
+        frame(data, stored=True)[:-2],
+    ):
+        ref = subprocess.run(["tshark", *args], input=sample, capture_output=True, check=False)
+        out = subprocess.run([CLI, *args], input=sample, capture_output=True, check=False, env=env)
+        if (ref.returncode, ref.stdout) != (out.returncode, out.stdout):
+            raise SystemExit(f"LZ4 damage differs on {env['OXISHARK_COMPAT']} at {len(sample)}")
+
+    # No quiet EOF for incomplete stored blocks, partial records or -w.
+    for sample, extra in (
+        (frame(data, stored=True)[:-9], []),
+        (frame(data[:57])[:-2], []),
+        (packed[:-2], ["-w", "-"]),
+    ):
+        cmd = [CLI, "-nr-", *(extra or args[1:])]
+        out = subprocess.run(cmd, input=sample, capture_output=True, check=False, env=env)
+        if out.returncode == 0 or not out.stderr:
+            raise SystemExit(f"Missing LZ4 error at {len(sample)} for {cmd}")
+
+
 def check():
     env = tshark_table.our_env()
+    damaged(env)
     count = 0
     with tempfile.TemporaryDirectory() as tmp:
         for name in ("dns_basic.pcap", "rawip_mixed.pcapng", "edge_seed100.pcap"):
