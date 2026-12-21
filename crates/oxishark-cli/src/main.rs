@@ -25,7 +25,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>... [-E header=y|n] [-E separator=<c>]\n\
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|ntp]... [-n | -N n -H <hosts>] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        oxishark -G fields|protocols|ftypes|defaultprefs|currentprefs\n\
-       oxishark -r <pcap|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap] [-g] -w <new-file|-> [ -P -T fields -e <field> ]\n\
+       oxishark -r <pcap|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|snoop] [-g] -w <new-file|-> [ -P -T fields -e <field> ]\n\
        oxishark -r <ethernet.pcap|ethernet.pcapng> -T jsonraw -j frame [-Y <filter>]\n\
        oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
        oxishark -G dissector-tables|decodes|heuristic-decodes|values\n\
@@ -133,8 +133,8 @@ impl Reader {
         self.inner.is_empty()
     }
 
-    fn pcap_header(&self) -> Option<(u32, u32, bool)> {
-        self.inner.pcap_header()
+    fn output_header(&self) -> Option<(u32, u32, bool)> {
+        self.inner.output_header()
     }
 
     /// Why reading stopped early, once `next_frame` has returned `None`.
@@ -241,7 +241,7 @@ fn table(path: &str, prefs: oxishark_core::Prefs) -> ExitCode {
         match reader.next_record() {
             Ok(Some((fr, info))) => {
                 let mut fields = flows.dissect(&fr, compat);
-                output::add_record_fields(&mut fields, info);
+                info.interface.add_fields(&mut fields);
                 result = sink(oxishark_core::table::write_tsv_row(&mut out, &fr, &fields));
             }
             Ok(None) => break,
@@ -511,7 +511,7 @@ fn stream(
     display_filter: Option<&oxishark_filter::Filter>,
 ) -> ExitCode {
     let mut clock = hex::Clock::default();
-    let mut capture = match prepare_output(o, reader.pcap_header()) {
+    let mut capture = match prepare_output(o, reader.output_header()) {
         Ok(writer) => writer,
         Err(e) => {
             eprintln!("oxishark: cannot prepare output: {e}");
@@ -574,7 +574,7 @@ fn stream(
                         }
                     }
                     if record_fields {
-                        output::add_record_fields(&mut dissected, info);
+                        info.interface.add_fields(&mut dissected);
                     }
                     row.clear();
                     if let Some(mode) = o.hex {

@@ -117,7 +117,7 @@ impl StatRun {
         let Some(meta) = session.store.metas.get(self.next) else {
             return false;
         };
-        let fr = Store::with_data(meta, &[]);
+        let fr = Store::with_data(self.next, meta, &[]);
         let verdict = || match &self.filter {
             None => Some(true),
             Some(filter) => session.verdict_for(self.next, filter, &self.needed, &self.known),

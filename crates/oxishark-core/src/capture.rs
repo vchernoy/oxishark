@@ -25,10 +25,38 @@ pub struct Frame<'a> {
 /// Frames read, plus a warning if the file ended early or contained a bad record.
 #[derive(Debug, Default)]
 pub struct Capture<'a> {
+    /// One entry per pcapng packet, empty for other formats.
+    pub interfaces: Vec<PacketInterface>,
     /// Frames successfully read, in file order.
     pub frames: Vec<Frame<'a>>,
     /// Set when reading stopped early; the frames before the problem are still returned.
     pub warning: Option<String>,
+}
+
+/// A packet's interface within a pcapng section. Section zero represents
+/// a record without interface metadata (including older stored captures).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PacketInterface {
+    /// One-based section number, or zero for absent metadata.
+    pub section_number: u32,
+    /// Zero-based interface ID within the section.
+    pub interface_id: u32,
+}
+
+impl PacketInterface {
+    /// Output columns provided by the container, outside packet dissection.
+    pub const COLUMNS: [&'static str; 2] = ["frame.section_number", "frame.interface_id"];
+
+    /// Keep container metadata together with the other first-layer frame fields.
+    pub fn add_fields(self, fields: &mut crate::Fields) {
+        if self.section_number != 0 {
+            let values = [self.section_number, self.interface_id];
+            fields.0.splice(
+                ..0,
+                Self::COLUMNS.into_iter().zip(values.map(|v| v.to_string())),
+            );
+        }
+    }
 }
 
 /// The input is not a capture file this crate understands.
@@ -123,8 +151,7 @@ enum State {
     Pcapng {
         r: Rd,
         ifaces: Vec<Iface>,
-        section_number: u32,
-        interface_id: u32,
+        interface: PacketInterface,
         packet_options: bool,
     },
     Done,
@@ -209,8 +236,7 @@ impl Decoder {
                 self.state = State::Pcapng {
                     r: Rd { le: true },
                     ifaces: Vec::new(),
-                    section_number: 0,
-                    interface_id: 0,
+                    interface: PacketInterface::default(),
                     packet_options: false,
                 };
                 return Ok(Step::Skip(0));
@@ -360,8 +386,7 @@ impl Decoder {
         let State::Pcapng {
             r: state_r,
             ifaces,
-            section_number,
-            interface_id,
+            interface,
             packet_options,
         } = &mut self.state
         else {
@@ -403,7 +428,7 @@ impl Decoder {
         *state_r = r;
         if section {
             ifaces.clear();
-            *section_number = section_number.saturating_add(1);
+            interface.section_number = interface.section_number.saturating_add(1);
         }
         let number = self.count + 1;
         match btype {
@@ -425,7 +450,7 @@ impl Decoder {
                 };
                 // Options follow packet data padded to a 32-bit boundary.
                 let tail = body.get(data.end.next_multiple_of(4)..).unwrap_or_default();
-                *interface_id = id;
+                interface.interface_id = id;
                 *packet_options = !tail.is_empty() && tail != [0; 4];
                 head.ts_sec = seconds;
                 self.count += 1;
@@ -436,7 +461,7 @@ impl Decoder {
                 };
             }
             3 => {
-                *interface_id = 0;
+                interface.interface_id = 0;
                 *packet_options = false;
                 // Simple packet block: no timestamp, interface 0.
                 if let (Some(orig), Some(iface)) = (r.u32(body, 0), ifaces.first()) {
@@ -485,6 +510,9 @@ pub fn read_capture(bytes: &[u8]) -> Result<Capture<'_>, CaptureError> {
                 head,
                 data,
             } => {
+                if let State::Pcapng { interface, .. } = dec.state {
+                    cap.interfaces.push(interface);
+                }
                 cap.frames.push(head.with(input.get(data).unwrap_or(&[])));
                 off += consumed;
             }
@@ -708,6 +736,17 @@ impl ChunkParser {
         }
     }
 
+    /// Single-interface output defaults while the capture is active. Snoop has
+    /// no snapshot length. `TShark` writes 256 KiB and keeps microsecond precision.
+    #[must_use]
+    pub fn output_header(&self) -> Option<(u32, u32, bool)> {
+        if matches!(self.dec.state, State::Snoop) {
+            Some((1, 262_144, false))
+        } else {
+            self.pcap_header()
+        }
+    }
+
     /// Classic pcap link type, snapshot length and nanosecond flag of the file being parsed;
     /// `None` for pcapng or before the global header was read.
     #[must_use]
@@ -720,6 +759,15 @@ impl ChunkParser {
                 ..
             } => Some((network & 0xffff, snaplen, nanos)),
             _ => None,
+        }
+    }
+
+    /// Interface metadata of the last frame returned by the parser.
+    #[must_use]
+    pub fn packet_interface(&self) -> PacketInterface {
+        match self.dec.state {
+            State::Pcapng { interface, .. } => interface,
+            _ => PacketInterface::default(),
         }
     }
 
@@ -753,6 +801,8 @@ pub struct CaptureReader<R> {
 pub struct RecordInfo {
     /// Decimal timestamp digits, absent for untimed simple packet blocks.
     pub precision: Option<u32>,
+    /// Interface metadata, if provided by the container.
+    pub interface: PacketInterface,
     /// Capture container for this record.
     pub format: RecordFormat,
 }
@@ -765,10 +815,6 @@ pub enum RecordFormat {
     Pcap,
     /// A packet block in a pcapng section.
     Pcapng {
-        /// One-based section number.
-        section_number: u32,
-        /// Zero-based interface within this section.
-        interface_id: u32,
         /// Packet options beyond an end marker.
         packet_options: bool,
     },
@@ -819,6 +865,13 @@ impl<R: Read> CaptureReader<R> {
         };
         // The upper nibble counts 16-bit words when bit 26 is set.
         (network & (1 << 26) != 0).then_some(((network >> 28) * 2) as u8)
+    }
+
+    /// Link type, snapshot length and nanosecond flag for saving classic
+    /// pcap or Ethernet snoop input. Read before consuming the capture.
+    #[must_use]
+    pub fn output_header(&self) -> Option<(u32, u32, bool)> {
+        self.p.output_header()
     }
 
     /// Classic pcap link type, snapshot length and nanosecond precision flag. Call before reading frames.
@@ -902,20 +955,14 @@ impl<R: Read> CaptureReader<R> {
                 Ok(Poll::Frame) => {
                     let precision = self.p.last.as_ref().and_then(|(head, _)| head.precision);
                     let info = RecordInfo {
+                        interface: self.p.packet_interface(),
                         precision,
                         format: match self.p.dec.state {
                             State::Pcap { .. } => RecordFormat::Pcap,
                             State::Snoop => RecordFormat::Snoop,
-                            State::Pcapng {
-                                packet_options,
-                                section_number,
-                                interface_id,
-                                ..
-                            } => RecordFormat::Pcapng {
-                                packet_options,
-                                section_number,
-                                interface_id,
-                            },
+                            State::Pcapng { packet_options, .. } => {
+                                RecordFormat::Pcapng { packet_options }
+                            }
                             _ => RecordFormat::Other,
                         },
                     };

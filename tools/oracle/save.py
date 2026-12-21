@@ -1,6 +1,7 @@
 """Compare saved classic pcap bytes and read the filtered result back with tshark."""
 
 import os
+import struct
 import subprocess
 import tempfile
 from pathlib import Path
@@ -35,11 +36,37 @@ def comments(data):
     return rows
 
 
+def snoop_round_trip(env):
+    source = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
+    # Nanosecond input, four padding widths and a record with no bytes.
+    capture = (
+        b"\x4d\x3c\xb2\xa1"
+        + source[4:24]
+        + b"".join(
+            struct.pack("<4I", 1700000000, 123456789, n, 70) + source[40 : 40 + n]
+            for n in (61, 62, 63, 64, 0)
+        )
+    )
+
+    def compare(data, fmt):
+        args = ["-n", "-r", "-", "-F", fmt, "-w", "-"]
+        expected = subprocess.check_output(["tshark", *args], input=data)
+        actual = subprocess.check_output([CLI, *args], input=data, env=env)
+        if deterministic(expected, fmt) != deterministic(actual, fmt):
+            raise SystemExit(f"snoop conversion to {fmt} differs")
+        return actual
+
+    records = compare(capture, "snoop")
+    for fmt in ["pcap", "nsecpcap", "pcapng", "snoop"]:
+        compare(records, fmt)
+
+
 def check():
     source = ROOT / "web/examples/varied.pcap"
     # Feed tshark via stdin as in tshark_table.py (Ubuntu AppArmor).
     data = source.read_bytes()
     env = tshark_table.our_env()
+    snoop_round_trip(env)
     # Ethernet with a declared four-byte FCS. Compare all record bytes as
     # well as the generated link type and interface options.
     sample = (ROOT / "corpus/loopback/dns_loopback.pcap").read_bytes()
@@ -60,7 +87,7 @@ def check():
                 raise SystemExit(f"offline output differs for {flag}")
             if os.name == "posix" and path.stat().st_mode & 0o077:
                 raise SystemExit(f"unexpected group or other permissions for {flag}")
-        for fmt in ["pcap", "nsecpcap", "pcapng"]:
+        for fmt in ["pcap", "nsecpcap", "pcapng", "snoop"]:
             for expr in ["udp", "frame.number == 0"]:
                 args = ["-F", fmt, "-Y", expr, "-w"]
                 if fmt == "pcapng":
@@ -99,7 +126,7 @@ def check():
                     )
                     if rows != before or named.read_bytes() != path.read_bytes():
                         raise SystemExit(f"print and write differ for {switch}, {fmt}, {expr}")
-    print(f"saved pcap, nsecpcap and pcapng match tshark {tshark_table.version()}")
+    print(f"saved pcap, nsecpcap, pcapng and snoop match tshark {tshark_table.version()}")
 
 
 if __name__ == "__main__":

@@ -4,24 +4,6 @@ use crate::args::{FieldSpec, Occurrence, Options, Quote, field_spec};
 use oxishark_core::table::{field_layer_iter, field_layer_values, field_values};
 use oxishark_core::{Compat, Fields, Frame};
 
-const RECORD_FIELDS: [&str; 2] = ["frame.section_number", "frame.interface_id"];
-
-/// Keep record metadata in the first frame layer, outside packet dissection.
-pub(crate) fn add_record_fields(fields: &mut Fields, info: oxishark_core::capture::RecordInfo) {
-    if let oxishark_core::capture::RecordFormat::Pcapng {
-        section_number,
-        interface_id,
-        ..
-    } = info.format
-    {
-        let values = [section_number, interface_id];
-        fields.0.splice(
-            ..0,
-            RECORD_FIELDS.into_iter().zip(values.map(|v| v.to_string())),
-        );
-    }
-}
-
 /// Appends the `-T fields` preamble (BOM, header row) to `out`.
 pub(crate) fn push_preamble(out: &mut Vec<u8>, o: &Options) {
     if o.bom {
@@ -82,11 +64,19 @@ pub(crate) fn push_row(
         let Some((_, spec)) = entry else { continue };
         if spec.name == "frame.number" {
             if spec.nth.unwrap_or(1) == 1 {
-                let number = fr.number.to_string();
-                cell(out, std::iter::once(number.as_str()), o, compat);
+                // Decimal digits need no escaping unless one is the separator.
+                if o.quote == Quote::None && !o.separator.is_ascii_digit() {
+                    use std::io::Write as _;
+                    let _ = write!(out, "{}", fr.number);
+                } else {
+                    let number = fr.number.to_string();
+                    cell(out, std::iter::once(number.as_str()), o, compat);
+                }
             }
-        } else if let Some(values) = flag_values(spec, fr, dissected) {
-            cell(out, values.iter().map(String::as_str), o, compat);
+        } else if spec.bits.is_some() {
+            if let Some(values) = flag_values(spec, fr, dissected) {
+                cell(out, values.iter().map(String::as_str), o, compat);
+            }
         } else if o.hosts.applies(spec.name) {
             let values = selected_values(fr, dissected, spec, &o.hosts);
             cell(out, values.iter().map(String::as_str), o, compat);
@@ -178,7 +168,7 @@ pub(crate) fn resolve(o: &Options, compat: Compat) -> (Vec<Selector<'_>>, bool) 
     let metadata = plan
         .iter()
         .flatten()
-        .any(|(_, spec)| RECORD_FIELDS.contains(&spec.name));
+        .any(|(_, spec)| oxishark_core::capture::PacketInterface::COLUMNS.contains(&spec.name));
     (plan, metadata)
 }
 
