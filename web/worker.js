@@ -631,11 +631,37 @@ async function filter(id, text) {
   }
 }
 
+// Standalone HTML uses a dedicated channel for sequential Blob reads.
+function localSlices(port, size) {
+  return {
+    size,
+    slice(start, end) {
+      return {
+        arrayBuffer() {
+          return new Promise((resolve, reject) => {
+            port.onmessage = ({ data }) => {
+              if (data) resolve(data);
+              else reject(new Error("could not read the local capture"));
+            };
+            port.postMessage({ start, end });
+          });
+        },
+      };
+    },
+  };
+}
+
 self.onmessage = async ({ data }) => {
   try {
     if (data.type === "open") {
       useSummary = data.summary !== false;
-      await open(data.blob, data.name, data.lastModified, data.keep, data.memoryOnly);
+      const file = data.port ? localSlices(data.port, data.size) : data.blob;
+      try {
+        await open(file, data.name, data.lastModified, data.keep, data.memoryOnly);
+      } finally {
+        data.port?.postMessage(null);
+        data.port?.close();
+      }
     } else if (data.type === "open-stored") {
       useSummary = data.summary !== false;
       await openStored(data.id, data.backend);

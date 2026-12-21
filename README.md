@@ -38,7 +38,7 @@ A network traffic analyzer in Rust, every field of which is checked against tsha
 
 **Status: stage 0 and the start of stage 1 (TCP conversations, HTTP reassembly).** Reads `pcap`, `pcapng` and Ethernet `snoop` version 2 (RFC 1761), plain or gzip/LZ4/zstd compressed in the CLI (recognised by content, streamed), dissects raw IP, Linux cooked (SLL and SLL2), BSD null and loopback, PPP, radiotap with basic 802.11 headers and unprotected SNAP data, Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
 (with extension headers), IPv4/IPv6 tunnels (IP in IP, GRE version 0, and the inner Ethernet header of GRE 0x6558 and VXLAN), ICMP, ICMPv6, the Authentication Header and the fixed ESP header, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options, stream numbers, relative seq/ack, tshark's sequence analysis: `tcp.stream`, `tcp.analysis.*`, and reassembly of HTTP messages over several segments), UDP, DNS
-(UDP/TCP: header, questions, A addresses; a TCP message may span segments), NTP (flags, version, mode, stratum, poll and precision), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`, also when a message spans TCP segments). The CLI depends only on the compression libraries (flate2, lz4_flex and libzstd) and, on Unix, `signal-hook` and `rustix` (stopping a pipe capture); the browser build depends on libzstd and `wasm-bindgen`. No `unsafe` in the CLI and the libraries. Not supported yet: `tcp.reassembled_in`, IP fragment reassembly (outside the UDP statistics), TLS and HTTP/2,
+(UDP/TCP: header, questions, A addresses; a TCP message may span segments), NTP (flags, version, mode, stratum, poll and precision), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`, also when a message spans TCP segments). The CLI depends only on the compression libraries (flate2, lz4_flex and libzstd) and, on Unix, `signal-hook` and `rustix` (stopping a pipe capture); the browser build depends on libzstd, lz4_flex and `wasm-bindgen`. No `unsafe` in the CLI and the libraries. Not supported yet: `tcp.reassembled_in`, IP fragment reassembly (outside the UDP statistics), TLS and HTTP/2,
 802.11 aggregation and encrypted payloads. Supported link types are 0, 1, 9, 12, 14, 101, 108, 113, 127, 228, 229 and 276.
 
 ## The idea
@@ -134,7 +134,7 @@ bytes, including on stdin. For example, use `oxishark -r trace.pcap.lz4
 The decoder buffers blocks of up to 4 MiB. Legacy LZ4 streams, external
 dictionaries and leading skippable LZ4 frames are unsupported. The CLI
 reports truncated LZ4 frames, including cuts older TShark releases ignore.
-The browser currently handles gzip and Zstandard.
+The browser handles gzip, Zstandard and standard LZ4 frames locally, including in the standalone HTML.
 
 ### Hex dumps
 

@@ -59,7 +59,7 @@ tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), measu
 ```
 
 - The web build enables the optional `compression` feature of `oxishark-core` for
-  the same libzstd decoder used by the CLI. Only `oxishark-wasm` depends on `wasm-bindgen`.
+  the same libzstd and LZ4 decoders used by the CLI. Only `oxishark-wasm` depends on `wasm-bindgen`.
 - `oxishark-wasm` has the same lints, except `unsafe_code = "deny"` instead of `forbid`: the `#[wasm_bindgen]` macro
   generates `unsafe` glue, and `forbid` cannot be relaxed locally. The crate's own code has no `unsafe`.
 - Response format: `{"ok":true,"columns":[...],"rows":[[...],...],"warning":null|"..."}` or
@@ -360,7 +360,13 @@ the file name. It feeds 16 KiB gzip slices to the browser's
 `ZstdStream` inside the local Wasm module and drains at most 128 KiB per
 call. The decoder accepts concatenated and skippable frames and checks
 content checksums where present. Its window can take up to 128 MiB.
-Both codecs work offline. Progress reports expanded MiB and
+For LZ4 the worker feeds 128 KiB slices to the CLI decoder through a
+buffer that holds a complete block (up to 4 MiB) before decoding it.
+Standard frames can be concatenated. Legacy streams and external dictionaries
+are unsupported. All three codecs work offline. In standalone HTML the page
+reads the requested file slices and transfers their buffers to the worker
+through a local MessageChannel. This also works when WebKit blocks Blob
+reads in workers opened from a local file. Progress reports expanded MiB and
 frames because the final size is unknown. The memory limit applies to
 expanded data. When OPFS runs out of space, the worker retries in memory
 without evicting older captures to accommodate an unknown size. With

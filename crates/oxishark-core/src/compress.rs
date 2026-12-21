@@ -98,10 +98,7 @@ pub fn reader<'a, R: Read + 'a>(mut src: R) -> io::Result<(Compression, Box<dyn 
     let r: Box<dyn Read + 'a> = match kind {
         Compression::None => Box::new(src),
         Compression::Gzip => Box::new(Gzip(MultiGzDecoder::new(src))),
-        Compression::Lz4 => Box::new(Lz4 {
-            decoder: FrameDecoder::new(BufReader::new(src)),
-            finished: false,
-        }),
+        Compression::Lz4 => Box::new(Lz4::new(src)),
         Compression::Zstd => Box::new(Zstd::new(src)?),
     };
     Ok((kind, r))
@@ -152,9 +149,29 @@ fn corrupt(kind: Compression, detail: impl fmt::Display) -> io::Error {
 // The decoder returns zero at a frame boundary and also on a short
 // block header. Only an actual source EOF inside a frame means truncation.
 // Peek between frames so a split capture continues across that boundary.
-struct Lz4<R: Read> {
+/// Streaming decoder for standard LZ4 frames, including consecutive frames.
+pub struct Lz4<R: Read> {
     decoder: FrameDecoder<BufReader<Source<R>>>,
     finished: bool,
+}
+
+impl<R: Read> Lz4<R> {
+    fn new(src: Source<R>) -> Self {
+        Self {
+            decoder: FrameDecoder::new(BufReader::new(src)),
+            finished: false,
+        }
+    }
+
+    /// Access the source to supply more input between complete blocks.
+    pub fn source_mut(&mut self) -> &mut R {
+        &mut self.decoder.get_mut().get_mut().inner
+    }
+
+    /// Open input already identified as LZ4 without linking other codecs.
+    pub fn from_reader(input: R) -> Self {
+        Self::new(Source::new(input))
+    }
 }
 
 impl<R: Read> Read for Lz4<R> {
