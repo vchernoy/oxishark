@@ -1377,6 +1377,11 @@
 *|V|null.family|24|IPv6
 *|V|null.family|28|IPv6
 *|V|null.family|30|IPv6
+*|V|ospf.msg|1|Hello Packet
+*|V|ospf.msg|2|DB Description
+*|V|ospf.msg|3|LS Request
+*|V|ospf.msg|4|LS Update
+*|V|ospf.msg|5|LS Acknowledge
 *|E|ppp.protocol|133|ppp_vals|[Binary Search]
 *|V|ppp.protocol|1|Padding Protocol
 *|V|ppp.protocol|3|ROHC small-CID

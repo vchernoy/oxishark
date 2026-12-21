@@ -16,6 +16,7 @@ Link-local Multicast Name Resolution	LLMNR	llmnr	T	T	T
 Multicast Domain Name System	mDNS	mdns	T	T	T
 Network Time Protocol	NTP	ntp	T	T	T
 Null/Loopback	Null	null	T	T	T
+Open Shortest Path First	OSPF	ospf	T	T	T
 Point-to-Point Protocol	PPP	ppp	T	T	T
 Stream Control Transmission Protocol	SCTP	sctp	T	T	T
 Linux cooked-mode capture	SLL	sll	T	T	T

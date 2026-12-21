@@ -1661,6 +1661,25 @@ fn gre<'a>(d: &'a [u8], rem: usize, f: &mut Fields) -> Option<(&'a [u8], usize, 
     }
 }
 
+// RFC 2328 A.3.1 and RFC 5340 A.3.1. Both IDs are 32 bits even over IPv6.
+fn ospf_header(data: &[u8], quoted: bool, f: &mut Fields) {
+    if !quoted {
+        f.proto("ospf");
+    }
+    let [version, kind, hi, lo, ..] = data else {
+        return;
+    };
+    f.set("ospf.version", *version);
+    f.set("ospf.msg", *kind);
+    f.set("ospf.packet_length", u16::from_be_bytes([*hi, *lo]));
+    if let Some(router) = data.get(4..8) {
+        f.set_text("ospf.srcrouter", || ipv4_addr(router));
+    }
+    if let Some(area) = data.get(8..12) {
+        f.set_text("ospf.area_id", || ipv4_addr(area));
+    }
+}
+
 // RFC 9260 section 3.1. Wait for the full common header, including
 // the four checksum bytes, before exposing either endpoint.
 fn sctp_header(data: &[u8], quoted: bool, f: &mut Fields) {
@@ -1953,6 +1972,7 @@ fn ipv4_layer<'a>(
             f,
         ),
         17 => udp(payload, reported, (false, quoted), f),
+        89 => ospf_header(payload, quoted, f),
         112 => vrrp_header(payload, quoted, f),
         132 => sctp_header(payload, quoted, f),
         _ if !quoted => ip_other(proto, payload.len(), reported.unwrap_or(0), f),
@@ -2035,7 +2055,6 @@ const IP_PROTOS: &[(u8, &str)] = &[
     (80, "clnp"),
     (83, "vines_frp"),
     (88, "eigrp"),
-    (89, "ospf"),
     (93, "ax25"),
     (97, "etherip"),
     (103, "pim"),
@@ -2234,6 +2253,7 @@ fn ipv6_layer<'a>(
             }
             icmp(payload, reported, quoted, f, true);
         }
+        89 => ospf_header(payload, quoted, f),
         112 => vrrp_header(payload, quoted, f),
         132 => sctp_header(payload, quoted, f),
         _ if !quoted => ip_other(nh, payload.len(), reported.unwrap_or(0), f),

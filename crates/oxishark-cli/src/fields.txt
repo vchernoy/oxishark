@@ -141,6 +141,12 @@
 *|P|Null/Loopback|null
 *|F|Type|null.type|FT_UINT16|null|BASE_HEX|0x0|
 *|F|Family|null.family|FT_UINT32|null|BASE_DEC|0x0|
+*|P|Open Shortest Path First|ospf
+*|F|Version|ospf.version|FT_UINT8|ospf|BASE_DEC|0x0|
+*|F|Message Type|ospf.msg|FT_UINT8|ospf|BASE_DEC|0x0|
+*|F|Packet Length|ospf.packet_length|FT_UINT16|ospf|BASE_DEC|0x0|
+*|F|Source OSPF Router|ospf.srcrouter|FT_IPv4|ospf||0x0|
+*|F|Area ID|ospf.area_id|FT_IPv4|ospf||0x0|
 *|P|Point-to-Point Protocol|ppp
 *|F|Address|ppp.address|FT_UINT8|ppp|BASE_HEX|0x0|
 *|F|Control|ppp.control|FT_UINT8|ppp|BASE_HEX|0x0|

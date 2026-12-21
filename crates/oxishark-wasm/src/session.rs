@@ -1317,20 +1317,49 @@ mod tests {
         }
     }
 
-    #[test]
-    fn sctp_common_header_survives_indexing() {
+    fn header_cuts(protocol: u8, length: u8, header: &[u8], sizes: [u32; 5]) -> Session {
         let mut data = capture();
-        let header = [0x11, 0xd7, 0x26, 0x94, 0x12, 0x34, 0x56, 0x78, 0, 0, 0, 0];
-        for size in [0u32, 4, 8, 11, 12] {
+        for size in sizes {
             data.extend([0; 8]);
             data.extend((34 + size).to_le_bytes());
-            data.extend(46u32.to_le_bytes());
+            data.extend((34 + u32::from(length)).to_le_bytes());
             data.extend([0; 12]);
-            data.extend([8, 0, 0x45, 0, 0, 32, 0, 0, 0, 0, 64, 132]);
+            data.extend([8, 0, 0x45, 0, 0, 20 + length, 0, 0, 0, 0, 64, protocol]);
             data.extend([0; 10]);
-            data.extend(header.into_iter().take(size as usize));
+            data.extend(header.iter().take(size as usize));
         }
-        let mut session = Session::from_bytes(&data).unwrap();
+        Session::from_bytes(&data).unwrap()
+    }
+
+    #[test]
+    fn ospf_common_header_survives_indexing() {
+        let header = [2, 1, 0, 44, 192, 0, 2, 1, 10, 0, 0, 1];
+        let mut session = header_cuts(89, 44, &header, [0, 3, 4, 8, 12]);
+        for indexed in [true, false] {
+            session.use_summary = indexed;
+            for (expr, expected) in [
+                ("ospf", vec![4, 5, 6]),
+                (
+                    "ospf.version == 2 && ospf.msg == 1 && ospf.packet_length == 44",
+                    vec![4, 5, 6],
+                ),
+                ("ospf.srcrouter == 192.0.2.1", vec![5, 6]),
+                ("ospf.area_id == 10.0.0.1", vec![6]),
+            ] {
+                assert_eq!(session.apply_filter(expr), r#"{"ok":true}"#);
+                assert_eq!(
+                    session.scan_range(0, 7),
+                    expected,
+                    "{expr}, summary={indexed}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sctp_common_header_survives_indexing() {
+        let header = [0x11, 0xd7, 0x26, 0x94, 0x12, 0x34, 0x56, 0x78, 0, 0, 0, 0];
+        let mut session = header_cuts(132, 12, &header, [0, 4, 8, 11, 12]);
         for indexed in [true, false] {
             session.use_summary = indexed;
             for expr in [

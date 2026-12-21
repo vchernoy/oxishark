@@ -20,6 +20,7 @@
 *|ip.proto|50|esp
 *|ip.proto|51|ah
 *|ip.proto|58|icmpv6
+*|ip.proto|89|ospf
 *|ip.proto|112|vrrp
 *|ip.proto|132|sctp
 *|null.type|2|ip
