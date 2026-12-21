@@ -1989,6 +1989,17 @@ The output keeps link types 101, 228, 229, 113 and 276 respectively,
 with the same 262144-byte snapshot limit. This also holds for
 `-F nsecpcap`. See `pcapng_links` in the same script.
 
+## Interface Statistics Blocks (#55)
+
+For pcapng block type 5, TShark rejects a body of 0, 4 or 8 bytes.
+The minimum body is the four-byte interface ID and two timestamp words.
+A valid block with an optional received-packet count does not change
+frame numbers or timestamps. With `-nr - -Tfields -eframe.number`, a
+short block before the first packet exits 2 on 4.0.17 and 3 on 4.2.2,
+4.2.6, 4.4.19 and 4.6.10. After a packet, earlier rows survive and the
+exit status is 2 through 4.4.19 and 14 on 4.6.10. See
+`tools/oracle/isb.py` for both byte orders.
+
 ## Ethernet snoop output (#47)
 
 With `-F snoop -w -`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10

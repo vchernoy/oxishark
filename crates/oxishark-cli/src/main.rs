@@ -123,6 +123,11 @@ struct Reader {
     end: Option<End>,
 }
 
+struct ReadReport {
+    message: String,
+    opening: bool,
+}
+
 impl Reader {
     fn next_frame(&mut self) -> std::io::Result<Option<oxishark_core::Frame<'_>>> {
         Ok(self.next_record()?.map(|(frame, _)| frame))
@@ -168,12 +173,21 @@ impl Reader {
     }
 
     /// The message for a capture that stopped early, once `next_frame` has returned `None`.
-    fn report(&self) -> Option<String> {
+    fn report(&self) -> Option<ReadReport> {
+        if let Some(count) = self.inner.packets_before_metadata_error() {
+            return Some(ReadReport {
+                message: format!(
+                    "The capture file appears to be damaged or corrupt: {}.",
+                    self.inner.warning()?
+                ),
+                opening: count == 0,
+            });
+        }
         let cut = match &self.end {
             Some(End::CutShort(w)) => Some(w.as_str()),
             _ => None,
         };
-        match (&self.end, self.inner.warning().or(cut)) {
+        let message = match (&self.end, self.inner.warning().or(cut)) {
             (Some(End::Corrupt(e)), _) => Some(format!(
                 "The capture file appears to be damaged or corrupt: {e}."
             )),
@@ -181,7 +195,11 @@ impl Reader {
                 "The capture file appears to have been cut short: {w}."
             )),
             (_, None) => None,
-        }
+        }?;
+        Some(ReadReport {
+            message,
+            opening: false,
+        })
     }
 }
 
@@ -976,7 +994,7 @@ fn finish(
     printed: bool,
     tables: &mut [StatTable],
     (compat, mentions_frame): (oxishark_core::Compat, bool),
-    reader_report: Option<String>,
+    reader_report: Option<ReadReport>,
 ) -> ExitCode {
     let format = o.format.as_deref();
     if matches!(format, Some("json" | "jsonraw")) {
@@ -1016,9 +1034,12 @@ fn finish(
     capture_status(compat, reader_report)
 }
 
-fn capture_status(compat: oxishark_core::Compat, report: Option<String>) -> ExitCode {
+fn capture_status(compat: oxishark_core::Compat, report: Option<ReadReport>) -> ExitCode {
     if let Some(w) = report {
-        eprintln!("oxishark: {w}");
+        eprintln!("oxishark: {}", w.message);
+        if w.opening && compat != oxishark_core::Compat::V40 {
+            return ExitCode::from(3);
+        }
         // 4.6 reports a damaged capture with its own exit code; 4.2 used the generic 2.
         return ExitCode::from(compat.truncated_exit_code());
     }

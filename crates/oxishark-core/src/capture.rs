@@ -198,6 +198,7 @@ enum State {
         interface: PacketInterface,
         packet_options: Option<PacketOptions>,
     },
+    InvalidMetadata,
     Done,
 }
 
@@ -243,7 +244,7 @@ impl Decoder {
             State::Snoop => Ok(self.snoop_record(input, eof)),
             State::Pcap { .. } => Ok(self.pcap_record(input, eof)),
             State::Pcapng { .. } => Ok(self.pcapng_block(input, eof)),
-            State::Done => Ok(Step::End),
+            State::InvalidMetadata | State::Done => Ok(Step::End),
         }
     }
 
@@ -438,6 +439,14 @@ impl Decoder {
         }
     }
 
+    fn short_isb(&mut self, size: usize) -> Step {
+        self.state = State::InvalidMetadata;
+        Step::Warn(format!(
+            "pcapng Interface Statistics Block (ISB) at byte {} has only {size} body bytes, expected at least 12",
+            self.offset
+        ))
+    }
+
     fn pcapng_block(&mut self, input: &[u8], eof: bool) -> Step {
         let State::Pcapng {
             r: state_r,
@@ -496,6 +505,8 @@ impl Decoder {
             4 if !AddressUpdates::record(&mut self.addresses, r, body, self.offset) => {
                 return self.warn("invalid or oversized pcapng name resolution records".into());
             }
+            // ISB: interface ID and two timestamp words precede all options.
+            5 if body.len() < 12 => return self.short_isb(body.len()),
             2 | 6 => {
                 let Some((mut head, data, offset, id)) =
                     parse_packet(r, body, ifaces, number, btype)
@@ -1442,6 +1453,13 @@ impl<R: Read> CaptureReader<R> {
     #[must_use]
     pub fn warning(&self) -> Option<&str> {
         self.p.warning()
+    }
+
+    /// Number of packets before a malformed metadata block stopped parsing.
+    /// Zero distinguishes an opening error from a later read failure.
+    #[must_use]
+    pub fn packets_before_metadata_error(&self) -> Option<u64> {
+        matches!(self.p.dec.state, State::InvalidMetadata).then_some(self.p.dec.count)
     }
 
     /// Reads once from the source into the parser (sets end of input on EOF).
