@@ -118,6 +118,14 @@ OxiShark flushes the output and prints the requested `-z` statistics
 without waiting for the writer to close. Only complete frames count.
 Regular files retain normal signal handling.
 
+### Relative timestamps
+
+Select `-e frame.time_relative` for seconds since the first timestamp,
+`-e frame.time_delta` for the gap from the previous captured packet, or
+`-e frame.time_delta_displayed` for the gap from the previous packet
+that passed `-Y`. These CLI output fields keep nine fractional digits
+even with `-t` or `-u`. They are unavailable as filter operands.
+
 ### Hex dumps
 
 `oxishark -r input.pcap -Y dns -x` prints the captured bytes and ASCII

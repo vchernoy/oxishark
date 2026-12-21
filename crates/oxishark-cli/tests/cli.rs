@@ -1003,3 +1003,26 @@ fn follow_udp_standalone() {
         Some(0)
     );
 }
+
+#[test]
+fn selected_time_fields_track_filtered_frames() {
+    for (version, displayed) in [("4.6.10", ""), ("4.4.19", "0.000000000")] {
+        let (code, out, err) = run_as(
+            version,
+            &[
+                "-r-",
+                "-Y",
+                "frame.number == 2",
+                "-Tfields",
+                "-t",
+                "r",
+                "-eframe.time_relative",
+                "-eframe.time_delta",
+                "-eframe.time_delta_displayed",
+            ],
+            &sample_pcap(),
+        );
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(out, format!("1.000000000\t1.000000000\t{displayed}\n"));
+    }
+}

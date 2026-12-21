@@ -23,6 +23,9 @@
 *|P|Frame|frame
 4.0|F|Epoch Time|frame.time_epoch|FT_RELATIVE_TIME|frame||0x0|Epoch time when this frame was captured
 4.2,4.4,4.6|F|Epoch Arrival Time|frame.time_epoch|FT_ABSOLUTE_TIME|frame||0x0|Absolute time when this frame was captured, in Epoch time (also known as Unix time)
+*|F|Time delta from previous captured frame|frame.time_delta|FT_RELATIVE_TIME|frame||0x0|
+*|F|Time delta from previous displayed frame|frame.time_delta_displayed|FT_RELATIVE_TIME|frame||0x0|
+*|F|Time since reference or first frame|frame.time_relative|FT_RELATIVE_TIME|frame||0x0|Time relative to time reference or first frame
 *|F|Frame Number|frame.number|FT_UINT32|frame|BASE_DEC|0x0|
 4.0,4.2,4.4|F|Frame length on the wire|frame.len|FT_UINT32|frame|BASE_DEC|0x0|
 4.6|F|Frame Length|frame.len|FT_UINT32|frame|BASE_DEC|0x0|Frame length on the wire

@@ -20,6 +20,7 @@ mod raw;
 mod reports;
 mod save;
 mod summary;
+mod time_fields;
 
 use args::{Command, Options};
 use oxishark_core::{CaptureReader, OpenError};
@@ -594,7 +595,7 @@ fn run(o: &Options) -> ExitCode {
     };
     // tshark treats an empty input as a capture with no packets (header and BOM are still printed;
     // 14 with the 4.6 profile): `CaptureReader` accepts it and yields no frames.
-    let clock = match hex::Clock::new(o.time_format) {
+    let clock = match hex::Clock::new(o.time_format.filter(|_| o.hex_time)) {
         Ok(clock) => clock,
         Err(e) => {
             eprintln!("oxishark: cannot load local time zone: {e}");
@@ -665,6 +666,7 @@ fn stream(
         .iter()
         .flatten()
         .any(|(_, spec)| spec.name == args::COMMENT);
+    let mut times = time_fields::Times::selected(&selectors, compat);
     let split_lines = comments && reports::family(compat) != "4.0";
     let mut history = json::History::default();
     let mut dissection = Dissection::new(o, display_filter, &tables, capture.is_some(), &selectors);
@@ -683,6 +685,9 @@ fn stream(
             Ok(Some((fr, info))) => {
                 seen += 1;
                 let pos = history.observe(info);
+                if let Some(times) = &mut times {
+                    times.observe(&fr, info.precision.is_some());
+                }
                 if o.hex_time {
                     clock.observe(&fr, info.precision, o.time_format.unwrap_or_default());
                 }
@@ -726,6 +731,9 @@ fn stream(
                     {
                         eprintln!("oxishark: too many packet comment values");
                         return ExitCode::from(2);
+                    }
+                    if let Some(times) = &mut times {
+                        times.display(&mut dissected);
                     }
                     row.clear();
                     if let Some(mode) = o.hex {

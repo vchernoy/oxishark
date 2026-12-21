@@ -63,6 +63,9 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
                 }
                 emit(crate::args::COMMENT);
                 emit(crate::args::IF_NAME);
+                for field in crate::time_fields::NAMES {
+                    emit(field);
+                }
                 for name in oxishark_core::table::COLUMNS {
                     emit(name);
                 }
