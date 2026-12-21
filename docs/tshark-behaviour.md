@@ -330,6 +330,26 @@ observed, not necessarily its intent.
   flagged segment that completes a message keeps its `tcp.reassembled.*` fields. A retransmission of the first segment
   does not join the message; one in the middle is listed in `tcp.segment` and counted.
 - Segments with holes are kept as ranges; a message completes when the ranges cover it.
+- **A segment that overlaps the end of a finished message by one byte** (issue #202; identical on 4.2.2, 4.4.19 and 4.6.10; probe
+  captures: a message of two or three segments, then a segment whose first byte is the last byte of the message). A message
+  that was put together from several segments (cut headers, a body with `Content-Length`, a first line completed by the next
+  segment) keeps its range. A later segment that starts inside that range and is not flagged by the sequence analysis (the
+  analysis flags every overlap of two bytes or more, and the segment is then dropped as above) is one more segment of the
+  message: it shows `tcp.reassembled_in` (the frame that completed the message), and its first byte, the overlapping one,
+  is not read again. The bytes after it are read as the start of the next message. Example: frame 1 `? nbonlke a pdcp lhkcoil mklinl`
+  (31 bytes, no line end), frame 2 `HTTP/1.x 301 Moved\r\nContent-Length: 0\r\n\r\n` (the two form one 72-byte
+  message on port 80), frame 3 starts at the last byte of frame 2 and holds `POST /a HTTP/1.1\r\nContent-Length: 0\r\n\r\n`:
+  tshark shows no `http.*` on frame 3, because what follows the overlapping byte is `OST /a HTTP/1.1...`, no request; with
+  `X` in front of `POST` it shows `POST`. A message that fits one segment is not such a message: a one-byte overlap after it is
+  read from the first byte on, as on a free port. The segment is not listed in `tcp.segment` of the message when its
+  overlapping bytes differ from the ones already held (a conflicting overlap, also seen on a segment that is still joining
+  the message: `tcp.segment.count` counts it, `tcp.segment` does not). Only the bytes held (headers, chunks) are compared:
+  a conflicting overlap inside a `Content-Length` body is not noticed.
+  Checked on `corpus/overlap` (`tools/corpus/gen_overlap.py`, 100% on 4.2.2 and 4.6.10 in `make oracle`; 4.4.19 agrees on the
+  `http.*` and `tcp.*reassembled*`/`tcp.segment*` cells). On 4.6.10 a *flagged* segment (overlap of two bytes or more) that completes
+  a message shows `http.*`, on 4.2.2 and 4.4.19 it does not; that part is #93 and stays out of the corpus.
+  Also seen, not modelled (separate issues): a segment that starts with a line feed is not HTTP on port 80, whatever
+  came before.
 
 **Bounds.** A message in the making holds its bytes only while its headers or chunks are incomplete (at most 256 KiB
 per message, then it is given up and its segments show no `http.*`); a `Content-Length` or FIN-ended body keeps only
