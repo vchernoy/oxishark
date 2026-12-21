@@ -11,6 +11,36 @@ from ntp import packet
 from raw_json import CLI, ROOT, pcapng
 
 
+def packet_columns():
+    names = ["-eframe.interface_queue", "-eframe.packet_id", "-eframe.drop_count"]
+    for order in ("<", ">"):
+
+        def options(value, order=order):
+            return struct.pack(
+                order + "HHIHHQHHQ", 6, 4, value & 0xFFFFFFFF, 5, 8, value, 4, 8, value
+            )
+
+        other = struct.pack(order + "HH4s", 3, 4, b"\x03abc")
+        sections = [pcapng(order, sequence=[3, 2, 6])]
+        for attrs in (options(0), options(2**64 - 1), options(1) + options(2), other + options(3)):
+            sections.append(pcapng(order, sequence=[6, 2], options=attrs + bytes(4)))
+        for count, extra in (
+            (0, b""),
+            (2, b""),
+            (65534, b""),
+            (65535, b""),
+            (2, options(17) + bytes(4)),
+        ):
+            # Two 32-byte IDBs follow the 28-byte SHB. Packet Block drops at offset 10.
+            block = bytearray(pcapng(order, sequence=[2], options=extra))
+            struct.pack_into(order + "H", block, 102, count)
+            sections.append(block)
+        data = b"".join(sections)
+        for mode in ("fields", "json", "ek"):
+            yield data, ["-T", mode, *names]
+        yield data, ["-Tfields", "-Y", "frame.number > 1", *names]
+
+
 def description_cases():
     def capture(order, options):
         # Replace the first IDB name option, retaining timestamp resolution.
@@ -139,6 +169,7 @@ def check():
     cases.append((sections, ["-q", "-z", "conv,udp,frame.interface_id == 1"]))
     named = pcapng(">", named=True).replace(b"eth0", b"wan1", 1)
     single = named[:68] + named[108:212]  # First interface and packet only.
+    cases.extend(packet_columns())
     cases.extend(description_cases())
     name = "-eframe.interface_name"
     for data in (

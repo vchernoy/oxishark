@@ -107,6 +107,11 @@ current section. Only commands selecting these columns or `-e frame`
 collect the text. The reader stops with a warning at 16 MiB of entries
 and text. These strings are unavailable in filters or the browser table.
 
+For pcapng packet metadata, use `-T fields -e frame.interface_queue`
+`-e frame.packet_id -e frame.drop_count`. The CLI shows zero when
+recorded and leaves missing values blank. In older Packet Blocks the
+drop count comes from the header if no option supplies it.
+
 Use `-T fields -e frame.comment` or `-T json -e frame.comment`
 to read UTF-8 comments in pcapng Enhanced Packet Blocks and Packet
 Blocks. The CLI retains repeated comments and limits the expanded output

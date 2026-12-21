@@ -901,27 +901,29 @@ fn packet_layout(r: Rd, btype: u32, mut tail: &[u8]) -> Option<PacketOptions> {
 /// Borrowed pcapng packet comment options in file order.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PacketComments<'a> {
+    header_drops: Option<u16>,
     tail: &'a [u8],
     le: bool,
 }
 
 impl<'a> PacketComments<'a> {
     /// Read comment bytes up to the first malformed option or end marker.
-    pub fn values(mut self) -> impl Iterator<Item = &'a [u8]> {
+    pub fn values(self) -> impl Iterator<Item = &'a [u8]> {
+        self.entries()
+            .filter_map(|(code, value)| (code == 1).then_some(value))
+    }
+
+    fn entries(mut self) -> impl Iterator<Item = (u16, &'a [u8])> {
         let r = Rd { le: self.le };
         std::iter::from_fn(move || {
-            loop {
-                let code = r.u16(self.tail, 0)?;
-                if code == 0 {
-                    return None;
-                }
-                let size = usize::from(r.u16(self.tail, 2)?);
-                let value = self.tail.get(4..4 + size)?;
-                self.tail = self.tail.get(4 + size.next_multiple_of(4)..)?;
-                if code == 1 {
-                    return Some(value);
-                }
+            let code = r.u16(self.tail, 0)?;
+            if code == 0 {
+                return None;
             }
+            let size = usize::from(r.u16(self.tail, 2)?);
+            let value = self.tail.get(4..4 + size)?;
+            self.tail = self.tail.get(4 + size.next_multiple_of(4)..)?;
+            Some((code, value))
         })
     }
 }
@@ -949,6 +951,47 @@ pub struct RecordInfo<'a> {
 }
 
 impl RecordInfo<'_> {
+    /// Numeric pcapng packet option columns.
+    pub const PACKET_COLUMNS: [&str; 3] = [
+        "frame.interface_queue",
+        "frame.packet_id",
+        "frame.drop_count",
+    ];
+
+    /// Read only the first option of each kind. Unknown options do not
+    /// hide later fields, even when raw JSON cannot describe the layout.
+    pub fn add_packet_fields(self, fields: &mut crate::Fields) {
+        let r = Rd {
+            le: self.comments.le,
+        };
+        let mut values = [None; 3];
+        let [queue, id, drops] = &mut values;
+        for (code, value) in self.comments.entries() {
+            match (code, value.len()) {
+                (6, 4) if queue.is_none() => *queue = r.u32(value, 0).map(u64::from),
+                (4 | 5, 8) => {
+                    let target = if code == 4 { &mut *drops } else { &mut *id };
+                    if let Ok(bytes) = value.try_into() {
+                        target.get_or_insert(if r.le {
+                            u64::from_le_bytes(bytes)
+                        } else {
+                            u64::from_be_bytes(bytes)
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        if drops.is_none() {
+            *drops = self.comments.header_drops.map(u64::from);
+        }
+        for (name, value) in Self::PACKET_COLUMNS.into_iter().zip(values) {
+            if let Some(value) = value {
+                fields.0.push((name, value.to_string()));
+            }
+        }
+    }
+
     /// Add the requested per-record metadata to the first frame layer.
     pub fn add_fields(self, fields: &mut crate::Fields) {
         if let Some(description) = self.interface_description {
@@ -1306,7 +1349,19 @@ impl<R: Read> CaptureReader<R> {
         head.precision?; // Simple Packet Blocks have no options.
         let start = data.end.checked_add(3)? & !3;
         let tail = self.p.buf.get(start..self.p.pos.checked_sub(4)?)?;
-        Some(PacketComments { tail, le: r.le })
+        // Both timed block formats have a 28-byte prefix. Only the
+        // obsolete Packet Block has a 16-bit drop count at offset 10.
+        let header = self.p.buf.get(data.start.checked_sub(28)?..data.start)?;
+        let header_drops = if r.u32(header, 0) == Some(2) {
+            r.u16(header, 10).filter(|&n| n != u16::MAX)
+        } else {
+            None
+        };
+        Some(PacketComments {
+            tail,
+            le: r.le,
+            header_drops,
+        })
     }
 
     /// Read one frame and its capture metadata, borrowing the same buffer as [`Self::next_frame`].

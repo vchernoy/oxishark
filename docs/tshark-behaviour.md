@@ -1825,6 +1825,16 @@ A trailing LF adds no last empty line. CR before LF remains part of
 the preceding line. Fields output escapes tab, LF and CR. Starting with
 4.4.19 in this matrix it also doubles literal backslashes.
 
+### Queue, packet ID and drop count (#55)
+
+Use `-Tfields -eframe.interface_queue -eframe.packet_id -eframe.drop_count`
+on `packet_columns()` in `tools/oracle/record_fields.py`. In both byte
+orders, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 show the first
+values of packet options 6, 5 and 4 in decimal. The maximum queue is
+4294967295. ID and drop count reach 18446744073709551615. Zero appears
+as `0`. In an obsolete Packet Block the 16-bit drop count 65535 means
+absent. A drop count option overrides that header.
+
 ### Interface names (#55)
 
 In `tools/oracle/record_fields.py`, the first section has one interface

@@ -70,6 +70,9 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
                 for protocol in crate::args::OUTPUT_PROTOCOLS {
                     emit(protocol);
                 }
+                for field in crate::args::PACKET_COLUMNS {
+                    emit(field);
+                }
                 emit(crate::args::COMMENT);
                 emit(crate::args::IF_NAME);
                 emit(crate::args::IF_DESCRIPTION);
