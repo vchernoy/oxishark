@@ -63,6 +63,17 @@ pub(crate) fn push_row(
             out.push(o.separator);
         }
         let Some((_, spec)) = entry else { continue };
+        if spec.direct_tsv {
+            let mut values = dissected.get_all(spec.name);
+            if let Some(first) = values.next() {
+                out.extend_from_slice(first.as_bytes());
+                for next in values {
+                    append(out, &[o.aggregator], o, compat);
+                    out.extend_from_slice(next.as_bytes());
+                }
+            }
+            continue;
+        }
         if spec.nth.is_some() && crate::args::OUTPUT_PROTOCOLS.contains(&spec.name) {
             continue;
         }
@@ -255,6 +266,32 @@ fn cell_with<'a>(
 /// each identical raw selector emits a value, even for layer selectors.
 pub(crate) type Selector<'a> = Option<(&'a str, FieldSpec<'a>)>;
 
+// Numeric values and addresses never contain tabs or backslashes.
+// Exclude generated columns, derived values and names that may be resolved.
+// The aggregator is user input and still needs the regular escaping rules.
+fn direct_tsv(spec: &FieldSpec<'_>, o: &Options) -> bool {
+    use oxishark_filter::value::FieldType;
+    o.quote == Quote::None
+        && o.separator == b'\t'
+        && o.occurrence == Occurrence::All
+        && !spec.endpoint
+        && spec.nth.is_none()
+        && spec.bits.is_none()
+        && spec.name != "frame.number"
+        && !crate::args::OUTPUT_PROTOCOLS.contains(&spec.name)
+        && oxishark_filter::registry::lookup(spec.name).is_some_and(|def| {
+            matches!(
+                def.ty,
+                FieldType::Uint(_)
+                    | FieldType::Int8
+                    | FieldType::Time
+                    | FieldType::Ipv4
+                    | FieldType::Ipv6
+                    | FieldType::Mac
+            )
+        })
+}
+
 pub(crate) fn resolve(o: &Options, compat: Compat) -> (Vec<Selector<'_>>, bool) {
     let mut seen = std::collections::HashSet::new();
     let mut plan: Vec<_> = o
@@ -266,7 +303,9 @@ pub(crate) fn resolve(o: &Options, compat: Compat) -> (Vec<Selector<'_>>, bool) 
             if !seen.insert(name) {
                 return None;
             }
-            Some((name, field_spec(name, compat)?))
+            let mut spec = field_spec(name, compat)?;
+            spec.direct_tsv = direct_tsv(&spec, o);
+            Some((name, spec))
         })
         .collect();
     plan.reverse();
@@ -327,6 +366,50 @@ pub(crate) fn selected<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_columns_keep_repeats_and_escape_the_aggregator() {
+        let options = Options {
+            fields: ["frame.number", "ip.src", "ip.ttl", "ip.dst", "dns.qry.name"]
+                .map(String::from)
+                .to_vec(),
+            separator: b'\t',
+            aggregator: b'\\',
+            occurrence: Occurrence::All,
+            quote: Quote::None,
+            ..Options::default()
+        };
+        let mut fields = Fields::default();
+        fields.0.extend([
+            ("ip.src", "192.0.2.1".to_owned()),
+            ("ip.ttl", "64".to_owned()),
+            ("ip.src", "192.0.2.2".to_owned()),
+            ("dns.qry.name", "a\\b".to_owned()),
+        ]);
+        let frame = Frame {
+            number: 1,
+            ts_sec: 0,
+            ts_nsec: 0,
+            orig_len: 0,
+            linktype: 1,
+            data: &[],
+        };
+        for compat in [Compat::V42, Compat::V44, Compat::V46] {
+            let (mut plan, _) = resolve(&options, compat);
+            let mut fast = Vec::new();
+            let mut reference = Vec::new();
+            push_row(&mut fast, &frame, &fields, &options, compat, &plan);
+            for (_, spec) in plan.iter_mut().flatten() {
+                assert_eq!(
+                    spec.direct_tsv,
+                    matches!(spec.name, "ip.src" | "ip.ttl" | "ip.dst")
+                );
+                spec.direct_tsv = false;
+            }
+            push_row(&mut reference, &frame, &fields, &options, compat, &plan);
+            assert_eq!(fast, reference);
+        }
+    }
 
     #[test]
     fn escaped_aggregator_and_empty_occurrences() {
