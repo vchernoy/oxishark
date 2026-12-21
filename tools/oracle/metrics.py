@@ -32,7 +32,7 @@ def digest(body):
     return h.hexdigest()
 
 
-def counts(left, right, width):
+def counts(left, right, width, columns=None):
     """Count exact rows and non-empty cells, including missing or extra rows."""
     same = rows = equal = cells = 0
     for a, b in zip_longest(left.splitlines(keepends=True), right.splitlines(keepends=True)):
@@ -44,7 +44,10 @@ def counts(left, right, width):
         ]
         if any(len(row) != width for row in pair):
             raise ValueError("unexpected -T fields row width")
-        for x, y in zip(*pair, strict=True):
+        for i, (x, y) in enumerate(zip(*pair, strict=True)):
+            if columns is not None:
+                columns[i][0] += bool(x)
+                columns[i][1] += x != y
             if x or y:
                 cells += 1
                 equal += x == y
@@ -60,6 +63,30 @@ def ratio(a, b):
     return f"{a}/{b} ({pct})"
 
 
+def field_details(corpus, version, names, columns):
+    def listing(items):
+        return ", ".join(f"`{name}`" for name in items) or "none"
+
+    populated = [name for name, (hits, _) in zip(names, columns, strict=True) if hits]
+    empty = [name for name in names if name not in populated]
+    unregistered = [name for name in FIELDS if name not in names]
+    differences = [
+        f"`{name}` ({count})" for name, (_, count) in zip(names, columns, strict=True) if count
+    ]
+    return f"""<details>
+<summary>{corpus} · tshark {version} · {len(populated)} populated fields</summary>
+
+**Mismatched cells by field** {", ".join(differences) or "none"}
+
+**Populated by tshark** {listing(populated)}
+
+**Selected without a tshark value** {listing(empty)}
+
+**Unregistered in this release and skipped** {listing(unregistered)}
+
+</details>"""
+
+
 def measure(version, groups):
     registry = subprocess.check_output([version.exe, "-G", "fields"], env=version.env)
     known = {line.split(b"\t")[2] for line in registry.splitlines() if line.startswith(b"F\t")}
@@ -70,6 +97,7 @@ def measure(version, groups):
     for corpus, files in groups.items():
         seen = set()
         totals = [0] * 4
+        columns = [[0, 0] for _ in names]  # reference hits and mismatches
         for file in files:
             data = file.read_bytes()
             # PDML also contains synthetic geninfo keys and unnamed display text.
@@ -85,14 +113,16 @@ def measure(version, groups):
             got = subprocess.check_output(
                 ours, input=data, env={**os.environ, "OXISHARK_COMPAT": version.name}
             )
-            for i, value in enumerate(counts(ref, got, len(names))):
+            for i, value in enumerate(counts(ref, got, len(names), columns)):
                 totals[i] += value
         observed = seen & known
         coverage = ratio(len(observed.intersection(n.encode() for n in names)), len(observed))
-        out.append(
+        row = (
             f"| {corpus} | {version.name} | {len(files)} | {coverage} |"
             f" {ratio(*totals[:2])} | {ratio(*totals[2:])} |"
+            f" {totals[1] - totals[0]} | {totals[3] - totals[2]} |"
         )
+        out.append((row, field_details(corpus, version.name, names, columns)))
     return out
 
 
@@ -126,9 +156,17 @@ Stage 0, with reassembly and sequence analysis off. Each run uses the matching
   Both comparisons include `frame.number` and all shared fields from `tools/oracle/fields.py`.
   They preserve repeats, escaping and generated values, including response URIs.
 
-| Corpus | tshark | Files | Field coverage | Non-empty cells | Exact rows |
-|---|---|---:|---:|---:|---:|
-{chr(10).join(rows)}
+| Corpus | tshark | Files | Field coverage | Non-empty cells | Exact rows | Cell diffs | Row diffs |
+|---|---|---:|---:|---:|---:|---:|---:|
+{chr(10).join(row for row, _ in rows)}
+
+Expand a run for the selected fields with at least one non-empty tshark value.
+Empty reference columns give no positive example, even when all rows match.
+An oxishark-only value still counts as a mismatch. Fields outside the selection,
+display filters and other output modes are untested here.
+[Private holdout results](private-holdout.md) remain separate and aggregate-only.
+
+{(chr(10) * 2).join(detail for _, detail in rows)}
 
 Known differences and version history (DNS records, names, HTTP URIs and escaping): {links}.
 Synthetic and loopback use tracked captures only. Generated results use the local
@@ -143,7 +181,9 @@ report digest and reruns both tracked sets for the installed release when availa
 
 def check_page():
     current = PAGE.read_text().partition(START)[2].partition(END)[0]
-    saved = [line for line in current.splitlines() if line.startswith("| ")][1:]
+    rows = [line for line in current.splitlines() if line.startswith("| ")][1:]
+    details = re.findall(r"<details>.*?</details>", current, re.S)
+    saved = list(zip(rows, details, strict=False))
     if not saved or section(saved) != START + current + END:
         raise SystemExit("Stale compatibility counts. Run make oracle-metrics.")
     return saved
@@ -151,9 +191,12 @@ def check_page():
 
 def check_live(version):
     saved = check_page()
-    for row in collect({version.name: version}, ["synthetic", "loopback"]):
+    for row, detail in collect({version.name: version}, ["synthetic", "loopback"]):
         print(row)
-        if any(r.split("|")[2].strip() == version.name for r in saved) and row not in saved:
+        if (
+            any(r.split("|")[2].strip() == version.name for r, _ in saved)
+            and (row, detail) not in saved
+        ):
             raise SystemExit("Compatibility counts changed. Run make oracle-metrics.")
 
 
