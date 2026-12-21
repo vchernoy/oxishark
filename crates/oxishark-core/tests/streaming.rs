@@ -539,3 +539,29 @@ fn copy_sections_in_one_byte_reads_preserves_input_ids() {
     assert!(reader.next_copy_interfaces().unwrap().is_none());
     assert!(reader.next_record().unwrap().is_none());
 }
+
+#[test]
+fn short_interface_statistics_stop_before_later_packets() {
+    let section = tiny_section();
+    for (offset, count) in [(48, 0), (section.len(), 1)] {
+        for size in [12u32, 16, 20, 24] {
+            let mut data = section[..offset].to_vec();
+            data.extend(5u32.to_le_bytes());
+            data.extend(size.to_le_bytes());
+            data.extend(vec![0; (size - 12) as usize]);
+            data.extend(size.to_le_bytes());
+            data.extend_from_slice(&section[48..]);
+            let result = whole(&data);
+            assert_eq!(streamed(&data, &[1], true), result);
+            assert_eq!(pushed(&data, 3), result);
+            let (rows, warning) = result.unwrap();
+            if size == 24 {
+                assert_eq!(rows.len(), count + 1);
+                assert_eq!(warning, None);
+            } else {
+                assert_eq!(rows.len(), count);
+                assert!(warning.unwrap().contains("ISB"));
+            }
+        }
+    }
+}

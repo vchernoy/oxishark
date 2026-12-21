@@ -1,0 +1,53 @@
+"""Interface statistics blocks must not become packets or change packet timestamps."""
+
+import struct
+import subprocess
+
+import tshark_table
+from raw_json import CLI, pcapng
+
+
+def check():
+    env = tshark_table.our_env()
+    count = 0
+    for order in ("<", ">"):
+        data = pcapng(order)
+        first = 92  # SHB and two IDBs
+        second = first + struct.unpack_from(order + "I", data, first + 4)[0]
+        fixed = struct.pack(order + "III", 1, 2, 3)
+        received = struct.pack(order + "HHQ", 4, 8, 120) + bytes(4)
+        for offset in (first, second, len(data)):
+            for body in (b"", fixed[:4], fixed[:8], fixed, fixed + received):
+                size = len(body) + 12
+                block = struct.pack(order + "II", 5, size) + body + struct.pack(order + "I", size)
+                sample = data[:offset] + block + data[offset:]
+                args = [
+                    "-nr-",
+                    "-Tfields",
+                    "-eframe.number",
+                    "-eframe.interface_id",
+                    "-eframe.time_epoch",
+                    "-eframe.time_delta",
+                ]
+                if len(body) > 12:
+                    args.extend(["-Y", "frame.number == 2"])
+                ref, got = [
+                    subprocess.run(
+                        [exe, *args], input=sample, env=env, capture_output=True, check=False
+                    )
+                    for exe in ("tshark", CLI)
+                ]
+                if ref.stdout != got.stdout or ref.returncode != got.returncode:
+                    raise SystemExit(
+                        f"ISB {order} {offset} {size}: {ref.returncode} vs {got.returncode}"
+                    )
+                if len(body) < 12 and not (
+                    ref.returncode and b"ISB" in ref.stderr and b"ISB" in got.stderr
+                ):
+                    raise SystemExit("missing ISB diagnostic")
+                count += 1
+    print(f"ISB: {count} selections on {env['OXISHARK_COMPAT']}")
+
+
+if __name__ == "__main__":
+    check()

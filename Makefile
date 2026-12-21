@@ -126,6 +126,7 @@ oracle:
 	python3 tools/oracle/pdml.py
 	python3 tools/oracle/raw_json.py
 	python3 tools/oracle/record_fields.py
+	python3 tools/oracle/isb.py
 	python3 tools/oracle/packet_fcs.py
 	python3 tools/oracle/time_fields.py
 	python3 tools/oracle/dns_flags.py
