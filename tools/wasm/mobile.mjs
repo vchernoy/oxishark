@@ -66,10 +66,25 @@ export async function checkMobile(browser, base) {
     await page.setInputFiles("#file", { name: "capture-" + "x".repeat(90) + ".pcap", mimeType: "application/octet-stream", buffer: readFileSync(file) });
     await checkRows(page, expected);
     assert.equal(await page.locator("#rows .ICMP").count(), 2);
-    // The legend chips are tap targets of at least 44x44 px that wrap instead of overflowing (#231).
-    const chips = await page.locator("#legend .chip").evaluateAll(bs => bs.map(b => { const r = b.getBoundingClientRect(); return [b.dataset.chip, r.width, r.height]; }));
+    // The legend swatches stay small; the tap target is an invisible hit area of at least 44 px wide and 32 px
+    // high around each one (rows of chips touch each other), and chips wrap instead of overflowing (#231, #325).
+    const chips = await page.locator("#legend .chip").evaluateAll(bs => bs.map(b => {
+      const r = b.getBoundingClientRect();
+      const hit = getComputedStyle(b, "::after");
+      const [w, h] = [parseFloat(hit.width), parseFloat(hit.height)];
+      // Probe the corners of the hit area: the point must resolve to this very chip.
+      const probes = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([dx, dy]) => {
+        const x = r.left + r.width / 2 + dx * (w / 2 - 1), y = r.top + r.height / 2 + dy * (h / 2 - 1);
+        return document.elementFromPoint(x, y)?.closest(".chip") === b;
+      });
+      return { name: b.dataset.chip, w, h, visualHeight: r.height, probes };
+    }));
     assert.equal(chips.length, 7);
-    for (const [name, w, h] of chips) assert.ok(w >= 44 && h >= 44, `chip ${name} is ${w}x${h}`);
+    for (const c of chips) {
+      assert.ok(c.w >= 44 && c.h >= 32, `chip ${c.name} hit area is ${c.w}x${c.h}`);
+      assert.ok(c.visualHeight <= 24, `chip ${c.name} swatch is ${c.visualHeight}px high`);
+      assert.deepEqual(c.probes, [true, true, true, true], `chip ${c.name}: the corners of its hit area do not reach it`);
+    }
     await fits(page, "legend");
     await page.tap('#legend [data-chip="ICMP"]');
     await page.waitForFunction(() => /done:/.test(document.getElementById("progress").textContent) && document.getElementById("range").textContent.endsWith(" of 2"));
