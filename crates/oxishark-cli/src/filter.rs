@@ -17,7 +17,7 @@ pub(crate) fn compile(o: &Options) -> Result<Option<Filter>, ExitCode> {
     let Some(src) = o.display_filter.as_deref() else {
         return Ok(None);
     };
-    match Filter::parse_as(src, crate::compat()) {
+    match Filter::parse_with_times(src, crate::compat()) {
         Ok(f) => Ok(Some(f)),
         Err(e) => {
             if e.kind == ErrorKind::Unsupported {

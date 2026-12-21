@@ -38,7 +38,7 @@ _oxishark() {
         -e) mapfile -t COMPREPLY < <(oxishark --list-output-fields "$cur"); return ;;
         -Y)
             prefix=${cur%"${cur##*[!a-zA-Z0-9_.]}"}
-            while IFS= read -r name; do COMPREPLY+=("$prefix$name"); done < <(oxishark --list-fields "${cur#"$prefix"}")
+            while IFS= read -r name; do COMPREPLY+=("$prefix$name"); done < <(oxishark --list-fields --cli "${cur#"$prefix"}")
             return ;;
         -F) choices='pcapng pcap nsecpcap snoop' ;;
         -u) choices='s hms' ;;

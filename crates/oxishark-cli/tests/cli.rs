@@ -421,6 +421,10 @@ fn shell_completion() {
     let mut web = Vec::new();
     oxishark_filter::registry::completions(|name, _, _| web.push(name));
     assert_eq!(names.lines().collect::<Vec<_>>(), web);
+    let (_, cli, _) = run(&["--list-fields", "--cli"], &[]);
+    let mut expected = web.clone();
+    expected.extend(oxishark_filter::registry::CAPTURE_TIMES);
+    assert_eq!(cli.lines().collect::<Vec<_>>(), expected);
     for name in web {
         assert!(oxishark_filter::Filter::parse(name).is_ok(), "{name}");
     }
@@ -470,6 +474,8 @@ fn load_completion_scripts() {
             _oxishark && [[ ${#COMPREPLY[@]} == 0 ]] || exit 1
             COMP_WORDS=(oxishark -G fields,frame.nu); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[*]} == fields,frame.number ]] || exit 1
+            COMP_WORDS=(oxishark -Y frame.time_delta_d); COMP_CWORD=2
+            _oxishark && [[ ${COMPREPLY[*]} == frame.time_delta_displayed ]] || exit 1
             COMP_WORDS=(oxishark -u h); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[*]} == hms ]] || exit 1
             COMP_WORDS=(oxishark summ); COMP_CWORD=1

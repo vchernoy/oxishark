@@ -16,7 +16,7 @@ _oxishark() {
         -e) names=(${(f)"$(oxishark --list-output-fields)"}); compadd -a names ;;
         -Y)
             compset -P '*[^a-zA-Z0-9_.]'
-            names=(${(f)"$(oxishark --list-fields)"})
+            names=(${(f)"$(oxishark --list-fields --cli)"})
             compadd -a names ;;
         -F) compadd pcapng pcap nsecpcap snoop ;;
         -u) compadd s hms ;;

@@ -1300,6 +1300,13 @@ epoch zero for later subtraction, including as the initial reference
 if it comes first. Later releases start relative time at the first
 timed frame and treat a missing previous time like the first delta.
 
+On the six timed frames of the classic sample, filtering by
+`frame.number == 1 || frame.time_delta_displayed > 0` displays frames
+1 and 2. Frame 5 at 5 seconds is still compared with frame 2 at
+5.5 seconds even though frame 4 was at 2.9 seconds. Filtering only
+by `frame.time_delta_displayed == 0` displays frame 1 through 4.4 and
+no frames on 4.6.10.
+
 ## Hexadecimal frame dumps (#59, #61)
 
 For `-x`, 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 agree on 16 bytes
