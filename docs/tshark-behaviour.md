@@ -1330,3 +1330,15 @@ On 4.6.10 the ports are 123 and 41978. The payload begins with 47 hex
 and the flags are `0x47`. The eight single-segment controls in the script
 cover port 123 in both directions, with lower ports 53 and 80 as controls.
 No TCP reassembly is required.
+
+### Stopping a pipe (#315)
+
+On Linux with TShark 4.6.10, pipe the bytes of
+`corpus/synthetic/tcp_http.pcap` into
+`tshark -r - -n -l -Tfields -eframe.number -z conv,tcp`. Leave the
+writer open and send SIGINT, SIGTERM or SIGHUP after reading row 5.
+The child was still running after 400 ms for each signal. Closing the
+writer then yielded the 632-byte conversation table and exit status 0.
+In a separate SIGINT run the child was still waiting after five seconds.
+The OxiShark test requires a prompt stop even if the writer stays idle,
+as requested in #315. It compares the complete output to ordinary EOF.
