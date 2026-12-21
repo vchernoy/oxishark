@@ -207,10 +207,13 @@ one row with up to twenty burst buckets per distinct IPv4 address.
   `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of
   `gen_random` this affects a handful of cells.
 - Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, and `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above) so far (`io,phs`, `expert`, `follow` and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
-- Unfiltered `-z conv,udp` and `-z endpoints,udp` (alone or with unfiltered IPv4
+- `-z conv,udp` and `-z endpoints,udp` (alone or with unfiltered IPv4
   tables) count a fragmented datagram on the frame that completes it. Use
   `-o ip.defragment:FALSE` to retain the first-fragment view. Explicit TRUE
-  is limited to those statistics. Other output, filters and mixed modes still
+  is limited to those statistics, including UDP tables filtered on frame,
+  IPv4 or UDP headers (`-z 'conv,udp,udp.port == 6000'`). The supported
+  subset uses symbolic comparisons and Boolean operators. Application
+  filters, other output and mixed modes still
   see individual fragments. The tracker keeps no payload and stops with a
   diagnostic at more than 4096 pending datagrams. Overlapping conflicting
   content and reuse of an ID before completion are outside this model.

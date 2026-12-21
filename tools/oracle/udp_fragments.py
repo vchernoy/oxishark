@@ -52,6 +52,15 @@ def check():
                 args.extend(["-o", f"ip.defragment:{pref}"])
             for table in ("conv,udp", "endpoints,udp", "conv,ip", "endpoints,ip"):
                 args.extend(["-z", table])
+            for table in (
+                "conv,udp,udp.srcport == 5000",
+                "endpoints,udp,udp.port == 6000 && frame.number == 4",
+                "conv,udp,udp.length == 3008 && udp.checksum == 0x4f16",
+                "endpoints,udp,frame.number == 1",
+                "conv,udp,udp && ip",
+                "conv,udp,udp.dstport == 5000",
+            ):
+                args.extend(["-z", table])
             expected = subprocess.check_output(["tshark", *args], input=data)
             actual = subprocess.check_output([CLI, *args], input=data, env=env)
             if actual != expected:
