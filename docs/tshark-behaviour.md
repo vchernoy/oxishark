@@ -662,6 +662,12 @@ On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-G defaultprefs` reports
 `-o tcp.analyze_sequence_numbers:tRuE` and a leading space before TRUE
 enable analysis. Empty values, 1, yes and TRUE with a trailing space disable
 it. Omitting the colon exits 1 with `Invalid -o flag "tcp.analyze_sequence_numbers"`.
+With `-G currentprefs -o tcp.analyze_sequence_numbers:FALSE`, 4.6.10 prints
+`tcp.analyze_sequence_numbers: FALSE`. Putting the override first gives the
+same result. A second override of TRUE restores the commented default line.
+In 4.0.17, 4.2.2, 4.2.6 and 4.4.19 the report keeps the commented default,
+and putting `-o` first or using `-Gcurrentprefs` exits 1 with
+`-G only valid as first option`. The default report ignores changed values.
 See `tools/oracle/preferences.py`. Unknown names are a separate gap in #60.
 
 

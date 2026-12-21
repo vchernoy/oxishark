@@ -1,7 +1,7 @@
 //! Reference metadata observed with the tshark binaries (see docs/tshark-behaviour.md).
 //! fields.txt, values.txt, decodes.txt and ftypes.txt use pipes to preserve empty trailing columns. Each row begins
 //! with its release families or "*" for all releases.
-use oxishark_core::{Compat, table};
+use oxishark_core::{Compat, Prefs, table};
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -65,23 +65,78 @@ fn protocols(out: &mut impl Write, version: &str) -> io::Result<()> {
     Ok(())
 }
 
+fn print_preferences(out: &mut impl Write, prefs: &Prefs) -> io::Result<()> {
+    let defaults = crate::args::preferences(&Prefs::default());
+    for ((name, enabled), (_, default)) in crate::args::preferences(prefs).into_iter().zip(defaults)
+    {
+        let prefix = if enabled == default { "#" } else { "" };
+        let value = if enabled { "TRUE" } else { "FALSE" };
+        writeln!(out, "{prefix}{name}: {value}")?;
+    }
+    Ok(())
+}
+
+/// Recognize only the report and preference flags. Leave capture invocations
+/// and unrelated reports to their usual parsers.
+fn preference_report(args: &[String], version: &str) -> Option<ExitCode> {
+    let mut report = None;
+    let mut overrides = Vec::new();
+    let mut it = args.iter().map(String::as_str);
+    while let Some(flag) = it.next() {
+        if let Some(rest) = flag.strip_prefix("-G") {
+            let name = if rest.is_empty() { it.next()? } else { rest };
+            if !matches!(name, "defaultprefs" | "currentprefs") || report.is_some() {
+                return None;
+            }
+            if version != "4.6" && (flag != "-G" || !overrides.is_empty()) {
+                eprintln!("oxishark: -G only valid as first option");
+                return Some(ExitCode::from(1));
+            }
+            report = Some(name);
+            if version != "4.6" {
+                // Earlier releases print the report before reading trailing options.
+                break;
+            }
+        } else if let Some(rest) = flag.strip_prefix("-o") {
+            overrides.push(if rest.is_empty() { it.next()? } else { rest });
+        } else {
+            return None;
+        }
+    }
+    let name = report?;
+    let mut prefs = Prefs::default();
+    for value in overrides {
+        if let Err(err) = crate::args::apply_pref(&mut prefs, value) {
+            eprintln!("oxishark: {}", err.message);
+            return Some(ExitCode::from(err.code));
+        }
+    }
+    if name == "defaultprefs" {
+        prefs = Prefs::default();
+    }
+    let mut out = io::stdout().lock();
+    Some(finish(print_preferences(&mut out, &prefs), &mut out))
+}
+
+fn finish(result: io::Result<()>, out: &mut impl Write) -> ExitCode {
+    match super::sink(result.and_then(|()| out.flush())) {
+        super::Sink::Failed(code) => code,
+        _ => ExitCode::SUCCESS,
+    }
+}
+
 pub(crate) fn handle(args: &[String], compat: Compat) -> Option<ExitCode> {
+    let version = family(compat);
+    if let Some(code) = preference_report(args, version) {
+        return Some(code);
+    }
     let name = match args {
         [flag, value] if flag == "-G" => value.as_str(),
         [flag] => flag.strip_prefix("-G")?,
         _ => return None,
     };
-    let version = family(compat);
     let mut out = io::stdout().lock();
     let result = match name {
-        "defaultprefs" => {
-            crate::args::preference_defaults()
-                .into_iter()
-                .try_for_each(|(name, enabled)| {
-                    let value = if enabled { "TRUE" } else { "FALSE" };
-                    writeln!(out, "#{name}: {value}")
-                })
-        }
         "fields" => versioned(&mut out, version, include_str!("fields.txt")),
         "values" => versioned(&mut out, version, include_str!("values.txt")),
         "ftypes" => versioned(&mut out, version, include_str!("ftypes.txt")),
@@ -90,8 +145,5 @@ pub(crate) fn handle(args: &[String], compat: Compat) -> Option<ExitCode> {
         "protocols" => protocols(&mut out, version),
         _ => return None,
     };
-    Some(match super::sink(result.and_then(|()| out.flush())) {
-        super::Sink::Failed(code) => code,
-        _ => ExitCode::SUCCESS,
-    })
+    Some(finish(result, &mut out))
 }

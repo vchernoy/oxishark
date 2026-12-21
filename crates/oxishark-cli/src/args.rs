@@ -283,8 +283,7 @@ fn parse_e(opts: &mut Options, s: &str) -> Result<(), CliError> {
 const OFF_PREFS: &[&str] = &["ip.defragment"];
 
 /// The switches that are supported without a restriction on output mode.
-pub(crate) fn preference_defaults() -> [(&'static str, bool); 3] {
-    let p = Prefs::default();
+pub(crate) fn preferences(p: &Prefs) -> [(&'static str, bool); 3] {
     [
         ("tcp.desegment_tcp_streams", p.desegment),
         ("tcp.analyze_sequence_numbers", p.analyze),
@@ -297,7 +296,9 @@ pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<(), CliError> {
     let unknown = || {
         unsupported(format!(
             "-o {arg}: only {} (TRUE or FALSE) and {} (FALSE) are supported yet",
-            preference_defaults().map(|(name, _)| name).join(", "),
+            preferences(&Prefs::default())
+                .map(|(name, _)| name)
+                .join(", "),
             OFF_PREFS.join(", ")
         ))
     };
