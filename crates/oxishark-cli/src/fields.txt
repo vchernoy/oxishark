@@ -149,6 +149,11 @@
 *|F|Header revision|radiotap.version|FT_UINT8|radiotap|BASE_DEC|0x0|Version of radiotap header format
 *|F|Header length|radiotap.length|FT_UINT16|radiotap|BASE_DEC|0x0|Length of header including version, pad, length and data fields
 *|F|Flags|radiotap.flags|FT_UINT8|radiotap|BASE_HEX|0x0|
+*|P|Stream Control Transmission Protocol|sctp
+*|F|Source port|sctp.srcport|FT_UINT16|sctp|BASE_PT_SCTP|0x0|
+*|F|Destination port|sctp.dstport|FT_UINT16|sctp|BASE_PT_SCTP|0x0|
+*|F|Port|sctp.port|FT_UINT16|sctp|BASE_PT_SCTP|0x0|
+*|F|Verification tag|sctp.verification_tag|FT_UINT32|sctp|BASE_HEX|0x0|
 *|P|Linux cooked-mode capture|sll
 *|F|Packet type|sll.pkttype|FT_UINT16|sll|BASE_DEC|0x0|
 *|F|Link-layer address type|sll.hatype|FT_UINT16|sll|BASE_DEC|0x0|

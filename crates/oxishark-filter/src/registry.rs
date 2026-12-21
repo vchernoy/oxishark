@@ -220,7 +220,7 @@ fn direct(ty: FieldType, name: &str, fields: &Fields) -> Vec<Value> {
 pub const PROTOCOLS: &[&str] = &[
     "frame", "eth", "sll", "null", "ppp", "radiotap", "wlan", "arp", "ip", "ipv6", "icmp",
     "icmpv6", "tcp", "udp", "dns", "mdns", "llmnr", "http", "ssdp", "ah", "esp", "ntp", "igmp",
-    "vrrp",
+    "vrrp", "sctp",
 ];
 
 /// Which protocol name tshark gives a frame carrying `dns.*` fields: UDP port 53 is `dns`, 5353
@@ -545,6 +545,26 @@ static FIELDS: &[FieldDef] = &[
         name: "ntp.precision",
         ty: FieldType::Int8,
         source: Source::Direct("ntp.precision"),
+    },
+    FieldDef {
+        name: "sctp.srcport",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("sctp.srcport"),
+    },
+    FieldDef {
+        name: "sctp.dstport",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("sctp.dstport"),
+    },
+    FieldDef {
+        name: "sctp.port",
+        ty: FieldType::Uint(16),
+        source: Source::Union(&["sctp.srcport", "sctp.dstport"]),
+    },
+    FieldDef {
+        name: "sctp.verification_tag",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("sctp.verification_tag"),
     },
     FieldDef {
         name: "vrrp.typever",

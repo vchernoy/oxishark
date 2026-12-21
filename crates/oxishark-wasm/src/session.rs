@@ -1318,6 +1318,39 @@ mod tests {
     }
 
     #[test]
+    fn sctp_common_header_survives_indexing() {
+        let mut data = capture();
+        let header = [0x11, 0xd7, 0x26, 0x94, 0x12, 0x34, 0x56, 0x78, 0, 0, 0, 0];
+        for size in [0u32, 4, 8, 11, 12] {
+            data.extend([0; 8]);
+            data.extend((34 + size).to_le_bytes());
+            data.extend(46u32.to_le_bytes());
+            data.extend([0; 12]);
+            data.extend([8, 0, 0x45, 0, 0, 32, 0, 0, 0, 0, 64, 132]);
+            data.extend([0; 10]);
+            data.extend(header.into_iter().take(size as usize));
+        }
+        let mut session = Session::from_bytes(&data).unwrap();
+        for indexed in [true, false] {
+            session.use_summary = indexed;
+            for expr in [
+                "sctp",
+                "sctp.port == 4567",
+                "sctp.port == 9876",
+                "sctp.srcport == 4567 && sctp.dstport == 9876",
+                "sctp.verification_tag == 0x12345678",
+            ] {
+                assert_eq!(session.apply_filter(expr), r#"{"ok":true}"#);
+                assert_eq!(
+                    session.scan_range(0, 7),
+                    vec![6],
+                    "{expr}, summary={indexed}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn vrrp_prefix_and_fields_survive_indexing() {
         let mut data = capture();
         for size in 0u32..=4 {

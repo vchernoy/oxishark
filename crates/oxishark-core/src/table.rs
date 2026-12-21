@@ -151,6 +151,9 @@ pub const COLUMNS: &[&str] = &[
     "vrrp.virt_rtr_id",
     "vrrp.prio",
     "vrrp.addr_count",
+    "sctp.srcport",
+    "sctp.dstport",
+    "sctp.verification_tag",
 ];
 
 /// Endpoint selectors available to -e in addition to the fixed TSV schema.
@@ -159,6 +162,7 @@ pub const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("ip.addr", "ip.src", "ip.dst"),
     ("ipv6.addr", "ipv6.src", "ipv6.dst"),
     ("tcp.port", "tcp.srcport", "tcp.dstport"),
+    ("sctp.port", "sctp.srcport", "sctp.dstport"),
     ("udp.port", "udp.srcport", "udp.dstport"),
     // With resolution disabled, the host fields present numeric addresses.
     ("eth.dst_resolved", "eth.dst", "eth.dst"),
