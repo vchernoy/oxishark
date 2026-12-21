@@ -338,6 +338,7 @@ pub enum UdpProtocol {
 pub struct UdpPorts {
     first: Option<(std::ops::RangeInclusive<u16>, UdpProtocol)>,
     disable_vxlan: bool,
+    disable_ntp: bool,
     extra: Option<std::sync::Arc<Vec<Option<UdpProtocol>>>>,
 }
 
@@ -383,6 +384,30 @@ impl UdpPorts {
         self.disable_vxlan = !enabled;
     }
 
+    /// Enable or disable NTP for port dispatch and explicit UDP bindings.
+    pub fn set_ntp(&mut self, enabled: bool) {
+        self.disable_ntp = !enabled;
+    }
+
+    fn disabled(&self, protocol: UdpProtocol) -> bool {
+        match protocol {
+            UdpProtocol::Vxlan => self.disable_vxlan,
+            UdpProtocol::Ntp => self.disable_ntp,
+            _ => false,
+        }
+    }
+
+    fn skip_port(&self, port: u16) -> bool {
+        if let Some(protocol) = self.lookup(port) {
+            return self.disabled(protocol);
+        }
+        match port {
+            123 => self.disable_ntp,
+            4789 | 8472 => self.disable_vxlan,
+            _ => false,
+        }
+    }
+
     /// Whether SSDP conversation tracking may be needed. Check once at startup.
     #[must_use]
     pub fn has_ssdp(&self) -> bool {
@@ -397,7 +422,7 @@ impl UdpPorts {
         [a.min(b), a.max(b)]
             .into_iter()
             .filter_map(|port| self.lookup(port))
-            .find(|p| !self.disable_vxlan || *p != UdpProtocol::Vxlan)
+            .find(|p| !self.disabled(*p))
     }
 
     fn lookup(&self, port: u16) -> Option<UdpProtocol> {
@@ -2629,11 +2654,10 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
     for (port, is_dst) in order {
         // A disabled override still replaces the original registration.
         // Try the opposite port, then the ordinary payload heuristics.
-        if f.10.as_ref().is_some_and(|binding| {
-            binding.ports.disable_vxlan
-                && (matches!(port, 4789 | 8472)
-                    || binding.ports.lookup(port) == Some(UdpProtocol::Vxlan))
-        }) {
+        if f.10
+            .as_ref()
+            .is_some_and(|binding| binding.ports.skip_port(port))
+        {
             continue;
         }
         match port {
@@ -2686,13 +2710,16 @@ fn dns_udp(payload: &[u8], name: &'static str, mdns: bool, f: &mut Fields) {
 
 /// The protocol the first port of a segment that has one selects, if a port selects any: a port
 /// that another dissector owns without a known name ends the search.
-fn tcp_name(src: u16, dst: u16, compat: Compat) -> Option<&'static str> {
+fn tcp_name(src: u16, dst: u16, compat: Compat, ntp: bool) -> Option<&'static str> {
     let order = if src < dst {
         [(src, false), (dst, true)]
     } else {
         [(dst, true), (src, false)]
     };
     for (port, is_dst) in order {
+        if port == 123 && !ntp {
+            continue;
+        }
         if let Some(name) = crate::protoports::name(crate::protoports::TCP, port, is_dst, compat) {
             return Some(name);
         }
@@ -3013,7 +3040,11 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         let cut = reported
             .and_then(|r| r.checked_sub(hl))
             .is_some_and(|r| r > payload.len());
-        let owner = crate::http::tcp_owner(src, dst, payload, f.compat());
+        let ntp = !f
+            .10
+            .as_ref()
+            .is_some_and(|binding| binding.ports.disable_ntp);
+        let owner = crate::http::segment_owner(src, dst, payload, f.compat(), ntp);
         let candidate = owner == crate::http::Owner::Http;
         let hart = crate::http::hart_reached(src, dst, f.compat());
         if let Some(sg) = f.2.as_deref_mut() {
@@ -3057,7 +3088,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
             match owner {
                 crate::http::Owner::Http2 => f.proto("http2"),
                 crate::http::Owner::Alljoyn => f.proto("ardp"),
-                _ => match tcp_name(src, dst, f.compat()) {
+                _ => match tcp_name(src, dst, f.compat(), ntp) {
                     Some(name) => {
                         f.proto(name);
                         // Observed: the SSH dissector wants more than four bytes.

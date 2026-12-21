@@ -1277,6 +1277,14 @@ port. If both switches are given, 4.0 disables VXLAN and later versions
 enable it in either order. Reproduce with `switches` in
 `tools/oracle/decode_as.py`.
 
+With `--disable-protocol ntp`, UDP port 123 no longer supplies
+`ntp.flags`. A datagram from 123 to 5353 can then reach mDNS.
+A disabled binding such as `-d udp.port==60001,ntp` does not force
+NTP. Conversely, `-d udp.port==123,dns` still selects DNS.
+The same switch hides the NTP fields on individual TCP segments
+to and from port 123. See `ntp_switches` in `tools/oracle/decode_as.py`
+for IPv4, IPv6, mixed switches and both orders of the two NTP options.
+
 ### UDP Decode As (#48)
 
 With `-d udp.port==60000,vxlan`, an eight-byte VXLAN header followed by an

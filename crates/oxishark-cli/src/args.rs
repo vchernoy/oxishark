@@ -755,23 +755,46 @@ fn long_option<'a>(
     }
 }
 
-fn vxlan_switch<'a>(
-    a: &'a str,
-    it: &mut impl Iterator<Item = &'a String>,
-) -> Result<Option<bool>, CliError> {
-    let (option, inline) = a.split_once('=').map_or((a, None), |(k, v)| (k, Some(v)));
-    if matches!(option, "--enable-protocol" | "--disable-protocol") {
+#[derive(Default)]
+struct Switches {
+    ntp_set: bool,
+    vxlan_set: bool,
+}
+
+impl Switches {
+    fn apply<'a>(
+        &mut self,
+        a: &'a str,
+        it: &mut impl Iterator<Item = &'a String>,
+        compat: Compat,
+        opts: &mut Options,
+    ) -> Result<bool, CliError> {
+        use oxishark_core::dissect::UdpPorts;
+        let (option, inline) = a.split_once('=').map_or((a, None), |(k, v)| (k, Some(v)));
+        let enabled = match option {
+            "--enable-protocol" => true,
+            "--disable-protocol" => false,
+            _ => return Ok(false),
+        };
         let protocol = inline
             .or_else(|| it.next().map(String::as_str))
             .ok_or_else(|| bad(format!("missing {option} value")))?;
-        if protocol != "vxlan" {
-            return Err(unsupported(format!(
-                "{option} currently supports only vxlan"
-            )));
+        let (seen, set): (_, fn(&mut UdpPorts, bool)) = match protocol {
+            "vxlan" => (&mut self.vxlan_set, UdpPorts::set_vxlan),
+            "ntp" => (&mut self.ntp_set, UdpPorts::set_ntp),
+            _ => {
+                return Err(unsupported(format!(
+                    "{option} currently supports only vxlan or ntp"
+                )));
+            }
+        };
+        // Disabling wins on 4.0, enabling on later releases, per protocol.
+        if !*seen || enabled != matches!(compat, Compat::V40) {
+            *seen = true;
+            set(opts.udp_ports.get_or_insert_default(), enabled);
         }
-        return Ok(Some(option == "--enable-protocol"));
+        Ok(true)
     }
-    Ok(None)
 }
 
 /// Parses everything after the program name.
@@ -786,7 +809,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
     let mut layers = Vec::new();
     let mut verbose = false;
     let mut temp_set = false;
-    let mut vxlan_set = false;
+    let mut switches = Switches::default();
     let mut it = args.iter();
     while let Some(a) = it.next().map(String::as_str) {
         if a == "--" {
@@ -797,12 +820,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             }
             break;
         }
-        if let Some(enabled) = vxlan_switch(a, &mut it)? {
-            // With both switches, disabling wins on 4.0, enabling on later releases.
-            if !vxlan_set || enabled != matches!(compat, Compat::V40) {
-                vxlan_set = true;
-                opts.udp_ports.get_or_insert_default().set_vxlan(enabled);
-            }
+        if switches.apply(a, &mut it, compat, &mut opts)? {
             continue;
         }
         if let Some(long) = a.strip_prefix("--") {
@@ -1245,7 +1263,7 @@ mod tests {
     }
 
     #[test]
-    fn vxlan_controls_require_a_supported_protocol() {
+    fn protocol_controls_require_a_supported_protocol() {
         for option in ["--disable-protocol", "--enable-protocol"] {
             for arg in ["", "dns", "vxlan,dns"] {
                 assert!(p(&["-rx", "-Tfields", "-eeth.src", option, arg]).is_err());
