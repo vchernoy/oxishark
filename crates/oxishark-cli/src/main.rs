@@ -23,6 +23,7 @@ mod raw;
 mod reports;
 mod save;
 mod summary;
+mod text;
 mod time_fields;
 mod two_pass;
 
@@ -36,6 +37,7 @@ const USAGE: &str = "usage: oxishark -r <file|-> [-X read_format:<reader>] [--te
        [--disable-heuristic dns_udp] [--enable-heuristic dns_udp]\n\
        oxishark -G help|fields|protocols|ftypes|defaultprefs|currentprefs\n\
        oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|snoop] [-g] [--compress gzip|lz4|none] -w <new-file|-> [ -P -T fields -e <field> ]\n\
+       oxishark -nr <capture> -T text|tabs [-Y <filter>] [-P -x]   (UDP data and simple DNS queries)\n\
        oxishark -r <capture> -T jsonraw -j frame [-Y <filter>]\n\
        oxishark -r <file|-> [-Y <filter>] -x [--color] [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|a|ad|adoy|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
        oxishark -G dissector-tables|dissectors|decodes|heuristic-decodes|values\n\
@@ -866,6 +868,7 @@ fn stream(
             reports::service_names()
         }
     });
+    let summary = matches!(format, Some("tabs" | "text")) && (o.hex.is_none() || o.print_packets);
     let mut history = json::History::default();
     let mut dissection = Dissection::new(o, display_filter, &tables, capture.is_some(), &selectors);
     let track_udp = o.udp_fragments();
@@ -918,7 +921,7 @@ fn stream(
                 if let Some(times) = &mut times {
                     times.observe(&fr, info.precision.is_some(), o.two_pass);
                 }
-                if o.hex_time {
+                if o.hex_time || summary {
                     let precision = info
                         .precision
                         .map(|digits| o.time_precision.unwrap_or(digits));
@@ -1006,7 +1009,19 @@ fn stream(
                     }
                     let o = resolved.as_ref().unwrap_or(o);
                     row.clear();
-                    if let Some(mode) = o.hex {
+                    if summary {
+                        let stamp = clock.summary_time();
+                        if text::packet(&mut row, &fr, &dissected, &stamp, format == Some("tabs"))
+                            .is_none()
+                        {
+                            eprintln!("oxishark: unsupported text summary for frame {}", fr.number);
+                            return ExitCode::from(2);
+                        }
+                        if let Some(mode) = o.hex {
+                            row.push(b'\n');
+                            clock.packet(&mut row, fr.data, mode, o);
+                        }
+                    } else if let Some(mode) = o.hex {
                         clock.packet(&mut row, fr.data, mode, o);
                     } else if format == Some("pdml") {
                         pdml::packet(&mut row, &fr, &dissected, o, &selectors);

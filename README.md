@@ -186,6 +186,19 @@ compressed block or end marker in an independent single-block frame,
 even when no packets were recovered. Capture writes retain strict checks.
 The browser handles gzip, Zstandard and standard LZ4 frames locally, including in the standalone HTML.
 
+### UDP packet summaries
+
+`oxishark -nr docs/samples/dns_basic.pcap -T text` prints one line
+per packet. Use `-T tabs` for tab separators or add `-P -x` for a
+summary followed by the packet bytes. A display filter such as
+`-Y ipv6` keeps the original packet numbers and relative times.
+
+This subset covers complete Ethernet IPv4 or IPv6 packets with plain
+UDP data or a single standard DNS A or AAAA question. Use numeric
+addresses, ordinary IP headers and the default relative timestamps.
+Other selected packets stop the command with status 2 and a frame
+number. Earlier rows may already have been printed.
+
 ### Hex dumps
 
 `oxishark -r input.pcap -Y dns -x` prints the captured bytes and ASCII
