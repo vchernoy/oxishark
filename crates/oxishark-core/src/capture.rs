@@ -961,10 +961,23 @@ pub struct RecordInfo<'a> {
 
 impl RecordInfo<'_> {
     /// Numeric pcapng packet option columns.
-    pub const PACKET_COLUMNS: [&str; 3] = [
+    pub const PACKET_COLUMNS: [&str; 16] = [
         "frame.interface_queue",
         "frame.packet_id",
         "frame.drop_count",
+        "frame.packet_flags",
+        "frame.packet_flags_direction",
+        "frame.packet_flags_reception_type",
+        "frame.packet_flags_fcs_length",
+        "frame.packet_flags_reserved",
+        "frame.packet_flags_crc_error",
+        "frame.packet_flags_packet_too_error",
+        "frame.packet_flags_packet_too_short_error",
+        "frame.packet_flags_wrong_inter_frame_gap_error",
+        "frame.packet_flags_unaligned_frame_error",
+        "frame.packet_flags_start_frame_delimiter_error",
+        "frame.packet_flags_preamble_error",
+        "frame.packet_flags_symbol_error",
     ];
 
     /// Read only the first option of each kind. Unknown options do not
@@ -973,10 +986,12 @@ impl RecordInfo<'_> {
         let r = Rd {
             le: self.comments.le,
         };
+        let mut flags = None;
         let mut values = [None; 3];
         let [queue, id, drops] = &mut values;
         for (code, value) in self.comments.entries() {
             match (code, value.len()) {
+                (2, 4) if flags.is_none() => flags = r.u32(value, 0),
                 (6, 4) if queue.is_none() => *queue = r.u32(value, 0).map(u64::from),
                 (4 | 5, 8) => {
                     let target = if code == 4 { &mut *drops } else { &mut *id };
@@ -994,7 +1009,37 @@ impl RecordInfo<'_> {
         if drops.is_none() {
             *drops = self.comments.header_drops.map(u64::from);
         }
-        for (name, value) in Self::PACKET_COLUMNS.into_iter().zip(values) {
+        let [
+            queue,
+            id,
+            drops,
+            raw,
+            direction,
+            reception,
+            fcs,
+            reserved,
+            errors @ ..,
+        ] = Self::PACKET_COLUMNS;
+        if let Some(bits) = flags {
+            fields.0.push((raw, format!("0x{bits:08x}")));
+            fields.0.push((direction, format!("0x{:08x}", bits & 3)));
+            fields.0.push((reception, ((bits >> 2) & 7).to_string()));
+            fields.0.push((fcs, ((bits >> 5) & 15).to_string()));
+            fields.0.push((reserved, ((bits >> 9) & 127).to_string()));
+            // Each error occupies one bit of the most significant octet.
+            let numeric = matches!(fields.compat(), crate::Compat::V40);
+            for (shift, name) in (24..32).zip(errors) {
+                let set = bits & (1 << shift) != 0;
+                let text = match (numeric, set) {
+                    (true, true) => "1",
+                    (true, false) => "0",
+                    (false, true) => "True",
+                    (false, false) => "False",
+                };
+                fields.0.push((name, text.to_owned()));
+            }
+        }
+        for (name, value) in [queue, id, drops].into_iter().zip(values) {
             if let Some(value) = value {
                 fields.0.push((name, value.to_string()));
             }

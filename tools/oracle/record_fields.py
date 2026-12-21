@@ -11,6 +11,37 @@ from ntp import packet
 from raw_json import CLI, ROOT, pcapng
 
 
+def flag_columns():
+    names = [
+        "-eframe.packet_flags",
+        "-eframe.packet_flags_direction",
+        "-eframe.packet_flags_reception_type",
+        "-eframe.packet_flags_fcs_length",
+        "-eframe.packet_flags_reserved",
+        "-eframe.packet_flags_crc_error",
+        "-eframe.packet_flags_packet_too_error",
+        "-eframe.packet_flags_packet_too_short_error",
+        "-eframe.packet_flags_wrong_inter_frame_gap_error",
+        "-eframe.packet_flags_unaligned_frame_error",
+        "-eframe.packet_flags_start_frame_delimiter_error",
+        "-eframe.packet_flags_preamble_error",
+        "-eframe.packet_flags_symbol_error",
+    ]
+    for order in ("<", ">"):
+
+        def flags(value, order=order):
+            return struct.pack(order + "HHI", 2, 4, value)
+
+        data = pcapng(order, sequence=[6, 2, 3])
+        values = [0, 1, 2, 3, 0xFFFFFFFF, 0x55555555, 0xAAAAAAAA, 0xFFFF, 0xDEADBEEF]
+        for value in values:
+            data += pcapng(order, sequence=[6, 2], options=flags(value) + bytes(4))
+        data += pcapng(order, sequence=[6], options=flags(1) + flags(2) + bytes(4))
+        for mode in ("fields", "json", "ek"):
+            yield data, ["-T", mode, *names]
+        yield data, ["-Tfields", "-Y", "frame.number > 2", *names]
+
+
 def packet_columns():
     names = ["-eframe.interface_queue", "-eframe.packet_id", "-eframe.drop_count"]
     for order in ("<", ">"):
@@ -193,6 +224,7 @@ def check():
     cases.append((sections, ["-q", "-z", "conv,udp,frame.interface_id == 1"]))
     named = pcapng(">", named=True).replace(b"eth0", b"wan1", 1)
     single = named[:68] + named[108:212]  # First interface and packet only.
+    cases.extend(flag_columns())
     cases.extend(packet_columns())
     cases.extend(description_cases())
     name = "-eframe.interface_name"
