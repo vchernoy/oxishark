@@ -22,6 +22,7 @@ use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
 
 mod legend;
+pub(crate) mod rules;
 mod stats_run;
 
 /// Segment size of the frame arena; a larger frame gets a segment of its own.
@@ -326,6 +327,8 @@ pub struct Session {
     save: Option<save::Job>,
     /// A statistics pass in progress (see [`stats_run`]).
     stats: Option<Box<stats_run::StatRun>>,
+    /// The user's coloring rules and the count pass in progress (see [`rules`]).
+    rules: rules::RuleSet,
 }
 
 /// The state of a staged scan.
@@ -336,6 +339,36 @@ struct Stage {
     pending: Vec<u32>,
     /// How many of `pending` are done.
     done: usize,
+}
+
+/// `{"ok":false,"kind":..,"offset":N,"message":..}` for a filter that does not parse, with the
+/// "did you mean" names when there are some (the page shows it under the filter box).
+fn error_json(e: &oxishark_filter::FilterError, text: &str) -> String {
+    let kind = match e.kind {
+        ErrorKind::Syntax => "syntax",
+        ErrorKind::UnknownField => "unknown-field",
+        ErrorKind::Type => "type",
+        ErrorKind::Unsupported => "unsupported",
+    };
+    let mut out = format!(
+        "{{\"ok\":false,\"kind\":\"{kind}\",\"offset\":{},\"message\":",
+        e.offset
+    );
+    push_json_str(&mut out, &e.message);
+    if let Some((word, names)) = e.suggestions(text) {
+        out.push_str(",\"word\":");
+        push_json_str(&mut out, word);
+        out.push_str(",\"suggestions\":[");
+        for (i, name) in names.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            push_json_str(&mut out, name);
+        }
+        out.push(']');
+    }
+    out.push('}');
+    out
 }
 
 impl Session {
@@ -361,6 +394,7 @@ impl Session {
             src_header: None,
             save: None,
             stats: None,
+            rules: rules::RuleSet::default(),
         }
     }
 
@@ -574,31 +608,7 @@ impl Session {
             Err(e) => {
                 // The previous filter stays active, so a scan in progress is not disturbed
                 // by a half-typed expression.
-                let kind = match e.kind {
-                    ErrorKind::Syntax => "syntax",
-                    ErrorKind::UnknownField => "unknown-field",
-                    ErrorKind::Type => "type",
-                    ErrorKind::Unsupported => "unsupported",
-                };
-                let mut out = format!(
-                    "{{\"ok\":false,\"kind\":\"{kind}\",\"offset\":{},\"message\":",
-                    e.offset
-                );
-                push_json_str(&mut out, &e.message);
-                if let Some((word, names)) = e.suggestions(text) {
-                    out.push_str(",\"word\":");
-                    push_json_str(&mut out, word);
-                    out.push_str(",\"suggestions\":[");
-                    for (i, name) in names.iter().enumerate() {
-                        if i > 0 {
-                            out.push(',');
-                        }
-                        push_json_str(&mut out, name);
-                    }
-                    out.push(']');
-                }
-                out.push('}');
-                out
+                error_json(&e, text)
             }
         }
     }
@@ -723,7 +733,12 @@ impl Session {
     /// from the first of them to the last that still fits `max_bytes` (one frame at least), `n`
     /// frames among them; `[0, 0, 0]` when none are left.
     fn plan_pending_run(&self, max_bytes: usize) -> [f64; 3] {
-        let mut rest = self.stage.pending.iter().skip(self.stage.done);
+        self.plan_run(&self.stage.pending, self.stage.done, max_bytes)
+    }
+
+    /// Like [`Session::plan_pending_run`] for the frames `pending[done..]`.
+    fn plan_run(&self, pending: &[u32], done: usize, max_bytes: usize) -> [f64; 3] {
+        let mut rest = pending.iter().skip(done);
         let Some(first) = rest.next().and_then(|&i| self.store.metas.get(i as usize)) else {
             return [0.0, 0.0, 0.0];
         };
