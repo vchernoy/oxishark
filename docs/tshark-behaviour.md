@@ -1635,6 +1635,14 @@ first. A later block updates both address families on every version.
 With `-n` the values remain numeric. See `tools/oracle/name_blocks.py`
 for both byte orders and a filter that hides the first three frames.
 
+With `-N nd` or `-N dn` on the same five versions, a captured UDP
+DNS answer replaces an earlier block name for subsequent packets.
+The next block can replace the DNS name in turn. The DNS response
+itself still shows the prior name. The mixed capture in
+`tools/oracle/name_blocks.py` interleaves both sources and checks
+the same updates with `-Y udp.srcport==60000` hiding the responses.
+With `-N d` both address families stay numeric.
+
 ## Offline hosts files (#52)
 
 With `127.0.0.1 foo.example alias` in hosts.txt and

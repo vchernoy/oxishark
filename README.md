@@ -463,7 +463,9 @@ display filter hides earlier frames. Treat these names as untrusted.
 This mode accepts UTF-8 names of 1–255 bytes and up to
 `OXISHARK_MAX_FLOWS` distinct addresses. It requires selected fields
 without statistics, `-H` or `-w`. Filters still see numeric addresses.
-Captured DNS and explicit hosts files use separate modes.
+With `-N nd` or `-N dn` and selected fields alone, embedded names and
+captured DNS share the same limit. The most recent name from either
+source labels subsequent packets. Use `-N n` to ignore DNS replies.
 
 To label subsequent packets from captured DNS responses, use
 `oxishark -r file.pcap -N nd -T fields -e frame.number -e ip.host -e ipv6.host`.

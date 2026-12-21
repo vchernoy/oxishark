@@ -5,10 +5,11 @@ import subprocess
 from ipaddress import ip_address
 
 import tshark_table
+from captured_dns import answer
 from ntp import CLI, packet
 
 
-def capture(order="<"):
+def capture(order="<", mixed=False):
     def pack(fmt, *a):
         return struct.pack(order + fmt, *a)
 
@@ -23,17 +24,20 @@ def capture(order="<"):
                 out += pack("HH", ix, len(v)) + v + bytes(-len(v) % 4)
         return block(4, out + bytes(4))
 
-    def ep(v6):
-        raw = packet(v6, 60000, 61000, b"x")[16:]
+    def ep(record):
+        raw = record[16:]
         return block(6, pack("IIIII", 0, 0, 0, len(raw), len(raw)) + raw + bytes(-len(raw) % 4))
 
-    pair = ep(False) + ep(True)
+    pair = b"".join(ep(packet(v6, 60000, 61000, b"x")) for v6 in (False, True))
+    replies = b"".join(ep(answer(v6, bytes([192, 12]), (1, 0, 0), 60)) for v6 in (False, True))
     return (
         block(0xA0D0D0A, pack("IHHq", 0x1A2B3C4D, 1, 0, -1))
         + block(1, pack("HHI", 1, 0, 65535))
         + pair
+        + (replies + pair if mixed else b"")
         + nrb([b"one.test\0alias.test"])
         + pair
+        + (replies + pair if mixed else b"")
         + nrb([b"two.test", b"new.test"])
         + pair
     )
@@ -50,25 +54,35 @@ def check():
         "-eipv6.src_host",
         "-eipv6.src",
     ]
+    checks = (
+        ["-Nn", "-Tfields"],
+        ["-Nn", "-Tjson", "-Yframe.number>3"],
+        ["-Nn", "-Tek"],
+        ["-n", "-Tfields"],
+        ["-Nn", "-Tfields", "-c3"],
+    )
+    mixed_checks = (
+        ["-Nnd", "-Tfields"],
+        ["-Ndn", "-Tjson", "-Yudp.srcport==60000"],
+        ["-Nnd", "-Tek"],
+        ["-Nd", "-Tfields"],
+    )
+    count = 0
     for order in ("<", ">"):
-        data = capture(order)
-        for args in (
-            ["-Nn", "-Tfields"],
-            ["-Nn", "-Tjson", "-Yframe.number>3"],
-            ["-Nn", "-Tek"],
-            ["-n", "-Tfields"],
-            ["-Nn", "-Tfields", "-c3"],
-        ):
-            flags = ["-r-", *args, *fields]
-            ref, got = [
-                subprocess.check_output([exe, *flags], input=data, env=env)
-                for exe in ("tshark", CLI)
-            ]
-            if ref != got:
-                raise SystemExit(
-                    f"Name resolution differs for {order} {args}: {ref[:400]!r} vs {got[:400]!r}"
-                )
-    print(f"Name resolution blocks: 10 exact comparisons on {env['OXISHARK_COMPAT']}")
+        for mixed in (False, True):
+            data = capture(order, mixed)
+            for args in checks + mixed_checks if mixed else checks:
+                count += 1
+                flags = ["-r-", *args, *fields]
+                ref, got = [
+                    subprocess.check_output([exe, *flags], input=data, env=env)
+                    for exe in ("tshark", CLI)
+                ]
+                if ref != got:
+                    raise SystemExit(
+                        f"NRB mismatch {mixed=} {order} {args}: {ref[:400]!r} vs {got[:400]!r}"
+                    )
+    print(f"Name resolution blocks: {count} exact comparisons on {env['OXISHARK_COMPAT']}")
 
 
 if __name__ == "__main__":
