@@ -46,7 +46,7 @@ from the files in this directory.
 ```
 crates/oxishark-wasm   cdylib: `Session` (push a capture in chunks, set a display filter, scan, fetch rows) and
                        parse_capture(bytes) -> JSON (whole table at once; used by check.mjs)
-web/                   index.html, app.js (virtual table, filter box, list of stored captures), worker.js (reads the file, spools it to OPFS, scans with the filter, serves rows), store.js (stored captures in OPFS: manifest, forget, purge, eviction)
+web/                   index.html, app.js (virtual table, filter box, list of stored captures), legend.mjs and legend-ui.mjs (row-color legend chips), worker.js (reads the file, spools it to OPFS, scans with the filter, serves rows), store.js (stored captures in OPFS: manifest, forget, purge, eviction)
 web/examples/          three built-in examples: small.pcap, varied.pcap, bad.pcap (in git)
 tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), measure.mjs (sizes and timings), serve.mjs (static server), stamp.py (deploy)
 ```
@@ -159,6 +159,36 @@ It repeats the records 200 times (106,200 frames, about 225 MB), checks the midd
 resizes a column. Once the first matching HTTP request appears while the scan is still running, the
 test switches to a DNS filter. It prints the progress at cancellation and the longest gap between
 animation frames. This test needs extra RAM for the CLI reference table and space for a temporary pcap.
+
+## Row-color legend (clickable chips)
+
+The legend above the table has one button per row color (DNS, HTTP, TCP, UDP, ARP, ICMP and the warning color). Tapping
+a chip puts its filter into the filter box and applies it; tapping the pressed chip again removes it. If the box already
+holds a chip's filter, tapping another chip appends it with `||` (`(...dns...) || (...arp...)`), so no Shift key is needed
+on a phone, and tapping a pressed chip removes only its part. A chip is pressed (`aria-pressed`) exactly when its filter is
+one of the top-level `||` operands of the box, so typing by hand keeps working and the chips follow the text.
+
+- **Decision: exact-color filters, not plain protocol filters.** A plain `tcp` filter would also list HTTP, DNS-over-TCP
+  and warning rows, which have other colors. The filters in `web/legend.mjs` follow the precedence of the row color
+  (`classify`): a warning (`tcp.analysis.flags || frame.cap_len < frame.len`) wins over any protocol, then ARP, ICMP
+  (`icmp.type || icmpv6.type`), DNS (`dns.id`), HTTP (`http.request.method || http.response.code`), TCP (`tcp.srcport`),
+  UDP (`udp.srcport`). They test the same fields the table cells show, not protocol names (`http` also matches frames
+  without a request line or status code). Each filter is parenthesized, so `||` composes them.
+- **The warning chip works.** `tcp.analysis.flags || frame.cap_len < frame.len` compares two fields; the CLI, the Wasm
+  filter and tshark agree on it (`tools/oracle/filters.py` runs every chip filter against tshark on the synthetic and
+  loopback corpora), so no filter-language gap was found.
+- **Counts** (`TCP 1,240`) are for the whole capture, whatever the table's filter is. They are taken while the capture is
+  indexed (`Session.set_count_filters` and `filter_counts`, `crates/oxishark-wasm/src/session/legend.rs`): the frame is
+  dissected then anyway, so counting adds only the evaluation of seven filters on fields already at hand, no extra pass
+  (about 0.3 ms per 1 000 frames measured in Node; a stored capture reopened from browser storage is counted the same
+  way). The counts arrive in the `opened` message.
+- **Speed of a tap**: it is an ordinary filter scan; the per-frame summaries decide what they can and only the other
+  frames are dissected, like any typed filter.
+- **Phone layout**: chips are at least 44 x 44 px and wrap onto several lines (`tools/wasm/mobile.mjs`).
+- **Checks**: `tools/wasm/legend.mjs` (run by `browser.mjs` in Chromium and by `webkit.mjs` in WebKit): the rows
+  `oxishark -Y '<chip filter>'` selects equal the rows whose color class is the chip's, on the examples and every
+  synthetic and loopback capture; in the page, a tap shows exactly those rows, a second tap clears, chips compose with
+  `||`, follow typed text, and every count equals the CLI's.
 
 ## Large files and browser storage (OPFS)
 

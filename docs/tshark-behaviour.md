@@ -801,6 +801,14 @@ query in the synthetic corpus produces `vlan_raw` at byte 14 with length
 With 0x88a8 followed by 0x8100 the VLAN layer starts at 18 and ARP or
 IPv4 at 22. See `tools/oracle/raw_json.py` for the packet construction.
 
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, two 0x8100 tags with
+TCIs 100 and 101 on the ARP request give two `vlan_raw` keys with hex
+strings `00648100` and `00650806` at offsets 14 and 18. Each is followed
+by a `vlan` placeholder. With `--no-duplicate-keys`, `vlan_raw` is one
+array of spans in wire order, then `vlan` is an array of placeholders.
+A single tag retains the original shape. Mixed 0x8100/0x9100 stacks and
+a pair of customer tags after a 0x88a8 service tag follow the same rule.
+
 With `-T jsonraw -j frame`, protocol bytes and offsets remain visible
 even for layers represented by a filtered placeholder. On 4.0.17,
 4.2.2, 4.2.6 and 4.4.19 the raw array has five elements. The 4.6.10
@@ -914,8 +922,17 @@ without `-w` or with classic pcap output returns exit code 1.
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still
-have a preceding tab. For the 120 OxiShark output columns, tshark 4.0.17,
-4.2.2 and 4.2.6 list 118, 4.4.19 lists 119 and 4.6.10 lists 120.
+have a preceding tab. With 145 OxiShark output selectors, the observed field
+registries contain these distinct names (including all installed protocols).
+
+| TShark | Shared | Registered | Coverage |
+| --- | ---: | ---: | ---: |
+| 4.0.17 | 143 | 212439 | 0.067% |
+| 4.2.2 | 143 | 248574 | 0.058% |
+| 4.2.6 | 143 | 248598 | 0.058% |
+| 4.4.19 | 144 | 258514 | 0.056% |
+| 4.6.10 | 145 | 269527 | 0.054% |
+
 `tcp.analysis.partial_ack` appears from 4.4 and `tcp.analysis.ambiguous_ack`
 from 4.6 in this sample. `-G protocols` prints three columns in 4.0.17
 and six on the other four releases.
@@ -923,8 +940,17 @@ and six on the other four releases.
 The CLI reports just these output fields and their parent protocols. The
 metadata in `fields.txt` and `protocols.tsv` comes from these binary reports.
 Run `python3 tools/oracle/reports.py` after a release build to compare supported
-rows in order, print coverage and list the other names in
-`target/oracle/missing-fields.txt`. Other glossary reports remain unsupported.
+rows in order and write three files under `target/oracle/`:
+
+- `registry.tsv` groups distinct field names by the parent reported by
+  TShark, including protocols with zero supported fields. For example,
+  4.6.10 gives 18/138 for `ip`. A shared name counts once per parent
+  and only once globally.
+- `missing-fields.txt` lists reference names missing from OxiShark output.
+- `unregistered-fields.txt` lists OxiShark selectors absent from this release.
+
+These figures measure registry breadth. Coverage of fields present in actual
+captures is [measured separately](tshark-versions.md#compatibility-counts).
 
 ### Dispatch reports (#54)
 
