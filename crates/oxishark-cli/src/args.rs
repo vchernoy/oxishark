@@ -322,13 +322,17 @@ pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<(), CliError> {
 
 pub(super) fn decode_udp(opts: &mut Options, arg: &str) -> Result<(), CliError> {
     use oxishark_core::dissect::UdpProtocol;
-    let invalid_rule =
-        || unsupported("supported Decode As rules: udp.port==N,dns or udp.port==N,ntp");
+    let invalid_rule = || {
+        unsupported(
+            "supported Decode As rules: udp.port==N,dns, udp.port==N,ntp or udp.port==N,data",
+        )
+    };
     let (selector, protocol) = arg
         .strip_prefix("udp.port==")
         .and_then(|s| s.split_once(','))
         .ok_or_else(invalid_rule)?;
     let protocol = match protocol {
+        "data" => UdpProtocol::Data,
         "dns" => UdpProtocol::Dns,
         "ntp" => UdpProtocol::Ntp,
         _ => return Err(invalid_rule()),

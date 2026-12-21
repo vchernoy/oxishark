@@ -749,6 +749,25 @@ fn filtered_hex_time() {
 }
 
 #[test]
+fn udp_decode_as_data_keeps_transport_fields() {
+    let cap = include_bytes!("../../../corpus/synthetic/dns_basic.pcap");
+    let mut args = vec![
+        "-r-",
+        "-Tfields",
+        "-eudp.srcport",
+        "-edns.id",
+        "-dudp.port==53,data",
+    ];
+    let (code, out, err) = run(&args, cap);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(out, "53124\t\n53\t\n");
+    args.push("-Ydns");
+    assert_eq!(run(&args, cap).1, "");
+    args.push("-dudp.port==53,dns");
+    assert_eq!(run(&args, cap).1, "53124\t0x1234\n53\t0x1234\n");
+}
+
+#[test]
 fn udp_decode_as_priority() {
     let mut capture = include_bytes!("../../../corpus/loopback/dns_loopback.pcap").to_vec();
     capture
