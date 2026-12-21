@@ -62,7 +62,7 @@ to complex. For every step the check is a comparison with `tshark` on the whole 
 | 8 (selected fields and a `jsonraw` subset done, [#77](../../issues/77)) | `-T ek` (and `-T jsonraw`) | same | fields renamed (`dns_dns_qry_name`), real boolean values, an extra `text` field |
 | 9 (not done) | default output (a summary line per frame) | text comparison | the Info column is built per protocol, which is separate work for every protocol |
 | 10 (`-x` done, `-V` not) | `-V` (verbose tree), `-x` (hex dump) | text comparison | the heaviest step: a tree with human-readable labels |
-| 11 (in progress) | `-z` (statistics): `conv,eth\|ip\|ipv6\|tcp\|udp`, `endpoints,*`, `io,stat` (frames, bytes, `COUNT` and numeric aggregates), `plen,tree`, `ptype,tree` and `ip_hosts,tree` done ([#27](../../issues/27)); `io,phs` ([#199](../../issues/199)), `expert`, `follow,tcp` next | text comparison (`tools/oracle/stats.py`) | after the stream table |
+| 11 (in progress) | `-z` (statistics): `conv,eth\|ip\|ipv6\|tcp\|udp`, `endpoints,*`, `io,stat` (frames, bytes, `COUNT` and numeric aggregates), `plen,tree`, `ptype,tree` and `ip_hosts,tree` done ([#27](../../issues/27)); `io,phs` ([#199](../../issues/199)), `expert`, `follow,udp` is done, `follow,tcp` next | text comparison (`tools/oracle/stats.py`) | after the stream table |
 
 **Normalization for JSON/EK.** Read with a hook that preserves duplicate keys (the standard parser
 silently drops all but the last); bring numeric strings to one form; skip keys with free
