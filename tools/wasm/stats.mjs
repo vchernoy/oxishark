@@ -135,6 +135,30 @@ try {
   await page.goto(base);
   for (const f of files) await checkFile(page, f);
   await checkInteraction(page, join(root, "corpus/synthetic/tcp_http.pcap"));
+  await page.setInputFiles("#file", join(root, "web/examples/varied.pcap"));
+  await page.waitForFunction(() => document.querySelector("#displayed").textContent.includes("531"));
+  await page.fill("#filter", "udp");
+  await page.press("#filter", "Escape");
+  for (const tab of ["conversations", "endpoints", "protocols", "io"]) {
+    await page.click("#tab-" + tab);
+    await page.waitForFunction(() => document.querySelector("#stats-scope").textContent === "Table filter: udp"
+      && document.querySelector("#stats").getAttribute("aria-busy") === "false");
+    assert.equal(await page.inputValue("#filter"), "udp");
+  }
+  await page.selectOption("#stats-interval", "0.1");
+  await page.waitForFunction(() => document.querySelector("#stats-body").dataset.key === "io,stat,0.1|udp");
+  await page.locator("#stats-chart rect.bar").first().click();
+  assert.equal(await page.inputValue("#io-index"), "3");
+  await page.press("#io-index", "ArrowRight");
+  assert.equal(await page.inputValue("#io-index"), "4");
+  await page.press("#io-index", "ArrowLeft");
+  assert.equal(await page.textContent("#io-counts"), "0.3–0.4 s · 14 frames · 1185 bytes");
+  await page.click("#io-narrow");
+  assert.match(await page.inputValue("#filter"), /^\(udp\) && frame.time_epoch >= .+ && frame.time_epoch < /);
+  await page.waitForFunction(() => document.querySelector("#displayed").textContent === "14 of 531 displayed");
+  await page.click("#reset-range");
+  assert.equal(await page.inputValue("#filter"), "udp");
+  assert.ok(await page.isHidden("#reset-range"));
   await page.close();
   await checkPhone(browser, join(root, "web/examples/varied.pcap"));
 } finally {

@@ -136,6 +136,7 @@ async function checkColors(page) {
   assert.equal(await page.locator("#rows .HTTP").count(), 2);
   for (const colorScheme of ["dark", "light"]) {
     await page.emulateMedia({ colorScheme });
+    await page.waitForFunction(want => getComputedStyle(document.documentElement).colorScheme === want, colorScheme);
     const palette = await page.locator("#legend .chip").evaluateAll(items => items.map(item => {
       function luminance(rgb) {
         return rgb.match(/\d+/g).reduce((sum, n, i) => {

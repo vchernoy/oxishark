@@ -39,7 +39,7 @@ export function niceMax(v) {
  * `setup({ $, send, select })`: `$` is getElementById, `send(message)` posts to the worker (or does
  * nothing without one), `select(filter)` puts a display filter in the page and shows the packets.
  */
-export function setupStats({ $, send, select, filterText }) {
+export function setupStats({ $, send, select, filterText, firstEpoch }) {
   const tabs = [...document.querySelectorAll("#tabs [role=tab]")];
   let tab = "packets";
   let seq = 0; // id of the last pass asked for
@@ -53,6 +53,12 @@ export function setupStats({ $, send, select, filterText }) {
 
   const panel = $("stats");
   const body = $("stats-body");
+  const resetRange = $("reset-range");
+  let range = null;
+  resetRange.addEventListener("click", () => {
+    if (range) select(range.original);
+  });
+
   const note = $("stats-note");
 
   // Controls
@@ -117,6 +123,10 @@ export function setupStats({ $, send, select, filterText }) {
 
   /** Called when the display filter text changes. */
   function filterChanged() {
+    if (range && filterText() !== range.expression) {
+      range = null;
+      resetRange.hidden = true;
+    }
     stale = true;
     if (tab === "packets") return;
     clearTimeout(timer);
@@ -125,6 +135,9 @@ export function setupStats({ $, send, select, filterText }) {
 
   function reset(isOpen) {
     open = isOpen;
+    range = null;
+    resetRange.hidden = true;
+    $("stats-scope").textContent = "";
     shown = null;
     stale = true;
     seq += 1;
@@ -162,6 +175,7 @@ export function setupStats({ $, send, select, filterText }) {
   function draw() {
     const { data, ms } = shown;
     body.replaceChildren();
+    $("stats-scope").textContent = "Table filter: " + (shown.filter.trim() || "All frames");
     body.dataset.key = shown.key ?? ""; // for tests: which pass the table on screen is for
     note.className = "";
     const time = `${ms.toFixed(0)} ms`;
@@ -305,10 +319,10 @@ export function setupStats({ $, send, select, filterText }) {
     const t1 = Math.max(...rows.map((r) => r[3]), 1);
     const columns = Math.min(rows.length, pw);
     const heights = new Float64Array(columns);
-    const first = new Int32Array(columns).fill(-1);
+    const peak = new Int32Array(columns).fill(-1);
     rows.forEach((r, i) => {
       const x = Math.min(columns - 1, Math.floor((i / rows.length) * columns));
-      if (first[x] < 0) first[x] = i;
+      if (peak[x] < 0 || pick(r) > heights[x]) peak[x] = i;
       heights[x] = Math.max(heights[x], pick(r));
     });
     const top = niceMax(Math.max(...heights));
@@ -318,18 +332,53 @@ export function setupStats({ $, send, select, filterText }) {
       const y = m.t + ph - (ph * k) / 4;
       g.append(svg("line", { x1: m.l, x2: W - m.r, y1: y, y2: y, class: "grid" }), svg("text", { x: m.l - 6, y: y + 4, class: "tick", "text-anchor": "end" }, document.createTextNode(((top * k) / 4).toLocaleString("en-US"))));
     }
+    const source = shown.filter;
+    const slider = el("input", { type: "range", id: "io-index", min: 0, max: rows.length - 1, value: 0, "aria-label": "Inspect interval" });
+    const readout = el("output", { id: "io-counts" });
+    function inspect(i) {
+      slider.value = i;
+      const [a, b, , , frames, bytes] = rows[i];
+      readout.textContent = a + "–" + b + " s · " + frames + " frames · " + bytes + " bytes";
+      slider.setAttribute("aria-valuetext", readout.textContent);
+    }
+    slider.addEventListener("input", () => inspect(slider.valueAsNumber));
+    inspect(0);
+    const narrow = el("button", { textContent: "Filter interval", id: "io-narrow" });
+    narrow.disabled = !data.interval_us || !firstEpoch();
+    narrow.addEventListener("click", () => {
+      if (filterText() !== source) return;
+      const i = slider.valueAsNumber;
+      // IoStat rounds the difference from frame one half up to microseconds.
+      // Keep epoch nanoseconds exact even for large timestamps.
+      const origin = BigInt(firstEpoch().replace(".", ""));
+      const boundary = index => {
+        const ns = origin + BigInt(index) * BigInt(data.interval_us) * 1000n - 500n;
+        const digits = (ns < 0n ? -ns : ns).toString().padStart(10, "0");
+        return (ns < 0n ? "-" : "") + digits.slice(0, -9) + "." + digits.slice(-9);
+      };
+      const clauses = [];
+      if (source.trim()) clauses.push("(" + source.trim() + ")");
+      if (i) clauses.push("frame.time_epoch >= " + boundary(i));
+      clauses.push("frame.time_epoch < " + boundary(i + 1));
+      range = { original: range?.original ?? source, expression: clauses.join(" && ") };
+      resetRange.hidden = false;
+      select(range.expression);
+    });
     const bw = Math.max(1, pw / columns - (pw / columns > 4 ? 1 : 0));
     for (let x = 0; x < columns; x++) {
       if (!heights[x]) continue;
       const h = (heights[x] / top) * ph;
-      const r = rows[first[x]];
+      const r = rows[peak[x]];
       const bar = svg("rect", { x: m.l + (x * pw) / columns, y: m.t + ph - h, width: bw, height: h, class: "bar" });
       bar.append(svg("title", {}, document.createTextNode(`${r[0]} <> ${r[1]} s: ${heights[x].toLocaleString("en-US")} ${label.toLowerCase()}`)));
+      bar.addEventListener("click", () => inspect(peak[x]));
+      bar.addEventListener("pointerenter", () => inspect(peak[x]));
       g.append(bar);
     }
     g.append(svg("line", { x1: m.l, x2: W - m.r, y1: m.t + ph, y2: m.t + ph, class: "axis" }));
     g.append(svg("text", { x: m.l, y: H - 8, class: "tick" }, document.createTextNode("0 s")), svg("text", { x: W - m.r, y: H - 8, class: "tick", "text-anchor": "end" }, document.createTextNode(`${(t1 / 1e6).toLocaleString("en-US", { maximumFractionDigits: 3 })} s`)));
-    box.append(g);
+    box.append(g, el("div", { className: "bar" }, slider, readout, narrow),
+      el("small", { textContent: "Time filters use packet timestamps. Out-of-order frames can count toward a later bar." }));
   }
 
   // Wiring

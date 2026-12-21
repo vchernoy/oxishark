@@ -63,3 +63,5 @@ retain a copy outside the browser. Closing a capture does not clear it.
 The downloadable HTML runs from disk in memory without saving captures for
 the next visit. See the [verification instructions](wasm.md#verify-local-processing)
 and [privacy tracking issue](https://github.com/vchernoy/oxishark/issues/62).
+
+Choosing Light or Dark saves only that preference in local storage (`oxishark.theme`). System removes it. Copy value writes the selected field to the system clipboard only on request.

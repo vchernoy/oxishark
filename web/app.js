@@ -32,6 +32,26 @@ import { setupCompletion } from "./complete.js";
 import { setupStats } from "./stats.js";
 
 const $ = (id) => document.getElementById(id);
+// Store the preference only. System mode follows changes without restarting the worker.
+const theme = $("theme");
+const dark = matchMedia("(prefers-color-scheme: dark)");
+function applyTheme() {
+  document.documentElement.classList.toggle("dark", theme.value === "dark" || (theme.value === "system" && dark.matches));
+}
+try {
+  const saved = localStorage.getItem("oxishark.theme");
+  if (saved === "light" || saved === "dark") theme.value = saved;
+} catch { /* storage denied */ }
+applyTheme();
+dark.addEventListener("change", applyTheme);
+theme.addEventListener("change", () => {
+  applyTheme();
+  try {
+    if (theme.value === "system") localStorage.removeItem("oxishark.theme");
+    else localStorage.setItem("oxishark.theme", theme.value);
+  } catch { /* session only */ }
+});
+
 const completion = setupCompletion($("filter"), $("choices"), $("error-position"));
 const status = (msg, err = false) => {
   $("status").hidden = false;
@@ -40,7 +60,7 @@ const status = (msg, err = false) => {
 };
 // Statistics tabs (stats.js): the worker counts, the module draws; a click on a row sets the filter.
 const stats = setupStats({
-  $, send: (m) => worker?.postMessage(m), filterText: () => $("filter").value,
+  $, firstEpoch: () => firstEpoch, send: (m) => worker?.postMessage(m), filterText: () => $("filter").value,
   select: (expression) => { insertFilter(expression); stats.show("packets"); },
 });
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
@@ -273,6 +293,7 @@ function clearDetails(keepRow = false) {
   if (!keepRow) selected = -1;
   detailsId++;
   $("details").hidden = true;
+  dismissActions();
   clearBytes();
   $("fields").replaceChildren();
   if (!keepRow) $("rows").querySelector(".selected")?.classList.remove("selected");
@@ -282,6 +303,7 @@ function selectRow(index) {
   if (!worker || index < 0 || index >= rowCount()) return;
   selected = index;
   $("details").hidden = false;
+  dismissActions();
   clearBytes();
   $("fields").replaceChildren();
   $("details-title").textContent = "Frame " + (frameAt(index) + 1);
@@ -307,6 +329,39 @@ function revealSelected() {
   }
 }
 
+const actions = $("field-actions");
+let actionColumn;
+
+function dismissActions() {
+  actions.close();
+  actionColumn = null;
+  for (const id of ["field-value", "field-name", "field-expression", "field-status"]) $(id).textContent = "";
+}
+
+actions.addEventListener("cancel", dismissActions);
+$("field-cancel").addEventListener("click", dismissActions);
+$("field-column").addEventListener("click", () => {
+  const button = actionColumn;
+  dismissActions();
+  button.click();
+});
+$("field-apply").addEventListener("click", () => {
+  const expression = $("field-expression").textContent;
+  dismissActions();
+  insertFilter(expression);
+});
+$("field-copy").addEventListener("click", async () => {
+  const source = actionColumn;
+  let status;
+  try {
+    await navigator.clipboard.writeText($("field-value").textContent);
+    status = "Copied";
+  } catch {
+    status = "Clipboard unavailable. Select the value above to copy it manually.";
+  }
+  if (source === actionColumn) $("field-status").textContent = status;
+});
+
 function renderDetails(data) {
   if (data.id !== detailsId) return;
   const groups = new Map();
@@ -326,13 +381,30 @@ function renderDetails(data) {
       const literal = types.get(name) === "string" ? filterString(value) : value;
       const expression = name + " == " + literal;
       button.title = "Filter on " + expression;
-      button.addEventListener("click", () => insertFilter(expression));
+      button.addEventListener("click", () => $("filter").value ? preview() : insertFilter(expression));
       const addColumn = Object.assign(document.createElement("button"), { type: "button", className: "addcol", textContent: "+ column" });
       addColumn.title = `Add ${name} as a table column`;
       addColumn.setAttribute("aria-label", `Add ${name} as a column`);
       addColumn.disabled = columnsUi.has(name) && !columnsUi.isDefault();
       addColumn.addEventListener("click", () => { columnsUi.add(name); addColumn.disabled = true; });
-      line.append(button, addColumn, Object.assign(document.createElement("code"), { textContent: value }));
+      const more = Object.assign(document.createElement("button"), { className: "field-more", textContent: "…" });
+      more.setAttribute("aria-label", "Actions for " + name);
+      more.setAttribute("aria-haspopup", "dialog");
+      function preview() {
+        actionColumn = addColumn;
+        $("field-name").textContent = name;
+        $("field-value").textContent = value;
+        $("field-expression").textContent = expression;
+        $("field-column").disabled = addColumn.disabled;
+        actions.showModal();
+      }
+      more.addEventListener("click", preview);
+      line.addEventListener("contextmenu", event => {
+        event.preventDefault();
+        more.focus({ preventScroll: true });
+        preview();
+      });
+      line.append(button, addColumn, Object.assign(document.createElement("code"), { textContent: value }), more);
       lines.set(name, values.length === 1 ? line : null);
       groups.get(layer).append(line);
     }
@@ -348,7 +420,9 @@ $("rows").addEventListener("click", event => {
   if (row) selectRow(Number(row.dataset.row));
 });
 $("viewport").addEventListener("keydown", event => {
-  if (event.key === "Enter") selectRow(selected < 0 ? geometry().first : selected);
+  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.key.toLowerCase() === "f") $("filter").focus();
+  else if (event.key === "Enter") selectRow(selected < 0 ? geometry().first : selected);
   else if (selected >= 0 && event.key === "ArrowDown") selectRow(selected + 1);
   else if (selected >= 0 && event.key === "ArrowUp") selectRow(selected - 1);
   else if (event.key === "Escape") closeInspector();
@@ -1112,7 +1186,13 @@ $("open-more").addEventListener("click", () => {
   if (visible) $("pick").focus();
 });
 document.addEventListener("keydown", ev => {
-  if (ev.defaultPrevented || ev.key !== "Escape") return;
+  if (ev.defaultPrevented || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+  if (ev.target === $("filter") && ev.key === "Enter") {
+    ev.preventDefault();
+    $("apply-filter").click();
+    return;
+  }
+  if (ev.key !== "Escape" || actions.open) return;
   if ($("guide").open) {
     $("guide").open = false;
     $("guide").querySelector("summary").focus();
@@ -1121,7 +1201,7 @@ document.addEventListener("keydown", ev => {
   } else if ($("view").open && ev.target !== $("filter")) {
     $("view").open = false;
     $("view").querySelector("summary").focus();
-  } else if (!help.hidden && ev.target !== $("filter")) {
+  } else if (!help.hidden) {
     showHelp(false);
     $("help-toggle").focus();
   } else if (document.body.classList.contains("choosing")) {

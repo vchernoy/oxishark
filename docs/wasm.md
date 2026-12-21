@@ -1,5 +1,14 @@
 # oxishark in the browser (WebAssembly)
 
+In **Help**, choose **System**, **Light** or **Dark**. System follows changes to the device appearance.
+In Details, right-click a field or activate its **…** button to copy its value, add a column or preview
+a filter. Applying the expression replaces the current filter. Escape cancels the preview.
+
+All statistics tabs show the filter used for the current table. In I/O, point at a bar or use the interval slider
+to inspect frame and byte counts. **Filter interval** adds timestamp bounds to the current filter. **Reset time range**
+restores the original expression until you edit it. Counts can differ for out-of-order packets because the I/O
+counter only advances, while time filters compare actual timestamps.
+
 ## Verify local processing
 
 1. Open the [hosted page](https://oxishark.org/) in a clean browser profile over HTTPS.
@@ -138,6 +147,8 @@ recapturing, run `node tools/wasm/browser.mjs --examples`. The examples are not 
 The filter box takes the Wireshark display filter language implemented by `crates/oxishark-filter` (the same engine
 as `oxishark -Y`, and the same optimized evaluator `Filter::matches`, which is held to the reference evaluator's answers by differential tests).
 
+- **Keyboard shortcuts** are listed in filter help. Press F while the packet list has focus to move
+  to the filter. Enter applies it when no suggestion is open. Escape dismisses suggestions first.
 - **Suggestions**: type a prefix, or press Down to reopen the list at the cursor. Use Up/Down to
   navigate, Enter or Tab to insert and Escape to dismiss. The worker sends the Wasm registry once per
   capture. Address and port suggestions come only from rows already fetched for display (up to 64

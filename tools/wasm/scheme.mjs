@@ -46,6 +46,7 @@ export async function checkScheme(page, tag) {
   try {
     for (const colorScheme of ["light", "dark"]) {
       await page.emulateMedia({ colorScheme });
+      await page.waitForFunction(want => getComputedStyle(document.documentElement).colorScheme === want, colorScheme);
       const m = await page.evaluate(measure);
       assert.equal(m.scheme, colorScheme);
       const at = `[${tag}] ${colorScheme}`;
@@ -56,6 +57,8 @@ export async function checkScheme(page, tag) {
       for (const kind of ["chip", "row", "tab"]) assert.ok(m.items.some((i) => i.kind === kind), `${at}: no ${kind} measured`);
       assert.ok(m.items.some((i) => i.kind === "row" && /\b(TCP|HTTP|DNS|UDP|ARP|ICMP|Warning|u\d)\b/.test(i.cls)), `${at}: no colored row measured`);
       for (const i of m.items) {
+        const ratio = (Math.max(i.fill, i.ink) + 0.05) / (Math.min(i.fill, i.ink) + 0.05);
+        assert.ok(ratio >= 4.5, at + " " + i.kind + " contrast " + ratio);
         assert.ok(i.alpha === 1 || (i.alpha === 0 && i.kind === "row"), `${at}: ${i.kind} "${i.text}" has a translucent fill`);
         if (light) {
           assert.equal(i.fg, LIGHT_TEXT, `${at}: ${i.kind} "${i.text}" text color changed`);
@@ -70,6 +73,18 @@ export async function checkScheme(page, tag) {
           assert.ok(ok, `${at}: ${i.kind} "${i.text}" is not a dark fill with light text (fill ${i.fill.toFixed(2)}, text ${i.ink.toFixed(2)}) on a dark page`);
         }
       }
+      // An explicit preference overrides the OS without changing any packet data.
+      const opposite = light ? "dark" : "light";
+      await page.emulateMedia({ colorScheme: opposite });
+      await page.waitForFunction(want => getComputedStyle(document.documentElement).colorScheme === want, opposite);
+      await page.click("#guide > summary");
+      await page.selectOption("#theme", colorScheme);
+      const explicit = await page.evaluate(measure);
+      assert.equal(explicit.scheme, opposite);
+      assert.deepEqual(explicit.canvas, m.canvas);
+      assert.deepEqual(explicit.items, m.items);
+      await page.selectOption("#theme", "system");
+      await page.click("#guide > summary");
       seen[colorScheme] = `${m.items.length} items, ${m.items.filter((i) => i.kind === "row").length} rows`;
     }
   } finally {

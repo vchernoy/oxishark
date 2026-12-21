@@ -115,6 +115,7 @@ export function setupColumns(host) {
     if (!available.includes(name)) return status(`${name} is not a field this build can show`, true);
     // From the full default set the first added column starts the short list (the field is there already).
     const base = prefs.columns ?? COMPACT.filter((n) => available.includes(n));
+    if (!prefs.columns && base.includes(name)) return set({ ...prefs, columns: base }, "Showing " + name);
     if (base.includes(name)) return status(`${name} is already a column`);
     if (base.length >= MAX_COLUMNS) return status(`At most ${MAX_COLUMNS} columns; remove one first`, true);
     await set({ ...prefs, columns: [...base, name] }, `Added column ${name}`);

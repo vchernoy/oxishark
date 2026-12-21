@@ -1,6 +1,7 @@
 /* The page declares both schemes and paints its own canvas and text in each, so the dark palettes below can
    only ever apply on a dark page (and the pastel ones only on a light page). */
-:root { color-scheme: light dark; }
+:root { color-scheme: light; }
+:root.dark { color-scheme: dark; }
 html, body { height: 100%; }
 body { font: 14px/1.4 system-ui, sans-serif; margin: 0; color: #222; background: #fff; display: flex; flex-direction: column; }
 header, footer { padding: 8px 16px; background: #f3f4f6; flex: none; }
@@ -73,44 +74,42 @@ main { padding: 8px 16px; flex: 1 1 auto; min-height: 240px; display: flex; }
 .u7 { --tint: #c6f0c2; }
 .u8 { --tint: #e2f3a8; }
 .u9 { --tint: #dcdfe4; }
-@media (prefers-color-scheme: dark) {
-  .DNS { --tint: #413368; }
-  .HTTP { --tint: #18472f; }
-  .TCP { --tint: #1d385b; }
-  .UDP { --tint: #05464c; }
-  .ARP { --tint: #55461e; }
-  .ICMP { --tint: #5e341f; }
-  .Warning { --tint: #69233a; }
-  .u0 { --tint: #5a4f0f; }
-  .u1 { --tint: #61401a; }
-  .u2 { --tint: #692626; }
-  .u3 { --tint: #66284d; }
-  .u4 { --tint: #45306e; }
-  .u5 { --tint: #1f3f73; }
-  .u6 { --tint: #0f4f55; }
-  .u7 { --tint: #1f512a; }
-  .u8 { --tint: #46510f; }
-  .u9 { --tint: #3b4049; }
-  html, body { background: #181b22; color: #f8fafc; }
-  header, footer { background: #232833; }
-  footer, #stats .hint, .rule-count { color: #cbd5e1; }
-  a { color: #8ab4ff; }
-  #files, .rule, #tabs, #stats { border-color: #343945; }
-  #filter, #error-position, #column-search, .rule input[type=text], .rule select { border-color: #6b7280; }
-  #choices { background: #232833; color: #f8fafc; border-color: #6b7280; }
-  #choices [aria-selected=true] { background: #2f5d9e; }
-  #grid, #stats, #stats .scroll { border-color: #343945; }
-  #head { background: #232833; border-bottom-color: #343945; }
-  .grip:hover { background: #6b7280; }
-  #fields summary, #bytes summary { background: #232833; }
-  #dump { background: #11141a; color: #dbe4f3; }
-  html #status.err, html .err, html #save-progress.err { color: #ff9aa9; }
-  #filter.invalid, .rule .invalid { outline-color: #ff9aa9; }
-  #legend, #viewport { color: #f8fafc; }
-  #viewport, .r { background: #181b22; }
-  .r.odd { --stripe: #232833; }
-  .r { border-color: #343945; }
-}
+:where(.dark) .DNS { --tint: #413368; }
+:where(.dark) .HTTP { --tint: #18472f; }
+:where(.dark) .TCP { --tint: #1d385b; }
+:where(.dark) .UDP { --tint: #05464c; }
+:where(.dark) .ARP { --tint: #55461e; }
+:where(.dark) .ICMP { --tint: #5e341f; }
+:where(.dark) .Warning { --tint: #69233a; }
+:where(.dark) .u0 { --tint: #5a4f0f; }
+:where(.dark) .u1 { --tint: #61401a; }
+:where(.dark) .u2 { --tint: #692626; }
+:where(.dark) .u3 { --tint: #66284d; }
+:where(.dark) .u4 { --tint: #45306e; }
+:where(.dark) .u5 { --tint: #1f3f73; }
+:where(.dark) .u6 { --tint: #0f4f55; }
+:where(.dark) .u7 { --tint: #1f512a; }
+:where(.dark) .u8 { --tint: #46510f; }
+:where(.dark) .u9 { --tint: #3b4049; }
+html:where(.dark), :where(.dark) body { background: #181b22; color: #f8fafc; }
+:where(.dark) header, :where(.dark) footer { background: #232833; }
+:where(.dark) footer, :where(.dark) #stats .hint, :where(.dark) .rule-count { color: #cbd5e1; }
+:where(.dark) a { color: #8ab4ff; }
+:where(.dark) #files, :where(.dark) .rule, :where(.dark) #tabs, :where(.dark) #stats { border-color: #343945; }
+:where(.dark) #filter, :where(.dark) #error-position, :where(.dark) #column-search, :where(.dark) .rule input[type=text], :where(.dark) .rule select { border-color: #6b7280; }
+:where(.dark) #choices { background: #232833; color: #f8fafc; border-color: #6b7280; }
+:where(.dark) #choices [aria-selected=true] { background: #2f5d9e; }
+:where(.dark) #grid, :where(.dark) #stats, :where(.dark) #stats .scroll { border-color: #343945; }
+:where(.dark) #head { background: #232833; border-bottom-color: #343945; }
+:where(.dark) .grip:hover { background: #6b7280; }
+:where(.dark) #fields summary, :where(.dark) #bytes summary { background: #232833; }
+:where(.dark) #dump { background: #11141a; color: #dbe4f3; }
+html:where(.dark) #status.err, html:where(.dark) .err, html:where(.dark) #save-progress.err { color: #ff9aa9; }
+:where(.dark) #filter.invalid, :where(.dark) .rule .invalid { outline-color: #ff9aa9; }
+:where(.dark) #legend, :where(.dark) #viewport { color: #f8fafc; }
+:where(.dark) #viewport, :where(.dark) .r { background: #181b22; }
+:where(.dark) .r.odd { --stripe: #232833; }
+:where(.dark) .r { border-color: #343945; }
 #legend .chip, .colored .r { background-color: var(--tint, var(--stripe, transparent)); }
 #status.err, .err { color: #b00020; }
 .examples { margin-bottom: 6px; }
@@ -184,22 +183,21 @@ main [hidden] { display: none !important; }
 #stats .more { margin: 6px 0; }
 #stats-chart { width: 100%; margin: 4px 0 8px; }
 #stats-chart svg { display: block; max-width: 100%; height: auto; font: 11px system-ui, sans-serif; }
-.chart .bar { fill: #2563eb; }
+.chart .bar { fill: #2563eb; cursor: pointer; }
+#stats-scope { overflow-wrap: anywhere; min-width: 0; }
 .chart .grid { stroke: #e5e7eb; stroke-width: 1; }
 .chart .axis { stroke: #6b7280; stroke-width: 1; }
 .chart .tick { fill: #4b5563; }
-@media (prefers-color-scheme: dark) {
-  #tabs, #stats { border-color: #343945; }
-  #tabs [role=tab] { background: #232833; border-color: #343945; color: #f8fafc; }
-  #tabs [role=tab][aria-selected=true] { background: #181b22; border-bottom-color: #181b22; }
-  #stats { color: #f8fafc; background: #181b22; }
-  #stats thead th { background: #232833; }
-  #stats th, #stats td { border-color: #343945; }
-  #stats tbody tr:hover, #stats tbody tr:focus { background: #232833; }
-  .chart .bar { fill: #60a5fa; }
-  .chart .grid { stroke: #343945; }
-  .chart .tick { fill: #cbd5e1; }
-}
+:where(.dark) #tabs, :where(.dark) #stats { border-color: #343945; }
+:where(.dark) #tabs [role=tab] { background: #232833; border-color: #343945; color: #f8fafc; }
+:where(.dark) #tabs [role=tab][aria-selected=true] { background: #181b22; border-bottom-color: #181b22; }
+:where(.dark) #stats { color: #f8fafc; background: #181b22; }
+:where(.dark) #stats thead th { background: #232833; }
+:where(.dark) #stats th, :where(.dark) #stats td { border-color: #343945; }
+:where(.dark) #stats tbody tr:hover, :where(.dark) #stats tbody tr:focus { background: #232833; }
+:where(.dark) .chart .bar { fill: #60a5fa; }
+:where(.dark) .chart .grid { stroke: #343945; }
+:where(.dark) .chart .tick { fill: #cbd5e1; }
 @media (pointer: coarse) {
   /* Touch: keep the swatches small, widen the tap area around them (at least 44 px wide, rows touch each other). */
   #legend { line-height: 33px; }
@@ -229,11 +227,9 @@ body.stats-open #legend, body.stats-open #range, body.stats-open #scanbar { disp
 .rule-count { font-variant-numeric: tabular-nums; color: #555; }
 .rule-err { flex: 1 0 100%; font: 12px ui-monospace, monospace; }
 #rules-list .rule-on { display: inline-flex; align-items: center; justify-content: center; }
-@media (prefers-color-scheme: dark) {
-  .rule .swatch { border-color: #fff6; }
-  .rule-count { color: #b8c0cc; }
-  .rule { border-color: #343945; }
-}
+:where(.dark) .rule .swatch { border-color: #fff6; }
+:where(.dark) .rule-count { color: #b8c0cc; }
+:where(.dark) .rule { border-color: #343945; }
 @media (max-width: 740px) {
   #highlight, #highlight-color, #help-toggle, #rules summary { min-width: 44px; min-height: 44px; }
   #rules summary { display: flex; align-items: center; }
@@ -258,7 +254,7 @@ body.stats-open #legend, body.stats-open #range, body.stats-open #scanbar { disp
 #columns button, #fields .addcol { cursor: pointer; }
 #columns button:disabled, #fields .addcol:disabled { cursor: default; }
 #columns-status { display: block; min-height: 1.4em; }
-@media (prefers-color-scheme: dark) { #column-list .column { border-color: #343945; } }
+:where(.dark) #column-list .column { border-color: #343945; }
 @media (max-width: 740px) {
   #columns summary, #columns button, #columns select, #column-search, #fields .addcol { min-width: 44px; min-height: 44px; font-size: 16px; }
   #columns summary { display: flex; align-items: center; }
@@ -272,9 +268,7 @@ body.stats-open #legend, body.stats-open #range, body.stats-open #scanbar { disp
 
 /* File chooser and session header */
 :root { --ink:#122b3f; --muted:#506579; --sea:#006d68; --wash:#eef9f7; --surface:#fff; --edge:#d6e1e7; --page:#f6f9fb; }
-@media (prefers-color-scheme:dark) {
-  :root { --ink:#f1f7ff; --muted:#b7c9d7; --sea:#71dfcb; --wash:#123335; --surface:#232833; --edge:#3e5162; --page:#181b22; }
-}
+:root.dark { --ink:#f1f7ff; --muted:#b7c9d7; --sea:#71dfcb; --wash:#123335; --surface:#232833; --edge:#3e5162; --page:#181b22; }
 body:not(.viewer) { background:var(--page); }
 body:not(.viewer) header { background:transparent; }
 body:not(.viewer) :is(#analysis,#tabs,main,footer,#open-more,#storage-info),
@@ -392,7 +386,7 @@ main { flex-direction:column; }
 #panes > details[open] { flex:1; }
 #panes > details > summary { cursor:pointer; padding:5px 10px; position:sticky; top:0; background:var(--wash); font-weight:bold; }
 #fields summary { padding-left:10px; background:var(--page); }
-#fields > details > div { display:grid; grid-template-columns:minmax(0, 35%) 1fr auto; align-items:center; padding:1px 8px; border-bottom:1px solid var(--edge); }
+#fields > details > div { display:grid; grid-template-columns:minmax(0, 35%) minmax(0, 1fr) auto auto; align-items:center; padding:1px 8px; border-bottom:1px solid var(--edge); }
 #fields button:first-child { border:none; background:transparent; color:var(--sea); font-weight:bold; text-align:left; overflow-wrap:anywhere; }
 #fields .addcol { grid-column:3; grid-row:1; font:11px system-ui; }
 #bytes > div { padding:0 8px; }
@@ -409,7 +403,8 @@ main { flex-direction:column; }
   #panes > details[open] > summary { background:var(--wash); box-shadow:inset 0 -2px var(--sea); }
   #fields, #byte-body { position:absolute; inset:36px 0 0; pointer-events:auto; overflow:auto; }
   #fields > details > div { grid-template-columns:minmax(0, 1fr) minmax(0, 1fr) auto; }
-  #fields .addcol { margin-right:0; }
+  #fields .addcol { display:none; }
+  #fields .field-more { margin-right:0; min-width:44px; min-height:44px; }
 }
 
 #downloads { float:right; }
@@ -439,3 +434,7 @@ main { flex-direction:column; }
   #export-options { top:50px; max-height:55vh; }
   #export-options fieldset { width:100%; }
 }
+
+#field-actions { max-width:min(90vw, 32rem); box-sizing:border-box; background:var(--page); color:inherit; border:1px solid var(--edge); }
+#field-actions pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:20vh; overflow:auto; }
+#field-actions::backdrop { background:#0007; }

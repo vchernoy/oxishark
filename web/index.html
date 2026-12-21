@@ -23,6 +23,8 @@
       <details id="guide">
         <summary>Help</summary>
         <div>
+          <label>Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+          <hr>
           <strong>Local processing</strong>
           <p>Your capture stays in this browser. Disconnect after loading and check DevTools → Network while filtering.</p>
           <p>Temporary processing uses private browser storage or memory. Close a session to delete its temporary files. Saved copies stay until you forget them or the browser needs space.</p>
@@ -165,7 +167,8 @@
       <div id="error-position" aria-hidden="true" hidden></div>
       <div id="choices" role="listbox" aria-label="Filter suggestions" hidden></div>
     </div>
-    <button id="help-toggle" aria-label="Filter help" aria-controls="filter-help" aria-expanded="false">?</button>
+    <button id="help-toggle" title="Filter syntax and keyboard shortcuts" aria-label="Filter help" aria-controls="filter-help" aria-expanded="false">?</button>
+    <button id="reset-range" hidden>Reset time range</button>
     <button id="clear-filter">Clear filter</button>
     <button id="apply-filter" title="Run this expression again. Typing also filters as you edit.">Apply filter</button>
     <span id="highlight-bar">
@@ -178,6 +181,9 @@
   <div id="filter-msg" class="err" role="alert" hidden></div>
   <div id="rules-msg" class="err" role="alert" hidden></div>
   <section id="filter-help" aria-label="Display filter reference" hidden>
+    <p><strong>Keyboard</strong> · <kbd>F</kbd> in the packet list focuses the filter.
+      <kbd>↓</kbd> opens suggestions. <kbd>Enter</kbd> accepts a suggestion or applies the expression.
+      <kbd>Esc</kbd> dismisses suggestions or the current panel.</p>
     <p>Use lowercase names. A name alone checks for presence. Compare with
       <code>== != &lt; &lt;= &gt; &gt;=</code> or <code>eq ne lt le gt ge</code>.
       Combine tests with <code>and (&amp;&amp;), or (||), xor (^^), not (!)</code> and parentheses.</p>
@@ -216,7 +222,7 @@
 <main>
   <div id="grid">
     <div id="head"><div id="headrow"></div></div>
-    <div id="viewport" aria-label="Packets. Press Enter for details." tabindex="0"><div id="spacer"><div id="rows"></div></div></div>
+    <div id="viewport" aria-keyshortcuts="f" aria-label="Packets. Press F to focus the filter or Enter for details." tabindex="0"><div id="spacer"><div id="rows"></div></div></div>
   </div>
   <section id="stats" role="tabpanel" aria-label="Statistics" hidden>
     <div class="bar">
@@ -228,6 +234,7 @@
       </fieldset>
       <progress id="stats-progress" max="1" value="0" hidden></progress>
       <button id="stats-cancel" hidden>Cancel</button>
+      <span id="stats-scope"></span>
       <span id="stats-note" role="status"></span>
     </div>
     <p class="hint">Counts the frames that pass the display filter above, like <code>-z conv,tcp,&lt;filter&gt;</code> in the CLI. Click a conversation or endpoint to show its packets.</p>
@@ -262,6 +269,17 @@
   <span id="retention"></span>
   <a href="docs/wasm.html">Browser guide</a>
 </footer>
+<dialog id="field-actions" aria-labelledby="field-name">
+  <h3 id="field-name"></h3>
+  <pre id="field-value"></pre>
+  <button id="field-copy">Copy value</button>
+  <button id="field-column">Add as column</button>
+  <p role="status" id="field-status"></p>
+  <p>Apply this expression in place of the current filter?</p>
+  <pre id="field-expression"></pre>
+  <button id="field-apply">Apply as filter</button>
+  <button id="field-cancel" autofocus>Cancel</button>
+</dialog>
 <script src="pkg/app.js"></script>
 </body>
 </html>
