@@ -1,5 +1,6 @@
 """Rebuild and verify the two small downloadable captures for the DNS quick start."""
 
+import json
 import os
 import struct
 import subprocess
@@ -62,29 +63,65 @@ def captures():
     return {"dns_basic.pcap": classic, "dns_basic.pcapng": ng}
 
 
+PACKETS = (
+    b"1\t73\t0x0800\t192.0.2.1\t\t55555\t53\talpha.example\t1\n"
+    b"2\t60\t0x0800\t192.0.2.1\t\t55555\t60001\t\t\n"
+    b"3\t92\t0x86dd\t\t2001:db8::1\t55555\t53\tbeta.example\t28\n"
+)
+
+
 def check():
-    env = tshark_table.our_env()
+    env = dict(tshark_table.our_env(), TZ="UTC")
+    columns = ["-e", "frame.number", "-e", "dns.qry.name"]
+    packet = [
+        "frame.number",
+        "frame.len",
+        "eth.type",
+        "ip.src",
+        "ipv6.src",
+        "udp.srcport",
+        "udp.dstport",
+        "dns.qry.name",
+        "dns.qry.type",
+    ]
+    cases = [
+        (["-Y", "dns", "-T", "fields", *columns], EXPECTED),
+        (["-n", "-T", "fields", *["-e" + f for f in packet]], PACKETS),
+        (["-Y", "not dns", "-T", "fields", *columns], b"2\t\n"),
+        (["-Y", "ipv6 && dns.qry.type == 28", "-T", "fields", *columns], b"3\tbeta.example\n"),
+    ]
     for name, data in captures().items():
         if (SAMPLES / name).read_bytes() != data:
             raise SystemExit(f"download differs from generated {name}")
-        for tool in ("tshark", CLI):
-            args = [
-                tool,
-                "-r",
-                "-",
-                "-Y",
-                "dns",
-                "-T",
-                "fields",
-                "-e",
-                "frame.number",
-                "-e",
-                "dns.qry.name",
+        for args, expected in cases:
+            for tool in ("tshark", CLI):
+                rows = subprocess.check_output([tool, "-r", "-", *args], input=data, env=env)
+                if rows != expected:
+                    raise SystemExit(f"{tool} on {name} {args}: {rows!r}")
+        for fmt in ("json", "ek"):
+            args = ["-r", "-", "-Y", "dns", "-T", fmt, *columns]
+            want, got = [
+                subprocess.check_output([tool, *args], input=data, env=env)
+                for tool in ("tshark", CLI)
             ]
-            rows = subprocess.check_output(args, input=data, env=env)
-            if rows != EXPECTED:
-                raise SystemExit(f"{tool} on {name}: {rows!r}")
-    print("DNS quick start: both sample files produced both published rows")
+            if want != got:
+                raise SystemExit(f"{name}: {fmt} differs on {env['OXISHARK_COMPAT']}")
+            if fmt == "json":
+                rows = [r["_source"]["layers"] for r in json.loads(got)]
+            else:
+                docs = [json.loads(line) for line in got.splitlines()]
+                if len(docs) != 4 or any("index" not in r for r in docs[::2]):
+                    raise SystemExit(f"{name}: expected two EK action/document pairs")
+                rows = [r["layers"] for r in docs[1::2]]
+            number, query = (
+                ("frame.number", "dns.qry.name")
+                if fmt == "json"
+                else ("frame_number", "dns_qry_name")
+            )
+            pairs = [(r[number], r[query]) for r in rows]
+            if pairs != [(["1"], ["alpha.example"]), (["3"], ["beta.example"])]:
+                raise SystemExit(f"{name}: unexpected {fmt} values {pairs!r}")
+    print(f"DNS quick start: 2 captures x 6 selections on {env['OXISHARK_COMPAT']}")
 
 
 if __name__ == "__main__":
