@@ -14,21 +14,42 @@ fn convert(args: &[&str]) -> (Vec<u8>, Vec<u8>) {
         data.extend(word.to_le_bytes());
     }
     data.extend([1, 2, 3]);
+    let result = pipe(args, &data);
+    assert!(result.status.success());
+    (data, result.stdout)
+}
+
+fn pipe(args: &[&str], data: &[u8]) -> std::process::Output {
     let mut child = cli()
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .expect("spawn");
     child
         .stdin
         .take()
         .expect("pipe")
-        .write_all(&data)
+        .write_all(data)
         .expect("input");
-    let result = child.wait_with_output().expect("child");
+    child.wait_with_output().expect("child")
+}
+
+#[test]
+fn convert_ethernet_sections_to_classic() {
+    let (mut expected, ng) = convert(&["-r-", "-w-"]);
+    expected.splice(16..20, 262_144u32.to_le_bytes());
+    let args = ["-r-", "-Fnsecpcap", "-w-"];
+    let result = pipe(&args, &ng);
     assert!(result.status.success());
-    (data, result.stdout)
+    assert_eq!(result.stdout, expected);
+    let mut other = ng.clone();
+    // The second section declares LINKTYPE_RAW instead of Ethernet.
+    other.splice(36..38, 101u16.to_le_bytes());
+    let result = pipe(&args, &[ng, other].concat());
+    assert_eq!(result.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("link type changed"));
 }
 
 #[test]
