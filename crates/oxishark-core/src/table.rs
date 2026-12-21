@@ -11,6 +11,8 @@ pub const COLUMNS: &[&str] = &[
     "frame.len",
     "frame.cap_len",
     "frame.time_epoch",
+    "frame.section_number",
+    "frame.interface_id",
     "eth.dst",
     "eth.src",
     "eth.type",

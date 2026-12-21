@@ -1319,3 +1319,16 @@ On 4.6.10 the ports are 123 and 41978. The payload begins with 47 hex
 and the flags are `0x47`. The eight single-segment controls in the script
 cover port 123 in both directions, with lower ports 53 and 80 as controls.
 No TCP reassembly is required.
+
+### Section and interface columns (#55)
+
+On TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, run
+`python3 tools/oracle/record_fields.py` with the release CLI built.
+The fixture concatenates little- and big-endian sections, each with two
+interfaces. For Enhanced, obsolete and Simple Packet Blocks followed
+by Simple, Enhanced and obsolete blocks, `-T fields -e frame.section_number
+-e frame.interface_id` gives pairs (1,0), (1,1), (1,0), (2,0), (2,1),
+(2,0). Filtering out the first section keeps the second section numbered
+2. Classic pcap and Ethernet snoop give empty columns and omit the selected
+keys in JSON. The glossary lists both unsigned decimal fields after
+`frame.cap_len` among the supported frame fields.

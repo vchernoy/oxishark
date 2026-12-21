@@ -4,6 +4,24 @@ use crate::args::{FieldSpec, Occurrence, Options, Quote, field_spec};
 use oxishark_core::table::{field_layer_iter, field_layer_values, field_values};
 use oxishark_core::{Compat, Fields, Frame};
 
+const RECORD_FIELDS: [&str; 2] = ["frame.section_number", "frame.interface_id"];
+
+/// Keep record metadata in the first frame layer, outside packet dissection.
+pub(crate) fn add_record_fields(fields: &mut Fields, info: oxishark_core::capture::RecordInfo) {
+    if let oxishark_core::capture::RecordFormat::Pcapng {
+        section_number,
+        interface_id,
+        ..
+    } = info.format
+    {
+        let values = [section_number, interface_id];
+        fields.0.splice(
+            ..0,
+            RECORD_FIELDS.into_iter().zip(values.map(|v| v.to_string())),
+        );
+    }
+}
+
 /// Appends the `-T fields` preamble (BOM, header row) to `out`.
 pub(crate) fn push_preamble(out: &mut Vec<u8>, o: &Options) {
     if o.bom {
@@ -142,7 +160,7 @@ fn cell<'a>(
 /// each identical raw selector emits a value, even for layer selectors.
 pub(crate) type Selector<'a> = Option<(&'a str, FieldSpec<'a>)>;
 
-pub(crate) fn resolve(o: &Options, compat: Compat) -> Vec<Selector<'_>> {
+pub(crate) fn resolve(o: &Options, compat: Compat) -> (Vec<Selector<'_>>, bool) {
     let mut seen = std::collections::HashSet::new();
     let mut plan: Vec<_> = o
         .fields
@@ -157,7 +175,11 @@ pub(crate) fn resolve(o: &Options, compat: Compat) -> Vec<Selector<'_>> {
         })
         .collect();
     plan.reverse();
-    plan
+    let metadata = plan
+        .iter()
+        .flatten()
+        .any(|(_, spec)| RECORD_FIELDS.contains(&spec.name));
+    (plan, metadata)
 }
 
 fn selected_values(

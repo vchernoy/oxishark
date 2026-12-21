@@ -57,7 +57,8 @@ impl Position {
             RecordFormat::Pcap
                 | RecordFormat::Snoop
                 | RecordFormat::Pcapng {
-                    packet_options: false
+                    packet_options: false,
+                    ..
                 }
         )
     }

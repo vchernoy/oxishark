@@ -123,6 +123,8 @@ enum State {
     Pcapng {
         r: Rd,
         ifaces: Vec<Iface>,
+        section_number: u32,
+        interface_id: u32,
         packet_options: bool,
     },
     Done,
@@ -207,6 +209,8 @@ impl Decoder {
                 self.state = State::Pcapng {
                     r: Rd { le: true },
                     ifaces: Vec::new(),
+                    section_number: 0,
+                    interface_id: 0,
                     packet_options: false,
                 };
                 return Ok(Step::Skip(0));
@@ -353,10 +357,17 @@ impl Decoder {
     }
 
     fn pcapng_block(&mut self, input: &[u8], eof: bool) -> Step {
-        let State::Pcapng { r, .. } = &self.state else {
+        let State::Pcapng {
+            r: state_r,
+            ifaces,
+            section_number,
+            interface_id,
+            packet_options,
+        } = &mut self.state
+        else {
             return Step::End;
         };
-        let mut r = *r;
+        let mut r = *state_r;
         if input.len() < 12 {
             // Fewer than a block header's worth of trailing bytes is not an error.
             if eof {
@@ -389,23 +400,17 @@ impl Decoder {
         let Some(body) = input.get(8..blen - 4) else {
             return self.bad_block();
         };
-        let State::Pcapng {
-            r: state_r,
-            ifaces,
-            packet_options,
-        } = &mut self.state
-        else {
-            return Step::End;
-        };
         *state_r = r;
         if section {
             ifaces.clear();
+            *section_number = section_number.saturating_add(1);
         }
         let number = self.count + 1;
         match btype {
             1 => ifaces.push(parse_idb(r, body)),
             2 | 6 => {
-                let Some((mut head, data, offset)) = parse_packet(r, body, ifaces, number, btype)
+                let Some((mut head, data, offset, id)) =
+                    parse_packet(r, body, ifaces, number, btype)
                 else {
                     return self.warn(if btype == 2 {
                         "bad packet block".into()
@@ -420,6 +425,7 @@ impl Decoder {
                 };
                 // Options follow packet data padded to a 32-bit boundary.
                 let tail = body.get(data.end.next_multiple_of(4)..).unwrap_or_default();
+                *interface_id = id;
                 *packet_options = !tail.is_empty() && tail != [0; 4];
                 head.ts_sec = seconds;
                 self.count += 1;
@@ -430,6 +436,7 @@ impl Decoder {
                 };
             }
             3 => {
+                *interface_id = 0;
                 *packet_options = false;
                 // Simple packet block: no timestamp, interface 0.
                 if let (Some(orig), Some(iface)) = (r.u32(body, 0), ifaces.first()) {
@@ -758,6 +765,10 @@ pub enum RecordFormat {
     Pcap,
     /// A packet block in a pcapng section.
     Pcapng {
+        /// One-based section number.
+        section_number: u32,
+        /// Zero-based interface within this section.
+        interface_id: u32,
         /// Packet options beyond an end marker.
         packet_options: bool,
     },
@@ -895,9 +906,16 @@ impl<R: Read> CaptureReader<R> {
                         format: match self.p.dec.state {
                             State::Pcap { .. } => RecordFormat::Pcap,
                             State::Snoop => RecordFormat::Snoop,
-                            State::Pcapng { packet_options, .. } => {
-                                RecordFormat::Pcapng { packet_options }
-                            }
+                            State::Pcapng {
+                                packet_options,
+                                section_number,
+                                interface_id,
+                                ..
+                            } => RecordFormat::Pcapng {
+                                packet_options,
+                                section_number,
+                                interface_id,
+                            },
                             _ => RecordFormat::Other,
                         },
                     };
@@ -967,13 +985,13 @@ fn parse_packet(
     ifaces: &[Iface],
     number: u64,
     kind: u32,
-) -> Option<(Head, Range<usize>, i64)> {
+) -> Option<(Head, Range<usize>, i64, u32)> {
     let id = if kind == 2 {
-        usize::from(r.u16(body, 0)?)
+        u32::from(r.u16(body, 0)?)
     } else {
-        r.u32(body, 0)? as usize
+        r.u32(body, 0)?
     };
-    let iface = ifaces.get(id)?;
+    let iface = ifaces.get(id as usize)?;
     let ts = (u128::from(r.u32(body, 4)?) << 32) | u128::from(r.u32(body, 8)?);
     let caplen = r.u32(body, 12)? as usize;
     let orig = r.u32(body, 16)?;
@@ -987,5 +1005,5 @@ fn parse_packet(
         orig_len: orig,
         linktype: iface.linktype,
     };
-    Some((head, 20..end, iface.offset))
+    Some((head, 20..end, iface.offset, id))
 }
