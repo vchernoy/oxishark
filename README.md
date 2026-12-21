@@ -153,6 +153,10 @@ the second of them. `-c` limits the number retained before display filtering.
 Use an unchanged regular file. OxiShark scans it twice and keeps one bit
 per input packet (up to 134,217,728 packets, 16 MiB).
 
+For structured output, replace `-T fields` with `-T json` or `-T ek`
+and keep the explicit `-e` selectors. For example, `-2 -R ipv6 -T json
+-e frame.number -e udp.port` retains both ports in an array.
+
 Use `frame.time_relative`, `frame.time_delta` and
 `frame.time_delta_displayed` as columns or in either filter. Relative
 time stays anchored at the capture origin even when `-R` drops the

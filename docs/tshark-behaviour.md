@@ -2732,6 +2732,15 @@ candidate as one plus the number retained so far. Standard input
 fails with status 2 on 4.0.17 and 3 on the newer versions.
 See `tools/oracle/read_filter.py` for classic and pcapng examples.
 
+### Selected JSON and EK fields on the second pass (#53)
+
+With `-2 -nr docs/samples/dns_basic.pcap -R ipv6 -T json -e frame.number
+-e udp.port -e frame.time_relative`, the retained packet is number 1,
+with ports 55555 and 53 and a relative time of 2.000000000. With
+`-T ek`, the layer keys use underscores and the timestamp is
+1700000002000. With `-R 'frame.number > 1'` JSON emits an empty array
+and EK emits no records. See `tools/oracle/read_filter.py`.
+
 ### Time references with read filters (#53)
 
 For the nine packets spaced one second apart in

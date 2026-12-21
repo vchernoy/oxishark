@@ -401,7 +401,8 @@ impl<'f> Dissection<'f> {
         selectors: &[output::Selector<'_>],
     ) -> Self {
         let format = o.format.as_deref();
-        let output_flows = needs_flows(o) || (format.is_some() && format != Some("fields"));
+        let output_flows =
+            needs_flows(o) || (!o.two_pass && format.is_some() && format != Some("fields"));
         // Interface IDs live in record metadata, outside packet dissection.
         // An explicit SSDP binding affects bare protocol filters on later
         // datagrams too. Observe the stream before filtering any packets.

@@ -33,7 +33,7 @@ impl Selection {
 }
 
 fn validate(o: &Options, read: Option<&Filter>, display: Option<&Filter>) -> Result<(), ExitCode> {
-    if o.format.as_deref() != Some("fields")
+    if !matches!(o.format.as_deref(), Some("fields" | "json" | "ek"))
         || o.destination.is_some()
         || o.hex.is_some()
         || o.capture_dns
@@ -49,7 +49,9 @@ fn validate(o: &Options, read: Option<&Filter>, display: Option<&Filter>) -> Res
             })
         || read.into_iter().chain(display).any(|f| f.needs().flows)
     {
-        eprintln!("oxishark: -2 currently requires -T fields without flow tracking");
+        eprintln!(
+            "oxishark: -2 currently requires selected fields in fields, json or ek without flow tracking"
+        );
         return Err(ExitCode::from(2));
     }
     Ok(())
