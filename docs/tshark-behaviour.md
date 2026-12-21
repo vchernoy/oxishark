@@ -1010,6 +1010,13 @@ Port 53 selects dns, 5353 mdns and 5355 llmnr in either direction. Two
 unregistered ports can still yield dns by heuristic detection. Reproduce
 with the 16 port pairs in `tools/oracle/raw_json.py`.
 
+On the first query in `corpus/synthetic/dns_basic.pcap`, try
+`-nr corpus/synthetic/dns_basic.pcap -c1 -Tjsonraw -j frame` with
+`-d udp.port==53,mdns` or `-d udp.port==53,data`. The UDP payload
+appears as `mdns_raw` or `data_raw` despite the usual DNS port.
+With `-d udp.port==53,ntp` the short NTP span is followed by an
+empty `_ws.malformed_raw` marker.
+
 ## IP tunnels (#80)
 
 `python3 tools/oracle/tunnels.py` generates IPv4 and IPv6 packets encapsulated

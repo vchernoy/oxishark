@@ -2517,7 +2517,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
         // Explicit overrides precede ordinary registrations on either port.
         match binding.ports.selected(src, dst) {
             Some(UdpProtocol::Ssdp) => return ssdp_udp(payload, cut, (src, dst), f),
-            Some(UdpProtocol::Data) => return,
+            Some(UdpProtocol::Data) => return f.udp_data(payload.len(), reported),
             Some(UdpProtocol::Vxlan) => return vxlan_udp(payload, f),
             Some(kind @ (UdpProtocol::Dns | UdpProtocol::Mdns)) => {
                 binding.matched = Some(kind);
