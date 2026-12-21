@@ -1279,6 +1279,17 @@ after the IP header. With zero payload length on the wire, only the IPv6
 case matches. `esp.spi` first appears after four bytes (1 prints as
 `0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
 
+## Ethernet snoop output (#47)
+
+With `-F snoop -w -`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
+write RFC 1761 version 2, network type 4, with zero dropped packets for
+classic Ethernet pcap input. The timestamp fraction 123456789 ns becomes
+123456 microseconds. Captured lengths 61 through 64 produce 88-byte
+records with 3, 2, 1 and 0 zero padding bytes. A zero-length capture
+still produces a 24-byte record. Converting this snoop file back to
+pcap, nsecpcap or pcapng uses a snapshot length of 262144. See
+`tools/oracle/save.py` for the byte comparisons and filtered read-back.
+
 ## Ethernet snoop input (#55)
 
 `python3 tools/oracle/snoop.py` generates RFC 1761 version 2 in network

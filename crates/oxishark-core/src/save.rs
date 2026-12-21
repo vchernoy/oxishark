@@ -1,5 +1,5 @@
 //! Writer for the capture files `oxishark -w` produces (pcapng, classic pcap with microsecond or
-//! nanosecond timestamps), shared by the CLI and the browser build so both give the same bytes.
+//! nanosecond timestamps, Ethernet snoop v2), shared by the CLI and the browser build so both give the same bytes.
 //!
 //! The writer is stateless: [`CaptureWriter::header`] and [`CaptureWriter::packet`] append to any
 //! [`Write`], one frame at a time, so a caller can stream a capture of any size.
@@ -16,15 +16,18 @@ pub enum Format {
     Pcap,
     /// Classic pcap, nanosecond timestamps.
     NsecPcap,
+    /// RFC 1761 Ethernet snoop, microsecond timestamps.
+    Snoop,
 }
 
 impl Format {
-    /// The format named as in `-F` (`pcapng`, `pcap`, `nsecpcap`).
+    /// The format named as in `-F` (`pcapng`, `pcap`, `nsecpcap`, `snoop`).
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "pcapng" => Some(Self::Pcapng),
             "pcap" => Some(Self::Pcap),
+            "snoop" => Some(Self::Snoop),
             "nsecpcap" => Some(Self::NsecPcap),
             _ => None,
         }
@@ -35,7 +38,7 @@ impl Format {
 #[derive(Debug, Clone, Copy)]
 pub struct CaptureWriter {
     nanos: bool,
-    ng: bool,
+    format: Format,
 }
 
 impl CaptureWriter {
@@ -50,16 +53,16 @@ impl CaptureWriter {
             } else {
                 format == Format::NsecPcap
             },
-            ng,
+            format,
         }
     }
 
     /// Writes the file header: for pcapng the section header (with `comments` as section
-    /// comments) and the interface description, for pcap the global header.
+    /// comments) and the interface description, for pcap and snoop the global header.
     ///
     /// # Errors
     ///
-    /// The sink's error, or an error for a link type pcapng cannot hold or a comment too long.
+    /// The sink's error, an incompatible link type or unsupported comment.
     pub fn header(
         &self,
         out: &mut impl Write,
@@ -67,7 +70,16 @@ impl CaptureWriter {
         snap: u32,
         comments: &[String],
     ) -> io::Result<()> {
-        if self.ng {
+        if self.format == Format::Snoop {
+            if link != 1 || !comments.is_empty() {
+                return Err(io::Error::other(
+                    "snoop requires Ethernet and no capture comments",
+                ));
+            }
+            // Version 2, network type 4 (Ethernet), both in network byte order.
+            return out.write_all(b"snoop\0\0\0\0\0\0\x02\0\0\0\x04");
+        }
+        if self.format == Format::Pcapng {
             if link > u32::from(u16::MAX) {
                 return Err(io::Error::other("link type exceeds pcapng interface width"));
             }
@@ -103,7 +115,23 @@ impl CaptureWriter {
         } else {
             frame.ts_nsec / 1000
         };
-        if self.ng {
+        if self.format == Format::Snoop {
+            if frame.linktype != 1 {
+                return Err(io::Error::other("snoop requires Ethernet frames"));
+            }
+            let length = u32::try_from(self.packet_len(size))
+                .map_err(|_| io::Error::other("snoop record overflow"))?;
+            // The fourth word is the cumulative drop count, unavailable in pcap.
+            for value in [frame.orig_len, size, length, 0, seconds, fraction] {
+                out.write_all(&value.to_be_bytes())?;
+            }
+            out.write_all(frame.data)?;
+            for _ in 0..(4 - size % 4) % 4 {
+                out.write_all(&[0])?;
+            }
+            return Ok(());
+        }
+        if self.format == Format::Pcapng {
             let units = if self.nanos { 1_000_000_000 } else { 1_000_000 };
             let timestamp = u64::from(seconds) * units + u64::from(fraction);
             let pad = (4 - size % 4) % 4;
@@ -128,10 +156,11 @@ impl CaptureWriter {
     /// Bytes of the header [`header`](Self::header) writes (no comments).
     #[must_use]
     pub fn header_len(&self) -> u64 {
-        match (self.ng, self.nanos) {
-            (true, false) => 28 + 20,
-            (true, true) => 28 + 32,
-            (false, _) => 24,
+        match self.format {
+            Format::Snoop => 16,
+            Format::Pcapng if self.nanos => 28 + 32,
+            Format::Pcapng => 28 + 20,
+            Format::Pcap | Format::NsecPcap => 24,
         }
     }
 
@@ -139,10 +168,10 @@ impl CaptureWriter {
     #[must_use]
     pub fn packet_len(&self, captured: u32) -> u64 {
         let n = u64::from(captured);
-        if self.ng {
-            32 + n.div_ceil(4) * 4
-        } else {
-            16 + n
+        match self.format {
+            Format::Snoop => 24 + n.div_ceil(4) * 4,
+            Format::Pcapng => 32 + n.div_ceil(4) * 4,
+            Format::Pcap | Format::NsecPcap => 16 + n,
         }
     }
 }
@@ -202,6 +231,7 @@ mod tests {
             (Format::Pcapng, true),
             (Format::Pcap, false),
             (Format::NsecPcap, false),
+            (Format::Snoop, true),
         ] {
             let w = CaptureWriter::new(format, precise);
             let mut out = Vec::new();
