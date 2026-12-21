@@ -1,4 +1,5 @@
 IEEE 802.11 Radiotap Capture header	802.11 Radiotap	radiotap	T	T	T
+Authentication Header	AH	ah	T	T	T
 Address Resolution Protocol	ARP/RARP	arp	T	T	T
 Domain Name System	DNS	dns	T	T	T
 Ethernet	Ethernet	eth	T	T	T

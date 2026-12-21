@@ -662,6 +662,12 @@ On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-G defaultprefs` reports
 `-o tcp.analyze_sequence_numbers:tRuE` and a leading space before TRUE
 enable analysis. Empty values, 1, yes and TRUE with a trailing space disable
 it. Omitting the colon exits 1 with `Invalid -o flag "tcp.analyze_sequence_numbers"`.
+With `-G currentprefs -o tcp.analyze_sequence_numbers:FALSE`, 4.6.10 prints
+`tcp.analyze_sequence_numbers: FALSE`. Putting the override first gives the
+same result. A second override of TRUE restores the commented default line.
+In 4.0.17, 4.2.2, 4.2.6 and 4.4.19 the report keeps the commented default,
+and putting `-o` first or using `-Gcurrentprefs` exits 1 with
+`-G only valid as first option`. The default report ignores changed values.
 See `tools/oracle/preferences.py`. Unknown names are a separate gap in #60.
 
 
@@ -791,6 +797,14 @@ query in the synthetic corpus produces `vlan_raw` at byte 14 with length
 With 0x88a8 followed by 0x8100 the VLAN layer starts at 18 and ARP or
 IPv4 at 22. See `tools/oracle/raw_json.py` for the packet construction.
 
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, two 0x8100 tags with
+TCIs 100 and 101 on the ARP request give two `vlan_raw` keys with hex
+strings `00648100` and `00650806` at offsets 14 and 18. Each is followed
+by a `vlan` placeholder. With `--no-duplicate-keys`, `vlan_raw` is one
+array of spans in wire order, then `vlan` is an array of placeholders.
+A single tag retains the original shape. Mixed 0x8100/0x9100 stacks and
+a pair of customer tags after a 0x88a8 service tag follow the same rule.
+
 With `-T jsonraw -j frame`, protocol bytes and offsets remain visible
 even for layers represented by a filtered placeholder. On 4.0.17,
 4.2.2, 4.2.6 and 4.4.19 the raw array has five elements. The 4.6.10
@@ -904,8 +918,17 @@ without `-w` or with classic pcap output returns exit code 1.
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still
-have a preceding tab. For the 120 OxiShark output columns, tshark 4.0.17,
-4.2.2 and 4.2.6 list 118, 4.4.19 lists 119 and 4.6.10 lists 120.
+have a preceding tab. With 149 OxiShark output selectors, the observed field
+registries contain these distinct names (including all installed protocols).
+
+| TShark | Shared | Registered | Coverage |
+| --- | ---: | ---: | ---: |
+| 4.0.17 | 147 | 212439 | 0.069% |
+| 4.2.2 | 147 | 248574 | 0.059% |
+| 4.2.6 | 147 | 248598 | 0.059% |
+| 4.4.19 | 148 | 258514 | 0.057% |
+| 4.6.10 | 149 | 269527 | 0.055% |
+
 `tcp.analysis.partial_ack` appears from 4.4 and `tcp.analysis.ambiguous_ack`
 from 4.6 in this sample. `-G protocols` prints three columns in 4.0.17
 and six on the other four releases.
@@ -913,8 +936,17 @@ and six on the other four releases.
 The CLI reports just these output fields and their parent protocols. The
 metadata in `fields.txt` and `protocols.tsv` comes from these binary reports.
 Run `python3 tools/oracle/reports.py` after a release build to compare supported
-rows in order, print coverage and list the other names in
-`target/oracle/missing-fields.txt`. Other glossary reports remain unsupported.
+rows in order and write three files under `target/oracle/`:
+
+- `registry.tsv` groups distinct field names by the parent reported by
+  TShark, including protocols with zero supported fields. For example,
+  4.6.10 gives 18/138 for `ip`. A shared name counts once per parent
+  and only once globally.
+- `missing-fields.txt` lists reference names missing from OxiShark output.
+- `unregistered-fields.txt` lists OxiShark selectors absent from this release.
+
+These figures measure registry breadth. Coverage of fields present in actual
+captures is [measured separately](tshark-versions.md#compatibility-counts).
 
 ### Dispatch reports (#54)
 
@@ -1131,3 +1163,14 @@ restores numeric addresses. An unreadable file exits with status 1.
 The 4.2.2 and 4.2.6 binaries kept numeric output even with `-N n`.
 The same release split appeared on IPv4 and IPv6 documentation addresses
 in selected fields, JSON and EK with outbound network calls blocked.
+
+## Authentication Header (#262)
+
+`python3 tools/oracle/ah.py` builds IPv4 and IPv6 frames with protocol 51,
+a 24-byte AH (next header 59, length 4) and every capture length through
+the header. On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-Y ah` first
+matches with two AH bytes captured. Both `ah.next_header` and `ah.length`
+appear then. `ah.spi` appears at eight bytes as eight hexadecimal digits
+after `0x`. `ah.sequence` appears at twelve as unsigned decimal, including
+4294967295. The same bytes after protocol 253 do not match. The CLI
+reports the four numeric fields only.

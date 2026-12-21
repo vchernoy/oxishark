@@ -20,6 +20,7 @@ import { checkMobile } from "./mobile.mjs";
 import { checkExports, download } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
 import { checkDetails } from "./details.mjs";
+import { checkComposition, checkLegend, chipFiltersMatchColors } from "./legend.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const require = createRequire(import.meta.url);
@@ -59,6 +60,17 @@ function bigCapture(file, copies) {
   const path = join(mkdtempSync(join(tmpdir(), "oxishark-big-")), "big.pcap");
   writeFileSync(path, out);
   return path;
+}
+
+/** Chip filters = row colors on the examples and the whole synthetic and loopback corpus (the CLI side of #231). */
+function checkLegendFilters() {
+  checkComposition();
+  const files = [join(root, "web/examples"), join(root, "corpus/synthetic"), join(root, "corpus/loopback")]
+    .flatMap((d) => readdirSync(d).filter((n) => /\.pcap(ng)?$/.test(n)).map((n) => join(d, n)));
+  const total = {};
+  for (const f of files) for (const [k, v] of Object.entries(chipFiltersMatchColors(f))) total[k] = (total[k] ?? 0) + v;
+  console.log(`[legend] chip filters = row colors on ${files.length} captures:`, JSON.stringify(total));
+  if (Object.values(total).some((n) => n === 0)) fail("[legend] a color never occurs in the corpus", total);
 }
 
 let failed = false;
@@ -117,7 +129,7 @@ async function checkColors(page) {
   assert.equal(await page.locator("#rows .HTTP").count(), 2);
   for (const colorScheme of ["dark", "light"]) {
     await page.emulateMedia({ colorScheme });
-    const palette = await page.locator("#legend span").evaluateAll(items => items.map(item => {
+    const palette = await page.locator("#legend .chip").evaluateAll(items => items.map(item => {
       function luminance(rgb) {
         return rgb.match(/\d+/g).reduce((sum, n, i) => {
           const v = Number(n) / 255;
@@ -396,6 +408,7 @@ async function checkStorage(browser, base, file) {
   const restoredStatus = await a.textContent("#status");
   if (!/restored from browser storage/.test(restoredStatus) || (await totalRows(a)) !== frames) fail("[storage] restoring did not give the capture back", restoredStatus);
   await sameAsCli(a, "storage/restored", file, [...filters, "tcp.stream == 1"]);
+  await checkLegend(a, file, "storage/restored"); // the counts are taken while the stored stream is indexed again
   await checkTable(a, { name: "restored" }, tsv);
   console.log(`[storage] reopened from the stored copy after a reload without the file: ${restoredStatus} (${restoreMs} ms)`);
   // Picking the same file again replaces its stored copy: still one.
@@ -655,6 +668,7 @@ try {
     if (examples) await checkDetails(page, cli, c.file, tsv, setFilter);
     await checkTable(page, c, tsv);
     await checkFilters(page, c, tsv);
+    await checkLegend(page, c.file, c.name);
     if (c.name === "varied") await checkExports(page, cli, c.file, tsv, setFilter);
     if (c.name === "small") await checkCompletion(page, tsv, expr => cliMatches(c.file, expr));
     if (c.name === "varied") await checkBig(page, c.file, 40);
@@ -665,6 +679,7 @@ try {
     await page.close();
   }
   if (!examples) await checkPrivacy(browser, server);
+  if (!examples) checkLegendFilters();
   if (examples) await checkMobile(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkStorage(browser, `http://127.0.0.1:${server.address().port}/`, join(root, "web/examples/varied.pcap"));
 } finally {
