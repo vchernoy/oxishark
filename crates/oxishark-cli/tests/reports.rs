@@ -26,7 +26,7 @@ fn reference_columns_and_local_plugins() {
         );
         assert_eq!(columns.contains("%md\t"), version == "4.6");
         assert_eq!(columns.contains("%q\t"), version == "4.0");
-        assert!(report(version, &["-G", "plugins"]).is_empty());
+        assert_eq!(report(version, &["-G", "plugins"]), "");
     }
 }
 
