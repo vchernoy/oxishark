@@ -231,3 +231,53 @@ fn garbage_after_the_magic_is_an_error_not_a_panic() {
         }
     }
 }
+
+fn lz4(data: &[u8]) -> Vec<u8> {
+    use lz4_flex::frame::{BlockMode, BlockSize, FrameEncoder, FrameInfo};
+    let info = FrameInfo::new()
+        .block_mode(BlockMode::Linked)
+        .block_size(BlockSize::Max64KB)
+        .content_checksum(true)
+        .block_checksums(true);
+    let mut encoder = FrameEncoder::with_frame_info(info, Vec::new());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
+}
+
+#[test]
+fn lz4_members_cross_record_and_block_boundaries() {
+    let plain = corpus("synthetic/dns_basic.pcap");
+    let stream = [lz4(&plain[..57]), lz4(&[]), lz4(&plain[57..])].concat();
+    for n in [1, 3, 64, 65536] {
+        assert_eq!(frames(Dribble(&stream, n)), frames(plain.as_slice()));
+    }
+    let large = plain.repeat(2000);
+    let (kind, decoded) = decompress(Dribble(&lz4(&large), 11));
+    assert_eq!(kind, Compression::Lz4);
+    assert_eq!(decoded.unwrap(), large);
+    let (_, mut r) = compress::reader(stream.as_slice()).unwrap();
+    assert_eq!(r.read(&mut []).unwrap(), 0);
+    let mut out = Vec::new();
+    r.read_to_end(&mut out).unwrap();
+    assert_eq!(out, plain);
+    assert_eq!(r.read(&mut [0]).unwrap(), 0);
+}
+
+#[test]
+fn lz4_truncation_and_checksums() {
+    let mut encoded = lz4(&corpus("synthetic/dns_basic.pcap"));
+    for end in 4..encoded.len() {
+        let (_, result) = decompress(&encoded[..end]);
+        assert_eq!(
+            result.unwrap_err().kind(),
+            io::ErrorKind::UnexpectedEof,
+            "cut {end}"
+        );
+    }
+    for i in [6, encoded.len() - 1] {
+        encoded[i] ^= 1;
+        let (_, result) = decompress(encoded.as_slice());
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        encoded[i] ^= 1;
+    }
+}

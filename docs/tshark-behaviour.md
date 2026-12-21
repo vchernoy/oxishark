@@ -840,6 +840,15 @@ oxishark imitates the chosen version.
   when the first frame ends on a record boundary: the first frame's frames are printed, exit code **0** (no
   truncation is reported); a cut that leaves a partial record gives the cut-record exit code. A `.gz` cut
   inside its second member gives the cut-record exit code even when the first member ends on a record boundary.
+- **LZ4 frames (#55).** Run `tools/oracle/lz4_input.py` on 4.0.17, 4.2.2,
+  4.2.6, 4.4.19 and 4.6.10. A frame with literal sequences or stored blocks
+  yields the plain capture rows. Splitting the stream at byte 57 across two
+  frames works even inside a packet, both via stdin and from a file named
+  `archive.bin`. The CLI detects the standard magic `04 22 4d 18`.
+  Removing two bytes of the end marker on the literal DNS fixture retains
+  both rows. TShark exits 0 up to 4.2.6, 2 on 4.4.19 and 14 on 4.6.10.
+  OxiShark always diagnoses the incomplete frame. See #389 for other
+  damaged inputs and version differences.
 - **Known oxishark differences:** a field we cannot handle but tshark knows is an error for us too
   (not an empty column): a silently empty column would distort the comparison. Our error message
   texts are our own; the exit code and stdout match. Without `-T` (text output) it is still exit code 2, "not supported".

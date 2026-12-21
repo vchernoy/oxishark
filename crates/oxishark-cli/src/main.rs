@@ -106,7 +106,7 @@ fn read_error(path: &str, e: &std::io::Error) -> String {
 
 /// How a compressed capture ended early, besides what the capture reader itself reports.
 enum End {
-    /// gzip data cut short: reported like a capture cut short in a record.
+    /// gzip or LZ4 data cut short: reported like a capture cut short in a record.
     CutShort(String),
     /// Corrupt compressed data (bad data, failed CRC or checksum): the frames before it are kept,
     /// and the exit code is that of a damaged capture (tshark 4.6.4 gives 14, as for a cut record).
@@ -197,7 +197,7 @@ impl Read for QuietZstdEnd {
     }
 }
 
-/// Opens `path` as a capture. `Err` carries the message and the format-error flag. A gzip or zstd
+/// Opens `path` as a capture. `Err` carries the message and the format-error flag. A gzip, LZ4 or zstd
 /// compressed capture is decompressed on the fly (recognised by its first bytes, not its name).
 fn open_capture(path: &str) -> Result<Reader, (String, bool)> {
     let src = open_input(path).map_err(|e| (e, false))?;
