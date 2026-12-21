@@ -1976,6 +1976,20 @@ the first, while later releases are silent. With `-j no_such_layer`,
 4.0.17 still prints the tree and exits successfully. The other four
 versions report an invalid field, return 1 and write no XML.
 
+## Explicit capture readers (#60)
+
+Run `tshark -nr - -X 'read_format:Wireshark/... - pcapng' -Tfields -eframe.number -eframe.len < docs/samples/dns_basic.pcap`.
+TShark 4.0.17 exits 2, and 4.2.2, 4.2.6, 4.4.19 and 4.6.10 exit 3.
+The diagnostic rejects the input and stdout is empty. Empty input with
+a reader selected gives the same status. The short name `pcap` exits 1.
+The diagnostic for an invalid name lists the full names.
+
+`tools/oracle/read_format.py` pairs the pcap, pcapng and snoop reader
+names with all three input types. With matching input the selected rows
+also agree on gzip streams. Repeating the option with another reader
+keeps the first choice. OxiShark checks the detected format within its
+existing reader subset. It does not reproduce the full reader list.
+
 ## Ethernet snoop input (#55)
 
 `python3 tools/oracle/snoop.py` generates RFC 1761 version 2 in network

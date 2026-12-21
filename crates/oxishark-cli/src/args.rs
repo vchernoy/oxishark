@@ -29,6 +29,37 @@ pub(crate) enum Occurrence {
     All,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadFormat {
+    Pcap,
+    Pcapng,
+    Snoop,
+}
+
+impl ReadFormat {
+    fn parse(value: &str) -> Result<Self, CliError> {
+        match value {
+            "Wireshark/tcpdump/... - pcap" => Ok(Self::Pcap),
+            "Wireshark/... - pcapng" => Ok(Self::Pcapng),
+            "Snoop, Shomiti/Finisar Surveyor" => Ok(Self::Snoop),
+            "" | "pcap" | "pcapng" | "snoop" | "nsecpcap" => Err(bad(format!(
+                "\"{value}\" isn't a valid read file format type\nUse Wireshark/tcpdump/... - pcap, Wireshark/... - pcapng or Snoop, Shomiti/Finisar Surveyor"
+            ))),
+            _ => Err(unsupported(format!("unsupported read format: {value}"))),
+        }
+    }
+
+    pub(crate) fn matches(self, actual: oxishark_core::capture::RecordFormat) -> bool {
+        use oxishark_core::capture::RecordFormat;
+        matches!(
+            (self, actual),
+            (Self::Pcap, RecordFormat::Pcap)
+                | (Self::Pcapng, RecordFormat::Pcapng { .. })
+                | (Self::Snoop, RecordFormat::Snoop)
+        )
+    }
+}
+
 /// Parsed command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)] // one bool per command-line switch
@@ -43,6 +74,7 @@ pub(crate) struct Options {
     pub(crate) capture_dns: bool,
     /// `-r` value; `-` means standard input.
     pub(crate) input: Option<String>,
+    pub(crate) read_format: Option<ReadFormat>,
     pub(crate) hex: Option<crate::hex::Ascii>,
     pub(crate) hex_time: bool,
     pub(crate) hms: Option<bool>,
@@ -101,6 +133,7 @@ impl Default for Options {
             capture_names: false,
             capture_dns: false,
             input: None,
+            read_format: None,
             hex: None,
             hex_time: false,
             hms: None,
@@ -413,6 +446,14 @@ pub(super) fn decode_udp(opts: &mut Options, arg: &str) -> Result<(), CliError> 
 fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), CliError> {
     match c {
         'd' => decode_udp(opts, arg)?,
+        'X' => {
+            let value = arg
+                .strip_prefix("read_format:")
+                .ok_or_else(|| unsupported("only -X read_format: is supported"))?;
+            if opts.read_format.is_none() {
+                opts.read_format = Some(ReadFormat::parse(value)?);
+            }
+        }
         'w' => opts.destination = Some(arg.to_string()),
         'u' => {
             opts.hms = Some(match arg {

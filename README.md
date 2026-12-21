@@ -384,6 +384,15 @@ use `--enable-protocol` for the same protocol, the 4.0 profile keeps
 it disabled and later profiles enable it, regardless of order.
 Other selectors, protocols and enable/disable switches remain unsupported.
 
+### Require an input format
+
+Use `oxishark -nr input.pcapng -X 'read_format:Wireshark/... - pcapng' -T fields -e frame.number`
+to reject other capture formats. The other accepted reader names are
+`Wireshark/tcpdump/... - pcap` and `Snoop, Shomiti/Finisar Surveyor`
+(Ethernet snoop v2 only). The first selector wins. The CLI checks the
+detected format after decompression, before creating a destination.
+Other extensions, including scripts, are unsupported.
+
 ### Save selected packets
 
 ```sh

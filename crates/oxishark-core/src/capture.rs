@@ -1395,6 +1395,20 @@ impl<R: Read> CaptureReader<R> {
         (network & (1 << 26) != 0).then_some(((network >> 28) * 2) as u8)
     }
 
+    /// Format selected by the reader. Available after opening, before the
+    /// first packet. An empty source has no detected format.
+    #[must_use]
+    pub fn record_format(&self) -> RecordFormat {
+        match self.p.dec.state {
+            State::Pcap { .. } => RecordFormat::Pcap,
+            State::Snoop => RecordFormat::Snoop,
+            State::Pcapng { packet_options, .. } => RecordFormat::Pcapng {
+                packet_options: packet_options != Some(PacketOptions::default()),
+            },
+            _ => RecordFormat::Other,
+        }
+    }
+
     /// Link type, snapshot length and nanosecond flag for saving classic
     /// pcap or Ethernet snoop input. Read before consuming the capture.
     #[must_use]
@@ -1566,14 +1580,7 @@ impl<R: Read> CaptureReader<R> {
                             State::Pcapng { packet_options, .. } => packet_options,
                             _ => Some(PacketOptions::default()),
                         },
-                        format: match self.p.dec.state {
-                            State::Pcap { .. } => RecordFormat::Pcap,
-                            State::Snoop => RecordFormat::Snoop,
-                            State::Pcapng { packet_options, .. } => RecordFormat::Pcapng {
-                                packet_options: packet_options != Some(PacketOptions::default()),
-                            },
-                            _ => RecordFormat::Other,
-                        },
+                        format: self.record_format(),
                     };
                     return Ok(self.p.frame().map(|frame| (frame, info)));
                 }
