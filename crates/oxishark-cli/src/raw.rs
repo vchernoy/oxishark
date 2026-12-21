@@ -2,17 +2,26 @@
 use oxishark_core::{Fields, Frame};
 use std::io::Write as _;
 
-fn span(out: &mut Vec<u8>, name: &str, bytes: &[u8], start: usize, legacy: bool) {
-    let _ = write!(out, "\n        \"{name}_raw\": [\n          \"");
+fn raw_value(out: &mut Vec<u8>, bytes: &[u8], start: usize, legacy: bool, indent: &str) {
+    let _ = write!(out, "[\n{indent}  \"");
     for byte in bytes {
         let _ = write!(out, "{byte:02x}");
     }
-    let extra = if legacy { "" } else { ",\n          0" };
     let _ = write!(
         out,
-        "\",\n          {start},\n          {},\n          0,\n          1{extra}\n        ],\n        \"{name}\": {{",
+        "\",\n{indent}  {start},\n{indent}  {},\n{indent}  0,\n{indent}  1",
         bytes.len()
     );
+    if !legacy {
+        let _ = write!(out, ",\n{indent}  0");
+    }
+    let _ = write!(out, "\n{indent}]");
+}
+
+fn span(out: &mut Vec<u8>, name: &str, bytes: &[u8], start: usize, legacy: bool) {
+    let _ = write!(out, "\n        \"{name}_raw\": ");
+    raw_value(out, bytes, start, legacy, "        ");
+    let _ = write!(out, ",\n        \"{name}\": {{");
     if name != "frame" {
         let _ = write!(out, "\n          \"filtered\": \"{name}\"\n        }}");
     }
@@ -59,12 +68,33 @@ fn metadata(out: &mut Vec<u8>, first: bool, printed: bool, family: &str) {
     out.extend(b"\n        }");
 }
 
+// Group only repeated customer tags. Single layers retain the ordinary shape.
+fn grouped_vlans(out: &mut Vec<u8>, bytes: &[u8], start: usize, legacy: bool) {
+    out.extend(b",\n        \"vlan_raw\": [");
+    for (i, tag) in bytes.chunks_exact(4).enumerate() {
+        if i != 0 {
+            out.push(b',');
+        }
+        out.extend(b"\n          ");
+        raw_value(out, tag, start + i * 4, legacy, "          ");
+    }
+    out.extend(b"\n        ],\n        \"vlan\": [");
+    for (i, _) in bytes.chunks_exact(4).enumerate() {
+        if i != 0 {
+            out.push(b',');
+        }
+        out.extend(b"\n          {\n            \"filtered\": \"vlan\"\n          }");
+    }
+    out.extend(b"\n        ]");
+}
+
 pub(crate) fn layers(
     out: &mut Vec<u8>,
     fr: &Frame<'_>,
     f: &Fields,
     family: &str,
     printed: bool,
+    unique_keys: bool,
 ) -> Option<()> {
     let data = fr.data;
     if usize::try_from(fr.orig_len).ok()? != data.len() {
@@ -73,7 +103,31 @@ pub(crate) fn layers(
     let legacy = family != "4.6";
     span(out, "frame", data, 0, legacy);
     metadata(out, fr.number == 1, printed, family);
-    let mut offset: usize = 0;
+    out.push(b',');
+    span(out, "eth", data.get(..14)?, 0, legacy);
+    let mut offset = 14;
+    let mut ethernet = data.get(12..)?;
+    if ethernet.starts_with(&[0x88, 0xa8]) {
+        out.push(b',');
+        span(out, "ieee8021ad", data.get(14..18)?, 14, legacy);
+        offset = 18;
+        ethernet = ethernet.get(4..)?;
+    }
+    let start = offset;
+    while matches!(ethernet.get(..2), Some([0x81 | 0x91, 0])) {
+        // The span contains the TCI and following EtherType.
+        ethernet = ethernet.get(4..)?;
+        offset += 4;
+    }
+    let tags = data.get(start..offset)?;
+    if unique_keys && tags.len() > 4 {
+        grouped_vlans(out, tags, start, legacy);
+    } else {
+        for (i, tag) in tags.chunks_exact(4).enumerate() {
+            out.push(b',');
+            span(out, "vlan", tag, start + i * 4, legacy);
+        }
+    }
     let mut layer = |name: &str, size: usize| {
         let end = offset.checked_add(size)?;
         out.push(b',');
@@ -81,10 +135,10 @@ pub(crate) fn layers(
         offset = end;
         Some(())
     };
-    layer("eth", 14)?;
-    let payload = data.get(14..)?;
+    let kind = ethernet.get(..2)?;
+    let payload = ethernet.get(2..)?;
     let length = |name| f.get(name)?.parse::<usize>().ok();
-    let (protocol, size) = match data.get(12..14)? {
+    let (protocol, size) = match kind {
         [8, 6]
             if payload.len() == 28
                 && payload.get(4..6)? == [6, 4]

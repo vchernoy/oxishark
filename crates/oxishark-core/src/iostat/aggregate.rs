@@ -1,4 +1,4 @@
-//! Field aggregates for the filters starting with the measured field.
+//! Field aggregates for the filters referencing the measured field.
 use crate::{Fields, Frame};
 
 #[derive(Clone, Copy, Debug)]
@@ -15,8 +15,12 @@ impl Aggregate {
         let (op, rest) = column.split_once('(')?;
         let (field, filter) = rest.split_once(')')?;
         let filter = filter.trim();
-        let rest = filter.strip_prefix(field)?;
-        if !rest.is_empty() && !rest.starts_with([' ', '\t', '=', '!', '<', '>']) {
+        // The CLI checks the compiled filter dependencies as well. Avoid
+        // accepting partial names or aliases for the measured field here.
+        if !filter
+            .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '.'))
+            .any(|part| part == field)
+        {
             return None;
         }
         if !crate::table::is_supported_field(field) {
@@ -27,6 +31,13 @@ impl Aggregate {
             "frame.number"
                 | "frame.len"
                 | "frame.cap_len"
+                | "ip.hdr_len"
+                | "ip.id"
+                | "ip.flags"
+                | "ip.frag_offset"
+                | "ip.checksum"
+                | "ipv6.version"
+                | "ipv6.nxt"
                 | "ip.len"
                 | "ip.ttl"
                 | "ip.proto"
@@ -64,10 +75,13 @@ impl Aggregate {
             "frame.cap_len" => self.add(cell, fr.data.len() as u64),
             _ => {
                 // The filter selects a frame. Every occurrence on that frame contributes.
-                for text in fields.get_all(name) {
+                for text in crate::table::output_values(fields, name) {
                     if matches!(self, Self::Count) {
                         self.add(cell, 1);
-                    } else if let Ok(number) = text.parse() {
+                    } else if let Ok(number) = match text.strip_prefix("0x") {
+                        Some(hex) => u64::from_str_radix(hex, 16),
+                        None => text.parse(),
+                    } {
                         self.add(cell, number);
                     }
                 }
@@ -101,7 +115,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn repeated_lengths_contribute_to_each_numeric_column() {
+    fn repeated_decimal_and_hexadecimal_values_contribute_to_numeric_columns() {
         let frame = Frame {
             number: 1,
             ts_sec: 0,
@@ -111,6 +125,13 @@ mod tests {
             data: &[],
         };
         let mut fields = Fields::default();
+        fields.0.extend([
+            ("ip.id", "0x00ff".to_owned()),
+            ("ip.id", "0x0001".to_owned()),
+        ]);
+        let mut ids = [0, 0];
+        Aggregate::Sum.update(&mut ids, &frame, &fields, "ip.id");
+        assert_eq!(ids, [256, 2]);
         fields
             .0
             .extend([("ip.len", "56".to_owned()), ("ip.len", "28".to_owned())]);
@@ -129,6 +150,8 @@ mod tests {
             super::super::column_filter("SUM(ip.len)ip.len == 28"),
             "ip.len == 28"
         );
+        assert!(Aggregate::parse("SUM(ip.len)udp && (ip.len > 0)").is_some());
+        assert!(Aggregate::parse("SUM(ip.len)udp").is_none());
         assert!(Aggregate::parse("SUM(ip.len)ip.length").is_none());
     }
 }

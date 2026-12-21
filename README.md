@@ -71,22 +71,31 @@ Only original frame bytes are available, including unredacted payloads.
 
 `oxishark -r corpus/synthetic/dns_basic.pcap -T jsonraw -j frame` includes
 the original bytes and protocol offsets. This initial subset requires
-complete untagged Ethernet frames in classic pcap with no padding, IP
+complete Ethernet frames in classic pcap, optionally with one service
+tag (0x88a8) and/or stacked VLAN tags (0x8100 or 0x9100), with no padding, IP
 options, extension headers or fragments. It handles Ethernet/IPv4 ARP,
 UDP DNS, ICMP echo and header-only TCP. Other layouts may fail with
 exit code 2. Discard partial output on error. Full raw trees are pending.
+Repeated VLAN tags produce duplicate keys by default. Use `--no-duplicate-keys`
+to preserve all tags as arrays in parsers that keep only the last key.
 A layer filter does not redact the payload.
 
 ### Inspect the reference profile
 
+Use `-G values` for the reference value names of supported output fields,
+including protocol numbers and DNS query types. These describe TShark
+labels and do not change the numeric output of `-T fields`.
+
 Use `-G fields` and `-G protocols` for output field metadata and parent
-protocols. Use `-G ftypes` for the TShark type glossary.
+protocols. See [registry coverage by release and protocol](docs/tshark-behaviour.md#field-and-protocol-reports-54)
+for supported and missing names. Use `-G ftypes` for the TShark type glossary.
 `-G defaultprefs` lists the defaults for the three supported TCP switches.
 For those switches, only case-insensitive `TRUE` enables the option. Leading
 spaces and tabs are skipped. Other values, including `TRUE `, disable it.
 `-G dissector-tables` and `-G decodes` show eight selected reference tables
 and 25 or 26 bindings, depending on the profile. The Decode As column describes
-TShark. For `-T fields`, OxiShark accepts DNS overrides on either UDP
+TShark. For `-T fields`, `-T json` and `-T ek` with selected fields, OxiShark
+accepts DNS overrides on either UDP
 endpoint. Use a decimal port, an inclusive range (`60000-61000`) or a
 start and count (`60000:1001`). Repeated `-d` rules combine and take
 priority over normal port assignments.
@@ -114,6 +123,10 @@ Writing currently requires classic pcap input. Use a new path or stdout
 not mix capture bytes with text or statistics. Discard partial files on
 error. Packet bytes include the original payload, even when filtered.
 
+With offline input, `-g` is accepted and has no effect. On Unix OxiShark
+requests mode 0600 for new captures even with `-g`. TShark can create
+more permissive files depending on the process umask.
+
 For a named destination, add `-T fields -e …` to print the matching input
 rows to stdout in the same pass. The optional `-P` currently requires this
 format. Saving suppresses the field header and BOM even with `-E header=y`
@@ -133,11 +146,30 @@ With `oxishark` on your PATH, add the matching line to your shell startup file.
 | Zsh | `~/.zshrc`, after `autoload -Uz compinit && compinit` | `source <(oxishark --completions zsh)` |
 | Fish | `~/.config/fish/config.fish` | `oxishark --completions fish | source` |
 
+The IPv4 and TCP header flags also work with `-e`, for example
+`-e ip.flags.df -e tcp.flags.syn -e tcp.flags.ack`. Missing flags
+produce blank cells. The 4.0 profile prints 0 or 1 and newer profiles
+print False or True.
+
 Press Tab after `-r`, `summary` or `table` for files, after `-T` for formats
 or after `-z` for statistics such as `plen,tree` and `io,stat,1`. Inside a quoted
 `-Y` filter, completion uses the browser vocabulary (`--list-fields [prefix]`).
-For `-e`, it uses output columns (`--list-output-fields [prefix]`). For example,
-`tcp.port` tests both ports in filters, while output selects `tcp.srcport` or `tcp.dstport`.
+For `-e`, it uses output columns (`--list-output-fields [prefix]`). Both lists include
+`eth.addr`, `ip.addr`, `ipv6.addr`, `tcp.port` and `udp.port`. These select
+both endpoints in dissection order. Use `tcp.srcport` or `tcp.dstport` to
+select just one side. The fixed `table` schema is unchanged.
+
+Name resolution is off by default. As with TShark `-n`, the output fields
+`ip.src_host`, `ip.dst_host`, `ip.host` and their IPv6 equivalents display
+numeric IP addresses. The fields `eth.src_resolved`, `eth.dst_resolved` and
+`eth.addr_resolved` display numeric MAC addresses. OxiShark never consults
+DNS, system hosts files or vendor databases.
+
+For offline IP names, use `oxishark -r file.pcap -N n -H hosts.txt -T fields -e ip.host`.
+Only explicitly named UTF-8 files are read. A line like `192.0.2.1 router.test`
+maps an address to the first name. Unlisted addresses remain numeric.
+The 4.2 profile keeps all addresses numeric. Supported for selected fields
+in fields, JSON and EK output without statistics. Filters still use addresses.
 
 ## Comparison results against tshark
 
@@ -171,30 +203,40 @@ defects (drafts, nothing sent): [`docs/upstream/`](docs/upstream/).
 
 For example, `-q -z "io,stat,0,SUM(ip.len)ip.len > 20,AVG(udp.length)udp.length"`
 sums IPv4 lengths on matching frames and averages UDP lengths over
-the whole capture. The filter must start with the measured field.
+the whole capture. The filter must mention the measured field as an operand,
+as in `-z 'io,stat,0,SUM(ip.len)udp && (ip.len > 0)'`.
 All occurrences in a selected frame contribute, including quoted packets.
 `SUM`, `MIN`, `MAX` and integer `AVG` accept `frame.number`, `frame.len`,
-`frame.cap_len`, `ip.len`, `ip.ttl`, `ip.proto`, `ipv6.plen`, `ipv6.hlim`,
+`frame.cap_len`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`,
+`ip.ttl`, `ip.proto`, `ip.checksum`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`,
 `udp.srcport`, `udp.dstport` and `udp.length`.
 
 Use `oxishark -n -q -r file.pcap -o ip.defragment:FALSE -z ptype,tree`
 for IPv4 counts, rates and bursts by transport type. The unfiltered report
 recognizes TCP, UDP and NONE. Use the same fragment setting in TShark.
 Other port types such as SCTP are outside this subset.
+Use `-n -q -z ip_hosts,tree` for the IPv4 address distribution. The
+tree counts both endpoints, even on loopback, and keeps
+one row with up to twenty burst buckets per distinct IPv4 address.
+
+Use `-z plen,tree` for packet length counts, averages, rates and 100 ms
+bursts in the default size ranges. Append a display filter to the length
+or address tree, for example `-z 'plen,tree,udp' -z 'ip_hosts,tree,frame.number > 1'`.
+Each filter applies only to its own table.
 
 ### Known gaps
-- Use `oxishark -n -q -r file.pcap -z plen,tree` for packet length counts,
-  averages, rates and 100 ms bursts in the default size ranges. Only the
-  unfiltered table with default settings is supported.
 - HTTP: TCP reassembly covers the common cases (see `docs/tshark-behaviour.md`; `tcp.reassembled_in` is not produced, pipelined messages, loss and reordering differ in rare cases, [#86](../../issues/86), [#87](../../issues/87)); tshark "remembers" port guessing
   per stream, we do not; header line continuation (`\t` at the start of a line), an empty `Host:`, and a body with
   `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of
   `gen_random` this affects a handful of cells.
 - Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, and `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above) so far (`io,phs`, `expert`, `follow` and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
-- Unfiltered `-z conv,udp` and `-z endpoints,udp` (alone or with unfiltered IPv4
+- `-z conv,udp` and `-z endpoints,udp` (alone or with unfiltered IPv4
   tables) count a fragmented datagram on the frame that completes it. Use
   `-o ip.defragment:FALSE` to retain the first-fragment view. Explicit TRUE
-  is limited to those statistics. Other output, filters and mixed modes still
+  is limited to those statistics, including UDP tables filtered on frame,
+  IPv4 or UDP headers (`-z 'conv,udp,udp.port == 6000'`). The supported
+  subset uses symbolic comparisons and Boolean operators. Application
+  filters, other output and mixed modes still
   see individual fragments. The tracker keeps no payload and stops with a
   diagnostic at more than 4096 pending datagrams. Overlapping conflicting
   content and reuse of an ID before completion are outside this model.
@@ -207,7 +249,7 @@ Other port types such as SCTP are outside this subset.
 ## Capture overview
 
 `oxishark summary corpus/loopback/http_keepalive.pcap` emits a single JSON
-object with capture totals, TCP streams and analysis flags linked to frame
+object with capture totals, UDP conversations, TCP streams and analysis flags linked to frame
 numbers. See the [v1 contract and limits](docs/summary.md).
 
 ## Streaming JSON and Elasticsearch bulk output
@@ -224,7 +266,7 @@ Use `--index-offset +09:00` to match `TZ=Asia/Tokyo tshark`, or for example
 `--index-offset -03:30` west of UTC. The fixed offset applies to the index
 date only. It does not follow daylight saving changes or alter timestamps.
 Set `OXISHARK_COMPAT` for the target release. The 4.2 and 4.4 profiles include
-`_type`. Full protocol trees and `-T jsonraw` remain open in [#77](https://github.com/vchernoy/oxishark/issues/77).
+`_type`. Full protocol trees and additional `-T jsonraw` layouts remain open in [#77](https://github.com/vchernoy/oxishark/issues/77).
 
 ## Benchmarks
 

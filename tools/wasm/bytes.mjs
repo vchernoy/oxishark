@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { serve } from "./serve.mjs";
+
+const { chromium, webkit } = createRequire(import.meta.url)("playwright");
+const cli = (file, ...args) => execFileSync("target/release/oxishark", ["-r", file, ...args], { encoding: "utf8" });
+const server = await serve(0);
+try {
+  for (const engine of [chromium, webkit]) {
+    const browser = await engine.launch();
+    try {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(10000);
+      await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: async text => { window.copied = text; } },
+      }));
+      for (const file of ["web/examples/small.pcap", "web/examples/varied.pcap",
+        "corpus/synthetic/dns_basic.pcap", "corpus/synthetic/vlan.pcap",
+        "corpus/synthetic/rawip_229.pcap", "corpus/synthetic/malformed.pcap",
+        "corpus/synthetic/edge_seed100.pcap"]) {
+        await page.goto(`http://127.0.0.1:${server.address().port}/`);
+        await page.setInputFiles("#file", file);
+        await page.waitForSelector("#rows .r");
+        const last = Number(cli(file, "-Tfields", "-eframe.number").trim().split("\n").at(-1));
+        // Frame 4 in edge_seed100 has 37 captured bytes of 46 on the wire.
+        for (const n of file.endsWith("edge_seed100.pcap") ? [4] : new Set([1, last])) {
+          const filter = "frame.number == " + n;
+          await page.fill("#filter", filter);
+          await page.waitForFunction(value => document.querySelector("#rows .c")?.textContent === value
+            && document.querySelector("#range").textContent.endsWith("of 1"), String(n));
+          await page.locator("#viewport").press("Enter");
+          await page.waitForSelector("#bytes");
+          const expected = cli(file, "-Y", filter, "-x").replace(/\n$/, "");
+          assert.equal(await page.textContent("#dump"), expected, file + " frame " + n);
+          if (file.endsWith("dns_basic.pcap") && n === 1) {
+            const layers = JSON.parse(cli(file, "-Y", filter, "-Tjsonraw", "-j", "frame"))[0]._source.layers;
+            for (const [field, offset, size] of [["eth.src", layers.eth_raw[1]+6, 6],
+              ["ip.src", layers.ip_raw[1]+12, 4], ["udp.dstport", layers.udp_raw[1]+2, 2]]) {
+              await page.locator("#fields div").filter({ has: page.getByRole("button", { name: field, exact: true }) }).locator("code").click();
+              const marked = await page.locator("#dump .marked").evaluateAll(nodes => nodes.map(e => +e.dataset.offset));
+              assert.deepEqual([...new Set(marked)], Array.from({length:size}, (_, i) => offset + i));
+            }
+            await page.locator('#dump [data-offset="6"]').first().click();
+            assert.equal(await page.textContent("#fields .mapped button"), "eth.src");
+            const hex = layers.frame_raw[0].match(/../g);
+            await page.click('[data-copy="hex"]');
+            assert.equal(await page.evaluate(() => window.copied), hex.join(" "));
+            await page.click('[data-copy="ascii"]');
+            assert.equal(await page.evaluate(() => window.copied),
+              Buffer.from(hex.join(""), "hex").toString("latin1").replace(/[^ -~]/g, "."));
+            await page.click('[data-copy="both"]');
+            assert.equal(await page.evaluate(() => window.copied), expected);
+          }
+          await page.locator("#viewport").press("Escape");
+        }
+        console.log(engine.name(), file, last);
+      }
+      await page.setViewportSize({width: 320, height: 700});
+      await page.locator("#viewport").press("Enter");
+      await page.waitForSelector("#bytes");
+      await page.goto(`http://127.0.0.1:${server.address().port}/`);
+      await page.setInputFiles("#file", "corpus/synthetic/vlan.pcap");
+      await page.waitForSelector("#rows .r");
+      await page.locator("#viewport").press("Enter");
+      await page.click("#bytes summary");
+      assert.match(await page.textContent("#dump"), /\n0008  /);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.locator("#fields div").filter({ has: page.getByRole("button", { name: "ip.src", exact: true }) }).locator("code").click();
+      assert.equal(await page.locator("#dump .marked").first().getAttribute("data-offset"), "30");
+    } finally { await browser.close(); }
+  }
+} finally { server.close(); }

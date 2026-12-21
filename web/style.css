@@ -41,8 +41,14 @@ main { padding: 8px 16px; flex: 1 1 auto; min-height: 240px; display: flex; }
 }
 #headrow::before { content: "Protocol"; line-height: 24px; }
 .r::before { content: attr(data-protocol); }
-#legend { font-size: 12px; }
-#legend span { padding: 1px 5px; border-radius: 3px; }
+#legend { font-size: 12px; display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+#legend .chip { font: inherit; color: inherit; padding: 1px 5px; border: 1px solid transparent; border-radius: 3px; cursor: pointer; }
+#legend .chip:disabled { cursor: default; }
+#legend .chip[aria-pressed="true"] { font-weight: bold; border-color: currentColor; box-shadow: inset 0 0 0 1px currentColor; }
+#legend .chip:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+#legend .n { margin-left: 5px; font-variant-numeric: tabular-nums; }
+#legend .n:empty { display: none; }
+#legend[hidden] { display: none; }
 .DNS { --tint: #e4deff; }
 .HTTP { --tint: #d3f3d5; }
 .TCP { --tint: #d7ecff; }
@@ -63,7 +69,7 @@ main { padding: 8px 16px; flex: 1 1 auto; min-height: 240px; display: flex; }
   .r.odd { --stripe: #232833; }
   .r { border-color: #343945; }
 }
-#legend span, .colored .r { background-color: var(--tint, var(--stripe, transparent)); }
+#legend .chip, .colored .r { background-color: var(--tint, var(--stripe, transparent)); }
 #status.err, .err { color: #b00020; }
 .examples { margin-bottom: 6px; }
 .examples button { cursor: pointer; }
@@ -91,7 +97,16 @@ body:has(#filter:disabled) #filter-help ul { display: none; }
   #filter, #error-position { font-size: 16px; }
   .bar { gap: 6px 10px; }
   #file { min-width: 0; }
-  #legend span { display: inline-block; max-width: 100%; box-sizing: border-box; }
+  #legend { gap: 6px; }
+  #legend .chip { min-width: 44px; min-height: 44px; max-width: 100%; box-sizing: border-box; padding: 4px 10px; text-align: left; overflow-wrap: anywhere; }
   #grid { min-height: 0; }
   #details { flex-basis: 45%; padding: 6px 0 0; }
 }
+#bytes { margin: 8px 0; min-width: 0; }
+#bytes summary { padding: 6px; background: #eef2fa; font-weight: bold; cursor: pointer; }
+#bytes button { margin-top: 6px; }
+#dump { max-height: 16em; overflow: auto; padding: 6px; background: #f4f7fc; color: #142c49; font: 12px/1.6 monospace; }
+#dump span, #fields code[role=button] { cursor: pointer; }
+#fields code[role=button] { text-decoration: underline dotted; text-underline-offset: 3px; }
+#dump .marked, #fields .mapped { background: #ffe09b; color: #142c49; }
+#dump span:hover { color: white; background: #155198; }
