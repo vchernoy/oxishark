@@ -78,6 +78,7 @@ pub(crate) struct Options {
     pub(crate) reference: bool,
     /// `-o tcp.analyze_sequence_numbers:` and `-o tcp.relative_sequence_numbers:`.
     pub(crate) prefs: Prefs,
+    pub(crate) follow: Option<crate::follow::Spec>,
     /// `-z` statistics in the order given (tshark prints them in the reverse order).
     pub(crate) stats: Vec<StatArg>,
     pub(crate) defrag: Option<bool>,
@@ -114,6 +115,7 @@ impl Default for Options {
             udp_ports: None,
             reference: false,
             prefs: Prefs::default(),
+            follow: None,
             stats: Vec::new(),
             defrag: None,
         }
@@ -428,6 +430,9 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         },
         'Y' => opts.display_filter = Some(arg.to_string()),
         'z' => {
+            if let Some(rest) = arg.strip_prefix("follow,udp,") {
+                return follow_udp(opts, rest);
+            }
             let (name, rest) = arg.split_once(',').unwrap_or((arg, ""));
             let (kind, filter) = rest.split_once(',').unwrap_or((rest, ""));
             if kind == "tree" {
@@ -463,13 +468,24 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
             }
             let Some(spec) = oxishark_core::stats::Spec::parse(arg) else {
                 return Err(unsupported(format!(
-                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, plen,tree, ptype,tree and ip_hosts,tree are supported yet"
+                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, plen,tree, ptype,tree, ip_hosts,tree and follow,udp are supported yet"
                 )));
             };
             opts.stats.push(StatArg::Table(spec));
         }
         _ => return Err(unsupported(format!("option -{c} is not supported yet"))),
     }
+    Ok(())
+}
+
+fn follow_udp(opts: &mut Options, rest: &str) -> Result<(), CliError> {
+    if opts.follow.is_some() {
+        return Err(unsupported("only one UDP follow stream is supported"));
+    }
+    opts.follow = Some(
+        crate::follow::Spec::parse(rest)
+            .ok_or_else(|| unsupported("expected follow,udp,raw|ascii,<stream number>"))?,
+    );
     Ok(())
 }
 
@@ -871,6 +887,14 @@ impl Options {
 
 /// Cross-option validation, in the order tshark reports it.
 fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
+    if o.follow.is_some()
+        && (!o.stats.is_empty()
+            || o.format.is_some()
+            || o.destination.is_some()
+            || o.display_filter.is_some())
+    {
+        return Err(unsupported("UDP follow requires standalone -q output"));
+    }
     if o.defrag == Some(true) && !o.udp_fragments() {
         return Err(unsupported(
             "ip.defragment:TRUE requires UDP statistics with at most header filters",
