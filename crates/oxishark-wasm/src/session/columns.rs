@@ -50,6 +50,7 @@ struct Layout {
 pub(super) struct ColumnSet {
     layout: Option<Layout>,
     mode: TimeMode,
+    previous: Vec<u32>,
 }
 
 impl ColumnSet {
@@ -81,7 +82,13 @@ fn error(message: &str, index: usize) -> String {
 impl Session {
     /// The cells of frame `i` (bytes in `fr`, dissected into `fields`): the columns in force, the
     /// coloring fields after them for a custom list, and the time column in the time format.
-    pub(super) fn cells(&self, i: usize, fr: &Frame<'_>, fields: &Fields) -> Vec<String> {
+    pub(super) fn cells(
+        &self,
+        i: usize,
+        fr: &Frame<'_>,
+        fields: &Fields,
+        slot: usize,
+    ) -> Vec<String> {
         let mut cells = match &self.cols.layout {
             None => row_cells(fr, fields),
             Some(l) => l
@@ -95,16 +102,34 @@ impl Session {
                 let at =
                     |m: &super::Meta| i128::from(m.ts_sec) * 1_000_000_000 + i128::from(m.ts_nsec);
                 let then = match self.cols.mode {
-                    TimeMode::Relative => self.store.metas.first().map(at),
+                    TimeMode::Relative => self
+                        .store
+                        .first_timed
+                        .and_then(|p| self.store.metas.get(p))
+                        .map(at),
+                    TimeMode::DisplayedDelta => self
+                        .cols
+                        .previous
+                        .get(slot)
+                        .map_or(i, |n| *n as usize)
+                        .checked_sub(1)
+                        .and_then(|p| self.store.metas.get(p))
+                        .filter(|prev| prev.precision != Some(super::NO_TIME))
+                        .map(at),
                     TimeMode::Delta => i
                         .checked_sub(1)
                         .and_then(|p| self.store.metas.get(p))
+                        .filter(|prev| prev.precision != Some(super::NO_TIME))
                         .map(at),
                     _ => None,
                 };
                 if let Some(cell) = cells.get_mut(k) {
-                    *cell =
-                        time::format(self.cols.mode, at(m), then, self.time_digits.unwrap_or(9));
+                    let digits = m.precision.map_or(self.time_digits(), u32::from);
+                    *cell = if digits == u32::from(super::NO_TIME) {
+                        String::new()
+                    } else {
+                        time::format(self.cols.mode, at(m), then, digits)
+                    };
                 }
             }
         }
@@ -167,8 +192,15 @@ impl Session {
         out
     }
 
+    /// Previous displayed frame numbers for a batch of rows in order, zero for
+    /// the first displayed row. An empty slice selects unfiltered capture order.
+    pub fn set_previous_frames(&mut self, numbers: &[u32]) {
+        self.cols.previous.clear();
+        self.cols.previous.extend_from_slice(numbers);
+    }
+
     /// Sets the format of the time column: `raw` (the default, `frame.time_epoch` as the table has it) or
-    /// one of the CLI's `-t` arguments `e`, `r`, `d`, `u`, `ud`, `udoy`. Returns false for another name.
+    /// one of the CLI's `-t` arguments `e`, `r`, `d`, `dd`, `a`, `ad`, `adoy`, `u`, `ud`, `udoy`. Returns false for another name.
     pub fn set_time_format(&mut self, mode: &str) -> bool {
         let Some(mode) = TimeMode::parse(mode) else {
             return false;
@@ -205,7 +237,7 @@ mod tests {
     fn cells_of(s: &Session, i: usize) -> Vec<String> {
         let fr = s.store.frame(i).unwrap();
         let fields = s.store.fields(i, &fr);
-        s.cells(i, &fr, &fields)
+        s.cells(i, &fr, &fields, 0)
     }
 
     #[test]

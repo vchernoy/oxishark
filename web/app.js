@@ -180,11 +180,15 @@ function draw() {
   const from = Math.max(0, g.first - OVERSCAN);
   const to = Math.min(g.count, g.first + g.visible + OVERSCAN);
   const need = [];
+  const previous = timeMode === "dd" && !view.all ? [] : null;
   for (let i = from; i < to; i++) {
     const f = frameAt(i);
-    if (!cache.has(f) && !inflight.has(f)) need.push(f);
+    if (!cache.has(f) && !inflight.has(f)) {
+      need.push(f);
+      if (previous) previous.push(i ? frameAt(i - 1) + 1 : 0);
+    }
   }
-  if (need.length) request(need);
+  if (need.length) request(need, previous && Uint32Array.from(previous));
 
   $("range").textContent = g.count
     ? `rows ${g.first + 1}-${Math.min(g.count, g.first + g.visible - 1)} of ${g.count}` : "no rows";
@@ -220,9 +224,9 @@ function scheduleDraw() {
   requestAnimationFrame(draw);
 }
 
-function request(indices) {
+function request(indices, previous) {
   for (const f of indices) inflight.add(f);
-  worker.postMessage({ type: "rows", id: ++requestSeq, indices: Uint32Array.from(indices), colors: rulesUi.active(), ver: rowsVersion() });
+  worker.postMessage({ type: "rows", id: ++requestSeq, indices: Uint32Array.from(indices), previous, colors: rulesUi.active(), ver: rowsVersion() });
 }
 
 function gotRows({ indices, json, colors, ver }) {
@@ -372,7 +376,10 @@ function advanceExport(rows = []) {
       const end = Math.min(job.done + 128, job.count);
       const indices = job.ids ? job.ids.subarray(job.done, end)
         : Uint32Array.from({ length: end - job.done }, (_, i) => job.done + i);
-      worker.postMessage({ type: "rows", id: job.id, indices });
+      const previous = job.ids && timeMode === "dd"
+        ? Uint32Array.from(indices, (_, i) => job.done + i ? job.ids[job.done + i - 1] + 1 : 0)
+        : null;
+      worker.postMessage({ type: "rows", id: job.id, indices, previous });
       return;
     }
     if (!job.csv) job.parts.push("]");
@@ -575,6 +582,11 @@ function gotScan(m) {
   if (m.id > scanId) {
     clearDetails();
     scanId = m.id;
+    if (timeMode === "dd") {
+      // The same frame may now have a different predecessor.
+      layoutVer += 1;
+      cache.clear();
+    }
     appliedFilter = filterTexts.get(m.id) ?? "";
     for (const k of filterTexts.keys()) if (k <= m.id) filterTexts.delete(k);
     lastKey = ""; // A new filter may match different frames with the same count.

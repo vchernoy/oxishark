@@ -28,8 +28,8 @@ function cliCells(file, names) {
 }
 
 /** The time text of every frame in format `cli` (the `-t` argument), from the hexdump's time lines. */
-function cliTimes(file, mode) {
-  const lines = run(["-r", file, "-x", "--hexdump", "time", "-t", mode]).split("\n");
+function cliTimes(file, mode, filter = "") {
+  const lines = run(["-r", file, "-x", "--hexdump", "time", "-t", mode, ...(filter ? ["-Y", filter] : [])]).split("\n");
   lines.pop(); // the newline after the last line
   const out = [];
   for (let i = 0; i < lines.length;) {
@@ -179,6 +179,25 @@ export async function checkColumns(page, file, tag) {
     const json = JSON.parse(await download(page, "json"));
     assert.deepEqual(json.map((o) => o[TIME_FIELD]), times, `[${tag}] JSON export, time ${f.value}`);
     assert.equal(await download(page, "csv"), [csvLine(withTime), ...want.map(csvLine)].join(""), `[${tag}] CSV export, time ${f.value}`);
+  }
+  // A filter changes the predecessor even if the row was already cached.
+  // Exercise the first and last viewport and cross export batch boundaries.
+  if (frames > 2) {
+    await page.selectOption("#time-format", "dd");
+    await page.waitForFunction(() => document.querySelectorAll("#headrow .h")[1]?.title.endsWith("(-t dd)"));
+    for (const skip of [2, 1, 0]) {
+      const filter = skip ? `frame.number != ${skip}` : "";
+      await page.fill("#filter", filter);
+      const count = frames - Number(Boolean(skip));
+      await page.waitForFunction(([n, first]) => document.getElementById("range").textContent.endsWith(` of ${n}`) &&
+        document.querySelector("#rows .r")?.firstChild.textContent === String(first), [count, skip === 1 ? 2 : 1]);
+      const times = cliTimes(file, "dd", filter);
+      const keep = (_, i) => i + 1 !== skip;
+      const filtered = base.filter(keep).map((r, i) => r.map((c, j) => j === t ? times[i] : c));
+      await rowsAre(page, filtered, colors.filter(keep), `[${tag}] dd ${filter}`);
+      assert.deepEqual(JSON.parse(await download(page, "json")).map((o) => o[TIME_FIELD]), times);
+      assert.equal(await download(page, "csv"), [csvLine(withTime), ...filtered.map(csvLine)].join(""));
+    }
   }
   // The time format also applies to the default (every field) table.
   await page.click("#columns-reset");
