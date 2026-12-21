@@ -280,7 +280,11 @@ impl Streams {
 pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> ExitCode {
     let compat = super::compat();
     let mut out = BufWriter::with_capacity(super::OUT_BUF, io::stdout().lock());
-    let mut fragments = (o.defrag != Some(false)).then(oxishark_core::stats::UdpPayloads::default);
+    let mut fragments = if o.defrag == Some(false) {
+        oxishark_core::stats::UdpPayloads::ipv6_only()
+    } else {
+        oxishark_core::stats::UdpPayloads::default()
+    };
     let mut streams = Streams::default();
     let limit = super::limits().max_flows;
     let mut fields = oxishark_core::Fields::default();
@@ -294,13 +298,12 @@ pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> Ex
             }
         };
         oxishark_core::dissect::dissect_into(&fr, compat, &mut fields, true);
-        let completed = match fragments.as_mut().map(|t| t.observe(&fr, &mut fields)) {
-            Some(Err(message)) => {
+        let completed = match fragments.observe(&fr, &mut fields) {
+            Err(message) => {
                 eprintln!("oxishark: {message}");
                 return ExitCode::from(2);
             }
-            Some(Ok(result)) => result,
-            None => None,
+            Ok(result) => result,
         };
         for (src, dst, bytes) in udp_datagrams(&fr, &fields).chain(completed) {
             // Empty packets count for numbering but do not set the direction.

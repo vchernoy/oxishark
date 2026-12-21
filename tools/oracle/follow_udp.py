@@ -126,6 +126,51 @@ def mixed_fragments():
     )
 
 
+def ipv6_cases():
+    def part(start, stop, ident=1, reverse=False, cut=0):
+        a, b = (2, 1) if reverse else (1, 2)
+        payload = bytes(range(35)) if ident == 1 else bytes(range(35, 70))
+        udp = struct.pack(">4H", 60000 + a, 60000 + b, 43, 0) + payload
+        frag = struct.pack(">BBHI", 17, 0, start | int(stop < len(udp)), ident) + udp[start:stop]
+        ip = bytes.fromhex("86dd60000000") + struct.pack(">HBBQQQQ", len(frag), 44, 64, 0, a, 0, b)
+        frame = bytes(12) + ip + frag
+        size = len(frame) - cut
+        return struct.pack("<IIII", 1, 0, size, len(frame)) + frame[:size]
+
+    first, last = part(0, 16), part(16, 43)
+    yield "normal", first + last
+    yield "reversed", last + first
+    yield "missing tail", first
+    yield "missing head", last
+    yield "short first", part(0, 16, cut=1) + last
+    yield "short last", first + part(16, 43, cut=1)
+    yield "duplicate", first + first + last
+    yield "atomic", part(0, 43)
+    yield "middle last", part(0, 8) + part(24, 43) + part(8, 24)
+    yield "full id", first + part(0, 16, 65537) + last + part(16, 43, 65537)
+    yield "both directions", first + part(0, 24, reverse=True) + last + part(24, 43, reverse=True)
+    yield "other first", last + packet(b"second", 3, 4, v6=True) + first
+
+
+def ipv6_fragments(env):
+    count = 0
+    for name, frames in ipv6_cases():
+        for spec, pref in (
+            ("raw,0", []),
+            ("yaml,0", ["-oip.defragment:FALSE"]),
+            ("hex,[::1]:60001,[::2]:60002", []),
+        ):
+            args = ["-nqr", "-", *pref, "-z", f"follow,udp,{spec}"]
+            ref, got = [
+                subprocess.check_output([exe, *args], input=HEADER + frames, env=env)
+                for exe in ("tshark", CLI)
+            ]
+            if ref != got:
+                raise SystemExit(f"IPv6 UDP fragments differ for {name}, {spec}, {pref}")
+            count += 1
+    return count
+
+
 def fragments(env):
     count = 0
     for name, data in udp_fragments.cases():
@@ -156,7 +201,7 @@ def fragments(env):
 
 def main():
     env = tshark_table.our_env()
-    count = ranges(env) + fragments(env)
+    count = ranges(env) + fragments(env) + ipv6_fragments(env)
     for data, number in itertools.chain(cases(), pairs()):
         for mode in ("ascii", "raw", "hex", "yaml"):
             args = [

@@ -3,10 +3,16 @@
 use super::{Addr, Fields, HashMap};
 use crate::dissect::TapUdp;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Identification {
+    V4(u16),
+    V6(u32),
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Fragment {
     pub(crate) at: usize,
-    pub(crate) id: u16,
+    pub(crate) id: Identification,
     pub(crate) offset: u16,
     pub(crate) len: u16,
     pub(crate) more: bool,
@@ -66,12 +72,15 @@ impl UdpFragments {
         let (Some(frag), Some((src, dst))) = (fields.5.fragment.take(), fields.3) else {
             return true;
         };
+        let Identification::V4(id) = frag.id else {
+            return true;
+        };
         let header = fields.5.udp.pop();
         let end = u32::from(frag.offset) * 8 + u32::from(frag.len);
         if frag.len == 0 || end > 65535 || (frag.more && frag.len % 8 != 0) {
             return true;
         }
-        let key = (src, dst, frag.id);
+        let key = (src, dst, id);
         if self.pending.len() >= 4096 && !self.pending.contains_key(&key) {
             return false;
         }
@@ -121,7 +130,7 @@ impl Payload {
             .is_some_and(|last| end > last || (!fragment.more && end != last))
             || (!fragment.more && self.bytes.len() > end)
         {
-            return Err("conflicting IPv4 fragment lengths");
+            return Err("conflicting IP fragment lengths");
         }
         if !fragment.more {
             self.end = Some(end);
@@ -138,28 +147,38 @@ impl Payload {
                 .is_some_and(|word| word & (1 << (block % 64)) != 0)
                 && self.bytes.get(block * 8..block * 8 + chunk.len()) != Some(chunk)
             {
-                return Err("conflicting IPv4 fragment bytes");
+                return Err("conflicting IP fragment bytes");
             }
         }
         self.bytes.resize(self.bytes.len().max(end), 0);
         self.bytes
             .get_mut(start..end)
-            .ok_or("invalid IPv4 fragment range")?
+            .ok_or("invalid IP fragment range")?
             .copy_from_slice(data);
         Ok(self.coverage.insert(fragment, header))
     }
 }
 
-/// Bounded IPv4 fragment payloads for standalone UDP follow.
+/// Bounded IPv4 and IPv6 fragment payloads for standalone UDP follow.
 #[derive(Default)]
 pub struct UdpPayloads {
-    pending: HashMap<(Addr, Addr, u16), Payload>,
+    pending: HashMap<(Addr, Addr, Identification), Payload>,
+    skip_v4: bool,
     complete: Vec<u8>,
 }
 
 type Datagram<'a> = (super::Endpoint, super::Endpoint, &'a [u8]);
 
 impl UdpPayloads {
+    /// Ignore IPv4 fragments when the caller disables `ip.defragment`.
+    #[must_use]
+    pub fn ipv6_only() -> Self {
+        Self {
+            skip_v4: true,
+            ..Self::default()
+        }
+    }
+
     /// Consume a fragment before iterating ordinary UDP taps. Return a
     /// complete payload only on the frame that fills the final hole.
     ///
@@ -174,7 +193,13 @@ impl UdpPayloads {
         let (Some(fragment), Some((src, dst))) = (fields.5.fragment.take(), fields.3) else {
             return Ok(None);
         };
-        let header = fields.5.udp.pop();
+        // IPv6 fragments have no individual UDP taps. Read ports only
+        // after completion. IPv4 has an existing tap on its first piece.
+        let header = match fragment.id {
+            Identification::V4(_) if self.skip_v4 => return Ok(None),
+            Identification::V4(_) => fields.5.udp.pop(),
+            Identification::V6(_) => None,
+        };
         let len = usize::from(fragment.len);
         if len == 0
             || usize::from(fragment.offset) * 8 + len > 65535
@@ -186,10 +211,10 @@ impl UdpPayloads {
             .data
             .get(fragment.at..)
             .and_then(|bytes| bytes.get(..len))
-            .ok_or("invalid IPv4 fragment range")?;
+            .ok_or("invalid IP fragment range")?;
         let key = (src, dst, fragment.id);
         if self.pending.len() >= MAX_PENDING && !self.pending.contains_key(&key) {
-            return Err("too many incomplete IPv4 UDP datagrams");
+            return Err("too many incomplete UDP datagrams");
         }
         let state = self.pending.entry(key).or_insert_with(|| {
             self.complete.clear();
@@ -204,15 +229,20 @@ impl UdpPayloads {
         let Some(payload) = self.pending.remove(&key) else {
             return Ok(None);
         };
-        let Some(udp) = payload.coverage.header else {
+        if matches!(fragment.id, Identification::V4(_)) && payload.coverage.header.is_none() {
+            return Ok(None);
+        }
+        self.complete = payload.bytes;
+        let [a, b, c, d, hi, lo, _, _, ..] = self.complete.as_slice() else {
             return Ok(None);
         };
-        self.complete = payload.bytes;
-        let size = crate::dissect::be16(&self.complete, 4).map_or(0, usize::from);
+        let sport = u16::from_be_bytes([*a, *b]);
+        let dport = u16::from_be_bytes([*c, *d]);
+        let size = usize::from(u16::from_be_bytes([*hi, *lo]));
         Ok(self
             .complete
             .get(8..size.min(self.complete.len()))
-            .map(|bytes| ((src, udp.sport), (dst, udp.dport), bytes)))
+            .map(|bytes| ((src, sport), (dst, dport), bytes)))
     }
 }
 
@@ -221,7 +251,7 @@ fn holes_duplicates_and_reordered_tail() {
     let mut state = Pending::default();
     let first = Fragment {
         at: 0,
-        id: 1,
+        id: Identification::V4(1),
         offset: 0,
         len: 8,
         more: true,
@@ -246,7 +276,7 @@ fn pending_budget_allows_completion() {
     let mut feed = |id, offset| {
         fields.5.fragment = Some(Fragment {
             at: 0,
-            id,
+            id: Identification::V4(id),
             offset,
             len: 8,
             more: offset == 0,
@@ -287,11 +317,15 @@ fn payload_conflicts_and_budget() {
             .map(|payload| payload.is_some())
     };
     for id in 0..256 {
-        assert_eq!(feed(id, 0, true, 0), Ok(false));
+        assert_eq!(feed(Identification::V4(id), 0, true, 0), Ok(false));
     }
-    assert!(feed(256, 0, true, 0).is_err());
-    assert_eq!(feed(1, 0, true, 0), Ok(false));
-    assert!(feed(1, 0, true, 8).is_err());
-    assert_eq!(feed(2, 1, false, 8), Ok(false));
-    assert_eq!(feed(256, 0, true, 0), Ok(false));
+    // Both families share the budget, but never share an identification key.
+    assert!(feed(Identification::V6(1), 0, true, 0).is_err());
+    assert!(feed(Identification::V4(256), 0, true, 0).is_err());
+    assert_eq!(feed(Identification::V4(1), 0, true, 0), Ok(false));
+    assert!(feed(Identification::V4(1), 0, true, 8).is_err());
+    assert_eq!(feed(Identification::V4(2), 1, false, 8), Ok(false));
+    assert_eq!(feed(Identification::V6(1), 0, true, 0), Ok(false));
+    assert!(feed(Identification::V6(1), 0, true, 8).is_err());
+    assert!(feed(Identification::V4(256), 0, true, 0).is_err());
 }
