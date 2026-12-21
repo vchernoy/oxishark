@@ -1,5 +1,5 @@
 [package]
-name = "oxishark-cli"
+name = "oxishark"
 description = "Command-line front end for oxishark"
 version.workspace = true
 edition.workspace = true
