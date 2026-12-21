@@ -81,6 +81,7 @@ oracle:
 	python3 tools/oracle/first_dns.py
 	python3 tools/oracle/dns_hierarchy.py
 	python3 tools/oracle/hex_dump.py
+	python3 tools/oracle/text_summary.py
 	python3 tools/oracle/packet_blocks.py
 	python3 tools/oracle/snoop.py
 	python3 tools/oracle/read_format.py

@@ -1545,6 +1545,17 @@ background attributes, and `--color -Tjsonraw -j frame` adds coloring
 rule fields. In 4.0, both formats omit this metadata. See
 `color()` in `tools/oracle/hex_dump.py`.
 
+## UDP text and tab summaries (#61)
+
+`tshark -nr docs/samples/dns_basic.pcap -Ttabs` pads the packet
+number to five characters, relative time to ten and each IP address
+to twelve, retaining spaces next to tab delimiters. The second packet
+has info `55555 → 60001 Len=9`. With `-Y ipv6` the only row still
+starts with packet 3 at 2.000000. Explicit text and tabs keep the
+summary with `-q` or `-Q`. With `-P -x` a blank line separates the
+summary and bytes. See `tools/oracle/text_summary.py` on 4.0.17,
+4.2.2, 4.2.6, 4.4.19 and 4.6.10.
+
 ## Hexadecimal frame dumps (#59, #61)
 
 For `-x`, 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 agree on 16 bytes

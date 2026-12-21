@@ -108,6 +108,13 @@ impl Clock {
         self.current = base.map(|then| now - then);
     }
 
+    pub(crate) fn summary_time(&mut self) -> String {
+        let mut bytes = Vec::new();
+        self.write(&mut bytes, Time::Relative, false);
+        bytes.pop();
+        String::from_utf8(bytes).unwrap_or_default()
+    }
+
     pub(crate) fn packet(
         &mut self,
         out: &mut Vec<u8>,

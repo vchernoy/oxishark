@@ -1181,6 +1181,11 @@ fn check_hex(opts: &mut Options) -> Result<(), CliError> {
         return Err(unsupported("-t requires selected fields or --hexdump time"));
     }
     if opts.hex.is_some() {
+        if opts.print_packets && (opts.hex_time || opts.color) {
+            return Err(unsupported(
+                "summary plus hex requires uncolored output without --hexdump time",
+            ));
+        }
         if opts.format.as_deref() == Some("pdml") {
             return Err(bad(
                 "Raw packet hex data can only be printed as text, PostScript, JSON, JSONRAW or EK JSON",
@@ -1285,9 +1290,9 @@ fn check_destination(o: &Options, fmt: Option<&str>) -> Result<(), CliError> {
             "-W n with a filter requires an IPv4 field selection",
         ));
     }
-    if o.print_packets && !matches!(fmt, Some("fields" | "pdml")) {
+    if o.print_packets && !matches!(fmt, Some("fields" | "pdml" | "tabs" | "text")) {
         return Err(unsupported(
-            "-P currently requires -T fields or selected PDML fields",
+            "-P currently requires fields, selected PDML fields, tabs or text",
         ));
     }
     if o.destination.is_some() {
@@ -1432,7 +1437,7 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     }
     check_destination(o, fmt)?;
     match fmt {
-        Some("text" | "tabs") if o.hex.is_some() => {}
+        Some("text" | "tabs") if o.hex.is_some() || !o.color => {}
         Some("fields" | "jsonraw") => {}
         Some("pdml") if !o.fields.is_empty() && o.stats.is_empty() => {}
         Some("pdml") => {
