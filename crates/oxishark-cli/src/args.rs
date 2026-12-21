@@ -458,24 +458,34 @@ pub(crate) struct FieldSpec<'a> {
     /// `field#N` (4.6): only the values in the Nth protocol layer, counting from 1.
     pub(crate) nth: Option<usize>,
     pub(crate) endpoint: bool,
+    pub(crate) bits: Option<(&'static oxishark_filter::registry::FieldDef, bool)>,
 }
 
 /// Reads an `-e` argument. 4.2.2 takes it literally; 4.6 ignores spaces around the name, accepts
 /// an empty one (a blank column) and the `name#N` form.
 pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
-    let known = |name: &str| oxishark_core::table::is_supported_field(name);
+    let flags = |name: &str| {
+        oxishark_filter::registry::lookup(name)
+            .filter(|def| def.is_header_flag())
+            .map(|def| (def, super::reports::family(compat) == "4.0"))
+    };
     if compat.legacy_cli() {
-        return known(raw).then_some(FieldSpec {
-            name: raw,
-            endpoint: oxishark_core::table::is_endpoint(raw),
-            nth: None,
-        });
+        let bits = flags(raw);
+        return (bits.is_some() || oxishark_core::table::is_supported_field(raw)).then_some(
+            FieldSpec {
+                bits,
+                name: raw,
+                endpoint: oxishark_core::table::is_endpoint(raw),
+                nth: None,
+            },
+        );
     }
     let text = raw.trim();
     if text.is_empty() {
         return Some(FieldSpec {
             name: "",
             endpoint: false,
+            bits: None,
             nth: None,
         });
     }
@@ -487,7 +497,9 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
         }
         None => (text, None),
     };
-    known(name).then_some(FieldSpec {
+    let bits = flags(name);
+    (bits.is_some() || oxishark_core::table::is_supported_field(name)).then_some(FieldSpec {
+        bits,
         name,
         nth,
         endpoint: oxishark_core::table::is_endpoint(name),
