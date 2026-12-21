@@ -896,6 +896,9 @@ fn stream(
         match reader.next_record() {
             Ok(Some((mut fr, info))) => {
                 if let Some(keep) = selection {
+                    if let Some(clock) = &mut times {
+                        clock.observe_origin(&fr, info.precision.is_some());
+                    }
                     if !keep.contains(fr.number) {
                         continue;
                     }
@@ -913,7 +916,7 @@ fn stream(
                 }
                 let pos = history.observe(info);
                 if let Some(times) = &mut times {
-                    times.observe(&fr, info.precision.is_some());
+                    times.observe(&fr, info.precision.is_some(), o.two_pass);
                 }
                 if o.hex_time {
                     let precision = info

@@ -37,15 +37,33 @@ impl Times {
         })
     }
 
-    pub(crate) fn observe(&mut self, frame: &Frame<'_>, timed: bool) {
+    /// The capture origin survives rejection by the read filter.
+    pub(crate) fn observe_origin(&mut self, frame: &Frame<'_>, timed: bool) {
+        if self.first.is_none() {
+            self.first = timestamp(frame, timed).or_else(|| self.legacy_untimed.then_some(0));
+        }
+    }
+
+    pub(crate) fn observe(&mut self, frame: &Frame<'_>, timed: bool, two_pass: bool) {
         self.previous = self
             .current
             .or_else(|| (self.legacy_untimed && frame.number > 1).then_some(0));
-        self.current =
-            timed.then(|| i128::from(frame.ts_sec) * 1_000_000_000 + i128::from(frame.ts_nsec));
-        if self.first.is_none() {
-            self.first = self.current.or_else(|| self.legacy_untimed.then_some(0));
+        self.current = timestamp(frame, timed);
+        self.observe_origin(frame, timed);
+        // In two-pass output, a delta referencing retained frame one
+        // uses the capture origin even if -R skipped that input packet.
+        if two_pass && frame.number == 2 {
+            self.previous = self.first;
+            if self.displayed.is_some() {
+                self.displayed = self.first;
+            }
         }
+    }
+
+    /// Rejected read candidates preserve the origin, but the next
+    /// candidate still measures its gap from the last retained frame.
+    pub(crate) fn reject_candidate(&mut self) {
+        self.current = self.previous;
     }
 
     pub(crate) fn accept(&mut self) {
@@ -71,4 +89,8 @@ impl Times {
             );
         }
     }
+}
+
+fn timestamp(frame: &Frame<'_>, timed: bool) -> Option<i128> {
+    timed.then(|| i128::from(frame.ts_sec) * 1_000_000_000 + i128::from(frame.ts_nsec))
 }
