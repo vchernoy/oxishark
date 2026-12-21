@@ -245,6 +245,61 @@ def multi_section(env):
             raise SystemExit("lost interfaces from an empty section")
 
 
+def copy_statistics(env):
+    """Keep initial counters in interface order even for empty selections."""
+    for order in ("<", ">"):
+        source = pcapng(order)
+        prefix, packets = source[:92], source[92:]
+        size = struct.unpack_from(order + "I", packets, 4)[0]
+
+        def block(interface, timestamp, options=b"", endian=order):
+            length = 24 + len(options)
+            fixed = struct.pack(endian + "5I", 5, length, interface, 2, timestamp)
+            return fixed + options + struct.pack(endian + "I", length)
+
+        received = struct.pack(order + "HHQ", 4, 8, 120) + bytes(4)
+        a = block(0, 9)
+        b = block(1, 1, received)
+        c = block(1, 4)
+        data = prefix + b + c + a + packets
+        fields = [
+            "-nr-",
+            "-Tfields",
+            "-eframe.number",
+            "-eframe.interface_id",
+            "-eframe.time_epoch",
+        ]
+        for extra, selected in (
+            ([], packets),
+            (["-Y", "frame.number == 2"], packets[size:]),
+            (["-Y", "frame.number > 99"], b""),
+            (["-c1"], packets[:size]),
+        ):
+            args = ["-nr-", "-w-", *extra]
+            ref, got = [
+                subprocess.check_output([exe, *args], input=data, env=env)
+                for exe in ("tshark", CLI)
+            ]
+            if got != prefix + selected + a + b + c:
+                raise SystemExit(f"ISB copy order differs for {order} {extra}")
+            if order == "<" and deterministic(ref, "pcapng") != got[28:]:
+                raise SystemExit(f"ISB output differs from TShark for {extra}")
+            if subprocess.check_output(["tshark", *fields], input=got) != subprocess.check_output(
+                [CLI, *fields], input=ref, env=env
+            ):
+                raise SystemExit(f"ISB readback differs for {order} {extra}")
+        for invalid in (block(2, 1), block(0, 1, received[:4]), b[:-4] + bytes(4)):
+            result = subprocess.run(
+                [CLI, "-nr-", "-w-"],
+                input=prefix + invalid + packets,
+                env=env,
+                capture_output=True,
+                check=False,
+            )
+            if not result.returncode or result.stdout:
+                raise SystemExit("accepted invalid statistics before packet output")
+
+
 def copy_pcapng(env):
     for order in ("<", ">"):
         options = struct.pack(order + "HH3sxI", 1, 3, b"abc", 0)
@@ -474,6 +529,7 @@ def check():
     multi_section(env)
     copy_comments(env)
     copy_pcapng(env)
+    copy_statistics(env)
     from_pcapng(env)
     pcapng_links(env)
     # Ethernet with a declared four-byte FCS. Compare all record bytes as
