@@ -685,6 +685,10 @@ pub(crate) fn by_heuristic(src: u16, dst: u16) -> bool {
 /// one, each against the table of ports; a port owned by another dissector ends the search. Only
 /// when neither port is owned does the HTTP heuristic look at the payload.
 pub(crate) fn tcp_owner(src: u16, dst: u16, d: &[u8], compat: Compat) -> Owner {
+    segment_owner(src, dst, d, compat, true)
+}
+
+pub(crate) fn segment_owner(src: u16, dst: u16, d: &[u8], compat: Compat, ntp: bool) -> Owner {
     let order = if src < dst {
         [(src, false), (dst, true)]
     } else {
@@ -698,6 +702,9 @@ pub(crate) fn tcp_owner(src: u16, dst: u16, d: &[u8], compat: Compat) -> Owner {
             return Owner::Dns;
         }
         if port == 123 {
+            if !ntp {
+                continue;
+            }
             return Owner::Ntp;
         }
         if port == ALLJOYN_PORT && alljoyn_takes(d) {

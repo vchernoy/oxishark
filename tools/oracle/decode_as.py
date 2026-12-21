@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import tshark_table
+from ah import record as ip_record
 from ntp import packet
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -87,7 +88,13 @@ def check():
             ("ntp.flags.mode == 6", "ek"),
         ):
             compare(data, env, columns, ports, expr, fmt)
-    count = len(cases) + 4 * (len(bindings) + len(mdns)) + vxlan(env) + switches(env)
+    count = (
+        len(cases)
+        + 4 * (len(bindings) + len(mdns))
+        + vxlan(env)
+        + switches(env)
+        + ntp_switches(env)
+    )
     print(f"UDP Decode As: {count} exact cases on {env['OXISHARK_COMPAT']}")
 
 
@@ -115,6 +122,49 @@ def vxlan(env):
         ):
             compare(data, env, columns, ports, expr, fmt)
     return len(rules) * 4
+
+
+def ntp_switches(env):
+    payload = bytes([0x23]) + bytes(47)
+    data = bytearray(capture((123, 60001), (60000,)))
+    for src, dst in (
+        (123, 60000),
+        (60000, 123),
+        (123, 53),
+        (123, 5353),
+        (5355, 123),
+        (123, 123),
+        (123, 60001),
+        (60000, 60001),
+        (60001, 53),
+        (5353, 60001),
+    ):
+        for v6 in (False, True):
+            for cut in (1, 11, 48):
+                data.extend(packet(v6, src, dst, payload, cut))
+    for v6 in (False, True):
+        for src, dst in ((42000, 123), (123, 42001), (53, 123), (123, 80)):
+            header = struct.pack(">HHIIHHHH", src, dst, 1, 0, 0x5018, 4096, 0, 0)
+            data.extend(ip_record(v6, 6, header + payload, len(header + payload)))
+    disable = ["--disable-protocol", "ntp"]
+    enable = ["--enable-protocol=ntp"]
+    rules = [
+        disable,
+        enable,
+        disable + enable,
+        enable + disable,
+        disable + disable,
+        ["--disable-protocol=ntp", "-d", "udp.port==60001,ntp"],
+        ["-d", "udp.port==53,ntp", *disable],
+        [*disable, "-d", "udp.port==123,dns"],
+        ["--enable-protocol=vxlan", *disable],
+        [*enable, "--disable-protocol=vxlan"],
+    ]
+    columns = ["frame.number", "ntp.flags", "ntp.stratum", "dns.id", "udp.dstport"]
+    for controls in rules:
+        for expr, fmt in (("", "fields"), ("ntp", "json"), ("not ntp", "ek"), ("dns", "fields")):
+            compare(data, env, columns, (), expr, fmt, controls)
+    return 4 * len(rules)
 
 
 def switches(env):

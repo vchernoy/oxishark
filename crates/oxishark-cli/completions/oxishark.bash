@@ -42,7 +42,7 @@ _oxishark() {
     fi
     case $prev in
         -N) choices='n d nd dn' ;;
-        --disable-protocol|--enable-protocol) choices='vxlan' ;;
+        --disable-protocol|--enable-protocol) choices='vxlan ntp' ;;
         --temp-dir) compopt -o filenames; mapfile -t COMPREPLY < <(compgen -d -- "$cur"); return ;;
         -r|-w|-H|table|summary) compopt -o filenames; mapfile -t COMPREPLY < <(compgen -f -- "$cur"); return ;;
         -e) mapfile -t COMPREPLY < <(oxishark --list-output-fields "$cur"); return ;;
