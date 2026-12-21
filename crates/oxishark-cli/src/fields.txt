@@ -68,6 +68,10 @@
 *|F|Receiver address|wlan.ra|FT_ETHER|wlan||0x0|Receiving Station Hardware Address
 *|F|Transmitter address|wlan.ta|FT_ETHER|wlan||0x0|Transmitting Station Hardware Address
 *|F|BSS Id|wlan.bssid|FT_ETHER|wlan||0x0|Basic Service Set ID
+*|P|Internet Group Management Protocol|igmp
+*|F|Type|igmp.type|FT_UINT8|igmp|BASE_HEX|0x0|IGMP Packet Type
+*|F|IGMP Version|igmp.version|FT_UINT8|igmp|BASE_DEC|0x0|
+*|F|Multicast Address|igmp.maddr|FT_IPv4|igmp||0x0|
 *|P|Internet Protocol Version 4|ip
 *|F|Version|ip.version|FT_UINT8|ip|BASE_DEC|0x0|
 *|F|Header Length|ip.hdr_len|FT_UINT8|ip|BASE_DEC|0x0|Header length in 32-bit words

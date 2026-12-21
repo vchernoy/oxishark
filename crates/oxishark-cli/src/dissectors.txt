@@ -15,6 +15,10 @@
 *|icmp|ICMP
 *|icmp_extension|ICMP
 *|icmpv6|ICMPv6
+*|igmp|IGMP
+*|igmp_v0|IGMP
+*|igmp_v1|IGMP
+*|igmp_v2|IGMP
 *|ip|IPv4
 4.6|ipv4|IPv4
 *|ipv6|IPv6

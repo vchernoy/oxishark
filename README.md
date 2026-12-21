@@ -37,7 +37,7 @@ A network traffic analyzer in Rust, every field of which is checked against tsha
 *A packet analyzer in safe Rust whose every dissected field is checked against tshark's output.*
 
 **Status: stage 0 and the start of stage 1 (TCP conversations, HTTP reassembly).** Reads `pcap`, `pcapng` and Ethernet `snoop` version 2 (RFC 1761), plain or gzip/LZ4/zstd compressed in the CLI (recognised by content, streamed), dissects raw IP, Linux cooked (SLL and SLL2), BSD null and loopback, PPP, radiotap with basic 802.11 headers and unprotected SNAP data, Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
-(with extension headers), IPv4/IPv6 tunnels (IP in IP, GRE version 0, and the inner Ethernet header of GRE 0x6558 and VXLAN), ICMP, ICMPv6, the Authentication Header and the fixed ESP header, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options, stream numbers, relative seq/ack, tshark's sequence analysis: `tcp.stream`, `tcp.analysis.*`, and reassembly of HTTP messages over several segments), UDP, DNS
+(with extension headers), IPv4/IPv6 tunnels (IP in IP, GRE version 0, and the inner Ethernet header of GRE 0x6558 and VXLAN), ICMP, ICMPv6, IGMP membership headers, the Authentication Header and the fixed ESP header, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options, stream numbers, relative seq/ack, tshark's sequence analysis: `tcp.stream`, `tcp.analysis.*`, and reassembly of HTTP messages over several segments), UDP, DNS
 (UDP/TCP: header, questions, A addresses; a TCP message may span segments), NTP (flags, version, mode, stratum, poll and precision), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`, also when a message spans TCP segments). The CLI depends only on the compression libraries (flate2, lz4_flex and libzstd) and, on Unix, `signal-hook` and `rustix` (stopping a pipe capture); the browser build depends on libzstd, lz4_flex and `wasm-bindgen`. No `unsafe` in the CLI and the libraries. Not supported yet: `tcp.reassembled_in`, IP fragment reassembly (outside the UDP statistics), TLS and HTTP/2,
 802.11 aggregation and encrypted payloads. Supported link types are 0, 1, 9, 12, 14, 101, 108, 113, 127, 228, 229 and 276.
 
@@ -219,6 +219,13 @@ With `OXISHARK_COMPAT=4.0`, both fields are unsigned. Use
 `-Y 'ntp.precision >= 128'` to select the same packets on that release. Private mode (7) omits the leap indicator. A match does not validate
 the rest of the message.
 
+For IPv4 multicast membership (RFC 1112 and RFC 2236), use
+`-Y igmp -T fields -e igmp.type -e igmp.version -e igmp.maddr`.
+Filter by group with `-Y 'igmp.maddr == 233.1.2.3'`. A general query
+may use 0.0.0.0. The fixed v3 query header and report type are also
+recognized. Source lists, report group records and routing extensions
+are outside this subset. The three fields are appended to the TSV table.
+
 For the two public ESP fields directly over IPv4 or IPv6, use
 `-Y esp -T fields -e esp.spi -e esp.sequence`. A truncated frame can match
 `esp` before either field is present. UDP encapsulation and the protected
@@ -243,7 +250,7 @@ Earlier profiles require `-G` first and ignore subsequent overrides. Local
 configuration files are not read. For those switches, only case-insensitive `TRUE` enables the option. Leading
 spaces and tabs are skipped. Other values, including `TRUE `, disable it.
 `-G dissector-tables` and `-G decodes` show eight selected reference tables
-and 29 or 30 bindings, depending on the profile. The Decode As column describes
+and 30 or 31 bindings, depending on the profile. The Decode As column describes
 TShark. `-G heuristic-decodes` lists the reference heuristic registrations
 for the protocols in `-G protocols`, sorted by row. The flags reflect TShark
 defaults. From the 4.2 profile, `-G dissectors` lists reference

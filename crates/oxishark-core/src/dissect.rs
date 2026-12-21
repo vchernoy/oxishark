@@ -1615,6 +1615,34 @@ fn gre<'a>(d: &'a [u8], rem: usize, f: &mut Fields) -> Option<(&'a [u8], usize, 
     }
 }
 
+// Membership messages (RFC 1112 and RFC 2236). A query needs its
+// response time byte to distinguish v1 from v2 unless its reported
+// length already identifies the longer v3 query header.
+fn igmp_membership(data: &[u8], reported: usize, f: &mut Fields) {
+    let Some(kind) = byte(data, 0) else { return };
+    let version = match kind {
+        0x11 if reported >= 12 => 3,
+        0x11 => match byte(data, 1) {
+            None => return,
+            Some(0) => 1,
+            Some(_) => 2,
+        },
+        0x12 => 1,
+        0x16 | 0x17 => 2,
+        0x22 => 3,
+        _ => return,
+    };
+    f.set_text("igmp.type", || format!("0x{kind:02x}"));
+    f.set("igmp.version", version);
+    // A v3 report carries group records instead of a fixed group address.
+    // A v3 query exposes the group only after its 12-byte fixed part.
+    if kind != 0x22 && (version != 3 || data.len() >= 12) {
+        if let Some(group) = data.get(4..8) {
+            f.set_text("igmp.maddr", || ipv4_addr(group));
+        }
+    }
+}
+
 // RFC 4303 section 2. Read only the fixed eight-byte public header.
 fn esp_header(data: &[u8], f: &mut Fields) {
     let Some(spi) = be32(data, 0) else {
@@ -1806,6 +1834,12 @@ fn ipv4_layer<'a>(
             ipv4_extension(proto, payload, reported?, more_fragments, f);
         }
         1 => icmp(payload, reported, quoted, f, false),
+        2 if total > hl => {
+            if !quoted {
+                f.proto("igmp");
+            }
+            igmp_membership(payload, total - hl, f);
+        }
         4 | 41 => return Some((payload, reported?, proto == 41)),
         47 => {
             if !quoted {
