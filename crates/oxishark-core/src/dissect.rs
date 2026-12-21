@@ -1682,20 +1682,8 @@ fn ipv4_extension(proto: u8, d: &[u8], reported: usize, more: bool, f: &mut Fiel
         (usize::from(byte(d, 1).unwrap_or(0)) + 1) * 8
     };
     if f.layer(name, (d.len(), reported), enter, size) {
-        // For each option the length octet is inspected even for Pad1.
-        let mut pos = 2;
-        while matches!(proto, 0 | 60) && pos < size {
-            if !f.check((d.len(), reported), pos + 2) {
-                break;
-            }
-            pos += if byte(d, pos) == Some(0) {
-                1
-            } else {
-                2 + usize::from(byte(d, pos + 1).unwrap_or(0))
-            };
-            if !f.check((d.len(), reported), pos) {
-                break;
-            }
+        if matches!(proto, 0 | 60) {
+            check_ipv6_options(d, reported, size, f);
         }
         if !f.thrown() {
             let rest = d.get(size..).unwrap_or_default();
@@ -1712,6 +1700,28 @@ fn ipv4_extension(proto: u8, d: &[u8], reported: usize, more: bool, f: &mut Fiel
     {
         *last = "_ws.unreassembled";
     }
+}
+
+// The length octet is read even for Pad1. An option can consume bytes
+// past the declared extension, but the next header still starts at size.
+fn check_ipv6_options(d: &[u8], reported: usize, size: usize, f: &mut Fields) -> bool {
+    let mut pos = 2;
+    while pos < size {
+        if !f.check((d.len(), reported), pos + 2) {
+            return false;
+        }
+        match byte(d, pos) {
+            Some(0) => pos += 1,
+            // RFC 6553: flags, instance ID and sender rank are read
+            // before validating the full declared option length.
+            Some(0x63) if !f.check((d.len(), reported), pos + 6) => return false,
+            _ => pos += 2 + usize::from(byte(d, pos + 1).unwrap_or(0)),
+        }
+        if !f.check((d.len(), reported), pos) {
+            return false;
+        }
+    }
+    true
 }
 
 /// The IP protocols tshark has a dissector for (besides the ones handled above); any other
@@ -1826,6 +1836,12 @@ fn ipv6_layer<'a>(
                 }
                 let size = (usize::from(byte(d, off + 1)?) + 1) * 8;
                 if !quoted && !f.check((end, claimed), off + size) {
+                    return None;
+                }
+                if !quoted
+                    && matches!(nh, 0 | 60)
+                    && !check_ipv6_options(d.get(off..end)?, claimed - off, size, f)
+                {
                     return None;
                 }
                 size

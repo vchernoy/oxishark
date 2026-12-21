@@ -1352,6 +1352,16 @@ is the only item. After it is entered, `need > rep` adds `_ws.malformed`, else `
 | null | 4 | 4 |
 | sll | 4 | 16 (sll2: 20) |
 
+**IPv6 option lengths (#362).** In `tools/oracle/ipv6_extensions.py`
+the last byte of a Hop-by-Hop or Destination Options header starts PadN.
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, the first UDP byte supplies
+its length. With eight UDP bytes reported, source port 1792 (length 7)
+preserves UDP and 2048 (length 8) gives `_ws.malformed` without ports.
+A capture ending before the length gives `_ws.short`. For type 0x63,
+`-V` shows flags, instance ID and sender rank before checking the full
+length. A snapshot ending within those four bytes is short even if the
+declared length would overrun the packet.
+
 **IPv6 extension boundaries (#269).** On 4.0.17, 4.2.2, 4.2.6, 4.4.19
 and 4.6.10, `python3 tools/oracle/ipv6_extensions.py` compares 241
 per-frame `-z io,phs` tables. A snapshot inside the fragment header ends
