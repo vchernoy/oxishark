@@ -36,7 +36,7 @@ const USAGE: &str = "usage: oxishark -r <file|-> [-X read_format:<reader>] [--te
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|llmnr|ntp|ssdp|vxlan|data]... [-n | -N n -H <hosts> | -N t] [-q|-Q] [-l] [-2 [-R <read filter>]] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        [--disable-heuristic dns_udp] [--enable-heuristic dns_udp]\n\
        oxishark -G help|fields|protocols|ftypes|defaultprefs|currentprefs\n\
-       oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|snoop] [-g] [--compress gzip|lz4|none] -w <new-file|-> [ -P -T fields -e <field> ]\n\
+       oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|modpcap|snoop] [-g] [--compress gzip|lz4|none] -w <new-file|-> [ -P -T fields -e <field> ]\n\
        oxishark -nr <capture> -T text|tabs [-Y <filter>] [-P -x]   (ARP, UDP data and simple DNS queries)\n\
        oxishark -r <capture> -T jsonraw -j frame [-Y <filter>]\n\
        oxishark -r <file|-> [-Y <filter>] -x [--color] [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|a|ad|adoy|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
@@ -564,7 +564,7 @@ fn prepare_output(o: &Options, reader: &mut Reader) -> std::io::Result<Option<sa
         && header.is_none()
         && matches!(
             o.capture_format.as_deref(),
-            Some("pcap" | "nsecpcap" | "snoop")
+            Some("pcap" | "nsecpcap" | "modpcap" | "snoop")
         )
     {
         let link = reader.inner.prepare_pcap_linktype()?;

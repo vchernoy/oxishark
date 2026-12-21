@@ -1,5 +1,5 @@
 //! Writer for the capture files `oxishark -w` produces (pcapng, classic pcap with microsecond or
-//! nanosecond timestamps, Ethernet snoop v2), shared by the CLI and the browser build so both give the same bytes.
+//! nanosecond timestamps, modified pcap, Ethernet snoop v2), shared by the CLI and the browser build so both give the same bytes.
 //!
 //! The writer is stateless: [`CaptureWriter::header`] and [`CaptureWriter::packet`] append to any
 //! [`Write`], one frame at a time, so a caller can stream a capture of any size.
@@ -16,17 +16,20 @@ pub enum Format {
     Pcap,
     /// Classic pcap, nanosecond timestamps.
     NsecPcap,
+    /// Modified Ethernet pcap, microsecond timestamps and eight extra bytes per record.
+    ModPcap,
     /// RFC 1761 Ethernet snoop, microsecond timestamps.
     Snoop,
 }
 
 impl Format {
-    /// The format named as in `-F` (`pcapng`, `pcap`, `nsecpcap`, `snoop`).
+    /// The format named as in `-F` (`pcapng`, `pcap`, `nsecpcap`, `modpcap`, `snoop`).
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "pcapng" => Some(Self::Pcapng),
             "pcap" => Some(Self::Pcap),
+            "modpcap" => Some(Self::ModPcap),
             "snoop" => Some(Self::Snoop),
             "nsecpcap" => Some(Self::NsecPcap),
             _ => None,
@@ -92,7 +95,16 @@ impl CaptureWriter {
             }
             words(out, &[len])
         } else {
-            let magic: u32 = if self.nanos { 0xa1b2_3c4d } else { 0xa1b2_c3d4 };
+            let magic: u32 = match self.format {
+                Format::ModPcap if link != 1 || !comments.is_empty() => {
+                    return Err(io::Error::other(
+                        "modpcap requires Ethernet and no capture comments",
+                    ));
+                }
+                Format::ModPcap => 0xa1b2_cd34,
+                Format::NsecPcap => 0xa1b2_3c4d,
+                _ => 0xa1b2_c3d4,
+            };
             for word in [magic, 0x0004_0002, 0, 0, snap, link] {
                 out.write_all(&word.to_le_bytes())?;
             }
@@ -149,7 +161,14 @@ impl CaptureWriter {
             }
             return words(out, &[length]);
         }
+        if self.format == Format::ModPcap && frame.linktype != 1 {
+            return Err(io::Error::other("modpcap requires Ethernet frames"));
+        }
         words(out, &[seconds, fraction, size, frame.orig_len])?;
+        if self.format == Format::ModPcap {
+            // No modified-pcap interface, protocol or packet-type metadata on input.
+            out.write_all(&[0; 8])?;
+        }
         out.write_all(frame.data)
     }
 
@@ -160,7 +179,7 @@ impl CaptureWriter {
             Format::Snoop => 16,
             Format::Pcapng if self.nanos => 28 + 32,
             Format::Pcapng => 28 + 20,
-            Format::Pcap | Format::NsecPcap => 24,
+            Format::Pcap | Format::NsecPcap | Format::ModPcap => 24,
         }
     }
 
@@ -169,6 +188,7 @@ impl CaptureWriter {
     pub fn packet_len(&self, captured: u32) -> u64 {
         let n = u64::from(captured);
         match self.format {
+            Format::ModPcap => 24 + n,
             Format::Snoop => 24 + n.div_ceil(4) * 4,
             Format::Pcapng => 32 + n.div_ceil(4) * 4,
             Format::Pcap | Format::NsecPcap => 16 + n,
@@ -237,6 +257,7 @@ mod tests {
             (Format::Pcapng, true),
             (Format::Pcap, false),
             (Format::NsecPcap, false),
+            (Format::ModPcap, true),
             (Format::Snoop, true),
         ] {
             let w = CaptureWriter::new(format, precise);
@@ -250,6 +271,17 @@ mod tests {
                 assert_eq!((out.len() - before) as u64, w.packet_len(u32::from(n)));
             }
         }
+    }
+
+    #[test]
+    fn modified_pcap_rejects_non_ethernet_before_writing() {
+        let w = CaptureWriter::new(Format::ModPcap, false);
+        let mut out = Vec::new();
+        assert!(w.header(&mut out, 101, 65535, &[]).is_err());
+        let mut record = frame(&[1, 2, 3]);
+        record.linktype = 101;
+        assert!(w.packet(&mut out, &record).is_err());
+        assert_eq!(out, Vec::<u8>::new());
     }
 
     #[test]

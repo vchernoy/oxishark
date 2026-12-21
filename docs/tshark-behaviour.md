@@ -2114,6 +2114,15 @@ short block before the first packet exits 2 on 4.0.17 and 3 on 4.2.2,
 exit status is 2 through 4.4.19 and 14 on 4.6.10. See
 `tools/oracle/isb.py` for both byte orders.
 
+## Modified pcap output (#47)
+
+With `-nr docs/samples/dns_basic.pcap -F modpcap -w -` the first four
+bytes are `34 cd b2 a1`. The first packet starts at offset 48 instead
+of 40. Each record has eight zero bytes after the original length,
+before the Ethernet bytes. A fraction of 123456789 ns becomes 123456
+microseconds. See `modified_pcap` in `tools/oracle/save.py` for exact
+output and readback from a seekable file.
+
 ## Ethernet snoop output (#47)
 
 With `-F snoop -w -`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
