@@ -1393,6 +1393,19 @@ The 4.2.2 and 4.2.6 binaries kept numeric output even with `-N n`.
 The same release split appeared on IPv4 and IPv6 documentation addresses
 in selected fields, JSON and EK with outbound network calls blocked.
 
+## Radiotap hierarchy (#277)
+
+Run `tshark -n -r corpus/synthetic/radiotap.pcap -q -z io,phs,frame.number==47`.
+On 4.0.17, 4.2.2, 4.2.6 and 4.4.19 this gives
+`radiotap:wlan_radio:wlan:_ws.short`. On 4.6.10 an LLC node appears
+before the short marker even when no LLC bytes were captured. For the
+incomplete beacon in frame 12 the earlier versions include `wlan.mgt`
+before the malformed marker and 4.6.10 omits it. Cutting a QoS header
+before the control field can leave the chain at the radio layer before
+the error. With only four reported bytes after the WEP header in frame
+9, the trailer alone contributes no data node. See
+`tools/oracle/radio_hierarchy.py` for both reported and capture cuts.
+
 ## Authentication Header (#262)
 
 `python3 tools/oracle/ah.py` builds IPv4 and IPv6 frames with protocol 51,
