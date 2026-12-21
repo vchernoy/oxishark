@@ -182,7 +182,7 @@ fn report_help_and_completion_follow_profile() {
         );
         for name in list.lines() {
             let rows = report(version, &["-G", name]);
-            assert!(!rows.is_empty());
+            assert_ne!(rows, "");
             if name != "help" {
                 assert!(help.contains(&format!("  -G {name} ")));
             }
@@ -196,7 +196,7 @@ fn report_help_and_completion_follow_profile() {
                 assert_eq!(rows.as_bytes(), attached.stdout);
             } else {
                 assert_eq!(attached.status.code(), Some(1));
-                assert!(attached.stdout.is_empty());
+                assert_eq!(attached.stdout, b"");
                 assert_eq!(
                     attached.stderr,
                     b"oxishark: -G only valid as first option\n"
