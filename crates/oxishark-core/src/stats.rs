@@ -36,6 +36,27 @@ pub fn udp_endpoints(fields: &Fields) -> impl Iterator<Item = (Endpoint, Endpoin
         .map(|u| ((u.src, u.sport), (u.dst, u.dport)))
 }
 
+/// UDP endpoints and captured payloads, excluding quoted datagrams.
+/// Use the fields from this frame before applying fragment statistics.
+pub fn udp_datagrams<'a>(
+    frame: &'a Frame<'_>,
+    fields: &'a Fields,
+) -> impl Iterator<Item = (Endpoint, Endpoint, &'a [u8])> + 'a {
+    fields
+        .5
+        .udp
+        .iter()
+        .filter(|u| !u.error)
+        .filter_map(move |u| {
+            let end = u.payload_at.checked_add(u.payload_len)?;
+            Some((
+                (u.src, u.sport),
+                (u.dst, u.dport),
+                frame.data.get(u.payload_at..end)?,
+            ))
+        })
+}
+
 /// Which table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {

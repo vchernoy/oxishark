@@ -8,6 +8,7 @@ mod args;
 mod calendar;
 mod completion;
 mod filter;
+mod follow;
 mod hex;
 mod hosts;
 mod json;
@@ -528,6 +529,9 @@ fn run(o: &Options) -> ExitCode {
         Ok(r) => r,
         Err(code) => return code,
     };
+    if let Some(spec) = o.follow {
+        return follow::run(spec, o, path, reader);
+    }
     stream(o, path, reader, display_filter.as_ref())
 }
 

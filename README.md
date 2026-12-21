@@ -302,6 +302,11 @@ Each filter applies only to its own table.
   `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of
   `gen_random` this affects a handful of cells.
 - Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, and `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above) so far (`io,phs`, `expert`, `follow` and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
+- `-q -z follow,udp,raw,0` or `-q -z follow,udp,ascii,0` prints a single
+  numbered UDP stream on its own. Use unfragmented captures. Stream IDs start
+  at zero in capture order. The first payload sets the direction. The CLI
+  keeps at most `OXISHARK_MAX_FLOWS` earlier endpoint pairs (default 100000)
+  and streams payloads directly to stdout.
 - `-z conv,udp` and `-z endpoints,udp` (alone or with unfiltered IPv4
   tables) count a fragmented datagram on the frame that completes it. Use
   `-o ip.defragment:FALSE` to retain the first-fragment view. Explicit TRUE
