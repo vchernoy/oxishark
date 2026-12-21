@@ -64,6 +64,10 @@ def cases(version):
                         [*flags, "-u", "hms", "-Y", "frame.number == 2 || frame.number == 4"],
                     )
                 yield bytes(timed), [*flags, "-Y", "frame.number == 2 || frame.number == 4"]
+        for mode in ("e.0", "r.1", "d.2", "dd.3", "ad.4", "ud.5", "u.6", "e.7", "u.8", "udoy.9"):
+            yield mixed(), ["--hexdump", "time", "-t", mode]
+        for mode in ("d", ".6", "e.", ".", "e.0"):
+            yield mixed(), ["--hexdump", "time", "-te.3", "-t", mode]
         yield data, ["--hexdump", "time"]
     header = struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 262144, 1)
     records = bytearray(header)
@@ -92,8 +96,33 @@ def local_clock(env):
                     raise SystemExit(f"local clock differs for {mode} in TZ={zone}")
 
 
+def precision(env):
+    data = next(cases(env["OXISHARK_COMPAT"]))[0]
+    legacy = env["OXISHARK_COMPAT"].startswith("4.0.")
+    valid = ("e.3", ".3", "e.", "r.03", "dd.9", "e.0")
+    for mode in (*valid, "e.10", "e.+2", "e.x", "r.-1"):
+        args = ["-nr", "-", "-t", mode, "-Tfields", "-eframe.time_epoch", "-eframe.time_relative"]
+        ref, got = [
+            subprocess.run([exe, *args], input=data, capture_output=True, env=env, check=False)
+            for exe in ("tshark", CLI)
+        ]
+        if ref.returncode != int(legacy or mode not in valid) or (got.returncode, got.stdout) != (
+            ref.returncode,
+            ref.stdout,
+        ):
+            raise SystemExit(f"Timestamp precision differs for {mode}")
+        if (
+            not legacy
+            and mode not in valid
+            and got.stderr
+            != ref.stderr[ref.stderr.rfind(b"tshark:") :].replace(b"tshark:", b"oxishark:")
+        ):
+            raise SystemExit(f"Timestamp precision diagnostic differs for {mode}")
+
+
 def check():
     env = tshark_table.our_env()
+    precision(env)
     if env["OXISHARK_COMPAT"].startswith("4.6."):
         local_clock(env)
     for data, flags in cases(env["OXISHARK_COMPAT"]):

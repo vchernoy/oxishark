@@ -1390,6 +1390,13 @@ eight-record captures in `tools/oracle/hex_dump.py`, with and without the
 filter selecting records two and four. TShark 4.0.17, 4.2.2 and 4.4.19
 reject the time option.
 
+In 4.6.10 `--hexdump time -t e.3` renders 1.123456789 as 1.123.
+A subsequent `-t d` preserves three digits, `-t .6` preserves epoch
+mode and `-t .` restores interface precision. A negative 9 ns delta
+prints as -0 with `-t d.0`. The suffix leaves selected epoch and
+relative fields unchanged in 4.2.2, 4.2.6, 4.4.19 and 4.6.10. On 4.0.17
+`-t e.3` exits 1. See `tools/oracle/hex_dump.py`.
+
 With TShark 4.6.10 and `TZ=America/New_York`, `--hexdump time -t ad`
 at Unix second zero and 123456789 ns gives `1969-12-31 19:00:00.123456789`.
 Mode `adoy` uses `1969/365` and `a` omits the date. All retain the full

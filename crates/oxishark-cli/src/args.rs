@@ -42,6 +42,7 @@ pub(crate) struct Options {
     pub(crate) hex: Option<crate::hex::Ascii>,
     pub(crate) hex_time: bool,
     pub(crate) hms: Option<bool>,
+    pub(crate) time_precision: Option<u32>,
     pub(crate) time_format: Option<crate::hex::Time>,
     pub(crate) packet_separator: Option<String>,
     pub(crate) comments: Vec<String>,
@@ -96,6 +97,7 @@ impl Default for Options {
             hex: None,
             hex_time: false,
             hms: None,
+            time_precision: None,
             time_format: None,
             packet_separator: None,
             comments: Vec::new(),
@@ -398,7 +400,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
                 }
             });
         }
-        't' => opts.time_format = Some(parse_time(arg)?),
+        't' => set_time(opts, arg, compat)?,
         'S' => opts.packet_separator = Some(arg.to_owned()),
         'W' if arg == "n" => opts.write_names = true,
         'F' => opts.capture_format = Some(arg.to_string()),
@@ -475,6 +477,30 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         }
         _ => return Err(unsupported(format!("option -{c} is not supported yet"))),
     }
+    Ok(())
+}
+
+fn set_time(opts: &mut Options, arg: &str, compat: Compat) -> Result<(), CliError> {
+    // A mode and a precision can be supplied independently on successive -t flags.
+    let Some((mode, suffix)) = arg.split_once('.') else {
+        opts.time_format = Some(parse_time(arg)?);
+        return Ok(());
+    };
+    if compat == Compat::V40 {
+        return Err(bad(format!("Invalid time stamp type \"{arg}\"")));
+    }
+    opts.time_format = Some(if mode.is_empty() {
+        opts.time_format.unwrap_or_default()
+    } else {
+        parse_time(mode)?
+    });
+    opts.time_precision = if suffix.is_empty() {
+        None
+    } else {
+        let digits = suffix.trim_start_matches(|c: char| c.is_ascii_whitespace());
+        Some(digits.parse::<u32>().ok().filter(|n| *n <= 9 && !digits.starts_with('+'))
+            .ok_or_else(|| bad(format!("Invalid .N time stamp precision \"{suffix}\"; N must be a value between 0 and 9 or absent")))?)
+    };
     Ok(())
 }
 
