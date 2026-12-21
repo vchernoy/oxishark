@@ -177,7 +177,7 @@ impl Session {
             let Some(data) = data else {
                 continue;
             };
-            let fr = Store::with_data(m, data);
+            let fr = Store::with_data(i as usize, m, data);
             out.push(self.first_rule(i as usize, &fr));
         }
         out
