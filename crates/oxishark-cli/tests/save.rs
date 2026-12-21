@@ -66,7 +66,7 @@ fn snoop_rejects_non_ethernet_before_writing() {
         .output()
         .expect("run");
     assert_eq!(result.status.code(), Some(2));
-    assert!(result.stdout.is_empty());
+    assert_eq!(result.stdout, b"");
     assert!(String::from_utf8_lossy(&result.stderr).contains("snoop requires Ethernet"));
 }
 
