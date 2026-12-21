@@ -64,7 +64,7 @@ tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), measu
 ## Building and checking
 
 ```
-# Install Node.js with npm, Python 3, Clang with the wasm32 target and llvm-ar.
+# Install Node.js with npm, Python 3, Clang with the wasm32 target and a compatible archiver.
 # Tests also use the zstd command to generate archives.
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version =0.2.130 --locked   # same version as the wasm-bindgen crate
@@ -90,7 +90,7 @@ release commit, extract this artifact, verify the pair and attach both files.
 
 To compare with Pages, download [SHA256SUMS](https://vchernoy.xyz/oxishark/pkg/SHA256SUMS)
 to a separate location. In a clean checkout of the revision in its header, use the listed
-Rust, Clang, LLVM, wasm-bindgen and Node versions and the same Linux build environment as Pages.
+Rust, Clang, wasm-bindgen and Node versions and the same Linux build environment as Pages.
 Run `make wasm` and compare the hashes for the Wasm and standalone HTML. For the whole site,
 reproduce the deployment URL stamping **on a copy**:
 

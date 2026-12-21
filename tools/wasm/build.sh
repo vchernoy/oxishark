@@ -41,9 +41,6 @@ node tools/wasm/docs.mjs
 printf '# %s\n# %s\n# node %s\n' "$(rustc --version)" "$(wasm-bindgen --version)" "$(node --version)" > web/pkg/build.txt
 # The zstd decoder also depends on the wasm32 C toolchain.
 compiler=${CC_wasm32_unknown_unknown:-${TARGET_CC:-${CC:-clang}}}
-archiver=${AR_wasm32_unknown_unknown:-${TARGET_AR:-${AR:-llvm-ar}}}
-for tool in "$compiler" "$archiver"; do
-  read -r -a command <<< "$tool"
-  "${command[@]}" --version | sed -n '1s/^/# /p' >> web/pkg/build.txt
-done
+read -r -a cc <<< "$compiler"
+"${cc[@]}" --version | sed -n '1s/^/# /p' >> web/pkg/build.txt
 python3 tools/wasm/stamp.py web
