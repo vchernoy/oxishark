@@ -1993,20 +1993,26 @@ fn transport_min(proto: u8) -> usize {
 /// `v6`: the enclosing packet is IPv6, where a length of 0 means "up to the end of the packet"
 /// (jumbogram).
 fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fields) {
-    let _ = !quoted && !f.layer("udp", (d.len(), on_wire.unwrap_or(d.len())), 4, 8);
+    let length = be16(d, 4);
+    let jumbo = v6 && length == Some(0);
+    if !quoted {
+        // First read the length. A bad length ends dissection before the
+        // checksum. For IPv6 zero the enclosing length takes its place.
+        let reported = on_wire.unwrap_or(d.len());
+        let checksum = length.is_some_and(|n| n >= 8) || (jumbo && reported >= 8);
+        f.layer("udp", (d.len(), reported), 4, if checksum { 8 } else { 6 });
+    }
     // Like TCP, the ports show up together: neither is emitted from a 2 or 3 byte header.
     let ports = be16(d, 0).zip(be16(d, 2));
     if let Some((src, dst)) = ports {
         f.set("udp.srcport", src);
         f.set("udp.dstport", dst);
     }
-    let length = be16(d, 4);
     if let Some(v) = length {
         f.set("udp.length", v);
     }
     // A length below 8 is "Bad length": tshark stops after the field, with no checksum and no
     // application protocol. (IPv6 reads 0 as a jumbogram: the datagram runs to the packet's end.)
-    let jumbo = v6 && length == Some(0);
     if length.is_some_and(|l| l < 8) && !jumbo {
         return;
     }
@@ -2041,7 +2047,7 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
                 .min(carried)
         };
         let cut = reported > payload.len();
-        if length.is_some_and(|l| l == 8) && !jumbo {
+        if length == Some(8) || (jumbo && carried == 0) {
             return;
         }
         if reported == 0 {
