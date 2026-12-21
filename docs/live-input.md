@@ -35,8 +35,20 @@ The common pattern: data on stdout, human or periodic status on stderr, an on-de
 1. Signals (issue #315, a bug). SIGINT, SIGTERM and SIGHUP stop reading, flush the output, print the `-z` statistics and exit 0, as tshark does.
 2. Snapshot on demand. SIGUSR1 (Linux) and SIGINFO (macOS and BSD, Ctrl+T) print one line to stderr without stopping, like `dd`: frames read, bytes, frames shown, elapsed time, current rate. It is an extension: tshark is killed by SIGUSR1 and SIGINFO prints only a count.
 3. Periodic snapshots: `--stats-interval SECONDS` prints the same line on a timer.
-4. Where statistics go. Default: stderr, so a pipe of frames on stdout stays clean. `--stats-file PATH`: append one JSON object per snapshot (JSON lines), so a background run has no terminal dependency and a collector can tail the file. `-` means stdout for the rare case where the user wants one stream.
-5. Flush policy. Keep tshark's: block-buffered unless `-l`. Document `-l` for pipes. Open question: flush when the input is idle for a moment, so a slow stream is not delayed indefinitely without `-l`; tshark does not, so this would be an opt-in.
+4. Where output goes (owner's point: do not mix kinds of output).
+
+   | Kind | Destination |
+   |---|---|
+   | Frames, `-z` tables printed at the end | stdout |
+   | Errors and warnings (cut-short capture, unreadable file) | stderr |
+   | Statistics: final, on SIGUSR1/SIGINFO, periodic | a separate destination: `--stats-file PATH` (JSON lines, one object per snapshot); default stderr, like `dd` |
+
+   With `--stats-file` a background run has no terminal dependency and a collector can tail the file; stdout stays a clean stream of frames. Open question: whether errors and statistics should also be separable from each other when both go to stderr (a human reading a terminal is fine; a log pipeline is not). Option: statistics always carry a fixed prefix on stderr and `--stats-file -` sends them to stdout as JSON lines; a `--messages-file` for errors could follow if someone needs it. Periodic outputs oxishark has today: none (everything is per frame or printed once at the end); the snapshots proposed here would be the first.
+5. Flush policy (owner's design). Flush when either N output lines are buffered or the oldest unflushed line is T old, whichever comes first.
+   - Count printed lines, not input packets, so a selective filter does not flush empty buffers.
+   - The time trigger must fire on its own, even if no more packets arrive (a timer thread, or a read with a timeout): two matching packets followed by 30 minutes of silence still appear after T.
+   - Flags: `-l` (tshark compatible, flush every line), `--flush-lines N`, `--flush-interval T`. When the input is not a regular file (pipe, FIFO, socket), the default is a time flush (for example 1 s or 200 ms); for a regular file the default stays block-buffered, as today.
+   - Prior art for a size/time window: Kafka producers (`batch.size` with `linger.ms`: send when the batch is full or has waited long enough), GNU `stdbuf` and `grep --line-buffered` (only all-or-nothing line buffering), logging libraries that flush a buffered handler on a size or a timer. The size-or-time rule is the common one; tshark and tcpdump only offer per-line or per-packet flushing.
 6. The final `-z` tables stay on stdout at the end, as today.
 
 ## Constraints
