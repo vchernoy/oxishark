@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "./serve.mjs";
 import { checkMobile } from "./mobile.mjs";
 import { checkSave } from "./save.mjs";
+import { checkLegend } from "./legend.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const { webkit } = createRequire(import.meta.url)("playwright");
@@ -51,6 +52,8 @@ async function sameTable(page, tag) {
   await page.fill("#filter", "");
   await page.waitForFunction((w) => Number(document.getElementById("range").textContent.split(" of ")[1]) === w, frames, { timeout: 30000 });
   await page.$eval("#viewport", (e) => { e.scrollTop = 0; });
+  // The clickable legend (#231): tap, untap, `||`, typed text and counts as the CLI.
+  try { await checkLegend(page, file, tag); } catch (e) { fail(`[${tag}] legend: ${e.message}`); }
 }
 
 async function newTab(ctx, base) {

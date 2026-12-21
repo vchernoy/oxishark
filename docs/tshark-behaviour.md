@@ -566,7 +566,11 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   filter MIN/MAX/AVG give 66, 252 and 90 (integer division). The filter must reference
   the measured field. With `-n -q -o ip.defragment:FALSE -r web/examples/varied.pcap`
   and `-z 'io,stat,0,SUM(ip.len)udp && (ip.len > 0)'` all five profiles
-  give 28048. On 4.6.10 `SUM(ip.len)udp` alone gives zero but the same column
+  give 28048. With the same file,
+  `-z 'io,stat,0,SUM(ip.id)ip.id,MIN(ip.id)ip.id,MAX(ip.id)ip.id,AVG(ip.id)ip.id'`
+  gives 13855014, 0, 64744 and 25897 on all five releases. The hexadecimal
+  ID, flags and checksum displays contribute their unsigned numeric values.
+  On 4.6.10 `SUM(ip.len)udp` alone gives zero but the same column
   alongside `SUM(ip.len)ip.len` gives 28048. This cross-column dependency
   remains unsupported. In an ICMP error with an outer IPv4 length
   of 56 and an inner IPv4 length of 28, `SUM(ip.len)ip.len == 28` counts
@@ -900,8 +904,17 @@ without `-w` or with classic pcap output returns exit code 1.
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still
-have a preceding tab. For the 120 OxiShark output columns, tshark 4.0.17,
-4.2.2 and 4.2.6 list 118, 4.4.19 lists 119 and 4.6.10 lists 120.
+have a preceding tab. With 145 OxiShark output selectors, the observed field
+registries contain these distinct names (including all installed protocols).
+
+| TShark | Shared | Registered | Coverage |
+| --- | ---: | ---: | ---: |
+| 4.0.17 | 143 | 212439 | 0.067% |
+| 4.2.2 | 143 | 248574 | 0.058% |
+| 4.2.6 | 143 | 248598 | 0.058% |
+| 4.4.19 | 144 | 258514 | 0.056% |
+| 4.6.10 | 145 | 269527 | 0.054% |
+
 `tcp.analysis.partial_ack` appears from 4.4 and `tcp.analysis.ambiguous_ack`
 from 4.6 in this sample. `-G protocols` prints three columns in 4.0.17
 and six on the other four releases.
@@ -909,8 +922,17 @@ and six on the other four releases.
 The CLI reports just these output fields and their parent protocols. The
 metadata in `fields.txt` and `protocols.tsv` comes from these binary reports.
 Run `python3 tools/oracle/reports.py` after a release build to compare supported
-rows in order, print coverage and list the other names in
-`target/oracle/missing-fields.txt`. Other glossary reports remain unsupported.
+rows in order and write three files under `target/oracle/`:
+
+- `registry.tsv` groups distinct field names by the parent reported by
+  TShark, including protocols with zero supported fields. For example,
+  4.6.10 gives 18/138 for `ip`. A shared name counts once per parent
+  and only once globally.
+- `missing-fields.txt` lists reference names missing from OxiShark output.
+- `unregistered-fields.txt` lists OxiShark selectors absent from this release.
+
+These figures measure registry breadth. Coverage of fields present in actual
+captures is [measured separately](tshark-versions.md#compatibility-counts).
 
 ### Dispatch reports (#54)
 

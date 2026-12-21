@@ -20,6 +20,7 @@
 import wasm from "./pkg/oxishark_wasm_bg.wasm";
 import { initSync, Session, filter_fields } from "./pkg/oxishark_wasm.js";
 import { FORMAT, evict, forgetCapture, idbDelete, idbGet, idbList, idbPut, listCaptures, manifestName, openDir, openSaveDir, purgeSaves, purgeStale, readManifest, saveName, spoolName, writeManifest } from "./store.js";
+import { CHIPS } from "./legend.mjs";
 
 const SLICE = 4 * 1024 * 1024;
 // Memory mode: the captured bytes of every frame (about the size of the file) plus ~40 bytes of
@@ -59,6 +60,12 @@ const yieldToMessages = () => new Promise((resolve) => {
   channel.port1.onmessage = resolve;
   channel.port2.postMessage(0);
 });
+
+/** A new session that also counts the frames of every legend chip while it indexes (see legend.mjs). */
+function counting(next) {
+  if (!next.set_count_filters(CHIPS.map((c) => c.filter).join("\n"))) throw new Error("a legend filter does not parse");
+  return next;
+}
 
 const mib = (n) => `${(n / 2 ** 20).toFixed(0)} MiB`;
 const bytesText = (n) => (n < 2 ** 20 ? `${n} bytes` : mib(n));
@@ -163,7 +170,7 @@ function announce(t0, extra) {
   total = info.total;
   self.postMessage({
     fields: JSON.parse(filter_fields()),
-    type: "opened", columns: info.columns, total, warning: info.warning, ms: performance.now() - t0,
+    type: "opened", columns: info.columns, total, counts: Array.from(session.filter_counts()), warning: info.warning, ms: performance.now() - t0,
     storage: { mode, indexBytes: session.index_bytes(), summaryBytes: session.summary_bytes(), ...extra },
   });
   return info;
@@ -243,7 +250,7 @@ async function open(file, name, lastModified, keep, memoryOnly, restored = null)
       throw new Error(`file is ${mib(file.size)}; without browser storage the page handles up to ${mib(MAX_BYTES)}` +
         (reason ? ` (storage: ${reason})` : "") + " (use the oxishark CLI for larger captures)");
     }
-    building = mode === "opfs" ? Session.spooled() : Session.streaming();
+    building = counting(mode === "opfs" ? Session.spooled() : Session.streaming());
     try {
       if (!(await parseInto(building, file, myEpoch))) return; // closed or replaced meanwhile
       break;
@@ -329,7 +336,7 @@ async function openStored(id, backend = "opfs") {
   try {
     const size = handle.getSize();
     if (size !== m.spoolBytes) throw new Error("the stored capture is incomplete or damaged; forget it and open the file again");
-    building = Session.spooled();
+    building = counting(Session.spooled());
     for (let off = 0; off < size; off += SLICE) {
       const n = Math.min(SLICE, size - off);
       readSpool(off, n);

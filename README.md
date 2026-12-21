@@ -85,7 +85,8 @@ including protocol numbers and DNS query types. These describe TShark
 labels and do not change the numeric output of `-T fields`.
 
 Use `-G fields` and `-G protocols` for output field metadata and parent
-protocols. Use `-G ftypes` for the TShark type glossary.
+protocols. See [registry coverage by release and protocol](docs/tshark-behaviour.md#field-and-protocol-reports-54)
+for supported and missing names. Use `-G ftypes` for the TShark type glossary.
 `-G defaultprefs` lists the defaults for the three supported TCP switches.
 For those switches, only case-insensitive `TRUE` enables the option. Leading
 spaces and tabs are skipped. Other values, including `TRUE `, disable it.
@@ -204,7 +205,8 @@ the whole capture. The filter must mention the measured field as an operand,
 as in `-z 'io,stat,0,SUM(ip.len)udp && (ip.len > 0)'`.
 All occurrences in a selected frame contribute, including quoted packets.
 `SUM`, `MIN`, `MAX` and integer `AVG` accept `frame.number`, `frame.len`,
-`frame.cap_len`, `ip.len`, `ip.ttl`, `ip.proto`, `ipv6.plen`, `ipv6.hlim`,
+`frame.cap_len`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`,
+`ip.ttl`, `ip.proto`, `ip.checksum`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`,
 `udp.srcport`, `udp.dstport` and `udp.length`.
 
 Use `oxishark -n -q -r file.pcap -o ip.defragment:FALSE -z ptype,tree`
