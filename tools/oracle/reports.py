@@ -59,7 +59,9 @@ def registry(rows, names, directory):
         ("unregistered-fields.txt", names - fields - protocol_only),
     ]:
         (directory / filename).write_bytes(b"".join(n + b"\n" for n in sorted(gap)))
-    parents = set()
+    # Protocol selectors can share another protocol's fields, e.g. mdns.
+    selectors = names | set(report([CLI, "--list-fields"]))
+    parents = selectors & protocols
     with (directory / "registry.tsv").open("wb") as out:
         out.write(b"protocol\tsupported\tregistered\tcoverage\n")
         for parent, group in sorted(by_parent.items()):
@@ -72,7 +74,18 @@ def registry(rows, names, directory):
 
 def compact_fields(names):
     env = tshark_table.our_env()
-    for prefix in ("", "ntp", "ntp.", "frame.number", "ip.sr", "IP.SRC", "no_such_name"):
+    for prefix in (
+        "",
+        "ntp",
+        "ntp.",
+        "mdns",
+        "llmnr",
+        "ssdp",
+        "frame.number",
+        "ip.sr",
+        "IP.SRC",
+        "no_such_name",
+    ):
         args = ["-G", f"fields,{prefix}"]
         ref, got = [
             subprocess.run([cmd, *args], env=env, capture_output=True, check=False)
