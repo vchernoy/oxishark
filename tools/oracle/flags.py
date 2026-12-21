@@ -341,6 +341,19 @@ def main(subdir, minimum):
     by_path = set()  # inputs tshark reads by path rather than through stdin
     with tempfile.TemporaryDirectory() as tmp:
         if subdir == "synthetic":
+            src = f"{ROOT}/corpus/synthetic/arp_icmp.pcap"
+            for options in (
+                ["--temp-dir", tmp],
+                ["--temp-dir=."],
+                ["--temp-dir="],
+                ["--temp-dir", src],
+                ["--temp-dir", f"{tmp}/missing"],
+                ["--temp-dir", tmp, "--temp-dir=."],
+                ["--temp-dir", f"{tmp}/missing", "--temp-dir=."],
+            ):
+                jobs.append(
+                    ("temp-dir", fields(F_BASIC) + options, src, Path(src).read_bytes(), "out")
+                )
             # Corrupted and truncated inputs: compare exit code and stdout.
             for p in truncated_files(f"{ROOT}/corpus/synthetic/tcp_http.pcap", tmp):
                 d = Path(p).read_bytes()

@@ -174,6 +174,11 @@ version 2 with microsecond timestamps and zero cumulative drops. The CLI refuses
 not mix capture bytes with text or statistics. Discard partial files on
 error. Packet bytes include the original payload, even when filtered.
 
+For offline input, `--temp-dir DIR` or `--temp-dir=DIR` checks that the
+directory exists. On Unix it must allow reading, writing and traversal.
+The option may appear once. Offline processing streams the capture
+without creating files in that directory or changing the environment.
+
 With offline input, `-g` is accepted and has no effect. On Unix OxiShark
 requests mode 0600 for new captures even with `-g`. TShark can create
 more permissive files depending on the process umask.

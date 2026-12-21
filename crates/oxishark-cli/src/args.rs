@@ -546,6 +546,30 @@ fn comment<'a>(
     Ok(value.to_owned())
 }
 
+// Offline readers and writers never stage a capture in a temporary file.
+// Validate the argument without creating files or changing the environment.
+fn temp_dir(path: &str) -> Result<(), CliError> {
+    let invalid = |reason: &str| bad(format!("Can't set temporary directory {path}: {reason}"));
+    let metadata = std::fs::metadata(path).map_err(|e| {
+        let message = e.to_string();
+        invalid(message.split(" (os error ").next().unwrap_or(&message))
+    })?;
+    if !metadata.is_dir() {
+        return Err(invalid("not a directory"));
+    }
+    #[cfg(unix)]
+    let accessible = {
+        use rustix::fs::{Access, access};
+        access(path, Access::READ_OK | Access::WRITE_OK | Access::EXEC_OK).is_ok()
+    };
+    #[cfg(not(unix))]
+    let accessible = !metadata.permissions().readonly();
+    if !accessible {
+        return Err(invalid("not a writable directory"));
+    }
+    Ok(())
+}
+
 fn index_offset(text: &str) -> Result<i32, CliError> {
     let invalid = || bad("--index-offset requires +HH:MM or -HH:MM, up to 23:59");
     let [sign @ (b'+' | b'-'), h1, h2, b':', m1, m2] = *text.as_bytes() else {
@@ -563,6 +587,59 @@ fn index_offset(text: &str) -> Result<i32, CliError> {
     Ok(if sign == b'-' { -seconds } else { seconds })
 }
 
+fn long_option<'a>(
+    long: &'a str,
+    it: &mut impl Iterator<Item = &'a String>,
+    opts: &mut Options,
+    temp_set: &mut bool,
+) -> Result<Option<Command>, CliError> {
+    if long == "temp-dir" || long.starts_with("temp-dir=") {
+        let path = long
+            .strip_prefix("temp-dir=")
+            .or_else(|| it.next().map(String::as_str))
+            .ok_or_else(|| bad("option requires an argument: temp-dir"))?;
+        if *temp_set {
+            return Err(bad("--temp-dir can be set only once"));
+        }
+        temp_dir(path)?;
+        *temp_set = true;
+        return Ok(None);
+    }
+    if long == "capture-comment" || long.starts_with("capture-comment=") {
+        opts.comments.push(comment(long, it)?);
+        return Ok(None);
+    }
+    if long == "hexdump" || long.starts_with("hexdump=") {
+        let value = long
+            .strip_prefix("hexdump=")
+            .or_else(|| it.next().map(String::as_str))
+            .ok_or_else(|| bad("missing --hexdump option"))?;
+        set_hex(opts, value)?;
+        return Ok(None);
+    }
+    match long {
+        "index-offset" => {
+            opts.index_offset = Some(index_offset(
+                it.next()
+                    .ok_or_else(|| bad("missing --index-offset value"))?,
+            )?);
+            Ok(None)
+        }
+        "no-duplicate-keys" => {
+            // Selected JSON fields already have unique keys and array values.
+            opts.unique_keys = true;
+            Ok(None)
+        }
+        "help" => Ok(Some(Command::Help)),
+        "version" => Ok(Some(Command::Version)),
+        "reference" | "no-optimize" => {
+            opts.reference = true;
+            Ok(None)
+        }
+        _ => Err(bad(format!("unrecognized option: {long}"))),
+    }
+}
+
 /// Parses everything after the program name.
 ///
 /// # Errors
@@ -573,6 +650,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
     let mut resolve = false;
     let mut hosts = Vec::new();
     let mut layer_filter = None;
+    let mut temp_set = false;
     let mut it = args.iter();
     while let Some(a) = it.next().map(String::as_str) {
         if a == "--" {
@@ -584,39 +662,10 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             break;
         }
         if let Some(long) = a.strip_prefix("--") {
-            if long == "capture-comment" || long.starts_with("capture-comment=") {
-                opts.comments.push(comment(long, &mut it)?);
-                continue;
+            if let Some(command) = long_option(long, &mut it, &mut opts, &mut temp_set)? {
+                return Ok(command);
             }
-            if long == "hexdump" || long.starts_with("hexdump=") {
-                let value = long
-                    .strip_prefix("hexdump=")
-                    .or_else(|| it.next().map(String::as_str))
-                    .ok_or_else(|| bad("missing --hexdump option"))?;
-                set_hex(&mut opts, value)?;
-                continue;
-            }
-            match long {
-                "index-offset" => {
-                    opts.index_offset = Some(index_offset(
-                        it.next()
-                            .ok_or_else(|| bad("missing --index-offset value"))?,
-                    )?);
-                    continue;
-                }
-                "no-duplicate-keys" => {
-                    // Selected JSON fields already have unique keys and array values.
-                    opts.unique_keys = true;
-                    continue;
-                }
-                "help" => return Ok(Command::Help),
-                "version" => return Ok(Command::Version),
-                "reference" | "no-optimize" => {
-                    opts.reference = true;
-                    continue;
-                }
-                _ => return Err(bad(format!("unrecognized option: {long}"))),
-            }
+            continue;
         }
         let Some(cluster) = a.strip_prefix('-').filter(|c| !c.is_empty()) else {
             return Err(unsupported(format!(
