@@ -12,6 +12,7 @@ mod follow;
 mod hex;
 mod hosts;
 mod json;
+mod lz4_input;
 mod output;
 mod pdml;
 #[cfg(unix)]
@@ -197,20 +198,39 @@ impl Read for QuietZstdEnd {
     }
 }
 
-/// Opens `path` as a capture. `Err` carries the message and the format-error flag. A gzip, LZ4 or zstd
-/// compressed capture is decompressed on the fly (recognised by its first bytes, not its name).
-fn open_capture(path: &str) -> Result<Reader, (String, bool)> {
-    let src = open_input(path).map_err(|e| (e, false))?;
-    let (kind, src) =
-        oxishark_core::compress::reader(src).map_err(|e| (read_error(path, &e), false))?;
-    let src: Box<dyn Read> = if kind == oxishark_core::compress::Compression::Zstd {
-        Box::new(QuietZstdEnd(src))
-    } else {
-        src
+enum OpenFailure {
+    Io,
+    Format,
+    Damaged,
+}
+
+/// Open the capture by magic. Summary, table and capture writes retain
+/// strict LZ4 diagnostics regardless of the CLI compatibility profile.
+fn open_capture(path: &str, legacy: bool) -> Result<Reader, (String, OpenFailure)> {
+    use oxishark_core::compress::Compression;
+    let mut src = open_input(path).map_err(|e| (e, OpenFailure::Io))?;
+    let prefix = legacy.then(std::rc::Rc::<std::cell::Cell<lz4_input::Prefix>>::default);
+    if let Some(state) = &prefix {
+        src = Box::new(lz4_input::Count(src, state.clone()));
+    }
+    let (kind, src) = oxishark_core::compress::reader(src)
+        .map_err(|e| (read_error(path, &e), OpenFailure::Io))?;
+    let src: Box<dyn Read> = match (kind, prefix) {
+        (Compression::Zstd, _) => Box::new(QuietZstdEnd(src)),
+        (Compression::Lz4, Some(state)) => Box::new(lz4_input::Legacy(src, state)),
+        _ => src,
     };
     let inner = CaptureReader::new(src).map_err(|e| match e {
-        OpenError::Io(e) => (read_error(path, &e), false),
-        OpenError::Format(e) => (e.to_string(), true),
+        OpenError::Io(e)
+            if legacy
+                && kind == Compression::Lz4
+                && e.kind() == std::io::ErrorKind::InvalidData
+                && reports::family(compat()) == "4.0" =>
+        {
+            (read_error(path, &e), OpenFailure::Damaged)
+        }
+        OpenError::Io(e) => (read_error(path, &e), OpenFailure::Io),
+        OpenError::Format(e) => (e.to_string(), OpenFailure::Format),
     })?;
     Ok(Reader { inner, end: None })
 }
@@ -235,9 +255,9 @@ fn sink(r: std::io::Result<()>) -> Sink {
 }
 
 fn table(path: &str, prefs: oxishark_core::Prefs) -> ExitCode {
-    let mut reader = match open_capture(path) {
+    let mut reader = match open_capture(path, false) {
         Ok(r) => r,
-        Err((e, format)) if format => {
+        Err((e, OpenFailure::Format)) => {
             eprintln!("oxishark: {path}: {e}");
             return ExitCode::from(1);
         }
@@ -285,14 +305,18 @@ fn table(path: &str, prefs: oxishark_core::Prefs) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn cli_reader(path: &str) -> Result<Reader, ExitCode> {
-    match open_capture(path) {
+fn cli_reader(path: &str, legacy: bool) -> Result<Reader, ExitCode> {
+    match open_capture(path, legacy) {
         Ok(r) => Ok(r),
-        Err((e, false)) => {
+        Err((e, OpenFailure::Damaged)) => {
+            eprintln!("oxishark: {e}");
+            Err(ExitCode::from(2))
+        }
+        Err((e, OpenFailure::Io)) => {
             eprintln!("oxishark: {e}");
             Err(ExitCode::from(3))
         }
-        Err((e, true)) => {
+        Err((e, OpenFailure::Format)) => {
             let what = if path == "-" {
                 "The standard input".to_string()
             } else {
@@ -605,7 +629,7 @@ fn run(o: &Options) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let reader = match cli_reader(path) {
+    let reader = match cli_reader(path, o.destination.is_none() && compat().legacy_cli()) {
         Ok(mut reader) => {
             if o.fields.iter().any(|f| {
                 args::field_spec(f, compat())

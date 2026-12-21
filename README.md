@@ -132,8 +132,10 @@ The CLI detects gzip, Zstandard and standard LZ4 frames from their first
 bytes, including on stdin. For example, use `oxishark -r trace.pcap.lz4
 -T fields -e frame.number`. Consecutive LZ4 frames can split a packet.
 The decoder buffers blocks of up to 4 MiB. Legacy LZ4 streams, external
-dictionaries and leading skippable LZ4 frames are unsupported. The CLI
-reports truncated LZ4 frames, including cuts older TShark releases ignore.
+dictionaries and leading skippable LZ4 frames are unsupported. With the default profile the CLI reports truncated LZ4 frames.
+In read-only mode the 4.0 and 4.2 profiles can return success for a cut
+compressed block or end marker in an independent single-block frame,
+even when no packets were recovered. Capture writes retain strict checks.
 The browser handles gzip, Zstandard and standard LZ4 frames locally, including in the standalone HTML.
 
 ### Hex dumps

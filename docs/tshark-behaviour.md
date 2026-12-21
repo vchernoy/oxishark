@@ -850,8 +850,13 @@ oxishark imitates the chosen version.
   `archive.bin`. The CLI detects the standard magic `04 22 4d 18`.
   Removing two bytes of the end marker on the literal DNS fixture retains
   both rows. TShark exits 0 up to 4.2.6, 2 on 4.4.19 and 14 on 4.6.10.
-  OxiShark always diagnoses the incomplete frame. See #389 for other
-  damaged inputs and version differences.
+  These results are for pipes. A regular file redirected to stdin on
+  4.4.19 gives exit 3 without rows instead (#420). Truncating the literal
+  block by five bytes (nine including the end marker) gives no rows and
+  exit 0 up to 4.2.6, exit 3 from 4.4. A bad header checksum gives exit
+  2 on 4.0.17 and 3 on later releases. The read-only CLI follows the
+  pipe results for simple independent blocks. The decoder, summary and
+  capture writer keep strict errors. See #421 for partial stored blocks.
 - **Known oxishark differences:** a field we cannot handle but tshark knows is an error for us too
   (not an empty column): a silently empty column would distort the comparison. Our error message
   texts are our own; the exit code and stdout match. Without `-T` (text output) it is still exit code 2, "not supported".

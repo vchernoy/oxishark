@@ -197,7 +197,7 @@ impl Summary {
 }
 
 pub(crate) fn run(path: &str) -> ExitCode {
-    let mut reader = match super::cli_reader(path) {
+    let mut reader = match super::cli_reader(path, false) {
         Ok(r) => r,
         Err(code) => return code,
     };
