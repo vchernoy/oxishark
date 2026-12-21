@@ -1,0 +1,75 @@
+name: Private holdout comparison
+# Compares oxishark with tshark on a private capture set and publishes only aggregate
+# percentages (job summary). See docs/private-holdout.md. No artifacts, no log uploads.
+on:
+  schedule:
+    - cron: '43 4 * * 3'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  holdout:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: private-holdout
+    steps:
+      - name: Check configuration
+        id: config
+        env:
+          HOLDOUT_TOKEN: ${{ secrets.HOLDOUT_TOKEN }}
+          HOLDOUT_REPO: ${{ vars.HOLDOUT_REPO }}
+        run: |
+          if [ -z "$HOLDOUT_TOKEN" ] || [ -z "$HOLDOUT_REPO" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Private holdout is not configured; nothing to do." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.config.outputs.configured == 'true'
+        with:
+          persist-credentials: false
+      - name: Fetch the private captures (read-only, outside the workspace)
+        if: steps.config.outputs.configured == 'true'
+        env:
+          HOLDOUT_TOKEN: ${{ secrets.HOLDOUT_TOKEN }}
+          HOLDOUT_REPO: ${{ vars.HOLDOUT_REPO }}
+        run: |
+          HOLDOUT_DIR="$RUNNER_TEMP/holdout-source"
+          echo "::add-mask::$HOLDOUT_TOKEN"
+          echo "::add-mask::$HOLDOUT_REPO"
+          auth=$(printf 'x-access-token:%s' "$HOLDOUT_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          if ! git -c "http.extraheader=Authorization: Basic $auth" \
+              clone --quiet --depth 1 "https://github.com/${HOLDOUT_REPO}.git" "$HOLDOUT_DIR" \
+              >/dev/null 2>&1; then
+            echo "Private holdout source could not be fetched; skipped." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          rm -rf "$HOLDOUT_DIR/.git"
+          echo "fetched=true" >> "$GITHUB_ENV"
+          echo "OXISHARK_HOLDOUT_DIR=$HOLDOUT_DIR" >> "$GITHUB_ENV"
+      - name: Build oxishark and install tshark
+        if: env.fetched == 'true'
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y tshark
+          cargo build --release
+      - name: Compare (aggregate output only)
+        if: env.fetched == 'true'
+        run: |
+          python3 tools/oracle/private_holdout.py > "$RUNNER_TEMP/holdout-result.txt" 2>/dev/null || \
+            echo "comparison failed to run" > "$RUNNER_TEMP/holdout-result.txt"
+          {
+            echo "### Private holdout (aggregate only)"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/holdout-result.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove the private captures
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/holdout-source" "$RUNNER_TEMP/holdout-result.txt"
