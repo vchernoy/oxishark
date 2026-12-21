@@ -41,7 +41,7 @@ _oxishark() {
         return 0
     fi
     case $prev in
-        -N) choices='n d nd dn' ;;
+        -N) choices='n d nd dn t' ;;
         --disable-protocol|--enable-protocol) choices='vxlan ntp ssdp mdns llmnr' ;;
         --compress) choices='gzip lz4 none' ;;
         --log-level) choices='error critical warning message info debug noisy' ;;

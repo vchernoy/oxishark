@@ -31,7 +31,7 @@ use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: oxishark -r <file|-> [-X read_format:<reader>] [--temp-dir <dir>] [--log-level <level>] [--log-domains <list>] [--disable-protocol vxlan|ntp|ssdp|mdns|llmnr] [--enable-protocol vxlan|ntp|ssdp|mdns|llmnr] -T fields|json|ek|pdml -e <field>... [-E header=y|n] [-E separator=<c>]\n\
-       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|llmnr|ntp|ssdp|vxlan|data]... [-n | -N n -H <hosts>] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
+       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|llmnr|ntp|ssdp|vxlan|data]... [-n | -N n -H <hosts> | -N t] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        oxishark -G help|fields|protocols|ftypes|defaultprefs|currentprefs\n\
        oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|snoop] [-g] [--compress gzip|lz4|none] -w <new-file|-> [ -P -T fields -e <field> ]\n\
        oxishark -r <capture> -T jsonraw -j frame [-Y <filter>]\n\
@@ -992,6 +992,8 @@ fn finish(
             return code;
         }
     }
+    let services =
+        (o.services && compat != oxishark_core::Compat::V40).then(reports::service_names);
     // Statistics are printed when the capture is done, last registered first (as tshark does).
     for (stat, _) in tables.iter_mut().rev() {
         let text = match stat {
@@ -999,10 +1001,19 @@ fn finish(
             Stat::HostList => o.hosts.report(o.input.as_deref().unwrap_or("-")),
             Stat::Types(t) => t.render(compat),
             Stat::Lengths(t) => t.render(),
-            Stat::Table(t) => t.render_with_addresses(compat, |address| {
-                let numeric = address.text();
-                o.hosts.lookup(&numeric).map_or(numeric, str::to_owned)
-            }),
+            Stat::Table(t) => t.render_with_labels(
+                compat,
+                |address| {
+                    let numeric = address.text();
+                    o.hosts.lookup(&numeric).map_or(numeric, str::to_owned)
+                },
+                |proto, port| {
+                    services
+                        .as_ref()?
+                        .get(&(proto == oxishark_core::stats::Proto::Tcp, port))
+                        .copied()
+                },
+            ),
             Stat::Io(t) => t.render(compat),
             Stat::Phs(t) => t.render(
                 compat,

@@ -10,7 +10,7 @@ complete -c oxishark -n 'test (count (commandline -opc)) -eq 2; and contains -- 
 complete -c oxishark -s r -r -F
 complete -c oxishark -s H -r -F
 complete -c oxishark -s o -x -a '(oxishark --complete-pref)'
-complete -c oxishark -s N -x -a 'n d nd dn'
+complete -c oxishark -s N -x -a 'n d nd dn t'
 complete -c oxishark -s Y -x -a '(__oxishark_filter)'
 complete -c oxishark -s e -x -a '(oxishark --list-output-fields)'
 complete -c oxishark -s g

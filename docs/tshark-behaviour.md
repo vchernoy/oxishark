@@ -1753,6 +1753,16 @@ authority and additional sections all contribute. Later records for
 the same address replace the earlier name, including a zero TTL.
 The fixture exercises compressed names and both A and AAAA records.
 
+## Transport service labels (#52)
+
+With `-Nt -r docs/samples/dns_basic.pcap -q -z conv,udp -z endpoints,udp`,
+4.0.17 keeps the numeric port 53. The 4.2.2, 4.2.6, 4.4.19 and 4.6.10
+packages display domain in both tables. A later `-n` restores numeric
+ports. UDP port 8472 displays otv even on 4.2 where `-G decodes`
+does not include that port in the selected bindings. See
+`tools/oracle/service_names.py` for IPv4, IPv6, both port directions
+and numeric filters.
+
 ## Embedded pcapng names (#52)
 
 On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, reading stdin with

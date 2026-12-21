@@ -11,7 +11,7 @@ _oxishark() {
         -d)
             names=(${(f)"$(oxishark --complete-decode-as "$PREFIX")"})
             if [[ $names[1] == udp.port== ]]; then compadd -S '' -a names; else compadd -a names; fi ;;
-        -N) compadd -- n d nd dn ;;
+        -N) compadd -- n d nd dn t ;;
         --disable-protocol|--enable-protocol) compadd vxlan ntp ssdp mdns llmnr ;;
         --compress) compadd gzip lz4 none ;;
         --log-level) compadd error critical warning message info debug noisy ;;
