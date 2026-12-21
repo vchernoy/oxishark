@@ -2031,6 +2031,18 @@ fn ntp_flags(payload: &[u8], f: &mut Fields) {
     }
 }
 
+// The hierarchy sees the first octet even if the rest of the header
+// is missing. Control and private NTP messages have shorter headers.
+fn ntp_udp(payload: &[u8], reported: usize, f: &mut Fields) {
+    let need = match payload.first().map(|b| b & 7) {
+        Some(6) => 12,
+        Some(7) => 4,
+        _ => 48,
+    };
+    f.layer("ntp", (payload.len(), reported), 1, need);
+    ntp_flags(payload, f);
+}
+
 /// tshark's choice of application dissector for a datagram: the lower port first, then the
 /// higher one, then the heuristics. A port owned by some other dissector ends the search
 /// (that dissector is not implemented here, so nothing is added).
@@ -2048,10 +2060,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
                 binding.matched = true;
                 return dns_udp(payload, "dns", false, f);
             }
-            Some(UdpProtocol::Ntp) => {
-                f.proto("ntp");
-                return ntp_flags(payload, f);
-            }
+            Some(UdpProtocol::Ntp) => return ntp_udp(payload, reported, f),
             None => {}
         }
     }
@@ -2068,7 +2077,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
                 }
                 return;
             }
-            123 => return ntp_flags(payload, f),
+            123 => return ntp_udp(payload, reported, f),
             1900 if payload.starts_with(b"PRI * HTTP/2.0\r\n") => {
                 f.4 = Some((src, dst));
                 return;
