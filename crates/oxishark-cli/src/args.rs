@@ -895,7 +895,7 @@ fn load_hosts(
             "captured DNS requires selected fields or -z hosts without -H, -d, -w or other statistics",
         ));
     }
-    opts.capture_names = resolve
+    opts.capture_names = (resolve || opts.capture_dns)
         && hosts.is_empty()
         && !opts.fields.is_empty()
         && opts.stats.is_empty()
