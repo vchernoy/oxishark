@@ -5,6 +5,8 @@ import subprocess
 import xml.etree.ElementTree as ET
 
 import tshark_table
+from decode_as import capture
+from ntp import packet
 from raw_json import CLI, ROOT, pcapng
 
 
@@ -28,6 +30,30 @@ def cases():
     yield (ROOT / "web/examples/varied.pcap").read_bytes(), ["-eframe.number", "-c10"]
 
 
+def decode_cases():
+    queries = capture((53, 60000, 61000), (60000, 61000))
+    fields = ["-eframe.number", "-eudp.port", "-edns.qry.name", "-entp.flags.mode"]
+    yield queries, [*fields, "-dudp.port==60000-61000,dns", "-Ydns"]
+    yield queries, [*fields, "-dudp.port==60000:1001,mdns", "-Ymdns", "-jframe"]
+    yield queries, [*fields, "-dudp.port==60000,ntp", "-dudp.port==61000,dns", "-Yntp"]
+    yield queries, [*fields, "-dudp.port==53,data"]
+    yield queries, [*fields, "-dudp.port==60000,dns", "-dudp.port==60000,data"]
+    for proto, payload, columns in (
+        (
+            "vxlan",
+            bytes.fromhex("08000000 00000700 123456789abc 123456789ade 88b5 11112222"),
+            ["-eeth.src", "-eeth.type", "-Yeth.type == 0x88b5"],
+        ),
+        ("ssdp", b"M-SEARCH * HTTP/1.1\r\nHost: a\r\n\r\n", ["-ehttp.request.method", "-Yssdp"]),
+    ):
+        data = queries[:24] + b"".join(
+            packet(v6, src, dst, payload)
+            for v6 in (False, True)
+            for src, dst in ((60000, 61000), (61001, 60000))
+        )
+        yield data, ["-eframe.number", "-d", f"udp.port==60000,{proto}", *columns]
+
+
 def normalized(tool, env, data, flags):
     args = [tool, "-nr", "-", "-Tpdml", *flags]
     xml = subprocess.check_output(args, input=data, env=env)
@@ -42,7 +68,7 @@ def normalized(tool, env, data, flags):
 
 def check():
     env = dict(tshark_table.our_env(), TZ="UTC", LC_ALL="C")
-    for count, (data, flags) in enumerate(cases(), 1):
+    for count, (data, flags) in enumerate((*cases(), *decode_cases()), 1):
         if normalized("tshark", env, data, flags) != normalized(CLI, env, data, flags):
             raise SystemExit(f"PDML case {count} differs on {env['OXISHARK_COMPAT']}: {flags}")
     invalid = ["-nr", "-", "-Tpdml", "-eip.src", "-j", "no_such_layer"]
