@@ -129,6 +129,14 @@ PROTOCOLS = {
     ],
     "ah": ["ah.next_header", "ah.length", "ah.spi", "ah.sequence"],
     "esp": ["esp.spi", "esp.sequence"],
+    "vrrp": [
+        "vrrp.typever",
+        "vrrp.version",
+        "vrrp.type",
+        "vrrp.virt_rtr_id",
+        "vrrp.prio",
+        "vrrp.addr_count",
+    ],
     "igmp": ["igmp.type", "igmp.version", "igmp.maddr"],
     "ntp": [
         "ntp.flags",

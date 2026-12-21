@@ -1753,3 +1753,4 @@
 *|T|tcp.flags.reset|Set|Not set
 *|T|tcp.flags.syn|Set|Not set
 *|T|tcp.flags.fin|Set|Not set
+*|V|vrrp.type|1|Advertisement

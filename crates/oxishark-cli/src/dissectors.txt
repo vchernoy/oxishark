@@ -35,6 +35,7 @@
 *|sll_v2|SLL
 *|tcp|TCP
 *|udp|UDP
+*|vrrp|VRRP
 *|wlan|IEEE 802.11
 *|wlan_bsfc|IEEE 802.11
 *|wlan_noqos|IEEE 802.11

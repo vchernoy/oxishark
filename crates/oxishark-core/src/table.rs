@@ -145,6 +145,12 @@ pub const COLUMNS: &[&str] = &[
     "igmp.type",
     "igmp.version",
     "igmp.maddr",
+    "vrrp.typever",
+    "vrrp.version",
+    "vrrp.type",
+    "vrrp.virt_rtr_id",
+    "vrrp.prio",
+    "vrrp.addr_count",
 ];
 
 /// Endpoint selectors available to -e in addition to the fixed TSV schema.

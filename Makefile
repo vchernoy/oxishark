@@ -46,6 +46,7 @@ oracle:
 	python3 tools/oracle/ipv6_extensions.py
 	python3 tools/oracle/esp.py
 	python3 tools/oracle/igmp.py
+	python3 tools/oracle/vrrp.py
 	python3 tools/oracle/ntp.py
 	python3 tools/oracle/captured_dns.py
 	python3 tools/oracle/name_blocks.py
