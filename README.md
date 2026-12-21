@@ -85,7 +85,8 @@ including protocol numbers and DNS query types. These describe TShark
 labels and do not change the numeric output of `-T fields`.
 
 Use `-G fields` and `-G protocols` for output field metadata and parent
-protocols. Use `-G ftypes` for the TShark type glossary.
+protocols. See [registry coverage by release and protocol](docs/tshark-behaviour.md#field-and-protocol-reports-54)
+for supported and missing names. Use `-G ftypes` for the TShark type glossary.
 `-G defaultprefs` lists the defaults for the three supported TCP switches.
 For those switches, only case-insensitive `TRUE` enables the option. Leading
 spaces and tabs are skipped. Other values, including `TRUE `, disable it.
