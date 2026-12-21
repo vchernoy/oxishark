@@ -207,28 +207,25 @@ enum OpenFailure {
 
 /// Open the capture by magic. Summary, table and capture writes retain
 /// strict LZ4 diagnostics regardless of the CLI compatibility profile.
-fn open_capture(path: &str, legacy: bool) -> Result<Reader, (String, OpenFailure)> {
+fn open_capture(path: &str, read_only: bool) -> Result<Reader, (String, OpenFailure)> {
     use oxishark_core::compress::Compression;
-    let mut src = open_input(path).map_err(|e| (e, OpenFailure::Io))?;
-    let prefix = legacy.then(std::rc::Rc::<std::cell::Cell<lz4_input::Prefix>>::default);
-    if let Some(state) = &prefix {
-        src = Box::new(lz4_input::Count(src, state.clone()));
+    let src = open_input(path).map_err(|e| (e, OpenFailure::Io))?;
+    let (kind, mut src) = if read_only {
+        lz4_input::reader(src, compat().legacy_cli())
+    } else {
+        oxishark_core::compress::reader(src)
     }
-    let (kind, src) = oxishark_core::compress::reader(src)
-        .map_err(|e| (read_error(path, &e), OpenFailure::Io))?;
-    let src: Box<dyn Read> = match (kind, prefix) {
-        (Compression::Zstd, _) => Box::new(QuietZstdEnd(src)),
-        (Compression::Lz4, Some(state)) => Box::new(lz4_input::Legacy(src, state)),
-        _ => src,
-    };
+    .map_err(|e| (read_error(path, &e), OpenFailure::Io))?;
+    if kind == Compression::Zstd {
+        src = Box::new(QuietZstdEnd(src));
+    }
+    let old_lz4 = read_only && kind == Compression::Lz4 && compat() == oxishark_core::Compat::V40;
     let inner = CaptureReader::new(src).map_err(|e| match e {
-        OpenError::Io(e)
-            if legacy
-                && kind == Compression::Lz4
-                && e.kind() == std::io::ErrorKind::InvalidData
-                && reports::family(compat()) == "4.0" =>
-        {
+        OpenError::Io(e) if old_lz4 && e.kind() == std::io::ErrorKind::InvalidData => {
             (read_error(path, &e), OpenFailure::Damaged)
+        }
+        OpenError::Format(e) if old_lz4 && e.0 == "truncated pcap header" => {
+            (e.to_string(), OpenFailure::Damaged)
         }
         OpenError::Io(e) => (read_error(path, &e), OpenFailure::Io),
         OpenError::Format(e) => (e.to_string(), OpenFailure::Format),
@@ -306,8 +303,8 @@ fn table(path: &str, prefs: oxishark_core::Prefs) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn cli_reader(path: &str, legacy: bool) -> Result<Reader, ExitCode> {
-    match open_capture(path, legacy) {
+fn cli_reader(path: &str, read_only: bool) -> Result<Reader, ExitCode> {
+    match open_capture(path, read_only) {
         Ok(r) => Ok(r),
         Err((e, OpenFailure::Damaged)) => {
             eprintln!("oxishark: {e}");
@@ -649,7 +646,7 @@ fn run(o: &Options) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let reader = match cli_reader(path, o.destination.is_none() && compat().legacy_cli()) {
+    let reader = match cli_reader(path, o.destination.is_none()) {
         Ok(mut reader) => {
             if o.fields.iter().any(|f| {
                 args::field_spec(f, compat()).is_some_and(|s| {
