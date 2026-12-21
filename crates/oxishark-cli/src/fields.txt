@@ -71,6 +71,11 @@
 *|F|Time to Live|ip.ttl|FT_UINT8|ip|BASE_DEC|0x0|
 *|F|Protocol|ip.proto|FT_UINT8|ip|BASE_DEC|0x0|
 *|F|Header Checksum|ip.checksum|FT_UINT16|ip|BASE_HEX|0x0|
+*|P|Authentication Header|ah
+*|F|Next header|ah.next_header|FT_UINT8|ah|BASE_DEC|0x0|
+*|F|Length|ah.length|FT_UINT8|ah|BASE_DEC|0x0|
+*|F|AH SPI|ah.spi|FT_UINT32|ah|BASE_HEX|0x0|IP Authentication Header Security Parameters Index
+*|F|AH Sequence|ah.sequence|FT_UINT32|ah|BASE_DEC|0x0|IP Authentication Header Sequence Number
 *|P|Internet Protocol Version 6|ipv6
 *|F|Version|ipv6.version|FT_UINT8|ipv6|BASE_DEC|0x0|
 *|F|Payload Length|ipv6.plen|FT_UINT16|ipv6|BASE_DEC|0x0|
