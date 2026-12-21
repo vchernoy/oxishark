@@ -291,8 +291,33 @@ pub fn lookup(name: &str) -> Option<&'static FieldDef> {
     FIELDS.iter().find(|f| f.name == name)
 }
 
+/// Extra fields available when the caller maintains capture and display history.
+pub const CAPTURE_TIMES: [&str; 3] = [
+    "frame.time_delta",
+    "frame.time_delta_displayed",
+    "frame.time_relative",
+];
+
+const fn duration(name: &'static str) -> FieldDef {
+    FieldDef {
+        name,
+        ty: FieldType::Time,
+        source: Source::Direct(name),
+    }
+}
+
+static TIME_FIELDS: [FieldDef; 3] = [
+    duration(CAPTURE_TIMES[0]),
+    duration(CAPTURE_TIMES[1]),
+    duration(CAPTURE_TIMES[2]),
+];
+
 // Keep both operands on the same profile, including field-to-field comparisons.
-pub(crate) fn lookup_as(name: &str, compat: oxishark_core::Compat) -> Option<&'static FieldDef> {
+pub(crate) fn lookup_as(
+    name: &str,
+    compat: oxishark_core::Compat,
+    times: bool,
+) -> Option<&'static FieldDef> {
     if compat == oxishark_core::Compat::V40 {
         match name {
             "ntp.ppoll" => {
@@ -312,7 +337,10 @@ pub(crate) fn lookup_as(name: &str, compat: oxishark_core::Compat) -> Option<&'s
             _ => (),
         }
     }
-    lookup(name)
+    match lookup(name) {
+        None if times => TIME_FIELDS.iter().find(|f| f.name == name),
+        other => other,
+    }
 }
 
 /// Every registered field.

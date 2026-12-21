@@ -56,14 +56,27 @@ impl Filter {
     ///
     /// Returns the first syntax or type error as in [`Self::parse`].
     pub fn parse_as(src: &str, compat: oxishark_core::Compat) -> Result<Self, FilterError> {
-        parser::parse_as(src, compat).map(|expr| {
-            let node = compiled::Node::lower(&expr);
-            Self {
-                fast: std::sync::Arc::new(closures::Closure::new(&node)),
-                node,
-                expr,
-            }
-        })
+        parser::parse_as(src, compat, false).map(Self::compile)
+    }
+
+    /// Parses a filter with [`registry::CAPTURE_TIMES`] enabled. The caller must
+    /// supply these values before evaluation and update displayed history only
+    /// when the filter accepts a frame.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first syntax or type error as in [`Self::parse`].
+    pub fn parse_with_times(src: &str, compat: oxishark_core::Compat) -> Result<Self, FilterError> {
+        parser::parse_as(src, compat, true).map(Self::compile)
+    }
+
+    fn compile(expr: Expr) -> Self {
+        let node = compiled::Node::lower(&expr);
+        Self {
+            fast: std::sync::Arc::new(closures::Closure::new(&node)),
+            node,
+            expr,
+        }
     }
 
     /// The syntax tree.

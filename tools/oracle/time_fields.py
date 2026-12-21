@@ -36,12 +36,26 @@ def check():
             ["-Tfields", "-u", "hms", "-Y", "frame.number != 3"],
             ["-Tjson", "-Y", "frame.number >= 2"],
             ["-Tek", "-t", "dd"],
+            ["-Tfields", "-Y", "frame.time_relative < 0"],
+            ["-Tfields", "-Y", "frame.time_relative >= 0.000000001"],
+            ["-Tfields", "-Y", "frame.time_delta"],
+            ["-Tfields", "-Y", "frame.time_delta < 0"],
+            ["-Tfields", "-Y", "frame.time_delta_displayed == 0"],
+            ["-Tfields", "-Y", "frame.number == 1 || frame.time_delta_displayed > 0"],
+            ["-Tjson", "-Y", "frame.time_delta != frame.time_relative"],
+            ["-Tek", "-Y", "frame.time_relative && frame.time_delta >= 0"],
         ):
             args = ["-n", "-r", "-", *extra, *fields]
             expected = subprocess.check_output(["tshark", *args], input=data, env=env)
             actual = subprocess.check_output([CLI, *args], input=data, env=env)
             if expected != actual:
                 raise SystemExit(f"Time fields differ for case {count} on {env['OXISHARK_COMPAT']}")
+            if "-Y" in args:
+                reference = subprocess.check_output(
+                    [CLI, "--reference", *args], input=data, env=env
+                )
+                if actual != reference:
+                    raise SystemExit(f"Time reference differs for case {count}")
             count += 1
     print(f"Time fields: {count} exact outputs on {env['OXISHARK_COMPAT']}")
 

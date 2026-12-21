@@ -124,7 +124,12 @@ Select `-e frame.time_relative` for seconds since the first timestamp,
 `-e frame.time_delta` for the gap from the previous captured packet, or
 `-e frame.time_delta_displayed` for the gap from the previous packet
 that passed `-Y`. These CLI output fields keep nine fractional digits
-even with `-t` or `-u`. They are unavailable as filter operands.
+even with `-t` or `-u`. In a CLI display filter, `-Y 'frame.time_delta < 0'`
+finds packets captured out of timestamp order. To display the first packet
+and then packets at least one second after the last displayed packet, use
+`-Y 'frame.number == 1 || frame.time_delta_displayed >= 1'`.
+These three fields require sequential history and are unavailable in
+statistics filters and the browser.
 
 ### Compressed CLI input
 
@@ -347,7 +352,8 @@ Press Tab after `-r`, `summary` or `table` for files, after `-T` for formats
 or after `-z` for statistics such as `io,phs`, `plen,tree` and `io,stat,1`.
 Type `-z follow,udp,` and press Tab to choose a format. The suggested stream
 number is 0. Replace it with the stream you want to follow. Inside a quoted
-`-Y` filter, completion uses the browser vocabulary (`--list-fields [prefix]`).
+`-Y` filter, completion uses `--list-fields --cli [prefix]`, including the three
+CLI time fields. Without `--cli`, `--list-fields` lists the browser vocabulary.
 For `-e`, it uses output columns (`--list-output-fields [prefix]`).
 Protocol selectors `frame`, `null`, `ppp`, `sll`, `eth`, `udp`, `ip`, `ipv6`,
 `icmp`, `icmpv6`, `ah`, `esp`, `arp`, `dns`, `mdns`, `llmnr` and `ntp` print labels.

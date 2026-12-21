@@ -374,7 +374,8 @@ impl<'f> Dissection<'f> {
                 .iter()
                 .flat_map(|(_, filters)| filters.iter().flatten())
                 .any(uses_interface);
-        let lazy_filter = filter.filter(|_| filter::Lazy::applies(o, taps) && !metadata);
+        let lazy_filter = filter
+            .filter(|f| filter::Lazy::applies(o, taps) && !metadata && !time_fields::needed(f));
         let use_flows = if lazy_filter.is_some() {
             output_flows
         } else {
@@ -705,7 +706,8 @@ fn stream(
         .iter()
         .flatten()
         .any(|(_, spec)| spec.name == args::COMMENT);
-    let mut times = time_fields::Times::selected(&selectors, compat);
+    let filter_times = display_filter.is_some_and(time_fields::needed);
+    let mut times = time_fields::Times::selected(&selectors, compat, filter_times);
     let split_lines = comments && reports::family(compat) != "4.0";
     let mut history = json::History::default();
     let mut dissection = Dissection::new(o, display_filter, &tables, capture.is_some(), &selectors);
@@ -761,10 +763,19 @@ fn stream(
                     info.add_fields(&mut dissected);
                 }
                 feed(&mut tables, &fr, &dissected, o, &mut matched);
+                if let Some(clock) = times.as_ref().filter(|_| filter_times) {
+                    clock.add_fields(&mut dissected);
+                }
                 if (format.is_some() || capture.is_some())
                     && (dissection.lazy.is_some()
                         || filter::passes(&fr, display_filter, &dissected, o))
                 {
+                    if let Some(clock) = &mut times {
+                        if !filter_times {
+                            clock.add_fields(&mut dissected);
+                        }
+                        clock.accept();
+                    }
                     if let Some(writer) = &mut capture {
                         if let Err(e) = writer.packet(&fr, info.packet_block) {
                             return save::failure(&e);
@@ -781,9 +792,6 @@ fn stream(
                     {
                         eprintln!("oxishark: too many packet comment values");
                         return ExitCode::from(2);
-                    }
-                    if let Some(times) = &mut times {
-                        times.display(&mut dissected);
                     }
                     let o = resolved.as_ref().unwrap_or(o);
                     row.clear();

@@ -3,11 +3,11 @@
 use crate::output::Selector;
 use oxishark_core::{Compat, Fields, Frame};
 
-pub(crate) const NAMES: [&str; 3] = [
-    "frame.time_delta",
-    "frame.time_delta_displayed",
-    "frame.time_relative",
-];
+pub(crate) use oxishark_filter::registry::CAPTURE_TIMES as NAMES;
+
+pub(crate) fn needed(filter: &oxishark_filter::Filter) -> bool {
+    NAMES.iter().any(|name| filter.references_field(name))
+}
 
 #[derive(Default)]
 pub(crate) struct Times {
@@ -20,16 +20,21 @@ pub(crate) struct Times {
 }
 
 impl Times {
-    pub(crate) fn selected(selectors: &[Selector<'_>], compat: Compat) -> Option<Self> {
-        selectors
-            .iter()
-            .flatten()
-            .any(|(_, s)| NAMES.contains(&s.name))
-            .then(|| Self {
-                legacy_untimed: crate::reports::family(compat) == "4.0",
-                empty_delta: matches!(compat, Compat::V46 | Compat::V46Early),
-                ..Self::default()
-            })
+    pub(crate) fn selected(
+        selectors: &[Selector<'_>],
+        compat: Compat,
+        filtering: bool,
+    ) -> Option<Self> {
+        (filtering
+            || selectors
+                .iter()
+                .flatten()
+                .any(|(_, s)| NAMES.contains(&s.name)))
+        .then(|| Self {
+            legacy_untimed: crate::reports::family(compat) == "4.0",
+            empty_delta: matches!(compat, Compat::V46 | Compat::V46Early),
+            ..Self::default()
+        })
     }
 
     pub(crate) fn observe(&mut self, frame: &Frame<'_>, timed: bool) {
@@ -43,9 +48,12 @@ impl Times {
         }
     }
 
-    pub(crate) fn display(&mut self, fields: &mut Fields) {
-        let prior = self.displayed;
+    pub(crate) fn accept(&mut self) {
         self.displayed = self.current.or_else(|| self.legacy_untimed.then_some(0));
+    }
+
+    pub(crate) fn add_fields(&self, fields: &mut Fields) {
+        let prior = self.displayed;
         let Some(now) = self.current else { return };
         for (name, reference) in NAMES.into_iter().zip([self.previous, prior, self.first]) {
             if reference.is_none() && self.empty_delta {

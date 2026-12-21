@@ -1,7 +1,7 @@
 function __oxishark_filter
     set -l text (commandline -ct | string unescape)
     set -l prefix (string replace -r '[a-zA-Z0-9_.]*$' '' -- "$text")
-    for name in (oxishark --list-fields)
+    for name in (oxishark --list-fields --cli)
         echo "$prefix$name"
     end
 end

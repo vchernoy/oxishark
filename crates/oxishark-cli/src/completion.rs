@@ -36,6 +36,10 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
             let _ = out.write_all(script.as_bytes());
         }
         "--list-fields" | "--list-output-fields" => {
+            let (cli, rest) = match (cmd.as_str(), rest) {
+                ("--list-fields", [mode, tail @ ..]) if mode == "--cli" => (true, tail),
+                _ => (false, rest),
+            };
             if rest.len() > 1 {
                 eprintln!("oxishark: {cmd} accepts at most one prefix");
                 return Some(ExitCode::from(2));
@@ -48,6 +52,11 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
             };
             if cmd == "--list-fields" {
                 oxishark_filter::registry::completions(|name, _, _| emit(name));
+                if cli {
+                    for name in crate::time_fields::NAMES {
+                        emit(name);
+                    }
+                }
             } else {
                 for def in oxishark_filter::registry::fields()
                     .iter()
