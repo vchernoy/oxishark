@@ -177,7 +177,7 @@ def transport_types():
         for proto in (33, 132):
             for cut in range(len(header) + 1):
                 data.extend(ah.record(v6, proto, header, cut))
-    for name in ("ptype", "ipv6_ptype"):
+    for name in ("ptype", "ipv6_ptype", "dests", "ipv6_dests"):
         args = ["-nr-", "-q", "-z", name + ",tree"]
         ref, got = [run([exe, *args], data) for exe in ("tshark", OURS)]
         if ref[0] or ref != got:
@@ -208,6 +208,9 @@ def main(subdir, minimum):
         jobs.extend((f, ["-z", "ip_hosts,tree"]) for f in files)
         jobs.extend((f, ["-z", "ipv6_hosts,tree"]) for f in files)
         for suffix in ("", ",frame.number > 1"):
+            jobs.extend(
+                (f, ["-z", "dests,tree" + suffix, "-z", "ipv6_dests,tree" + suffix]) for f in files
+            )
             jobs.extend(
                 (f, ["-z", "ip_ttl,tree" + suffix, "-z", "ipv6_hop,tree" + suffix]) for f in files
             )
