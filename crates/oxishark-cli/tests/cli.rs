@@ -464,6 +464,8 @@ fn load_completion_scripts() {
             _oxishark && [[ ${COMPREPLY[*]} == udp.port==42000,mdns ]] || exit 1
             COMP_WORDS=(oxishark -d udp.port==42000,s)
             _oxishark && [[ ${COMPREPLY[*]} == udp.port==42000,ssdp ]] || exit 1
+            COMP_WORDS=(oxishark -d udp.port==42000,v)
+            _oxishark && [[ ${COMPREPLY[*]} == udp.port==42000,vxlan ]] || exit 1
             COMP_WORDS=(oxishark -d udp.port==65535:2,n)
             _oxishark && [[ ${#COMPREPLY[@]} == 0 ]] || exit 1
             COMP_WORDS=(oxishark -G fields,frame.nu); COMP_CWORD=2

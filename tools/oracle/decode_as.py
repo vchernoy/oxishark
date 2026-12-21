@@ -86,8 +86,34 @@ def check():
             ("ntp.flags.mode == 6", "ek"),
         ):
             compare(data, env, columns, ports, expr, fmt)
-    count = len(cases) + 4 * (len(bindings) + len(mdns))
+    count = len(cases) + 4 * (len(bindings) + len(mdns)) + vxlan(env)
     print(f"UDP Decode As: {count} exact cases on {env['OXISHARK_COMPAT']}")
+
+
+def vxlan(env):
+    # Eight VXLAN bytes, a complete inner Ethernet header, experimental EtherType.
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    payload = bytes.fromhex("08000000 00000700 123456789abc 123456789ade 88b5 11112222")
+    for src, dst in ((60000, 53), (53, 60000), (60000, 61000), (61000, 60000)):
+        for cut in (0, 1, 7, 8, 20, 21, 22, len(payload)):
+            data.extend(packet(False, src, dst, payload, cut))
+            data.extend(packet(True, src, dst, payload[:cut]))
+    rules = [
+        ("60000,vxlan",),
+        ("60000-61000,vxlan",),
+        ("60000,data", "60000,vxlan"),
+        ("60000,vxlan", "61000,data"),
+    ]
+    columns = ["frame.number", "eth.src", "eth.dst", "eth.type", "udp.dstport"]
+    for ports in rules:
+        for expr, fmt in (
+            ("", "fields"),
+            ("eth.type == 0x88b5", "fields"),
+            ("eth.src == 12:34:56:78:9a:de", "json"),
+            ("", "ek"),
+        ):
+            compare(data, env, columns, ports, expr, fmt)
+    return len(rules) * 4
 
 
 def compare(data, env, columns, ports, expr, fmt):
