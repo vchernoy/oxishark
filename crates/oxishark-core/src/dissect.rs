@@ -192,8 +192,20 @@ impl FieldPlan {
         collect_stats: bool,
         dns_ports: Option<DnsPorts>,
     ) {
+        self.extract_with_udp_ports(frame, compat, fields, collect_stats, dns_ports);
+    }
+
+    /// Apply a set of UDP Decode As overrides to either endpoint.
+    pub fn extract_with_udp_ports(
+        self,
+        frame: &Frame<'_>,
+        compat: Compat,
+        fields: &mut Fields,
+        collect_stats: bool,
+        udp_ports: Option<UdpPorts>,
+    ) {
         prepare(fields, compat, collect_stats);
-        fields.10 = dns_ports.map(|ports| DnsBinding {
+        fields.10 = udp_ports.map(|ports| UdpBinding {
             ports,
             matched: false,
         });
@@ -224,52 +236,76 @@ pub struct Fields(
     FieldPlan,
     HeaderPresence,
     /// Per-dissection UDP port override, reset by prepare.
-    Option<DnsBinding>,
+    Option<UdpBinding>,
 );
 
 #[derive(Debug, Clone)]
-struct DnsBinding {
-    ports: DnsPorts,
+struct UdpBinding {
+    ports: UdpPorts,
     matched: bool,
 }
 
-/// Inclusive UDP port ranges for Decode As DNS. Clones share the lookup table.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DnsPorts {
-    first: std::ops::RangeInclusive<u16>,
-    extra: Option<std::sync::Arc<Vec<bool>>>,
+/// Original name for callers using only DNS overrides.
+pub type DnsPorts = UdpPorts;
+
+/// Applications supported by UDP Decode As rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UdpProtocol {
+    /// Ordinary unicast DNS.
+    Dns,
+    /// Network Time Protocol.
+    Ntp,
 }
 
-impl DnsPorts {
-    /// A single inclusive range needs no allocation.
+/// Inclusive UDP Decode As ranges. Clones share the lookup table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UdpPorts {
+    first: std::ops::RangeInclusive<u16>,
+    protocol: UdpProtocol,
+    extra: Option<std::sync::Arc<Vec<Option<UdpProtocol>>>>,
+}
+
+impl UdpPorts {
+    /// A single inclusive DNS range needs no allocation.
     #[must_use]
     pub fn new(start: u16, end: u16) -> Self {
+        Self::binding(start, end, UdpProtocol::Dns)
+    }
+
+    /// Bind a single inclusive range without allocating a table.
+    #[must_use]
+    pub fn binding(start: u16, end: u16, protocol: UdpProtocol) -> Self {
         Self {
             first: start..=end,
+            protocol,
             extra: None,
         }
     }
 
-    /// Include additional ports. Reversed ranges have no effect.
+    /// Include additional DNS ports. Reversed ranges have no effect.
     pub fn include(&mut self, start: u16, end: u16) {
+        self.bind(start, end, UdpProtocol::Dns);
+    }
+
+    /// A later rule replaces any earlier binding on overlapping ports.
+    pub fn bind(&mut self, start: u16, end: u16, protocol: UdpProtocol) {
         let ports = self
             .extra
-            .get_or_insert_with(|| std::sync::Arc::new(vec![false; 65536]));
+            .get_or_insert_with(|| std::sync::Arc::new(vec![None; 65536]));
         if let Some(range) =
             std::sync::Arc::make_mut(ports).get_mut(usize::from(start)..=usize::from(end))
         {
-            range.fill(true);
+            range.fill(Some(protocol));
         }
     }
 
-    fn contains(&self, port: u16) -> bool {
-        self.first.contains(&port)
-            || self
-                .extra
-                .as_ref()
-                .and_then(|ports| ports.get(usize::from(port)))
-                .copied()
-                .unwrap_or_default()
+    fn lookup(&self, port: u16) -> Option<UdpProtocol> {
+        self.extra
+            .as_ref()
+            .and_then(|ports| ports.get(usize::from(port)))
+            .copied()
+            .flatten()
+            .or_else(|| self.first.contains(&port).then_some(self.protocol))
     }
 }
 
@@ -1728,12 +1764,20 @@ fn ntp_flags(payload: &[u8], f: &mut Fields) {
 /// higher one, then the heuristics. A port owned by some other dissector ends the search
 /// (that dissector is not implemented here, so nothing is added).
 fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f: &mut Fields) {
-    if let Some(binding) =
-        f.10.as_mut()
-            .filter(|rule| rule.ports.contains(src) || rule.ports.contains(dst))
-    {
-        binding.matched = true;
-        return crate::dns::dissect(payload, false, f);
+    if let Some(binding) = &mut f.10 {
+        // Explicit overrides precede ordinary registrations on either port.
+        match binding
+            .ports
+            .lookup(src.min(dst))
+            .or_else(|| binding.ports.lookup(src.max(dst)))
+        {
+            Some(UdpProtocol::Dns) => {
+                binding.matched = true;
+                return crate::dns::dissect(payload, false, f);
+            }
+            Some(UdpProtocol::Ntp) => return ntp_flags(payload, f),
+            None => {}
+        }
     }
     let response = byte(payload, 2).is_some_and(|b| b & 0x80 != 0);
     let mut order = [(src, false), (dst, true)];

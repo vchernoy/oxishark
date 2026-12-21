@@ -130,12 +130,14 @@ for the protocols in `-G protocols`, sorted by row. The flags reflect TShark
 defaults. OxiShark implements only a subset of those decoders.
 
 For `-T fields`, `-T json` and `-T ek` with selected fields, OxiShark
-accepts DNS overrides on either UDP
+accepts DNS and NTP overrides on either UDP
 endpoint. Use a decimal port, an inclusive range (`60000-61000`) or a
 start and count (`60000:1001`). Repeated `-d` rules combine and take
-priority over normal port assignments.
+priority over normal port assignments. The last rule for a port wins.
+When both endpoints have overrides, the lower port wins.
 
 ```sh
+oxishark -r input.pcap -d udp.port==60000,ntp -Y ntp -T fields -e frame.number -e ntp.flags
 oxishark -r input.pcap -d udp.port==60000,dns -Y dns -T fields -e frame.number -e dns.qry.name
 ```
 
