@@ -319,6 +319,12 @@ With `OXISHARK_COMPAT=4.0`, both fields are unsigned. Use
 `-Y 'ntp.precision >= 128'` to select the same packets on that release. Private mode (7) omits the leap indicator. A match does not validate
 the rest of the message.
 
+For Ethernet LLDP (0x88cc or 0x8942), use `-Y lldp -Tfields -e lldp
+-e lldp.chassis.subtype -e lldp.port.subtype -e lldp.time_to_live`.
+The two subtypes are numeric and the lifetime is in seconds. This
+covers the mandatory sequence, including behind a VLAN tag. Identifier
+values, optional TLVs and malformed sequences are outside this subset.
+
 For ordinary Ethernet MPLS stacks (EtherTypes 0x8847 and 0x8848), use
 `-Y mpls -Tfields -e mpls.label -e mpls.exp -e mpls.bottom -e mpls.ttl`.
 Each complete four-byte entry contributes one value in stack order.

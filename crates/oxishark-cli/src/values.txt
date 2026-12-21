@@ -1213,6 +1213,22 @@
 *|V|ipv6.nxt|222|Unassigned
 *|V|ipv6.nxt|223|Unassigned
 *|V|ipv6.nxt|224|Novell NCS Heartbeat
+*|V|lldp.chassis.subtype|0|Reserved
+*|V|lldp.chassis.subtype|1|Chassis component
+*|V|lldp.chassis.subtype|2|Interface alias
+*|V|lldp.chassis.subtype|3|Port component
+*|V|lldp.chassis.subtype|4|MAC address
+*|V|lldp.chassis.subtype|5|Network address
+*|V|lldp.chassis.subtype|6|Interface name
+*|V|lldp.chassis.subtype|7|Locally assigned
+*|V|lldp.port.subtype|0|Reserved
+*|V|lldp.port.subtype|1|Interface alias
+*|V|lldp.port.subtype|2|Port component
+*|V|lldp.port.subtype|3|MAC address
+*|V|lldp.port.subtype|4|Network address
+*|V|lldp.port.subtype|5|Interface name
+*|V|lldp.port.subtype|6|Agent circuit Id
+*|V|lldp.port.subtype|7|Locally assigned
 *|V|mpls.label|0|IPv4 Explicit-Null
 *|V|mpls.label|1|Router Alert
 *|V|mpls.label|2|IPv6 Explicit-Null

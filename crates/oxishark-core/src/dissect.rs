@@ -516,6 +516,7 @@ impl HeaderPresence {
     const IPV6: u8 = 1 << 2;
     const ICMPV6: u8 = 1 << 3;
     const VRRP: u8 = 1 << 4;
+    const LLDP: u8 = 1 << 5;
 
     fn mark(&mut self, flag: u8) {
         self.0 |= flag;
@@ -528,6 +529,7 @@ impl HeaderPresence {
             "ipv6" => Self::IPV6,
             "icmpv6" => Self::ICMPV6,
             "vrrp" => Self::VRRP,
+            "lldp" => Self::LLDP,
             _ => return false,
         };
         self.0 & flag != 0
@@ -1424,8 +1426,43 @@ fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields)
         0x0800 => ipv4(rest, rem, false, f),
         0x86dd => ipv6(rest, rem, false, f),
         0x0806 => arp(rest, rem, f),
+        0x88cc | 0x8942 => lldp(rest, f),
         0x8847 | 0x8848 => mpls(rest, f),
         _ => f.unclaimed(rest.len(), rem),
+    }
+}
+
+// IEEE 802.1AB: chassis ID, port ID, then TTL. A TLV starts with
+// seven type bits and a nine-bit length excluding the two header bytes.
+fn lldp(mut data: &[u8], f: &mut Fields) {
+    f.proto("lldp");
+    // Through 4.2 the entire ID TLV must be captured before its subtype.
+    let legacy = f.compat().is_40_or_42();
+    let id = |bytes: &[u8], kind| {
+        let header = be16(bytes, 0)?;
+        let len = usize::from(header & 0x1ff);
+        if header >> 9 != kind || len < 2 || (legacy && bytes.len() < 2 + len) {
+            return None;
+        }
+        Some((byte(bytes, 2)?, len))
+    };
+    for (kind, field) in [(1u16, "lldp.chassis.subtype"), (2, "lldp.port.subtype")] {
+        let Some((subtype, len)) = id(data, kind) else {
+            if kind == 1 {
+                f.9.mark(HeaderPresence::LLDP);
+            }
+            return;
+        };
+        f.set(field, subtype);
+        let Some(rest) = data.get(2 + len..) else {
+            return;
+        };
+        data = rest;
+    }
+    if be16(data, 0) == Some(0x0602) {
+        if let Some(seconds) = be16(data, 2) {
+            f.set("lldp.time_to_live", seconds);
+        }
     }
 }
 
