@@ -63,6 +63,7 @@ oracle:
 	@# Flags (-r -T fields -e -E -c -n -q): same arguments to tshark and oxishark, stdout byte for byte.
 	python3 tools/oracle/run_all.py flags synthetic --min 100
 	python3 tools/oracle/tunnels.py
+	python3 tools/oracle/ipv4_extensions.py
 	python3 tools/oracle/bridges.py
 	python3 tools/oracle/save.py
 	python3 tools/oracle/first_dns.py

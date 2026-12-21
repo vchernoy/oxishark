@@ -377,6 +377,7 @@ pub(crate) struct Taps {
     /// Source, destination, ports of every UDP header that reached its tap.
     pub(crate) udp: Vec<TapUdp>,
     pub(crate) fragment: Option<crate::stats::fragments::Fragment>,
+    pub(crate) pending_extension: Option<usize>,
     /// Source and destination of every Ethernet header whose 14 bytes were captured.
     pub(crate) eth: Vec<(Addr, Addr)>,
     /// The frame is an ICMP error whose quoted packet the capture cut short: tshark's `io,stat` tap
@@ -704,6 +705,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     next.5.ip.clear();
     next.5.udp.clear();
     next.5.fragment = None;
+    next.5.pending_extension = None;
     next.5.eth.clear();
     next.5.io_skipped = false;
     std::mem::swap(&mut next.11, &mut fields.11);
@@ -1548,6 +1550,12 @@ fn ipv4_layer<'a>(
         return None;
     }
     match proto {
+        0 | 43 | 44 | 60 if !quoted && reported.is_some_and(|n| n > 0) => {
+            if more_fragments && d.len() >= usize::from(raw_total?) {
+                f.5.pending_extension = Some(f.11.len());
+            }
+            ipv4_extension(proto, payload, reported?, more_fragments, f);
+        }
         1 => icmp(payload, reported, quoted, f, false),
         4 | 41 => return Some((payload, reported?, proto == 41)),
         47 => {
@@ -1580,6 +1588,54 @@ fn ipv4_layer<'a>(
         _ => {}
     }
     None
+}
+
+// In IPv4 these headers have their own hierarchy nodes. A cut in
+// a first fragment is unreassembled only if the snapshot did not
+// end before the failing read.
+fn ipv4_extension(proto: u8, d: &[u8], reported: usize, more: bool, f: &mut Fields) {
+    let (name, enter) = match proto {
+        0 => ("ipv6.hopopts", 2),
+        43 => ("ipv6.routing", 0),
+        44 => ("ipv6.fraghdr", 8),
+        _ => ("ipv6.dstopts", 2),
+    };
+    let size = if proto == 44 {
+        8
+    } else {
+        (usize::from(byte(d, 1).unwrap_or(0)) + 1) * 8
+    };
+    if f.layer(name, (d.len(), reported), enter, size) {
+        // For each option the length octet is inspected even for Pad1.
+        let mut pos = 2;
+        while matches!(proto, 0 | 60) && pos < size {
+            if !f.check((d.len(), reported), pos + 2) {
+                break;
+            }
+            pos += if byte(d, pos) == Some(0) {
+                1
+            } else {
+                2 + usize::from(byte(d, pos + 1).unwrap_or(0))
+            };
+            if !f.check((d.len(), reported), pos) {
+                break;
+            }
+        }
+        if !f.thrown() {
+            let rest = d.get(size..).unwrap_or_default();
+            match byte(d, 0) {
+                Some(17) => udp(rest, Some(reported - size), (false, false), f),
+                _ if !rest.is_empty() => f.proto("data"),
+                _ => {}
+            }
+        }
+    }
+    if let Some(last) =
+        f.11.last_mut()
+            .filter(|last| more && **last == "_ws.malformed")
+    {
+        *last = "_ws.unreassembled";
+    }
 }
 
 /// The IP protocols tshark has a dissector for (besides the ones handled above); any other
