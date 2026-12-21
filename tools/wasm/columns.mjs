@@ -281,7 +281,10 @@ export async function checkSummary(browser, base) {
     await page.waitForSelector("#grid.summary .TCP");
     assert.ok(await page.$eval("#viewport", e => e.clientHeight >= 15 * 20));
     await page.$eval("#viewport", e => { e.scrollTop = 2000; });
+    // Scrolling renders placeholders before the worker supplies the new window.
+    await page.waitForFunction(() => document.querySelector('#rows [data-row="104"] .c')?.textContent === "105");
     await page.click('#rows [data-row="104"] .c:first-child');
+    await page.waitForSelector('#rows .selected[data-row="104"]');
     const position = () => page.$eval("#viewport", e => [e.scrollTop, document.querySelector(".r.selected")?.dataset.row]);
     const before = await position();
     assert.equal(before[1], "104");
