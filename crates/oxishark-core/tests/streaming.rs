@@ -400,3 +400,44 @@ fn obsolete_packet_blocks_respect_offset_and_keep_good_prefix() {
         }
     }
 }
+
+#[test]
+fn snoop_ethernet_records_and_padding() {
+    fn words(out: &mut Vec<u8>, values: &[u32]) {
+        for v in values {
+            out.extend(v.to_be_bytes());
+        }
+    }
+    let mut data = b"snoop\0\0\0".to_vec();
+    words(&mut data, &[2, 4]);
+    words(&mut data, &[60, 3, 28, 7, 42, 123_456]);
+    data.extend(b"abcX");
+    words(&mut data, &[0, 0, 24, 0, 43, 0]);
+    let frames = vec![
+        (1, 42, 123_456_000, 60, 1, b"abc".to_vec()),
+        (2, 43, 0, 0, 1, vec![]),
+    ];
+    assert_eq!(whole(&data), Ok((frames.clone(), None)));
+    for cut in 0..=data.len() {
+        let bytes = &data[..cut];
+        expect_same(bytes, &[1], true, "snoop");
+        assert_eq!(pushed(bytes, 2), streamed(bytes, &[3], false));
+    }
+    for (cap, size, micros) in [
+        (5, 28, 0),
+        (2, 27, 0),
+        (1, 28, 1_000_000),
+        (u32::MAX, 24, 0),
+    ] {
+        let mut bad = data.clone();
+        words(&mut bad, &[u32::MAX, cap, size, 0, 44, micros]);
+        let (kept, warning) = whole(&bad).unwrap();
+        assert_eq!(kept, frames);
+        assert!(warning.unwrap().contains("bad snoop record"));
+    }
+    for header in [[1, 4], [2, 8]] {
+        let mut bad = b"snoop\0\0\0".to_vec();
+        words(&mut bad, &header);
+        assert!(whole(&bad).is_err());
+    }
+}
