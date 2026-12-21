@@ -206,6 +206,7 @@ function announce(t0, extra) {
   const info = JSON.parse(session.info());
   total = info.total;
   self.postMessage({
+    firstEpoch: total ? JSON.parse(rowsOf(Uint32Array.of(0)).json)[0]?.[info.columns.indexOf("frame.time_epoch")] : "",
     fields: JSON.parse(filter_fields()),
     type: "opened", columns: info.columns, available: info.available, digits: info.digits, total, counts: Array.from(session.filter_counts()), warning: info.warning, ms: performance.now() - t0,
     storage: { mode, indexBytes: session.index_bytes(), summaryBytes: session.summary_bytes(), ...extra },

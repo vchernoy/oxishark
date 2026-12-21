@@ -99,6 +99,13 @@ export async function checkMobile(browser, base) {
     assert.equal(await page.isChecked("#keep"), false);
     await page.check("#keep");
     await page.setInputFiles("#file", { name: "capture-" + "x".repeat(90) + ".pcap", mimeType: "application/octet-stream", buffer: readFileSync(file) });
+    await page.waitForSelector("#grid.summary .r");
+    await page.tap("#view > summary");
+    await page.tap("#columns summary");
+    await page.selectOption("#preset", "all");
+    await page.waitForSelector("#grid:not(.summary) .r");
+    await page.tap("#columns summary");
+    await page.tap("#view > summary");
     await checkRows(page, expected);
     assert.equal(await page.locator("#rows .ICMP").count(), 2);
     // The legend swatches stay small; the tap target is an invisible hit area of at least 44 px wide and 32 px
@@ -129,6 +136,7 @@ export async function checkMobile(browser, base) {
     await page.waitForFunction(n => document.querySelectorAll("#rows .r").length === n, expected.length);
     // Coloring rules (#233): Highlight and the editor are tap targets of at least 44x44 px, nothing overflows,
     // and the rule's color replaces the built-in one on the rows it matches.
+    await page.tap("#view > summary");
     await page.tap("#rules summary");
     await page.fill("#filter", "icmp || icmpv6");
     await page.press("#filter", "Escape"); // the suggestion list would sit over the button
