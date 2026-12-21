@@ -511,7 +511,7 @@ const BASH_PROBE: &str = r#"
             _oxishark && [[ ${COMPREPLY[*]} == mdns ]] || exit 1
             COMP_WORDS=(oxishark --disable-protocol ss)
             _oxishark && [[ ${COMPREPLY[*]} == ssdp ]] || exit 1
-            for protocol in mdns ssdp vxlan; do
+            for protocol in mdns llmnr ssdp vxlan; do
                 COMP_WORDS=(oxishark -d udp.port==42000,"${protocol:0:1}")
                 _oxishark && [[ ${COMPREPLY[*]} == udp.port==42000,"$protocol" ]] || exit 1
             done

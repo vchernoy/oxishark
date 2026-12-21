@@ -354,7 +354,7 @@ registrations for the short names in `-G protocols`. OxiShark
 implements only a subset of those decoders.
 
 For `-T fields`, `-T json`, `-T ek` and `-T pdml` with selected fields, OxiShark
-accepts DNS, mDNS, NTP, SSDP, VXLAN and raw data overrides on either UDP endpoint.
+accepts DNS, mDNS, LLMNR, NTP, SSDP, VXLAN and raw data overrides on either UDP endpoint.
 For `-T jsonraw -j frame`, use `dns`, `mdns`, `ntp` or `data` on supported
 UDP layouts. For example, `-d udp.port==53,data` shows the bytes of a DNS
 query as `data_raw`. Raw SSDP and VXLAN layouts are unavailable.
@@ -370,11 +370,12 @@ When both endpoints have overrides, the lower port wins.
 oxishark -r input.pcap -d udp.port==60000,vxlan -T fields -e eth.src -e eth.dst -e eth.type
 oxishark -r input.pcap -d udp.port==42000,ssdp -Y ssdp -T fields -e frame.number -e http.request.method
 oxishark -r input.pcap -d udp.port==60000,ntp -Y ntp -T fields -e frame.number -e ntp.flags
+oxishark -r input.pcap -d udp.port==60000,llmnr -Y llmnr -T fields -e frame.number -e dns.qry.name
 oxishark -r input.pcap -d udp.port==60000,mdns -Y mdns -T fields -e frame.number -e dns.a
 oxishark -r input.pcap -d udp.port==60000,dns -Y dns -T fields -e frame.number -e dns.qry.name
 ```
 
-Use `--disable-protocol` with `vxlan`, `ntp`, `ssdp` or `mdns` to skip that
+Use `--disable-protocol` with `vxlan`, `ntp`, `ssdp`, `mdns` or `llmnr` to skip that
 dissector on its usual ports and in explicit UDP overrides. The other
 port and then payload heuristics can still select a dissector. For example, a UDP query
 on port 5353 may still match `dns` with mDNS disabled. NTP

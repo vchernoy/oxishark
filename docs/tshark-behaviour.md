@@ -1368,8 +1368,13 @@ With `--disable-protocol mdns`, the first query from dns_loopback.pcap
 sent from UDP 5353 to 5355 matches `llmnr`. Sent to 61000 it matches
 `dns` through payload detection. Neither matches `mdns`. The same
 switch disables explicit mDNS assignments. With both switches, 4.0
-disables mDNS and later profiles enable it in either order. See
-`mdns_switches` in `tools/oracle/decode_as.py`.
+disables mDNS and later profiles enable it in either order.
+
+With `--disable-protocol llmnr`, the same query from UDP 5355 to 61000
+matches `dns` and from 5355 to 5353 matches `mdns`. An explicit
+`-d udp.port==60000,llmnr` selects `llmnr` even from 60000 to 5353.
+The switch precedence is the same as for mDNS. See
+`multicast_switches` in `tools/oracle/decode_as.py`.
 
 ### UDP Decode As (#48)
 

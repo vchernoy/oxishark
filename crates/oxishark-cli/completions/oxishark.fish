@@ -15,8 +15,8 @@ complete -c oxishark -s Y -x -a '(__oxishark_filter)'
 complete -c oxishark -s e -x -a '(oxishark --list-output-fields)'
 complete -c oxishark -s g
 complete -c oxishark -s P
-complete -c oxishark -l disable-protocol -x -a 'vxlan ntp ssdp mdns'
-complete -c oxishark -l enable-protocol -x -a 'vxlan ntp ssdp mdns'
+complete -c oxishark -l disable-protocol -x -a 'vxlan ntp ssdp mdns llmnr'
+complete -c oxishark -l enable-protocol -x -a 'vxlan ntp ssdp mdns llmnr'
 complete -c oxishark -l compress -x -a 'gzip lz4 none'
 complete -c oxishark -l capture-comment -x
 complete -c oxishark -s w -r -F

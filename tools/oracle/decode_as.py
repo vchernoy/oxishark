@@ -95,7 +95,8 @@ def check():
         + switches(env)
         + ntp_switches(env)
         + ssdp_switches(env)
-        + mdns_switches(env)
+        + multicast_switches(env, "mdns", 5353)
+        + multicast_switches(env, "llmnr", 5355)
     )
     print(f"UDP Decode As: {count} exact cases on {env['OXISHARK_COMPAT']}")
 
@@ -126,19 +127,19 @@ def vxlan(env):
     return len(rules) * 4
 
 
-def mdns_switches(env):
+def multicast_switches(env, protocol, port):
     ports = (53, 5353, 5355, 60000, 61000)
     data = capture(ports, ports)
-    disable = ["--disable-protocol", "mdns"]
-    enable = ["--enable-protocol=mdns"]
+    disable = ["--disable-protocol", protocol]
+    enable = [f"--enable-protocol={protocol}"]
     rules = [
         disable,
         enable,
         disable + enable,
         enable + disable,
-        ["--disable-protocol=mdns", "-d", "udp.port==60000,mdns"],
-        ["-d", "udp.port==60000,mdns", *enable],
-        [*disable, "-d", "udp.port==5353,data"],
+        [f"--disable-protocol={protocol}", "-d", f"udp.port==60000,{protocol}"],
+        ["-d", f"udp.port==60000,{protocol}", *enable],
+        [*disable, "-d", f"udp.port=={port},data"],
         [*disable, "--enable-protocol=ssdp"],
     ]
     columns = ["frame.number", "udp.srcport", "udp.dstport", "dns.id", "dns.qry.name"]

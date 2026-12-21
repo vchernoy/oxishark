@@ -360,6 +360,8 @@ pub enum UdpProtocol {
     Dns,
     /// Multicast DNS.
     Mdns,
+    /// Link-local multicast name resolution.
+    Llmnr,
     /// Network Time Protocol.
     Ntp,
     /// Simple Service Discovery Protocol.
@@ -433,6 +435,11 @@ impl UdpPorts {
         self.set_enabled(UdpProtocol::Mdns, enabled);
     }
 
+    /// Enable or disable LLMNR on UDP 5355 and explicit bindings.
+    pub fn set_llmnr(&mut self, enabled: bool) {
+        self.set_enabled(UdpProtocol::Llmnr, enabled);
+    }
+
     fn set_enabled(&mut self, protocol: UdpProtocol, enabled: bool) {
         let mask = 1 << protocol as u32;
         if enabled {
@@ -453,6 +460,7 @@ impl UdpPorts {
         match port {
             123 => self.disabled(UdpProtocol::Ntp),
             5353 => self.disabled(UdpProtocol::Mdns),
+            5355 => self.disabled(UdpProtocol::Llmnr),
             1900 => self.disabled(UdpProtocol::Ssdp),
             4789 | 8472 => self.disabled(UdpProtocol::Vxlan),
             _ => false,
@@ -610,7 +618,7 @@ impl Fields {
         self.forced_dns_kind() == Some("dns")
     }
 
-    /// DNS protocol selected under UDP controls, including fallback after disabling mDNS.
+    /// DNS protocol selected under UDP controls, including fallback after disabling mDNS or LLMNR.
     #[must_use]
     pub fn forced_dns_kind(&self) -> Option<&'static str> {
         self.10.as_ref()?.matched
@@ -2780,9 +2788,13 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
             Some(UdpProtocol::Ssdp) => return ssdp_udp(payload, cut, (src, dst), f),
             Some(UdpProtocol::Data) => return f.udp_data(payload.len(), reported),
             Some(UdpProtocol::Vxlan) => return vxlan_udp(payload, f),
-            Some(kind @ (UdpProtocol::Dns | UdpProtocol::Mdns)) => {
+            Some(kind @ (UdpProtocol::Dns | UdpProtocol::Mdns | UdpProtocol::Llmnr)) => {
                 let mdns = kind == UdpProtocol::Mdns;
-                let name = if mdns { "mdns" } else { "dns" };
+                let name = match kind {
+                    UdpProtocol::Mdns => "mdns",
+                    UdpProtocol::Llmnr => "llmnr",
+                    _ => "dns",
+                };
                 binding.matched = Some(name);
                 return dns_udp(payload, name, mdns, f);
             }
@@ -2841,9 +2853,9 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
 
 /// The DNS dissector, under the name of the protocol that owns the port.
 fn dns_udp(payload: &[u8], name: &'static str, mdns: bool, f: &mut Fields) {
-    // The filter cannot infer a fallback to DNS or LLMNR from port 5353.
+    // The filter cannot infer the fallback protocol from the original ports.
     if let Some(binding) = &mut f.10 {
-        if binding.ports.disabled(UdpProtocol::Mdns) {
+        if binding.ports.disabled(UdpProtocol::Mdns) || binding.ports.disabled(UdpProtocol::Llmnr) {
             binding.matched = Some(name);
         }
     }
