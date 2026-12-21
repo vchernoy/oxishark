@@ -413,6 +413,9 @@ Each filter applies only to its own table.
   keeps at most `OXISHARK_MAX_FLOWS` earlier endpoint pairs (default 100000)
   and streams payloads directly to stdout. YAML includes the original
   packet number, peer, timestamp and Base64 payload.
+  Append a one-based chunk number or inclusive range in any of these modes.
+  For example, `-q -z follow,udp,hex,0,2-4` selects the second through fourth
+  nonempty datagrams of stream 0. Skipped payloads still count toward hex offsets.
 - `-z conv,udp` and `-z endpoints,udp` (alone or with unfiltered IPv4
   tables) count a fragmented datagram on the frame that completes it. Use
   `-o ip.defragment:FALSE` to retain the first-fragment view. Explicit TRUE

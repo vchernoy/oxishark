@@ -1002,9 +1002,12 @@ fn follow_udp_standalone() {
     assert!(out.starts_with("peers:\n  - peer: 0\n    host: 10.0.0.5\n    port: 53124\n"));
     assert!(out.contains("  - packet: 2\n    peer: 1\n    timestamp: 1700000000.009999990\n"));
     assert!(out.contains("    data: !!binary |\n      EjQBAAAB"));
+    let (code, out, err) = run(&["-nqr", "-", "-z", "follow,udp,ascii,0,2"], data);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Node 1: 10.0.0.1:53\n\t"));
     for spec in [
         "follow,udp,raw,-1",
-        "follow,udp,ascii,0,2",
+        "follow,udp,ascii,0,2-1",
         "follow,udp,invalid,0",
     ] {
         assert_ne!(run(&["-nqr", "-", "-z", spec], data).0, Some(0));

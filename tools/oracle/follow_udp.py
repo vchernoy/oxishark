@@ -42,9 +42,51 @@ def cases():
     yield (ROOT / "web/examples/varied.pcap").read_bytes(), 0
 
 
+def ranges(env):
+    data = (
+        HEADER
+        + packet(b"abc")
+        + packet(b"XYZ", 2, 1)
+        + packet(b"")
+        + packet(b"first", 3, 4)
+        + packet(b"de")
+        + packet(b"uv", 2, 1)
+    )
+    count = 0
+    for mode in ("ascii", "raw", "hex", "yaml"):
+        for chunks in (
+            "1",
+            "2",
+            "2-3",
+            "2-2",
+            "3",
+            "2-4",
+            "5-8",
+            "4-2",
+            "0",
+            "1-",
+            "-2",
+            "-4294967295",
+            "4294967297",
+            "1--2",
+            "+1",
+        ):
+            args = ["-nr-", "-q", "-z", f"follow,udp,{mode},0,{chunks}"]
+            expected = subprocess.run(
+                ["tshark", *args], input=data, capture_output=True, check=False
+            )
+            actual = subprocess.run(
+                [CLI, *args], input=data, capture_output=True, check=False, env=env
+            )
+            if (actual.returncode, actual.stdout) != (expected.returncode, expected.stdout):
+                raise SystemExit(f"UDP follow range differs for {mode} {chunks}")
+            count += 1
+    return count
+
+
 def main():
     env = tshark_table.our_env()
-    count = 0
+    count = ranges(env)
     for data, number in cases():
         for mode in ("ascii", "raw", "hex", "yaml"):
             args = [
