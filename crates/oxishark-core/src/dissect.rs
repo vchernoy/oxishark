@@ -269,6 +269,8 @@ pub enum UdpProtocol {
     Ntp,
     /// Simple Service Discovery Protocol.
     Ssdp,
+    /// VXLAN inner Ethernet header.
+    Vxlan,
 }
 
 /// Inclusive UDP Decode As ranges. Clones share the lookup table.
@@ -2367,6 +2369,12 @@ fn ssdp_udp(payload: &[u8], cut: bool, ports: (u16, u16), f: &mut Fields) {
     }
 }
 
+fn vxlan_udp(payload: &[u8], f: &mut Fields) {
+    if let Some(inner) = payload.get(8..) {
+        ethernet_header(inner, f);
+    }
+}
+
 /// tshark's choice of application dissector for a datagram: the lower port first, then the
 /// higher one, then the heuristics. A port owned by some other dissector ends the search
 /// (that dissector is not implemented here, so nothing is added).
@@ -2377,6 +2385,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
         match binding.ports.selected(src, dst) {
             Some(UdpProtocol::Ssdp) => return ssdp_udp(payload, cut, (src, dst), f),
             Some(UdpProtocol::Data) => return,
+            Some(UdpProtocol::Vxlan) => return vxlan_udp(payload, f),
             Some(kind @ (UdpProtocol::Dns | UdpProtocol::Mdns)) => {
                 binding.matched = Some(kind);
                 let mdns = kind == UdpProtocol::Mdns;
@@ -2394,10 +2403,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
     for (port, is_dst) in order {
         match port {
             4789 | 8472 if crate::ports::claimed(port, is_dst, response, reported, f.compat()) => {
-                if let Some(inner) = payload.get(8..) {
-                    ethernet_header(inner, f);
-                }
-                return;
+                return vxlan_udp(payload, f);
             }
             123 => return ntp_udp(payload, reported, f),
             1900 => return ssdp_udp(payload, cut, (src, dst), f),

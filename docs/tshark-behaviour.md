@@ -1204,6 +1204,14 @@ strings. The flags comparison covers all three IPv4 flags and eight TCP flags.
 
 ### UDP Decode As (#48)
 
+With `-d udp.port==60000,vxlan`, an eight-byte VXLAN header followed by an
+Ethernet frame gives a second `eth.src`, `eth.dst` and `eth.type` starting
+at 22 payload bytes. With 21 bytes only the outer values appear. This
+holds for both short IPv6 datagrams and truncated IPv4 captures on
+4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10. The override wins even when
+the other port is 53. See `vxlan()` in `tools/oracle/decode_as.py` for
+both directions, ranges and overlapping rules.
+
 On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, use `-d udp.port==42000,ssdp`
 on the datagrams in `tools/oracle/ssdp.py`. An M-SEARCH request matches
 `-Y ssdp` and exposes `http.request.method` and `http.host` but does
