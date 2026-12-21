@@ -109,22 +109,49 @@ fn taps_fields(store: &Store, i: usize, fr: &Frame<'_>) -> Fields {
 }
 
 impl StatRun {
-    // A rejected frame still sets the origin for relative time. I/O needs
-    // the tap status even for nonmatches, so always dissect those frames.
-    fn skip_rejected(&mut self, session: &Session) -> bool {
-        let (Stat::Table(table), Some(filter)) = (&mut self.stat, &self.filter) else {
-            return false;
-        };
-        if !session.use_summary
-            || session.verdict_for(self.next, filter, &self.needed, &self.known) != Some(false)
-        {
+    // Count one frame without reading its bytes when the index is sufficient.
+    fn count_indexed(&mut self, session: &Session) -> bool {
+        if !session.use_summary {
             return false;
         }
         let Some(meta) = session.store.metas.get(self.next) else {
             return false;
         };
-        table.frame(&Store::with_data(meta, &[]));
+        let fr = Store::with_data(meta, &[]);
+        let verdict = || match &self.filter {
+            None => Some(true),
+            Some(filter) => session.verdict_for(self.next, filter, &self.needed, &self.known),
+        };
+        match &mut self.stat {
+            Stat::Table(table) if verdict() == Some(false) => {
+                // A rejected frame still sets the origin for relative time.
+                table.frame(&fr);
+            }
+            Stat::Io(io)
+                if session
+                    .store
+                    .summaries
+                    .get(self.next)
+                    .is_some_and(super::Summary::io_tap_guaranteed) =>
+            {
+                let Some(pass) = verdict() else {
+                    return false;
+                };
+                // Both matches and nonmatches advance the interval clock.
+                io.add(&fr, &[pass], true);
+                self.check_intervals();
+            }
+            _ => return false,
+        }
         true
+    }
+
+    fn check_intervals(&mut self) {
+        if matches!(&self.stat,Stat::Io(io) if io.used_intervals()>MAX_ROWS) {
+            self.error = Some(format!(
+                "more than {MAX_ROWS} intervals hold a frame; choose a larger interval"
+            ));
+        }
     }
 
     /// Counts frame `i` (all its bytes in `fr`).
@@ -149,11 +176,7 @@ impl StatRun {
             }
             Stat::Io(io) => {
                 io.add_fields(fr, &fields, &[pass], !fields.io_tap_skipped());
-                if io.used_intervals() > MAX_ROWS {
-                    self.error = Some(format!(
-                        "more than {MAX_ROWS} intervals hold a frame; choose a larger interval"
-                    ));
-                }
+                self.check_intervals();
             }
         }
     }
@@ -265,7 +288,7 @@ impl Session {
             let Some(fr) = fr else {
                 break;
             };
-            if !run.skip_rejected(self) {
+            if !run.count_indexed(self) {
                 run.count(self, run.next, &fr);
             }
             run.next += 1;
@@ -342,7 +365,7 @@ impl Session {
     }
 
     /// Before planning a spool read, consume up to `budget` consecutive
-    /// table nonmatches from the index alone. Returns the number consumed.
+    /// frames from the index alone. Returns the number consumed.
     pub fn stats_skip(&mut self, budget: u32) -> u32 {
         let Some(mut run) = self.stats.take() else {
             return 0;
@@ -351,7 +374,7 @@ impl Session {
         while skipped < budget
             && run.next < run.total
             && run.error.is_none()
-            && run.skip_rejected(self)
+            && run.count_indexed(self)
         {
             run.next += 1;
             skipped += 1;
@@ -447,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn skip_only_definite_table_rejections_within_budget() {
+    fn consume_definite_results_within_budget() {
         let mut s = Session::spooled();
         assert!(s.push(&capture()).is_ok());
         assert!(s.finish().is_ok());
@@ -460,9 +483,36 @@ mod tests {
         assert_eq!(s.stats_skip(10), 1);
         assert_eq!(s.stats_skip(10), 0);
         s.stats_begin("io,stat,1", "frame.number >= 4");
+        assert_eq!(s.stats_skip(3), 3);
+        assert_eq!(s.stats_skip(1), 1);
+        s.stats_begin("io,stat,1", "");
+        assert_eq!(s.stats_skip(2), 2);
+        s.set_summary(false);
         assert_eq!(s.stats_skip(10), 0);
+        s.set_summary(true);
         s.stats_begin("conv,udp", "");
         assert_eq!(s.stats_skip(10), 0);
+    }
+
+    #[test]
+    fn io_stops_at_icmp_and_preserves_nonmatching_intervals() {
+        let bytes = include_bytes!("../../../../corpus/synthetic/arp_icmp.pcap");
+        let mut session = Session::from_bytes(bytes).unwrap_or_else(|_| unreachable!());
+        for filter in ["", "frame.number == 2", "frame.number == 0"] {
+            let spec = "io,stat,0.001";
+            session.set_summary(false);
+            let reference = memory(&mut session, spec, filter, 1);
+            session.set_summary(true);
+            session.stats_begin(spec, filter);
+            // Two ARP frames, followed by ICMP. Even a definite filter rejection
+            // needs a tap decision on frame 3.
+            assert_eq!(session.stats_skip(10), 2);
+            assert_eq!(session.stats_step(1), 1);
+            while state(&session) == 0 {
+                assert!(session.stats_step(1) > 0);
+            }
+            assert_eq!(session.stats_result(), reference);
+        }
     }
 
     #[test]
@@ -490,6 +540,9 @@ mod tests {
             ("endpoints,eth", "udp"),
             ("io,stat,0.1", ""),
             ("io,stat,0", "dns"),
+            ("io,stat,0.001", "frame.number == 4"),
+            ("io,stat,0.001", "frame.number == 0"),
+            ("io,stat,0.1", "http.request.uri contains \"example\""),
         ] {
             whole.set_summary(false);
             let want = memory(&mut whole, spec, filter, u32::MAX);
