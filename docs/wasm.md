@@ -162,6 +162,38 @@ resizes a column. Once the first matching HTTP request appears while the scan is
 test switches to a DNS filter. It prints the progress at cancellation and the longest gap between
 animation frames. This test needs extra RAM for the CLI reference table and space for a temporary pcap.
 
+## Saving the frames as a capture file (#226)
+
+The **Save** button writes the frames that pass the current filter (or all frames) as pcapng, pcap
+(microsecond timestamps) or pcap with nanosecond timestamps, like `oxishark -r in -Y filter -w out -F format`.
+The button shows the number of frames and the exact size of the file before you save, and is disabled while a
+filter scan or another save is running.
+
+- **Writer**: `oxishark_core::save` is the CLI's writer, moved into the core crate; the browser build and
+  `oxishark -w` produce the same bytes. Link type, snapshot length and (for pcapng) timestamp resolution come from the
+  source pcap header. A pcapng source (the CLI's `-w` refuses it) is written with a 262144 snapshot length and
+  nanosecond resolution, and a capture reopened from browser storage has lost its pcap header, so it is written
+  the same way. A capture mixing link types cannot be saved (an error names the frame).
+- **Wasm API** (`crates/oxishark-wasm/src/session/save.rs`): `write_begin(format, filter)` (the filter text is
+  independent of the table's filter) returns the file header; then, until `write_done()`, `write_plan(max_bytes)`
+  says which bytes of the spool hold the next frames (`[offset, bytes, n]`; none in memory mode) and
+  `write_step(bytes, base)` returns the next piece of output for the frames that pass; `write_progress()` and
+  `write_end()` finish or cancel; `save_size(format, indices, all)` is the exact output size.
+- **Constant memory**: the worker appends every piece to a temporary file in its own OPFS directory
+  (`oxishark-save`, not the one of stored captures) through a synchronous access handle, so memory holds one step
+  (8 MiB of captured bytes) whatever the number of frames. It checks the storage estimate first and refuses with
+  the numbers when the file does not fit; a write the browser refuses (a private window that limits file
+  storage) gives a clear error. Where there is no OPFS (file pages, some private modes) the file is built from
+  memory chunks, which limits it to 1 GiB (the message says so).
+- **Download**: where `showSaveFilePicker` exists it is opened first (it needs the click) and the temporary `File`
+  is streamed into the chosen file; elsewhere (iPhone Safari) the page makes an object URL from the OPFS `File`
+  and clicks a download link, which the browser reads from disk. The temporary file is deleted after the picker
+  copy, ten minutes after a link download, at the next save, on close, and by the purge on page load (files older
+  than one hour).
+- **Check**: `tools/wasm/save.mjs`, run by `browser.mjs` (Chromium, with the picker stubbed and absent, memory
+  fallback, low storage, cancel) and `webkit.mjs` (WebKit, no picker): every format with several filters, the
+  downloaded bytes equal `oxishark -w` byte for byte, the size shown before saving is exact, and
+  `oxishark table` reads the result back with the same number of frames.
 ## Statistics tabs (conversations, endpoints, I/O)
 
 Next to the packet table, the tabs **Conversations**, **Endpoints** and **I/O** show what
