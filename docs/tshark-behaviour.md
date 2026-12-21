@@ -2603,3 +2603,14 @@ and 4294967295 lost. All three durations contribute, including the
 reply to the hidden request. The loss count wraps modulo 2^32.
 With `icmp.type == 0` the table is empty even though all three replies
 pass the filter. With `icmp.type == 8` all three requests count as lost.
+
+### Read filtering and packet numbers
+
+On TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, run
+`tshark -2 -nr docs/samples/dns_basic.pcap -R 'udp.dstport == 53' -Y ipv6 -Tfields -eframe.number`.
+The third input packet prints as 2. With `-R ipv6 -c1` and no display
+filter, it prints as 1. Replacing the read filter with
+`frame.number > 1` selects nothing, consistent with testing each
+candidate as one plus the number retained so far. Standard input
+fails with status 2 on 4.0.17 and 3 on the newer versions.
+See `tools/oracle/read_filter.py` for classic and pcapng examples.

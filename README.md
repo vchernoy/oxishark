@@ -145,6 +145,18 @@ OxiShark flushes the output and prints the requested `-z` statistics
 without waiting for the writer to close. Only complete frames count.
 Regular files retain normal signal handling.
 
+### Two-pass read filters
+
+`oxishark -2 -nr dns_basic.pcap -R 'udp.dstport == 53' -Y ipv6 -T fields -e frame.number`
+prints `2`. The read filter retains two requests. The display filter shows
+the second of them. `-c` limits the number retained before display filtering.
+Use an unchanged regular file. OxiShark scans it twice and keeps one bit
+per input packet (up to 134,217,728 packets, 16 MiB).
+
+This supports stateless selected fields and filters. Flow-dependent fields
+(including `dns.*`), relative and delta times, captured names, Decode As,
+statistics and capture writes are outside this subset.
+
 ### Relative timestamps
 
 Select `-e frame.time_relative` for seconds since the first timestamp,

@@ -1,0 +1,58 @@
+"""Exercise read filtering on seekable inputs and check error statuses."""
+
+import subprocess
+import tempfile
+from pathlib import Path
+
+import tshark_table
+from raw_json import CLI, ROOT
+
+
+def check():
+    env = tshark_table.our_env()
+    sample = ROOT / "docs/samples/dns_basic.pcap"
+    data = sample.read_bytes()
+    fields = ["-Tfields", "-eframe.number", "-eframe.len", "-eudp.dstport", "-eip.src"]
+    cases = [
+        [],
+        ["-Ripv6", "-c1"],
+        ["-R", "udp.dstport == 53", "-c2"],
+        ["-R", "udp.dstport == 53", "-Yipv6"],
+        ["-R", "frame.number > 1"],
+        ["-R", "frame.number == 1"],
+        ["-R", "ipv6 || frame.number == 2", "-Y", "frame.number > 1"],
+        ["-R", "udp", "-c65", "-Y", "frame.number >= 63"],
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        long = Path(tmp) / "long.pcap"
+        long.write_bytes(data + data[24:] * 49)
+        for path in (sample, sample.with_suffix(".pcapng"), long):
+            for flags in cases:
+                args = ["-2", "-nr", str(path), *flags, *fields]
+                expected = subprocess.check_output(["tshark", *args], env=env)
+                for mode in ([], ["--reference"]):
+                    actual = subprocess.check_output([CLI, *mode, *args], env=env)
+                    if expected != actual:
+                        raise SystemExit(f"{args}: {expected[:150]!r} != {actual[:150]!r}")
+    for flags in (["-2", "-r-"], ["-Rdns", "-r", str(sample)]):
+        results = [
+            subprocess.run(
+                [exe, *flags, *fields], input=data, check=False, capture_output=True, env=env
+            )
+            for exe in ("tshark", CLI)
+        ]
+        if results[0].returncode != results[1].returncode or any(
+            not r.returncode or r.stdout or not r.stderr for r in results
+        ):
+            raise SystemExit(f"error mismatch: {results}")
+    for extra in (["-etcp.stream"], ["-R", "tcp.stream == 1"], ["-Y", "tcp.stream == 1"]):
+        result = subprocess.run(
+            [CLI, "-2", "-r", sample, *fields, *extra], check=False, capture_output=True, env=env
+        )
+        if result.returncode != 2 or result.stdout:
+            raise SystemExit(f"stateful selection accepted: {result}")
+    print(f"Read filters: {3 * len(cases)} selections on {env['OXISHARK_COMPAT']}")
+
+
+if __name__ == "__main__":
+    check()
