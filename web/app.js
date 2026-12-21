@@ -267,13 +267,13 @@ let selected = -1;
 let detailsId = 0;
 let types = new Map();
 
-function clearDetails() {
-  selected = -1;
+function clearDetails(keepRow = false) {
+  if (!keepRow) selected = -1;
   detailsId++;
   $("details").hidden = true;
   clearBytes();
   $("fields").replaceChildren();
-  $("rows").querySelector(".selected")?.classList.remove("selected");
+  if (!keepRow) $("rows").querySelector(".selected")?.classList.remove("selected");
 }
 
 function selectRow(index) {
@@ -285,6 +285,16 @@ function selectRow(index) {
   $("details-title").textContent = "Frame " + (frameAt(index) + 1);
   const viewport = $("viewport");
   viewport.focus({ preventScroll: true });
+  revealSelected();
+  lastKey = "";
+  scheduleDraw();
+  worker.postMessage({ type: "details", id: ++detailsId, index: frameAt(index) });
+}
+
+function revealSelected() {
+  if (selected < 0) return;
+  const index = selected;
+  const viewport = $("viewport");
   const g = geometry();
   const available = Math.max(1, Math.floor(viewport.clientHeight / ROW_H));
   if (index < g.first || index >= g.first + available) {
@@ -293,9 +303,6 @@ function selectRow(index) {
       ? first * (g.spacerH - viewport.clientHeight) / Math.max(1, g.count - g.visible + 1)
       : first * ROW_H;
   }
-  lastKey = "";
-  scheduleDraw();
-  worker.postMessage({ type: "details", id: ++detailsId, index: frameAt(index) });
 }
 
 function renderDetails(data) {
@@ -329,7 +336,9 @@ function renderDetails(data) {
     }
   }
   showBytes(JSON.parse(data.preview), lines);
-  $("details").scrollTop = 0;
+  $("field-pane").scrollTop = $("fields").scrollTop = 0;
+  $("bytes").scrollTop = $("byte-body").scrollTop = 0;
+  if ($("bytes").hidden || !$("bytes").open) $("field-pane").open = true;
 }
 
 $("rows").addEventListener("click", event => {
@@ -340,13 +349,44 @@ $("viewport").addEventListener("keydown", event => {
   if (event.key === "Enter") selectRow(selected < 0 ? geometry().first : selected);
   else if (selected >= 0 && event.key === "ArrowDown") selectRow(selected + 1);
   else if (selected >= 0 && event.key === "ArrowUp") selectRow(selected - 1);
-  else if (event.key === "Escape") clearDetails();
+  else if (event.key === "Escape") closeInspector();
   else return;
   event.preventDefault();
 });
-$("hide-details").addEventListener("click", () => {
-  clearDetails();
-  $("viewport").focus();
+function closeInspector() {
+  clearDetails(true);
+  revealSelected();
+  $("viewport").focus({ preventScroll: true });
+}
+$("hide-details").addEventListener("click", closeInspector);
+$("details").addEventListener("keydown", event => {
+  if (event.key !== "Escape") return;
+  event.stopPropagation();
+  closeInspector();
+});
+
+// Store only a fraction of the available workspace, so the packet list remains usable.
+const split = $("split");
+function resizeInspector(percent) {
+  const value = clamp(Math.round(percent), 30, 65);
+  split.setAttribute("aria-valuenow", String(value));
+  $("details").style.flexBasis = value + "%";
+  revealSelected();
+}
+split.addEventListener("keydown", event => {
+  const change = { ArrowUp: 5, ArrowDown: -5, Home: -100, End: 100 }[event.key];
+  if (!change) return;
+  event.preventDefault();
+  resizeInspector(Number(split.getAttribute("aria-valuenow")) + change);
+});
+split.addEventListener("pointerdown", event => {
+  if (event.button !== 0) return;
+  split.setPointerCapture(event.pointerId);
+});
+split.addEventListener("pointermove", event => {
+  if (!split.hasPointerCapture(event.pointerId)) return;
+  const box = $("details").parentElement.getBoundingClientRect();
+  resizeInspector(100 * (box.bottom - event.clientY) / box.height);
 });
 
 function resetView() {

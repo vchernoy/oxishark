@@ -3,7 +3,21 @@ const panel = document.getElementById("bytes");
 const dump = document.getElementById("dump");
 const status = document.getElementById("byte-status");
 const phone = matchMedia("(max-width: 740px)");
+const fields = document.getElementById("field-pane");
 let active;
+
+// On a phone the two summaries act as switches for a single pane.
+function choosePane(target) {
+  target.open = true;
+  if (phone.matches) (target === fields ? panel : fields).open = false;
+}
+for (const pane of [fields, panel]) {
+  pane.querySelector("summary").addEventListener("click", event => {
+    if (!phone.matches) return;
+    event.preventDefault();
+    choosePane(pane);
+  });
+}
 panel.open = !phone.matches;
 
 export function clearBytes() {
@@ -24,10 +38,11 @@ function select(range, fromByte) {
     for (const target of active.cells[i]) target.classList.add("marked");
   }
   if (fromByte) {
+    choosePane(fields);
     line.closest("details").open = true;
     line.scrollIntoView({ block: "nearest" });
   } else {
-    panel.open = true;
+    choosePane(panel);
     active.cells[start][0].scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 }
@@ -92,7 +107,11 @@ export function showBytes(preview, lines) {
   dump.scrollTop = dump.scrollLeft = 0;
 }
 
-phone.addEventListener("change", () => { if (active) draw(); });
+phone.addEventListener("change", () => {
+  if (phone.matches) choosePane(fields);
+  else fields.open = panel.open = true;
+  if (active) draw();
+});
 dump.addEventListener("click", e => {
   const i = Number(e.target.dataset.offset);
   if (active) select(active.ranges.find(r => i >= r.start && i < r.start + r.length), true);

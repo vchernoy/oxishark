@@ -578,7 +578,12 @@ Settings -> Pages -> Source: GitHub Actions.** Without that, the `deploy` step f
 
 ## Inspect frame bytes
 
-Open a packet and expand **Frame bytes** below its fields. Click an underlined
+Select a row or focus the packet list and press Enter. Up and Down move between packets.
+Drag the divider or focus it and use Up and Down to resize the inspector. Escape closes
+the inspector and returns focus to the packet list. Enter reopens the selected frame.
+
+Collapse **Details** or **Bytes** by selecting the pane heading. On a narrow screen
+the headings switch between panes. Click an underlined
 value to locate its bytes, or click a byte to find the smallest mapped field.
 Field names still apply filters. Copy hex, printable ASCII or the combined
 dump to the clipboard. Copied bytes can contain sensitive payload data.

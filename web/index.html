@@ -218,16 +218,24 @@
     <div id="stats-body"></div>
   </section>
   <aside id="details" aria-labelledby="details-title" hidden>
-    <button id="hide-details">Close details</button>
-    <strong id="details-title" aria-live="polite"></strong>
-    <p>Click a name to filter or an underlined value to locate its bytes. Use ↑ and ↓ in the table to change frames.</p>
-    <div id="fields"></div>
-    <details id="bytes" hidden>
-      <summary>Frame bytes · <span id="byte-count"></span></summary>
-      <div>Copy <button data-copy="hex">Hex</button> <button data-copy="ascii">ASCII</button>
-        <button data-copy="both">Both</button> <span id="byte-status" role="status"></span></div>
-      <pre id="dump" tabindex="0" aria-label="Frame hex and ASCII"></pre>
+    <div id="split" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize packet inspector" aria-controls="panes" aria-valuemin="30" aria-valuemax="65" aria-valuenow="52"></div>
+    <div class="bar inspector-title">
+      <strong id="details-title" aria-live="polite"></strong>
+      <span>↑ ↓ Change packet · Select a field to filter or an underlined value to locate its bytes</span>
+      <button id="hide-details">Close details</button>
+    </div>
+    <div id="panes">
+    <details id="field-pane" open>
+      <summary>Details</summary>
+      <div id="fields"></div>
     </details>
+    <details id="bytes" hidden>
+      <summary>Bytes · <span id="byte-count"></span></summary>
+      <div id="byte-body"><div>Copy <button data-copy="hex">Hex</button> <button data-copy="ascii">ASCII</button>
+        <button data-copy="both">Both</button> <span id="byte-status" role="status"></span></div>
+      <pre id="dump" tabindex="0" aria-label="Frame hex and ASCII"></pre></div>
+    </details>
+    </div>
   </aside>
 </main>
 <footer class="bar">

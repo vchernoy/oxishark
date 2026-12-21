@@ -24,6 +24,12 @@ export async function checkDetails(page, cli, file, [columns, ...rows], setFilte
     await page.locator(`#rows [data-row="${repeated}"] .c`).first().click();
     await compare(repeated + 1);
     await viewport.press("Escape");
+    assert.equal(await page.locator("#rows .selected").getAttribute("data-row"), String(repeated));
+    await viewport.press("Enter");
+    await compare(repeated + 1);
+    await page.locator('#rows [data-row="0"] .c').first().click();
+    await compare(1);
+    await viewport.press("Escape");
   }
   await viewport.press("Enter");
   await compare(1);

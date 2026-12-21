@@ -376,3 +376,38 @@ footer.bar a { margin-left:auto; }
 #grid.summary #spacer { min-width:100%; }
 #view > summary:hover, #view[open] > summary { background:var(--wash); border-radius:5px; }
 #analysis input::placeholder { color:var(--muted); opacity:1; }
+
+/* The table stays above two separately scrollable inspector panes. */
+main { flex-direction:column; }
+#grid { min-height:0; }
+#details { flex:0 0 52%; padding:0; display:flex; flex-direction:column; overflow:hidden; }
+#split { flex:0 0 12px; touch-action:none; cursor:ns-resize; display:grid; place-items:center; }
+#split::before { content:""; width:60px; height:4px; background:var(--muted); border-radius:4px; }
+#split:focus-visible { outline:2px solid var(--sea); outline-offset:-2px; }
+.inspector-title { flex:none; margin:0 0 4px; }
+.inspector-title span { color:var(--muted); font-size:12px; }
+#hide-details { margin-left:auto; cursor:pointer; }
+#panes { display:flex; gap:8px; min-height:0; flex:1; }
+#panes > details { min-width:0; margin:0; overflow:auto; border:1px solid var(--edge); }
+#panes > details[open] { flex:1; }
+#panes > details > summary { cursor:pointer; padding:5px 10px; position:sticky; top:0; background:var(--wash); font-weight:bold; }
+#fields summary { padding-left:10px; background:var(--page); }
+#fields > details > div { display:grid; grid-template-columns:minmax(0, 35%) 1fr auto; align-items:center; padding:1px 8px; border-bottom:1px solid var(--edge); }
+#fields button:first-child { border:none; background:transparent; color:var(--sea); font-weight:bold; text-align:left; overflow-wrap:anywhere; }
+#fields .addcol { grid-column:3; grid-row:1; font:11px system-ui; }
+#bytes > div { padding:0 8px; }
+#dump { margin:6px 0 0; max-height:none; }
+@media (max-width:740px) {
+  .inspector-title span { display:none; }
+  #panes { position:relative; }
+  #panes > details { position:absolute; inset:0; pointer-events:none; overflow:visible; border:none; }
+  #panes > details > summary {
+    position:absolute; top:0; left:0; width:50%; box-sizing:border-box; height:36px;
+    pointer-events:auto; background:var(--page); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+  #panes > #bytes > summary { left:50%; }
+  #panes > details[open] > summary { background:var(--wash); box-shadow:inset 0 -2px var(--sea); }
+  #fields, #byte-body { position:absolute; inset:36px 0 0; pointer-events:auto; overflow:auto; }
+  #fields > details > div { grid-template-columns:minmax(0, 1fr) minmax(0, 1fr) auto; }
+  #fields .addcol { margin-right:0; }
+}

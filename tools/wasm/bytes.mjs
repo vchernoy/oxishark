@@ -56,6 +56,36 @@ try {
         }
         console.log(engine.name(), file, last);
       }
+      await page.goto(`http://127.0.0.1:${server.address().port}/`);
+      await page.click("#first-example");
+      await page.click('#rows [data-row="3"] .c:first-child');
+      await page.waitForSelector("#dump span");
+      const height = () => page.$eval("#details", el => el.clientHeight);
+      const initial = await height();
+      await page.press("#split", "ArrowUp");
+      assert.ok(await height() > initial);
+      const grip = await page.locator("#split").boundingBox();
+      await page.mouse.move(grip.x + 20, grip.y + 6);
+      await page.mouse.down();
+      await page.mouse.move(grip.x + 20, grip.y + 90);
+      await page.mouse.up();
+      assert.ok(await height() < initial);
+      assert.ok(await page.isVisible('#rows [data-row="3"].selected'));
+      for (const [pane, content] of [["field-pane", "fields"], ["bytes", "dump"]]) {
+        await page.click("#" + pane + " > summary");
+        assert.ok(await page.isHidden("#" + content));
+        await page.click("#" + pane + " > summary");
+        assert.ok(await page.isVisible("#" + content));
+      }
+      await page.press("#dump", "Escape");
+      assert.ok(await page.isHidden("#details"));
+      assert.equal(await page.evaluate(() => document.activeElement.id), "viewport");
+      await page.keyboard.press("Enter");
+      await page.waitForSelector("#dump span");
+      assert.equal(await page.textContent("#details-title"), "Frame 4");
+      await page.keyboard.press("ArrowDown");
+      await page.waitForSelector("#dump span");
+      assert.equal(await page.textContent("#dump"), cli("web/examples/small.pcap", "-Y", "frame.number == 5", "-x").replace(/\n$/, ""));
       await page.setViewportSize({width: 320, height: 700});
       await page.locator("#viewport").press("Enter");
       await page.waitForSelector("#bytes");
@@ -66,7 +96,12 @@ try {
       await page.click("#bytes summary");
       assert.match(await page.textContent("#dump"), /\n0008  /);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert.ok(await page.isHidden("#fields"));
+      await page.click("#field-pane > summary");
+      assert.ok(await page.isHidden("#dump"));
       await page.locator("#fields div").filter({ has: page.getByRole("button", { name: "ip.src", exact: true }) }).locator("code").click();
+      assert.ok(await page.isVisible("#dump"));
+      assert.ok(await page.isHidden("#fields"));
       assert.equal(await page.locator("#dump .marked").first().getAttribute("data-offset"), "30");
     } finally { await browser.close(); }
   }
