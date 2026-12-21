@@ -6,6 +6,7 @@ import struct
 import subprocess
 from pathlib import Path
 
+import ah
 import snoop
 import tshark_table
 from ntp import packet as udp_packet
@@ -137,6 +138,41 @@ def ntp_cases(env):
     return count + 3
 
 
+def echo_cases(env):
+    # A cut in another transport or a non-echo message must still fail.
+    for rec in (
+        ah.record(True, 58, b"\x87" + bytes(23), 5),
+        udp_packet(False, 60000, 53, bytes(24), 5),
+    ):
+        header = struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
+        result = subprocess.run(
+            [CLI, "-nr", "-", "-Tjsonraw", "-j", "frame"],
+            check=False,
+            env=env,
+            input=header + rec,
+            capture_output=True,
+        )
+        if result.returncode != 2 or b"unsupported raw layer layout" not in result.stderr:
+            raise SystemExit("expected non-echo cut to fail")
+    count = 0
+    for link, tag in ((1, b""), (1, bytes.fromhex("81000001")), (101, b"")):
+        capture = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, link))
+        for v6 in (False, True):
+            for kind in (128, 129) if v6 else (8, 0):
+                body = bytes([kind, 0, 1, 2, 3, 4, 5, 6]) + bytes(range(32))
+                for wire in (*range(1, 9), len(body)):
+                    for cut in range(wire + 1):
+                        rec = ah.record(v6, 58 if v6 else 1, body[:wire], cut)
+                        prefix = b"" if link == 101 else rec[16:28] + tag + rec[28:30]
+                        base = len(prefix) + (40 if v6 else 20)
+                        capture.extend(struct.pack("<4I", 1, 0, base + cut, base + wire))
+                        capture.extend(prefix + rec[30:])
+        for args in ([], ["-Y", "frame.cap_len < frame.len"], ["--no-duplicate-keys"]):
+            compare(env, capture, f"echo cuts {link} {tag!r}", args)
+            count += 1
+    return count
+
+
 def decode_cases(env):
     dns = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
     body = dns[82 : 40 + int.from_bytes(dns[32:36], "little")]
@@ -187,7 +223,7 @@ def check():
         "frame.number == 4",
     ]:
         compare(env, mixed, "mixed timestamps", ["-Y", expr] if expr else [])
-    extra = packet_options(env) + link_cases(env)
+    extra = packet_options(env) + link_cases(env) + echo_cases(env)
     # Link type 101 now works for bare IP. Mislabeled Ethernet must still fail.
     invalid_raw = subprocess.run(
         [CLI, "-n", "-r", "-", "-T", "jsonraw", "-j", "frame"],

@@ -196,7 +196,7 @@ with statistics are not supported.
 ### Inspect raw offsets
 
 `oxishark -r corpus/synthetic/dns_basic.pcap -T jsonraw -j frame` includes
-the original bytes and protocol offsets. Use complete frames in classic
+the original bytes and protocol offsets. Use classic
 pcap or pcapng (Simple, Enhanced and obsolete Packet Blocks), or Ethernet
 in snoop v2. In addition to Ethernet, IPv4 and IPv6 can use bare IP
 (link types 101, 228 and 229), NULL or LOOP, PPP with a four-byte header,
@@ -207,7 +207,10 @@ other packet options are unsupported. Frames may have one service
 tag (0x88a8) and/or stacked VLAN tags (0x8100 or 0x9100), with no padding, IP
 options, extension headers or fragments. It handles Ethernet/IPv4 ARP,
 DNS and NTP over UDP, empty UDP datagrams, UDP payloads classified as
-`data`, ICMP echo and header-only TCP. Other layouts may fail with
+`data`, ICMP echo and header-only TCP. Use complete frames except for
+IPv4 and IPv6 echo, where the capture can end anywhere after the IP
+header. A truncated header shows `_ws.short_raw` if the missing bytes
+were present on the wire. Other layouts may fail with
 exit code 2. Discard partial output on error. Full raw trees are pending.
 Repeated VLAN tags produce duplicate keys by default. Use `--no-duplicate-keys`
 to preserve all tags as arrays in parsers that keep only the last key.
