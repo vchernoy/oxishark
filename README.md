@@ -3,7 +3,7 @@
 A network traffic analyzer in Rust, every field of which is checked against tshark.
 *A packet analyzer in safe Rust whose every dissected field is checked against tshark's output.*
 
-**Status: stage 0, DNS and HTTP.** Reads `pcap` and `pcapng`, plain or gzip/zstd compressed (recognised by content, streamed), dissects raw IP, Linux cooked (SLL and SLL2), BSD null and loopback, PPP, radiotap with basic 802.11 headers and unprotected SNAP data, Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
+**Status: stage 0, DNS and HTTP.** Reads `pcap`, `pcapng` and Ethernet `snoop` version 2 (RFC 1761), plain or gzip/zstd compressed (recognised by content, streamed), dissects raw IP, Linux cooked (SLL and SLL2), BSD null and loopback, PPP, radiotap with basic 802.11 headers and unprotected SNAP data, Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
 (with extension headers), ICMP, ICMPv6, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options, stream numbers, relative seq/ack and tshark's sequence analysis: `tcp.stream`, `tcp.analysis.*`), UDP, DNS
 (UDP/TCP: header, questions, A addresses), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`; within a single segment). No `unsafe`; the only external dependencies are the compression libraries (flate2 and libzstd) for the CLI and libzstd for the browser. Not supported yet: stream reassembly,
 802.11 aggregation and encrypted payloads. Supported link types are 0, 1, 9, 12, 14, 101, 108, 113, 127, 228, 229 and 276.
@@ -83,7 +83,8 @@ Only original frame bytes are available, including unredacted payloads.
 
 `oxishark -r corpus/synthetic/dns_basic.pcap -T jsonraw -j frame` includes
 the original bytes and protocol offsets. This initial subset requires
-complete Ethernet frames in classic pcap, optionally with one service
+complete Ethernet frames in classic pcap or timestamped pcapng Packet
+Blocks or Enhanced Packet Blocks without packet options. Frames may have one service
 tag (0x88a8) and/or stacked VLAN tags (0x8100 or 0x9100), with no padding, IP
 options, extension headers or fragments. It handles Ethernet/IPv4 ARP,
 UDP DNS, ICMP echo and header-only TCP. Other layouts may fail with
@@ -123,8 +124,12 @@ Earlier profiles require `-G` first and ignore subsequent overrides. Local
 configuration files are not read. For those switches, only case-insensitive `TRUE` enables the option. Leading
 spaces and tabs are skipped. Other values, including `TRUE `, disable it.
 `-G dissector-tables` and `-G decodes` show eight selected reference tables
-and 27 or 28 bindings, depending on the profile. The Decode As column describes
-TShark. For `-T fields`, `-T json` and `-T ek` with selected fields, OxiShark
+and 29 or 30 bindings, depending on the profile. The Decode As column describes
+TShark. `-G heuristic-decodes` lists the reference heuristic registrations
+for the protocols in `-G protocols`, sorted by row. The flags reflect TShark
+defaults. OxiShark implements only a subset of those decoders.
+
+For `-T fields`, `-T json` and `-T ek` with selected fields, OxiShark
 accepts DNS and NTP overrides on either UDP
 endpoint. Use a decimal port, an inclusive range (`60000-61000`) or a
 start and count (`60000:1001`). Repeated `-d` rules combine and take
@@ -242,6 +247,12 @@ All occurrences in a selected frame contribute, including quoted packets.
 `frame.cap_len`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`,
 `ip.ttl`, `ip.proto`, `ip.checksum`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`,
 `udp.srcport`, `udp.dstport` and `udp.length`.
+The same four operations accept `eth.type`, `arp.opcode`, `sll.pkttype`,
+`sll.hatype`, `sll.halen`, `sll.ifindex`, `sll.etype`, `sll.ltype`,
+`null.family`, `null.type`, `ppp.address`, `ppp.control`, `ppp.protocol`,
+`radiotap.version`, `radiotap.length` and `radiotap.flags`.
+For example, `-z 'io,stat,0,AVG(radiotap.length)radiotap.length'` gives
+the integer mean of the reported header lengths.
 
 Use `oxishark -n -q -r file.pcap -o ip.defragment:FALSE -z ptype,tree`
 for IPv4 counts, rates and bursts by transport type. The unfiltered report

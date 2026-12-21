@@ -1045,7 +1045,7 @@ impl Conv {
             // A segment that does not look like HTTP by itself, in a conversation the heuristic
             // bound to HTTP: the plain dissection saw no message in it, the reassembly did.
             let found_in_bound = (!candidate || rest_at.is_some()) && !o.http.is_empty();
-            self.http_bound |= candidate;
+            self.http_bound |= candidate && crate::http::by_heuristic(seg.sport, seg.dport);
             if o.touched || found_in_bound {
                 ann.strip_http = true;
                 if !o.tcp.is_empty() || !o.http.is_empty() {
@@ -1083,7 +1083,7 @@ impl Conv {
                 self.http_upgraded |= scratch.7.switched;
                 ann.bound_http = scratch.0;
             }
-            self.http_bound |= candidate;
+            self.http_bound |= candidate && crate::http::by_heuristic(seg.sport, seg.dport);
         }
     }
 

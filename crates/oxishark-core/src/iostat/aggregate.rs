@@ -31,6 +31,22 @@ impl Aggregate {
             "frame.number"
                 | "frame.len"
                 | "frame.cap_len"
+                | "eth.type"
+                | "arp.opcode"
+                | "sll.pkttype"
+                | "sll.hatype"
+                | "sll.halen"
+                | "sll.etype"
+                | "sll.ltype"
+                | "sll.ifindex"
+                | "null.family"
+                | "null.type"
+                | "ppp.address"
+                | "ppp.control"
+                | "ppp.protocol"
+                | "radiotap.version"
+                | "radiotap.length"
+                | "radiotap.flags"
                 | "ip.hdr_len"
                 | "ip.id"
                 | "ip.flags"
@@ -113,6 +129,14 @@ impl Aggregate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn link_numbers_require_their_own_filter_operand() {
+        assert!(Aggregate::parse("SUM(eth.type)eth.type == 0x0806").is_some());
+        assert!(Aggregate::parse("AVG(radiotap.length)radiotap.length").is_some());
+        assert!(Aggregate::parse("MAX(sll.ifindex)sll.hatype").is_none());
+        assert!(Aggregate::parse("MIN(sll.src.eth)sll.src.eth").is_none());
+    }
 
     #[test]
     fn repeated_decimal_and_hexadecimal_values_contribute_to_numeric_columns() {

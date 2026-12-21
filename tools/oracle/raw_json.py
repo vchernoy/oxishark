@@ -12,6 +12,31 @@ ROOT = Path(__file__).resolve().parents[2]
 CLI = os.getenv("OXISHARK", ROOT / "target/release/oxishark")
 
 
+def pcapng(order, named=False, kind=6, options=b"", link=1):
+    def pack(fmt, *args):
+        return struct.pack(order + fmt, *args)
+
+    def block(kind, body):
+        size = len(body) + 12
+        return pack("II", kind, size) + body + pack("I", size)
+
+    cap = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
+    n = int.from_bytes(cap[32:36], "little")
+    packet = cap[40 : 40 + n] + bytes(-n % 4)
+    data = block(0x0A0D0D0A, pack("IHHq", 0x1A2B3C4D, 1, 0, -1))
+    for d in (6, 9):
+        name = pack("HH4s", 2, 4, b"eth0") if named else b""
+        data += block(
+            1, pack("HHIHHB3x", link if d == 9 else 1, 0, 65535, 9, 1, d) + name + bytes(4)
+        )
+    for i in (0, 1):
+        if kind == 3:
+            return data + block(3, pack("I", n) + packet)
+        interface = pack("HH", i, 65535) if kind == 2 else pack("I", i)
+        data += block(kind, interface + pack("IIII", 1, 2, n, n) + packet + options)
+    return data
+
+
 def check():
     env = dict(tshark_table.our_env(), TZ="UTC")
     cases = [
@@ -23,6 +48,25 @@ def check():
     ]
     for path, options in cases:
         compare(env, (ROOT / path).read_bytes(), path, options)
+
+    sections = pcapng("<") + pcapng(">", named=True)
+    for options in ([], ["-Y", "frame.number == 2"], ["--no-duplicate-keys"]):
+        compare(env, sections, "mixed sections", options)
+    compare(env, pcapng(">", kind=2), "obsolete packet blocks", [])
+    for invalid in (
+        pcapng("<", kind=3),
+        pcapng("<", link=101),
+        pcapng("<", options=struct.pack("<HH4sI", 1, 4, b"note", 0)),
+    ):
+        result = subprocess.run(
+            [CLI, "-n", "-r", "-", "-T", "jsonraw", "-j", "frame"],
+            check=False,
+            input=invalid,
+            env=env,
+            capture_output=True,
+        )
+        if result.returncode != 2 or b"unsupported jsonraw capture record" not in result.stderr:
+            raise SystemExit("expected unsupported pcapng record error")
 
     # Add service and customer tags to a complete ARP request and DNS query. Adjust both lengths.
     tagged = 0
@@ -61,7 +105,7 @@ def check():
         record[:50] + struct.pack(">HH", src, dst) + record[54:] for src in ports for dst in ports
     )
     compare(env, capture[:24] + queries, "DNS port pairs", [])
-    print(f"jsonraw -j frame: {len(cases) + 1 + tagged} exact cases on {env['OXISHARK_COMPAT']}")
+    print(f"jsonraw -j frame: {len(cases) + 5 + tagged} exact cases on {env['OXISHARK_COMPAT']}")
 
 
 def compare(env, data, path, options):

@@ -57,6 +57,27 @@ fn type_widths_follow_the_report_family() {
 }
 
 #[test]
+fn heuristic_registrations_follow_protocol_profiles() {
+    for version in ["4.0", "4.2", "4.4", "4.6.10"] {
+        let rows = report(version, &["-Gheuristic-decodes"]);
+        assert_eq!(rows, report(version, &["-G", "heuristic-decodes"]));
+        assert_eq!(
+            rows.lines().count(),
+            if version == "4.6.10" { 9 } else { 6 }
+        );
+        assert!(rows.contains("udp\tdns\tT"));
+        assert!(rows.contains("usb.bulk\tppp\tF"));
+        assert_eq!(rows.contains("gtp.tpdu\teth"), version == "4.6.10");
+        for row in rows.lines() {
+            assert_eq!(
+                row.split('\t').count(),
+                if version == "4.0" { 3 } else { 6 }
+            );
+        }
+    }
+}
+
+#[test]
 fn dispatch_reports_follow_selector_profiles() {
     for version in ["4.0", "4.2", "4.4", "4.6.10"] {
         let tables = report(version, &["-G", "dissector-tables"]);

@@ -22,6 +22,7 @@ import { cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
 import { checkExports, download } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
 import { checkDetails } from "./details.mjs";
+import { checkSave, checkSaveCancel, checkSaveStorage } from "./save.mjs";
 import { checkComposition, checkLegend, chipFiltersMatchColors } from "./legend.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
@@ -696,6 +697,28 @@ async function checkPrivacy(browser, server) {
   }
 }
 
+/** Saving without browser file storage (built in memory) and with too little of it. */
+async function checkSaveFallbacks(browser, base) {
+  const file = join(root, "corpus/synthetic/tcp_http.pcap");
+  const frames = tableTsv(file).length - 1;
+  const noOpfs = "navigator.storage.getDirectory = () => Promise.reject(new DOMException('refused', 'SecurityError'));";
+  const lowQuota = "navigator.storage.estimate = async () => ({ quota: 100, usage: 0 });";
+  for (const [tag, patch] of [["save/memory", noOpfs], ["save/low-storage", lowQuota]]) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 700 } });
+    const page = await ctx.newPage();
+    await patchWorker(page, patch);
+    page.on("pageerror", (e) => fail(`[${tag}] page error`, String(e)));
+    await page.goto(base);
+    await page.setInputFiles("#file", file);
+    await page.waitForFunction(() => /frames parsed|error/.test(document.getElementById("status").textContent), null, { timeout: 30000 });
+    try {
+      if (tag === "save/memory") await checkSave(page, { cli, file, tag, picker: "none", formats: ["pcapng", "pcap"], filters: ["", "tcp"], total: frames });
+      else await checkSaveStorage(page, tag);
+    } catch (e) { fail(`[${tag}] ${e.message}`); }
+    await ctx.close();
+  }
+}
+
 const server = await serve(0);
 const browser = await chromium.launch();
 try {
@@ -731,6 +754,13 @@ try {
     await checkFilters(page, c, tsv);
     await checkLegend(page, c.file, c.name);
     if (c.name === "varied") await checkExports(page, cli, c.file, tsv, setFilter);
+    if (c.name === "varied") {
+      const frames = tsv.length - 1;
+      await checkSave(page, { cli, file: c.file, tag: "save/download", picker: "none", total: frames });
+      await checkSave(page, { cli, file: c.file, tag: "save/picker", picker: "stub", formats: ["pcapng", "pcap"], filters: ["", "tcp"], total: frames });
+      await setFilter(page, "", frames);
+      await checkSaveCancel(page, "save");
+    }
     if (c.name === "small") await checkCompletion(page, tsv, expr => cliMatches(c.file, expr));
     if (c.name === "varied") await checkBig(page, c.file, 40);
     if (errors.length) fail(`[${c.name}] page errors`, errors);
@@ -743,6 +773,7 @@ try {
   if (!examples) checkLegendFilters();
   if (examples) await checkMobile(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkStorage(browser, `http://127.0.0.1:${server.address().port}/`, join(root, "web/examples/varied.pcap"));
+  if (!examples) await checkSaveFallbacks(browser, `http://127.0.0.1:${server.address().port}/`);
 } finally {
   await browser.close();
   server.close();

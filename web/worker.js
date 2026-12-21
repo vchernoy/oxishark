@@ -13,15 +13,16 @@
 //  - "memory" (fallback when OPFS is unavailable or fails: file:// pages, some private modes,
 //    quota): the captured bytes stay in Wasm memory, which limits the file size to MAX_BYTES.
 //
-// Messages in:  {type:"open", blob, name, lastModified, keep, summary} | {type:"open-stored", id, summary} | {type:"filter", id, text} |
+// Messages in:  {type:"save", id, format, filter, expected} | {type:"save-cancel"} | {type:"save-size", id, format, indices, all} |
+//               {type:"open", blob, name, lastModified, keep, summary} | {type:"open-stored", id, summary} | {type:"filter", id, text} |
 //               {type:"rows", id, indices} | {type:"close", forget} | {type:"stats", ...} | {type:"stats-cancel"}
-// Messages out: progress, opened, scan, filter-error, rows, closed, error (see handlers below).
+// Messages out: progress, opened, scan, filter-error, rows, closed, error, save-progress, saved, save-error, save-size (see handlers below).
 import wasm from "./pkg/oxishark_wasm_bg.wasm";
 import { initSync, Session, filter_fields } from "./pkg/oxishark_wasm.js";
+import { FORMAT, evict, forgetCapture, idbDelete, idbGet, idbList, idbPut, listCaptures, manifestName, openDir, openSaveDir, purgeSaves, purgeStale, readManifest, saveName, spoolName, writeManifest } from "./store.js";
 import { inflate, compression } from "./compression.mjs";
 import { createStats } from "./worker-stats.js";
 import { CHIPS } from "./legend.mjs";
-import { FORMAT, evict, forgetCapture, idbDelete, idbGet, idbList, idbPut, listCaptures, manifestName, openDir, purgeStale, readManifest, spoolName, writeManifest } from "./store.js";
 
 const SLICE = 4 * 1024 * 1024;
 // Memory mode: the captured bytes of every frame (about the size of the file) plus ~40 bytes of
@@ -37,6 +38,10 @@ const MAX_FRAMES = 8_388_608;
 const STEP_MS = 25;
 // A scan step reads at most this many bytes back from OPFS.
 const STEP_BYTES = 16 * 1024 * 1024;
+// A save step reads this many captured bytes and produces at most about as many.
+const SAVE_STEP_BYTES = 8 * 1024 * 1024;
+// Without browser file storage the saved file is built in memory, which limits its size.
+const MAX_MEMORY_SAVE = 1024 * 1024 * 1024;
 
 initSync({ module: wasm });
 let session = null; // the open capture
@@ -48,6 +53,7 @@ let total = 0;
 let generation = 0; // bumped by every valid filter: a running scan stops when it notices
 let epoch = 0; // bumped by every open and close: a running open stops when it notices
 let readBuf = new Uint8Array(0); // bytes read back from OPFS, reused
+let saving = null; // {id, cancel}: the save in progress
 let useSummary = true; // answer filters from the per-frame summaries where they can (the page's ?summary=off turns it off)
 
 // Lets queued messages (a new filter, a rows request) run between two scan steps.
@@ -64,6 +70,7 @@ function counting(next) {
 }
 
 const mib = (n) => `${(n / 2 ** 20).toFixed(0)} MiB`;
+const bytesText = (n) => (n < 2 ** 20 ? `${n} bytes` : mib(n));
 
 /** Free browser storage in bytes (Infinity when the browser does not say). */
 async function freeBytes() {
@@ -409,6 +416,110 @@ function rowsOf(indices) {
   return session.rows_bytes(indices, readBuf.subarray(0, at));
 }
 
+/**
+ * Where a saved capture is built: a temporary OPFS file (constant memory), or memory chunks where
+ * the browser has no file storage. `expected` is the size of the output in bytes.
+ */
+async function openSaveSink(expected) {
+  let dir;
+  try {
+    dir = await openSaveDir();
+  } catch (e) {
+    if (expected > MAX_MEMORY_SAVE) {
+      throw new Error(`the browser's file storage is not available (${e?.message ?? e}), so the file would be built in memory, which is limited to ${mib(MAX_MEMORY_SAVE)}; this one is ${mib(expected)} (use the oxishark CLI with -w)`);
+    }
+    return { parts: [], bytes: 0 };
+  }
+  await purgeSaves(dir).catch(() => {});
+  const free = await freeBytes();
+  if (free < expected) throw new Error(`not enough browser storage for the file (${bytesText(free)} free, ${bytesText(expected)} needed)`);
+  const name = saveName();
+  const fh = await dir.getFileHandle(name, { create: true });
+  if (!fh.createSyncAccessHandle) {
+    await dir.removeEntry(name).catch(() => {});
+    throw new Error("the browser cannot write files in its private storage here (synchronous access handles are not supported)");
+  }
+  return { dir, name, handle: await fh.createSyncAccessHandle(), fh, bytes: 0 };
+}
+
+/** Appends `chunk` to the sink. */
+function sinkWrite(sink, chunk) {
+  if (!chunk.length) return;
+  if (sink.handle) {
+    let wrote;
+    try {
+      wrote = sink.handle.write(chunk, { at: sink.bytes });
+    } catch (e) {
+      if (/quota/i.test(`${e?.name} ${e?.message}`)) {
+        throw new Error("the browser refused more storage for the saved file (not enough room, or a private window that limits file storage)");
+      }
+      throw e;
+    }
+    if (wrote !== chunk.length) throw new Error("the browser stored only part of the saved file (storage full?)");
+  } else {
+    sink.parts.push(chunk);
+  }
+  sink.bytes += chunk.length;
+}
+
+async function discardSink(sink) {
+  if (!sink?.handle) return;
+  try { sink.handle.close(); } catch { /* already closed */ }
+  await sink.dir.removeEntry(sink.name).catch(() => {});
+}
+
+/**
+ * Saves the frames that pass `filter` ("" = all) as `format`. The Wasm session reads the frames back
+ * (from the spool in OPFS mode) and returns the output a step at a time; each piece is appended to
+ * a temporary file, so memory does not depend on the number of frames. Replies: save-progress,
+ * then saved (with the File) or save-error.
+ */
+async function save(id, format, filter, expected) {
+  if (!session) throw new Error("no capture is open");
+  if (saving) throw new Error("a save is already running");
+  const job = { id, cancel: false };
+  saving = job;
+  const myEpoch = epoch;
+  const mine = session;
+  let sink = null;
+  try {
+    sink = await openSaveSink(expected);
+    sinkWrite(sink, mine.write_begin(format, filter));
+    while (!mine.write_done()) {
+      if (job.cancel || epoch !== myEpoch) throw Object.assign(new Error("cancelled"), { cancelled: true });
+      const [off, bytes] = mine.write_plan(SAVE_STEP_BYTES);
+      let input = new Uint8Array(0);
+      if (mode === "opfs") {
+        readSpool(off, bytes);
+        input = readBuf.subarray(0, bytes);
+      }
+      sinkWrite(sink, mine.write_step(input, off));
+      const [frames, produced, looked] = mine.write_progress();
+      self.postMessage({ type: "save-progress", id, frames, bytes: produced, looked, total });
+      await yieldToMessages();
+    }
+    if (job.cancel || epoch !== myEpoch) throw Object.assign(new Error("cancelled"), { cancelled: true });
+    const frames = mine.write_end();
+    let file;
+    if (sink.handle) {
+      sink.handle.flush();
+      sink.handle.close();
+      file = await sink.fh.getFile();
+    } else {
+      file = new Blob(sink.parts, { type: "application/octet-stream" });
+    }
+    if (file.size !== sink.bytes) throw new Error(`the saved file has ${file.size} bytes instead of ${sink.bytes}`);
+    self.postMessage({ type: "saved", id, file, frames, bytes: file.size, temp: sink.name ?? null });
+    sink = null; // the page owns the temporary file now
+  } catch (e) {
+    if (epoch === myEpoch) { try { mine.write_end(); } catch { /* freed */ } }
+    await discardSink(sink);
+    self.postMessage({ type: "save-error", id, cancelled: Boolean(e?.cancelled), message: String(e?.message ?? e) });
+  } finally {
+    saving = null;
+  }
+}
+
 async function filter(id, text) {
   if (!session) return;
   const res = JSON.parse(session.set_filter(text));
@@ -458,6 +569,11 @@ self.onmessage = async ({ data }) => {
       self.postMessage({ type: "closed" });
     }
     else if (data.type === "filter") await filter(data.id, data.text);
+    else if (data.type === "save" && session) await save(data.id, data.format, data.filter, data.expected);
+    else if (data.type === "save-cancel") { if (saving) saving.cancel = true; }
+    else if (data.type === "save-size" && session) {
+      self.postMessage({ type: "save-size", id: data.id, bytes: session.save_size(data.format, data.indices ?? new Uint32Array(0), Boolean(data.all)) });
+    }
     else if (data.type === "stats") await stats.run(data.id, data.spec, data.filter);
     else if (data.type === "stats-cancel") stats.cancel();
     else if (data.type === "details" && session) {
