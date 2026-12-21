@@ -448,6 +448,16 @@ fn load_completion_scripts() {
             &["--norc", "-c"][..],
             r#"
             source <(oxishark --completions bash)
+            COMP_WORDS=(oxishark -d udp.port == 60000 : 5,n); COMP_CWORD=6
+            _oxishark && [[ ${COMPREPLY[*]} == 5,ntp ]] || exit 1
+            COMP_WORDS=(oxishark -d udp.port == 53,dn); COMP_CWORD=4
+            _oxishark && [[ ${COMPREPLY[*]} == 53,dns ]] || exit 1
+            COMP_WORDS=(oxishark -d udp.port==53-123,n); COMP_CWORD=2
+            _oxishark && [[ ${COMPREPLY[*]} == udp.port==53-123,ntp ]] || exit 1
+            COMP_WORDS=(oxishark -d udp.port==65535:2,n)
+            _oxishark && [[ ${#COMPREPLY[@]} == 0 ]] || exit 1
+            COMP_WORDS=(oxishark -G fields,frame.nu); COMP_CWORD=2
+            _oxishark && [[ ${COMPREPLY[*]} == fields,frame.number ]] || exit 1
             COMP_WORDS=(oxishark -u h); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[*]} == hms ]] || exit 1
             COMP_WORDS=(oxishark summ); COMP_CWORD=1
@@ -481,6 +491,13 @@ fn load_completion_scripts() {
             compadd() { print -rl -- "$@"; }
             words=(oxishark -z conv); CURRENT=3
             _oxishark | grep -qx conv,eth || exit 1
+            compadd() { print -rl -- "$names[@]"; }
+            words=(oxishark -d udp.port==53:2,n); CURRENT=3; PREFIX=$words[3]
+            _oxishark | grep -qx udp.port==53:2,ntp || exit 1
+            compset() { :; }
+            words=(oxishark -G fields,frame.nu); CURRENT=3; PREFIX=$words[3]
+            _oxishark | grep -qx frame.number || exit 1
+            compadd() { print -rl -- "$@"; }
             words=(oxishark sum); CURRENT=2
             _oxishark | grep -qx summary
             "#,
@@ -493,12 +510,15 @@ fn load_completion_scripts() {
             complete -C 'oxishark summary Cargo.tom' | grep -q '^Cargo.toml'; or exit 1
             complete -C 'oxishark summ' | grep -q '^summary'; or exit 1
             complete -C 'oxishark -z io,stat,' | grep -q '^io,stat,0'; or exit 1
+            complete -C 'oxishark -d udp.port==53:2,n' | grep -qx 'udp.port==53:2,ntp'; or exit 1
+            complete -C 'oxishark -G fields,frame.nu' | grep -q '^fields,frame.number'; or exit 1
             complete -C 'oxishark -T jsonr' | grep -q '^jsonraw'; or exit 1
             complete -C 'oxishark -e tcp.srcp' | grep -q '^tcp.srcport'
         ",
         ),
     ] {
         let status = Command::new(shell)
+            .env("OXISHARK_COMPAT", "4.6")
             .env(
                 "PATH",
                 format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
