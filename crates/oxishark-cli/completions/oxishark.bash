@@ -32,7 +32,7 @@ _oxishark() {
         return 0
     fi
     case $prev in
-        -N) choices=n ;;
+        -N) choices='n d nd dn' ;;
         --temp-dir) compopt -o filenames; mapfile -t COMPREPLY < <(compgen -d -- "$cur"); return ;;
         -r|-w|-H|table|summary) compopt -o filenames; mapfile -t COMPREPLY < <(compgen -f -- "$cur"); return ;;
         -e) mapfile -t COMPREPLY < <(oxishark --list-output-fields "$cur"); return ;;

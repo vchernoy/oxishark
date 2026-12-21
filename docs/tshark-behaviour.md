@@ -1489,6 +1489,18 @@ On Linux with 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, running
 022 and 077 produced 0666, 0644 and 0600 respectively. OxiShark keeps
 its existing 0600 ceiling. This check covers offline input only.
 
+## Captured DNS labels (#52)
+
+With TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, compare
+`tools/oracle/captured_dns.py` with external resolution disabled.
+With `-N d` alone, host fields remain numeric. With `-N nd` or `-N dn`
+a UDP response on source port 53 labels subsequent IP host fields,
+including when `-Y udp.srcport == 60001` hides the response. A record
+whose owner differs from the question supplies the owner name. Answer,
+authority and additional sections all contribute. Later records for
+the same address replace the earlier name, including a zero TTL.
+The fixture exercises compressed names and both A and AAAA records.
+
 ## Offline hosts files (#52)
 
 With `127.0.0.1 foo.example alias` in hosts.txt and

@@ -36,6 +36,7 @@ pub(crate) struct Options {
     /// Group repeated raw layers with `--no-duplicate-keys`.
     pub(crate) unique_keys: bool,
     pub(crate) hosts: crate::hosts::Hosts,
+    pub(crate) capture_dns: bool,
     /// `-r` value; `-` means standard input.
     pub(crate) input: Option<String>,
     pub(crate) hex: Option<crate::hex::Ascii>,
@@ -89,6 +90,7 @@ impl Default for Options {
         Self {
             unique_keys: false,
             hosts: crate::hosts::Hosts::default(),
+            capture_dns: false,
             input: None,
             hex: None,
             hex_time: false,
@@ -731,7 +733,10 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                 };
                 match c {
                     'H' => hosts.push(arg),
-                    'N' if arg == "n" => resolve = true,
+                    'N' if matches!(arg, "n" | "d" | "nd" | "dn") => {
+                        opts.capture_dns = matches!(arg, "nd" | "dn");
+                        resolve = arg == "n";
+                    }
                     'j' if arg == "frame" && layer_filter.is_none() => layer_filter = Some("frame"),
                     'j' | 'J' => layer_filter = Some("other"),
                     _ => apply(&mut opts, c, arg, compat)?,
@@ -741,7 +746,10 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             match c {
                 // Offline capture writes keep their private mode even with -g.
                 'g' => {}
-                'n' => resolve = false,
+                'n' => {
+                    resolve = false;
+                    opts.capture_dns = false;
+                }
                 'x' => {
                     opts.hex.get_or_insert_default();
                 }
@@ -770,6 +778,17 @@ fn load_hosts(
     resolve: bool,
     compat: Compat,
 ) -> Result<(), CliError> {
+    if opts.capture_dns
+        && (!hosts.is_empty()
+            || !opts.stats.is_empty()
+            || opts.fields.is_empty()
+            || opts.destination.is_some()
+            || opts.udp_ports.is_some())
+    {
+        return Err(unsupported(
+            "-N nd requires selected fields without -H, -d, -w or statistics",
+        ));
+    }
     if resolve
         && (hosts.is_empty()
             || (opts.fields.is_empty() && opts.stats.is_empty())
