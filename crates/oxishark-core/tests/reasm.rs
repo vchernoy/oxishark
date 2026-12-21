@@ -14,10 +14,21 @@ const S: u16 = 80;
 
 /// One TCP segment with a payload, client (`true`) to server or back, inside Ethernet and IPv4.
 fn segment(from_client: bool, seq: u32, flags: u8, payload: &[u8]) -> Vec<u8> {
+    segment_on((C, S), from_client, seq, flags, payload)
+}
+
+/// The same on the ports `(client, server)`.
+fn segment_on(
+    ports: (u16, u16),
+    from_client: bool,
+    seq: u32,
+    flags: u8,
+    payload: &[u8],
+) -> Vec<u8> {
     let (sp, dp, a, b) = if from_client {
-        (C, S, 1, 2)
+        (ports.0, ports.1, 1, 2)
     } else {
-        (S, C, 2, 1)
+        (ports.1, ports.0, 2, 1)
     };
     let mut tcp = Vec::new();
     tcp.extend(sp.to_be_bytes());
@@ -195,4 +206,44 @@ fn held_bytes_are_bounded() {
         "{} bytes held",
         flows.reasm_bytes()
     );
+}
+
+/// The bytes after the end of a HART-IP message that start no other one are HTTP's, as a segment of
+/// their own (#209); the segment that ends the message shows the message's reassembly.
+#[test]
+fn what_follows_a_hart_ip_message_goes_to_http() {
+    let mut msg = vec![0, 1, 0, 0, 0, 0, 0, 20];
+    msg.extend([0; 6]); // 14 of 20 bytes
+    let mut rest = vec![0; 6];
+    rest.extend(b"cde");
+    let get: &[u8] = b"GET /p HTTP/1.1\r\n\r\n";
+    let host: &[u8] = b"Host: a\r\n\r\n";
+    let names = ["http.host", "tcp.segment", "tcp.reassembled.length"];
+    // HART-IP's port is the client's, HTTP's the server's (8080).
+    let mut flows = Flows::new(Prefs::default(), Limits::default());
+    let mut seq = 0u32;
+    let mut out = Vec::new();
+    for (i, p) in [get, &msg, &rest, host].iter().enumerate() {
+        let data = segment_on((5094, 8080), true, 1000 + seq, ACK | PSH, p);
+        seq += u32::try_from(p.len()).unwrap();
+        let fr = Frame {
+            number: i as u64 + 1,
+            ts_sec: 1000,
+            ts_nsec: 0,
+            orig_len: u32::try_from(data.len()).unwrap(),
+            linktype: 1,
+            data: &data,
+        };
+        let f = flows.dissect(&fr, Compat::V46);
+        out.push(
+            names
+                .iter()
+                .map(|n| f.get_all(n).collect::<Vec<_>>().join("|"))
+                .collect::<Vec<_>>(),
+        );
+    }
+    // `cde` has no line end: HTTP holds it and the next segment joins it, headers and all.
+    assert_eq!(out[2], ["", "2|3", "20"]);
+    assert_eq!(out[3], ["", "3|4", "14"]);
+    assert_eq!(out[1], ["", "", ""]);
 }

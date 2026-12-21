@@ -77,6 +77,9 @@ oracle:
 	@# too but other seeds show the known difference #202, so it is only reported.
 	@if [ -d corpus/detect ]; then python3 tools/oracle/run_all.py compare detect --mode flows --min 100; fi
 	@if [ -d corpus/detect ]; then echo "detect with reassembly (reported, known difference: #202):"; python3 tools/oracle/run_all.py compare detect --mode reasm --min 99; fi
+	@# HART-IP on port 5094 next to HTTP, with and without reassembly (#98, #209).
+	@if [ -d corpus/hart ]; then python3 tools/oracle/run_all.py compare hart --mode flows --min 100; fi
+	@if [ -d corpus/hart ]; then python3 tools/oracle/run_all.py compare hart --mode reasm --min 100; fi
 	@# Statistics (-z conv,* and endpoints,*): the tables byte for byte, tshark vs oxishark (tools/oracle/stats.py).
 	@# IP defragmentation is off on both sides (not implemented, see docs/tshark-behaviour.md).
 	python3 tools/oracle/quoted.py
