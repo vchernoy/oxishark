@@ -1313,13 +1313,21 @@ is the only item. After it is entered, `need > rep` adds `_ws.malformed`, else `
 | ip | 1 | max(20, ihl*4) |
 | ipv6 | 0 | 40 |
 | tcp | 4 | 20 (+options) |
-| udp | 4 | 8 |
+| udp | 4 | 6 to read length, then 8 for a valid length |
 | icmp | 6 | 8 |
 | icmpv6 | 0 | 8 |
 | arp | 2 | 8 + 2*(hln+pln) |
 | raw | 0 | 8 |
 | null | 4 | 4 |
 | sll | 4 | 16 (sll2: 20) |
+
+**Short UDP headers (#356).** On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
+`-q -z io,phs,frame.number==1163` and the same command with 1440 on
+`edge_seed2.pcap` end at UDP. The length is less than eight so no checksum
+is needed. IPv6 length zero uses the enclosing length instead. With exactly
+eight bytes on the wire it has no payload and no exception. See
+`short_headers` in `tools/oracle/udp_fragments.py` for all captured and
+reported sizes from four to eight and declared lengths zero to nine.
 
 **Direct IPv6 with a different version (#267).** Run `-q -z io,phs,frame.number==400`
 on `corpus/generated/rawip_229_seed1.pcap`. When a byte is present and its high
