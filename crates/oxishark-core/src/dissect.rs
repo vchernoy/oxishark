@@ -2076,6 +2076,20 @@ fn ntp_flags(payload: &[u8], f: &mut Fields) {
     }
 }
 
+// A final header name without its colon or line ending runs off
+// the datagram. Stop at the blank line, before any message body.
+fn incomplete_ssdp_header(payload: &[u8]) -> bool {
+    for line in payload.split_inclusive(|b| *b == b'\n').skip(1) {
+        if matches!(line, b"\r\n" | b"\n") {
+            break;
+        }
+        if !line.ends_with(b"\n") && !line.ends_with(b"\r") && !line.contains(&b':') {
+            return true;
+        }
+    }
+    false
+}
+
 // The hierarchy sees the first octet even if the rest of the header
 // is missing. Control and private NTP messages have shorter headers.
 fn ntp_udp(payload: &[u8], reported: usize, f: &mut Fields) {
@@ -2125,14 +2139,25 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
             123 => return ntp_udp(payload, reported, f),
             1900 if payload.starts_with(b"PRI * HTTP/2.0\r\n") => {
                 f.4 = Some((src, dst));
-                return;
+                return f.proto("http2");
             }
             1900 => {
                 // SSDP is HTTP over UDP
                 let at = f.11.len();
                 crate::http::dissect(payload, true, cut, f);
+                // The port alone does not add SSDP. A recognized request,
+                // status line or header contributes the HTTP layer here.
+                let recognized = f.11.get(at) == Some(&"http");
                 f.11.truncate(at);
-                return f.proto("ssdp");
+                if recognized {
+                    f.proto("ssdp");
+                    if incomplete_ssdp_header(payload) {
+                        f.exception(cut);
+                    }
+                } else if cut && payload.len() < 2 {
+                    f.exception(true);
+                }
+                return;
             }
             53 | 5353 | 5355 => {
                 let name = match port {
