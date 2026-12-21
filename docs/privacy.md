@@ -39,7 +39,13 @@ cache. Downloaded files and the original capture remain on disk.
 1. Open the analyzer and wait for the offline indicator.
 2. In Developer Tools, open Network, clear the log and select Offline.
 3. Open a local capture, scroll the table and try a filter such as `dns`.
-   These operations should produce no network requests.
+4. Select a packet, click an underlined value and inspect **Frame bytes**.
+   Use a non-sensitive example to test the copy buttons. These operations
+   should produce no network requests.
+
+Copying moves the displayed bytes to your system clipboard. They can include
+payload data. Other applications, clipboard history or clipboard sync may
+retain a copy outside the browser. Closing a capture does not clear it.
 
 The downloadable HTML runs from disk in memory without saving captures for
 the next visit. See the [verification instructions](wasm.md#verify-local-processing)

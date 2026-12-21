@@ -41,6 +41,13 @@ pub(crate) fn push_row(
             }
         } else if let Some(n) = spec.nth {
             cell(out, field_layer_iter(dissected, spec.name, n), o, compat);
+        } else if spec.endpoint {
+            cell(
+                out,
+                oxishark_core::table::output_values(dissected, spec.name),
+                o,
+                compat,
+            );
         } else if !spec.name.is_empty() {
             cell(out, dissected.get_all(spec.name), o, compat);
         }
