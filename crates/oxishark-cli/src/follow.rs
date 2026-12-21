@@ -8,8 +8,15 @@ use std::process::ExitCode;
 const BAR: &str = "===================================================================";
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+enum Mode {
+    Raw,
+    Ascii,
+    Hex,
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub(crate) struct Spec {
-    ascii: bool,
+    mode: Mode,
     number: u32,
 }
 
@@ -25,17 +32,26 @@ fn node((addr, port): Endpoint) -> String {
 impl Spec {
     pub(crate) fn parse(rest: &str) -> Option<Self> {
         let (mode, stream) = rest.split_once(',')?;
-        if !matches!(mode, "ascii" | "raw") || !stream.bytes().all(|b| b.is_ascii_digit()) {
+        if !stream.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
         Some(Self {
-            ascii: mode == "ascii",
+            mode: match mode {
+                "ascii" => Mode::Ascii,
+                "raw" => Mode::Raw,
+                "hex" => Mode::Hex,
+                _ => return None,
+            },
             number: stream.parse().ok()?,
         })
     }
 
     fn header(self, out: &mut impl Write, pair: Option<(Endpoint, Endpoint)>) -> io::Result<()> {
-        let mode = if self.ascii { "ascii" } else { "raw" };
+        let mode = match self.mode {
+            Mode::Ascii => "ascii",
+            Mode::Raw => "raw",
+            Mode::Hex => "hex",
+        };
         let (a, b) = pair.map_or_else(
             || (":0".to_owned(), ":0".to_owned()),
             |(a, b)| (node(a), node(b)),
@@ -47,11 +63,21 @@ impl Spec {
         )
     }
 
-    fn packet(self, out: &mut impl Write, reverse: bool, bytes: &[u8]) -> io::Result<()> {
+    fn packet(
+        self,
+        out: &mut impl Write,
+        reverse: bool,
+        bytes: &[u8],
+        offsets: &mut [u64; 2],
+    ) -> io::Result<()> {
+        if self.mode == Mode::Hex {
+            let [forward, reply] = offsets;
+            return hex_packet(out, reverse, bytes, if reverse { reply } else { forward });
+        }
         if reverse {
             out.write_all(b"\t")?;
         }
-        if self.ascii {
+        if self.mode == Mode::Ascii {
             writeln!(out, "{}", bytes.len())?;
             for &b in bytes {
                 out.write_all(&[match b {
@@ -68,11 +94,46 @@ impl Spec {
     }
 }
 
+fn hex_packet(
+    out: &mut impl Write,
+    reverse: bool,
+    bytes: &[u8],
+    offset: &mut u64,
+) -> io::Result<()> {
+    for line in bytes.chunks(16) {
+        if reverse {
+            out.write_all(b"\t")?;
+        }
+        write!(out, "{offset:08X}  ")?;
+        for i in 0..16 {
+            if i == 8 {
+                out.write_all(b" ")?;
+            }
+            if let Some(b) = line.get(i) {
+                write!(out, "{b:02x} ")?;
+            } else {
+                out.write_all(b"   ")?;
+            }
+        }
+        out.write_all(b" ")?;
+        for (i, &b) in line.iter().enumerate() {
+            if i == 8 {
+                out.write_all(b" ")?;
+            }
+            out.write_all(&[if (32..=126).contains(&b) { b } else { b'.' }])?;
+        }
+        writeln!(out)?;
+        *offset += line.len() as u64;
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct Streams {
     seen: HashSet<(Endpoint, Endpoint)>,
     chosen: Option<(Endpoint, Endpoint)>,
     first: Option<Endpoint>,
+    offsets: [u64; 2],
 }
 
 impl Streams {
@@ -135,9 +196,14 @@ pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> Ex
             } else {
                 Ok(())
             };
-            match sink(
-                start.and_then(|()| spec.packet(&mut out, streams.first != Some(src), bytes)),
-            ) {
+            match sink(start.and_then(|()| {
+                spec.packet(
+                    &mut out,
+                    streams.first != Some(src),
+                    bytes,
+                    &mut streams.offsets,
+                )
+            })) {
                 Sink::Ok => {}
                 Sink::Closed => return ExitCode::SUCCESS,
                 Sink::Failed(code) => return code,

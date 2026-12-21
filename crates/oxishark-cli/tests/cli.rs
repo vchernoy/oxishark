@@ -916,10 +916,14 @@ fn follow_udp_standalone() {
     assert!(out.contains("\n\t"));
     let (_, out, _) = run(&args, &sample_pcap());
     assert!(out.contains("Node 0: :0\nNode 1: :0\n==="));
+    let (code, out, err) = run(&["-nqr", "-", "-z", "follow,udp,hex,0"], data);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("\n00000000  "));
+    assert!(out.contains("\n\t00000000  "));
     for spec in [
         "follow,udp,raw,-1",
         "follow,udp,ascii,0,2",
-        "follow,udp,hex,0",
+        "follow,udp,yaml,0",
     ] {
         assert_ne!(run(&["-nqr", "-", "-z", spec], data).0, Some(0));
     }

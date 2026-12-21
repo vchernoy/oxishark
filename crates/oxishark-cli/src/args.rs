@@ -484,7 +484,7 @@ fn follow_udp(opts: &mut Options, rest: &str) -> Result<(), CliError> {
     }
     opts.follow = Some(
         crate::follow::Spec::parse(rest)
-            .ok_or_else(|| unsupported("expected follow,udp,raw|ascii,<stream number>"))?,
+            .ok_or_else(|| unsupported("expected follow,udp,raw|ascii|hex,<stream number>"))?,
     );
     Ok(())
 }
