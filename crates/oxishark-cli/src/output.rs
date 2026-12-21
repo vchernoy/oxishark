@@ -20,6 +20,34 @@ pub(crate) fn push_preamble(out: &mut Vec<u8>, o: &Options) {
     }
 }
 
+fn flag_values(spec: &FieldSpec<'_>, fr: &Frame<'_>, fields: &Fields) -> Option<Vec<String>> {
+    use oxishark_filter::value::Value;
+    let (def, numeric) = spec.bits?;
+    let values = if let Some(n) = spec.nth {
+        // A truncated header may not have flags. Select the parent by
+        // protocol layer before extracting the bit.
+        let mut selected = Fields::default();
+        def.each_dependency(|base| {
+            selected
+                .0
+                .extend(field_layer_iter(fields, base, n).map(|text| (base, text.to_owned())));
+        });
+        def.values(fr.number, &selected)
+    } else {
+        def.values(fr.number, fields)
+    };
+    Some(
+        values
+            .into_iter()
+            .filter_map(|value| match value {
+                Value::Bool(v) if numeric => Some(u8::from(v).to_string()),
+                Value::Bool(v) => Some(if v { "True" } else { "False" }.to_owned()),
+                _ => None,
+            })
+            .collect(),
+    )
+}
+
 /// Render borrowed values directly into the reusable row buffer.
 pub(crate) fn push_row(
     out: &mut Vec<u8>,
@@ -39,6 +67,11 @@ pub(crate) fn push_row(
                 let number = fr.number.to_string();
                 cell(out, std::iter::once(number.as_str()), o, compat);
             }
+        } else if let Some(values) = flag_values(spec, fr, dissected) {
+            cell(out, values.iter().map(String::as_str), o, compat);
+        } else if o.hosts.applies(spec.name) {
+            let values = selected_values(fr, dissected, spec, &o.hosts);
+            cell(out, values.iter().map(String::as_str), o, compat);
         } else if let Some(n) = spec.nth {
             cell(out, field_layer_iter(dissected, spec.name, n), o, compat);
         } else if spec.endpoint {
@@ -127,19 +160,40 @@ pub(crate) fn resolve(o: &Options, compat: Compat) -> Vec<Selector<'_>> {
     plan
 }
 
+fn selected_values(
+    fr: &Frame<'_>,
+    dissected: &Fields,
+    spec: &FieldSpec<'_>,
+    hosts: &crate::hosts::Hosts,
+) -> Vec<String> {
+    let mut values = match spec.nth {
+        _ if spec.name.is_empty() => Vec::new(),
+        Some(n) => field_layer_values(fr, dissected, spec.name, n),
+        None => field_values(fr, dissected, spec.name),
+    };
+    if hosts.applies(spec.name) {
+        for value in &mut values {
+            if let Some(name) = hosts.lookup(value) {
+                name.clone_into(value);
+            }
+        }
+    }
+    values
+}
+
 /// Preserve blank columns for duplicate selectors in TSV, omit them in JSON.
 pub(crate) fn selected<'a>(
     fr: &'a Frame<'_>,
     dissected: &'a Fields,
     selectors: &'a [Selector<'a>],
+    hosts: &'a crate::hosts::Hosts,
 ) -> impl Iterator<Item = Option<(&'a str, Vec<String>)>> + 'a {
     selectors.iter().map(move |entry| {
         let (name, spec) = entry.as_ref()?;
-        let values = match spec.nth {
-            _ if spec.name.is_empty() => Vec::new(),
-            Some(n) => field_layer_values(fr, dissected, spec.name, n),
-            None => field_values(fr, dissected, spec.name),
-        };
+        if let Some(values) = flag_values(spec, fr, dissected) {
+            return Some((*name, values));
+        }
+        let values = selected_values(fr, dissected, spec, hosts);
         Some((*name, values))
     })
 }

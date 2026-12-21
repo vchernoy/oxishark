@@ -278,9 +278,81 @@ Sum of the 13 filters on the other captures: MAWI (first 20 MB of the pinned tra
 Result: closures are 6-12% faster than the `enum` on every capture (and faster on 10 of the 13 filters on the generated one), both
 about 1.4-1.5x faster than the reference; so `Filter::matches` runs the closures and `-Y` and the Wasm page use it.
 The gain is in the evaluator only: a filter costs 50-300 ns per frame, against about 3 us per frame for dissection and
-output (300k frames/s above), so `oxishark -Y` on the generated capture is within the noise of `--reference`
-(1.1-1.6 s for 200,000 frames either way, the machine's noise is larger than the difference). Real savings need less
-dissection (dissecting only the fields the filter reads), which is not done; it is left open in issue #35.
+output (300k frames/s above), so with full dissection `oxishark -Y` on the generated capture was within the noise of
+`--reference` (1.1-1.6 s for 200,000 frames either way). The saving is in dissecting less; see the next section.
+
+## Lazy dissection of `-Y` (issue #35)
+
+Before, every frame was dissected in full (every field formatted into a `String`) and then the filter ran on it. Now
+(`crates/oxishark-cli/src/filter.rs`, `Lazy`):
+
+1. `Filter::needs()` lists the fields the filter reads (dependencies of each registry field, e.g. `dns.flags` and the
+   UDP ports for a DNS flag), the protocols it tests by bare name (kept as `proto.*` prefix), and whether it can depend
+   on the conversation table (`tcp.stream`, `tcp.analysis.*`, `http.*`, `dns.*`, a bare `http` / `dns`...).
+2. A frame is dissected with a `FieldPlan` that keeps only those (the header walk still runs, the `String`s of every
+   other field are not built). The conversation table runs only if the filter or the output depends on it.
+3. The frames that pass are dissected again with what the output needs (the plan of `-T fields -e ...`, or in full for
+   `-T json`, `-T jsonraw`, layer selectors and flow fields). `-x` and `-w` need no fields. Frames that do not pass cost
+   only the first step.
+4. `--reference` / `--no-optimize` and `-z` statistics (taps watch the full dissection of every frame) keep the old
+   path. The Wasm scan uses the same plan when a frame has to be dissected because its summary cannot decide
+   (`Session::set_summary(false)` forces that for every frame).
+
+Equality with the reference: `crates/oxishark-cli/tests/lazy.rs` runs the optimized and the `--reference` command line
+over every corpus capture, 47 filters (every protocol name, flow, DNS, HTTP and reassembly fields, sets, masks, `xor`)
+and `-T fields` (one column, several, flow and DNS columns), `-T json`, `-T jsonraw` and `-x`: stdout and exit code are
+equal in all of the 5,760 runs. The wasm test `summaries_agree_with_the_reference_evaluator` also compares the
+lazy fallback scan with the reference. `make oracle` is unchanged: `filters.py` 283/283 (synthetic) and 281/281
+(loopback) against tshark 4.2.2, the flags and the other comparisons at 100%. The sha256 of every output below is the
+same before and after.
+
+### CLI, end to end
+
+`oxishark -r file -Y <filter> -T fields -e ...`, best of 3, seconds, output to a pipe, the machine above (shared
+container, a run varies by about 10-15%). Generated: 200,000 frames, 85 MB. MAWI: first 100 MB of the pinned trace
+(snaplen 96). `1 col` = `-e frame.number`; `13 cols` = the 13 fields of [Method](#method). Reading and printing alone
+are 0.11 s (generated, one column, no filter).
+
+| filter | generated, 1 col | 13 cols | MAWI, 1 col | 13 cols |
+|---|---:|---:|---:|---:|
+| `ip.src == 10.1.2.3` (no frame passes) | 0.365 -> 0.122 (3.0x) | 0.372 -> 0.117 (3.2x) | 2.115 -> 0.515 (4.1x) | 2.143 -> 0.498 (4.3x) |
+| `udp.dstport == 53` | 0.363 -> 0.109 (3.3x) | 0.368 -> 0.124 (3.0x) | 1.977 -> 0.503 (3.9x) | 2.039 -> 0.464 (4.4x) |
+| `tcp.port == 80` | 0.371 -> 0.144 (2.6x) | 0.393 -> 0.158 (2.5x) | 2.126 -> 0.648 (3.3x) | 2.393 -> 1.028 (2.3x) |
+| `tcp.flags.syn == 1 and ip.ttl > 60` | 0.370 -> 0.143 (2.6x) | 0.388 -> 0.183 (2.1x) | 2.060 -> 0.629 (3.3x) | 2.076 -> 0.637 (3.3x) |
+| `ip.addr == 192.168.0.0/16 and udp.dstport == 53` | 0.388 -> 0.143 (2.7x) | 0.396 -> 0.153 (2.6x) | 2.068 -> 0.595 (3.5x) | 2.147 -> 0.631 (3.4x) |
+| `frame.len > 1000 or arp` | 0.369 -> 0.194 (1.9x) | 0.409 -> 0.230 (1.8x) | 2.208 -> 1.066 (2.1x) | 2.409 -> 1.508 (1.6x) |
+| `http.host contains "x" or tcp.port == 22` | 0.385 -> 0.231 (1.7x) | 0.398 -> 0.253 (1.6x) | 2.194 -> 1.089 (2.0x) | 2.284 -> 1.117 (2.0x) |
+| `tcp` | 0.370 -> 0.294 (1.3x) | 0.463 -> 0.399 (1.2x) | 2.115 -> 1.515 (1.4x) | 2.647 -> 2.141 (1.2x) |
+| `dns` | 0.354 -> 0.294 (1.2x) | 0.369 -> 0.291 (1.3x) | 2.055 -> 1.519 (1.4x) | 2.009 -> 1.506 (1.3x) |
+
+Reading: a filter on header fields now costs about as much as reading the file (0.5-0.65 s per 1.4 M MAWI frames);
+what is left is where the filter needs more. A bare `tcp` keeps every `tcp.*` field (it is true when any exists), and
+`dns` / `http` need the conversation table (a retransmitted segment is not handed to them), which is the cost of
+`tcp.stream` and reassembly on every TCP frame; filters that most frames pass pay the second dissection (the 13-column
+rows of `tcp.port == 80` on MAWI, where about a third pass).
+
+### Wasm scan
+
+`tools/bench/wasm_node.mjs`, 200,000 generated frames, Node 22, ms. The usual scans are answered from the summaries of
+the index (#94) and are unchanged (`tcp.port == 443` 107 -> 92, `dns` 11 -> 10, `udp and ip.addr == 10.1.2.0/24` 169
+-> 158: noise). The frames a summary cannot decide, and the scan with the summaries off, dissect: now only what the
+filter reads.
+
+| scan with `set_summary(false)` | before | after | |
+|---|---:|---:|---:|
+| `tcp.port == 443` | 594 | 262 | 2.3x |
+| `dns` | 577 | 370 | 1.6x |
+| `udp and ip.addr == 10.1.2.0/24` | 606 | 385 | 1.6x |
+| `ip.ttl > 60 and tcp.flags.syn == 1` | 632 | 274 | 2.3x |
+
+### Adaptive reordering: not done, on purpose
+
+Static cost ordering is already there. A reordering by the observed selectivity can only save part of the evaluator,
+which is 50-300 ns of the 500-900 ns a frame now costs end to end for filters with several clauses and less for
+single ones (the table of the evaluators above): at most a few percent, below the noise of this machine, so it is not
+worth the state it adds. The same goes for choosing the number of dissections by the observed share of passing frames
+(one dissection that keeps what the filter and the output need, against two): tried on MAWI, it won 12-15% on one-column
+output and lost 6-20% on 13 columns, because the failing frames then pay for formatting the columns; it was dropped.
 
 ## What is still open
 

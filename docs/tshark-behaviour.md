@@ -449,8 +449,13 @@ while the burst times use the capture origin, like packet lengths.
 With `-n -q -o ip.defragment:FALSE` on TShark 4.6.10, the packet length
 table uses the reported length even if just 10 bytes were captured. A
 record of length 60 goes in 40-79. The ten ranges start at 0, 20, 40, 80,
-160, 320, 640, 1280, 2560 and 5120. Rates divide by the last tapped
-timestamp relative to the first input frame, in milliseconds. A duration
+160, 320, 640, 1280, 2560 and 5120. Rates divide by the time between
+the first and last matching taps, in milliseconds. With
+`-r web/examples/varied.pcap -z 'plen,tree,frame.number >= 530'`, frames
+530 and 531 are 22 microseconds apart. The rate is 90.9091 while the burst
+starts at 21.930 seconds relative to the first input frame. The same
+filter and time origins work for `ip_hosts,tree`. Filtered `ptype,tree`
+is outside this subset (#251). A duration
 of zero leaves that column blank. Single precision reproduces the
 average rounding on `rawip_229_seed1.pcap` and `rawip_dlt12_seed2.pcap`
 (51.10 and 59.97).
@@ -559,7 +564,11 @@ Open: a complete CIPSO option (kind 134) with malformed content gives no tap on 
   holes. Truncating the first fragment by one byte leaves the UDP hit
   on that first frame. See `tools/oracle/udp_fragments.py`. The general
   statistics suite continues to check FALSE because the coverage tracker
-  only supplies unfiltered UDP statistics, not reconstructed payloads.
+  supplies UDP headers without reconstructing application data.
+  With the original file, `-z 'endpoints,udp,udp.port == 6000 && frame.number == 4'`
+  counts both endpoints with defragmentation on and none with it off.
+  `udp.length == 3008 && udp.checksum == 0x4f16` matches the completing
+  frame as well. The oracle exercises these filters in all three modes.
 - The tables keep one row per conversation, as tshark does; memory grows with the number of conversations (about 100
   bytes each), not with the capture.
 
@@ -576,7 +585,11 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   filter MIN/MAX/AVG give 66, 252 and 90 (integer division). The filter must reference
   the measured field. With `-n -q -o ip.defragment:FALSE -r web/examples/varied.pcap`
   and `-z 'io,stat,0,SUM(ip.len)udp && (ip.len > 0)'` all five profiles
-  give 28048. On 4.6.10 `SUM(ip.len)udp` alone gives zero but the same column
+  give 28048. With the same file,
+  `-z 'io,stat,0,SUM(ip.id)ip.id,MIN(ip.id)ip.id,MAX(ip.id)ip.id,AVG(ip.id)ip.id'`
+  gives 13855014, 0, 64744 and 25897 on all five releases. The hexadecimal
+  ID, flags and checksum displays contribute their unsigned numeric values.
+  On 4.6.10 `SUM(ip.len)udp` alone gives zero but the same column
   alongside `SUM(ip.len)ip.len` gives 28048. This cross-column dependency
   remains unsupported. In an ICMP error with an outer IPv4 length
   of 56 and an inner IPv4 length of 28, `SUM(ip.len)ip.len == 28` counts
@@ -797,6 +810,14 @@ query in the synthetic corpus produces `vlan_raw` at byte 14 with length
 With 0x88a8 followed by 0x8100 the VLAN layer starts at 18 and ARP or
 IPv4 at 22. See `tools/oracle/raw_json.py` for the packet construction.
 
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, two 0x8100 tags with
+TCIs 100 and 101 on the ARP request give two `vlan_raw` keys with hex
+strings `00648100` and `00650806` at offsets 14 and 18. Each is followed
+by a `vlan` placeholder. With `--no-duplicate-keys`, `vlan_raw` is one
+array of spans in wire order, then `vlan` is an array of placeholders.
+A single tag retains the original shape. Mixed 0x8100/0x9100 stacks and
+a pair of customer tags after a 0x88a8 service tag follow the same rule.
+
 With `-T jsonraw -j frame`, protocol bytes and offsets remain visible
 even for layers represented by a filtered placeholder. On 4.0.17,
 4.2.2, 4.2.6 and 4.4.19 the raw array has five elements. The 4.6.10
@@ -910,8 +931,17 @@ without `-w` or with classic pcap output returns exit code 1.
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still
-have a preceding tab. For the 120 OxiShark output columns, tshark 4.0.17,
-4.2.2 and 4.2.6 list 118, 4.4.19 lists 119 and 4.6.10 lists 120.
+have a preceding tab. With 145 OxiShark output selectors, the observed field
+registries contain these distinct names (including all installed protocols).
+
+| TShark | Shared | Registered | Coverage |
+| --- | ---: | ---: | ---: |
+| 4.0.17 | 143 | 212439 | 0.067% |
+| 4.2.2 | 143 | 248574 | 0.058% |
+| 4.2.6 | 143 | 248598 | 0.058% |
+| 4.4.19 | 144 | 258514 | 0.056% |
+| 4.6.10 | 145 | 269527 | 0.054% |
+
 `tcp.analysis.partial_ack` appears from 4.4 and `tcp.analysis.ambiguous_ack`
 from 4.6 in this sample. `-G protocols` prints three columns in 4.0.17
 and six on the other four releases.
@@ -919,8 +949,17 @@ and six on the other four releases.
 The CLI reports just these output fields and their parent protocols. The
 metadata in `fields.txt` and `protocols.tsv` comes from these binary reports.
 Run `python3 tools/oracle/reports.py` after a release build to compare supported
-rows in order, print coverage and list the other names in
-`target/oracle/missing-fields.txt`. Other glossary reports remain unsupported.
+rows in order and write three files under `target/oracle/`:
+
+- `registry.tsv` groups distinct field names by the parent reported by
+  TShark, including protocols with zero supported fields. For example,
+  4.6.10 gives 18/138 for `ip`. A shared name counts once per parent
+  and only once globally.
+- `missing-fields.txt` lists reference names missing from OxiShark output.
+- `unregistered-fields.txt` lists OxiShark selectors absent from this release.
+
+These figures measure registry breadth. Coverage of fields present in actual
+captures is [measured separately](tshark-versions.md#compatibility-counts).
 
 ### Dispatch reports (#54)
 
@@ -936,6 +975,16 @@ byte of each row. On 4.6.10 the selection covers 8 of 678 tables and
 These are reference registrations. They do not imply complete dissection
 or configurable dispatch in OxiShark.
 
+### Numeric host fields (#52)
+
+On `corpus/synthetic/dns_basic.pcap`, running
+`-n -T fields -e ip.src_host -e ip.host -e eth.addr_resolved` yields
+`10.0.0.5`, `10.0.0.5,10.0.0.1` and
+`aa:bb:cc:00:00:02,aa:bb:cc:00:00:01` on the first packet.
+On `rawip_229.pcap`, `-n -T fields -e ipv6.host` yields
+`2001:db8::1,2001:db8::2`. The CLI comparison checks both individual
+and paired numeric host fields without enabling external resolution.
+
 ### Endpoint aliases (#123)
 
 Running `-n -r corpus/synthetic/dns_basic.pcap -T fields -e eth.addr -e ip.addr -e udp.port`
@@ -943,6 +992,13 @@ shows destination then source for Ethernet and source then destination for
 IPv4 and UDP. The first packet has `10.0.0.5,10.0.0.1` and `53124,53`.
 The flags comparison includes IPv6 and TCP pairs and captures with
 more than one header of the same protocol.
+
+### Individual IP and TCP flags (#123)
+
+With `-nr corpus/synthetic/tcp_http.pcap -c1 -Tfields -etcp.flags.syn -etcp.flags.fin`
+4.0.17 prints 1 and 0. On 4.2.2, 4.2.6, 4.4.19 and 4.6.10 the same
+fields are True and False. Selected-field JSON and EK retain the spelling as
+strings. The flags comparison covers all three IPv4 flags and eight TCP flags.
 
 ### UDP Decode As (#48)
 
@@ -1038,3 +1094,14 @@ On Linux with 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, running
 `-g` created identical permission modes for fresh paths. Umasks 000,
 022 and 077 produced 0666, 0644 and 0600 respectively. OxiShark keeps
 its existing 0600 ceiling. This check covers offline input only.
+
+## Offline hosts files (#52)
+
+With `127.0.0.1 foo.example alias` in hosts.txt and
+`-r web/examples/varied.pcap -c1 -N n -H hosts.txt -T fields -e ip.host`,
+4.0.17, 4.4.19 and 4.6.10 print `foo.example,foo.example`. The last
+mapping wins within a file and across repeated files. A later `-n`
+restores numeric addresses. An unreadable file exits with status 1.
+The 4.2.2 and 4.2.6 binaries kept numeric output even with `-N n`.
+The same release split appeared on IPv4 and IPv6 documentation addresses
+in selected fields, JSON and EK with outbound network calls blocked.

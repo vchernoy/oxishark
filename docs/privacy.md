@@ -13,10 +13,10 @@ such as your IP address, the requested address, the time and the browser's
 user agent, when you load the page or its files. These requests never
 include a capture, packet contents, a file name or filter text.
 
-The page loads no analytics or other third-party scripts. Its Content
-Security Policy allows scripts only from the site itself, so if Cloudflare
-inserts its Web Analytics script, the browser blocks it before it runs and
-may report the blocked script in the console. The
+The page loads no analytics or other third-party scripts. The site owner has
+turned off the automatic injection of Cloudflare Web Analytics for this host, and
+the page's Content Security Policy allows scripts only from the site itself, so a
+script inserted by a proxy would be blocked before it ran. The
 [downloadable HTML](wasm.md#verify-local-processing) avoids the host
 entirely once saved.
 
@@ -39,7 +39,13 @@ cache. Downloaded files and the original capture remain on disk.
 1. Open the analyzer and wait for the offline indicator.
 2. In Developer Tools, open Network, clear the log and select Offline.
 3. Open a local capture, scroll the table and try a filter such as `dns`.
-   These operations should produce no network requests.
+4. Select a packet, click an underlined value and inspect **Frame bytes**.
+   Use a non-sensitive example to test the copy buttons. These operations
+   should produce no network requests.
+
+Copying moves the displayed bytes to your system clipboard. They can include
+payload data. Other applications, clipboard history or clipboard sync may
+retain a copy outside the browser. Closing a capture does not clear it.
 
 The downloadable HTML runs from disk in memory without saving captures for
 the next visit. See the [verification instructions](wasm.md#verify-local-processing)

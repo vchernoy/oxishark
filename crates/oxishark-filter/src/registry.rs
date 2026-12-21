@@ -44,6 +44,12 @@ pub struct FieldDef {
 }
 
 impl FieldDef {
+    /// Whether this field is an unconditional bit of an IP or TCP header.
+    #[must_use]
+    pub fn is_header_flag(&self) -> bool {
+        matches!(self.source, Source::Bits(..))
+    }
+
     /// Calls `f` with each dissector field name [`FieldDef::values`] reads (none for the frame
     /// number): a view of a frame that holds every value of all of them gives the same values as
     /// the whole frame.

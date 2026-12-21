@@ -20,6 +20,7 @@ import { checkMobile } from "./mobile.mjs";
 import { checkExports, download } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
 import { checkDetails } from "./details.mjs";
+import { checkComposition, checkLegend, chipFiltersMatchColors } from "./legend.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const require = createRequire(import.meta.url);
@@ -59,6 +60,17 @@ function bigCapture(file, copies) {
   const path = join(mkdtempSync(join(tmpdir(), "oxishark-big-")), "big.pcap");
   writeFileSync(path, out);
   return path;
+}
+
+/** Chip filters = row colors on the examples and the whole synthetic and loopback corpus (the CLI side of #231). */
+function checkLegendFilters() {
+  checkComposition();
+  const files = [join(root, "web/examples"), join(root, "corpus/synthetic"), join(root, "corpus/loopback")]
+    .flatMap((d) => readdirSync(d).filter((n) => /\.pcap(ng)?$/.test(n)).map((n) => join(d, n)));
+  const total = {};
+  for (const f of files) for (const [k, v] of Object.entries(chipFiltersMatchColors(f))) total[k] = (total[k] ?? 0) + v;
+  console.log(`[legend] chip filters = row colors on ${files.length} captures:`, JSON.stringify(total));
+  if (Object.values(total).some((n) => n === 0)) fail("[legend] a color never occurs in the corpus", total);
 }
 
 let failed = false;
@@ -117,7 +129,7 @@ async function checkColors(page) {
   assert.equal(await page.locator("#rows .HTTP").count(), 2);
   for (const colorScheme of ["dark", "light"]) {
     await page.emulateMedia({ colorScheme });
-    const palette = await page.locator("#legend span").evaluateAll(items => items.map(item => {
+    const palette = await page.locator("#legend .chip").evaluateAll(items => items.map(item => {
       function luminance(rgb) {
         return rgb.match(/\d+/g).reduce((sum, n, i) => {
           const v = Number(n) / 255;
@@ -396,6 +408,7 @@ async function checkStorage(browser, base, file) {
   const restoredStatus = await a.textContent("#status");
   if (!/restored from browser storage/.test(restoredStatus) || (await totalRows(a)) !== frames) fail("[storage] restoring did not give the capture back", restoredStatus);
   await sameAsCli(a, "storage/restored", file, [...filters, "tcp.stream == 1"]);
+  await checkLegend(a, file, "storage/restored"); // the counts are taken while the stored stream is indexed again
   await checkTable(a, { name: "restored" }, tsv);
   console.log(`[storage] reopened from the stored copy after a reload without the file: ${restoredStatus} (${restoreMs} ms)`);
   // Picking the same file again replaces its stored copy: still one.
@@ -537,6 +550,18 @@ async function checkPrivacy(browser, server) {
     .map((path) => base + path));
   for (const standalone of [false, true]) {
     const context = await browser.newContext({ offline: standalone });
+    // Exercise the copy path without touching the host clipboard. Catch CSP
+    // blocks too, since a blocked request may never reach the HTTP server.
+    await context.addInitScript(() => {
+      window.blockedDirectives = [];
+      window.copiedLengths = [];
+      document.addEventListener("securitypolicyviolation", event => {
+        window.blockedDirectives.push(event.effectiveDirective);
+      });
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: async text => { window.copiedLengths.push(text.length); } },
+      });
+    });
     const requests = [];
     const record = (req) => requests.push(req.url);
     server.on("request", record);
@@ -546,6 +571,7 @@ async function checkPrivacy(browser, server) {
       requests.push(r.url());
     });
     const page = await context.newPage();
+    page.on("websocket", () => fail("unexpected WebSocket in privacy check"));
     page.on("pageerror", (err) => fail("privacy check page error", String(err)));
     page.on("console", (m) => { if (m.type() === "error") fail("privacy check console error", m.text()); });
     const standaloneURL = pathToFileURL(join(root, "web/pkg/oxishark.html")).href;
@@ -553,7 +579,23 @@ async function checkPrivacy(browser, server) {
     for (const mode of standalone ? ["standalone"] : ["online", "offline"]) {
       if (mode === "offline") {
         await context.setOffline(true);
+        // Chromium can check for an updated service worker shortly after
+        // navigation, even with the page offline. Finish that startup check
+        // before choosing the file. No URL is exempt once processing starts.
+        const update = new Promise(resolve => {
+          const finish = () => {
+            clearTimeout(timer);
+            server.off("request", onRequest);
+            resolve();
+          };
+          const onRequest = req => {
+            if (req.method === "GET" && req.url === "/sw.js" && req.headers["service-worker"] === "script") finish();
+          };
+          const timer = setTimeout(finish, 5000); // no update due
+          server.on("request", onRequest);
+        });
         const response = await page.reload();
+        await update;
         if (!response.fromServiceWorker()) fail("offline reload missed the service worker");
       }
       await page.waitForSelector("#offline");
@@ -567,13 +609,26 @@ async function checkPrivacy(browser, server) {
       if ((await totalRows(page)) !== 5 || /error/.test(await page.textContent("#status"))) fail("cannot parse local file", mode);
       if (standalone && (await storageInfo(page)).mode !== "memory") fail("standalone used OPFS");
       await sameAsCli(page, mode, file, ["http.request.method == \"GET\"", "frame.number == 3"]);
+      await checkExports(page, cli, file, tableTsv(file), setFilter);
       await page.click("#close");
       await page.waitForFunction(() => document.getElementById("filter").disabled);
       await page.click("#first-example");
       await page.waitForFunction(() => /5 frames parsed/.test(document.getElementById("status").textContent));
       await setFilter(page, "frame.number == 2", 1, 10000, "2");
+      await page.locator("#viewport").press("Enter");
+      const field = page.getByRole("button", { name: "ip.src", exact: true });
+      await field.locator("..").locator("code").click();
+      await page.waitForSelector("#dump .marked");
+      await page.locator('#dump [data-offset="6"]').first().click();
+      assert.equal(await page.textContent("#fields .mapped button"), "eth.src");
+      for (const choice of ["hex", "ascii", "both"]) {
+        await page.click(`[data-copy="${choice}"]`);
+      }
+      await page.click("#hide-details");
+      assert.deepEqual(await page.evaluate(() => window.copiedLengths.map(n => n > 0)), [true, true, true]);
+      assert.deepEqual(await page.evaluate(() => window.blockedDirectives), []);
       if (requests.length) fail(`[${mode}] requests after load`, requests);
-      else console.log(`[${mode}] opened, filtered and ran example without network requests`);
+      else console.log(`[${mode}] opened, filtered, exported CSV and JSON, inspected and copied bytes without network requests`);
     }
     server.off("request", record);
     await context.close();
@@ -613,6 +668,7 @@ try {
     if (examples) await checkDetails(page, cli, c.file, tsv, setFilter);
     await checkTable(page, c, tsv);
     await checkFilters(page, c, tsv);
+    await checkLegend(page, c.file, c.name);
     if (c.name === "varied") await checkExports(page, cli, c.file, tsv, setFilter);
     if (c.name === "small") await checkCompletion(page, tsv, expr => cliMatches(c.file, expr));
     if (c.name === "varied") await checkBig(page, c.file, 40);
@@ -623,6 +679,7 @@ try {
     await page.close();
   }
   if (!examples) await checkPrivacy(browser, server);
+  if (!examples) checkLegendFilters();
   if (examples) await checkMobile(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkStorage(browser, `http://127.0.0.1:${server.address().port}/`, join(root, "web/examples/varied.pcap"));
 } finally {

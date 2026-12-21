@@ -35,14 +35,21 @@ strings of nanoseconds to avoid precision loss in JavaScript.
   Counts include both directions. `omitted_tcp_frames` counts frames with
   a stream ID outside this list. Frames without IDs still contribute to
   capture totals.
+- `udp_conversations` lists the first 100 distinct unordered IP address
+  and port pairs, in order of first observation. Each entry contains
+  `first_frame`, `last_frame`, `frames`, `wire_bytes`, `src` and `dst`, with
+  the same first-observed direction as TCP. It uses UDP conversation tap
+  events with IP defragmentation off, so quoted packets in ICMP errors are
+  excluded. Port reuse does not start a new conversation. The separate
+  `omitted_udp_datagrams` count includes each event outside this list.
 - `events` lists the first 100 observed flags in frame order, even for
   omitted streams. Each contains `frame`, `stream` and `field`. A frame
   can have multiple flags, in the following order under `tcp.analysis.`
   — `retransmission`, `fast_retransmission`, `spurious_retransmission`,
   `out_of_order`, `lost_segment`, `duplicate_ack`, `zero_window`.
   `event_count` includes omitted events. Analysis follows `OXISHARK_COMPAT`.
-  UDP conversations, delay thresholds and TLS diagnostics are outside v1.
-- `truncated` indicates either list exceeded its budget. It says nothing
+  Delay thresholds and TLS diagnostics are outside v1.
+- `truncated` indicates any list exceeded its budget. It says nothing
   about the capture snap length. `flow_evictions` separately reports
   evictions from the existing bounded flow tracker. Evictions can split
   streams or affect analysis. The summary keeps counting retained IDs
