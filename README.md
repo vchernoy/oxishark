@@ -349,8 +349,11 @@ Earlier profiles require `-G` first and ignore subsequent overrides. Local
 configuration files are not read. For those switches, only case-insensitive `TRUE` enables the option. Leading
 spaces and tabs are skipped. Other values, including `TRUE `, disable it.
 `-G dissector-tables` and `-G decodes` show eight selected reference tables
-and 30 or 31 bindings, depending on the profile. The Decode As column describes
-TShark. `-G heuristic-decodes` lists the reference heuristic registrations
+and 39 or 40 bindings, depending on the profile. The Decode As column describes
+TShark. From the 4.2 profile, `-G services` lists service names and descriptions
+for the TCP and UDP bindings in `-G decodes`. The service name can differ from
+the dissector. For example, UDP port 8472 has service name `otv` and selects
+`vxlan` on 4.4 and 4.6. `-G heuristic-decodes` lists the reference heuristic registrations
 for the protocols in `-G protocols`, sorted by row. The flags reflect TShark
 defaults. From the 4.2 profile, `-G dissectors` lists reference
 registrations for the short names in `-G protocols`. OxiShark

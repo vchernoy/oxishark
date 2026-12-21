@@ -219,12 +219,13 @@ pub(crate) fn reports(version: &str) -> impl Iterator<Item = (&'static str, &'st
         ("heuristic-decodes", "Heuristic registrations"),
         ("plugins", "Loaded plugins"),
         ("protocols", "Protocol names and filter keys"),
+        ("services", "Service names for listed transport bindings"),
         ("values", "Labels for field values"),
         ("currentprefs", "Current preference values"),
         ("defaultprefs", "Default preference values"),
     ]
     .into_iter()
-    .filter(move |(name, _)| version != "4.0" || *name != "dissectors")
+    .filter(move |(name, _)| version != "4.0" || !matches!(*name, "dissectors" | "services"))
 }
 
 fn help(out: &mut impl Write, version: &str) -> io::Result<()> {
@@ -303,7 +304,10 @@ pub(crate) fn handle(args: &[String], compat: Compat) -> Option<ExitCode> {
         "decodes" => versioned(&mut out, version, include_str!("decodes.txt")),
         "protocols" => protocols(&mut out, version),
         "elastic-mapping" => elastic::write(&mut out, version, None),
-        "enterprises" | "folders" | "manuf" | "services" => {
+        "services" if version != "4.0" => {
+            versioned(&mut out, version, include_str!("services.txt"))
+        }
+        "enterprises" | "folders" | "manuf" => {
             eprintln!("oxishark: unsupported report {name}, see -G help");
             return Some(ExitCode::from(2));
         }

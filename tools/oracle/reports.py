@@ -16,6 +16,29 @@ def report(args):
     return subprocess.check_output(args, env=tshark_table.our_env()).splitlines()
 
 
+def services(selected):
+    env = tshark_table.our_env()
+    ports = {(t.split(b".")[0], str(n).encode()) for t, n, _ in selected if t.endswith(b".port")}
+    for args in (["-G", "services"], ["-Gservices"]):
+        ref, got = [
+            subprocess.run([exe, *args], capture_output=True, env=env, check=False)
+            for exe in ("tshark", CLI)
+        ]
+        if ref.returncode != got.returncode:
+            raise SystemExit(f"Service report status differs for {args}")
+        if ref.returncode:
+            if got.stdout != ref.stdout:
+                raise SystemExit("Unexpected service output")
+            continue
+        rows = []
+        for row in ref.stdout.splitlines(True):
+            _, port, protocol, *_ = row.split(b"\t")
+            if (protocol, port) in ports:
+                rows.append(row)
+        if len(rows) != len(ports) or got.stdout != b"".join(rows):
+            raise SystemExit(f"Service rows differ for {args} on {env['OXISHARK_COMPAT']}")
+
+
 def dispatch():
     selectors = {
         b"ethertype": {0x0800, 0x0806, 0x86DD},
@@ -23,8 +46,8 @@ def dispatch():
         b"ip.proto": {1, 2, 4, 6, 17, 33, 41, 47, 50, 51, 58, 89, 112, 132},
         b"null.type": {2, 24, 28, 30},
         b"ppp.protocol": {0x21, 0x57},
-        b"tcp.port": {53, 80, 123, 8080},
-        b"udp.port": {53, 123, 4789, 8472},
+        b"tcp.port": {53, 80, 123, 1900, 5353, 8080},
+        b"udp.port": {53, 123, 1900, 4789, 5353, 5355, 8472},
         b"wtap_encap": {1},
     }
     tables = report(["tshark", "-G", "dissector-tables"])
@@ -34,6 +57,7 @@ def dispatch():
         table, value, *_ = row.split(b"\t")
         if table in selectors and int(value, 0) in selectors[table]:
             selected.append((table, int(value, 0), row))
+    services(selected)
     print(f"Dispatch {len(selectors)}/{len(tables)} tables, {len(selected)}/{len(decodes)} decodes")
     return [
         ("dissector-tables", [r for r in tables if r.split(b"\t")[0] in selectors]),
