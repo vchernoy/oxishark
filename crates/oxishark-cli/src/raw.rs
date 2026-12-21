@@ -124,25 +124,82 @@ fn grouped_vlans(out: &mut Vec<u8>, bytes: &[u8], start: usize, legacy: bool) {
     out.extend(b"\n        ]");
 }
 
-pub(crate) fn layers(
+pub(crate) fn supported_link(link: u32) -> bool {
+    matches!(link, 0 | 1 | 9 | 101 | 108 | 113 | 228 | 229 | 276)
+}
+
+// Return the network header offset and EtherType. For bare IP the raw
+// protocol covers the whole packet but consumes no header bytes.
+fn link_span(
     out: &mut Vec<u8>,
     fr: &Frame<'_>,
-    f: &Fields,
-    family: &str,
-    position: crate::json::Position<'_>,
+    legacy: bool,
     unique_keys: bool,
-) -> Option<()> {
+) -> Option<(usize, u16)> {
     let data = fr.data;
-    if usize::try_from(fr.orig_len).ok()? != data.len() {
+    let (name, offset, kind) = match fr.linktype {
+        1 => return ethernet_span(out, data, legacy, unique_keys),
+        101 | 228 | 229 => {
+            let kind = match (fr.linktype, data.first()? >> 4) {
+                (101 | 228, 4) => 0x0800,
+                (101 | 229, 6) => 0x86dd,
+                _ => return None,
+            };
+            // Unlike a header, raw IP has no accompanying filtered object.
+            if fr.linktype == 101 || !legacy {
+                out.extend(b",\n        \"raw_raw\": ");
+                raw_value(out, data, 0, legacy, "        ");
+            }
+            return Some((0, kind));
+        }
+        0 | 108 => (
+            "null",
+            4,
+            match data.get(..4)? {
+                [0, 0, 0, 2] => 0x0800,
+                [0, 0, 0, 24 | 28 | 30] => 0x86dd,
+                [2, 0, 0, 0] if fr.linktype == 0 => 0x0800,
+                [24 | 28 | 30, 0, 0, 0] if fr.linktype == 0 => 0x86dd,
+                _ => return None,
+            },
+        ),
+        9 => (
+            "ppp",
+            4,
+            match data.get(..4)? {
+                [255, 3, 0, 0x21] => 0x0800,
+                [255, 3, 0, 0x57] => 0x86dd,
+                _ => return None,
+            },
+        ),
+        113 | 276 => {
+            let (size, type_pos) = if fr.linktype == 113 {
+                (16, 14)
+            } else {
+                (20, 0)
+            };
+            let kind = u16::from_be_bytes(data.get(type_pos..type_pos + 2)?.try_into().ok()?);
+            if !matches!(kind, 0x0800 | 0x86dd) {
+                return None;
+            }
+            ("sll", size, kind)
+        }
+        _ => return None,
+    };
+    if data.get(offset)? >> 4 != if kind == 0x0800 { 4 } else { 6 } {
         return None;
     }
-    let legacy = family != "4.6";
-    if position.info.options?.comment {
-        span(out, "pkt_comment", &[], 0, legacy);
-        out.push(b',');
-    }
-    span(out, "frame", data, 0, legacy);
-    metadata(out, position, family);
+    out.push(b',');
+    span(out, name, data.get(..offset)?, 0, legacy);
+    Some((offset, kind))
+}
+
+fn ethernet_span(
+    out: &mut Vec<u8>,
+    data: &[u8],
+    legacy: bool,
+    unique_keys: bool,
+) -> Option<(usize, u16)> {
     out.push(b',');
     span(out, "eth", data.get(..14)?, 0, legacy);
     let mut offset = 14;
@@ -168,6 +225,33 @@ pub(crate) fn layers(
             span(out, "vlan", tag, start + i * 4, legacy);
         }
     }
+    Some((
+        offset,
+        u16::from_be_bytes(ethernet.get(..2)?.try_into().ok()?),
+    ))
+}
+
+pub(crate) fn layers(
+    out: &mut Vec<u8>,
+    fr: &Frame<'_>,
+    f: &Fields,
+    family: &str,
+    position: crate::json::Position<'_>,
+    unique_keys: bool,
+) -> Option<()> {
+    let data = fr.data;
+    if usize::try_from(fr.orig_len).ok()? != data.len() {
+        return None;
+    }
+    let legacy = family != "4.6";
+    if position.info.options?.comment {
+        span(out, "pkt_comment", &[], 0, legacy);
+        out.push(b',');
+    }
+    span(out, "frame", data, 0, legacy);
+    metadata(out, position, family);
+    let (mut offset, kind) = link_span(out, fr, legacy, unique_keys)?;
+    let payload = data.get(offset..)?;
     let mut layer = |name: &str, size: usize| {
         let end = offset.checked_add(size)?;
         out.push(b',');
@@ -175,18 +259,16 @@ pub(crate) fn layers(
         offset = end;
         Some(())
     };
-    let kind = ethernet.get(..2)?;
-    let payload = ethernet.get(2..)?;
     let length = |name| f.get(name)?.parse::<usize>().ok();
     let (protocol, size) = match kind {
-        [8, 6]
+        0x0806
             if payload.len() == 28
                 && payload.get(4..6)? == [6, 4]
                 && f.get("arp.opcode").is_some() =>
         {
             return layer("arp", 28);
         }
-        [8, 0]
+        0x0800
             if length("ip.len")? == payload.len()
                 && length("ip.hdr_len")? == 20
                 && length("ip.frag_offset")? == 0
@@ -195,7 +277,7 @@ pub(crate) fn layers(
             layer("ip", 20)?;
             (f.get("ip.proto")?, payload.len().checked_sub(20)?)
         }
-        [0x86, 0xdd] if length("ipv6.plen")? + 40 == payload.len() => {
+        0x86dd if length("ipv6.plen")? + 40 == payload.len() => {
             layer("ipv6", 40)?;
             (f.get("ipv6.nxt")?, payload.len().checked_sub(40)?)
         }

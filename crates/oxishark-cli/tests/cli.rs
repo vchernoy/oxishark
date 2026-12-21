@@ -690,6 +690,35 @@ fn raw_frame_json_rejects_unknown_spans_and_full_trees() {
 }
 
 #[test]
+fn raw_frame_json_rejects_short_link_headers() {
+    for (link, size) in [
+        (0u32, 4u32),
+        (108, 4),
+        (9, 4),
+        (113, 16),
+        (276, 20),
+        (101, 1),
+        (228, 1),
+        (229, 1),
+    ] {
+        let mut cap = sample_pcap();
+        cap.truncate(20);
+        cap.extend(link.to_le_bytes());
+        cap.extend([0; 8]);
+        cap.extend((size - 1).to_le_bytes());
+        cap.extend((size - 1).to_le_bytes());
+        cap.extend(vec![0; usize::try_from(size - 1).unwrap()]);
+        let (code, out, err) = run(&["-r", "-", "-Tjsonraw", "-j", "frame"], &cap);
+        assert_eq!(code, Some(2), "link {link}: {err}");
+        assert_eq!(out, "");
+        assert!(
+            err.contains("unsupported raw layer layout"),
+            "link {link}: {err}"
+        );
+    }
+}
+
+#[test]
 fn truncated_and_corrupt_compressed_captures() {
     let args = ["-r", "-", "-T", "fields", "-e", "frame.number"];
     for name in ["edge_seed100.pcap.gz", "edge_seed100.pcap.zst"] {
