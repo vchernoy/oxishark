@@ -1,4 +1,4 @@
-//! Readers for the classic `pcap` and `pcapng` capture file formats.
+//! Readers for classic `pcap`, `pcapng` and RFC 1761 Ethernet `snoop` captures.
 
 use std::fmt;
 use std::io::{self, Read};
@@ -113,6 +113,7 @@ enum Step {
 
 enum State {
     Start,
+    Snoop,
     Pcap {
         r: Rd,
         nanos: bool,
@@ -162,6 +163,7 @@ impl Decoder {
     fn step(&mut self, input: &[u8], eof: bool) -> Result<Step, CaptureError> {
         match &self.state {
             State::Start => self.start(input, eof),
+            State::Snoop => Ok(self.snoop_record(input, eof)),
             State::Pcap { .. } => Ok(self.pcap_record(input, eof)),
             State::Pcapng { .. } => Ok(self.pcapng_block(input, eof)),
             State::Done => Ok(Step::End),
@@ -177,6 +179,26 @@ impl Decoder {
             };
         };
         let (le, nanos) = match magic {
+            b"snoo" => {
+                if input.len() < 16 {
+                    return if eof {
+                        Err(CaptureError("truncated snoop header".into()))
+                    } else {
+                        Ok(Step::More(16))
+                    };
+                }
+                let r = Rd { le: false };
+                if !input.starts_with(b"snoop\0\0\0")
+                    || r.u32(input, 8) != Some(2)
+                    || r.u32(input, 12) != Some(4)
+                {
+                    return Err(CaptureError(
+                        "expected snoop version 2 with Ethernet link type".into(),
+                    ));
+                }
+                self.state = State::Snoop;
+                return Ok(Step::Skip(self.eat(16)));
+            }
             [0xd4, 0xc3, 0xb2, 0xa1] => (true, false),
             [0xa1, 0xb2, 0xc3, 0xd4] => (false, false),
             [0x4d, 0x3c, 0xb2, 0xa1] => (true, true),
@@ -191,7 +213,7 @@ impl Decoder {
             }
             _ => {
                 return Err(CaptureError(
-                    "not a pcap or pcapng file (unknown magic)".into(),
+                    "not a supported capture file (unknown magic)".into(),
                 ));
             }
         };
@@ -210,6 +232,56 @@ impl Decoder {
             snaplen: r.u32(input, 16).unwrap_or_default(),
         };
         Ok(Step::Skip(self.eat(24)))
+    }
+
+    // RFC 1761 section 3. The record length includes the header and
+    // padding, neither of which belongs to the captured bytes.
+    fn snoop_record(&mut self, input: &[u8], eof: bool) -> Step {
+        if input.is_empty() && eof {
+            self.state = State::Done;
+            return Step::End;
+        }
+        let r = Rd { le: false };
+        let (Some(orig_len), Some(cap), Some(size), Some(sec), Some(micros)) = (
+            r.u32(input, 0),
+            r.u32(input, 4),
+            r.u32(input, 8),
+            r.u32(input, 16),
+            r.u32(input, 20),
+        ) else {
+            return if eof {
+                self.truncated_record()
+            } else {
+                Step::More(24)
+            };
+        };
+        if cap > orig_len
+            || cap.checked_add(24).is_none_or(|n| n > size)
+            || size % 4 != 0
+            || micros >= 1_000_000
+        {
+            return self.warn(format!("bad snoop record at byte {}", self.offset));
+        }
+        if input.len() < size as usize {
+            return if eof {
+                self.truncated_record()
+            } else {
+                Step::More(size as usize)
+            };
+        }
+        self.count += 1;
+        Step::Frame {
+            consumed: self.eat(size as usize),
+            head: Head {
+                precision: Some(6),
+                number: self.count,
+                ts_sec: u64::from(sec),
+                ts_nsec: micros * 1000,
+                orig_len,
+                linktype: 1,
+            },
+            data: 24..24 + cap as usize,
+        }
     }
 
     fn pcap_record(&mut self, input: &[u8], eof: bool) -> Step {
@@ -588,7 +660,7 @@ impl ChunkParser {
     ///
     /// # Errors
     ///
-    /// [`CaptureError`] if the input is not a pcap or pcapng file (or is too short to tell);
+    /// [`CaptureError`] if the input is not a supported capture file (or is too short to tell);
     /// only possible before the first frame.
     pub fn poll(&mut self) -> Result<Poll, CaptureError> {
         self.last = None;
@@ -698,7 +770,7 @@ impl<R: Read> CaptureReader<R> {
     ///
     /// # Errors
     ///
-    /// [`OpenError::Format`] if the source is not a pcap or pcapng file (or too short to tell),
+    /// [`OpenError::Format`] if the source is not a supported capture file (or too short to tell),
     /// [`OpenError::Io`] if reading fails.
     pub fn new(src: R) -> Result<Self, OpenError> {
         let mut r = Self {
@@ -737,7 +809,7 @@ impl<R: Read> CaptureReader<R> {
     }
 
     /// Classic pcap link type, snapshot length and nanosecond precision flag. Call before reading frames.
-    /// Empty sources and pcapng have no global pcap header.
+    /// Empty sources, snoop and pcapng have no global pcap header.
     #[must_use]
     pub fn pcap_header(&self) -> Option<(u32, u32, bool)> {
         match self.p.dec.state {

@@ -1251,6 +1251,19 @@ after the IP header. With zero payload length on the wire, only the IPv6
 case matches. `esp.spi` first appears after four bytes (1 prints as
 `0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
 
+## Ethernet snoop input (#55)
+
+`python3 tools/oracle/snoop.py` generates RFC 1761 version 2 in network
+byte order, with network type 4. TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and
+4.6.10 give the same field rows as the reader, including `-Y dns` and the
+Ethernet frames taken from `dns_basic.pcap`. The first six records have
+wire length 60 and captured lengths 60, 59, 58, 57, 1 and 0. The drop count
+does not affect frame numbering. The dumps exclude padding even when its
+bytes are nonzero. On 4.6.10 the epoch preamble for the second record is
+`1700000001.111111`. Cutting the input at byte count 183, just before the
+second record's final padding byte, leaves only the first frame and a
+short-read diagnostic on 4.6.10.
+
 ## NTP flags (#292)
 
 `python3 tools/oracle/ntp.py` compares 1,224 Ethernet frames on TShark
