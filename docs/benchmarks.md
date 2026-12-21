@@ -1,10 +1,125 @@
 # Benchmarks: speed and memory against tshark
 
-Reproduce: `make bench` (speed, generated files), `make bench-mem` (peak memory), `make bench-mawi` (real MAWI
+Reproduce the README speed claim: [Reproduce](#reproduce-same-output-tcp-sessions-on-in-both) (`make bench-repro`).
+Older benchmarks: `make bench` (speed, generated files), `make bench-mem` (peak memory), `make bench-mawi` (real MAWI
 traffic, speed and memory). Not run in CI (noisy, slow); there is a manual `Benchmark (manual)` workflow for MAWI
 with a cache of the downloaded file. The deterministic regression check (`make perf-check`, nightly `Performance
 check` workflow) is described in [Regular performance check](#regular-performance-check); profiles are in
 [profiling.md](profiling.md).
+
+## Reproduce: same output, TCP sessions on in both
+
+This is the benchmark behind the speed sentence in the README. One script, one command; nothing is
+committed (captures go to the git-ignored `bench-data/`).
+
+```
+cargo build --release
+python3 tools/bench/repro.py --captures gen10,gen100,gen500,loop20,loop300,bigflows
+```
+
+`tools/bench/repro.py` prints the tables below as markdown. Needs `tshark` on `PATH` (4.2.2 here); the script sets
+`OXISHARK_COMPAT` from `tshark -v`. Options: `--repeats N`, `--tshark PATH`,
+`--oxishark PATH`. Captures:
+
+| name | what | how it is made |
+|---|---|---|
+| `gen10`, `gen100`, `gen500` | well-formed HTTP (complete conversations with 1448-byte segments), DNS, ICMP echo and ARP, 10, 100 and 500 MB | `tools/bench/gen_proto.py <out> <MB> [seed]`, seeded, byte-for-byte reproducible |
+| `loop20`, `loop300` | real Linux loopback traffic: HTTP from 16 clients plus DNS on port 53; 20 and 300 MB target | `tools/bench/gen_loopback.py <out> <MB>`, needs root and tshark; the kernel decides timing and sequence numbers, so the file differs between runs; loopback frames are large (up to 64 KiB), so there are few frames per MB |
+| `bigflows` | the public Tcpreplay sample `bigFlows.pcap`, cut to whole HTTP (port 80), DNS (port 53), ICMP and ARP conversations | `tools/bench/bigflows.py`: downloads on demand into its own new directory, checks SHA-256 `2b630291cc848c79949e12a54edebe07d20f644747db28899ac4d568c42dc141` before reading, never executes it; `--captures bigflows=PATH` takes your copy |
+| `file:PATH` | any capture of yours | |
+
+The download is untrusted input: the script only parses it as bytes (no interpreter or tool is started
+inside its directory), refuses a download directory that already holds other files, and stops on a hash
+mismatch. If the host is unreachable, download the file yourself and pass `bigflows=PATH`.
+
+Method:
+
+- Programs: `tshark`, `tshark trimmed` (`--disable-protocol ALL --enable-protocol
+  frame,eth,ethertype,ip,ipv6,arp,icmp,tcp,udp,dns,http`, which on 4.2.2 only gives the same output with
+  fewer protocols) and `oxishark` (release build). `-n` for all; `LC_ALL=C`.
+- Input on stdin (`-r -`), output to `/dev/null` for timing. One untimed run per program writes the output to a
+  file (this warms the page cache); its SHA-256 is compared with tshark's. If it differs, the table says `NO`
+  and the differing fields and cell counts are listed.
+- Median of 5 timed runs (3 for captures over 200 MB). Wall time and peak RSS come from `wait4()` of the
+  child, started by a tiny fresh helper interpreter (so the script's own memory is not counted; the helper's
+  ~10 MiB is the floor of every RSS figure).
+- `sessions-on`: `-o tcp.desegment_tcp_streams:TRUE -o tcp.analyze_sequence_numbers:TRUE -o
+  tcp.relative_sequence_numbers:TRUE -o ip.defragment:FALSE`, 38 fields: the 29 base fields
+  (`frame.number frame.len frame.time_epoch eth.src eth.dst eth.type ip.src ip.dst ip.proto ip.ttl ip.len
+  ipv6.src ipv6.dst arp.opcode icmp.type tcp.srcport tcp.dstport tcp.flags tcp.len udp.srcport udp.dstport
+  dns.id dns.qry.name dns.a http.request.method http.request.uri http.host http.response.code
+  http.content_length`) and 9 flow fields (`tcp.stream tcp.seq tcp.ack tcp.nxtseq tcp.analysis.flags
+  tcp.analysis.acks_frame tcp.analysis.bytes_in_flight tcp.reassembled.length tcp.segment.count`).
+  `sessions-off`: the same options with `FALSE` and the 29 base fields only.
+- The speedup is tshark time divided by oxishark time (the older tables below use the inverse ratio).
+
+Machine: Intel Xeon @ 2.10GHz, 4 logical CPUs, 16 GB RAM, Linux 6.18.44, Python 3.13; tshark 4.2.2 (Ubuntu
+package), oxishark 0.0.1 release build with `OXISHARK_COMPAT=4.2.2`. A container shared with other jobs, so
+there is noise: the min-max in each cell shows it.
+
+Results (run on 2026-12-21):
+
+Wall time, median s (min-max) of the timed runs; speedup = tshark time / oxishark time.
+
+| capture | MB | frames | mode | tshark | tshark trimmed | oxishark | speedup vs tshark | vs trimmed |
+|---|---:|---:|---|---|---|---|---:|---:|
+| gen10 | 10 | 13021 | sessions-on | 0.55 (0.54-0.56) | 0.54 (0.52-0.56) | 0.04 (0.04-0.05) | 12.6x | 12.4x |
+| gen10 | 10 | 13021 | sessions-off | 0.52 (0.51-0.52) | 0.51 (0.49-0.56) | 0.03 (0.03-0.04) | 16.5x | 16.2x |
+| gen100 | 100 | 128799 | sessions-on | 4.25 (4.17-4.35) | 4.28 (4.11-4.34) | 0.43 (0.42-0.47) | 9.9x | 9.9x |
+| gen100 | 100 | 128799 | sessions-off | 4.30 (4.24-4.54) | 4.31 (4.21-4.36) | 0.33 (0.32-0.34) | 13.2x | 13.2x |
+| gen500 | 500 | 647156 | sessions-on | 21.41 (21.38-21.87) | 20.85 (20.65-20.94) | 2.18 (2.17-2.26) | 9.8x | 9.6x |
+| gen500 | 500 | 647156 | sessions-off | 21.36 (21.32-21.68) | 20.60 (19.96-20.71) | 1.63 (1.63-1.66) | 13.1x | 12.6x |
+| loop20 | 24 | 1171 | sessions-on | 0.20 (0.19-0.25) | 0.21 (0.20-0.22) | 0.01 (0.01-0.01) | 20.3x | 21.2x |
+| loop20 | 24 | 1171 | sessions-off | 0.18 (0.17-0.18) | 0.17 (0.17-0.18) | 0.01 (0.01-0.01) | 20.6x | 20.2x |
+| loop300 | 311 | 12542 | sessions-on | 0.94 (0.92-0.97) | 0.92 (0.89-0.94) | 0.10 (0.10-0.10) | 9.8x | 9.6x |
+| loop300 | 311 | 12542 | sessions-off | 0.68 (0.67-0.69) | 0.67 (0.66-0.68) | 0.08 (0.08-0.08) | 8.4x | 8.2x |
+| bigflows | 107 | 152957 | sessions-on | 7.11 (7.01-7.29) | 6.09 (5.96-6.24) | 0.60 (0.58-0.63) | 11.9x | 10.2x |
+| bigflows | 107 | 152957 | sessions-off | 5.50 (5.40-5.61) | 5.36 (5.23-5.41) | 0.40 (0.40-0.42) | 13.7x | 13.4x |
+
+Peak RSS, MiB (median; includes ~10 MiB of the measuring helper) and output identity.
+
+| capture | mode | tshark | tshark trimmed | oxishark | memory ratio | sha256 equal (oxishark) | sha256 equal (trimmed) |
+|---|---|---:|---:|---:|---:|---|---|
+| gen10 | sessions-on | 160 | 160 | 12.5 | 13x | yes | yes |
+| gen10 | sessions-off | 146 | 146 | 12.5 | 12x | yes | yes |
+| gen100 | sessions-on | 302 | 302 | 12.5 | 24x | yes | yes |
+| gen100 | sessions-off | 166 | 166 | 12.5 | 13x | yes | yes |
+| gen500 | sessions-on | 928 | 928 | 14.1 | 66x | yes | yes |
+| gen500 | sessions-off | 253 | 253 | 12.5 | 20x | yes | yes |
+| loop20 | sessions-on | 173 | 173 | 12.5 | 14x | yes | yes |
+| loop20 | sessions-off | 144 | 144 | 12.5 | 12x | yes | yes |
+| loop300 | sessions-on | 450 | 450 | 12.4 | 36x | yes | yes |
+| loop300 | sessions-off | 146 | 146 | 12.5 | 12x | yes | yes |
+| bigflows | sessions-on | 328 | 320 | 12.5 | 26x | NO | yes |
+| bigflows | sessions-off | 173 | 171 | 12.5 | 14x | yes | yes |
+
+
+
+Differences from tshark (output identity is `NO` only here):
+- bigflows sessions-on: oxishark differs from tshark in 432 cells: http.request.method 2, http.request.uri 2, http.host 2, http.response.code 225, http.content_length 134, tcp.reassembled.length 30, tcp.segment.count 37; frames only in one output: 0
+
+Reading the results:
+
+- Speedup with TCP sessions on, captures of 100 MB and more: **9.8x to 11.9x** (generated 9.8x to 9.9x,
+  loopback 300 MB 9.8x, bigFlows 11.9x). Sessions off: 8.4x to 13.7x. Small captures (10 and 24 MB) show
+  12.6x to 20.6x because tshark's fixed start-up of about 0.15 to 0.35 s weighs more.
+- Memory: oxishark stays at about 12.5 MiB (14 MiB on gen500 with sessions on; ~10 MiB of that is the
+  measuring helper); tshark needs 144 to 928 MiB, the most
+  with sessions on (gen500: 928 MiB). Ratio with sessions on for 100 MB and more: 24x to 66x.
+- Output: byte-identical (sha256 equal) in every cell except `bigflows` with sessions on, where 432 of about
+  2.9 million populated cells differ (HTTP and reassembly fields on real traffic), tracked in
+  [#349](https://github.com/vchernoy/oxishark/issues/349). The speedup of that row is for a slightly
+  different output. `tshark trimmed` always gave the same output as full tshark.
+- Trimming tshark's protocols (`--disable-protocol ALL --enable-protocol ...`) changed its time by at most
+  15% (bigFlows with sessions on: 7.1 s to 6.1 s) and its memory not at all, so the comparison with the full
+  tshark is not unfair to it.
+- Noise: the largest (max-min)/median spread of any cell was 31% (the 24 MB loopback capture, 0.19 to 0.25 s
+  for tshark); for captures of 100 MB and more it was at most 8%. The machine is a shared container, so
+  expect a few percent of variation between runs.
+- Frame counts are those of the capture: the loopback captures have large frames (up to 64 KiB), so
+  `loop300` has only 12,542 frames; its speedup reflects bytes more than packets.
+- The generated captures are synthetic: every conversation is clean, with no loss or reordering, and
+  they repeat the same few request shapes. Real traffic (bigFlows) gives a speedup of the same order.
 
 ## Method
 
@@ -115,8 +230,10 @@ prefix. No packet contents are included in the report.
 ## Caveats on speed
 
 - tshark builds the full dissection tree of all protocols (including what the output does not need); oxishark
-  dissects only Ethernet/ARP/IPv4/IPv6/TCP/UDP/ICMP. Part of the gain is less work, not only efficiency. The
-  advantage will shrink as protocols are added.
+  dissects only the protocols it implements (link layers, ARP, IPv4/IPv6, ICMP, TCP with sessions and
+  reassembly, UDP, DNS, HTTP, tunnels and more; see the README). Part of the gain is less work, not only
+  efficiency, and the advantage will shrink as protocols are added. Restricting tshark to a similar set with
+  `--disable-protocol ALL --enable-protocol ...` changed its time by at most 15% (see Reproduce).
 - Both are single-threaded. The generator's packet pool repeats, which helps the branch predictor and the cache;
   MAWI (real variety) gives a result of the same order.
 
