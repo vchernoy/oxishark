@@ -646,7 +646,17 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   length for a whole capture and 25 plus the interval label's numeric width
   otherwise. A single spare character becomes two.
 - **Interval.** Read like `strtod`, taken as microseconds rounded half up. An interval below 5e-7 (but not 0) or too large is an error
-  (rc 1; rc 10 on 4.2.2). 0, a negative one or NaN: the whole capture is one row. So is an interval of at least the capture's duration.
+  (rc 1; rc 10 on 4.2.2). 0, a negative one or NaN: the whole capture is one row. So is an interval longer than the capture.
+- **Interval equal to duration** (#305). For two frames 19.355676 seconds apart,
+  `-z io,stat,19.355676` shows duration 19.4 and interval 19.3. The first row
+  ends at 19.3. The next row contains the second frame and ends at 19.4 on
+  4.0.17, 4.2.2, 4.2.6 and 4.4.19, or 38.7 on 4.6.10. The latter end label
+  truncates twice the exact interval. A second row appears when the duration
+  rounds up at whole-capture precision (three decimals below ten seconds,
+  one otherwise), with exact ties down for this decision. For example,
+  1.234500 gives one row, 1.234501 gives two. At 9.999999 the rounded duration
+  gains a digit. Older releases leave the same padding after both headings,
+  while 4.6.10 aligns the right borders. See `tools/oracle/io_dot.py`.
 - **An integer interval written with a dot** (#178; `1.0`, `1.`, `2.0e0`, `0.9999999`, `1.0000000`; checked on a 19.355676 s capture with
   `tools/oracle/io_dot.py`, 13 spellings, exact tables). The decimals are counted as the characters after the dot (`2.0e0` has three, `2.00E+0`
   five), at most six, and only for an interval whose value is a whole number of seconds; `0.9999999` is rounded to 1 second and written with

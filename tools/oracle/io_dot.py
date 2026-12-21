@@ -31,12 +31,48 @@ def tshark_table_for(args, data):
     return None
 
 
+def boundary_tables(first, packet, env):
+    """Check the explicit last bucket at whole-capture precision (#305)."""
+    durations = (
+        1,
+        499,
+        500,
+        501,
+        999,
+        1234499,
+        1234500,
+        1234501,
+        1234999,
+        9999999,
+        10000000,
+        10049000,
+        10050000,
+        10051000,
+        19355676,
+        19999999,
+        99555555,
+    )
+    cases = [(us, us) for us in durations]
+    cases.extend((19355676, iv) for iv in (0, 19355675, 19355677))
+    for us, iv in cases:
+        sec, frac = divmod(us, 1000000)
+        data = first + struct.pack("<II", 1 + sec, frac) + packet
+        interval = f"{iv // 1000000}.{iv % 1000000:06}" if iv else "0"
+        args = ["-r", "-", "-n", "-q", "-z", "io,stat," + interval]
+        expected = subprocess.check_output(["tshark", *args], input=data)
+        actual = subprocess.check_output([CLI, *args], input=data, env=env)
+        if actual != expected:
+            raise SystemExit(f"duration {us} us, interval {interval}: {expected!r} vs {actual!r}")
+    print(f"io,stat boundary: {len(cases)} exact tables on {env['OXISHARK_COMPAT']}")
+
+
 def check():
     env = tshark_table.our_env()
     source = (ROOT / "corpus/loopback/dns_loopback.pcap").read_bytes()
     packet = source[32 : 40 + int.from_bytes(source[32:36], "little")]
     first = source[:24] + struct.pack("<II", 1, 0) + packet
     data = first + struct.pack("<II", 20, 355676) + packet  # 19.355676 s long
+    boundary_tables(first, packet, env)
     done = 0
     for spec in SPECS:
         args = ["-r", "-", "-n", "-q", "-z", "io,stat," + spec]
