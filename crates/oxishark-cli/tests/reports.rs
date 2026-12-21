@@ -253,3 +253,23 @@ fn report_help_and_completion_follow_profile() {
         }
     }
 }
+
+#[test]
+fn elastic_mapping_limits_layers_and_uses_the_profile() {
+    for version in ["4.0", "4.2", "4.4", "4.6"] {
+        let text = report(
+            version,
+            &[
+                "-G",
+                "elastic-mapping",
+                "--elastic-mapping-filter",
+                "udp,ospf,udp, frame",
+            ],
+        );
+        assert_eq!(text.matches("udp_udp_srcport").count(), 1);
+        assert!(text.contains(r#""ospf_ospf_area_id": {"type": "ip"}"#));
+        assert!(!text.contains("frame_frame_number"));
+        assert_eq!(text.contains("index_patterns"), version == "4.6");
+        assert_eq!(text.contains("dynamic"), version != "4.6");
+    }
+}

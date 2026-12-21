@@ -1,5 +1,6 @@
 """Compare supported -G rows, and save the missing field names for inspection."""
 
+import json
 import re
 import subprocess
 from collections import defaultdict
@@ -190,7 +191,57 @@ def discovery():
     print(f"Report discovery: {len(ours)} supported reports on {env['OXISHARK_COMPAT']}")
 
 
+def elastic_mapping():
+    env = tshark_table.our_env()
+    report_args = ["-G", "elastic-mapping"]
+    keys = defaultdict(set)
+    for line in report([CLI, "-G", "fields"]):
+        parts = line.decode().split("\t")
+        if parts[0] == "F":
+            proto = parts[4]
+            keys[proto].add(proto + "_" + parts[2].replace(".", "_"))
+
+    # 4.6 can list several objects with the same protocol name. Collect
+    # every property before projecting to the locally declared glossary.
+    def groups(pairs):
+        result = {}
+        for name, value in pairs:
+            if name in result and isinstance(value, dict) and "properties" in value:
+                result[name]["properties"].update(value["properties"])
+            else:
+                result[name] = value
+        return result
+
+    flag = "--elastic-mapping-filter"
+    for protocols in (None, "udp,ospf", "UDP,missing", "dns, dns,udp,udp"):
+        selection = ",".join(keys) if protocols is None else protocols
+        raw = subprocess.check_output(["tshark", *report_args, flag, selection])
+        expected = json.loads(raw, object_pairs_hook=groups)
+        layers = expected["mappings"]["properties"]["layers"]["properties"]
+        for protocol, layer in list(layers.items()):
+            props = layer["properties"]
+            layer["properties"] = {k: v for k, v in props.items() if k in keys[protocol]}
+            if not layer["properties"]:
+                del layers[protocol]
+        opts = [] if protocols is None else [f"{flag}={selection}"]
+        got = subprocess.check_output([CLI, *report_args, *opts], env=env)
+        if json.loads(got) != expected:
+            raise SystemExit(f"Elastic mapping differs on {env['OXISHARK_COMPAT']}: {protocols}")
+        if protocols:
+            before = [flag, selection, *report_args]
+            results = [
+                subprocess.run([exe, *before], env=env, capture_output=True, check=False)
+                for exe in ("tshark", CLI)
+            ]
+            if results[0].returncode != results[1].returncode or (
+                not results[0].returncode and results[1].stdout != got
+            ):
+                raise SystemExit("Elastic mapping option order differs")
+    print(f"Elastic mapping: glossary and three filters on {env['OXISHARK_COMPAT']}")
+
+
 def check():
+    elastic_mapping()
     field_count()
     column_formats()
     discovery()

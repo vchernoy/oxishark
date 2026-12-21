@@ -295,6 +295,14 @@ Shell completion uses the same profile-specific list. Use a space after
 as `-Gftypes`. Bare `-G` prints the field glossary through 4.4 and
 returns an argument error with help on 4.6.
 
+Use `-G elastic-mapping` to inspect Elasticsearch types for fields in the
+local glossary. Limit it with `--elastic-mapping-filter dns,udp` after
+the report name. This reference describes nested protocol layers, such
+as `layers.udp.udp_udp_srcport`. Selected-field EK output uses flat
+keys such as `layers.udp_srcport` and needs its own mapping.
+The report reproduces TShark spellings, including `unsigned long` on
+4.6. Check supported types before applying it to an Elasticsearch index.
+
 Use `-G column-formats` to look up TShark column format codes. The
 4.6 profile also shows the corresponding column filter names when
 available. This is a reference table only. OxiShark does not load GUI
