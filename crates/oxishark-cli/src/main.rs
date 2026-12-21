@@ -342,6 +342,12 @@ fn uses_interface(f: &oxishark_filter::Filter) -> bool {
         .any(|name| f.references_field(name))
 }
 
+/// Record fields needed before the display filter accepts a frame.
+struct FilterMetadata {
+    interface: bool,
+    packet: bool,
+}
+
 /// How each frame is dissected: in full for the output (with the conversation table when the
 /// filter or the output can depend on it), or lazily for `-Y` (issue #35, see `filter::Lazy`).
 struct Dissection<'f> {
@@ -350,7 +356,7 @@ struct Dissection<'f> {
     use_flows: bool,
     taps: bool,
     ssdp: Option<oxishark_core::hierarchy::SsdpConversations>,
-    metadata: bool,
+    metadata: FilterMetadata,
 }
 
 impl<'f> Dissection<'f> {
@@ -375,13 +381,22 @@ impl<'f> Dissection<'f> {
                 .as_ref()
                 .is_some_and(oxishark_core::dissect::UdpPorts::has_ssdp);
         let taps = !tables.is_empty() || track_ssdp || o.capture_dns;
-        let metadata = filter.is_some_and(uses_interface)
+        let interface = filter.is_some_and(uses_interface)
             || tables
                 .iter()
                 .flat_map(|(_, filters)| filters.iter().flatten())
                 .any(uses_interface);
+        let packet = filter.is_some_and(|f| {
+            args::PACKET_COLUMNS
+                .iter()
+                .any(|name| f.references_field(name))
+        });
         let lazy_filter = filter.filter(|f| {
-            !o.write_names && filter::Lazy::applies(o, taps) && !metadata && !time_fields::needed(f)
+            !o.write_names
+                && filter::Lazy::applies(o, taps)
+                && !interface
+                && !packet
+                && !time_fields::needed(f)
         });
         let use_flows = if lazy_filter.is_some() {
             output_flows
@@ -408,7 +423,7 @@ impl<'f> Dissection<'f> {
             use_flows,
             taps,
             ssdp: track_ssdp.then(oxishark_core::hierarchy::SsdpConversations::default),
-            metadata,
+            metadata: FilterMetadata { interface, packet },
         }
     }
 
@@ -814,7 +829,7 @@ fn stream(
                     eprintln!("oxishark: too many SSDP conversations");
                     return ExitCode::from(2);
                 }
-                if record_fields || dissection.metadata {
+                if record_fields || dissection.metadata.interface {
                     info.add_fields(&mut dissected);
                 }
                 if !feed(
@@ -830,6 +845,9 @@ fn stream(
                 }
                 if let Some(clock) = times.as_ref().filter(|_| filter_times) {
                     clock.add_fields(&mut dissected);
+                }
+                if dissection.metadata.packet {
+                    info.add_packet_fields(&mut dissected);
                 }
                 if (format.is_some() || capture.is_some())
                     && (dissection.lazy.is_some()
@@ -853,7 +871,7 @@ fn stream(
                         dissected.append_ip_labels();
                         output::add_protocols(&fr, info, &mut dissected, compat, &protocols);
                     }
-                    if packet_columns {
+                    if packet_columns && !dissection.metadata.packet {
                         info.add_packet_fields(&mut dissected);
                     }
                     if comments && !output::add_comments(&mut dissected, info.comments, split_lines)

@@ -56,7 +56,7 @@ impl Filter {
     ///
     /// Returns the first syntax or type error as in [`Self::parse`].
     pub fn parse_as(src: &str, compat: oxishark_core::Compat) -> Result<Self, FilterError> {
-        parser::parse_as(src, compat, false).map(Self::compile)
+        parser::parse_as(src, compat, registry::CaptureFields::None).map(Self::compile)
     }
 
     /// Parses a filter with [`registry::CAPTURE_TIMES`] enabled. The caller must
@@ -67,7 +67,20 @@ impl Filter {
     ///
     /// Returns the first syntax or type error as in [`Self::parse`].
     pub fn parse_with_times(src: &str, compat: oxishark_core::Compat) -> Result<Self, FilterError> {
-        parser::parse_as(src, compat, true).map(Self::compile)
+        parser::parse_as(src, compat, registry::CaptureFields::Times).map(Self::compile)
+    }
+
+    /// Like [`Self::parse_with_times`], also accepting pcapng packet options.
+    /// Call [`oxishark_core::capture::RecordInfo::add_packet_fields`] before evaluation.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first syntax or type error as in [`Self::parse`].
+    pub fn parse_with_record(
+        src: &str,
+        compat: oxishark_core::Compat,
+    ) -> Result<Self, FilterError> {
+        parser::parse_as(src, compat, registry::CaptureFields::Record).map(Self::compile)
     }
 
     fn compile(expr: Expr) -> Self {

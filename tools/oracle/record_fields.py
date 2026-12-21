@@ -40,6 +40,23 @@ def flag_columns():
         for mode in ("fields", "json", "ek"):
             yield data, ["-T", mode, *names]
         yield data, ["-Tfields", "-Y", "frame.number > 2", *names]
+        for expr in (
+            "frame.packet_flags",
+            "not frame.packet_flags",
+            "frame.packet_flags == 0",
+            "frame.packet_flags == 0xffffffff",
+            "frame.packet_flags_direction == 1",
+            "frame.packet_flags_reception_type > 3",
+            "frame.packet_flags_fcs_length == 15",
+            "frame.packet_flags_reserved == 127",
+            "frame.packet_flags_crc_error",
+            "frame.packet_flags_crc_error == 0",
+            "frame.packet_flags_direction == frame.packet_flags_reception_type",
+            "frame.number > 3 and frame.packet_flags_direction == 2",
+        ):
+            yield data, ["-Tfields", "-Y", expr, "-eframe.number"]
+        for field in names[5:]:
+            yield data, ["-Tfields", "-Y", field[2:] + " == 1", "-eframe.number", field]
 
 
 def packet_columns():
@@ -70,6 +87,14 @@ def packet_columns():
         for mode in ("fields", "json", "ek"):
             yield data, ["-T", mode, *names]
         yield data, ["-Tfields", "-Y", "frame.number > 1", *names]
+        for expr in (
+            "frame.interface_queue == 0",
+            "not frame.packet_id",
+            "frame.packet_id > 4294967295",
+            "frame.drop_count == 2",
+            "frame.drop_count == frame.packet_id",
+        ):
+            yield data, ["-Tfields", "-Y", expr, "-eframe.number", *names]
 
 
 def description_cases():

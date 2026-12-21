@@ -113,8 +113,12 @@ recorded and leaves missing values blank. In older Packet Blocks the
 drop count comes from the header if no option supplies it.
 Use `-e frame.packet_flags -e frame.packet_flags_direction` for the raw
 flags and direction. Additional `frame.packet_flags_*` columns cover
-reception type, FCS length, reserved bits and eight link errors. These
-packet option columns are available for selection only.
+reception type, FCS length, reserved bits and eight link errors. Use these
+columns in CLI display filters too. For example,
+`-Y 'frame.packet_flags_direction == 1'` selects inbound packets.
+`-Y 'frame.packet_flags_crc_error == 1'` tests the error bit. A bare
+field name tests presence, including recorded zero values. These
+options are unavailable in statistics filters and the browser.
 
 Use `-T fields -e frame.comment` or `-T json -e frame.comment`
 to read UTF-8 comments in pcapng Enhanced Packet Blocks and Packet
@@ -429,7 +433,7 @@ or after `-z` for statistics such as `io,phs`, `plen,tree` and `io,stat,1`.
 Type `-z follow,udp,` and press Tab to choose a format. The suggested stream
 number is 0. Replace it with the stream you want to follow. Inside a quoted
 `-Y` filter, completion uses `--list-fields --cli [prefix]`, including the three
-CLI time fields. Without `--cli`, `--list-fields` lists the browser vocabulary.
+CLI time fields and the numeric pcapng packet options. Without `--cli`, `--list-fields` lists the browser vocabulary.
 For `-e`, it uses output columns (`--list-output-fields [prefix]`).
 Protocol selectors `frame`, `null`, `ppp`, `sll`, `eth`, `udp`, `tcp`, `http`, `ip`, `ipv6`,
 `icmp`, `icmpv6`, `ah`, `esp`, `arp`, `dns`, `mdns`, `llmnr`, `ntp`, `ssdp`, `radiotap` and
