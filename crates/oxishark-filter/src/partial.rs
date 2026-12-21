@@ -78,6 +78,69 @@ pub fn field_names(e: &Expr) -> Vec<&'static str> {
     out
 }
 
+/// What dissecting a frame must produce for an expression to be decided on it (issue #35, lazy
+/// dissection): see [`needs`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Needs {
+    /// Dissector field names the tests read, sorted without repeats (protocol tests add the
+    /// names their answer depends on beyond [`Needs::protocols`]).
+    pub fields: Vec<&'static str>,
+    /// Protocols tested by bare name: the frame must keep every field of each (`tcp` is true
+    /// when the frame has a `tcp.*` field).
+    pub protocols: Vec<&'static str>,
+    /// Whether an answer can depend on the conversation table: it adds `tcp.stream`,
+    /// `tcp.analysis.*` and the like, and takes `http.*` / `dns.*` away from segments that
+    /// are retransmissions or parts of a reassembled message.
+    pub flows: bool,
+}
+
+fn collect_needs(e: &Expr, out: &mut Needs) {
+    match e {
+        Expr::Always => {}
+        Expr::Not(x) => collect_needs(x, out),
+        Expr::And(a, b) | Expr::Or(a, b) | Expr::Xor(a, b) => {
+            collect_needs(a, out);
+            collect_needs(b, out);
+        }
+        Expr::Proto(p) => match *p {
+            "frame" => {}
+            // Counts `ip.version` against `ipv6.version`.
+            "ip" => out.fields.extend(["ip.version", "ipv6.version"]),
+            // The port tells which of the three protocols the `dns.*` fields are.
+            "dns" | "mdns" | "llmnr" => {
+                out.protocols.push("dns");
+                out.fields.extend(["udp.srcport", "udp.dstport"]);
+                out.flows = true;
+            }
+            "ssdp" | "http" => {
+                out.protocols.push("http");
+                out.fields.extend(["udp.srcport", "udp.dstport"]);
+                out.flows = true;
+            }
+            other => out.protocols.push(other),
+        },
+        Expr::Test(t) => {
+            for d in test_defs(t).into_iter().flatten() {
+                d.each_dependency(|n| out.fields.push(n));
+            }
+        }
+    }
+}
+
+/// The fields and protocols a frame must be dissected with for `e` to give the answer it gives
+/// on the whole frame.
+#[must_use]
+pub fn needs(e: &Expr) -> Needs {
+    let mut n = Needs::default();
+    collect_needs(e, &mut n);
+    n.fields.sort_unstable();
+    n.fields.dedup();
+    n.protocols.sort_unstable();
+    n.protocols.dedup();
+    n.flows |= n.fields.iter().any(|f| oxishark_core::depends_on_flows(f));
+    n
+}
+
 /// Three-valued evaluation of `e`; `fr.fields` must hold the fields the view covers (and may hold
 /// others, which are ignored by the decision only if the view does not cover them).
 #[must_use]
