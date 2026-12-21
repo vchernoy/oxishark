@@ -185,8 +185,10 @@ fn protocol_bits(fields: &Fields) -> u32 {
             "ssdp" => "http",
             other => other,
         };
-        let any =
-            fields.fieldless_protocol(gate) || bit(gate).is_some_and(|g| seen & (1 << g) != 0);
+        // A recognized SSDP header can leave only a layer in the chain.
+        let any = fields.fieldless_protocol(gate)
+            || bit(gate).is_some_and(|g| seen & (1 << g) != 0)
+            || (*p == "ssdp" && fields.chain().contains(&"ssdp"));
         let on = any
             && match *p {
                 "ip" | "dns" | "mdns" | "llmnr" | "http" | "ssdp" => protocol_present(p, fields),

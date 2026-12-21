@@ -1284,6 +1284,34 @@ mod tests {
     }
 
     #[test]
+    fn ssdp_without_http_fields_survives_indexing() {
+        let mut data = capture();
+        // A header line selects SSDP without supplying any exported http.* fields.
+        for body in [b"X: y\r\n\r\n", b"12345678"] {
+            data.extend([0; 8]);
+            data.extend(50u32.to_le_bytes());
+            data.extend(50u32.to_le_bytes());
+            data.extend([0; 12]);
+            data.extend([8, 0, 0x45, 0, 0, 36, 0, 0, 0, 0, 64, 17]);
+            data.extend([0; 10]);
+            data.extend([0xee, 0x48, 7, 0x6c, 0, 16, 0, 0]);
+            data.extend(body);
+        }
+        let mut session = Session::from_bytes(&data).unwrap();
+        for indexed in [false, true] {
+            session.set_summary(indexed);
+            for (expr, hits) in [
+                ("ssdp", vec![2]),
+                ("http", vec![]),
+                ("udp.port == 1900 && !ssdp", vec![3]),
+            ] {
+                assert_eq!(session.apply_filter(expr), r#"{"ok":true}"#);
+                assert_eq!(session.scan_range(0, 4), hits, "{expr}, summary={indexed}");
+            }
+        }
+    }
+
+    #[test]
     fn esp_presence_without_fields_survives_indexing() {
         let mut data = capture();
         for length in [34u32, 38, 42] {
