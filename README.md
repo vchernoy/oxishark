@@ -38,7 +38,7 @@ A network traffic analyzer in Rust, every field of which is checked against tsha
 
 **Status: stage 0 and the start of stage 1 (TCP conversations, HTTP reassembly).** Reads `pcap`, `pcapng` and Ethernet `snoop` version 2 (RFC 1761), plain or gzip/LZ4/zstd compressed in the CLI (recognised by content, streamed), dissects raw IP, Linux cooked (SLL and SLL2), BSD null and loopback, PPP, radiotap with basic 802.11 headers and unprotected SNAP data, Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
 (with extension headers), IPv4/IPv6 tunnels (IP in IP, GRE version 0, and the inner Ethernet header of GRE 0x6558 and VXLAN), ICMP, ICMPv6, the Authentication Header and the fixed ESP header, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options, stream numbers, relative seq/ack, tshark's sequence analysis: `tcp.stream`, `tcp.analysis.*`, and reassembly of HTTP messages over several segments), UDP, DNS
-(UDP/TCP: header, questions, A addresses; a TCP message may span segments), NTP (flags, version, mode and stratum), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`, also when a message spans TCP segments). The CLI depends only on the compression libraries (flate2, lz4_flex and libzstd) and, on Unix, `signal-hook` and `rustix` (stopping a pipe capture); the browser build depends on libzstd and `wasm-bindgen`. No `unsafe` in the CLI and the libraries. Not supported yet: `tcp.reassembled_in`, IP fragment reassembly (outside the UDP statistics), TLS and HTTP/2,
+(UDP/TCP: header, questions, A addresses; a TCP message may span segments), NTP (flags, version, mode, stratum, poll and precision), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`, also when a message spans TCP segments). The CLI depends only on the compression libraries (flate2, lz4_flex and libzstd) and, on Unix, `signal-hook` and `rustix` (stopping a pipe capture); the browser build depends on libzstd and `wasm-bindgen`. No `unsafe` in the CLI and the libraries. Not supported yet: `tcp.reassembled_in`, IP fragment reassembly (outside the UDP statistics), TLS and HTTP/2,
 802.11 aggregation and encrypted payloads. Supported link types are 0, 1, 9, 12, 14, 101, 108, 113, 127, 228, 229 and 276.
 
 ## The idea
@@ -199,7 +199,9 @@ For the first byte of NTP on port 123 (UDP or an individual TCP segment), use `-
 -e ntp.flags -e ntp.flags.li -e ntp.flags.vn -e ntp.flags.mode`.
 Use `-Y 'ntp.stratum == 1' -T fields -e frame.number -e ntp.stratum`
 for primary references. Modes 0–5 report stratum from the second byte.
-Private mode (7) omits the leap indicator. A match does not validate
+In the same modes, `-Y 'ntp.precision < 0' -T fields -e ntp.ppoll -e ntp.precision`
+prints signed base-two exponents in seconds, following TShark 4.2 and newer.
+TShark 4.0 printed unsigned values (#398). Private mode (7) omits the leap indicator. A match does not validate
 the rest of the message.
 
 For the two public ESP fields directly over IPv4 or IPv6, use

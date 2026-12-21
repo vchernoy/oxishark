@@ -1,4 +1,4 @@
-"""Compare the NTP flags and stratum, including control and private modes."""
+"""Compare the NTP flags, stratum and exponents, including control and private modes."""
 
 import struct
 import subprocess
@@ -51,6 +51,9 @@ def hierarchy(env):
 
 
 def check():
+    env = tshark_table.our_env()
+    # 4.0 prints the octets as unsigned (#398). Cover the common range there.
+    signed = not env["OXISHARK_COMPAT"].startswith("4.0.")
     data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
     for v6 in (False, True):
         for flags in range(256):
@@ -59,9 +62,13 @@ def check():
             data.extend(packet(v6, 123, 42000, payload))
         for value in range(256):
             data.extend(packet(v6, 123, 42000, bytes([36, value]) + bytes(46)))
+        maximum = 255 if signed else 127
+        for value in range(maximum + 1):
+            payload = bytes([36, 1, value, maximum - value]) + bytes(44)
+            data.extend(packet(v6, 123, 42000, payload))
         for mode in range(8):
-            payload = bytes([32 + mode]) + bytes(47)
-            for cut in (0, 1, 2, 47):
+            payload = bytes([32 + mode, 1, 6, maximum]) + bytes(44)
+            for cut in (0, 1, 2, 3, 4, 47):
                 data.extend(packet(v6, 42000, 123, payload, cut))
                 data.extend(packet(v6, 123, 42000, payload[:cut]))
             for ports in ((42000, 42001), (53, 123), (123, 53), (123, 123)):
@@ -81,13 +88,32 @@ def check():
         "ntp.stratum == 0",
         "ntp.stratum >= 2 && ntp.stratum <= 15",
         "ntp.stratum == 255",
+        "ntp.ppoll && !ntp.precision",
+        "ntp.precision == 127",
         "ntp.flags.mode == 7 && !ntp.flags.li",
     ]
-    env = tshark_table.our_env()
+    if signed:
+        filters.extend(
+            [
+                "ntp.ppoll < -127",
+                "ntp.precision < 0",
+                "ntp.ppoll in {-127, -1, 0, 127}",
+                "ntp.precision >= -20 && ntp.precision <= -1",
+                "ntp.ppoll > ntp.precision",
+            ]
+        )
     hierarchy(env)
     for expr in filters:
         args = ["-nr", "-", "-Tfields", "-eframe.number"]
-        for field in ("ntp.flags", "ntp.flags.li", "ntp.flags.vn", "ntp.flags.mode", "ntp.stratum"):
+        for field in (
+            "ntp.flags",
+            "ntp.flags.li",
+            "ntp.flags.vn",
+            "ntp.flags.mode",
+            "ntp.stratum",
+            "ntp.ppoll",
+            "ntp.precision",
+        ):
             args.extend(["-e", field])
         if expr:
             args.extend(["-Y", expr])

@@ -2279,6 +2279,12 @@ fn ntp_header(payload: &[u8], f: &mut Fields) {
             if let Some(&stratum) = payload.get(1) {
                 f.set("ntp.stratum", stratum);
             }
+            // RFC 5905 section 7.3: signed log2 seconds, not durations.
+            for (offset, name) in [(2, "ntp.ppoll"), (3, "ntp.precision")] {
+                if let Some(&octet) = payload.get(offset) {
+                    f.set(name, i8::from_be_bytes([octet]));
+                }
+            }
         }
     }
 }

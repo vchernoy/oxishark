@@ -484,6 +484,16 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("ntp.stratum"),
     },
     FieldDef {
+        name: "ntp.ppoll",
+        ty: FieldType::Int8,
+        source: Source::Direct("ntp.ppoll"),
+    },
+    FieldDef {
+        name: "ntp.precision",
+        ty: FieldType::Int8,
+        source: Source::Direct("ntp.precision"),
+    },
+    FieldDef {
         name: "esp.spi",
         ty: FieldType::Uint(32),
         source: Source::Direct("esp.spi"),
@@ -1122,6 +1132,7 @@ pub fn completions(mut add: impl FnMut(&'static str, &'static str, &'static str)
     }
     for field in fields() {
         let (kind, ops) = match field.ty {
+            FieldType::Int8 => ("integer", "== != < <= > >= in"),
             FieldType::Uint(_) => ("integer", "== != < <= > >= in &"),
             FieldType::Bool => ("boolean", "== !="),
             FieldType::Str => ("string", "== != < <= > >= in contains matches"),

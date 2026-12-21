@@ -9,6 +9,8 @@ use std::str::FromStr;
 pub enum FieldType {
     /// Unsigned integer of this many bits (a literal above the maximum is an error, as in tshark).
     Uint(u32),
+    /// Signed eight-bit integer.
+    Int8,
     /// Single flag bit: `== 1`, `== 0`, `== true`, `== false`, or bare (present).
     Bool,
     /// Absolute time as seconds since the epoch, nanosecond resolution.
@@ -28,6 +30,8 @@ pub enum FieldType {
 pub enum Value {
     /// Integer.
     Uint(u64),
+    /// Signed eight-bit integer.
+    Int8(i8),
     /// Flag.
     Bool(bool),
     /// Nanoseconds since the epoch.
@@ -57,6 +61,7 @@ pub fn values_eq(a: &Value, b: &Value) -> bool {
 pub fn values_cmp(a: &Value, b: &Value) -> Option<Ordering> {
     match (a, b) {
         (Value::Uint(x), Value::Uint(y)) => Some(x.cmp(y)),
+        (Value::Int8(x), Value::Int8(y)) => Some(x.cmp(y)),
         (Value::Time(x), Value::Time(y)) => Some(x.cmp(y)),
         (Value::V4(x, mx), Value::V4(y, my)) => Some((x & mx & my).cmp(&(y & mx & my))),
         (Value::V6(x, mx), Value::V6(y, my)) => Some((x & mx & my).cmp(&(y & mx & my))),
@@ -73,6 +78,8 @@ pub fn values_cmp(a: &Value, b: &Value) -> Option<Ordering> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Val<'a> {
     Uint(u64),
+    /// Signed eight-bit integer.
+    Int8(i8),
     Bool(bool),
     Time(i128),
     V4(u32, u32),
@@ -85,6 +92,7 @@ impl<'a> From<&'a Value> for Val<'a> {
     fn from(v: &'a Value) -> Self {
         match v {
             Value::Uint(x) => Val::Uint(*x),
+            Value::Int8(x) => Val::Int8(*x),
             Value::Bool(x) => Val::Bool(*x),
             Value::Time(x) => Val::Time(*x),
             Value::V4(a, m) => Val::V4(*a, *m),
@@ -108,6 +116,7 @@ pub(crate) fn val_eq(a: &Val<'_>, b: &Val<'_>) -> bool {
 pub(crate) fn val_cmp(a: &Val<'_>, b: &Val<'_>) -> Option<Ordering> {
     match (a, b) {
         (Val::Uint(x), Val::Uint(y)) => Some(x.cmp(y)),
+        (Val::Int8(x), Val::Int8(y)) => Some(x.cmp(y)),
         (Val::Time(x), Val::Time(y)) => Some(x.cmp(y)),
         (Val::V4(x, mx), Val::V4(y, my)) => Some((x & mx & my).cmp(&(y & mx & my))),
         (Val::V6(x, mx), Val::V6(y, my)) => Some((x & mx & my).cmp(&(y & mx & my))),
@@ -230,6 +239,23 @@ fn parse_time(t: &str) -> Option<i128> {
 /// [`LiteralError`] if the text is not a valid literal of that type.
 pub fn parse_literal(ty: FieldType, text: &str, quoted: bool) -> Result<Value, LiteralError> {
     match ty {
+        FieldType::Int8 => {
+            if quoted {
+                return bad("signed integer cannot be converted from a string");
+            }
+            let magnitude = text.strip_prefix('-').unwrap_or(text);
+            let Some(n) = parse_uint_text(magnitude) else {
+                return bad(format!("invalid integer {text}"));
+            };
+            // TShark checks the magnitude before applying unary minus. A field can
+            // contain -128 but a literal can only reach -127 (see tshark-behaviour.md).
+            let Ok(n) = i8::try_from(n) else {
+                return bad(format!(
+                    "\"{magnitude}\" too big for this field, maximum 127"
+                ));
+            };
+            Ok(Value::Int8(if text.starts_with('-') { -n } else { n }))
+        }
         FieldType::Uint(bits) => {
             if quoted {
                 return bad(format!(
@@ -288,6 +314,7 @@ pub fn parse_literal(ty: FieldType, text: &str, quoted: bool) -> Result<Value, L
 #[must_use]
 pub fn parse_field_text(ty: FieldType, text: &str) -> Option<Value> {
     match ty {
+        FieldType::Int8 => text.parse().ok().map(Value::Int8),
         FieldType::Uint(_) => {
             let t = text.strip_prefix("0x").map_or_else(
                 || text.parse::<u64>().ok(),
@@ -311,6 +338,7 @@ pub fn parse_field_text(ty: FieldType, text: &str) -> Option<Value> {
 /// [`parse_field_text`] without allocating: text stays borrowed from the frame.
 pub(crate) fn parse_field_val(ty: FieldType, text: &str) -> Option<Val<'_>> {
     match ty {
+        FieldType::Int8 => text.parse().ok().map(Val::Int8),
         FieldType::Uint(_) => text
             .strip_prefix("0x")
             .map_or_else(
@@ -334,6 +362,17 @@ pub(crate) fn parse_field_val(ty: FieldType, text: &str) -> Option<Val<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signed_byte_literals_and_field_limits() {
+        let ty = FieldType::Int8;
+        assert_eq!(parse_field_text(ty, "-128"), Some(Value::Int8(-128)));
+        assert_eq!(parse_literal(ty, "-127", false), Ok(Value::Int8(-127)));
+        assert_eq!(parse_literal(ty, "127", false), Ok(Value::Int8(127)));
+        for text in ["128", "-128", "-129", "--1", "-"] {
+            assert!(parse_literal(ty, text, false).is_err());
+        }
+    }
 
     #[test]
     fn literals() {

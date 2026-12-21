@@ -1255,8 +1255,12 @@ mod tests {
     #[test]
     fn ntp_flags_in_indexed_and_full_scans() {
         let mut data = capture();
-        for (flags, extra) in [(0x23, None), (0x24, Some(1)), (0xff, Some(1))] {
-            let n = u8::from(extra.is_some());
+        for (flags, extra) in [
+            (0x23, None),
+            (0x24, Some([1, 6, 236])),
+            (0xff, Some([1, 6, 236])),
+        ] {
+            let n = 3 * u8::from(extra.is_some());
             data.extend([0; 8]);
             data.extend(u32::from(43 + n).to_le_bytes());
             data.extend(u32::from(43 + n).to_le_bytes());
@@ -1264,7 +1268,7 @@ mod tests {
             data.extend([8, 0, 0x45, 0, 0, 29 + n, 0, 0, 0, 0, 64, 17]);
             data.extend([0; 10]);
             data.extend([0xa4, 0x10, 0, 123, 0, 9 + n, 0, 0, flags]);
-            data.extend(extra);
+            data.extend(extra.into_iter().flatten());
         }
         let mut session = Session::from_bytes(&data).unwrap();
         for indexed in [true, false] {
@@ -1272,6 +1276,8 @@ mod tests {
             for (expr, hits) in [
                 ("ntp", vec![2, 3, 4]),
                 ("ntp.stratum == 1", vec![3]),
+                ("ntp.ppoll == 6 && ntp.precision == -20", vec![3]),
+                ("ntp.precision < 0", vec![3]),
                 ("ntp && !ntp.stratum", vec![2, 4]),
                 ("ntp.flags == 0x23", vec![2]),
                 ("ntp.flags.vn == 4 && ntp.flags.mode == 4", vec![3]),

@@ -7,7 +7,7 @@
 //! `field & mask`. Literals take the type of the field they are compared with.
 //!
 //! Wireshark syntax that is valid but not implemented here (arithmetic, slices `f[0:2]`,
-//! functions, `not in`, negative numbers, date strings) fails with
+//! functions, `not in`, negative numbers on unsigned fields, date strings) fails with
 //! [`ErrorKind::Unsupported`], never silently.
 
 use crate::ast::{CmpOp, Expr, Operand, SetItem, Test};
