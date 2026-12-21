@@ -127,6 +127,10 @@ pub const COLUMNS: &[&str] = &[
     "http.response.code",
     "http.host",
     "http.content_length",
+    "ah.next_header",
+    "ah.length",
+    "ah.spi",
+    "ah.sequence",
 ];
 
 /// Endpoint selectors available to -e in addition to the fixed TSV schema.

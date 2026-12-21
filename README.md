@@ -80,6 +80,11 @@ Repeated VLAN tags produce duplicate keys by default. Use `--no-duplicate-keys`
 to preserve all tags as arrays in parsers that keep only the last key.
 A layer filter does not redact the payload.
 
+For IPv4 or IPv6 Authentication Header metadata (RFC 4302), use
+`oxishark -r file.pcap -Y ah -T fields -e ah.next_header -e ah.length -e ah.spi -e ah.sequence`.
+The length is the encoded byte value (32-bit words minus two). Parsing stops
+at AH. OxiShark does not verify authentication or decode its payload.
+
 ### Inspect the reference profile
 
 Use `-G values` for the reference value names of supported output fields,
@@ -90,10 +95,13 @@ Use `-G fields` and `-G protocols` for output field metadata and parent
 protocols. See [registry coverage by release and protocol](docs/tshark-behaviour.md#field-and-protocol-reports-54)
 for supported and missing names. Use `-G ftypes` for the TShark type glossary.
 `-G defaultprefs` lists the defaults for the three supported TCP switches.
-For those switches, only case-insensitive `TRUE` enables the option. Leading
+Use `-G currentprefs` to inspect their settings. The 4.6 profile applies
+command-line overrides such as `-G currentprefs -o tcp.analyze_sequence_numbers:FALSE`.
+Earlier profiles require `-G` first and ignore subsequent overrides. Local
+configuration files are not read. For those switches, only case-insensitive `TRUE` enables the option. Leading
 spaces and tabs are skipped. Other values, including `TRUE `, disable it.
 `-G dissector-tables` and `-G decodes` show eight selected reference tables
-and 25 or 26 bindings, depending on the profile. The Decode As column describes
+and 26 or 27 bindings, depending on the profile. The Decode As column describes
 TShark. For `-T fields`, `-T json` and `-T ek` with selected fields, OxiShark
 accepts DNS overrides on either UDP
 endpoint. Use a decimal port, an inclusive range (`60000-61000`) or a
