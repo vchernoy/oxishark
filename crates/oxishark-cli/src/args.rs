@@ -34,6 +34,7 @@ pub(crate) enum Occurrence {
 #[allow(clippy::struct_excessive_bools)] // one bool per command-line switch
 pub(crate) struct Options {
     /// `-r` value; `-` means standard input.
+    pub(crate) hosts: crate::hosts::Hosts,
     pub(crate) input: Option<String>,
     pub(crate) hex: Option<crate::hex::Ascii>,
     pub(crate) hex_time: bool,
@@ -83,6 +84,7 @@ pub(crate) struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            hosts: crate::hosts::Hosts::default(),
             input: None,
             hex: None,
             hex_time: false,
@@ -546,6 +548,8 @@ fn index_offset(text: &str) -> Result<i32, CliError> {
 /// A [`CliError`] with tshark's exit code and (where we know it) its message.
 pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError> {
     let mut opts = Options::default();
+    let mut resolve = false;
+    let mut hosts = Vec::new();
     let mut unique_keys = false;
     let mut layer_filter = None;
     let mut it = args.iter();
@@ -602,27 +606,25 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             if WITH_ARG.contains(c) {
                 let rest = cluster.get(pos + c.len_utf8()..).unwrap_or_default();
                 let arg = if rest.is_empty() {
-                    let Some(next) = it.next() else {
-                        return Err(bad(format!("option requires an argument: {c}")));
-                    };
-                    next.as_str()
+                    it.next()
+                        .ok_or_else(|| bad(format!("option requires an argument: {c}")))?
+                        .as_str()
                 } else {
                     rest
                 };
-                if matches!(c, 'j' | 'J') {
-                    layer_filter = Some(if c == 'j' && arg == "frame" && layer_filter.is_none() {
-                        "frame"
-                    } else {
-                        "other"
-                    });
-                } else {
-                    apply(&mut opts, c, arg, compat)?;
+                match c {
+                    'H' => hosts.push(arg),
+                    'N' if arg == "n" => resolve = true,
+                    'j' if arg == "frame" && layer_filter.is_none() => layer_filter = Some("frame"),
+                    'j' | 'J' => layer_filter = Some("other"),
+                    _ => apply(&mut opts, c, arg, compat)?,
                 }
                 break;
             }
             match c {
                 // Offline capture writes keep their private mode even with -g.
-                'n' | 'g' => {}
+                'g' => {}
+                'n' => resolve = false,
                 'x' => {
                     opts.hex.get_or_insert_default();
                 }
@@ -641,7 +643,30 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
     check_layers(&opts, unique_keys, layer_filter)?;
     check_hex(&mut opts, compat)?;
     check(&opts, compat)?;
+    load_hosts(&mut opts, hosts, resolve, compat)?;
     Ok(Command::Run(Box::new(opts)))
+}
+
+fn load_hosts(
+    opts: &mut Options,
+    hosts: Vec<&str>,
+    resolve: bool,
+    compat: Compat,
+) -> Result<(), CliError> {
+    if resolve && (hosts.is_empty() || opts.fields.is_empty() || !opts.stats.is_empty()) {
+        return Err(unsupported(
+            "-N n requires -H and selected output fields without statistics",
+        ));
+    }
+    for path in hosts {
+        opts.hosts
+            .load(path)
+            .map_err(|_| bad(format!("Can't read host entries from \"{path}\"")))?;
+    }
+    if !resolve || crate::reports::family(compat) == "4.2" {
+        opts.hosts = crate::hosts::Hosts::default();
+    }
+    Ok(())
 }
 
 fn check_hex(opts: &mut Options, compat: Compat) -> Result<(), CliError> {
