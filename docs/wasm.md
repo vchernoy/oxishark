@@ -173,7 +173,8 @@ filter scan or another save is running.
 
 - **Writer**: `oxishark_core::save` is the CLI's writer, moved into the core crate; the browser build and
   `oxishark -w` produce the same bytes. Link type, snapshot length and (for pcapng) timestamp resolution come from the
-  source pcap header. A pcapng source (the CLI's `-w` refuses it) is written with a 262144 snapshot length and
+  source pcap header. Ethernet snoop input uses a 262144 snapshot length and microsecond timestamps.
+  A pcapng source (the CLI's `-w` refuses it) is written with a 262144 snapshot length and
   nanosecond resolution, and a capture reopened from browser storage has lost its pcap header, so it is written
   the same way. A capture mixing link types cannot be saved (an error names the frame).
 - **Wasm API** (`crates/oxishark-wasm/src/session/save.rs`): `write_begin(format, filter)` (the filter text is

@@ -701,6 +701,17 @@ impl ChunkParser {
         }
     }
 
+    /// Single-interface output defaults while the capture is active. Snoop has
+    /// no snapshot length. `TShark` writes 256 KiB and keeps microsecond precision.
+    #[must_use]
+    pub fn output_header(&self) -> Option<(u32, u32, bool)> {
+        if matches!(self.dec.state, State::Snoop) {
+            Some((1, 262_144, false))
+        } else {
+            self.pcap_header()
+        }
+    }
+
     /// Classic pcap link type, snapshot length and nanosecond flag of the file being parsed;
     /// `None` for pcapng or before the global header was read.
     #[must_use]
@@ -808,10 +819,11 @@ impl<R: Read> CaptureReader<R> {
         (network & (1 << 26) != 0).then_some(((network >> 28) * 2) as u8)
     }
 
-    /// True before reading frames from a supported Ethernet snoop capture.
+    /// Link type, snapshot length and nanosecond flag for saving classic
+    /// pcap or Ethernet snoop input. Read before consuming the capture.
     #[must_use]
-    pub fn is_snoop(&self) -> bool {
-        matches!(self.p.dec.state, State::Snoop)
+    pub fn output_header(&self) -> Option<(u32, u32, bool)> {
+        self.p.output_header()
     }
 
     /// Classic pcap link type, snapshot length and nanosecond precision flag. Call before reading frames.

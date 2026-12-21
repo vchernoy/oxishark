@@ -6,7 +6,7 @@
 //! [`Session::write_step`] returns the next piece of the output, until [`Session::write_done`];
 //! [`Session::write_end`] closes the job. The page appends every piece to a temporary file. The
 //! output is produced by the CLI's writer ([`oxishark_core::save`]), so it is byte-identical to
-//! `oxishark -r in -Y filter -w out` for a classic pcap input.
+//! `oxishark -r in -Y filter -w out` for classic pcap and Ethernet snoop input.
 
 use super::{Session, from_js, js_num, plan_of};
 use crate::summary::{Need, resolve};
@@ -36,7 +36,7 @@ pub(super) struct Job {
 }
 
 impl Session {
-    /// The link type a saved capture declares: the classic pcap source's, else the first frame's.
+    /// The link type a saved capture declares: the pcap or snoop source's, else the first frame's.
     fn save_link(&self) -> u32 {
         self.src_header
             .map(|h| h.0)
@@ -301,6 +301,19 @@ mod tests {
             w.packet(&mut out, &all.frames[i]).unwrap();
         }
         out
+    }
+
+    #[test]
+    fn snoop_input_keeps_microseconds_in_pcapng() {
+        let records = expected(Format::Snoop, &[0, 1]);
+        let mut session = Session::from_bytes(&records).unwrap();
+        let mut want = Vec::new();
+        let writer = CaptureWriter::new(Format::Pcapng, false);
+        writer.header(&mut want, 1, DEFAULT_SNAP, &[]).unwrap();
+        for frame in oxishark_core::read_capture(&records).unwrap().frames {
+            writer.packet(&mut want, &frame).unwrap();
+        }
+        assert_eq!(save(&mut session, None, "pcapng", "", 1), want);
     }
 
     #[test]

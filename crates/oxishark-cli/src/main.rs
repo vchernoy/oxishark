@@ -134,11 +134,7 @@ impl Reader {
     }
 
     fn output_header(&self) -> Option<(u32, u32, bool)> {
-        // snoop has no snap length. TShark writes a 256 KiB default
-        // for this link type and carries over microsecond precision.
-        self.inner
-            .pcap_header()
-            .or_else(|| self.inner.is_snoop().then_some((1, 262_144, false)))
+        self.inner.output_header()
     }
 
     /// Why reading stopped early, once `next_frame` has returned `None`.
