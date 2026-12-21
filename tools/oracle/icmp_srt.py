@@ -1,4 +1,4 @@
-"""Compare unfiltered ICMP echo response times using synthetic RFC 792 messages."""
+"""Compare filtered and unfiltered ICMP echo response times using synthetic RFC 792 messages."""
 
 import struct
 import subprocess
@@ -81,14 +81,30 @@ def flip(data, offset):
 
 def check():
     env = tshark_table.our_env()
-    args = ["-nqr", "-", "-zicmp,srt"]
     cases = list(sample())
-    for name, packets in cases:
+    filters = [
+        "",
+        "icmp",
+        "udp",
+        "icmp.type == 8",
+        "icmp.type == 0",
+        "frame.number > 1",
+        "frame.number == 1 or icmp.type == 0",
+        "frame.number == 1 or frame.number == 6",
+    ]
+    cases = [(name, packets, "") for name, packets in cases] + [
+        (name, packets, "," + expr)
+        for name, packets in sample()
+        if name in ("three", "lost", "dup_a")
+        for expr in filters
+    ]
+    for name, packets, suffix in cases:
+        args = ["-nqr", "-", "-zicmp,srt" + suffix]
         data = HEADER + b"".join(packets)
         want = subprocess.check_output(["tshark", *args], input=data, env=env)
         got = subprocess.check_output([CLI, *args], input=data, env=env)
         if got != want:
-            raise SystemExit(f"ICMP SRT {name}: expected {want!r}, got {got!r}")
+            raise SystemExit(f"ICMP SRT {name}{suffix}: expected {want!r}, got {got!r}")
     print(f"ICMP SRT: {len(cases)} exact tables on {env['OXISHARK_COMPAT']}")
 
 

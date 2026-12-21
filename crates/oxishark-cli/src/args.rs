@@ -169,7 +169,7 @@ fn unsupported(message: impl Into<String>) -> CliError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StatArg {
     /// Unfiltered ICMP echo statistics.
-    Icmp,
+    Icmp(Option<String>),
     /// `plen,tree`.
     Lengths(String),
     /// `ptype,tree`.
@@ -449,8 +449,9 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
                     return Ok(());
                 }
             }
-            if arg == "icmp,srt" {
-                opts.stats.push(StatArg::Icmp);
+            if name == "icmp" && kind == "srt" {
+                let filter = arg.strip_prefix("icmp,srt,").map(str::to_string);
+                opts.stats.push(StatArg::Icmp(filter));
                 return Ok(());
             }
             if arg == "io,phs" || arg.starts_with("io,phs,") {

@@ -526,7 +526,12 @@ for IPv4 counts, rates and bursts by transport type. The unfiltered report
 recognizes TCP, UDP and NONE. Use the same fragment setting in TShark.
 Other port types such as SCTP are outside this subset.
 Use `-n -q -z icmp,srt` to measure ICMPv4 echo response times and packet loss.
-This table supports unfiltered, unfragmented echoes. It retains up to
+For unfragmented echoes, append a display filter to the statistic, for
+example `-z 'icmp,srt,frame.number <= 100'`. Choose a filter that includes
+both directions. Matching uses all packets, but requests and replies are
+counted independently. If replies outnumber requests, TShark's unsigned
+loss count can wrap to a very large value. With no selected requests
+the whole table shows zeros. OxiShark retains up to
 `OXISHARK_MAX_FLOWS` outstanding keys and one million matched timings for the
 exact median. Exceeding either limit stops the command with status 2.
 
