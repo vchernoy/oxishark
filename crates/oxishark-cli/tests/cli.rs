@@ -655,3 +655,43 @@ fn endpoint_pairs_and_occurrences() {
     last.push("-Eoccurrence=l");
     assert_eq!(run(&last, bytes).1, "aa:bb:cc:00:00:01\t10.0.0.1\t53\n");
 }
+
+#[test]
+fn offline_hosts_only_change_selected_host_fields() {
+    let pcap = sample_pcap();
+    let base = [
+        "-r",
+        "-",
+        "-c1",
+        "-Tfields",
+        "-eip.host",
+        "-eip.src_host",
+        "-eip.src",
+    ];
+    let hosts = [
+        "-H",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hosts.txt"),
+    ];
+    let args = [base.as_slice(), &hosts, &["-N", "n"]].concat();
+    let numeric = "10.0.0.1,10.0.0.2\t10.0.0.1\t10.0.0.1\n";
+    for version in ["4.0", "4.4", "4.6"] {
+        let (code, out, err) = run_as(version, &args, &pcap);
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(out, "source.test,10.0.0.2\tsource.test\t10.0.0.1\n");
+    }
+    assert_eq!(run_as("4.2", &args, &pcap).1, numeric);
+    assert_eq!(
+        run_as("4.6", &[args.as_slice(), &["-n"]].concat(), &pcap).1,
+        numeric
+    );
+    assert_eq!(
+        run_as("4.6", &[base.as_slice(), &hosts].concat(), &pcap).1,
+        numeric
+    );
+    for bad in [["-N", "N"], ["-N", "n"], ["-H", "tests/missing-hosts"]] {
+        assert_ne!(
+            run_as("4.6", &[base.as_slice(), &bad].concat(), &pcap).0,
+            Some(0)
+        );
+    }
+}

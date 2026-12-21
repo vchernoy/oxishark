@@ -8,6 +8,8 @@ end
 complete -c oxishark -n 'test (count (commandline -opc)) -eq 1' -f -a 'table summary'
 complete -c oxishark -n 'test (count (commandline -opc)) -eq 2; and contains -- (commandline -opc)[2] summary table' -F
 complete -c oxishark -s r -r -F
+complete -c oxishark -s H -r -F
+complete -c oxishark -s N -x -a n
 complete -c oxishark -s Y -x -a '(__oxishark_filter)'
 complete -c oxishark -s e -x -a '(oxishark --list-output-fields)'
 complete -c oxishark -s g
