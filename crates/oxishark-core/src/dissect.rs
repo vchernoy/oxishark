@@ -1578,21 +1578,17 @@ fn quote_needed_v6(quote: &[u8], reported: usize, compat: Compat) -> Option<usiz
             _ => reported,
         });
     }
-    // The UDP payload probe is observable only after at least one data
-    // byte. Limit this rule to the 8-byte payload layout swept in #176.
-    if reported == 56
-        && quote.get(6) == Some(&17)
-        && be16(quote, 4) == Some(16)
-        && be16(quote, 44) == Some(16)
-    {
-        if let Some(&start) = quote.get(48) {
-            let payload = match (compat, start) {
-                (Compat::V42, _) => 4,
-                (_, 0x24..=0x27 | 0x34..=0x37) => 7,
-                (_, 0x20..=0x3f) => 8,
-                _ => 4,
-            };
-            return Some(48 + payload);
+    // The UDP payload probe is observable only after at least one data byte. Swept for payloads of
+    // 4 to 31 bytes (a zero tail after the first byte); a longer one is outside what was observed.
+    if let Some(payload) = reported.checked_sub(48).filter(|p| (4..32).contains(p)) {
+        let length = u16::try_from(8 + payload).ok();
+        if quote.get(6) == Some(&17) && be16(quote, 4) == length && be16(quote, 44) == length {
+            if let Some(&start) = quote.get(48) {
+                let tail = quote.get(49..).unwrap_or_default();
+                let third = tail.get(1).copied().unwrap_or(0);
+                let rest_zero = tail.iter().enumerate().all(|(i, &b)| i == 1 || b == 0);
+                return Some(48 + udp_payload_needed(compat, payload, start, (rest_zero, third)));
+            }
         }
     }
     let mut at = 40;
@@ -1606,6 +1602,49 @@ fn quote_needed_v6(quote: &[u8], reported: usize, compat: Compat) -> Option<usiz
         at += 8;
     }
     Some(at + transport_min(next))
+}
+
+/// How many bytes of a UDP payload of `n` bytes (4 to 31) a quote must hold for tshark to count the
+/// frame. Observed on 4.2.2, 4.4.19 and 4.6.10; only the first byte, the third byte and whether the
+/// other bytes are zero were varied. Unless bits 3 to 6 of the third byte are set, a payload of up to 12
+/// bytes needs 4 and a longer one 10 (4.2.2, and 4.4/4.6 for a first byte outside 0x20-0x3f). The
+/// newer releases look at a first byte of 0x20 to 0x3f, in groups of four values.
+fn udp_payload_needed(
+    compat: Compat,
+    n: usize,
+    start: u8,
+    (rest_zero, third): (bool, u8),
+) -> usize {
+    let plain = if third & 0x78 != 0 || n <= 12 { 4 } else { 10 };
+    if compat == Compat::V42 || !(0x20..=0x3f).contains(&start) {
+        return plain;
+    }
+    if !rest_zero {
+        return match start & 0x0c {
+            0x04 => 4,
+            0x0c => n.min(5),
+            _ => n.min(13),
+        };
+    }
+    match start & 0x0c {
+        0x04 if third != 0 => 4,
+        0x04 => match n {
+            4 | 5 => n,
+            6 => 5,
+            7 | 8 => 7,
+            9..=14 => 9,
+            15 | 16 => 15,
+            _ => 16,
+        },
+        0x0c => match n {
+            4..=6 => n,
+            7 => 6,
+            8 | 9 => 8,
+            10..=15 => 10,
+            _ => 16,
+        },
+        _ => n.min(16),
+    }
 }
 
 /// The bytes of a header tshark must see to dissect the protocol without an exception;
@@ -2190,5 +2229,19 @@ mod reuse_tests {
             dissect_into(&frame, Compat::V46, &mut fields, enabled);
             assert_eq!(fields.5.eth.len(), usize::from(enabled));
         }
+    }
+}
+
+#[cfg(test)]
+mod quoted_udp_payload_tests {
+    use super::{Compat, udp_payload_needed};
+
+    #[test]
+    fn a_twelve_byte_payload_starting_with_a_space() {
+        // #204: a quote of 0x20 and eleven zeros is counted only when whole on 4.4 and 4.6.
+        assert_eq!(udp_payload_needed(Compat::V44, 12, 0x20, (true, 0)), 12);
+        assert_eq!(udp_payload_needed(Compat::V42, 12, 0x20, (true, 0)), 4);
+        assert_eq!(udp_payload_needed(Compat::V44, 13, 0x40, (true, 0)), 10);
+        assert_eq!(udp_payload_needed(Compat::V44, 13, 0x40, (true, 8)), 4);
     }
 }
