@@ -281,6 +281,35 @@ fn short_marker(out: &mut Vec<u8>, legacy: bool) {
     raw_value(out, &[], 0, legacy, "        ");
 }
 
+// RFC 9260 common header alone or one four-byte SHUTDOWN ACK,
+// COOKIE ACK or SHUTDOWN COMPLETE. Other chunks can add layers.
+fn sctp(out: &mut Vec<u8>, bytes: &[u8], start: usize, missing: usize, legacy: bool) -> Option<()> {
+    match bytes.len().checked_add(missing)? {
+        12 => {}
+        16 => {
+            let suffix = bytes.get(12..).unwrap_or_default();
+            if ![8, 11, 14]
+                .iter()
+                .any(|kind| [*kind, 0, 0, 4].starts_with(suffix))
+            {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    out.push(b',');
+    if bytes.len() >= 12 {
+        span(out, "sctp", bytes, start, legacy);
+        if missing != 0 {
+            out.push(b',');
+        }
+    }
+    if missing != 0 {
+        short_marker(out, legacy);
+    }
+    Some(())
+}
+
 fn udp_cut(
     out: &mut Vec<u8>,
     fr: &Frame<'_>,
@@ -386,6 +415,7 @@ pub(crate) fn layers(
     match protocol {
         "1" if kind == 0x0800 => echo(out, fr, ip_start, offset, false, legacy),
         "58" if kind == 0x86dd => echo(out, fr, ip_start, offset, true, legacy),
+        "132" => sctp(out, data.get(offset..)?, offset, missing, legacy),
         "17" if missing != 0 => udp_cut(out, fr, f, offset, family),
         _ if missing != 0 => None,
         "17" if size == 8 && length("udp.length")? == size => layer("udp", 8),
