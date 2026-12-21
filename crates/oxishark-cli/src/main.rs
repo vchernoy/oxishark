@@ -435,7 +435,11 @@ impl<'f> Dissection<'f> {
         } else {
             filter.is_some() || needs_flows(o)
         };
-        let plan = if track_ssdp || o.capture_dns || o.write_names {
+        let plan = if track_ssdp
+            || o.capture_dns
+            || o.write_names
+            || (filter.is_some() && lazy_filter.is_none())
+        {
             oxishark_core::dissect::FieldPlan::default()
         } else {
             field_plan(format, use_flows, selectors)
