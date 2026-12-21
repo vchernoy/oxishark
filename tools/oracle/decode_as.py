@@ -87,7 +87,7 @@ def check():
             ("ntp.flags.mode == 6", "ek"),
         ):
             compare(data, env, columns, ports, expr, fmt)
-    count = len(cases) + 4 * (len(bindings) + len(mdns)) + vxlan(env)
+    count = len(cases) + 4 * (len(bindings) + len(mdns)) + vxlan(env) + switches(env)
     print(f"UDP Decode As: {count} exact cases on {env['OXISHARK_COMPAT']}")
 
 
@@ -117,8 +117,51 @@ def vxlan(env):
     return len(rules) * 4
 
 
-def compare(data, env, columns, ports, expr, fmt):
-    args = ["-n", "-r", "-", "-T", fmt]
+def switches(env):
+    data = bytearray(capture()[:24])
+    payload = bytes.fromhex("08000000 00000700 123456789abc 123456789ade 88b5 11112222")
+    for src, dst in (
+        (4789, 60000),
+        (60000, 4789),
+        (4789, 53),
+        (4789, 5353),
+        (5355, 4789),
+        (4789, 4789),
+        (8472, 60001),
+        (60000, 60001),
+        (60001, 53),
+        (5353, 60001),
+    ):
+        for cut in (7, 21, len(payload)):
+            data.extend(packet(False, src, dst, payload, cut))
+            data.extend(packet(True, src, dst, payload, cut))
+    data.extend(capture((4789, 60001), (60000,))[24:])
+    disable = ["--disable-protocol", "vxlan"]
+    enable = ["--enable-protocol=vxlan"]
+    rules = [
+        disable,
+        enable,
+        disable + enable,
+        enable + disable,
+        disable + disable,
+        ["--disable-protocol=vxlan", "-d", "udp.port==60001,vxlan"],
+        ["-d", "udp.port==53,vxlan", *disable],
+        [*disable, "-d", "udp.port==4789,dns"],
+    ]
+    columns = ["frame.number", "eth.src", "eth.type", "dns.id", "udp.dstport"]
+    for controls in rules:
+        for expr, fmt in (
+            ("", "fields"),
+            ("eth.type == 0x88b5", "fields"),
+            ("dns", "json"),
+            ("not ntp", "ek"),
+        ):
+            compare(data, env, columns, (), expr, fmt, controls)
+    return 4 * len(rules)
+
+
+def compare(data, env, columns, ports, expr, fmt, controls=()):
+    args = ["-n", "-r", "-", "-T", fmt, *controls]
     for rule in ports:
         args.extend(["-d", f"udp.port=={rule}"])
     args.extend(arg for name in columns for arg in ("-e", name))
@@ -127,7 +170,7 @@ def compare(data, env, columns, ports, expr, fmt):
     expected = subprocess.check_output(["tshark", *args], input=data)
     actual = subprocess.check_output([CLI, *args], input=data, env=env)
     if actual != expected:
-        raise SystemExit(f"Decode As differs for {fmt}, UDP {ports}, filter {expr!r}")
+        raise SystemExit(f"Decode As differs for {fmt}, UDP {ports}, {controls}, filter {expr!r}")
 
 
 if __name__ == "__main__":

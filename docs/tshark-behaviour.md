@@ -1253,6 +1253,17 @@ With `-nr corpus/synthetic/tcp_http.pcap -c1 -Tfields -etcp.flags.syn -etcp.flag
 fields are True and False. Selected-field JSON and EK retain the spelling as
 strings. The flags comparison covers all three IPv4 flags and eight TCP flags.
 
+### VXLAN switches (#48)
+
+On TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
+`--disable-protocol vxlan` skips both registered and explicitly bound
+VXLAN ports. A UDP 4789 to 5353 packet then reaches mDNS, and an unclaimed
+DNS query from port 4789 can be recognized by content. With
+`-d udp.port==53,vxlan` the disabled binding still replaces DNS on that
+port. If both switches are given, 4.0 disables VXLAN and later versions
+enable it in either order. Reproduce with `switches` in
+`tools/oracle/decode_as.py`.
+
 ### UDP Decode As (#48)
 
 With `-d udp.port==60000,vxlan`, an eight-byte VXLAN header followed by an
