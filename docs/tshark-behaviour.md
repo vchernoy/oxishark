@@ -1312,6 +1312,15 @@ on either file under `docs/samples/dns_basic.*`. The two rows are frame
 datagram to port 60001. `tools/oracle/first_dns.py` regenerates both
 containers and checks the same rows in the CLI and TShark.
 
+## Converting Ethernet pcapng to classic pcap (#47)
+
+On TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-F pcap -w -` and
+`-F nsecpcap -w -` both emit a 262144-byte snapshot limit even with no
+matching frames. A Simple Packet Block gets a zero timestamp. With an
+Ethernet and a raw IP interface declared before the first packet, conversion
+fails before any bytes are emitted, even with `-Y "frame.number == 1"`.
+See `from_pcapng` in `tools/oracle/save.py`.
+
 ## Ethernet snoop output (#47)
 
 With `-F snoop -w -`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
@@ -1322,6 +1331,17 @@ records with 3, 2, 1 and 0 zero padding bytes. A zero-length capture
 still produces a 24-byte record. Converting this snoop file back to
 pcap, nsecpcap or pcapng uses a snapshot length of 262144. See
 `tools/oracle/save.py` for the byte comparisons and filtered read-back.
+
+## Selected fields in PDML (#61)
+
+With `TZ=UTC`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 give
+the same packet structure on `-n -r - -Tpdml -eudp.port -eframe.number`.
+General information precedes the selected fields. Number and length
+values are hexadecimal without a prefix. Sizes use captured length,
+including when the original length is larger. Each occurrence has its
+own element. A duplicate selector keeps its last position. See
+`tools/oracle/pdml.py` for XML comparisons with the producer name and
+generation time checked separately, including metacharacters in DNS names.
 
 ## Ethernet snoop input (#55)
 
