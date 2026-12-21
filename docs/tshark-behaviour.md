@@ -1108,18 +1108,18 @@ verbatim. Compare decoded section comments in `tools/oracle/save.py`.
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still
-have a preceding tab. At 08f6e0f, four of the 169 OxiShark output selectors
+have a preceding tab. At 08f6e0f, four of the 176 OxiShark output selectors
 (`frame`, `null`, `ppp`, `sll`) appear only as protocol rows (`P`) on all
 five releases. Count distinct field rows (`F`, by abbreviation) across
 all installed protocols for the percentages below.
 
 | TShark | Shared | Registered | Coverage |
 | --- | ---: | ---: | ---: |
-| 4.0.17 | 163 | 212439 | 0.077% |
-| 4.2.2 | 163 | 248574 | 0.066% |
-| 4.2.6 | 163 | 248598 | 0.066% |
-| 4.4.19 | 164 | 258514 | 0.063% |
-| 4.6.10 | 165 | 269527 | 0.061% |
+| 4.0.17 | 170 | 212439 | 0.080% |
+| 4.2.2 | 170 | 248574 | 0.068% |
+| 4.2.6 | 170 | 248598 | 0.068% |
+| 4.4.19 | 171 | 258514 | 0.066% |
+| 4.6.10 | 172 | 269527 | 0.064% |
 
 `tcp.analysis.partial_ack` appears from 4.4 and `tcp.analysis.ambiguous_ack`
 from 4.6 in this sample. `-G protocols` prints three columns in 4.0.17
