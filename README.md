@@ -186,7 +186,8 @@ reception type and link errors (bits 0–4 and 24–31). FCS lengths and
 other packet options are unsupported. Frames may have one service
 tag (0x88a8) and/or stacked VLAN tags (0x8100 or 0x9100), with no padding, IP
 options, extension headers or fragments. It handles Ethernet/IPv4 ARP,
-UDP DNS, ICMP echo and header-only TCP. Other layouts may fail with
+DNS and NTP over UDP, empty UDP datagrams, UDP payloads classified as
+`data`, ICMP echo and header-only TCP. Other layouts may fail with
 exit code 2. Discard partial output on error. Full raw trees are pending.
 Repeated VLAN tags produce duplicate keys by default. Use `--no-duplicate-keys`
 to preserve all tags as arrays in parsers that keep only the last key.
