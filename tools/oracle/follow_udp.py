@@ -31,6 +31,7 @@ def cases():
     other = packet(b"second", 3, 4)
     reply = packet(bytes(range(256)), 2, 1)
     yield HEADER + empty, 0
+    yield HEADER + packet(b"abcdefghij") + reply + packet(b"z" * 17) + packet(b"12345678", 2, 1), 0
     yield HEADER + empty + reply + other + packet(b"back"), 0
     yield HEADER + empty + other, 1
     yield HEADER + packet(b"abcdef", cut=2) + reply, 0
@@ -44,7 +45,7 @@ def main():
     env = tshark_table.our_env()
     count = 0
     for data, number in cases():
-        for mode in ("ascii", "raw"):
+        for mode in ("ascii", "raw", "hex"):
             args = [
                 "-n",
                 "-q",

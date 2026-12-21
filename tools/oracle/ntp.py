@@ -12,6 +12,30 @@ def packet(v6, src, dst, payload, cut=None):
     return record(v6, 17, udp, len(udp) if cut is None else 8 + cut)
 
 
+def hierarchy(env):
+    """Compare individual UDP chains, including short snapshots and short datagrams."""
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    args = ["-n", "-r", "-", "-q"]
+    number = 0
+    for v6 in (False, True):
+        for mode in range(8):
+            size = {6: 12, 7: 4}.get(mode, 48)
+            payload = bytes([32 + mode]) + bytes(size - 1)
+            for cut in (0, 1, size - 1, size):
+                for record_bytes in (
+                    packet(v6, 42000, 123, payload[:cut]),
+                    packet(v6, 123, 42000, payload, cut),
+                ):
+                    data.extend(record_bytes)
+                    number += 1
+                    args.extend(["-z", f"io,phs,frame.number=={number}"])
+    want = subprocess.check_output(["tshark", *args], input=data, env=env)
+    got = subprocess.check_output([CLI, *args], input=data, env=env)
+    if want != got or want.count(b"Filter:") != number:
+        raise SystemExit(f"NTP hierarchy differs on {env['OXISHARK_COMPAT']}")
+    print(f"NTP hierarchy: {number} exact tables")
+
+
 def check():
     data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
     for v6 in (False, True):
@@ -40,6 +64,7 @@ def check():
         "ntp.flags.mode == 7 && !ntp.flags.li",
     ]
     env = tshark_table.our_env()
+    hierarchy(env)
     for expr in filters:
         args = ["-nr", "-", "-Tfields", "-eframe.number"]
         for field in ("ntp.flags", "ntp.flags.li", "ntp.flags.vn", "ntp.flags.mode"):

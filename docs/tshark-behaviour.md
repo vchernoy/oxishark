@@ -1313,13 +1313,29 @@ is the only item. After it is entered, `need > rep` adds `_ws.malformed`, else `
 | ip | 1 | max(20, ihl*4) |
 | ipv6 | 0 | 40 |
 | tcp | 4 | 20 (+options) |
-| udp | 4 | 8 |
+| udp | 4 | 6 to read length, then 8 for a valid length |
 | icmp | 6 | 8 |
 | icmpv6 | 0 | 8 |
 | arp | 2 | 8 + 2*(hln+pln) |
 | raw | 0 | 8 |
 | null | 4 | 4 |
 | sll | 4 | 16 (sll2: 20) |
+
+**Short UDP headers (#356).** On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
+`-q -z io,phs,frame.number==1163` and the same command with 1440 on
+`edge_seed2.pcap` end at UDP. The length is less than eight so no checksum
+is needed. IPv6 length zero uses the enclosing length instead. With exactly
+eight bytes on the wire it has no payload and no exception. See
+`short_headers` in `tools/oracle/udp_fragments.py` for all captured and
+reported sizes from four to eight and declared lengths zero to nine.
+
+**Direct IPv6 with a different version (#267).** Run `-q -z io,phs,frame.number==400`
+on `corpus/generated/rawip_229_seed1.pcap`. When a byte is present and its high
+nibble is not 6, link type 229 gives `ipv6` on 4.0.17, 4.2.2, 4.2.6 and 4.4.19,
+and `raw:ipv6:data` on 4.6.10. Ethernet with EtherType 0x86dd gives
+`eth:ipv6:data` on all five. This happens even for a single captured byte.
+Without that byte or with version 6, the usual short and malformed checks apply.
+See `ipv6_versions` in `tools/oracle/stats.py`.
 
 IPv4 skips tcp, udp and icmp if the reported payload is 0. A payload no dissector claims is
 `data` when something was captured; a non-first IPv4 fragment is `data`. A UDP payload beyond
@@ -1343,6 +1359,17 @@ segments), then `tcp.segments` (4.2 and 4.4), then any remaining messages.
 
 **Memory.** OxiShark accumulates counts per path in a tree, so memory depends on the number of
 distinct chains, not on the frames.
+
+**Neighbor discovery and quoted payloads (#273).** On 4.0.17, 4.2.2,
+4.2.6, 4.4.19 and 4.6.10, `-q -z io,phs,frame.number==3130` on
+`edge_seed1.pcap` ends in `icmpv6:_ws.short`. A solicitation or advertisement
+needs a 24-byte body including its ICMPv6 header. A cut inside a link-layer
+address option produces `_ws.short` if the option fits the reported length
+and `_ws.malformed` if it exceeds it. A zero length ends the option walk.
+Frames 1013 and 1053 of `nested_seed1.pcap` stop at ICMP and ICMPv6.
+An unclaimed TCP payload in the quoted packet adds no `data` node.
+The unclaimed UDP control in `tools/oracle/quoted.py` adds `data` on
+4.0.17 through 4.4.19 but omits it on 4.6.10. Quoted ports remain visible.
 
 **Known differences** (each has an issue; the oracle counts the `io,phs` runs apart, by matching lines, with the floor per corpus in `PHS_MIN` of `tools/oracle/stats.py`):
 see the issues labelled `io,phs` linked from #199.
@@ -1459,6 +1486,15 @@ is absent. One captured payload byte suffices. No payload byte gives no
 such as 53 takes precedence. The oracle checks both IP versions, every
 first byte, actual short messages and snapshot cuts.
 
+For UDP `-q -z io,phs,frame.number==N` on the same releases (#274), the
+first captured payload octet adds `ntp` to the chain. Messages shorter
+than the fixed header add `_ws.malformed`. A capture cut inside a complete
+header adds `_ws.short`, without an `ntp` node when no payload byte was
+captured. With zero-filled bodies the minimum header sizes observed are
+48 bytes in modes 0–5, 12 in control mode (6) and 4 in private mode (7).
+See `hierarchy` in `tools/oracle/ntp.py`. Later variable-length data and
+authentication are outside this check.
+
 As a separate local check, exchange two 48-byte datagrams between UDP
 loopback sockets on ephemeral ports. Use first bytes 0x23 and 0x24 and
 zero the remaining bytes except for stratum 1 in the reply. Wrap the
@@ -1526,6 +1562,10 @@ nodes as `:0`. IPv6 addresses have brackets. The reverse direction adds
 a tab before the decimal byte count (before the hex digits for raw).
 ASCII preserves CR, LF and bytes 32 through 126, replacing the others
 with dots. A truncated payload contributes only the captured bytes.
+For `-z follow,udp,hex,0`, each direction has its own uppercase hex offset
+starting at zero. A new datagram starts a fresh line. Lines hold up to 16
+bytes in two groups of eight, with lowercase hex digits and a printable
+column (bytes 32 through 126). Every reverse line starts with a tab.
 
 ### Temporary directory validation (#59)
 
