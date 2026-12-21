@@ -87,6 +87,41 @@
     </div>
   </section>
   <div id="analysis">
+  <details id="downloads">
+    <summary>Export</summary>
+    <div id="export-options">
+      <p>Applied filter · <code id="export-filter"></code></p>
+    <fieldset>
+      <legend>Table data</legend>
+      <p id="export-count"></p>
+      <details><summary id="export-columns"></summary><code id="export-list"></code></details>
+      <select id="export-format" aria-label="Export format">
+        <option value="csv">CSV</option>
+        <option value="json">JSON</option>
+      </select>
+      <button id="export" disabled>Download table</button>
+      <button id="cancel-export" hidden>Cancel export</button>
+    <span id="export-progress" role="status"></span>
+    </fieldset>
+    <fieldset id="save-bar">
+      <legend>Packet capture</legend>
+      <p>Original packet bytes may contain sensitive data.</p>
+      <select id="save-scope" aria-label="Frames to save">
+        <option value="filtered">filtered frames</option>
+        <option value="all">all frames</option>
+      </select>
+      <select id="save-format" aria-label="Capture file format">
+        <option value="pcapng">pcapng</option>
+        <option value="pcap">pcap</option>
+        <option value="nsecpcap">pcap (nanoseconds)</option>
+      </select>
+      <button id="save" disabled title="Write the frames as a capture file, like oxishark -r in -Y filter -w out. The file is built in this browser and downloaded from it.">Save</button>
+      <button id="cancel-save" hidden>Cancel save</button>
+    <span id="save-progress" role="status"></span>
+    </fieldset>
+    <button id="dismiss-export">Close</button>
+    </div>
+  </details>
   <details id="view">
     <summary>View</summary>
     <div id="settings">
@@ -131,34 +166,15 @@
       <div id="choices" role="listbox" aria-label="Filter suggestions" hidden></div>
     </div>
     <button id="help-toggle" aria-label="Filter help" aria-controls="filter-help" aria-expanded="false">?</button>
+    <button id="clear-filter">Clear filter</button>
+    <button id="apply-filter" title="Run this expression again. Typing also filters as you edit.">Apply filter</button>
     <span id="highlight-bar">
       <select id="highlight-color" aria-label="Highlight color" disabled></select>
-      <button id="highlight" disabled title="Make a coloring rule of the filter text: frames that match it get the chosen color but stay in the table. Rules are kept only in this browser.">Highlight</button>
+      <button id="highlight" disabled title="Make a coloring rule of the filter text: frames that match it get the chosen color but stay in the table. Rules are kept only in this browser.">Highlight matching rows</button>
+      <span id="preview-count"></span>
     </span>
-    <span>
-      <select id="export-format" aria-label="Export format">
-        <option value="csv">CSV</option>
-        <option value="json">JSON</option>
-      </select>
-      <button id="export" disabled>Export</button>
-      <button id="cancel-export" hidden>Cancel export</button>
-    </span>
-    <span id="export-progress" role="status"></span>
-    <span id="save-bar">
-      <select id="save-scope" aria-label="Frames to save">
-        <option value="filtered">filtered frames</option>
-        <option value="all">all frames</option>
-      </select>
-      <select id="save-format" aria-label="Capture file format">
-        <option value="pcapng">pcapng</option>
-        <option value="pcap">pcap</option>
-        <option value="nsecpcap">pcap (nanoseconds)</option>
-      </select>
-      <button id="save" disabled title="Write the frames as a capture file, like oxishark -r in -Y filter -w out. The file is built in this browser and downloaded from it.">Save</button>
-      <button id="cancel-save" hidden>Cancel save</button>
-    </span>
-    <span id="save-progress" role="status"></span>
   </div>
+  <div id="current-filter" hidden></div>
   <div id="filter-msg" class="err" role="alert" hidden></div>
   <div id="rules-msg" class="err" role="alert" hidden></div>
   <section id="filter-help" aria-label="Display filter reference" hidden>

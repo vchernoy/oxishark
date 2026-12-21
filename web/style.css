@@ -411,3 +411,31 @@ main { flex-direction:column; }
   #fields > details > div { grid-template-columns:minmax(0, 1fr) minmax(0, 1fr) auto; }
   #fields .addcol { margin-right:0; }
 }
+
+#downloads { float:right; }
+#downloads > summary, #apply-filter {
+  color:white; background:#006d68; border:0; border-radius:6px; font-weight:600; cursor:pointer; padding:6px 12px;
+}
+#export-options {
+  position:absolute; top:100%; right:0; z-index:9; box-sizing:border-box;
+  width:min(430px,100%); max-height:65vh; overflow:auto; background:var(--surface); color:var(--ink);
+  border:1px solid var(--edge); border-radius:10px; padding:14px; box-shadow:0 6px 24px #0003;
+}
+#export-options fieldset { margin:10px 0; padding:10px; min-width:0; box-sizing:border-box; border:1px solid var(--edge); border-radius:6px; }
+#export-options legend { font-weight:bold; }
+#export-options p, #export-options details { margin:0 0 8px; overflow-wrap:anywhere; }
+#export-options select, #export-options button { padding:5px; max-width:100%; }
+#export-options summary, #export-options button { cursor:pointer; }
+#export-list { display:block; max-height:110px; overflow:auto; font-size:12px; }
+#export-progress, #save-progress { display:block; font-size:12px; }
+#highlight-color { background:var(--tint); color:inherit; }
+#highlight-bar { flex-wrap:wrap; }
+#preview-count:not(:empty) { font:12px monospace; }
+#preview-count:not(:empty)::after { content:" matches"; }
+#current-filter { font-weight:bold; overflow-wrap:anywhere; }
+#view { margin-right:8px; }
+@media (max-width:740px) {
+  #downloads > summary, #apply-filter, #clear-filter { min-height:44px; box-sizing:border-box; }
+  #export-options { top:50px; max-height:55vh; }
+  #export-options fieldset { width:100%; }
+}

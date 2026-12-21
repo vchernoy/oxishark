@@ -176,7 +176,17 @@ animation frames. This test needs extra RAM for the CLI reference table and spac
 
 ## Saving the frames as a capture file (#226)
 
-The **Save** button writes the frames that pass the current filter (or all frames) as pcapng, pcap
+Open **Export** to check the applied expression. Typing filters the table as you edit.
+**Apply filter** runs the expression again. **Clear filter** restores all frames.
+An invalid expression leaves the last valid result in place. **Highlight matching rows**
+adds a coloring rule using the expression and selected color. The count previews the match.
+
+**Table data** downloads displayed rows as CSV or JSON. Expand the field count to see the
+names. During a scan the download includes the results available at the time you click.
+
+**Packet capture** includes original packet bytes, which can contain sensitive information
+even when the table omits a field. Choose displayed or all frames and check the count.
+The **Save** button writes them as pcapng, pcap
 (microsecond timestamps) or pcap with nanosecond timestamps, like `oxishark -r in -Y filter -w out -F format`.
 The button shows the number of frames and the exact size of the file before you save, and is disabled while a
 filter scan or another save is running.

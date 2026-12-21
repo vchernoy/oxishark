@@ -19,7 +19,7 @@ import { patchWorker } from "./patch-worker.mjs";
 import { serve } from "./serve.mjs";
 import { checkMobile } from "./mobile.mjs";
 import { cliHierarchy, cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
-import { checkExports, download } from "./export.mjs";
+import { checkExports, checkScope, download } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
 import { checkDetails } from "./details.mjs";
 import { checkSave, checkSaveCancel, checkSaveStorage } from "./save.mjs";
@@ -814,6 +814,7 @@ try {
   if (!examples) await checkPrivacy(browser, server);
   if (!examples) checkLegendFilters();
   if (examples) await checkSummary(browser, `http://127.0.0.1:${server.address().port}/`);
+  if (examples) await checkScope(browser, `http://127.0.0.1:${server.address().port}/`);
   if (examples) await checkMobile(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkStorage(browser, `http://127.0.0.1:${server.address().port}/`, join(root, "web/examples/varied.pcap"));
   if (!examples) await checkSaveFallbacks(browser, `http://127.0.0.1:${server.address().port}/`);

@@ -110,6 +110,8 @@ function setColumns(names, shown = names.length, time = "raw") {
   field = Object.fromEntries(names.map((name, i) => [name, i]));
   compact = names.length > 0 && columnsUi.summary();
   $("grid").classList.toggle("summary", compact);
+  $("export-columns").textContent = `${shown} fields · ${compact ? "all fields, epoch time" : "current layout"}`;
+  $("export-list").textContent = names.slice(0, shown).join(", ");
   displayed = compact ? headings : names.slice(0, shown);
   widths = displayed.map((name, i) => widthOf.get(name) ?? (compact ? sizes[i] : defaultWidth(name)));
   const head = $("headrow");
@@ -495,7 +497,23 @@ async function dropTemps(name = null) {
 }
 
 /** Updates the Save button: enabled when a capture is open and no scan or save is running. */
+function updateScope() {
+  const count = rowCount();
+  const expression = appliedFilter.trim() || "All frames";
+  const pending = !$("scanbar").hidden;
+  const invalid = !$("filter-msg").hidden;
+  $("export-filter").textContent = expression;
+  $("export-count").textContent = `Displayed frames (${count})` + (pending ? " · partial results" : "");
+  $("save-scope").options[0].textContent = `Displayed frames (${count})`;
+  $("save-scope").options[1].textContent = `All frames (${total})`;
+  $("current-filter").hidden = !invalid && (count !== 0 || pending || !total);
+  $("current-filter").textContent = invalid ? "Applied filter · " + expression : "No matches. Clear the filter to see all frames.";
+  $("preview-count").textContent = invalid || !$("filter").value.trim() ? ""
+    : pending || appliedFilter !== $("filter").value ? "…" : String(count);
+}
+
 function updateSave() {
+  updateScope();
   const scanning = !$("scanbar").hidden;
   const key = `${$("save-format").value}|${saveScope()}|${scanId}`;
   const known = saveSize?.frames === saveFrames() && saveSize.key === key;
@@ -679,6 +697,7 @@ function workspace(active) {
   $("recover").hidden = true;
   $("guide").open = false;
   $("view").open = false;
+  $("downloads").open = false;
 }
 
 function openError(message) {
@@ -728,6 +747,7 @@ function onMessage({ data }) {
     showFilterError(null);
     $("progress").textContent = "";
     $("scanbar").hidden = true;
+    $("save-scope").value = "filtered";
     finishSave("");
     stats.reset(true);
     const note = data.storage.keepNote;
@@ -761,7 +781,11 @@ function onMessage({ data }) {
   } else if (data.type === "rule-counts") {
     rulesUi.counts(data);
   } else if (data.type === "filter-error") {
-    if (data.id === filterSeq) showFilterError(data);
+    if (data.id === filterSeq) {
+      showFilterError(data);
+      updateScope();
+    }
+    filterTexts.delete(data.id);
   } else if (data.type === "rows") {
     if (data.id >= 0) gotRows(data);
     else if (exporting?.id === data.id) advanceExport(JSON.parse(data.json));
@@ -811,11 +835,26 @@ function insertFilter(text, start = 0, end = $("filter").value.length) {
 
 const help = $("filter-help");
 $("view").addEventListener("toggle", () => {
-  if ($("view").open) showHelp(false);
+  if ($("view").open) {
+    showHelp(false);
+    $("downloads").open = false;
+  }
+});
+function closeDownloads() {
+  $("downloads").open = false;
+  $("downloads").querySelector("summary").focus();
+}
+$("dismiss-export").addEventListener("click", closeDownloads);
+$("downloads").addEventListener("toggle", () => {
+  if (!$("downloads").open) return;
+  $("view").open = false;
+  showHelp(false);
+  completion.close();
+  updateScope();
 });
 function showHelp(open) {
   help.hidden = !open;
-  if (open) $("view").open = false;
+  if (open) $("view").open = $("downloads").open = false;
   $("help-toggle").setAttribute("aria-expanded", String(open));
 }
 try { showHelp(localStorage.getItem("oxishark.filterHelp") === "true"); } catch { /* storage unavailable */ }
@@ -1055,10 +1094,12 @@ $("open-more").addEventListener("click", () => {
   if (visible) $("pick").focus();
 });
 document.addEventListener("keydown", ev => {
-  if (ev.key !== "Escape") return;
+  if (ev.defaultPrevented || ev.key !== "Escape") return;
   if ($("guide").open) {
     $("guide").open = false;
     $("guide").querySelector("summary").focus();
+  } else if ($("downloads").open) {
+    closeDownloads();
   } else if ($("view").open && ev.target !== $("filter")) {
     $("view").open = false;
     $("view").querySelector("summary").focus();
@@ -1113,10 +1154,18 @@ for (const btn of document.querySelectorAll("button[data-example]")) {
   });
 }
 
+$("clear-filter").addEventListener("click", () => insertFilter(""));
+$("apply-filter").addEventListener("click", () => {
+  $("filter").dispatchEvent(new Event("input"));
+  completion.close();
+  $("filter").focus();
+});
+
 // Every change cancels the running scan in the worker (it notices the new filter between steps).
 $("filter").addEventListener("input", () => {
   if (!worker || !total) return;
   showFilterError(null);
+  updateScope();
   stats.filterChanged();
   filterSeq += 1;
   filterTexts.set(filterSeq, $("filter").value);
