@@ -1939,6 +1939,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
             // Where the payload is, for the reassembly (which sees it again, through the frame).
             sg.app = true;
             sg.http_candidate = candidate;
+            sg.http_heuristic = candidate && crate::http::by_heuristic(src, dst);
             sg.alljoyn = owner == crate::http::Owner::Alljoyn;
             sg.dns = owner == crate::http::Owner::Dns;
             sg.mdns = [src, dst].contains(&5353);

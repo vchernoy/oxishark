@@ -235,6 +235,8 @@ pub struct TcpSeg {
     pub(crate) app: bool,
     /// The payload looks like HTTP to tshark (a port it owns, or its heuristic).
     pub(crate) http_candidate: bool,
+    /// ... and it was found by the heuristic, not by a port: only that binds the conversation.
+    pub(crate) http_heuristic: bool,
     /// Port 9955 and a payload that `AllJoyn` takes (see `http::alljoyn_takes`).
     pub(crate) alljoyn: bool,
     /// The port is one DNS owns over TCP (53, 5353), so the payload is read as length-prefixed
@@ -990,7 +992,7 @@ impl Conv {
             // A segment that does not look like HTTP by itself, in a conversation the heuristic
             // bound to HTTP: the plain dissection saw no message in it, the reassembly did.
             let found_in_bound = !seg.http_candidate && !o.http.is_empty();
-            self.http_bound |= seg.http_candidate;
+            self.http_bound |= seg.http_heuristic;
             if o.touched || found_in_bound {
                 ann.strip_http = true;
                 if !o.tcp.is_empty() || !o.http.is_empty() {
@@ -1011,7 +1013,7 @@ impl Conv {
                 self.http_upgraded |= scratch.7.switched;
                 ann.bound_http = scratch.0;
             }
-            self.http_bound |= seg.http_candidate;
+            self.http_bound |= seg.http_heuristic;
         }
     }
 

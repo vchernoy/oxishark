@@ -182,3 +182,8 @@ import gen_detect  # noqa: E402
 
 # Protocol detection by heuristics on ports nobody owns (`corpus/detect/`, #32).
 gen_detect.generate(os.path.join(CORPUS, "detect"), SEED)
+
+import gen_payload_ports  # noqa: E402
+
+# Ports that take a segment by its payload (`corpus/payload_ports/`, #210).
+gen_payload_ports.generate(os.path.join(CORPUS, "payload_ports"), SEED)

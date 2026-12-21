@@ -372,6 +372,27 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
   - a `101` response with an `Upgrade` header (the last one of the message, name in any case, no space before the colon, non-empty value):
     `h2c` goes to HTTP/2, `websocket` to WebSocket, any other value to nothing. A `101` without it, or another code with it, changes nothing.
   The segment that carries the preface or the `101` itself keeps its own fields.
+- **TCP ports 500 and 199 take a segment by its payload** (issue #210; identical on 4.2.2, 4.4.19 and 4.6.10 in every probe; 4.6.4 could not be
+  fetched, the PPA keeps only the newest build). These ports are not in the table of owned ports: a segment they do not take goes on to the
+  other port and to the HTTP heuristic, as on a free port. Probes: one request per stream, client port 40001, `-T fields -e http.request.method`.
+  - **Port 500** (ISAKMP) takes every payload of **28 bytes and more**, whatever it holds, whether it is the source or the destination port:
+    `GET /a HTTP/1.1\r\nHost: \r\n\r\n` (27 bytes) is HTTP, `GET /a HTTP/1.1\r\nHost: a\r\n\r\n` (28) is not; `GET /` + `a` x n + ` HTTP/1.1\r\n\r\n`
+    is HTTP for the lengths 18 to 27 and not from 28 on (n from 0 to 299 checked); a response of 38 bytes is not HTTP. The other port does not
+    matter when it is higher (8080, 1900) and does when it is lower (80: HTTP first).
+  - **Port 199** (SMUX) takes a payload whose first byte is 0x42, 0x43 or 0x44 (the tags of the SMUX register, register-response and commit
+    PDUs; 0x41, the close PDU, is probably taken too but no HTTP method starts with `A`). Of the HTTP methods this takes `DELETE`, `CONNECT`,
+    `CHECKIN`, `CHECKOUT`, `COPY`, `BCOPY`, `BDELETE`, `BMOVE`, `BPROPFIND`, `BPROPPATCH`, `BASELINE-CONTROL` (first letter `B`, `C` or `D`) and
+    not `GET`, `POST`, `HEAD`, `PUT`, `OPTIONS`, `TRACE`, `PATCH`, `LOCK`, `MKCOL`, `MOVE`, `PROPFIND`, `SEARCH`, `UNLOCK`, `REPORT`, `NOTIFY`,
+    `SUBSCRIBE`, `M-SEARCH`, `LABEL`, `MERGE`; the length of the payload does not matter (`DELETE` with a URI of 0 to 299 bytes is never HTTP) and
+    a response (`HTTP/1.1 200 OK`) is HTTP.
+  - **Binding**: the claim is made for each segment, by port, before HTTP's port is looked at. A conversation that went to HTTP **by a port**
+    (8080, 1900 ...) is not bound to it: a later segment that 500 or 199 takes shows no `http.*` (stream: `SEARCH`, `NOTIFY`, then `DELETE` from
+    port 199 to 8080: the third is not HTTP). One that went to HTTP **by the heuristic** (free other port) is bound, and its later segments are
+    HTTP whatever 500 or 199 would take (client port 40002, port 199: `GET` then `DELETE` shows both methods, `DELETE` then `GET` shows only the second).
+  Checked on `corpus/payload_ports` (`tools/corpus/gen_payload_ports.py`: eight seeds of 400 streams of one to three segments, methods of every first
+  letter, lengths around 28, both roles, the other port free, HTTP's or owned; `make oracle`, 100% on 4.2.2 and 4.6.10 with and without
+  reassembly, and on 4.4.19 except two `tcp.analysis` fields the 4.4 profile does not fill). Left out: `CONNECT`, after which tshark treats the rest
+  of the stream with a 200 as a tunnel (oxishark does not).
 - **HART-IP on TCP port 5094 takes binary segments from HTTP** (found with the oracle, identical on 4.2.2, 4.4.19, 4.6.4 and 4.6.10; #98).
   Only the effect on HTTP is modelled, not the HART-IP fields. The port counts when no lower port of the segment is HTTP's, DNS's or another
   dissector's (80 with 5094: HTTP first; 8080 or a free port with 5094: HART-IP first, and what it does not take goes on to HTTP). A message has an
