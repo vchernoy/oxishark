@@ -7,7 +7,7 @@ you to another site.
 
 ## Hosting
 
-The hosted page at vchernoy.xyz is published with GitHub Pages and served
+The hosted page at oxishark.org is published with GitHub Pages and served
 through Cloudflare. Like any web host, they can log standard request data,
 such as your IP address, the requested address, the time and the browser's
 user agent, when you load the page or its files. These requests never
@@ -19,6 +19,11 @@ the page's Content Security Policy allows scripts only from the site itself, so 
 script inserted by a proxy would be blocked before it ran. The
 [downloadable HTML](wasm.md#verify-local-processing) avoids the host
 entirely once saved.
+
+Captures, coloring rules and column choices that the page kept in your browser under the earlier
+address (vchernoy.xyz/oxishark) are not carried over to oxishark.org: browsers keep stored data
+separately for each site address. Open the capture again; the old data can be cleared in the
+browser's site-data settings for vchernoy.xyz. Nothing was ever sent to a server.
 
 ## What stays on this device
 

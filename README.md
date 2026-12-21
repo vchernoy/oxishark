@@ -7,7 +7,7 @@ or the [same packets in pcapng](https://raw.githubusercontent.com/vchernoy/oxish
 Frame 1 asks for an IPv4 address, frame 2 contains unrelated UDP data and
 frame 3 asks for an IPv6 address.
 
-**Offline browser** — Save [oxishark.html](https://vchernoy.xyz/oxishark/pkg/oxishark.html),
+**Offline browser** — Save [oxishark.html](https://oxishark.org/pkg/oxishark.html),
 disconnect, open the HTML and choose the sample. Enter `dns` in the filter.
 Read the frame numbers on the left and scroll across to `dns.qry.name`.
 Export the filtered rows as JSON to see both fields together.
@@ -51,13 +51,13 @@ handed to agents: "bring the divergences for protocol X down to zero".
 
 ## Open a capture locally
 
-Use the [browser analyzer](https://vchernoy.xyz/oxishark/) or download
-[oxishark.html](https://vchernoy.xyz/oxishark/pkg/oxishark.html) and open it offline.
+Use the [browser analyzer](https://oxishark.org/) or download
+[oxishark.html](https://oxishark.org/pkg/oxishark.html) and open it offline.
 The analyzer parses and filters captures on your device. Wait for **Works offline**, disconnect,
 reload and choose a file. In DevTools → Network, opening and filtering the file should make
 no network requests. The hosted app can keep a local copy for your next visit. The standalone
 file runs in memory. See [verification and build instructions](docs/wasm.md#verify-local-processing)
-and [SHA-256 checksums](https://vchernoy.xyz/oxishark/pkg/SHA256SUMS).
+and [SHA-256 checksums](https://oxishark.org/pkg/SHA256SUMS).
 
 ## Install the CLI
 

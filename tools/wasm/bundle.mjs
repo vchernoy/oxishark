@@ -19,7 +19,7 @@ const css = readFileSync("web/style.css", "utf8");
 const hash = (s) => "'sha256-" + createHash("sha256").update(s).digest("base64") + "'";
 if (/<\/script/i.test(js) || /<\/style/i.test(css)) throw Error("unsafe closing tag");
 const html = readFileSync("web/index.html", "utf8")
-  .replaceAll('href="docs/', 'href="https://vchernoy.xyz/oxishark/docs/')
+  .replaceAll('href="docs/', 'href="https://oxishark.org/docs/')
   .replace("script-src 'self'", "script-src " + hash(js))
   .replace("style-src 'self'", "style-src " + hash(css))
   .replace("worker-src 'self' blob:; img-src 'self'; manifest-src 'self'", "worker-src blob:")
