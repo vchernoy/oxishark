@@ -289,6 +289,7 @@ impl Table {
                     .iter()
                     .map(|&(src, dst)| {
                         plain(&TapIp {
+                            ttl: 0,
                             src,
                             dst,
                             error: false,

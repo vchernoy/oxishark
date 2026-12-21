@@ -610,6 +610,10 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
                 vec![filter::compile_stat_text(src.as_deref().unwrap_or(""))?],
             )),
             args::StatArg::HostList => Ok((Stat::HostList, Vec::new())),
+            args::StatArg::HopLimits(src, v6) => Ok((
+                Stat::Types(Box::new(oxishark_core::lengths::Types::hop_limits(*v6))),
+                vec![filter::compile_stat_text(src)?],
+            )),
             args::StatArg::SourceDestination(src, v6) => Ok((
                 Stat::Types(Box::new(oxishark_core::lengths::Types::source_destination(
                     *v6,
@@ -721,6 +725,7 @@ fn mentions_frame(o: &Options) -> bool {
             args::StatArg::Table(t) => t.filter.as_deref().is_some_and(has),
             args::StatArg::Lengths(_)
             | args::StatArg::Types(_)
+            | args::StatArg::HopLimits(..)
             | args::StatArg::SourceDestination(..)
             | args::StatArg::Hosts(..)
             | args::StatArg::HostList => false,

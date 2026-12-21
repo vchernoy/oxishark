@@ -538,6 +538,7 @@ impl HeaderPresence {
 /// tables note (and so create a row for) but do not count.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TapIp {
+    pub(crate) ttl: u8,
     pub(crate) src: Addr,
     pub(crate) dst: Addr,
     pub(crate) error: bool,
@@ -782,12 +783,17 @@ impl Fields {
         self.3 = src.and_then(Addr::new).zip(dst.and_then(Addr::new));
     }
     /// The IP header just dissected reached its tap.
-    fn tap_ip(&mut self, error: bool) {
+    fn tap_ip(&mut self, error: bool, ttl: u8) {
         if self.5.disabled {
             return;
         }
         if let Some((src, dst)) = self.3 {
-            self.5.ip.push(TapIp { src, dst, error });
+            self.5.ip.push(TapIp {
+                ttl,
+                src,
+                dst,
+                error,
+            });
         }
     }
     #[allow(clippy::needless_pass_by_value)] // callers pass plain integers
@@ -1892,7 +1898,7 @@ fn ipv4_taps(d: &[u8], rem: usize, hl: usize, quoted: bool, total: Option<u16>, 
             Compat::V44 | Compat::V46Early | Compat::V46 => ip_tap_skipped(d, hl, f.compat()),
         };
     if !skip {
-        f.tap_ip(quoted);
+        f.tap_ip(quoted, byte(d, 8).unwrap_or_default());
     }
     if quoted || f.5.disabled || byte(d, 9) != Some(17) {
         return;
@@ -2316,7 +2322,7 @@ fn ipv6_layer<'a>(
     }
     // An extension header cut short by the end of the capture throws before the tap.
     if off <= d.len() {
-        f.tap_ip(quoted);
+        f.tap_ip(quoted, byte(d, 7).unwrap_or_default());
     }
     let payload = d.get(off..end).unwrap_or(&[]);
     let reported = claimed.checked_sub(40 + ext);
