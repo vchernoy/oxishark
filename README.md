@@ -201,13 +201,15 @@ for IPv4 counts, rates and bursts by transport type. The unfiltered report
 recognizes TCP, UDP and NONE. Use the same fragment setting in TShark.
 Other port types such as SCTP are outside this subset.
 Use `-n -q -z ip_hosts,tree` for the IPv4 address distribution. The
-unfiltered tree counts both endpoints, even on loopback, and keeps
+tree counts both endpoints, even on loopback, and keeps
 one row with up to twenty burst buckets per distinct IPv4 address.
 
+Use `-z plen,tree` for packet length counts, averages, rates and 100 ms
+bursts in the default size ranges. Append a display filter to the length
+or address tree, for example `-z 'plen,tree,udp' -z 'ip_hosts,tree,frame.number > 1'`.
+Each filter applies only to its own table.
+
 ### Known gaps
-- Use `oxishark -n -q -r file.pcap -z plen,tree` for packet length counts,
-  averages, rates and 100 ms bursts in the default size ranges. Only the
-  unfiltered table with default settings is supported.
 - HTTP: TCP reassembly covers the common cases (see `docs/tshark-behaviour.md`; `tcp.reassembled_in` is not produced, pipelined messages, loss and reordering differ in rare cases, [#86](../../issues/86), [#87](../../issues/87)); tshark "remembers" port guessing
   per stream, we do not; header line continuation (`\t` at the start of a line), an empty `Host:`, and a body with
   `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of

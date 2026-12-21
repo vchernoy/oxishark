@@ -28,6 +28,42 @@ fn sample_pcap() -> Vec<u8> {
     p
 }
 
+#[test]
+fn tree_filters_keep_the_capture_origin_and_separate_the_tables() {
+    let (code, out, err) = run(
+        &[
+            "-n",
+            "-q",
+            "-r",
+            "-",
+            "-z",
+            "plen,tree,frame.number == 2",
+            "-z",
+            "ip_hosts,tree,frame.number == 1",
+        ],
+        &sample_pcap(),
+    );
+    assert_eq!(code, Some(0), "{err}");
+    let lengths = out
+        .lines()
+        .find(|l| l.starts_with("Packet Lengths "))
+        .unwrap();
+    assert_eq!(
+        lengths.split_whitespace().collect::<Vec<_>>(),
+        [
+            "Packet", "Lengths", "1", "42.00", "42", "42", "100%", "0.0100", "1.000"
+        ]
+    );
+    let host = out.lines().find(|l| l.contains("10.0.0.1")).unwrap();
+    assert!(host.trim_end().ends_with("0.000"));
+    for bad in ["ptype,tree,udp", "plen,tree,frame.number =="] {
+        assert_ne!(
+            run(&["-q", "-r", "-", "-z", bad], &sample_pcap()).0,
+            Some(0)
+        );
+    }
+}
+
 /// Runs oxishark imitating tshark 4.2.2 (what most of these tests describe).
 fn run(args: &[&str], stdin: &[u8]) -> (Option<i32>, String, String) {
     run_as("4.2", args, stdin)

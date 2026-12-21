@@ -430,8 +430,13 @@ while the burst times use the capture origin, like packet lengths.
 With `-n -q -o ip.defragment:FALSE` on TShark 4.6.10, the packet length
 table uses the reported length even if just 10 bytes were captured. A
 record of length 60 goes in 40-79. The ten ranges start at 0, 20, 40, 80,
-160, 320, 640, 1280, 2560 and 5120. Rates divide by the last tapped
-timestamp relative to the first input frame, in milliseconds. A duration
+160, 320, 640, 1280, 2560 and 5120. Rates divide by the time between
+the first and last matching taps, in milliseconds. With
+`-r web/examples/varied.pcap -z 'plen,tree,frame.number >= 530'`, frames
+530 and 531 are 22 microseconds apart. The rate is 90.9091 while the burst
+starts at 21.930 seconds relative to the first input frame. The same
+filter and time origins work for `ip_hosts,tree`. Filtered `ptype,tree`
+is outside this subset (#251). A duration
 of zero leaves that column blank. Single precision reproduces the
 average rounding on `rawip_229_seed1.pcap` and `rawip_dlt12_seed2.pcap`
 (51.10 and 59.97).

@@ -10,6 +10,7 @@ const BOUNDS: [u32; 10] = [0, 20, 40, 80, 160, 320, 640, 1280, 2560, 5120];
 #[derive(Default)]
 pub struct Lengths {
     base: Option<i128>,
+    first: Option<i128>,
     elapsed: i128,
     all: Row,
     rows: [Row; BOUNDS.len()],
@@ -117,7 +118,7 @@ impl Lengths {
         let ns = i128::from(frame.ts_sec) * 1_000_000_000 + i128::from(frame.ts_nsec);
         let elapsed = ns - *self.base.get_or_insert(ns);
         if tapped {
-            self.elapsed = elapsed;
+            self.elapsed = elapsed - *self.first.get_or_insert(elapsed);
             self.all.add(frame.orig_len, elapsed);
             let i = BOUNDS.partition_point(|&n| n <= frame.orig_len);
             if let Some(row) = self.rows.get_mut(i.saturating_sub(1)) {
@@ -171,8 +172,16 @@ impl Types {
 
     /// Use every frame for the time origin and count each outer IPv4 tap.
     pub fn add(&mut self, frame: &Frame<'_>, fields: &crate::Fields) {
+        self.add_filtered(frame, fields, true);
+    }
+
+    /// Preserve the capture time origin even for frames rejected by the filter.
+    pub fn add_filtered(&mut self, frame: &Frame<'_>, fields: &crate::Fields, matched: bool) {
         let ns = i128::from(frame.ts_sec) * 1_000_000_000 + i128::from(frame.ts_nsec);
         let elapsed = ns - *self.base.get_or_insert(ns);
+        if !matched {
+            return;
+        }
         for ip in fields.5.ip.iter().filter(|ip| ip.src.is_v4() && !ip.error) {
             self.elapsed = elapsed - *self.first.get_or_insert(elapsed);
             self.all.add(0, elapsed);
