@@ -1572,8 +1572,18 @@ than the fixed header add `_ws.malformed`. A capture cut inside a complete
 header adds `_ws.short`, without an `ntp` node when no payload byte was
 captured. With zero-filled bodies the minimum header sizes observed are
 48 bytes in modes 0–5, 12 in control mode (6) and 4 in private mode (7).
-See `hierarchy` in `tools/oracle/ntp.py`. Later variable-length data and
-authentication are outside this check.
+See `hierarchy` in `tools/oracle/ntp.py`. With mode 3, a tail of one
+to three reported bytes does not need to be captured. A tail of four
+or more bytes in the test needs to be fully captured.
+
+For a control request with opcode zero, the checks for trailing bytes
+start only once the counted data is captured. In `-V`, Count 0 gives
+four padding bytes before the authenticator. Counts 1 and 5 put the
+authenticator at offsets 16 and 24 respectively. With 20 or 24 bytes
+reported at that offset, a capture ending before the end of the
+authenticator is short. For other positive lengths, capturing the
+padding is enough on 4.4.19. The other releases also need the next
+byte. These are hierarchy checks only. No signatures are verified.
 
 As a separate local check, exchange two 48-byte datagrams between UDP
 loopback sockets on ephemeral ports. Use first bytes 0x23 and 0x24 and

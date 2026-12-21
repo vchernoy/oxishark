@@ -2179,12 +2179,33 @@ fn incomplete_ssdp_header(payload: &[u8]) -> bool {
     false
 }
 
+// A control request only probes an authenticator after the counted
+// data is captured. The probe starts at the next eight-byte boundary.
+fn ntp_control_need(payload: &[u8], reported: usize, compat: Compat) -> usize {
+    let Some(count) = be16(payload, 10) else {
+        return 12;
+    };
+    let end = 12 + usize::from(count);
+    let aligned = end.next_multiple_of(8);
+    if end > payload.len() || aligned >= reported {
+        return 12;
+    }
+    match reported - aligned {
+        20 | 24 => reported,
+        _ if compat == Compat::V44 => aligned,
+        _ => aligned + 1,
+    }
+}
+
 // The hierarchy sees the first octet even if the rest of the header
 // is missing. Control and private NTP messages have shorter headers.
 fn ntp_udp(payload: &[u8], reported: usize, f: &mut Fields) {
     let need = match payload.first().map(|b| b & 7) {
+        Some(6) if byte(payload, 1) == Some(0) => ntp_control_need(payload, reported, f.compat()),
         Some(6) => 12,
         Some(7) => 4,
+        // A tail shorter than a key identifier is ignored.
+        _ if reported >= 52 => reported,
         _ => 48,
     };
     f.layer("ntp", (payload.len(), reported), 1, need);
