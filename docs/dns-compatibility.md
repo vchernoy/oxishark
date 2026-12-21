@@ -47,6 +47,22 @@ tshark --version
 python3 tools/oracle/first_dns.py
 ```
 
+## Check the packaged Linux binary
+
+On Linux with Docker, after the release-mode build, run
+`python3 tools/oracle/package_cli.py --linux-container`. The
+[CLI packages workflow](../.github/workflows/packages.yml) runs the same
+check on Ubuntu. It verifies the ZIP checksum and compares the unpacked
+binary on the build host and in a stock Ubuntu 24.04 container pinned by
+image digest. The image pull needs network access. The test containers
+run offline with a read-only filesystem and only the unpacked package
+mounted. The test checks that Cargo, rustc and rustup are absent from
+the default image PATH, then checks the version and both queries.
+
+The macOS and Windows jobs run the unpacked executable with a restricted
+PATH on the build hosts. Testing those packages on clean systems remains
+open.
+
 ## Limits
 
 These samples contain one DNS question per query. They do not test

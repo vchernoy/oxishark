@@ -30,7 +30,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: cargo build --locked --release -p oxishark
-      - run: python tools/oracle/package_cli.py
+      - run: python tools/oracle/package_cli.py ${{ runner.os == 'Linux' && '--linux-container' || '' }}
       - uses: actions/upload-artifact@v7
         with:
           name: oxishark-cli-${{ matrix.os }}
