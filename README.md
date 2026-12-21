@@ -151,6 +151,12 @@ For `-e`, it uses output columns (`--list-output-fields [prefix]`). Both lists i
 both endpoints in dissection order. Use `tcp.srcport` or `tcp.dstport` to
 select just one side. The fixed `table` schema is unchanged.
 
+OxiShark keeps name resolution off. As with TShark `-n`, the output fields
+`ip.src_host`, `ip.dst_host`, `ip.host` and their IPv6 equivalents display
+numeric IP addresses. The fields `eth.src_resolved`, `eth.dst_resolved` and
+`eth.addr_resolved` display numeric MAC addresses. These selectors do
+not consult DNS, hosts files or vendor databases.
+
 ## Comparison results against tshark
 
 [Field coverage, non-empty cells and exact rows by corpus and tshark release](docs/tshark-versions.md#compatibility-counts)
