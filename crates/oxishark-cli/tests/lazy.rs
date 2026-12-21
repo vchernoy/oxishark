@@ -123,7 +123,7 @@ fn run(args: &[&str], file: &Path, filter: &str, reference: bool) -> (Option<i32
 #[test]
 fn lazy_dissection_equals_reference() {
     let files = captures();
-    assert!(!files.is_empty());
+    assert_ne!(files.len(), 0);
     let mut checked = 0;
     for file in &files {
         for filter in FILTERS {
