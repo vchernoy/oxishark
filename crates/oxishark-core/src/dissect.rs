@@ -334,10 +334,10 @@ pub enum UdpProtocol {
 }
 
 /// Inclusive UDP Decode As ranges. Clones share the lookup table.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UdpPorts {
-    first: std::ops::RangeInclusive<u16>,
-    protocol: UdpProtocol,
+    first: Option<(std::ops::RangeInclusive<u16>, UdpProtocol)>,
+    disable_vxlan: bool,
     extra: Option<std::sync::Arc<Vec<Option<UdpProtocol>>>>,
 }
 
@@ -352,9 +352,8 @@ impl UdpPorts {
     #[must_use]
     pub fn binding(start: u16, end: u16, protocol: UdpProtocol) -> Self {
         Self {
-            first: start..=end,
-            protocol,
-            extra: None,
+            first: Some((start..=end, protocol)),
+            ..Self::default()
         }
     }
 
@@ -365,6 +364,10 @@ impl UdpPorts {
 
     /// A later rule replaces any earlier binding on overlapping ports.
     pub fn bind(&mut self, start: u16, end: u16, protocol: UdpProtocol) {
+        if self.first.is_none() {
+            self.first = Some((start..=end, protocol));
+            return;
+        }
         let ports = self
             .extra
             .get_or_insert_with(|| std::sync::Arc::new(vec![None; 65536]));
@@ -375,10 +378,15 @@ impl UdpPorts {
         }
     }
 
+    /// Enable or disable VXLAN on the default ports and on explicit Decode As bindings.
+    pub fn set_vxlan(&mut self, enabled: bool) {
+        self.disable_vxlan = !enabled;
+    }
+
     /// Whether SSDP conversation tracking may be needed. Check once at startup.
     #[must_use]
     pub fn has_ssdp(&self) -> bool {
-        self.protocol == UdpProtocol::Ssdp
+        matches!(self.first, Some((_, UdpProtocol::Ssdp)))
             || self
                 .extra
                 .as_ref()
@@ -386,7 +394,10 @@ impl UdpPorts {
     }
 
     fn selected(&self, a: u16, b: u16) -> Option<UdpProtocol> {
-        self.lookup(a.min(b)).or_else(|| self.lookup(a.max(b)))
+        [a.min(b), a.max(b)]
+            .into_iter()
+            .filter_map(|port| self.lookup(port))
+            .find(|p| !self.disable_vxlan || *p != UdpProtocol::Vxlan)
     }
 
     fn lookup(&self, port: u16) -> Option<UdpProtocol> {
@@ -395,7 +406,10 @@ impl UdpPorts {
             .and_then(|ports| ports.get(usize::from(port)))
             .copied()
             .flatten()
-            .or_else(|| self.first.contains(&port).then_some(self.protocol))
+            .or_else(|| {
+                let (range, protocol) = self.first.as_ref()?;
+                range.contains(&port).then_some(*protocol)
+            })
     }
 }
 
@@ -2590,6 +2604,15 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
         order.swap(0, 1);
     }
     for (port, is_dst) in order {
+        // A disabled override still replaces the original registration.
+        // Try the opposite port, then the ordinary payload heuristics.
+        if f.10.as_ref().is_some_and(|binding| {
+            binding.ports.disable_vxlan
+                && (matches!(port, 4789 | 8472)
+                    || binding.ports.lookup(port) == Some(UdpProtocol::Vxlan))
+        }) {
+            continue;
+        }
         match port {
             4789 | 8472 if crate::ports::claimed(port, is_dst, response, reported, f.compat()) => {
                 return vxlan_udp(payload, f);

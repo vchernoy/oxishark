@@ -306,6 +306,10 @@ oxishark -r input.pcap -d udp.port==60000,mdns -Y mdns -T fields -e frame.number
 oxishark -r input.pcap -d udp.port==60000,dns -Y dns -T fields -e frame.number -e dns.qry.name
 ```
 
+Use `--disable-protocol vxlan` to skip VXLAN on its usual ports and in
+explicit overrides. The other port and then payload heuristics can still
+select a dissector. If you also use `--enable-protocol vxlan`, the 4.0
+profile keeps it disabled and later profiles enable it, regardless of order.
 Other selectors, protocols and enable/disable switches remain unsupported.
 
 ### Save selected packets

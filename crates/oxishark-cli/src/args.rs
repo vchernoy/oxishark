@@ -755,6 +755,25 @@ fn long_option<'a>(
     }
 }
 
+fn vxlan_switch<'a>(
+    a: &'a str,
+    it: &mut impl Iterator<Item = &'a String>,
+) -> Result<Option<bool>, CliError> {
+    let (option, inline) = a.split_once('=').map_or((a, None), |(k, v)| (k, Some(v)));
+    if matches!(option, "--enable-protocol" | "--disable-protocol") {
+        let protocol = inline
+            .or_else(|| it.next().map(String::as_str))
+            .ok_or_else(|| bad(format!("missing {option} value")))?;
+        if protocol != "vxlan" {
+            return Err(unsupported(format!(
+                "{option} currently supports only vxlan"
+            )));
+        }
+        return Ok(Some(option == "--enable-protocol"));
+    }
+    Ok(None)
+}
+
 /// Parses everything after the program name.
 ///
 /// # Errors
@@ -767,6 +786,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
     let mut layers = Vec::new();
     let mut verbose = false;
     let mut temp_set = false;
+    let mut vxlan_set = false;
     let mut it = args.iter();
     while let Some(a) = it.next().map(String::as_str) {
         if a == "--" {
@@ -776,6 +796,14 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                 ));
             }
             break;
+        }
+        if let Some(enabled) = vxlan_switch(a, &mut it)? {
+            // With both switches, disabling wins on 4.0, enabling on later releases.
+            if !vxlan_set || enabled != matches!(compat, Compat::V40) {
+                vxlan_set = true;
+                opts.udp_ports.get_or_insert_default().set_vxlan(enabled);
+            }
+            continue;
         }
         if let Some(long) = a.strip_prefix("--") {
             if let Some(command) = long_option(long, &mut it, &mut opts, &mut temp_set, compat)? {
@@ -1136,7 +1164,7 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     if o.udp_ports.is_some() && !matches!(fmt, Some("fields" | "json" | "ek" | "jsonraw" | "pdml"))
     {
         return Err(unsupported(
-            "Decode As currently requires -T fields, json, jsonraw, ek or pdml",
+            "UDP dissector controls currently require -T fields, json, jsonraw, ek or pdml",
         ));
     }
     check_destination(o, fmt)?;
@@ -1214,6 +1242,17 @@ mod tests {
                 .map(|e| e.code),
             Some(2)
         );
+    }
+
+    #[test]
+    fn vxlan_controls_require_a_supported_protocol() {
+        for option in ["--disable-protocol", "--enable-protocol"] {
+            for arg in ["", "dns", "vxlan,dns"] {
+                assert!(p(&["-rx", "-Tfields", "-eeth.src", option, arg]).is_err());
+            }
+            assert!(p(&["-rx", "-Tfields", "-eeth.src", option]).is_err());
+            assert!(p(&["-rx", "-Tfields", "-eeth.src", option, "vxlan"]).is_ok());
+        }
     }
 
     #[test]
