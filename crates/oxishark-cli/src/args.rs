@@ -37,6 +37,7 @@ pub(crate) struct Options {
     pub(crate) unique_keys: bool,
     /// Request packet coloring. Raw trees can include extra metadata.
     pub(crate) color: bool,
+    pub(crate) log_info: bool,
     pub(crate) hosts: crate::hosts::Hosts,
     pub(crate) capture_names: bool,
     pub(crate) capture_dns: bool,
@@ -95,6 +96,7 @@ impl Default for Options {
         Self {
             unique_keys: false,
             color: false,
+            log_info: false,
             hosts: crate::hosts::Hosts::default(),
             capture_names: false,
             capture_dns: false,
@@ -717,6 +719,16 @@ fn index_offset(text: &str) -> Result<i32, CliError> {
     Ok(if sign == b'-' { -seconds } else { seconds })
 }
 
+// The offline reader emits informational logs. User-facing errors and
+// capture warnings are diagnostics and do not depend on the log threshold.
+fn log_info(value: &str) -> Result<bool, CliError> {
+    match value.to_ascii_lowercase().as_str() {
+        "error" | "critical" | "warning" | "message" => Ok(false),
+        "info" | "debug" | "noisy" => Ok(true),
+        _ => Err(bad(format!("Invalid log level \"{value}\".\n"))),
+    }
+}
+
 fn long_option<'a>(
     long: &'a str,
     it: &mut impl Iterator<Item = &'a String>,
@@ -724,6 +736,20 @@ fn long_option<'a>(
     temp_set: &mut bool,
     compat: Compat,
 ) -> Result<Option<Command>, CliError> {
+    if long == "log-level" || long.starts_with("log-level=") {
+        let value = long
+            .strip_prefix("log-level=")
+            .or_else(|| it.next().map(String::as_str))
+            .ok_or_else(|| {
+                if crate::reports::family(compat) == "4.6" {
+                    bad("option requires an argument: log-level")
+                } else {
+                    bad("Option \"--log-level\" requires a value.\n")
+                }
+            })?;
+        opts.log_info = log_info(value)?;
+        return Ok(None);
+    }
     if long == "temp-dir" || long.starts_with("temp-dir=") {
         let path = long
             .strip_prefix("temp-dir=")

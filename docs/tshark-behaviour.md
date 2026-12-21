@@ -1491,6 +1491,18 @@ Blocks (type 6) give the same results. The microsecond interface shifts
 12.456789123 by -3 seconds to `9.456789123`. Each section starts a new
 interface list. Frame numbers continue across sections.
 
+### Offline logging (#59)
+
+With `-nr - -Tfields -eframe.number -eudp.srcport` on dns_basic.pcap,
+all five releases accept error, critical, warning, message, info, debug
+and noisy. Both `--log-level InFo` and `--log-level=InFo` work. The
+output bytes stay the same. Verbose plugin listings on stderr depend
+on the installation. Invalid levels such as warn, fatal, 1 and a value
+with trailing whitespace give exit 1. With no value, 4.6.10 says
+`option requires an argument: log-level`. Earlier profiles say
+`Option "--log-level" requires a value.` See `tools/oracle/log_level.py`
+for the output and first diagnostic line comparisons.
+
 ### Hex timestamps (#59)
 
 With TShark 4.6.10, `--hexdump time` adds a line before each displayed

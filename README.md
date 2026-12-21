@@ -427,6 +427,13 @@ and other options, and uses timestamp zero for untimed Simple Packet Blocks.
 A later selected frame with a different link type stops conversion with an error. Discard
 any partial output.
 
+For offline capture commands, `--log-level LEVEL` and `--log-level=LEVEL`
+accept error, critical, warning, message, info, debug and noisy. Case is
+ignored and the last valid setting wins. Info, debug and noisy log a
+capture-open message to stderr. This build has no plugin startup logs.
+Errors and capture diagnostics remain visible at every threshold. Log
+domains, fatal thresholds and logging switches on reports are unsupported.
+
 For offline input, `--temp-dir DIR` or `--temp-dir=DIR` checks that the
 directory exists. On Unix it must allow reading, writing and traversal.
 The option may appear once. Offline processing streams the capture
