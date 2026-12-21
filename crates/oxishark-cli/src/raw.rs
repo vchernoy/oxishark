@@ -281,6 +281,20 @@ fn short_marker(out: &mut Vec<u8>, legacy: bool) {
     raw_value(out, &[], 0, legacy, "        ");
 }
 
+// RFC 4340 Data with a short or extended sequence number, no options or payload.
+fn dccp(out: &mut Vec<u8>, bytes: &[u8], start: usize, missing: usize, legacy: bool) -> Option<()> {
+    let (offset, bits) = match bytes.len().checked_add(missing)? {
+        12 => (3, 4),
+        16 => (4, 5),
+        _ => return None,
+    };
+    if bytes.get(4).is_some_and(|&v| v != offset) || bytes.get(8).is_some_and(|&v| v != bits) {
+        return None;
+    }
+    transport_span(out, bytes, start, missing, legacy, "dccp", 4);
+    Some(())
+}
+
 // RFC 9260 common header alone or one four-byte SHUTDOWN ACK,
 // COOKIE ACK or SHUTDOWN COMPLETE. Other chunks can add layers.
 fn sctp(out: &mut Vec<u8>, bytes: &[u8], start: usize, missing: usize, legacy: bool) -> Option<()> {
@@ -297,9 +311,22 @@ fn sctp(out: &mut Vec<u8>, bytes: &[u8], start: usize, missing: usize, legacy: b
         }
         _ => return None,
     }
+    transport_span(out, bytes, start, missing, legacy, "sctp", 12);
+    Some(())
+}
+
+fn transport_span(
+    out: &mut Vec<u8>,
+    bytes: &[u8],
+    start: usize,
+    missing: usize,
+    legacy: bool,
+    name: &str,
+    minimum: usize,
+) {
     out.push(b',');
-    if bytes.len() >= 12 {
-        span(out, "sctp", bytes, start, legacy);
+    if bytes.len() >= minimum {
+        span(out, name, bytes, start, legacy);
         if missing != 0 {
             out.push(b',');
         }
@@ -307,7 +334,6 @@ fn sctp(out: &mut Vec<u8>, bytes: &[u8], start: usize, missing: usize, legacy: b
     if missing != 0 {
         short_marker(out, legacy);
     }
-    Some(())
 }
 
 fn udp_cut(
@@ -415,6 +441,7 @@ pub(crate) fn layers(
     match protocol {
         "1" if kind == 0x0800 => echo(out, fr, ip_start, offset, false, legacy),
         "58" if kind == 0x86dd => echo(out, fr, ip_start, offset, true, legacy),
+        "33" => dccp(out, data.get(offset..)?, offset, missing, legacy),
         "132" => sctp(out, data.get(offset..)?, offset, missing, legacy),
         "17" if missing != 0 => udp_cut(out, fr, f, offset, family),
         _ if missing != 0 => None,
