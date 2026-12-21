@@ -1,0 +1,38 @@
+"""Compare pcapng record metadata with the CLI reference."""
+
+import struct
+import subprocess
+
+import snoop
+import tshark_table
+from raw_json import CLI, ROOT, pcapng
+
+
+def check():
+    env = tshark_table.our_env()
+    sections = pcapng("<", sequence=[6, 2, 3]) + pcapng(">", named=True, sequence=[3, 6, 2])
+    records = bytearray(b"snoop\0\0\0" + struct.pack(">II", 2, 4))
+    snoop.append_dns(records)
+    classic = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
+    fields = ["-eframe.number", "-eframe.interface_id", "-eframe.section_number"]
+    cases = [
+        (data, ["-T", mode, *fields])
+        for data in (classic, records, sections)
+        for mode in ("fields", "json")
+    ]
+    cases.append(
+        (sections, ["-Tfields", "-Y", "frame.number > 3", *fields, "-eframe.interface_id"])
+    )
+    if env["OXISHARK_COMPAT"].startswith("4.6"):
+        cases.append((sections, ["-Tfields", "-eframe.interface_id#1", "-eframe.section_number#2"]))
+    for i, (data, options) in enumerate(cases):
+        args = ["-n", "-r", "-", *options]
+        expected = subprocess.check_output(["tshark", *args], env=env, input=data)
+        actual = subprocess.check_output([CLI, *args], env=env, input=data)
+        if expected != actual:
+            raise SystemExit(f"record fields differ in case {i}: {args}, {env['OXISHARK_COMPAT']}")
+    print(f"Record fields: {len(cases)} exact cases on {env['OXISHARK_COMPAT']}")
+
+
+if __name__ == "__main__":
+    check()
