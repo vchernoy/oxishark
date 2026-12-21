@@ -57,7 +57,16 @@ pub(crate) fn packet(
         out.extend(b"    \"_score\": null,\n    \"_source\": {\n      \"layers\": {");
     }
     if opts.format.as_deref() == Some("jsonraw") {
-        if crate::raw::layers(out, fr, fields, crate::reports::family(compat), printed).is_none() {
+        if crate::raw::layers(
+            out,
+            fr,
+            fields,
+            crate::reports::family(compat),
+            printed,
+            opts.unique_keys,
+        )
+        .is_none()
+        {
             eprintln!(
                 "oxishark: unsupported raw layer layout at frame {}",
                 fr.number
