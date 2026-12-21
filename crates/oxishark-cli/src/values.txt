@@ -1153,6 +1153,11 @@
 *|V|ntp.flags.mode|5|broadcast
 *|V|ntp.flags.mode|6|reserved for NTP control message
 *|V|ntp.flags.mode|7|reserved for private use
+*|R|ntp.stratum|0|0|unspecified or invalid
+*|R|ntp.stratum|1|1|primary reference
+*|R|ntp.stratum|2|15|secondary reference
+*|R|ntp.stratum|16|16|unsynchronized
+*|R|ntp.stratum|17|255|reserved
 *|V|null.type|0x800|IPv4
 *|V|null.type|0x86dd|IPv6
 *|V|null.type|0x8100|802.1Q Virtual LAN

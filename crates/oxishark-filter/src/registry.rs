@@ -479,6 +479,11 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("ntp.flags.mode"),
     },
     FieldDef {
+        name: "ntp.stratum",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ntp.stratum"),
+    },
+    FieldDef {
         name: "esp.spi",
         ty: FieldType::Uint(32),
         source: Source::Direct("esp.spi"),

@@ -2252,7 +2252,7 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
 }
 
 // A single payload byte suffices, even on a short message (#292).
-fn ntp_flags(payload: &[u8], f: &mut Fields) {
+fn ntp_header(payload: &[u8], f: &mut Fields) {
     if let Some(&flags) = payload.first() {
         let mode = flags & 7;
         f.set_text("ntp.flags", || format!("0x{flags:02x}"));
@@ -2262,6 +2262,12 @@ fn ntp_flags(payload: &[u8], f: &mut Fields) {
         }
         f.set("ntp.flags.vn", (flags >> 3) & 7);
         f.set("ntp.flags.mode", mode);
+        // Control and private modes use a different layout after the flags.
+        if mode < 6 {
+            if let Some(&stratum) = payload.get(1) {
+                f.set("ntp.stratum", stratum);
+            }
+        }
     }
 }
 
@@ -2309,7 +2315,7 @@ fn ntp_udp(payload: &[u8], reported: usize, f: &mut Fields) {
         _ => 48,
     };
     f.layer("ntp", (payload.len(), reported), 1, need);
-    ntp_flags(payload, f);
+    ntp_header(payload, f);
 }
 
 fn ssdp_udp(payload: &[u8], cut: bool, ports: (u16, u16), f: &mut Fields) {
@@ -2766,7 +2772,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
             }
         }
         if owner == crate::http::Owner::Ntp {
-            ntp_flags(payload, f);
+            ntp_header(payload, f);
         }
         if owner == crate::http::Owner::Dns {
             crate::dns::dissect_tcp(payload, 0, [src, dst].contains(&5353), f);
