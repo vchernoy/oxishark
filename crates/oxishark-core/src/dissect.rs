@@ -1568,6 +1568,7 @@ fn ip_other(proto: u8, cap: usize, rep: usize, f: &mut Fields) {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn ipv6_layer<'a>(
     d: &'a [u8],
     rem: usize,
