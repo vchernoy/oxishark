@@ -382,7 +382,15 @@ Standard UDP responses from port 53 supply A and AAAA owners even when
 hidden by a display filter. Treat names as untrusted input. A later record
 replaces an earlier one, with no TTL expiry. The table is limited to
 `OXISHARK_MAX_FLOWS` distinct addresses. This mode supports selected
-fields without `-H`, `-d`, `-w` or statistics. Filters stay numeric.
+fields and `-z hosts` without `-H`, `-d`, `-w` or other statistics. Filters stay numeric.
+
+Use `oxishark -r file.pcap -q -N d -z hosts` to list captured names
+without resolving addresses in field output. Select `-z hosts,ipv4`
+(or `hosts,ip`) or `-z hosts,ipv6` for one address family. If you repeat
+the report, the last family selection applies to each copy. OxiShark
+sorts each family by address. TShark can vary the order between runs.
+With `-n` the list is empty unless you supply a hosts file via `-H`
+(ignored in the 4.2 profile).
 
 For offline IP names, use `oxishark -r file.pcap -N n -H hosts.txt -T fields -e ip.host`.
 Only explicitly named UTF-8 files are read. A line like `192.0.2.1 router.test`
@@ -456,7 +464,7 @@ Each filter applies only to its own table.
   per stream, we do not; header line continuation (`\t` at the start of a line), an empty `Host:`, and a body with
   `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of
   `gen_random` this affects a handful of cells.
-- Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z ip_hosts,tree` and `-z plen,tree`, `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TCP and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
+- Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z hosts`, `-z ip_hosts,tree` and `-z plen,tree`, `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TCP and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
 - `-q -z follow,udp,raw,0`, `-q -z follow,udp,ascii,0`,
   `-q -z follow,udp,hex,0` or `-q -z follow,udp,yaml,0` prints a single
   numbered UDP stream on its own. Use unfragmented captures. Stream IDs start
