@@ -275,10 +275,28 @@ impl DnsPorts {
 
 /// Protocols which can match a bare filter without any output fields.
 #[derive(Debug, Clone, Default)]
-struct HeaderPresence {
-    arp: bool,
-    ipv6: bool,
-    icmpv6: bool,
+struct HeaderPresence(u8);
+
+impl HeaderPresence {
+    const ARP: u8 = 1;
+    const ESP: u8 = 1 << 1;
+    const IPV6: u8 = 1 << 2;
+    const ICMPV6: u8 = 1 << 3;
+
+    fn mark(&mut self, flag: u8) {
+        self.0 |= flag;
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        let flag = match name {
+            "arp" => Self::ARP,
+            "esp" => Self::ESP,
+            "ipv6" => Self::IPV6,
+            "icmpv6" => Self::ICMPV6,
+            _ => return false,
+        };
+        self.0 & flag != 0
+    }
 }
 
 /// A packet queued for the IP taps. `error`: it is the copy quoted in an ICMP error, which the
@@ -334,12 +352,7 @@ impl Fields {
     /// Additional protocol matches when a header produces no named fields.
     #[must_use]
     pub fn fieldless_protocol(&self, name: &str) -> bool {
-        match name {
-            "arp" => self.9.arp,
-            "ipv6" => self.9.ipv6,
-            "icmpv6" => self.9.icmpv6,
-            _ => false,
-        }
+        self.9.contains(name)
     }
 
     /// Restore HTTP control characters before JSON serialization. Call after filtering.
@@ -901,7 +914,9 @@ fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields)
 
 fn arp(d: &[u8], f: &mut Fields) {
     // The hardware type suffices for -Y arp. Our first column is the opcode.
-    f.9.arp |= (2..8).contains(&d.len());
+    if (2..8).contains(&d.len()) {
+        f.9.mark(HeaderPresence::ARP);
+    }
     if let Some(v) = be16(d, 6) {
         f.set("arp.opcode", v);
     }
@@ -1175,6 +1190,18 @@ fn gre<'a>(d: &'a [u8], rem: usize, f: &mut Fields) -> Option<(&'a [u8], usize, 
     }
 }
 
+// RFC 4303 section 2. Read only the fixed eight-byte public header.
+fn esp_header(data: &[u8], f: &mut Fields) {
+    let Some(spi) = be32(data, 0) else {
+        f.9.mark(HeaderPresence::ESP);
+        return;
+    };
+    f.set_text("esp.spi", || format!("0x{spi:08x}"));
+    if let Some(seq) = be32(data, 4) {
+        f.set("esp.sequence", seq);
+    }
+}
+
 // RFC 4302 section 2. The first two fields appear together. Report
 // only the fixed numeric header, without processing any protected data.
 fn authentication_header(data: &[u8], f: &mut Fields) {
@@ -1318,6 +1345,7 @@ fn ipv4_layer<'a>(
         1 => icmp(payload, reported, quoted, f, false),
         4 | 41 => return Some((payload, reported?, proto == 41)),
         47 => return gre(payload, reported?, f),
+        50 if d.len() >= hl && total > hl => esp_header(payload, f),
         51 => authentication_header(payload, f),
         6 => tcp(
             payload,
@@ -1338,7 +1366,9 @@ fn ipv6_layer<'a>(
     quoted: bool,
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
-    f.9.ipv6 |= d.is_empty();
+    if d.is_empty() {
+        f.9.mark(HeaderPresence::IPV6);
+    }
     let b0 = byte(d, 0)?;
     f.set("ipv6.version", b0 >> 4);
     f.set("ip.version", b0 >> 4); // tshark also sets this generated field for IPv6
@@ -1401,6 +1431,7 @@ fn ipv6_layer<'a>(
     match nh {
         4 | 41 => return Some((payload, reported?, nh == 41)),
         47 => return gre(payload, reported?, f),
+        50 if off <= end => esp_header(payload, f),
         51 => authentication_header(payload, f),
         6 => tcp(
             payload,
@@ -1419,7 +1450,9 @@ fn ipv6_layer<'a>(
                     && byte(d, 40) == Some(58)
                     && byte(d, 42) == Some(1)
                     && byte(d, 43).is_some_and(|n| usize::from(n) + 4 == ext);
-                f.9.icmpv6 |= ext == 0 || padded;
+                if ext == 0 || padded {
+                    f.9.mark(HeaderPresence::ICMPV6);
+                }
             }
             icmp(payload, reported, quoted, f, true);
         }

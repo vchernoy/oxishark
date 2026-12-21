@@ -85,6 +85,11 @@ For IPv4 or IPv6 Authentication Header metadata (RFC 4302), use
 The length is the encoded byte value (32-bit words minus two). Parsing stops
 at AH. OxiShark does not verify authentication or decode its payload.
 
+For the two public ESP fields directly over IPv4 or IPv6, use
+`-Y esp -T fields -e esp.spi -e esp.sequence`. A truncated frame can match
+`esp` before either field is present. UDP encapsulation and the protected
+payload are outside this subset.
+
 ### Inspect the reference profile
 
 Use `-G values` for the reference value names of supported output fields,
@@ -101,7 +106,7 @@ Earlier profiles require `-G` first and ignore subsequent overrides. Local
 configuration files are not read. For those switches, only case-insensitive `TRUE` enables the option. Leading
 spaces and tabs are skipped. Other values, including `TRUE `, disable it.
 `-G dissector-tables` and `-G decodes` show eight selected reference tables
-and 26 or 27 bindings, depending on the profile. The Decode As column describes
+and 27 or 28 bindings, depending on the profile. The Decode As column describes
 TShark. For `-T fields`, `-T json` and `-T ek` with selected fields, OxiShark
 accepts DNS overrides on either UDP
 endpoint. Use a decimal port, an inclusive range (`60000-61000`) or a

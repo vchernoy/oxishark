@@ -1019,6 +1019,40 @@ mod tests {
     }
 
     #[test]
+    fn esp_presence_without_fields_survives_indexing() {
+        let mut data = capture();
+        for length in [34u32, 38, 42] {
+            data.extend([0; 8]);
+            data.extend(length.to_le_bytes());
+            data.extend(42u32.to_le_bytes());
+            data.extend([0; 12]);
+            data.extend([8, 0, 0x45, 0, 0, 28, 0, 0, 0, 0, 64, 50]);
+            data.extend([0; 10]);
+            if length >= 38 {
+                data.extend(1u32.to_be_bytes());
+            }
+            if length == 42 {
+                data.extend(u32::MAX.to_be_bytes());
+            }
+        }
+        let mut session = Session::from_bytes(&data).unwrap();
+        session.apply_filter("esp");
+        assert_eq!(session.summary_verdict(2), Some(true));
+        for indexed in [true, false] {
+            session.use_summary = indexed;
+            for (expr, hits) in [
+                ("esp", vec![2, 3, 4]),
+                ("esp && !esp.spi", vec![2]),
+                ("esp.spi == 1", vec![3, 4]),
+                ("esp.sequence == 4294967295", vec![4]),
+            ] {
+                assert_eq!(session.apply_filter(expr), r#"{"ok":true}"#);
+                assert_eq!(session.scan_range(0, 5), hits);
+            }
+        }
+    }
+
+    #[test]
     fn filters_and_rows() {
         let mut s = Session::from_bytes(&capture()).unwrap();
         assert!(s.info_json().contains("\"total\":2"));

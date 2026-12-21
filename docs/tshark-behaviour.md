@@ -918,16 +918,16 @@ without `-w` or with classic pcap output returns exit code 1.
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still
-have a preceding tab. With 149 OxiShark output selectors, the observed field
+have a preceding tab. With 151 OxiShark output selectors, the observed field
 registries contain these distinct names (including all installed protocols).
 
 | TShark | Shared | Registered | Coverage |
 | --- | ---: | ---: | ---: |
-| 4.0.17 | 147 | 212439 | 0.069% |
-| 4.2.2 | 147 | 248574 | 0.059% |
-| 4.2.6 | 147 | 248598 | 0.059% |
-| 4.4.19 | 148 | 258514 | 0.057% |
-| 4.6.10 | 149 | 269527 | 0.055% |
+| 4.0.17 | 149 | 212439 | 0.070% |
+| 4.2.2 | 149 | 248574 | 0.060% |
+| 4.2.6 | 149 | 248598 | 0.060% |
+| 4.4.19 | 150 | 258514 | 0.058% |
+| 4.6.10 | 151 | 269527 | 0.056% |
 
 `tcp.analysis.partial_ack` appears from 4.4 and `tcp.analysis.ambiguous_ack`
 from 4.6 in this sample. `-G protocols` prints three columns in 4.0.17
@@ -1103,3 +1103,12 @@ appear then. `ah.spi` appears at eight bytes as eight hexadecimal digits
 after `0x`. `ah.sequence` appears at twelve as unsigned decimal, including
 4294967295. The same bytes after protocol 253 do not match. The CLI
 reports the four numeric fields only.
+
+## ESP outer header (#285)
+
+`python3 tools/oracle/esp.py` compares direct IPv4 and IPv6 protocol 50
+with a protocol 253 control. On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
+`-Y esp` matches even when a snap length leaves none of the eight bytes
+after the IP header. With zero payload length on the wire, only the IPv6
+case matches. `esp.spi` first appears after four bytes (1 prints as
+`0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
