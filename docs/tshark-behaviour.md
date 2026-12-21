@@ -2388,6 +2388,16 @@ the captured prefix and its offset follows any tags. At 28 bytes the
 short marker disappears. See `arp_cuts` in `tools/oracle/raw_json.py`
 for request and reply opcodes with zero, one and two tags.
 
+### Raw SCTP spans (#77)
+
+With `-T jsonraw -j frame`, a capture ending before byte 12 of the SCTP
+common header has only `_ws.short_raw` after IP. Once the header is
+complete, `sctp_raw` spans all captured SCTP bytes, including a partial
+control chunk. The short marker then follows SCTP only when the packet
+is incomplete. See `sctp_cuts` in `tools/oracle/raw_json.py` for IPv4,
+IPv6, verification tags 0 and 0x12345678, and four-byte chunks of types
+8, 11 and 14 with zero flags.
+
 ### Raw echo spans (#77)
 
 With `-T jsonraw -j frame` on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
