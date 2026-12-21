@@ -6,6 +6,61 @@ import tshark_table
 from raw_json import CLI, ROOT
 
 
+def domains(data, env, base):
+    # Domain names depend on the executable. Compare the selection rules
+    # using a startup domain when installed and the local Capture log.
+    old = env["OXISHARK_COMPAT"].startswith("4.0")
+    name = "Main" if old else "Plugins"
+    marker = f"[{name} ".encode()
+    args = ["--log-level=debug", *base]
+    startup = subprocess.run(
+        ["tshark", *args], input=data, env=env, capture_output=True, check=True
+    )
+    cases = (
+        ("", True),
+        ("!", True),
+        (",", old),
+        ("d", True),
+        ("!d", False),
+        ("other", False),
+        ("!other", True),
+        ("other,d", True),
+        ("other;d", True),
+        ("!other,d", False),
+        ("other,!d", False),
+        (" d", False),
+        ("d ", False),
+        ("d*", False),
+        ("other:d", False),
+    )
+
+    def run(tool, domain, pattern):
+        value = pattern.replace("d", domain.lower())
+        return subprocess.run(
+            [tool, "--log-domains", "other", *args, "--log-domains=" + value],
+            input=data,
+            env=env,
+            capture_output=True,
+            check=True,
+        )
+
+    for pattern, expected in cases:
+        ref, got = run("tshark", name, pattern), run(CLI, "Capture", pattern)
+        if marker in startup.stderr and (marker in ref.stderr) != expected:
+            raise SystemExit(f"Reference log selection changed for {pattern!r}")
+        if ref.stdout != got.stdout or (b"[Capture INFO]" in got.stderr) != expected:
+            raise SystemExit(f"Log selection differs for {pattern!r}")
+    bad = subprocess.run(
+        [CLI, *args, "--log-domains=!Capture"],
+        input=b"invalid capture" * 5,
+        env=env,
+        capture_output=True,
+        check=False,
+    )
+    if not bad.returncode or not bad.stderr or b"[Capture INFO]" in bad.stderr:
+        raise SystemExit("Capture errors must remain visible")
+
+
 def check():
     env = tshark_table.our_env()
     data = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
@@ -29,7 +84,8 @@ def check():
         ]
         if ref.stdout != got.stdout or (b"[Capture INFO]" in got.stderr) != verbose:
             raise SystemExit(f"Log threshold or stdout differs for {args}")
-    errors = [["--log-level"]]
+    domains(data, env, base)
+    errors = [["--log-level"], ["--log-domains"]]
     errors.extend(
         [f"--log-level={value}"] for value in ("", "fatal", "trace", "1", "warn", "info ")
     )
