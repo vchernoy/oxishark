@@ -484,6 +484,19 @@ its payload appears as `data`. Frame 399 is unfragmented and gives
 `ipv6.hopopts:_ws.malformed` both ways. These observations cover a
 single extension and do not imply IPv4 fragment reassembly.
 
+## Host lists (`-z hosts`, #57)
+
+On the A and AAAA responses in `tools/oracle/captured_dns.py` with
+`-nr- -N nd -q -z hosts`, 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
+print `192.0.2.1` and `2001:db8::1` with the final name `zzz.test`.
+`-Y "frame.number == 1"` keeps both mappings. With `-c 2`, only the
+IPv4 row with `ask.test` remains. `-N d` also collects the names.
+`-z hosts,ip` selects IPv4, and `-z hosts,ipv4 -z hosts,ipv6`
+prints two IPv6 reports. Invalid families return 1.
+With `-n -H hosts.txt`, a supplied but unseen address also appears
+except on 4.2. The order within a family varies. Compare the header
+and the sorted rows for this case.
+
 ## All IPv4 addresses (`-z ip_hosts,tree`, #57)
 
 On 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
@@ -856,7 +869,16 @@ oxishark imitates the chosen version.
   exit 0 up to 4.2.6, exit 3 from 4.4. A bad header checksum gives exit
   2 on 4.0.17 and 3 on later releases. The read-only CLI follows the
   pipe results for simple independent blocks. The decoder, summary and
-  capture writer keep strict errors. See #421 for partial stored blocks.
+  capture writer keep strict errors.
+- **Partial stored blocks (#421).** With the same DNS capture in a
+  stored block (descriptor `60 40 82`), drop the last nine bytes.
+  `-nr- -Tfields -eframe.number` prints frame 1 and exits 2 through
+  4.4, 14 on 4.6. At exactly 111 payload bytes, the end of packet 1,
+  4.0 and 4.2 exit 0. One more byte restores the error. At 24 bytes
+  the same distinction holds without rows. With only 4 to 23 bytes of
+  pcap header, 4.0.17 exits 2 and the others exit 3. The read-only CLI
+  recovers the first independent stored block with this exact descriptor,
+  bounded at 64 KiB. Checksummed and subsequent blocks remain strict.
 - **Known oxishark differences:** a field we cannot handle but tshark knows is an error for us too
   (not an empty column): a silently empty column would distort the comparison. Our error message
   texts are our own; the exit code and stdout match. Without `-T` (text output) it is still exit code 2, "not supported".
@@ -1010,6 +1032,13 @@ Port 53 selects dns, 5353 mdns and 5355 llmnr in either direction. Two
 unregistered ports can still yield dns by heuristic detection. Reproduce
 with the 16 port pairs in `tools/oracle/raw_json.py`.
 
+On the first query in `corpus/synthetic/dns_basic.pcap`, try
+`-nr corpus/synthetic/dns_basic.pcap -c1 -Tjsonraw -j frame` with
+`-d udp.port==53,mdns` or `-d udp.port==53,data`. The UDP payload
+appears as `mdns_raw` or `data_raw` despite the usual DNS port.
+With `-d udp.port==53,ntp` the short NTP span is followed by an
+empty `_ws.malformed_raw` marker.
+
 ## IP tunnels (#80)
 
 `python3 tools/oracle/tunnels.py` generates IPv4 and IPv6 packets encapsulated
@@ -1141,7 +1170,13 @@ no rows and exits 1. The 4.0.17, 4.2.2 and 4.2.6 binaries reject even
 `fields,` with exit 1. Only 4.6.10 accepted the attached form
 `-Gfields,frame.number` in these tests.
 
-The CLI reports just these output fields and their parent protocols. The
+With `-G fields` on all five releases, the mDNS and LLMNR protocol
+rows follow DNS in that order, before its fields. SSDP follows HTTP
+before the HTTP fields. In `-G protocols`, LLMNR precedes mDNS instead.
+`-G dissectors` on 4.2 through 4.6 lists `llmnr` and `mdns` with their
+own short names. There is no separate registration for SSDP in this
+report. The CLI includes protocols known to the filter vocabulary even
+when they share all selected fields with a different parent. The
 metadata in `fields.txt` and `protocols.tsv` comes from these binary reports.
 Run `python3 tools/oracle/reports.py` after a release build to compare supported
 rows in order and write four files under `target/oracle/`:
@@ -1909,6 +1944,17 @@ An invalid first path takes precedence over a duplicate. On Linux with
 4.6.10, a directory owned by the caller with mode 0700 worked. Removing
 any of its owner read, write or execute bits gave "not a writable directory"
 when tested as an unprivileged user.
+
+### TCP and HTTP column labels (#123)
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, compare
+`-n -r - -Tfields -etcp -ehttp` on the IPv4 and IPv6 header prefixes
+in `transport_labels` in `tools/oracle/record_fields.py`. At four bytes
+the TCP label shows the numeric port pair. It adds Seq when available,
+Ack when the ACK bit is set, and Len when the flags and length are
+available. An invalid 16-byte header length omits Len. The sequence
+values follow the relative-number preference. An HTTP layer prints
+the literal `http`.
 
 ### Radio and SSDP labels (#123, #417)
 

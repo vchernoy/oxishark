@@ -32,23 +32,39 @@ def damaged(env):
     data = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
     packed = frame(data)
     args = ["-nr-", "-Tfields", "-eframe.number"]
+    stored = frame(data, stored=True)
+    # Cuts around the global header and the first record boundary (#421).
+    end = 40 + int.from_bytes(data[32:36], "little")
+    cuts = (0, 4, 20, 23, 24, 25, 40, end - 1, end, end + 1, len(data) - 25, len(data) - 1)
     # Feed a pipe. A seekable stream behaves differently on 4.4 (#420).
     for sample in (
         packed[:-2],
         packed[:-9],
         packed[:6] + b"\x83" + packed[7:],
-        frame(data, stored=True)[:-2],
+        stored[:-2],
+        *(stored[: 11 + n] for n in cuts),
+        stored[:-9],
     ):
         ref = subprocess.run(["tshark", *args], input=sample, capture_output=True, check=False)
         out = subprocess.run([CLI, *args], input=sample, capture_output=True, check=False, env=env)
         if (ref.returncode, ref.stdout) != (out.returncode, out.stdout):
             raise SystemExit(f"LZ4 damage differs on {env['OXISHARK_COMPAT']} at {len(sample)}")
 
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "stored.lz4"
+        path.write_bytes(stored[:-9])
+        cmd = ["-nr", str(path), *args[1:]]
+        ref = subprocess.run(["tshark", *cmd], capture_output=True, check=False)
+        out = subprocess.run([CLI, *cmd], capture_output=True, check=False, env=env)
+        if (ref.returncode, ref.stdout) != (out.returncode, out.stdout):
+            raise SystemExit(f"Stored LZ4 file differs on {env['OXISHARK_COMPAT']}")
+
     # No quiet EOF for incomplete stored blocks, partial records or -w.
     for sample, extra in (
         (frame(data, stored=True)[:-9], []),
         (frame(data[:57])[:-2], []),
         (packed[:-2], ["-w", "-"]),
+        (stored[:-9], ["-w", "-"]),
     ):
         cmd = [CLI, "-nr-", *(extra or args[1:])]
         out = subprocess.run(cmd, input=sample, capture_output=True, check=False, env=env)

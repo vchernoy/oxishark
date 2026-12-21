@@ -235,8 +235,9 @@ Use `-G values` for the reference value names of supported output fields,
 including protocol numbers and DNS query types. These describe TShark
 labels and do not change the numeric output of `-T fields`.
 
-Use `-G fields` and `-G protocols` for output field metadata and parent
-protocols. With the 4.4 and 4.6 profiles, `-G fields,ntp.` lists matching
+Use `-G fields` and `-G protocols` for output field metadata and protocol
+names, including protocols that share fields. For example, look up
+`mdns` and `llmnr` as protocols and `dns.qry.name` as a field. With the 4.4 and 4.6 profiles, `-G fields,ntp.` lists matching
 names and labels, one pair per line. Use `-G fields,` for the compact
 list of all supported names. See [registry coverage by release and protocol](docs/tshark-behaviour.md#field-and-protocol-reports-54)
 for supported and missing names. Use `-G ftypes` for the TShark type glossary.
@@ -256,6 +257,9 @@ implements only a subset of those decoders.
 
 For `-T fields`, `-T json` and `-T ek` with selected fields, OxiShark
 accepts DNS, mDNS, NTP, SSDP, VXLAN and raw data overrides on either UDP endpoint.
+For `-T jsonraw -j frame`, use `dns`, `mdns`, `ntp` or `data` on supported
+UDP layouts. For example, `-d udp.port==53,data` shows the bytes of a DNS
+query as `data_raw`. Raw SSDP and VXLAN layouts are unavailable.
 VXLAN adds the inner Ethernet addresses and EtherType. Decoding stops at
 that header, so VNI fields and inner IP packets are unavailable.
 Use `-d udp.port==53,data` to keep the UDP header and skip application
@@ -364,7 +368,7 @@ number is 0. Replace it with the stream you want to follow. Inside a quoted
 `-Y` filter, completion uses `--list-fields --cli [prefix]`, including the three
 CLI time fields. Without `--cli`, `--list-fields` lists the browser vocabulary.
 For `-e`, it uses output columns (`--list-output-fields [prefix]`).
-Protocol selectors `frame`, `null`, `ppp`, `sll`, `eth`, `udp`, `ip`, `ipv6`,
+Protocol selectors `frame`, `null`, `ppp`, `sll`, `eth`, `udp`, `tcp`, `http`, `ip`, `ipv6`,
 `icmp`, `icmpv6`, `ah`, `esp`, `arp`, `dns`, `mdns`, `llmnr`, `ntp`, `ssdp`, `radiotap` and
 `wlan` print labels. For basic 802.11 over radiotap, use `-e radiotap -e wlan`
 for the capture header, frame subtype and flags.
@@ -372,6 +376,8 @@ For example, `-e dns` distinguishes queries from responses, `-e ntp`
 shows the version and mode, and `-e arp` describes requests and replies.
 Use `-n -T fields -e ip -e ipv6` for numeric address labels, including nested
 headers. A short header may show only the protocol name or IPv4 source.
+Use `-e tcp` for the ports, sequence number, acknowledgment (when flagged)
+and payload length as available. `-e http` prints `http` per decoded HTTP layer.
 Use `-e udp` for the port pair, including a UDP header quoted by ICMP.
 This follows the individual packet fields with IP defragmentation off.
 For separate columns use `-e udp.srcport -e udp.dstport`.
@@ -393,7 +399,15 @@ Standard UDP responses from port 53 supply A and AAAA owners even when
 hidden by a display filter. Treat names as untrusted input. A later record
 replaces an earlier one, with no TTL expiry. The table is limited to
 `OXISHARK_MAX_FLOWS` distinct addresses. This mode supports selected
-fields without `-H`, `-d`, `-w` or statistics. Filters stay numeric.
+fields and `-z hosts` without `-H`, `-d`, `-w` or other statistics. Filters stay numeric.
+
+Use `oxishark -r file.pcap -q -N d -z hosts` to list captured names
+without resolving addresses in field output. Select `-z hosts,ipv4`
+(or `hosts,ip`) or `-z hosts,ipv6` for one address family. If you repeat
+the report, the last family selection applies to each copy. OxiShark
+sorts each family by address. TShark can vary the order between runs.
+With `-n` the list is empty unless you supply a hosts file via `-H`
+(ignored in the 4.2 profile).
 
 For offline IP names, use `oxishark -r file.pcap -N n -H hosts.txt -T fields -e ip.host`.
 Only explicitly named UTF-8 files are read. A line like `192.0.2.1 router.test`
@@ -467,7 +481,7 @@ Each filter applies only to its own table.
   per stream, we do not; header line continuation (`\t` at the start of a line), an empty `Host:`, and a body with
   `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of
   `gen_random` this affects a handful of cells.
-- Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z ip_hosts,tree` and `-z plen,tree`, `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TCP and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
+- Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z hosts`, `-z ip_hosts,tree` and `-z plen,tree`, `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TCP and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
 - `-q -z follow,udp,raw,0`, `-q -z follow,udp,ascii,0`,
   `-q -z follow,udp,hex,0` or `-q -z follow,udp,yaml,0` prints a single
   numbered UDP stream on its own. Use unfragmented captures. Stream IDs start

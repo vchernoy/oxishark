@@ -137,6 +137,28 @@ def ntp_cases(env):
     return count + 3
 
 
+def decode_cases(env):
+    dns = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
+    body = dns[82 : 40 + int.from_bytes(dns[32:36], "little")]
+    custom = dns[:24] + b"".join(
+        udp_packet(v6, src, dst, body)
+        for v6 in (False, True)
+        for src, dst in ((60000, 60001), (60001, 60000), (5353, 60000), (60000, 53))
+    )
+    cases = [
+        (dns, ["-dudp.port==53,data"]),
+        (dns, ["-dudp.port==53,mdns"]),
+        (dns, ["-dudp.port==53,ntp"]),
+        (custom, ["-dudp.port==60000,dns"]),
+        (custom, ["-dudp.port==60000:2,mdns", "-Y", "mdns"]),
+        (custom, ["-dudp.port==60000,data", "--no-duplicate-keys"]),
+        (custom, ["-dudp.port==60000-60001,mdns", "-dudp.port==60000,dns"]),
+    ]
+    for data, args in cases:
+        compare(env, data, "UDP Decode As", args)
+    return len(cases)
+
+
 def check():
     env = dict(tshark_table.our_env(), TZ="UTC")
     cases = [
@@ -229,7 +251,7 @@ def check():
         record[:50] + struct.pack(">HH", src, dst) + record[54:] for src in ports for dst in ports
     )
     compare(env, capture[:24] + queries, "DNS port pairs", [])
-    total = len(cases) + 11 + tagged + extra + ntp_cases(env)
+    total = len(cases) + 11 + tagged + extra + ntp_cases(env) + decode_cases(env)
     print(f"jsonraw -j frame: {total} exact cases on {env['OXISHARK_COMPAT']}")
 
 

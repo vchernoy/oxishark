@@ -4,6 +4,8 @@
 *|F|Sender IP address|arp.src.proto_ipv4|FT_IPv4|arp||0x0|
 *|F|Target IP address|arp.dst.proto_ipv4|FT_IPv4|arp||0x0|
 *|P|Domain Name System|dns
+*|P|Multicast Domain Name System|mdns
+*|P|Link-local Multicast Name Resolution|llmnr
 *|F|Flags|dns.flags|FT_UINT16|dns|BASE_HEX|0x0|
 *|F|Response|dns.flags.response|FT_BOOLEAN|dns|16|0x8000|Is the message a response?
 *|F|Opcode|dns.flags.opcode|FT_UINT16|dns|BASE_DEC|0x7800|Operation code
@@ -47,6 +49,7 @@
 *|F|Packet id|frame.packet_id|FT_UINT64|frame|BASE_DEC|0x0|
 *|F|Drop Count|frame.drop_count|FT_UINT64|frame|BASE_DEC|0x0|Number of frames lost between this frame and the preceding one on the same interface
 *|P|Hypertext Transfer Protocol|http
+*|P|Simple Service Discovery Protocol|ssdp
 *|F|Request Method|http.request.method|FT_STRING|http||0x0|HTTP Request Method
 *|F|Request URI|http.request.uri|FT_STRING|http||0x0|HTTP Request-URI
 *|F|Request Version|http.request.version|FT_STRING|http||0x0|HTTP Request HTTP-Version

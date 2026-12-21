@@ -6,9 +6,49 @@ use std::net::IpAddr;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Hosts {
     names: HashMap<IpAddr, String>,
+    families: Option<(bool, bool)>,
+    pub(crate) numeric_only: bool,
 }
 
 impl Hosts {
+    // Repeated -z hosts reports all use the last address-family selection.
+    pub(crate) fn select(&mut self, arg: &str) -> bool {
+        let mut both = (arg == "hosts", arg == "hosts");
+        for family in arg.split(',').skip(1) {
+            match family {
+                "ip" | "ipv4" => both.0 = true,
+                "ipv6" => both.1 = true,
+                _ => return false,
+            }
+        }
+        self.families = Some(both);
+        true
+    }
+
+    pub(crate) fn requested(&self) -> bool {
+        self.families.is_some()
+    }
+
+    pub(crate) fn clear_names(&mut self) {
+        self.names = HashMap::new();
+    }
+
+    pub(crate) fn report(&self, path: &str) -> String {
+        use std::fmt::Write as _;
+        let (v4, v6) = self.families.unwrap_or_default();
+        let mut out = format!("# TShark hosts output\n#\n# Host data gathered from {path}\n\n");
+        let mut rows: Vec<_> = self
+            .names
+            .iter()
+            .filter(|(ip, _)| if ip.is_ipv4() { v4 } else { v6 })
+            .collect();
+        rows.sort_unstable_by_key(|(ip, _)| **ip);
+        for (ip, name) in rows {
+            let _ = writeln!(out, "{ip}\t{name}");
+        }
+        out
+    }
+
     pub(crate) fn load(&mut self, path: &str) -> io::Result<()> {
         let file = std::fs::File::open(path)?;
         for line in io::BufReader::new(file).lines() {
@@ -48,7 +88,8 @@ impl Hosts {
     }
 
     pub(crate) fn applies(&self, name: &str) -> bool {
-        !self.names.is_empty()
+        !self.numeric_only
+            && !self.names.is_empty()
             && matches!(
                 name,
                 "ip.host"
@@ -61,7 +102,7 @@ impl Hosts {
     }
 
     pub(crate) fn lookup(&self, text: &str) -> Option<&str> {
-        if self.names.is_empty() {
+        if self.numeric_only || self.names.is_empty() {
             return None;
         }
         self.names

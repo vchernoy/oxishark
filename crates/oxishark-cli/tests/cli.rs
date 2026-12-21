@@ -429,17 +429,18 @@ fn shell_completion() {
         assert!(oxishark_filter::Filter::parse(name).is_ok(), "{name}");
     }
     let (_, all, _) = run(&["--list-output-fields"], &[]);
-    for def in oxishark_filter::registry::fields() {
-        assert!(all.lines().any(|s| s == def.name), "{}", def.name);
+    let mut args = vec!["-r", "-", "-Tfields"];
+    for name in cli.lines() {
+        assert!(
+            oxishark_filter::Filter::parse_with_times(name, oxishark_core::Compat::default())
+                .is_ok(),
+            "{name}"
+        );
+        assert!(all.lines().any(|s| s == name), "{name}");
+        args.extend(["-e", name]);
     }
-    for name in [
-        "frame", "null", "ppp", "sll", "eth", "udp", "ip", "ipv6", "icmp", "icmpv6", "ah", "esp",
-        "dns", "mdns", "llmnr", "ntp", "arp", "radiotap", "wlan", "ssdp",
-    ] {
-        assert!(all.lines().any(|s| s == name));
-        let (code, _, err) = run(&["-r", "-", "-Tfields", "-e", name], &sample_pcap());
-        assert_eq!(code, Some(0), "{err}");
-    }
+    let (code, _, err) = run(&args, &sample_pcap());
+    assert_eq!(code, Some(0), "{err}");
     let (_, output, _) = run(&["--list-output-fields", "tcp."], &[]);
     assert!(output.lines().any(|name| name == "tcp.srcport"));
     assert!(output.lines().any(|name| name == "tcp.port"));

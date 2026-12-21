@@ -18,6 +18,8 @@
 *|ip|IPv4
 4.6|ipv4|IPv4
 *|ipv6|IPv6
+*|llmnr|LLMNR
+*|mdns|mDNS
 *|ntp|NTP
 *|null|Null
 *|null.loop|Null
