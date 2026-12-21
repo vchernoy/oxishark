@@ -83,7 +83,8 @@ pub(crate) fn packet(
         }
         out.extend(b"}}\n");
         let millis = u128::from(fr.ts_sec) * 1000 + u128::from(fr.ts_nsec / 1_000_000);
-        let _ = write!(out, r#"{{"timestamp":"{millis}","layers":{{"#);
+        // The seconds digit remains present even during the first second.
+        let _ = write!(out, r#"{{"timestamp":"{millis:04}","layers":{{"#);
     } else {
         out.push(if position.previous.displayed.is_some() {
             b','

@@ -1088,10 +1088,11 @@ fn ppp(data: &[u8], rem: usize, f: &mut Fields) {
 /// Linux cooked capture. tshark reads packet type and hardware type before
 /// emitting either. SLL2 also reads the protocol and interface index up front.
 fn cooked(data: &[u8], rem: usize, v2: bool, f: &mut Fields) {
+    let v2_enter = if f.compat() == Compat::V46 { 11 } else { 12 };
     let _ = f.layer(
         "sll",
         (data.len(), rem),
-        if v2 { 12 } else { 4 },
+        if v2 { v2_enter } else { 4 },
         if v2 { 20 } else { 16 },
     );
     let (addr, len, protocol) = if v2 {
@@ -1100,7 +1101,7 @@ fn cooked(data: &[u8], rem: usize, v2: bool, f: &mut Fields) {
         else {
             return;
         };
-        if f.compat() != Compat::V46 && data.len() < 12 {
+        if data.len() < v2_enter {
             return;
         }
         cooked_protocol(kind, f);

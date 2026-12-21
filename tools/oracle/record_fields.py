@@ -76,6 +76,26 @@ def check():
         cases.append((notes, ["-Tfields", *extra, comment]))
     if env["OXISHARK_COMPAT"].startswith("4.6"):
         cases.append((notes, ["-Tfields", comment + "#1", comment + "#2"]))
+    labels = ["-eframe", "-enull", "-eppp", "-esll", "-eframe.number"]
+    tiny = struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1) + b"".join(
+        struct.pack("<4I", 1, 0, cap, total) + bytes(cap)
+        for cap, total in ((0, 0), (1, 1), (1, 2), (0, 1), (16, 1000000000))
+    )
+    early = tiny[:24] + b"".join(
+        struct.pack("<4I", 0, micros, 1, 1) + b"\0" for micros in (0, 1, 1000, 33000, 333000)
+    )
+    cases.append((early, ["-Tek", "-eframe.number"]))
+    links = [
+        (ROOT / f"corpus/synthetic/{name}.pcap").read_bytes()
+        for name in ("null", "loop", "ppp", "sll", "sll2")
+    ]
+    cases.append((links[-1], ["-q", "-z", "io,phs,frame.number==24"]))
+    for data in (classic, records, tiny, sections, *links):
+        for mode in ("fields", "json", "ek"):
+            cases.append((data, ["-T", mode, *labels]))
+        cases.append((data, ["-Tfields", "-Y", "frame.number > 1", *labels]))
+    if env["OXISHARK_COMPAT"].startswith("4.6"):
+        cases.append((links[-1], ["-Tfields", *labels, "-eframe#1", "-esll#1"]))
     for i, (data, options) in enumerate(cases):
         args = ["-n", "-r", "-", *options]
         expected = subprocess.check_output(["tshark", *args], env=env, input=data)

@@ -503,6 +503,7 @@ fn follow_udp(opts: &mut Options, rest: &str) -> Result<(), CliError> {
     Ok(())
 }
 
+pub(crate) const OUTPUT_PROTOCOLS: [&str; 4] = ["frame", "null", "ppp", "sll"];
 pub(crate) const COMMENT: &str = "frame.comment";
 pub(crate) const IF_NAME: &str = "frame.interface_name";
 
@@ -528,6 +529,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
         let bits = flags(raw);
         return (bits.is_some()
             || matches!(raw, IF_NAME | COMMENT)
+            || OUTPUT_PROTOCOLS.contains(&raw)
             || oxishark_core::table::is_supported_field(raw))
         .then_some(FieldSpec {
             bits,
@@ -556,6 +558,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     let bits = flags(name);
     (bits.is_some()
         || matches!(name, IF_NAME | COMMENT)
+        || OUTPUT_PROTOCOLS.contains(&name)
         || oxishark_core::table::is_supported_field(name))
     .then_some(FieldSpec {
         bits,

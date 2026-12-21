@@ -1677,6 +1677,25 @@ On the same profiles, `-Y "frame.interface_id == 0"` selects frames 1, 3,
 4 and 6 of the two-section file and none of the classic pcap file.
 `-Y "frame.section_number == 2 && frame.interface_id == 1"` selects frame 5.
 
+### Frame and link protocol selectors (#123, #77)
+
+`tools/oracle/record_fields.py` exercises `-e frame -e null -e ppp -e sll`
+with fields, JSON and EK. On 4.0.17, 4.2.2, 4.2.6 and 4.4.19 the label
+begins with `Frame 1: 71 bytes on wire` on the first DNS packet. On
+4.6.10 it begins with `Frame 1: Packet, 71 bytes on wire`. Bit counts
+wrap at 32 bits. A pcapng frame also lists the interface name and ID.
+The link labels are `null`, `ppp`, `Linux cooked capture v1` and
+`Linux cooked capture v2` once the corresponding protocol is present.
+For frame 24 of `sll2.pcap` (11 bytes captured), 4.6.10 shows `sll`
+before `_ws.short` in `-z io,phs` and includes the label. Earlier
+releases in the matrix need 12 bytes to enter that layer.
+Numbered protocol selectors such as `frame#1` give an empty cell on 4.6.10.
+
+On all five releases, `-T ek -e frame.number` during the first second
+of the epoch prints at least four timestamp digits. At 0, 1, 1000,
+33000 and 333000 microseconds the strings are `0000`, `0000`,
+`0001`, `0033` and `0333`. Untimed Simple Packet Blocks give `0000`.
+
 ### Packet comments (#55)
 
 With `tools/oracle/record_fields.py`, `-Tfields -eframe.comment` returns

@@ -305,7 +305,10 @@ With the compact glossary, `-G fields,frame.nu` completes to
 Press Tab after `-r`, `summary` or `table` for files, after `-T` for formats
 or after `-z` for statistics such as `plen,tree` and `io,stat,1`. Inside a quoted
 `-Y` filter, completion uses the browser vocabulary (`--list-fields [prefix]`).
-For `-e`, it uses output columns (`--list-output-fields [prefix]`). Both lists include
+For `-e`, it uses output columns (`--list-output-fields [prefix]`).
+Protocol selectors `frame`, `null`, `ppp` and `sll` print labels.
+For example, `-T fields -e frame` includes the reported and captured lengths
+and, for pcapng, the interface name and ID. Both lists include
 `eth.addr`, `ip.addr`, `ipv6.addr`, `tcp.port` and `udp.port`. These select
 both endpoints in dissection order. Use `tcp.srcport` or `tcp.dstport` to
 select just one side. The fixed `table` schema is unchanged.
