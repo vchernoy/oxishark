@@ -906,6 +906,16 @@ if (location.protocol === "file:") {
 } else {
   purged = purgeOnLoad();
   if ("serviceWorker" in navigator) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      // A new build took over. Never reload by ourselves: an open capture would be lost.
+      if (!hadController || $("update")) return;
+      const note = Object.assign(document.createElement("div"), { id: "update", role: "status" });
+      const btn = Object.assign(document.createElement("button"), { textContent: "reload" });
+      btn.addEventListener("click", () => location.reload());
+      note.append("A new version is available. ", btn, " (an open capture stays on this page until you reload).");
+      $("reopen").after(note);
+    });
     navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" })
       .then(() => navigator.serviceWorker.ready)
       .then(() => { $("offline").hidden = false; })

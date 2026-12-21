@@ -27,7 +27,11 @@ The page and its blob worker share a Content Security Policy (CSP) with
 The standalone file authorizes its inline CSS and script by SHA-256 hash. External links only
 navigate when clicked. Browser-managed service worker installation and update checks on the
 hosted page can contact the origin for static files. The worker caches a fixed list of assets,
-never a user file. Close all tabs of the app to activate a waiting update.
+never a user file. All of it (page, styles, script with the Wasm module, worker and examples inside,
+manifest, icon) sits in one cache named after the build, so a page never mixes two builds. Online, a
+navigation fetches the page from the network (revalidated) and the cache is the offline fallback.
+A new build takes over as soon as it is cached, and an open page shows "A new version is available"
+with a reload button; the page never reloads itself, so an open capture is not lost.
 
 The CI browser check tests the built site, offline reload and the standalone file.
 In each mode it monitors requests while a local capture is open, including
