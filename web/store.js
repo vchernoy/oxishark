@@ -2,7 +2,7 @@
 // "forget", the page-load purge) and the worker (worker.js: saving, reopening, eviction).
 //
 // A stored capture is two files in the directory SPOOL_DIR:
-//   capture-<id>.spool  the spooled stream: for every frame a 24-byte record header and the captured
+//   capture-<id>.spool  the spooled stream: for every frame a 24- or 32-byte record header and the captured
 //                       bytes (see SPOOL_FORMAT in crates/oxishark-wasm/src/session.rs). The worker
 //                       holds it open through a synchronous access handle while the capture is open,
 //                       which locks it against every other tab.
@@ -18,8 +18,9 @@
 // Nothing here talks to a server; the files are readable only by this origin.
 
 export const SPOOL_DIR = "oxishark-spool";
-/** Version of the manifest and of the spooled stream; a stored capture of another format cannot be opened. */
-export const FORMAT = 1;
+/** Version of the manifest and of the spooled stream; format 1 has no interface metadata. */
+export const FORMAT = 2;
+export const readableFormat = (version) => version === 1 || version === FORMAT;
 
 export const spoolName = (id) => `capture-${id}.spool`;
 export const manifestName = (id) => `capture-${id}.json`;
@@ -65,7 +66,7 @@ export async function listCaptures(dir) {
     const m = /^capture-(.+)\.json$/.exec(name);
     if (!m) continue;
     const manifest = await readManifest(dir, m[1]);
-    if (manifest) out.push({ ...manifest, usable: manifest.format === FORMAT });
+    if (manifest) out.push({ ...manifest, usable: readableFormat(manifest.format) });
   }
   return out.sort((a, b) => (b.lastOpened ?? 0) - (a.lastOpened ?? 0));
 }
@@ -205,7 +206,7 @@ export async function listAll() {
     out.push(...(await listCaptures(await openDir(false))).map((c) => ({ ...c, backend: "opfs" })));
   } catch { /* no private file storage here, or nothing stored */ }
   try {
-    out.push(...(await idbList()).map((c) => ({ ...c, usable: c.format === FORMAT, backend: "idb" })));
+    out.push(...(await idbList()).map((c) => ({ ...c, usable: readableFormat(c.format), backend: "idb" })));
   } catch { /* no IndexedDB here, or nothing stored */ }
   return out.sort((a, b) => (b.lastOpened ?? 0) - (a.lastOpened ?? 0));
 }

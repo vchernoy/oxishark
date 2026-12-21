@@ -58,6 +58,11 @@ The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 
 [Try a migration from tshark](docs/migration.md) and compare output, elapsed time and peak memory.
 
+For pcapng input, use `-T fields -e frame.section_number -e frame.interface_id`
+to identify the section (from 1) and its interface (from 0). These CLI
+output columns are empty for classic pcap and snoop. They are also available
+with selected-field JSON output. They cannot yet be used in display filters.
+
 On Unix, when reading a pipe from standard input (`-r -`) or a named
 FIFO, send SIGINT, SIGTERM or SIGHUP to finish an active capture.
 OxiShark flushes the output and prints the requested `-z` statistics
@@ -121,7 +126,9 @@ including protocol numbers and DNS query types. These describe TShark
 labels and do not change the numeric output of `-T fields`.
 
 Use `-G fields` and `-G protocols` for output field metadata and parent
-protocols. See [registry coverage by release and protocol](docs/tshark-behaviour.md#field-and-protocol-reports-54)
+protocols. With the 4.4 and 4.6 profiles, `-G fields,ntp.` lists matching
+names and labels, one pair per line. Use `-G fields,` for the compact
+list of all supported names. See [registry coverage by release and protocol](docs/tshark-behaviour.md#field-and-protocol-reports-54)
 for supported and missing names. Use `-G ftypes` for the TShark type glossary.
 `-G defaultprefs` lists the defaults for the three supported TCP switches.
 Use `-G currentprefs` to inspect their settings. The 4.6 profile applies

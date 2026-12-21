@@ -150,7 +150,7 @@ fn cell<'a>(
 /// each identical raw selector emits a value, even for layer selectors.
 pub(crate) type Selector<'a> = Option<(&'a str, FieldSpec<'a>)>;
 
-pub(crate) fn resolve(o: &Options, compat: Compat) -> Vec<Selector<'_>> {
+pub(crate) fn resolve(o: &Options, compat: Compat) -> (Vec<Selector<'_>>, bool) {
     let mut seen = std::collections::HashSet::new();
     let mut plan: Vec<_> = o
         .fields
@@ -165,7 +165,11 @@ pub(crate) fn resolve(o: &Options, compat: Compat) -> Vec<Selector<'_>> {
         })
         .collect();
     plan.reverse();
-    plan
+    let metadata = plan
+        .iter()
+        .flatten()
+        .any(|(_, spec)| oxishark_core::capture::PacketInterface::COLUMNS.contains(&spec.name));
+    (plan, metadata)
 }
 
 fn selected_values(
