@@ -138,18 +138,17 @@ impl Session {
         let mut frames = 0u64;
         while next < end {
             let i = next;
-            let pass = match job.filter.as_ref() {
-                None => true,
-                Some(f) => match self.verdict_with(f, &job.needed, &job.known, i) {
-                    Some(b) => b,
-                    None => {
-                        let fr = self
-                            .save_frame(i, bytes, base)
-                            .ok_or_else(|| format!("frame {} is missing from the spool", i + 1))?;
-                        self.pass_with(f, i, &fr)
-                    }
-                },
-            };
+            let mut pass = true;
+            if let Some(f) = job.filter.as_ref() {
+                pass = if let Some(b) = self.verdict_with(f, &job.needed, &job.known, i) {
+                    b
+                } else {
+                    let fr = self
+                        .save_frame(i, bytes, base)
+                        .ok_or_else(|| format!("frame {} is missing from the spool", i + 1))?;
+                    self.pass_with(f, i, &fr)
+                };
+            }
             if pass {
                 let fr = self
                     .save_frame(i, bytes, base)
@@ -262,6 +261,7 @@ impl Session {
 }
 
 #[cfg(test)]
+#[allow(clippy::cast_sign_loss, clippy::cast_precision_loss)]
 mod tests {
     use super::super::tests::capture;
     use super::*;
