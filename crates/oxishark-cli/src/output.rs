@@ -232,6 +232,31 @@ fn dns_labels(name: &'static str, fields: &mut Fields) {
     fields.0.extend(labels);
 }
 
+// Display the existing values, including the short prefix of a quoted header.
+fn tcp_label(fields: &Fields) -> Option<String> {
+    use std::fmt::Write as _;
+    let src = fields.get("tcp.srcport")?;
+    let dst = fields.get("tcp.dstport")?;
+    let mut label = format!("Transmission Control Protocol, Src Port: {src}, Dst Port: {dst}");
+    if let Some(seq) = fields.get("tcp.seq") {
+        let _ = write!(label, ", Seq: {seq}");
+    }
+    if let Some(flags) = fields.get("tcp.flags") {
+        if let Some(ack) = fields.get("tcp.ack").filter(|_| {
+            flags
+                .strip_prefix("0x")
+                .and_then(|s| u16::from_str_radix(s, 16).ok())
+                .is_some_and(|bits| bits & 0x10 != 0)
+        }) {
+            let _ = write!(label, ", Ack: {ack}");
+        }
+        if let Some(length) = fields.get("tcp.len") {
+            let _ = write!(label, ", Len: {length}");
+        }
+    }
+    Some(label)
+}
+
 /// Protocol selectors are labels in the output tree. A numbered
 /// selector such as frame#1 only looks up ordinary fields.
 pub(crate) fn add_protocols(
@@ -259,6 +284,17 @@ pub(crate) fn add_protocols(
         }
         let label = match name {
             "frame" => frame_label(fr, info, compat),
+            "tcp" => {
+                let Some(text) = tcp_label(fields) else {
+                    continue;
+                };
+                text
+            }
+            "http" => {
+                let count = fields.chain().iter().filter(|&&p| p == "http").count();
+                fields.0.extend((0..count).map(|_| (name, name.to_owned())));
+                continue;
+            }
             "udp" => {
                 // Ports are emitted together. Include a UDP header inside an
                 // ICMP quote, even though it is not in the hierarchy chain.

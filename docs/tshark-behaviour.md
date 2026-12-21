@@ -1892,6 +1892,17 @@ An invalid first path takes precedence over a duplicate. On Linux with
 any of its owner read, write or execute bits gave "not a writable directory"
 when tested as an unprivileged user.
 
+### TCP and HTTP column labels (#123)
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, compare
+`-n -r - -Tfields -etcp -ehttp` on the IPv4 and IPv6 header prefixes
+in `transport_labels` in `tools/oracle/record_fields.py`. At four bytes
+the TCP label shows the numeric port pair. It adds Seq when available,
+Ack when the ACK bit is set, and Len when the flags and length are
+available. An invalid 16-byte header length omits Len. The sequence
+values follow the relative-number preference. An HTTP layer prints
+the literal `http`.
+
 ### Radio and SSDP labels (#123, #417)
 
 With `-nr corpus/synthetic/radiotap.pcap -Tfields -eradiotap -ewlan`

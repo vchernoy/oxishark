@@ -515,10 +515,7 @@ fn follow_udp(opts: &mut Options, rest: &str) -> Result<(), CliError> {
     Ok(())
 }
 
-pub(crate) const OUTPUT_PROTOCOLS: [&str; 20] = [
-    "frame", "null", "ppp", "sll", "eth", "udp", "ip", "ipv6", "icmp", "icmpv6", "ah", "esp",
-    "dns", "mdns", "llmnr", "ntp", "arp", "radiotap", "wlan", "ssdp",
-];
+pub(crate) use oxishark_filter::registry::PROTOCOLS as OUTPUT_PROTOCOLS;
 pub(crate) const COMMENT: &str = "frame.comment";
 pub(crate) const IF_NAME: &str = "frame.interface_name";
 
