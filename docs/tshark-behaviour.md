@@ -1352,6 +1352,16 @@ is the only item. After it is entered, `need > rep` adds `_ws.malformed`, else `
 | null | 4 | 4 |
 | sll | 4 | 16 (sll2: 20) |
 
+**IPv6 option lengths (#362).** In `tools/oracle/ipv6_extensions.py`
+the last byte of a Hop-by-Hop or Destination Options header starts PadN.
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, the first UDP byte supplies
+its length. With eight UDP bytes reported, source port 1792 (length 7)
+preserves UDP and 2048 (length 8) gives `_ws.malformed` without ports.
+A capture ending before the length gives `_ws.short`. For type 0x63,
+`-V` shows flags, instance ID and sender rank before checking the full
+length. A snapshot ending within those four bytes is short even if the
+declared length would overrun the packet.
+
 **IPv6 extension boundaries (#269).** On 4.0.17, 4.2.2, 4.2.6, 4.4.19
 and 4.6.10, `python3 tools/oracle/ipv6_extensions.py` compares 241
 per-frame `-z io,phs` tables. A snapshot inside the fragment header ends
@@ -1433,6 +1443,19 @@ restores numeric addresses. An unreadable file exits with status 1.
 The 4.2.2 and 4.2.6 binaries kept numeric output even with `-N n`.
 The same release split appeared on IPv4 and IPv6 documentation addresses
 in selected fields, JSON and EK with outbound network calls blocked.
+
+## Radiotap hierarchy (#277)
+
+Run `tshark -n -r corpus/synthetic/radiotap.pcap -q -z io,phs,frame.number==47`.
+On 4.0.17, 4.2.2, 4.2.6 and 4.4.19 this gives
+`radiotap:wlan_radio:wlan:_ws.short`. On 4.6.10 an LLC node appears
+before the short marker even when no LLC bytes were captured. For the
+incomplete beacon in frame 12 the earlier versions include `wlan.mgt`
+before the malformed marker and 4.6.10 omits it. Cutting a QoS header
+before the control field can leave the chain at the radio layer before
+the error. With only four reported bytes after the WEP header in frame
+9, the trailer alone contributes no data node. See
+`tools/oracle/radio_hierarchy.py` for both reported and capture cuts.
 
 ## Authentication Header (#262)
 
@@ -1572,8 +1595,18 @@ than the fixed header add `_ws.malformed`. A capture cut inside a complete
 header adds `_ws.short`, without an `ntp` node when no payload byte was
 captured. With zero-filled bodies the minimum header sizes observed are
 48 bytes in modes 0–5, 12 in control mode (6) and 4 in private mode (7).
-See `hierarchy` in `tools/oracle/ntp.py`. Later variable-length data and
-authentication are outside this check.
+See `hierarchy` in `tools/oracle/ntp.py`. With mode 3, a tail of one
+to three reported bytes does not need to be captured. A tail of four
+or more bytes in the test needs to be fully captured.
+
+For a control request with opcode zero, the checks for trailing bytes
+start only once the counted data is captured. In `-V`, Count 0 gives
+four padding bytes before the authenticator. Counts 1 and 5 put the
+authenticator at offsets 16 and 24 respectively. With 20 or 24 bytes
+reported at that offset, a capture ending before the end of the
+authenticator is short. For other positive lengths, capturing the
+padding is enough on 4.4.19. The other releases also need the next
+byte. These are hierarchy checks only. No signatures are verified.
 
 As a separate local check, exchange two 48-byte datagrams between UDP
 loopback sockets on ephemeral ports. Use first bytes 0x23 and 0x24 and

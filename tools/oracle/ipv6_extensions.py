@@ -31,6 +31,36 @@ def check():
         struct.pack_into(">H", frame, 16 + 14 + 4, declared)
         data.extend(frame)
         args.extend(["-z", f"io,phs,frame.number=={number}"])
+    compare(data, args, number, env)
+
+
+def options():
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    args = ["-n", "-r", "-", "-q"]
+    env = tshark_table.our_env()
+    number = 0
+    for protocol in (0, 60):
+        for option in (0, 1, 99):
+            for port in (1, 257, 1537, 1792, 2048, 62000):
+                payload = (
+                    bytes([17])
+                    + bytes(6)
+                    + bytes([option])
+                    + struct.pack(">HHHH", port, 62001, 8, 1)
+                )
+                for cut in (8, 9, 11, 12, 13, 15, 16):
+                    number += 1
+                    data.extend(record(True, protocol, payload, cut))
+                    args.extend(["-z", f"io,phs,frame.number=={number}"])
+    fields = ["-n", "-r", "-", "-T", "fields", "-e", "udp.srcport", "-e", "udp.dstport"]
+    want = subprocess.check_output(["tshark", *fields], input=data, env=env)
+    got = subprocess.check_output([CLI, *fields], input=data, env=env)
+    if want != got or len(want.splitlines()) != number:
+        raise SystemExit(f"IPv6 option ports differ on {env['OXISHARK_COMPAT']}")
+    compare(data, args, number, env)
+
+
+def compare(data, args, number, env):
     want = subprocess.check_output(["tshark", *args], input=data, env=env)
     got = subprocess.check_output([CLI, *args], input=data, env=env)
     if want != got or want.count(b"Filter:") != number:
@@ -40,3 +70,4 @@ def check():
 
 if __name__ == "__main__":
     check()
+    options()

@@ -66,6 +66,7 @@ oracle:
 	python3 tools/oracle/tunnels.py
 	python3 tools/oracle/ipv4_extensions.py
 	python3 tools/oracle/bridges.py
+	python3 tools/oracle/radio_hierarchy.py
 	python3 tools/oracle/save.py
 	python3 tools/oracle/first_dns.py
 	python3 tools/oracle/dns_hierarchy.py
