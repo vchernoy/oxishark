@@ -126,8 +126,12 @@ impl Reader {
 
     fn next_record(
         &mut self,
-    ) -> std::io::Result<Option<(oxishark_core::Frame<'_>, oxishark_core::capture::RecordInfo)>>
-    {
+    ) -> std::io::Result<
+        Option<(
+            oxishark_core::Frame<'_>,
+            oxishark_core::capture::RecordInfo<'_>,
+        )>,
+    > {
         match self.inner.next_record() {
             #[cfg(unix)]
             Err(e) if matches!(e.get_ref(), Some(cause) if cause.is::<pipe::Stopped>()) => Ok(None),
@@ -532,7 +536,15 @@ fn run(o: &Options) -> ExitCode {
     // tshark treats an empty input as a capture with no packets (header and BOM are still printed;
     // 14 with the 4.6 profile): `CaptureReader` accepts it and yields no frames.
     let reader = match cli_reader(path) {
-        Ok(r) => r,
+        Ok(mut reader) => {
+            if o.fields
+                .iter()
+                .any(|f| args::field_spec(f, compat()).is_some_and(|s| s.name == args::IF_NAME))
+            {
+                reader.inner.collect_interface_names(compat());
+            }
+            reader
+        }
         Err(code) => return code,
     };
     if let Some(spec) = o.follow {
@@ -602,7 +614,7 @@ fn stream(
                     return ExitCode::from(2);
                 }
                 if record_fields || dissection.metadata {
-                    info.interface.add_fields(&mut dissected);
+                    info.add_fields(&mut dissected);
                 }
                 feed(&mut tables, &fr, &dissected, o, &mut matched);
                 if (format.is_some() || capture.is_some())

@@ -27,7 +27,7 @@ fn span(out: &mut Vec<u8>, name: &str, bytes: &[u8], start: usize, legacy: bool)
     }
 }
 
-fn metadata(out: &mut Vec<u8>, position: crate::json::Position, family: &str) {
+fn metadata(out: &mut Vec<u8>, position: crate::json::Position<'_>, family: &str) {
     let legacy = family != "4.6";
     let extra = if legacy { "" } else { ",\n            0" };
     let mut comma = false;
@@ -129,7 +129,7 @@ pub(crate) fn layers(
     fr: &Frame<'_>,
     f: &Fields,
     family: &str,
-    position: crate::json::Position,
+    position: crate::json::Position<'_>,
     unique_keys: bool,
 ) -> Option<()> {
     let data = fr.data;
