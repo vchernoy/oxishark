@@ -31,7 +31,8 @@ never a user file. Close all tabs of the app to activate a waiting update.
 
 The CI browser check tests the built site, offline reload and the standalone file.
 In each mode it monitors requests while a local capture is open, including
-CSV and JSON export. It checks the downloaded rows against CLI output and
+CSV and JSON export, conversations, endpoints and the I/O chart. It compares
+the filtered statistics and downloaded rows with CLI output and
 exercises cancellation and empty results. A download leaves a separate copy
 on disk that closing the capture does not remove.
 A reverse proxy can modify the delivered HTML. In particular, keep the automatic injection of Cloudflare
@@ -168,12 +169,17 @@ the page applies to every tab, like `-z conv,tcp,<filter>`. The counting is the 
 (`oxishark_core::stats::Table` and `oxishark_core::iostat::IoStat`), so the page and the CLI cannot diverge.
 
 - **Wasm API** (`Session`): `stats_begin(spec, filter)` (`spec` is `conv,tcp`, `endpoints,eth`,
-  `io,stat,1`, ...), then `stats_step(budget)` (memory mode) or `stats_plan(max_bytes, max_frames)` and
+  `io,stat,1`, ...), then `stats_step(budget)` (memory mode) or `stats_skip(budget)`,
+  `stats_plan(max_bytes, max_frames)` and
   `stats_step_bytes(bytes, base)` (spooled mode, bytes read back from OPFS like the filter scan),
   `stats_progress()`, `stats_result()` (JSON), `stats_cancel()`. A new filter, tab, type or interval
   cancels a running pass; the worker serves other messages between two steps.
-- **Cost**: a pass dissects every frame (it does not use the per-frame summaries, which hold no byte
-  counts or conversation ids), so it takes about as long as the CLI; the page shows progress and a cancel button.
+- Filtered conversations and endpoints skip dissection when the frame summary rules out a
+  match. Before each OPFS read, `stats_skip` consumes consecutive nonmatches within the
+  step budget without reading their bytes. The first input timestamp still sets the origin.
+  Matches and uncertain frames need full dissection for the table counters. I/O also needs
+  the tap status of nonmatches to determine interval boundaries. Use `?summary=off` to compare
+  with full dissection. The page shows progress and a cancel button in either mode.
 - **Memory**: a table keeps one row per conversation or endpoint, at most 20,000; past that no new row is
   made and the page says the table is truncated (use a filter). An I/O pass keeps one counter pair per
   interval that holds a frame and stops with a message past 20,000 of them (choose a larger interval).
@@ -216,7 +222,18 @@ one of the top-level `||` operands of the box, so typing by hand keeps working a
 
 ## Large files and browser storage (OPFS)
 
-The file is never held whole, neither in JS nor in Wasm memory. The worker reads it in 4 MiB slices
+For gzip pcap and pcapng files the worker detects the first two bytes
+(`1f 8b`) regardless of the name. It feeds 16 KiB slices to the browser's
+`DecompressionStream("gzip")` locally. Progress reports expanded MiB and
+frames because the final size is unknown. The memory limit applies to
+expanded data. When OPFS runs out of space, the worker retries in memory
+without evicting older captures to accommodate an unknown size. With
+**keep for next visit**, OPFS stores frame records as usual. The IndexedDB
+fallback copies the original compressed bytes and decompresses again on
+reopen. An incomplete or damaged gzip stream fails the import. For zstd
+or browsers without gzip support, decompress locally first or use the CLI.
+
+For uncompressed files the worker reads 4 MiB slices
 (`File.slice().arrayBuffer()`) and pushes each slice into `Session.push`; the same parser (`ChunkParser` in
 `oxishark-core`) that the CLI uses keeps only the bytes of the unfinished record. What happens to the captured bytes of
 each complete frame depends on the storage mode, which the page shows under the filter box:

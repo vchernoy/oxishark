@@ -177,11 +177,11 @@ impl IoSpec {
                 i.trim_start_matches(['+', '-'])
                     .bytes()
                     .all(|b| b.is_ascii_digit())
-                    && f.bytes().all(|b| b.is_ascii_digit())
+                    && f.is_ascii()
                     && interval_us % 1_000_000 == 0
             })
             .and_then(|(_, f)| u32::try_from(f.len()).ok())
-            .filter(|&d| d <= 6);
+            .map(|d| d.min(6));
         Ok(Self {
             interval_us,
             columns,
@@ -344,7 +344,10 @@ impl Layout {
         } else {
             let s = format!("{:06}", iv % 1_000_000);
             let p = match io.spec.written_decimals {
-                Some(d) if modern => d,
+                // 4.4 and 4.6 keep the decimals written; 4.2.2 prints six for any interval written
+                // with a dot (and crashes with SIGFPE on part of the runs, see the docs).
+                Some(d) if modern || compat == Compat::V44 => d,
+                Some(_) if compat == Compat::V42 => 6,
                 _ => u32::try_from(s.trim_end_matches('0').len()).unwrap_or(6),
             };
             (p, iv, dur_us.div_ceil(iv))
@@ -666,6 +669,27 @@ mod tests {
             .unwrap_or_else(|| unreachable!())
             .unwrap_or_else(|_| unreachable!());
         assert_eq!((s.interval_us, s.columns.len()), (0, 1));
+    }
+
+    #[test]
+    fn written_decimals_of_a_whole_interval() {
+        // (spec, decimals kept on 4.4 and 4.6): the characters after the dot, at most six.
+        for (text, d) in [
+            ("1.0", Some(1)),
+            ("1.", Some(0)),
+            ("2.0e0", Some(3)),
+            ("2.00E+0", Some(5)),
+            ("0.9999999", Some(6)),
+            ("1.0000000", Some(6)),
+            ("1", None),
+            ("1.5", None),
+            ("1e0", None),
+        ] {
+            let s = IoSpec::parse(&format!("io,stat,{text}"), Compat::V46)
+                .unwrap_or_else(|| unreachable!())
+                .unwrap_or_else(|_| unreachable!());
+            assert_eq!(s.written_decimals, d, "{text}");
+        }
     }
 
     #[test]

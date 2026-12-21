@@ -63,11 +63,16 @@ The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 `oxishark -r input.pcap -Y dns -x` prints the captured bytes and ASCII
 of each matching frame. Use `--hexdump delimit` for ASCII between pipes,
 `--hexdump noascii` for hex only, or `-S "---"` to mark frame boundaries.
-With the 4.6 profile on classic pcap, `--hexdump time` adds a timestamp.
+With the 4.6 profile, `--hexdump time` adds a timestamp. For pcapng it
+uses each interface’s resolution and leaves the line blank for simple
+packet blocks. The reader applies signed `if_tsoffset` values in seconds
+to both Enhanced Packet Blocks and obsolete Packet Blocks. If the adjusted
+timestamp falls before the Unix epoch or overflows unsigned seconds,
+reading stops with a warning and keeps earlier frames.
 Use `-t r` (relative, default), `-t e` (epoch), `-t d` (previous input frame)
 or `-t dd` (previous displayed frame). UTC modes are `-t u` (clock),
 `-t ud` (calendar date and clock) and `-t udoy` (year, ordinal day and clock).
-For nanosecond pcap, `-t u` follows TShark 4.6.10 and prints only seven
+For nanosecond timestamps, `-t u` follows TShark 4.6.10 and prints only seven
 fractional digits. The dated UTC modes retain all nine digits.
 Use `-u hms` with `-t d` or `-t dd` to show hours, minutes and seconds.
 The default `-u s` prints seconds. Prefer seconds for gaps longer than
@@ -92,6 +97,11 @@ For IPv4 or IPv6 Authentication Header metadata (RFC 4302), use
 The length is the encoded byte value (32-bit words minus two). Parsing stops
 at AH. OxiShark does not verify authentication or decode its payload.
 
+For the two public ESP fields directly over IPv4 or IPv6, use
+`-Y esp -T fields -e esp.spi -e esp.sequence`. A truncated frame can match
+`esp` before either field is present. UDP encapsulation and the protected
+payload are outside this subset.
+
 ### Inspect the reference profile
 
 Use `-G values` for the reference value names of supported output fields,
@@ -108,7 +118,7 @@ Earlier profiles require `-G` first and ignore subsequent overrides. Local
 configuration files are not read. For those switches, only case-insensitive `TRUE` enables the option. Leading
 spaces and tabs are skipped. Other values, including `TRUE `, disable it.
 `-G dissector-tables` and `-G decodes` show eight selected reference tables
-and 26 or 27 bindings, depending on the profile. The Decode As column describes
+and 27 or 28 bindings, depending on the profile. The Decode As column describes
 TShark. For `-T fields`, `-T json` and `-T ek` with selected fields, OxiShark
 accepts DNS overrides on either UDP
 endpoint. Use a decimal port, an inclusive range (`60000-61000`) or a

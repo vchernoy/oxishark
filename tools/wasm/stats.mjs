@@ -10,11 +10,11 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cli, cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
 import { serve } from "./serve.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const playwright = createRequire(import.meta.url)("playwright");
-const cli = join(root, "target/release/oxishark");
 const [browserName = "chromium", ...given] = process.argv.slice(2);
 const files = given.length ? given.map((f) => resolve(f)) : [
   "web/examples/small.pcap", "web/examples/varied.pcap", "web/examples/bad.pcap",
@@ -29,36 +29,6 @@ const filtersFor = (i) => (i % 2 ? FILTERS : FILTERS.slice(0, 3));
 
 let failed = false;
 const fail = (msg, extra) => { failed = true; console.log(`FAIL ${msg}`, extra ?? ""); };
-const words = (s) => s.split(/\s+/).filter(Boolean);
-
-/** The rows of `-z conv|endpoints,<type>[,filter]` as lists of words. */
-function cliTable(file, what, type, filter) {
-  const arg = filter ? `${what},${type},${filter}` : `${what},${type}`;
-  const out = execFileSync(cli, ["-r", file, "-q", "-z", arg], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\n");
-  if (what === "conv") return out.filter((l) => l.includes(" <-> ")).map((l) => words(l.replace(" <-> ", " ")));
-  const head = out.findIndex((l) => /Rx Bytes \|/.test(l));
-  return out.slice(head + 1).filter((l) => l.trim() && !l.startsWith("=")).map(words);
-}
-
-/** The rows of `-z io,stat,<interval>[,filter]` as [start, end, frames, bytes]. */
-function cliIo(file, interval, filter) {
-  const arg = filter ? `io,stat,${interval},${filter}` : `io,stat,${interval}`;
-  const out = execFileSync(cli, ["-r", file, "-q", "-z", arg], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\n");
-  return out.map((l) => l.match(/^\|\s*(\S+)\s*<>\s*(\S+)\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|/)).filter(Boolean).map((m) => m.slice(1));
-}
-
-/** Opens `tab` with `type` / `interval` and `filter`, waits for that pass, returns the table's rows as lists of words. */
-async function pageTable(page, tab, { type, interval, filter }) {
-  await page.fill("#filter", filter);
-  await page.press("#filter", "Escape"); // closes the suggestions, which cover the tabs
-  if (!(await page.$eval(`#tab-${tab}`, (t) => t.getAttribute("aria-selected") === "true"))) await page.click(`#tab-${tab}`);
-  if (tab === "io") await page.selectOption("#stats-interval", interval);
-  else await page.selectOption("#stats-type", type);
-  const spec = tab === "io" ? `io,stat,${interval}` : `${tab === "conversations" ? "conv" : "endpoints"},${type}`;
-  await page.waitForFunction((k) => document.getElementById("stats-body").dataset.key === k, `${spec}|${filter.trim()}`, { timeout: 60000 });
-  while (await page.$("#stats-all")) await page.click("#stats-all");
-  return page.$$eval("#stats-table tbody tr", (rows) => rows.map((r) => [...r.children].map((c) => c.textContent).join(" ")));
-}
 
 function same(tag, got, want) {
   const g = got.map((r) => words(r));

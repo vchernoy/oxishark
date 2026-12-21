@@ -16,6 +16,7 @@
 *|ip.proto|17|udp
 *|ip.proto|41|ipv6
 *|ip.proto|47|gre
+*|ip.proto|50|esp
 *|ip.proto|51|ah
 *|ip.proto|58|icmpv6
 *|null.type|2|ip

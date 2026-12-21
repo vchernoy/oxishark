@@ -247,3 +247,38 @@ fn what_follows_a_hart_ip_message_goes_to_http() {
     assert_eq!(out[3], ["", "3|4", "14"]);
     assert_eq!(out[1], ["", "", ""]);
 }
+
+/// A segment that starts at the last byte of a message put together from several segments (a
+/// one-byte overlap, not flagged by the analysis) is one more segment of it: its first byte is
+/// not read again, the bytes after it start the next message (#202).
+#[test]
+fn one_byte_overlap_after_a_reassembled_message() {
+    let full: &[u8] = b"POST /a HTTP/1.1\r\nHost: abc\r\nContent-Length: 0\r\n\r\n";
+    let (a, b) = full.split_at(22);
+    let end = u32::try_from(full.len()).unwrap();
+    let post: &[u8] = b"POST /b HTTP/1.1\r\nContent-Length: 0\r\n\r\n";
+    // The overlapping byte is part of the new request: what follows it is `OST /b ...`, no message.
+    let mut cut = vec![(true, 0, ACK | PSH, a), (true, 22, ACK | PSH, b)];
+    cut.push((true, end - 1, ACK | PSH, post));
+    let got = run(Prefs::default(), &cut, &["http.request.method"]);
+    assert_eq!(got[2], [""]);
+    // With a byte in front the rest is a request, read from its second byte on.
+    let x: &[u8] = b"XPOST /b HTTP/1.1\r\nContent-Length: 0\r\n\r\n";
+    let mut cut = vec![(true, 0, ACK | PSH, a), (true, 22, ACK | PSH, b)];
+    cut.push((true, end - 1, ACK | PSH, x));
+    let got = run(
+        Prefs::default(),
+        &cut,
+        &["http.request.method", "http.request.uri", "tcp.segment"],
+    );
+    assert_eq!(got[2][..2], ["POST", "/b"]);
+    assert_eq!(got[1][2], "1|2", "the overlap is not listed in the message");
+    // A message in one segment is no reassembly: the overlap is read from its first byte.
+    let get: &[u8] = b"GET /g HTTP/1.1\r\nHost: a\r\n\r\n";
+    let one = [
+        (true, 0, ACK | PSH, get),
+        (true, u32::try_from(get.len()).unwrap() - 1, ACK | PSH, post),
+    ];
+    let got = run(Prefs::default(), &one, &["http.request.method"]);
+    assert_eq!(got[1], ["POST"]);
+}
