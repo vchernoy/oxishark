@@ -938,8 +938,12 @@ order yield these additional fields with `-T jsonraw -j frame` (see
 empty `pkt_comment_raw` span with a filtered `pkt_comment` before the frame.
 The queue, flags (with a filtered subtree) and packet ID precede the
 encapsulation in that order, independent of option order. The drop count
-follows the captured length. Flags 1 and 2 add `frame.p2p_dir_raw` after
-`frame.ignored_raw`, while 0 and 3 do not.
+follows the captured length. Direction values 1 and 2 in the low two
+bits add `frame.p2p_dir_raw` after `frame.ignored_raw`, while 0 and 3 do
+not. The same rule holds for all eight reception types combined with
+each of bits 24–31 separately or together. FCS lengths are outside this
+layout. With the DNS fixture in `packet_options` and flags 0x20, TShark
+4.6.10 shortens the DNS span and emits a malformed layer.
 
 Ethernet snoop v2 uses the classic pcap frame layout for these DNS
 records. A pcapng Simple Packet Block keeps section and interface metadata
