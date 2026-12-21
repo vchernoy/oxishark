@@ -37,7 +37,10 @@ fn selected_rows<'a>(version: &'a str, rows: &'a str) -> impl Iterator<Item = &'
             return None;
         }
         // Both enum metadata and individual values carry the field in column two.
-        if (row.starts_with("V|") || row.starts_with("E|") || row.starts_with("T|"))
+        if (row.starts_with("V|")
+            || row.starts_with("E|")
+            || row.starts_with("T|")
+            || row.starts_with("R|"))
             && !row.split('|').nth(1).is_some_and(listed)
         {
             return None;

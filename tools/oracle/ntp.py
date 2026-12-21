@@ -1,4 +1,4 @@
-"""Compare the common NTP first octet, including control and private modes."""
+"""Compare the NTP flags and stratum, including control and private modes."""
 
 import struct
 import subprocess
@@ -57,6 +57,8 @@ def check():
             payload = bytes([flags]) + bytes(47)
             data.extend(packet(v6, 42000, 123, payload))
             data.extend(packet(v6, 123, 42000, payload))
+        for value in range(256):
+            data.extend(packet(v6, 123, 42000, bytes([36, value]) + bytes(46)))
         for mode in range(8):
             payload = bytes([32 + mode]) + bytes(47)
             for cut in (0, 1, 2, 47):
@@ -75,13 +77,17 @@ def check():
         "ntp.flags == 0x23",
         "ntp.flags.vn == 4 && ntp.flags.mode == 4",
         "ntp.flags.li == 3",
+        "ntp.stratum",
+        "ntp.stratum == 0",
+        "ntp.stratum >= 2 && ntp.stratum <= 15",
+        "ntp.stratum == 255",
         "ntp.flags.mode == 7 && !ntp.flags.li",
     ]
     env = tshark_table.our_env()
     hierarchy(env)
     for expr in filters:
         args = ["-nr", "-", "-Tfields", "-eframe.number"]
-        for field in ("ntp.flags", "ntp.flags.li", "ntp.flags.vn", "ntp.flags.mode"):
+        for field in ("ntp.flags", "ntp.flags.li", "ntp.flags.vn", "ntp.flags.mode", "ntp.stratum"):
             args.extend(["-e", field])
         if expr:
             args.extend(["-Y", expr])

@@ -1649,7 +1649,14 @@ loopback sockets on ephemeral ports. Use first bytes 0x23 and 0x24 and
 zero the remaining bytes except for stratum 1 in the reply. Wrap the
 received payloads with `packet` from the same script, using 42000 and
 123 as client and server ports. All five versions give leap indicator 0,
-version 4 and modes 3 then 4. Later NTP fields are outside this check.
+version 4 and modes 3 then 4. Adding `-e ntp.stratum` gives 0 then 1.
+
+For #382, all five releases report the second octet as an unsigned
+decimal stratum for modes 0 through 5, even on a two-byte datagram.
+Control and private modes omit it. The field is absent if the snapshot
+ends after the flags. `tools/oracle/ntp.py` checks all 256 values and
+selection by presence, equality and the secondary reference range.
+`-G values` gives five ranges, including reserved values 17 through 255.
 
 The separate detection corpus also needs flags for the bytes already
 present in a single TCP segment on port 123. Reproduce with

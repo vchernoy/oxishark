@@ -139,6 +139,7 @@ pub const COLUMNS: &[&str] = &[
     "ntp.flags.li",
     "ntp.flags.vn",
     "ntp.flags.mode",
+    "ntp.stratum",
 ];
 
 /// Endpoint selectors available to -e in addition to the fixed TSV schema.
