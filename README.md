@@ -1,5 +1,38 @@
 # oxishark
 
+## Which frames contain DNS names?
+
+Download the synthetic [dns_basic.pcap](https://raw.githubusercontent.com/vchernoy/oxishark/main/docs/samples/dns_basic.pcap)
+or the [same packets in pcapng](https://raw.githubusercontent.com/vchernoy/oxishark/main/docs/samples/dns_basic.pcapng).
+Frame 1 asks for an IPv4 address, frame 2 contains unrelated UDP data and
+frame 3 asks for an IPv6 address.
+
+**Offline browser** — Save [oxishark.html](https://vchernoy.xyz/oxishark/pkg/oxishark.html),
+disconnect, open the HTML and choose the sample. Enter `dns` in the filter.
+Read the frame numbers on the left and scroll across to `dns.qry.name`.
+Export the filtered rows as JSON to see both fields together.
+[Watch the offline check](docs/samples/dns-offline.mp4) for both files.
+
+**CLI** — With stable Rust installed, run `cargo install oxishark`. From the
+download directory, run the command below. For pcapng, change the filename.
+
+```sh
+oxishark -r dns_basic.pcap -Y dns -T fields -e frame.number -e dns.qry.name
+```
+
+Expected output in both formats, with one tab between columns:
+
+```text
+1	alpha.example
+3	beta.example
+```
+
+To verify, repeat the command with `tshark` in place of `oxishark`.
+[Report a difference](https://github.com/vchernoy/oxishark/issues/new?template=mismatch.md)
+using synthetic data. Keep private captures on your device.
+
+## Overview
+
 A network traffic analyzer in Rust, every field of which is checked against tshark.
 *A packet analyzer in safe Rust whose every dissected field is checked against tshark's output.*
 
