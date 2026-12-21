@@ -230,8 +230,10 @@ prefix. No packet contents are included in the report.
 ## Caveats on speed
 
 - tshark builds the full dissection tree of all protocols (including what the output does not need); oxishark
-  dissects only Ethernet/ARP/IPv4/IPv6/TCP/UDP/ICMP. Part of the gain is less work, not only efficiency. The
-  advantage will shrink as protocols are added.
+  dissects only the protocols it implements (link layers, ARP, IPv4/IPv6, ICMP, TCP with sessions and
+  reassembly, UDP, DNS, HTTP, tunnels and more; see the README). Part of the gain is less work, not only
+  efficiency, and the advantage will shrink as protocols are added. Restricting tshark to a similar set with
+  `--disable-protocol ALL --enable-protocol ...` changed its time by at most 15% (see Reproduce).
 - Both are single-threaded. The generator's packet pool repeats, which helps the branch predictor and the cache;
   MAWI (real variety) gives a result of the same order.
 
