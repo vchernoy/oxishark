@@ -561,7 +561,11 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   filter MIN/MAX/AVG give 66, 252 and 90 (integer division). The filter must reference
   the measured field. With `-n -q -o ip.defragment:FALSE -r web/examples/varied.pcap`
   and `-z 'io,stat,0,SUM(ip.len)udp && (ip.len > 0)'` all five profiles
-  give 28048. On 4.6.10 `SUM(ip.len)udp` alone gives zero but the same column
+  give 28048. With the same file,
+  `-z 'io,stat,0,SUM(ip.id)ip.id,MIN(ip.id)ip.id,MAX(ip.id)ip.id,AVG(ip.id)ip.id'`
+  gives 13855014, 0, 64744 and 25897 on all five releases. The hexadecimal
+  ID, flags and checksum displays contribute their unsigned numeric values.
+  On 4.6.10 `SUM(ip.len)udp` alone gives zero but the same column
   alongside `SUM(ip.len)ip.len` gives 28048. This cross-column dependency
   remains unsupported. In an ICMP error with an outer IPv4 length
   of 56 and an inner IPv4 length of 28, `SUM(ip.len)ip.len == 28` counts
