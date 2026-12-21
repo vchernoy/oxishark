@@ -1394,6 +1394,22 @@ after the IP header. With zero payload length on the wire, only the IPv6
 case matches. `esp.spi` first appears after four bytes (1 prints as
 `0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
 
+## UDP DNS hierarchy (#275)
+
+With 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, run
+`python3 tools/oracle/dns_hierarchy.py` for per-frame `-z io,phs` tables.
+DNS, mDNS and LLMNR first appear with four captured bytes. A two-byte
+snapshot of a twelve-byte header ends at `udp:_ws.short`. A complete
+two-byte datagram ends at `udp:_ws.malformed`.
+
+A nonempty IN A answer reads four bytes even with RDLENGTH 3. AAAA
+reads sixteen. A TXT string can exceed the entire reported message.
+These overruns give `dns:_ws.malformed` even in a short capture. In
+4.0 and 4.2 a cut across the declared record data can throw first.
+Uncaptured trailing data gives `_ws.short`. Opcode 6 with just twelve
+bytes gives `_ws.malformed`, as does a record name starting with 0x4d
+even when the snapshot cuts a later byte.
+
 ## DNS quick start (#339)
 
 With TShark 4.6.10, run `-Y dns -T fields -e frame.number -e dns.qry.name`
