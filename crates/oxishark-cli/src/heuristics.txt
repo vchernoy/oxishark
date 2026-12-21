@@ -1,0 +1,15 @@
+4.6|dect_nr.dlc|ipv6|T|T|ipv6_dect_nr|IPv6 over DECT NR+
+4.6|gtp.tpdu|eth|T|T|eth_gtp.tpdu|Ethernet over GTP
+4.6|gtp.tpdu|ip|T|T|ip_gtp.tpdu|IP over GTP
+4.0|tcp|http|T
+4.2,4.4,4.6|tcp|http|T|T|http_tcp|HTTP over TCP
+4.0|tipc|ip|T
+4.2,4.4,4.6|tipc|ip|T|T|ip_tipc|IP over TIPC
+4.0|tls|http|T
+4.2,4.4,4.6|tls|http|T|T|http_tls|HTTP over TLS
+4.0|udp|dns|T
+4.2,4.4,4.6|udp|dns|T|T|dns_udp|DNS over UDP
+4.0|usb.bulk|ppp|F
+4.2,4.4,4.6|usb.bulk|ppp|F|F|ppp_usb_bulk|PPP USB bulk endpoint
+4.0|zbee_zcl_se.tun|ip|T
+4.2,4.4,4.6|zbee_zcl_se.tun|ip|T|T|ip_zbee_zcl_se.tun|IP over ZigBee SE Tunneling

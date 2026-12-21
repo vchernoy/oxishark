@@ -78,6 +78,9 @@ def check():
         or (r.startswith(b"P\t") and r.split(b"\t")[2] in parents)
     ]
     protocols = [r for r in report(["tshark", "-G", "protocols"]) if r.split(b"\t")[2] in parents]
+    heuristics = sorted(
+        r for r in report(["tshark", "-G", "heuristic-decodes"]) if r.split(b"\t")[1] in parents
+    )
     types = report(["tshark", "-G", "ftypes"])
     values = [
         r
@@ -88,6 +91,7 @@ def check():
         ("fields", expected),
         ("values", values),
         ("protocols", protocols),
+        ("heuristic-decodes", heuristics),
         ("ftypes", types),
         *dispatch(),
     ]:

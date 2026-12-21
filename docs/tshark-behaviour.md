@@ -1062,6 +1062,15 @@ byte of each row. On 4.6.10 the selection covers 8 of 678 tables and
 These are reference registrations. They do not imply complete dissection
 or configurable dispatch in OxiShark.
 
+For `tshark -G heuristic-decodes`, selecting rows whose second column
+is one of the registered output protocols yields six rows on 4.0.17,
+4.2.2, 4.2.6 and 4.4.19. On 4.6.10 three more rows register IPv6 over
+DECT NR+ and IPv4 and Ethernet over GTP. The 4.0.17 report has three
+columns. The other releases have six, including a short name and a
+description. PPP over USB bulk is disabled in all five profiles. The
+relative order of USB and UDP varies by release. OxiShark and the oracle
+sort complete rows bytewise, preserving duplicates and flags.
+
 ### Numeric host fields (#52)
 
 On `corpus/synthetic/dns_basic.pcap`, running
