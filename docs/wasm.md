@@ -155,6 +155,30 @@ resizes a column. Once the first matching HTTP request appears while the scan is
 test switches to a DNS filter. It prints the progress at cancellation and the longest gap between
 animation frames. This test needs extra RAM for the CLI reference table and space for a temporary pcap.
 
+## Statistics tabs (conversations, endpoints, I/O)
+
+Next to the packet table, the tabs **Conversations**, **Endpoints** and **I/O** show what
+`oxishark -z conv,<type>`, `-z endpoints,<type>` and `-z io,stat,<interval>` print. The display filter of
+the page applies to every tab, like `-z conv,tcp,<filter>`. The counting is the CLI's own code
+(`oxishark_core::stats::Table` and `oxishark_core::iostat::IoStat`), so the page and the CLI cannot diverge.
+
+- **Wasm API** (`Session`): `stats_begin(spec, filter)` (`spec` is `conv,tcp`, `endpoints,eth`,
+  `io,stat,1`, ...), then `stats_step(budget)` (memory mode) or `stats_plan(max_bytes, max_frames)` and
+  `stats_step_bytes(bytes, base)` (spooled mode, bytes read back from OPFS like the filter scan),
+  `stats_progress()`, `stats_result()` (JSON), `stats_cancel()`. A new filter, tab, type or interval
+  cancels a running pass; the worker serves other messages between two steps.
+- **Cost**: a pass dissects every frame (it does not use the per-frame summaries, which hold no byte
+  counts or conversation ids), so it takes about as long as the CLI; the page shows progress and a cancel button.
+- **Memory**: a table keeps one row per conversation or endpoint, at most 20,000; past that no new row is
+  made and the page says the table is truncated (use a filter). An I/O pass keeps one counter pair per
+  interval that holds a frame and stops with a message past 20,000 of them (choose a larger interval).
+  Frames are never kept.
+- **Chart**: packets or bytes per interval as an inline SVG (no library, no external request, the strict
+  content security policy is unchanged); many intervals share a pixel column.
+- **Check**: `node tools/wasm/stats.mjs chromium|webkit` compares every cell of every table with the CLI
+  on the examples and corpus files, with and without a filter, and checks the phone layout.
+- Not yet: the protocol hierarchy tab (`-z io,phs`, #199), follow TCP stream and expert info.
+
 ## Large files and browser storage (OPFS)
 
 The file is never held whole, neither in JS nor in Wasm memory. The worker reads it in 4 MiB slices
