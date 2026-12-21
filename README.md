@@ -95,7 +95,10 @@ Use `-G fields` and `-G protocols` for output field metadata and parent
 protocols. See [registry coverage by release and protocol](docs/tshark-behaviour.md#field-and-protocol-reports-54)
 for supported and missing names. Use `-G ftypes` for the TShark type glossary.
 `-G defaultprefs` lists the defaults for the three supported TCP switches.
-For those switches, only case-insensitive `TRUE` enables the option. Leading
+Use `-G currentprefs` to inspect their settings. The 4.6 profile applies
+command-line overrides such as `-G currentprefs -o tcp.analyze_sequence_numbers:FALSE`.
+Earlier profiles require `-G` first and ignore subsequent overrides. Local
+configuration files are not read. For those switches, only case-insensitive `TRUE` enables the option. Leading
 spaces and tabs are skipped. Other values, including `TRUE `, disable it.
 `-G dissector-tables` and `-G decodes` show eight selected reference tables
 and 26 or 27 bindings, depending on the profile. The Decode As column describes

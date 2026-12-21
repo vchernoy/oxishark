@@ -81,3 +81,22 @@ fn dispatch_reports_follow_selector_profiles() {
         }
     }
 }
+
+#[test]
+fn current_preferences_follow_version_and_argument_order() {
+    let off = "tcp.analyze_sequence_numbers:FALSE";
+    let after = ["-G", "currentprefs", "-o", off];
+    let before = ["-o", off, "-G", "currentprefs"];
+    let changed = report("4.6", &after);
+    assert!(
+        changed
+            .lines()
+            .any(|line| line == "tcp.analyze_sequence_numbers: FALSE")
+    );
+    assert_eq!(changed, report("4.6", &before));
+    let defaults = report("4.6", &["-G", "defaultprefs"]);
+    assert_eq!(report("4.6", &["-G", "defaultprefs", "-o", off]), defaults);
+    for version in ["4.0", "4.2", "4.4"] {
+        assert_eq!(report(version, &after), defaults);
+    }
+}
