@@ -115,6 +115,7 @@
   <button role="tab" id="tab-packets" data-tab="packets" aria-selected="true" aria-controls="grid">Packets</button>
   <button role="tab" id="tab-conversations" data-tab="conversations" aria-selected="false" aria-controls="stats" tabindex="-1" disabled>Conversations</button>
   <button role="tab" id="tab-endpoints" data-tab="endpoints" aria-selected="false" aria-controls="stats" tabindex="-1" disabled>Endpoints</button>
+  <button role="tab" id="tab-protocols" data-tab="protocols" aria-selected="false" aria-controls="stats" tabindex="-1" disabled>Protocols</button>
   <button role="tab" id="tab-io" data-tab="io" aria-selected="false" aria-controls="stats" tabindex="-1" disabled>I/O</button>
 </nav>
 <main>
@@ -134,7 +135,7 @@
       <button id="stats-cancel" hidden>Cancel</button>
       <span id="stats-note" role="status"></span>
     </div>
-    <p class="hint">Counts the frames that pass the display filter above, like <code>-z conv,tcp,&lt;filter&gt;</code> in the CLI. Click a row to show its packets.</p>
+    <p class="hint">Counts the frames that pass the display filter above, like <code>-z conv,tcp,&lt;filter&gt;</code> in the CLI. Click a conversation or endpoint to show its packets.</p>
     <div id="stats-body"></div>
   </section>
   <aside id="details" aria-labelledby="details-title" hidden>

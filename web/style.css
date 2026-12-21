@@ -137,6 +137,9 @@ main [hidden] { display: none !important; }
 #stats th[aria-sort=ascending] button::after { content: " \25B2"; }
 #stats th[aria-sort=descending] button::after { content: " \25BC"; }
 #stats tbody tr { cursor: pointer; }
+#stats .hierarchy tbody tr { cursor: default; }
+#stats .hierarchy tbody th { white-space: pre; font-weight: normal; }
+#stats .hierarchy { min-width: min(100%, 36rem); }
 #stats tbody tr:hover, #stats tbody tr:focus { background: #eef2fa; }
 #stats .more { margin: 6px 0; }
 #stats-chart { width: 100%; margin: 4px 0 8px; }
@@ -164,7 +167,7 @@ main [hidden] { display: none !important; }
   #legend .chip::after { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: 33px; transform: translate(-50%, -50%); }
 }
 @media (max-width: 740px) {
-  #tabs { padding-inline: 8px; }
+  #tabs { padding-inline: 8px; flex-wrap: wrap; }
   #stats .scroll { max-height: 50vh; }
 }
 body.stats-open #legend, body.stats-open #range, body.stats-open #scanbar { display: none; }
