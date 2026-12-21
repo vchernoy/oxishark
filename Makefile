@@ -111,6 +111,7 @@ oracle:
 	python3 tools/oracle/link_aggregates.py
 	python3 tools/oracle/long_io.py
 	python3 tools/oracle/io_dot.py
+	python3 tools/oracle/follow_udp.py
 
 # oxishark against several tshark versions (issue #37; slow, downloads ~40 MB, not in `make ci`).
 # Needs `make corpus` for the generated corpus. Writes docs/tshark-versions.md and target/oracle/versions.json.

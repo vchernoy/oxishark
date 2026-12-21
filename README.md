@@ -61,7 +61,9 @@ The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 For pcapng input, use `-T fields -e frame.section_number -e frame.interface_id`
 to identify the section (from 1) and its interface (from 0). These CLI
 output columns are empty for classic pcap and snoop. They are also available
-with selected-field JSON output. They cannot yet be used in display filters.
+with selected-field JSON output. Use
+`frame.section_number == 2 && frame.interface_id == 0` in CLI or web display
+filters to select the first interface in the second section.
 
 On Unix, when reading a pipe from standard input (`-r -`) or a named
 FIFO, send SIGINT, SIGTERM or SIGHUP to finish an active capture.
@@ -95,7 +97,9 @@ Only original frame bytes are available, including unredacted payloads.
 `oxishark -r corpus/synthetic/dns_basic.pcap -T jsonraw -j frame` includes
 the original bytes and protocol offsets. This initial subset requires
 complete Ethernet frames in classic pcap, snoop v2 or pcapng (Simple,
-Enhanced and obsolete Packet Blocks without packet options). Frames may have one service
+Enhanced and obsolete Packet Blocks). Enhanced blocks can carry comments,
+a queue number, a drop count, a packet ID and flags limited to direction
+bits. Other packet options are unsupported. Frames may have one service
 tag (0x88a8) and/or stacked VLAN tags (0x8100 or 0x9100), with no padding, IP
 options, extension headers or fragments. It handles Ethernet/IPv4 ARP,
 UDP DNS, ICMP echo and header-only TCP. Other layouts may fail with
@@ -143,8 +147,9 @@ for the protocols in `-G protocols`, sorted by row. The flags reflect TShark
 defaults. OxiShark implements only a subset of those decoders.
 
 For `-T fields`, `-T json` and `-T ek` with selected fields, OxiShark
-accepts DNS and NTP overrides on either UDP
-endpoint. Use a decimal port, an inclusive range (`60000-61000`) or a
+accepts DNS, NTP and raw data overrides on either UDP endpoint.
+Use `-d udp.port==53,data` to keep the UDP header and skip application
+decoding for traffic on port 53. Use a decimal port, an inclusive range (`60000-61000`) or a
 start and count (`60000:1001`). Repeated `-d` rules combine and take
 priority over normal port assignments. The last rule for a port wins.
 When both endpoints have overrides, the lower port wins.
@@ -206,6 +211,11 @@ The IPv4 and TCP header flags also work with `-e`, for example
 `-e ip.flags.df -e tcp.flags.syn -e tcp.flags.ack`. Missing flags
 produce blank cells. The 4.0 profile prints 0 or 1 and newer profiles
 print False or True.
+
+For UDP Decode As, press Tab after `-d udp.port==53,` or a range such
+as `-d udp.port==60000:3,` for the supported protocol choices.
+With the compact glossary, `-G fields,frame.nu` completes to
+`fields,frame.number`.
 
 Press Tab after `-r`, `summary` or `table` for files, after `-T` for formats
 or after `-z` for statistics such as `plen,tree` and `io,stat,1`. Inside a quoted
@@ -292,6 +302,11 @@ Each filter applies only to its own table.
   `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of
   `gen_random` this affects a handful of cells.
 - Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, and `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above) so far (`io,phs` protocol hierarchy is done apart from the cases listed in [#199](../../issues/199); `expert`, `follow` and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
+- `-q -z follow,udp,raw,0` or `-q -z follow,udp,ascii,0` prints a single
+  numbered UDP stream on its own. Use unfragmented captures. Stream IDs start
+  at zero in capture order. The first payload sets the direction. The CLI
+  keeps at most `OXISHARK_MAX_FLOWS` earlier endpoint pairs (default 100000)
+  and streams payloads directly to stdout.
 - `-z conv,udp` and `-z endpoints,udp` (alone or with unfiltered IPv4
   tables) count a fragmented datagram on the frame that completes it. Use
   `-o ip.defragment:FALSE` to retain the first-fragment view. Explicit TRUE

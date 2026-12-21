@@ -51,6 +51,13 @@ def check():
         ("60000-61000,dns", "60000,ntp"),
         ("60000:1001,ntp", "60000,dns"),
         ("53,ntp", "123,dns"),
+        ("53,data",),
+        ("123,data",),
+        ("5353,data",),
+        ("60000:1001,data",),
+        ("53,data", "123,ntp"),
+        ("60000-61000,data", "60000,dns"),
+        ("60000,dns", "60000,data"),
     ]
     for ports in bindings:
         for expr, fmt in (
