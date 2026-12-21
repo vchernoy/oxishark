@@ -1654,6 +1654,21 @@ after the IP header. With zero payload length on the wire, only the IPv6
 case matches. `esp.spi` first appears after four bytes (1 prints as
 `0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
 
+## IPv4 IGMP membership (#445)
+
+Run `python3 tools/oracle/igmp.py` for synthetic membership messages
+under IPv4 protocol 2, including a protocol 253 control. For the
+eight-byte query (0x11), the type and version first appear at two
+captured bytes. A zero response time indicates v1, a nonzero byte v2.
+Reports 0x12 and 0x16 and leave 0x17 need only the first byte.
+`igmp.maddr` needs all eight bytes and includes 0.0.0.0.
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 a query with reported
+length 12 gives version 3 even with only one byte captured. The group
+address remains absent through byte 11. A type 0x22 report with no
+group records has no multicast address. The named dissector list in
+4.2 and later also contains igmp_v0, igmp_v1 and igmp_v2.
+
 ## UDP DNS hierarchy (#275)
 
 With 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, run

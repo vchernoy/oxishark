@@ -11,6 +11,7 @@
 4.0,4.2,4.4|gre.proto|34525|ipv6
 4.6|gre.proto|0x86dd|ipv6
 *|ip.proto|1|icmp
+*|ip.proto|2|igmp
 *|ip.proto|4|ip
 *|ip.proto|6|tcp
 *|ip.proto|17|udp
