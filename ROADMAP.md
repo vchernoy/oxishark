@@ -54,12 +54,12 @@ to complex. For every step the check is a comparison with `tshark` on the whole 
 | 3 (done) | `-E header=y`, `separator=`, `occurrence=f\|l\|a`, `aggregator=`, `quote=` | same, across the option matrix | we already use `header=y`, `occurrence=a`, `aggregator=\|`; check the rest |
 | 4 (done) | `-c N`, `-n`, `-q` | same | `-n` disables name resolution, and we have none |
 | 5 | `-o key:value` (first `tcp.desegment_tcp_streams`, `ip.defragment`, `tcp.relative_sequence_numbers`) | same, with each value | the oracle currently calls tshark with a set of such options; we must do the same |
-| 6 (reference done) | `-Y expr` (display filter), `--reference` | the set of frame numbers that pass (`tools/oracle/filters.py`) | own engine, crate `oxishark-filter` ([#35](../../issues/35)): the reference evaluator first, optimizations one at a time after it |
+| 6 (reference and optimized evaluator done) | `-Y expr` (display filter), `--reference` | the set of frame numbers that pass (`tools/oracle/filters.py`) | own engine, crate `oxishark-filter` ([#35](../../issues/35)): the reference evaluator first, then the optimized one (closures, benchmarked against an `enum`, `docs/benchmarks.md`); lazy dissection done (`docs/benchmarks.md`), adaptive ordering measured and not needed |
 | 7 | `-T json` | comparison after normalization (see below) | values as strings; **duplicate keys** (`ip.addr`, `tcp.port`); keys with free text (`"Queries"`, `"GET / HTTP/1.1\r\n"`) |
 | 8 | `-T ek` (and `-T jsonraw`) | same | fields renamed (`dns_dns_qry_name`), real boolean values, an extra `text` field |
 | 9 | default output (a summary line per frame) | text comparison | the Info column is built per protocol, which is separate work for every protocol |
 | 10 | `-V` (verbose tree), `-x` (hex dump) | text comparison | the heaviest step: a tree with human-readable labels |
-| 11 (in progress) | `-z` (statistics): `conv,ip\|ipv6\|tcp\|udp` and `endpoints,*` done ([#27](../../issues/27)); `io,stat`, `io,phs`, `follow,tcp` next | text comparison (`tools/oracle/stats.py`) | after the stream table |
+| 11 (in progress) | `-z` (statistics): `conv,eth\|ip\|ipv6\|tcp\|udp` and `endpoints,*` and `io,stat` (frames and bytes) done ([#27](../../issues/27)); `io,phs`, `follow,tcp` next | text comparison (`tools/oracle/stats.py`) | after the stream table |
 
 **Normalization for JSON/EK.** Read with a hook that preserves duplicate keys (the standard parser
 silently drops all but the last); bring numeric strings to one form; skip keys with free

@@ -28,10 +28,12 @@ OURS = f"{ROOT}/target/release/oxishark"
 CASES = [
     ["-z", z]
     for z in (
+        "conv,eth",
         "conv,ip",
         "conv,ipv6",
         "conv,tcp",
         "conv,udp",
+        "endpoints,eth",
         "endpoints,ip",
         "endpoints,ipv6",
         "endpoints,tcp",
@@ -40,8 +42,29 @@ CASES = [
 ] + [
     ["-z", "conv,tcp,tcp.port == 80 || tcp.port == 8080"],
     ["-z", "conv,ip,ip.addr == 10.0.0.0/8"],
+    ["-z", "conv,eth,eth.type == 0x0800"],
+    ["-z", "endpoints,eth,eth.type == 0x0806"],
     ["-z", "endpoints,udp,udp.dstport == 53"],
     ["-z", "conv,tcp", "-z", "endpoints,ip", "-z", "conv,udp"],
+    # io,stat: whole capture, whole seconds, fractions, filter columns, several statistics at once.
+    ["-z", "io,stat,0"],
+    ["-z", "io,stat,1"],
+    ["-z", "io,stat,0,COUNT(tcp.srcport)tcp.srcport"],
+    ["-z", "io,stat,0,SUM(ip.len)udp && (ip.len > 0),MIN(frame.number)ip && frame.number"],
+    ["-z", "io,stat,0,SUM(ip.len)ip.len > 20,AVG(udp.length)udp.length"],
+    ["-z", "io,stat,0,SUM(ip.id)ip.id,MIN(ip.id)ip.id,MAX(ip.id)ip.id,AVG(ip.id)ip.id"],
+    ["-z", "io,stat,0,MIN(frame.cap_len)frame.cap_len,MAX(frame.number)frame.number"],
+    ["-z", "io,stat,0.1,udp,COUNT(frame.len)frame.len"],
+    [
+        "-z",
+        "io,stat,0,SUM(frame.len)frame.len,MIN(frame.len)frame.len,"
+        "MAX(frame.len)frame.len,AVG(frame.len)frame.len",
+    ],
+    ["-z", "io,stat,0.1,tcp,udp,frame.len > 100"],
+    ["-z", "io,stat,0.0125,ip,,ipv6"],
+    ["-z", "io,stat,0.25,tcp.port == 80,icmp"],
+    ["-z", "io,stat,0.001"],
+    ["-z", "io,stat,0.5", "-z", "io,stat,0,tcp"],
 ]
 
 
@@ -76,6 +99,16 @@ def main(subdir, minimum):
         glob.glob(f"{ROOT}/corpus/{subdir}/*.pcap") + glob.glob(f"{ROOT}/corpus/{subdir}/*.pcapng")
     )
     jobs = [(f, a) for f in files for a in CASES]
+    # The 4.0 reference package does not provide the packet length statistics tap.
+    if not ver.startswith("4.0."):
+        jobs.extend((f, ["-z", "plen,tree"]) for f in files)
+        jobs.extend((f, ["-z", "ptype,tree"]) for f in files)
+        jobs.extend((f, ["-z", "ip_hosts,tree"]) for f in files)
+
+        jobs.extend(
+            (f, ["-z", "plen,tree,frame.number > 1", "-z", "ip_hosts,tree,frame.number > 1"])
+            for f in files
+        )
 
     def work(ix_job):
         ix, (path, args) = ix_job
@@ -99,10 +132,11 @@ def main(subdir, minimum):
             same += 1
         else:
             failures.append((name, args, f"rc {erc} vs {grc}" if erc != grc else "", eout, gout))
-    pct = 100 * same / max(len(results), 1)
-    print(f"stats/{subdir}: {len(results)} runs, tshark {ver}")
+    counted = len(results)
+    pct = 100 * same / max(counted, 1)
+    print(f"stats/{subdir}: {counted} runs, tshark {ver}")
     print(
-        f"identical tables: {same}/{len(results)} ({pct:.2f}%), "
+        f"identical tables: {same}/{counted} ({pct:.2f}%), "
         f"matching lines {lines}/{lines_total} ({100 * lines / max(lines_total, 1):.2f}%)"
     )
     for name, args, rc, e, g in failures[: int(os.environ.get("STATS_FAILS", "30"))]:

@@ -21,7 +21,7 @@ STREAMS = 500
 # Ports of dissectors that are not implemented here. Dissectors that reassemble on their own
 # (SMTP, IMAP, POP, SMB, SIP, X11, TLS on 443 ...) are left out: with TCP reassembly on, what
 # they join is theirs, not a detection question.
-OWNED = [22, 53, 80, 123, 1900, 5353, 5355, 8080, 9000, 111, 389, 502]
+OWNED = [22, 53, 80, 123, 1900, 5353, 5355, 8080, 9000, 111, 389, 502, 5094, 9955]
 
 
 def _text(rnd, n):
@@ -157,9 +157,7 @@ def generate(out_dir, seed):
     for _ in range(STREAMS):
         v6 = rnd.random() < 0.2
         client = rnd.randrange(1024, 65536)
-        while (
-            client in used or 6000 <= client <= 6063 or client == 9955
-        ):  # X11 reassembles on its own
+        while client in used or 6000 <= client <= 6063:  # X11 reassembles on its own
             client = rnd.randrange(1024, 65536)
         used.add(client)
         a, b = rnd.randrange(1, 250), rnd.randrange(1, 250)
@@ -167,11 +165,11 @@ def generate(out_dir, seed):
             ["tcp_http"] * 5
             + ["tcp_late", "tcp_stop", "tcp_dns", "udp_dns", "udp_dns", "udp_http", "tcp_http_srv"]
         )
-        # Known differences stay out of the corpus (see docs/tshark-behaviour.md). DNS over TCP
-        # reassembles a message that continues in the next segment, also with TCP reassembly off:
-        # HTTP stays off the DNS ports and DNS over TCP carries whole messages only. Port 9955
-        # (AllJoyn) has a heuristic of its own that takes some HTTP requests.
-        server = rnd.choice([53, 5353]) if kind == "tcp_dns" else port({53, 5353, 9955})
+        # Known differences stay out of the corpus (see docs/tshark-behaviour.md); there are none
+        # left for TCP. UDP 9955 is AllJoyn's (ARDP) port in tshark, a rule of its own that is
+        # not modelled.
+        udp_avoid = {9955} if kind.startswith("udp") else set()
+        server = rnd.choice([53, 5353]) if kind == "tcp_dns" else port(udp_avoid)
         swap = rnd.random() < 0.3  # the server port is the lower one or the higher one
         cp, sp = (server, client) if swap else (client, server)
         if kind.startswith("tcp"):
@@ -242,7 +240,16 @@ def generate(out_dir, seed):
                 for _ in range(rnd.randrange(1, 4)):  # a segment can carry several messages
                     m = _dns_msg(rnd)
                     first += struct.pack(">H", len(m)) + m
+                if rnd.random() < 0.25:  # a length that announces more than the segment carries
+                    m = _dns_msg(rnd)
+                    first += struct.pack(">H", len(m) + rnd.randrange(1, 80)) + m
                 emit(seg(first))
+                off = len(first)
+                for _ in range(rnd.randrange(0, 3)):  # more segments: the rest, or new messages
+                    m = _dns_msg(rnd)
+                    more = rnd.choice([m, struct.pack(">H", len(m)) + m, _text(rnd, 20)])
+                    emit(seg(more, seq_off=off))
+                    off += len(more)
                 m = _dns_msg(rnd)
                 emit(seg(struct.pack(">H", len(m)) + m, to_server=False))
         elif kind == "udp_dns":

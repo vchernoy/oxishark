@@ -16,7 +16,8 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { patchWorker } from "./patch-worker.mjs";
 import { serve } from "./serve.mjs";
-import { checkExports } from "./export.mjs";
+import { checkMobile } from "./mobile.mjs";
+import { checkExports, download } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
 import { checkDetails } from "./details.mjs";
 
@@ -112,7 +113,7 @@ async function checkFilters(page, c, tsv) {
 
 async function checkColors(page) {
   const first = page.locator("#rows .r").first();
-  assert.equal(await first.locator(".c").first().getAttribute("data-protocol"), "TCP");
+  assert.equal(await first.getAttribute("data-protocol"), "TCP");
   assert.equal(await page.locator("#rows .HTTP").count(), 2);
   for (const colorScheme of ["dark", "light"]) {
     await page.emulateMedia({ colorScheme });
@@ -175,12 +176,17 @@ async function checkTable(page, c, tsv) {
 
 /** A large file: a filter changed mid-scan shows only the last filter's frames, the page stays responsive. */
 async function checkBig(page, file, copies) {
-  const big = bigCapture(file, copies);
+  const large = process.env.OXISHARK_LARGE_TEST === "1";
+  const big = bigCapture(file, large ? 200 : copies);
   await page.goto(page.url());
   await page.setInputFiles("#file", big);
   await page.waitForFunction(() => /frames parsed|error/.test(document.getElementById("status").textContent), null, { timeout: 120000 });
   const all = tableTsv(big);
   console.log(`[big] ${await page.textContent("#status")}`);
+  if (large) {
+    await page.waitForSelector("#rows .r .c");
+    await checkTable(page, { name: "big" }, all);
+  }
   if ((await totalRows(page)) !== all.length - 1) fail("[big] frame count differs from the CLI");
   await page.evaluate(() => {
     window.__gaps = [];
@@ -191,15 +197,32 @@ async function checkBig(page, file, copies) {
     new MutationObserver(() => window.__progress.add(document.getElementById("progress").textContent))
       .observe(document.getElementById("progress"), { childList: true, characterData: true, subtree: true });
   });
-  const first = "tcp", last = "dns.qry.name contains \"example\" and udp";
+  const first = large ? 'http.request.method == "GET"' : "tcp", last = "dns.qry.name contains \"example\" and udp";
   const want = cliMatches(big, last);
+  const number = large ? cliMatches(big, first)[0] : null;
   await page.fill("#filter", first);
-  await page.waitForTimeout(30);
-  await page.fill("#filter", last); // cancels the scan of `first`
+  if (large) {
+    // Switch from within the page as soon as a real hit is visible. A
+    // fixed sleep could silently test two completed scans instead.
+    const changed = await page.waitForFunction(([expected, next]) => {
+      const progress = document.querySelector("#progress").textContent;
+      if (!progress.startsWith("filtering:") ||
+          document.querySelector("#rows .r .c")?.textContent !== expected) return false;
+      const input = document.querySelector("#filter");
+      input.value = next;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      return progress;
+    }, [number, last], { timeout: 30000 });
+    console.log("[big] replaced filter at", await changed.jsonValue());
+  } else {
+    await page.waitForTimeout(30);
+    await page.fill("#filter", last);
+  }
   await page.waitForFunction((w) => {
     const t = document.getElementById("range").textContent;
     return t.includes(" of ") ? Number(t.split(" of ")[1]) === w && /done:/.test(document.getElementById("progress").textContent) : w === 0;
   }, want.length, { timeout: 120000 });
+  await page.waitForFunction(n => document.querySelector("#rows .r .c")?.textContent === n, want[0]);
   const rows = await rendered(page);
   const byNumber = new Map(all.slice(1).map((r) => [r[0], r]));
   const ok = JSON.stringify(rows.map((r) => r.cells)) === JSON.stringify(want.slice(0, rows.length).map((n) => byNumber.get(n)));
@@ -209,6 +232,9 @@ async function checkBig(page, file, copies) {
   console.log(`[big] "${last}": ${want.length} of ${all.length - 1} frames as -Y; progress states seen: ${seen.length}; longest frame gap ${Math.max(...gaps).toFixed(0)} ms`);
   // The page must not stall while scanning: allow generous slack for a loaded CI machine.
   if (Math.max(...gaps) > 2000) fail(`[big] main thread stalled for ${Math.max(...gaps).toFixed(0)} ms`);
+  // Include off-screen rows in the comparison, in order.
+  const numbers = JSON.parse(await download(page, "json", large ? 180000 : undefined)).map(row => row["frame.number"]);
+  assert.deepEqual(numbers, want);
 }
 
 const SPOOL_DIR = "oxishark-spool"; // web/store.js
@@ -511,6 +537,18 @@ async function checkPrivacy(browser, server) {
     .map((path) => base + path));
   for (const standalone of [false, true]) {
     const context = await browser.newContext({ offline: standalone });
+    // Exercise the copy path without touching the host clipboard. Catch CSP
+    // blocks too, since a blocked request may never reach the HTTP server.
+    await context.addInitScript(() => {
+      window.blockedDirectives = [];
+      window.copiedLengths = [];
+      document.addEventListener("securitypolicyviolation", event => {
+        window.blockedDirectives.push(event.effectiveDirective);
+      });
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: async text => { window.copiedLengths.push(text.length); } },
+      });
+    });
     const requests = [];
     const record = (req) => requests.push(req.url);
     server.on("request", record);
@@ -520,6 +558,7 @@ async function checkPrivacy(browser, server) {
       requests.push(r.url());
     });
     const page = await context.newPage();
+    page.on("websocket", () => fail("unexpected WebSocket in privacy check"));
     page.on("pageerror", (err) => fail("privacy check page error", String(err)));
     page.on("console", (m) => { if (m.type() === "error") fail("privacy check console error", m.text()); });
     const standaloneURL = pathToFileURL(join(root, "web/pkg/oxishark.html")).href;
@@ -527,7 +566,23 @@ async function checkPrivacy(browser, server) {
     for (const mode of standalone ? ["standalone"] : ["online", "offline"]) {
       if (mode === "offline") {
         await context.setOffline(true);
+        // Chromium can check for an updated service worker shortly after
+        // navigation, even with the page offline. Finish that startup check
+        // before choosing the file. No URL is exempt once processing starts.
+        const update = new Promise(resolve => {
+          const finish = () => {
+            clearTimeout(timer);
+            server.off("request", onRequest);
+            resolve();
+          };
+          const onRequest = req => {
+            if (req.method === "GET" && req.url === "/sw.js" && req.headers["service-worker"] === "script") finish();
+          };
+          const timer = setTimeout(finish, 5000); // no update due
+          server.on("request", onRequest);
+        });
         const response = await page.reload();
+        await update;
         if (!response.fromServiceWorker()) fail("offline reload missed the service worker");
       }
       await page.waitForSelector("#offline");
@@ -541,13 +596,26 @@ async function checkPrivacy(browser, server) {
       if ((await totalRows(page)) !== 5 || /error/.test(await page.textContent("#status"))) fail("cannot parse local file", mode);
       if (standalone && (await storageInfo(page)).mode !== "memory") fail("standalone used OPFS");
       await sameAsCli(page, mode, file, ["http.request.method == \"GET\"", "frame.number == 3"]);
+      await checkExports(page, cli, file, tableTsv(file), setFilter);
       await page.click("#close");
       await page.waitForFunction(() => document.getElementById("filter").disabled);
       await page.click("#first-example");
       await page.waitForFunction(() => /5 frames parsed/.test(document.getElementById("status").textContent));
       await setFilter(page, "frame.number == 2", 1, 10000, "2");
+      await page.locator("#viewport").press("Enter");
+      const field = page.getByRole("button", { name: "ip.src", exact: true });
+      await field.locator("..").locator("code").click();
+      await page.waitForSelector("#dump .marked");
+      await page.locator('#dump [data-offset="6"]').first().click();
+      assert.equal(await page.textContent("#fields .mapped button"), "eth.src");
+      for (const choice of ["hex", "ascii", "both"]) {
+        await page.click(`[data-copy="${choice}"]`);
+      }
+      await page.click("#hide-details");
+      assert.deepEqual(await page.evaluate(() => window.copiedLengths.map(n => n > 0)), [true, true, true]);
+      assert.deepEqual(await page.evaluate(() => window.blockedDirectives), []);
       if (requests.length) fail(`[${mode}] requests after load`, requests);
-      else console.log(`[${mode}] opened, filtered and ran example without network requests`);
+      else console.log(`[${mode}] opened, filtered, exported CSV and JSON, inspected and copied bytes without network requests`);
     }
     server.off("request", record);
     await context.close();
@@ -597,6 +665,7 @@ try {
     await page.close();
   }
   if (!examples) await checkPrivacy(browser, server);
+  if (examples) await checkMobile(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkStorage(browser, `http://127.0.0.1:${server.address().port}/`, join(root, "web/examples/varied.pcap"));
 } finally {
   await browser.close();

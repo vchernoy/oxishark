@@ -1,7 +1,9 @@
 // Main thread: file picker, worker plumbing, display filter, virtual-scrolling table.
 // Only the rows in view are in the DOM; the worker holds the capture (its frame bytes in the
 // browser's private file storage when available) and answers row requests. Nothing leaves the page.
+import { clearBytes, showBytes } from "./bytes.js";
 import { csvLine } from "./csv.mjs";
+import { filterString } from "./literal.mjs";
 import workerSource from "./pkg/worker.txt";
 import small from "./examples/small.pcap";
 import varied from "./examples/varied.pcap";
@@ -60,7 +62,7 @@ colors.addEventListener("change", () => {
   try { localStorage.setItem("oxishark.colors", colors.checked ? "on" : "off"); } catch { /* session only */ }
 });
 
-// The table has no protocol column. Prefer the outer ICMP packet over quoted
+// The protocol gutter is independent of field cells. Prefer the outer ICMP packet over quoted
 // headers and prefer application fields over their transport.
 let field;
 function labelRow(row, cells) {
@@ -74,12 +76,12 @@ function labelRow(row, cells) {
     Number(cells[field["frame.cap_len"]]) < Number(cells[field["frame.len"]]);
   if (warning || proto) {
     row.classList.add(warning ? "Warning" : proto);
-    row.firstChild.dataset.protocol = (warning ? "! " : "") + proto;
+    row.dataset.protocol = (warning ? "! " : "") + proto;
   }
 }
 
 function defaultWidth(name) {
-  if (name === "frame.number") return 158;
+  if (name === "frame.number") return 120;
   const wide = /time|src|dst|addr|mac|name|uri|host/.test(name) ? 150 : 90;
   return clamp(Math.round(name.length * 7.5 + 24), wide, 240);
 }
@@ -107,8 +109,9 @@ function totalWidth() {
 function applyWidths() {
   const cells = $("headrow").children;
   widths.forEach((w, i) => { cells[i].style.width = `${w}px`; });
-  $("headrow").style.width = `${totalWidth()}px`;
-  $("spacer").style.width = `${totalWidth()}px`;
+  const width = `calc(${totalWidth()}px + var(--protocol-width))`;
+  $("headrow").style.width = width;
+  $("spacer").style.width = width;
   lastKey = "";
   scheduleDraw();
 }
@@ -224,6 +227,7 @@ function clearDetails() {
   selected = -1;
   detailsId++;
   $("details").hidden = true;
+  clearBytes();
   $("fields").replaceChildren();
   $("rows").querySelector(".selected")?.classList.remove("selected");
 }
@@ -232,6 +236,7 @@ function selectRow(index) {
   if (!worker || index < 0 || index >= rowCount()) return;
   selected = index;
   $("details").hidden = false;
+  clearBytes();
   $("fields").replaceChildren();
   $("details-title").textContent = "Frame " + (frameAt(index) + 1);
   const viewport = $("viewport");
@@ -252,6 +257,7 @@ function selectRow(index) {
 function renderDetails(data) {
   if (data.id !== detailsId) return;
   const groups = new Map();
+  const lines = new Map();
   for (const [layer, name, values] of JSON.parse(data.json)) {
     if (!groups.has(layer)) {
       const group = document.createElement("details");
@@ -264,14 +270,16 @@ function renderDetails(data) {
       const line = document.createElement("div");
       const button = document.createElement("button");
       button.textContent = name;
-      const literal = types.get(name) === "string" ? JSON.stringify(value) : value;
+      const literal = types.get(name) === "string" ? filterString(value) : value;
       const expression = name + " == " + literal;
       button.title = "Filter on " + expression;
       button.addEventListener("click", () => insertFilter(expression));
       line.append(button, Object.assign(document.createElement("code"), { textContent: value }));
+      lines.set(name, values.length === 1 ? line : null);
       groups.get(layer).append(line);
     }
   }
+  showBytes(JSON.parse(data.preview), lines);
   $("details").scrollTop = 0;
 }
 

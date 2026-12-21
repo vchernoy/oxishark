@@ -1,14 +1,21 @@
 //! `oxishark` command-line tool: a tshark-compatible front end.
 //!
-//! Supported so far: `-r <file|->`, `-T fields -e <field>... -E <opt=val>`, `-c N`, `-n`, `-q`, and
+//! Supported so far: `-r <file|->`, `-T fields -e <field>... -E <opt=val>`, `-c N`, `-n`, `-q`, `-Q`, `-l`, and
 //! `-o <pref>:FALSE` for the reassembly preferences the dissector never applies.
 //! `oxishark table <file>` (internal TSV for the oracle) is kept as is.
 
 mod args;
+mod calendar;
 mod completion;
 mod filter;
+mod hex;
+mod hosts;
 mod json;
 mod output;
+mod raw;
+mod reports;
+mod save;
+mod summary;
 
 use args::{Command, Options};
 use oxishark_core::{CaptureReader, OpenError};
@@ -16,8 +23,14 @@ use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>... [-E header=y|n] [-E separator=<c>]\n\
-       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-n] [-q] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
+       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns]... [-n | -N n -H <hosts>] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
+       oxishark -G fields|protocols|ftypes|defaultprefs\n\
+       oxishark -r <pcap|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap] [-g] -w <new-file|-> [ -P -T fields -e <field> ]\n\
+       oxishark -r <ethernet.pcap> -T jsonraw -j frame [-Y <filter>]\n\
+       oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
+       oxishark -G dissector-tables|decodes|values\n\
        oxishark --completions bash|zsh|fish\n\
+       oxishark summary <file|->   (JSON capture overview)\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 
 /// The tshark release to imitate where releases differ: `OXISHARK_COMPAT=4.2`, `=4.4` or `=4.6` (the
@@ -111,6 +124,10 @@ impl Reader {
 
     fn is_empty(&self) -> bool {
         self.inner.is_empty()
+    }
+
+    fn pcap_header(&self) -> Option<(u32, u32, bool)> {
+        self.inner.pcap_header()
     }
 
     /// Why reading stopped early, once `next_frame` has returned `None`.
@@ -262,6 +279,209 @@ fn cli_reader(path: &str) -> Result<Reader, ExitCode> {
     }
 }
 
+fn needs_flows(o: &Options) -> bool {
+    !o.stats.is_empty() || o.fields.iter().any(|f| oxishark_core::depends_on_flows(f))
+}
+
+/// How each frame is dissected: in full for the output (with the conversation table when the
+/// filter or the output can depend on it), or lazily for `-Y` (issue #35, see `filter::Lazy`).
+struct Dissection<'f> {
+    plan: oxishark_core::dissect::FieldPlan,
+    lazy: Option<filter::Lazy<'f>>,
+    use_flows: bool,
+    taps: bool,
+}
+
+impl<'f> Dissection<'f> {
+    fn new(
+        o: &Options,
+        filter: Option<&'f oxishark_filter::Filter>,
+        taps: bool,
+        saving: bool,
+        selectors: &[output::Selector<'_>],
+    ) -> Self {
+        let format = o.format.as_deref();
+        let output_flows = needs_flows(o) || (format.is_some() && format != Some("fields"));
+        let lazy_filter = filter.filter(|_| filter::Lazy::applies(o, taps));
+        let use_flows = if lazy_filter.is_some() {
+            output_flows
+        } else {
+            filter.is_some() || needs_flows(o)
+        };
+        let plan = field_plan(format, use_flows, selectors);
+        let lazy = lazy_filter.map(|f| {
+            filter::Lazy::new(
+                f,
+                plan,
+                output_flows,
+                format.is_some() || saving,
+                format.is_some() && o.hex.is_none(),
+            )
+        });
+        Self {
+            plan,
+            lazy,
+            use_flows,
+            taps,
+        }
+    }
+
+    /// Dissects `fr` into `dissected`; false if the frame is known not to pass the filter.
+    fn frame(
+        &self,
+        fr: &oxishark_core::Frame<'_>,
+        o: &Options,
+        compat: oxishark_core::Compat,
+        dissected: &mut oxishark_core::Fields,
+        flows: &mut oxishark_core::Flows,
+    ) -> bool {
+        if let Some(lz) = &self.lazy {
+            return lz.dissect(fr, o, compat, dissected, flows);
+        }
+        self.plan
+            .extract_with_dns_ports(fr, compat, dissected, self.taps, o.dns_ports.clone());
+        if self.use_flows {
+            if let Some(note) = flows.annotate(fr, dissected) {
+                note.apply(dissected);
+            }
+        }
+        true
+    }
+}
+
+fn field_plan(
+    format: Option<&str>,
+    use_flows: bool,
+    selectors: &[output::Selector<'_>],
+) -> oxishark_core::dissect::FieldPlan {
+    // A layer number counts runs of protocol names, including fields
+    // outside the requested columns. Preserve those boundaries in full.
+    let plain = format == Some("fields")
+        && !use_flows
+        && selectors.iter().flatten().all(|(_, spec)| {
+            spec.nth.is_none()
+                && spec.bits.is_none()
+                && !spec.endpoint
+                && !oxishark_core::depends_on_flows(spec.name)
+        });
+    if plain {
+        oxishark_core::dissect::FieldPlan::new(
+            selectors.iter().flatten().map(|(_, spec)| spec.name),
+        )
+    } else {
+        oxishark_core::dissect::FieldPlan::default()
+    }
+}
+
+impl Sink {
+    // A consumer like head can close the text pipe before the capture is complete.
+    fn read_more(&self, saving: bool) -> bool {
+        match self {
+            Self::Ok => true,
+            Self::Closed => saving,
+            Self::Failed(_) => false,
+        }
+    }
+}
+
+fn write_packet(out: &mut impl Write, row: &[u8], flush: bool) -> Sink {
+    match out.write_all(row) {
+        Ok(()) if flush => sink(out.flush()),
+        result => sink(result),
+    }
+}
+
+fn prepare_output(
+    o: &Options,
+    header: Option<(u32, u32, bool)>,
+) -> std::io::Result<Option<save::Writer>> {
+    if o.format.as_deref() == Some("jsonraw") && !matches!(header, Some((1, _, _))) {
+        return Err(std::io::Error::other(
+            "jsonraw requires classic Ethernet pcap input",
+        ));
+    }
+    if o.hex_time && header.is_none() {
+        return Err(std::io::Error::other(
+            "--hexdump time requires classic pcap",
+        ));
+    }
+    save::open(o, header)
+}
+
+/// One `-z` statistic being computed.
+enum Stat {
+    Types(Box<oxishark_core::lengths::Types>),
+    Lengths(Box<oxishark_core::lengths::Lengths>),
+    Table(oxishark_core::stats::Table),
+    Io(oxishark_core::iostat::IoStat),
+}
+
+/// The `-z` statistics with the display filters of their columns.
+type StatTable = (Stat, Vec<Option<oxishark_filter::Filter>>);
+
+fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
+    o.stats
+        .iter()
+        .map(|spec| match spec {
+            args::StatArg::Hosts(src) => Ok((
+                Stat::Types(Box::new(oxishark_core::lengths::Types::hosts())),
+                vec![filter::compile_stat_text(src)?],
+            )),
+            args::StatArg::Types => Ok((Stat::Types(Box::default()), Vec::new())),
+            args::StatArg::Lengths(src) => Ok((
+                Stat::Lengths(Box::default()),
+                vec![filter::compile_stat_text(src)?],
+            )),
+            args::StatArg::Table(spec) => Ok((
+                Stat::Table(oxishark_core::stats::Table::new(spec.clone())),
+                vec![filter::compile_stat(spec)?],
+            )),
+            args::StatArg::Io(spec) => {
+                let fs = spec
+                    .columns
+                    .iter()
+                    .map(|c| filter::compile_io(c))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok((
+                    Stat::Io(oxishark_core::iostat::IoStat::new(spec.clone())),
+                    fs,
+                ))
+            }
+        })
+        .collect()
+}
+
+/// Hands one frame to every statistic.
+fn feed(
+    tables: &mut [StatTable],
+    fr: &oxishark_core::Frame<'_>,
+    dissected: &oxishark_core::Fields,
+    o: &Options,
+    matched: &mut Vec<bool>,
+) {
+    for (stat, fs) in tables {
+        let passes = || filter::passes(fr, fs.first().and_then(Option::as_ref), dissected, o);
+        match stat {
+            Stat::Types(t) => t.add_filtered(fr, dissected, passes()),
+            Stat::Lengths(t) => t.add(fr, !dissected.io_tap_skipped() && passes()),
+            Stat::Table(table) => {
+                table.frame(fr);
+                if passes() {
+                    table.add(fr, dissected);
+                }
+            }
+            Stat::Io(io) => {
+                matched.clear();
+                matched.extend(
+                    fs.iter()
+                        .map(|f| filter::passes(fr, f.as_ref(), dissected, o)),
+                );
+                io.add_fields(fr, dissected, matched, !dissected.io_tap_skipped());
+            }
+        }
+    }
+}
+
 /// Streams the capture and prints what `o` asks for, frame by frame. Exit codes follow tshark: 3 if
 /// the file cannot be opened or is not a capture, 2 if it ends in the middle of a record (the
 /// frames before it are still printed; 14 with the 4.6 profile).
@@ -276,69 +496,97 @@ fn run(o: &Options) -> ExitCode {
     };
     // tshark treats an empty input as a capture with no packets (header and BOM are still printed;
     // 14 with the 4.6 profile): `CaptureReader` accepts it and yields no frames.
-    let mut reader = match cli_reader(path) {
+    let reader = match cli_reader(path) {
         Ok(r) => r,
         Err(code) => return code,
     };
-    let mut tables = Vec::with_capacity(o.stats.len());
-    for spec in &o.stats {
-        match filter::compile_stat(spec) {
-            Ok(f) => tables.push((oxishark_core::stats::Table::new(spec.clone()), f)),
-            Err(code) => return code,
+    stream(o, path, reader, display_filter.as_ref())
+}
+
+fn stream(
+    o: &Options,
+    path: &str,
+    mut reader: Reader,
+    display_filter: Option<&oxishark_filter::Filter>,
+) -> ExitCode {
+    let mut clock = hex::Clock::default();
+    let nanos = matches!(reader.pcap_header(), Some((_, _, true)));
+    let mut capture = match prepare_output(o, reader.pcap_header()) {
+        Ok(writer) => writer,
+        Err(e) => {
+            eprintln!("oxishark: cannot prepare output: {e}");
+            return ExitCode::from(2);
         }
-    }
+    };
+    let mut tables = match stat_tables(o) {
+        Ok(tables) => tables,
+        Err(code) => return code,
+    };
     let compat = compat();
     let mut flows = oxishark_core::Flows::new(o.prefs, limits());
     let selectors = output::resolve(o, compat);
     let format = o.format.as_deref();
     let mut printed = false;
-    let use_flows = display_filter.is_some()
-        || !tables.is_empty()
-        || o.fields.iter().any(|f| oxishark_core::depends_on_flows(f));
+    let taps = !tables.is_empty();
+    let dissection = Dissection::new(o, display_filter, taps, capture.is_some(), &selectors);
+    let track_udp = o.udp_fragments();
+    let mut fragments = oxishark_core::stats::UdpFragments::default();
     let limit = o.count.map_or(u64::MAX, u64::from);
     let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
     let mut row = Vec::new();
+    let mut matched: Vec<bool> = Vec::new();
     let mut result = Sink::Ok;
-    if format == Some("fields") {
+    if format == Some("fields") && capture.is_none() {
         output::push_preamble(&mut row, o);
         result = sink(out.write_all(&row));
     }
     // With -c the reader stops before it would reach the damaged part.
+    let mut dissected = oxishark_core::Fields::default();
     let mut seen = 0u64;
-    while seen < limit && matches!(result, Sink::Ok) {
+    while seen < limit && result.read_more(capture.is_some()) {
         match reader.next_frame() {
             Ok(Some(fr)) => {
                 seen += 1;
+                if o.hex_time {
+                    clock.observe(&fr, o.time_format.unwrap_or_default());
+                }
                 // Every frame goes through the conversation table, shown or not, unless nothing
                 // asked for can depend on it.
-                let dissected = if use_flows {
-                    flows.dissect(&fr, compat)
-                } else {
-                    oxishark_core::dissect::dissect_as(&fr, compat)
-                };
-                for (table, f) in &mut tables {
-                    table.frame(&fr);
-                    if filter::passes(&fr, f.as_ref(), &dissected) {
-                        table.add(&fr, &dissected);
-                    }
+                if !dissection.frame(&fr, o, compat, &mut dissected, &mut flows) {
+                    continue;
                 }
-                if format.is_some() && filter::passes(&fr, display_filter.as_ref(), &dissected) {
+                if track_udp && !fragments.observe(&mut dissected) {
+                    eprintln!("oxishark: too many pending IPv4 UDP datagrams");
+                    return ExitCode::from(2);
+                }
+                feed(&mut tables, &fr, &dissected, o, &mut matched);
+                if (format.is_some() || capture.is_some())
+                    && (dissection.lazy.is_some()
+                        || filter::passes(&fr, display_filter, &dissected, o))
+                {
+                    if let Some(writer) = &mut capture {
+                        if let Err(e) = writer.packet(&fr) {
+                            return save::failure(&e);
+                        }
+                        if format.is_none() || matches!(result, Sink::Closed) {
+                            continue;
+                        }
+                    }
                     row.clear();
-                    if format == Some("fields") {
+                    if let Some(mode) = o.hex {
+                        clock.packet(&mut row, fr.data, mode, o, nanos);
+                    } else if format == Some("fields") {
                         output::push_row(&mut row, &fr, &dissected, o, compat, &selectors);
                     } else {
-                        json::packet(
-                            &mut row,
-                            &fr,
-                            &dissected.into_structured(),
-                            o,
-                            compat,
-                            &selectors,
-                            printed,
-                        );
+                        dissected = dissected.into_structured();
+                        if let Err(code) =
+                            json::packet(&mut row, &fr, &dissected, o, compat, &selectors, printed)
+                        {
+                            return code;
+                        }
                     }
                     printed = true;
-                    result = sink(out.write_all(&row));
+                    result = write_packet(&mut out, &row, o.line_buffered);
                 }
             }
             Ok(None) => break,
@@ -349,26 +597,52 @@ fn run(o: &Options) -> ExitCode {
             }
         }
     }
+    if let Some(mut writer) = capture {
+        if let Err(e) = writer.flush() {
+            return save::failure(&e);
+        }
+    }
     match result {
         Sink::Failed(code) => return code,
-        Sink::Closed => return ExitCode::SUCCESS,
+        Sink::Closed => return capture_status(compat, reader.report()),
         Sink::Ok => {}
     }
-    if format == Some("json") {
+    finish(&mut out, format, printed, &tables, compat, reader.report())
+}
+
+fn finish(
+    out: &mut impl Write,
+    format: Option<&str>,
+    printed: bool,
+    tables: &[StatTable],
+    compat: oxishark_core::Compat,
+    reader_report: Option<String>,
+) -> ExitCode {
+    if matches!(format, Some("json" | "jsonraw")) {
         if let Sink::Failed(code) = sink(out.write_all(if printed { b"\n]\n" } else { b"[]\n" })) {
             return code;
         }
     }
     // Statistics are printed when the capture is done, last registered first (as tshark does).
-    for (table, _) in tables.iter().rev() {
-        if let Sink::Failed(code) = sink(out.write_all(table.render(compat).as_bytes())) {
+    for (stat, _) in tables.iter().rev() {
+        let text = match stat {
+            Stat::Types(t) => t.render(compat),
+            Stat::Lengths(t) => t.render(),
+            Stat::Table(t) => t.render(compat),
+            Stat::Io(t) => t.render(compat),
+        };
+        if let Sink::Failed(code) = sink(out.write_all(text.as_bytes())) {
             return code;
         }
     }
     if let Sink::Failed(code) = sink(out.flush()) {
         return code;
     }
-    if let Some(w) = reader.report() {
+    capture_status(compat, reader_report)
+}
+
+fn capture_status(compat: oxishark_core::Compat, report: Option<String>) -> ExitCode {
+    if let Some(w) = report {
         eprintln!("oxishark: {w}");
         // 4.6 reports a damaged capture with its own exit code; 4.2 used the generic 2.
         return ExitCode::from(compat.truncated_exit_code());
@@ -378,10 +652,16 @@ fn run(o: &Options) -> ExitCode {
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = reports::handle(&argv, compat()) {
+        return code;
+    }
     if let Some(code) = completion::handle(&argv) {
         return code;
     }
     if let [cmd, path, rest @ ..] = argv.as_slice() {
+        if cmd == "summary" && rest.is_empty() {
+            return summary::run(path);
+        }
         if cmd == "table" {
             // `oxishark table <file> [-o pref:value]...`
             let mut prefs = oxishark_core::Prefs::default();

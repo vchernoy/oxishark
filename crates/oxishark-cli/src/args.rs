@@ -1,6 +1,6 @@
 //! tshark-style command line parsing.
 //!
-//! Mirrors what tshark 4.2.2 accepts for the supported subset (`-r -T -e -E -c -n -q`): clustered
+//! Mirrors what tshark 4.2.2 accepts for the supported subset (`-r -T -e -E -c -n -q -Q -l`): clustered
 //! short options (`-nq`), attached arguments (`-c5`, `-Tfields`), `--` and the same error
 //! messages and exit codes (1 for bad arguments). Options tshark knows but we do not implement
 //! exit with 2 so scripts can tell "wrong" from "not yet supported".
@@ -34,7 +34,16 @@ pub(crate) enum Occurrence {
 #[allow(clippy::struct_excessive_bools)] // one bool per command-line switch
 pub(crate) struct Options {
     /// `-r` value; `-` means standard input.
+    pub(crate) hosts: crate::hosts::Hosts,
     pub(crate) input: Option<String>,
+    pub(crate) hex: Option<crate::hex::Ascii>,
+    pub(crate) hex_time: bool,
+    pub(crate) hms: Option<bool>,
+    pub(crate) time_format: Option<crate::hex::Time>,
+    pub(crate) packet_separator: Option<String>,
+    pub(crate) comments: Vec<String>,
+    pub(crate) destination: Option<String>,
+    pub(crate) capture_format: Option<String>,
     /// `-T` value, validated against tshark's list of formats.
     pub(crate) format: Option<String>,
     /// Fixed offset east of UTC in seconds for the JSON/EK index date only.
@@ -55,22 +64,36 @@ pub(crate) struct Options {
     pub(crate) occurrence: Occurrence,
     /// `-c`: stop after this many packets.
     pub(crate) count: Option<u32>,
-    /// `-q`.
+    /// `-q` or `-Q` for saved captures.
     pub(crate) quiet: bool,
+    pub(crate) print_packets: bool,
+    /// Flush each printed packet with `-l`.
+    pub(crate) line_buffered: bool,
     /// `-Y`: display filter expression.
     pub(crate) display_filter: Option<String>,
+    pub(crate) dns_ports: Option<oxishark_core::dissect::DnsPorts>,
     /// `--reference` / `--no-optimize`: evaluate the filter with the plain reference path.
     pub(crate) reference: bool,
     /// `-o tcp.analyze_sequence_numbers:` and `-o tcp.relative_sequence_numbers:`.
     pub(crate) prefs: Prefs,
     /// `-z` statistics in the order given (tshark prints them in the reverse order).
-    pub(crate) stats: Vec<oxishark_core::stats::Spec>,
+    pub(crate) stats: Vec<StatArg>,
+    pub(crate) defrag: Option<bool>,
 }
 
 impl Default for Options {
     fn default() -> Self {
         Self {
+            hosts: crate::hosts::Hosts::default(),
             input: None,
+            hex: None,
+            hex_time: false,
+            hms: None,
+            time_format: None,
+            packet_separator: None,
+            comments: Vec::new(),
+            destination: None,
+            capture_format: None,
             format: None,
             index_offset: None,
             fields: Vec::new(),
@@ -82,10 +105,14 @@ impl Default for Options {
             occurrence: Occurrence::All,
             count: None,
             quiet: false,
+            print_packets: false,
+            line_buffered: false,
             display_filter: None,
+            dns_ports: None,
             reference: false,
             prefs: Prefs::default(),
             stats: Vec::new(),
+            defrag: None,
         }
     }
 }
@@ -94,7 +121,7 @@ impl Default for Options {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     /// Dissect and print.
-    Run(Options),
+    Run(Box<Options>),
     /// `-h` / `--help`.
     Help,
     /// `-v` / `--version`.
@@ -124,10 +151,25 @@ fn unsupported(message: impl Into<String>) -> CliError {
     }
 }
 
+/// One `-z` statistic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StatArg {
+    /// `plen,tree`.
+    Lengths(String),
+    /// `ptype,tree`.
+    Types,
+    /// `ip_hosts,tree`.
+    Hosts(String),
+    /// `conv,*` and `endpoints,*`.
+    Table(oxishark_core::stats::Spec),
+    /// `io,stat,*`.
+    Io(oxishark_core::iostat::IoSpec),
+}
+
 /// Short options that take an argument in tshark 4.2.
-const WITH_ARG: &str = "abBcCdDeEfFgGHiIjJKlLmNoOPrRsStTuwWXYz";
-/// Short options without an argument in tshark 4.2 (besides `n`, `q`, `h`, `v`).
-const FLAGS: &str = "2AdDGIJKLMpPQSUVx";
+const WITH_ARG: &str = "abBcCdDeEfFGHiIjJKLmNoOrRsStTuwWXYz";
+/// Short options without an argument in tshark 4.2 (besides `n`, `q`, `Q`, `l`, `h`, `v`).
+const FLAGS: &str = "2AdDGIJKLMpPSUVx";
 
 /// `-T` formats tshark 4.2 knows.
 const FORMATS: &[&str] = &[
@@ -237,45 +279,117 @@ fn parse_e(opts: &mut Options, s: &str) -> Result<(), CliError> {
 /// changes nothing), because that is what the dissector always does.
 const OFF_PREFS: &[&str] = &["ip.defragment"];
 
-/// Preferences that can be switched either way.
-const SEQ_PREFS: &[&str] = &[
-    "tcp.analyze_sequence_numbers",
-    "tcp.relative_sequence_numbers",
-    "tcp.desegment_tcp_streams",
-];
+/// The switches that are supported without a restriction on output mode.
+pub(crate) fn preference_defaults() -> [(&'static str, bool); 3] {
+    let p = Prefs::default();
+    [
+        ("tcp.desegment_tcp_streams", p.desegment),
+        ("tcp.analyze_sequence_numbers", p.analyze),
+        ("tcp.relative_sequence_numbers", p.relative),
+    ]
+}
 
 /// Applies one `-o name:value` to `prefs`.
 pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<(), CliError> {
     let unknown = || {
         unsupported(format!(
             "-o {arg}: only {} (TRUE or FALSE) and {} (FALSE) are supported yet",
-            SEQ_PREFS.join(", "),
+            preference_defaults().map(|(name, _)| name).join(", "),
             OFF_PREFS.join(", ")
         ))
     };
     let Some((name, value)) = arg.split_once(':') else {
-        return Err(unknown());
+        return Err(bad(format!("Invalid -o flag \"{arg}\"")));
     };
-    let value = if value.eq_ignore_ascii_case("true") {
-        true
-    } else if value.eq_ignore_ascii_case("false") {
-        false
-    } else {
-        return Err(unknown());
-    };
+    // Only a case-insensitive TRUE enables supported Boolean preferences.
+    // Leading spaces are ignored, trailing spaces are significant.
+    let enabled = value
+        .trim_start_matches([' ', '\t'])
+        .eq_ignore_ascii_case("true");
     match name {
-        "tcp.analyze_sequence_numbers" => prefs.analyze = value,
-        "tcp.relative_sequence_numbers" => prefs.relative = value,
-        "tcp.desegment_tcp_streams" => prefs.desegment = value,
-        _ if OFF_PREFS.contains(&name) && !value => {}
+        "tcp.analyze_sequence_numbers" => prefs.analyze = enabled,
+        "tcp.relative_sequence_numbers" => prefs.relative = enabled,
+        "tcp.desegment_tcp_streams" => prefs.desegment = enabled,
+        _ if OFF_PREFS.contains(&name) && value.eq_ignore_ascii_case("false") => {}
         _ => return Err(unknown()),
     }
     Ok(())
 }
 
+fn decode_dns(opts: &mut Options, arg: &str) -> Result<(), CliError> {
+    let selector = arg
+        .strip_prefix("udp.port==")
+        .and_then(|v| v.strip_suffix(",dns"))
+        .ok_or_else(|| unsupported("supported Decode As rule: udp.port==N,dns"))?;
+    let port = |s: &str| {
+        if !s.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(bad("expected a decimal UDP port"));
+        }
+        s.parse::<u16>().map_err(|_| bad("invalid UDP port"))
+    };
+    let invalid = || bad(format!("Invalid selector numeric range {selector:?}"));
+    let (start, end) = if let Some((a, b)) = selector.split_once('-') {
+        (port(a)?, port(b)?)
+    } else if let Some((a, n)) = selector.split_once(':') {
+        let start = port(a)?;
+        let last = n
+            .parse::<u32>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|n| u16::try_from(n).ok())
+            .and_then(|n| start.checked_add(n))
+            .ok_or_else(invalid)?;
+        (start, last)
+    } else {
+        let p = port(selector)?;
+        (p, p)
+    };
+    if end < start {
+        return Err(invalid());
+    }
+    if let Some(ports) = &mut opts.dns_ports {
+        ports.include(start, end);
+    } else {
+        opts.dns_ports = Some(oxishark_core::dissect::DnsPorts::new(start, end));
+    }
+    Ok(())
+}
+
 /// Applies one option with its argument.
-fn apply(opts: &mut Options, c: char, arg: &str) -> Result<(), CliError> {
+fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), CliError> {
     match c {
+        'd' => decode_dns(opts, arg)?,
+        'w' => opts.destination = Some(arg.to_string()),
+        'u' => {
+            opts.hms = Some(match arg {
+                "hms" => true,
+                "s" => false,
+                _ => {
+                    return Err(bad(format!(
+                        "Invalid seconds type {arg:?}; expected s or hms"
+                    )));
+                }
+            });
+        }
+        't' => {
+            use crate::hex::Time;
+            opts.time_format = Some(match arg {
+                "e" => Time::Epoch,
+                "r" => Time::Relative,
+                "d" => Time::Delta,
+                "dd" => Time::DisplayedDelta,
+                "u" => Time::Utc,
+                "ud" => Time::UtcDate,
+                "udoy" => Time::UtcOrdinal,
+                _ => {
+                    return Err(unsupported(
+                        "supported -t modes are e, r, d, dd, u, ud and udoy",
+                    ));
+                }
+            });
+        }
+        'S' => opts.packet_separator = Some(arg.to_owned()),
+        'F' => opts.capture_format = Some(arg.to_string()),
         'r' => opts.input = Some(arg.to_string()),
         'T' => {
             if !FORMATS.contains(&arg) {
@@ -289,15 +403,52 @@ fn apply(opts: &mut Options, c: char, arg: &str) -> Result<(), CliError> {
         'e' => opts.fields.push(arg.to_string()),
         'E' => parse_e(opts, arg)?,
         'c' => opts.count = Some(parse_count(arg)?),
-        'o' => apply_pref(&mut opts.prefs, arg)?,
+        'o' => match arg.strip_prefix("ip.defragment:") {
+            Some(v) if v.eq_ignore_ascii_case("true") => opts.defrag = Some(true),
+            Some(v) if v.eq_ignore_ascii_case("false") => opts.defrag = Some(false),
+            _ => apply_pref(&mut opts.prefs, arg)?,
+        },
         'Y' => opts.display_filter = Some(arg.to_string()),
         'z' => {
+            let (name, rest) = arg.split_once(',').unwrap_or((arg, ""));
+            let (kind, filter) = rest.split_once(',').unwrap_or((rest, ""));
+            if kind == "tree" {
+                let tree = match name {
+                    "ip_hosts" => Some(StatArg::Hosts(filter.into())),
+                    "ptype" if filter.is_empty() => Some(StatArg::Types),
+                    "plen" => Some(StatArg::Lengths(filter.into())),
+                    _ => None,
+                };
+                if let Some(tree) = tree {
+                    opts.stats.push(tree);
+                    return Ok(());
+                }
+            }
+            if let Some(io) = oxishark_core::iostat::IoSpec::parse(arg, compat) {
+                match io {
+                    Ok(spec) => opts.stats.push(StatArg::Io(spec)),
+                    Err(e) => {
+                        let code = if e == oxishark_core::iostat::SpecError::Interval
+                            && compat == Compat::V42
+                        {
+                            10
+                        } else {
+                            1
+                        };
+                        return Err(CliError {
+                            code,
+                            message: e.message().to_string(),
+                        });
+                    }
+                }
+                return Ok(());
+            }
             let Some(spec) = oxishark_core::stats::Spec::parse(arg) else {
                 return Err(unsupported(format!(
-                    "-z {arg}: only conv,ip|ipv6|tcp|udp and endpoints,ip|ipv6|tcp|udp are supported yet"
+                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, plen,tree, ptype,tree and ip_hosts,tree are supported yet"
                 )));
             };
-            opts.stats.push(spec);
+            opts.stats.push(StatArg::Table(spec));
         }
         _ => return Err(unsupported(format!("option -{c} is not supported yet"))),
     }
@@ -310,22 +461,35 @@ pub(crate) struct FieldSpec<'a> {
     pub(crate) name: &'a str,
     /// `field#N` (4.6): only the values in the Nth protocol layer, counting from 1.
     pub(crate) nth: Option<usize>,
+    pub(crate) endpoint: bool,
+    pub(crate) bits: Option<(&'static oxishark_filter::registry::FieldDef, bool)>,
 }
 
 /// Reads an `-e` argument. 4.2.2 takes it literally; 4.6 ignores spaces around the name, accepts
 /// an empty one (a blank column) and the `name#N` form.
 pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
-    let known = |name: &str| oxishark_core::table::is_supported_field(name);
+    let flags = |name: &str| {
+        oxishark_filter::registry::lookup(name)
+            .filter(|def| def.is_header_flag())
+            .map(|def| (def, super::reports::family(compat) == "4.0"))
+    };
     if compat.legacy_cli() {
-        return known(raw).then_some(FieldSpec {
-            name: raw,
-            nth: None,
-        });
+        let bits = flags(raw);
+        return (bits.is_some() || oxishark_core::table::is_supported_field(raw)).then_some(
+            FieldSpec {
+                bits,
+                name: raw,
+                endpoint: oxishark_core::table::is_endpoint(raw),
+                nth: None,
+            },
+        );
     }
     let text = raw.trim();
     if text.is_empty() {
         return Some(FieldSpec {
             name: "",
+            endpoint: false,
+            bits: None,
             nth: None,
         });
     }
@@ -337,7 +501,27 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
         }
         None => (text, None),
     };
-    known(name).then_some(FieldSpec { name, nth })
+    let bits = flags(name);
+    (bits.is_some() || oxishark_core::table::is_supported_field(name)).then_some(FieldSpec {
+        bits,
+        name,
+        nth,
+        endpoint: oxishark_core::table::is_endpoint(name),
+    })
+}
+
+fn comment<'a>(
+    long: &'a str,
+    it: &mut impl Iterator<Item = &'a String>,
+) -> Result<String, CliError> {
+    let value = long
+        .strip_prefix("capture-comment=")
+        .or_else(|| it.next().map(String::as_str))
+        .ok_or_else(|| bad("missing --capture-comment value"))?;
+    if value.len() > usize::from(u16::MAX) {
+        return Err(bad("capture comment exceeds 65535 bytes"));
+    }
+    Ok(value.to_owned())
 }
 
 fn index_offset(text: &str) -> Result<i32, CliError> {
@@ -364,8 +548,10 @@ fn index_offset(text: &str) -> Result<i32, CliError> {
 /// A [`CliError`] with tshark's exit code and (where we know it) its message.
 pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError> {
     let mut opts = Options::default();
+    let mut resolve = false;
+    let mut hosts = Vec::new();
     let mut unique_keys = false;
-    let mut layer_filter = false;
+    let mut layer_filter = None;
     let mut it = args.iter();
     while let Some(a) = it.next().map(String::as_str) {
         if a == "--" {
@@ -377,6 +563,18 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             break;
         }
         if let Some(long) = a.strip_prefix("--") {
+            if long == "capture-comment" || long.starts_with("capture-comment=") {
+                opts.comments.push(comment(long, &mut it)?);
+                continue;
+            }
+            if long == "hexdump" || long.starts_with("hexdump=") {
+                let value = long
+                    .strip_prefix("hexdump=")
+                    .or_else(|| it.next().map(String::as_str))
+                    .ok_or_else(|| bad("missing --hexdump option"))?;
+                set_hex(&mut opts, value)?;
+                continue;
+            }
             match long {
                 "index-offset" => {
                     opts.index_offset = Some(index_offset(
@@ -408,23 +606,31 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             if WITH_ARG.contains(c) {
                 let rest = cluster.get(pos + c.len_utf8()..).unwrap_or_default();
                 let arg = if rest.is_empty() {
-                    let Some(next) = it.next() else {
-                        return Err(bad(format!("option requires an argument: {c}")));
-                    };
-                    next.as_str()
+                    it.next()
+                        .ok_or_else(|| bad(format!("option requires an argument: {c}")))?
+                        .as_str()
                 } else {
                     rest
                 };
-                if matches!(c, 'j' | 'J') {
-                    layer_filter = true;
-                } else {
-                    apply(&mut opts, c, arg)?;
+                match c {
+                    'H' => hosts.push(arg),
+                    'N' if arg == "n" => resolve = true,
+                    'j' if arg == "frame" && layer_filter.is_none() => layer_filter = Some("frame"),
+                    'j' | 'J' => layer_filter = Some("other"),
+                    _ => apply(&mut opts, c, arg, compat)?,
                 }
                 break;
             }
             match c {
-                'n' => {}
-                'q' => opts.quiet = true,
+                // Offline capture writes keep their private mode even with -g.
+                'g' => {}
+                'n' => resolve = false,
+                'x' => {
+                    opts.hex.get_or_insert_default();
+                }
+                'l' => opts.line_buffered = true,
+                'P' => opts.print_packets = true,
+                'q' | 'Q' => opts.quiet = true,
                 'h' => return Ok(Command::Help),
                 'v' => return Ok(Command::Version),
                 _ if FLAGS.contains(c) => {
@@ -434,8 +640,87 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             }
         }
     }
+    check_layers(&opts, unique_keys, layer_filter)?;
+    check_hex(&mut opts, compat)?;
+    check(&opts, compat)?;
+    load_hosts(&mut opts, hosts, resolve, compat)?;
+    Ok(Command::Run(Box::new(opts)))
+}
+
+fn load_hosts(
+    opts: &mut Options,
+    hosts: Vec<&str>,
+    resolve: bool,
+    compat: Compat,
+) -> Result<(), CliError> {
+    if resolve && (hosts.is_empty() || opts.fields.is_empty() || !opts.stats.is_empty()) {
+        return Err(unsupported(
+            "-N n requires -H and selected output fields without statistics",
+        ));
+    }
+    for path in hosts {
+        opts.hosts
+            .load(path)
+            .map_err(|_| bad(format!("Can't read host entries from \"{path}\"")))?;
+    }
+    if !resolve || crate::reports::family(compat) == "4.2" {
+        opts.hosts = crate::hosts::Hosts::default();
+    }
+    Ok(())
+}
+
+fn check_hex(opts: &mut Options, compat: Compat) -> Result<(), CliError> {
+    if opts.hex_time && matches!(compat, Compat::V42 | Compat::V44) {
+        return Err(bad("--hexdump time requires the 4.6 profile"));
+    }
+    if opts.hms.is_some() && !opts.hex_time {
+        return Err(unsupported("-u currently requires --hexdump time"));
+    }
+    if opts.time_format.is_some() && !opts.hex_time {
+        return Err(unsupported("-t currently requires --hexdump time"));
+    }
+    if opts.hex.is_some() {
+        if opts.destination.is_some()
+            || !matches!(opts.format.as_deref(), None | Some("tabs" | "text"))
+        {
+            return Err(unsupported("hex output requires text or tabs without -w"));
+        }
+        opts.format.get_or_insert_with(|| "text".to_string());
+    } else if opts.packet_separator.is_some() {
+        return Err(unsupported("-S currently requires -x or --hexdump"));
+    }
+    Ok(())
+}
+
+fn set_hex(opts: &mut Options, value: &str) -> Result<(), CliError> {
+    use crate::hex::Ascii;
+    let mode = opts.hex.get_or_insert_default();
+    match value {
+        "frames" | "all" => {}
+        "time" => opts.hex_time = true,
+        "ascii" => *mode = Ascii::Plain,
+        "delimit" => *mode = Ascii::Delimited,
+        "noascii" => *mode = Ascii::Hidden,
+        _ => {
+            return Err(unsupported(format!(
+                "unsupported --hexdump option: {value}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn check_layers(
+    opts: &Options,
+    unique_keys: bool,
+    layer_filter: Option<&str>,
+) -> Result<(), CliError> {
     // tshark applies -j/-J only to full trees. An explicit -e list takes precedence.
-    if layer_filter
+    if opts.format.as_deref() == Some("jsonraw") {
+        if layer_filter != Some("frame") {
+            return Err(unsupported("jsonraw currently requires -j frame"));
+        }
+    } else if layer_filter.is_some()
         && (opts.fields.is_empty() || !matches!(opts.format.as_deref(), Some("ek" | "json")))
     {
         return Err(unsupported(
@@ -447,15 +732,91 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             r#"--no-duplicate-keys can only be used with "-T json" and "-T jsonraw""#,
         ));
     }
-    check(&opts, compat)?;
-    Ok(Command::Run(opts))
+    Ok(())
+}
+
+fn check_destination(o: &Options, fmt: Option<&str>) -> Result<(), CliError> {
+    if o.print_packets && fmt != Some("fields") {
+        return Err(unsupported("-P currently requires -T fields"));
+    }
+    if o.destination.is_some() {
+        if !matches!(
+            o.capture_format.as_deref(),
+            None | Some("pcapng" | "pcap" | "nsecpcap")
+        ) {
+            return Err(unsupported(
+                "supported capture formats: pcapng, pcap, nsecpcap",
+            ));
+        }
+        if !matches!(fmt, None | Some("fields")) || !o.stats.is_empty() {
+            return Err(unsupported(
+                "only -T fields without -z can be combined with -w",
+            ));
+        }
+        if fmt.is_some() && o.destination.as_deref() == Some("-") {
+            return Err(unsupported("cannot mix capture bytes and fields on stdout"));
+        }
+    } else if o.capture_format.is_some() {
+        return Err(unsupported("-F requires -w"));
+    }
+    Ok(())
+}
+
+// Restrict fragment mode to an explicit subset. The regular display
+// filter compiler still validates syntax and field names before execution.
+fn header_filter(expr: &str) -> bool {
+    expr.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '.'))
+        .filter(|word| word.starts_with(|c: char| c.is_ascii_alphabetic()))
+        .all(|word| {
+            matches!(
+                word.split('.').next(),
+                Some("ip" | "udp" | "frame" | "and" | "or" | "not" | "in" | "xor")
+            )
+        })
+}
+
+impl Options {
+    pub(crate) fn udp_fragments(&self) -> bool {
+        use oxishark_core::stats::Proto;
+        if self.defrag == Some(false)
+            || self.format.is_some()
+            || self.destination.is_some()
+            || self.display_filter.is_some()
+        {
+            return false;
+        }
+        let mut udp = false;
+        for stat in &self.stats {
+            let StatArg::Table(t) = stat else {
+                return false;
+            };
+            if !matches!(t.proto, Proto::Udp | Proto::Ip) {
+                return false;
+            }
+            // The fragment tracker has no application payload. Only use
+            // header filters for UDP tables, leaving mixed modes unchanged.
+            if t.filter
+                .as_deref()
+                .is_some_and(|expr| t.proto != Proto::Udp || !header_filter(expr))
+            {
+                return false;
+            }
+            udp |= t.proto == Proto::Udp;
+        }
+        udp
+    }
 }
 
 /// Cross-option validation, in the order tshark reports it.
 fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
+    if o.defrag == Some(true) && !o.udp_fragments() {
+        return Err(unsupported(
+            "ip.defragment:TRUE requires UDP statistics with at most header filters",
+        ));
+    }
     let fmt = o.format.as_deref();
-    if o.index_offset.is_some() && !matches!(fmt, Some("json" | "ek")) {
-        return Err(bad("--index-offset requires -T json or -T ek"));
+    if o.index_offset.is_some() && !matches!(fmt, Some("json" | "ek" | "jsonraw")) {
+        return Err(bad("--index-offset requires -T json, -T jsonraw or -T ek"));
     }
     let wants_fields = matches!(fmt, Some("fields" | "ek" | "json" | "pdml"));
     if !o.fields.is_empty() && !wants_fields {
@@ -480,11 +841,28 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
             invalid.join("\n\t")
         )));
     }
+    if !o.comments.is_empty() {
+        if o.destination.is_none() {
+            return Err(bad(
+                "Capture comments were specified, but you aren't writing a capture file.",
+            ));
+        }
+        if !matches!(o.capture_format.as_deref(), None | Some("pcapng")) {
+            return Err(bad("--capture-comment requires pcapng output"));
+        }
+    }
+    if o.dns_ports.is_some() && !matches!(fmt, Some("fields" | "json" | "ek")) {
+        return Err(unsupported(
+            "Decode As currently requires -T fields, json or ek",
+        ));
+    }
+    check_destination(o, fmt)?;
     match fmt {
-        Some("fields") => {}
+        Some("text" | "tabs") if o.hex.is_some() => {}
+        Some("fields" | "jsonraw") => {}
         Some("json" | "ek") if !o.fields.is_empty() => {}
         Some("json" | "ek") => return Err(unsupported("JSON and EK currently require -e fields")),
-        None if o.quiet => {}
+        None if o.quiet || o.destination.is_some() => {}
         Some(other) => {
             return Err(unsupported(format!(
                 "output format -T {other} is not supported yet"
@@ -517,7 +895,7 @@ mod tests {
 
     fn run(a: &[&str]) -> Options {
         match p(a) {
-            Ok(Command::Run(o)) => o,
+            Ok(Command::Run(o)) => *o,
             other => panic!("{a:?}: {other:?}"),
         }
     }
@@ -533,7 +911,9 @@ mod tests {
             "-zendpoints,udp,udp.port==53",
         ]);
         assert_eq!(o.stats.len(), 2);
-        assert_eq!(o.stats[1].filter.as_deref(), Some("udp.port==53"));
+        assert!(
+            matches!(&o.stats[1], StatArg::Table(t) if t.filter.as_deref() == Some("udp.port==53"))
+        );
         // Valid in tshark but not implemented here: "not supported yet", never a panic.
         assert_eq!(
             p(&["-r", "x", "-q", "-z", "io,phs"]).err().map(|e| e.code),
@@ -678,7 +1058,15 @@ mod tests {
         };
         assert!(!o.prefs.analyze && !o.prefs.relative);
         assert!(p(&["-r", "x", "-q", "-o", "tcp.relative_sequence_numbers:TRUE"]).is_ok());
-        assert_eq!(p(&["-r", "x", "-q", "-o", "nonsense"]).unwrap_err().code, 2);
+        assert_eq!(p(&["-r", "x", "-q", "-o", "nonsense"]).unwrap_err().code, 1);
         assert_eq!(p(&["--version"]), Ok(Command::Version));
     }
+}
+
+#[test]
+fn udp_header_filter_scope() {
+    assert!(header_filter("udp.port == 6000 && frame.number == 4"));
+    assert!(header_filter("ip.src == 10.0.0.1 and udp.length > 10"));
+    assert!(!header_filter("udp && dns"));
+    assert!(!header_filter("dns.qry.name == \"example.org\""));
 }

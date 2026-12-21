@@ -4,24 +4,11 @@ use crate::output::{Selector, selected};
 use oxishark_core::{Compat, Fields, Frame};
 use std::io::Write as _;
 
-// Gregorian calendar with March as month zero. The epoch is 719468 days
-// after March 1 of year zero. Leap days fall at the end of each year.
 fn date(seconds: u64, offset: i32) -> String {
-    // Widen before shifting. Just west of UTC the first day may be 1969-12-31.
-    let local = i128::from(seconds) + i128::from(offset);
-    let days = local.div_euclid(86_400) + 719_468;
-    let cycle = days / 146_097;
-    let day = days % 146_097;
-    let year = (day - day / 1460 + day / 36524 - day / 146_096) / 365;
-    let ordinal = day - (365 * year + year / 4 - year / 100);
-    let month = (5 * ordinal + 2) / 153;
-    let d = ordinal - (153 * month + 2) / 5 + 1;
-    let y = 400 * cycle + year + i128::from(month >= 10);
-    let m = (month + 2) % 12 + 1;
-    format!("{y:04}-{m:02}-{d:02}")
+    crate::calendar::date(seconds, offset, false)
 }
 
-fn string(out: &mut Vec<u8>, text: &str) {
+pub(crate) fn string(out: &mut Vec<u8>, text: &str) {
     out.push(b'"');
     for b in text.bytes() {
         match b {
@@ -49,7 +36,7 @@ pub(crate) fn packet(
     compat: Compat,
     selectors: &[Selector<'_>],
     printed: bool,
-) {
+) -> Result<(), std::process::ExitCode> {
     let ek = opts.format.as_deref() == Some("ek");
     let typed = matches!(compat, Compat::V42 | Compat::V44);
     let day = date(fr.ts_sec, opts.index_offset.unwrap_or_default());
@@ -69,8 +56,19 @@ pub(crate) fn packet(
         }
         out.extend(b"    \"_score\": null,\n    \"_source\": {\n      \"layers\": {");
     }
+    if opts.format.as_deref() == Some("jsonraw") {
+        if crate::raw::layers(out, fr, fields, crate::reports::family(compat), printed).is_none() {
+            eprintln!(
+                "oxishark: unsupported raw layer layout at frame {}",
+                fr.number
+            );
+            return Err(std::process::ExitCode::from(2));
+        }
+        out.extend(b"\n      }\n    }\n  }");
+        return Ok(());
+    }
     let mut any = false;
-    for (name, values) in selected(fr, fields, selectors).flatten() {
+    for (name, values) in selected(fr, fields, selectors, &opts.hosts).flatten() {
         if values.is_empty() {
             continue;
         }
@@ -113,6 +111,7 @@ pub(crate) fn packet(
         }
         out.extend(b"}\n    }\n  }");
     }
+    Ok(())
 }
 
 #[test]

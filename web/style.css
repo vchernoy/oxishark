@@ -5,13 +5,16 @@ footer { font-size: 12px; color: #555; }
 h1 { margin: 0; font-size: 20px; }
 p { margin: 4px 0 8px; }
 .bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+header, footer, #stored, #reopen { overflow-wrap: anywhere; }
+.bar > * { max-width: 100%; box-sizing: border-box; }
+#files { margin-block: 8px; padding-block: 8px; border-block: 1px solid #c8cdd5; }
 .filter-box { position: relative; min-width: 0; flex: 1 1 360px; max-width: 640px; }
 #filter, #error-position { box-sizing: border-box; width: 100%; font: 14px/20px ui-monospace, monospace;
   padding: 4px 6px; border: 1px solid #9299a5; border-radius: 3px; }
 #error-position { position: absolute; inset: 0; white-space: pre; overflow: hidden;
   pointer-events: none; color: transparent; border-color: transparent; }
 #error-position::after { content: " "; border-bottom: 3px solid #b00020; background: #ff003322; }
-#choices { position: absolute; top: calc(100% + 24px); width: 100%; z-index: 3; max-height: min(224px, 35vh);
+#choices { box-sizing: border-box; position: absolute; top: calc(100% + 24px); width: 100%; z-index: 3; max-height: min(224px, 35vh);
   overflow: auto; background: white; border: 1px solid #9299a5; box-shadow: 0 4px 12px #0002; }
 #choices [role=option] { cursor: pointer; padding: 4px 8px; font: 13px/20px ui-monospace, monospace; }
 #choices [aria-selected=true] { background: #174b80; color: white; }
@@ -20,7 +23,7 @@ p { margin: 4px 0 8px; }
 #filter-msg { margin: 4px 0; font: 12px ui-monospace, monospace; }
 #scanbar { width: 160px; }
 main { padding: 8px 16px; flex: 1 1 auto; min-height: 240px; display: flex; }
-#grid { flex: 1; display: flex; flex-direction: column; border: 1px solid #ddd; min-width: 0; font: 12px ui-monospace, monospace; }
+#grid { --protocol-width: 76px; flex: 1; display: flex; flex-direction: column; border: 1px solid #ddd; min-width: 0; font: 12px ui-monospace, monospace; }
 #head { overflow: hidden; flex: none; background: #e5e7eb; border-bottom: 1px solid #ccc; }
 #headrow { display: flex; height: 24px; }
 .h { position: relative; flex: none; box-sizing: border-box; padding: 0 8px; line-height: 24px; font-weight: 600;
@@ -32,7 +35,12 @@ main { padding: 8px 16px; flex: 1 1 auto; min-height: 240px; display: flex; }
 #rows { position: absolute; left: 0; }
 .r { display: flex; height: 20px; line-height: 20px; border-bottom: 1px solid #eee; box-sizing: border-box; white-space: nowrap; }
 .r.odd { --stripe: #fafafa; background: var(--stripe); }
-.c[data-protocol]::after { content: attr(data-protocol); float: right; font-weight: bold; }
+.c { flex: none; box-sizing: border-box; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; }
+#headrow::before, .r::before {
+  flex: 0 0 var(--protocol-width); padding-inline: 8px; box-sizing: border-box; font-weight: bold;
+}
+#headrow::before { content: "Protocol"; line-height: 24px; }
+.r::before { content: attr(data-protocol); }
 #legend { font-size: 12px; }
 #legend span { padding: 1px 5px; border-radius: 3px; }
 .DNS { --tint: #e4deff; }
@@ -80,6 +88,18 @@ body:has(#filter:disabled) #filter-help ul { display: none; }
 #fields code { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 740px) {
   main { flex-direction: column; }
+  #filter, #error-position { font-size: 16px; }
+  .bar { gap: 6px 10px; }
+  #file { min-width: 0; }
+  #legend span { display: inline-block; max-width: 100%; box-sizing: border-box; }
   #grid { min-height: 0; }
   #details { flex-basis: 45%; padding: 6px 0 0; }
 }
+#bytes { margin: 8px 0; min-width: 0; }
+#bytes summary { padding: 6px; background: #eef2fa; font-weight: bold; cursor: pointer; }
+#bytes button { margin-top: 6px; }
+#dump { max-height: 16em; overflow: auto; padding: 6px; background: #f4f7fc; color: #142c49; font: 12px/1.6 monospace; }
+#dump span, #fields code[role=button] { cursor: pointer; }
+#fields code[role=button] { text-decoration: underline dotted; text-underline-offset: 3px; }
+#dump .marked, #fields .mapped { background: #ffe09b; color: #142c49; }
+#dump span:hover { color: white; background: #155198; }

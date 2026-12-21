@@ -11,6 +11,9 @@ want to record, once per release, like `scan_ports.py` (the UDP counterpart):
     python3 tools/oracle/scan_tcp.py                       # tshark from PATH
     python3 tools/oracle/scan_tcp.py --json out.json
     python3 tools/oracle/scan_tcp.py --ours                # also check oxishark against it
+
+The request is a GET; set `OXISHARK_SCAN_REQUEST` to another one (Python escapes allowed, for
+example `POST / HTTP/1.1\\r\\nHost: a\\r\\n\\r\\n`) to see which ports take it.
 """
 
 import argparse
@@ -22,7 +25,13 @@ import tempfile
 from pathlib import Path
 
 PEER = 33433  # the other port; never one of the ports under test
-REQUEST = b"GET / HTTP/1.1\r\nHost: a\r\n\r\n"
+_DEFAULT_REQUEST = "GET / HTTP/1.1\\r\\nHost: a\\r\\n\\r\\n"
+REQUEST = (
+    os.environ.get("OXISHARK_SCAN_REQUEST", _DEFAULT_REQUEST)
+    .encode()
+    .decode("unicode_escape")
+    .encode()
+)
 ROOT = Path(__file__).resolve().parents[2]
 
 

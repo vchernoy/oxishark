@@ -38,6 +38,9 @@ def main() -> None:
     header = f'const version = "{version}", assets = {json.dumps(assets)};\n'
     (root / "sw.js").write_text(header + template, encoding="utf-8")
     paths.extend(["sw.js", "pkg/oxishark_wasm_bg.wasm", "pkg/oxishark.html"])
+    # Release downloads sit side by side, without the site directory prefix.
+    standalone = sums(["pkg/oxishark.html"]).replace("  pkg/", "  ")
+    (root / "pkg/oxishark.html.sha256").write_text(standalone, encoding="ascii")
     revision = sys.argv[2] if query else os.environ.get("GITHUB_SHA", "local")
     metadata = f"# Revision: {revision}\n" + (root / "pkg/build.txt").read_text(encoding="utf-8")
     (root / "pkg/SHA256SUMS").write_text(metadata + sums(paths), encoding="utf-8")

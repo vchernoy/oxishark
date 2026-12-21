@@ -4,7 +4,7 @@
 //! The registry reads the dissected [`Fields`] of a frame and nothing else, so a new dissector
 //! field becomes filterable by adding one line here (and its name to `oxishark-core`'s `COLUMNS`).
 
-use crate::value::{FieldType, Value, parse_field_text};
+use crate::value::{FieldType, Val, Value, parse_field_text, parse_field_val};
 use oxishark_core::Fields;
 
 /// Where a field's values come from.
@@ -44,6 +44,12 @@ pub struct FieldDef {
 }
 
 impl FieldDef {
+    /// Whether this field is an unconditional bit of an IP or TCP header.
+    #[must_use]
+    pub fn is_header_flag(&self) -> bool {
+        matches!(self.source, Source::Bits(..))
+    }
+
     /// Calls `f` with each dissector field name [`FieldDef::values`] reads (none for the frame
     /// number): a view of a frame that holds every value of all of them gives the same values as
     /// the whole frame.
@@ -57,6 +63,49 @@ impl FieldDef {
                     f(n);
                 }
             }
+        }
+    }
+
+    /// Calls `f` on the values [`FieldDef::values`] would return, in the same order and without
+    /// building them; stops as soon as `f` returns true and says whether it did. The optimized
+    /// evaluators' way in: no allocation, and a test that is settled by the first value never
+    /// parses the others.
+    pub(crate) fn any_value<'a>(
+        &self,
+        frame_number: u64,
+        fields: &'a Fields,
+        f: &mut impl FnMut(Val<'a>) -> bool,
+    ) -> bool {
+        let ty = self.ty;
+        let direct = |n: &'static str, f: &mut dyn FnMut(Val<'a>) -> bool| {
+            fields
+                .get_all(n)
+                .filter_map(|t| parse_field_val(ty, t))
+                .any(f)
+        };
+        match self.source {
+            Source::FrameNumber => f(Val::Uint(frame_number)),
+            Source::Direct(n) => direct(n, f),
+            Source::Present(n) => fields.get_all(n).next().is_some() && f(Val::Bool(true)),
+            Source::Union(names) => names.iter().any(|n| direct(n, f)),
+            Source::Bits(base, mask, shift) => {
+                any_bits(ty, fields, base, mask, shift, false, false, f)
+            }
+            Source::DnsBits {
+                mask,
+                shift,
+                response_only,
+                not_llmnr,
+            } => any_bits(
+                ty,
+                fields,
+                "dns.flags",
+                mask,
+                shift,
+                response_only,
+                not_llmnr,
+                f,
+            ),
         }
     }
 
@@ -127,6 +176,38 @@ fn bits(
         .collect()
 }
 
+/// The early-exit twin of [`bits`].
+#[allow(clippy::too_many_arguments)]
+fn any_bits<'a>(
+    ty: FieldType,
+    fields: &'a Fields,
+    base: &'static str,
+    mask: u64,
+    shift: u32,
+    response_only: bool,
+    not_llmnr: bool,
+    f: &mut impl FnMut(Val<'a>) -> bool,
+) -> bool {
+    if not_llmnr && dns_kind(fields) == "llmnr" {
+        return false;
+    }
+    fields
+        .get_all(base)
+        .filter_map(|t| match parse_field_val(FieldType::Uint(64), t) {
+            Some(Val::Uint(v)) => Some(v),
+            _ => None,
+        })
+        .filter(|v| !response_only || v & 0x8000 != 0)
+        .map(|v| v & mask)
+        .any(|v| {
+            f(if ty == FieldType::Bool {
+                Val::Bool(v != 0)
+            } else {
+                Val::Uint(v >> shift)
+            })
+        })
+}
+
 /// Empty strings are real values for text fields (`http.request.uri` of `PUT`), so they are kept.
 fn direct(ty: FieldType, name: &str, fields: &Fields) -> Vec<Value> {
     fields
@@ -144,7 +225,10 @@ pub const PROTOCOLS: &[&str] = &[
 /// Which protocol name tshark gives a frame carrying `dns.*` fields: UDP port 53 is `dns`, 5353
 /// `mdns`, 5355 `llmnr`, and when both ports of a datagram are registered the lower one wins
 /// (Wireshark tries the lower port first). TCP and unregistered ports are plain `dns`.
-fn dns_kind(fields: &Fields) -> &'static str {
+pub(crate) fn dns_kind(fields: &Fields) -> &'static str {
+    if fields.forced_dns() {
+        return "dns";
+    }
     let port = |n: &str| fields.get_all(n).next().and_then(|v| v.parse::<u32>().ok());
     let (Some(a), Some(b)) = (port("udp.srcport"), port("udp.dstport")) else {
         return "dns";
@@ -176,9 +260,8 @@ fn has_prefix(fields: &Fields, name: &str) -> bool {
         .any(|(n, _)| n.strip_prefix(name).is_some_and(|r| r.starts_with('.')))
 }
 
-/// Is protocol `name` present in this frame? tshark shows a protocol whenever its dissector ran;
-/// we can only see that through the fields it produced, so a protocol that ran but yielded no
-/// field (a TCP header cut before the ports) counts as absent.
+/// Does the protocol match a bare display filter, including known
+/// truncated headers that yield no named fields?
 #[must_use]
 pub fn protocol_present(name: &str, fields: &Fields) -> bool {
     match name {
@@ -191,7 +274,7 @@ pub fn protocol_present(name: &str, fields: &Fields) -> bool {
         // SSDP is HTTP over UDP port 1900: the fields are `http.*`, the protocol is `ssdp`.
         "ssdp" => has_prefix(fields, "http") && udp_port_is(fields, "1900"),
         "http" => has_prefix(fields, "http") && !udp_port_is(fields, "1900"),
-        _ => has_prefix(fields, name),
+        _ => fields.fieldless_protocol(name) || has_prefix(fields, name),
     }
 }
 
@@ -1019,5 +1102,61 @@ mod tests {
         assert_eq!(resp, Some(vec![Value::Bool(true)]));
         let op = lookup("dns.flags.opcode").map(|d| d.values(1, &f));
         assert_eq!(op, Some(vec![Value::Uint(0)]));
+    }
+}
+
+#[cfg(test)]
+mod presence_tests {
+    use super::protocol_present;
+    use oxishark_core::{Compat, Fields, Frame, dissect::dissect_into};
+
+    #[test]
+    fn fieldless_headers_do_not_create_columns_or_leak_between_frames() {
+        let mut fields = Fields::default();
+        for (kind, size, proto, expected) in [
+            (0x0806u16, 2, "arp", true),
+            (0x0806, 1, "arp", false),
+            (0x86dd, 0, "ipv6", true),
+            (0x0806, 0, "ipv6", false),
+        ] {
+            let mut packet = vec![0u8; 12];
+            packet.extend(kind.to_be_bytes());
+            packet.resize(14 + size, 0);
+            let frame = Frame {
+                number: 1,
+                ts_sec: 0,
+                ts_nsec: 0,
+                orig_len: 60,
+                linktype: 1,
+                data: &packet,
+            };
+            dissect_into(&frame, Compat::V46, &mut fields, false);
+            assert_eq!(protocol_present(proto, &fields), expected);
+            assert!(!super::has_prefix(&fields, proto));
+        }
+    }
+
+    #[test]
+    fn complete_ipv6_header_can_select_icmpv6_without_its_type() {
+        for (next, options, expected) in [
+            (58, &[][..], true),
+            (60, &[58, 0, 1, 4, 0, 0, 0, 0], true),
+            (60, &[58, 0, 1, 4, 0, 0, 0], false),
+            (60, &[58, 0, 0, 0, 0, 0, 0, 0], false),
+        ] {
+            let mut data = vec![0x60, 0, 0, 0, 0, 16, next, 64];
+            data.resize(40, 0);
+            data.extend_from_slice(options);
+            let fields = oxishark_core::dissect(&Frame {
+                number: 1,
+                ts_sec: 0,
+                ts_nsec: 0,
+                orig_len: 56,
+                linktype: 229,
+                data: &data,
+            });
+            assert_eq!(protocol_present("icmpv6", &fields), expected);
+            assert_eq!(fields.get("icmpv6.type"), None);
+        }
     }
 }

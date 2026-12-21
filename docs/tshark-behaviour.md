@@ -124,7 +124,21 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     A name longer than 255 bytes gives `<name too long>` (4.2.2: `<Name too long>`); a pointer loop and an unknown label type
     are also special strings with different capitalization in the two versions; we do not replicate them.
   - TCP: each message is preceded by a two-byte length; a segment can carry several messages, and a length that is too short
-    ends the message, with the remainder read as the next one.
+    ends the message, with the remainder read as the next one. A length that announces more than the segment carries (issue #95; observed on 4.2.2, 4.4.19, 4.6.4 and 4.6.10 with
+    `-T fields -e frame.number -e dns.id -e tcp.reassembled.length -e tcp.segment` on scapy captures of one flow with the messages
+    cut at chosen places, and on 10 captures of 40 randomly segmented flows each; the cases are in `crates/oxishark-core/tests/dns_tcp.rs`).
+    Sequence numbers are not looked at (a gap or a repeated number changes nothing), only the order of the frames; a repeated or
+    reordered segment that tshark flags as such can still take part in a reassembly there, which we do not reproduce:
+    - **Reassembly off** (`-o tcp.desegment_tcp_streams:FALSE`), and only with `tcp.analyze_sequence_numbers` on (default;
+      with it off every segment is read from its own first byte): the message is dissected as far as the segment goes (`dns.id`,
+      no `dns.qry.name` if the question is cut), and the missing bytes are taken from the start of the next segments of the same
+      direction, which show no `dns.*` fields; the segment in which they end continues with the next length after them. A single
+      last byte (half a length) is dropped: the next segment starts with a new length. A length of 0 shows nothing.
+    - **Reassembly on**: an unfinished message is not dissected; the frame that completes it shows it, with
+      `tcp.reassembled.length` (length including the two bytes), `tcp.segment.count`, `tcp.segment` (the frames, starting with
+      the one that began the message) and `tcp.segments`. Whole messages after it in the same frame are shown too; an unfinished one
+      at its end begins a new reassembly that starts at this frame. When only one byte (half a length) was waiting, the
+      reassembly takes the whole next segment and `tcp.reassembled.length` is the size of the one byte plus that segment.
   - `dns.a` is taken from the first 4 bytes of data for any data length >= 1, and the record class must be IN (1; for
     mDNS the high bit of the class is ignored). Records with names in the data (NS, CNAME, SOA, PTR, MX, SRV, ...) and OPT
     are dissected: a name or option past the end of the message ends the parsing (tshark: "Malformed Packet"), and the other records
@@ -243,6 +257,15 @@ zero-window probe's byte was taken); retransmission family; the unacknowledged-s
   highest sequence number seen); **[4.6]** one: the time since the last segment seen from the other side, and fast
   retransmission is also recognised when SACK blocks show the segment was not received (at least two duplicate ACKs, within 20 ms).
   A segment already in the unacknowledged list is never out-of-order in 4.6 and is marked for Karn's rule.
+- **[4.2, 4.4]** a time base that is negative (the capture's timestamps go backwards) never satisfies the time-window tests.
+  Observed with `corpus/synthetic/tcp_back_ooo.pcap` (generator `tools/corpus/gen_backts.py`; handshake, then seq 201 stamped
+  +100 ms and seq 101 stamped +90 ms): 4.2.2 and 4.4.19 report frame 5 as plain retransmission, `rto` -0.010000000,
+  `rto_frame` 4, not out-of-order. In `tcp_back_fast.pcap` (two segments, four ACKs of the first at +20..+23 ms, then a
+  retransmission of the second stamped +15 ms) they report retransmission with `rto` 0.004000000, `rto_frame` 5 and no
+  `fast_retransmission`. The control `tcp_back_fast_fwd.pcap` (retransmission stamped +30 ms) is a fast retransmission.
+  Command: `tshark -r - -T fields -o tcp.analyze_sequence_numbers:TRUE -o tcp.desegment_tcp_streams:FALSE -e tcp.analysis.*`.
+  **[4.6]** is unchanged: the same captures give a plain retransmission for the first (as in 4.2) and a fast retransmission for
+  the second (4.6.10: frame 10 carries both `retransmission` and `fast_retransmission`).
 - **[4.6]** a partial ACK (inside a segment) creates the analysis result: `acks_frame`, `ack_rtt` and the new
   `tcp.analysis.partial_ack`; an ACK for a retransmitted segment adds `tcp.analysis.ambiguous_ack`. 4.2 has neither field
   (the oracle asks tshark only for fields its release knows).
@@ -349,17 +372,97 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
   - a `101` response with an `Upgrade` header (the last one of the message, name in any case, no space before the colon, non-empty value):
     `h2c` goes to HTTP/2, `websocket` to WebSocket, any other value to nothing. A `101` without it, or another code with it, changes nothing.
   The segment that carries the preface or the `101` itself keeps its own fields.
-- **Differences, each with an issue**: DNS over TCP continues a message across segments (also with reassembly off) #95; port 9955 (AllJoyn) claims a `POST` #97; port 8080 and
-  header-only segments after three binary bytes, reassembly on #98. Port 443 (TLS) is not owned in our table: DNS on 53/5353 against 443 is
+- **HART-IP on TCP port 5094 takes binary segments from HTTP** (found with the oracle, identical on 4.2.2, 4.4.19, 4.6.4 and 4.6.10; #98).
+  Only the effect on HTTP is modelled, not the HART-IP fields. The port counts when no lower port of the segment is HTTP's, DNS's or another
+  dissector's (80 with 5094: HTTP first; 8080 or a free port with 5094: HART-IP first, and what it does not take goes on to HTTP). A message has an
+  8-byte header: version, message type, message id, status, sequence (2 bytes), and the length, a big-endian number at bytes 6 and 7 that
+  counts the header. A segment (the start of a direction, or what follows the end of a message) starts a message when its second byte is 0 to 3
+  or 15 and its third is 0 to 3 (the first and the rest do not matter), with reassembly on at 3 bytes, with it off only at 8. A segment that HART-IP
+  takes has no `http.*` fields and does not bind the conversation. Then:
+  - **The length**: the segments that follow take part until the message has its length in bytes, and HTTP sees nothing of them. A segment that
+    ends the message and has bytes after it is taken as a whole; what is after the end must itself start a message (as above) or it is dropped; a
+    message that follows one in the same segment is not looked at again. A length from 1 to 7 ends the message at once and drops the rest of the
+    segment. A length of 0 takes every later segment of the direction with reassembly on, and nothing more with it off.
+  - **A header cut short** (reassembly on): fewer than 8 bytes at the end of a segment wait for the next segment, which is joined to them; if the
+    joined header does not start a message (second and third byte as above) the whole next segment is dropped. With reassembly off these bytes are
+    dropped.
+  - The case of #98: a request on port 8080, then three bytes `00 01 02`, then a segment of header lines only (`Host: a`): with reassembly on the
+    headers are joined to the three bytes, the joined header gets a huge length, and HTTP never sees them; with reassembly off three bytes are not a
+    message and the headers are HTTP.
+  Not modelled: the HART-IP fields themselves and `tcp.reassembled.length` and the other reassembly fields tshark shows on the segment that completes
+  a message; and what is left of a segment after the end of a message that does not start another one, which tshark hands on to HTTP as if it were a
+  segment of its own (with reassembly on, a rest that begins with printable text is held back and joined to the next segment there).
+- **Port 9955 (AllJoyn) takes some requests** (found with the oracle, identical on 4.2.2, 4.4.19, 4.6.4 and 4.6.10; #97). On a segment
+  with 9955 as either port, and no lower port that is HTTP's, a payload goes to AllJoyn when its first byte is even and not zero and its
+  second byte without the top bit is at least 17; nothing else counts, not the length (two bytes are enough). So `POST`, `HEAD`, `PUT`,
+  `DELETE`, `TRACE`, `PATCH`, `NOTIFY`, `LOCK` and status lines (`HTTP/...`) are taken, and `GET`, `OPTIONS`, `CONNECT`, `M-SEARCH` and
+  `SUBSCRIBE` (odd first byte) stay HTTP. A taken segment has no `http.*` fields. With reassembly off that is all: each segment is judged
+  alone and the conversation is not bound. With reassembly on, AllJoyn then holds the direction for as many bytes as its own message
+  header says (the length at bytes 4 to 7, big-endian, plus a fixed part that grows with the second byte; 156 plus the length for a second byte of
+  `O`), so every later segment of that direction, HTTP-shaped or not, shows nothing; the other direction is not affected. A conversation
+  that HTTP bound before the first taken segment is not affected. Only the case where the length field is huge (any text, so every
+  HTTP request and status line) is modelled: the direction is held for good. A short binary message, after which HTTP shows again, is not.
+- **Differences, each with an issue**: port 443 (TLS) is not owned in our table: DNS on 53/5353 against 443 is
   read as DNS where tshark gives it to TLS (#90).
+
+## All IPv4 addresses (`-z ip_hosts,tree`, #57)
+
+On 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
+`-n -q -o ip.defragment:FALSE -z ip_hosts,tree -r web/examples/varied.pcap`
+shows 531 events and 1062 occurrences of 127.0.0.1. On generated/random_seed1.pcap
+the equal counts start with 99.99.108.213 followed by 99.34.31.130. Ties use
+descending address text, not numeric order. In the 4.2 table the longest
+indented address can widen the first column beyond the All Addresses label.
+The 4.0.17 package lacks this tree.
+
+## IPv4 transport types (`-z ptype,tree`, #57)
+
+With `-n -q -o ip.defragment:FALSE -z ptype,tree -r web/examples/varied.pcap`,
+4.2.2 and 4.2.6 show 387 TCP, 104 UDP and 40 NONE. On 4.4.19 and
+4.6.10 the four quoted UDP packets count towards NONE (100 UDP and 44
+NONE). The 4.2 heading is shorter. The 4.0.17 package lacks this tree.
+On synthetic/rawip_101.pcap a tie puts UDP before TCP. The rate uses the
+span of IPv4 tap events (blank for the single one in arp_icmp.pcap),
+while the burst times use the capture origin, like packet lengths.
+
+## Packet lengths (`-z plen,tree`, #57)
+
+With `-n -q -o ip.defragment:FALSE` on TShark 4.6.10, the packet length
+table uses the reported length even if just 10 bytes were captured. A
+record of length 60 goes in 40-79. The ten ranges start at 0, 20, 40, 80,
+160, 320, 640, 1280, 2560 and 5120. Rates divide by the time between
+the first and last matching taps, in milliseconds. With
+`-r web/examples/varied.pcap -z 'plen,tree,frame.number >= 530'`, frames
+530 and 531 are 22 microseconds apart. The rate is 90.9091 while the burst
+starts at 21.930 seconds relative to the first input frame. The same
+filter and time origins work for `ip_hosts,tree`. Filtered `ptype,tree`
+is outside this subset (#251). A duration
+of zero leaves that column blank. Single precision reproduces the
+average rounding on `rawip_229_seed1.pcap` and `rawip_dlt12_seed2.pcap`
+(51.10 and 59.97).
+
+For four 60-byte records at 0, 104, 200 and 201 ms, the peak is 0.0200
+at 0.200 seconds. Change 104 to 105 and it becomes 0.0300 at 0.105.
+This matches twenty 5 ms slots, including the current one, with the
+earliest packet time in the oldest occupied slot as the start. A slot
+at time zero initially participates even for an empty size class (see
+`dns_basic.pcap`). An equal peak leaves the earlier result in place.
+A late packet can contribute within the current window. Times 0, 112,
+113 and 22 ms give 0.0300 at 0.022. The installed 4.0.17 binary does
+not list this table in `-z help`.
 
 ## Statistics: `-z conv,*` and `-z endpoints,*` (issue #27)
 
-Implemented in `crates/oxishark-core/src/stats.rs` (`conv,ip`, `conv,ipv6`, `conv,tcp`, `conv,udp` and the same four
+Implemented in `crates/oxishark-core/src/stats.rs` (`conv,eth`, `conv,ip`, `conv,ipv6`, `conv,tcp`, `conv,udp` and the same five
 `endpoints,*`, each with an optional display filter after the protocol: `-z conv,tcp,tcp.port==80`). The tables are
 tshark's text byte for byte; `python3 tools/oracle/run_all.py stats <corpus>` runs every table on every file of a corpus
 with tshark's default preferences (IP defragmentation off on both sides, see below) and counts the tables that are
 identical. `make oracle` gates `synthetic`, `loopback`, `reasm` and `reasm_edge` at 100%.
+
+**Ethernet.** `conv,eth` / `endpoints,eth` see every frame whose 14 header bytes were captured (a 13-byte frame gives no
+row); 802.3 length frames, VLAN-tagged frames and unknown EtherTypes count like any other, with `frame.len` as the byte
+count. Observed with tshark 4.2.2 and 4.6.10 on hand-made single-frame captures. A second Ethernet header inside a
+tunnel (GRE with protocol 0x6558) is a second hit; we do not dissect tunnels yet.
 
 **Output.**
 - Rows are sorted by falling packet count (both directions); equal counts stay in order of first sight. A conversation
@@ -373,9 +476,8 @@ identical. `make oracle` gates `synthetic`, `loopback`, `reasm` and `reasm_edge`
 
 **What a tap receives** (found by comparing against tshark; the rules live in the dissector, `Taps` in `dissect.rs`):
 - IPv4 and IPv6: once per IP header, after the header and its options (IPv6: its extension headers) were read without
-  an exception. **[4.2]** an IPv4 header whose options are cut short by the capture throws before the tap; **[4.4, 4.6.0-4.6.9]**
-  it throws only when the "option goes past the end of the options" note reaches beyond the captured bytes; **[4.6.10]** it
-  is always tapped. An IPv6 extension header cut short throws on every release. With a loose or strict source route the
+  an exception. For an IPv4 header cut short inside its options see "Cut-short IPv4 headers with options" below.
+  An IPv6 extension header cut short throws on every release. With a loose or strict source route the
   destination is the last address of the route, which is also the destination TCP and UDP see.
 - TCP: a conversation is a `tcp.stream`, so a reused port pair is two rows. **[4.2]** a segment reaches the tap only if
   its options were read without an exception, **[4.4, 4.6]** as soon as the header length is at least 20. A bogus
@@ -386,13 +488,146 @@ identical. `make oracle` gates `synthetic`, `loopback`, `reasm` and `reasm_edge`
   direction of the conversation) and moves its start time, but is **not counted**. A row with no counted frames is
   never printed.
 
+**Cut-short IPv4 headers with options** (clean-room observations from black-box experiments; they replace an earlier paragraph and
+function derived from reading Wireshark source, which broke the clean-room rule, see issue #27 and the PR that replaced them).
+
+Method: `tools/oracle/ipopt_tap_matrix.py gen` writes a LINKTYPE_RAW capture of 146432 IPv4/UDP frames (bytes built with `struct`);
+every frame carries its own number in the source address `10.a.b.c`. `run` feeds the capture to each tshark on stdin and reads which
+source addresses appear in the table of
+
+    tshark -r - -q -z conv,ip
+
+A frame whose address is missing was not given to the IP tap ("skipped"). The matrix: option kind (0, 1, 7, 11, 12, 25, 68, 82, 130,
+131, 133, 134, 136, 137, 148, 99) x claimed option length (none, 0, 1, 2, 3, 4, 7, 8, 11, 12, 40) x IHL (6, 7, 8, 10, 15) x padding after
+the option (EOL or NOP) x bytes in front of it (nothing, one NOP, three NOPs, a 3-byte unknown option) x capture length (the whole frame,
+and every cut from 20 bytes up to the header length). A second run used a random generator (random option areas, kinds 0-255, random
+capture lengths; about 800000 frames in the final run, frames holding a complete CIPSO option left out, see the open point below).
+Releases: 4.2.2, 4.4.19, 4.6.4, 4.6.10. Tapped frames of the matrix: 24320 (4.2.2), 69590 (4.4.19), 69408 (4.6.4), 76240 (4.6.10) of
+146432; of the 118272 cut frames (`cap` < `hl`) 4.2.2 taps none.
+
+Notation: `hl` is the header length (IHL x 4), `cap` the number of captured bytes, `pos` the offset of an option (options start at 20).
+Examples (option bytes, then `tapped` or `-` for 4.2.2, 4.4.19, 4.6.4, 4.6.10):
+
+| Frame (option area, `cap` of `hl`) | 4.2.2 | 4.4.19 | 4.6.4 | 4.6.10 |
+|---|---|---|---|---|
+| `00` (EOL), 21 of 24 | - | tapped | tapped | tapped |
+| `01` x 11 (NOPs), 31 of 32 | - | - | - | - |
+| `63 03` (unknown kind, length 3), 22 of 24 | - | - | - | - |
+| `63 04 04` (unknown kind ending exactly at `hl`), 23 of 24 | - | tapped | - | - |
+| `07 07 04 00 00 00` (record route, ends at 27), 26 of 32 | - | - | - | - |
+| `07 28` (record route claiming 40 bytes), 22 of 32 | - | - | - | tapped |
+| `07 28 04 00 00 00 00 00 00 00` (the same), 30 of 32 | - | tapped | tapped | tapped |
+
+Rules for `cap` < `hl` that reproduce every frame of the matrix on the four releases. 4.2.2: never tapped. Otherwise, walk the options
+from `pos` = 20 over the captured bytes; the first condition that applies decides:
+1. `pos` >= `cap` (the walk ran off the captured bytes): skipped. This includes `cap` = 20 and a chain of NOPs.
+2. Kind 0 (EOL): tapped. Kind 1 (NOP): `pos` + 1, go on.
+3. The length byte is not captured: skipped. Length below 2: tapped (a bad length ends the walk).
+4. `pos` + length > `hl` (the option claims to leave the header): **[4.6.10]** tapped; **[4.4, 4.6.0-4.6.9]** tapped only if `cap` >= `hl` - 2,
+   else skipped.
+5. A known kind whose length is below its minimum (it is judged once the byte after the length is captured): skipped. Minimums: 3 for
+   kinds 7, 130, 131, 133, 137; 4 for 11, 12, 68, 136, 148; 6 for 134; 12 for 82; kind 25: 8 when the high nibble of the byte after the
+   length is 0 or 8, else 3; kind 154: 8 on 4.6.4 and 4.6.10 only (on 4.4.19 and 4.2.2 it has no minimum). The same minimums make a
+   fully captured header give no tap on every release.
+6. `pos` + length > `cap`: skipped, except **[4.4.19]** an option of a kind that is not in {7, 11, 12, 25, 68, 82, 130, 131, 133, 134, 136,
+   137, 148, 149} and ends exactly at `hl`, which is tapped. (4.6.4 and 4.6.10 skip it.)
+7. Otherwise `pos` += length and go on.
+
+Open: a complete CIPSO option (kind 134) with malformed content gives no tap on every release in the random frames; we tap it.
+
 **Not done / known differences:**
-- IP defragmentation (tshark's default `ip.defragment:TRUE`): a reassembled UDP datagram is counted once, on the last
-  fragment, with the length of that fragment; we do not reassemble, so `conv,udp` and `endpoints,udp` differ on
-  fragmented datagrams ([#100](../../issues/100)). The oracle runs both sides with `-o ip.defragment:FALSE`.
-- tshark 4.6.4 and 4.6.10 do not tap an IPv4 header cut inside a loose source route option, which we do ([#101](../../issues/101), 4 of 624 tables on each); 4.4.19 agrees on all but the same 4 tables.
+- For `corpus/synthetic/ipv4_fragments.pcap`, TShark's default and
+  `-o ip.defragment:TRUE` count one UDP hit on the completing frame
+  (42 bytes at 0.030000000). FALSE counts 1034 bytes at zero.
+  The four IPv4 hits stay on their own frames. Reordering fragments
+  3, 1, 2, 0 still gives one UDP hit on the fourth frame, now 1034 bytes.
+  A missing middle fragment gives none. Duplicate ranges do not fill
+  holes. Truncating the first fragment by one byte leaves the UDP hit
+  on that first frame. See `tools/oracle/udp_fragments.py`. The general
+  statistics suite continues to check FALSE because the coverage tracker
+  supplies UDP headers without reconstructing application data.
+  With the original file, `-z 'endpoints,udp,udp.port == 6000 && frame.number == 4'`
+  counts both endpoints with defragmentation on and none with it off.
+  `udp.length == 3008 && udp.checksum == 0x4f16` matches the completing
+  frame as well. The oracle exercises these filters in all three modes.
 - The tables keep one row per conversation, as tshark does; memory grows with the number of conversations (about 100
   bytes each), not with the capture.
+
+## Statistics: `-z io,stat,<interval>[,<filter>...]` (issue #27)
+
+All of this was found by running tshark 4.2.2 and 4.6.10 on random timelines, intervals and columns
+(`tools/oracle/stats.py` compares the real corpora; the layout rules come from a random search that
+compares `tshark -z io,stat,...` with oxishark byte for byte).
+
+- **Field columns (#180).** On `corpus/loopback/http_keepalive.pcap`, with
+  `-qn -z io,stat,0,COUNT(tcp.srcport)tcp.srcport`, the count is 24. On 4.6.10
+  changing just the filter to `tcp` gives zero. Likewise `SUM(frame.len)` alone
+  gives zero, while `SUM(frame.len)frame.len` gives 2172. For that explicit
+  filter MIN/MAX/AVG give 66, 252 and 90 (integer division). The filter must reference
+  the measured field. With `-n -q -o ip.defragment:FALSE -r web/examples/varied.pcap`
+  and `-z 'io,stat,0,SUM(ip.len)udp && (ip.len > 0)'` all five profiles
+  give 28048. With the same file,
+  `-z 'io,stat,0,SUM(ip.id)ip.id,MIN(ip.id)ip.id,MAX(ip.id)ip.id,AVG(ip.id)ip.id'`
+  gives 13855014, 0, 64744 and 25897 on all five releases. The hexadecimal
+  ID, flags and checksum displays contribute their unsigned numeric values.
+  On 4.6.10 `SUM(ip.len)udp` alone gives zero but the same column
+  alongside `SUM(ip.len)ip.len` gives 28048. This cross-column dependency
+  remains unsupported. In an ICMP error with an outer IPv4 length
+  of 56 and an inner IPv4 length of 28, `SUM(ip.len)ip.len == 28` counts
+  both values. Add a second frame with length 28 and the sum is 112
+  with integer average 37. The filter selects frames, then each value
+  on that frame contributes. Width is updated after each frame. An outer
+  length of 1034 and inner length 28 on the first frame leave MIN and AVG
+  three digits wide (28 and 531). The title is at least as wide as
+  the operator name, with an extra space on the left for odd padding.
+  Width includes intermediate values. Lengths 1034 then 42 leave both MIN
+  and AVG four digits wide, while reversing them leaves both three wide.
+  With narrow columns the minimum table width is 30 plus the displayed time
+  length for a whole capture and 25 plus the interval label's numeric width
+  otherwise. A single spare character becomes two.
+- **Interval.** Read like `strtod`, taken as microseconds rounded half up. An interval below 5e-7 (but not 0) or too large is an error
+  (rc 1; rc 10 on 4.2.2). 0, a negative one or NaN: the whole capture is one row. So is an interval of at least the capture's duration.
+- **Rows.** `ceil(duration / interval)` rows. A frame goes to row `time / interval` counted from the first frame; one that falls
+  on the last boundary (or beyond) is not counted at all (`io,stat,0` counts everything). The *current* row only moves forward: a
+  frame stamped before it (a capture out of time order) is counted in the current row. The duration is the largest relative time.
+- **Frames.** Every frame of the capture counts, whatever `-Y` says (tshark ignores it), `-c` limits it. A column is `Frames and bytes`,
+  with an empty filter or a display filter; the bytes are `frame.len`. Commas split the columns (4.6 keeps `{a,b}` together).
+- **Layout.** The table is drawn between `=` lines whose width follows the widest of: the interval label, the
+  columns (`Frames` at least 6 wide, `Bytes` at least 5, wider with the counts), and the longest filter text (wrapped
+  at width - 11). The interval label has as many decimals as the interval (4.6 keeps written decimals such as `1.0`).
+  4.2.2 prints `Duration: 2.     0` for whole-second intervals (`%d.%6d`), 4.6 `2.000000`; 4.2.2 labels the columns
+  `Col 1:`, 4.6 `Col  1:`; text rounding is half down in 4.2.2 and half up for the duration in 4.6. The full set of rules
+  is in `crates/oxishark-core/src/iostat.rs`. A whole-capture table narrower than 34 is drawn 35 wide (34 stays).
+- **Frames the tap never sees.** A capture cut within an ICMP error quote can
+  suppress the `io,stat` tap independently of the conversation taps (#176).
+  For non-initial IPv4 fragments in the two generated nested captures, a
+  complete IP header suffices. With just 8–23 bytes of an IPv6 header on the
+  wire, the tap counts the frame from eight captured bytes. With 24–39 on
+  the wire it needs 24. Run `python3 tools/oracle/quoted.py` to compare one
+  frame per second using `-q -n -z io,stat,1`.
+- For the same sweep with a quoted IPv6 UDP datagram carrying eight payload
+  bytes, capturing exactly the UDP header suffices. Once any payload byte
+  appears, 4.0.17, 4.2.2 and 4.2.6 need at least four bytes. On 4.4.19 and
+  4.6.10 a first byte in 0x20–0x3f raises the requirement to eight, except
+  0x24–0x27 and 0x34–0x37 which require seven. The sweep uses unregistered
+  ports. Other payload lengths and nested protocol chains need separate tests.
+- Not done: `LOAD(field)`, unrestricted aggregate filters and field types, integer intervals written with a dot on 4.2.2 (`1.0`, `1.` print
+  `1.000000` there).
+- For two packets spaced 123456.5 seconds apart, `-q -n -z io,stat,0.5` draws a
+  39-character frame with 246913 data rows in 4.2.2 and 4.6.10. The interval
+  column reserves up to five digits before the decimal point. In 4.2.2 and
+  4.4.19, longer values spill into the margin and extend the row. In 4.6.10
+  they first consume the space next to the vertical rule. Longer filter
+  descriptions widen the outer table independently. See `tools/oracle/long_io.py` (#179).
+
+## Capture overview (#27)
+
+`capinfos -T -r -c -d -u -a -e -S corpus/loopback/http_keepalive.pcap`
+on 4.6.10 reports 24 packets, 2172 bytes and 0.001947 seconds. The
+summary comparison in `tools/oracle/summary.py` independently reconstructs
+the totals, TCP streams and event references from TShark fields. Across
+the five example captures, the seven selected analysis flags occur six
+times in 4.0.17, 4.2.2, 4.2.6 and 4.4.19, and seven times in 4.6.10.
 
 ## Corpus limitations
 
@@ -419,6 +654,17 @@ and now case, whitespace and escaping are significant (numbers in `0x...` are st
 
 ## Command-line flags (found by cross-checking with `tools/oracle/flags.py`)
 
+### Boolean preferences
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-G defaultprefs` reports
+`tcp.desegment_tcp_streams`, `tcp.analyze_sequence_numbers` and
+`tcp.relative_sequence_numbers` as TRUE. On synthetic/tcp_back_fast.pcap,
+`-o tcp.analyze_sequence_numbers:tRuE` and a leading space before TRUE
+enable analysis. Empty values, 1, yes and TRUE with a trailing space disable
+it. Omitting the colon exits 1 with `Invalid -o flag "tcp.analyze_sequence_numbers"`.
+See `tools/oracle/preferences.py`. Unknown names are a separate gap in #60.
+
+
 Everything below was verified on a real tshark. Cases where 4.2.2 and 4.6 differ are run by the oracle on both versions (previously only on 4.2.2):
 oxishark imitates the chosen version.
 
@@ -435,6 +681,9 @@ oxishark imitates the chosen version.
 - **`-c N`:** parsed like `strtol` (`+2` and ` 2` are allowed); `0`, a negative number, a non-number, or more than
   2147483647: an error with exit code 1 (different messages). With a repeated `-c`, the last wins.
   `-c` stops reading before a damaged tail: on a truncated file `-c 1` gives exit code 0.
+- With `-nlQ -r - -T fields -e frame.number` and `corpus/synthetic/tcp_http.pcap` written to a pipe,
+  the first row arrives before the writer closes stdin on 4.2.2, 4.4.19 and 4.6.10. The `-l` switch flushes
+  each printed packet. With saved captures, `-Q` alone suppresses packet summaries and keeps explicit field output.
 - **`-q` with `-T fields` disables nothing** (in 4.2.2 the rows are still printed). Without `-T`, `-q` is silent.
   `-n` has no effect on `-T fields`. The clusters `-nq`, `-c1`, `-Tfields`, `-eip.src` are parsed like getopt.
 - **A field tshark does not know** (including `IP.SRC`, `a,b`; **[4.0-4.2]** also `ip.src `, `ip.src#1`, an empty name): exit code 1 and
@@ -465,7 +714,7 @@ dissects them). 4.4.19 is a mix (issue #68): in flags it behaves like 4.6 (`fiel
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully
-dissected frame). What expressions mean was fixed by comparing with `tshark -Y` on the corpora.
+dissected frame; `-Y` runs an optimized evaluator that must give the same answers, `--reference` selects the plain one). What expressions mean was fixed by comparing with `tshark -Y` on the corpora.
 
 - **No field, no match, even for `!=`:** `ip.ttl != 64` is false on a frame without `ip.ttl`; `!=` means "the field
   is present and no value equals". For a field with several values (`ip.addr`, repeats in nested ICMP packets) `==`
@@ -473,8 +722,12 @@ dissected frame). What expressions mean was fixed by comparing with `tshark -Y` 
   expressions use `!=` only together with a presence check.
 - **A bare field** (`dns.a`) is true if the frame has it; **a bare boolean sub-field** (`tcp.flags.syn`) exists on every
   TCP frame (`tcp.flags.syn == 1` tests the value); **a bare protocol** (`dns`) is true if the protocol was
-  dissected. We only see fields, so a protocol tshark dissected without producing a field (a cut ARP header, an empty
-  IPv6 frame, a continuation of an HTTP body) is absent for us: issue #43.
+  dissected. On 4.2.2, 4.4.19 and 4.6.10, varying captured payload lengths after Ethernet,
+  `-Y arp` starts matching at two bytes, `-Y ipv6` at zero. With next header 58,
+  `-Y icmpv6` matches a complete 40-byte IPv6 header without any ICMPv6 bytes. This also
+  holds after a complete destination options header containing a single PadN option
+  (8 and 16 bytes tested), but not after the same length of Pad1 bytes. Other extension
+  chains and fieldless HTTP continuations remain outside this rule (#43).
 - **DNS-like protocol names:** the fields are always `dns.*`, but the bare name depends on the UDP ports: 53 is `dns`,
   5353 `mdns`, 5355 `llmnr`; when a datagram has two known ports the lower one wins. `llmnr` has no
   `dns.flags.recdesired/authoritative/recavail`; `rcode`, `authoritative`, `recavail` exist only in responses
@@ -514,6 +767,14 @@ timestamp in milliseconds as a string. The first two releases include `"_type":"
 in the index metadata, while 4.6.10 omits it. With explicit selectors, `-j tcp` and
 `-J tcp` still show the selected IP address.
 
+With the ICMP error in `tools/oracle/json_output.py` (`repeated()`),
+`-e ip.src -e frame.number -e ip.src -e udp.dstport` produces one IP array
+containing both 192.0.2.1 and 192.0.2.2. The first and last occurrence
+modes select one value each, still inside an array. On a frame without
+IP the key is absent. Adding `--no-duplicate-keys` to JSON does not change
+the bytes. The oracle checks all three modes with and without the switch
+and checks the corresponding EK arrays separately.
+
 Run `tshark -r corpus/synthetic/edge_seed100.pcap -o tcp.desegment_tcp_streams:FALSE
 -o tcp.analyze_sequence_numbers:FALSE -T ek -e http.request.uri -e http.request.version
 -Y 'frame.number == 767 || frame.number == 768 || frame.number == 769 || frame.number == 1113'`.
@@ -521,6 +782,54 @@ A payload ending at `GET` or `GET ` has an empty URI and no version.
 For `GET /`, the version exists and is empty. Replacing the host in the synthetic
 HTTP request with an embedded tab yields a JSON tab escape, distinct from a literal
 backslash followed by t. The oracle tests this and reports generated response URIs (#64).
+
+## Raw frame JSON (#77)
+
+Adding a single 0x8100 or 0x9100 tag to the first ARP request or DNS
+query in the synthetic corpus produces `vlan_raw` at byte 14 with length
+4 in `-T jsonraw -j frame`. A 0x88a8 tag produces `ieee8021ad_raw` there.
+With 0x88a8 followed by 0x8100 the VLAN layer starts at 18 and ARP or
+IPv4 at 22. See `tools/oracle/raw_json.py` for the packet construction.
+
+With `-T jsonraw -j frame`, protocol bytes and offsets remain visible
+even for layers represented by a filtered placeholder. On 4.0.17,
+4.2.2, 4.2.6 and 4.4.19 the raw array has five elements. The 4.6.10
+binary appends zero and omits the first time delta and the first
+displayed delta independently. Selecting frame 2 alone in dns_basic.pcap
+shows only the former. In 4.0.17 the epoch field has type 25 and follows
+offset_shift, and time_utc is absent. See tools/oracle/raw_json.py.
+
+For UDP DNS queries, `-T jsonraw -j frame` labels both the raw layer and
+its filtered placeholder according to the lowest registered DNS-family port.
+Port 53 selects dns, 5353 mdns and 5355 llmnr in either direction. Two
+unregistered ports can still yield dns by heuristic detection. Reproduce
+with the 16 port pairs in `tools/oracle/raw_json.py`.
+
+## IP tunnels (#80)
+
+`python3 tools/oracle/tunnels.py` generates IPv4 and IPv6 packets encapsulated
+with protocol 4 or 41, and GRE version 0 carrying either IP family. It compares
+`-T fields` on every captured prefix starting at the Ethernet header boundary,
+including GRE with the checksum, key and sequence number flags. The 2,228 rows
+match on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10. GRE routing, GREv1 and
+non-IP GRE payloads are outside this decoder.
+
+On 4.4 and 4.6, consecutive IP headers start separate layers for `ip.src#2`
+or `ipv6.src#2`. The generated IPv6 `ip.version` is part of the IPv6 layer.
+For IPv4 inside IPv6, `-e ip.version` prints `6,4`, while `-e ip.version#1`
+prints `4,6`. The two families count their layers independently.
+
+## Ethernet bridge taps (#181)
+
+The synthetic GRE type 0x6558 and UDP/4789 cases in tools/oracle/bridges.py
+contribute an additional Ethernet address pair when 14 inner header bytes
+are available. A keyed GRE header moves that boundary by four bytes.
+Both Ethernet pairs count the full original frame length. With VXLAN
+the inner header starts eight bytes into the UDP payload. Both directions
+of port 4789 worked on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10. Port
+8472 contributed the additional pair only on the latter two releases.
+Port 4790 did not match this layout. This implementation stops after
+the bridged Ethernet header and does not decode its payload.
 
 ## Linux cooked link headers
 
@@ -566,3 +875,188 @@ has a transmitter. The declared length locates the 802.11 frame.
 The supported subset includes unprotected data with a zero-OUI SNAP header.
 It does not decode management bodies, aggregated frames or protected payloads.
 Compared with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10.
+
+## Capture output (#47)
+
+In classic pcap the low 16 bits identify the link type. Bit 26 signals a
+declared FCS length in 16-bit words in the high nibble. See the
+[pcap header specification](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcap-06.html#section-4).
+For a network word of `0x24000001`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and
+4.6.10 rewrite the classic network word as 1 and produce an Ethernet pcapng
+interface without an FCS option. The CLI follows that conversion. Use
+`CaptureReader::pcap_fcs_length` before conversion to retain the declaration.
+The record bytes themselves are unchanged. See `tools/oracle/save.py`.
+
+On Linux with `web/examples/varied.pcap`, `-Y udp -w - -F pcap` keeps
+the original link type and snapshot length and writes little-endian
+records. With `-F nsecpcap` the fractional seconds use nanoseconds.
+An empty selection still produces a header. With tshark 4.6.10 the
+default pcapng output includes the producer version in its section
+header. The interface block omits if_tsresol for microsecond input
+and sets it to 9 for nanosecond input. Enhanced packet blocks store the
+high timestamp word first. OxiShark omits the producer option.
+
+On 4.6.10, repeated `--capture-comment` arguments produce ordered option
+code 1 records in the section header. Each length counts UTF-8 bytes
+before padding to four bytes. An empty comment adds no option. A comment
+without `-w` or with classic pcap output returns exit code 1.
+
+## Field and protocol reports (#54)
+
+`-G fields` interleaves protocol rows with field rows. Empty descriptions still
+have a preceding tab. For the 120 OxiShark output columns, tshark 4.0.17,
+4.2.2 and 4.2.6 list 118, 4.4.19 lists 119 and 4.6.10 lists 120.
+`tcp.analysis.partial_ack` appears from 4.4 and `tcp.analysis.ambiguous_ack`
+from 4.6 in this sample. `-G protocols` prints three columns in 4.0.17
+and six on the other four releases.
+
+The CLI reports just these output fields and their parent protocols. The
+metadata in `fields.txt` and `protocols.tsv` comes from these binary reports.
+Run `python3 tools/oracle/reports.py` after a release build to compare supported
+rows in order, print coverage and list the other names in
+`target/oracle/missing-fields.txt`. Other glossary reports remain unsupported.
+
+### Dispatch reports (#54)
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 the eight selected rows of
+`tshark -G dissector-tables` match byte for byte across releases.
+`tshark -G decodes` uses decimal selectors through 4.4.19 and zero-padded
+hex for Ethertype, GRE and PPP in 4.6.10. UDP 8472 maps to VXLAN on the
+last two releases. The 4.0 and 4.2 binaries list bindings in a different
+order. OxiShark sorts by table name and numeric selector. The oracle
+applies this ordering to the selected reference rows and compares every
+byte of each row. On 4.6.10 the selection covers 8 of 678 tables and
+26 of 13503 bindings. Counts depend on the installed reference profiles.
+These are reference registrations. They do not imply complete dissection
+or configurable dispatch in OxiShark.
+
+### Numeric host fields (#52)
+
+On `corpus/synthetic/dns_basic.pcap`, running
+`-n -T fields -e ip.src_host -e ip.host -e eth.addr_resolved` yields
+`10.0.0.5`, `10.0.0.5,10.0.0.1` and
+`aa:bb:cc:00:00:02,aa:bb:cc:00:00:01` on the first packet.
+On `rawip_229.pcap`, `-n -T fields -e ipv6.host` yields
+`2001:db8::1,2001:db8::2`. The CLI comparison checks both individual
+and paired numeric host fields without enabling external resolution.
+
+### Endpoint aliases (#123)
+
+Running `-n -r corpus/synthetic/dns_basic.pcap -T fields -e eth.addr -e ip.addr -e udp.port`
+shows destination then source for Ethernet and source then destination for
+IPv4 and UDP. The first packet has `10.0.0.5,10.0.0.1` and `53124,53`.
+The flags comparison includes IPv6 and TCP pairs and captures with
+more than one header of the same protocol.
+
+### Individual IP and TCP flags (#123)
+
+With `-nr corpus/synthetic/tcp_http.pcap -c1 -Tfields -etcp.flags.syn -etcp.flags.fin`
+4.0.17 prints 1 and 0. On 4.2.2, 4.2.6, 4.4.19 and 4.6.10 the same
+fields are True and False. Selected-field JSON and EK retain the spelling as
+strings. The flags comparison covers all three IPv4 flags and eight TCP flags.
+
+### UDP Decode As (#48)
+
+With `-d udp.port==60000,dns`, TShark selects ordinary DNS for both directions
+before consulting the static port bindings. For example, a query from 5353
+to 60000 now matches `-Y dns` and stops matching `-Y mdns`. The UDP fields
+retain the original ports. Run `python3 tools/oracle/decode_as.py` after a
+release build to compare the first query from the loopback fixture under
+24 port combinations. Rules for ports 67, 5353 and 60000 are each tested
+without filtering, with `dns` and with `mdns or llmnr`.
+
+On the same 24 port pairs, `udp.port==60000-61000,dns` matches 14
+frames with `-Y dns`, as does `udp.port==60000:1001,dns`. The shorter
+`60000:1000` selector leaves out port 61000 and gives 10 frames.
+Repeated `-d` bindings to DNS at 60000 and 67 give 17. The oracle
+also covers a range overlapping a single selector. With `-T json` and
+`-T ek` the same filters retain the same packets. The oracle compares
+the complete selected-field output, including DNS IDs and query names.
+
+### Field types (#54)
+
+Filtering `tshark -G values` by column two for the declared output fields
+produced 1304 rows on 4.0.17, 1311 on both 4.2.2 and 4.2.6, 1320 on
+4.4.19 and 1354 on 4.6.10. Only the last of these included `icmp.type`.
+The comparison in `tools/oracle/reports.py` includes the E rows, duplicate
+values, ordering and trailing spaces. The table in `values.txt` uses
+`\s` for a final space in the PPP entry for 79.
+
+Running `tshark -G ftypes` on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
+printed the same 46 identifiers in order. Character and integer widths
+use bytes in 4.0.17 and bits thereafter. Only the two tested 4.2 releases
+omit the space before `bits` in FT_UINT64 and FT_INT8. The listing is
+reference metadata and includes types absent from the selected fields.
+
+## Hexadecimal frame dumps (#59, #61)
+
+For `-x`, 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 agree on 16 bytes
+per line, lowercase hex and printable ASCII from space through tilde.
+`--hexdump noascii` keeps the spaces before the omitted text.
+`--hexdump delimit` wraps the text in pipes. A separator line follows
+each selected frame, including a zero-byte record. With `-S` the line
+contains the given text. The offset width uses the last byte position,
+with at least four digits. See tools/oracle/hex_dump.py for the change
+from 65536 to 65537 bytes and the full byte range.
+
+OxiShark currently has only the original frame data source. Its dumps
+do not include extra buffers created by other analyzers. Timestamp
+preambles, summary lines and verbose protocol trees remain unsupported.
+
+### Hex timestamps (#59)
+
+With TShark 4.6.10, `--hexdump time` adds a line before each displayed
+frame. On classic pcap the fractional part has six or nine digits according
+to the magic number. The default and `-t r` use the first input timestamp.
+Mode `e` prints epoch seconds. Mode `d` uses the preceding captured frame
+and `dd` uses the preceding displayed frame. A missing predecessor produces
+a blank line. Equal timestamps produce a numeric zero. Negative subsecond
+differences retain the minus sign before zero. Reproduce with the generated
+eight-record captures in `tools/oracle/hex_dump.py`, with and without the
+filter selecting records two and four. TShark 4.0.17, 4.2.2 and 4.4.19
+reject the time option.
+
+With 4.6.10 the UTC forms ignore the process time zone. For microsecond
+pcap `-t u` prints `00:00:04.000200`. For nanosecond pcap it truncates
+to seven fractional digits and appends Z (200 ns gives `00:00:04.0000002Z`,
+999999999 ns gives `.9999999Z`). Both `ud` and `udoy` preserve the full
+precision, always append Z and prefix the clock with a calendar or ordinal
+date and a space. For example 951782400 seconds gives `2000-02-29` or
+`2000/060`, while 4107542400 gives `2100-03-01` or `2100/060`.
+
+On 4.6.10 `--hexdump time -u hms` affects `-t d` and `-t dd` only.
+Relative, epoch and UTC modes keep the same output as `-u s`. The
+first missing delta stays blank. A negative delta starts with a minus
+and a space. 3661.012145 seconds prints as `1h  1m  1.012145s`.
+Hours continue past 24. For very large classic pcap gaps the observed
+hours and seconds components follow signed 32-bit seconds, while minutes
+follow the unsigned magnitude. A gap of 2147483648.000100 seconds
+prints as `-596523h 14m -8.000100s`.
+
+### Simultaneous fields and capture output (#47)
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, running
+`tshark -n -r corpus/loopback/dns_loopback.pcap -T fields -e frame.number -E header=y -E bom=y -w out.pcapng`
+prints just the two frame numbers (hex 31 0a 32 0a), with or without
+`-P`. A named capture destination suppresses both preamble elements while
+retaining the matching field rows. OxiShark reserves binary stdout for
+capture-only use.
+
+## Offline file permissions (#59)
+
+On Linux with 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, running
+`tshark -n -r corpus/synthetic/arp_icmp.pcap -w NEW` with and without
+`-g` created identical permission modes for fresh paths. Umasks 000,
+022 and 077 produced 0666, 0644 and 0600 respectively. OxiShark keeps
+its existing 0600 ceiling. This check covers offline input only.
+
+## Offline hosts files (#52)
+
+With `127.0.0.1 foo.example alias` in hosts.txt and
+`-r web/examples/varied.pcap -c1 -N n -H hosts.txt -T fields -e ip.host`,
+4.0.17, 4.4.19 and 4.6.10 print `foo.example,foo.example`. The last
+mapping wins within a file and across repeated files. A later `-n`
+restores numeric addresses. An unreadable file exits with status 1.
+The 4.2.2 and 4.2.6 binaries kept numeric output even with `-N n`.
+The same release split appeared on IPv4 and IPv6 documentation addresses
+in selected fields, JSON and EK with outbound network calls blocked.

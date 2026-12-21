@@ -219,3 +219,69 @@ fn dns_over_tcp_and_http_do_not_share_a_segment() {
     let rows = run(53, 8080, false, &[GET]);
     assert_eq!(methods(&rows), [""]);
 }
+
+#[test]
+fn hart_ip_on_port_5094_takes_binary_segments_and_what_its_length_covers() {
+    let bin3: &[u8] = &[0, 1, 2];
+    let mut header = vec![0, 1, 0, 0, 0, 0, 0, 20]; // a 20-byte message
+    header.extend([0; 4]);
+    // The case of #98: after a request, three bytes, then only headers (HTTP port 8080).
+    let rows = run(5094, 8080, true, &[GET, bin3, HOST_ONLY]);
+    assert_eq!(hosts(&rows), ["a", "", ""]);
+    // Without reassembly three bytes are not a message (a header needs 8), so HTTP goes on.
+    let rows = run(5094, 8080, false, &[GET, bin3, HOST_ONLY]);
+    assert_eq!(hosts(&rows)[2], "b");
+    // The message takes the segments up to its length (12 + 8 bytes), then HTTP is back.
+    for desegment in [false, true] {
+        let rows = run(
+            5094,
+            8080,
+            desegment,
+            &[GET, &header, &[b'x'; 8], HOST_ONLY],
+        );
+        assert_eq!(hosts(&rows), ["a", "", "", "b"], "{desegment}");
+        let rows = run(5094, 8080, desegment, &[GET, &header, HOST_ONLY, HOST_ONLY]);
+        assert_eq!(hosts(&rows), ["a", "", "", "b"], "{desegment}");
+    }
+    // A lower port that is HTTP's is tried first, and HART-IP never sees the segment.
+    let rows = run(5094, 80, true, &[GET, bin3, HOST_ONLY]);
+    assert_eq!(hosts(&rows)[2], "b");
+}
+
+#[test]
+fn port_9955_takes_a_segment_with_an_even_first_byte_and_a_second_byte_of_17_or_more() {
+    let post: &[u8] = b"POST /a HTTP/1.1\r\nHost: a\r\n\r\n";
+    for desegment in [false, true] {
+        // Taken: an even, nonzero first byte, the second byte (without its top bit) at least 17.
+        for (a, b) in [(40001, 9955), (9955, 40001)] {
+            let rows = run(a, b, desegment, &[post]);
+            assert_eq!(methods(&rows), [""], "{a} {b} {desegment}");
+        }
+        // Not taken: an odd first byte (GET, OPTIONS, M-SEARCH), or HTTP's own port next to it.
+        for first in [
+            GET,
+            b"OPTIONS /a HTTP/1.1\r\nHost: a\r\n\r\n",
+            b"M-SEARCH * HTTP/1.1\r\n\r\n",
+        ] {
+            let rows = run(40001, 9955, desegment, &[first]);
+            assert_eq!(methods(&rows).len(), 1);
+            assert_ne!(methods(&rows), [""], "{desegment}");
+        }
+        let rows = run(8080, 9955, desegment, &[post]);
+        assert_eq!(methods(&rows), ["POST"], "{desegment}");
+    }
+}
+
+#[test]
+fn port_9955_keeps_taking_what_follows_in_that_direction_with_reassembly_on() {
+    let post: &[u8] = b"POST /a HTTP/1.1\r\nHost: a\r\n\r\n";
+    // Off: each segment on its own, so the GET after the POST is still HTTP.
+    let rows = run(40001, 9955, false, &[post, GET]);
+    assert_eq!(methods(&rows), ["", "GET"]);
+    // On: the direction stays taken (a request is a long header for it).
+    let rows = run(40001, 9955, true, &[post, GET, GET]);
+    assert_eq!(methods(&rows), ["", "", ""]);
+    // A conversation HTTP bound first is not taken.
+    let rows = run(40001, 9955, true, &[GET, post]);
+    assert_eq!(methods(&rows), ["GET", "POST"]);
+}

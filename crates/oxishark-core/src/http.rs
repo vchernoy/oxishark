@@ -557,6 +557,9 @@ pub(crate) enum Owner {
     Http2,
     /// A dissector this crate does not have: nothing is added.
     Other,
+    /// Port 9955 and a payload `AllJoyn` takes: like [`Owner::Other`], and the conversation stays
+    /// with that dissector, so later segments are not HTTP either.
+    Alljoyn,
 }
 
 /// Whether another dissector owns `port` of a segment (`dst`: it is the destination port). The
@@ -581,6 +584,63 @@ fn claimed(port: u16, dst: bool, compat: Compat) -> bool {
     }
 }
 
+/// The TCP port of HART-IP.
+const HART_IP_PORT: u16 = 5094;
+
+/// Whether the port search of [`tcp_owner`] gets as far as HART-IP's port: no lower port of the
+/// segment belongs to HTTP, DNS or another dissector. Its dissector then decides first (see
+/// `hart::feed`); a segment it does not take goes on to the next port.
+pub(crate) fn hart_reached(src: u16, dst: u16, compat: Compat) -> Hart {
+    let order = if src < dst {
+        [(src, false), (dst, true)]
+    } else {
+        [(dst, true), (src, false)]
+    };
+    for (port, is_dst) in order {
+        if port == HART_IP_PORT {
+            // HTTP by port is tried after HART-IP; HTTP by the heuristic binds the conversation,
+            // which is looked up before any port.
+            let other = if port == src { dst } else { src };
+            return if HTTP_TCP_PORTS.contains(&other) {
+                Hart::Always
+            } else {
+                Hart::UntilBound
+            };
+        }
+        if HTTP_TCP_PORTS.contains(&port)
+            || matches!(port, 53 | 5353)
+            || claimed(port, is_dst, compat)
+        {
+            return Hart::No;
+        }
+    }
+    Hart::No
+}
+
+/// Whether and when HART-IP looks at a segment first (see `hart_reached`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Hart {
+    /// Its port is not reached.
+    #[default]
+    No,
+    /// Every segment; the other port is one of HTTP's.
+    Always,
+    /// Until the HTTP heuristic has bound the conversation.
+    UntilBound,
+}
+
+/// The TCP port of `AllJoyn` (ARDP) that takes some payloads before HTTP can see them.
+const ALLJOYN_PORT: u16 = 9955;
+
+/// Whether the dissector of [`ALLJOYN_PORT`] takes a payload: found by trying every value of the
+/// first two bytes (tshark 4.2.2, 4.4.19, 4.6.4, 4.6.10 agree): the first byte is even and not 0, the
+/// second one is at least 17 without its top bit. Nothing else in the payload matters, not even
+/// its length beyond the two bytes. Any HTTP method that starts with an even letter (`POST`, `HEAD`,
+/// `PUT`, `DELETE`, ...) is taken; `GET` and `OPTIONS` start with an odd one.
+fn alljoyn_takes(d: &[u8]) -> bool {
+    matches!(d, [b0, b1, ..] if b0 % 2 == 0 && *b0 != 0 && b1 & 0x7f >= 17)
+}
+
 /// The dissector for a segment with these ports: the lower port is tried first, then the higher
 /// one, each against the table of ports; a port owned by another dissector ends the search. Only
 /// when neither port is owned does the HTTP heuristic look at the payload.
@@ -596,6 +656,9 @@ pub(crate) fn tcp_owner(src: u16, dst: u16, d: &[u8], compat: Compat) -> Owner {
         }
         if matches!(port, 53 | 5353) {
             return Owner::Dns;
+        }
+        if port == ALLJOYN_PORT && alljoyn_takes(d) {
+            return Owner::Alljoyn;
         }
         if claimed(port, is_dst, compat) {
             return Owner::Other;

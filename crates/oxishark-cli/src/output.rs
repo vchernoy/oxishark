@@ -1,7 +1,7 @@
 //! `-T fields` rendering, byte-compatible with tshark 4.2.2 (and 4.6.x with `Compat::V46`).
 
 use crate::args::{FieldSpec, Occurrence, Options, Quote, field_spec};
-use oxishark_core::table::{field_layer_values, field_values};
+use oxishark_core::table::{field_layer_iter, field_layer_values, field_values};
 use oxishark_core::{Compat, Fields, Frame};
 
 /// Appends the `-T fields` preamble (BOM, header row) to `out`.
@@ -10,16 +10,45 @@ pub(crate) fn push_preamble(out: &mut Vec<u8>, o: &Options) {
         out.extend_from_slice(&[0xef, 0xbb, 0xbf]);
     }
     if o.header {
-        join_into(
-            out,
-            o.fields.iter().map(|f| f.as_bytes().to_vec()),
-            o.separator,
-        );
+        for (i, name) in o.fields.iter().enumerate() {
+            if i > 0 {
+                out.push(o.separator);
+            }
+            out.extend_from_slice(name.as_bytes());
+        }
         out.push(b'\n');
     }
 }
 
-/// Appends the `-T fields` row of one frame to `out`.
+fn flag_values(spec: &FieldSpec<'_>, fr: &Frame<'_>, fields: &Fields) -> Option<Vec<String>> {
+    use oxishark_filter::value::Value;
+    let (def, numeric) = spec.bits?;
+    let values = if let Some(n) = spec.nth {
+        // A truncated header may not have flags. Select the parent by
+        // protocol layer before extracting the bit.
+        let mut selected = Fields::default();
+        def.each_dependency(|base| {
+            selected
+                .0
+                .extend(field_layer_iter(fields, base, n).map(|text| (base, text.to_owned())));
+        });
+        def.values(fr.number, &selected)
+    } else {
+        def.values(fr.number, fields)
+    };
+    Some(
+        values
+            .into_iter()
+            .filter_map(|value| match value {
+                Value::Bool(v) if numeric => Some(u8::from(v).to_string()),
+                Value::Bool(v) => Some(if v { "True" } else { "False" }.to_owned()),
+                _ => None,
+            })
+            .collect(),
+    )
+}
+
+/// Render borrowed values directly into the reusable row buffer.
 pub(crate) fn push_row(
     out: &mut Vec<u8>,
     fr: &Frame<'_>,
@@ -28,67 +57,85 @@ pub(crate) fn push_row(
     compat: Compat,
     selectors: &[Selector<'_>],
 ) {
-    let cells = selected(fr, dissected, selectors)
-        .map(|item| item.map_or_else(Vec::new, |(_, values)| cell(&values, o, compat)));
-    join_into(out, cells, o.separator);
+    for (i, entry) in selectors.iter().enumerate() {
+        if i > 0 {
+            out.push(o.separator);
+        }
+        let Some((_, spec)) = entry else { continue };
+        if spec.name == "frame.number" {
+            if spec.nth.unwrap_or(1) == 1 {
+                let number = fr.number.to_string();
+                cell(out, std::iter::once(number.as_str()), o, compat);
+            }
+        } else if let Some(values) = flag_values(spec, fr, dissected) {
+            cell(out, values.iter().map(String::as_str), o, compat);
+        } else if o.hosts.applies(spec.name) {
+            let values = selected_values(fr, dissected, spec, &o.hosts);
+            cell(out, values.iter().map(String::as_str), o, compat);
+        } else if let Some(n) = spec.nth {
+            cell(out, field_layer_iter(dissected, spec.name, n), o, compat);
+        } else if spec.endpoint {
+            cell(
+                out,
+                oxishark_core::table::output_values(dissected, spec.name),
+                o,
+                compat,
+            );
+        } else if !spec.name.is_empty() {
+            cell(out, dissected.get_all(spec.name), o, compat);
+        }
+    }
     out.push(b'\n');
 }
 
-/// 4.6 escapes the text of a cell: a backslash is doubled, the quote character is doubled inside
-/// quotes, and without quotes the separator gets a backslash in front of it.
-fn escape(body: &[u8], o: &Options) -> Vec<u8> {
-    let mut out = Vec::with_capacity(body.len());
+/// 4.6 escapes the joined cell, including the aggregator itself.
+fn append(out: &mut Vec<u8>, body: &[u8], o: &Options, compat: Compat) {
+    if compat.legacy_cli() {
+        out.extend_from_slice(body);
+        return;
+    }
     for &c in body {
         match c {
-            b'\\' => out.extend_from_slice(b"\\\\"),
-            b'"' if o.quote == Quote::Double => out.extend_from_slice(b"\"\""),
-            b'\'' if o.quote == Quote::Single => out.extend_from_slice(b"''"),
-            _ if o.quote == Quote::None && c == o.separator => out.extend_from_slice(&[b'\\', c]),
-            _ => out.push(c),
+            b'\\' => out.push(b'\\'),
+            b'"' if o.quote == Quote::Double => out.push(c),
+            b'\'' if o.quote == Quote::Single => out.push(c),
+            _ if o.quote == Quote::None && c == o.separator => out.push(b'\\'),
+            _ => {}
         }
-    }
-    out
-}
-
-fn join_into(out: &mut Vec<u8>, cells: impl Iterator<Item = Vec<u8>>, sep: u8) {
-    for (i, c) in cells.enumerate() {
-        if i > 0 {
-            out.push(sep);
-        }
-        out.extend_from_slice(&c);
+        out.push(c);
     }
 }
 
-/// One output cell: the chosen occurrence(s), quoted as a whole; nothing at all if absent.
-fn cell(values: &[String], o: &Options, compat: Compat) -> Vec<u8> {
-    let joined = match o.occurrence {
-        Occurrence::First => values.first().map(|v| v.as_bytes().to_vec()),
-        Occurrence::Last => values.last().map(|v| v.as_bytes().to_vec()),
-        Occurrence::All if values.is_empty() => None,
-        Occurrence::All => {
-            let mut b = Vec::new();
-            join_into(
-                &mut b,
-                values.iter().map(|v| v.as_bytes().to_vec()),
-                o.aggregator,
-            );
-            Some(b)
-        }
+/// Absent values stay blank. A present empty string still receives quotes.
+fn cell<'a>(
+    out: &mut Vec<u8>,
+    mut values: impl Iterator<Item = &'a str>,
+    o: &Options,
+    compat: Compat,
+) {
+    let first = match o.occurrence {
+        Occurrence::Last => values.by_ref().last(),
+        _ => values.next(),
     };
-    let Some(mut body) = joined else {
-        return Vec::new();
+    let Some(value) = first else { return };
+    let quote = match o.quote {
+        Quote::None => None,
+        Quote::Double => Some(b'"'),
+        Quote::Single => Some(b'\''),
     };
-    if !compat.legacy_cli() {
-        body = escape(&body, o);
+    if let Some(q) = quote {
+        out.push(q);
     }
-    let q = match o.quote {
-        Quote::None => return body,
-        Quote::Double => b'"',
-        Quote::Single => b'\'',
-    };
-    body.insert(0, q);
-    body.push(q);
-    body
+    append(out, value.as_bytes(), o, compat);
+    if o.occurrence == Occurrence::All {
+        for next in values {
+            append(out, &[o.aggregator], o, compat);
+            append(out, next.as_bytes(), o, compat);
+        }
+    }
+    if let Some(q) = quote {
+        out.push(q);
+    }
 }
 
 /// Keep the original spelling for JSON keys. Only the last occurrence of
@@ -113,19 +160,75 @@ pub(crate) fn resolve(o: &Options, compat: Compat) -> Vec<Selector<'_>> {
     plan
 }
 
+fn selected_values(
+    fr: &Frame<'_>,
+    dissected: &Fields,
+    spec: &FieldSpec<'_>,
+    hosts: &crate::hosts::Hosts,
+) -> Vec<String> {
+    let mut values = match spec.nth {
+        _ if spec.name.is_empty() => Vec::new(),
+        Some(n) => field_layer_values(fr, dissected, spec.name, n),
+        None => field_values(fr, dissected, spec.name),
+    };
+    if hosts.applies(spec.name) {
+        for value in &mut values {
+            if let Some(name) = hosts.lookup(value) {
+                name.clone_into(value);
+            }
+        }
+    }
+    values
+}
+
 /// Preserve blank columns for duplicate selectors in TSV, omit them in JSON.
 pub(crate) fn selected<'a>(
     fr: &'a Frame<'_>,
     dissected: &'a Fields,
     selectors: &'a [Selector<'a>],
+    hosts: &'a crate::hosts::Hosts,
 ) -> impl Iterator<Item = Option<(&'a str, Vec<String>)>> + 'a {
     selectors.iter().map(move |entry| {
         let (name, spec) = entry.as_ref()?;
-        let values = match spec.nth {
-            _ if spec.name.is_empty() => Vec::new(),
-            Some(n) => field_layer_values(fr, dissected, spec.name, n),
-            None => field_values(fr, dissected, spec.name),
-        };
+        if let Some(values) = flag_values(spec, fr, dissected) {
+            return Some((*name, values));
+        }
+        let values = selected_values(fr, dissected, spec, hosts);
         Some((*name, values))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escaped_aggregator_and_empty_occurrences() {
+        let mut out = Vec::new();
+        let mut options = Options {
+            separator: b',',
+            aggregator: b',',
+            ..Options::default()
+        };
+        cell(&mut out, ["a", "b,c"].into_iter(), &options, Compat::V46);
+        assert_eq!(out, br"a\,b\,c");
+        out.clear();
+        cell(&mut out, ["a", "b,c"].into_iter(), &options, Compat::V42);
+        assert_eq!(out, b"a,b,c");
+        out.clear();
+        options.quote = Quote::Double;
+        cell(&mut out, std::iter::empty(), &options, Compat::V46);
+        assert_eq!(out, [] as [u8; 0]);
+        cell(&mut out, std::iter::once(""), &options, Compat::V46);
+        assert_eq!(out, b"\"\"");
+        out.clear();
+        options.occurrence = Occurrence::Last;
+        cell(
+            &mut out,
+            ["skip", "a\"b"].into_iter(),
+            &options,
+            Compat::V46,
+        );
+        assert_eq!(out, b"\"a\"\"b\"");
+    }
 }

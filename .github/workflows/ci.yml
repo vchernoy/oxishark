@@ -164,6 +164,20 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           export NODE_PATH=/tmp/pw/node_modules
           node tools/wasm/webkit.mjs
+          node tools/wasm/bytes.mjs
+      - name: Verify the standalone download independently of the site tree
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          mkdir standalone
+          cp web/pkg/oxishark.html web/pkg/oxishark.html.sha256 standalone/
+          (cd standalone && sha256sum --strict --check oxishark.html.sha256)
+          (cd web && sha256sum --strict --check pkg/SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: needs.changes.outputs.code == 'true'
+        with:
+          name: oxishark-standalone
+          path: standalone/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: needs.changes.outputs.code == 'true'
         with:

@@ -1,5 +1,5 @@
 # Developer entry points. `make ci` runs what CI runs.
-.PHONY: wasm wasm-check all fmt fmt-check lint test doc deny corpus oracle oracle-metrics oracle-versions bench bench-mem bench-mawi ci clean
+.PHONY: wasm wasm-check all fmt fmt-check lint test doc deny corpus oracle oracle-metrics oracle-versions bench bench-mem bench-mawi perf-check profile ci clean
 
 all: ci
 
@@ -40,7 +40,12 @@ corpus:
 oracle:
 	cargo build --release
 	python3 tools/oracle/run_all.py selftest
+	python3 tools/oracle/decode_as.py
+	python3 tools/oracle/udp_fragments.py
+	python3 tools/oracle/reports.py
+	python3 tools/oracle/preferences.py
 	python3 -m unittest discover -s tools/oracle -p 'test_metrics.py'
+	python3 -m unittest discover -s tools/oracle -p 'test_heldout.py'
 	python3 tools/oracle/versions.py --check-metrics
 	python3 tools/oracle/run_all.py compare synthetic --min 100
 	python3 tools/oracle/run_all.py compare loopback --min 100
@@ -49,6 +54,11 @@ oracle:
 	python3 tools/oracle/run_all.py compare loopback --mode flows --min 100
 	@# Flags (-r -T fields -e -E -c -n -q): same arguments to tshark and oxishark, stdout byte for byte.
 	python3 tools/oracle/run_all.py flags synthetic --min 100
+	python3 tools/oracle/tunnels.py
+	python3 tools/oracle/bridges.py
+	python3 tools/oracle/save.py
+	python3 tools/oracle/hex_dump.py
+	python3 tools/oracle/summary.py
 	python3 tools/oracle/run_all.py flags loopback --min 100
 	@# generated (random + edge cases + nested ICMP errors + DNS + HTTP): 100% on tshark 4.2.2 and 4.6.10
 	@# (CI has 4.6.x). oxishark imitates the release it is compared with (OXISHARK_COMPAT, set by the
@@ -64,21 +74,24 @@ oracle:
 	@if [ -d corpus/generated ]; then echo "random HTTP with reassembly (reported, #88):"; python3 tools/oracle/run_all.py compare generated --mode reasm --min 99; fi
 	@# Protocol detection (#32): HTTP and DNS where tshark picks them by heuristics and conversation, on
 	@# ports of other dissectors and free ones. Gated without reassembly; with it the corpus is clean
-	@# too but other seeds show the known differences #95 #98, so it is only reported.
+	@# too but other seeds show the known difference #202, so it is only reported.
 	@if [ -d corpus/detect ]; then python3 tools/oracle/run_all.py compare detect --mode flows --min 100; fi
-	@if [ -d corpus/detect ]; then echo "detect with reassembly (reported, known differences: #95 #98):"; python3 tools/oracle/run_all.py compare detect --mode reasm --min 99; fi
+	@if [ -d corpus/detect ]; then echo "detect with reassembly (reported, known difference: #202):"; python3 tools/oracle/run_all.py compare detect --mode reasm --min 99; fi
 	@# Statistics (-z conv,* and endpoints,*): the tables byte for byte, tshark vs oxishark (tools/oracle/stats.py).
 	@# IP defragmentation is off on both sides (not implemented, see docs/tshark-behaviour.md).
+	python3 tools/oracle/quoted.py
 	python3 tools/oracle/run_all.py stats synthetic --min 100
 	python3 tools/oracle/run_all.py stats loopback --min 100
 	@if [ -d corpus/reasm ]; then python3 tools/oracle/run_all.py stats reasm --min 100; fi
 	@if [ -d corpus/reasm_edge ]; then python3 tools/oracle/run_all.py stats reasm_edge --min 100; fi
-	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py stats generated --min 98; fi
+	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py stats generated --min 100; fi
 	@# Display filters (-Y): the set of frames that pass, tshark -Y vs oxishark -Y (see tools/oracle/filters.py).
 	@# ~230 fixed expressions per corpus, then seeded random ones; cases the dissector gets wrong are
 	@# listed as known gaps with their issue number and kept out of the count, never skipped silently.
 	python3 tools/oracle/filters.py all
 	python3 tools/oracle/json_output.py
+	python3 tools/oracle/raw_json.py
+	python3 tools/oracle/long_io.py
 
 # oxishark against several tshark versions (issue #37; slow, downloads ~40 MB, not in `make ci`).
 # Needs `make corpus` for the generated corpus. Writes docs/tshark-versions.md and target/oracle/versions.json.
@@ -109,6 +122,18 @@ bench-mawi:
 	cargo build --release
 	python3 tools/bench/bench.py speed --mawi 100
 	python3 tools/bench/bench.py mem --mawi 100
+
+# Deterministic performance check (needs valgrind): instruction and allocation counts, no wall time.
+# Baselines live on the perf-data branch (see docs/benchmarks.md); compare with `make perf-check BASE=old.json`.
+perf-check:
+	cargo build --release
+	python3 tools/bench/regress.py measure --out bench-data/perf-new.json
+	@if [ -n "$(BASE)" ]; then python3 tools/bench/regress.py compare $(BASE) bench-data/perf-new.json; fi
+
+# Profiles (valgrind): callgrind and dhat of the standard workloads, see docs/profiling.md.
+profile:
+	CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release --target-dir target-prof
+	python3 tools/bench/profile.py
 
 # Browser build (needs `rustup target add wasm32-unknown-unknown` and a matching wasm-bindgen-cli,
 # see tools/wasm/build.sh). Not part of `ci`: CI runs it as its own job.

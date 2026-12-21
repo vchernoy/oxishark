@@ -129,10 +129,51 @@ pub const COLUMNS: &[&str] = &[
     "http.content_length",
 ];
 
+/// Endpoint selectors available to -e in addition to the fixed TSV schema.
+pub const ENDPOINTS: &[(&str, &str, &str)] = &[
+    ("eth.addr", "eth.dst", "eth.src"),
+    ("ip.addr", "ip.src", "ip.dst"),
+    ("ipv6.addr", "ipv6.src", "ipv6.dst"),
+    ("tcp.port", "tcp.srcport", "tcp.dstport"),
+    ("udp.port", "udp.srcport", "udp.dstport"),
+    // With resolution disabled, the host fields present numeric addresses.
+    ("eth.dst_resolved", "eth.dst", "eth.dst"),
+    ("eth.src_resolved", "eth.src", "eth.src"),
+    ("eth.addr_resolved", "eth.dst", "eth.src"),
+    ("ip.src_host", "ip.src", "ip.src"),
+    ("ip.dst_host", "ip.dst", "ip.dst"),
+    ("ip.host", "ip.src", "ip.dst"),
+    ("ipv6.src_host", "ipv6.src", "ipv6.src"),
+    ("ipv6.dst_host", "ipv6.dst", "ipv6.dst"),
+    ("ipv6.host", "ipv6.src", "ipv6.dst"),
+];
+
+/// True if a selector reads one or both endpoint fields under another name.
+#[must_use]
+pub fn is_endpoint(name: &str) -> bool {
+    ENDPOINTS.iter().any(|&(alias, _, _)| alias == name)
+}
+
+fn sources(name: &str) -> (&str, &str) {
+    ENDPOINTS
+        .iter()
+        .find(|&&(alias, _, _)| alias == name)
+        .map_or((name, name), |&(_, a, b)| (a, b))
+}
+
+/// Endpoint pairs retain the frame's dissection order, including quotes.
+pub fn output_values<'a>(fields: &'a Fields, name: &'a str) -> impl Iterator<Item = &'a str> {
+    let (a, b) = sources(name);
+    fields
+        .0
+        .iter()
+        .filter_map(move |(n, v)| (*n == a || *n == b).then_some(v.as_str()))
+}
+
 /// True if `name` is a field this analyzer can emit (the oracle's "supported" set).
 #[must_use]
 pub fn is_supported_field(name: &str) -> bool {
-    COLUMNS.contains(&name)
+    COLUMNS.contains(&name) || is_endpoint(name)
 }
 
 /// All values of field `name` in a dissected frame, in dissection order (empty if absent).
@@ -144,16 +185,11 @@ pub fn field_values(fr: &Frame<'_>, fields: &Fields, name: &str) -> Vec<String> 
     if name == "frame.number" {
         return vec![fr.number.to_string()];
     }
-    fields
-        .0
-        .iter()
-        .filter(|(n, _)| *n == name)
-        .map(|(_, v)| v.clone())
-        .collect()
+    output_values(fields, name).map(str::to_owned).collect()
 }
 
 /// The values of `name` inside its `layer`-th protocol instance (counting from 1), as `field#N`
-/// selects them. An instance is a run of consecutive fields of the same protocol, so the packet
+/// selects them. IP version fields mark IP layers. Other instances are consecutive runs, so the packet
 /// quoted inside an ICMP error is the second `ip` layer.
 #[must_use]
 pub fn field_layer_values(
@@ -169,21 +205,59 @@ pub fn field_layer_values(
             Vec::new()
         };
     }
+    field_layer_iter(fields, name, layer)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Borrow the dissected values in a single protocol instance. The synthetic
+/// frame number lives on the frame and is handled by the caller.
+pub fn field_layer_iter<'a>(
+    fields: &'a Fields,
+    name: &'a str,
+    layer: usize,
+) -> impl Iterator<Item = &'a str> {
+    let (a, b) = sources(name);
     let proto = name.split('.').next().unwrap_or(name);
     let mut count = 0;
     let mut prev: Option<&str> = None;
-    let mut out = Vec::new();
-    for (n, v) in &fields.0 {
-        let p = n.split('.').next().unwrap_or(n);
-        if p == proto && prev != Some(proto) {
-            count += 1;
-        }
-        prev = Some(p);
-        if count == layer && *n == name {
-            out.push(v.clone());
-        }
-    }
-    out
+    let mut v4 = 0;
+    let mut v6 = 0;
+    let mut hidden = false;
+    // tshark groups ip.version#N by family: IPv4 first, then the
+    // generated version from IPv6 layer N, regardless of wire order.
+    let generated = (name == "ip.version")
+        .then(|| {
+            layer
+                .checked_sub(1)
+                .and_then(|i| fields.get_all("ipv6.version").nth(i))
+        })
+        .flatten();
+    fields
+        .0
+        .iter()
+        .filter_map(move |(n, v)| {
+            if matches!(proto, "ip" | "ipv6") {
+                let ipv6_version = hidden && *n == "ip.version";
+                hidden = *n == "ipv6.version";
+                if hidden {
+                    v6 += 1;
+                } else if ipv6_version {
+                    return None;
+                } else if *n == "ip.version" {
+                    v4 += 1;
+                }
+                let current = if proto == "ipv6" { v6 } else { v4 };
+                return (current == layer && (*n == a || *n == b)).then_some(v.as_str());
+            }
+            let p = n.split('.').next().unwrap_or(n);
+            if p == proto && prev != Some(proto) {
+                count += 1;
+            }
+            prev = Some(p);
+            (count == layer && (*n == a || *n == b)).then_some(v.as_str())
+        })
+        .chain(generated)
 }
 
 /// Writes the TSV header row ([`COLUMNS`]).

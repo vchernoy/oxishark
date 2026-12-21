@@ -13,6 +13,15 @@
    disconnect, double-click the file and repeat the test. This version runs from `file://`, uses
    memory only, and requires neither a service worker nor a server.
 
+To check just the standalone download, save
+[oxishark.html.sha256](https://vchernoy.xyz/oxishark/pkg/oxishark.html.sha256)
+beside `oxishark.html`. In that directory run `sha256sum -c oxishark.html.sha256`
+(Linux) or `shasum -a 256 -c oxishark.html.sha256` (macOS). Check for
+`oxishark.html: OK` before opening the file. If a deployment changed between
+downloads, download both again. A checksum from the same host detects corruption.
+To verify the publisher independently, compare with a build from a trusted
+revision using the instructions below.
+
 The page and its blob worker share a Content Security Policy (CSP) with
 `default-src 'none'` and `connect-src 'none'`. The worker initializes Wasm directly from bytes.
 The standalone file authorizes its inline CSS and script by SHA-256 hash. External links only
@@ -21,8 +30,13 @@ hosted page can contact the origin for static files. The worker caches a fixed l
 never a user file. Close all tabs of the app to activate a waiting update.
 
 The CI browser check tests the built site, offline reload and the standalone file.
-A reverse proxy can modify the delivered HTML. In particular, disable Cloudflare Web Analytics
-injection for this site to prevent a blocked third-party script attempt (see #62).
+In each mode it monitors requests while a local capture is open, including
+CSV and JSON export. It checks the downloaded rows against CLI output and
+exercises cancellation and empty results. A download leaves a separate copy
+on disk that closing the capture does not remove.
+A reverse proxy can modify the delivered HTML. In particular, keep the automatic injection of Cloudflare
+Web Analytics off for this site (it is set to "Enable with JS Snippet installation", and the snippet is not
+installed on these pages); otherwise the page attempts a third-party script that the policy blocks (see #62).
 Set `Content-Security-Policy: frame-ancestors 'none'` at the HTTP edge to prohibit embedding.
 Browsers ignore that directive in a meta tag. GitHub Pages does not configure this header
 from the files in this directory.
@@ -68,7 +82,9 @@ another 7984 frames: 0 differences). A file the CLI rejects must also be rejecte
 
 `make wasm` uses Cargo.lock, a matching wasm-bindgen CLI and the esbuild version locked
 in `tools/wasm/package-lock.json`. The CI web artifact includes `web/pkg/oxishark.html` and
-`web/pkg/SHA256SUMS`. For a release, attach the standalone file and its checksum together.
+`web/pkg/SHA256SUMS`. The separate `oxishark-standalone` artifact contains only the HTML
+and its adjacent checksum. For a release, use a successful CI run on the
+release commit, extract this artifact, verify the pair and attach both files.
 
 To compare with Pages, download [SHA256SUMS](https://vchernoy.xyz/oxishark/pkg/SHA256SUMS)
 to a separate location. In a clean checkout of the revision in its header, use the listed
@@ -106,7 +122,7 @@ recapturing, run `node tools/wasm/browser.mjs --examples`. The examples are not 
 ## Display filters, virtual table, incremental scan
 
 The filter box takes the Wireshark display filter language implemented by `crates/oxishark-filter` (the same engine
-as `oxishark -Y`; currently its reference evaluator, so the page and the CLI agree by construction).
+as `oxishark -Y`, and the same optimized evaluator `Filter::matches`, which is held to the reference evaluator's answers by differential tests).
 
 - **Suggestions**: type a prefix, or press Down to reopen the list at the cursor. Use Up/Down to
   navigate, Enter or Tab to insert and Escape to dismiss. The worker sends the Wasm registry once per
@@ -135,7 +151,14 @@ as `oxishark -Y`; currently its reference evaluator, so the page and the CLI agr
 `tools/wasm/browser.mjs` covers all of this in Chromium: the first rows and the total against `oxishark table`; 11 filters
 against `oxishark -Y` on each example (counts and rendered rows); three invalid or unsupported filters; scrolling to the
 middle and the end of the table; the DOM row count; column resizing; and a 40x concatenation of `varied.pcap` (21 240 frames,
-about 45 MB) where a second filter replaces the first one mid-scan and the result must equal `-Y` of the second filter.
+about 45 MB). The check compares the frame numbers from the entire filtered JSON export, in order, with
+`oxishark -Y`, including rows outside the visible window.
+
+Run `OXISHARK_LARGE_TEST=1 node tools/wasm/browser.mjs --examples` for the large-file check (#33).
+It repeats the records 200 times (106,200 frames, about 225 MB), checks the middle and last rows and
+resizes a column. Once the first matching HTTP request appears while the scan is still running, the
+test switches to a DNS filter. It prints the progress at cancellation and the longest gap between
+animation frames. This test needs extra RAM for the CLI reference table and space for a temporary pcap.
 
 ## Large files and browser storage (OPFS)
 
@@ -147,10 +170,24 @@ each complete frame depends on the storage mode, which the page shows under the 
 | | `opfs` (preferred) | `memory` (fallback) |
 |---|---|---|
 | Wasm API | `Session.spooled()` | `Session.streaming()` |
-| frame bytes | spooled to a file in the Origin Private File System | copied once into 64 MiB arena segments in Wasm memory |
+| frame bytes | spooled to a file in the Origin Private File System | copied once into 1 MiB arena segments in Wasm memory |
 | Wasm memory | the index only: one 48-byte `Meta` per frame (number, timestamp, original length, link type, offset, length, conversation note), plus 96 bytes of conversation fields for each TCP frame | the index plus the bytes of all frames |
 | scan / rows | the worker reads the bytes back from OPFS and hands them to Wasm, which dissects them again | dissect straight from the arena |
 | limit | storage quota, and 8 388 608 frames (`MAX_FRAMES`) | 3 GiB (`MAX_BYTES`, Wasm linear memory is 4 GiB) |
+
+**Single-buffer imports.** Calling `new Session(bytes)` copies the input into Wasm.
+The parser consumes 64 KiB chunks so its input buffer need only hold a chunk and
+any incomplete record. The in-memory store grows in 1 MiB segments, with a
+dedicated segment for larger frames. This reduces space lost to vector growth.
+Linear memory includes the input, parser buffers, stored bytes, index and allocator
+slack. It stays at its high-water mark after temporary buffers are freed.
+
+With `python3 tools/bench/gen.py bench-data/gen_20000.pcap 20000` (8,513,808
+bytes), three fresh Node processes per build measured 40 MiB before and 28.75 MiB
+after this change immediately after construction. The index remained 4,521,984
+bytes. This measures the Wasm memory buffer, not the process RSS. Opening times
+varied under load. The summary now uses the binary addresses of the innermost IP
+header when available and verifies the resulting fields against their original text.
 
 **Spooling.** After each `push` the worker calls `Session.take_spool()` (for each frame parsed by that push a
 24-byte record header, then its captured bytes; no pcap headers) and writes them to the spool file through a
@@ -186,7 +223,7 @@ OPFS and nothing needs versioning. A filter is evaluated on it as follows:
   it (`Filter::matches_partial`, `crates/oxishark-filter/src/partial.rs`), with three-valued logic: a test on a field the summary
   does not cover (`dns.*`, `http.*`, `eth.*`, `tcp.seq`, ...) is unknown; `false and unknown` is false, `true or unknown` is true,
   `not`/`xor` of unknown is unknown. A definite answer is returned as it is; an unknown one means "dissect the frame and ask
-  `matches_reference`", exactly as before. So `tcp.port == 443`, `ip.addr == 10.1.2.0/24 and udp`, `dns` need no dissection at all,
+  `Filter::matches`" (the optimized evaluator, equal to `matches_reference`; the summary path itself keeps running the reference tests). So `tcp.port == 443`, `ip.addr == 10.1.2.0/24 and udp`, `dns` need no dissection at all,
   and `udp and dns.qry.name contains "x"` dissects only the UDP frames.
 - The summary is trusted only if it is exact: `Summary::build` decodes what it just stored and compares it with the original text of
   every covered field; a frame whose field repeats (an ICMP error quoting a packet), whose value or text does not fit (a TCP length
@@ -331,3 +368,16 @@ results, and a copy of `web/` stamped by `tools/wasm/stamp.py` (the deployment's
 The workflow `.github/workflows/pages.yml` builds `web/` and deploys it via `actions/deploy-pages`
 (on push to `main` and manually). **The repository owner must enable Pages once:
 Settings -> Pages -> Source: GitHub Actions.** Without that, the `deploy` step fails; the other checks are unaffected.
+
+## Inspect frame bytes
+
+Open a packet and expand **Frame bytes** below its fields. Click an underlined
+value to locate its bytes, or click a byte to find the smallest mapped field.
+Field names still apply filters. Copy hex, printable ASCII or the combined
+dump to the clipboard. Copied bytes can contain sensitive payload data.
+
+The preview shows up to 4096 captured bytes of the current frame. It uses
+eight bytes per line on narrow screens and sixteen otherwise. Fixed offsets
+cover common Ethernet, VLAN-encapsulated IP, raw IPv4 and IPv6 headers and
+directly carried TCP, UDP and ICMP headers. Repeated fields and unmapped
+values have no highlight. No ranges are added to the capture index.

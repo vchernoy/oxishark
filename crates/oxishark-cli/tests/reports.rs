@@ -1,0 +1,83 @@
+//! Check the report profiles without requiring a local tshark installation.
+#![allow(clippy::expect_used)]
+
+use std::process::Command;
+
+fn report(version: &str, args: &[&str]) -> String {
+    let result = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+        .env("OXISHARK_COMPAT", version)
+        .args(args)
+        .output()
+        .expect("run oxishark");
+    assert!(result.status.success());
+    String::from_utf8(result.stdout).expect("report")
+}
+
+#[test]
+fn reports_follow_the_profile_and_registry() {
+    for version in ["4.0", "4.2", "4.4", "4.6"] {
+        let rows = report(version, &["-G", "fields"]);
+        assert_eq!(report(version, &["-Gfields"]), rows);
+        let fields: Vec<_> = rows.lines().filter(|s| s.starts_with("F\t")).collect();
+        let names: std::collections::HashSet<_> =
+            fields.iter().filter_map(|s| s.split('\t').nth(2)).collect();
+        assert_eq!(names.len(), fields.len());
+        assert!(fields.iter().all(|r| r.split('\t').count() == 8));
+        for &name in oxishark_core::table::COLUMNS {
+            let present = match name {
+                "tcp.analysis.ambiguous_ack" => version == "4.6",
+                "tcp.analysis.partial_ack" => matches!(version, "4.4" | "4.6"),
+                _ => true,
+            };
+            assert_eq!(names.contains(name), present, "{version} {name}");
+        }
+        let protocols = report(version, &["-G", "protocols"]);
+        let columns = if version == "4.0" { 3 } else { 6 };
+        assert!(protocols.lines().all(|r| r.split('\t').count() == columns));
+        assert_eq!(
+            rows.lines().filter(|r| r.starts_with("P\t")).count(),
+            protocols.lines().count()
+        );
+    }
+}
+
+#[test]
+fn type_widths_follow_the_report_family() {
+    for (version, width) in [
+        ("4.0", "8 bytes"),
+        ("4.2", "64bits"),
+        ("4.4", "64 bits"),
+        ("4.6", "64 bits"),
+    ] {
+        let rows = report(version, &["-G", "ftypes"]);
+        assert_eq!(rows, report(version, &["-Gftypes"]));
+        assert_eq!(rows.lines().count(), 46);
+        assert!(rows.contains(&format!("FT_UINT64\tUnsigned integer ({width})\n")));
+    }
+}
+
+#[test]
+fn dispatch_reports_follow_selector_profiles() {
+    for version in ["4.0", "4.2", "4.4", "4.6.10"] {
+        let tables = report(version, &["-G", "dissector-tables"]);
+        assert_eq!(tables.lines().count(), 8);
+        let rows = report(version, &["-Gdecodes"]);
+        assert_eq!(rows, report(version, &["-G", "decodes"]));
+        assert_eq!(
+            rows.contains("udp.port\t8472\tvxlan\n"),
+            matches!(version, "4.4" | "4.6.10")
+        );
+        assert_eq!(
+            rows.contains("ethertype\t0x0800\tip\n"),
+            version == "4.6.10"
+        );
+        for line in rows.lines() {
+            let (name, _) = line.split_once('\t').expect("selector");
+            assert!(
+                tables
+                    .lines()
+                    .any(|row| row.split('\t').next() == Some(name))
+            );
+        }
+    }
+}

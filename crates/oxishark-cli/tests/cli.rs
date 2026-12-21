@@ -28,6 +28,42 @@ fn sample_pcap() -> Vec<u8> {
     p
 }
 
+#[test]
+fn tree_filters_keep_the_capture_origin_and_separate_the_tables() {
+    let (code, out, err) = run(
+        &[
+            "-n",
+            "-q",
+            "-r",
+            "-",
+            "-z",
+            "plen,tree,frame.number == 2",
+            "-z",
+            "ip_hosts,tree,frame.number == 1",
+        ],
+        &sample_pcap(),
+    );
+    assert_eq!(code, Some(0), "{err}");
+    let lengths = out
+        .lines()
+        .find(|l| l.starts_with("Packet Lengths "))
+        .unwrap();
+    assert_eq!(
+        lengths.split_whitespace().collect::<Vec<_>>(),
+        [
+            "Packet", "Lengths", "1", "42.00", "42", "42", "100%", "0.0100", "1.000"
+        ]
+    );
+    let host = out.lines().find(|l| l.contains("10.0.0.1")).unwrap();
+    assert!(host.trim_end().ends_with("0.000"));
+    for bad in ["ptype,tree,udp", "plen,tree,frame.number =="] {
+        assert_ne!(
+            run(&["-q", "-r", "-", "-z", bad], &sample_pcap()).0,
+            Some(0)
+        );
+    }
+}
+
 /// Runs oxishark imitating tshark 4.2.2 (what most of these tests describe).
 fn run(args: &[&str], stdin: &[u8]) -> (Option<i32>, String, String) {
     run_as("4.2", args, stdin)
@@ -382,11 +418,13 @@ fn shell_completion() {
     }
     let (_, output, _) = run(&["--list-output-fields", "tcp."], &[]);
     assert!(output.lines().any(|name| name == "tcp.srcport"));
-    assert!(
-        output
-            .lines()
-            .all(|name| name.starts_with("tcp.") && oxishark_core::table::is_supported_field(name))
-    );
+    assert!(output.lines().any(|name| name == "tcp.port"));
+    assert!(output.lines().all(|name| {
+        name.starts_with("tcp.")
+            && (oxishark_core::table::is_supported_field(name)
+                || oxishark_filter::registry::lookup(name)
+                    .is_some_and(oxishark_filter::registry::FieldDef::is_header_flag))
+    }));
 }
 
 // Cargo runs these probes in CI as well. Local machines need only their own shells.
@@ -402,8 +440,24 @@ fn load_completion_scripts() {
             &["--norc", "-c"][..],
             r#"
             source <(oxishark --completions bash)
+            COMP_WORDS=(oxishark -u h); COMP_CWORD=2
+            _oxishark && [[ ${COMPREPLY[*]} == hms ]] || exit 1
+            COMP_WORDS=(oxishark summ); COMP_CWORD=1
+            _oxishark && [[ ${COMPREPLY[*]} == summary ]] || exit 1
+            COMP_WORDS=(oxishark -z plen); COMP_CWORD=2
+            _oxishark && [[ ${COMPREPLY[*]} == plen,tree ]] || exit 1
+            COMP_WORDS=(oxishark -z endpoints,eth)
+            _oxishark && [[ ${COMPREPLY[*]} == endpoints,eth ]] || exit 1
+            COMP_WORDS=(oxishark -E header =); COMP_CWORD=3
+            _oxishark && [[ ${COMPREPLY[*]} == "y n" ]] || exit 1
+            COMP_WORDS=(oxishark -E quote = s); COMP_CWORD=4
+            _oxishark && [[ ${COMPREPLY[*]} == s ]] || exit 1
+            COMP_WORDS=(oxishark -E occurrence=); COMP_CWORD=2
+            _oxishark && [[ ${COMPREPLY[*]} == "occurrence=f occurrence=l occurrence=a" ]] || exit 1
             COMP_WORDS=(oxishark -T fie); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[0]} == fields ]] || exit 1
+            COMP_WORDS=(oxishark -G fty)
+            _oxishark && [[ ${COMPREPLY[0]} == ftypes ]] || exit 1
             COMP_WORDS=(oxishark -e tcp.srcp)
             _oxishark && [[ ${COMPREPLY[0]} == tcp.srcport ]] || exit 1
             COMP_WORDS=(oxishark -Y "ip.src == 1.2.3.4 and tc")
@@ -413,13 +467,25 @@ fn load_completion_scripts() {
         (
             "zsh",
             &["-fc"][..],
-            "autoload -Uz compinit; compinit -D && source <(oxishark --completions zsh) && (( $+functions[_oxishark] ))",
+            r#"
+            autoload -Uz compinit; compinit -D && source <(oxishark --completions zsh) || exit 1
+            # Record what the function hands to the Zsh completion system.
+            compadd() { print -rl -- "$@"; }
+            words=(oxishark -z conv); CURRENT=3
+            _oxishark | grep -qx conv,eth || exit 1
+            words=(oxishark sum); CURRENT=2
+            _oxishark | grep -qx summary
+            "#,
         ),
         (
             "fish",
             &["--no-config", "-c"][..],
             r"
             oxishark --completions fish | source
+            complete -C 'oxishark summary Cargo.tom' | grep -q '^Cargo.toml'; or exit 1
+            complete -C 'oxishark summ' | grep -q '^summary'; or exit 1
+            complete -C 'oxishark -z io,stat,' | grep -q '^io,stat,0'; or exit 1
+            complete -C 'oxishark -T jsonr' | grep -q '^jsonraw'; or exit 1
             complete -C 'oxishark -e tcp.srcp' | grep -q '^tcp.srcport'
         ",
         ),
@@ -517,6 +583,49 @@ fn compressed_captures_read_like_the_uncompressed_file() {
 }
 
 #[test]
+fn line_buffered_output_arrives_before_stdin_closes() {
+    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+        .args(["-nlQ", "-r", "-", "-T", "fields", "-e", "frame.number"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let output = child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(output).lines() {
+            tx.send(line.unwrap()).unwrap();
+        }
+    });
+    input.write_all(&sample_pcap()).unwrap();
+    let lines = [1, 2].map(|_| rx.recv_timeout(Duration::from_secs(5)));
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    reader.join().unwrap();
+    assert_eq!(lines, [Ok("1".to_owned()), Ok("2".to_owned())]);
+}
+
+#[test]
+fn raw_frame_json_rejects_unknown_spans_and_full_trees() {
+    let pcap = sample_pcap();
+    for args in [
+        &["-r", "-", "-T", "jsonraw"][..],
+        &["-r", "-", "-T", "jsonraw", "-j", "ip"],
+        &["-r", "-", "-T", "jsonraw", "-j", "frame"],
+    ] {
+        let (code, out, err) = run(args, &pcap);
+        assert_eq!(code, Some(2));
+        assert_eq!(out, "");
+        assert_ne!(err, "");
+    }
+}
+
+#[test]
 fn truncated_and_corrupt_compressed_captures() {
     let args = ["-r", "-", "-T", "fields", "-e", "frame.number"];
     for name in ["edge_seed100.pcap.gz", "edge_seed100.pcap.zst"] {
@@ -557,5 +666,165 @@ fn truncated_and_corrupt_compressed_captures() {
             assert_eq!(out, all, "{name}");
             assert!(err.contains("corrupt"), "{err}");
         }
+    }
+}
+
+#[test]
+fn dump_selected_frames_with_separator() {
+    let (code, out, err) = run(
+        &[
+            "-r",
+            "-",
+            "-x",
+            "--hexdump",
+            "delimit",
+            "-S",
+            "end",
+            "-Y",
+            "frame.number == 2",
+        ],
+        &sample_pcap(),
+    );
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.starts_with("0000  aa bb cc 00 00 02"));
+    assert!(out.ends_with("|.....5....|\nend\n"));
+    assert_eq!(out.lines().count(), 4);
+}
+
+#[test]
+fn filtered_hex_time() {
+    for (mode, expected) in [
+        ("d", "1.000000"),
+        ("dd", ""),
+        ("r", "1.000000"),
+        ("e", "2.000000"),
+    ] {
+        let args = [
+            "-r-",
+            "--hexdump",
+            "time",
+            "-t",
+            mode,
+            "-Y",
+            "frame.number == 2",
+        ];
+        let (code, out, err) = run_as("4.6.10", &args, &sample_pcap());
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(out.lines().next(), Some(expected));
+        assert_eq!(run_as("4.4", &args, &sample_pcap()).0, Some(1));
+    }
+}
+
+#[test]
+fn udp_decode_as_dns() {
+    let mut capture = include_bytes!("../../../corpus/loopback/dns_loopback.pcap").to_vec();
+    // Make the first query compete with the built-in mDNS registration.
+    capture
+        .get_mut(74..78)
+        .expect("UDP ports")
+        .copy_from_slice(&[0xea, 0x60, 0x14, 0xe9]);
+    let args = ["-r-", "-c1", "-Tfields", "-edns.id", "-Ydns"];
+    let (status, out, _) = run(&args, &capture);
+    assert_eq!(status, Some(0));
+    assert_eq!(out, "");
+    let mut opts = args.to_vec();
+    opts.extend(["-d", "udp.port==60000,dns"]);
+    let (status, out, err) = run(&opts, &capture);
+    assert_eq!(status, Some(0), "{err}");
+    assert_eq!(out, "0xbeef\n");
+    for format in ["-Tjson", "-Tek"] {
+        let (status, text, err) = run(
+            &[
+                "-r-",
+                "-c1",
+                format,
+                "-edns.id",
+                "-Ydns",
+                "-dudp.port==60000,dns",
+            ],
+            &capture,
+        );
+        assert_eq!(status, Some(0), "{err}");
+        assert!(text.contains("0xbeef"));
+    }
+    opts.push("-dudp.port==54,dns");
+    assert_eq!(run(&opts, &capture).1, "0xbeef\n");
+    for rule in ["-dudp.port==59999-60000,dns", "-dudp.port==59999:2,dns"] {
+        let mut multiple = args.to_vec();
+        multiple.extend(["-dudp.port==54,dns", rule]);
+        assert_eq!(run(&multiple, &capture).1, "0xbeef\n");
+    }
+    for (arg, code) in [
+        ("-dudp.port==54:0,dns", 1),
+        ("-dudp.port==65535:2,dns", 1),
+        ("-dudp.port==55-54,dns", 1),
+        ("-dudp.port==65536,dns", 1),
+        ("-dtcp.port==53,dns", 2),
+    ] {
+        let mut invalid = args.to_vec();
+        invalid.push(arg);
+        assert_eq!(run(&invalid, &capture).0, Some(code));
+    }
+}
+
+#[test]
+fn endpoint_pairs_and_occurrences() {
+    let bytes = include_bytes!("../../../corpus/synthetic/dns_basic.pcap");
+    let args = [
+        "-r-",
+        "-c1",
+        "-Tfields",
+        "-eeth.addr",
+        "-eip.addr",
+        "-eudp.port",
+    ];
+    let (status, out, err) = run(&args, bytes);
+    assert_eq!(status, Some(0), "{err}");
+    assert_eq!(
+        out,
+        "aa:bb:cc:00:00:02,aa:bb:cc:00:00:01\t10.0.0.5,10.0.0.1\t53124,53\n"
+    );
+    let mut last = args.to_vec();
+    last.push("-Eoccurrence=l");
+    assert_eq!(run(&last, bytes).1, "aa:bb:cc:00:00:01\t10.0.0.1\t53\n");
+}
+
+#[test]
+fn offline_hosts_only_change_selected_host_fields() {
+    let pcap = sample_pcap();
+    let base = [
+        "-r",
+        "-",
+        "-c1",
+        "-Tfields",
+        "-eip.host",
+        "-eip.src_host",
+        "-eip.src",
+    ];
+    let hosts = [
+        "-H",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hosts.txt"),
+    ];
+    let args = [base.as_slice(), &hosts, &["-N", "n"]].concat();
+    let numeric = "10.0.0.1,10.0.0.2\t10.0.0.1\t10.0.0.1\n";
+    for version in ["4.0", "4.4", "4.6"] {
+        let (code, out, err) = run_as(version, &args, &pcap);
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(out, "source.test,10.0.0.2\tsource.test\t10.0.0.1\n");
+    }
+    assert_eq!(run_as("4.2", &args, &pcap).1, numeric);
+    assert_eq!(
+        run_as("4.6", &[args.as_slice(), &["-n"]].concat(), &pcap).1,
+        numeric
+    );
+    assert_eq!(
+        run_as("4.6", &[base.as_slice(), &hosts].concat(), &pcap).1,
+        numeric
+    );
+    for bad in [["-N", "N"], ["-N", "n"], ["-H", "tests/missing-hosts"]] {
+        assert_ne!(
+            run_as("4.6", &[base.as_slice(), &bad].concat(), &pcap).0,
+            Some(0)
+        );
     }
 }

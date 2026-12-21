@@ -32,6 +32,15 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
             if cmd == "--list-fields" {
                 oxishark_filter::registry::completions(|name, _, _| emit(name));
             } else {
+                for def in oxishark_filter::registry::fields()
+                    .iter()
+                    .filter(|d| d.is_header_flag())
+                {
+                    emit(def.name);
+                }
+                for &(name, _, _) in oxishark_core::table::ENDPOINTS {
+                    emit(name);
+                }
                 for name in oxishark_core::table::COLUMNS {
                     emit(name);
                 }

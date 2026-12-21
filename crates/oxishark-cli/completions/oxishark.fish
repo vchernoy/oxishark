@@ -5,11 +5,26 @@ function __oxishark_filter
         echo "$prefix$name"
     end
 end
+complete -c oxishark -n 'test (count (commandline -opc)) -eq 1' -f -a 'table summary'
+complete -c oxishark -n 'test (count (commandline -opc)) -eq 2; and contains -- (commandline -opc)[2] summary table' -F
 complete -c oxishark -s r -r -F
+complete -c oxishark -s H -r -F
+complete -c oxishark -s N -x -a n
 complete -c oxishark -s Y -x -a '(__oxishark_filter)'
 complete -c oxishark -s e -x -a '(oxishark --list-output-fields)'
-complete -c oxishark -s T -x -a 'fields json ek'
+complete -c oxishark -s g
+complete -c oxishark -s P
+complete -c oxishark -s w -r -F
+complete -c oxishark -s F -x -a 'pcapng pcap nsecpcap'
+complete -c oxishark -s x -f
+complete -c oxishark -s S -x
+complete -c oxishark -l hexdump -x -a 'frames all ascii delimit noascii time'
+complete -c oxishark -s G -x -a 'fields protocols ftypes dissector-tables decodes defaultprefs values'
+complete -c oxishark -s T -x -a 'fields json jsonraw ek'
 complete -c oxishark -s E -x -a 'header=y header=n quote=d quote=s quote=n occurrence=f occurrence=l occurrence=a bom=y bom=n separator= aggregator='
-complete -c oxishark -s z -x -a 'conv,ip conv,ipv6 conv,tcp conv,udp endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp'
+complete -c oxishark -s z -x -a 'conv,eth conv,ip conv,ipv6 conv,tcp conv,udp endpoints,eth endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp io,stat,0 io,stat,1 plen,tree ptype,tree ip_hosts,tree'
 complete -c oxishark -l completions -x -a 'bash zsh fish'
-complete -c oxishark -f -s c -s n -s q -s o -s h -s v -l help -l version -l reference -l index-offset
+complete -c oxishark -f -s c -s n -s q -s Q -s l -s o -s h -s v -l help -l version -l reference -l index-offset
+complete -c oxishark -s u -x -a 's hms'
+complete -c oxishark -s t -x -a 'e r d dd u ud udoy'
+complete -c oxishark -s d -x

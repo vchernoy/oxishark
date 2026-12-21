@@ -1,19 +1,40 @@
 _oxishark() {
     local cur=${COMP_WORDS[COMP_CWORD]} prev=${COMP_WORDS[COMP_CWORD-1]} choices prefix name
     COMPREPLY=()
+    # Bash normally splits '=' from both neighbours. Readline replaces
+    # only the value in that case. Quoted or unsplit words keep the key.
+    local key=
+    if [[ $cur == = && COMP_CWORD -ge 3 && ${COMP_WORDS[COMP_CWORD-2]} == -E ]]; then
+        key=$prev=
+        cur=
+        prev=-E
+    elif [[ $prev == = && COMP_CWORD -ge 4 && ${COMP_WORDS[COMP_CWORD-3]} == -E ]]; then
+        key=${COMP_WORDS[COMP_CWORD-2]}=
+        prev=-E
+    fi
     case $prev in
-        -r|table) compopt -o filenames; mapfile -t COMPREPLY < <(compgen -f -- "$cur"); return ;;
+        -N) choices=n ;;
+        -r|-w|-H|table|summary) compopt -o filenames; mapfile -t COMPREPLY < <(compgen -f -- "$cur"); return ;;
         -e) mapfile -t COMPREPLY < <(oxishark --list-output-fields "$cur"); return ;;
         -Y)
             prefix=${cur%"${cur##*[!a-zA-Z0-9_.]}"}
             while IFS= read -r name; do COMPREPLY+=("$prefix$name"); done < <(oxishark --list-fields "${cur#"$prefix"}")
             return ;;
-        -T) choices='fields json ek' ;;
+        -F) choices='pcapng pcap nsecpcap' ;;
+        -u) choices='s hms' ;;
+        -t) choices='e r d dd u ud udoy' ;;
+        --hexdump) choices='frames all ascii delimit noascii time' ;;
+        -G) choices='fields protocols ftypes dissector-tables decodes defaultprefs values' ;;
+        -T) choices='fields json jsonraw ek' ;;
         -E) choices='header=y header=n quote=d quote=s quote=n occurrence=f occurrence=l occurrence=a bom=y bom=n separator= aggregator=' ;;
-        -z) choices='conv,ip conv,ipv6 conv,tcp conv,udp endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp' ;;
+        -z) choices='conv,eth conv,ip conv,ipv6 conv,tcp conv,udp endpoints,eth endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp io,stat,0 io,stat,1 plen,tree ptype,tree ip_hosts,tree' ;;
         --completions) choices='bash zsh fish' ;;
-        *) choices='-r -Y -T -e -E -c -n -q -z -o -h -v --help --version --reference --index-offset --completions table' ;;
+        *) choices='-r -w -F -G -d -x -S -t -u --hexdump -Y -T -e -E -c -n -N -H -g -P -q -Q -l -z -o -h -v --help --version --reference --index-offset --completions'
+           if (( COMP_CWORD == 1 )); then choices+=' table summary'; fi ;;
     esac
-    mapfile -t COMPREPLY < <(compgen -W "$choices" -- "$cur")
+    while IFS= read -r name; do
+        [[ $name != "$key" ]] && COMPREPLY+=("${name#"$key"}")
+    done < <(compgen -W "$choices" -- "$key$cur")
+    return 0
 }
 complete -F _oxishark oxishark

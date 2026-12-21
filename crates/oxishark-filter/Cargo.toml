@@ -1,12 +1,13 @@
 [package]
 name = "oxishark-filter"
-description = "Wireshark-style display filter language for oxishark: parser, field registry and reference evaluator"
+description = "Wireshark-style display filter language for oxishark: parser, field registry, reference and optimized evaluators"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish.workspace = true
+publish = true
+readme = "../../README.md"
 keywords = ["pcap", "network", "packet", "filter"]
 categories = ["network-programming", "parser-implementations"]
 
