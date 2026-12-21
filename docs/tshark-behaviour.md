@@ -1771,6 +1771,14 @@ starting at zero. A new datagram starts a fresh line. Lines hold up to 16
 bytes in two groups of eight, with lowercase hex digits and a printable
 column (bytes 32 through 126). Every reverse line starts with a tab.
 
+In all four modes a final `,2` selects the second payload and `,2-4`
+includes the fourth. Empty packets and other streams consume no chunk
+numbers. Skipping the first three-byte payload leaves the next forward
+hex offset at 3. A range beyond the last chunk still prints the peers.
+Zero and reversed bounds fail with exit code 1. The observed chunk
+numbers use unsigned 32-bit wraparound: `+1`, `4294967297` and
+`-4294967295` all select the first payload. Stream IDs start at zero.
+
 With `-z follow,udp,yaml,0` the same versions emit `peers:` then
 `packets:` without a separator bar. IPv6 addresses have no brackets.
 A missing stream has two blank hosts and zero ports. A packet keeps

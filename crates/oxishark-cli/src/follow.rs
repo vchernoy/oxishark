@@ -19,6 +19,7 @@ enum Mode {
 pub(crate) struct Spec {
     mode: Mode,
     number: u32,
+    chunks: (u32, u32),
 }
 
 fn node((addr, port): Endpoint) -> String {
@@ -30,9 +31,14 @@ fn node((addr, port): Endpoint) -> String {
     }
 }
 
+// The five reference binaries interpret signed chunk bounds modulo 2^32.
+fn chunk_number(text: &str) -> Option<u32> {
+    let n = text.parse::<i64>().ok()?;
+    u32::try_from(n.rem_euclid(1_i64 << 32)).ok()
+}
+
 impl Spec {
-    pub(crate) fn parse(rest: &str) -> Option<Self> {
-        let (mode, stream) = rest.split_once(',')?;
+    pub(crate) fn parse(mode: &str, stream: &str) -> Option<Self> {
         if !stream.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
@@ -45,7 +51,21 @@ impl Spec {
                 _ => return None,
             },
             number: stream.parse().ok()?,
+            chunks: (1, u32::MAX),
         })
+    }
+
+    pub(crate) fn with_chunks(mut self, text: &str) -> Option<Self> {
+        // A leading minus is a sign, the next one separates the bounds.
+        let separator = text.char_indices().skip(1).find(|&(_, c)| c == '-');
+        self.chunks = if let Some((at, _)) = separator {
+            let (first, rest) = text.split_at(at);
+            (chunk_number(first)?, chunk_number(rest.strip_prefix('-')?)?)
+        } else {
+            let n = chunk_number(text)?;
+            (n, n)
+        };
+        (self.chunks.0 > 0 && self.chunks.0 <= self.chunks.1).then_some(self)
     }
 
     fn header(self, out: &mut impl Write, pair: Option<(Endpoint, Endpoint)>) -> io::Result<()> {
@@ -175,6 +195,7 @@ struct Streams {
     chosen: Option<(Endpoint, Endpoint)>,
     first: Option<Endpoint>,
     offsets: [u64; 2],
+    chunks: u32,
 }
 
 impl Streams {
@@ -238,13 +259,16 @@ pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> Ex
                 Ok(())
             };
             match sink(start.and_then(|()| {
-                spec.packet(
-                    &mut out,
-                    streams.first != Some(src),
-                    bytes,
-                    &mut streams.offsets,
-                    &fr,
-                )
+                let reverse = streams.first != Some(src);
+                streams.chunks = streams.chunks.saturating_add(1);
+                if !(spec.chunks.0..=spec.chunks.1).contains(&streams.chunks) {
+                    // Hidden payloads still advance their direction's hex offset.
+                    let [forward, reply] = &mut streams.offsets;
+                    let offset = if reverse { reply } else { forward };
+                    *offset += bytes.len() as u64;
+                    return Ok(());
+                }
+                spec.packet(&mut out, reverse, bytes, &mut streams.offsets, &fr)
             })) {
                 Sink::Ok => {}
                 Sink::Closed => return ExitCode::SUCCESS,
