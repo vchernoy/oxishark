@@ -445,9 +445,6 @@ fn shell_completion() {
 #[cfg(unix)]
 #[test]
 fn load_completion_scripts() {
-    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_oxishark"))
-        .parent()
-        .unwrap();
     for (shell, flags, probe) in [
         (
             "bash",
@@ -472,6 +469,10 @@ fn load_completion_scripts() {
             _oxishark && [[ ${COMPREPLY[*]} == summary ]] || exit 1
             COMP_WORDS=(oxishark -z plen); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[*]} == plen,tree ]] || exit 1
+            COMP_WORDS=(oxishark -z io,p)
+            _oxishark && [[ ${COMPREPLY[*]} == io,phs ]] || exit 1
+            COMP_WORDS=(oxishark -z follow,udp,)
+            _oxishark && [[ ${COMPREPLY[*]} == "follow,udp,raw,0 follow,udp,ascii,0 follow,udp,hex,0 follow,udp,yaml,0" ]] || exit 1
             COMP_WORDS=(oxishark -z endpoints,eth)
             _oxishark && [[ ${COMPREPLY[*]} == endpoints,eth ]] || exit 1
             COMP_WORDS=(oxishark -E header =); COMP_CWORD=3
@@ -501,6 +502,8 @@ fn load_completion_scripts() {
             compadd() { print -rl -- "$@"; }
             words=(oxishark -z conv); CURRENT=3
             _oxishark | grep -qx conv,eth || exit 1
+            _oxishark | grep -qx io,phs || exit 1
+            _oxishark | grep -qx follow,udp,hex,0 || exit 1
             compadd() { print -rl -- "$names[@]"; }
             words=(oxishark -e fram); CURRENT=3; PREFIX=$words[3]
             _oxishark | grep -qx frame || exit 1
@@ -521,6 +524,8 @@ fn load_completion_scripts() {
             oxishark --completions fish | source
             complete -C 'oxishark summary Cargo.tom' | grep -q '^Cargo.toml'; or exit 1
             complete -C 'oxishark summ' | grep -q '^summary'; or exit 1
+            complete -C 'oxishark -z io,p' | grep -qx io,phs; or exit 1
+            complete -C 'oxishark -z follow,udp,y' | grep -qx follow,udp,yaml,0; or exit 1
             complete -C 'oxishark -z io,stat,' | grep -q '^io,stat,0'; or exit 1
             complete -C 'oxishark -d udp.port==53:2,n' | grep -qx 'udp.port==53:2,ntp'; or exit 1
             complete -C 'oxishark -G fields,frame.nu' | grep -q '^fields,frame.number'; or exit 1
@@ -530,19 +535,27 @@ fn load_completion_scripts() {
         ",
         ),
     ] {
-        let status = Command::new(shell)
-            .env("OXISHARK_COMPAT", "4.6")
-            .env(
-                "PATH",
-                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
-            )
-            .args(flags)
-            .arg(probe)
-            .status();
-        match status {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            other => assert!(other.unwrap().success(), "{shell}"),
-        }
+        check_shell(shell, flags, probe);
+    }
+}
+
+#[cfg(unix)]
+fn check_shell(shell: &str, flags: &[&str], probe: &str) {
+    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_oxishark"))
+        .parent()
+        .unwrap();
+    let status = Command::new(shell)
+        .env("OXISHARK_COMPAT", "4.6")
+        .env(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+        )
+        .args(flags)
+        .arg(probe)
+        .status();
+    match status {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        other => assert!(other.unwrap().success(), "{shell}"),
     }
 }
 

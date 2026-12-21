@@ -314,7 +314,9 @@ With the compact glossary, `-G fields,frame.nu` completes to
 `fields,frame.number`.
 
 Press Tab after `-r`, `summary` or `table` for files, after `-T` for formats
-or after `-z` for statistics such as `plen,tree` and `io,stat,1`. Inside a quoted
+or after `-z` for statistics such as `io,phs`, `plen,tree` and `io,stat,1`.
+Type `-z follow,udp,` and press Tab to choose a format. The suggested stream
+number is 0. Replace it with the stream you want to follow. Inside a quoted
 `-Y` filter, completion uses the browser vocabulary (`--list-fields [prefix]`).
 For `-e`, it uses output columns (`--list-output-fields [prefix]`).
 Protocol selectors `frame`, `null`, `ppp` and `sll` print labels.
