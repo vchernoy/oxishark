@@ -25,6 +25,7 @@
 *|ipv6|IPv6
 *|llmnr|LLMNR
 *|mdns|mDNS
+*|mpls|MPLS
 *|ntp|NTP
 *|null|Null
 *|null.loop|Null

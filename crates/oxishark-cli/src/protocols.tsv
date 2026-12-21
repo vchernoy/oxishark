@@ -15,6 +15,7 @@ Internet Protocol Version 4	IPv4	ip	T	T	T
 Internet Protocol Version 6	IPv6	ipv6	T	T	T
 Link-local Multicast Name Resolution	LLMNR	llmnr	T	T	T
 Multicast Domain Name System	mDNS	mdns	T	T	T
+MultiProtocol Label Switching Header	MPLS	mpls	T	T	T
 Network Time Protocol	NTP	ntp	T	T	T
 Null/Loopback	Null	null	T	T	T
 Open Shortest Path First	OSPF	ospf	T	T	T

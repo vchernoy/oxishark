@@ -1424,7 +1424,25 @@ fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields)
         0x0800 => ipv4(rest, rem, false, f),
         0x86dd => ipv6(rest, rem, false, f),
         0x0806 => arp(rest, rem, f),
+        0x8847 | 0x8848 => mpls(rest, f),
         _ => f.unclaimed(rest.len(), rem),
+    }
+}
+
+// RFC 3032 section 2.1. Bound the number of repeated fields even
+// on a long malformed stack with no bottom bit.
+fn mpls(data: &[u8], f: &mut Fields) {
+    f.proto("mpls");
+    for entry in data.chunks_exact(4).take(64) {
+        let Some(word) = be32(entry, 0) else { break };
+        let bottom = (word >> 8) & 1;
+        f.set("mpls.label", word >> 12);
+        f.set("mpls.exp", (word >> 9) & 7);
+        f.set("mpls.bottom", bottom);
+        f.set("mpls.ttl", word & 255);
+        if bottom != 0 {
+            break;
+        }
     }
 }
 
@@ -3458,5 +3476,19 @@ mod quoted_udp_payload_tests {
         assert_eq!(udp_payload_needed(Compat::V42, 12, 0x20, (true, 0)), 4);
         assert_eq!(udp_payload_needed(Compat::V44, 13, 0x40, (true, 0)), 10);
         assert_eq!(udp_payload_needed(Compat::V44, 13, 0x40, (true, 8)), 4);
+    }
+}
+
+#[cfg(test)]
+mod mpls_tests {
+    use super::{Fields, mpls};
+
+    #[test]
+    fn unterminated_stack_has_bounded_field_count() {
+        let mut fields = Fields::default();
+        let data = [0, 1, 0, 64].repeat(1000);
+        mpls(&data, &mut fields);
+        assert_eq!(fields.get_all("mpls.label").count(), 64);
+        assert_eq!(fields.get_all("mpls.ttl").count(), 64);
     }
 }

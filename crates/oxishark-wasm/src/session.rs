@@ -1400,6 +1400,37 @@ mod tests {
     }
 
     #[test]
+    fn mpls_stack_survives_indexing() {
+        let mut data = capture();
+        let stack = [0x03, 0x03, 0x9c, 0x40, 0xff, 0xff, 0xf1, 0x03];
+        for size in [0u32, 3, 4, 7, 8] {
+            data.extend([0; 8]);
+            data.extend((14 + size).to_le_bytes());
+            data.extend(22u32.to_le_bytes());
+            data.extend([0; 12]);
+            data.extend([0x88, 0x47]);
+            data.extend(stack.iter().take(size as usize));
+        }
+        let mut session = Session::from_bytes(&data).unwrap();
+        for indexed in [true, false] {
+            session.use_summary = indexed;
+            for (expr, expected) in [
+                ("mpls", vec![4, 5, 6]),
+                ("mpls.label == 12345 && mpls.exp == 6", vec![4, 5, 6]),
+                ("mpls.bottom == 1 && mpls.ttl == 3", vec![6]),
+                ("mpls.label == 1048575", vec![6]),
+            ] {
+                assert_eq!(session.apply_filter(expr), r#"{"ok":true}"#);
+                assert_eq!(
+                    session.scan_range(0, 7),
+                    expected,
+                    "{expr}, summary={indexed}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn dccp_common_header_survives_indexing() {
         let header = [0x11, 0xd7, 0x26, 0x94, 3, 0xab, 1, 0x23, 4, 0, 0, 0];
         let mut session = header_cuts(33, 12, &header, [3, 4, 6, 8, 12]);

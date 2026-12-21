@@ -137,6 +137,11 @@
 *|F|Destination Host|ipv6.dst_host|FT_STRING|ipv6||0x0|Destination IPv6 Host
 *|F|Source or Destination Address|ipv6.addr|FT_IPv6|ipv6||0x0|
 *|F|Source or Destination Host|ipv6.host|FT_STRING|ipv6||0x0|
+*|P|MultiProtocol Label Switching Header|mpls
+*|F|MPLS Label|mpls.label|FT_UINT32|mpls|BASE_DEC_HEX|0xfffff000|
+*|F|MPLS Experimental Bits|mpls.exp|FT_UINT32|mpls|BASE_DEC|0xe00|
+*|F|MPLS Bottom Of Label Stack|mpls.bottom|FT_UINT32|mpls|BASE_DEC|0x100|
+*|F|MPLS TTL|mpls.ttl|FT_UINT32|mpls|BASE_DEC|0xff|
 *|P|Network Time Protocol|ntp
 *|F|Flags|ntp.flags|FT_UINT8|ntp|BASE_HEX|0x0|Flags (Leap/Version/Mode)
 *|F|Leap Indicator|ntp.flags.li|FT_UINT8|ntp|BASE_DEC|0xc0|Warning of an impending leap second to be inserted or deleted in the last minute of the current month
