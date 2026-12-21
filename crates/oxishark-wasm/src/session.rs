@@ -19,6 +19,7 @@ use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
 
 mod legend;
+mod stats_run;
 
 /// Segment size of the frame arena; a larger frame gets a segment of its own.
 const SEGMENT: usize = if cfg!(test) { 200 } else { 1024 * 1024 };
@@ -260,6 +261,8 @@ pub struct Session {
     use_summary: bool,
     /// A scan in progress in spooled mode: see [`Session::scan_begin`].
     stage: Stage,
+    /// A statistics pass in progress (see [`stats_run`]).
+    stats: Option<Box<stats_run::StatRun>>,
 }
 
 /// The state of a staged scan.
@@ -292,6 +295,7 @@ impl Session {
             probe: FieldPlan::default(),
             use_summary: true,
             stage: Stage::default(),
+            stats: None,
         }
     }
 

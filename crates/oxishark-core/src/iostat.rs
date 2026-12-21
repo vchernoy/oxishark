@@ -13,7 +13,9 @@
 use crate::capture::Frame;
 use crate::dissect::{Compat, Fields};
 mod aggregate;
+mod data;
 use aggregate::Aggregate;
+pub use data::{IoData, IoRow};
 
 /// Display filter for a column, without the supported aggregate prefix.
 #[must_use]
@@ -572,22 +574,16 @@ impl Layout {
         (dur, iv)
     }
 
-    /// `| 0.0 <> 0.5 |` for interval `i`.
-    fn label_cell(&self, i: u64) -> String {
+    /// The two times of the label of interval `i` (`0.0` and `0.5`; the last of an interval
+    /// table with whole seconds is `Dur`).
+    fn label_pair(&self, i: u64) -> (String, String) {
         let p = self.p;
         let scale = |us: u64| fmt_scaled(us / 10u64.pow(6 - p), p);
         if self.whole {
-            let first = fmt_scaled(0, p);
-            let second = fmt_scaled(round_scaled(self.dur_us, p, false), p);
-            return if self.modern {
-                format!(
-                    "| {first:>w$} <> {second:<w2$}|",
-                    w = self.w1,
-                    w2 = self.w1 + 1
-                )
-            } else {
-                format!("| {first:>w$} <> {second} |", w = self.w1)
-            };
+            return (
+                fmt_scaled(0, p),
+                fmt_scaled(round_scaled(self.dur_us, p, false), p),
+            );
         }
         let first = scale(i * self.iv_us);
         let last = i + 1 == self.nint;
@@ -598,10 +594,28 @@ impl Layout {
         } else {
             scale((i + 1) * self.iv_us)
         };
+        (first, second)
+    }
+
+    /// `| 0.0 <> 0.5 |` for interval `i`.
+    fn label_cell(&self, i: u64) -> String {
+        let p = self.p;
+        let (first, second) = self.label_pair(i);
+        if self.whole {
+            return if self.modern {
+                format!(
+                    "| {first:>w$} <> {second:<w2$}|",
+                    w = self.w1,
+                    w2 = self.w1 + 1
+                )
+            } else {
+                format!("| {first:>w$} <> {second} |", w = self.w1)
+            };
+        }
         let w1 = self.w1;
         if self.modern || p == 0 && self.d_trunc == 1 && self.d_round == 1 {
             format!("|{first:>side$} <> {second:<side$}|", side = w1 + 1)
-        } else if last && p == 0 {
+        } else if i + 1 == self.nint && p == 0 {
             format!("| {first:>w1$} <> {second:<w2$}|", w2 = self.d_round + 1)
         } else {
             format!("| {first:>w1$} <> {second:>w1$} |")

@@ -3,9 +3,9 @@
 A network traffic analyzer in Rust, every field of which is checked against tshark.
 *A packet analyzer in safe Rust whose every dissected field is checked against tshark's output.*
 
-**Status: stage 0, DNS and HTTP.** Reads `pcap` and `pcapng`, dissects raw IP, Linux cooked (SLL and SLL2), BSD null and loopback, PPP, radiotap with basic 802.11 headers and unprotected SNAP data, Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
+**Status: stage 0, DNS and HTTP.** Reads `pcap` and `pcapng`, plain or gzip/zstd compressed (recognised by content, streamed), dissects raw IP, Linux cooked (SLL and SLL2), BSD null and loopback, PPP, radiotap with basic 802.11 headers and unprotected SNAP data, Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
 (with extension headers), ICMP, ICMPv6, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options, stream numbers, relative seq/ack and tshark's sequence analysis: `tcp.stream`, `tcp.analysis.*`), UDP, DNS
-(UDP/TCP: header, questions, A addresses), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`; within a single segment). No `unsafe` and no external dependencies. Not supported yet: stream reassembly,
+(UDP/TCP: header, questions, A addresses), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`; within a single segment). No `unsafe`; the only external dependencies are the pure-Rust gzip and zstd decoders of the CLI. Not supported yet: stream reassembly,
 802.11 aggregation and encrypted payloads. Supported link types are 0, 1, 9, 12, 14, 101, 108, 113, 127, 228, 229 and 276.
 
 ## The idea
@@ -28,7 +28,14 @@ and [SHA-256 checksums](https://vchernoy.xyz/oxishark/pkg/SHA256SUMS).
 
 ## Install the CLI
 
-With stable Rust and Cargo installed, build from source (no crates.io release yet).
+With stable Rust and Cargo installed, install the released CLI from crates.io:
+
+```bash
+cargo install oxishark
+oxishark --help
+```
+
+Or build from source:
 
 ```bash
 git clone https://github.com/vchernoy/oxishark.git
@@ -80,6 +87,11 @@ Repeated VLAN tags produce duplicate keys by default. Use `--no-duplicate-keys`
 to preserve all tags as arrays in parsers that keep only the last key.
 A layer filter does not redact the payload.
 
+For IPv4 or IPv6 Authentication Header metadata (RFC 4302), use
+`oxishark -r file.pcap -Y ah -T fields -e ah.next_header -e ah.length -e ah.spi -e ah.sequence`.
+The length is the encoded byte value (32-bit words minus two). Parsing stops
+at AH. OxiShark does not verify authentication or decode its payload.
+
 ### Inspect the reference profile
 
 Use `-G values` for the reference value names of supported output fields,
@@ -90,10 +102,13 @@ Use `-G fields` and `-G protocols` for output field metadata and parent
 protocols. See [registry coverage by release and protocol](docs/tshark-behaviour.md#field-and-protocol-reports-54)
 for supported and missing names. Use `-G ftypes` for the TShark type glossary.
 `-G defaultprefs` lists the defaults for the three supported TCP switches.
-For those switches, only case-insensitive `TRUE` enables the option. Leading
+Use `-G currentprefs` to inspect their settings. The 4.6 profile applies
+command-line overrides such as `-G currentprefs -o tcp.analyze_sequence_numbers:FALSE`.
+Earlier profiles require `-G` first and ignore subsequent overrides. Local
+configuration files are not read. For those switches, only case-insensitive `TRUE` enables the option. Leading
 spaces and tabs are skipped. Other values, including `TRUE `, disable it.
 `-G dissector-tables` and `-G decodes` show eight selected reference tables
-and 25 or 26 bindings, depending on the profile. The Decode As column describes
+and 26 or 27 bindings, depending on the profile. The Decode As column describes
 TShark. For `-T fields`, `-T json` and `-T ek` with selected fields, OxiShark
 accepts DNS overrides on either UDP
 endpoint. Use a decimal port, an inclusive range (`60000-61000`) or a

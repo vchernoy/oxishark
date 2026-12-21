@@ -97,11 +97,32 @@
     <span id="legend" role="group" aria-label="Row colors; tap one to filter by it"></span>
   </div>
 </header>
+<nav id="tabs" role="tablist" aria-label="Views">
+  <button role="tab" id="tab-packets" data-tab="packets" aria-selected="true" aria-controls="grid">Packets</button>
+  <button role="tab" id="tab-conversations" data-tab="conversations" aria-selected="false" aria-controls="stats" tabindex="-1" disabled>Conversations</button>
+  <button role="tab" id="tab-endpoints" data-tab="endpoints" aria-selected="false" aria-controls="stats" tabindex="-1" disabled>Endpoints</button>
+  <button role="tab" id="tab-io" data-tab="io" aria-selected="false" aria-controls="stats" tabindex="-1" disabled>I/O</button>
+</nav>
 <main>
   <div id="grid">
     <div id="head"><div id="headrow"></div></div>
     <div id="viewport" aria-label="Packets. Press Enter for details." tabindex="0"><div id="spacer"><div id="rows"></div></div></div>
   </div>
+  <section id="stats" role="tabpanel" aria-label="Statistics" hidden>
+    <div class="bar">
+      <label id="stats-type-label">Type <select id="stats-type"></select></label>
+      <label id="stats-interval-label">Interval <select id="stats-interval"></select></label>
+      <fieldset id="stats-metric-label" class="metric"><legend>Chart shows</legend>
+        <label><input type="radio" name="stats-metric" value="frames" checked> packets</label>
+        <label><input type="radio" name="stats-metric" value="bytes"> bytes</label>
+      </fieldset>
+      <progress id="stats-progress" max="1" value="0" hidden></progress>
+      <button id="stats-cancel" hidden>Cancel</button>
+      <span id="stats-note" role="status"></span>
+    </div>
+    <p class="hint">Counts the frames that pass the display filter above, like <code>-z conv,tcp,&lt;filter&gt;</code> in the CLI. Click a row to show its packets.</p>
+    <div id="stats-body"></div>
+  </section>
   <aside id="details" aria-labelledby="details-title" hidden>
     <button id="hide-details">Close details</button>
     <strong id="details-title" aria-live="polite"></strong>
