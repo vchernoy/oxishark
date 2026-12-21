@@ -28,7 +28,14 @@ and [SHA-256 checksums](https://vchernoy.xyz/oxishark/pkg/SHA256SUMS).
 
 ## Install the CLI
 
-With stable Rust and Cargo installed, build from source (no crates.io release yet).
+With stable Rust and Cargo installed, install the released CLI from crates.io:
+
+```bash
+cargo install oxishark
+oxishark --help
+```
+
+Or build from source:
 
 ```bash
 git clone https://github.com/vchernoy/oxishark.git
