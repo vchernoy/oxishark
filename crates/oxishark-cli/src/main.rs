@@ -322,6 +322,7 @@ struct Dissection<'f> {
     lazy: Option<filter::Lazy<'f>>,
     use_flows: bool,
     taps: bool,
+    ssdp: Option<oxishark_core::hierarchy::SsdpConversations>,
     metadata: bool,
 }
 
@@ -336,7 +337,13 @@ impl<'f> Dissection<'f> {
         let format = o.format.as_deref();
         let output_flows = needs_flows(o) || (format.is_some() && format != Some("fields"));
         // Interface IDs live in record metadata, outside packet dissection.
-        let taps = !tables.is_empty();
+        // An explicit SSDP binding affects bare protocol filters on later
+        // datagrams too. Observe the stream before filtering any packets.
+        let track_ssdp = tables.iter().any(|(stat, _)| matches!(stat, Stat::Phs(_)))
+            || o.udp_ports
+                .as_ref()
+                .is_some_and(oxishark_core::dissect::UdpPorts::has_ssdp);
+        let taps = !tables.is_empty() || track_ssdp;
         let metadata = filter.is_some_and(uses_interface)
             || tables
                 .iter()
@@ -348,7 +355,7 @@ impl<'f> Dissection<'f> {
         } else {
             filter.is_some() || needs_flows(o)
         };
-        let plan = if tables.iter().any(|(stat, _)| matches!(stat, Stat::Phs(_))) {
+        let plan = if track_ssdp {
             oxishark_core::dissect::FieldPlan::default()
         } else {
             field_plan(format, use_flows, selectors)
@@ -367,6 +374,7 @@ impl<'f> Dissection<'f> {
             lazy,
             use_flows,
             taps,
+            ssdp: track_ssdp.then(oxishark_core::hierarchy::SsdpConversations::default),
             metadata,
         }
     }
@@ -652,12 +660,8 @@ fn stream(
         .any(|(_, spec)| spec.name == args::COMMENT);
     let split_lines = comments && reports::family(compat) != "4.0";
     let mut history = json::History::default();
-    let dissection = Dissection::new(o, display_filter, &tables, capture.is_some(), &selectors);
+    let mut dissection = Dissection::new(o, display_filter, &tables, capture.is_some(), &selectors);
     let track_udp = o.udp_fragments();
-    let mut ssdp = tables
-        .iter()
-        .any(|(stat, _)| matches!(stat, Stat::Phs(_)))
-        .then(oxishark_core::hierarchy::SsdpConversations::default);
     let mut fragments = oxishark_core::stats::UdpFragments::default();
     let limit = o.count.map_or(u64::MAX, u64::from);
     let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
@@ -684,7 +688,8 @@ fn stream(
                     eprintln!("oxishark: too many pending IPv4 UDP datagrams");
                     return ExitCode::from(2);
                 }
-                if ssdp
+                if dissection
+                    .ssdp
                     .as_mut()
                     .is_some_and(|s| !s.observe(&mut dissected, limits.max_flows))
                 {

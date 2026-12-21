@@ -1180,6 +1180,13 @@ strings. The flags comparison covers all three IPv4 flags and eight TCP flags.
 
 ### UDP Decode As (#48)
 
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, use `-d udp.port==42000,ssdp`
+on the datagrams in `tools/oracle/ssdp.py`. An M-SEARCH request matches
+`-Y ssdp` and exposes `http.request.method` and `http.host` but does
+not match `-Y http`. Twenty zero bytes in the same direction match
+`ssdp` after that request and fail to match before it. The test also
+compares explicit ranges and later data overrides on one port.
+
 With `-d udp.port==60000,dns`, TShark selects ordinary DNS for both directions
 before consulting the static port bindings. For example, a query from 5353
 to 60000 now matches `-Y dns` and stops matching `-Y mdns`. The UDP fields

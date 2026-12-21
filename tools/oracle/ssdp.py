@@ -92,6 +92,55 @@ def conversations():
     print(f"SSDP conversations: {number + 2} exact tables and flow limit")
 
 
+def decode_as():
+    env = tshark_table.our_env()
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    message = b"M-SEARCH * HTTP/1.1\r\nHost: a\r\n\r\n"
+    for v6 in (False, True):
+        for src, dst in ((61000, 42000), (42001, 61001), (42002, 61002), (61003, 42003)):
+            for payload in (bytes(20), message, bytes(20), b"HTTP/1.1 200 OK\r\n\r\n", b""):
+                data.extend(packet(v6, src, dst, payload))
+    count = 0
+    for rules in (
+        ["42000,ssdp"],
+        ["42000-42002,ssdp"],
+        ["42000:4,ssdp", "42001,data"],
+        ["42000,data", "42000,ssdp"],
+    ):
+        args = ["-n", "-r", "-"]
+        for rule in rules:
+            args.extend(["-d", "udp.port==" + rule])
+        for mode, expr in (
+            ("fields", ""),
+            ("fields", "ssdp"),
+            ("fields", "http"),
+            ("fields", "http.request.method"),
+            ("json", "ssdp"),
+            ("ek", "http.host"),
+        ):
+            cmd = [
+                *args,
+                "-T",
+                mode,
+                "-eframe.number",
+                "-eudp.srcport",
+                "-ehttp.request.method",
+                "-ehttp.host",
+                "-ehttp.response.code",
+            ]
+            if expr:
+                cmd.extend(["-Y", expr])
+            expected = subprocess.check_output(["tshark", *cmd], input=data)
+            actual = subprocess.check_output([CLI, *cmd], input=data, env=env)
+            if expected != actual:
+                raise SystemExit(
+                    f"SSDP Decode As differs for {rules} {mode} {expr} on {env['OXISHARK_COMPAT']}"
+                )
+            count += 1
+    print(f"SSDP Decode As: {count} exact outputs")
+
+
 if __name__ == "__main__":
     check()
     conversations()
+    decode_as()
