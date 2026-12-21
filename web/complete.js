@@ -124,7 +124,7 @@ export function setupCompletion(input, list, marker) {
   });
   input.addEventListener("click", close);
   input.addEventListener("keydown", e => {
-    if (e.isComposing) return;
+    if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (list.hidden) suggest();

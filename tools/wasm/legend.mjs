@@ -91,6 +91,7 @@ export async function checkContrast(page, tag) {
   try {
     for (const colorScheme of ["light", "dark"]) {
       await page.emulateMedia({ colorScheme });
+      await page.waitForFunction(want => getComputedStyle(document.documentElement).colorScheme === want, colorScheme);
       const items = await page.evaluate(() => {
         const lum = (rgb) => rgb.match(/[\d.]+/g).slice(0, 3).reduce((sum, n, i) => {
           const v = Number(n) / 255;

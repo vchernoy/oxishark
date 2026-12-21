@@ -43,6 +43,20 @@ try {
             }
             await page.locator('#dump [data-offset="6"]').first().click();
             assert.equal(await page.textContent("#fields .mapped button"), "eth.src");
+            const field = page.locator("#fields div").filter({ has: page.getByRole("button", { name: "dns.qry.name", exact: true }) }).first();
+            const name = await field.locator("code").textContent();
+            await field.locator("code").click({ button: "right" });
+            assert.equal(await page.textContent("#field-expression"), 'dns.qry.name == "' + name + '"');
+            await page.click("#field-copy");
+            assert.equal(await page.evaluate(() => window.copied), name);
+            await page.keyboard.press("Escape");
+            await page.waitForSelector("#field-actions", { state: "hidden" });
+            assert.equal(await page.inputValue("#filter"), filter);
+            await field.locator(".field-more").press("Enter");
+            await page.click("#field-cancel");
+            await field.locator("button").first().click();
+            assert.equal(await page.inputValue("#filter"), filter);
+            await page.click("#field-cancel");
             const hex = layers.frame_raw[0].match(/../g);
             await page.click('[data-copy="hex"]');
             assert.equal(await page.evaluate(() => window.copied), hex.join(" "));
@@ -51,6 +65,10 @@ try {
               Buffer.from(hex.join(""), "hex").toString("latin1").replace(/[^ -~]/g, "."));
             await page.click('[data-copy="both"]');
             assert.equal(await page.evaluate(() => window.copied), expected);
+            await field.locator(".field-more").press("Enter");
+            await page.click("#field-apply");
+            assert.equal(await page.inputValue("#filter"), 'dns.qry.name == "' + name + '"');
+            await page.waitForSelector("#details", { state: "hidden" });
           }
           await page.locator("#viewport").press("Escape");
         }
@@ -103,6 +121,11 @@ try {
       assert.ok(await page.isVisible("#dump"));
       assert.ok(await page.isHidden("#fields"));
       assert.equal(await page.locator("#dump .marked").first().getAttribute("data-offset"), "30");
+      await page.click("#field-pane > summary");
+      await page.getByRole("button", { name: "Actions for ip.src", exact: true }).first().press("Enter");
+      await page.click("#field-column");
+      await page.waitForFunction(() => document.querySelector("#preset").value === "custom"
+        && document.querySelector("#headrow").textContent.includes("ip.src"));
     } finally { await browser.close(); }
   }
 } finally { server.close(); }

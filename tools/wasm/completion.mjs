@@ -3,9 +3,17 @@ import assert from "node:assert/strict";
 export async function checkCompletion(page, tsv, matches) {
   const box = page.locator("#filter");
   const options = () => page.locator("#choices").getByRole("option").allTextContents();
+  await page.press("#viewport", "f");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "filter");
+  await page.keyboard.type("f");
+  assert.equal(await box.inputValue(), "f");
   await box.fill("tc");
   assert.equal((await options())[0], "tcp");
   assert.ok((await options()).includes("tcp.port"));
+  await box.press("Shift+ArrowLeft");
+  assert.equal(await box.evaluate(e => e.selectionEnd - e.selectionStart), 1);
+  await box.fill("");
+  await box.fill("tc");
   await box.press("ArrowDown");
   await box.press("Tab");
   assert.equal(await box.inputValue(), "tcp.port ");
@@ -40,6 +48,18 @@ export async function checkCompletion(page, tsv, matches) {
   assert.ok(await panel.isHidden());
   await toggle.press("Enter");
   assert.ok(await panel.isVisible());
+  assert.match(await panel.textContent(), /Keyboard/);
+  await box.fill("tc");
+  await box.press("Escape");
+  assert.ok(await panel.isVisible());
+  await box.press("Escape");
+  assert.ok(await panel.isHidden());
+  await toggle.click();
+  await box.fill("tcp");
+  await box.press("Escape");
+  await box.evaluate(e => { e.value = "frame.number == 1"; });
+  await box.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#range").textContent === "rows 1-1 of 1");
   const examples = await panel.locator("button").all();
   assert.equal(examples.length, 8);
   for (const example of examples) {
