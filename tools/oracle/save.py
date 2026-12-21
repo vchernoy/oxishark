@@ -40,6 +40,38 @@ def comments(data):
     return rows
 
 
+def modified_pcap(env):
+    classic = (ROOT / "docs/samples/dns_basic.pcap").read_bytes()
+    ng = (ROOT / "docs/samples/dns_basic.pcapng").read_bytes()
+    nanos = bytearray(classic)
+    nanos[:4] = bytes.fromhex("4d3cb2a1")
+    struct.pack_into("<I", nanos, 28, 123456789)
+    read = ["-Tfields", "-eframe.time_epoch", "-eframe.len", "-eeth.src", "-eudp.port"]
+    with tempfile.TemporaryDirectory() as tmp:
+        # The reader distinguishes modified pcap variants by seeking in the file.
+        path = Path(tmp) / "out.pcap"
+        for data in (classic, ng, nanos):
+            for flags in ([], ["-Yipv6"], ["-Y", "frame.number > 9"]):
+                args = ["-nr-", *flags, "-Fmodpcap", "-w-"]
+                want, got = [
+                    subprocess.check_output([exe, *args], input=data, env=env)
+                    for exe in ("tshark", CLI)
+                ]
+                if want != got:
+                    raise SystemExit(f"modified pcap differs: {flags}, {data[:4]!r}")
+                if len(got) > 24:
+                    path.write_bytes(got)
+                    rows = subprocess.check_output(["tshark", "-nr", path, *read], env=env)
+                    base = subprocess.check_output(
+                        [CLI, "-nr-", *flags, "-Fpcap", "-w-"], input=data, env=env
+                    )
+                    expected = subprocess.check_output(
+                        ["tshark", "-nr-", *read], input=base, env=env
+                    )
+                    if rows != expected:
+                        raise SystemExit(f"modified pcap readback: {rows!r} != {expected!r}")
+
+
 def snoop_round_trip(env):
     source = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
     # Nanosecond input, four padding widths and a record with no bytes.
@@ -525,6 +557,7 @@ def check():
     env = tshark_table.our_env()
     compressed_output(env)
     names(env)
+    modified_pcap(env)
     snoop_round_trip(env)
     multi_section(env)
     copy_comments(env)
