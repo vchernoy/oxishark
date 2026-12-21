@@ -943,9 +943,9 @@ fn main() -> ExitCode {
             let mut it = rest.iter();
             while let Some(a) = it.next() {
                 let ok = a == "-o"
-                    && it
-                        .next()
-                        .is_some_and(|v| args::apply_pref(&mut prefs, v).is_ok());
+                    && it.next().is_some_and(|v| {
+                        args::apply_pref(&mut prefs, v).is_ok_and(|ip| ip != Some(true))
+                    });
                 if !ok {
                     eprintln!("{USAGE}");
                     return ExitCode::from(2);

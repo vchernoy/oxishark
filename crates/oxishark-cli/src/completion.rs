@@ -6,6 +6,17 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
     let (cmd, rest) = args.split_first()?;
     let mut out = io::stdout().lock();
     match cmd.as_str() {
+        "--complete-pref" => {
+            let prefix = rest.first().map_or("", String::as_str);
+            for (name, _) in crate::args::preferences(oxishark_core::Prefs::default(), true) {
+                for value in ["TRUE", "FALSE"] {
+                    let candidate = format!("{name}:{value}");
+                    if candidate.starts_with(prefix) {
+                        let _ = writeln!(out, "{candidate}");
+                    }
+                }
+            }
+        }
         "--complete-decode-as" => {
             let prefix = rest.first().map_or("", String::as_str);
             if "udp.port==".starts_with(prefix) {

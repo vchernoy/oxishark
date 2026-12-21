@@ -236,7 +236,10 @@ names, including protocols that share fields. For example, look up
 names and labels, one pair per line. Use `-G fields,` for the compact
 list of all supported names. See [registry coverage by release and protocol](docs/tshark-behaviour.md#field-and-protocol-reports-54)
 for supported and missing names. Use `-G ftypes` for the TShark type glossary.
-`-G defaultprefs` lists the defaults for the three supported TCP switches.
+`-G defaultprefs` lists the three supported TCP switches and the TShark
+default for `ip.defragment` (TRUE). OxiShark supports defragmentation only
+for the UDP statistics described below. Bash, Zsh and Fish complete
+preference names and Boolean values after `-o`.
 Use `-G currentprefs` to inspect their settings. The 4.6 profile applies
 command-line overrides such as `-G currentprefs -o tcp.analyze_sequence_numbers:FALSE`.
 Earlier profiles require `-G` first and ignore subsequent overrides. Local

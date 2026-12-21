@@ -72,7 +72,7 @@ def check():
     env = tshark_table.our_env()
     total = 0
     for name, data in cases():
-        for pref in (None, "TRUE", "FALSE"):
+        for pref in (None, "TRUE", "FALSE", " TRUE", "TRUE "):
             args = ["-n", "-q", "-r", "-"]
             if pref:
                 args.extend(["-o", f"ip.defragment:{pref}"])

@@ -804,7 +804,7 @@ and now case, whitespace and escaping are significant (numbers in `0x...` are st
 ### Boolean preferences
 
 On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-G defaultprefs` reports
-`tcp.desegment_tcp_streams`, `tcp.analyze_sequence_numbers` and
+`ip.defragment`, `tcp.desegment_tcp_streams`, `tcp.analyze_sequence_numbers` and
 `tcp.relative_sequence_numbers` as TRUE. On synthetic/tcp_back_fast.pcap,
 `-o tcp.analyze_sequence_numbers:tRuE` and a leading space before TRUE
 enable analysis. Empty values, 1, yes and TRUE with a trailing space disable
@@ -815,6 +815,10 @@ same result. A second override of TRUE restores the commented default line.
 In 4.0.17, 4.2.2, 4.2.6 and 4.4.19 the report keeps the commented default,
 and putting `-o` first or using `-Gcurrentprefs` exits 1 with
 `-G only valid as first option`. The default report ignores changed values.
+With `-G currentprefs -o ip.defragment:FALSE` the 4.6.10 report prints
+`ip.defragment: FALSE` above the TCP preferences. A leading space before
+TRUE keeps the default, while a trailing space disables defragmentation.
+Compare the fragment tables in `tools/oracle/udp_fragments.py`.
 See `tools/oracle/preferences.py`. Unknown names are a separate gap in #60.
 
 
