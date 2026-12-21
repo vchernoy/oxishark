@@ -1,0 +1,343 @@
+// Statistics tabs of the page: Conversations, Endpoints and I/O (packets and bytes over time).
+// The worker counts (the CLI's `-z conv,*`, `-z endpoints,*`, `-z io,stat`, see worker-stats.js); this
+// file draws the result: sortable tables, a click on a row sets the display filter, and an inline SVG
+// chart (no library, no external request, nothing inline that the CSP forbids).
+//
+// The display filter of the page applies to every tab, like `-z conv,tcp,<filter>`: changing it
+// (or the tab, the type, the interval) cancels a running pass and starts the next one.
+
+const SVG = "http://www.w3.org/2000/svg";
+const SHOW = 500; // rows drawn at first, and added by each "show more"
+const INTERVALS = [["0.1", "0.1 s"], ["0.5", "0.5 s"], ["1", "1 s"], ["5", "5 s"], ["10", "10 s"], ["60", "1 min"], ["0", "whole capture"]];
+const TYPES = [["ip", "IPv4"], ["ipv6", "IPv6"], ["tcp", "TCP"], ["udp", "UDP"], ["eth", "Ethernet"]];
+
+const el = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith("aria-")) e.setAttribute(k, v);
+    else e[k] = v;
+  }
+  e.append(...kids);
+  return e;
+};
+const svg = (tag, attrs = {}, ...kids) => {
+  const e = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+  e.append(...kids);
+  return e;
+};
+
+/** A round upper bound for the axis: 1, 2, 5 times a power of ten. */
+export function niceMax(v) {
+  if (!(v > 0)) return 1;
+  const p = 10 ** Math.floor(Math.log10(v));
+  const m = v / p;
+  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
+}
+
+/**
+ * `setup({ $, send, select })`: `$` is getElementById, `send(message)` posts to the worker (or does
+ * nothing without one), `select(filter)` puts a display filter in the page and shows the packets.
+ */
+export function setupStats({ $, send, select, filterText }) {
+  const tabs = [...document.querySelectorAll("#tabs [role=tab]")];
+  let tab = "packets";
+  let seq = 0; // id of the last pass asked for
+  let shown = null; // {key, data}: the result on screen
+  let stale = true; // what is on screen is not for the current filter / capture
+  let open = false; // a capture is open
+  let sort = { col: -1, dir: 1 };
+  let limit = SHOW;
+  let metric = "frames";
+  let timer = 0;
+
+  const panel = $("stats");
+  const body = $("stats-body");
+  const note = $("stats-note");
+
+  // Controls
+  const type = $("stats-type");
+  for (const [v, label] of TYPES) type.append(el("option", { value: v, textContent: label }));
+  const interval = $("stats-interval");
+  for (const [v, label] of INTERVALS) interval.append(el("option", { value: v, textContent: label }));
+  interval.value = "1";
+
+  const spec = () => {
+    if (tab === "io") return `io,stat,${interval.value}`;
+    return `${tab === "conversations" ? "conv" : "endpoints"},${type.value}`;
+  };
+
+  function show(name) {
+    tab = name;
+    for (const t of tabs) {
+      const on = t.dataset.tab === name;
+      t.setAttribute("aria-selected", String(on));
+      t.tabIndex = on ? 0 : -1;
+    }
+    const stats = name !== "packets";
+    document.body.classList.toggle("stats-open", stats);
+    $("grid").hidden = stats;
+    if (stats) $("details").hidden = true;
+    panel.hidden = !stats;
+    $("stats-type-label").hidden = !(name === "conversations" || name === "endpoints");
+    $("stats-interval-label").hidden = name !== "io";
+    $("stats-metric-label").hidden = name !== "io";
+    if (stats) {
+      if (stale || shown?.key !== key()) start();
+    } else {
+      send({ type: "stats-cancel" });
+      setBusy(false);
+      stale = shown?.filter !== filterText();
+    }
+  }
+
+  const key = () => `${spec()}|${filterText().trim()}`;
+
+  function setBusy(on, done = 0, total = 1) {
+    $("stats-progress").hidden = !on;
+    $("stats-progress").max = total || 1;
+    $("stats-progress").value = done;
+    $("stats-cancel").hidden = !on;
+    panel.setAttribute("aria-busy", String(on));
+  }
+
+  function start() {
+    clearTimeout(timer);
+    if (!open || tab === "packets") return;
+    const id = ++seq;
+    shown = shown && { ...shown, pending: true };
+    note.textContent = "counting...";
+    note.className = "";
+    setBusy(true);
+    send({ type: "stats", id, spec: spec(), filter: filterText().trim() });
+    pendingKey = { id, key: key(), filter: filterText() };
+  }
+  let pendingKey = null;
+
+  /** Called when the display filter text changes. */
+  function filterChanged() {
+    stale = true;
+    if (tab === "packets") return;
+    clearTimeout(timer);
+    timer = setTimeout(start, 250);
+  }
+
+  function reset(isOpen) {
+    open = isOpen;
+    shown = null;
+    stale = true;
+    seq += 1;
+    body.replaceChildren();
+    note.textContent = "";
+    setBusy(false);
+    for (const t of tabs) t.disabled = !isOpen && t.dataset.tab !== "packets";
+    if (!isOpen && tab !== "packets") show("packets");
+    else if (isOpen && tab !== "packets") start();
+  }
+
+  function message(m) {
+    if (m.id !== seq) return; // a cancelled pass's leftover
+    if (m.type === "stats-progress") {
+      setBusy(true, m.done, m.total);
+      note.textContent = `counting: ${m.done.toLocaleString("en-US")} / ${m.total.toLocaleString("en-US")} frames`;
+    } else if (m.type === "stats-error") {
+      setBusy(false);
+      // A filter that does not parse is already reported next to the filter box; keep the last result.
+      note.textContent = m.kind ? "The filter is not valid; showing the last valid one." : m.message;
+      note.className = m.kind ? "" : "err";
+      if (!m.kind) body.replaceChildren();
+    } else if (m.type === "stats-result") {
+      setBusy(false);
+      const data = JSON.parse(m.json);
+      shown = { key: pendingKey?.key, filter: pendingKey?.filter ?? "", data, ms: m.ms };
+      stale = false;
+      sort = { col: -1, dir: 1 };
+      limit = SHOW;
+      draw();
+    }
+  }
+
+  // Drawing
+  function draw() {
+    const { data, ms } = shown;
+    body.replaceChildren();
+    body.dataset.key = shown.key ?? ""; // for tests: which pass the table on screen is for
+    note.className = "";
+    const time = `${ms.toFixed(0)} ms`;
+    if (data.kind === "io") {
+      note.textContent = `${data.intervals.toLocaleString("en-US")} intervals of ${data.interval} s over ${data.duration} s, counted in ${time}`;
+      if (data.truncated) {
+        note.textContent += `; only the first ${data.rows.length.toLocaleString("en-US")} intervals are shown, choose a larger interval`;
+        note.className = "err";
+      }
+      drawChart(data);
+      drawIo(data);
+      return;
+    }
+    note.textContent = `${data.rows.length.toLocaleString("en-US")} ${data.kind === "conv" ? "conversations" : "endpoints"} counted in ${time}`;
+    if (data.truncated) {
+      note.textContent += `; the table is limited to ${data.rows.length.toLocaleString("en-US")} rows, packets of later ones are not counted (add a display filter to narrow it)`;
+      note.className = "err";
+    }
+    drawTable(data);
+  }
+
+  function order(data) {
+    const idx = data.rows.map((_, i) => i);
+    if (sort.col >= 0) {
+      const c = sort.col;
+      idx.sort((a, b) => {
+        const ka = data.keys[a][c];
+        const kb = data.keys[b][c];
+        const d = ka !== null && kb !== null ? ka - kb : data.rows[a][c].localeCompare(data.rows[b][c], "en", { numeric: true });
+        return (d || a - b) * sort.dir;
+      });
+    }
+    return idx;
+  }
+
+  function header(columns, sortable, textual) {
+    const tr = el("tr");
+    columns.forEach((name, c) => {
+      const th = el("th", { scope: "col" });
+      if (sortable) {
+        const b = el("button", { type: "button", textContent: name, title: `Sort by ${name}` });
+        b.addEventListener("click", () => {
+          sort = sort.col === c ? { col: c, dir: -sort.dir } : { col: c, dir: textual[c] ? 1 : -1 };
+          limit = SHOW;
+          draw();
+          body.querySelector(`th:nth-child(${c + 1}) button`)?.focus();
+        });
+        th.append(b);
+        th.setAttribute("aria-sort", sort.col === c ? (sort.dir > 0 ? "ascending" : "descending") : "none");
+      } else th.textContent = name;
+      tr.append(th);
+    });
+    return el("thead", {}, tr);
+  }
+
+  function more(total, drawn, again) {
+    if (drawn >= total) return null;
+    const b = el("button", { type: "button", id: "stats-more", textContent: `show ${Math.min(SHOW, total - drawn).toLocaleString("en-US")} more of ${(total - drawn).toLocaleString("en-US")} remaining rows` });
+    const all = el("button", { type: "button", id: "stats-all", textContent: "show all" });
+    b.addEventListener("click", () => { limit += SHOW; again(); });
+    all.addEventListener("click", () => { limit = Infinity; again(); });
+    return el("p", { className: "more" }, b, " ", all);
+  }
+
+  function drawTable(data) {
+    const idx = order(data);
+    const tbody = el("tbody");
+    const upto = Math.min(idx.length, limit);
+    for (let k = 0; k < upto; k++) {
+      const i = idx[k];
+      const tr = el("tr", { tabIndex: 0, title: `Show packets: ${data.selectors[i]}` });
+      tr.dataset.filter = data.selectors[i];
+      data.rows[i].forEach((text, c) => {
+        const td = el("td", { textContent: text });
+        if (data.keys[i][c] !== null) td.className = "num";
+        tr.append(td);
+      });
+      tbody.append(tr);
+    }
+    tbody.addEventListener("click", (e) => { const r = e.target.closest("tr"); if (r) select(r.dataset.filter); });
+    tbody.addEventListener("keydown", (e) => {
+      const r = e.target.closest("tr");
+      if (r && e.key === "Enter") { select(r.dataset.filter); e.preventDefault(); }
+    });
+    const table = el("table", { className: "stats", id: "stats-table" }, el("caption", { textContent: `${data.title}${shown.filter.trim() ? ` (filter: ${shown.filter.trim()})` : ""}` }), header(data.columns, true, data.keys[0]?.map((k) => k === null) ?? []), tbody);
+    const wrap = el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": data.title }, table);
+    body.replaceChildren(wrap, more(idx.length, upto, draw) ?? "");
+  }
+
+  function drawIo(data) {
+    const rows = data.rows;
+    const upto = Math.min(rows.length, limit);
+    const tbody = el("tbody");
+    for (let i = 0; i < upto; i++) {
+      const [a, b, , , frames, bytes] = rows[i];
+      tbody.append(el("tr", {}, el("td", { textContent: `${a} <> ${b}` }), el("td", { className: "num", textContent: String(frames) }), el("td", { className: "num", textContent: String(bytes) })));
+    }
+    const head = el("thead", {}, el("tr", {}, ...["Interval (s)", "Frames", "Bytes"].map((t) => el("th", { scope: "col", textContent: t }))));
+    const table = el("table", { className: "stats", id: "stats-table" }, el("caption", { textContent: "Packets and bytes per interval" }), head, tbody);
+    body.append(el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": "Packets and bytes per interval" }, table), more(rows.length, upto, drawIo.bind(null, data)) ?? "");
+  }
+
+  /** Bars of frames or bytes per interval; many intervals share a pixel column (the tallest wins). */
+  function drawChart(data) {
+    const box = el("div", { id: "stats-chart" });
+    body.append(box);
+    const rows = data.rows;
+    const pick = (r) => (metric === "frames" ? r[4] : r[5]);
+    if (!rows.length) {
+      box.textContent = "No frames.";
+      return;
+    }
+    const W = Math.max(280, Math.floor(box.clientWidth || panel.clientWidth || 600));
+    const H = W < 500 ? 180 : 220;
+    const m = { l: 56, r: 8, t: 8, b: 28 };
+    const pw = W - m.l - m.r;
+    const ph = H - m.t - m.b;
+    const t1 = Math.max(...rows.map((r) => r[3]), 1);
+    const columns = Math.min(rows.length, pw);
+    const heights = new Float64Array(columns);
+    const first = new Int32Array(columns).fill(-1);
+    rows.forEach((r, i) => {
+      const x = Math.min(columns - 1, Math.floor((i / rows.length) * columns));
+      if (first[x] < 0) first[x] = i;
+      heights[x] = Math.max(heights[x], pick(r));
+    });
+    const top = niceMax(Math.max(...heights));
+    const label = metric === "frames" ? "Frames" : "Bytes";
+    const g = svg("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", class: "chart", "aria-label": `${label} per interval of ${data.interval} s` });
+    for (let k = 0; k <= 4; k++) {
+      const y = m.t + ph - (ph * k) / 4;
+      g.append(svg("line", { x1: m.l, x2: W - m.r, y1: y, y2: y, class: "grid" }), svg("text", { x: m.l - 6, y: y + 4, class: "tick", "text-anchor": "end" }, document.createTextNode(((top * k) / 4).toLocaleString("en-US"))));
+    }
+    const bw = Math.max(1, pw / columns - (pw / columns > 4 ? 1 : 0));
+    for (let x = 0; x < columns; x++) {
+      if (!heights[x]) continue;
+      const h = (heights[x] / top) * ph;
+      const r = rows[first[x]];
+      const bar = svg("rect", { x: m.l + (x * pw) / columns, y: m.t + ph - h, width: bw, height: h, class: "bar" });
+      bar.append(svg("title", {}, document.createTextNode(`${r[0]} <> ${r[1]} s: ${heights[x].toLocaleString("en-US")} ${label.toLowerCase()}`)));
+      g.append(bar);
+    }
+    g.append(svg("line", { x1: m.l, x2: W - m.r, y1: m.t + ph, y2: m.t + ph, class: "axis" }));
+    g.append(svg("text", { x: m.l, y: H - 8, class: "tick" }, document.createTextNode("0 s")), svg("text", { x: W - m.r, y: H - 8, class: "tick", "text-anchor": "end" }, document.createTextNode(`${(t1 / 1e6).toLocaleString("en-US", { maximumFractionDigits: 3 })} s`)));
+    box.append(g);
+  }
+
+  // Wiring
+  for (const t of tabs) {
+    t.addEventListener("click", () => show(t.dataset.tab));
+    t.addEventListener("keydown", (e) => {
+      const i = tabs.indexOf(t) + (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0);
+      if (i === tabs.indexOf(t) || !tabs[(i + tabs.length) % tabs.length]) return;
+      const next = tabs[(i + tabs.length) % tabs.length];
+      next.focus();
+      show(next.dataset.tab);
+      e.preventDefault();
+    });
+  }
+  type.addEventListener("change", () => start());
+  interval.addEventListener("change", () => start());
+  for (const r of document.querySelectorAll("input[name=stats-metric]")) {
+    r.addEventListener("change", () => { metric = r.value; if (shown?.data.kind === "io") draw(); });
+  }
+  $("stats-cancel").addEventListener("click", () => {
+    seq += 1;
+    send({ type: "stats-cancel" });
+    setBusy(false);
+    note.textContent = "cancelled";
+    shown = null;
+    stale = true;
+  });
+  let drawnWidth = 0;
+  new ResizeObserver(() => {
+    const w = panel.clientWidth;
+    if (shown?.data.kind === "io" && !panel.hidden && w !== drawnWidth) { drawnWidth = w; draw(); }
+  }).observe(panel);
+
+  return { message, reset, filterChanged, show, active: () => tab };
+}

@@ -6,7 +6,13 @@ all-features = true
 ignore = []
 
 [licenses]
-allow = ["MIT", "Apache-2.0", "Unicode-3.0"] # Unicode-3.0: unicode-ident, via wasm-bindgen (build-time macro)
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Unicode-3.0", # unicode-ident, via wasm-bindgen (build-time macro)
+  "BSD-3-Clause", # zstd, zstd-safe, zstd-sys: Rust bindings to libzstd (CLI only, compressed captures)
+  "BSD-2-Clause", # zstd-sys: parts of the bundled libzstd sources
+]
 confidence-threshold = 0.9
 
 [bans]

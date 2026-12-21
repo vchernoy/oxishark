@@ -12,6 +12,15 @@ keywords = ["pcap", "network", "packet", "dissector"]
 categories = ["network-programming", "parser-implementations"]
 
 [dependencies]
+# libzstd, the reference zstd decoder: it hands out every complete block, as it is decoded, so
+# a truncated archive yields all the data before the cut (`ruzstd` keeps a whole window back).
+zstd = { version = "0.14", default-features = false, optional = true }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
 
 [lints]
 workspace = true
+
+[features]
+# Transparent reading of gzip and zstd compressed captures (`compress` module). Off by default so
+# the WebAssembly build stays small; the command-line tool turns it on.
+compression = ["dep:flate2", "dep:zstd"]
