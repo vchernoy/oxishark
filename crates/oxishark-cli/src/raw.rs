@@ -94,7 +94,7 @@ fn metadata(out: &mut Vec<u8>, position: crate::json::Position, family: &str) {
     }
     field("marked", 2);
     field("ignored", 2);
-    if matches!(options.flags, Some(1 | 2)) {
+    if options.flags.is_some_and(|v| matches!(v & 3, 1 | 2)) {
         field("p2p_dir", 12);
     }
     field("protocols", 26);

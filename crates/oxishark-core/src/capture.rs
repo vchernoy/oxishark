@@ -802,7 +802,7 @@ pub struct CaptureReader<R> {
 pub struct PacketOptions {
     /// At least one packet comment.
     pub comment: bool,
-    /// Packet flags, limited to the direction bits.
+    /// Packet flags with direction, reception type and the high byte of link errors.
     pub flags: Option<u32>,
     /// Interface queue number.
     pub queue: Option<u32>,
@@ -826,7 +826,13 @@ fn packet_layout(r: Rd, btype: u32, mut tail: &[u8]) -> Option<PacketOptions> {
             (0, 0) if tail.len() == 4 => break,
             (1, _) => layout.comment = true,
             (2, 4) if layout.flags.is_none() => {
-                layout.flags = Some(r.u32(tail, 4).filter(|v| *v <= 3)?);
+                // The FCS length can change payload offsets. Keep rejecting it
+                // and all unverified bits even when the direction is valid.
+                let flags = r.u32(tail, 4)?;
+                if flags & !0xff00_001f != 0 {
+                    return None;
+                }
+                layout.flags = Some(flags);
             }
             (4, 8) if !layout.drops => layout.drops = true,
             (5, 8) if !layout.id => layout.id = true,
@@ -1151,6 +1157,12 @@ mod option_tests {
         let r = Rd { le: false };
         let flags = [0, 2, 0, 4, 0, 0, 0, 1];
         assert_eq!(packet_layout(r, 6, &flags).and_then(|o| o.flags), Some(1));
+        let extended = [0, 2, 0, 4, 0x80, 0, 0, 5];
+        assert_eq!(
+            packet_layout(r, 6, &extended).and_then(|o| o.flags),
+            Some(0x8000_0005)
+        );
+        assert!(packet_layout(r, 6, &[0, 2, 0, 4, 0, 0, 0, 33]).is_none());
         for n in 1..flags.len() {
             assert!(packet_layout(r, 6, flags.get(..n).unwrap_or_default()).is_none());
         }
