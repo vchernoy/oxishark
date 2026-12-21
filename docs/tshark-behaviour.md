@@ -1290,7 +1290,7 @@ With `-nr corpus/synthetic/tcp_http.pcap -c1 -Tfields -etcp.flags.syn -etcp.flag
 fields are True and False. Selected-field JSON and EK retain the spelling as
 strings. The flags comparison covers all three IPv4 flags and eight TCP flags.
 
-### VXLAN switches (#48)
+### VXLAN, NTP and SSDP switches (#48)
 
 On TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
 `--disable-protocol vxlan` skips both registered and explicitly bound
@@ -1308,6 +1308,13 @@ NTP. Conversely, `-d udp.port==123,dns` still selects DNS.
 The same switch hides the NTP fields on individual TCP segments
 to and from port 123. See `ntp_switches` in `tools/oracle/decode_as.py`
 for IPv4, IPv6, mixed switches and both orders of the two NTP options.
+
+With `--disable-protocol ssdp`, an M-SEARCH request from UDP port 1900
+to 60000 loses both the SSDP label and `http.request.method`. Sending
+it to 5353 instead shows `dns.id` 0x4d2d, the first two bytes of M-SEARCH.
+Explicit SSDP assignments also obey the switch. With both disable and
+enable, 4.0 disables SSDP and later versions enable it in either order.
+See `ssdp_switches` in `tools/oracle/decode_as.py`.
 
 ### UDP Decode As (#48)
 

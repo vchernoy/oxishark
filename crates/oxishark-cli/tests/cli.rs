@@ -462,6 +462,8 @@ const BASH_PROBE: &str = r#"
             _oxishark && [[ ${COMPREPLY[*]} == 53,dns ]] || exit 1
             COMP_WORDS=(oxishark -d udp.port==53-123,n); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[*]} == udp.port==53-123,ntp ]] || exit 1
+            COMP_WORDS=(oxishark --disable-protocol ss)
+            _oxishark && [[ ${COMPREPLY[*]} == ssdp ]] || exit 1
             for protocol in mdns ssdp vxlan; do
                 COMP_WORDS=(oxishark -d udp.port==42000,"${protocol:0:1}")
                 _oxishark && [[ ${COMPREPLY[*]} == udp.port==42000,"$protocol" ]] || exit 1
@@ -523,6 +525,8 @@ fn load_completion_scripts() {
             autoload -Uz compinit; compinit -D && source <(oxishark --completions zsh) || exit 1
             # Record what the function hands to the Zsh completion system.
             compadd() { print -rl -- "$@"; }
+            words=(oxishark --enable-protocol ss); CURRENT=3
+            _oxishark | grep -qx ssdp || exit 1
             words=(oxishark -G he); CURRENT=3
             _oxishark | grep -qx help || exit 1
             words=(oxishark -z conv); CURRENT=3
@@ -552,6 +556,7 @@ fn load_completion_scripts() {
             r"
             oxishark --completions fish | source
             complete -C 'oxishark summary Cargo.tom' | grep -q '^Cargo.toml'; or exit 1
+            complete -C 'oxishark --disable-protocol ss' | grep -qx ssdp; or exit 1
             complete -C 'oxishark summ' | grep -q '^summary'; or exit 1
             complete -C 'oxishark -z io,p' | grep -qx io,phs; or exit 1
             complete -C 'oxishark -z follow,udp,y' | grep -qx follow,udp,yaml,0; or exit 1
