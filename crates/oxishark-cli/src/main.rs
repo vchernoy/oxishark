@@ -719,6 +719,10 @@ fn stream(
                 .any(|(_, spec)| spec.name == *name && spec.nth.is_none())
         })
         .collect();
+    let packet_columns = selectors
+        .iter()
+        .flatten()
+        .any(|(_, spec)| args::PACKET_COLUMNS.contains(&spec.name));
     let comments = selectors
         .iter()
         .flatten()
@@ -811,6 +815,9 @@ fn stream(
                     if !protocols.is_empty() {
                         dissected.append_ip_labels();
                         output::add_protocols(&fr, info, &mut dissected, compat, &protocols);
+                    }
+                    if packet_columns {
+                        info.add_packet_fields(&mut dissected);
                     }
                     if comments && !output::add_comments(&mut dissected, info.comments, split_lines)
                     {

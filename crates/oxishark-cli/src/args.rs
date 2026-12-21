@@ -559,6 +559,7 @@ fn follow_udp(opts: &mut Options, rest: &str) -> Result<(), CliError> {
 }
 
 pub(crate) use oxishark_filter::registry::PROTOCOLS as OUTPUT_PROTOCOLS;
+pub(crate) const PACKET_COLUMNS: [&str; 3] = oxishark_core::capture::RecordInfo::PACKET_COLUMNS;
 pub(crate) const COMMENT: &str = "frame.comment";
 pub(crate) const IF_DESCRIPTION: &str = "frame.interface_description";
 pub(crate) const IF_NAME: &str = "frame.interface_name";
@@ -587,6 +588,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
         let bits = flags(raw);
         return (bits.is_some()
             || crate::time_fields::NAMES.contains(&raw)
+            || PACKET_COLUMNS.contains(&raw)
             || matches!(raw, IF_NAME | IF_DESCRIPTION | COMMENT)
             || OUTPUT_PROTOCOLS.contains(&raw)
             || oxishark_core::table::is_supported_field(raw))
@@ -619,6 +621,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     let bits = flags(name);
     (bits.is_some()
         || crate::time_fields::NAMES.contains(&name)
+        || PACKET_COLUMNS.contains(&name)
         || matches!(name, IF_NAME | IF_DESCRIPTION | COMMENT)
         || OUTPUT_PROTOCOLS.contains(&name)
         || oxishark_core::table::is_supported_field(name))

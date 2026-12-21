@@ -15,6 +15,9 @@ pub(crate) fn family(compat: Compat) -> &'static str {
 }
 
 fn listed(name: &str) -> bool {
+    if crate::args::PACKET_COLUMNS.contains(&name) {
+        return true;
+    }
     matches!(
         name,
         crate::args::IF_NAME | crate::args::IF_DESCRIPTION | crate::args::COMMENT
