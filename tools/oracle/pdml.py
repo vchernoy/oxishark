@@ -12,6 +12,9 @@ def cases():
     dns = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
     fields = ["-eframe.number", "-eip.src", "-eudp.port", "-edns.qry.name", "-etcp.stream"]
     yield dns, fields
+    yield dns, [*fields, "-j", "tcp"]
+    yield dns, ["-J", "ip.src udp", *fields, "-Eoccurrence=f"]
+    yield dns, ["-jframe", *fields, "-Jdns", "-Y", "frame.number==2"]
     yield (
         dns,
         ["-eframe.time_relative", "-eframe.time_delta", "-eframe.time_delta_displayed", "-t", "dd"],
@@ -42,6 +45,15 @@ def check():
     for count, (data, flags) in enumerate(cases(), 1):
         if normalized("tshark", env, data, flags) != normalized(CLI, env, data, flags):
             raise SystemExit(f"PDML case {count} differs on {env['OXISHARK_COMPAT']}: {flags}")
+    invalid = ["-nr", "-", "-Tpdml", "-eip.src", "-j", "no_such_layer"]
+    data = next(cases())[0]
+    for tool in ("tshark", CLI):
+        result = subprocess.run(
+            [tool, *invalid], input=data, capture_output=True, env=env, check=False
+        )
+        legacy = env["OXISHARK_COMPAT"].startswith("4.0.")
+        if result.returncode != (0 if legacy else 1) or bool(result.stdout) != legacy:
+            raise SystemExit(f"unexpected PDML layer validation: {tool}, {result.stderr}")
     print(f"PDML: {count} exact trees on {env['OXISHARK_COMPAT']}")
 
 
