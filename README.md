@@ -58,6 +58,12 @@ The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 
 [Try a migration from tshark](docs/migration.md) and compare output, elapsed time and peak memory.
 
+On Unix, when reading a pipe from standard input (`-r -`) or a named
+FIFO, send SIGINT, SIGTERM or SIGHUP to finish an active capture.
+OxiShark flushes the output and prints the requested `-z` statistics
+without waiting for the writer to close. Only complete frames count.
+Regular files retain normal signal handling.
+
 ### Hex dumps
 
 `oxishark -r input.pcap -Y dns -x` prints the captured bytes and ASCII
