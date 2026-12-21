@@ -57,8 +57,10 @@ async function checkOpening(page) {
   assert.ok(await page.isHidden("#tabs"));
   assert.ok(await page.isHidden("#grid"));
   assert.equal(await page.isChecked("#keep"), false);
+  const choosing = page.waitForEvent("filechooser");
   await page.locator("#pick").focus();
-  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.keyboard.press("Enter")]);
+  await page.keyboard.press("Enter");
+  const chooser = await choosing;
   await chooser.setFiles({ name: "unreadable.pcap", mimeType: "application/octet-stream", buffer: Buffer.alloc(64, 255) });
   await page.waitForSelector("#recover");
   assert.match(await page.textContent("#status"), /^error:/);
