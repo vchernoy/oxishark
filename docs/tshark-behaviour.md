@@ -1265,6 +1265,77 @@ prints just the two frame numbers (hex 31 0a 32 0a), with or without
 retaining the matching field rows. OxiShark reserves binary stdout for
 capture-only use.
 
+## Statistics: `-z io,phs` (#199)
+
+All observations are tshark output (4.2.2 locally, 4.4.19 and 4.6.10 for the version notes);
+`tools/oracle/stats.py` compares the tables byte for byte.
+
+**Format.** `tshark -r f.pcap -q -z io,phs` prints a blank line, 67 `=`, `Protocol Hierarchy Statistics`,
+`Filter: <filter>` (empty if none), a blank line, one line per node, and the 67 `=` again. A node
+line is two spaces per level of indent plus the name, padded to 40 columns, then
+`frames:N bytes:M`. Bytes are the reported frame lengths. Siblings are in the order their protocol
+was first seen. An empty capture prints the header and footer only. Levels from 17 on keep the
+indent at 32 columns and prefix the name with `...` (seen with 16 nested `iperf3` layers).
+`-z io,phs,<filter>` takes everything after the first comma as the filter; an invalid filter prints
+`tshark: Couldn't register io,phs tap: Filter "x" is invalid - ...` and exits 1. A frame the `io`
+taps skip (an ICMP error whose quoted packet is cut) is absent too.
+
+**The `frame` root.** 4.6.x always prints a first `frame` line (the sum of everything). 4.2 and 4.4
+print it only if some filter or field of the command line (`-Y`, a `-z` filter, `-e`) names a
+`frame` field. 4.2 and 4.4 have the `tcp.segments` pseudo-protocol; 4.6 does not.
+
+**Chain of a frame.** The path of a frame is its top-level protocol items without `geninfo` and
+`frame` (what `frame.protocols` holds), with the `data` wrapper shown as `data`. Verified: the
+sum of the per-frame results of `-z io,phs,frame.number==N` equals the unfiltered tree.
+Repeated protocols nest (`http:http:http` for three messages in one segment). Quoted packets in
+ICMP errors and `data` or `ethertype` inside a protocol add nothing.
+
+**Truncated layers.** A layer given `cap` captured and `rep` reported bytes is entered once the
+captured length reaches its `enter` size, otherwise `_ws.short` (rep >= enter) or `_ws.malformed`
+is the only item. After it is entered, `need > rep` adds `_ws.malformed`, else `need > cap` adds
+`_ws.short`. Measured by truncation sweeps:
+
+| layer | enter | need |
+|---|---|---|
+| eth | 14 | 14 |
+| vlan tag | 2 | 4 |
+| ip | 1 | max(20, ihl*4) |
+| ipv6 | 0 | 40 |
+| tcp | 4 | 20 (+options) |
+| udp | 4 | 8 |
+| icmp | 6 | 8 |
+| icmpv6 | 0 | 8 |
+| arp | 2 | 8 + 2*(hln+pln) |
+| raw | 0 | 8 |
+| null | 4 | 4 |
+| sll | 4 | 16 (sll2: 20) |
+
+IPv4 skips tcp, udp and icmp if the reported payload is 0. A payload no dissector claims is
+`data` when something was captured; a non-first IPv4 fragment is `data`. A UDP payload beyond
+udp.len 8 with nothing captured is `_ws.short`; with nothing reported `_ws.malformed`.
+
+**Port tables.** Which application protocol tshark names for a port (`tcp:ssh`, `udp:ntp`, `mdns`,
+`llmnr`, `ssdp`, ...) is scanned from the binary by `tools/oracle/scan_protocols.py`, which writes
+`crates/oxishark-core/src/protoports.rs` (per version bits 4.2, 4.4, 4.6). The lower port is tried
+first; an unnamed claimed port ends the search. `ssh` with 4 or fewer reported bytes is malformed.
+
+**IP protocols** with their own name: igmp 2, igrp 9, dccp 33, xtp 36, rsvp 46/134, dsr 48, esp 50,
+swipe 53, nhrp 54, mipv6 62/135, clnp 80, vines_frp 83, eigrp 88, ospf 89, ax25 93, etherip 97,
+pim 103, lwl4 106, ipcomp 108, vrrp 112, pgm 113, l2tp 115, sctp 132, udplite 136, mpls 137, hip
+139, shim6 140, eth 143, ax4000 173, ncs 224 (4.6 also nsh 145, ple 147). Others are `data`.
+
+**TCP analysis and reassembly.** A retransmission, out-of-order, keep-alive, spurious
+retransmission or zero-window-probe frame has no application layer. The pending segments of a
+reassembled PDU show only `tcp`; the last one shows the message chain (`http`, then
+`data-text-lines` for a `text/*` body or `data` otherwise when the body came in separate
+segments), then `tcp.segments` (4.2 and 4.4), then any remaining messages.
+
+**Memory.** OxiShark accumulates counts per path in a tree, so memory depends on the number of
+distinct chains, not on the frames.
+
+**Known differences** (each has an issue; the oracle counts the `io,phs` runs apart, by matching lines, with the floor per corpus in `PHS_MIN` of `tools/oracle/stats.py`):
+see the issues labelled `io,phs` linked from #199.
+
 ## Offline file permissions (#59)
 
 On Linux with 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, running
@@ -1392,6 +1463,18 @@ keys in JSON. The glossary lists both unsigned decimal fields after
 On the same profiles, `-Y "frame.interface_id == 0"` selects frames 1, 3,
 4 and 6 of the two-section file and none of the classic pcap file.
 `-Y "frame.section_number == 2 && frame.interface_id == 1"` selects frame 5.
+
+### Interface names (#55)
+
+In `tools/oracle/record_fields.py`, the first section has one interface
+`wan1`, then the second has `wan2` and `eth0`. With `-Tfields -eframe.interface_name`,
+4.0.17, 4.2.2 and 4.2.6 return `wan1`, `wan1`, `wan2`. Their interface
+numbers restart at zero, but the names use the file-wide list. On 4.4.19
+and 4.6.10 the result is `wan1`, `wan2`, `eth0`. Without if_name the
+value is `unknown` in pcapng and absent in classic pcap and snoop.
+A NUL terminates the name. For the bytes 61 ff 62 63, 4.0.17 passes
+through ff while the other releases and OxiShark use U+FFFD. Only valid
+UTF-8 names are covered by the comparison.
 
 ### Stopping a pipe (#315)
 

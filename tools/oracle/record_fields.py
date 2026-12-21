@@ -33,6 +33,20 @@ def check():
             cases.append((data, ["-Tfields", "-Y", expr, *fields]))
         cases.append((sections, ["-Tjson", "-Y", expr, "-eframe.number"]))
     cases.append((sections, ["-q", "-z", "conv,udp,frame.interface_id == 1"]))
+    named = pcapng(">", named=True).replace(b"eth0", b"wan1", 1)
+    single = named[:68] + named[108:212]  # First interface and packet only.
+    name = "-eframe.interface_name"
+    for data in (
+        classic,
+        records,
+        sections,
+        named,
+        single + named.replace(b"wan1", b"wan2"),
+        named + sections,
+    ):
+        for mode in ("fields", "json"):
+            cases.append((data, ["-T", mode, *fields, name]))
+    cases.append((named, ["-Tfields", name, "-Y", "frame.number==2"]))
     if env["OXISHARK_COMPAT"].startswith("4.6"):
         cases.append((sections, ["-Tfields", "-eframe.interface_id#1", "-eframe.section_number#2"]))
     for i, (data, options) in enumerate(cases):

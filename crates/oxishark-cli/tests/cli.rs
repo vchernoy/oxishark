@@ -845,6 +845,25 @@ fn udp_decode_as_dns() {
 }
 
 #[test]
+fn io_phs_prints_the_protocol_hierarchy() {
+    let pcap = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/synthetic/dns_basic.pcap"),
+    )
+    .unwrap();
+    let (code, out, _) = run(&["-r", "-", "-q", "-z", "io,phs"], &pcap);
+    assert_eq!(code, Some(0));
+    assert!(out.contains("Protocol Hierarchy Statistics\nFilter: \n\n"));
+    assert!(out.contains(&format!("{:<40} frames:2 bytes:169", "      dns")));
+    // 4.6 always shows the `frame` root; 4.2 does not unless a frame field is named.
+    let (_, out46, _) = run_as("4.6", &["-r", "-", "-q", "-z", "io,phs"], &pcap);
+    assert!(out46.contains(&format!("{:<40} frames:2 bytes:169", "frame")));
+    let (_, bad, err) = run(&["-r", "-", "-q", "-z", "io,phs,((("], &pcap);
+    assert_eq!(bad, "");
+    assert!(err.contains("Couldn't register io,phs tap"));
+}
+
+#[test]
 fn endpoint_pairs_and_occurrences() {
     let bytes = include_bytes!("../../../corpus/synthetic/dns_basic.pcap");
     let args = [

@@ -163,6 +163,20 @@ pub(crate) fn compile_stat_text(src: &str) -> Result<Option<Filter>, ExitCode> {
     }
 }
 
+/// Like [`compile_stat_text`] for the filter of `io,phs`.
+pub(crate) fn compile_phs(src: &str) -> Result<Option<Filter>, ExitCode> {
+    if src.is_empty() {
+        return Ok(None);
+    }
+    match Filter::parse(src) {
+        Ok(f) => Ok(Some(f)),
+        Err(e) => {
+            eprintln!("oxishark: Couldn't register io,phs tap: Filter \"{src}\" is invalid - {e}");
+            Err(ExitCode::from(1))
+        }
+    }
+}
+
 /// A field name inside a quoted string does not select the field.
 pub(crate) fn compile_io(column: &str) -> Result<Option<Filter>, ExitCode> {
     use oxishark_core::iostat::{column_filter, measured_field};
