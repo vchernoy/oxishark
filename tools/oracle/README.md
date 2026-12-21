@@ -26,3 +26,6 @@ A nonzero CLI exit fails the category even with matching stdout. Inspect
 exit-code.txt and stderr.txt for diagnostics. Other categories still run.
 Promote the failed case to a permanent regression test in the follow-up issue.
 Subsequent runs use fresh inputs even if the issue remains open.
+
+A hidden comparison on private captures (aggregate numbers only) is described in
+[docs/private-holdout.md](../../docs/private-holdout.md).

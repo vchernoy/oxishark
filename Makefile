@@ -50,6 +50,7 @@ oracle:
 	python3 -m unittest discover -s tools/oracle -p 'test_metrics.py'
 	python3 -m unittest discover -s tools/oracle -p 'test_reports.py'
 	python3 -m unittest discover -s tools/oracle -p 'test_heldout.py'
+	python3 -m unittest discover -s tools/oracle -p 'test_private_holdout.py'
 	python3 tools/oracle/versions.py --check-metrics
 	python3 tools/oracle/run_all.py compare synthetic --min 100
 	python3 tools/oracle/run_all.py compare loopback --min 100
