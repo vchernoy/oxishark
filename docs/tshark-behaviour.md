@@ -1864,6 +1864,30 @@ An invalid first path takes precedence over a duplicate. On Linux with
 any of its owner read, write or execute bits gave "not a writable directory"
 when tested as an unprivileged user.
 
+### Radio and SSDP labels (#123, #417)
+
+With `-nr corpus/synthetic/radiotap.pcap -Tfields -eradiotap -ewlan`
+on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, four captured bytes
+give `Radiotap Header v0, Length 8`. After two more bytes past that
+header the ordinary data title is `IEEE 802.11 Data`. At 24 MAC bytes
+it gains `, Flags: ........`. With all bits set the flags read
+`opmPRMFT`. An advertised FCS adds `C`. Four-address data needs
+30 bytes. QoS data needs two extra bytes before even the title appears.
+
+For the 64 type/subtype combinations with zeroed bodies see
+`tools/oracle/record_fields.py`. On 4.0.17 frame control bytes
+`34 00` and `54 00` give `Unrecognized (Reserved frame)` and
+`VHT/HE NDP Announcement`. On 4.2 and later they give `TWT Ack` and
+`VHT/HE/EHT/RANGING NDP Announcement`. The Control Wrapper flags
+appear at 18 bytes through 4.2 and 16 bytes from 4.4. These checks
+cover basic headers. Variable trigger user information, non-default
+Block Ack bitmaps and vendor-specific radio fields remain outside them.
+
+In `tools/oracle/ssdp.py`, `-Tfields -essdp` gives the literal
+`ssdp` on 32 of 80 fresh-port frames. A later datagram on an
+established SSDP conversation may also get this label. The selection
+includes packets hidden by display filtering when tracking the pair.
+
 ### ARP and application labels (#123)
 
 With `-n -T fields` on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10:

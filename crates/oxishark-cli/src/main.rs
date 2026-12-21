@@ -16,6 +16,7 @@ mod output;
 mod pdml;
 #[cfg(unix)]
 mod pipe;
+mod radio;
 mod raw;
 mod reports;
 mod save;
@@ -340,7 +341,11 @@ impl<'f> Dissection<'f> {
         // Interface IDs live in record metadata, outside packet dissection.
         // An explicit SSDP binding affects bare protocol filters on later
         // datagrams too. Observe the stream before filtering any packets.
-        let track_ssdp = tables.iter().any(|(stat, _)| matches!(stat, Stat::Phs(_)))
+        let track_ssdp = selectors
+            .iter()
+            .flatten()
+            .any(|(_, spec)| spec.name == "ssdp")
+            || tables.iter().any(|(stat, _)| matches!(stat, Stat::Phs(_)))
             || o.udp_ports
                 .as_ref()
                 .is_some_and(oxishark_core::dissect::UdpPorts::has_ssdp);
@@ -426,6 +431,8 @@ fn field_plan(
                         | "dns"
                         | "mdns"
                         | "llmnr"
+                        | "wlan"
+                        | "radiotap"
                         | "ntp"
                 )
                 && !spec.endpoint
