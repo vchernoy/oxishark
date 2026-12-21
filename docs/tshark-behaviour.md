@@ -1352,6 +1352,17 @@ segments), then `tcp.segments` (4.2 and 4.4), then any remaining messages.
 **Memory.** OxiShark accumulates counts per path in a tree, so memory depends on the number of
 distinct chains, not on the frames.
 
+**Neighbor discovery and quoted payloads (#273).** On 4.0.17, 4.2.2,
+4.2.6, 4.4.19 and 4.6.10, `-q -z io,phs,frame.number==3130` on
+`edge_seed1.pcap` ends in `icmpv6:_ws.short`. A solicitation or advertisement
+needs a 24-byte body including its ICMPv6 header. A cut inside a link-layer
+address option produces `_ws.short` if the option fits the reported length
+and `_ws.malformed` if it exceeds it. A zero length ends the option walk.
+Frames 1013 and 1053 of `nested_seed1.pcap` stop at ICMP and ICMPv6.
+An unclaimed TCP payload in the quoted packet adds no `data` node.
+The unclaimed UDP control in `tools/oracle/quoted.py` adds `data` on
+4.0.17 through 4.4.19 but omits it on 4.6.10. Quoted ports remain visible.
+
 **Known differences** (each has an issue; the oracle counts the `io,phs` runs apart, by matching lines, with the floor per corpus in `PHS_MIN` of `tools/oracle/stats.py`):
 see the issues labelled `io,phs` linked from #199.
 

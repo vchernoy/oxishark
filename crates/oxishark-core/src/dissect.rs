@@ -1772,6 +1772,25 @@ fn quoted_packet(d: &[u8], rem: usize, v6_error: bool, f: &mut Fields) {
     }
 }
 
+// RFC 4861 sections 4.3, 4.4 and 4.6. The target ends at byte 24.
+// A zero length cannot advance to the next option.
+fn neighbor_options(d: &[u8], reported: usize, f: &mut Fields) {
+    let sizes = (d.len(), reported);
+    let mut at = 24;
+    if !f.check(sizes, at) {
+        return;
+    }
+    while at < reported && f.check(sizes, at + 2) {
+        let Some(units) = byte(d, at + 1).filter(|n| *n != 0) else {
+            return;
+        };
+        at += usize::from(units) * 8;
+        if !f.check(sizes, at) {
+            return;
+        }
+    }
+}
+
 fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: bool) {
     // tshark: ICMP shorter than 6 bytes is Malformed with no fields at all; ICMPv6 starts
     // yielding the type with the first byte (verified by truncating every length).
@@ -1798,6 +1817,9 @@ fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: boo
     }
     if let Some(v) = byte(d, 1) {
         f.set(cn, v);
+    }
+    if v6 && !quoted && matches!(kind, Some(135 | 136)) && !f.thrown() {
+        neighbor_options(d, reported.unwrap_or(d.len()), f);
     }
     let carries_packet = kind.is_some_and(|t| {
         if v6 {
@@ -2025,7 +2047,12 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
         if reported == 0 {
             return f.exception(false);
         }
+        let depth = f.11.len();
         udp_app(payload, reported, cut, (src, dst), f);
+        // Older profiles show unclaimed UDP data even inside an ICMP quote.
+        if quoted && f.compat().is_46() && matches!(f.11.get(depth..), Some(["data"])) {
+            f.11.truncate(depth);
+        }
     }
 }
 
@@ -2521,6 +2548,8 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
                         }
                     }
                     None if payload.len() < rep.min(4) => f.exception(true),
+                    // An unclaimed payload inside an ICMP quote is not a hierarchy node.
+                    None if quote != Quote::No => {}
                     None => f.proto("data"),
                 },
             }
