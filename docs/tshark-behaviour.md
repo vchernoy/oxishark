@@ -1877,6 +1877,22 @@ Ethernet and a raw IP interface declared before the first packet, conversion
 fails before any bytes are emitted, even with `-Y "frame.number == 1"`.
 See `from_pcapng` in `tools/oracle/save.py`.
 
+### Compression of saved captures (#47)
+
+With `-nr docs/samples/dns_basic.pcap -w copy.pcapng.gz`, versions
+4.4.19 and 4.6.10 write gzip (1f 8b). A lowercase `.lz4` selects
+an LZ4 frame (04 22 4d 18). Neither `.GZ` nor `.gzip` selects gzip.
+An explicit `--compress` wins over the suffix, including `none`.
+With `-w -`, both gzip and LZ4 are available explicitly. A `.zst`
+destination or `--compress zstd` is rejected. Invalid codec names
+such as `gz` print a diagnostic and can return zero without writing a
+file. OxiShark returns an error for these.
+
+4.0.17, 4.2.2 and 4.2.6 leave offline captures uncompressed with
+either suffix and even with `--compress gzip`. They reject
+`--compress lz4`. See `compressed_output` in `tools/oracle/save.py`
+for cross-reader checks of filtered captures.
+
 ### Saving names learned from DNS (#47)
 
 With `-N nd -W n -w saved.pcapng -Tfields -eip.host -eipv6.host`, the

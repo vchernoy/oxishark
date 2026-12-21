@@ -53,6 +53,7 @@ pub(crate) struct Options {
     pub(crate) write_names: bool,
     pub(crate) destination: Option<String>,
     pub(crate) capture_format: Option<String>,
+    pub(crate) compression: Option<crate::save::Codec>,
     /// `-T` value, validated against tshark's list of formats.
     pub(crate) format: Option<String>,
     /// Fixed offset east of UTC in seconds for the JSON/EK index date only.
@@ -111,6 +112,7 @@ impl Default for Options {
             write_names: false,
             destination: None,
             capture_format: None,
+            compression: None,
             format: None,
             index_offset: None,
             fields: Vec::new(),
@@ -729,6 +731,44 @@ fn index_offset(text: &str) -> Result<i32, CliError> {
     Ok(if sign == b'-' { -seconds } else { seconds })
 }
 
+fn compression(value: &str, compat: Compat) -> Result<crate::save::Codec, CliError> {
+    use crate::save::Codec;
+    if compat.is_40_or_42() {
+        // Older offline readers accept the option but always write plain bytes.
+        return match value {
+            "none" | "gzip" => Ok(Codec::Plain),
+            _ => Err(bad("parameter of --compress-type can be 'none' or 'gzip'")),
+        };
+    }
+    match value {
+        "none" => Ok(Codec::Plain),
+        "gzip" => Ok(Codec::Gzip),
+        "lz4" => Ok(Codec::Lz4),
+        "zstd" => Err(bad("Output files can't be written as zstd compressed")),
+        _ => Err(bad(format!(
+            "\"{value}\" isn't a valid output compression mode"
+        ))),
+    }
+}
+
+fn output_codec(opts: &mut Options, compat: Compat) -> Result<(), CliError> {
+    if let Some(path) = &opts.destination {
+        if opts.compression.is_none() && !compat.is_40_or_42() {
+            // TShark uses exact lowercase suffixes, including the leading dot.
+            let mode = match path.rsplit_once('.') {
+                Some((_, "gz")) => "gzip",
+                Some((_, "lz4")) => "lz4",
+                Some((_, "zst")) => "zstd",
+                _ => "none",
+            };
+            opts.compression = Some(compression(mode, compat)?);
+        }
+    } else if opts.compression.is_some() {
+        return Err(unsupported("--compress requires -w"));
+    }
+    Ok(())
+}
+
 // The offline reader emits informational logs. User-facing errors and
 // capture warnings are diagnostics and do not depend on the log threshold.
 fn log_info(value: &str) -> Result<bool, CliError> {
@@ -746,6 +786,14 @@ fn long_option<'a>(
     temp_set: &mut bool,
     compat: Compat,
 ) -> Result<Option<Command>, CliError> {
+    if long == "compress" || long.starts_with("compress=") {
+        let value = long
+            .strip_prefix("compress=")
+            .or_else(|| it.next().map(String::as_str))
+            .ok_or_else(|| bad("missing --compress value"))?;
+        opts.compression = Some(compression(value, compat)?);
+        return Ok(None);
+    }
     if long == "log-level" || long.starts_with("log-level=") {
         let value = long
             .strip_prefix("log-level=")
@@ -951,6 +999,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             "-V and -O currently require selected PDML fields",
         ));
     }
+    output_codec(&mut opts, compat)?;
     check_layers(&opts, &layers, compat)?;
     check_hex(&mut opts)?;
     check(&opts, compat)?;

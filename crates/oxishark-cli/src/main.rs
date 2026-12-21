@@ -33,7 +33,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: oxishark -r <file|-> [--temp-dir <dir>] [--log-level <level>] [--disable-protocol vxlan|ntp|ssdp|mdns] [--enable-protocol vxlan|ntp|ssdp|mdns] -T fields|json|ek|pdml -e <field>... [-E header=y|n] [-E separator=<c>]\n\
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|ntp|ssdp|vxlan|data]... [-n | -N n -H <hosts>] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        oxishark -G help|fields|protocols|ftypes|defaultprefs|currentprefs\n\
-       oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|snoop] [-g] -w <new-file|-> [ -P -T fields -e <field> ]\n\
+       oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|snoop] [-g] [--compress gzip|lz4|none] -w <new-file|-> [ -P -T fields -e <field> ]\n\
        oxishark -r <capture> -T jsonraw -j frame [-Y <filter>]\n\
        oxishark -r <file|-> [-Y <filter>] -x [--color] [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|a|ad|adoy|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
        oxishark -G dissector-tables|dissectors|decodes|heuristic-decodes|values\n\
@@ -539,7 +539,7 @@ fn prepare_output(o: &Options, reader: &mut Reader) -> std::io::Result<Option<sa
         let prefix = reader
             .inner
             .prepare_pcapng_copy_with_comments(&o.comments)?;
-        return save::copy(path, &prefix).map(Some);
+        return save::copy(path, &prefix, o.compression.unwrap_or_default()).map(Some);
     }
     save::open(o, header)
 }
@@ -926,7 +926,7 @@ fn stream(
             }
         }
     }
-    if let Some(mut writer) = capture {
+    if let Some(writer) = capture {
         if let Err(e) = writer.finish(names, &resolved.as_ref().unwrap_or(o).hosts) {
             return save::failure(&e);
         }

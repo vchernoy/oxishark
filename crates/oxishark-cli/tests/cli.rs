@@ -407,6 +407,20 @@ fn json_index_offset_crosses_midnight_without_shifting_timestamps() {
 }
 
 #[test]
+fn invalid_capture_compression_does_not_start_writing() {
+    for args in [
+        &["-nr-", "--compress", "zstd", "-w-"][..],
+        &["-nr-", "--compress=invalid", "-w-"],
+        &["-nr-", "-w-", "--compress"],
+        &["-nr-", "--compress=gzip", "-Tfields", "-eframe.number"],
+    ] {
+        let (status, stdout, stderr) = run_as("4.6", args, &sample_pcap());
+        assert_ne!(status, Some(0), "{args:?}");
+        assert!(stdout.is_empty() && !stderr.is_empty());
+    }
+}
+
+#[test]
 fn shell_completion() {
     let (code, out, err) = run(&["--completions", "unknown"], &[]);
     assert_eq!(code, Some(2));
@@ -462,6 +476,8 @@ fn shell_completion() {
 #[cfg(unix)]
 const BASH_PROBE: &str = r#"
             source <(oxishark --completions bash)
+            COMP_WORDS=(oxishark --compress gz); COMP_CWORD=2
+            _oxishark && [[ ${COMPREPLY[*]} == gzip ]] || exit 1
             COMP_WORDS=(oxishark --log-level deb); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[*]} == debug ]] || exit 1
             COMP_WORDS=(oxishark -d udp.port == 60000 : 5,n); COMP_CWORD=6
@@ -543,6 +559,8 @@ fn load_completion_scripts() {
             _oxishark | grep -qx mdns || exit 1
             words=(oxishark --enable-protocol ss); CURRENT=3
             _oxishark | grep -qx ssdp || exit 1
+            words=(oxishark --compress lz); CURRENT=3
+            _oxishark | grep -qx lz4 || exit 1
             words=(oxishark --log-level deb); CURRENT=3
             _oxishark | grep -qx debug || exit 1
             words=(oxishark -G he); CURRENT=3
@@ -576,6 +594,7 @@ fn load_completion_scripts() {
             oxishark --completions fish | source
             complete -C 'oxishark summary Cargo.tom' | grep -q '^Cargo.toml'; or exit 1
             complete -C 'oxishark --disable-protocol ss' | grep -qx ssdp; or exit 1
+            complete -C 'oxishark --compress no' | grep -qx none; or exit 1
             complete -C 'oxishark --log-level deb' | grep -qx debug; or exit 1
             complete -C 'oxishark --disable-protocol md' | grep -qx mdns; or exit 1
             complete -C 'oxishark summ' | grep -q '^summary'; or exit 1
