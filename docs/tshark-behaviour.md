@@ -1022,5 +1022,5 @@ segments), then `tcp.segments` (4.2 and 4.4), then any remaining messages.
 **Memory.** OxiShark accumulates counts per path in a tree, so memory depends on the number of
 distinct chains, not on the frames.
 
-**Known differences** (each has an issue; the oracle keeps them out of the 100%):
+**Known differences** (each has an issue; the oracle counts the `io,phs` runs apart, by matching lines, with the floor per corpus in `PHS_MIN` of `tools/oracle/stats.py`):
 see the issues labelled `io,phs` linked from #199.

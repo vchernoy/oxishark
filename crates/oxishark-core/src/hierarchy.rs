@@ -129,7 +129,8 @@ fn frame_line(h: &Hierarchy, _compat: Compat, shows_frame: bool) -> Option<(u64,
         frames += n.frames;
         bytes += n.bytes;
     }
-    Some((frames, bytes))
+    // Nothing to show (a filter that no frame passes): the root is not printed either.
+    (frames > 0).then_some((frames, bytes))
 }
 
 /// Whether tshark prints a `frame` line as the root of the tree: 4.6 always does; 4.2 and 4.4

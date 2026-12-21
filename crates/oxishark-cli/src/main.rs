@@ -310,7 +310,22 @@ fn feed(
                 if !dissected.io_tap_skipped()
                     && filter::passes(fr, fs.first().and_then(Option::as_ref), dissected, o)
                 {
-                    h.add(dissected.chain(), u64::from(fr.orig_len));
+                    let chain = dissected.chain();
+                    // 4.6 has no `tcp.segments` pseudo-protocol.
+                    if matches!(
+                        compat(),
+                        oxishark_core::Compat::V46 | oxishark_core::Compat::V46Early
+                    ) && chain.contains(&"tcp.segments")
+                    {
+                        let kept: Vec<&'static str> = chain
+                            .iter()
+                            .copied()
+                            .filter(|n| *n != "tcp.segments")
+                            .collect();
+                        h.add(&kept, u64::from(fr.orig_len));
+                    } else {
+                        h.add(chain, u64::from(fr.orig_len));
+                    }
                 }
             }
             Stat::Io(io) => {

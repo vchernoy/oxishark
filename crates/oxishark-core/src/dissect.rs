@@ -351,6 +351,9 @@ impl Fields {
     /// Records the exception tshark adds to the tree when a dissector reads past the data: `short`
     /// when the capture ended first, malformed when the frame did.
     pub(crate) fn exception(&mut self, short: bool) {
+        if self.thrown() {
+            return;
+        }
         self.11
             .push(if short { "_ws.short" } else { "_ws.malformed" });
     }
@@ -366,12 +369,20 @@ impl Fields {
         enter: usize,
         need: usize,
     ) -> bool {
+        if self.thrown() {
+            return false;
+        }
         if cap < enter {
             self.exception(rep >= enter);
             return false;
         }
         self.11.push(name);
         self.check((cap, rep), need)
+    }
+
+    /// An exception ends the dissection of the frame: nothing is added to the chain after it.
+    pub(crate) fn thrown(&self) -> bool {
+        self.11.last().is_some_and(|n| n.starts_with("_ws."))
     }
 
     /// Whether `need` bytes of the current layer are there; throws like [`Fields::layer`] if not.
@@ -390,6 +401,9 @@ impl Fields {
     /// The payload of a datagram no dissector wants. Some heuristic dissector reads four bytes
     /// first, so a capture that cuts a longer payload below that throws.
     pub(crate) fn udp_data(&mut self, cap: usize, rep: usize) {
+        if self.thrown() {
+            return;
+        }
         if cap == 0 || (rep >= 4 && cap < 4) {
             self.exception(true);
         } else {
@@ -399,6 +413,9 @@ impl Fields {
 
     /// Bytes no dissector wants: the `data` dissector shows them (nothing for an empty payload).
     pub(crate) fn unclaimed(&mut self, cap: usize, rep: usize) {
+        if self.thrown() {
+            return;
+        }
         if cap > 0 {
             self.11.push("data");
         } else if rep > 0 {
@@ -408,7 +425,9 @@ impl Fields {
 
     /// Records that the frame enters protocol `name`.
     pub(crate) fn proto(&mut self, name: &'static str) {
-        self.11.push(name);
+        if !self.thrown() {
+            self.11.push(name);
+        }
     }
 
     /// The release whose quirks this dissection follows.
@@ -1476,9 +1495,7 @@ fn ipv6_layer<'a>(
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
     f.9.ipv6 |= d.is_empty();
-    if !quoted && !f.layer("ipv6", (d.len(), rem), 0, 40) {
-        return None;
-    }
+    let _ = !quoted && !f.layer("ipv6", (d.len(), rem), 0, 40);
     let b0 = byte(d, 0)?;
     f.set("ipv6.version", b0 >> 4);
     f.set("ip.version", b0 >> 4); // tshark also sets this generated field for IPv6
@@ -1589,14 +1606,12 @@ fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: boo
     // yielding the type with the first byte (verified by truncating every length).
     if !quoted {
         let name = if v6 { "icmpv6" } else { "icmp" };
-        if !f.layer(
+        let _ = f.layer(
             name,
             (d.len(), reported.unwrap_or(d.len())),
             if v6 { 0 } else { 6 },
             8,
-        ) {
-            return;
-        }
+        );
     }
     if d.len() < if v6 { 1 } else { 6 } {
         return;
@@ -1746,9 +1761,7 @@ fn transport_min(proto: u8) -> usize {
 /// `v6`: the enclosing packet is IPv6, where a length of 0 means "up to the end of the packet"
 /// (jumbogram).
 fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fields) {
-    if !quoted && !f.layer("udp", (d.len(), on_wire.unwrap_or(d.len())), 4, 8) {
-        return;
-    }
+    let _ = !quoted && !f.layer("udp", (d.len(), on_wire.unwrap_or(d.len())), 4, 8);
     // Like TCP, the ports show up together: neither is emitted from a 2 or 3 byte header.
     let ports = be16(d, 0).zip(be16(d, 2));
     if let Some((src, dst)) = ports {
