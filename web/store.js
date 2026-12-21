@@ -2,7 +2,7 @@
 // "forget", the page-load purge) and the worker (worker.js: saving, reopening, eviction).
 //
 // A stored capture is two files in the directory SPOOL_DIR:
-//   capture-<id>.spool  the spooled stream: for every frame a 25- or 33-byte record header and the captured
+//   capture-<id>.spool  the spooled stream: for every frame a 24- or 32-byte record header (plus one byte for uncommon precisions) and the captured
 //                       bytes (see SPOOL_FORMAT in crates/oxishark-wasm/src/session.rs). The worker
 //                       holds it open through a synchronous access handle while the capture is open,
 //                       which locks it against every other tab.

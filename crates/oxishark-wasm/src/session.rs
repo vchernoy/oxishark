@@ -92,8 +92,11 @@ const SPOOL_HDR: usize = 24;
 /// The spooled stream format, kept in the manifest of a stored capture (`web/store.js`).
 const SPOOL_FORMAT: u32 = 3;
 const NO_TIME: u8 = 255;
-// Format 3 records a precision byte after the optional interface numbers.
-const HAS_PRECISION: u32 = 1 << 30;
+// Format 3 uses spare length bits for common precisions. A zero tag
+// means legacy storage, where only the manifest may know the digits.
+const MICRO: u32 = 1 << 29;
+const NANO: u32 = 1 << 30;
+const EXTRA_PRECISION: u32 = MICRO | NANO;
 /// In format 2 the high bit of the bounded length marks two extra u32s
 /// (section, interface) before the packet. Format 1 never set this bit.
 const HAS_INTERFACE: u32 = 1 << 31;
@@ -101,7 +104,7 @@ const HAS_INTERFACE: u32 = 1 << 31;
 const MAX_RECORD: usize = 1 << 28;
 
 /// The record header of `fr`.
-fn spool_header(fr: &Frame<'_>, interface: PacketInterface) -> [u8; SPOOL_HDR] {
+fn spool_header(fr: &Frame<'_>, interface: PacketInterface, tag: u32) -> [u8; SPOOL_HDR] {
     let mut h = [0u8; SPOOL_HDR];
     let (a, rest) = h.split_at_mut(8);
     a.copy_from_slice(&fr.ts_sec.to_le_bytes());
@@ -110,7 +113,7 @@ fn spool_header(fr: &Frame<'_>, interface: PacketInterface) -> [u8; SPOOL_HDR] {
         fr.orig_len,
         fr.linktype,
         u32::try_from(fr.data.len()).unwrap_or(u32::MAX)
-            | HAS_PRECISION
+            | tag
             | if interface.section_number == 0 {
                 0
             } else {
@@ -165,14 +168,22 @@ impl Store {
         summary: Summary,
     ) {
         if let Some(sp) = self.spool.as_mut() {
-            sp.pending.extend_from_slice(&spool_header(fr, interface));
+            let tag = match precision {
+                Some(6) => MICRO,
+                Some(9) => NANO,
+                _ => EXTRA_PRECISION,
+            };
+            sp.pending
+                .extend_from_slice(&spool_header(fr, interface, tag));
             if interface.section_number != 0 {
                 sp.pending
                     .extend_from_slice(&interface.section_number.to_le_bytes());
                 sp.pending
                     .extend_from_slice(&interface.interface_id.to_le_bytes());
             }
-            sp.pending.push(precision.unwrap_or(NO_TIME));
+            if tag == EXTRA_PRECISION {
+                sp.pending.push(precision.unwrap_or(NO_TIME));
+            }
             let off = sp.taken + sp.pending.len() as u64;
             sp.pending.extend_from_slice(fr.data);
             self.push_meta(fr, off, interface, precision, note, summary);
@@ -498,18 +509,21 @@ impl Session {
                     SPOOL_HDR + 8,
                 )
             };
-            let (precision, header) = if len & HAS_PRECISION == 0 {
-                (None, header)
-            } else {
-                let Some(&digits) = rest.get(header) else {
-                    break Ok(());
-                };
-                if digits > 9 && digits != NO_TIME {
-                    break Err("the stored capture has invalid timestamp precision".to_owned());
+            let (precision, header) = match len & EXTRA_PRECISION {
+                MICRO => (Some(6), header),
+                NANO => (Some(9), header),
+                EXTRA_PRECISION => {
+                    let Some(&digits) = rest.get(header) else {
+                        break Ok(());
+                    };
+                    if digits > 9 && digits != NO_TIME {
+                        break Err("the stored capture has invalid timestamp precision".to_owned());
+                    }
+                    (Some(digits), header + 1)
                 }
-                (Some(digits), header + 1)
+                _ => (None, header),
             };
-            let len = (len & !(HAS_INTERFACE | HAS_PRECISION)) as usize;
+            let len = (len & !(HAS_INTERFACE | EXTRA_PRECISION)) as usize;
             if len > MAX_RECORD {
                 break Err("the stored capture is corrupt (record too long)".to_owned());
             }
@@ -552,9 +566,18 @@ impl Session {
         self.parser = None;
         self.warning = warning;
         if self.time_digits.is_none() {
-            self.time_digits = Some(columns::infer_digits(
-                self.store.metas.iter().map(|m| m.ts_nsec),
-            ));
+            self.time_digits = Some(
+                self.store
+                    .metas
+                    .iter()
+                    .filter_map(|m| m.precision)
+                    .filter(|d| *d != NO_TIME)
+                    .max()
+                    .map_or_else(
+                        || columns::infer_digits(self.store.metas.iter().map(|m| m.ts_nsec)),
+                        u32::from,
+                    ),
+            );
         }
         Ok(())
     }
