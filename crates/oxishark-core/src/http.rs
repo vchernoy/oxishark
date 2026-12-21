@@ -564,6 +564,19 @@ const OTHER_PORTS: &[u16] = &[
     44322, 44818, 48049, 48898, 57000,
 ];
 
+/// Ports whose dissector takes a segment by its payload, so that a segment it does not take goes on
+/// to the next port and to HTTP (found with the oracle, identical on 4.2.2, 4.4.19 and 4.6.10;
+/// #210): 500 (ISAKMP) takes 28 bytes and more, 199 (SMUX) takes a payload that starts with 0x41
+/// to 0x44 (the tags of the close, register and commit PDUs; of HTTP's first letters `B`, `C` and
+/// `D` are among them).
+fn takes_payload(port: u16, d: &[u8]) -> bool {
+    match port {
+        500 => d.len() >= 28,
+        199 => matches!(d.first(), Some(0x41..=0x44)),
+        _ => false,
+    }
+}
+
 /// TCP ports tshark hands to its HTTP dissector; elsewhere it guesses, see [`heuristic`].
 const HTTP_TCP_PORTS: [u16; 10] = [80, 3128, 3132, 5985, 8080, 8088, 11371, 1900, 2869, 2710];
 
@@ -661,6 +674,13 @@ fn alljoyn_takes(d: &[u8]) -> bool {
     matches!(d, [b0, b1, ..] if b0 % 2 == 0 && *b0 != 0 && b1 & 0x7f >= 17)
 }
 
+/// Whether the HTTP that [`tcp_owner`] found was found by the heuristic (neither port is HTTP's):
+/// only then does tshark bind the conversation to HTTP. A segment of a conversation that went to
+/// HTTP by its port is looked up by port again, so another dissector's port can still take it.
+pub(crate) fn by_heuristic(src: u16, dst: u16) -> bool {
+    !HTTP_TCP_PORTS.contains(&src) && !HTTP_TCP_PORTS.contains(&dst)
+}
+
 /// The dissector for a segment with these ports: the lower port is tried first, then the higher
 /// one, each against the table of ports; a port owned by another dissector ends the search. Only
 /// when neither port is owned does the HTTP heuristic look at the payload.
@@ -683,7 +703,7 @@ pub(crate) fn tcp_owner(src: u16, dst: u16, d: &[u8], compat: Compat) -> Owner {
         if port == ALLJOYN_PORT && alljoyn_takes(d) {
             return Owner::Alljoyn;
         }
-        if claimed(port, is_dst, compat) {
+        if claimed(port, is_dst, compat) || takes_payload(port, d) {
             return Owner::Other;
         }
     }
@@ -720,4 +740,27 @@ fn heuristic(d: &[u8]) -> bool {
     }
     l.get(..7)
         .is_some_and(|h| h.eq_ignore_ascii_case(b"HTTP/1."))
+}
+
+#[cfg(test)]
+mod payload_port_tests {
+    use super::*;
+
+    #[test]
+    fn ports_500_and_199_take_a_segment_by_its_payload() {
+        let get = b"GET /a HTTP/1.1\r\nHost: \r\n\r\n"; // 27 bytes
+        let long = b"GET /a HTTP/1.1\r\nHost: a\r\n\r\n"; // 28 bytes
+        for (src, dst) in [(40001, 500), (500, 40001)] {
+            assert_eq!(tcp_owner(src, dst, get, Compat::V42), Owner::Http);
+            assert_eq!(tcp_owner(src, dst, long, Compat::V42), Owner::Other);
+        }
+        let delete = b"DELETE /a HTTP/1.1\r\nHost: a\r\n\r\n";
+        assert_eq!(tcp_owner(40001, 199, long, Compat::V46), Owner::Http);
+        assert_eq!(tcp_owner(40001, 199, delete, Compat::V46), Owner::Other);
+        // The next port is looked at when the first one does not take the segment.
+        assert_eq!(tcp_owner(199, 8080, long, Compat::V46), Owner::Http);
+        assert_eq!(tcp_owner(199, 8080, delete, Compat::V46), Owner::Other);
+        assert!(by_heuristic(199, 40001));
+        assert!(!by_heuristic(199, 8080));
+    }
 }

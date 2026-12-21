@@ -1,0 +1,252 @@
+//! Writer for the capture files `oxishark -w` produces (pcapng, classic pcap with microsecond or
+//! nanosecond timestamps), shared by the CLI and the browser build so both give the same bytes.
+//!
+//! The writer is stateless: [`CaptureWriter::header`] and [`CaptureWriter::packet`] append to any
+//! [`Write`], one frame at a time, so a caller can stream a capture of any size.
+
+use crate::Frame;
+use std::io::{self, Write};
+
+/// The output file format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    /// pcapng; the timestamp resolution follows the source capture.
+    Pcapng,
+    /// Classic pcap, microsecond timestamps.
+    Pcap,
+    /// Classic pcap, nanosecond timestamps.
+    NsecPcap,
+}
+
+impl Format {
+    /// The format named as in `-F` (`pcapng`, `pcap`, `nsecpcap`).
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "pcapng" => Some(Self::Pcapng),
+            "pcap" => Some(Self::Pcap),
+            "nsecpcap" => Some(Self::NsecPcap),
+            _ => None,
+        }
+    }
+}
+
+/// Writes frames in one [`Format`].
+#[derive(Debug, Clone, Copy)]
+pub struct CaptureWriter {
+    nanos: bool,
+    ng: bool,
+}
+
+impl CaptureWriter {
+    /// A writer for `format`. `precise` says whether the source has nanosecond timestamps; it
+    /// only matters for pcapng, which keeps the source resolution.
+    #[must_use]
+    pub fn new(format: Format, precise: bool) -> Self {
+        let ng = format == Format::Pcapng;
+        Self {
+            nanos: if ng {
+                precise
+            } else {
+                format == Format::NsecPcap
+            },
+            ng,
+        }
+    }
+
+    /// Writes the file header: for pcapng the section header (with `comments` as section
+    /// comments) and the interface description, for pcap the global header.
+    ///
+    /// # Errors
+    ///
+    /// The sink's error, or an error for a link type pcapng cannot hold or a comment too long.
+    pub fn header(
+        &self,
+        out: &mut impl Write,
+        link: u32,
+        snap: u32,
+        comments: &[String],
+    ) -> io::Result<()> {
+        if self.ng {
+            if link > u32::from(u16::MAX) {
+                return Err(io::Error::other("link type exceeds pcapng interface width"));
+            }
+            section(out, comments)?;
+            let len = if self.nanos { 32 } else { 20 };
+            words(out, &[1, len, link, snap])?;
+            if self.nanos {
+                // if_tsresol, one byte of value 9, padding, end of options.
+                words(out, &[0x0001_0009, 9, 0])?;
+            }
+            words(out, &[len])
+        } else {
+            let magic: u32 = if self.nanos { 0xa1b2_3c4d } else { 0xa1b2_c3d4 };
+            for word in [magic, 0x0004_0002, 0, 0, snap, link] {
+                out.write_all(&word.to_le_bytes())?;
+            }
+            Ok(())
+        }
+    }
+
+    /// Writes one frame.
+    ///
+    /// # Errors
+    ///
+    /// The sink's error, or an error for a timestamp or size the format cannot hold.
+    pub fn packet(&self, out: &mut impl Write, frame: &Frame<'_>) -> io::Result<()> {
+        let seconds =
+            u32::try_from(frame.ts_sec).map_err(|_| io::Error::other("pcap timestamp overflow"))?;
+        let size =
+            u32::try_from(frame.data.len()).map_err(|_| io::Error::other("pcap size overflow"))?;
+        let fraction = if self.nanos {
+            frame.ts_nsec
+        } else {
+            frame.ts_nsec / 1000
+        };
+        if self.ng {
+            let units = if self.nanos { 1_000_000_000 } else { 1_000_000 };
+            let timestamp = u64::from(seconds) * units + u64::from(fraction);
+            let pad = (4 - size % 4) % 4;
+            let length = size
+                .checked_add(32 + pad)
+                .ok_or_else(|| io::Error::other("pcapng block overflow"))?;
+            words(out, &[6, length, 0])?;
+            // Enhanced packet timestamps store the high word first.
+            let swapped = timestamp.rotate_left(32);
+            out.write_all(&swapped.to_le_bytes())?;
+            words(out, &[size, frame.orig_len])?;
+            out.write_all(frame.data)?;
+            for _ in 0..pad {
+                out.write_all(&[0])?;
+            }
+            return words(out, &[length]);
+        }
+        words(out, &[seconds, fraction, size, frame.orig_len])?;
+        out.write_all(frame.data)
+    }
+
+    /// Bytes of the header [`header`](Self::header) writes (no comments).
+    #[must_use]
+    pub fn header_len(&self) -> u64 {
+        match (self.ng, self.nanos) {
+            (true, false) => 28 + 20,
+            (true, true) => 28 + 32,
+            (false, _) => 24,
+        }
+    }
+
+    /// Bytes [`packet`](Self::packet) writes for a frame of `captured` bytes.
+    #[must_use]
+    pub fn packet_len(&self, captured: u32) -> u64 {
+        let n = u64::from(captured);
+        if self.ng {
+            32 + n.div_ceil(4) * 4
+        } else {
+            16 + n
+        }
+    }
+}
+
+// Section comments are UTF-8 options, padded individually to a four-byte boundary.
+// Only the unpadded byte count is stored in each option header.
+fn section(out: &mut impl Write, comments: &[String]) -> io::Result<()> {
+    let mut options = Vec::new();
+    for comment in comments.iter().filter(|c| !c.is_empty()) {
+        let size =
+            u16::try_from(comment.len()).map_err(|_| io::Error::other("comment too long"))?;
+        options.extend(1_u16.to_le_bytes());
+        options.extend(size.to_le_bytes());
+        options.extend_from_slice(comment.as_bytes());
+        while options.len() % 4 != 0 {
+            options.push(0);
+        }
+    }
+    if !options.is_empty() {
+        options.extend(0_u32.to_le_bytes());
+    }
+    let len = u32::try_from(options.len())
+        .ok()
+        .and_then(|n| n.checked_add(28))
+        .ok_or_else(|| io::Error::other("section header too long"))?;
+    words(out, &[0x0a0d_0d0a, len, 0x1a2b_3c4d, 1, u32::MAX, u32::MAX])?;
+    out.write_all(&options)?;
+    words(out, &[len])
+}
+
+fn words(out: &mut impl Write, values: &[u32]) -> io::Result<()> {
+    for value in values {
+        out.write_all(&value.to_le_bytes())?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(data: &[u8]) -> Frame<'_> {
+        Frame {
+            number: 1,
+            ts_sec: 5,
+            ts_nsec: 123_456_789,
+            orig_len: 99,
+            linktype: 1,
+            data,
+        }
+    }
+
+    #[test]
+    fn sizes_match_what_is_written() {
+        for (format, precise) in [
+            (Format::Pcapng, false),
+            (Format::Pcapng, true),
+            (Format::Pcap, false),
+            (Format::NsecPcap, false),
+        ] {
+            let w = CaptureWriter::new(format, precise);
+            let mut out = Vec::new();
+            w.header(&mut out, 1, 65535, &[]).unwrap();
+            assert_eq!(out.len() as u64, w.header_len());
+            for n in 0..9u8 {
+                let data = vec![7u8; usize::from(n)];
+                let before = out.len();
+                w.packet(&mut out, &frame(&data)).unwrap();
+                assert_eq!((out.len() - before) as u64, w.packet_len(u32::from(n)));
+            }
+        }
+    }
+
+    #[test]
+    fn pcap_record_layout() {
+        let w = CaptureWriter::new(Format::Pcap, false);
+        let mut out = Vec::new();
+        w.packet(&mut out, &frame(&[1, 2, 3])).unwrap();
+        let mut want = Vec::new();
+        for v in [5u32, 123_456, 3, 99] {
+            want.extend(v.to_le_bytes());
+        }
+        want.extend([1, 2, 3]);
+        assert_eq!(out, want);
+    }
+
+    #[test]
+    fn rejects_wide_link_type_in_pcapng_only() {
+        let mut out = Vec::new();
+        assert!(
+            CaptureWriter::new(Format::Pcapng, false)
+                .header(&mut out, 70000, 1, &[])
+                .is_err()
+        );
+        assert!(
+            CaptureWriter::new(Format::Pcap, false)
+                .header(&mut out, 70000, 1, &[])
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn format_names() {
+        assert_eq!(Format::from_name("nsecpcap"), Some(Format::NsecPcap));
+        assert_eq!(Format::from_name("x"), None);
+    }
+}

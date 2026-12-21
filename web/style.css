@@ -102,6 +102,8 @@ body:has(#filter:disabled) #filter-help ul { display: none; }
   #grid { min-height: 0; }
   #details { flex-basis: 45%; padding: 6px 0 0; }
 }
+#save-bar { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; max-width: 100%; }
+#save-progress.err { color: #b00020; }
 #bytes { margin: 8px 0; min-width: 0; }
 #bytes summary { padding: 6px; background: #eef2fa; font-weight: bold; cursor: pointer; }
 #bytes button { margin-top: 6px; }

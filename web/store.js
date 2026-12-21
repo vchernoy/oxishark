@@ -117,6 +117,38 @@ export async function evict(dir, need, keepId = null) {
   return freed;
 }
 
+// ---- Temporary files of "Save as capture" -------------------------------------------------------
+//
+// A saved capture is built step by step in a file of its own directory (never in the stored captures'
+// directory, whose purge would delete it), offered for download, then deleted. The name carries the
+// creation time so that a page load only removes files an hour old or more (a download of a file from
+// another tab may still be reading a younger one).
+
+export const SAVE_DIR = "oxishark-save";
+const SAVE_RE = /^save-(\d+)-.+\.tmp$/;
+
+/** The directory of temporary saved captures (created on demand). Throws where OPFS is unavailable. */
+export async function openSaveDir(create = true) {
+  if (location.protocol === "file:") throw new Error("standalone file");
+  if (!globalThis.navigator?.storage?.getDirectory) throw new Error("the Origin Private File System is not available here");
+  const root = await navigator.storage.getDirectory();
+  return root.getDirectoryHandle(SAVE_DIR, { create });
+}
+
+/** A fresh temporary file name. */
+export const saveName = () => `save-${Date.now()}-${crypto.randomUUID()}.tmp`;
+
+/** Deletes temporary saved captures older than `maxAgeMs` (files another tab writes are locked and stay). */
+export async function purgeSaves(dir, maxAgeMs = 3600 * 1000) {
+  const names = [];
+  for await (const name of dir.keys()) names.push(name);
+  for (const name of names) {
+    const m = SAVE_RE.exec(name);
+    if (m && Date.now() - Number(m[1]) < maxAgeMs) continue;
+    try { await dir.removeEntry(name); } catch { /* in use */ }
+  }
+}
+
 // ---- IndexedDB fallback -------------------------------------------------------------------------
 
 export const IDB_NAME = "oxishark-keep";

@@ -18,5 +18,6 @@ web/pkg/
 /tools/wasm/node_modules/
 /web/sw.js
 /web/docs/
+/corpus/payload_ports/
 /corpus/hart/
 /corpus/overlap/

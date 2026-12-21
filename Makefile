@@ -87,6 +87,9 @@ oracle:
 	@# HART-IP on port 5094 next to HTTP, with and without reassembly (#98, #209).
 	@if [ -d corpus/hart ]; then python3 tools/oracle/run_all.py compare hart --mode flows --min 100; fi
 	@if [ -d corpus/hart ]; then python3 tools/oracle/run_all.py compare hart --mode reasm --min 100; fi
+	@# TCP ports that take a segment by its payload (500, 199; #210), with and without reassembly.
+	@if [ -d corpus/payload_ports ]; then python3 tools/oracle/run_all.py compare payload_ports --mode flows --min 100; fi
+	@if [ -d corpus/payload_ports ]; then python3 tools/oracle/run_all.py compare payload_ports --mode reasm --min 100; fi
 	@# Statistics (-z conv,* and endpoints,*): the tables byte for byte, tshark vs oxishark (tools/oracle/stats.py).
 	@# IP defragmentation is off on both sides (not implemented, see docs/tshark-behaviour.md).
 	python3 tools/oracle/quoted.py

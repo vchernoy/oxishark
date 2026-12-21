@@ -192,3 +192,8 @@ import gen_overlap  # noqa: E402
 
 # Segments that overlap the previous one (`corpus/overlap/`, #202).
 gen_overlap.generate(os.path.join(CORPUS, "overlap"), SEED)
+
+import gen_payload_ports  # noqa: E402
+
+# Ports that take a segment by its payload (`corpus/payload_ports/`, #210).
+gen_payload_ports.generate(os.path.join(CORPUS, "payload_ports"), SEED)
