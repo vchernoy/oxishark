@@ -2010,20 +2010,26 @@ fn transport_min(proto: u8) -> usize {
 /// `v6`: the enclosing packet is IPv6, where a length of 0 means "up to the end of the packet"
 /// (jumbogram).
 fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fields) {
-    let _ = !quoted && !f.layer("udp", (d.len(), on_wire.unwrap_or(d.len())), 4, 8);
+    let length = be16(d, 4);
+    let jumbo = v6 && length == Some(0);
+    if !quoted {
+        // First read the length. A bad length ends dissection before the
+        // checksum. For IPv6 zero the enclosing length takes its place.
+        let reported = on_wire.unwrap_or(d.len());
+        let checksum = length.is_some_and(|n| n >= 8) || (jumbo && reported >= 8);
+        f.layer("udp", (d.len(), reported), 4, if checksum { 8 } else { 6 });
+    }
     // Like TCP, the ports show up together: neither is emitted from a 2 or 3 byte header.
     let ports = be16(d, 0).zip(be16(d, 2));
     if let Some((src, dst)) = ports {
         f.set("udp.srcport", src);
         f.set("udp.dstport", dst);
     }
-    let length = be16(d, 4);
     if let Some(v) = length {
         f.set("udp.length", v);
     }
     // A length below 8 is "Bad length": tshark stops after the field, with no checksum and no
     // application protocol. (IPv6 reads 0 as a jumbogram: the datagram runs to the packet's end.)
-    let jumbo = v6 && length == Some(0);
     if length.is_some_and(|l| l < 8) && !jumbo {
         return;
     }
@@ -2058,7 +2064,7 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
                 .min(carried)
         };
         let cut = reported > payload.len();
-        if length.is_some_and(|l| l == 8) && !jumbo {
+        if length == Some(8) || (jumbo && carried == 0) {
             return;
         }
         if reported == 0 {
@@ -2085,6 +2091,20 @@ fn ntp_flags(payload: &[u8], f: &mut Fields) {
         f.set("ntp.flags.vn", (flags >> 3) & 7);
         f.set("ntp.flags.mode", mode);
     }
+}
+
+// A final header name without its colon or line ending runs off
+// the datagram. Stop at the blank line, before any message body.
+fn incomplete_ssdp_header(payload: &[u8]) -> bool {
+    for line in payload.split_inclusive(|b| *b == b'\n').skip(1) {
+        if matches!(line, b"\r\n" | b"\n") {
+            break;
+        }
+        if !line.ends_with(b"\n") && !line.ends_with(b"\r") && !line.contains(&b':') {
+            return true;
+        }
+    }
+    false
 }
 
 // The hierarchy sees the first octet even if the rest of the header
@@ -2136,14 +2156,25 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
             123 => return ntp_udp(payload, reported, f),
             1900 if payload.starts_with(b"PRI * HTTP/2.0\r\n") => {
                 f.4 = Some((src, dst));
-                return;
+                return f.proto("http2");
             }
             1900 => {
                 // SSDP is HTTP over UDP
                 let at = f.11.len();
                 crate::http::dissect(payload, true, cut, f);
+                // The port alone does not add SSDP. A recognized request,
+                // status line or header contributes the HTTP layer here.
+                let recognized = f.11.get(at) == Some(&"http");
                 f.11.truncate(at);
-                return f.proto("ssdp");
+                if recognized {
+                    f.proto("ssdp");
+                    if incomplete_ssdp_header(payload) {
+                        f.exception(cut);
+                    }
+                } else if cut && payload.len() < 2 {
+                    f.exception(true);
+                }
+                return;
             }
             53 | 5353 | 5355 => {
                 let name = match port {
@@ -2176,6 +2207,10 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
 
 /// The DNS dissector, under the name of the protocol that owns the port.
 fn dns_udp(payload: &[u8], name: &'static str, mdns: bool, f: &mut Fields) {
+    // The transaction ID and flags precede the protocol node.
+    if !f.check((payload.len(), f.12), 4) {
+        return;
+    }
     let at = f.11.len();
     crate::dns::dissect(payload, mdns, f);
     if let Some(slot) = f.11.get_mut(at) {

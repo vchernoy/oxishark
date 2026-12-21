@@ -32,6 +32,10 @@ Your **coloring rules** (the display filters you highlight and their colors) are
 local storage only. They are never sent anywhere, and they are not part of a stored capture. Clearing site
 data removes them; so does deleting every rule in the editor. See [coloring rules](wasm.md#coloring-rules-user-rules-like-wiresharks-coloring-rules).
 
+Your **table columns and time format** choice (field names and one format letter) is likewise kept in this browser's
+local storage only, never sent anywhere and not part of a stored capture. Reset or clearing site data removes it.
+See [table columns](wasm.md#table-columns-and-time-format-225).
+
 Uncheck **keep for next visit** before opening a sensitive capture. Close
 the capture when finished. For a saved capture, use **forget** or **close
 and delete stored data**. Close other tabs using it first. Clearing site

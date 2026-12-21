@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 import tshark_table
+from ah import record as ip_record
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = os.getenv("OXISHARK", ROOT / "target/release/oxishark")
@@ -42,7 +43,32 @@ def cases():
     )
 
 
+def short_headers():
+    """Watch the transition from length to checksum in the UDP hierarchy (#356)."""
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    taps = []
+    number = 0
+    for v6 in (False, True):
+        for length in range(10):
+            udp = struct.pack(">HHHH", 61000, 62000, length, 0)
+            for reported in range(4, 9):
+                for captured in range(4, reported + 1):
+                    data.extend(ip_record(v6, 17, udp[:reported], captured))
+                    number += 1
+                    taps.extend(["-z", f"io,phs,frame.number=={number}"])
+    env = tshark_table.our_env()
+    fields = ["-Tfields", "-eframe.number", "-eudp.srcport", "-eudp.length", "-eudp.checksum"]
+    for flags in (["-q", *taps], fields):
+        args = ["-n", "-r", "-", *flags]
+        expected = subprocess.check_output(["tshark", *args], input=data)
+        actual = subprocess.check_output([CLI, *args], input=data, env=env)
+        if not expected or actual != expected:
+            raise SystemExit(f"UDP short headers differ for {flags[0]} on {env['OXISHARK_COMPAT']}")
+    print(f"UDP short headers: {number} tables and field rows on {env['OXISHARK_COMPAT']}")
+
+
 def check():
+    short_headers()
     env = tshark_table.our_env()
     total = 0
     for name, data in cases():

@@ -1313,7 +1313,7 @@ is the only item. After it is entered, `need > rep` adds `_ws.malformed`, else `
 | ip | 1 | max(20, ihl*4) |
 | ipv6 | 0 | 40 |
 | tcp | 4 | 20 (+options) |
-| udp | 4 | 8 |
+| udp | 4 | 6 to read length, then 8 for a valid length |
 | icmp | 6 | 8 |
 | icmpv6 | 0 | 8 |
 | arp | 2 | 8 + 2*(hln+pln) |
@@ -1330,6 +1330,14 @@ header is present, a declared IPv6 payload of eight gives
 `_ws.malformed`, while a larger declared length ends at `ipv6`
 (edge_seed2 frame 1004). Atomic fragments can continue to UDP, as can
 complete routing, hop-by-hop and destination headers.
+
+**Short UDP headers (#356).** On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
+`-q -z io,phs,frame.number==1163` and the same command with 1440 on
+`edge_seed2.pcap` end at UDP. The length is less than eight so no checksum
+is needed. IPv6 length zero uses the enclosing length instead. With exactly
+eight bytes on the wire it has no payload and no exception. See
+`short_headers` in `tools/oracle/udp_fragments.py` for all captured and
+reported sizes from four to eight and declared lengths zero to nine.
 
 **Direct IPv6 with a different version (#267).** Run `-q -z io,phs,frame.number==400`
 on `corpus/generated/rawip_229_seed1.pcap`. When a byte is present and its high
@@ -1415,6 +1423,22 @@ after the IP header. With zero payload length on the wire, only the IPv6
 case matches. `esp.spi` first appears after four bytes (1 prints as
 `0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
 
+## UDP DNS hierarchy (#275)
+
+With 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, run
+`python3 tools/oracle/dns_hierarchy.py` for per-frame `-z io,phs` tables.
+DNS, mDNS and LLMNR first appear with four captured bytes. A two-byte
+snapshot of a twelve-byte header ends at `udp:_ws.short`. A complete
+two-byte datagram ends at `udp:_ws.malformed`.
+
+A nonempty IN A answer reads four bytes even with RDLENGTH 3. AAAA
+reads sixteen. A TXT string can exceed the entire reported message.
+These overruns give `dns:_ws.malformed` even in a short capture. In
+4.0 and 4.2 a cut across the declared record data can throw first.
+Uncaptured trailing data gives `_ws.short`. Opcode 6 with just twelve
+bytes gives `_ws.malformed`, as does a record name starting with 0x4d
+even when the snapshot cuts a later byte.
+
 ## DNS quick start (#339)
 
 With TShark 4.6.10, run `-Y dns -T fields -e frame.number -e dns.qry.name`
@@ -1475,6 +1499,19 @@ bytes are nonzero. On 4.6.10 the epoch preamble for the second record is
 `1700000001.111111`. Cutting the input at byte count 183, just before the
 second record's final padding byte, leaves only the first frame and a
 short-read diagnostic on 4.6.10.
+
+## SSDP and the UDP hierarchy (#272)
+
+With fresh port pairs, `tools/oracle/ssdp.py` compares `-q -z io,phs,frame.number==N`
+on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10. Binary messages and unrecognized
+lines on UDP port 1900 stop at UDP. A request, response or header line adds
+`ssdp`. The HTTP/2 preface produces `http2` instead. A final incomplete header
+name after a request line adds `_ws.malformed` on a short datagram or
+`_ws.short` on a snapshot cut. A snapshot with fewer than two bytes of a
+20-byte binary payload also gives `_ws.short` after UDP. See frames 2612
+and 2632 of `edge_seed1.pcap` for DNS-shaped payloads on this port.
+Selection inherited from a previous message is tracked in #357.
+Short UDP headers with invalid lengths are tracked in #356.
 
 ## NTP flags (#292)
 

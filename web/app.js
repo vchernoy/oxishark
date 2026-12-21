@@ -7,6 +7,8 @@ import { filterString } from "./literal.mjs";
 import { classify } from "./legend.mjs";
 import { setupLegend } from "./legend-ui.mjs";
 import { setupRules } from "./rules-ui.mjs";
+import { setupColumns } from "./columns-ui.mjs";
+import { TIME_FIELD, TIME_FORMATS } from "./columns.mjs";
 import workerSource from "./pkg/worker.txt";
 import small from "./examples/small.pcap";
 import varied from "./examples/varied.pcap";
@@ -44,8 +46,13 @@ const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 // `?summary=off` makes every filter dissect every frame (for comparing timings); the results are the same.
 const useSummary = new URLSearchParams(location.search).get("summary") !== "off";
 let worker;
-let columns = [];
-let widths = [];
+let columns = []; // the names of every cell of a row: the columns shown, then the fields the row coloring needs
+let visible = 0; // how many of them are shown
+let timeMode = "raw"; // the format of the time column
+let layoutVer = 0; // bumped when the cells of a row change (columns, time format)
+let fieldEntries = []; // the filter field list of the capture (for completion)
+const widthOf = new Map(); // column name -> width in px, kept while columns come and go
+let widths = []; // the widths of the columns shown
 let total = 0;
 // Which frames the table shows: all of them, or the indices found so far by the current filter.
 const view = { all: true, ids: new Uint32Array(0), n: 0 };
@@ -58,6 +65,8 @@ const inflight = new Set(); // frame indices already requested
 let requestSeq = 0;
 let drawQueued = false;
 
+// Rows fetched under other coloring rules or another column layout are stale.
+const rowsVersion = () => `${rulesUi.version()}.${layoutVer}`;
 const rowCount = () => (view.all ? total : view.n);
 const frameAt = (i) => (view.all ? i : view.ids[i]);
 
@@ -91,14 +100,17 @@ function defaultWidth(name) {
   return clamp(Math.round(name.length * 7.5 + 24), wide, 240);
 }
 
-function setColumns(names) {
+function setColumns(names, shown = names.length, time = "raw") {
   columns = names;
+  visible = shown;
+  timeMode = time;
   field = Object.fromEntries(names.map((name, i) => [name, i]));
-  widths = names.map(defaultWidth);
+  widths = names.slice(0, shown).map((name) => widthOf.get(name) ?? defaultWidth(name));
   const head = $("headrow");
   head.replaceChildren();
-  names.forEach((name, i) => {
-    const th = Object.assign(document.createElement("div"), { className: "h", textContent: name, title: name });
+  names.slice(0, shown).forEach((name, i) => {
+    const format = name === TIME_FIELD && time !== "raw" ? ` (-t ${TIME_FORMATS.find((f) => f.value === time)?.cli})` : "";
+    const th = Object.assign(document.createElement("div"), { className: "h", textContent: name + format, title: name + format });
     const grip = Object.assign(document.createElement("div"), { className: "grip" });
     grip.addEventListener("pointerdown", (ev) => startResize(ev, i));
     th.appendChild(grip);
@@ -129,6 +141,7 @@ function startResize(ev, col) {
   const w0 = widths[col];
   const move = (e) => {
     widths[col] = Math.max(MIN_COL, w0 + e.clientX - x0);
+    widthOf.set(columns[col], widths[col]);
     applyWidths();
   };
   const up = () => {
@@ -188,13 +201,13 @@ function draw() {
     tr.className = i % 2 ? "r odd" : "r";
     tr.dataset.row = String(i);
     if (i === selected) tr.classList.add("selected");
-    columns.forEach((_, c) => {
+    for (let c = 0; c < visible; c++) {
       const td = document.createElement("div");
       td.className = "c";
       td.style.width = `${widths[c]}px`;
       td.textContent = cells ? cells[c] : "";
       tr.appendChild(td);
-    });
+    }
     if (cells) labelRow(tr, cells);
     frag.appendChild(tr);
   }
@@ -209,12 +222,12 @@ function scheduleDraw() {
 
 function request(indices) {
   for (const f of indices) inflight.add(f);
-  worker.postMessage({ type: "rows", id: ++requestSeq, indices: Uint32Array.from(indices), colors: rulesUi.active(), ver: rulesUi.version() });
+  worker.postMessage({ type: "rows", id: ++requestSeq, indices: Uint32Array.from(indices), colors: rulesUi.active(), ver: rowsVersion() });
 }
 
 function gotRows({ indices, json, colors, ver }) {
   // Rows fetched under older coloring rules are dropped (their colors may be wrong); they are asked for again.
-  if (ver !== rulesUi.version()) {
+  if (ver !== rowsVersion()) {
     for (const f of indices) inflight.delete(f);
     scheduleDraw();
     return;
@@ -288,7 +301,12 @@ function renderDetails(data) {
       const expression = name + " == " + literal;
       button.title = "Filter on " + expression;
       button.addEventListener("click", () => insertFilter(expression));
-      line.append(button, Object.assign(document.createElement("code"), { textContent: value }));
+      const addColumn = Object.assign(document.createElement("button"), { type: "button", className: "addcol", textContent: "+ column" });
+      addColumn.title = `Add ${name} as a table column`;
+      addColumn.setAttribute("aria-label", `Add ${name} as a column`);
+      addColumn.disabled = columnsUi.has(name) && !columnsUi.isDefault();
+      addColumn.addEventListener("click", () => { columnsUi.add(name); addColumn.disabled = true; });
+      line.append(button, addColumn, Object.assign(document.createElement("code"), { textContent: value }));
       lines.set(name, values.length === 1 ? line : null);
       groups.get(layer).append(line);
     }
@@ -341,10 +359,10 @@ function advanceExport(rows = []) {
     let text = "";
     for (const row of rows) {
       if (!row || row.length !== columns.length) throw new Error("Incomplete row");
-      if (job.csv) text += csvLine(row);
+      if (job.csv) text += csvLine(row.slice(0, visible));
       else {
         if (job.done) text += ",";
-        text += JSON.stringify(Object.fromEntries(columns.map((key, i) => [key, row[i]])));
+        text += JSON.stringify(Object.fromEntries(columns.slice(0, visible).map((key, i) => [key, row[i]])));
       }
       job.done++;
     }
@@ -376,7 +394,7 @@ $("export").addEventListener("click", () => {
   exporting = {
     csv, id: -(++requestSeq), count: rowCount(), done: 0,
     ids: view.all ? null : view.ids.slice(0, view.n),
-    parts: [csv ? csvLine(columns) : "["],
+    parts: [csv ? csvLine(columns.slice(0, visible)) : "["],
     note: $("scanbar").hidden ? "" : " (partial results at export start)",
   };
   $("export").disabled = true;
@@ -607,11 +625,13 @@ function onMessage({ data }) {
     inflight.clear();
     resetView();
     setColumns(data.columns);
+    fieldEntries = data.fields;
     types = new Map(data.fields.map(([name, type]) => [name, type]));
     completion.reset(data.fields, data.columns);
     legend.setEnabled(true);
     legend.setCounts(data.counts);
     rulesUi.attach();
+    columnsUi.attach(data.available);
     $("filter").disabled = false;
     $("export").disabled = false;
     $("filter").value = "";
@@ -641,6 +661,8 @@ function onMessage({ data }) {
     renderDetails(data);
   } else if (data.type === "scan") {
     gotScan(data);
+  } else if (data.type === "layout-set") {
+    columnsUi.applied(data);
   } else if (data.type === "rules-checked") {
     rulesUi.checked(data);
   } else if (data.type === "rules-set") {
@@ -672,6 +694,20 @@ const rulesUi = setupRules({
   changed() { cache.clear(); inflight.clear(); lastKey = ""; scheduleDraw(); },
   redraw() { lastKey = ""; scheduleDraw(); },
   fix: (name, start, end) => insertFilter(name, start, end),
+});
+
+// The table's columns and the time format (columns.mjs, columns-ui.mjs): a preference of this browser only.
+const columnsUi = setupColumns({
+  $, storage: storage ?? { getItem: () => null, setItem() {}, removeItem() {} }, send: (m) => worker?.postMessage(m),
+  changed({ names, visible: shown, time }) {
+    layoutVer += 1;
+    setColumns(names, shown, time);
+    completion.reset(fieldEntries, names);
+    cache.clear();
+    inflight.clear();
+    lastKey = "";
+    scheduleDraw();
+  },
 });
 
 function insertFilter(text, start = 0, end = $("filter").value.length) {
@@ -888,6 +924,7 @@ async function closeCapture(forget) {
   legend.setEnabled(false);
   legend.setCounts(null);
   rulesUi.detach();
+  columnsUi.detach();
   $("filter").value = "";
   legend.refresh();
   $("filter").disabled = true;

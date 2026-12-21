@@ -12,7 +12,7 @@
 mod save;
 
 use crate::summary::{FrameInfo, Need, Summary, resolve};
-use crate::{push_json_row, push_json_str, row_cells};
+use crate::{push_json_row, push_json_str};
 use oxishark_core::capture::PacketInterface;
 use oxishark_core::dissect::{Compat, FieldPlan, Fields, dissect_as};
 use oxishark_core::table::COLUMNS;
@@ -21,9 +21,11 @@ use oxishark_filter::{ErrorKind, Filter};
 use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
 
+mod columns;
 mod legend;
 pub(crate) mod rules;
 mod stats_run;
+mod time;
 
 /// Segment size of the frame arena; a larger frame gets a segment of its own.
 const SEGMENT: usize = if cfg!(test) { 200 } else { 1024 * 1024 };
@@ -329,6 +331,11 @@ pub struct Session {
     stats: Option<Box<stats_run::StatRun>>,
     /// The user's coloring rules and the count pass in progress (see [`rules`]).
     rules: rules::RuleSet,
+    /// The columns and the time format of the rows (see [`columns`]).
+    cols: columns::ColumnSet,
+    /// The finest timestamp precision seen while parsing, then the digits the time formats use.
+    digits_seen: Option<u32>,
+    time_digits: Option<u32>,
 }
 
 /// The state of a staged scan.
@@ -395,6 +402,9 @@ impl Session {
             save: None,
             stats: None,
             rules: rules::RuleSet::default(),
+            cols: columns::ColumnSet::default(),
+            digits_seen: None,
+            time_digits: None,
         }
     }
 
@@ -506,6 +516,11 @@ impl Session {
         }
         self.parser = None;
         self.warning = warning;
+        if self.time_digits.is_none() {
+            self.time_digits = Some(columns::infer_digits(
+                self.store.metas.iter().map(|m| m.ts_nsec),
+            ));
+        }
         Ok(())
     }
 
@@ -517,6 +532,9 @@ impl Session {
         loop {
             match p.poll() {
                 Ok(Poll::Frame) => {
+                    if let Some(d) = p.precision() {
+                        self.digits_seen = Some(self.digits_seen.map_or(d, |x| x.max(d)));
+                    }
                     if let Some(fr) = p.frame() {
                         if self.src_header.is_none() {
                             self.src_header = p.output_header();
@@ -558,6 +576,7 @@ impl Session {
             }
             self.warning = p.warning().map(str::to_owned);
         }
+        self.time_digits = Some(self.digits_seen.unwrap_or(6));
         Ok(())
     }
 
@@ -581,7 +600,24 @@ impl Session {
             }
             push_json_str(&mut out, c);
         }
-        let _ = write!(out, "],\"total\":{},\"warning\":", self.store.len());
+        // Every field a column can show: the table's own and the endpoint selectors `-e` also takes.
+        out.push_str("],\"available\":[");
+        let all = COLUMNS
+            .iter()
+            .copied()
+            .chain(oxishark_core::table::ENDPOINTS.iter().map(|e| e.0));
+        for (i, c) in all.enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            push_json_str(&mut out, c);
+        }
+        let _ = write!(
+            out,
+            "],\"digits\":{},\"total\":{},\"warning\":",
+            self.time_digits.unwrap_or(9),
+            self.store.len()
+        );
         match &self.warning {
             Some(w) => push_json_str(&mut out, w),
             None => out.push_str("null"),
@@ -798,10 +834,8 @@ impl Session {
                 out.push(',');
             }
             first = false;
-            push_json_row(
-                &mut out,
-                &row_cells(&fr, &self.store.fields(i as usize, &fr)),
-            );
+            let fields = self.store.fields(i as usize, &fr);
+            push_json_row(&mut out, &self.cells(i as usize, &fr, &fields));
         }
         out.push(']');
         out
@@ -868,10 +902,8 @@ impl Session {
             }
             first = false;
             let fr = Store::with_data(i as usize, m, data);
-            push_json_row(
-                &mut out,
-                &row_cells(&fr, &self.store.fields(i as usize, &fr)),
-            );
+            let fields = self.store.fields(i as usize, &fr);
+            push_json_row(&mut out, &self.cells(i as usize, &fr, &fields));
         }
         out.push(']');
         out

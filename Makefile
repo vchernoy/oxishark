@@ -46,6 +46,7 @@ oracle:
 	python3 tools/oracle/ipv6_extensions.py
 	python3 tools/oracle/esp.py
 	python3 tools/oracle/ntp.py
+	python3 tools/oracle/ssdp.py
 	python3 tools/oracle/reports.py
 	python3 tools/oracle/pipe_stop.py
 	python3 tools/oracle/preferences.py
@@ -66,6 +67,7 @@ oracle:
 	python3 tools/oracle/bridges.py
 	python3 tools/oracle/save.py
 	python3 tools/oracle/first_dns.py
+	python3 tools/oracle/dns_hierarchy.py
 	python3 tools/oracle/hex_dump.py
 	python3 tools/oracle/packet_blocks.py
 	python3 tools/oracle/snoop.py

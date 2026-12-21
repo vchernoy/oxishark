@@ -197,7 +197,7 @@ pub(crate) fn push_char(c: char, out: &mut String) {
 
 /// Record types whose data holds domain names: tshark parses them and a name that runs off
 /// the message ends the dissection ("Malformed Packet"); the data length does not bound it.
-fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool) -> bool {
+fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool, f: &mut Fields) -> bool {
     let after_names = |skip: usize, names: usize| {
         let mut pos = at + skip;
         for _ in 0..names {
@@ -213,22 +213,22 @@ fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool) -> bo
         6 => after_names(0, 2).is_some_and(|p| slice(d, p, 20).is_some()),
         15 => after_names(2, 1).is_some(),
         33 => after_names(6, 1).is_some(),
-        16 => txt_fits(d, at, rdlen),
-        28 => slice(d, at, 16).is_some(),
+        16 => txt_fits(d, at, rdlen, f),
+        28 => f.check((d.len(), f.12), at + 16),
         41 => opt_options_fit(d, at, rdlen),
-        _ => fits || known_type(rtype),
+        _ => fits || known_type(rtype) || f.check((d.len(), f.12), at + rdlen),
     }
 }
 
 /// `TXT` data is a list of length-prefixed strings. tshark counts the data length down to
 /// exactly zero, so strings that do not add up to it run on until they leave the message.
-fn txt_fits(d: &[u8], at: usize, rdlen: usize) -> bool {
+fn txt_fits(d: &[u8], at: usize, rdlen: usize, f: &mut Fields) -> bool {
     let (mut pos, mut left) = (at, rdlen);
     while left != 0 {
         let Some(n) = byte(d, pos).map(usize::from) else {
             return false;
         };
-        if slice(d, pos + 1, n).is_none() || left < 1 + n {
+        if !f.check((d.len(), f.12), pos + 1 + n) || left < 1 + n {
             return false;
         }
         pos += 1 + n;
@@ -294,6 +294,16 @@ pub(crate) fn dissect(d: &[u8], mdns: bool, f: &mut Fields) {
     }
 }
 
+// A reserved or unknown initial label is malformed even when the
+// capture also cuts the tail of the message.
+fn owner(d: &[u8], pos: usize, f: &mut Fields) -> Option<(String, usize)> {
+    if matches!(byte(d, pos), Some(0x40 | 0x42..=0xbf)) {
+        f.exception(false);
+        return None;
+    }
+    name(d, pos)
+}
+
 /// Adds the fields; false when the message ends before its records do.
 fn parse(d: &[u8], mdns: bool, f: &mut Fields) -> bool {
     // id and flags are added together, and only once both are present.
@@ -302,7 +312,8 @@ fn parse(d: &[u8], mdns: bool, f: &mut Fields) -> bool {
         f.set("dns.flags", format!("0x{flags:04x}"));
     }
     // A dynamic update (opcode 5) calls the counts zones/prerequisites/updates instead.
-    let update = be16(d, 2).is_some_and(|flags| (flags >> 11) & 0xf == 5);
+    let opcode = be16(d, 2).map(|flags| (flags >> 11) & 0xf);
+    let update = opcode == Some(5);
     let qd = be16(d, 4);
     if let Some(v) = qd.filter(|_| !update) {
         f.set("dns.count.queries", v);
@@ -314,9 +325,13 @@ fn parse(d: &[u8], mdns: bool, f: &mut Fields) -> bool {
     let (Some(qd), Some(an), Some(ns), Some(ar)) = (qd, an, ns, ar) else {
         return false;
     };
+    // A header-only DNS Stateful Operations message is malformed.
+    if opcode == Some(6) && d.len() == 12 {
+        return false;
+    }
     let mut pos = 12usize;
     for _ in 0..qd {
-        let Some((n, after)) = name(d, pos) else {
+        let Some((n, after)) = owner(d, pos, f) else {
             return false;
         };
         // Name, type and class are added as one unit: a question cut anywhere inside gives nothing.
@@ -328,7 +343,7 @@ fn parse(d: &[u8], mdns: bool, f: &mut Fields) -> bool {
         pos = after + 4;
     }
     for _ in 0..(u32::from(an) + u32::from(ns) + u32::from(ar)) {
-        let Some((_, after)) = name(d, pos) else {
+        let Some((_, after)) = owner(d, pos, f) else {
             return false;
         };
         let (Some(t), Some(class), Some(rdlen)) =
@@ -345,12 +360,17 @@ fn parse(d: &[u8], mdns: bool, f: &mut Fields) -> bool {
         // decide.
         let fits = slice(d, rdata, rdlen).is_some();
         if !fits && f.compat() == Compat::V42 {
+            f.check((d.len(), f.12), rdata + rdlen);
             return false;
         }
         // A record without data has nothing more to read.
         if rdlen > 0 {
             // tshark reads the address from the first four bytes whatever the data length says.
-            if let Some(addr) = slice(d, rdata, 4).filter(|_| t == 1 && class == 1) {
+            if t == 1 && class == 1 {
+                let Some(addr) = slice(d, rdata, 4) else {
+                    f.check((d.len(), f.12), rdata + 4);
+                    return false;
+                };
                 f.set(
                     "dns.a",
                     addr.iter()
@@ -359,13 +379,14 @@ fn parse(d: &[u8], mdns: bool, f: &mut Fields) -> bool {
                         .join("."),
                 );
             }
-            if !rdata_parses(d, t, rdata, rdlen, fits) {
+            if !rdata_parses(d, t, rdata, rdlen, fits, f) {
                 return false;
             }
         }
         pos = rdata + rdlen;
     }
-    true
+    // Any remaining bytes are also read, even after the last declared record.
+    pos >= f.12 || d.len() >= f.12
 }
 
 /// `DNS` over TCP: each message is preceded by its two byte length, and a segment may hold
