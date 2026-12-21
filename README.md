@@ -61,7 +61,9 @@ The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 For pcapng input, use `-T fields -e frame.section_number -e frame.interface_id`
 to identify the section (from 1) and its interface (from 0). These CLI
 output columns are empty for classic pcap and snoop. They are also available
-with selected-field JSON output. They cannot yet be used in display filters.
+with selected-field JSON output. Use
+`frame.section_number == 2 && frame.interface_id == 0` in CLI or web display
+filters to select the first interface in the second section.
 
 On Unix, when reading a pipe from standard input (`-r -`) or a named
 FIFO, send SIGINT, SIGTERM or SIGHUP to finish an active capture.
@@ -95,7 +97,9 @@ Only original frame bytes are available, including unredacted payloads.
 `oxishark -r corpus/synthetic/dns_basic.pcap -T jsonraw -j frame` includes
 the original bytes and protocol offsets. This initial subset requires
 complete Ethernet frames in classic pcap, snoop v2 or pcapng (Simple,
-Enhanced and obsolete Packet Blocks without packet options). Frames may have one service
+Enhanced and obsolete Packet Blocks). Enhanced blocks can carry comments,
+a queue number, a drop count, a packet ID and flags limited to direction
+bits. Other packet options are unsupported. Frames may have one service
 tag (0x88a8) and/or stacked VLAN tags (0x8100 or 0x9100), with no padding, IP
 options, extension headers or fragments. It handles Ethernet/IPv4 ARP,
 UDP DNS, ICMP echo and header-only TCP. Other layouts may fail with

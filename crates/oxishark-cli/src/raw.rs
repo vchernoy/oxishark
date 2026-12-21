@@ -40,21 +40,32 @@ fn metadata(out: &mut Vec<u8>, position: crate::json::Position, family: &str) {
             out,
             "\n          \"frame.{name}_raw\": [\n            \"\",\n            0,\n            0,\n            0,\n            {kind}{extra}\n          ]"
         );
-        if name == "interface_id" {
-            out.extend(
-                br#",
-          "frame.interface_id_tree": {
-            "filtered": "frame.interface_id"
-          }"#,
+        if matches!(name, "interface_id" | "packet_flags") {
+            let _ = write!(
+                out,
+                r#",
+          "frame.{name}_tree": {{
+            "filtered": "frame.{name}"
+          }}"#
             );
         }
     };
+    let options = position.info.options.unwrap_or_default();
     if matches!(
         position.info.format,
         oxishark_core::capture::RecordFormat::Pcapng { .. }
     ) {
         field("section_number", 7);
         field("interface_id", 7);
+        if options.queue.is_some() {
+            field("interface_queue", 7);
+        }
+        if options.flags.is_some() {
+            field("packet_flags", 7);
+        }
+        if options.id {
+            field("packet_id", 11);
+        }
     }
     field("encap_type", 13);
     if position.info.precision.is_some() {
@@ -78,8 +89,14 @@ fn metadata(out: &mut Vec<u8>, position: crate::json::Position, family: &str) {
     field("number", 7);
     field("len", 7);
     field("cap_len", 7);
+    if options.drops {
+        field("drop_count", 11);
+    }
     field("marked", 2);
     field("ignored", 2);
+    if matches!(options.flags, Some(1 | 2)) {
+        field("p2p_dir", 12);
+    }
     field("protocols", 26);
     if !legacy {
         field("encoding", 7);
@@ -120,6 +137,10 @@ pub(crate) fn layers(
         return None;
     }
     let legacy = family != "4.6";
+    if position.info.options?.comment {
+        span(out, "pkt_comment", &[], 0, legacy);
+        out.push(b',');
+    }
     span(out, "frame", data, 0, legacy);
     metadata(out, position, family);
     out.push(b',');

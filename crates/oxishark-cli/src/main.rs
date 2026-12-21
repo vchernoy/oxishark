@@ -303,6 +303,12 @@ fn needs_flows(o: &Options) -> bool {
     !o.stats.is_empty() || o.fields.iter().any(|f| oxishark_core::depends_on_flows(f))
 }
 
+fn uses_interface(f: &oxishark_filter::Filter) -> bool {
+    oxishark_core::capture::PacketInterface::COLUMNS
+        .iter()
+        .any(|name| f.references_field(name))
+}
+
 /// How each frame is dissected: in full for the output (with the conversation table when the
 /// filter or the output can depend on it), or lazily for `-Y` (issue #35, see `filter::Lazy`).
 struct Dissection<'f> {
@@ -310,19 +316,27 @@ struct Dissection<'f> {
     lazy: Option<filter::Lazy<'f>>,
     use_flows: bool,
     taps: bool,
+    metadata: bool,
 }
 
 impl<'f> Dissection<'f> {
     fn new(
         o: &Options,
         filter: Option<&'f oxishark_filter::Filter>,
-        taps: bool,
+        tables: &[StatTable],
         saving: bool,
         selectors: &[output::Selector<'_>],
     ) -> Self {
         let format = o.format.as_deref();
         let output_flows = needs_flows(o) || (format.is_some() && format != Some("fields"));
-        let lazy_filter = filter.filter(|_| filter::Lazy::applies(o, taps));
+        // Interface IDs live in record metadata, outside packet dissection.
+        let taps = !tables.is_empty();
+        let metadata = filter.is_some_and(uses_interface)
+            || tables
+                .iter()
+                .flat_map(|(_, filters)| filters.iter().flatten())
+                .any(uses_interface);
+        let lazy_filter = filter.filter(|_| filter::Lazy::applies(o, taps) && !metadata);
         let use_flows = if lazy_filter.is_some() {
             output_flows
         } else {
@@ -343,6 +357,7 @@ impl<'f> Dissection<'f> {
             lazy,
             use_flows,
             taps,
+            metadata,
         }
     }
 
@@ -539,8 +554,7 @@ fn stream(
     let (selectors, record_fields) = output::resolve(o, compat);
     let format = o.format.as_deref();
     let mut history = json::History::default();
-    let taps = !tables.is_empty();
-    let dissection = Dissection::new(o, display_filter, taps, capture.is_some(), &selectors);
+    let dissection = Dissection::new(o, display_filter, &tables, capture.is_some(), &selectors);
     let track_udp = o.udp_fragments();
     let mut fragments = oxishark_core::stats::UdpFragments::default();
     let limit = o.count.map_or(u64::MAX, u64::from);
@@ -572,6 +586,9 @@ fn stream(
                     eprintln!("oxishark: too many pending IPv4 UDP datagrams");
                     return ExitCode::from(2);
                 }
+                if record_fields || dissection.metadata {
+                    info.interface.add_fields(&mut dissected);
+                }
                 feed(&mut tables, &fr, &dissected, o, &mut matched);
                 if (format.is_some() || capture.is_some())
                     && (dissection.lazy.is_some()
@@ -584,9 +601,6 @@ fn stream(
                         if format.is_none() || matches!(result, Sink::Closed) {
                             continue;
                         }
-                    }
-                    if record_fields {
-                        info.interface.add_fields(&mut dissected);
                     }
                     row.clear();
                     if let Some(mode) = o.hex {

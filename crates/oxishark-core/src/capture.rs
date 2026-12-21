@@ -152,7 +152,7 @@ enum State {
         r: Rd,
         ifaces: Vec<Iface>,
         interface: PacketInterface,
-        packet_options: bool,
+        packet_options: Option<PacketOptions>,
     },
     Done,
 }
@@ -237,7 +237,7 @@ impl Decoder {
                     r: Rd { le: true },
                     ifaces: Vec::new(),
                     interface: PacketInterface::default(),
-                    packet_options: false,
+                    packet_options: Some(PacketOptions::default()),
                 };
                 return Ok(Step::Skip(0));
             }
@@ -451,7 +451,7 @@ impl Decoder {
                 // Options follow packet data padded to a 32-bit boundary.
                 let tail = body.get(data.end.next_multiple_of(4)..).unwrap_or_default();
                 interface.interface_id = id;
-                *packet_options = !tail.is_empty() && tail != [0; 4];
+                *packet_options = packet_layout(r, btype, tail);
                 head.ts_sec = seconds;
                 self.count += 1;
                 return Step::Frame {
@@ -462,7 +462,7 @@ impl Decoder {
             }
             3 => {
                 interface.interface_id = 0;
-                *packet_options = false;
+                *packet_options = Some(PacketOptions::default());
                 // Simple packet block: no timestamp, interface 0.
                 if let (Some(orig), Some(iface)) = (r.u32(body, 0), ifaces.first()) {
                     let avail = body.len().saturating_sub(4);
@@ -796,6 +796,48 @@ pub struct CaptureReader<R> {
     done: bool,
 }
 
+/// Options affecting the raw JSON layout of an Enhanced Packet Block.
+/// No packet comment text is retained.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PacketOptions {
+    /// At least one packet comment.
+    pub comment: bool,
+    /// Packet flags, limited to the direction bits.
+    pub flags: Option<u32>,
+    /// Interface queue number.
+    pub queue: Option<u32>,
+    /// A packet identifier is present.
+    pub id: bool,
+    /// A drop count is present.
+    pub drops: bool,
+}
+
+// Reject unknown or ambiguous layouts only for consumers that require a
+// complete description of the options. Other readers still see the frame.
+fn packet_layout(r: Rd, btype: u32, mut tail: &[u8]) -> Option<PacketOptions> {
+    if btype != 6 && !tail.is_empty() && tail != [0; 4] {
+        return None;
+    }
+    let mut layout = PacketOptions::default();
+    while !tail.is_empty() {
+        let code = r.u16(tail, 0)?;
+        let n = usize::from(r.u16(tail, 2)?);
+        match (code, n) {
+            (0, 0) if tail.len() == 4 => break,
+            (1, _) => layout.comment = true,
+            (2, 4) if layout.flags.is_none() => {
+                layout.flags = Some(r.u32(tail, 4).filter(|v| *v <= 3)?);
+            }
+            (4, 8) if !layout.drops => layout.drops = true,
+            (5, 8) if !layout.id => layout.id = true,
+            (6, 4) if layout.queue.is_none() => layout.queue = Some(r.u32(tail, 4)?),
+            _ => return None,
+        }
+        tail = tail.get(4 + n.next_multiple_of(4)..)?;
+    }
+    Some(layout)
+}
+
 /// Capture metadata for one borrowed frame.
 #[derive(Clone, Copy, Debug)]
 pub struct RecordInfo {
@@ -803,6 +845,8 @@ pub struct RecordInfo {
     pub precision: Option<u32>,
     /// Interface metadata, if provided by the container.
     pub interface: PacketInterface,
+    /// Raw packet option layout, absent if unsupported.
+    pub options: Option<PacketOptions>,
     /// Capture container for this record.
     pub format: RecordFormat,
 }
@@ -957,12 +1001,16 @@ impl<R: Read> CaptureReader<R> {
                     let info = RecordInfo {
                         interface: self.p.packet_interface(),
                         precision,
+                        options: match self.p.dec.state {
+                            State::Pcapng { packet_options, .. } => packet_options,
+                            _ => Some(PacketOptions::default()),
+                        },
                         format: match self.p.dec.state {
                             State::Pcap { .. } => RecordFormat::Pcap,
                             State::Snoop => RecordFormat::Snoop,
-                            State::Pcapng { packet_options, .. } => {
-                                RecordFormat::Pcapng { packet_options }
-                            }
+                            State::Pcapng { packet_options, .. } => RecordFormat::Pcapng {
+                                packet_options: packet_options != Some(PacketOptions::default()),
+                            },
                             _ => RecordFormat::Other,
                         },
                     };
@@ -1053,4 +1101,24 @@ fn parse_packet(
         linktype: iface.linktype,
     };
     Some((head, 20..end, iface.offset, id))
+}
+
+#[cfg(test)]
+mod option_tests {
+    use super::{Rd, packet_layout};
+
+    #[test]
+    fn packet_option_boundaries() {
+        let r = Rd { le: false };
+        let flags = [0, 2, 0, 4, 0, 0, 0, 1];
+        assert_eq!(packet_layout(r, 6, &flags).and_then(|o| o.flags), Some(1));
+        for n in 1..flags.len() {
+            assert!(packet_layout(r, 6, flags.get(..n).unwrap_or_default()).is_none());
+        }
+        assert!(packet_layout(r, 6, &flags.repeat(2)).is_none());
+        assert!(packet_layout(r, 2, &flags).is_none());
+        let comment = [0, 1, 0, 1, b'X', 0, 0, 0];
+        assert!(packet_layout(r, 6, &comment.repeat(2)).is_some_and(|o| o.comment));
+        assert!(packet_layout(r, 6, comment.get(..7).unwrap_or_default()).is_none());
+    }
 }

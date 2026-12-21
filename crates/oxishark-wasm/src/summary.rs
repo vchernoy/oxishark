@@ -100,6 +100,7 @@ const _: () = assert!(PROTOCOLS.len() <= 33);
 /// What the index knows about a frame outside the summary: the `frame.*` fields come from here.
 #[derive(Clone, Copy)]
 pub(crate) struct FrameInfo {
+    pub(crate) interface: oxishark_core::capture::PacketInterface,
     pub(crate) orig_len: u32,
     pub(crate) cap_len: u32,
     pub(crate) ts_sec: u64,
@@ -461,6 +462,7 @@ impl Summary {
                         f.0.push((n, "1".to_owned()));
                     }
                 }
+                Need::Interface => info.interface.add_fields(&mut f),
                 Need::Len => f.0.push((FRAME_LEN, info.orig_len.to_string())),
                 Need::Cap => f.0.push((FRAME_CAP, info.cap_len.to_string())),
                 Need::Time => f.0.push((FRAME_TIME, time_text(info))),
@@ -483,6 +485,7 @@ impl Summary {
 pub(crate) enum Need {
     Col(usize),
     Analysis(usize),
+    Interface,
     Len,
     Cap,
     Time,
@@ -493,6 +496,13 @@ pub(crate) enum Need {
 pub(crate) fn resolve(names: &[&'static str]) -> (Vec<Need>, Vec<&'static str>) {
     let (mut needs, mut known) = (Vec::new(), Vec::new());
     for name in names {
+        if oxishark_core::capture::PacketInterface::COLUMNS.contains(name) {
+            if !needs.iter().any(|n| matches!(n, Need::Interface)) {
+                needs.push(Need::Interface);
+            }
+            known.push(*name);
+            continue;
+        }
         let need = if let Some(i) = col_of(name) {
             Need::Col(i)
         } else if let Some(i) = ANALYSIS.iter().position(|n| n == name) {
