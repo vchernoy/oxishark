@@ -182,3 +182,13 @@ import gen_detect  # noqa: E402
 
 # Protocol detection by heuristics on ports nobody owns (`corpus/detect/`, #32).
 gen_detect.generate(os.path.join(CORPUS, "detect"), SEED)
+
+import gen_hart  # noqa: E402
+
+# HART-IP on port 5094 next to HTTP (`corpus/hart/`, #98, #209).
+gen_hart.generate(os.path.join(CORPUS, "hart"), SEED)
+
+import gen_overlap  # noqa: E402
+
+# Segments that overlap the previous one (`corpus/overlap/`, #202).
+gen_overlap.generate(os.path.join(CORPUS, "overlap"), SEED)

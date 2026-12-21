@@ -169,7 +169,7 @@ const ZSTD_CHUNK: usize = 128 * 1024;
 /// handed out only if the call succeeds. So when a frame's checksum fails, the bytes decoded in
 /// the same call (its last block) are dropped, which is what tshark 4.6.4 shows: a two-frame `.zst`
 /// with a flipped bit in the second frame's checksum prints only the frames of the first frame.
-struct Zstd<R: Read> {
+pub struct Zstd<R: Read> {
     src: Source<R>,
     dec: ZstdDecoder<'static>,
     input: Vec<u8>,
@@ -183,6 +183,20 @@ struct Zstd<R: Read> {
 }
 
 impl<R: Read> Zstd<R> {
+    /// Decode a stream known to be Zstandard. A nonblocking source may
+    /// return `WouldBlock` while waiting for the next compressed chunk.
+    ///
+    /// # Errors
+    /// Failure to initialise the decoder.
+    pub fn from_reader(reader: R) -> io::Result<Self> {
+        Self::new(Source::new(reader))
+    }
+
+    /// Access the input, for example to provide the next compressed chunk.
+    pub fn source_mut(&mut self) -> &mut R {
+        &mut self.src.inner
+    }
+
     fn new(src: Source<R>) -> io::Result<Self> {
         Ok(Self {
             src,

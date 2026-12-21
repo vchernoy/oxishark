@@ -12,6 +12,7 @@
 mod bytes;
 mod session;
 mod summary;
+mod zstd;
 
 use oxishark_core::Frame;
 use oxishark_core::dissect::{Compat, Fields};

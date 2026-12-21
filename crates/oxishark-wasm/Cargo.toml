@@ -14,7 +14,7 @@ categories = ["network-programming", "wasm"]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-oxishark-core.workspace = true
+oxishark-core = { workspace = true, features = ["compression"] }
 oxishark-filter.workspace = true
 wasm-bindgen = "=0.2.130"
 

@@ -7,6 +7,7 @@
 // Usage: node tools/wasm/browser.mjs [file.pcap] [screenshot.png]   one picked file (default: corpus tcp_http)
 //        node tools/wasm/browser.mjs --examples [screenshot-dir]    click each "example" button
 // Needs `playwright` (NODE_PATH is honoured) and target/release/oxishark.
+import { gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -318,6 +319,37 @@ async function sameAsCli(page, tag, file, filters) {
 }
 
 /** Browser storage: spool file and index, cleanup, a second tab, fallbacks. `file` is a few hundred frames or more. */
+function compressed(file, codec = "gzip") {
+  if (codec === "zstd") {
+    const buffer = execFileSync("zstd", ["-q", "-c", "--check", file], { maxBuffer: 1 << 24 });
+    return { name: "capture.zst", mimeType: "application/zstd", buffer };
+  }
+  return { name: "capture.gz", mimeType: "application/gzip", buffer: gzipSync(readFileSync(file)) };
+}
+
+async function checkCompressedStorage(page, file, tsv, codec) {
+  const archive = compressed(file, codec);
+  const corrupt = Buffer.from(archive.buffer);
+  corrupt[corrupt.length - (codec === "gzip" ? 8 : 4)] ^= 1; // checksum
+  for (const buffer of [archive.buffer.subarray(0, -4), corrupt]) {
+    await page.setInputFiles("#file", []);
+    await page.evaluate(() => { document.getElementById("status").textContent = ""; });
+    await page.setInputFiles("#file", { ...archive, buffer });
+    await page.waitForFunction(kind => document.getElementById("status").textContent.startsWith("error") &&
+      document.getElementById("status").textContent.includes(kind), codec);
+    assert.deepEqual(await opfsFiles(page), []);
+  }
+  await openFile(page, archive);
+  assert.equal((await storageInfo(page)).stored, true);
+  await checkTable(page, { name: codec }, tsv);
+  await page.click("#close");
+  await page.reload();
+  await openStoredFirst(page, archive.name);
+  await checkTable(page, { name: codec + " restored" }, tsv);
+  await page.click("#forget");
+  await until(async () => (await opfsFiles(page)).length === 0);
+}
+
 async function checkStorage(browser, base, file) {
   const filters = ["tcp", "dns.qry.name contains \"example\"", "udp.port in {53, 9}"];
   const tsv = tableTsv(file);
@@ -333,6 +365,7 @@ async function checkStorage(browser, base, file) {
   // 1. Spooling: a spool file and its manifest in OPFS, a compact index, filters over spooled data.
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 700 } });
   const a = await newTab(ctx);
+  for (const codec of ["gzip", "zstd"]) await checkCompressedStorage(a, file, tsv, codec);
   await openFile(a, file);
   const st = await storageInfo(a);
   const files = await spools(a);
@@ -496,6 +529,12 @@ async function checkStorage(browser, base, file) {
     if ((await totalRows(p)) !== frames) fail(`[storage/${name}] frame count differs from the CLI`);
     if ((await opfsFiles(p)).length !== 0) fail(`[storage/${name}] left a file in OPFS`, await opfsFiles(p));
     await sameAsCli(p, `storage/${name}`, file, filters);
+    await openFile(p, compressed(file));
+    assert.equal((await storageInfo(p)).mode, "memory");
+    await checkTable(p, { name: "gzip fallback" }, tsv);
+    await p.click("#close");
+    await openStoredFirst(p, "capture.gz");
+    await checkTable(p, { name: "gzip IndexedDB" }, tsv);
     console.log(`[storage/${name}] fallback: ${s.text}`);
     await c.close();
   }
@@ -628,6 +667,10 @@ async function checkPrivacy(browser, server) {
       await sameAsCli(page, mode, file, ["http.request.method == \"GET\"", "frame.number == 3"]);
       await checkExports(page, cli, file, tableTsv(file), setFilter);
       await checkPrivateStats(page, file);
+      for (const codec of ["gzip", "zstd"]) {
+        await openFile(page, { ...compressed(file, codec), name: "no-extension" });
+        await checkTable(page, { name: mode + " " + codec }, tableTsv(file));
+      }
       await page.click("#close");
       await page.waitForFunction(() => document.getElementById("filter").disabled);
       await page.click("#first-example");

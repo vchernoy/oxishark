@@ -328,10 +328,21 @@ impl Decoder {
         let number = self.count + 1;
         match btype {
             1 => ifaces.push(parse_idb(r, body)),
-            6 => {
-                let Some((head, data)) = parse_epb(r, body, ifaces, number) else {
-                    return self.warn("bad enhanced packet block".into());
+            2 | 6 => {
+                let Some((mut head, data, offset)) = parse_packet(r, body, ifaces, number, btype)
+                else {
+                    return self.warn(if btype == 2 {
+                        "bad packet block".into()
+                    } else {
+                        "bad enhanced packet block".into()
+                    });
                 };
+                let Some(seconds) = head.ts_sec.checked_add_signed(offset) else {
+                    return self.warn(
+                        "pcapng timestamp outside the supported range after if_tsoffset".into(),
+                    );
+                };
+                head.ts_sec = seconds;
                 self.count += 1;
                 return Step::Frame {
                     consumed: self.eat(blen),
@@ -759,15 +770,18 @@ impl<R: Read> CaptureReader<R> {
 
 /// Per-interface state from an Interface Description Block.
 struct Iface {
+    /// Signed seconds relative to the epoch (`if_tsoffset`).
+    offset: i64,
     precision: u32,
     linktype: u32,
     /// Timestamp units per second.
     units: u128,
 }
 
-/// Parses `if_tsresol` (option code 9) from an interface description block body.
+/// Parses `if_tsresol` and `if_tsoffset` (options 9 and 14) from an interface description block body.
 fn parse_idb(r: Rd, body: &[u8]) -> Iface {
     let linktype = u32::from(r.u16(body, 0).unwrap_or(0));
+    let mut offset = 0;
     let mut units: u128 = 1_000_000; // default: microseconds
     let mut o = 8usize;
     while let (Some(code), Some(len)) = (r.u16(body, o), r.u16(body, o + 2)) {
@@ -783,19 +797,40 @@ fn parse_idb(r: Rd, body: &[u8]) -> Iface {
                 };
             }
         }
+        if code == 14 && len == 8 {
+            if let Some(bytes) = body.get(o + 4..o + 12).and_then(|b| b.try_into().ok()) {
+                offset = if r.le {
+                    i64::from_le_bytes(bytes)
+                } else {
+                    i64::from_be_bytes(bytes)
+                };
+            }
+        }
         o += 4 + usize::from(len).div_ceil(4) * 4;
     }
     Iface {
+        offset,
         linktype,
         units,
         precision: units.ilog10().min(9),
     }
 }
 
-/// Parses an Enhanced Packet Block body into a frame head and the range of its bytes in `body`;
-/// `None` if malformed.
-fn parse_epb(r: Rd, body: &[u8], ifaces: &[Iface], number: u64) -> Option<(Head, Range<usize>)> {
-    let iface = ifaces.get(r.u32(body, 0)? as usize)?;
+/// The obsolete Packet Block starts with a 16-bit interface id and a 16-bit
+/// drop count. The Enhanced Packet Block has a 32-bit id in their place.
+fn parse_packet(
+    r: Rd,
+    body: &[u8],
+    ifaces: &[Iface],
+    number: u64,
+    kind: u32,
+) -> Option<(Head, Range<usize>, i64)> {
+    let id = if kind == 2 {
+        usize::from(r.u16(body, 0)?)
+    } else {
+        r.u32(body, 0)? as usize
+    };
+    let iface = ifaces.get(id)?;
     let ts = (u128::from(r.u32(body, 4)?) << 32) | u128::from(r.u32(body, 8)?);
     let caplen = r.u32(body, 12)? as usize;
     let orig = r.u32(body, 16)?;
@@ -809,5 +844,5 @@ fn parse_epb(r: Rd, body: &[u8], ifaces: &[Iface], number: u64) -> Option<(Head,
         orig_len: orig,
         linktype: iface.linktype,
     };
-    Some((head, 20..end))
+    Some((head, 20..end, iface.offset))
 }

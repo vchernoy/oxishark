@@ -362,3 +362,41 @@ fn projected_fields_preserve_values_and_order() {
     }
     assert!(skipped, "the projection never skipped a field");
 }
+
+#[test]
+fn obsolete_packet_blocks_respect_offset_and_keep_good_prefix() {
+    fn block(bytes: &mut Vec<u8>, kind: u32, words: &[u32]) {
+        let size = 12 + u32::try_from(words.len()).unwrap() * 4;
+        for word in [kind, size].iter().chain(words).chain([&size]) {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+    }
+    let mut data = Vec::new();
+    block(
+        &mut data,
+        0x0a0d_0d0a,
+        &[0x1a2b_3c4d, 1, u32::MAX, u32::MAX],
+    );
+    // Default microsecond clock, offset -1 second. The upper half of
+    // the first packet word counts drops and is not part of the id.
+    block(
+        &mut data,
+        1,
+        &[1, 65535, 0x0008_000e, u32::MAX, u32::MAX, 0],
+    );
+    block(&mut data, 2, &[42 << 16, 0, 1_000_001, 3, 5, 0xff63_6261]);
+    let good = vec![(1, 0, 1000, 5, 1, b"abc".to_vec())];
+    assert_eq!(whole(&data), Ok((good.clone(), None)));
+    for (id, warning) in [(1, "bad packet block"), (0, "if_tsoffset")] {
+        let mut broken = data.clone();
+        block(&mut broken, 2, &[id, 0, 0, 0, 0]);
+        let (frames, message) = whole(&broken).unwrap();
+        assert_eq!(frames, good);
+        assert!(message.unwrap().contains(warning));
+        for end in 0..=broken.len() {
+            let bytes = &broken[..end];
+            expect_same(bytes, &[1], true, "packet block");
+            assert_eq!(pushed(bytes, 3), streamed(bytes, &[1], true));
+        }
+    }
+}
