@@ -121,6 +121,7 @@ PROTOCOLS = {
         "http.host",
         "http.content_length",
     ],
+    "ah": ["ah.next_header", "ah.length", "ah.spi", "ah.sequence"],
 }
 
 KEY = "frame.number"  # row key, always present

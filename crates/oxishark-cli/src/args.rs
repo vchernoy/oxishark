@@ -33,8 +33,10 @@ pub(crate) enum Occurrence {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)] // one bool per command-line switch
 pub(crate) struct Options {
-    /// `-r` value; `-` means standard input.
+    /// Group repeated raw layers with `--no-duplicate-keys`.
+    pub(crate) unique_keys: bool,
     pub(crate) hosts: crate::hosts::Hosts,
+    /// `-r` value; `-` means standard input.
     pub(crate) input: Option<String>,
     pub(crate) hex: Option<crate::hex::Ascii>,
     pub(crate) hex_time: bool,
@@ -84,6 +86,7 @@ pub(crate) struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            unique_keys: false,
             hosts: crate::hosts::Hosts::default(),
             input: None,
             hex: None,
@@ -280,8 +283,7 @@ fn parse_e(opts: &mut Options, s: &str) -> Result<(), CliError> {
 const OFF_PREFS: &[&str] = &["ip.defragment"];
 
 /// The switches that are supported without a restriction on output mode.
-pub(crate) fn preference_defaults() -> [(&'static str, bool); 3] {
-    let p = Prefs::default();
+pub(crate) fn preferences(p: Prefs) -> [(&'static str, bool); 3] {
     [
         ("tcp.desegment_tcp_streams", p.desegment),
         ("tcp.analyze_sequence_numbers", p.analyze),
@@ -294,7 +296,9 @@ pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<(), CliError> {
     let unknown = || {
         unsupported(format!(
             "-o {arg}: only {} (TRUE or FALSE) and {} (FALSE) are supported yet",
-            preference_defaults().map(|(name, _)| name).join(", "),
+            preferences(Prefs::default())
+                .map(|(name, _)| name)
+                .join(", "),
             OFF_PREFS.join(", ")
         ))
     };
@@ -550,7 +554,6 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
     let mut opts = Options::default();
     let mut resolve = false;
     let mut hosts = Vec::new();
-    let mut unique_keys = false;
     let mut layer_filter = None;
     let mut it = args.iter();
     while let Some(a) = it.next().map(String::as_str) {
@@ -585,7 +588,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                 }
                 "no-duplicate-keys" => {
                     // Selected JSON fields already have unique keys and array values.
-                    unique_keys = true;
+                    opts.unique_keys = true;
                     continue;
                 }
                 "help" => return Ok(Command::Help),
@@ -640,7 +643,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             }
         }
     }
-    check_layers(&opts, unique_keys, layer_filter)?;
+    check_layers(&opts, layer_filter)?;
     check_hex(&mut opts, compat)?;
     check(&opts, compat)?;
     load_hosts(&mut opts, hosts, resolve, compat)?;
@@ -710,11 +713,7 @@ fn set_hex(opts: &mut Options, value: &str) -> Result<(), CliError> {
     Ok(())
 }
 
-fn check_layers(
-    opts: &Options,
-    unique_keys: bool,
-    layer_filter: Option<&str>,
-) -> Result<(), CliError> {
+fn check_layers(opts: &Options, layer_filter: Option<&str>) -> Result<(), CliError> {
     // tshark applies -j/-J only to full trees. An explicit -e list takes precedence.
     if opts.format.as_deref() == Some("jsonraw") {
         if layer_filter != Some("frame") {
@@ -727,7 +726,7 @@ fn check_layers(
             "layer filters require selected JSON or EK fields",
         ));
     }
-    if unique_keys && !matches!(opts.format.as_deref(), Some("json" | "jsonraw")) {
+    if opts.unique_keys && !matches!(opts.format.as_deref(), Some("json" | "jsonraw")) {
         return Err(bad(
             r#"--no-duplicate-keys can only be used with "-T json" and "-T jsonraw""#,
         ));
