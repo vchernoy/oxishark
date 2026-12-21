@@ -2541,6 +2541,17 @@ bytes are available the span includes all captured AH bytes.
 See `ipsec_cuts` in `tools/oracle/raw_json.py` for 12-byte and
 24-byte AH examples and every capture boundary.
 
+### Ethernet MPLS label fields (#513)
+
+Using `tools/oracle/mpls.py` with `-nr- -Tfields -eframe.number
+-empls.label -empls.exp -empls.bottom -empls.ttl`, TShark 4.0.17,
+4.2.2, 4.2.6, 4.4.19 and 4.6.10 report the first entry only after
+four bytes. The bare `mpls` filter begins matching at the same cut.
+With words 0x03039c40 and 0xfffff103 the labels are 12345,1048575,
+the experimental bits are 6,0, the bottom flags are 0,1 and the
+TTLs are 64,3. Both Ethernet types work behind a VLAN tag.
+An incomplete next word leaves the preceding values intact.
+
 ### Raw DCCP spans (#77)
 
 For a DCCP Data packet with no options or payload, `-T jsonraw -j frame`

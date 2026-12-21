@@ -311,6 +311,14 @@ FIXED = [
     "tcp.options.mss_val",
     "tcp.options.wscale.shift",
     "tcp.options.timestamp.tsval > 0",
+    # MPLS stack
+    "mpls",
+    "not mpls",
+    "mpls.label == 12345",
+    "mpls.exp == 6",
+    "mpls.bottom == 1",
+    "mpls.ttl == 64",
+    "mpls.label == 1048575 && mpls.ttl == 3",
     # DCCP common header
     "dccp",
     "not dccp",

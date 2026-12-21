@@ -512,7 +512,7 @@ fn shell_completion() {
         }
     }
     // A DCCP protocol label needs relative sequence numbers.
-    assert_eq!(filter_only, ["dccp"]);
+    assert_eq!(filter_only, ["dccp", "mpls"]);
     let (code, _, err) = run(&args, &sample_pcap());
     assert_eq!(code, Some(0), "{err}");
     let (_, output, _) = run(&["--list-output-fields", "tcp."], &[]);

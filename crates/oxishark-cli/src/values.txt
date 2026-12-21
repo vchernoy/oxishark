@@ -1213,6 +1213,13 @@
 *|V|ipv6.nxt|222|Unassigned
 *|V|ipv6.nxt|223|Unassigned
 *|V|ipv6.nxt|224|Novell NCS Heartbeat
+*|V|mpls.label|0|IPv4 Explicit-Null
+*|V|mpls.label|1|Router Alert
+*|V|mpls.label|2|IPv6 Explicit-Null
+*|V|mpls.label|3|Implicit-Null
+*|V|mpls.label|14|OAM Alert
+*|V|mpls.label|13|Generic Associated Channel Label (GAL)
+*|V|mpls.label|7|Entropy Label Indicator (ELI)
 *|V|ntp.flags.li|0|no warning
 *|V|ntp.flags.li|1|last minute of the day has 61 seconds
 *|V|ntp.flags.li|2|last minute of the day has 59 seconds

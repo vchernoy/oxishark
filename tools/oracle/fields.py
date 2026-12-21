@@ -129,6 +129,7 @@ PROTOCOLS = {
     ],
     "ah": ["ah.next_header", "ah.length", "ah.spi", "ah.sequence"],
     "esp": ["esp.spi", "esp.sequence"],
+    "mpls": ["mpls.label", "mpls.exp", "mpls.bottom", "mpls.ttl"],
     "dccp": [
         "dccp.srcport",
         "dccp.dstport",

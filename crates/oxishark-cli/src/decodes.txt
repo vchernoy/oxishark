@@ -4,6 +4,10 @@
 4.6|ethertype|0x0806|arp
 4.0,4.2,4.4|ethertype|34525|ipv6
 4.6|ethertype|0x86dd|ipv6
+4.0,4.2,4.4|ethertype|34887|mpls
+4.6|ethertype|0x8847|mpls
+4.0,4.2,4.4|ethertype|34888|mpls
+4.6|ethertype|0x8848|mpls
 4.0,4.2,4.4|gre.proto|2048|ip
 4.6|gre.proto|0x0800|ip
 4.0,4.2,4.4|gre.proto|25944|eth

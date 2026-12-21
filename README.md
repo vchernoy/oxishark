@@ -284,6 +284,12 @@ With `OXISHARK_COMPAT=4.0`, both fields are unsigned. Use
 `-Y 'ntp.precision >= 128'` to select the same packets on that release. Private mode (7) omits the leap indicator. A match does not validate
 the rest of the message.
 
+For ordinary Ethernet MPLS stacks (EtherTypes 0x8847 and 0x8848), use
+`-Y mpls -Tfields -e mpls.label -e mpls.exp -e mpls.bottom -e mpls.ttl`.
+Each complete four-byte entry contributes one value in stack order.
+The parser stops at the bottom bit or 64 entries. Special label
+semantics, the payload after the stack and `-e mpls` are unsupported.
+
 For DCCP over IPv4 or IPv6, use
 `-Y 'dccp.port == 4567' -T fields -e dccp.srcport -e dccp.dstport -e dccp.type`.
 The other common fields are `dccp.data_offset`, `dccp.ccval`, `dccp.cscov`
