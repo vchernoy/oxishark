@@ -90,7 +90,7 @@ impl<'f> Lazy<'f> {
         flows: &mut Flows,
     ) -> bool {
         self.probe
-            .extract_with_dns_ports(fr, compat, dissected, false, o.dns_ports.clone());
+            .extract_with_udp_ports(fr, compat, dissected, false, o.udp_ports.clone());
         let note = if self.flows {
             flows.annotate(fr, dissected)
         } else {
@@ -104,7 +104,7 @@ impl<'f> Lazy<'f> {
         }
         if self.redo {
             self.plan
-                .extract_with_dns_ports(fr, compat, dissected, false, o.dns_ports.clone());
+                .extract_with_udp_ports(fr, compat, dissected, false, o.udp_ports.clone());
             if let Some(note) = &note {
                 note.apply(dissected);
             }

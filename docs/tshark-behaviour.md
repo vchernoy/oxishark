@@ -1075,6 +1075,13 @@ also covers a range overlapping a single selector. With `-T json` and
 `-T ek` the same filters retain the same packets. The oracle compares
 the complete selected-field output, including DNS IDs and query names.
 
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, explicit UDP bindings
+on both endpoints select the lower port. With `-d udp.port==60000,ntp`
+and `-d udp.port==61000,dns`, the loopback query between those ports
+in either direction yields `ntp.flags` = `0xbe` in either rule order.
+When two rules set the same port, the later rule wins. With DNS assigned
+last on 60000 the same bytes yield `dns.id` = `0xbeef`.
+
 ### Field types (#54)
 
 Filtering `tshark -G values` by column two for the declared output fields
