@@ -474,8 +474,14 @@ profile ignores host files. External lookups are unavailable.
 
 For pcapng to pcapng, use `oxishark -r in.pcapng -Y udp -w out.pcapng`.
 Each section must start with one or more Interface Description Blocks,
-followed only by Enhanced Packet Blocks. The section and interface
-headers together must fit in 16 MiB per section. The 4.4 and 4.6 profiles
+followed by Enhanced Packet Blocks. In the first section, Interface
+Statistics Blocks (ISBs) for known interfaces may also occur before
+the first packet. Only standard timestamp and counter options are
+supported. The output appends these ISBs in interface order after
+the selected packets. **Even an empty selection retains the original
+interface statistics, including counts for unselected traffic.**
+ISBs after packets or in subsequent sections remain unsupported.
+The headers and initial statistics together must fit in 16 MiB per section. The 4.4 and 4.6 profiles
 combine sections of the same byte order into one output section when
 later section headers have no options. Filters see the original section
 and interface numbers. In the output, interface IDs count from zero

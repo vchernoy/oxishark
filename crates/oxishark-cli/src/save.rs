@@ -55,6 +55,7 @@ impl Write for Output {
 pub(crate) struct Writer {
     out: BufWriter<Output>,
     le: bool,
+    statistics: Vec<Vec<u8>>,
     conversion: Option<(CaptureWriter, u32)>,
 }
 
@@ -74,17 +75,24 @@ pub(crate) fn open(opts: &Options, header: Option<(u32, u32, bool)>) -> io::Resu
     Ok(Some(Writer {
         out,
         le: true,
+        statistics: Vec::new(),
         conversion: Some((format, link)),
     }))
 }
 
-pub(crate) fn copy(path: &str, header: &[u8], codec: Codec) -> io::Result<Writer> {
+pub(crate) fn copy(
+    path: &str,
+    header: &[u8],
+    statistics: Vec<Vec<u8>>,
+    codec: Codec,
+) -> io::Result<Writer> {
     let mut out = destination(path, codec)?;
     out.write_all(header)?;
     Ok(Writer {
         out,
         le: header.get(8..12) == Some(&0x1a2b_3c4d_u32.to_le_bytes()),
         conversion: None,
+        statistics,
     })
 }
 
@@ -144,6 +152,9 @@ impl Writer {
     ) -> io::Result<()> {
         if let Some(names) = names {
             names.write(&mut self.out, self.le, hosts)?;
+        }
+        for blocks in self.statistics {
+            self.out.write_all(&blocks)?;
         }
         self.out
             .into_inner()

@@ -2039,6 +2039,17 @@ The output keeps link types 101, 228, 229, 113 and 276 respectively,
 with the same 262144-byte snapshot limit. This also holds for
 `-F nsecpcap`. See `pcapng_links` in the same script.
 
+## Saving interface statistics (#47)
+
+With `-nr- -w-`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
+write initial ISBs after the selected packets. Three initial ISBs for
+interfaces 1, 1, 0 become 0, 1, 1 with each interface's input order
+preserved. The original received count of 120 survives both `-c1`
+and an empty selection. See `copy_statistics` in `tools/oracle/save.py`.
+Moving the blocks after the first packet removes them from TShark
+output. OxiShark still rejects later statistics on copy to avoid
+silently discarding metadata.
+
 ## Interface Statistics Blocks (#55)
 
 For pcapng block type 5, TShark rejects a body of 0, 4 or 8 bytes.

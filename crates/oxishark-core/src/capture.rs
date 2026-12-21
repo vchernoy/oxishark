@@ -1,6 +1,6 @@
 //! Readers for classic `pcap`, `pcapng` and RFC 1761 Ethernet `snoop` captures.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::io::{self, Read};
 use std::net::IpAddr;
@@ -1233,6 +1233,33 @@ impl<R: Read> CaptureReader<R> {
         &mut self,
         comments: &[String],
     ) -> io::Result<Vec<u8>> {
+        self.copy_prefix(comments, None)
+    }
+
+    /// Preserve leading Interface Statistics Blocks separately. Write the
+    /// returned groups in interface order after the last selected packet.
+    /// The statistics refer to the input even if no packets are selected.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::prepare_pcapng_copy_with_comments`]. Statistics must
+    /// refer to a known interface, contain only fixed-width standard options
+    /// and fit in the same 16 MiB budget as the initial section header.
+    pub fn prepare_pcapng_copy_with_statistics(
+        &mut self,
+        comments: &[String],
+    ) -> io::Result<(Vec<u8>, Vec<Vec<u8>>)> {
+        let mut stats = BTreeMap::new();
+        let header = self.copy_prefix(comments, Some(&mut stats))?;
+        Ok((header, stats.into_values().collect()))
+    }
+
+    fn copy_prefix(
+        &mut self,
+        comments: &[String],
+        mut stats: Option<&mut BTreeMap<u32, Vec<u8>>>,
+    ) -> io::Result<Vec<u8>> {
+        let mut retained = 0usize;
         let invalid =
             || io::Error::other("expected a pcapng section, interfaces and enhanced packets");
         let mut header = Vec::new();
@@ -1255,7 +1282,9 @@ impl<R: Read> CaptureReader<R> {
                 return Ok(header);
             }
             let section = header.is_empty();
-            if kind != Some(if section { 0x0a0d_0d0a } else { 1 }) {
+            let isb = kind == Some(5) && !ifaces.is_empty() && stats.is_some();
+            let interfaces = ifaces.len();
+            if !isb && kind != Some(if section { 0x0a0d_0d0a } else { 1 }) {
                 return Err(invalid());
             }
             match self.p.dec.step(input, self.p.eof).map_err(|_| invalid())? {
@@ -1264,14 +1293,24 @@ impl<R: Read> CaptureReader<R> {
                         return Err(invalid());
                     };
                     if n < (if section { 28 } else { 20 })
-                        || header.len().saturating_add(n) > 16 * 1024 * 1024
+                        || header.len().saturating_add(retained).saturating_add(n)
+                            > 16 * 1024 * 1024
                         || r.u32(input, n - 4) != u32::try_from(n).ok()
                         || (section && r.u16(input, 12) != Some(1))
                     {
                         return Err(invalid());
                     }
                     let block = input.get(..n).ok_or_else(invalid)?;
-                    if section && comments.iter().any(|s| !s.is_empty()) {
+                    if isb {
+                        let id = statistics_interface(block, r, interfaces).ok_or_else(invalid)?;
+                        stats
+                            .as_mut()
+                            .ok_or_else(invalid)?
+                            .entry(id)
+                            .or_default()
+                            .extend_from_slice(block);
+                        retained += n;
+                    } else if section && comments.iter().any(|s| !s.is_empty()) {
                         header = section_comments(block, r, comments)?;
                     } else {
                         header.extend_from_slice(block);
@@ -1616,6 +1655,23 @@ impl<R: Read> CaptureReader<R> {
         }
         Ok(None)
     }
+}
+
+// Accept timestamps and counters only. Never copy unexamined custom
+// metadata, malformed option lengths or data after the end marker.
+fn statistics_interface(block: &[u8], r: Rd, count: usize) -> Option<u32> {
+    let id = r.u32(block, 8)?;
+    if usize::try_from(id).ok()? >= count {
+        return None;
+    }
+    let mut options = block.get(20..block.len().checked_sub(4)?)?;
+    while !options.is_empty() && options != [0; 4] {
+        if !matches!(r.u16(options, 0)?, 2..=8) || r.u16(options, 2)? != 8 {
+            return None;
+        }
+        options = options.get(12..)?;
+    }
+    Some(id)
 }
 
 fn simple_packet(r: Rd, body: &[u8], ifaces: &[Iface], number: u64) -> Option<(Head, usize)> {

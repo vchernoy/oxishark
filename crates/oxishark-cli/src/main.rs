@@ -575,10 +575,10 @@ fn prepare_output(o: &Options, reader: &mut Reader) -> std::io::Result<Option<sa
     if let (Some(path), None, None | Some("pcapng")) =
         (&o.destination, header, o.capture_format.as_deref())
     {
-        let prefix = reader
+        let (prefix, statistics) = reader
             .inner
-            .prepare_pcapng_copy_with_comments(&o.comments)?;
-        return save::copy(path, &prefix, o.compression.unwrap_or_default()).map(Some);
+            .prepare_pcapng_copy_with_statistics(&o.comments)?;
+        return save::copy(path, &prefix, statistics, o.compression.unwrap_or_default()).map(Some);
     }
     save::open(o, header)
 }
