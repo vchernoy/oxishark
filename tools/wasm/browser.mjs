@@ -24,6 +24,7 @@ import { checkCompletion } from "./completion.mjs";
 import { checkDetails } from "./details.mjs";
 import { checkSave, checkSaveCancel, checkSaveStorage } from "./save.mjs";
 import { checkComposition, checkContrast, checkLegend, chipFiltersMatchColors } from "./legend.mjs";
+import { checkScheme } from "./scheme.mjs";
 import { checkColumns } from "./columns.mjs";
 import { checkRules, checkRulesBig } from "./rules.mjs";
 
@@ -780,6 +781,7 @@ try {
     await checkFilters(page, c, tsv);
     await checkLegend(page, c.file, c.name);
     await checkContrast(page, c.name);
+    await checkScheme(page, c.name);
     await checkRules(page, c.file, c.name);
     await checkColumns(page, c.file, c.name);
     if (c.name === "varied") await checkExports(page, cli, c.file, tsv, setFilter);
