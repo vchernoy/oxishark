@@ -131,6 +131,8 @@ pub const COLUMNS: &[&str] = &[
     "ah.length",
     "ah.spi",
     "ah.sequence",
+    "esp.spi",
+    "esp.sequence",
 ];
 
 /// Endpoint selectors available to -e in addition to the fixed TSV schema.
