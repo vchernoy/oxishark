@@ -27,7 +27,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
-from fields import TSHARK_OPTS_FLOWS
+from fields import TSHARK_OPTS_FLOWS, TSHARK_OPTS_STAGE0
 from tshark_table import our_env, version
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -637,6 +637,30 @@ def cmd_fixed(sub, minimum):
     report(f"filters/{sub}", results, minimum)
 
 
+def fieldless_headers():
+    """Keep #43 header regressions outside the known-gap allowance, even for ICMPv6."""
+    root = Path(ROOT) / "corpus"
+    cases = [(root / "synthetic/rawip_229_malformed.pcap", 1, "ipv6")]
+    for name, number, proto in (
+        ("dns", 37, "ipv6"),
+        ("http", 1144, "ipv6"),
+        ("random", 1389, "arp"),
+        ("nested", 422, "icmpv6"),
+    ):
+        path = root / "generated" / f"{name}_seed1.pcap"
+        if path.exists():
+            cases.append((path, number, proto))
+    env = our_env()
+    for path, number, proto in cases:
+        expr = f"frame.number == {number} and {proto}"
+        args = ["-nr", path, *TSHARK_OPTS_STAGE0, "-Y", expr, "-Tfields", "-eframe.number"]
+        for cmd in (["tshark"], [OURS], [OURS, "--reference"]):
+            result = subprocess.check_output([*cmd, *args], env=env)
+            if result.split() != [str(number).encode()]:
+                sys.exit(f"fieldless header: {cmd} {path.name} {expr}: {result!r}")
+    print(f"Fieldless headers: {len(cases)} exact selections with both evaluators")
+
+
 def cmd_unsupported():
     with tempfile.TemporaryDirectory() as tmp:
         path = merge("u", corpus_files("synthetic"), tmp)
@@ -789,6 +813,7 @@ def main():
     ):  # the fixed expressions, one per line (tools/wasm/check.mjs runs them through Wasm)
         print("\n".join(FIXED))
     elif cmd == "all":  # everything, threshold 100: what `make oracle` calls
+        fieldless_headers()
         cmd_unsupported()
         for sub in ("synthetic", "loopback", "generated"):
             if sub == "generated" and not os.path.isdir(f"{ROOT}/corpus/generated"):
