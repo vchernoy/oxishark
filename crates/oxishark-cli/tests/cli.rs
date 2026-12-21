@@ -424,6 +424,12 @@ fn shell_completion() {
     for name in web {
         assert!(oxishark_filter::Filter::parse(name).is_ok(), "{name}");
     }
+    let (_, all, _) = run(&["--list-output-fields"], &[]);
+    for name in ["frame", "null", "ppp", "sll"] {
+        assert!(all.lines().any(|s| s == name));
+        let (code, _, err) = run(&["-r", "-", "-Tfields", "-e", name], &sample_pcap());
+        assert_eq!(code, Some(0), "{err}");
+    }
     let (_, output, _) = run(&["--list-output-fields", "tcp."], &[]);
     assert!(output.lines().any(|name| name == "tcp.srcport"));
     assert!(output.lines().any(|name| name == "tcp.port"));
@@ -476,6 +482,8 @@ fn load_completion_scripts() {
             _oxishark && [[ ${COMPREPLY[0]} == fields ]] || exit 1
             COMP_WORDS=(oxishark -G fty)
             _oxishark && [[ ${COMPREPLY[0]} == ftypes ]] || exit 1
+            COMP_WORDS=(oxishark -e fram)
+            _oxishark && [[ " ${COMPREPLY[*]} " == *" frame "* ]] || exit 1
             COMP_WORDS=(oxishark -e tcp.srcp)
             _oxishark && [[ ${COMPREPLY[0]} == tcp.srcport ]] || exit 1
             COMP_WORDS=(oxishark -Y "ip.src == 1.2.3.4 and tc")
@@ -492,6 +500,8 @@ fn load_completion_scripts() {
             words=(oxishark -z conv); CURRENT=3
             _oxishark | grep -qx conv,eth || exit 1
             compadd() { print -rl -- "$names[@]"; }
+            words=(oxishark -e fram); CURRENT=3; PREFIX=$words[3]
+            _oxishark | grep -qx frame || exit 1
             words=(oxishark -d udp.port==53:2,n); CURRENT=3; PREFIX=$words[3]
             _oxishark | grep -qx udp.port==53:2,ntp || exit 1
             compset() { :; }
@@ -513,6 +523,7 @@ fn load_completion_scripts() {
             complete -C 'oxishark -d udp.port==53:2,n' | grep -qx 'udp.port==53:2,ntp'; or exit 1
             complete -C 'oxishark -G fields,frame.nu' | grep -q '^fields,frame.number'; or exit 1
             complete -C 'oxishark -T jsonr' | grep -q '^jsonraw'; or exit 1
+            complete -C 'oxishark -e fram' | grep -qx frame; or exit 1
             complete -C 'oxishark -e tcp.srcp' | grep -q '^tcp.srcport'
         ",
         ),

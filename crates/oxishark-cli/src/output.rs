@@ -62,6 +62,9 @@ pub(crate) fn push_row(
             out.push(o.separator);
         }
         let Some((_, spec)) = entry else { continue };
+        if spec.nth.is_some() && crate::args::OUTPUT_PROTOCOLS.contains(&spec.name) {
+            continue;
+        }
         if spec.name == "frame.number" {
             if spec.nth.unwrap_or(1) == 1 {
                 // Decimal digits need no escaping unless one is the separator.
@@ -115,6 +118,53 @@ fn append(out: &mut Vec<u8>, body: &[u8], o: &Options, compat: Compat) {
             _ => {}
         }
         out.push(c);
+    }
+}
+
+/// Protocol selectors are labels in the output tree. A numbered
+/// selector such as frame#1 only looks up ordinary fields.
+pub(crate) fn add_protocols(
+    fr: &Frame<'_>,
+    info: oxishark_core::capture::RecordInfo<'_>,
+    fields: &mut Fields,
+    compat: Compat,
+    protocols: &[&'static str],
+) {
+    use std::fmt::Write as _;
+    for &name in protocols {
+        let label = match name {
+            "frame" => {
+                let packet = if matches!(compat, Compat::V46 | Compat::V46Early) {
+                    "Packet, "
+                } else {
+                    ""
+                };
+                let wire = fr.orig_len;
+                let cap = u32::try_from(fr.data.len()).unwrap_or(u32::MAX);
+                let unit = |n| if n == 1 { "byte" } else { "bytes" };
+                let mut text = format!(
+                    "Frame {}: {packet}{wire} {} on wire ({} bits), {cap} {} captured ({} bits)",
+                    fr.number,
+                    unit(wire),
+                    wire.wrapping_mul(8),
+                    unit(cap),
+                    cap.wrapping_mul(8)
+                );
+                if let Some(interface) = info.interface_name {
+                    let _ = write!(
+                        text,
+                        " on interface {interface}, id {}",
+                        info.interface.interface_id
+                    );
+                }
+                text
+            }
+            _ if !fields.chain().contains(&name) => continue,
+            "sll" if fr.linktype == 276 => "Linux cooked capture v2".to_owned(),
+            "sll" => "Linux cooked capture v1".to_owned(),
+            _ => name.to_owned(),
+        };
+        fields.0.insert(0, (name, label));
     }
 }
 
@@ -234,6 +284,7 @@ fn selected_values(
 ) -> Vec<String> {
     let mut values = match spec.nth {
         _ if spec.name.is_empty() => Vec::new(),
+        Some(_) if crate::args::OUTPUT_PROTOCOLS.contains(&spec.name) => Vec::new(),
         Some(n) => field_layer_values(fr, dissected, spec.name, n),
         None => field_values(fr, dissected, spec.name),
     };

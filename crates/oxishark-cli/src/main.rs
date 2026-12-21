@@ -597,10 +597,10 @@ fn run(o: &Options) -> ExitCode {
     };
     let reader = match cli_reader(path) {
         Ok(mut reader) => {
-            if o.fields
-                .iter()
-                .any(|f| args::field_spec(f, compat()).is_some_and(|s| s.name == args::IF_NAME))
-            {
+            if o.fields.iter().any(|f| {
+                args::field_spec(f, compat())
+                    .is_some_and(|s| matches!(s.name, args::IF_NAME | "frame"))
+            }) {
                 reader.inner.collect_interface_names(compat());
             }
             reader
@@ -646,6 +646,15 @@ fn stream(
     let mut flows = oxishark_core::Flows::new(o.prefs, limits);
     let (selectors, record_fields) = output::resolve(o, compat);
     let format = o.format.as_deref();
+    let protocols: Vec<_> = args::OUTPUT_PROTOCOLS
+        .into_iter()
+        .filter(|name| {
+            selectors
+                .iter()
+                .flatten()
+                .any(|(_, spec)| spec.name == *name && spec.nth.is_none())
+        })
+        .collect();
     let comments = selectors
         .iter()
         .flatten()
@@ -706,6 +715,9 @@ fn stream(
                         if format.is_none() || matches!(result, Sink::Closed) {
                             continue;
                         }
+                    }
+                    if !protocols.is_empty() {
+                        output::add_protocols(&fr, info, &mut dissected, compat, &protocols);
                     }
                     if comments && !output::add_comments(&mut dissected, info.comments, split_lines)
                     {

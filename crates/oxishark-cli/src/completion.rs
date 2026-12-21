@@ -58,6 +58,9 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
                 for &(name, _, _) in oxishark_core::table::ENDPOINTS {
                     emit(name);
                 }
+                for protocol in crate::args::OUTPUT_PROTOCOLS {
+                    emit(protocol);
+                }
                 emit(crate::args::COMMENT);
                 emit(crate::args::IF_NAME);
                 for name in oxishark_core::table::COLUMNS {
