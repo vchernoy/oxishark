@@ -78,6 +78,11 @@ UDP DNS, ICMP echo and header-only TCP. Other layouts may fail with
 exit code 2. Discard partial output on error. Full raw trees are pending.
 A layer filter does not redact the payload.
 
+For IPv4 or IPv6 Authentication Header metadata (RFC 4302), use
+`oxishark -r file.pcap -Y ah -T fields -e ah.next_header -e ah.length -e ah.spi -e ah.sequence`.
+The length is the encoded byte value (32-bit words minus two). Parsing stops
+at AH. OxiShark does not verify authentication or decode its payload.
+
 ### Inspect the reference profile
 
 Use `-G values` for the reference value names of supported output fields,
@@ -91,7 +96,7 @@ for supported and missing names. Use `-G ftypes` for the TShark type glossary.
 For those switches, only case-insensitive `TRUE` enables the option. Leading
 spaces and tabs are skipped. Other values, including `TRUE `, disable it.
 `-G dissector-tables` and `-G decodes` show eight selected reference tables
-and 25 or 26 bindings, depending on the profile. The Decode As column describes
+and 26 or 27 bindings, depending on the profile. The Decode As column describes
 TShark. For `-T fields`, `-T json` and `-T ek` with selected fields, OxiShark
 accepts DNS overrides on either UDP
 endpoint. Use a decimal port, an inclusive range (`60000-61000`) or a

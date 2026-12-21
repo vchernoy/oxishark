@@ -904,16 +904,16 @@ without `-w` or with classic pcap output returns exit code 1.
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still
-have a preceding tab. With 145 OxiShark output selectors, the observed field
+have a preceding tab. With 149 OxiShark output selectors, the observed field
 registries contain these distinct names (including all installed protocols).
 
 | TShark | Shared | Registered | Coverage |
 | --- | ---: | ---: | ---: |
-| 4.0.17 | 143 | 212439 | 0.067% |
-| 4.2.2 | 143 | 248574 | 0.058% |
-| 4.2.6 | 143 | 248598 | 0.058% |
-| 4.4.19 | 144 | 258514 | 0.056% |
-| 4.6.10 | 145 | 269527 | 0.054% |
+| 4.0.17 | 147 | 212439 | 0.069% |
+| 4.2.2 | 147 | 248574 | 0.059% |
+| 4.2.6 | 147 | 248598 | 0.059% |
+| 4.4.19 | 148 | 258514 | 0.057% |
+| 4.6.10 | 149 | 269527 | 0.055% |
 
 `tcp.analysis.partial_ack` appears from 4.4 and `tcp.analysis.ambiguous_ack`
 from 4.6 in this sample. `-G protocols` prints three columns in 4.0.17
@@ -1078,3 +1078,14 @@ restores numeric addresses. An unreadable file exits with status 1.
 The 4.2.2 and 4.2.6 binaries kept numeric output even with `-N n`.
 The same release split appeared on IPv4 and IPv6 documentation addresses
 in selected fields, JSON and EK with outbound network calls blocked.
+
+## Authentication Header (#262)
+
+`python3 tools/oracle/ah.py` builds IPv4 and IPv6 frames with protocol 51,
+a 24-byte AH (next header 59, length 4) and every capture length through
+the header. On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-Y ah` first
+matches with two AH bytes captured. Both `ah.next_header` and `ah.length`
+appear then. `ah.spi` appears at eight bytes as eight hexadecimal digits
+after `0x`. `ah.sequence` appears at twelve as unsigned decimal, including
+4294967295. The same bytes after protocol 253 do not match. The CLI
+reports the four numeric fields only.
