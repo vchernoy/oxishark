@@ -13,7 +13,7 @@
 use crate::ast::{CmpOp, Expr, Operand, SetItem, Test};
 use crate::error::{ErrorKind, FilterError};
 use crate::regex::Regex;
-use crate::registry::{FieldDef, PROTOCOLS, lookup};
+use crate::registry::{FieldDef, PROTOCOLS, lookup_as};
 use crate::value::{FieldType, LiteralError, Value, parse_hex_bytes, parse_literal};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -207,6 +207,7 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, FilterError> {
 }
 
 struct Parser {
+    compat: oxishark_core::Compat,
     toks: Vec<(Tok, usize)>,
     i: usize,
     end: usize,
@@ -326,7 +327,7 @@ impl Parser {
                 }
             }
             Some(Tok::Word(w)) => {
-                if let Some(def) = lookup(&w) {
+                if let Some(def) = lookup_as(&w, self.compat) {
                     self.i += 1;
                     return self.field_test(def, pos);
                 }
@@ -491,8 +492,8 @@ impl Parser {
         let rpos = self.pos();
         // The right side is a field if its name is one, otherwise a literal of the left type.
         let rhs = match self.peek() {
-            Some(Tok::Word(w)) if lookup(w).is_some() => {
-                let other = lookup(w).ok_or_else(|| FilterError {
+            Some(Tok::Word(w)) if lookup_as(w, self.compat).is_some() => {
+                let other = lookup_as(w, self.compat).ok_or_else(|| FilterError {
                     kind: ErrorKind::UnknownField,
                     offset: rpos,
                     message: String::new(),
@@ -664,11 +665,16 @@ fn describe(t: &Tok) -> String {
 /// [`FilterError`] for bad syntax, an unknown field, a type mismatch, or Wireshark syntax this
 /// implementation does not support yet ([`ErrorKind::Unsupported`]).
 pub fn parse(src: &str) -> Result<Expr, FilterError> {
+    parse_as(src, oxishark_core::Compat::default())
+}
+
+pub(crate) fn parse_as(src: &str, compat: oxishark_core::Compat) -> Result<Expr, FilterError> {
     let toks = lex(src)?;
     if toks.is_empty() {
         return Ok(Expr::Always);
     }
     let mut p = Parser {
+        compat,
         toks,
         i: 0,
         end: src.len(),

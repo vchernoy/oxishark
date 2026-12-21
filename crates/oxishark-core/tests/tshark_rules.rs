@@ -437,7 +437,7 @@ fn some_tcp_options_throw_only_on_some_releases() {
 #[test]
 fn versions_map_to_profiles() {
     assert_eq!(Compat::parse("4.2.2"), Some(Compat::V42));
-    assert_eq!(Compat::parse("4.0.17"), Some(Compat::V42));
+    assert_eq!(Compat::parse("4.0.17"), Some(Compat::V40));
     assert_eq!(Compat::parse("4.2"), Some(Compat::V42));
     assert_eq!(Compat::parse("4.4"), Some(Compat::V44));
     assert_eq!(Compat::parse("4.4.19"), Some(Compat::V44));

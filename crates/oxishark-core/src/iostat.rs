@@ -163,7 +163,10 @@ impl IoSpec {
         let columns = match cols {
             None => vec![String::new()],
             Some(c) => {
-                let parts = split_columns(c, !matches!(compat, Compat::V42 | Compat::V44));
+                let parts = split_columns(
+                    c,
+                    !matches!(compat, Compat::V40 | Compat::V42 | Compat::V44),
+                );
                 if parts.last().is_some_and(|p| p.trim().is_empty()) {
                     return Err(SpecError::Invalid);
                 }
@@ -334,7 +337,7 @@ struct Layout {
 
 impl Layout {
     fn new(io: &IoStat, compat: Compat) -> Self {
-        let modern = !matches!(compat, Compat::V42 | Compat::V44);
+        let modern = !matches!(compat, Compat::V40 | Compat::V42 | Compat::V44);
         let dur_us = u64::try_from(io.last_us).unwrap_or(0);
         let iv = io.spec.interval_us;
         let whole = iv == 0 || iv >= dur_us;
@@ -352,7 +355,7 @@ impl Layout {
                 // 4.4 and 4.6 keep the decimals written; 4.2.2 prints six for any interval written
                 // with a dot (and crashes with SIGFPE on part of the runs, see the docs).
                 Some(d) if modern || compat == Compat::V44 => d,
-                Some(_) if compat == Compat::V42 => 6,
+                Some(_) if compat.is_40_or_42() => 6,
                 _ => u32::try_from(s.trim_end_matches('0').len()).unwrap_or(6),
             };
             (p, iv, dur_us.div_ceil(iv))

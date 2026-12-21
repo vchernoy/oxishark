@@ -1239,7 +1239,7 @@ impl<R: Read> CaptureReader<R> {
     /// restart the list at each section. Retained names are limited to 16 MiB.
     pub fn collect_interface_names(&mut self, compat: crate::Compat) {
         self.p.dec.names = Some(InterfaceNames {
-            global: compat == crate::Compat::V42,
+            global: compat.is_40_or_42(),
             values: Vec::new(),
             bytes: 0,
         });

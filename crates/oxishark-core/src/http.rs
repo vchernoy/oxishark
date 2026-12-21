@@ -12,7 +12,7 @@ const H2_LINE: &[u8] = b"PRI * HTTP/2.0\r\n";
 /// conversation on: all 24 bytes of the preface in 4.2, only its first line (`PRI * HTTP/2.0`
 /// and a CRLF) from 4.4 on.
 fn h2_start(d: &[u8], compat: Compat) -> bool {
-    if compat == Compat::V42 {
+    if compat.is_40_or_42() {
         d.starts_with(H2_MAGIC)
     } else {
         d.starts_with(H2_LINE)
@@ -603,7 +603,7 @@ pub(crate) fn claimed(port: u16, dst: bool, compat: Compat) -> bool {
         return false;
     }
     let (v42, v44, v46) = (
-        compat == Compat::V42,
+        compat.is_40_or_42(),
         compat == Compat::V44,
         matches!(compat, Compat::V46 | Compat::V46Early),
     );
@@ -709,7 +709,7 @@ pub(crate) fn tcp_owner(src: u16, dst: u16, d: &[u8], compat: Compat) -> Owner {
     }
     if heuristic(d) {
         Owner::Http
-    } else if compat != Compat::V42 && d.starts_with(H2_MAGIC) {
+    } else if !compat.is_40_or_42() && d.starts_with(H2_MAGIC) {
         Owner::Http2
     } else {
         Owner::Other

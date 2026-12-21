@@ -193,7 +193,7 @@ pub(crate) fn add_protocols(
                             (0, Some(1501..=1535)) => {
                                 format!("Ethernet Unknown, Src: {src}, Dst: {dst}")
                             }
-                            _ if compat == Compat::V42 => {
+                            _ if compat.is_40_or_42() => {
                                 format!("Ethernet II, Src: {src}, Dst: {dst}")
                             }
                             _ => name.to_owned(),

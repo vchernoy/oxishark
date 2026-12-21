@@ -7,13 +7,7 @@ use std::process::ExitCode;
 
 pub(crate) fn family(compat: Compat) -> &'static str {
     match compat {
-        // The 4.0 and 4.2 dissection profiles coincide but the reports differ.
-        Compat::V42
-            if std::env::var("OXISHARK_COMPAT")
-                .is_ok_and(|v| v.trim().split('.').take(2).eq(["4", "0"])) =>
-        {
-            "4.0"
-        }
+        Compat::V40 => "4.0",
         Compat::V42 => "4.2",
         Compat::V44 => "4.4",
         Compat::V46Early | Compat::V46 => "4.6",

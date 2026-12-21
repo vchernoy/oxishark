@@ -448,7 +448,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
                     Ok(spec) => opts.stats.push(StatArg::Io(spec)),
                     Err(e) => {
                         let code = if e == oxishark_core::iostat::SpecError::Interval
-                            && compat == Compat::V42
+                            && compat.is_40_or_42()
                         {
                             10
                         } else {
@@ -813,7 +813,7 @@ fn load_hosts(
 }
 
 fn check_hex(opts: &mut Options, compat: Compat) -> Result<(), CliError> {
-    if opts.hex_time && matches!(compat, Compat::V42 | Compat::V44) {
+    if opts.hex_time && matches!(compat, Compat::V40 | Compat::V42 | Compat::V44) {
         return Err(bad("--hexdump time requires the 4.6 profile"));
     }
     let selected = !opts.fields.is_empty()

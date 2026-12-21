@@ -191,7 +191,7 @@ impl Types {
                 }
                 continue;
             }
-            let legacy = fields.compat() == crate::Compat::V42;
+            let legacy = fields.compat().is_40_or_42();
             let name = if fields.5.udp.iter().any(|udp| legacy || !udp.error) {
                 " UDP"
             } else if fields.get("tcp.dstport").is_some()
@@ -232,7 +232,7 @@ impl Types {
                     .collect(),
             )
         };
-        let (title, name) = if compat == crate::Compat::V42 {
+        let (title, name) = if compat.is_40_or_42() {
             (format!("IPv4 Statistics/{label}"), label.to_owned())
         } else {
             (

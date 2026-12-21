@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use crate::dissect::{Compat, Fields, be16, byte, slice};
+use crate::dissect::{Fields, be16, byte, slice};
 
 /// Appends `text` to a name under construction: a piece that does not fit in the remaining room
 /// switches all further output off (as tshark's output shows).
@@ -397,14 +397,15 @@ fn parse(d: &[u8], mdns: bool, f: &mut Fields) -> bool {
         // are not all there (4.0 and 4.2.x); 4.4 and 4.6 clip it and let the type-specific code
         // decide.
         let fits = slice(d, rdata, rdlen).is_some();
-        if !fits && f.compat() == Compat::V42 {
+        if !fits && f.compat().is_40_or_42() {
             f.check((d.len(), f.12), rdata + rdlen);
             return false;
         }
         // A record without data has nothing more to read.
         if rdlen > 0 {
             // tshark reads the address from the first four bytes whatever the data length says.
-            if t == 1 && class == 1 {
+            // 4.0 shows an A address regardless of the resource record class.
+            if t == 1 && (class == 1 || f.compat() == crate::Compat::V40) {
                 let Some(addr) = slice(d, rdata, 4) else {
                     f.check((d.len(), f.12), rdata + 4);
                     return false;

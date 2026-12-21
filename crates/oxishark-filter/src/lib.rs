@@ -47,7 +47,16 @@ impl Filter {
     ///
     /// [`FilterError`] describing the first problem found.
     pub fn parse(src: &str) -> Result<Self, FilterError> {
-        parser::parse(src).map(|expr| {
+        Self::parse_as(src, oxishark_core::Compat::default())
+    }
+
+    /// Parses with the same release profile as the packet dissector.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first syntax or type error as in [`Self::parse`].
+    pub fn parse_as(src: &str, compat: oxishark_core::Compat) -> Result<Self, FilterError> {
+        parser::parse_as(src, compat).map(|expr| {
             let node = compiled::Node::lower(&expr);
             Self {
                 fast: std::sync::Arc::new(closures::Closure::new(&node)),

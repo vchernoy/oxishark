@@ -3,9 +3,9 @@
 ## Version policy
 
 oxishark copies the **released** tshark, not a future one. Differences between releases are captured by the
-`Compat` profile (`crates/oxishark-core/src/dissect.rs`): `V42` imitates 4.0.x and 4.2.x (4.2.2 locally), `V44` 4.4.x (4.4.19, Debian 13), `V46Early` (4.6.0-4.6.9, in
+`Compat` profile (`crates/oxishark-core/src/dissect.rs`): `V40` imitates 4.0.x, `V42` 4.2.x (4.2.2 locally), `V44` 4.4.x (4.4.19, Debian 13), `V46Early` (4.6.0-4.6.9, in
 Ubuntu 26.04 and therefore 4.6.4 in CI) and `V46` (4.6.10 and newer, the default). The CLI reads the profile from the variable
-`OXISHARK_COMPAT` (`4.2`, `4.4.19`, `4.6.4`, `4.6.10`; a bare `4.6` means the newest), and the oracle sets it itself from the full version string of
+`OXISHARK_COMPAT` (`4.0`, `4.2`, `4.4.19`, `4.6.4`, `4.6.10`; a bare `4.6` means the newest), and the oracle sets it itself from the full version string of
 `tshark -v`. `V44` is a mix, measured rule by rule with 4.4.19. It dissects like 4.2 for TCP shorter than 16 bytes, an error inside an error and
 TCP option 21; like 4.6 for `ip.dst` with truncated options and a DNS record running past the capture; and it has its own set of
 UDP ports (853, 3702, 5678, 8472, 30511). Its command line is that of 4.6 (`field#N`, blanks and empty names in `-e`, escaping in
@@ -1239,7 +1239,10 @@ instead of `dns` even opposite port 53. Fields retain the `dns.`
 prefix. A synthetic A answer on 61000 to 60000 with class 0x8001
 and address 1.2.3.4 still gives `dns.a` = `1.2.3.4`, just like class
 1. The mDNS cache-flush bit is independent of port 5353 in this case.
-For the separate plain DNS difference on 4.0.17 see #385.
+On 4.0.17 both this rule and `-d udp.port==60000,dns` give
+`1.2.3.4` for every tested class (0, 1, 2, 3, 4, 255, 0x8000,
+0x8001, 0x8002, 0xc001 and 0xffff). From 4.2, plain DNS gives
+the address only for class 1 in this sweep (#385).
 
 On the same five releases, `-d udp.port==53,data` on
 `corpus/synthetic/dns_basic.pcap` leaves the source ports 53124 and 53
@@ -1658,7 +1661,7 @@ and port pair in either direction contribute SSDP, even if the tap
 filter excludes the initial request (#357). A header alone does not
 establish this state. 4.2 and later also remember a response but do
 not remember NOTIFY, SUBSCRIBE or UNSUBSCRIBE. 4.0.17 reverses those
-last choices (#365). The shared V42 profile follows 4.2.
+last choices (#365). The V40 profile follows 4.0.17.
 
 The hierarchy pass tracks the pairs once per capture, up to
 `OXISHARK_MAX_FLOWS` in the CLI and 20,000 in the browser. Exceeding
@@ -1716,8 +1719,9 @@ messages. Modes 0 through 5 add the fields at three and four captured
 payload bytes respectively, including short datagrams. With octets ff
 and 80, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 print -1 and -128. Their
 `-G fields` reports FT_INT8 for each. 4.0.17 reports FT_UINT8 and
-prints 255 and 128 instead (#398). The shared dissection profile uses
-the 4.2 interpretation. The signed releases reject
+prints 255 and 128 instead (#398). With `OXISHARK_COMPAT=4.0`, both
+operands use the unsigned field type. `-Y 'ntp.ppoll == 255'` and
+`-Y 'ntp.precision >= 128'` both select this packet. The signed releases reject
 `-Y 'ntp.precision == -128'` with exit 4 and a maximum of 127 for
 the magnitude. `-Y 'ntp.precision < -127'` selects that same octet.
 See `tools/oracle/ntp.py` for the value sweep on IPv4 and IPv6.
