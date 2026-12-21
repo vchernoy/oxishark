@@ -321,7 +321,10 @@ With `oxishark` on your PATH, add the matching line to your shell startup file.
 The IPv4 and TCP header flags also work with `-e`, for example
 `-e ip.flags.df -e tcp.flags.syn -e tcp.flags.ack`. Missing flags
 produce blank cells. The 4.0 profile prints 0 or 1 and newer profiles
-print False or True.
+print False or True. DNS also supports `-e dns.flags.response`,
+`authoritative`, `truncated`, `recdesired`, `recavail`, `opcode` and `rcode`
+under the same `dns.flags.` prefix. Opcode and reply code are decimal.
+Reply-only fields stay blank on queries.
 
 For UDP Decode As, press Tab after `-d udp.port==53,` or a range such
 as `-d udp.port==60000:3,` for the supported protocol choices.

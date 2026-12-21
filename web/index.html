@@ -87,6 +87,43 @@
     </div>
   </section>
   <div id="analysis">
+  <details id="view">
+    <summary>View</summary>
+    <div id="settings">
+  <details id="rules">
+    <summary>Coloring rules (<span id="rules-count">0</span>)</summary>
+    <p>Frames that match a rule's display filter get its color but stay in the table. The first matching rule wins, and your rules
+      come before the built-in protocol colors and the Warning color. <strong>Highlight</strong> adds the filter text above as a new rule
+      at the top. Rules are saved only in this browser (local storage) and are never sent anywhere. Up to 20 rules; each one costs a
+      filter evaluation per row shown and one pass over the capture for its count.</p>
+    <p id="rules-note">Open a capture to add or change rules.</p>
+    <p id="rules-empty">No rules yet. Type a display filter above and press <strong>Highlight</strong>.</p>
+    <ol id="rules-list"></ol>
+    <span id="rules-status" role="status"></span>
+  </details>
+  <details id="columns">
+    <summary>Columns (<span id="columns-count">all</span>) and time format</summary>
+    <p>Summary combines decoded fields for reading. All fields shows the raw table. Add any supported field (what <code>-T fields -e &lt;field&gt;</code> takes), remove or
+      reorder them, and pick how the time column reads (the <code>-t</code> formats of the CLI). The choice also applies to the CSV and JSON
+      export. Up to 32 columns; it is a preference kept only in this browser, never capture data. Columns beyond the width of the
+      page scroll inside the table.</p>
+    <p id="columns-note">Open a capture to change the columns.</p>
+    <div id="columns-tools">
+      <div class="bar">
+        <label>Layout <select id="preset"><option value="summary">Summary</option><option value="all">All fields</option><option value="custom">Custom</option></select></label>
+        <label>Time format <select id="time-format"></select></label>
+        <button id="columns-compact" type="button" title="Show a short list: number, time, length, addresses and ports">Short list</button>
+        <button id="columns-reset" type="button" title="Show every field and the epoch time again">Reset to every field</button>
+      </div>
+      <label>Find a field <input id="column-search" type="search" placeholder="e.g. tcp.flags" spellcheck="false" autocomplete="off"></label>
+      <ul id="column-results"></ul>
+    </div>
+    <p id="columns-default">Every field is a column now. Adding one starts from the short list.</p>
+    <ol id="column-list"></ol>
+    <span id="columns-status" role="status"></span>
+  </details>
+    </div>
+  </details>
   <div class="bar">
     <div class="filter-box">
       <input id="filter" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="choices" aria-describedby="filter-msg" placeholder="display filter, e.g. tcp.port == 80 and ip.addr == 10.0.0.0/8" aria-label="display filter" spellcheck="false" autocomplete="off" disabled>
@@ -124,37 +161,6 @@
   </div>
   <div id="filter-msg" class="err" role="alert" hidden></div>
   <div id="rules-msg" class="err" role="alert" hidden></div>
-  <details id="rules">
-    <summary>Coloring rules (<span id="rules-count">0</span>)</summary>
-    <p>Frames that match a rule's display filter get its color but stay in the table. The first matching rule wins, and your rules
-      come before the built-in protocol colors and the Warning color. <strong>Highlight</strong> adds the filter text above as a new rule
-      at the top. Rules are saved only in this browser (local storage) and are never sent anywhere. Up to 20 rules; each one costs a
-      filter evaluation per row shown and one pass over the capture for its count.</p>
-    <p id="rules-note">Open a capture to add or change rules.</p>
-    <p id="rules-empty">No rules yet. Type a display filter above and press <strong>Highlight</strong>.</p>
-    <ol id="rules-list"></ol>
-    <span id="rules-status" role="status"></span>
-  </details>
-  <details id="columns">
-    <summary>Columns (<span id="columns-count">all</span>) and time format</summary>
-    <p>The table has every field as a column. Add any supported field (what <code>-T fields -e &lt;field&gt;</code> takes), remove or
-      reorder them, and pick how the time column reads (the <code>-t</code> formats of the CLI). The choice also applies to the CSV and JSON
-      export. Up to 32 columns; it is a preference kept only in this browser, never capture data. Columns beyond the width of the
-      page scroll inside the table.</p>
-    <p id="columns-note">Open a capture to change the columns.</p>
-    <div id="columns-tools">
-      <div class="bar">
-        <label>Time format <select id="time-format"></select></label>
-        <button id="columns-compact" type="button" title="Show a short list: number, time, length, addresses and ports">Short list</button>
-        <button id="columns-reset" type="button" title="Show every field and the epoch time again">Reset to every field</button>
-      </div>
-      <label>Find a field <input id="column-search" type="search" placeholder="e.g. tcp.flags" spellcheck="false" autocomplete="off"></label>
-      <ul id="column-results"></ul>
-    </div>
-    <p id="columns-default">Every field is a column now. Adding one starts from the short list.</p>
-    <ol id="column-list"></ol>
-    <span id="columns-status" role="status"></span>
-  </details>
   <section id="filter-help" aria-label="Display filter reference" hidden>
     <p>Use lowercase names. A name alone checks for presence. Compare with
       <code>== != &lt; &lt;= &gt; &gt;=</code> or <code>eq ne lt le gt ge</code>.
@@ -177,8 +183,8 @@
   </section>
   <div class="bar">
     <progress id="scanbar" max="1" value="0" hidden></progress>
-    <span id="progress"></span>
-    <span id="range"></span>
+
+
     <label><input type="checkbox" id="colors" checked> Row colors</label>
     <span id="legend" role="group" aria-label="Row colors; tap one to filter by it"></span>
   </div>
@@ -224,9 +230,13 @@
     </details>
   </aside>
 </main>
-<footer>
-  Same fields as <code>oxishark table</code> / <code>tshark -T fields</code>; the filter is the Wireshark display filter language
-  of <code>oxishark -Y</code>. Drag the edge of a column header to resize it. See <a href="docs/wasm.html">browser guide</a>.
+<footer class="bar">
+  <span id="range"></span>
+  <span id="displayed"></span>
+  <span id="progress"></span>
+  <span id="elapsed"></span>
+  <span id="retention"></span>
+  <a href="docs/wasm.html">Browser guide</a>
 </footer>
 <script src="pkg/app.js"></script>
 </body>

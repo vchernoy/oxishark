@@ -118,6 +118,7 @@ oracle:
 	python3 tools/oracle/raw_json.py
 	python3 tools/oracle/record_fields.py
 	python3 tools/oracle/time_fields.py
+	python3 tools/oracle/dns_flags.py
 	python3 tools/oracle/link_aggregates.py
 	python3 tools/oracle/long_io.py
 	python3 tools/oracle/io_dot.py

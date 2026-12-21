@@ -1,5 +1,5 @@
 // The table's columns and time format (issue #225): the data model shared by the page and the browser
-// checks in tools/wasm. By default the table has every column (what `oxishark table` prints) and the raw
+// checks in tools/wasm. The Summary view projects the full table. All fields has every column (what `oxishark table` prints) and the raw
 // `frame.time_epoch`. The visitor can show any supported field instead (what `-T fields -e <field>` takes),
 // in any order, and read the time column in one of the CLI's `-t` formats. The choice is a preference of this
 // browser only (localStorage), never capture data.

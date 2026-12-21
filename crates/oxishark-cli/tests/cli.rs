@@ -425,6 +425,9 @@ fn shell_completion() {
         assert!(oxishark_filter::Filter::parse(name).is_ok(), "{name}");
     }
     let (_, all, _) = run(&["--list-output-fields"], &[]);
+    for def in oxishark_filter::registry::fields() {
+        assert!(all.lines().any(|s| s == def.name), "{}", def.name);
+    }
     for name in ["frame", "null", "ppp", "sll"] {
         assert!(all.lines().any(|s| s == name));
         let (code, _, err) = run(&["-r", "-", "-Tfields", "-e", name], &sample_pcap());
@@ -489,6 +492,8 @@ fn load_completion_scripts() {
             _oxishark && [[ ${COMPREPLY[0]} == ftypes ]] || exit 1
             COMP_WORDS=(oxishark -e fram)
             _oxishark && [[ " ${COMPREPLY[*]} " == *" frame "* ]] || exit 1
+            COMP_WORDS=(oxishark -e dns.flags.rc)
+            _oxishark && [[ ${COMPREPLY[*]} == dns.flags.rcode ]] || exit 1
             COMP_WORDS=(oxishark -e tcp.srcp)
             _oxishark && [[ ${COMPREPLY[0]} == tcp.srcport ]] || exit 1
             COMP_WORDS=(oxishark -Y "ip.src == 1.2.3.4 and tc")
@@ -507,6 +512,8 @@ fn load_completion_scripts() {
             _oxishark | grep -qx io,phs || exit 1
             _oxishark | grep -qx follow,udp,hex,0 || exit 1
             compadd() { print -rl -- "$names[@]"; }
+            words=(oxishark -e dns.flags.rc); CURRENT=3; PREFIX=$words[3]
+            _oxishark | grep -qx dns.flags.rcode || exit 1
             words=(oxishark -e fram); CURRENT=3; PREFIX=$words[3]
             _oxishark | grep -qx frame || exit 1
             words=(oxishark -d udp.port==53:2,n); CURRENT=3; PREFIX=$words[3]
@@ -533,6 +540,7 @@ fn load_completion_scripts() {
             complete -C 'oxishark -G fields,frame.nu' | grep -q '^fields,frame.number'; or exit 1
             complete -C 'oxishark -T jsonr' | grep -q '^jsonraw'; or exit 1
             complete -C 'oxishark -e fram' | grep -qx frame; or exit 1
+            complete -C 'oxishark -e dns.flags.rc' | grep -qx dns.flags.rcode; or exit 1
             complete -C 'oxishark -e tcp.srcp' | grep -q '^tcp.srcport'
         ",
         ),
