@@ -309,6 +309,31 @@ on/off, move up/down, delete) and lets you edit them. `tshark` itself has no suc
   delete; invalid expressions give the filter box's message and save nothing; the rules survive a reload; the cap; no request
   other than local GETs. On a large capture a newer rule cancels the older count, and a display filter is answered meanwhile.
 
+## Table columns and time format (#225)
+
+The table shows every field by default (what `oxishark table` prints) with the nine-digit epoch time. The **Table
+columns** section below the coloring rules changes that, for this browser only:
+
+- **Columns.** Search the supported fields (the same names `-T fields -e <field>` takes, and the endpoint selectors such as
+  `ip.addr`), **Add** them, move them up or down, remove them. **Short list** picks a set that suits a phone (frame
+  number, time, length, addresses and ports); **Reset to every field** restores the default. At most 32 columns. The
+  details panel has a **+ column** button on every field line. The first field added from the default starts the short list.
+- **Time format.** The time column (`frame.time_epoch`) can be read as the CLI's `-t` formats: `e` (epoch with the
+  capture's precision), `r` (relative to the first frame), `d` (since the previous frame), `u`, `ud`, `udoy` (UTC time, date and
+  time, year/day of year). The header says which (`frame.time_epoch (-t r)`). `a`, `ad`, `adoy` and `dd` are not offered. A
+  capture's precision (6, 9 digits) is recorded while it is read and kept with a stored capture; a stored capture
+  without it gets 9 digits if any time has sub-microsecond digits, else 6. A pcapng with mixed precisions uses the finest.
+- **Cells** come from the Wasm module (`Session.set_columns`, `set_time_format`): the same fields as the table, so a
+  column costs the dissection of the rows drawn, as before. Colors still use hidden extra fields (protocol, ports, flags,
+  lengths) so a short list does not change them. The JSON and CSV exports use the shown columns and the time format.
+- **Storage: local only.** The choice is kept in `localStorage` (key `oxishark.columns`: column names and time format),
+  never sent anywhere, not part of a stored capture, removed by Reset or by clearing site data. See [privacy](privacy.md).
+- **Phone layout:** the controls are at least 44 x 44 px and nothing overflows (`tools/wasm/mobile.mjs`).
+- **Checks** (`tools/wasm/columns.mjs`, run by `browser.mjs` in Chromium and by `webkit.mjs` in WebKit): the rows and the JSON
+  and CSV exports equal `oxishark -T fields -e <fields>` cell by cell for the short list, added, moved and removed columns;
+  the time column equals the time line of `oxishark -x --hexdump time -t <format>` for every offered format; colors are
+  unchanged; the choice survives a reload; the details action; the limit of 32; reset; no request other than local GETs.
+
 ## Large files and browser storage (OPFS)
 
 The worker detects compressed pcap and pcapng by content, regardless of

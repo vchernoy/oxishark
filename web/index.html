@@ -99,6 +99,26 @@
     <ol id="rules-list"></ol>
     <span id="rules-status" role="status"></span>
   </details>
+  <details id="columns">
+    <summary>Columns (<span id="columns-count">all</span>) and time format</summary>
+    <p>The table has every field as a column. Add any supported field (what <code>-T fields -e &lt;field&gt;</code> takes), remove or
+      reorder them, and pick how the time column reads (the <code>-t</code> formats of the CLI). The choice also applies to the CSV and JSON
+      export. Up to 32 columns; it is a preference kept only in this browser, never capture data. Columns beyond the width of the
+      page scroll inside the table.</p>
+    <p id="columns-note">Open a capture to change the columns.</p>
+    <div id="columns-tools">
+      <div class="bar">
+        <label>Time format <select id="time-format"></select></label>
+        <button id="columns-compact" type="button" title="Show a short list: number, time, length, addresses and ports">Short list</button>
+        <button id="columns-reset" type="button" title="Show every field and the epoch time again">Reset to every field</button>
+      </div>
+      <label>Find a field <input id="column-search" type="search" placeholder="e.g. tcp.flags" spellcheck="false" autocomplete="off"></label>
+      <ul id="column-results"></ul>
+    </div>
+    <p id="columns-default">Every field is a column now. Adding one starts from the short list.</p>
+    <ol id="column-list"></ol>
+    <span id="columns-status" role="status"></span>
+  </details>
   <section id="filter-help" aria-label="Display filter reference" hidden>
     <p>Use lowercase names. A name alone checks for presence. Compare with
       <code>== != &lt; &lt;= &gt; &gt;=</code> or <code>eq ne lt le gt ge</code>.
