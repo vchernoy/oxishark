@@ -1304,6 +1304,15 @@ after the IP header. With zero payload length on the wire, only the IPv6
 case matches. `esp.spi` first appears after four bytes (1 prints as
 `0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
 
+## Converting Ethernet pcapng to classic pcap (#47)
+
+On TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-F pcap -w -` and
+`-F nsecpcap -w -` both emit a 262144-byte snapshot limit even with no
+matching frames. A Simple Packet Block gets a zero timestamp. With an
+Ethernet and a raw IP interface declared before the first packet, conversion
+fails before any bytes are emitted, even with `-Y "frame.number == 1"`.
+See `from_pcapng` in `tools/oracle/save.py`.
+
 ## Ethernet snoop output (#47)
 
 With `-F snoop -w -`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10

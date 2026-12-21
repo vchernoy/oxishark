@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 import tshark_table
+from raw_json import pcapng
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = os.getenv("OXISHARK", ROOT / "target/release/oxishark")
@@ -61,12 +62,41 @@ def snoop_round_trip(env):
         compare(records, fmt)
 
 
+def from_pcapng(env):
+    section = pcapng("<", sequence=[6, 2, 3]) + pcapng(">", named=True)
+    empty = pcapng(">")[:60]  # Section and one interface.
+    for fmt in ("pcap", "nsecpcap"):
+        for data, extra in (
+            (empty, []),
+            (section, []),
+            (section, ["-Y", "frame.number == 2"]),
+            (section, ["-Y", "frame.number == 0"]),
+            (section, ["-c", "1"]),
+        ):
+            args = ["-n", "-r", "-", "-F", fmt, "-w", "-", *extra]
+            expected = subprocess.check_output(["tshark", *args], input=data)
+            actual = subprocess.check_output([CLI, *args], input=data, env=env)
+            if actual != expected:
+                raise SystemExit(f"pcapng to {fmt} differs for {extra} ({len(data)} bytes)")
+    with tempfile.TemporaryDirectory() as tmp:
+        for data in (pcapng("<", link=101), empty[:28]):
+            path = Path(tmp) / "refused.pcap"
+            args = ["-n", "-r", "-", "-F", "pcap", "-Y", "frame.number == 1", "-w"]
+            for tool, dest in (("tshark", "-"), (CLI, path)):
+                result = subprocess.run(
+                    [tool, *args, dest], input=data, capture_output=True, env=env, check=False
+                )
+                if not result.returncode or result.stdout or path.exists():
+                    raise SystemExit(f"expected refusal before writing for {tool}")
+
+
 def check():
     source = ROOT / "web/examples/varied.pcap"
     # Feed tshark via stdin as in tshark_table.py (Ubuntu AppArmor).
     data = source.read_bytes()
     env = tshark_table.our_env()
     snoop_round_trip(env)
+    from_pcapng(env)
     # Ethernet with a declared four-byte FCS. Compare all record bytes as
     # well as the generated link type and interface options.
     sample = (ROOT / "corpus/loopback/dns_loopback.pcap").read_bytes()

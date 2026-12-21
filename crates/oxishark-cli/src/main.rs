@@ -427,12 +427,17 @@ fn write_packet(out: &mut impl Write, row: &[u8], flush: bool) -> Sink {
     }
 }
 
-fn prepare_output(
-    o: &Options,
-    header: Option<(u32, u32, bool)>,
-) -> std::io::Result<Option<save::Writer>> {
+fn prepare_output(o: &Options, reader: &mut Reader) -> std::io::Result<Option<save::Writer>> {
+    let header = reader.output_header();
     if o.format.as_deref() == Some("jsonraw") && header.is_some_and(|(link, _, _)| link != 1) {
         return Err(std::io::Error::other("jsonraw requires Ethernet input"));
+    }
+    if o.destination.is_some()
+        && header.is_none()
+        && matches!(o.capture_format.as_deref(), Some("pcap" | "nsecpcap"))
+    {
+        reader.inner.prepare_ethernet_pcap()?;
+        return save::open(o, Some((1, 262_144, true)));
     }
     save::open(o, header)
 }
@@ -542,7 +547,7 @@ fn stream(
     display_filter: Option<&oxishark_filter::Filter>,
 ) -> ExitCode {
     let mut clock = hex::Clock::default();
-    let mut capture = match prepare_output(o, reader.output_header()) {
+    let mut capture = match prepare_output(o, &mut reader) {
         Ok(writer) => writer,
         Err(e) => {
             eprintln!("oxishark: cannot prepare output: {e}");
