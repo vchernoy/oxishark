@@ -1997,7 +1997,14 @@ classic Ethernet pcap input. The timestamp fraction 123456789 ns becomes
 123456 microseconds. Captured lengths 61 through 64 produce 88-byte
 records with 3, 2, 1 and 0 zero padding bytes. A zero-length capture
 still produces a 24-byte record. Converting this snoop file back to
-pcap, nsecpcap or pcapng uses a snapshot length of 262144. See
+pcap, nsecpcap or pcapng uses a snapshot length of 262144.
+
+For Ethernet pcapng input, `-F snoop -w -` writes a 16-byte header
+even when a filter excludes every packet. The records follow input
+order across little- and big-endian sections. The test includes Simple,
+Enhanced and obsolete Packet Blocks and compares timestamps, captured
+lengths and source addresses after reading each output with the other
+program. See
 `tools/oracle/save.py` for the byte comparisons and filtered read-back.
 
 ## PDML and hex dump options (#61)

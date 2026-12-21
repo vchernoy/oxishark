@@ -77,6 +77,25 @@ fn snoop_truncates_nanoseconds_and_pads_outside_packet_data() {
 }
 
 #[test]
+fn snoop_from_pcapng_checks_ethernet_and_retains_the_first_packet() {
+    let args = ["-r-", "-Fsnoop", "-w-"];
+    let (_, ng) = convert(&["-r-", "-w-"]);
+    let (_, expected) = convert(&args);
+    let result = pipe(&args, &ng);
+    assert!(result.status.success());
+    assert_eq!(result.stdout, expected);
+
+    let mut raw = ng.clone();
+    raw.splice(36..38, 101u16.to_le_bytes());
+    let result = pipe(&args, &raw);
+    assert_eq!(result.status.code(), Some(2));
+    assert_eq!(result.stdout, b"");
+    let result = pipe(&args, &[ng, raw].concat());
+    assert_eq!(result.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("link type changed"));
+}
+
+#[test]
 fn snoop_rejects_non_ethernet_before_writing() {
     let input =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/synthetic/ppp.pcap");

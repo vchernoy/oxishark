@@ -523,7 +523,10 @@ fn prepare_output(o: &Options, reader: &mut Reader) -> std::io::Result<Option<sa
     }
     if o.destination.is_some()
         && header.is_none()
-        && matches!(o.capture_format.as_deref(), Some("pcap" | "nsecpcap"))
+        && matches!(
+            o.capture_format.as_deref(),
+            Some("pcap" | "nsecpcap" | "snoop")
+        )
     {
         let link = reader.inner.prepare_pcap_linktype()?;
         if !matches!(link, 1 | 101 | 113 | 228 | 229 | 276) {

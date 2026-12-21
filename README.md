@@ -416,7 +416,11 @@ frame check sequence (FCS) length declaration, as observed in TShark.
 Writing accepts classic pcap, Ethernet snoop v2 and the pcapng subset below. Use a new path or stdout
 (`-w -`). The default is pcapng. Choose `-F pcap` for microseconds or
 `-F nsecpcap` for nanoseconds. For Ethernet, `-F snoop` writes RFC 1761
-version 2 with microsecond timestamps and zero cumulative drops. The CLI refuses existing paths and does
+version 2 with microsecond timestamps and zero cumulative drops.
+For example, `oxishark -nr in.pcapng -Y udp -F snoop -w udp.snoop`
+keeps selected packets from Ethernet interfaces. It discards section
+and packet options, including comments and interface names. The CLI
+refuses existing paths and does
 not mix capture bytes with text or statistics. Discard partial files on
 error. Packet bytes include the original payload, even when filtered.
 
