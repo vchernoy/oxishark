@@ -44,6 +44,18 @@ function cliTimes(file, mode, filter = "") {
 const headers = (page) => page.$$eval("#headrow .h", (hs) => hs.map((h) => h.title));
 const listed = (page) => page.$$eval("#column-list .column", (ls) => ls.map((l) => l.dataset.field));
 
+// The select changes before the worker accepts the layout. headerIs ignores
+// time suffixes, so the previous rows can still satisfy it during this round trip.
+async function selectTime(page, value) {
+  const { cli } = TIME_FORMATS.find(f => f.value === value);
+  const title = cli ? `${TIME_FIELD} (-t ${cli})` : TIME_FIELD;
+  await page.selectOption("#time-format", value);
+  await page.waitForFunction(([format, heading]) =>
+    document.getElementById("time-format").value === format &&
+    [...document.querySelectorAll("#headrow .h")].some(h => h.title === heading),
+    [value, title]);
+}
+
 /** Waits until the table header is `names` (time column suffixes dropped) and the rows have their cells. */
 async function headerIs(page, names, timeout = 15000) {
   await page.waitForFunction((want) => {
@@ -169,8 +181,7 @@ export async function checkColumns(page, file, tag) {
   const t = withTime.indexOf(TIME_FIELD);
   const base = cliCells(file, withTime);
   for (const f of TIME_FORMATS) {
-    await page.selectOption("#time-format", f.value);
-    await page.waitForFunction((v) => document.getElementById("time-format").value === v && /\(-t /.test([...document.querySelectorAll("#headrow .h")][1]?.title ?? "") === (v !== "raw"), f.value);
+    await selectTime(page, f.value);
     const times = f.cli ? cliTimes(file, f.cli) : base.map((r) => r[t]);
     assert.equal(times.length, frames, `[${tag}] -t ${f.cli}: ${times.length} time lines for ${frames} frames`);
     want = base.map((r, i) => r.map((c, k) => (k === t ? times[i] : c)));
@@ -183,8 +194,7 @@ export async function checkColumns(page, file, tag) {
   // A filter changes the predecessor even if the row was already cached.
   // Exercise the first and last viewport and cross export batch boundaries.
   if (frames > 2) {
-    await page.selectOption("#time-format", "dd");
-    await page.waitForFunction(() => document.querySelectorAll("#headrow .h")[1]?.title.endsWith("(-t dd)"));
+    await selectTime(page, "dd");
     for (const skip of [2, 1, 0]) {
       const filter = skip ? `frame.number != ${skip}` : "";
       await page.fill("#filter", filter);
@@ -202,7 +212,7 @@ export async function checkColumns(page, file, tag) {
   // The time format also applies to the default (every field) table.
   await page.click("#columns-reset");
   await headerIs(page, defaults[0]);
-  await page.selectOption("#time-format", "r");
+  await selectTime(page, "r");
   const rel = cliTimes(file, "r");
   await headerIs(page, defaults[0]);
   const k = defaults[0].indexOf(TIME_FIELD);
@@ -211,7 +221,7 @@ export async function checkColumns(page, file, tag) {
   // Saved in this browser, restored on the next visit; Reset clears it.
   await page.click("#columns-compact");
   await headerIs(page, COMPACT);
-  await page.selectOption("#time-format", "ud");
+  await selectTime(page, "ud");
   await headerIs(page, COMPACT);
   const saved = JSON.parse(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY));
   assert.deepEqual(saved, { v: 1, columns: COMPACT, time: "ud" });
@@ -293,8 +303,7 @@ export async function checkSummary(browser, base) {
     assert.deepEqual(await position(), before);
     await page.selectOption("#preset", "custom");
     await headerIs(page, COMPACT);
-    await page.selectOption("#time-format", "ud");
-    await page.waitForFunction(() => document.querySelector("#headrow").textContent.includes("-t ud"));
+    await selectTime(page, "ud");
     for (const view of ["summary", "all", "custom"]) {
       await page.selectOption("#preset", view);
       await page.waitForFunction(v => document.querySelector("#columns-count").textContent === v, view === "custom" ? String(COMPACT.length) : view);
