@@ -50,12 +50,16 @@ async function paint(page, frames) {
   const step = Math.max(40, h - 100);
   for (let top = 0; ; top += step) {
     await page.$eval("#viewport", (e, t) => { e.scrollTop = t; }, top);
-    // One atomic look: every drawn row has its cells (the table redraws on its own as rows arrive).
-    const rows = await (await page.waitForFunction((t) => {
+    // One atomic look at rows that are drawn for this scroll position (not left over from the previous one) and
+    // have their cells (the table redraws on its own as rows arrive).
+    const rows = await (await page.waitForFunction(([count]) => {
+      const vp = document.getElementById("viewport");
       const rs = [...document.querySelectorAll("#rows .r")];
-      if (!rs.length || Number(rs[0].dataset.row) > Math.ceil(t / 20) + 1 || rs.some((r) => r.firstChild.textContent === "")) return false;
+      if (!rs.length || rs.some((r) => r.firstChild.textContent === "")) return false;
+      const first = Number(rs[0].dataset.row), last = Number(rs.at(-1).dataset.row);
+      if (first > Math.ceil(vp.scrollTop / 20) || last < Math.min(count - 1, Math.floor((vp.scrollTop + vp.clientHeight) / 20) - 1)) return false;
       return rs.map((r) => [r.children[0].textContent, [...r.classList], r.dataset.protocol ?? ""]);
-    }, top, { timeout: 20000 })).jsonValue();
+    }, [frames], { timeout: 20000 })).jsonValue();
     for (const [n, cls, protocol] of rows) out.set(n, { user: cls.filter((c) => /^u\d$/.test(c)), builtin: cls.filter((c) => c !== "r" && c !== "odd" && c !== "selected" && !/^u\d$/.test(c)), protocol });
     const max = await page.$eval("#viewport", (e) => e.scrollHeight - e.clientHeight);
     if (top >= max) break;
