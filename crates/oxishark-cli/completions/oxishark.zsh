@@ -8,7 +8,7 @@ _oxishark() {
             compset -P '*[^a-zA-Z0-9_.]'
             names=(${(f)"$(oxishark --list-fields)"})
             compadd -a names ;;
-        -F) compadd pcapng pcap nsecpcap ;;
+        -F) compadd pcapng pcap nsecpcap snoop ;;
         -u) compadd s hms ;;
         -t) compadd e r d dd u ud udoy ;;
         --hexdump) compadd frames all ascii delimit noascii time ;;

@@ -273,7 +273,7 @@ pub struct Session {
     use_summary: bool,
     /// A scan in progress in spooled mode: see [`Session::scan_begin`].
     stage: Stage,
-    /// Link type, snapshot length and nanosecond flag of a classic pcap source (what a saved
+    /// Link type, snapshot length and nanosecond flag of a pcap or snoop source (what a saved
     /// capture repeats).
     src_header: Option<(u32, u32, bool)>,
     /// A save in progress: see [`Session::write_begin`].
@@ -446,7 +446,7 @@ impl Session {
                 Ok(Poll::Frame) => {
                     if let Some(fr) = p.frame() {
                         if self.src_header.is_none() {
-                            self.src_header = p.pcap_header();
+                            self.src_header = p.output_header();
                         }
                         Self::index_frame(&mut self.flows, &mut self.store, &fr, None);
                     }
