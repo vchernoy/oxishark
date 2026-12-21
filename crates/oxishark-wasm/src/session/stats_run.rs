@@ -15,10 +15,10 @@
 //! that holds a frame and stops with an error past [`MAX_ROWS`] of them (the interval is too
 //! small); the result holds at most [`MAX_ROWS`] intervals.
 
-use super::{Session, from_js, js_num};
+use super::{Session, Store, from_js, js_num};
 use crate::push_json_str;
 use oxishark_core::Frame;
-use oxishark_core::dissect::Compat;
+use oxishark_core::dissect::{Compat, FieldPlan, Fields};
 use oxishark_core::iostat::{IoSpec, IoStat};
 use oxishark_core::stats::{Kind, Proto, Spec, Table, UdpFragments};
 use oxishark_filter::{ErrorKind, Filter};
@@ -89,10 +89,25 @@ fn push_f64(out: &mut String, v: f64) {
     let _ = write!(out, "{v}");
 }
 
+/// The fields of frame `i` with what the statistics taps see (dissected completely, as the CLI does
+/// for `-z`), plus what its conversation adds.
+fn taps_fields(store: &Store, i: usize, fr: &Frame<'_>) -> Fields {
+    let mut f = Fields::default();
+    FieldPlan::default().extract(fr, Compat::default(), &mut f, true);
+    if let Some(a) = store
+        .metas
+        .get(i)
+        .and_then(|m| store.notes.get(m.note as usize))
+    {
+        a.apply(&mut f);
+    }
+    f
+}
+
 impl StatRun {
     /// Counts frame `i` (all its bytes in `fr`).
     fn count(&mut self, session: &Session, i: usize, fr: &Frame<'_>) {
-        let mut fields = session.store.fields(i, fr);
+        let mut fields = taps_fields(&session.store, i, fr);
         if let Some(frag) = self.fragments.as_mut() {
             if !frag.observe(&mut fields) {
                 self.error = Some("too many pending IPv4 UDP datagrams".to_owned());
@@ -405,6 +420,10 @@ mod tests {
         ] {
             let want = memory(&mut whole, spec, filter, u32::MAX);
             assert!(want.starts_with("{\"ok\":true"), "{spec}: {want}");
+            if filter.is_empty() && !spec.starts_with("io") {
+                // The taps must see the frames: an empty table here means they were switched off.
+                assert!(want.contains("\"rows\":[["), "{spec}: {want}");
+            }
             assert_eq!(memory(&mut whole, spec, filter, 7), want, "{spec} in steps");
             assert!(
                 spooled
