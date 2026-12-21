@@ -16,6 +16,7 @@ complete -c oxishark -s g
 complete -c oxishark -s P
 complete -c oxishark -l capture-comment -x
 complete -c oxishark -s w -r -F
+complete -c oxishark -s W -x -a n
 complete -c oxishark -s F -x -a 'pcapng pcap nsecpcap snoop'
 complete -c oxishark -s x -f
 complete -c oxishark -s S -x
