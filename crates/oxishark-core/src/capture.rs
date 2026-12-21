@@ -916,6 +916,45 @@ impl<R: Read> CaptureReader<R> {
         Ok(r)
     }
 
+    /// Consume the initial section and contiguous interface descriptions
+    /// before converting a pcapng capture to classic Ethernet pcap. The first
+    /// packet stays in the input buffer. Later sections or interfaces can
+    /// change the link type, so the writer must still check each frame.
+    ///
+    /// # Errors
+    ///
+    /// Source read failure, malformed header, or unsupported interface layout.
+    pub fn prepare_ethernet_pcap(&mut self) -> io::Result<()> {
+        let invalid = || io::Error::other("conversion requires pcapng with Ethernet interfaces");
+        loop {
+            let State::Pcapng {
+                r,
+                ifaces,
+                interface,
+                ..
+            } = &self.p.dec.state
+            else {
+                return Err(invalid());
+            };
+            let input = self.p.buf.get(self.p.pos..self.p.end).unwrap_or_default();
+            if input.len() < 4 && !self.p.eof {
+                self.fill()?;
+                continue;
+            }
+            if interface.section_number != 0 && r.u32(input, 0) != Some(1) {
+                if ifaces.is_empty() || !ifaces.iter().all(|i| i.linktype == 1) {
+                    return Err(invalid());
+                }
+                return Ok(());
+            }
+            match self.p.dec.step(input, self.p.eof).map_err(|_| invalid())? {
+                Step::Skip(n) => self.p.pos += n,
+                Step::More(_) => self.fill()?,
+                _ => return Err(invalid()),
+            }
+        }
+    }
+
     /// Declared frame check sequence length in bytes for classic pcap.
     /// The P flag distinguishes an explicit zero from an unspecified length.
     /// Frame data always includes all captured bytes.

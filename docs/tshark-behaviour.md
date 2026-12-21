@@ -1304,6 +1304,15 @@ after the IP header. With zero payload length on the wire, only the IPv6
 case matches. `esp.spi` first appears after four bytes (1 prints as
 `0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
 
+## Converting Ethernet pcapng to classic pcap (#47)
+
+On TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-F pcap -w -` and
+`-F nsecpcap -w -` both emit a 262144-byte snapshot limit even with no
+matching frames. A Simple Packet Block gets a zero timestamp. With an
+Ethernet and a raw IP interface declared before the first packet, conversion
+fails before any bytes are emitted, even with `-Y "frame.number == 1"`.
+See `from_pcapng` in `tools/oracle/save.py`.
+
 ## Ethernet snoop output (#47)
 
 With `-F snoop -w -`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
@@ -1314,6 +1323,17 @@ records with 3, 2, 1 and 0 zero padding bytes. A zero-length capture
 still produces a 24-byte record. Converting this snoop file back to
 pcap, nsecpcap or pcapng uses a snapshot length of 262144. See
 `tools/oracle/save.py` for the byte comparisons and filtered read-back.
+
+## Selected fields in PDML (#61)
+
+With `TZ=UTC`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 give
+the same packet structure on `-n -r - -Tpdml -eudp.port -eframe.number`.
+General information precedes the selected fields. Number and length
+values are hexadecimal without a prefix. Sizes use captured length,
+including when the original length is larger. Each occurrence has its
+own element. A duplicate selector keeps its last position. See
+`tools/oracle/pdml.py` for XML comparisons with the producer name and
+generation time checked separately, including metacharacters in DNS names.
 
 ## Ethernet snoop input (#55)
 
@@ -1396,6 +1416,17 @@ writer then yielded the 632-byte conversation table and exit status 0.
 In a separate SIGINT run the child was still waiting after five seconds.
 The OxiShark test requires a prompt stop even if the writer stays idle,
 as requested in #315. It compares the complete output to ordinary EOF.
+
+### Following numbered UDP streams (#46)
+
+Observed with TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 via
+`python3 tools/oracle/follow_udp.py`. With `-n -q -o ip.defragment:FALSE`,
+`-z follow,udp,ascii,0` assigns a number even to an empty UDP datagram.
+The first payload sets Node 0. An empty or missing stream prints both
+nodes as `:0`. IPv6 addresses have brackets. The reverse direction adds
+a tab before the decimal byte count (before the hex digits for raw).
+ASCII preserves CR, LF and bytes 32 through 126, replacing the others
+with dots. A truncated payload contributes only the captured bytes.
 
 ### Temporary directory validation (#59)
 

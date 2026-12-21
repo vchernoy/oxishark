@@ -8,10 +8,12 @@ mod args;
 mod calendar;
 mod completion;
 mod filter;
+mod follow;
 mod hex;
 mod hosts;
 mod json;
 mod output;
+mod pdml;
 #[cfg(unix)]
 mod pipe;
 mod raw;
@@ -24,7 +26,7 @@ use oxishark_core::{CaptureReader, OpenError};
 use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: oxishark -r <file|-> [--temp-dir <dir>] -T fields|json|ek -e <field>... [-E header=y|n] [-E separator=<c>]\n\
+const USAGE: &str = "usage: oxishark -r <file|-> [--temp-dir <dir>] -T fields|json|ek|pdml -e <field>... [-E header=y|n] [-E separator=<c>]\n\
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|ntp|data]... [-n | -N n -H <hosts>] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        oxishark -G fields|protocols|ftypes|defaultprefs|currentprefs\n\
        oxishark -r <pcap|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|snoop] [-g] -w <new-file|-> [ -P -T fields -e <field> ]\n\
@@ -430,12 +432,17 @@ fn write_packet(out: &mut impl Write, row: &[u8], flush: bool) -> Sink {
     }
 }
 
-fn prepare_output(
-    o: &Options,
-    header: Option<(u32, u32, bool)>,
-) -> std::io::Result<Option<save::Writer>> {
+fn prepare_output(o: &Options, reader: &mut Reader) -> std::io::Result<Option<save::Writer>> {
+    let header = reader.output_header();
     if o.format.as_deref() == Some("jsonraw") && header.is_some_and(|(link, _, _)| link != 1) {
         return Err(std::io::Error::other("jsonraw requires Ethernet input"));
+    }
+    if o.destination.is_some()
+        && header.is_none()
+        && matches!(o.capture_format.as_deref(), Some("pcap" | "nsecpcap"))
+    {
+        reader.inner.prepare_ethernet_pcap()?;
+        return save::open(o, Some((1, 262_144, true)));
     }
     save::open(o, header)
 }
@@ -528,17 +535,31 @@ fn run(o: &Options) -> ExitCode {
     };
     // tshark treats an empty input as a capture with no packets (header and BOM are still printed;
     // 14 with the 4.6 profile): `CaptureReader` accepts it and yields no frames.
-    let mut reader = match cli_reader(path) {
-        Ok(r) => r,
+    let reader = match cli_reader(path) {
+        Ok(mut reader) => {
+            if o.fields
+                .iter()
+                .any(|f| args::field_spec(f, compat()).is_some_and(|s| s.name == args::IF_NAME))
+            {
+                reader.inner.collect_interface_names(compat());
+            }
+            reader
+        }
         Err(code) => return code,
     };
-    if o.fields
-        .iter()
-        .any(|f| args::field_spec(f, compat()).is_some_and(|s| s.name == args::IF_NAME))
-    {
-        reader.inner.collect_interface_names(compat());
+    if let Some(spec) = o.follow {
+        return follow::run(spec, o, path, reader);
     }
     stream(o, path, reader, display_filter.as_ref())
+}
+
+fn preamble(out: &mut impl Write, row: &mut Vec<u8>, o: &Options) -> Sink {
+    match o.format.as_deref() {
+        Some("fields") if o.destination.is_none() => output::push_preamble(row, o),
+        Some("pdml") => pdml::start(row, o.input.as_deref().unwrap_or_default()),
+        _ => return Sink::Ok,
+    }
+    sink(out.write_all(row))
 }
 
 fn stream(
@@ -548,7 +569,7 @@ fn stream(
     display_filter: Option<&oxishark_filter::Filter>,
 ) -> ExitCode {
     let mut clock = hex::Clock::default();
-    let mut capture = match prepare_output(o, reader.output_header()) {
+    let mut capture = match prepare_output(o, &mut reader) {
         Ok(writer) => writer,
         Err(e) => {
             eprintln!("oxishark: cannot prepare output: {e}");
@@ -571,11 +592,7 @@ fn stream(
     let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
     let mut row = Vec::new();
     let mut matched: Vec<bool> = Vec::new();
-    let mut result = Sink::Ok;
-    if format == Some("fields") && capture.is_none() {
-        output::push_preamble(&mut row, o);
-        result = sink(out.write_all(&row));
-    }
+    let mut result = preamble(&mut out, &mut row, o);
     // With -c the reader stops before it would reach the damaged part.
     let mut dissected = oxishark_core::Fields::default();
     let mut seen = 0u64;
@@ -615,6 +632,8 @@ fn stream(
                     row.clear();
                     if let Some(mode) = o.hex {
                         clock.packet(&mut row, fr.data, mode, o);
+                    } else if format == Some("pdml") {
+                        pdml::packet(&mut row, &fr, &dissected, o, &selectors);
                     } else if format == Some("fields") {
                         output::push_row(&mut row, &fr, &dissected, o, compat, &selectors);
                     } else {
@@ -661,6 +680,11 @@ fn finish(
 ) -> ExitCode {
     if matches!(format, Some("json" | "jsonraw")) {
         if let Sink::Failed(code) = sink(out.write_all(if printed { b"\n]\n" } else { b"[]\n" })) {
+            return code;
+        }
+    }
+    if format == Some("pdml") {
+        if let Sink::Failed(code) = sink(out.write_all(b"</pdml>\n")) {
             return code;
         }
     }

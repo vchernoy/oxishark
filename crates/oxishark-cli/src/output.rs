@@ -193,6 +193,14 @@ fn selected_values(
     values
 }
 
+pub(crate) fn occurrences(values: &[String], occurrence: Occurrence) -> &[String] {
+    match occurrence {
+        Occurrence::First => values.first_chunk::<1>().map_or(&[][..], |v| v.as_slice()),
+        Occurrence::Last => values.last_chunk::<1>().map_or(&[][..], |v| v.as_slice()),
+        Occurrence::All => values,
+    }
+}
+
 /// Preserve blank columns for duplicate selectors in TSV, omit them in JSON.
 pub(crate) fn selected<'a>(
     fr: &'a Frame<'_>,

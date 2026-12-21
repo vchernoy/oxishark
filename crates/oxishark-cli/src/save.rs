@@ -1,4 +1,4 @@
-//! Stream selected pcap and snoop records without reconstructing packet data.
+//! Stream selected capture records without reconstructing packet data.
 use crate::args::Options;
 use oxishark_core::Frame;
 use oxishark_core::save::{CaptureWriter, Format};
@@ -9,6 +9,7 @@ use std::process::ExitCode;
 pub(crate) struct Writer {
     out: BufWriter<Box<dyn Write>>,
     format: CaptureWriter,
+    link: u32,
 }
 
 pub(crate) fn open(opts: &Options, header: Option<(u32, u32, bool)>) -> io::Result<Option<Writer>> {
@@ -35,11 +36,16 @@ pub(crate) fn open(opts: &Options, header: Option<(u32, u32, bool)>) -> io::Resu
     };
     let mut out = BufWriter::new(handle);
     format.header(&mut out, link, snap, &opts.comments)?;
-    Ok(Some(Writer { out, format }))
+    Ok(Some(Writer { out, format, link }))
 }
 
 impl Writer {
     pub(crate) fn packet(&mut self, frame: &Frame<'_>) -> io::Result<()> {
+        if frame.linktype != self.link {
+            return Err(io::Error::other(
+                "link type changed during capture conversion",
+            ));
+        }
         self.format.packet(&mut self.out, frame)
     }
 
