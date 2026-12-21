@@ -111,25 +111,47 @@ def first_diff(a, b):
     return ""
 
 
+def header_hierarchy(link, prefix, cases):
+    data = bytearray(struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, link))
+    args = ["-r", "-", "-n", "-q"]
+    number = 0
+    for header, cuts in cases:
+        for size in cuts:
+            packet = prefix + header[:size]
+            for reported in sorted({len(packet), len(prefix) + len(header)}):
+                data.extend(struct.pack("<IIII", 1, 0, len(packet), reported))
+                data.extend(packet)
+                number += 1
+                args.extend(["-z", f"io,phs,frame.number=={number}"])
+    rc, expected = run(["tshark", *args], data)
+    status, actual = run([OURS, *args], data)
+    if rc or status or expected != actual or expected.count(b"Filter:") != number:
+        sys.exit(f"IP hierarchy link {link}: {rc}/{status} {first_diff(expected, actual)}")
+
+
 def ipv6_versions():
     """#267: a bad version can stop before the rest of the IPv6 header is read."""
-    for link, prefix in ((229, b""), (1, bytes(12) + b"\x86\xdd")):
-        data = bytearray(struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, link))
-        args = ["-r", "-", "-n", "-q"]
-        number = 0
-        for version in (0, 4, 5, 6, 15):
-            header = bytes([version << 4]) + bytes(5) + bytes([59]) + bytes(33)
-            for size in (0, 1, 7, 33, 39, 40):
-                packet = prefix + header[:size]
-                for reported in sorted({len(packet), len(prefix) + 40}):
-                    data.extend(struct.pack("<IIII", 1, 0, len(packet), reported))
-                    data.extend(packet)
-                    number += 1
-                    args.extend(["-z", f"io,phs,frame.number=={number}"])
-        rc, expected = run(["tshark", *args], data)
-        status, actual = run([OURS, *args], data)
-        if rc or status or expected != actual or expected.count(b"Filter:") != number:
-            sys.exit(f"IPv6 hierarchy link {link}: {rc}/{status} {first_diff(expected, actual)}")
+    cases = [
+        (bytes([version << 4]) + bytes(5) + bytes([59]) + bytes(33), (0, 1, 7, 33, 39, 40))
+        for version in (0, 4, 5, 6, 15)
+    ]
+    for link, prefix in ((229, b""), (1, bytes(12) + bytes.fromhex("86dd"))):
+        header_hierarchy(link, prefix, cases)
+
+
+def ipv4_versions():
+    """#265: distinguish bogus version, bogus IHL and malformed timestamp option."""
+    cases = [(bytes([first]) + bytes(19), (0, 1, 4, 19, 20)) for first in (0, 0x44, 0x45, 0xC9)]
+    for length in (2, 4):
+        header = bytes([0x46]) + bytes(19) + bytes([68, length, 5, 0])
+        cases.append((header, (20, 21, 22, 23, 24)))
+    # Both an undersized option and a later cut. A captured EOL allows
+    # the second walk to reach the malformed option on newer releases.
+    for kind, length in ((68, 2), (131, 2), (148, 3), (82, 8), (25, 4)):
+        header = bytes.fromhex("48000028") + bytes(16) + bytes([kind, length]) + bytes(18)
+        cases.append((header, (20 + length, 21 + length, 31, 32)))
+    for link, prefix in ((228, b""), (1, bytes(12) + bytes.fromhex("0800"))):
+        header_hierarchy(link, prefix, cases)
 
 
 def main(subdir, minimum):
@@ -137,6 +159,7 @@ def main(subdir, minimum):
         sys.exit("no binary: cargo build --release")
     ver = tshark_table.version()
     if subdir == "synthetic":
+        ipv4_versions()
         ipv6_versions()
     files = sorted(
         glob.glob(f"{ROOT}/corpus/{subdir}/*.pcap") + glob.glob(f"{ROOT}/corpus/{subdir}/*.pcapng")

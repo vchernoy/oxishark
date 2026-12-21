@@ -548,6 +548,21 @@ tunnel (GRE with protocol 0x6558) is a second hit; we do not dissect tunnels yet
   direction of the conversation) and moves its start time, but is **not counted**. A row with no counted frames is
   never printed.
 
+**IPv4 hierarchy entry (#265).** On TShark 4.0.17, 4.2.2, 4.2.6,
+4.4.19 and 4.6.10, `-q -z io,phs,frame.number==223` on
+`rawip_228_seed1.pcap` stops at IP. One byte suffices to reject a
+bogus version or IHL below five. A valid version and IHL instead need
+the remaining header. A timestamp option of length two throws even
+when the entire header was captured (edge_seed1 frame 878). See the
+Ethernet and raw IPv4 cases in `tools/oracle/stats.py`.
+
+When the capture ends inside the option area, 4.0 and 4.2 report a
+short snapshot. In 4.4 and 4.6 an undersized option already reached by
+the second option walk can instead give a malformed packet. For example
+edge_seed1 frame 23 starts with a two-byte loose source route followed
+by a captured pointer. In contrast, a snapshot ending immediately after
+its length still gives `_ws.short` on every tested release.
+
 **Cut-short IPv4 headers with options** (clean-room observations from black-box experiments; they replace an earlier paragraph and
 function derived from reading Wireshark source, which broke the clean-room rule, see issue #27 and the PR that replaced them).
 
