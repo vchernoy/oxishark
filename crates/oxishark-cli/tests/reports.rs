@@ -14,6 +14,23 @@ fn report(version: &str, args: &[&str]) -> String {
 }
 
 #[test]
+fn reference_columns_and_local_plugins() {
+    for (version, count) in [("4.0", 50), ("4.2", 46), ("4.4", 46), ("4.6", 47)] {
+        let columns = report(version, &["-G", "column-formats"]);
+        assert_eq!(columns.lines().count(), count);
+        let width = if version == "4.6" { 3 } else { 2 };
+        assert!(
+            columns
+                .lines()
+                .all(|line| line.split('\t').count() == width)
+        );
+        assert_eq!(columns.contains("%md\t"), version == "4.6");
+        assert_eq!(columns.contains("%q\t"), version == "4.0");
+        assert!(report(version, &["-G", "plugins"]).is_empty());
+    }
+}
+
+#[test]
 fn field_counts_reflect_the_active_glossary() {
     for version in ["4.0", "4.2", "4.4", "4.6"] {
         let rows = report(version, &["-G", "fields"]);
@@ -210,7 +227,7 @@ fn report_help_and_completion_follow_profile() {
         );
         for name in list.lines() {
             let rows = report(version, &["-G", name]);
-            assert_ne!(rows, "");
+            assert_eq!(rows.is_empty(), name == "plugins", "{name}");
             if name != "help" {
                 assert!(help.contains(&format!("  -G {name} ")));
             }

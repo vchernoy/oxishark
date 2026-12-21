@@ -58,6 +58,21 @@ fn versioned(out: &mut impl Write, version: &str, rows: &str) -> io::Result<()> 
     Ok(())
 }
 
+fn column_formats(out: &mut impl Write, version: &str) -> io::Result<()> {
+    for row in selected_rows(version, include_str!("column-formats.txt")) {
+        let mut cells = row.split('|');
+        if let (Some(code), Some(label), Some(field)) = (cells.next(), cells.next(), cells.next()) {
+            if version == "4.6" {
+                let prefix = if field.is_empty() { "" } else { "_ws.col." };
+                writeln!(out, "{code}\t{label:35}\t{prefix}{field}")?;
+            } else {
+                writeln!(out, "{code}\t{label}")?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn field_count(out: &mut impl Write, version: &str) -> io::Result<()> {
     // The glossary is embedded once for all profiles. No heap table or
     // spare slots are allocated. Each active key has exactly one row.
@@ -189,6 +204,7 @@ fn finish(result: io::Result<()>, out: &mut impl Write) -> ExitCode {
 
 pub(crate) fn reports(version: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
     [
+        ("column-formats", "Reference column format codes"),
         ("decodes", "Protocol bindings by selector"),
         ("dissector-tables", "Selector types and table properties"),
         ("dissectors", "Named dissectors"),
@@ -196,6 +212,7 @@ pub(crate) fn reports(version: &str) -> impl Iterator<Item = (&'static str, &'st
         ("fields", "Field glossary"),
         ("ftypes", "Field types and widths"),
         ("heuristic-decodes", "Heuristic registrations"),
+        ("plugins", "Loaded plugins"),
         ("protocols", "Protocol names and filter keys"),
         ("values", "Labels for field values"),
         ("currentprefs", "Current preference values"),
@@ -264,6 +281,9 @@ pub(crate) fn handle(args: &[String], compat: Compat) -> Option<ExitCode> {
     }
     let result = match name {
         "help" | "?" => help(&mut out, version),
+        "column-formats" => column_formats(&mut out, version),
+        // This build loads no plugins. Never enumerate another program's files.
+        "plugins" => Ok(()),
         "fieldcount" => field_count(&mut out, version),
         "fields" => versioned(&mut out, version, include_str!("fields.txt")),
         "values" => versioned(&mut out, version, include_str!("values.txt")),
@@ -275,8 +295,7 @@ pub(crate) fn handle(args: &[String], compat: Compat) -> Option<ExitCode> {
         "heuristic-decodes" => versioned(&mut out, version, include_str!("heuristics.txt")),
         "decodes" => versioned(&mut out, version, include_str!("decodes.txt")),
         "protocols" => protocols(&mut out, version),
-        "column-formats" | "elastic-mapping" | "enterprises" | "folders" | "manuf" | "plugins"
-        | "services" => {
+        "elastic-mapping" | "enterprises" | "folders" | "manuf" | "services" => {
             eprintln!("oxishark: unsupported report {name}, see -G help");
             return Some(ExitCode::from(2));
         }

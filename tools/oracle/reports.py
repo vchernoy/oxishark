@@ -129,6 +129,25 @@ def field_count():
         raise SystemExit("fieldcount layout mismatch")
 
 
+def column_formats():
+    # Only the reference rows are portable. The prose below them includes
+    # commands using TShark preferences and the current user profile.
+    env = tshark_table.our_env()
+    for name in ("column-formats", "plugins"):
+        for args in (["-G", name], ["-G" + name]):
+            ref, got = [
+                subprocess.run([exe, *args], capture_output=True, env=env, check=False)
+                for exe in ("tshark", CLI)
+            ]
+            want = b""
+            if name == "column-formats":
+                want = b"".join(r for r in ref.stdout.splitlines(True) if r.startswith(b"%"))
+                if not ref.returncode and not want:
+                    raise SystemExit("Missing reference column rows")
+            if ref.returncode != got.returncode or got.stdout != want:
+                raise SystemExit(f"Local report differs for {args} on {env['OXISHARK_COMPAT']}")
+
+
 def discovery():
     env = tshark_table.our_env()
     names = set(report([CLI, "--complete-reports"])) - {b"help"}
@@ -173,6 +192,7 @@ def discovery():
 
 def check():
     field_count()
+    column_formats()
     discovery()
     names = set(report([CLI, "--list-output-fields"]))
     rows = report(["tshark", "-G", "fields"])

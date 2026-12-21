@@ -275,6 +275,12 @@ Shell completion uses the same profile-specific list. Use a space after
 as `-Gftypes`. Bare `-G` prints the field glossary through 4.4 and
 returns an argument error with help on 4.6.
 
+Use `-G column-formats` to look up TShark column format codes. The
+4.6 profile also shows the corresponding column filter names when
+available. This is a reference table only. OxiShark does not load GUI
+preferences or accept `_ws.col.*` filters. `-G plugins` lists loaded
+plugins and prints no rows because OxiShark has no plugin loader.
+
 Use `-G fieldcount` to count active field and protocol rows in the
 OxiShark glossary for the selected profile. Its storage figure is the
 size of the embedded glossary for all profiles in whole KiB. There is
