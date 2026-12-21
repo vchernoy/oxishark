@@ -16,8 +16,22 @@ def check():
         second = first + struct.unpack_from(order + "I", data, first + 4)[0]
         fixed = struct.pack(order + "III", 1, 2, 3)
         received = struct.pack(order + "HHQ", 4, 8, 120) + bytes(4)
+        cut = struct.pack(order + "HHI", 4, 8, 0)
+        padded = struct.pack(order + "HHI", 1, 1, 65)
+        unknown = struct.pack(order + "HH", 55, 65535)
         for offset in (first, second, len(data)):
-            for body in (b"", fixed[:4], fixed[:8], fixed, fixed + received):
+            for body in (
+                b"",
+                fixed[:4],
+                fixed[:8],
+                fixed,
+                fixed + received,
+                fixed + cut,
+                fixed + padded + unknown,
+                fixed + bytes(4) + cut,
+                fixed + struct.pack(order + "HHI", 4, 4, 7),
+                fixed + struct.pack(order + "HH", 0, 8),
+            ):
                 size = len(body) + 12
                 block = struct.pack(order + "II", 5, size) + body + struct.pack(order + "I", size)
                 sample = data[:offset] + block + data[offset:]
@@ -45,6 +59,12 @@ def check():
                     ref.returncode and b"ISB" in ref.stderr and b"ISB" in got.stderr
                 ):
                     raise SystemExit("missing ISB diagnostic")
+                if (
+                    len(body) > 12
+                    and ref.returncode
+                    and not (b"option" in ref.stderr and b"option" in got.stderr)
+                ):
+                    raise SystemExit("missing ISB option diagnostic")
                 count += 1
     print(f"ISB: {count} selections on {env['OXISHARK_COMPAT']}")
 

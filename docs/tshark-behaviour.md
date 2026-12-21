@@ -2105,6 +2105,13 @@ silently discarding metadata.
 
 ## Interface Statistics Blocks (#55)
 
+An ISB option must fit inside the body.
+For instance, option 4 declaring eight bytes with only four available
+stops decoding. Declaring four bytes instead is accepted. An unknown
+option after a padded one-byte comment is also checked. A complete
+end marker stops the walk before any trailing bytes, but a type-zero
+option claiming more bytes than remain still fails.
+
 For pcapng block type 5, TShark rejects a body of 0, 4 or 8 bytes.
 The minimum body is the four-byte interface ID and two timestamp words.
 A valid block with an optional received-packet count does not change

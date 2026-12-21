@@ -93,7 +93,8 @@ The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 [Try a migration from tshark](docs/migration.md) and compare output, elapsed time and peak memory.
 
 On pcapng input, Interface Statistics Blocks do not count as packets.
-A block missing the interface ID or timestamp stops decoding. The reader
+Decoding stops if the interface ID or timestamp is missing or an option
+extends past the end of the block. The reader
 keeps earlier frames and does not expose the optional interface counters.
 
 For pcapng input, use `-T fields -e frame.section_number -e frame.interface_id`
