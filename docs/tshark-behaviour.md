@@ -633,6 +633,15 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   min(n, 13), 4 and min(n, 5). Later bytes matter in more ways than this (byte 3 changes the count for the 0x24
   group); payloads of 32 bytes and more (the first byte 4 needs 16 there) are not modelled. `tools/oracle/quoted.py`
   covers the modelled layouts.
+- For link headers, `tools/oracle/link_aggregates.py` compares four
+  columns per field on seven synthetic captures. On `radiotap.pcap`,
+  `SUM(radiotap.length)radiotap.length` gives 611 over 47 occurrences
+  and `SUM(radiotap.flags)radiotap.flags` gives 16 for the single
+  occurrence of `0x10`. The same input gives 37 frames with
+  `-z io,stat,0,wlan.fc.type` but zero with
+  `-z 'io,stat,0,COUNT(wlan.fc.type)wlan.fc.type'` on 4.0.17, 4.2.2,
+  4.2.6, 4.4.19 and 4.6.10. The discrepancy for this field and
+  `wlan.fc.subtype` is open in #180.
 - Not done: `LOAD(field)`, unrestricted aggregate filters and field types.
 - For two packets spaced 123456.5 seconds apart, `-q -n -z io,stat,0.5` draws a
   39-character frame with 246913 data rows in 4.2.2 and 4.6.10. The interval

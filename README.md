@@ -235,6 +235,12 @@ All occurrences in a selected frame contribute, including quoted packets.
 `frame.cap_len`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`,
 `ip.ttl`, `ip.proto`, `ip.checksum`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`,
 `udp.srcport`, `udp.dstport` and `udp.length`.
+The same four operations accept `eth.type`, `arp.opcode`, `sll.pkttype`,
+`sll.hatype`, `sll.halen`, `sll.ifindex`, `sll.etype`, `sll.ltype`,
+`null.family`, `null.type`, `ppp.address`, `ppp.control`, `ppp.protocol`,
+`radiotap.version`, `radiotap.length` and `radiotap.flags`.
+For example, `-z 'io,stat,0,AVG(radiotap.length)radiotap.length'` gives
+the integer mean of the reported header lengths.
 
 Use `oxishark -n -q -r file.pcap -o ip.defragment:FALSE -z ptype,tree`
 for IPv4 counts, rates and bursts by transport type. The unfiltered report
