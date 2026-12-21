@@ -25,6 +25,37 @@
 *|V|arp.opcode|25|experimental 2
 *|V|arp.opcode|0|reserved
 *|V|arp.opcode|65535|reserved
+*|T|dns.flags.response|Message is a response|Message is a query
+*|V|dns.flags.opcode|0|Standard query
+*|V|dns.flags.opcode|1|Inverse query
+*|V|dns.flags.opcode|2|Server status request
+*|V|dns.flags.opcode|4|Zone change notification
+*|V|dns.flags.opcode|5|Dynamic update
+*|V|dns.flags.opcode|6|DNS Stateful operations (DSO)
+*|T|dns.flags.authoritative|Server is an authority for domain|Server is not an authority for domain
+*|T|dns.flags.truncated|Message is truncated|Message is not truncated
+*|T|dns.flags.recdesired|Do query recursively|Don't do query recursively
+*|T|dns.flags.recavail|Server can do recursive queries|Server can't do recursive queries
+*|V|dns.flags.rcode|0|No error
+*|V|dns.flags.rcode|1|Format error
+*|V|dns.flags.rcode|2|Server failure
+*|V|dns.flags.rcode|3|No such name
+*|V|dns.flags.rcode|4|Not implemented
+*|V|dns.flags.rcode|5|Refused
+*|V|dns.flags.rcode|6|Name exists
+*|V|dns.flags.rcode|7|RRset exists
+*|V|dns.flags.rcode|8|RRset does not exist
+*|V|dns.flags.rcode|9|Not authoritative
+*|V|dns.flags.rcode|10|Name out of zone
+*|V|dns.flags.rcode|11|DSO-Type not implemented
+*|V|dns.flags.rcode|16|Bad OPT Version or TSIG Signature Failure
+*|V|dns.flags.rcode|17|Key not recognized
+*|V|dns.flags.rcode|18|Signature out of time window
+*|V|dns.flags.rcode|19|Bad TKEY Mode
+*|V|dns.flags.rcode|20|Duplicate key name
+*|V|dns.flags.rcode|21|Algorithm not supported
+*|V|dns.flags.rcode|22|Bad Truncation
+*|V|dns.flags.rcode|23|Bad/missing Server Cookie
 4.0|E|dns.qry.type|88|dns_types_description_vals|[Binary Search]
 4.2|E|dns.qry.type|91|dns_types_vals|[Binary Search]
 4.4|E|dns.qry.type|93|dns_types_vals|[Binary Search]
