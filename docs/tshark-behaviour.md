@@ -526,6 +526,16 @@ On synthetic/rawip_101.pcap a tie puts UDP before TCP. The rate uses the
 span of IPv4 tap events (blank for the single one in arp_icmp.pcap),
 while the burst times use the capture origin, like packet lengths.
 
+## IPv6 transport types (`-z ipv6_ptype,tree`, #57)
+
+On 4.6.10, `-nr corpus/synthetic/rawip_229.pcap -q -z ipv6_ptype,tree`
+shows one UDP, one TCP and one NONE in that order. With a 16-byte SCTP
+or DCCP packet truncated at every boundary from 0 through 16 bytes,
+the first four prefixes count towards NONE. The other 13 count towards
+the transport. This holds for both address families. The SCTP port
+fields themselves require 12 bytes. See `transport_types` in
+`tools/oracle/stats.py`.
+
 ## Packet lengths (`-z plen,tree`, #57)
 
 With `-n -q -o ip.defragment:FALSE` on TShark 4.6.10, the packet length

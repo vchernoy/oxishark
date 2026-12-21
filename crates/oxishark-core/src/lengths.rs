@@ -149,7 +149,7 @@ impl Lengths {
     }
 }
 
-/// IPv4 transport types (default) or address counts for one IP family.
+/// Transport types (IPv4 by default) or address counts for one IP family.
 #[derive(Default)]
 pub struct Types {
     first: Option<i128>,
@@ -162,6 +162,15 @@ pub struct Types {
 }
 
 impl Types {
+    /// Count transport types on the selected IP family.
+    #[must_use]
+    pub fn protocols(ipv6: bool) -> Self {
+        Self {
+            ipv6,
+            ..Self::default()
+        }
+    }
+
     /// Count both endpoints instead of classifying the packet by transport.
     #[must_use]
     pub fn hosts() -> Self {
@@ -207,12 +216,16 @@ impl Types {
                 continue;
             }
             let legacy = fields.compat().is_40_or_42();
+            let outer = legacy
+                || (fields.get("icmp.type").is_none() && fields.get("icmpv6.type").is_none());
             let name = if fields.5.udp.iter().any(|udp| legacy || !udp.error) {
                 " UDP"
-            } else if fields.get("tcp.dstport").is_some()
-                && (legacy || fields.get("icmp.type").is_none())
-            {
+            } else if fields.get("tcp.dstport").is_some() && outer {
                 " TCP"
+            } else if fields.5.sctp_ports {
+                " SCTP"
+            } else if outer && fields.get("dccp.dstport").is_some() {
+                " DCCP"
             } else {
                 " NONE"
             };

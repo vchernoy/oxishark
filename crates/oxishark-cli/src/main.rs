@@ -579,7 +579,10 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
                 })),
                 vec![filter::compile_stat_text(src)?],
             )),
-            args::StatArg::Types => Ok((Stat::Types(Box::default()), Vec::new())),
+            args::StatArg::Types(v6) => Ok((
+                Stat::Types(Box::new(oxishark_core::lengths::Types::protocols(*v6))),
+                Vec::new(),
+            )),
             args::StatArg::Lengths(src) => Ok((
                 Stat::Lengths(Box::default()),
                 vec![filter::compile_stat_text(src)?],
@@ -672,7 +675,7 @@ fn mentions_frame(o: &Options) -> bool {
             args::StatArg::Io(spec) => spec.columns.iter().any(|c| has(c)),
             args::StatArg::Table(t) => t.filter.as_deref().is_some_and(has),
             args::StatArg::Lengths(_)
-            | args::StatArg::Types
+            | args::StatArg::Types(_)
             | args::StatArg::Hosts(..)
             | args::StatArg::HostList => false,
         })
