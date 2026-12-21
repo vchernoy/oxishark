@@ -8,8 +8,7 @@ use std::process::ExitCode;
 
 pub(crate) struct Writer {
     out: BufWriter<Box<dyn Write>>,
-    format: CaptureWriter,
-    link: u32,
+    conversion: Option<(CaptureWriter, u32)>,
 }
 
 pub(crate) fn open(opts: &Options, header: Option<(u32, u32, bool)>) -> io::Result<Option<Writer>> {
@@ -23,6 +22,24 @@ pub(crate) fn open(opts: &Options, header: Option<(u32, u32, bool)>) -> io::Resu
     let format = CaptureWriter::new(format, precise);
     // Check the header before the destination file is created.
     format.header(&mut io::sink(), link, snap, &opts.comments)?;
+    let mut out = destination(path)?;
+    format.header(&mut out, link, snap, &opts.comments)?;
+    Ok(Some(Writer {
+        out,
+        conversion: Some((format, link)),
+    }))
+}
+
+pub(crate) fn copy(path: &str, header: &[u8]) -> io::Result<Writer> {
+    let mut out = destination(path)?;
+    out.write_all(header)?;
+    Ok(Writer {
+        out,
+        conversion: None,
+    })
+}
+
+fn destination(path: &str) -> io::Result<BufWriter<Box<dyn Write>>> {
     let handle: Box<dyn Write> = if path == "-" {
         Box::new(io::stdout())
     } else {
@@ -34,19 +51,22 @@ pub(crate) fn open(opts: &Options, header: Option<(u32, u32, bool)>) -> io::Resu
         }
         Box::new(file.write(true).create_new(true).open(path)?)
     };
-    let mut out = BufWriter::new(handle);
-    format.header(&mut out, link, snap, &opts.comments)?;
-    Ok(Some(Writer { out, format, link }))
+    Ok(BufWriter::new(handle))
 }
 
 impl Writer {
-    pub(crate) fn packet(&mut self, frame: &Frame<'_>) -> io::Result<()> {
-        if frame.linktype != self.link {
+    pub(crate) fn packet(&mut self, frame: &Frame<'_>, block: Option<&[u8]>) -> io::Result<()> {
+        let Some((format, link)) = &self.conversion else {
+            return self
+                .out
+                .write_all(block.ok_or_else(|| io::Error::other("missing pcapng packet block"))?);
+        };
+        if frame.linktype != *link {
             return Err(io::Error::other(
                 "link type changed during capture conversion",
             ));
         }
-        self.format.packet(&mut self.out, frame)
+        format.packet(&mut self.out, frame)
     }
 
     pub(crate) fn flush(&mut self) -> io::Result<()> {

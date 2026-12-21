@@ -1487,6 +1487,18 @@ Ethernet and a raw IP interface declared before the first packet, conversion
 fails before any bytes are emitted, even with `-Y "frame.number == 1"`.
 See `from_pcapng` in `tools/oracle/save.py`.
 
+### Filtered pcapng to pcapng (#47)
+
+`copy_pcapng` in `tools/oracle/save.py` uses two named interfaces with
+different resolutions and packet comments. With `-n -r - -w -` and
+`-Y 'frame.number != 2'`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and
+4.6.10 retain both interfaces and omit the middle packet and its
+comment. An empty selection retains both interfaces. On this little-endian
+host, TShark rewrites big-endian input as little-endian. OxiShark preserves
+the input byte order. Compare little-endian blocks after the producer-specific
+section header and read both outputs back with TShark for interface name,
+epoch time and comment.
+
 ### Raw IP and Linux cooked pcapng input
 
 On the same releases, convert the synthetic `rawip_101`, `rawip_228`,

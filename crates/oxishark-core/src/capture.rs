@@ -802,6 +802,7 @@ impl ChunkParser {
 /// ```
 pub struct CaptureReader<R> {
     src: R,
+    copy_packets: bool,
     p: ChunkParser,
     done: bool,
 }
@@ -857,6 +858,8 @@ fn packet_layout(r: Rd, btype: u32, mut tail: &[u8]) -> Option<PacketOptions> {
 /// Capture metadata for one borrowed frame.
 #[derive(Clone, Copy, Debug)]
 pub struct RecordInfo<'a> {
+    /// Borrowed Enhanced Packet Block after [`CaptureReader::prepare_pcapng_copy`].
+    pub packet_block: Option<&'a [u8]>,
     /// Requested pcapng interface name, or `unknown` for an unnamed interface.
     pub interface_name: Option<&'a str>,
     /// Decimal timestamp digits, absent for untimed simple packet blocks.
@@ -908,6 +911,7 @@ impl<R: Read> CaptureReader<R> {
     pub fn new(src: R) -> Result<Self, OpenError> {
         let mut r = Self {
             src,
+            copy_packets: false,
             p: ChunkParser::new(),
             done: false,
         };
@@ -927,6 +931,75 @@ impl<R: Read> CaptureReader<R> {
             }
         }
         Ok(r)
+    }
+
+    /// Preserve one pcapng section and its initial interfaces for filtered
+    /// output. Subsequent records must be Enhanced Packet Blocks. The header
+    /// retains its original byte order and options with unknown section length.
+    ///
+    /// # Errors
+    ///
+    /// Read error, malformed header or unsupported layout. The copied prefix
+    /// is limited to 16 MiB.
+    pub fn prepare_pcapng_copy(&mut self) -> io::Result<Vec<u8>> {
+        let invalid =
+            || io::Error::other("expected a pcapng section, interfaces and enhanced packets");
+        let mut header = Vec::new();
+        loop {
+            let State::Pcapng { r, ifaces, .. } = &self.p.dec.state else {
+                return Err(invalid());
+            };
+            let input = self.p.buf.get(self.p.pos..self.p.end).unwrap_or_default();
+            if input.len() < 12 && !self.p.eof {
+                self.fill()?;
+                continue;
+            }
+            let kind = r.u32(input, 0);
+            if !ifaces.is_empty() && (input.is_empty() || kind == Some(6)) {
+                header.get_mut(16..24).ok_or_else(invalid)?.fill(0xff);
+                self.copy_packets = true;
+                return Ok(header);
+            }
+            let section = header.is_empty();
+            if kind != Some(if section { 0x0a0d_0d0a } else { 1 }) {
+                return Err(invalid());
+            }
+            match self.p.dec.step(input, self.p.eof).map_err(|_| invalid())? {
+                Step::Skip(n) => {
+                    let State::Pcapng { r, .. } = self.p.dec.state else {
+                        return Err(invalid());
+                    };
+                    if n < (if section { 28 } else { 20 })
+                        || header.len().saturating_add(n) > 16 * 1024 * 1024
+                        || r.u32(input, n - 4) != u32::try_from(n).ok()
+                        || (section && r.u16(input, 12) != Some(1))
+                    {
+                        return Err(invalid());
+                    }
+                    header.extend_from_slice(input.get(..n).ok_or_else(invalid)?);
+                    self.p.pos += n;
+                }
+                Step::More(n) if n <= 16 * 1024 * 1024 => self.fill()?,
+                _ => return Err(invalid()),
+            }
+        }
+    }
+
+    // Poll normally skips unknown blocks. In copy mode it must never
+    // silently lose metadata, including a later section or interface.
+    fn check_copy_block(&mut self) -> io::Result<()> {
+        while self.p.end - self.p.pos < 4 && !self.p.eof {
+            self.fill()?;
+        }
+        let input = self.p.buf.get(self.p.pos..self.p.end).unwrap_or_default();
+        if !input.is_empty()
+            && !matches!(self.p.dec.state, State::Pcapng { r, .. } if r.u32(input, 0) == Some(6))
+        {
+            return Err(io::Error::other(
+                "pcapng copy requires enhanced packets after the initial interfaces",
+            ));
+        }
+        Ok(())
     }
 
     /// Consume the initial section and contiguous interface descriptions
@@ -1053,7 +1126,7 @@ impl<R: Read> CaptureReader<R> {
     ///
     /// # Errors
     ///
-    /// Only I/O errors of the source.
+    /// Source I/O errors, or invalid blocks in pcapng copy mode.
     pub fn next_frame(&mut self) -> io::Result<Option<Frame<'_>>> {
         Ok(self.next_frame_with_precision()?.map(|(frame, _)| frame))
     }
@@ -1063,7 +1136,7 @@ impl<R: Read> CaptureReader<R> {
     ///
     /// # Errors
     ///
-    /// Only I/O errors of the source.
+    /// Source I/O errors, or invalid blocks in pcapng copy mode.
     pub fn next_frame_with_precision(&mut self) -> io::Result<Option<(Frame<'_>, Option<u32>)>> {
         Ok(self
             .next_record()?
@@ -1085,14 +1158,34 @@ impl<R: Read> CaptureReader<R> {
     ///
     /// # Errors
     ///
-    /// Only I/O errors of the source.
+    /// Source I/O errors, or invalid blocks in pcapng copy mode.
     pub fn next_record(&mut self) -> io::Result<Option<(Frame<'_>, RecordInfo<'_>)>> {
         while !self.done {
+            if self.copy_packets {
+                self.check_copy_block()?;
+            }
+            let start = self.p.pos;
             // `poll` fails only on the header, which `new` has read.
             match self.p.poll() {
                 Ok(Poll::Frame) => {
                     let precision = self.p.last.as_ref().and_then(|(head, _)| head.precision);
+                    let packet_block = if self.copy_packets {
+                        let invalid = || io::Error::other("bad pcapng packet block length");
+                        let block = self.p.buf.get(start..self.p.pos).ok_or_else(invalid)?;
+                        let State::Pcapng { r, .. } = self.p.dec.state else {
+                            return Err(invalid());
+                        };
+                        if r.u32(block, block.len().saturating_sub(4))
+                            != u32::try_from(block.len()).ok()
+                        {
+                            return Err(invalid());
+                        }
+                        Some(block)
+                    } else {
+                        None
+                    };
                     let info = RecordInfo {
+                        packet_block,
                         interface: self.p.packet_interface(),
                         interface_name: self
                             .p
@@ -1117,6 +1210,14 @@ impl<R: Read> CaptureReader<R> {
                     return Ok(self.p.frame().map(|frame| (frame, info)));
                 }
                 Ok(Poll::NeedInput) => self.fill()?,
+                Ok(Poll::End) | Err(_)
+                    if self.copy_packets
+                        && (self.p.pos != self.p.end || self.p.warning().is_some()) =>
+                {
+                    return Err(io::Error::other(
+                        "invalid or incomplete pcapng packet block",
+                    ));
+                }
                 Ok(Poll::End) | Err(_) => self.done = true,
             }
         }
