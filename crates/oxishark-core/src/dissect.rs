@@ -1787,7 +1787,7 @@ fn ipv4_taps(d: &[u8], rem: usize, hl: usize, quoted: bool, total: Option<u16>, 
     let len = fragment.len();
     f.5.fragment = Some(crate::stats::fragments::Fragment {
         at: fragment.as_ptr() as usize,
-        id,
+        id: crate::stats::fragments::Identification::V4(id),
         offset,
         len: len as u16,
         more,
@@ -2149,7 +2149,25 @@ fn ipv6_layer<'a>(
                 if !quoted && !f.check((end, claimed), off + 8) {
                     return None;
                 }
-                if be16(d, off + 2)? & 0xfff9 != 0 {
+                let word = be16(d, off + 2)?;
+                if word & 0xfff9 != 0 {
+                    // RFC 8200 section 4.5. For UDP follow, retain only a
+                    // fully captured fragment directly following IPv6.
+                    if !quoted
+                        && !f.5.disabled
+                        && off == 40
+                        && end == 40 + usize::from(plen)
+                        && byte(d, off) == Some(17)
+                    {
+                        let body = d.get(off + 8..end)?;
+                        f.5.fragment = Some(crate::stats::fragments::Fragment {
+                            at: body.as_ptr() as usize,
+                            id: crate::stats::fragments::Identification::V6(be32(d, off + 4)?),
+                            offset: word >> 3,
+                            more: word & 1 != 0,
+                            len: body.len() as u16,
+                        });
+                    }
                     if !quoted {
                         if usize::from(plen) == ext + 8 {
                             f.exception(false);

@@ -594,10 +594,14 @@ Each filter applies only to its own table.
   `-q -z follow,udp,hex,0` or `-q -z follow,udp,yaml,0` prints a single
   UDP stream on its own. By default IPv4 fragments produce one chunk
   when the datagram completes. Use `-o ip.defragment:FALSE` to show only
-  the payload captured in the first fragment. The follow command buffers
-  up to 256 incomplete IPv4 UDP datagrams (16 MiB of payload storage).
-  It stops on conflicting bytes or incompatible final lengths. Reusing an
-  ID before completion and fragmented IPv6 are outside this subset.
+  the payload captured in the first IPv4 fragment. IPv6 follow also
+  waits for completion when the Fragment header immediately follows the
+  base header and points directly to UDP. The IPv4 preference does not
+  affect IPv6. Truncated IPv6 fragments do not contribute bytes.
+  The two families share a limit of 256 incomplete UDP datagrams
+  (16 MiB of payload storage). Conflicting bytes or incompatible final
+  lengths stop the command. Reusing an ID before completion and other
+  IPv6 extension header chains are outside this subset.
   To select by numeric endpoints,
   replace the number with two addresses including ports. For example, use
   `-q -z follow,udp,raw,10.0.0.1:60001,10.0.0.2:60002` or

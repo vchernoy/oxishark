@@ -2126,6 +2126,15 @@ still yields one chunk on completion. A one-byte cut to the captured
 first fragment exposes the shortened first payload. See `fragments()`
 in the same script for both directions and repeated IDs.
 
+With the IPv6 captures in `ipv6_cases()`, a Fragment header immediately
+after IPv6 pointing to UDP yields one chunk on the frame that closes
+the last gap. A missing piece or a one-byte snapshot cut in either
+piece leaves the stream empty. An exact repeat of the first piece
+does not duplicate the output. The same addresses with IDs 1 and
+65537 yield two distinct payloads. An atomic fragment reaches UDP
+immediately. The YAML output with `-o ip.defragment:FALSE` still
+shows the completed IPv6 datagram.
+
 For `-z follow,udp,hex,0`, each direction has its own uppercase hex offset
 starting at zero. A new datagram starts a fresh line. Lines hold up to 16
 bytes in two groups of eight, with lowercase hex digits and a printable
