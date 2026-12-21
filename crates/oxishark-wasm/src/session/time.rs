@@ -1,11 +1,6 @@
-//! Time formats of the table's time column (issue #225), the page's counterpart of the CLI's
-//! `-t e|r|d|u|ud|udoy` (the time line of `-x --hexdump time`, issues #59 and #186): the same text for the
-//! same frame. The formats that need a time zone database (`a`, `ad`, `adoy`) and the one that depends on
-//! the displayed frames (`dd`) are not offered.
-//!
-//! The text of a frame is computed from its own timestamp and, for relative and delta times, the
-//! first or the previous frame of the capture, so rows can be formatted in any order and nothing is
-//! stored per frame.
+//! CLI time formats for the table. Local formats use the browser's time
+//! zone at the packet timestamp, including daylight saving transitions.
+//! The caller supplies the previous displayed frame for filtered deltas.
 
 use std::fmt::Write as _;
 
@@ -21,6 +16,10 @@ pub(super) enum TimeMode {
     Relative,
     /// `-t d`: seconds since the previous frame (nothing for the first).
     Delta,
+    DisplayedDelta,
+    Local,
+    LocalDate,
+    LocalOrdinal,
     /// `-t u`: UTC time of day.
     Utc,
     /// `-t ud`: UTC date and time.
@@ -37,6 +36,10 @@ impl TimeMode {
             "e" => Self::Epoch,
             "r" => Self::Relative,
             "d" => Self::Delta,
+            "dd" => Self::DisplayedDelta,
+            "a" => Self::Local,
+            "ad" => Self::LocalDate,
+            "adoy" => Self::LocalOrdinal,
             "u" => Self::Utc,
             "ud" => Self::UtcDate,
             "udoy" => Self::UtcOrdinal,
@@ -45,10 +48,34 @@ impl TimeMode {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+fn local_offset(seconds: u64) -> i128 {
+    use wasm_bindgen::prelude::wasm_bindgen;
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_name = Date)]
+        type BrowserDate;
+        #[wasm_bindgen(constructor, js_class = Date)]
+        fn new(milliseconds: f64) -> BrowserDate;
+        #[wasm_bindgen(method, js_name = getTimezoneOffset)]
+        fn offset(this: &BrowserDate) -> i32;
+    }
+    // JS Date is defined for at most 100 million days either side of 1970.
+    if seconds > 8_640_000_000_000 {
+        return 0;
+    }
+    -60 * i128::from(BrowserDate::new(super::js_num(seconds) * 1000.0).offset())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn local_offset(_: u64) -> i128 {
+    0
+}
+
 /// Days from a civil date algorithm in the style of the CLI's calendar: Gregorian, March as month zero.
 /// Returns `(year, month, day, ordinal)`, the ordinal counted from March 1.
-fn parts(seconds: u64) -> (i128, i128, i128, i128) {
-    let days = i128::from(seconds).div_euclid(86_400) + 719_468;
+fn parts(seconds: i128) -> (i128, i128, i128, i128) {
+    let days = seconds.div_euclid(86_400) + 719_468;
     let cycle = days / 146_097;
     let day = days % 146_097;
     let year = (day - day / 1460 + day / 36524 - day / 146_096) / 365;
@@ -61,7 +88,7 @@ fn parts(seconds: u64) -> (i128, i128, i128, i128) {
 }
 
 /// `yyyy-mm-dd`, or `yyyy/ddd` (day of the year) when `day_of_year`.
-fn date(seconds: u64, day_of_year: bool) -> String {
+fn date(seconds: i128, day_of_year: bool) -> String {
     let (y, m, d, ordinal) = parts(seconds);
     if day_of_year {
         let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
@@ -82,8 +109,14 @@ fn date(seconds: u64, day_of_year: bool) -> String {
 pub(super) fn format(mode: TimeMode, now: i128, then: Option<i128>, digits: u32) -> String {
     let base = match mode {
         TimeMode::Raw => return String::new(),
-        TimeMode::Relative | TimeMode::Delta => then,
-        TimeMode::Epoch | TimeMode::Utc | TimeMode::UtcDate | TimeMode::UtcOrdinal => Some(0),
+        TimeMode::Relative | TimeMode::Delta | TimeMode::DisplayedDelta => then,
+        TimeMode::Local
+        | TimeMode::LocalDate
+        | TimeMode::LocalOrdinal
+        | TimeMode::Epoch
+        | TimeMode::Utc
+        | TimeMode::UtcDate
+        | TimeMode::UtcOrdinal => Some(0),
     };
     let Some(base) = base else {
         return String::new();
@@ -97,12 +130,19 @@ pub(super) fn format(mode: TimeMode, now: i128, then: Option<i128>, digits: u32)
     let seconds = magnitude / 1_000_000_000;
     let fraction = magnitude % 1_000_000_000;
     let utc_date = matches!(mode, TimeMode::UtcDate | TimeMode::UtcOrdinal);
-    if utc_date || mode == TimeMode::Utc {
+    let local = matches!(
+        mode,
+        TimeMode::Local | TimeMode::LocalDate | TimeMode::LocalOrdinal
+    );
+    if utc_date || mode == TimeMode::Utc || local {
         let seconds = u64::try_from(seconds).unwrap_or_default();
-        if utc_date {
-            let _ = write!(out, "{} ", date(seconds, mode == TimeMode::UtcOrdinal));
+        let offset = if local { local_offset(seconds) } else { 0 };
+        let seconds = i128::from(seconds) + offset;
+        if utc_date || matches!(mode, TimeMode::LocalDate | TimeMode::LocalOrdinal) {
+            let ordinal = matches!(mode, TimeMode::UtcOrdinal | TimeMode::LocalOrdinal);
+            let _ = write!(out, "{} ", date(seconds, ordinal));
         }
-        let day = seconds % 86_400;
+        let day = seconds.rem_euclid(86_400);
         let _ = write!(
             out,
             "{:02}:{:02}:{:02}",

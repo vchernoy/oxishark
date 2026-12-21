@@ -53,6 +53,8 @@ fn plan_of(f: &Filter) -> FieldPlan {
 
 /// Everything about a stored frame except its position in the file.
 struct Meta {
+    // Decimal digits, NO_TIME for untimed records, None for legacy storage.
+    precision: Option<u8>,
     // Frame number is always the index plus one. Use its space for the interface.
     interface: PacketInterface,
     ts_sec: u64,
@@ -88,7 +90,10 @@ impl Meta {
 /// original file ([`Session::restore`]).
 const SPOOL_HDR: usize = 24;
 /// The spooled stream format, kept in the manifest of a stored capture (`web/store.js`).
-const SPOOL_FORMAT: u32 = 2;
+const SPOOL_FORMAT: u32 = 3;
+const NO_TIME: u8 = 255;
+// Format 3 records a precision byte after the optional interface numbers.
+const HAS_PRECISION: u32 = 1 << 30;
 /// In format 2 the high bit of the bounded length marks two extra u32s
 /// (section, interface) before the packet. Format 1 never set this bit.
 const HAS_INTERFACE: u32 = 1 << 31;
@@ -105,6 +110,7 @@ fn spool_header(fr: &Frame<'_>, interface: PacketInterface) -> [u8; SPOOL_HDR] {
         fr.orig_len,
         fr.linktype,
         u32::try_from(fr.data.len()).unwrap_or(u32::MAX)
+            | HAS_PRECISION
             | if interface.section_number == 0 {
                 0
             } else {
@@ -125,6 +131,7 @@ fn le32(b: &[u8], at: usize) -> Option<u32> {
 /// The frames of a capture: metadata per frame, bytes in a few big segments.
 #[derive(Default)]
 struct Store {
+    first_timed: Option<usize>,
     metas: Vec<Meta>,
     segs: Vec<Vec<u8>>,
     /// Spooled mode: the captured bytes not yet taken by the page.
@@ -153,6 +160,7 @@ impl Store {
         &mut self,
         fr: &Frame<'_>,
         interface: PacketInterface,
+        precision: Option<u8>,
         note: Option<Annotation>,
         summary: Summary,
     ) {
@@ -164,9 +172,10 @@ impl Store {
                 sp.pending
                     .extend_from_slice(&interface.interface_id.to_le_bytes());
             }
+            sp.pending.push(precision.unwrap_or(NO_TIME));
             let off = sp.taken + sp.pending.len() as u64;
             sp.pending.extend_from_slice(fr.data);
-            self.push_meta(fr, off, interface, note, summary);
+            self.push_meta(fr, off, interface, precision, note, summary);
             return;
         }
         let fits = self
@@ -185,6 +194,7 @@ impl Store {
             fr,
             (seg as u64) << 32 | start as u64,
             interface,
+            precision,
             note,
             summary,
         );
@@ -197,10 +207,11 @@ impl Store {
         fr: &Frame<'_>,
         off: u64,
         interface: PacketInterface,
+        precision: Option<u8>,
         note: Option<Annotation>,
         summary: Summary,
     ) {
-        self.push_meta(fr, off, interface, note, summary);
+        self.push_meta(fr, off, interface, precision, note, summary);
     }
 
     fn push_meta(
@@ -208,6 +219,7 @@ impl Store {
         fr: &Frame<'_>,
         off: u64,
         interface: PacketInterface,
+        precision: Option<u8>,
         note: Option<Annotation>,
         summary: Summary,
     ) {
@@ -216,7 +228,11 @@ impl Store {
             self.notes.push(a);
             u32::try_from(self.notes.len() - 1).unwrap_or(NO_NOTE)
         });
+        if self.first_timed.is_none() && precision != Some(NO_TIME) {
+            self.first_timed = Some(self.metas.len());
+        }
         self.metas.push(Meta {
+            precision,
             interface,
             ts_sec: fr.ts_sec,
             ts_nsec: fr.ts_nsec,
@@ -420,6 +436,7 @@ impl Session {
         store: &mut Store,
         fr: &Frame<'_>,
         interface: PacketInterface,
+        precision: Option<u8>,
         off: Option<u64>,
     ) {
         let mut fields = dissect_as(fr, Compat::default());
@@ -440,8 +457,8 @@ impl Session {
         store.counter.add(fr.number, &fields);
         let summary = Summary::build(&fields, info, &mut store.v6);
         match off {
-            Some(off) => store.add_stored(fr, off, interface, note, summary),
-            None => store.add(fr, interface, note, summary),
+            Some(off) => store.add_stored(fr, off, interface, precision, note, summary),
+            None => store.add(fr, interface, precision, note, summary),
         }
     }
 
@@ -481,7 +498,18 @@ impl Session {
                     SPOOL_HDR + 8,
                 )
             };
-            let len = (len & !HAS_INTERFACE) as usize;
+            let (precision, header) = if len & HAS_PRECISION == 0 {
+                (None, header)
+            } else {
+                let Some(&digits) = rest.get(header) else {
+                    break Ok(());
+                };
+                if digits > 9 && digits != NO_TIME {
+                    break Err("the stored capture has invalid timestamp precision".to_owned());
+                }
+                (Some(digits), header + 1)
+            };
+            let len = (len & !(HAS_INTERFACE | HAS_PRECISION)) as usize;
             if len > MAX_RECORD {
                 break Err("the stored capture is corrupt (record too long)".to_owned());
             }
@@ -497,7 +525,14 @@ impl Session {
                 data,
             };
             let off = self.restore_pos + at as u64 + header as u64;
-            Self::index_frame(&mut self.flows, &mut self.store, &fr, interface, Some(off));
+            Self::index_frame(
+                &mut self.flows,
+                &mut self.store,
+                &fr,
+                interface,
+                precision,
+                Some(off),
+            );
             at += header + len;
         };
         buf.drain(..at.min(buf.len()));
@@ -544,6 +579,7 @@ impl Session {
                             &mut self.store,
                             &fr,
                             p.packet_interface(),
+                            Some(p.precision().map_or(NO_TIME, |n| n.min(9) as u8)),
                             None,
                         );
                     }
@@ -826,7 +862,7 @@ impl Session {
     fn rows_with<'a>(&self, indices: &[u32], get: impl Fn(usize) -> Option<Frame<'a>>) -> String {
         let mut out = String::from("[");
         let mut first = true;
-        for &i in indices {
+        for (slot, &i) in indices.iter().enumerate() {
             let Some(fr) = get(i as usize) else {
                 continue;
             };
@@ -835,7 +871,7 @@ impl Session {
             }
             first = false;
             let fields = self.store.fields(i as usize, &fr);
-            push_json_row(&mut out, &self.cells(i as usize, &fr, &fields));
+            push_json_row(&mut out, &self.cells(i as usize, &fr, &fields, slot));
         }
         out.push(']');
         out
@@ -887,7 +923,7 @@ impl Session {
         let mut at = 0usize;
         let mut out = String::from("[");
         let mut first = true;
-        for &i in indices {
+        for (slot, &i) in indices.iter().enumerate() {
             let Some(m) = self.store.metas.get(i as usize) else {
                 continue;
             };
@@ -903,7 +939,7 @@ impl Session {
             first = false;
             let fr = Store::with_data(i as usize, m, data);
             let fields = self.store.fields(i as usize, &fr);
-            push_json_row(&mut out, &self.cells(i as usize, &fr, &fields));
+            push_json_row(&mut out, &self.cells(i as usize, &fr, &fields, slot));
         }
         out.push(']');
         out

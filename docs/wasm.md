@@ -325,11 +325,18 @@ columns** section below the coloring rules changes that, for this browser only:
   `ip.addr`), **Add** them, move them up or down, remove them. **Short list** picks a set that suits a phone (frame
   number, time, length, addresses and ports); **Reset to every field** restores the default. At most 32 columns. The
   details panel has a **+ column** button on every field line. The first field added from the default starts the short list.
-- **Time format.** The time column (`frame.time_epoch`) can be read as the CLI's `-t` formats: `e` (epoch with the
-  capture's precision), `r` (relative to the first frame), `d` (since the previous frame), `u`, `ud`, `udoy` (UTC time, date and
-  time, year/day of year). The header says which (`frame.time_epoch (-t r)`). `a`, `ad`, `adoy` and `dd` are not offered. A
-  capture's precision (6, 9 digits) is recorded while it is read and kept with a stored capture; a stored capture
-  without it gets 9 digits if any time has sub-microsecond digits, else 6. A pcapng with mixed precisions uses the finest.
+- **Time format.** The time column (`frame.time_epoch`) defaults to nine fractional digits. Choose
+  `e` to use each packet's recorded precision or `r` for seconds since the first timestamp.
+  `d` measures time since the preceding packet, including hidden packets. `dd` uses the preceding
+  displayed packet and leaves the first visible time blank. Scrolling and exporting keep the
+  same filter order. For absolute times, choose `a`, `ad`, or `adoy` for the browser's local clock,
+  calendar date and time, or year and day of year with time. The UTC equivalents are `u`, `ud`,
+  and `udoy`. Local time uses the browser's offset at each timestamp (UTC outside the JavaScript
+  date range). Untimed records have blank formatted times.
+- **Precision.** New stored copies retain each timestamp's precision, including mixed pcapng
+  interfaces. Earlier copies use the capture-wide digits from the manifest when available.
+  Without that information, the fallback is nine digits if any row has sub-microsecond precision
+  and six otherwise. Reopen the original capture to recover precision missing from older copies.
 - **Cells** come from the Wasm module (`Session.set_columns`, `set_time_format`): the same fields as the table, so a
   column costs the dissection of the rows drawn, as before. Colors still use hidden extra fields (protocol, ports, flags,
   lengths) so a short list does not change them. The JSON and CSV exports use the shown columns and the time format.
@@ -386,13 +393,13 @@ varied under load. The summary now uses the binary addresses of the innermost IP
 header when available and verifies the resulting fields against their original text.
 
 **Spooling.** After each `push` the worker calls `Session.take_spool()` (for each frame parsed by that push a
-24-byte record header (32 bytes for pcapng with section and interface IDs), then its captured bytes; no pcap headers) and writes them to the spool file through a
+25-byte record header (33 bytes for pcapng with section and interface IDs), then its captured bytes; no pcap headers) and writes them to the spool file through a
 synchronous access handle (`createSyncAccessHandle`, available in workers) at the next offset. The `Meta.off` of every
 frame is the offset of its bytes in that stream, so frames are contiguous and in order. The header (`ts_sec` u64,
 `ts_nsec`, `orig_len`, `linktype`, `len` u32, little endian) makes the stream self-describing: a stored capture can be
 indexed again without the original file (see "Stored captures"). The file is `oxishark-spool/capture-<uuid>.spool` in
-the page's private OPFS; it is only readable by this origin and nothing is uploaded. The record headers cost 24 bytes
-per frame, 8 more than a pcap record header, so the spool is a little larger than the capture for small frames.
+the page's private OPFS; it is only readable by this origin and nothing is uploaded. The record headers cost 25 bytes
+per frame, plus 8 for a section and interface pair when present, so the spool is a little larger than the capture for small frames.
 
 **Index.** (Wasm memory only; it is rebuilt from the spool when a stored capture is reopened, summaries included.) `Meta` has 48 bytes per frame (it was 40 before the conversation fields of #31; 41.9 measured then, with the
 growth slack of the vector). It has no protocol summary: the table cells are produced by dissecting the frame again,
@@ -458,7 +465,7 @@ The page lists the stored captures (`web/store.js`) with an "open" and a "forget
   after a spool/restore round trip; `browser.mjs` does the same through the page). Only the spool is stored, not the
   index: the index is derived data, so a new oxishark version (which may dissect differently) never reads a stale one
   and no index version needs migrating. The manifest's `format` (also `Session.spool_format()`) covers the stream layout;
-  format 2 also reads format 1 (without interface metadata). An unknown format is listed as incompatible and can only be forgotten. The spool size is checked against
+  format 3 adds the timestamp precision byte and reads formats 1 and 2 (without per-frame precision). An unknown format is listed as incompatible and can only be forgotten. The spool size is checked against
   the manifest, and the frame count after indexing; a mismatch is reported with advice to forget and reopen the file.
 - **Quota.** Before copying a file the worker compares its size with `navigator.storage.estimate()`; if there is too
   little room it evicts stored captures, least recently opened first, until the file fits (the open capture and any

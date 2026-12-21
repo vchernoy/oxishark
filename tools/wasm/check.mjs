@@ -25,6 +25,40 @@ function* files(p) {
 const args = process.argv.slice(2);
 const inputs = args.length ? args : [join(root, "corpus")];
 
+// Mixed pcapng precision, including an untimed Simple Packet Block. A restored
+// capture should reproduce the time column without the manifest's digit count.
+function checkTimePrecision() {
+  const fixture = spawnSync("python3", ["-c", "import sys, hex_dump; sys.stdout.buffer.write(hex_dump.mixed())"],
+    { cwd: join(root, "tools/oracle") });
+  assert.equal(fixture.status, 0, String(fixture.stderr));
+  const bytes = fixture.stdout;
+  const memory = Session.streaming();
+  const spooled = Session.spooled();
+  const reopened = Session.spooled();
+  for (const s of [memory, spooled]) { s.push(bytes); s.finish(); }
+  const data = spooled.take_spool();
+  for (const b of data) reopened.restore(Uint8Array.of(b));
+  reopened.finish_restore();
+  const ids = Uint32Array.from({ length: memory.frames() }, (_, i) => i);
+  const spans = reopened.locate(ids);
+  const blob = Buffer.concat(Array.from(ids, i => data.subarray(spans[2*i], spans[2*i] + spans[2*i+1])));
+  for (const mode of ["e", "r", "d", "dd", "a", "ad", "adoy", "u", "ud", "udoy"]) {
+    const dump = spawnSync(cli, ["-nr", "-", "-x", "--hexdump", "time", "-t", mode], { input: bytes, encoding: "utf8" });
+    assert.equal(dump.status, 0, dump.stderr);
+    // Each record in the fixture contains one byte, hence one hexdump line.
+    const want = dump.stdout.split("\n").slice(0, -1).filter((_, i) => i % 3 === 0);
+    assert.equal(want.length, ids.length);
+    for (const s of [memory, spooled, reopened]) {
+      s.set_columns("frame.time_epoch");
+      assert(s.set_time_format(mode));
+      const rows = JSON.parse(s === memory ? s.rows(ids) : s.rows_bytes(ids, blob));
+      assert.deepEqual(rows.map(r => r[0]), want, `mixed timestamp precision -t ${mode}`);
+    }
+  }
+  for (const s of [memory, spooled, reopened]) s.free();
+}
+checkTimePrecision();
+
 // What the page does: chunks in, then the rows back. Returns { tsv, error, warning, frames }.
 function stream(bytes, chunk) {
   const s = Session.streaming();

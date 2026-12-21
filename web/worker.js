@@ -667,6 +667,7 @@ self.onmessage = async ({ data }) => {
       self.postMessage({ type: "details", id: data.id, preview: session.frame_bytes(data.index, bytes), json: session.details(data.index, bytes) });
     }
     else if (data.type === "rows" && session) {
+      session.set_previous_frames(data.previous ?? new Uint32Array(0));
       const { json, colors } = rowsOf(data.indices, data.colors);
       self.postMessage({ type: "rows", id: data.id, indices: data.indices, json, colors, ver: data.ver });
     }
