@@ -984,6 +984,16 @@ the same preface twice on one UDP conversation still reserves only one number.
 The first 16 bytes (`PRI * HTTP/2.0\r\n`) suffice. The first 15 do not.
 See `ssdp_http2_reserves_one_stream_per_udp_conversation` in `tests/flows.rs`.
 
+## Transport service labels in selected fields
+
+`tshark -r docs/samples/dns_basic.pcap -Nt -Tfields -eudp -eudp.dstport -c1`
+prints `55555 (55555)` and `domain (53)` in the UDP label followed by a
+numeric port column on 4.2.2, 4.2.6, 4.4.19 and 4.6.10. With
+`corpus/synthetic/tcp_http.pcap` and TCP selectors the labels include
+`safetynetp (40000)` and `http (80)`. On 4.0.17 all four labels repeat
+the numeric port. A final `-n` removes the parenthesized numbers.
+See `tools/oracle/service_names.py`.
+
 ## JSON and EK with selected fields (#77)
 
 With `TZ=UTC tshark -r corpus/synthetic/tcp_http.pcap -c1 -T json -e ip.src -e frame.number -e ip.src`,

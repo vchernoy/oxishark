@@ -813,6 +813,13 @@ fn stream(
     let filter_times = display_filter.is_some_and(time_fields::needed);
     let mut times = time_fields::Times::selected(&selectors, compat, filter_times);
     let split_lines = comments && reports::family(compat) != "4.0";
+    let services = o.services.then(|| {
+        if compat == oxishark_core::Compat::V40 {
+            reports::Services::new()
+        } else {
+            reports::service_names()
+        }
+    });
     let mut history = json::History::default();
     let mut dissection = Dissection::new(o, display_filter, &tables, capture.is_some(), &selectors);
     let track_udp = o.udp_fragments();
@@ -925,7 +932,14 @@ fn stream(
                     }
                     if !protocols.is_empty() {
                         dissected.append_ip_labels();
-                        output::add_protocols(&fr, info, &mut dissected, compat, &protocols);
+                        output::add_protocols(
+                            &fr,
+                            info,
+                            &mut dissected,
+                            compat,
+                            &protocols,
+                            services.as_ref(),
+                        );
                     }
                     if packet_columns && !dissection.metadata.packet {
                         info.add_packet_fields(&mut dissected);

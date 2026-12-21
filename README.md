@@ -562,11 +562,14 @@ external DNS, system hosts files or vendor databases.
 
 Use `oxishark -r docs/samples/dns_basic.pcap -q -N t -z conv,udp -z endpoints,udp`
 for offline service names in TCP and UDP tables. On 4.2 and later,
-the built-in list covers TCP 53, 80, 123, 1900, 5353 and 8080 and UDP
+the built-in list covers TCP 53, 80, 123, 1900, 5353, 8080 and 40000 and UDP
 53, 123, 1900, 4789, 5353, 5355 and 8472. Other ports and the 4.0
 profile keep numeric labels. Filters still use numeric ports.
-Use this option with conversation and endpoint tables alone, without
-selected packet fields or a hosts file. A later `-n` turns it off.
+With `-N t -T fields -e udp -e udp.dstport` or `-e tcp -e tcp.dstport`,
+the protocol label includes the service and port, such as `domain (53)`.
+Unknown services appear as the number twice, such as `55555 (55555)`.
+The port columns remain numeric. A later `-n` turns resolution off.
+Combining transport lookup with a hosts file is unsupported.
 
 To use names embedded in pcapng, run
 `oxishark -r file.pcapng -N n -T fields -e ip.host -e ipv6.host`.
