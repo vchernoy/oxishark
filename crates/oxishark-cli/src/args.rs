@@ -1175,17 +1175,28 @@ fn load_hosts(
     Ok(())
 }
 
+impl Options {
+    pub(crate) fn text_summary(&self) -> bool {
+        matches!(self.format.as_deref(), Some("tabs" | "text"))
+            && (self.hex.is_none() || self.print_packets)
+    }
+}
+
 fn check_hex(opts: &mut Options) -> Result<(), CliError> {
     let selected = !opts.fields.is_empty()
         && matches!(
             opts.format.as_deref(),
             Some("fields" | "ek" | "json" | "pdml")
         );
-    if opts.hms.is_some() && !opts.hex_time && !selected {
-        return Err(unsupported("-u requires selected fields or --hexdump time"));
+    if opts.hms.is_some() && !opts.hex_time && !selected && !opts.text_summary() {
+        return Err(unsupported(
+            "-u requires selected fields, text summaries or --hexdump time",
+        ));
     }
-    if opts.time_format.is_some() && !opts.hex_time && !selected {
-        return Err(unsupported("-t requires selected fields or --hexdump time"));
+    if opts.time_format.is_some() && !opts.hex_time && !selected && !opts.text_summary() {
+        return Err(unsupported(
+            "-t requires selected fields, text summaries or --hexdump time",
+        ));
     }
     if opts.hex.is_some() {
         if opts.print_packets && (opts.hex_time || opts.color) {
