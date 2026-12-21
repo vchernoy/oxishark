@@ -191,6 +191,14 @@ compressed block or end marker in an independent single-block frame,
 even when no packets were recovered. Capture writes retain strict checks.
 The browser handles gzip, Zstandard and standard LZ4 frames locally, including in the standalone HTML.
 
+### PSML summary XML
+
+`oxishark -nr docs/samples/dns_basic.pcap -T psml -Y dns` prints the
+seven default summary columns as XML. It uses the ARP and UDP subset
+below. A filter matching nothing still produces the column structure.
+The creator identifies OxiShark. Use PSML without `-e`, `-x`, `--color`
+or statistics. Discard partial XML if the command exits with an error.
+
 ### ARP and UDP packet summaries
 
 `oxishark -nr corpus/synthetic/arp_icmp.pcap -Y arp -T tabs` shows

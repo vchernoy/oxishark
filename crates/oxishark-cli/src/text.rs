@@ -1,4 +1,4 @@
-//! Numeric text and tab-separated packet summaries for Ethernet UDP and ARP.
+//! Numeric text, PSML and tab-separated packet summaries for Ethernet UDP and ARP.
 use oxishark_core::{Fields, Frame};
 use std::io::Write as _;
 
@@ -89,18 +89,66 @@ fn summary<'a>(
     Some((src, dst, protocol, info))
 }
 
+fn sections(out: &mut Vec<u8>, tag: &str, columns: [&str; 7]) {
+    let _ = writeln!(out, "<{tag}>");
+    for value in columns {
+        out.extend(b"<section>");
+        crate::pdml::attribute(out, value);
+        out.extend(b"</section>\n");
+    }
+    let _ = writeln!(out, "</{tag}>\n");
+}
+
+pub(crate) fn psml_start(out: &mut Vec<u8>) {
+    let _ = writeln!(
+        out,
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<psml version="0" creator="oxishark/{}">"#,
+        env!("CARGO_PKG_VERSION")
+    );
+    sections(
+        out,
+        "structure",
+        [
+            "No.",
+            "Time",
+            "Source",
+            "Destination",
+            "Protocol",
+            "Length",
+            "Info",
+        ],
+    );
+}
+
 pub(crate) fn packet(
     out: &mut Vec<u8>,
     frame: &Frame<'_>,
     fields: &Fields,
     time: &str,
-    tabs: bool,
+    format: &str,
 ) -> Option<()> {
     if frame.linktype != 1 || frame.data.len() != usize::try_from(frame.orig_len).ok()? {
         return None;
     }
     let (src, dst, protocol, info) = summary(frame, fields)?;
-    let sep = if tabs { '\t' } else { ' ' };
+    if format == "psml" {
+        sections(
+            out,
+            "packet",
+            [
+                &frame.number.to_string(),
+                time,
+                src,
+                dst,
+                protocol,
+                &frame.orig_len.to_string(),
+                &info,
+            ],
+        );
+        return Some(());
+    }
+    let sep = if format == "tabs" { '\t' } else { ' ' };
     let _ = writeln!(
         out,
         "{:>5}{sep}{time:>10}{sep}{src:>12}{sep}→{sep}{dst:<12}{sep}{protocol}{sep}{}{sep}{info}",

@@ -60,7 +60,7 @@ _oxishark() {
         -t) choices='e r d dd a ad adoy u ud udoy' ;;
         --hexdump) choices='frames all ascii delimit noascii time' ;;
         -G) choices="$(oxishark --complete-reports)" ;;
-        -T) choices='fields json jsonraw ek pdml' ;;
+        -T) choices='fields json jsonraw ek pdml psml' ;;
         -E) choices='header=y header=n quote=d quote=s quote=n occurrence=f occurrence=l occurrence=a bom=y bom=n separator= aggregator=' ;;
         -z) choices='conv,eth conv,ip conv,ipv6 conv,tcp conv,udp endpoints,eth endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp io,stat,0 io,stat,1 plen,tree ptype,tree ipv6_ptype,tree icmp,srt icmpv6,srt ip_hosts,tree ipv6_hosts,tree ip_srcdst,tree ipv6_srcdst,tree ip_ttl,tree ipv6_hop,tree dests,tree ipv6_dests,tree hosts hosts,ipv4 hosts,ipv6 io,phs follow,udp,raw,0 follow,udp,ascii,0 follow,udp,hex,0 follow,udp,yaml,0' ;;
         --completions) choices='bash zsh fish' ;;
