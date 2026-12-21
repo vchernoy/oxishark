@@ -92,6 +92,18 @@ The default `-u s` prints seconds. Prefer seconds for gaps longer than
 2147483647 seconds because the reference HMS output wraps.
 Only original frame bytes are available, including unredacted payloads.
 
+### Export selected fields as PDML
+
+```sh
+oxishark -nr corpus/synthetic/dns_basic.pcap -T pdml -e frame.number -e udp.port -e dns.qry.name
+```
+
+Each packet contains general information and one XML field per selected
+value. Use `-E occurrence=f` or `-E occurrence=l` to keep the first or last
+value. Display timestamps use UTC. The root identifies OxiShark and records
+the input path and generation time. Full protocol trees and combining PDML
+with statistics are not supported.
+
 ### Inspect raw offsets
 
 `oxishark -r corpus/synthetic/dns_basic.pcap -T jsonraw -j frame` includes
