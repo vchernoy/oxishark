@@ -11,7 +11,7 @@ def check():
     env = tshark_table.our_env()
     count = 0
     for proto, number, ports in (
-        ("tcp", 6, (53, 80, 123, 1900, 5353, 8080)),
+        ("tcp", 6, (53, 80, 123, 1900, 5353, 8080, 40000)),
         ("udp", 17, (53, 123, 1900, 4789, 5353, 5355, 8472)),
     ):
         data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
@@ -23,6 +23,25 @@ def check():
                         body = struct.pack(">HHIIHHHH", src, dst, 1, 0, 0x5002, 1024, 0, 0)
                     data.extend(record(v6, number, body, len(body)))
         for flags in (["-Nt"], ["-n", "-N", "t"], ["-Nt", "-n"]):
+            for selection in ([], ["-Y", f"{proto}.dstport == 53"]):
+                args = [
+                    "-r-",
+                    *flags,
+                    "-Tfields",
+                    "-e" + proto,
+                    f"-e{proto}.srcport",
+                    f"-e{proto}.dstport",
+                    *selection,
+                ]
+                want, got = [
+                    subprocess.check_output([exe, *args], input=data, env=env)
+                    for exe in ("tshark", CLI)
+                ]
+                if got != want:
+                    raise SystemExit(
+                        f"Service fields differ on {env['OXISHARK_COMPAT']} for {args}"
+                    )
+                count += 1
             for suffix in ("", f",{proto}.dstport == 53"):
                 args = [
                     "-qr-",
@@ -39,7 +58,7 @@ def check():
                 if got != want:
                     raise SystemExit(f"Service names differ on {env['OXISHARK_COMPAT']} for {args}")
                 count += 1
-    print(f"Service names: {count} pairs on {env['OXISHARK_COMPAT']}")
+    print(f"Service names: {count} comparisons on {env['OXISHARK_COMPAT']}")
 
 
 if __name__ == "__main__":

@@ -61,7 +61,9 @@ fn versioned(out: &mut impl Write, version: &str, rows: &str) -> io::Result<()> 
 
 // The report prefix selects dissector bindings, not service availability.
 // In particular 4.2 knows otv even without a VXLAN binding for 8472.
-pub(crate) fn service_names() -> std::collections::HashMap<(bool, u16), &'static str> {
+pub(crate) type Services = std::collections::HashMap<(bool, u16), &'static str>;
+
+pub(crate) fn service_names() -> Services {
     include_str!("services.txt")
         .lines()
         .filter_map(|line| line.split_once('|').map(|(_, row)| row))
@@ -71,6 +73,7 @@ pub(crate) fn service_names() -> std::collections::HashMap<(bool, u16), &'static
             let port = parts.next()?.parse().ok()?;
             Some(((parts.next()? == "tcp", port), name))
         })
+        .chain([((true, 40000), "safetynetp")])
         .collect()
 }
 

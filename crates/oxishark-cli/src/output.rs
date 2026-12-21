@@ -233,10 +233,29 @@ fn dns_labels(name: &'static str, fields: &mut Fields) {
 }
 
 // Display the existing values, including the short prefix of a quoted header.
-fn tcp_label(fields: &Fields) -> Option<String> {
+fn port_label<'a>(
+    port: &'a str,
+    tcp: bool,
+    services: Option<&crate::reports::Services>,
+) -> std::borrow::Cow<'a, str> {
+    let Some(names) = services else {
+        return port.into();
+    };
+    let name = port
+        .parse()
+        .ok()
+        .and_then(|n| names.get(&(tcp, n)))
+        .copied()
+        .unwrap_or(port);
+    format!("{name} ({port})").into()
+}
+
+fn tcp_label(fields: &Fields, services: Option<&crate::reports::Services>) -> Option<String> {
     use std::fmt::Write as _;
     let src = fields.get("tcp.srcport")?;
     let dst = fields.get("tcp.dstport")?;
+    let src = port_label(src, true, services);
+    let dst = port_label(dst, true, services);
     let mut label = format!("Transmission Control Protocol, Src Port: {src}, Dst Port: {dst}");
     if let Some(seq) = fields.get("tcp.seq") {
         let _ = write!(label, ", Seq: {seq}");
@@ -257,7 +276,11 @@ fn tcp_label(fields: &Fields) -> Option<String> {
     Some(label)
 }
 
-fn add_port_labels(fields: &mut Fields, name: &'static str) {
+fn add_port_labels(
+    fields: &mut Fields,
+    name: &'static str,
+    services: Option<&crate::reports::Services>,
+) {
     let (source, destination) = match name {
         "sctp" => ("sctp.srcport", "sctp.dstport"),
         _ => ("udp.srcport", "udp.dstport"),
@@ -267,6 +290,8 @@ fn add_port_labels(fields: &mut Fields, name: &'static str) {
         let text = if name == "sctp" {
             format!("Stream Control Transmission Protocol, Src Port: {src} ({src}), Dst Port: {dst} ({dst})")
         } else {
+            let src = port_label(src, false, services);
+            let dst = port_label(dst, false, services);
             format!("User Datagram Protocol, Src Port: {src}, Dst Port: {dst}")
         };
         (name, text)
@@ -282,6 +307,7 @@ pub(crate) fn add_protocols(
     fields: &mut Fields,
     compat: Compat,
     protocols: &[&'static str],
+    services: Option<&crate::reports::Services>,
 ) {
     for &name in protocols {
         // Count the first field in each header, including ICMP quotes.
@@ -305,7 +331,7 @@ pub(crate) fn add_protocols(
         let label = match name {
             "frame" => frame_label(fr, info, compat),
             "tcp" => {
-                let Some(text) = tcp_label(fields) else {
+                let Some(text) = tcp_label(fields, services) else {
                     continue;
                 };
                 text
@@ -316,7 +342,7 @@ pub(crate) fn add_protocols(
                 continue;
             }
             "udp" | "sctp" => {
-                add_port_labels(fields, name);
+                add_port_labels(fields, name, services);
                 continue;
             }
             "eth" => {

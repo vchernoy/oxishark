@@ -1105,12 +1105,12 @@ fn load_hosts(
 ) -> Result<(), CliError> {
     if opts.services
         && (!hosts.is_empty()
-            || !opts.fields.is_empty()
-            || opts.stats.is_empty()
+            || (opts.fields.is_empty() && opts.stats.is_empty())
+            || (!opts.fields.is_empty() && opts.format.as_deref() != Some("fields"))
             || opts.stats.iter().any(|s| !matches!(s, StatArg::Table(_))))
     {
         return Err(unsupported(
-            "-N t requires conversation or endpoint tables without -H or selected fields",
+            "-N t requires -T fields or conversation or endpoint tables without -H",
         ));
     }
     let report = opts.hosts.requested();
