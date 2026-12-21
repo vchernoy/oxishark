@@ -474,6 +474,18 @@ impl Table {
     /// only the display, never grouping, ordering or filters.
     #[must_use]
     pub fn render_with_addresses(&self, compat: Compat, label: impl Fn(Addr) -> String) -> String {
+        self.render_with_labels(compat, label, |_, _| None)
+    }
+
+    /// Render optional transport service names without changing numeric grouping or filters.
+    #[must_use]
+    pub fn render_with_labels<'a>(
+        &self,
+        compat: Compat,
+        label: impl Fn(Addr) -> String,
+        service: impl Fn(Proto, u16) -> Option<&'a str>,
+    ) -> String {
+        let port = |number| Port(number, service(self.spec.proto, number));
         // A row only noted for a packet quoted in an ICMP error has no frames and is never printed.
         let mut order: Vec<&Row> = self
             .rows
@@ -507,7 +519,7 @@ impl Table {
                     "{pad}                                               | Frames  Bytes | | Frames  Bytes | | Frames  Bytes |      Start     |              |"
                 );
                 for r in order {
-                    conv_line(&mut s, r, ports, label(r.a), label(r.b));
+                    conv_line(&mut s, r, ports, label(r.a), label(r.b), &port);
                 }
             }
             Kind::Endpoints => {
@@ -523,7 +535,7 @@ impl Table {
                     "                       |{pad}{port_head}Packets{pad}| |  Bytes  | | Tx Packets | | Tx Bytes | | Rx Packets | | Rx Bytes |"
                 );
                 for r in order {
-                    endpoint_line(&mut s, r, ports, wide, &label(r.a));
+                    endpoint_line(&mut s, r, ports.then(|| port(r.aport)), wide, &label(r.a));
                 }
             }
         }
@@ -537,10 +549,28 @@ fn label_width(text: &str, width: usize) -> usize {
     width.saturating_sub(text.len() - text.chars().count())
 }
 
-fn conv_line(s: &mut String, r: &Row, ports: bool, mut src: String, mut dst: String) {
+struct Port<'a>(u16, Option<&'a str>);
+
+impl std::fmt::Display for Port<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.1 {
+            Some(name) => f.pad(name),
+            None => std::fmt::Display::fmt(&self.0, f),
+        }
+    }
+}
+
+fn conv_line<'a>(
+    s: &mut String,
+    r: &Row,
+    ports: bool,
+    mut src: String,
+    mut dst: String,
+    port: &impl Fn(u16) -> Port<'a>,
+) {
     if ports {
-        let _ = write!(src, ":{}", r.aport);
-        let _ = write!(dst, ":{}", r.bport);
+        let _ = write!(src, ":{}", port(r.aport));
+        let _ = write!(dst, ":{}", port(r.bport));
     }
     let w = if ports { 26 } else { 20 };
     let src_width = label_width(&src, w);
@@ -563,13 +593,13 @@ fn conv_line(s: &mut String, r: &Row, ports: bool, mut src: String, mut dst: Str
     );
 }
 
-fn endpoint_line(s: &mut String, r: &Row, ports: bool, wide: bool, address: &str) {
+fn endpoint_line(s: &mut String, r: &Row, port: Option<Port<'_>>, wide: bool, address: &str) {
     let width = label_width(address, 20);
     let total_frames = r.tx_frames + r.rx_frames;
     let total_bytes = r.tx_bytes + r.rx_bytes;
     if wide {
-        let host = if ports {
-            format!("{address:<width$}      {:>5}", r.aport)
+        let host = if let Some(port) = port {
+            format!("{address:<width$}      {port:>5}")
         } else {
             format!("{address:<width$}")
         };
@@ -582,12 +612,12 @@ fn endpoint_line(s: &mut String, r: &Row, ports: bool, wide: bool, address: &str
             r.rx_frames,
             format_size(r.rx_bytes),
         );
-    } else if ports {
+    } else if let Some(port) = port {
         let _ = writeln!(
             s,
             "{:<width$}      {:>5}     {:>6}     {:>9}     {:>6}       {:>9}      {:>6}       {:>9}   ",
             address,
-            r.aport,
+            port,
             total_frames,
             total_bytes,
             r.tx_frames,

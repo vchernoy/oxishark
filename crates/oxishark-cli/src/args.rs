@@ -69,6 +69,7 @@ pub(crate) struct Options {
     /// Request packet coloring. Raw trees can include extra metadata.
     pub(crate) color: bool,
     pub(crate) log_info: bool,
+    pub(crate) services: bool,
     pub(crate) log_capture: bool,
     pub(crate) hosts: crate::hosts::Hosts,
     pub(crate) capture_names: bool,
@@ -131,6 +132,7 @@ impl Default for Options {
             unique_keys: false,
             color: false,
             log_info: false,
+            services: false,
             log_capture: true,
             hosts: crate::hosts::Hosts::default(),
             capture_names: false,
@@ -1025,7 +1027,8 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                 match c {
                     'O' => verbose = true,
                     'H' => hosts.push(arg),
-                    'N' if matches!(arg, "n" | "d" | "nd" | "dn") => {
+                    'N' if matches!(arg, "n" | "d" | "nd" | "dn" | "t") => {
+                        opts.services = arg == "t";
                         opts.capture_dns = arg.contains('d');
                         opts.hosts.numeric_only = arg == "d";
                         resolve = arg == "n";
@@ -1040,6 +1043,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                 'g' => {}
                 'n' => {
                     resolve = false;
+                    opts.services = false;
                     opts.capture_dns = false;
                     opts.hosts.numeric_only = true;
                 }
@@ -1079,6 +1083,16 @@ fn load_hosts(
     resolve: bool,
     compat: Compat,
 ) -> Result<(), CliError> {
+    if opts.services
+        && (!hosts.is_empty()
+            || !opts.fields.is_empty()
+            || opts.stats.is_empty()
+            || opts.stats.iter().any(|s| !matches!(s, StatArg::Table(_))))
+    {
+        return Err(unsupported(
+            "-N t requires conversation or endpoint tables without -H or selected fields",
+        ));
+    }
     let report = opts.hosts.requested();
     opts.capture_dns &= report || !opts.hosts.numeric_only;
     if opts.capture_dns
