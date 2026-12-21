@@ -411,6 +411,15 @@ numeric IP addresses. The fields `eth.src_resolved`, `eth.dst_resolved` and
 `eth.addr_resolved` display numeric MAC addresses. OxiShark never queries
 external DNS, system hosts files or vendor databases.
 
+To use names embedded in pcapng, run
+`oxishark -r file.pcapng -N n -T fields -e ip.host -e ipv6.host`.
+Each Name Resolution Block labels subsequent packets, including when a
+display filter hides earlier frames. Treat these names as untrusted.
+This mode accepts UTF-8 names of 1–255 bytes and up to
+`OXISHARK_MAX_FLOWS` distinct addresses. It requires selected fields
+without statistics, `-H` or `-w`. Filters still see numeric addresses.
+Captured DNS and explicit hosts files use separate modes.
+
 To label subsequent packets from captured DNS responses, use
 `oxishark -r file.pcap -N nd -T fields -e frame.number -e ip.host -e ipv6.host`.
 Standard UDP responses from port 53 supply A and AAAA owners even when

@@ -442,10 +442,9 @@ fn snoop_ethernet_records_and_padding() {
     }
 }
 
-#[test]
-fn copy_sections_in_one_byte_reads_preserves_input_ids() {
+fn tiny_section() -> Vec<u8> {
     // Section with one interface, one byte of payload and three pad bytes.
-    let section: Vec<u8> = [
+    [
         0x0a0d_0d0au32,
         28,
         0x1a2b_3c4d,
@@ -470,7 +469,48 @@ fn copy_sections_in_one_byte_reads_preserves_input_ids() {
     ]
     .into_iter()
     .flat_map(u32::to_le_bytes)
-    .collect();
+    .collect()
+}
+
+#[test]
+fn name_blocks_are_opt_in_and_consumed_once() {
+    let section = tiny_section();
+    let mut input = section[..48].to_vec();
+    for &label in b"ab" {
+        input.extend(
+            [4u32, 28, 0x0006_0001, 0x0102_00c0, u32::from(label), 0, 28]
+                .into_iter()
+                .flat_map(u32::to_le_bytes),
+        );
+    }
+    input.extend(section[48..].repeat(2));
+    for limit in [None, Some(0), Some(1)] {
+        let mut reader = CaptureReader::new(Pieces {
+            bytes: &input,
+            sizes: &[1],
+            n: 0,
+            interrupt: true,
+        })
+        .unwrap();
+        if let Some(n) = limit {
+            reader.collect_address_names(oxishark_core::Compat::V42, n);
+        }
+        if limit == Some(0) {
+            assert!(reader.next_record().unwrap().is_none());
+            assert!(reader.warning().is_some());
+            continue;
+        }
+        let (_, info) = reader.next_record().unwrap().unwrap();
+        let expected = limit.map(|_| ("192.0.2.1".parse().unwrap(), "b"));
+        assert_eq!(info.address_names().next(), expected);
+        let (_, info) = reader.next_record().unwrap().unwrap();
+        assert!(info.address_names().next().is_none());
+    }
+}
+
+#[test]
+fn copy_sections_in_one_byte_reads_preserves_input_ids() {
+    let section = tiny_section();
     let input = section.repeat(3);
     let mut reader = CaptureReader::new(Pieces {
         bytes: &input,
