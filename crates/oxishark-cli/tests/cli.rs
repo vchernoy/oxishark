@@ -939,10 +939,15 @@ fn follow_udp_standalone() {
     assert_eq!(code, Some(0), "{err}");
     assert!(out.contains("\n00000000  "));
     assert!(out.contains("\n\t00000000  "));
+    let (code, out, err) = run(&["-nqr", "-", "-z", "follow,udp,yaml,0"], data);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.starts_with("peers:\n  - peer: 0\n    host: 10.0.0.5\n    port: 53124\n"));
+    assert!(out.contains("  - packet: 2\n    peer: 1\n    timestamp: 1700000000.009999990\n"));
+    assert!(out.contains("    data: !!binary |\n      EjQBAAAB"));
     for spec in [
         "follow,udp,raw,-1",
         "follow,udp,ascii,0,2",
-        "follow,udp,yaml,0",
+        "follow,udp,invalid,0",
     ] {
         assert_ne!(run(&["-nqr", "-", "-z", spec], data).0, Some(0));
     }

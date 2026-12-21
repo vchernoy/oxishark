@@ -495,10 +495,10 @@ fn follow_udp(opts: &mut Options, rest: &str) -> Result<(), CliError> {
     if opts.follow.is_some() {
         return Err(unsupported("only one UDP follow stream is supported"));
     }
-    opts.follow = Some(
-        crate::follow::Spec::parse(rest)
-            .ok_or_else(|| unsupported("expected follow,udp,raw|ascii|hex,<stream number>"))?,
-    );
+    opts.follow =
+        Some(crate::follow::Spec::parse(rest).ok_or_else(|| {
+            unsupported("expected follow,udp,raw|ascii|hex|yaml,<stream number>")
+        })?);
     Ok(())
 }
 

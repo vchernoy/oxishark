@@ -37,6 +37,7 @@ def cases():
     yield HEADER + packet(b"abcdef", cut=2) + reply, 0
     yield HEADER + packet(b"hi", v6=True) + packet(b"ok", 2, 1, v6=True), 0
     yield HEADER + reply, 42
+    yield HEADER + b"".join(packet(bytes(n)) for n in (56, 57, 58, 114, 115)), 0
     yield (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes(), 0
     yield (ROOT / "web/examples/varied.pcap").read_bytes(), 0
 
@@ -45,7 +46,7 @@ def main():
     env = tshark_table.our_env()
     count = 0
     for data, number in cases():
-        for mode in ("ascii", "raw", "hex"):
+        for mode in ("ascii", "raw", "hex", "yaml"):
             args = [
                 "-n",
                 "-q",
