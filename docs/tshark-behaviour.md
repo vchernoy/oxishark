@@ -1045,3 +1045,14 @@ On Linux with 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, running
 `-g` created identical permission modes for fresh paths. Umasks 000,
 022 and 077 produced 0666, 0644 and 0600 respectively. OxiShark keeps
 its existing 0600 ceiling. This check covers offline input only.
+
+## Offline hosts files (#52)
+
+With `127.0.0.1 foo.example alias` in hosts.txt and
+`-r web/examples/varied.pcap -c1 -N n -H hosts.txt -T fields -e ip.host`,
+4.0.17, 4.4.19 and 4.6.10 print `foo.example,foo.example`. The last
+mapping wins within a file and across repeated files. A later `-n`
+restores numeric addresses. An unreadable file exits with status 1.
+The 4.2.2 and 4.2.6 binaries kept numeric output even with `-N n`.
+The same release split appeared on IPv4 and IPv6 documentation addresses
+in selected fields, JSON and EK with outbound network calls blocked.

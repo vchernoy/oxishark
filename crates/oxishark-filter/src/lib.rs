@@ -91,6 +91,14 @@ impl Filter {
         partial::field_names(&self.expr)
     }
 
+    /// What a frame must be dissected with for this filter to be decided on it: the field names
+    /// and protocols it reads, and whether the conversation table matters (lazy dissection,
+    /// issue #35).
+    #[must_use]
+    pub fn needs(&self) -> partial::Needs {
+        partial::needs(&self.expr)
+    }
+
     /// Reference evaluation: does the frame with this number and these (fully dissected)
     /// fields pass the filter?
     #[must_use]

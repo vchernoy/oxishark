@@ -8,8 +8,9 @@
 //! output is produced by the CLI's writer ([`oxishark_core::save`]), so it is byte-identical to
 //! `oxishark -r in -Y filter -w out` for a classic pcap input.
 
-use super::{Session, from_js, js_num};
+use super::{Session, from_js, js_num, plan_of};
 use crate::summary::{Need, resolve};
+use oxishark_core::dissect::FieldPlan;
 use oxishark_core::save::{CaptureWriter, Format};
 use oxishark_filter::Filter;
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -22,6 +23,7 @@ pub(super) struct Job {
     writer: CaptureWriter,
     link: u32,
     filter: Option<Filter>,
+    probe: FieldPlan,
     needed: Vec<Need>,
     known: Vec<&'static str>,
     /// The next frame to look at.
@@ -54,12 +56,13 @@ impl Session {
 
     fn begin_write(&mut self, format: &str, filter: &str) -> Result<Vec<u8>, String> {
         let writer = self.writer_for(format)?;
-        let (filter, needed, known) = if filter.trim().is_empty() {
-            (None, Vec::new(), Vec::new())
+        let (filter, probe, needed, known) = if filter.trim().is_empty() {
+            (None, FieldPlan::default(), Vec::new(), Vec::new())
         } else {
             let f = Filter::parse(filter).map_err(|e| e.message)?;
             let (needed, known) = resolve(&f.field_names());
-            (Some(f), needed, known)
+            let probe = plan_of(&f);
+            (Some(f), probe, needed, known)
         };
         let link = self.save_link();
         let snap = self.src_header.map_or(DEFAULT_SNAP, |h| h.1);
@@ -71,6 +74,7 @@ impl Session {
             writer,
             link,
             filter,
+            probe,
             needed,
             known,
             next: 0,
@@ -146,7 +150,7 @@ impl Session {
                     let fr = self
                         .save_frame(i, bytes, base)
                         .ok_or_else(|| format!("frame {} is missing from the spool", i + 1))?;
-                    self.pass_with(f, i, &fr)
+                    self.pass_with(f, job.probe, i, &fr)
                 };
             }
             if pass {

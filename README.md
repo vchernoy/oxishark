@@ -156,11 +156,17 @@ For `-e`, it uses output columns (`--list-output-fields [prefix]`). Both lists i
 both endpoints in dissection order. Use `tcp.srcport` or `tcp.dstport` to
 select just one side. The fixed `table` schema is unchanged.
 
-OxiShark keeps name resolution off. As with TShark `-n`, the output fields
+Name resolution is off by default. As with TShark `-n`, the output fields
 `ip.src_host`, `ip.dst_host`, `ip.host` and their IPv6 equivalents display
 numeric IP addresses. The fields `eth.src_resolved`, `eth.dst_resolved` and
-`eth.addr_resolved` display numeric MAC addresses. These selectors do
-not consult DNS, hosts files or vendor databases.
+`eth.addr_resolved` display numeric MAC addresses. OxiShark never consults
+DNS, system hosts files or vendor databases.
+
+For offline IP names, use `oxishark -r file.pcap -N n -H hosts.txt -T fields -e ip.host`.
+Only explicitly named UTF-8 files are read. A line like `192.0.2.1 router.test`
+maps an address to the first name. Unlisted addresses remain numeric.
+The 4.2 profile keeps all addresses numeric. Supported for selected fields
+in fields, JSON and EK output without statistics. Filters still use addresses.
 
 ## Comparison results against tshark
 

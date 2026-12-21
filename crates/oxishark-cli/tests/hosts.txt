@@ -1,0 +1,4 @@
+# Later entries replace earlier names
+10.0.0.1 old.test
+10.0.0.1 source.test alias.test # first name wins
+2001:db8::1 ipv6.test
