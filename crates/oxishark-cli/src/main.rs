@@ -29,7 +29,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: oxishark -r <file|-> [--temp-dir <dir>] -T fields|json|ek|pdml -e <field>... [-E header=y|n] [-E separator=<c>]\n\
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|ntp|data]... [-n | -N n -H <hosts>] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        oxishark -G fields|protocols|ftypes|defaultprefs|currentprefs\n\
-       oxishark -r <pcap|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|snoop] [-g] -w <new-file|-> [ -P -T fields -e <field> ]\n\
+       oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|snoop] [-g] -w <new-file|-> [ -P -T fields -e <field> ]\n\
        oxishark -r <ethernet.pcap|ethernet.pcapng> -T jsonraw -j frame [-Y <filter>]\n\
        oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|a|ad|adoy|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
        oxishark -G dissector-tables|decodes|heuristic-decodes|values\n\
@@ -453,6 +453,16 @@ fn prepare_output(o: &Options, reader: &mut Reader) -> std::io::Result<Option<sa
         }
         return save::open(o, Some((link, 262_144, true)));
     }
+    if let (Some(path), None, None | Some("pcapng")) =
+        (&o.destination, header, o.capture_format.as_deref())
+    {
+        if !o.comments.is_empty() {
+            return Err(std::io::Error::other(
+                "cannot add capture comments when copying pcapng",
+            ));
+        }
+        return save::copy(path, &reader.inner.prepare_pcapng_copy()?).map(Some);
+    }
     save::open(o, header)
 }
 
@@ -685,7 +695,7 @@ fn stream(
                         || filter::passes(&fr, display_filter, &dissected, o))
                 {
                     if let Some(writer) = &mut capture {
-                        if let Err(e) = writer.packet(&fr) {
+                        if let Err(e) = writer.packet(&fr, info.packet_block) {
                             return save::failure(&e);
                         }
                         if format.is_none() || matches!(result, Sink::Closed) {

@@ -128,12 +128,74 @@ def from_pcapng(env):
                     raise SystemExit(f"expected refusal before writing for {tool}")
 
 
+def copy_pcapng(env):
+    for order in ("<", ">"):
+        options = struct.pack(order + "HH3sxI", 1, 3, b"abc", 0)
+        source = pcapng(order, named=True, options=options, sequence=[6, 6, 6])
+        # Two named interfaces and three packets. Change the middle comment.
+        header = source[:108]
+        size = struct.unpack_from(order + "I", source, 112)[0]
+        first = source[108 : 108 + size]
+        middle = source[108 + size : 108 + 2 * size].replace(b"abc", b"XYZ")
+        data = header + first + middle + first
+        for extra, packets in (
+            ([], first + middle + first),
+            (["-F", "pcapng", "-Y", "frame.number != 2"], first + first),
+            (["-Y", "frame.interface_id == 1"], middle),
+            (["-Y", "frame.number == 0"], b""),
+            (["-c", "1"], first),
+        ):
+            args = ["-n", "-r", "-", "-w", "-", *extra]
+            expected = subprocess.check_output(["tshark", *args], input=data)
+            actual = subprocess.check_output([CLI, *args], input=data, env=env)
+            if actual != header + packets:
+                raise SystemExit(f"pcapng copy changed blocks for {order} {extra}")
+            if order == "<" and deterministic(expected, "pcapng") != deterministic(
+                actual, "pcapng"
+            ):
+                raise SystemExit(f"pcapng copy differs from tshark for {extra}")
+            fields = [
+                "tshark",
+                "-nr",
+                "-",
+                "-Tfields",
+                "-eframe.interface_name",
+                "-eframe.time_epoch",
+                "-eframe.comment",
+            ]
+            if subprocess.check_output(fields, input=actual) != subprocess.check_output(
+                fields, input=expected
+            ):
+                raise SystemExit(f"pcapng readback differs for {order} {extra}")
+
+        for bad in (data[:-1], data[:-4] + bytes(4), data + header, header + bytes(12)):
+            result = subprocess.run(
+                [CLI, "-r", "-", "-w", "-"], input=bad, env=env, capture_output=True, check=False
+            )
+            if result.returncode == 0:
+                raise SystemExit("accepted damaged or unsupported pcapng copy")
+        # A finite section length becomes unknown after filtering. Exercise
+        # compaction in the middle of packets by crossing the input buffer.
+        large = (
+            header[:16]
+            + struct.pack(order + "q", len(header) - 28 + 5000 * size)
+            + header[24:]
+            + first * 5000
+        )
+        result = subprocess.check_output(
+            [CLI, "-r", "-", "-w", "-", "-Y", "frame.number == 5000"], input=large, env=env
+        )
+        if result != header + first:
+            raise SystemExit("incorrect pcapng section length or packet after refill")
+
+
 def check():
     source = ROOT / "web/examples/varied.pcap"
     # Feed tshark via stdin as in tshark_table.py (Ubuntu AppArmor).
     data = source.read_bytes()
     env = tshark_table.our_env()
     snoop_round_trip(env)
+    copy_pcapng(env)
     from_pcapng(env)
     pcapng_links(env)
     # Ethernet with a declared four-byte FCS. Compare all record bytes as

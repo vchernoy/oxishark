@@ -229,20 +229,30 @@ oxishark -r input.pcap -Y udp -w udp.pcapng -P -T fields -e frame.number
 Conversion keeps the captured bytes but drops the optional classic pcap
 frame check sequence (FCS) length declaration, as observed in TShark.
 
-Writing accepts classic pcap and Ethernet snoop v2 input. Use a new path or stdout
+Writing accepts classic pcap, Ethernet snoop v2 and the pcapng subset below. Use a new path or stdout
 (`-w -`). The default is pcapng. Choose `-F pcap` for microseconds or
 `-F nsecpcap` for nanoseconds. For Ethernet, `-F snoop` writes RFC 1761
 version 2 with microsecond timestamps and zero cumulative drops. The CLI refuses existing paths and does
 not mix capture bytes with text or statistics. Discard partial files on
 error. Packet bytes include the original payload, even when filtered.
 
-For pcapng input, explicitly choose `-F pcap` or `-F nsecpcap`. The initial
+For pcapng to pcapng, use `oxishark -r in.pcapng -Y udp -w out.pcapng`.
+One section with one or more initial Interface Description Blocks and
+only Enhanced Packet Blocks after them is supported. The section and
+interface headers together must fit in 16 MiB. The output keeps the
+input byte order, all initial interfaces and the selected packet blocks,
+including original comments, padding and options. Even an empty selection
+can disclose interface names and section metadata. The section length
+is set to unknown. Adding `--capture-comment` in this mode is unsupported.
+A later unsupported block stops the copy. Discard partial output.
+
+For pcapng to classic pcap, choose `-F pcap` or `-F nsecpcap`. The initial
 interfaces must share one link type. Ethernet (1), raw IP (101, 228, 229)
 and Linux cooked capture (113, 276) are supported.
 Conversion flattens interfaces and sections, drops comments
 and other options, and uses timestamp zero for untimed Simple Packet Blocks.
 A later selected frame with a different link type stops conversion with an error. Discard
-any partial output. Writing pcapng input back to pcapng is not supported.
+any partial output.
 
 For offline input, `--temp-dir DIR` or `--temp-dir=DIR` checks that the
 directory exists. On Unix it must allow reading, writing and traversal.
