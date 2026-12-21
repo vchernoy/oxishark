@@ -1225,6 +1225,13 @@ in either direction yields `ntp.flags` = `0xbe` in either rule order.
 When two rules set the same port, the later rule wins. With DNS assigned
 last on 60000 the same bytes yield `dns.id` = `0xbeef`.
 
+On those five releases, `-d udp.port==60000,mdns` selects `mdns`
+instead of `dns` even opposite port 53. Fields retain the `dns.`
+prefix. A synthetic A answer on 61000 to 60000 with class 0x8001
+and address 1.2.3.4 still gives `dns.a` = `1.2.3.4`, just like class
+1. The mDNS cache-flush bit is independent of port 5353 in this case.
+For the separate plain DNS difference on 4.0.17 see #385.
+
 On the same five releases, `-d udp.port==53,data` on
 `corpus/synthetic/dns_basic.pcap` leaves the source ports 53124 and 53
 visible. Both `dns.id` cells are empty and `-Y dns` returns no frames.

@@ -211,7 +211,7 @@ impl FieldPlan {
         prepare(fields, compat, collect_stats);
         fields.10 = udp_ports.map(|ports| UdpBinding {
             ports,
-            matched: false,
+            matched: None,
         });
         if !collect_stats {
             fields.8 = self;
@@ -250,7 +250,7 @@ pub struct Fields(
 #[derive(Debug, Clone)]
 struct UdpBinding {
     ports: UdpPorts,
-    matched: bool,
+    matched: Option<UdpProtocol>,
 }
 
 /// Original name for callers using only DNS overrides.
@@ -263,6 +263,8 @@ pub enum UdpProtocol {
     Data,
     /// Ordinary unicast DNS.
     Dns,
+    /// Multicast DNS.
+    Mdns,
     /// Network Time Protocol.
     Ntp,
     /// Simple Service Discovery Protocol.
@@ -412,7 +414,17 @@ impl Fields {
     /// Whether an explicit UDP port binding selected ordinary DNS.
     #[must_use]
     pub fn forced_dns(&self) -> bool {
-        self.10.as_ref().is_some_and(|binding| binding.matched)
+        self.forced_dns_kind() == Some("dns")
+    }
+
+    /// Explicitly selected DNS protocol, if any, independent of the UDP ports.
+    #[must_use]
+    pub fn forced_dns_kind(&self) -> Option<&'static str> {
+        match self.10.as_ref()?.matched? {
+            UdpProtocol::Dns => Some("dns"),
+            UdpProtocol::Mdns => Some("mdns"),
+            _ => None,
+        }
     }
 
     /// Whether tshark's `io,stat` tap would miss this frame (an ICMP error with a quote the capture cut).
@@ -2350,9 +2362,10 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
         match binding.ports.selected(src, dst) {
             Some(UdpProtocol::Ssdp) => return ssdp_udp(payload, cut, (src, dst), f),
             Some(UdpProtocol::Data) => return,
-            Some(UdpProtocol::Dns) => {
-                binding.matched = true;
-                return dns_udp(payload, "dns", false, f);
+            Some(kind @ (UdpProtocol::Dns | UdpProtocol::Mdns)) => {
+                binding.matched = Some(kind);
+                let mdns = kind == UdpProtocol::Mdns;
+                return dns_udp(payload, if mdns { "mdns" } else { "dns" }, mdns, f);
             }
             Some(UdpProtocol::Ntp) => return ntp_udp(payload, reported, f),
             None => {}

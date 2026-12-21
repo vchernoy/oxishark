@@ -457,6 +457,8 @@ fn load_completion_scripts() {
             _oxishark && [[ ${COMPREPLY[*]} == 53,dns ]] || exit 1
             COMP_WORDS=(oxishark -d udp.port==53-123,n); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[*]} == udp.port==53-123,ntp ]] || exit 1
+            COMP_WORDS=(oxishark -d udp.port==42000,m)
+            _oxishark && [[ ${COMPREPLY[*]} == udp.port==42000,mdns ]] || exit 1
             COMP_WORDS=(oxishark -d udp.port==42000,s)
             _oxishark && [[ ${COMPREPLY[*]} == udp.port==42000,ssdp ]] || exit 1
             COMP_WORDS=(oxishark -d udp.port==65535:2,n)
