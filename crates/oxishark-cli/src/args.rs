@@ -108,6 +108,7 @@ pub(crate) struct Options {
     pub(crate) occurrence: Occurrence,
     /// `-c`: stop after this many packets.
     pub(crate) count: Option<u32>,
+    pub(crate) reset_count: Option<u32>,
     /// `-q` or `-Q` for saved captures.
     pub(crate) quiet: bool,
     pub(crate) print_packets: bool,
@@ -162,6 +163,7 @@ impl Default for Options {
             quote: Quote::None,
             occurrence: Occurrence::All,
             count: None,
+            reset_count: None,
             quiet: false,
             print_packets: false,
             line_buffered: false,
@@ -238,9 +240,9 @@ pub(crate) enum StatArg {
 }
 
 /// Short options that take an argument in tshark 4.2.
-const WITH_ARG: &str = "abBcCdDeEfFGHiIjJKLmNoOrRsStTuwWXYz";
+const WITH_ARG: &str = "abBcCdDeEfFGHiIjJKLMmNoOrRsStTuwWXYz";
 /// Short options without an argument in tshark 4.2 (besides `n`, `q`, `Q`, `l`, `h`, `v`).
-const FLAGS: &str = "2AdDGIJKLMpPSUVx";
+const FLAGS: &str = "2AdDGIJKLpPSUVx";
 
 /// `-T` formats tshark 4.2 knows.
 const FORMATS: &[&str] = &[
@@ -250,6 +252,10 @@ const FORMATS: &[&str] = &[
 /// `-c` argument, with tshark's wording for each failure (`strtol` rules: leading blanks and a
 /// sign are accepted).
 fn parse_count(s: &str) -> Result<u32, CliError> {
+    positive_count(s, "packet count")
+}
+
+fn positive_count(s: &str, label: &str) -> Result<u32, CliError> {
     let t = s.trim_start();
     let (neg, digits) = match t.strip_prefix('-') {
         Some(rest) => (true, rest),
@@ -257,7 +263,7 @@ fn parse_count(s: &str) -> Result<u32, CliError> {
     };
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return Err(bad(format!(
-            "The specified packet count \"{s}\" isn't a decimal number"
+            "The specified {label} \"{s}\" isn't a decimal number"
         )));
     }
     let value = digits.bytes().fold(0u64, |acc, b| {
@@ -265,16 +271,16 @@ fn parse_count(s: &str) -> Result<u32, CliError> {
     });
     if neg && value != 0 {
         return Err(bad(format!(
-            "The specified packet count \"{s}\" is a negative number"
+            "The specified {label} \"{s}\" is a negative number"
         )));
     }
     if value == 0 {
-        return Err(bad("The specified packet count is zero"));
+        return Err(bad(format!("The specified {label} is zero")));
     }
     match u32::try_from(value) {
         Ok(v) if i32::try_from(v).is_ok() => Ok(v),
         _ => Err(bad(format!(
-            "The specified packet count \"{s}\" is too large (greater than 2147483647)"
+            "The specified {label} \"{s}\" is too large (greater than 2147483647)"
         ))),
     }
 }
@@ -496,6 +502,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         }
         'e' => opts.fields.push(arg.to_string()),
         'E' => parse_e(opts, arg)?,
+        'M' => opts.reset_count = Some(positive_count(arg, "epan reset count")?),
         'c' => opts.count = Some(parse_count(arg)?),
         'o' => apply_pref(&mut opts.prefs, &mut opts.defrag, arg)?,
         'R' => opts.read_filter = Some(arg.to_string()),
@@ -1392,13 +1399,33 @@ impl Options {
     }
 }
 
-/// Cross-option validation, in the order tshark reports it.
-fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
+fn check_session(o: &Options) -> Result<(), CliError> {
+    if o.reset_count.is_some() {
+        if o.two_pass {
+            return Err(bad("-2 does not support auto session reset."));
+        }
+        if !matches!(o.format.as_deref(), Some("fields" | "json" | "ek"))
+            || o.destination.is_some()
+            || !o.stats.is_empty()
+            || o.capture_names
+            || o.capture_dns
+        {
+            return Err(unsupported(
+                "-M requires selected fields without statistics, capture writes or captured names",
+            ));
+        }
+    }
     if o.read_filter.is_some() && !o.two_pass {
         return Err(bad(
             "-R without -2 is deprecated. For single-pass filtering use -Y.",
         ));
     }
+    Ok(())
+}
+
+/// Cross-option validation, in the order tshark reports it.
+fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
+    check_session(o)?;
     if o.follow.is_some()
         && (!o.stats.is_empty()
             || o.format.is_some()

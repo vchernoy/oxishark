@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 import tshark_table
+from ah import record
 from raw_json import CLI, ROOT
 
 
@@ -16,6 +17,66 @@ def compare(env, path, flags, fields):
         actual = subprocess.check_output([CLI, *mode, *args], env=env)
         if expected != actual:
             raise SystemExit(f"{args}: {expected[:480]!r} != {actual[:480]!r}")
+
+
+def resets(env, data):
+    fields = [
+        "-eframe.number",
+        "-eframe.time_relative",
+        "-eframe.time_delta",
+        "-eframe.time_delta_displayed",
+        "-edns.id",
+        "-eudp.port",
+    ]
+    cases = [
+        ["-M1"],
+        ["-M2"],
+        ["-M2", "-c2"],
+        ["-M2", "-c3"],
+        ["-M2", "-M", "3"],
+        ["-M3", "-Y", "frame.number != 2"],
+        ["-M2", "-Yipv6"],
+        ["-M2", "-Q", "-Y", "frame.number == 1"],
+        ["-M3", "-Y", "frame.number == 2"],
+        ["-M2", "-Y", "frame.time_delta > 1"],
+    ]
+    for fmt in ("fields", "json", "ek"):
+        for flags in cases:
+            args = ["-nr-", "-T", fmt, *fields, *flags]
+            ref = subprocess.run(
+                ["tshark", *args], input=data, capture_output=True, env=env, check=True
+            )
+            for mode in ([], ["--reference"]):
+                got = subprocess.run(
+                    [CLI, *mode, *args], input=data, capture_output=True, env=env, check=True
+                )
+                if (
+                    got.stdout != ref.stdout
+                    or got.stderr
+                    != b"resetting session.\n" * ref.stderr.count(b"resetting session.")
+                ):
+                    raise SystemExit(f"reset {args}: {ref.stdout[:220]!r} != {got.stdout[:220]!r}")
+    # Header-only packets on distinct port pairs expose session-local stream IDs.
+    headers = data[:24] + b"".join(
+        record(False, 6, struct.pack(">HHIIHHHH", port, 80, 1, 0, 0x5002, 1024, 0, 0), 20)
+        for port in range(41000, 41006)
+    )
+    compare_streams = ["-nr-", "-Tfields", "-M2", "-eframe.number", "-etcp.stream"]
+    want, got = [
+        subprocess.check_output([exe, *compare_streams], input=headers, env=env)
+        for exe in ("tshark", CLI)
+    ]
+    if want != got:
+        raise SystemExit(f"stream IDs across resets: {want!r} != {got!r}")
+    for flags in (["-M0"], ["-M-1"], ["-Mx"], ["-M2147483648"], ["-M1", "-2"]):
+        args = ["-nr-", "-Tfields", *fields, *flags]
+        ref, got = [
+            subprocess.run([exe, *args], input=data, capture_output=True, env=env, check=False)
+            for exe in ("tshark", CLI)
+        ]
+        if ref.returncode != 1 or got.returncode != 1 or got.stdout or not got.stderr:
+            raise SystemExit(f"bad session reset: {args}")
+    print(f"Session reset: {3 * len(cases)} selections on {env['OXISHARK_COMPAT']}")
 
 
 def check():
@@ -58,6 +119,7 @@ def check():
             struct.pack_into("<I", frames, offset, second + 100)
             offset += 16 + struct.unpack_from("<I", frames, offset + 8)[0]
         spaced.write_bytes(frames)
+        resets(env, frames)
         for path in (classic, ng, long, spaced):
             for flags in cases:
                 compare(env, path, flags, fields)

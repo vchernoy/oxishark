@@ -2768,6 +2768,18 @@ reply to the hidden request. The loss count wraps modulo 2^32.
 With `icmp.type == 0` the table is empty even though all three replies
 pass the filter. With `icmp.type == 8` all three requests count as lost.
 
+### Automatic session resets (#53)
+
+With `-M 2` and nine input packets one second apart in
+`tools/oracle/read_filter.py`, the fourth input packet is numbered
+2. Its relative time, captured delta and displayed delta without
+a filter are all 3 seconds. Packet 3 has a displayed delta of 1
+and a captured delta of 0 (empty in 4.6). With `-c 2` there is no
+reset message. With `-c 3` there is one. Each pair of distinct
+header-only connections gets stream IDs 0 and 1. The last `-M`
+wins. Zero, negative, nondecimal, overflowing and two-pass cases
+exit with status 1 on the five tested releases.
+
 ### Read filtering and packet numbers
 
 On TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, run

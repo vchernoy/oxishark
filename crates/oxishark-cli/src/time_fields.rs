@@ -66,6 +66,21 @@ impl Times {
         self.current = self.previous;
     }
 
+    // The first packet in a new session has no capture predecessor.
+    // References to packet one use the original capture time, including
+    // when the first displayed packet belongs to a later session.
+    pub(crate) fn session_packet(&mut self, number: u64) {
+        match number {
+            1 => self.current = None,
+            2 => self.current = self.first,
+            _ => {}
+        }
+    }
+
+    pub(crate) fn accept_origin(&mut self) {
+        self.displayed = self.first;
+    }
+
     pub(crate) fn accept(&mut self) {
         self.displayed = self.current.or_else(|| self.legacy_untimed.then_some(0));
     }
