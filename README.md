@@ -107,6 +107,10 @@ current section. Only commands selecting these columns or `-e frame`
 collect the text. The reader stops with a warning at 16 MiB of entries
 and text. These strings are unavailable in filters or the browser table.
 
+For Ethernet in pcapng, CLI packet dissection uses the FCS length in the
+packet flags to bound the payload. The frame lengths and captured bytes
+stay unchanged. This does not verify checksums or decode trailer protocols.
+
 For pcapng packet metadata, use `-T fields -e frame.interface_queue`
 `-e frame.packet_id -e frame.drop_count`. The CLI shows zero when
 recorded and leaves missing values blank. In older Packet Blocks the

@@ -84,13 +84,20 @@ impl<'f> Lazy<'f> {
     pub(crate) fn dissect(
         &self,
         fr: &Frame<'_>,
+        info: &oxishark_core::capture::RecordInfo<'_>,
         o: &Options,
         compat: Compat,
         dissected: &mut Fields,
         flows: &mut Flows,
     ) -> bool {
-        self.probe
-            .extract_with_udp_ports(fr, compat, dissected, false, o.udp_ports.clone());
+        self.probe.extract_record(
+            fr,
+            compat,
+            dissected,
+            false,
+            o.udp_ports.clone(),
+            Some(info),
+        );
         let note = if self.flows {
             flows.annotate(fr, dissected)
         } else {
@@ -103,8 +110,14 @@ impl<'f> Lazy<'f> {
             return false;
         }
         if self.redo {
-            self.plan
-                .extract_with_udp_ports(fr, compat, dissected, false, o.udp_ports.clone());
+            self.plan.extract_record(
+                fr,
+                compat,
+                dissected,
+                false,
+                o.udp_ports.clone(),
+                Some(info),
+            );
             if let Some(note) = &note {
                 note.apply(dissected);
             }

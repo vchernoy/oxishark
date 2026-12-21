@@ -431,16 +431,23 @@ impl<'f> Dissection<'f> {
     fn frame(
         &self,
         fr: &oxishark_core::Frame<'_>,
+        info: &oxishark_core::capture::RecordInfo<'_>,
         o: &Options,
         compat: oxishark_core::Compat,
         dissected: &mut oxishark_core::Fields,
         flows: &mut oxishark_core::Flows,
     ) -> bool {
         if let Some(lz) = &self.lazy {
-            return lz.dissect(fr, o, compat, dissected, flows);
+            return lz.dissect(fr, info, o, compat, dissected, flows);
         }
-        self.plan
-            .extract_with_udp_ports(fr, compat, dissected, self.taps, o.udp_ports.clone());
+        self.plan.extract_record(
+            fr,
+            compat,
+            dissected,
+            self.taps,
+            o.udp_ports.clone(),
+            Some(info),
+        );
         if self.use_flows {
             if let Some(note) = flows.annotate(fr, dissected) {
                 note.apply(dissected);
@@ -808,7 +815,7 @@ fn stream(
                 }
                 // Every frame goes through the conversation table, shown or not, unless nothing
                 // asked for can depend on it.
-                if !dissection.frame(&fr, o, compat, &mut dissected, &mut flows) {
+                if !dissection.frame(&fr, &info, o, compat, &mut dissected, &mut flows) {
                     continue;
                 }
                 if let Some(names) = &mut names {
