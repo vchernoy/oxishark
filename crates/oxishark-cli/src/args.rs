@@ -173,8 +173,8 @@ fn unsupported(message: impl Into<String>) -> CliError {
 /// One `-z` statistic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StatArg {
-    /// Unfiltered ICMP echo statistics.
-    Icmp(Option<String>),
+    /// ICMP echo statistics with optional filter and IPv6 selection.
+    Icmp(Option<String>, bool),
     /// `plen,tree`.
     Lengths(String),
     /// `ptype,tree`.
@@ -469,9 +469,9 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
                     return Ok(());
                 }
             }
-            if name == "icmp" && kind == "srt" {
-                let filter = arg.strip_prefix("icmp,srt,").map(str::to_string);
-                opts.stats.push(StatArg::Icmp(filter));
+            if matches!(name, "icmp" | "icmpv6") && kind == "srt" {
+                let filter = rest.strip_prefix("srt,").map(str::to_string);
+                opts.stats.push(StatArg::Icmp(filter, name == "icmpv6"));
                 return Ok(());
             }
             if arg == "io,phs" || arg.starts_with("io,phs,") {
@@ -500,7 +500,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
             }
             let Some(spec) = oxishark_core::stats::Spec::parse(arg) else {
                 return Err(unsupported(format!(
-                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, io,phs, icmp,srt, plen,tree, ptype,tree, ip_hosts,tree, hosts and follow,udp are supported yet"
+                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, io,phs, icmp,srt, icmpv6,srt, plen,tree, ptype,tree, ip_hosts,tree, hosts and follow,udp are supported yet"
                 )));
             };
             opts.stats.push(StatArg::Table(spec));

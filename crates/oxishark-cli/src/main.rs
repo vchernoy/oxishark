@@ -562,8 +562,12 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
     o.stats
         .iter()
         .map(|spec| match spec {
-            args::StatArg::Icmp(src) => Ok((
-                Stat::Icmp(oxishark_core::stats::IcmpSrt::new(src.clone())),
+            args::StatArg::Icmp(src, v6) => Ok((
+                Stat::Icmp(if *v6 {
+                    oxishark_core::stats::IcmpSrt::ipv6(src.clone())
+                } else {
+                    oxishark_core::stats::IcmpSrt::new(src.clone())
+                }),
                 vec![filter::compile_stat_text(src.as_deref().unwrap_or(""))?],
             )),
             args::StatArg::HostList => Ok((Stat::HostList, Vec::new())),
@@ -660,7 +664,7 @@ fn mentions_frame(o: &Options) -> bool {
     o.display_filter.as_deref().is_some_and(has)
         || o.fields.iter().any(|f| has(f))
         || o.stats.iter().any(|s| match s {
-            args::StatArg::Phs(f) | args::StatArg::Icmp(f) => f.as_deref().is_some_and(has),
+            args::StatArg::Phs(f) | args::StatArg::Icmp(f, _) => f.as_deref().is_some_and(has),
             args::StatArg::Io(spec) => spec.columns.iter().any(|c| has(c)),
             args::StatArg::Table(t) => t.filter.as_deref().is_some_and(has),
             args::StatArg::Lengths(_)

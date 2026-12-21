@@ -2407,17 +2407,14 @@ fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: boo
     if let Some(v) = byte(d, 1) {
         f.set(cn, v);
     }
-    if !v6 && !quoted && !f.5.disabled && matches!(kind, Some(0 | 8)) {
-        if let (Some(pair), Some(sum), Some(id), Some(seq)) =
-            (f.3, be16(d, 2), be16(d, 4), be16(d, 6))
+    if !quoted
+        && !f.5.disabled
+        && matches!((v6, kind), (false, Some(0 | 8)) | (true, Some(128 | 129)))
+    {
+        if let (Some(pair), Some(ty), Some(sum), Some(id), Some(seq)) =
+            (f.3, kind, be16(d, 2), be16(d, 4), be16(d, 6))
         {
-            f.5.echo = Some(crate::stats::icmp::Echo::new(
-                pair,
-                kind == Some(8),
-                sum,
-                id,
-                seq,
-            ));
+            f.5.echo = Some(crate::stats::icmp::Echo::new(pair, ty, sum, id, seq));
         }
     }
     if v6 && !quoted && matches!(kind, Some(135 | 136)) && !f.thrown() {

@@ -2443,6 +2443,16 @@ code byte without updating the checksum still yields a match. The expected
 reply checksum is the request checksum adjusted for removing the type byte
 (RFC 792, Internet checksum).
 
+For `-z icmpv6,srt`, ICMPv6 types 128 and 129 use the same eight-byte
+boundary and matching rules. The type change adds 0x0100 to the message
+word, so the expected checksum decreases by 0x0100 with end-around
+borrow. The IPv6 pseudo-header is unchanged when swapping addresses.
+In `tools/oracle/icmp_srt.py` the IPv6 payload 23 1b gives a request
+checksum of 0x0100. Either 0x0000 or 0xffff in the reply matches.
+The IPv4 payload ff d4 gives a request checksum of 0xf7ff with the
+same two accepted replies. Neither zero encoding matches an unrelated
+request with the sample payload `abc`.
+
 Minimum and maximum frame numbers refer to replies, with the first winning
 ties. The maximum starts at zero even with a negative round trip. Durations
 of 1 and 3 ms yield a median of 2.000 and a sample deviation of 1.414.
