@@ -8,6 +8,7 @@ use std::process::ExitCode;
 
 pub(crate) struct Writer {
     out: BufWriter<Box<dyn Write>>,
+    le: bool,
     conversion: Option<(CaptureWriter, u32)>,
 }
 
@@ -26,6 +27,7 @@ pub(crate) fn open(opts: &Options, header: Option<(u32, u32, bool)>) -> io::Resu
     format.header(&mut out, link, snap, &opts.comments)?;
     Ok(Some(Writer {
         out,
+        le: true,
         conversion: Some((format, link)),
     }))
 }
@@ -35,6 +37,7 @@ pub(crate) fn copy(path: &str, header: &[u8]) -> io::Result<Writer> {
     out.write_all(header)?;
     Ok(Writer {
         out,
+        le: header.get(8..12) == Some(&0x1a2b_3c4d_u32.to_le_bytes()),
         conversion: None,
     })
 }
@@ -81,7 +84,10 @@ impl Writer {
         format.packet(&mut self.out, frame)
     }
 
-    pub(crate) fn flush(&mut self) -> io::Result<()> {
+    pub(crate) fn finish(&mut self, names: Option<crate::nrb::Names<'_>>) -> io::Result<()> {
+        if let Some(names) = names {
+            names.write(&mut self.out, self.le)?;
+        }
         self.out.flush()
     }
 }

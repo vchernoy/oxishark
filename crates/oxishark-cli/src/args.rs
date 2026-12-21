@@ -45,6 +45,7 @@ pub(crate) struct Options {
     pub(crate) time_format: Option<crate::hex::Time>,
     pub(crate) packet_separator: Option<String>,
     pub(crate) comments: Vec<String>,
+    pub(crate) write_names: bool,
     pub(crate) destination: Option<String>,
     pub(crate) capture_format: Option<String>,
     /// `-T` value, validated against tshark's list of formats.
@@ -98,6 +99,7 @@ impl Default for Options {
             time_format: None,
             packet_separator: None,
             comments: Vec::new(),
+            write_names: false,
             destination: None,
             capture_format: None,
             format: None,
@@ -403,6 +405,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         }
         't' => opts.time_format = Some(parse_time(arg)?),
         'S' => opts.packet_separator = Some(arg.to_owned()),
+        'W' if arg == "n" => opts.write_names = true,
         'F' => opts.capture_format = Some(arg.to_string()),
         'r' => opts.input = Some(arg.to_string()),
         'T' => {
@@ -942,6 +945,17 @@ fn check_layers(opts: &Options, layers: &[(char, &str)], compat: Compat) -> Resu
 }
 
 fn check_destination(o: &Options, fmt: Option<&str>) -> Result<(), CliError> {
+    if o.write_names
+        && (o.destination.is_none()
+            || !matches!(o.capture_format.as_deref(), None | Some("pcapng")))
+    {
+        return Err(unsupported("-W n requires pcapng output with -w"));
+    }
+    if o.write_names && o.display_filter.is_some() && !crate::nrb::selects_ip(o) {
+        return Err(unsupported(
+            "-W n with a filter requires an IPv4 field selection",
+        ));
+    }
     if o.print_packets && fmt != Some("fields") {
         return Err(unsupported("-P currently requires -T fields"));
     }
