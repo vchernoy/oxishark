@@ -65,8 +65,8 @@ fn protocols(out: &mut impl Write, version: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn print_preferences(out: &mut impl Write, prefs: &Prefs) -> io::Result<()> {
-    let defaults = crate::args::preferences(&Prefs::default());
+fn print_preferences(out: &mut impl Write, prefs: Prefs) -> io::Result<()> {
+    let defaults = crate::args::preferences(Prefs::default());
     for ((name, enabled), (_, default)) in crate::args::preferences(prefs).into_iter().zip(defaults)
     {
         let prefix = if enabled == default { "#" } else { "" };
@@ -97,10 +97,9 @@ fn preference_report(args: &[String], version: &str) -> Option<ExitCode> {
                 // Earlier releases print the report before reading trailing options.
                 break;
             }
-        } else if let Some(rest) = flag.strip_prefix("-o") {
-            overrides.push(if rest.is_empty() { it.next()? } else { rest });
         } else {
-            return None;
+            let rest = flag.strip_prefix("-o")?;
+            overrides.push(if rest.is_empty() { it.next()? } else { rest });
         }
     }
     let name = report?;
@@ -115,7 +114,7 @@ fn preference_report(args: &[String], version: &str) -> Option<ExitCode> {
         prefs = Prefs::default();
     }
     let mut out = io::stdout().lock();
-    Some(finish(print_preferences(&mut out, &prefs), &mut out))
+    Some(finish(print_preferences(&mut out, prefs), &mut out))
 }
 
 fn finish(result: io::Result<()>, out: &mut impl Write) -> ExitCode {
