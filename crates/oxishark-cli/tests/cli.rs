@@ -749,6 +749,25 @@ fn filtered_hex_time() {
 }
 
 #[test]
+fn udp_decode_as_data_keeps_transport_fields() {
+    let cap = include_bytes!("../../../corpus/synthetic/dns_basic.pcap");
+    let mut args = vec![
+        "-r-",
+        "-Tfields",
+        "-eudp.srcport",
+        "-edns.id",
+        "-dudp.port==53,data",
+    ];
+    let (code, out, err) = run(&args, cap);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(out, "53124\t\n53\t\n");
+    args.push("-Ydns");
+    assert_eq!(run(&args, cap).1, "");
+    args.push("-dudp.port==53,dns");
+    assert_eq!(run(&args, cap).1, "53124\t0x1234\n53\t0x1234\n");
+}
+
+#[test]
 fn udp_decode_as_priority() {
     let mut capture = include_bytes!("../../../corpus/loopback/dns_loopback.pcap").to_vec();
     capture
@@ -885,4 +904,31 @@ fn offline_hosts_only_change_selected_host_fields() {
             Some(0)
         );
     }
+}
+
+#[test]
+fn follow_udp_standalone() {
+    let data = include_bytes!("../../../corpus/synthetic/dns_basic.pcap");
+    let args = ["-nqr", "-", "-z", "follow,udp,raw,0"];
+    let (code, out, err) = run(&args, data);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Node 0: 10.0.0.5:53124\nNode 1: 10.0.0.1:53\n"));
+    assert!(out.contains("\n\t"));
+    let (_, out, _) = run(&args, &sample_pcap());
+    assert!(out.contains("Node 0: :0\nNode 1: :0\n==="));
+    for spec in [
+        "follow,udp,raw,-1",
+        "follow,udp,ascii,0,2",
+        "follow,udp,hex,0",
+    ] {
+        assert_ne!(run(&["-nqr", "-", "-z", spec], data).0, Some(0));
+    }
+    assert_ne!(
+        run(
+            &["-nqr", "-", "-z", "follow,udp,raw,0", "-z", "conv,udp"],
+            data
+        )
+        .0,
+        Some(0)
+    );
 }
