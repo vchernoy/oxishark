@@ -3,6 +3,8 @@
 // browser's private file storage when available) and answers row requests. Nothing leaves the page.
 import { csvLine } from "./csv.mjs";
 import { filterString } from "./literal.mjs";
+import { classify } from "./legend.mjs";
+import { setupLegend } from "./legend-ui.mjs";
 import workerSource from "./pkg/worker.txt";
 import small from "./examples/small.pcap";
 import varied from "./examples/varied.pcap";
@@ -61,20 +63,11 @@ colors.addEventListener("change", () => {
   try { localStorage.setItem("oxishark.colors", colors.checked ? "on" : "off"); } catch { /* session only */ }
 });
 
-// The protocol gutter is independent of field cells. Prefer the outer ICMP packet over quoted
-// headers and prefer application fields over their transport.
 let field;
 function labelRow(row, cells) {
-  const proto = cells[field["arp.opcode"]] ? "ARP"
-    : cells[field["icmp.type"]] || cells[field["icmpv6.type"]] ? "ICMP"
-    : cells[field["dns.id"]] ? "DNS"
-    : cells[field["http.request.method"]] || cells[field["http.response.code"]] ? "HTTP"
-    : cells[field["tcp.srcport"]] ? "TCP"
-    : cells[field["udp.srcport"]] ? "UDP" : "";
-  const warning = cells[field["tcp.analysis.flags"]] ||
-    Number(cells[field["frame.cap_len"]]) < Number(cells[field["frame.len"]]);
-  if (warning || proto) {
-    row.classList.add(warning ? "Warning" : proto);
+  const { proto, warning, color } = classify(cells, field);
+  if (color) {
+    row.classList.add(color);
     row.dataset.protocol = (warning ? "! " : "") + proto;
   }
 }
@@ -415,9 +408,12 @@ function onMessage({ data }) {
     setColumns(data.columns);
     types = new Map(data.fields.map(([name, type]) => [name, type]));
     completion.reset(data.fields, data.columns);
+    legend.setEnabled(true);
+    legend.setCounts(data.counts);
     $("filter").disabled = false;
     $("export").disabled = false;
     $("filter").value = "";
+    legend.refresh();
     showFilterError(null);
     $("progress").textContent = "";
     $("scanbar").hidden = true;
@@ -438,6 +434,14 @@ function onMessage({ data }) {
     else if (exporting?.id === data.id) advanceExport(JSON.parse(data.json));
   }
 }
+
+// The legend chips (legend.mjs, legend-ui.mjs) set the filter text like typing does.
+const legend = setupLegend($("legend"), $("filter"), (text) => {
+  $("filter").value = text;
+  $("filter").dispatchEvent(new Event("input"));
+  completion.close();
+});
+legend.setEnabled(false);
 
 function insertFilter(text, start = 0, end = $("filter").value.length) {
   const input = $("filter");
@@ -635,7 +639,10 @@ async function closeCapture(forget) {
   resetView();
   setColumns([]);
   completion.reset();
+  legend.setEnabled(false);
+  legend.setCounts(null);
   $("filter").value = "";
+  legend.refresh();
   $("filter").disabled = true;
   showFilterError(null);
   $("progress").textContent = "";

@@ -66,6 +66,16 @@ export async function checkMobile(browser, base) {
     await page.setInputFiles("#file", { name: "capture-" + "x".repeat(90) + ".pcap", mimeType: "application/octet-stream", buffer: readFileSync(file) });
     await checkRows(page, expected);
     assert.equal(await page.locator("#rows .ICMP").count(), 2);
+    // The legend chips are tap targets of at least 44x44 px that wrap instead of overflowing (#231).
+    const chips = await page.locator("#legend .chip").evaluateAll(bs => bs.map(b => { const r = b.getBoundingClientRect(); return [b.dataset.chip, r.width, r.height]; }));
+    assert.equal(chips.length, 7);
+    for (const [name, w, h] of chips) assert.ok(w >= 44 && h >= 44, `chip ${name} is ${w}x${h}`);
+    await fits(page, "legend");
+    await page.tap('#legend [data-chip="ICMP"]');
+    await page.waitForFunction(() => /done:/.test(document.getElementById("progress").textContent) && document.getElementById("range").textContent.endsWith(" of 2"));
+    assert.equal(await page.locator("#rows .ICMP").count(), 2);
+    await page.tap('#legend [data-chip="ICMP"]');
+    await page.waitForFunction(n => document.querySelectorAll("#rows .r").length === n, expected.length);
     await page.reload();
     await page.waitForSelector("#reopen-last");
     await fits(page, "stored capture");

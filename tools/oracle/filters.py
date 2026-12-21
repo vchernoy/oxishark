@@ -18,6 +18,7 @@ below with an issue number, left out of the count explicitly and printed in the 
 
 import concurrent.futures
 import glob
+import json
 import os
 import random
 import subprocess
@@ -407,6 +408,25 @@ FIXED = [
     "ip.ttl == 64 ^^ tcp",
     "tcp && udp",
 ]
+
+
+def legend_chip_filters() -> list[str]:
+    """Filters of the web page's row-color legend chips (web/legend.mjs, issue #231).
+
+    They compare two fields (`frame.cap_len < frame.len`) and combine `!`, `&&`, `||` and
+    parentheses, so tshark must select the same frames as oxishark.
+    """
+    script = (
+        'import("./web/legend.mjs").then((m) => '
+        "console.log(JSON.stringify(m.CHIPS.map((c) => c.filter))))"
+    )
+    out = subprocess.run(
+        ["node", "-e", script], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout
+    return json.loads(out)
+
+
+FIXED += legend_chip_filters()
 
 # Invalid expressions: tshark refuses (exit 4) and so do we (exit 4).
 BAD = [
