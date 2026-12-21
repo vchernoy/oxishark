@@ -932,6 +932,15 @@ even for a named interface. Checked with 4.0.17, 4.2.2, 4.2.6, 4.4.19 and
 4.6.10 using `tools/oracle/raw_json.py`, including opposite-endian sections,
 two timestamp resolutions and a filter skipping the first packet.
 
+On the same five releases, Enhanced Packet Block options in either byte
+order yield these additional fields with `-T jsonraw -j frame` (see
+`packet_options` in the same script). One or more comments produce a single
+empty `pkt_comment_raw` span with a filtered `pkt_comment` before the frame.
+The queue, flags (with a filtered subtree) and packet ID precede the
+encapsulation in that order, independent of option order. The drop count
+follows the captured length. Flags 1 and 2 add `frame.p2p_dir_raw` after
+`frame.ignored_raw`, while 0 and 3 do not.
+
 Ethernet snoop v2 uses the classic pcap frame layout for these DNS
 records. A pcapng Simple Packet Block keeps section and interface metadata
 but has no time fields. In UTC the index date is 1970-01-01. On 4.6.10
