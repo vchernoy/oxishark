@@ -453,7 +453,13 @@ impl Summary {
     /// The fields of `needs` that the frame has, as the dissector wrote them (a frame's own
     /// order is not kept: every covered name has at most one value, and reading a field does not
     /// depend on the order of different names).
-    pub(crate) fn fields(&self, needs: &[Need], info: FrameInfo, v6: &[[u8; 32]]) -> Fields {
+    pub(crate) fn fields(
+        &self,
+        needs: &[Need],
+        info: FrameInfo,
+        v6: &[[u8; 32]],
+        packet: impl Fn(&mut Fields),
+    ) -> Fields {
         let mut f = Fields::default();
         for need in needs {
             match *need {
@@ -469,6 +475,7 @@ impl Summary {
                         f.0.push((n, "1".to_owned()));
                     }
                 }
+                Need::Packet => packet(&mut f),
                 Need::Interface => info.interface.add_fields(&mut f),
                 Need::Len => f.0.push((FRAME_LEN, info.orig_len.to_string())),
                 Need::Cap => f.0.push((FRAME_CAP, info.cap_len.to_string())),
@@ -493,6 +500,7 @@ pub(crate) enum Need {
     Col(usize),
     Analysis(usize),
     Interface,
+    Packet,
     Len,
     Cap,
     Time,
@@ -503,6 +511,13 @@ pub(crate) enum Need {
 pub(crate) fn resolve(names: &[&'static str]) -> (Vec<Need>, Vec<&'static str>) {
     let (mut needs, mut known) = (Vec::new(), Vec::new());
     for name in names {
+        if oxishark_core::capture::RecordInfo::PACKET_COLUMNS.contains(name) {
+            if !needs.iter().any(|n| matches!(n, Need::Packet)) {
+                needs.push(Need::Packet);
+            }
+            known.push(*name);
+            continue;
+        }
         if oxishark_core::capture::PacketInterface::COLUMNS.contains(name) {
             if !needs.iter().any(|n| matches!(n, Need::Interface)) {
                 needs.push(Need::Interface);

@@ -45,22 +45,23 @@ pub fn filter_fields() -> String {
         push_json_str(&mut out, name);
         let _ = write!(out, r#","{kind}","{ops}"]"#);
     };
-    oxishark_filter::registry::completions(add);
+    oxishark_filter::registry::completions_with_options(add);
     out.push(']');
     out
 }
 
 #[test]
 fn completion_names_are_presence_tests() {
-    use oxishark_filter::{Filter, registry};
+    use oxishark_filter::registry;
     let json = filter_fields();
     for name in registry::PROTOCOLS
         .iter()
         .copied()
         .chain(registry::fields().iter().map(|f| f.name))
+        .chain(oxishark_core::capture::RecordInfo::PACKET_COLUMNS)
     {
         assert!(json.contains(&format!(r#"["{name}","#)));
-        assert!(Filter::parse(name).is_ok(), "{name}");
+        assert!(session::parse_filter(name).is_ok(), "{name}");
     }
 }
 

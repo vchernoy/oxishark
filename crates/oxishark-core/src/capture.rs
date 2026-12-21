@@ -815,6 +815,37 @@ impl ChunkParser {
         }
     }
 
+    fn packet_comments(&self) -> Option<PacketComments<'_>> {
+        let State::Pcapng { r, .. } = self.dec.state else {
+            return None;
+        };
+        let (head, data) = self.last.as_ref()?;
+        head.precision?; // Simple Packet Blocks have no options.
+        let start = data.end.checked_add(3)? & !3;
+        let tail = self.buf.get(start..self.pos.checked_sub(4)?)?;
+        // Both timed block formats have a 28-byte prefix. Only the
+        // obsolete Packet Block has a 16-bit drop count at offset 10.
+        let header = self.buf.get(data.start.checked_sub(28)?..data.start)?;
+        let header_drops = if r.u32(header, 0) == Some(2) {
+            r.u16(header, 10).filter(|&n| n != u16::MAX)
+        } else {
+            None
+        };
+        Some(PacketComments {
+            tail,
+            le: r.le,
+            header_drops,
+        })
+    }
+
+    /// Numeric pcapng metadata for the current packet, if present.
+    #[must_use]
+    pub fn packet_metadata(&self) -> PacketMetadata {
+        self.packet_comments()
+            .map(PacketComments::metadata)
+            .unwrap_or_default()
+    }
+
     /// Interface metadata of the last frame returned by the parser.
     #[must_use]
     pub fn packet_interface(&self) -> PacketInterface {
@@ -936,6 +967,96 @@ impl<'a> PacketComments<'a> {
     }
 }
 
+/// The numeric per-packet options that survive a browser session restore.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PacketMetadata {
+    /// Raw packet flags.
+    pub flags: Option<u32>,
+    /// Interface queue.
+    pub queue: Option<u32>,
+    /// Packet identifier.
+    pub id: Option<u64>,
+    /// Drop count, including the obsolete Packet Block header fallback.
+    pub drops: Option<u64>,
+}
+
+impl PacketComments<'_> {
+    fn metadata(self) -> PacketMetadata {
+        let r = Rd { le: self.le };
+        let mut flags = None;
+        let (mut queue, mut id, mut drops) = (None, None, None);
+        for (code, value) in self.entries() {
+            match (code, value.len()) {
+                (2, 4) if flags.is_none() => flags = r.u32(value, 0),
+                (6, 4) if queue.is_none() => queue = r.u32(value, 0),
+                (4 | 5, 8) => {
+                    let target = if code == 4 { &mut drops } else { &mut id };
+                    if let Ok(bytes) = value.try_into() {
+                        target.get_or_insert(if r.le {
+                            u64::from_le_bytes(bytes)
+                        } else {
+                            u64::from_be_bytes(bytes)
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        if drops.is_none() {
+            drops = self.header_drops.map(u64::from);
+        }
+        PacketMetadata {
+            flags,
+            queue,
+            id,
+            drops,
+        }
+    }
+}
+
+impl PacketMetadata {
+    /// Append available numeric values in the active compatibility profile.
+    pub fn add_fields(self, fields: &mut crate::Fields) {
+        let values = [self.queue.map(u64::from), self.id, self.drops];
+        let flags = self.flags;
+        let [
+            queue,
+            id,
+            drops,
+            raw,
+            direction,
+            reception,
+            fcs,
+            reserved,
+            errors @ ..,
+        ] = RecordInfo::PACKET_COLUMNS;
+        if let Some(bits) = flags {
+            fields.0.push((raw, format!("0x{bits:08x}")));
+            fields.0.push((direction, format!("0x{:08x}", bits & 3)));
+            fields.0.push((reception, ((bits >> 2) & 7).to_string()));
+            fields.0.push((fcs, ((bits >> 5) & 15).to_string()));
+            fields.0.push((reserved, ((bits >> 9) & 127).to_string()));
+            // Each error occupies one bit of the most significant octet.
+            let numeric = matches!(fields.compat(), crate::Compat::V40);
+            for (shift, name) in (24..32).zip(errors) {
+                let set = bits & (1 << shift) != 0;
+                let text = match (numeric, set) {
+                    (true, true) => "1",
+                    (true, false) => "0",
+                    (false, true) => "True",
+                    (false, false) => "False",
+                };
+                fields.0.push((name, text.to_owned()));
+            }
+        }
+        for (name, value) in [queue, id, drops].into_iter().zip(values) {
+            if let Some(value) = value {
+                fields.0.push((name, value.to_string()));
+            }
+        }
+    }
+}
+
 /// Capture metadata for one borrowed frame.
 #[derive(Clone, Copy, Debug)]
 pub struct RecordInfo<'a> {
@@ -983,67 +1104,7 @@ impl RecordInfo<'_> {
     /// Read only the first option of each kind. Unknown options do not
     /// hide later fields, even when raw JSON cannot describe the layout.
     pub fn add_packet_fields(self, fields: &mut crate::Fields) {
-        let r = Rd {
-            le: self.comments.le,
-        };
-        let mut flags = None;
-        let mut values = [None; 3];
-        let [queue, id, drops] = &mut values;
-        for (code, value) in self.comments.entries() {
-            match (code, value.len()) {
-                (2, 4) if flags.is_none() => flags = r.u32(value, 0),
-                (6, 4) if queue.is_none() => *queue = r.u32(value, 0).map(u64::from),
-                (4 | 5, 8) => {
-                    let target = if code == 4 { &mut *drops } else { &mut *id };
-                    if let Ok(bytes) = value.try_into() {
-                        target.get_or_insert(if r.le {
-                            u64::from_le_bytes(bytes)
-                        } else {
-                            u64::from_be_bytes(bytes)
-                        });
-                    }
-                }
-                _ => {}
-            }
-        }
-        if drops.is_none() {
-            *drops = self.comments.header_drops.map(u64::from);
-        }
-        let [
-            queue,
-            id,
-            drops,
-            raw,
-            direction,
-            reception,
-            fcs,
-            reserved,
-            errors @ ..,
-        ] = Self::PACKET_COLUMNS;
-        if let Some(bits) = flags {
-            fields.0.push((raw, format!("0x{bits:08x}")));
-            fields.0.push((direction, format!("0x{:08x}", bits & 3)));
-            fields.0.push((reception, ((bits >> 2) & 7).to_string()));
-            fields.0.push((fcs, ((bits >> 5) & 15).to_string()));
-            fields.0.push((reserved, ((bits >> 9) & 127).to_string()));
-            // Each error occupies one bit of the most significant octet.
-            let numeric = matches!(fields.compat(), crate::Compat::V40);
-            for (shift, name) in (24..32).zip(errors) {
-                let set = bits & (1 << shift) != 0;
-                let text = match (numeric, set) {
-                    (true, true) => "1",
-                    (true, false) => "0",
-                    (false, true) => "True",
-                    (false, false) => "False",
-                };
-                fields.0.push((name, text.to_owned()));
-            }
-        }
-        for (name, value) in [queue, id, drops].into_iter().zip(values) {
-            if let Some(value) = value {
-                fields.0.push((name, value.to_string()));
-            }
-        }
+        self.comments.metadata().add_fields(fields);
     }
 
     /// Add the requested per-record metadata to the first frame layer.
@@ -1415,29 +1476,6 @@ impl<R: Read> CaptureReader<R> {
         });
     }
 
-    fn packet_comments(&self) -> Option<PacketComments<'_>> {
-        let State::Pcapng { r, .. } = self.p.dec.state else {
-            return None;
-        };
-        let (head, data) = self.p.last.as_ref()?;
-        head.precision?; // Simple Packet Blocks have no options.
-        let start = data.end.checked_add(3)? & !3;
-        let tail = self.p.buf.get(start..self.p.pos.checked_sub(4)?)?;
-        // Both timed block formats have a 28-byte prefix. Only the
-        // obsolete Packet Block has a 16-bit drop count at offset 10.
-        let header = self.p.buf.get(data.start.checked_sub(28)?..data.start)?;
-        let header_drops = if r.u32(header, 0) == Some(2) {
-            r.u16(header, 10).filter(|&n| n != u16::MAX)
-        } else {
-            None
-        };
-        Some(PacketComments {
-            tail,
-            le: r.le,
-            header_drops,
-        })
-    }
-
     /// Read one frame and its capture metadata, borrowing the same buffer as [`Self::next_frame`].
     ///
     /// # Errors
@@ -1507,7 +1545,7 @@ impl<R: Read> CaptureReader<R> {
                         }),
                         interface_description,
                         precision,
-                        comments: self.packet_comments().unwrap_or_default(),
+                        comments: self.p.packet_comments().unwrap_or_default(),
                         options: match self.p.dec.state {
                             State::Pcapng { packet_options, .. } => packet_options,
                             _ => Some(PacketOptions::default()),

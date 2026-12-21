@@ -111,6 +111,7 @@ fn taps_fields(store: &Store, i: usize, fr: &Frame<'_>) -> Fields {
     // Annotations refer to positions in the original dissection.
     if let Some(meta) = store.metas.get(i) {
         meta.interface.add_fields(&mut f);
+        store.packets.add_fields(i, &mut f);
     }
     f
 }
@@ -362,7 +363,7 @@ impl Session {
         let compiled = if filter.is_empty() {
             None
         } else {
-            match Filter::parse(filter) {
+            match crate::session::parse_filter(filter) {
                 Ok(f) => Some(f),
                 Err(e) => return filter_failure(&e),
             }

@@ -1324,7 +1324,20 @@ pub fn completions(mut add: impl FnMut(&'static str, &'static str, &'static str)
     for protocol in PROTOCOLS {
         add(protocol, "protocol", "");
     }
-    for field in fields() {
+    complete_fields(fields(), add);
+}
+
+/// Also offer pcapng options in clients that provide them at evaluation time.
+pub fn completions_with_options(mut add: impl FnMut(&'static str, &'static str, &'static str)) {
+    completions(&mut add);
+    complete_fields(&PACKET_FIELDS, add);
+}
+
+fn complete_fields(
+    defs: &[FieldDef],
+    mut add: impl FnMut(&'static str, &'static str, &'static str),
+) {
+    for field in defs {
         let (kind, ops) = match field.ty {
             FieldType::Int8 => ("integer", "== != < <= > >= in"),
             FieldType::Uint(_) => ("integer", "== != < <= > >= in &"),

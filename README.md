@@ -119,7 +119,9 @@ columns in CLI display and statistics filters too. For example,
 `-Y 'frame.packet_flags_crc_error == 1'` tests the error bit. A bare
 field name tests presence, including recorded zero values. To count
 inbound UDP conversations, use `-q -z 'conv,udp,frame.packet_flags_direction == 1'`.
-The browser does not expose these options.
+The browser offers all 16 numeric packet fields in filter suggestions,
+packet details and custom columns. To see options in an older saved
+session, reopen the original pcapng file. Earlier spools lack these values.
 
 Use `-T fields -e frame.comment` or `-T json -e frame.comment`
 to read UTF-8 comments in pcapng Enhanced Packet Blocks and Packet

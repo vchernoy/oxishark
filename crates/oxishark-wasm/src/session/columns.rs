@@ -162,7 +162,9 @@ impl Session {
             if list.len() == MAX_COLUMNS {
                 return error(&format!("at most {MAX_COLUMNS} columns"), k);
             }
-            if name.is_empty() || !is_supported_field(name) {
+            if !is_supported_field(name)
+                && !oxishark_core::capture::RecordInfo::PACKET_COLUMNS.contains(&name)
+            {
                 return error(
                     &format!("\"{name}\" is not a field this build can show as a column"),
                     k,

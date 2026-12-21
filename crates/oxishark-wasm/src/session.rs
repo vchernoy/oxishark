@@ -23,9 +23,15 @@ use wasm_bindgen::prelude::wasm_bindgen;
 
 mod columns;
 mod legend;
+mod packet;
 pub(crate) mod rules;
 mod stats_run;
 mod time;
+use oxishark_core::capture::PacketMetadata;
+
+pub(crate) fn parse_filter(text: &str) -> Result<Filter, oxishark_filter::FilterError> {
+    Filter::parse_with_options(text, Compat::default())
+}
 
 /// Segment size of the frame arena; a larger frame gets a segment of its own.
 const SEGMENT: usize = if cfg!(test) { 200 } else { 1024 * 1024 };
@@ -90,7 +96,9 @@ impl Meta {
 /// original file ([`Session::restore`]).
 const SPOOL_HDR: usize = 24;
 /// The spooled stream format, kept in the manifest of a stored capture (`web/store.js`).
-const SPOOL_FORMAT: u32 = 3;
+const SPOOL_FORMAT: u32 = 4;
+// Format 4 stores numeric options after a tagged precision byte on timed packets.
+const WITH_OPTIONS: u8 = 0x10;
 const NO_TIME: u8 = 255;
 // Format 3 uses spare length bits for common precisions. A zero tag
 // means legacy storage, where only the manifest may know the digits.
@@ -134,6 +142,7 @@ fn le32(b: &[u8], at: usize) -> Option<u32> {
 /// The frames of a capture: metadata per frame, bytes in a few big segments.
 #[derive(Default)]
 struct Store {
+    packets: packet::Index,
     first_timed: Option<usize>,
     metas: Vec<Meta>,
     segs: Vec<Vec<u8>>,
@@ -166,9 +175,12 @@ impl Store {
         precision: Option<u8>,
         note: Option<Annotation>,
         summary: Summary,
+        packet: PacketMetadata,
     ) {
+        let block = self.packets.push(self.metas.len(), packet);
         if let Some(sp) = self.spool.as_mut() {
             let tag = match precision {
+                _ if !block.is_empty() => EXTRA_PRECISION,
                 Some(6) => MICRO,
                 Some(9) => NANO,
                 _ => EXTRA_PRECISION,
@@ -181,7 +193,10 @@ impl Store {
                 sp.pending
                     .extend_from_slice(&interface.interface_id.to_le_bytes());
             }
-            if tag == EXTRA_PRECISION {
+            if !block.is_empty() {
+                sp.pending.push(WITH_OPTIONS | precision.unwrap_or(6));
+                sp.pending.extend_from_slice(block);
+            } else if tag == EXTRA_PRECISION {
                 sp.pending.push(precision.unwrap_or(NO_TIME));
             }
             let off = sp.taken + sp.pending.len() as u64;
@@ -275,6 +290,7 @@ impl Store {
         // Annotations refer to positions in the original dissection.
         if let Some(meta) = self.metas.get(i) {
             meta.interface.add_fields(&mut f);
+            self.packets.add_fields(i, &mut f);
         }
         f
     }
@@ -449,6 +465,7 @@ impl Session {
         interface: PacketInterface,
         precision: Option<u8>,
         off: Option<u64>,
+        packet: PacketMetadata,
     ) {
         let mut fields = dissect_as(fr, Compat::default());
         let note = flows.annotate(fr, &fields);
@@ -465,11 +482,17 @@ impl Session {
         if store.counter.interface {
             interface.add_fields(&mut fields);
         }
+        if store.counter.packet {
+            packet.add_fields(&mut fields);
+        }
         store.counter.add(fr.number, &fields);
         let summary = Summary::build(&fields, info, &mut store.v6);
         match off {
-            Some(off) => store.add_stored(fr, off, interface, precision, note, summary),
-            None => store.add(fr, interface, precision, note, summary),
+            Some(off) => {
+                store.packets.push(store.metas.len(), packet);
+                store.add_stored(fr, off, interface, precision, note, summary);
+            }
+            None => store.add(fr, interface, precision, note, summary, packet),
         }
     }
 
@@ -509,6 +532,7 @@ impl Session {
                     SPOOL_HDR + 8,
                 )
             };
+            let mut packet = PacketMetadata::default();
             let (precision, header) = match len & EXTRA_PRECISION {
                 MICRO => (Some(6), header),
                 NANO => (Some(9), header),
@@ -516,10 +540,23 @@ impl Session {
                     let Some(&digits) = rest.get(header) else {
                         break Ok(());
                     };
-                    if digits > 9 && digits != NO_TIME {
+                    if (WITH_OPTIONS..=WITH_OPTIONS + 9).contains(&digits) {
+                        let Some(&mask) = rest.get(header + 1) else {
+                            break Ok(());
+                        };
+                        if !(1..=15).contains(&mask) {
+                            break Err("the stored capture has invalid packet options".to_owned());
+                        }
+                        let Some((meta, end)) = packet::read(rest, header + 1) else {
+                            break Ok(());
+                        };
+                        packet = meta;
+                        (Some(digits - WITH_OPTIONS), end)
+                    } else if digits <= 9 || digits == NO_TIME {
+                        (Some(digits), header + 1)
+                    } else {
                         break Err("the stored capture has invalid timestamp precision".to_owned());
                     }
-                    (Some(digits), header + 1)
                 }
                 _ => (None, header),
             };
@@ -546,6 +583,7 @@ impl Session {
                 interface,
                 precision,
                 Some(off),
+                packet,
             );
             at += header + len;
         };
@@ -604,6 +642,7 @@ impl Session {
                             p.packet_interface(),
                             Some(p.precision().map_or(NO_TIME, |n| n.min(9) as u8)),
                             None,
+                            p.packet_metadata(),
                         );
                     }
                 }
@@ -664,7 +703,8 @@ impl Session {
         let all = COLUMNS
             .iter()
             .copied()
-            .chain(oxishark_core::table::ENDPOINTS.iter().map(|e| e.0));
+            .chain(oxishark_core::table::ENDPOINTS.iter().map(|e| e.0))
+            .chain(oxishark_core::capture::RecordInfo::PACKET_COLUMNS);
         for (i, c) in all.enumerate() {
             if i > 0 {
                 out.push(',');
@@ -693,7 +733,7 @@ impl Session {
             self.probe = FieldPlan::default();
             return "{\"ok\":true}".to_owned();
         }
-        match Filter::parse(text) {
+        match crate::session::parse_filter(text) {
             Ok(f) => {
                 (self.needed, self.known) = resolve(&f.field_names());
                 self.probe = plan_of(&f);
@@ -753,7 +793,9 @@ impl Session {
     ) -> Option<bool> {
         let (m, s) = (self.store.metas.get(i)?, self.store.summaries.get(i)?);
         let fields = if s.valid() {
-            s.fields(needed, m.info(), &self.store.v6)
+            s.fields(needed, m.info(), &self.store.v6, |fields| {
+                self.store.packets.add_fields(i, fields);
+            })
         } else {
             Fields::default()
         };
@@ -1194,7 +1236,11 @@ impl Session {
         };
         let fields = self.store.fields(i, &frame);
         let mut out = String::from("[");
-        for &name in COLUMNS {
+        for name in COLUMNS
+            .iter()
+            .copied()
+            .chain(oxishark_core::capture::RecordInfo::PACKET_COLUMNS)
+        {
             let values = oxishark_core::table::field_values(&frame, &fields, name);
             if values.is_empty() {
                 continue;
@@ -1646,6 +1692,34 @@ mod tests {
     }
 
     #[test]
+    fn packet_option_restore_checks_bounds_and_keeps_the_index_sparse() {
+        let mut header = vec![0u8; 24];
+        header[23] = 0x60;
+        header.push(WITH_OPTIONS | 6);
+        for mask in [0, 16, 255] {
+            let mut bad = header.clone();
+            bad.push(mask);
+            assert!(Session::spooled().restore(&bad).is_err());
+        }
+        header.push(4);
+        header.extend(u64::MAX.to_le_bytes());
+        for n in 1..header.len() {
+            let mut partial = Session::spooled();
+            partial.restore(&header[..n]).unwrap();
+            assert!(partial.finish_restore(None).is_err());
+        }
+        // A format 3 record has no packet options and takes no index space.
+        let mut session = Session::spooled();
+        session.restore(&header).unwrap();
+        session.restore(&header[..24]).unwrap();
+        session.restore(&[6]).unwrap();
+        session.finish_restore(None).unwrap();
+        session.set_filter("frame.packet_id > 4294967295");
+        assert_eq!(session.summary_verdict(0), Some(true));
+        assert_eq!(session.summary_verdict(1), Some(false));
+    }
+
+    #[test]
     fn restore_legacy_record_and_extended_header_in_single_bytes() {
         // A format 1 record (seconds, nanos, wire length, link type, length).
         let mut stream = vec![0u8; 24];
@@ -1970,7 +2044,7 @@ mod tests {
                 if !s.apply_filter(e).contains("\"ok\":true") {
                     continue;
                 }
-                let filter = Filter::parse(e).unwrap();
+                let filter = crate::session::parse_filter(e).unwrap();
                 let mut want = Vec::new();
                 for (i, f) in dissected.iter().enumerate() {
                     let reference = filter.matches_reference(i as u64 + 1, f);

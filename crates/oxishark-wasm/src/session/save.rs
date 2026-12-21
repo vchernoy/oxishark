@@ -59,7 +59,7 @@ impl Session {
         let (filter, probe, needed, known) = if filter.trim().is_empty() {
             (None, FieldPlan::default(), Vec::new(), Vec::new())
         } else {
-            let f = Filter::parse(filter).map_err(|e| e.message)?;
+            let f = crate::session::parse_filter(filter).map_err(|e| e.message)?;
             let (needed, known) = resolve(&f.field_names());
             let probe = plan_of(&f);
             (Some(f), probe, needed, known)
