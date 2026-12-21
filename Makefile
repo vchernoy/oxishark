@@ -56,6 +56,7 @@ oracle:
 	python3 tools/oracle/reports.py
 	python3 tools/oracle/pipe_stop.py
 	python3 tools/oracle/preferences.py
+	python3 tools/oracle/log_level.py
 	python3 -m unittest discover -s tools/oracle -p 'test_metrics.py'
 	python3 -m unittest discover -s tools/oracle -p 'test_reports.py'
 	python3 -m unittest discover -s tools/oracle -p 'test_heldout.py'

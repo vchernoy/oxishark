@@ -456,6 +456,8 @@ fn shell_completion() {
 #[cfg(unix)]
 const BASH_PROBE: &str = r#"
             source <(oxishark --completions bash)
+            COMP_WORDS=(oxishark --log-level deb); COMP_CWORD=2
+            _oxishark && [[ ${COMPREPLY[*]} == debug ]] || exit 1
             COMP_WORDS=(oxishark -d udp.port == 60000 : 5,n); COMP_CWORD=6
             _oxishark && [[ ${COMPREPLY[*]} == 5,ntp ]] || exit 1
             COMP_WORDS=(oxishark -d udp.port == 53,dn); COMP_CWORD=4
@@ -529,6 +531,8 @@ fn load_completion_scripts() {
             compadd() { print -rl -- "$@"; }
             words=(oxishark --enable-protocol ss); CURRENT=3
             _oxishark | grep -qx ssdp || exit 1
+            words=(oxishark --log-level deb); CURRENT=3
+            _oxishark | grep -qx debug || exit 1
             words=(oxishark -G he); CURRENT=3
             _oxishark | grep -qx help || exit 1
             words=(oxishark -z conv); CURRENT=3
@@ -559,6 +563,7 @@ fn load_completion_scripts() {
             oxishark --completions fish | source
             complete -C 'oxishark summary Cargo.tom' | grep -q '^Cargo.toml'; or exit 1
             complete -C 'oxishark --disable-protocol ss' | grep -qx ssdp; or exit 1
+            complete -C 'oxishark --log-level deb' | grep -qx debug; or exit 1
             complete -C 'oxishark summ' | grep -q '^summary'; or exit 1
             complete -C 'oxishark -z io,p' | grep -qx io,phs; or exit 1
             complete -C 'oxishark -z follow,udp,y' | grep -qx follow,udp,yaml,0; or exit 1
