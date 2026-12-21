@@ -198,10 +198,12 @@ version 2 with microsecond timestamps and zero cumulative drops. The CLI refuses
 not mix capture bytes with text or statistics. Discard partial files on
 error. Packet bytes include the original payload, even when filtered.
 
-For pcapng input with Ethernet interfaces, explicitly choose `-F pcap` or
-`-F nsecpcap`. Conversion flattens interfaces and sections, drops comments
+For pcapng input, explicitly choose `-F pcap` or `-F nsecpcap`. The initial
+interfaces must share one link type. Ethernet (1), raw IP (101, 228, 229)
+and Linux cooked capture (113, 276) are supported.
+Conversion flattens interfaces and sections, drops comments
 and other options, and uses timestamp zero for untimed Simple Packet Blocks.
-A later selected non-Ethernet frame stops conversion with an error. Discard
+A later selected frame with a different link type stops conversion with an error. Discard
 any partial output. Writing pcapng input back to pcapng is not supported.
 
 For offline input, `--temp-dir DIR` or `--temp-dir=DIR` checks that the

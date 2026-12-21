@@ -62,6 +62,44 @@ def snoop_round_trip(env):
         compare(records, fmt)
 
 
+def pcapng_links(env):
+    for name in ("rawip_101", "rawip_228", "rawip_229", "sll", "sll2"):
+        original = (ROOT / f"corpus/synthetic/{name}.pcap").read_bytes()
+        data = subprocess.check_output(
+            [CLI, "-r", "-", "-F", "pcapng", "-w", "-"], input=original, env=env
+        )
+        for fmt in ("pcap", "nsecpcap"):
+            for extra in ([], ["-Y", "frame.number == 2"]):
+                args = ["-n", "-r", "-", "-F", fmt, "-w", "-", *extra]
+                expected = subprocess.check_output(["tshark", *args], input=data)
+                actual = subprocess.check_output([CLI, *args], input=data, env=env)
+                if actual != expected or actual[20:24] != original[20:24] or len(actual) <= 24:
+                    raise SystemExit(f"pcapng {name} to {fmt} differs for {extra}")
+    # An unsupported first interface must not produce a header.
+    unknown = bytearray(pcapng(">")[:60])
+    struct.pack_into(">H", unknown, 36, 0xFFFF)
+    refused = subprocess.run(
+        [CLI, "-r", "-", "-F", "pcap", "-w", "-"],
+        input=unknown,
+        env=env,
+        capture_output=True,
+        check=False,
+    )
+    if not refused.returncode or refused.stdout or b"unsupported pcapng link" not in refused.stderr:
+        raise SystemExit("expected refusal for an unsupported link type")
+    # Append a section with a different link type to the last cooked capture.
+    changed = data + pcapng("<")
+    result = subprocess.run(
+        [CLI, "-r", "-", "-F", "pcap", "-w", "-"],
+        input=changed,
+        env=env,
+        capture_output=True,
+        check=False,
+    )
+    if not result.returncode or b"link type changed" not in result.stderr:
+        raise SystemExit("expected rejection of later Ethernet section")
+
+
 def from_pcapng(env):
     section = pcapng("<", sequence=[6, 2, 3]) + pcapng(">", named=True)
     empty = pcapng(">")[:60]  # Section and one interface.
@@ -97,6 +135,7 @@ def check():
     env = tshark_table.our_env()
     snoop_round_trip(env)
     from_pcapng(env)
+    pcapng_links(env)
     # Ethernet with a declared four-byte FCS. Compare all record bytes as
     # well as the generated link type and interface options.
     sample = (ROOT / "corpus/loopback/dns_loopback.pcap").read_bytes()

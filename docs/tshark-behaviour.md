@@ -1313,6 +1313,15 @@ Ethernet and a raw IP interface declared before the first packet, conversion
 fails before any bytes are emitted, even with `-Y "frame.number == 1"`.
 See `from_pcapng` in `tools/oracle/save.py`.
 
+### Raw IP and Linux cooked pcapng input
+
+On the same releases, convert the synthetic `rawip_101`, `rawip_228`,
+`rawip_229`, `sll` and `sll2` pcaps to pcapng with OxiShark, then run
+`tshark -n -r - -F pcap -w -` with and without `-Y "frame.number == 2"`.
+The output keeps link types 101, 228, 229, 113 and 276 respectively,
+with the same 262144-byte snapshot limit. This also holds for
+`-F nsecpcap`. See `pcapng_links` in the same script.
+
 ## Ethernet snoop output (#47)
 
 With `-F snoop -w -`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
