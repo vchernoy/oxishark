@@ -30,15 +30,13 @@ impl Index {
         self.data.get(at..).unwrap_or_default()
     }
 
-    pub(super) fn add_fields(&self, index: usize, fields: &mut oxishark_core::Fields) {
-        let Ok(slot) = self.offsets.binary_search_by_key(&index, |&(i, _)| i) else {
-            return;
-        };
-        if let Some(&(_, at)) = self.offsets.get(slot) {
-            if let Some((m, _)) = read(&self.data, at) {
-                m.add_fields(fields);
-            }
-        }
+    pub(super) fn get(&self, index: usize) -> Option<PacketMetadata> {
+        let slot = self
+            .offsets
+            .binary_search_by_key(&index, |&(i, _)| i)
+            .ok()?;
+        let &(_, at) = self.offsets.get(slot)?;
+        read(&self.data, at).map(|(packet, _)| packet)
     }
 }
 

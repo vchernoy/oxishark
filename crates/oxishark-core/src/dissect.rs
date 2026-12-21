@@ -233,6 +233,27 @@ impl FieldPlan {
         udp_ports: Option<UdpPorts>,
         info: Option<&crate::capture::RecordInfo<'_>>,
     ) {
+        self.extract_with_flags(
+            frame,
+            compat,
+            fields,
+            collect_stats,
+            udp_ports,
+            info.map_or(0, crate::capture::RecordInfo::packet_flags),
+        );
+    }
+
+    /// Dissect with a decoded pcapng packet flags word (zero when absent).
+    /// This also works after the original packet block has been discarded.
+    pub fn extract_with_flags(
+        self,
+        frame: &Frame<'_>,
+        compat: Compat,
+        fields: &mut Fields,
+        collect_stats: bool,
+        udp_ports: Option<UdpPorts>,
+        flags: u32,
+    ) {
         prepare(fields, compat, collect_stats);
         fields.10 = udp_ports.map(|ports| UdpBinding {
             ports,
@@ -241,7 +262,7 @@ impl FieldPlan {
         if !collect_stats {
             fields.8 = self;
         }
-        fill(frame, fields, info);
+        fill(frame, fields, ((flags >> 5) & 15) as usize);
     }
 }
 
@@ -884,7 +905,7 @@ pub fn dissect(frame: &Frame<'_>) -> Fields {
 #[must_use]
 pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
     let mut f = Fields::scratch(compat);
-    fill(frame, &mut f, None);
+    fill(frame, &mut f, 0);
     f
 }
 
@@ -916,7 +937,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     *fields = next;
 }
 
-fn fill(frame: &Frame<'_>, f: &mut Fields, info: Option<&crate::capture::RecordInfo<'_>>) {
+fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize) {
     f.set("frame.len", frame.orig_len);
     f.set("frame.cap_len", frame.data.len());
     f.set_text("frame.time_epoch", || {
@@ -930,12 +951,7 @@ fn fill(frame: &Frame<'_>, f: &mut Fields, info: Option<&crate::capture::RecordI
     let rem = frame.orig_len as usize;
     match frame.linktype {
         0 | 108 => loopback(frame.data, rem, frame.linktype == 108, f),
-        1 => ethernet(
-            frame.data,
-            rem,
-            info.map_or(0, crate::capture::RecordInfo::packet_fcs),
-            f,
-        ),
+        1 => ethernet(frame.data, rem, fcs, f),
         127 => radiotap(frame.data, rem, f),
         9 => ppp(frame.data, rem, f),
         113 | 276 => cooked(frame.data, rem, frame.linktype == 276, f),

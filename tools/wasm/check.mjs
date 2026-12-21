@@ -65,6 +65,13 @@ checkTimePrecision();
 function checkPacketMetadata() {
   const fixture = spawnSync("python3", ["-c", `
 import record_fields as r, sys
+from packet_fcs import sample
+for order in ("<", ">"):
+    for kind in (6, 2):
+        for n in range(16):
+            sys.stdout.buffer.write(sample(order, kind, n))
+        for cut in range(1, 8):
+            sys.stdout.buffer.write(sample(order, kind, 4, cut=cut))
 for cases in (r.flag_columns(), r.packet_columns()):
     for data, opts in cases:
         if opts[:2] == ["-T", "fields"]:
@@ -75,8 +82,10 @@ for cases in (r.flag_columns(), r.packet_columns()):
   const names = JSON.parse(filter_fields()).map(([name]) => name).filter(name =>
     name.startsWith("frame.packet_") || ["frame.interface_queue", "frame.drop_count"].includes(name));
   assert.equal(new Set(names).size, 16);
+  names.push("frame.len", "frame.cap_len", "ip.len", "udp.length", "dns.id", "dns.qry.name");
   const queries = ["frame.packet_flags_direction == 1", "frame.packet_flags_crc_error == 0",
-    "frame.interface_queue == 0", "frame.packet_id > 4294967295", "not frame.drop_count"];
+    "frame.interface_queue == 0", "frame.packet_id > 4294967295", "not frame.drop_count",
+    "dns.qry.name", "frame.packet_flags_fcs_length == 4 && not dns.qry.name"];
   function fields(columns, expr) {
     const args = ["-nr-", "-Tfields", ...columns.map(n => "-e" + n)];
     if (expr) args.push("-Y", expr);
@@ -85,6 +94,14 @@ for cases in (r.flag_columns(), r.packet_columns()):
     return result.stdout.split("\n").slice(0, -1).map(line => line.split("\t"));
   }
   const expected = fields(names);
+  const whole = JSON.parse(parse_capture(bytes));
+  const table = spawnSync(cli, ["table", "-"], { input: bytes, encoding: "utf8", maxBuffer: 16 << 20 });
+  assert.equal(table.status, 0, table.stderr);
+  assert.deepEqual(table.stdout.split("\n").slice(0, -1).map(line => line.split("\t")),
+    [whole.columns, ...whole.rows]);
+  const payload = names.slice(16);
+  assert.deepEqual(whole.rows.map(row => payload.map(name => row[whole.columns.indexOf(name)])),
+    expected.map(row => row.slice(16)));
   const hits = queries.map(q => fields(["frame.number"], q).map(([n]) => Number(n) - 1));
   const memory = Session.streaming(), spooled = Session.spooled(), reopened = Session.spooled();
   for (const s of [memory, spooled, reopened]) assert(s.set_count_filters(queries.join("\n")));
@@ -103,6 +120,15 @@ for cases in (r.flag_columns(), r.packet_columns()):
     assert(JSON.parse(s.set_columns(names.join("\n"))).ok);
     const rows = JSON.parse(s === memory ? s.rows(ids) : s.rows_bytes(ids, blob));
     assert.deepEqual(rows.map(row => row.slice(0, names.length)), expected);
+    const query = "dns.qry.name";
+    const count = hits[queries.indexOf(query)].length;
+    assert(count > 0 && count < ids.length);
+    assert(JSON.parse(s.stats_begin("io,phs", query)).ok);
+    while (s.stats_progress()[2] === 0) {
+      assert((s === memory ? s.stats_step(100) : s.stats_step_bytes(data, 0)) > 0);
+    }
+    const tree = JSON.parse(s.stats_result());
+    assert.equal(tree.rows.find(row => row[1] === "dns")[2], count);
     for (const [i, q] of queries.entries()) {
       assert(JSON.parse(s.set_filter(q)).ok);
       for (const on of [true, false]) {
@@ -112,7 +138,7 @@ for cases in (r.flag_columns(), r.packet_columns()):
     }
     s.free();
   }
-  console.log("pcapng packet options: 16 columns, indexed and full scans, spool and restore");
+  console.log("pcapng packet options: 16 metadata columns and FCS bounds, indexed and full scans, spool and restore");
 }
 checkPacketMetadata();
 

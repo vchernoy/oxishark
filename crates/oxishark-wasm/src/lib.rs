@@ -18,7 +18,7 @@ mod zstd;
 use oxishark_core::Frame;
 use oxishark_core::dissect::{Compat, Fields};
 use oxishark_core::table::COLUMNS;
-use oxishark_core::{Flows, Limits, Prefs, read_capture};
+use oxishark_core::{CaptureReader, Flows, Limits, Prefs};
 use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
 
@@ -115,15 +115,22 @@ pub(crate) fn push_json_row(out: &mut String, cells: &[String]) {
 /// `{"ok":false,"error":".."}`. Every cell is a string; an absent field is `""`.
 #[must_use]
 pub fn capture_to_json(bytes: &[u8]) -> String {
-    let cap = match read_capture(bytes) {
-        Ok(cap) => cap,
+    match table_json(bytes) {
+        Ok(out) => out,
         Err(e) => {
             let mut out = String::from("{\"ok\":false,\"error\":");
-            push_json_str(&mut out, &e.0);
+            push_json_str(&mut out, &e.to_string());
             out.push('}');
-            return out;
+            out
         }
-    };
+    }
+}
+
+fn table_json(bytes: &[u8]) -> Result<String, oxishark_core::OpenError> {
+    let mut reader = CaptureReader::new(bytes)?;
+    if reader.is_empty() {
+        return Ok(String::from(r#"{"ok":false,"error":"file too short"}"#));
+    }
     let mut out = String::from("{\"ok\":true,\"columns\":[");
     for (i, c) in COLUMNS.iter().enumerate() {
         if i > 0 {
@@ -133,23 +140,22 @@ pub fn capture_to_json(bytes: &[u8]) -> String {
     }
     out.push_str("],\"rows\":[");
     let mut flows = Flows::new(Prefs::default(), Limits::default());
-    for (n, fr) in cap.frames.iter().enumerate() {
-        if n > 0 {
+    let mut first = true;
+    while let Some((fr, info)) = reader.next_record()? {
+        if !first {
             out.push(',');
         }
-        let mut fields = flows.dissect(fr, Compat::default());
-        if let Some(interface) = cap.interfaces.get(n) {
-            interface.add_fields(&mut fields);
-        }
-        push_json_row(&mut out, &row_cells(fr, &fields));
+        first = false;
+        let fields = oxishark_core::table::record_fields(&fr, &info, &mut flows, Compat::default());
+        push_json_row(&mut out, &row_cells(&fr, &fields));
     }
     out.push_str("],\"warning\":");
-    match &cap.warning {
+    match reader.warning() {
         Some(w) => push_json_str(&mut out, w),
         None => out.push_str("null"),
     }
     out.push('}');
-    out
+    Ok(out)
 }
 
 /// JavaScript entry point: `parse_capture(Uint8Array) -> string` (JSON, see [`capture_to_json`]).

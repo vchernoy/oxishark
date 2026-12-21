@@ -293,6 +293,31 @@ pub fn field_layer_iter<'a>(
         .chain(generated)
 }
 
+/// Dissect a capture record for a table, including its Ethernet payload
+/// boundary and interface, before discarding the original packet block.
+#[must_use]
+pub fn record_fields(
+    fr: &Frame<'_>,
+    info: &crate::capture::RecordInfo<'_>,
+    flows: &mut Flows,
+    compat: Compat,
+) -> Fields {
+    let mut fields = Fields::default();
+    crate::dissect::FieldPlan::default().extract_record(
+        fr,
+        compat,
+        &mut fields,
+        false,
+        None,
+        Some(info),
+    );
+    if let Some(note) = flows.annotate(fr, &fields) {
+        note.apply(&mut fields);
+    }
+    info.interface.add_fields(&mut fields);
+    fields
+}
+
 /// Writes the TSV header row ([`COLUMNS`]).
 ///
 /// # Errors
