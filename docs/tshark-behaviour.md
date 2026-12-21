@@ -2352,6 +2352,16 @@ after `-d udp.port==5355,dns` gives ordinary DNS flags even though the
 port alone would suggest LLMNR. The seven field definitions and their
 value rows from `-G fields` and `-G values` agree across the five binaries.
 
+### ARP capture cuts in raw JSON
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-T jsonraw -j frame`
+shows `_ws.short_raw` for every incomplete prefix of an unpadded
+28-byte Ethernet/IPv4 ARP message. With zero or one payload byte
+there is no ARP layer. From two bytes onward, `arp_raw` covers just
+the captured prefix and its offset follows any tags. At 28 bytes the
+short marker disappears. See `arp_cuts` in `tools/oracle/raw_json.py`
+for request and reply opcodes with zero, one and two tags.
+
 ### Raw echo spans (#77)
 
 With `-T jsonraw -j frame` on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10,

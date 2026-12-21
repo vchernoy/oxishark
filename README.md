@@ -232,8 +232,9 @@ tag (0x88a8) and/or stacked VLAN tags (0x8100 or 0x9100), with no padding, IP
 options, extension headers or fragments. It handles Ethernet/IPv4 ARP,
 DNS and NTP over UDP, empty UDP datagrams, UDP payloads classified as
 `data`, ICMP echo and header-only TCP. Use complete frames except for
-IPv4 and IPv6 echo, UDP headers and unclaimed UDP data, where the
-capture can end after the IP header. A cut UDP datagram must have at
+ARP, IPv4 and IPv6 echo, UDP headers and unclaimed UDP data. An ARP
+capture can end anywhere after the EtherType if the original ARP
+payload was 28 bytes. For echo and UDP, capture the full IP header. A cut UDP datagram must have at
 least eight bytes on the wire and its length, when visible, must
 match the IP payload. On 4.4 and 4.6 profiles, cut UDP payloads
 starting with 0x20 through 0x3f are unsupported because of possible DTLS. A truncated header shows `_ws.short_raw` if the missing bytes

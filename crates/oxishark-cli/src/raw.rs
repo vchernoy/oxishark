@@ -352,13 +352,21 @@ pub(crate) fn layers(
     };
     let length = |name| f.get(name)?.parse::<usize>().ok();
     let (protocol, size) = match kind {
-        0x0806
-            if missing == 0
-                && payload.len() == 28
-                && payload.get(4..6)? == [6, 4]
-                && f.get("arp.opcode").is_some() =>
-        {
-            return layer("arp", 28);
+        0x0806 if wire.checked_sub(ip_start)? == 28 => {
+            if payload.get(4).is_some_and(|n| *n != 6)
+                || payload.get(5).is_some_and(|n| *n != 4)
+                || (missing == 0 && f.get("arp.opcode").is_none())
+            {
+                return None;
+            }
+            if payload.len() >= 2 {
+                layer("arp", payload.len())?;
+            }
+            if missing != 0 {
+                out.push(b',');
+                short_marker(out, legacy);
+            }
+            return Some(());
         }
         0x0800
             if length("ip.len")? == wire.checked_sub(ip_start)?
