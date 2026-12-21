@@ -1040,6 +1040,30 @@ fn offline_hosts_only_change_selected_host_fields() {
 }
 
 #[test]
+fn follow_udp_endpoints() {
+    let data = include_bytes!("../../../corpus/synthetic/dns_basic.pcap");
+    let args = [
+        "-nqr",
+        "-",
+        "-z",
+        "follow,udp,hex,10.0.0.1:53,10.0.0.5:53124,2",
+    ];
+    let (code, out, err) = run(&args, data);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Filter: ((ip.src eq 10.0.0.1 and udp.srcport eq 53)"));
+    assert!(out.contains("Node 0: 10.0.0.5:53124\nNode 1: 10.0.0.1:53\n\t00000000"));
+    for spec in [
+        "follow,udp,raw,10.0.0.1:53,[::1]:53",
+        "follow,udp,raw,10.0.0.1:0,10.0.0.5:53124",
+        "follow,udp,raw,10.0.0.1:65536,10.0.0.5:53124",
+    ] {
+        let (code, out, _) = run(&["-nqr", "-", "-z", spec], data);
+        assert_eq!(code, Some(1));
+        assert_eq!(out, "");
+    }
+}
+
+#[test]
 fn follow_udp_standalone() {
     let data = include_bytes!("../../../corpus/synthetic/dns_basic.pcap");
     let args = ["-nqr", "-", "-z", "follow,udp,raw,0"];

@@ -1,5 +1,6 @@
 """Byte comparisons for standalone numeric UDP streams (#46)."""
 
+import itertools
 import os
 import struct
 import subprocess
@@ -40,6 +41,25 @@ def cases():
     yield HEADER + b"".join(packet(bytes(n)) for n in (56, 57, 58, 114, 115)), 0
     yield (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes(), 0
     yield (ROOT / "web/examples/varied.pcap").read_bytes(), 0
+
+
+def pairs():
+    for v6 in (False, True):
+        data = (
+            HEADER
+            + packet(b"", v6=v6)
+            + packet(b"other", 3, 4, v6=v6)
+            + packet(b"reply", 2, 1, v6=v6)
+            + packet(b"query", v6=v6)
+            + packet(b"last", 2, 1, v6=v6)
+        )
+        a, b, c = (
+            ("[::1]:60001", "[::2]:60002", "[::4]:60004")
+            if v6
+            else ("10.0.0.1:60001", "10.0.0.2:60002", "10.0.0.4:60004")
+        )
+        for spec in (f"{a},{b}", f"{b},{a}", f"{a},{c}", f"{a},{b},2", f"{b},{a},2-3"):
+            yield data, spec
 
 
 def ranges(env):
@@ -87,7 +107,7 @@ def ranges(env):
 def main():
     env = tshark_table.our_env()
     count = ranges(env)
-    for data, number in cases():
+    for data, number in itertools.chain(cases(), pairs()):
         for mode in ("ascii", "raw", "hex", "yaml"):
             args = [
                 "-n",

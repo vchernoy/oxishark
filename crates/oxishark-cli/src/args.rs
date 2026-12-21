@@ -500,16 +500,30 @@ fn follow_udp(opts: &mut Options, rest: &str) -> Result<(), CliError> {
     if opts.follow.is_some() {
         return Err(unsupported("only one UDP follow stream is supported"));
     }
-    let mut parts = rest.splitn(3, ',');
+    let mut parts = rest.split(',');
     let mode = parts.next().unwrap_or_default();
     let stream = parts.next().unwrap_or_default();
-    let mut spec = crate::follow::Spec::parse(mode, stream).ok_or_else(|| {
-        unsupported("expected follow,udp,raw|ascii|hex|yaml,<stream number>[,<chunk range>]")
-    })?;
+    let usage = || {
+        unsupported(
+            "expected follow,udp,raw|ascii|hex|yaml,<number or endpoint pair>[,<chunk range>]",
+        )
+    };
+    let target = if stream.contains(':') {
+        crate::follow::Target::pair(stream, parts.next().ok_or_else(usage)?).map_err(bad)?
+    } else {
+        if !stream.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(usage());
+        }
+        crate::follow::Target::Number(stream.parse().map_err(|_| usage())?)
+    };
+    let mut spec = crate::follow::Spec::parse(mode, target).ok_or_else(usage)?;
     if let Some(text) = parts.next() {
         spec = spec
             .with_chunks(text)
             .ok_or_else(|| bad("follow - Invalid range value."))?;
+    }
+    if parts.next().is_some() {
+        return Err(bad("follow - Invalid range value."));
     }
     opts.follow = Some(spec);
     Ok(())
