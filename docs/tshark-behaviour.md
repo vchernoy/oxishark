@@ -2519,6 +2519,18 @@ the captured prefix and its offset follows any tags. At 28 bytes the
 short marker disappears. See `arp_cuts` in `tools/oracle/raw_json.py`
 for request and reply opcodes with zero, one and two tags.
 
+### Raw AH and ESP spans (#77)
+
+With `-T jsonraw -j frame`, an eight-byte ESP header has an
+`esp_raw` span even when zero bytes were captured. Its filtered
+layer first appears at four bytes. A terminal AH (next header 59)
+on IPv4 gets a separate span starting at two captured bytes.
+On IPv6 the AH extends `ipv6_raw`. In 4.0.17, 4.2.2 and 4.2.6
+only a complete AH extends it. In 4.4.19 and 4.6.10, once two
+bytes are available the span includes all captured AH bytes.
+See `ipsec_cuts` in `tools/oracle/raw_json.py` for 12-byte and
+24-byte AH examples and every capture boundary.
+
 ### Raw DCCP spans (#77)
 
 For a DCCP Data packet with no options or payload, `-T jsonraw -j frame`
