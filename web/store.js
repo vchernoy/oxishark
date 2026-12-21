@@ -2,7 +2,7 @@
 // "forget", the page-load purge) and the worker (worker.js: saving, reopening, eviction).
 //
 // A stored capture is two files in the directory SPOOL_DIR:
-//   capture-<id>.spool  the spooled stream: for every frame a 24- or 32-byte record header and the captured
+//   capture-<id>.spool  the spooled stream: for every frame a 24- or 32-byte record header (plus one byte for uncommon precisions) and the captured
 //                       bytes (see SPOOL_FORMAT in crates/oxishark-wasm/src/session.rs). The worker
 //                       holds it open through a synchronous access handle while the capture is open,
 //                       which locks it against every other tab.
@@ -18,9 +18,9 @@
 // Nothing here talks to a server; the files are readable only by this origin.
 
 export const SPOOL_DIR = "oxishark-spool";
-/** Version of the manifest and of the spooled stream; format 1 has no interface metadata. */
-export const FORMAT = 2;
-export const readableFormat = (version) => version === 1 || version === FORMAT;
+/** Version of the manifest and of the spooled stream; formats 1 and 2 predate per-record timestamp precision. */
+export const FORMAT = 3;
+export const readableFormat = (version) => version === 1 || version === 2 || version === FORMAT;
 
 export const spoolName = (id) => `capture-${id}.spool`;
 export const manifestName = (id) => `capture-${id}.json`;

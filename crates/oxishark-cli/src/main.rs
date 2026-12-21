@@ -486,7 +486,10 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
                 vec![filter::compile_stat(spec)?],
             )),
             args::StatArg::Phs(text) => Ok((
-                Stat::Phs(oxishark_core::hierarchy::Hierarchy::new(text.clone())),
+                Stat::Phs(
+                    oxishark_core::hierarchy::Hierarchy::new(text.clone())
+                        .first_fragments(o.defrag == Some(false)),
+                ),
                 vec![filter::compile_phs(text.as_deref().unwrap_or(""))?],
             )),
             args::StatArg::Io(spec) => {
