@@ -24,12 +24,12 @@ def check():
     env = tshark_table.our_env()
     count = 0
     for sample, names in CASES.items():
-        path = ROOT / f"corpus/synthetic/{sample}.pcap"
+        data = (ROOT / f"corpus/synthetic/{sample}.pcap").read_bytes()
         for name in names:
             cols = ",".join(f"{op}({name}){name}" for op in ("SUM", "MIN", "MAX", "AVG"))
-            args = ["-n", "-q", "-r", path, "-z", f"io,stat,0,{cols}"]
-            reference = subprocess.check_output(["tshark", *args])
-            actual = subprocess.check_output([CLI, *args], env=env)
+            args = ["-n", "-q", "-r", "-", "-z", f"io,stat,0,{cols}"]
+            reference = subprocess.check_output(["tshark", *args], input=data)
+            actual = subprocess.check_output([CLI, *args], input=data, env=env)
             if actual != reference:
                 raise SystemExit(f"{sample} {name}: {reference[-200:]!r} vs {actual[-200:]!r}")
             count += 1
