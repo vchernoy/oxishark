@@ -1717,6 +1717,18 @@ after the IP header. With zero payload length on the wire, only the IPv6
 case matches. `esp.spi` first appears after four bytes (1 prints as
 `0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
 
+## SCTP common header (#465)
+
+With 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, use IP protocol 132
+and the RFC 9260 common header `11 d7 26 94 12 34 56 78 00 00 00 00`.
+With `-n -Y sctp -T fields -e sctp.port -e sctp.verification_tag`
+the first column is `4567,9876` and the second is `0x12345678`.
+Cutting even the last byte suppresses both the fields and the filter
+match. The hierarchy can still list SCTP. With `-e sctp`, the numeric
+source and destination ports each appear twice, once in parentheses.
+See `tools/oracle/sctp.py` for IPv4 and IPv6, shorter reported lengths,
+snapshot cuts, equal ports and a four-byte chunk after the header.
+
 ## VRRP header (#453)
 
 In 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, protocol 112 over IPv4

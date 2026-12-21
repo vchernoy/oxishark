@@ -1661,6 +1661,22 @@ fn gre<'a>(d: &'a [u8], rem: usize, f: &mut Fields) -> Option<(&'a [u8], usize, 
     }
 }
 
+// RFC 9260 section 3.1. Wait for the full common header, including
+// the four checksum bytes, before exposing either endpoint.
+fn sctp_header(data: &[u8], quoted: bool, f: &mut Fields) {
+    if !quoted {
+        f.proto("sctp");
+    }
+    if data.len() < 12 {
+        return;
+    }
+    if let (Some(src), Some(dst), Some(tag)) = (be16(data, 0), be16(data, 2), be32(data, 4)) {
+        f.set("sctp.srcport", src);
+        f.set("sctp.dstport", dst);
+        f.set_text("sctp.verification_tag", || format!("0x{tag:08x}"));
+    }
+}
+
 // RFC 3768 and RFC 9568 share this prefix. TShark exposes the
 // protocol after one byte, but waits for all four before adding fields.
 fn vrrp_header(data: &[u8], quoted: bool, f: &mut Fields) {
@@ -1938,6 +1954,7 @@ fn ipv4_layer<'a>(
         ),
         17 => udp(payload, reported, (false, quoted), f),
         112 => vrrp_header(payload, quoted, f),
+        132 => sctp_header(payload, quoted, f),
         _ if !quoted => ip_other(proto, payload.len(), reported.unwrap_or(0), f),
         _ => {}
     }
@@ -2026,7 +2043,6 @@ const IP_PROTOS: &[(u8, &str)] = &[
     (108, "ipcomp"),
     (113, "pgm"),
     (115, "l2tp"),
-    (132, "sctp"),
     (134, "rsvp"),
     (135, "mipv6"),
     (136, "udplite"),
@@ -2201,6 +2217,7 @@ fn ipv6_layer<'a>(
             icmp(payload, reported, quoted, f, true);
         }
         112 => vrrp_header(payload, quoted, f),
+        132 => sctp_header(payload, quoted, f),
         _ if !quoted => ip_other(nh, payload.len(), reported.unwrap_or(0), f),
         _ => {}
     }

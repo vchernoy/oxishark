@@ -31,6 +31,7 @@
 *|ppp_hdlc|PPP
 *|ppp_lcp_options|PPP
 *|radiotap|802.11 Radiotap
+*|sctp|SCTP
 *|sll_v1|SLL
 *|sll_v2|SLL
 *|tcp|TCP

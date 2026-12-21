@@ -257,6 +257,23 @@ fn tcp_label(fields: &Fields) -> Option<String> {
     Some(label)
 }
 
+fn add_port_labels(fields: &mut Fields, name: &'static str) {
+    let (source, destination) = match name {
+        "sctp" => ("sctp.srcport", "sctp.dstport"),
+        _ => ("udp.srcport", "udp.dstport"),
+    };
+    // Include a quoted header even when absent from the hierarchy chain.
+    let labels = fields.get_all(source).zip(fields.get_all(destination)).map(|(src,dst)| {
+        let text = if name == "sctp" {
+            format!("Stream Control Transmission Protocol, Src Port: {src} ({src}), Dst Port: {dst} ({dst})")
+        } else {
+            format!("User Datagram Protocol, Src Port: {src}, Dst Port: {dst}")
+        };
+        (name, text)
+    }).collect::<Vec<_>>();
+    fields.0.extend(labels);
+}
+
 /// Protocol selectors are labels in the output tree. A numbered
 /// selector such as frame#1 only looks up ordinary fields.
 pub(crate) fn add_protocols(
@@ -297,20 +314,8 @@ pub(crate) fn add_protocols(
                 fields.0.extend((0..count).map(|_| (name, name.to_owned())));
                 continue;
             }
-            "udp" => {
-                // Ports are emitted together. Include a UDP header inside an
-                // ICMP quote, even though it is not in the hierarchy chain.
-                let labels = fields
-                    .get_all("udp.srcport")
-                    .zip(fields.get_all("udp.dstport"))
-                    .map(|(src, dst)| {
-                        (
-                            name,
-                            format!("User Datagram Protocol, Src Port: {src}, Dst Port: {dst}"),
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                fields.0.extend(labels);
+            "udp" | "sctp" => {
+                add_port_labels(fields, name);
                 continue;
             }
             "eth" => {

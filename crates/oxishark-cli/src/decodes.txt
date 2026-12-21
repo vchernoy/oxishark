@@ -21,6 +21,7 @@
 *|ip.proto|51|ah
 *|ip.proto|58|icmpv6
 *|ip.proto|112|vrrp
+*|ip.proto|132|sctp
 *|null.type|2|ip
 *|null.type|24|ipv6
 *|null.type|28|ipv6
