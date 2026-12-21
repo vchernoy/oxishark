@@ -18,7 +18,7 @@
 // Messages out: progress, opened, scan, filter-error, rows, closed, error (see handlers below).
 import wasm from "./pkg/oxishark_wasm_bg.wasm";
 import { initSync, Session, filter_fields } from "./pkg/oxishark_wasm.js";
-import { inflate, isGzip } from "./compression.mjs";
+import { inflate, compression } from "./compression.mjs";
 import { createStats } from "./worker-stats.js";
 import { CHIPS } from "./legend.mjs";
 import { FORMAT, evict, forgetCapture, idbDelete, idbGet, idbList, idbPut, listCaptures, manifestName, openDir, purgeStale, readManifest, spoolName, writeManifest } from "./store.js";
@@ -138,7 +138,7 @@ function readSpool(at, len, dest = 0) {
 }
 
 /** Parses the file into `next`; in spool mode the captured bytes go to OPFS meanwhile. */
-async function parseInto(next, file, myEpoch, gzip) {
+async function parseInto(next, file, myEpoch, codec) {
   let written = 0;
   function push(chunk) {
     next.push(chunk);
@@ -151,13 +151,13 @@ async function parseInto(next, file, myEpoch, gzip) {
       throw new Error(`the capture has more than ${MAX_FRAMES.toLocaleString("en-US")} frames; the browser build cannot index that many (use the oxishark CLI)`);
     }
   }
-  if (gzip) {
+  if (codec) {
     let reported = 0;
-    for await (const { bytes, expanded } of inflate(file, spool ? Infinity : MAX_BYTES)) {
+    for await (const { bytes, expanded } of inflate(file, codec, spool ? Infinity : MAX_BYTES)) {
       if (epoch !== myEpoch) return false;
       push(bytes);
       if (expanded - reported >= SLICE || !reported) {
-        self.postMessage({ type: "progress", expanded, frames: next.frames() });
+        self.postMessage({ type: "progress", codec, expanded, frames: next.frames() });
         reported = expanded;
       }
     }
@@ -246,7 +246,7 @@ async function open(file, name, lastModified, keep, memoryOnly, restored = null)
   const myEpoch = epoch;
   const t0 = performance.now();
   let reason = memoryOnly ? "standalone file" : null; // why this is not the OPFS mode
-  const gzip = await isGzip(file);
+  const codec = await compression(file);
   if (epoch !== myEpoch) return;
   let tryOpfs = !memoryOnly;
   let evicted = false;
@@ -254,7 +254,7 @@ async function open(file, name, lastModified, keep, memoryOnly, restored = null)
     mode = "memory";
     if (tryOpfs) {
       try {
-        const sp = await openSpool(gzip ? 0 : file.size);
+        const sp = await openSpool(codec ? 0 : file.size);
         if (epoch !== myEpoch) { // closed while the file was being created
           sp.handle.close();
           await forgetCapture(sp.dir, sp.id);
@@ -266,13 +266,13 @@ async function open(file, name, lastModified, keep, memoryOnly, restored = null)
         reason = e.message;
       }
     }
-    if (mode === "memory" && !gzip && file.size > MAX_BYTES) {
+    if (mode === "memory" && !codec && file.size > MAX_BYTES) {
       throw new Error(`file is ${mib(file.size)}; without browser storage the page handles up to ${mib(MAX_BYTES)}` +
         (reason ? ` (storage: ${reason})` : "") + " (use the oxishark CLI for larger captures)");
     }
     building = counting(mode === "opfs" ? Session.spooled() : Session.streaming());
     try {
-      if (!(await parseInto(building, file, myEpoch, gzip))) return; // closed or replaced meanwhile
+      if (!(await parseInto(building, file, myEpoch, codec))) return; // closed or replaced meanwhile
       break;
     } catch (e) {
       if (epoch !== myEpoch) return; // the failure is a consequence of the close
@@ -282,7 +282,7 @@ async function open(file, name, lastModified, keep, memoryOnly, restored = null)
       // once more, else parse again without storage (if the file fits in memory).
       reason = `${e?.name}: ${e?.message}`;
       // Never evict other captures to make room for an unknown expanded size.
-      if (!gzip && !evicted) {
+      if (!codec && !evicted) {
         evicted = true;
         const dir = await openDir().catch(() => null);
         if (dir && (await evict(dir, Infinity)) > 0) continue;
