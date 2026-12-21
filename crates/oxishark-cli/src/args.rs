@@ -284,30 +284,18 @@ fn parse_e(opts: &mut Options, s: &str) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Preferences for the reassembly steps that are not implemented: only `FALSE` is accepted (and
-/// changes nothing), because that is what the dissector always does.
-const OFF_PREFS: &[&str] = &["ip.defragment"];
-
-/// The switches that are supported without a restriction on output mode.
-pub(crate) fn preferences(p: Prefs) -> [(&'static str, bool); 3] {
+/// `TShark` preference report order. IPv4 defragmentation only applies to UDP statistics.
+pub(crate) fn preferences(p: Prefs, defrag: bool) -> [(&'static str, bool); 4] {
     [
+        ("ip.defragment", defrag),
         ("tcp.desegment_tcp_streams", p.desegment),
         ("tcp.analyze_sequence_numbers", p.analyze),
         ("tcp.relative_sequence_numbers", p.relative),
     ]
 }
 
-/// Applies one `-o name:value` to `prefs`.
-pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<(), CliError> {
-    let unknown = || {
-        unsupported(format!(
-            "-o {arg}: only {} (TRUE or FALSE) and {} (FALSE) are supported yet",
-            preferences(Prefs::default())
-                .map(|(name, _)| name)
-                .join(", "),
-            OFF_PREFS.join(", ")
-        ))
-    };
+/// Apply a TCP preference or return the explicit IPv4 defragmentation override.
+pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<Option<bool>, CliError> {
     let Some((name, value)) = arg.split_once(':') else {
         return Err(bad(format!("Invalid -o flag \"{arg}\"")));
     };
@@ -320,10 +308,17 @@ pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<(), CliError> {
         "tcp.analyze_sequence_numbers" => prefs.analyze = enabled,
         "tcp.relative_sequence_numbers" => prefs.relative = enabled,
         "tcp.desegment_tcp_streams" => prefs.desegment = enabled,
-        _ if OFF_PREFS.contains(&name) && value.eq_ignore_ascii_case("false") => {}
-        _ => return Err(unknown()),
+        "ip.defragment" => return Ok(Some(enabled)),
+        _ => {
+            return Err(unsupported(format!(
+                "-o {arg}: supported Boolean preferences are {}",
+                preferences(Prefs::default(), true)
+                    .map(|(name, _)| name)
+                    .join(", ")
+            )));
+        }
     }
-    Ok(())
+    Ok(None)
 }
 
 pub(super) fn decode_udp(opts: &mut Options, arg: &str) -> Result<(), CliError> {
@@ -415,11 +410,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         'e' => opts.fields.push(arg.to_string()),
         'E' => parse_e(opts, arg)?,
         'c' => opts.count = Some(parse_count(arg)?),
-        'o' => match arg.strip_prefix("ip.defragment:") {
-            Some(v) if v.eq_ignore_ascii_case("true") => opts.defrag = Some(true),
-            Some(v) if v.eq_ignore_ascii_case("false") => opts.defrag = Some(false),
-            _ => apply_pref(&mut opts.prefs, arg)?,
-        },
+        'o' => opts.defrag = apply_pref(&mut opts.prefs, arg)?.or(opts.defrag),
         'Y' => opts.display_filter = Some(arg.to_string()),
         'z' => {
             if let Some(rest) = arg.strip_prefix("follow,udp,") {

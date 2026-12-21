@@ -13,6 +13,7 @@ NAMES = [
     "tcp.analyze_sequence_numbers",
     "tcp.relative_sequence_numbers",
 ]
+REPORT_NAMES = ["ip.defragment", *NAMES]
 
 
 def check_current(env):
@@ -20,6 +21,12 @@ def check_current(env):
     off = ["-o", f"{NAMES[1]}:FALSE"]
     cases = [
         report,
+        ["-oip.defragment:FALSE", *report],
+        report + ["-oip.defragment:FALSE", *off, "-oip.defragment:TRUE"],
+        *(
+            report + ["-o", f"ip.defragment:{v}"]
+            for v in ("FALSE", "tRuE", " TRUE", "TRUE ", "1", "yes", "", "\ttrue")
+        ),
         report + off,
         off + report,
         report + off + ["-o", f"{NAMES[1]}:TRUE"],
@@ -28,7 +35,7 @@ def check_current(env):
         ["-Gcurrentprefs"],
         ["-G", "defaultprefs", *off],
     ]
-    keys = tuple(f"{name}:".encode() for name in NAMES)
+    keys = tuple(f"{name}:".encode() for name in REPORT_NAMES)
     for args in cases:
         ref, got = [
             subprocess.run([exe, *args], env=env, capture_output=True, check=False)
@@ -50,14 +57,15 @@ def check():
     env = tshark_table.our_env()
     check_current(env)
     expected = subprocess.check_output(["tshark", "-G", "defaultprefs"])
-    keys = tuple(f"#{name}:".encode() for name in NAMES)
+    keys = tuple(f"#{name}:".encode() for name in REPORT_NAMES)
     lines = [row for row in expected.splitlines(keepends=True) if row.startswith(keys)]
     actual = subprocess.check_output([CLI, "-G", "defaultprefs"], env=env)
-    if len(lines) != len(NAMES) or b"".join(lines) != actual:
+    if len(lines) != len(REPORT_NAMES) or b"".join(lines) != actual:
         raise SystemExit("defaultprefs differs")
     capture = (ROOT / "corpus/synthetic/tcp_back_fast.pcap").read_bytes()
     tests = [f"{name}:{value}" for name in NAMES for value in ("TRUE", "FALSE")]
     tests.extend(f"{NAMES[1]}:{v}" for v in ("", "tRuE", " TRUE", "TRUE ", "yes", "1"))
+    tests.extend(f"ip.defragment:{v}" for v in ("", "yes", "1", "TRUE ", "FALSE"))
     tests.append(NAMES[1])
     for pref in tests:
         args = [

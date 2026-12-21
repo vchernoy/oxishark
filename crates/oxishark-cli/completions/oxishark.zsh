@@ -7,6 +7,7 @@ _oxishark() {
         return
     fi
     case $words[CURRENT-1] in
+        -o) names=(${(f)"$(oxishark --complete-pref "$PREFIX")"}); compadd -a names ;;
         -d)
             names=(${(f)"$(oxishark --complete-decode-as "$PREFIX")"})
             if [[ $names[1] == udp.port== ]]; then compadd -S '' -a names; else compadd -a names; fi ;;

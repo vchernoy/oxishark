@@ -20,6 +20,15 @@ _oxishark() {
         left=${COMP_WORDS[i-1]}${COMP_WORDS[i]}$left
         i=$((i-2))
     done
+    if [[ $cur == : && COMP_CWORD -ge 3 && ${COMP_WORDS[COMP_CWORD-2]} == -o ]]; then
+        left=$prev:
+        cur=
+        i=$((COMP_CWORD-2))
+    fi
+    if (( i > 0 )) && [[ ${COMP_WORDS[i]} == -o ]]; then
+        while IFS= read -r name; do COMPREPLY+=("${name#"$left"}"); done < <(oxishark --complete-pref "$left$cur")
+        return 0
+    fi
     if (( i > 0 )) && [[ ${COMP_WORDS[i]} == -d ]]; then
         while IFS= read -r name; do
             [[ $name == udp.port== ]] && compopt -o nospace 2>/dev/null
