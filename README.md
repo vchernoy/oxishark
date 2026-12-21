@@ -479,7 +479,12 @@ Each filter applies only to its own table.
 - Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z hosts`, `-z ip_hosts,tree` and `-z plen,tree`, `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TCP and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
 - `-q -z follow,udp,raw,0`, `-q -z follow,udp,ascii,0`,
   `-q -z follow,udp,hex,0` or `-q -z follow,udp,yaml,0` prints a single
-  numbered UDP stream on its own. Use unfragmented captures. Stream IDs start
+  UDP stream on its own. Use unfragmented captures. To select by numeric endpoints,
+  replace the number with two addresses including ports. For example, use
+  `-q -z follow,udp,raw,10.0.0.1:60001,10.0.0.2:60002` or
+  `-q -z 'follow,udp,ascii,[::1]:60001,[::2]:60002'`.
+  Either order selects both directions without tracking earlier streams.
+  For selection by number, stream IDs start
   at zero in capture order. The first payload sets the direction. The CLI
   keeps at most `OXISHARK_MAX_FLOWS` earlier endpoint pairs (default 100000)
   and streams payloads directly to stdout. YAML includes the original

@@ -16,9 +16,59 @@ enum Mode {
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub(crate) enum Target {
+    Number(u32),
+    Pair(Endpoint, Endpoint),
+}
+
+fn endpoint(text: &str) -> Result<Endpoint, &'static str> {
+    use oxishark_core::flow::Addr;
+    use std::net::{IpAddr, SocketAddr};
+    let socket = text
+        .parse::<SocketAddr>()
+        .map_err(|_| "follow - Invalid address or port.")?;
+    if socket.port() == 0 {
+        return Err("follow - Invalid port.");
+    }
+    let ip = match socket.ip() {
+        IpAddr::V4(ip) => Addr::new(&ip.octets()),
+        IpAddr::V6(ip) if !text.contains('%') => Addr::new(&ip.octets()),
+        IpAddr::V6(_) => None,
+    };
+    Ok((ip.ok_or("follow - Invalid address.")?, socket.port()))
+}
+
+impl Target {
+    pub(crate) fn pair(first: &str, last: &str) -> Result<Self, &'static str> {
+        let a = endpoint(first)?;
+        let b = endpoint(last)?;
+        if a.0.is_v4() != b.0.is_v4() {
+            return Err("follow - Mismatched IP address types.");
+        }
+        Ok(Self::Pair(a, b))
+    }
+
+    fn filter(self) -> String {
+        match self {
+            Self::Number(n) => format!("udp.stream eq {n}"),
+            Self::Pair((a, p), (b, q)) => {
+                let ip = if a.is_v4() { "ip" } else { "ipv6" };
+                let (a, b) = (a.text(), b.text());
+                let side = |src: &str, sport: u16, dst: &str, dport: u16| {
+                    format!(
+                        "(({ip}.src eq {src} and udp.srcport eq {sport}) and ({ip}.dst eq {dst} and udp.dstport eq {dport}))"
+                    )
+                };
+                format!("{} or {}", side(&a, p, &b, q), side(&b, q, &a, p))
+            }
+        }
+    }
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub(crate) struct Spec {
     mode: Mode,
-    number: u32,
+    target: Target,
     chunks: (u32, u32),
 }
 
@@ -38,10 +88,7 @@ fn chunk_number(text: &str) -> Option<u32> {
 }
 
 impl Spec {
-    pub(crate) fn parse(mode: &str, stream: &str) -> Option<Self> {
-        if !stream.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
+    pub(crate) fn parse(mode: &str, target: Target) -> Option<Self> {
         Some(Self {
             mode: match mode {
                 "ascii" => Mode::Ascii,
@@ -50,7 +97,7 @@ impl Spec {
                 "yaml" => Mode::Yaml,
                 _ => return None,
             },
-            number: stream.parse().ok()?,
+            target,
             chunks: (1, u32::MAX),
         })
     }
@@ -92,8 +139,8 @@ impl Spec {
         );
         writeln!(
             out,
-            "\n{BAR}\nFollow: udp,{mode}\nFilter: udp.stream eq {}\nNode 0: {a}\nNode 1: {b}",
-            self.number
+            "\n{BAR}\nFollow: udp,{mode}\nFilter: {}\nNode 0: {a}\nNode 1: {b}",
+            self.target.filter()
         )
     }
 
@@ -202,9 +249,14 @@ impl Streams {
     fn select(
         &mut self,
         pair: (Endpoint, Endpoint),
-        target: u32,
+        target: Target,
         limit: usize,
     ) -> io::Result<bool> {
+        let Target::Number(target) = target else {
+            return Ok(
+                target == Target::Pair(pair.0, pair.1) || target == Target::Pair(pair.1, pair.0)
+            );
+        };
         let (a, b) = pair;
         let key = (a.min(b), a.max(b));
         if let Some(chosen) = self.chosen {
@@ -243,7 +295,7 @@ pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> Ex
         oxishark_core::dissect::dissect_into(&fr, compat, &mut fields, true);
         for (src, dst, bytes) in udp_datagrams(&fr, &fields) {
             // Empty packets count for numbering but do not set the direction.
-            match streams.select((src, dst), spec.number, limit) {
+            match streams.select((src, dst), spec.target, limit) {
                 Ok(false) => continue,
                 Ok(true) if bytes.is_empty() => continue,
                 Ok(true) => {}

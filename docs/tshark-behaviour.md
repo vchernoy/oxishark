@@ -1902,6 +1902,14 @@ nodes as `:0`. IPv6 addresses have brackets. The reverse direction adds
 a tab before the decimal byte count (before the hex digits for raw).
 ASCII preserves CR, LF and bytes 32 through 126, replacing the others
 with dots. A truncated payload contributes only the captured bytes.
+In `pairs()` in `tools/oracle/follow_udp.py`, try
+`-nr- -q -z follow,udp,raw,10.0.0.1:60001,10.0.0.2:60002` and reverse
+the endpoints. The `Filter:` line is a disjunction in argument order.
+Node 0 remains 10.0.0.2, which sends the first nonempty payload.
+With `[::1]:60001,[::2]:60002` the filter uses unbracketed IPv6 addresses
+and the node labels retain brackets. Mixed address families and zero
+or out-of-range ports return 1 on all five releases.
+
 For `-z follow,udp,hex,0`, each direction has its own uppercase hex offset
 starting at zero. A new datagram starts a fresh line. Lines hold up to 16
 bytes in two groups of eight, with lowercase hex digits and a printable
