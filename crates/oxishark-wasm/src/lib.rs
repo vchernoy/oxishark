@@ -135,7 +135,10 @@ pub fn capture_to_json(bytes: &[u8]) -> String {
         if n > 0 {
             out.push(',');
         }
-        let fields = flows.dissect(fr, Compat::default());
+        let mut fields = flows.dissect(fr, Compat::default());
+        if let Some(interface) = cap.interfaces.get(n) {
+            interface.add_fields(&mut fields);
+        }
         push_json_row(&mut out, &row_cells(fr, &fields));
     }
     out.push_str("],\"warning\":");

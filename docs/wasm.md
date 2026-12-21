@@ -350,7 +350,7 @@ varied under load. The summary now uses the binary addresses of the innermost IP
 header when available and verifies the resulting fields against their original text.
 
 **Spooling.** After each `push` the worker calls `Session.take_spool()` (for each frame parsed by that push a
-24-byte record header, then its captured bytes; no pcap headers) and writes them to the spool file through a
+24-byte record header (32 bytes for pcapng with section and interface IDs), then its captured bytes; no pcap headers) and writes them to the spool file through a
 synchronous access handle (`createSyncAccessHandle`, available in workers) at the next offset. The `Meta.off` of every
 frame is the offset of its bytes in that stream, so frames are contiguous and in order. The header (`ts_sec` u64,
 `ts_nsec`, `orig_len`, `linktype`, `len` u32, little endian) makes the stream self-describing: a stored capture can be
@@ -422,7 +422,7 @@ The page lists the stored captures (`web/store.js`) with an "open" and a "forget
   after a spool/restore round trip; `browser.mjs` does the same through the page). Only the spool is stored, not the
   index: the index is derived data, so a new oxishark version (which may dissect differently) never reads a stale one
   and no index version needs migrating. The manifest's `format` (also `Session.spool_format()`) covers the stream layout;
-  a capture of another format is listed as incompatible and can only be forgotten. The spool size is checked against
+  format 2 also reads format 1 (without interface metadata). An unknown format is listed as incompatible and can only be forgotten. The spool size is checked against
   the manifest, and the frame count after indexing; a mismatch is reported with advice to forget and reopen the file.
 - **Quota.** Before copying a file the worker compares its size with `navigator.storage.estimate()`; if there is too
   little room it evicts stored captures, least recently opened first, until the file fits (the open capture and any

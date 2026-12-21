@@ -28,6 +28,8 @@
 4.6|F|Frame Length|frame.len|FT_UINT32|frame|BASE_DEC|0x0|Frame length on the wire
 4.0,4.2,4.4|F|Frame length stored into the capture file|frame.cap_len|FT_UINT32|frame|BASE_DEC|0x0|
 4.6|F|Capture Length|frame.cap_len|FT_UINT32|frame|BASE_DEC|0x0|Frame length stored into the capture file
+*|F|Section number|frame.section_number|FT_UINT32|frame|BASE_DEC|0x0|The number of the file section this frame is in
+*|F|Interface id|frame.interface_id|FT_UINT32|frame|BASE_DEC|0x0|
 *|P|Hypertext Transfer Protocol|http
 *|F|Request Method|http.request.method|FT_STRING|http||0x0|HTTP Request Method
 *|F|Request URI|http.request.uri|FT_STRING|http||0x0|HTTP Request-URI

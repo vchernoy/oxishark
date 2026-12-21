@@ -13,6 +13,7 @@ mod save;
 
 use crate::summary::{FrameInfo, Need, Summary, resolve};
 use crate::{push_json_row, push_json_str, row_cells};
+use oxishark_core::capture::PacketInterface;
 use oxishark_core::dissect::{Compat, FieldPlan, Fields, dissect_as};
 use oxishark_core::table::COLUMNS;
 use oxishark_core::{Annotation, ChunkParser, Flows, Frame, Limits, Poll, Prefs};
@@ -50,7 +51,8 @@ fn plan_of(f: &Filter) -> FieldPlan {
 
 /// Everything about a stored frame except its position in the file.
 struct Meta {
-    number: u64,
+    // Frame number is always the index plus one. Use its space for the interface.
+    interface: PacketInterface,
     ts_sec: u64,
     ts_nsec: u32,
     orig_len: u32,
@@ -83,12 +85,15 @@ impl Meta {
 /// original file ([`Session::restore`]).
 const SPOOL_HDR: usize = 24;
 /// The spooled stream format, kept in the manifest of a stored capture (`web/store.js`).
-const SPOOL_FORMAT: u32 = 1;
+const SPOOL_FORMAT: u32 = 2;
+/// In format 2 the high bit of the bounded length marks two extra u32s
+/// (section, interface) before the packet. Format 1 never set this bit.
+const HAS_INTERFACE: u32 = 1 << 31;
 /// A record longer than this is taken as a corrupt stream (a captured frame is far shorter).
 const MAX_RECORD: usize = 1 << 28;
 
 /// The record header of `fr`.
-fn spool_header(fr: &Frame<'_>) -> [u8; SPOOL_HDR] {
+fn spool_header(fr: &Frame<'_>, interface: PacketInterface) -> [u8; SPOOL_HDR] {
     let mut h = [0u8; SPOOL_HDR];
     let (a, rest) = h.split_at_mut(8);
     a.copy_from_slice(&fr.ts_sec.to_le_bytes());
@@ -96,7 +101,12 @@ fn spool_header(fr: &Frame<'_>) -> [u8; SPOOL_HDR] {
         fr.ts_nsec,
         fr.orig_len,
         fr.linktype,
-        u32::try_from(fr.data.len()).unwrap_or(u32::MAX),
+        u32::try_from(fr.data.len()).unwrap_or(u32::MAX)
+            | if interface.section_number == 0 {
+                0
+            } else {
+                HAS_INTERFACE
+            },
     ]) {
         chunk.copy_from_slice(&v.to_le_bytes());
     }
@@ -136,12 +146,24 @@ struct Spool {
 }
 
 impl Store {
-    fn add(&mut self, fr: &Frame<'_>, note: Option<Annotation>, summary: Summary) {
+    fn add(
+        &mut self,
+        fr: &Frame<'_>,
+        interface: PacketInterface,
+        note: Option<Annotation>,
+        summary: Summary,
+    ) {
         if let Some(sp) = self.spool.as_mut() {
-            sp.pending.extend_from_slice(&spool_header(fr));
+            sp.pending.extend_from_slice(&spool_header(fr, interface));
+            if interface.section_number != 0 {
+                sp.pending
+                    .extend_from_slice(&interface.section_number.to_le_bytes());
+                sp.pending
+                    .extend_from_slice(&interface.interface_id.to_le_bytes());
+            }
             let off = sp.taken + sp.pending.len() as u64;
             sp.pending.extend_from_slice(fr.data);
-            self.push_meta(fr, off, note, summary);
+            self.push_meta(fr, off, interface, note, summary);
             return;
         }
         let fits = self
@@ -156,23 +178,43 @@ impl Store {
         if let Some(s) = self.segs.last_mut() {
             s.extend_from_slice(fr.data);
         }
-        self.push_meta(fr, (seg as u64) << 32 | start as u64, note, summary);
+        self.push_meta(
+            fr,
+            (seg as u64) << 32 | start as u64,
+            interface,
+            note,
+            summary,
+        );
     }
 
     /// Indexes a frame whose bytes are already in the spooled stream at `off` (restoring a stored
     /// capture): nothing is queued for the page.
-    fn add_stored(&mut self, fr: &Frame<'_>, off: u64, note: Option<Annotation>, summary: Summary) {
-        self.push_meta(fr, off, note, summary);
+    fn add_stored(
+        &mut self,
+        fr: &Frame<'_>,
+        off: u64,
+        interface: PacketInterface,
+        note: Option<Annotation>,
+        summary: Summary,
+    ) {
+        self.push_meta(fr, off, interface, note, summary);
     }
 
-    fn push_meta(&mut self, fr: &Frame<'_>, off: u64, note: Option<Annotation>, summary: Summary) {
+    fn push_meta(
+        &mut self,
+        fr: &Frame<'_>,
+        off: u64,
+        interface: PacketInterface,
+        note: Option<Annotation>,
+        summary: Summary,
+    ) {
         self.summaries.push(summary);
         let note = note.map_or(NO_NOTE, |a| {
             self.notes.push(a);
             u32::try_from(self.notes.len() - 1).unwrap_or(NO_NOTE)
         });
         self.metas.push(Meta {
-            number: fr.number,
+            interface,
             ts_sec: fr.ts_sec,
             ts_nsec: fr.ts_nsec,
             orig_len: fr.orig_len,
@@ -186,7 +228,11 @@ impl Store {
     /// The fields of frame `i` (whose bytes are in `fr`): dissected, plus what its conversation
     /// adds.
     fn fields(&self, i: usize, fr: &Frame<'_>) -> Fields {
-        self.fields_with(FieldPlan::default(), i, fr)
+        let mut fields = self.fields_with(FieldPlan::default(), i, fr);
+        if let Some(meta) = self.metas.get(i) {
+            meta.interface.add_fields(&mut fields);
+        }
+        fields
     }
 
     /// Like [`Store::fields`], keeping only what `plan` asks for (lazy dissection, issue #35).
@@ -226,7 +272,7 @@ impl Store {
             .segs
             .get((m.off >> 32) as usize)?
             .get(start..start + m.len as usize)?;
-        Some(Self::with_data(m, data))
+        Some(Self::with_data(i, m, data))
     }
 
     /// The frame `i` whose captured bytes are at `bytes[off - base..]` (spooled mode: `bytes` is a
@@ -235,12 +281,12 @@ impl Store {
         let m = self.metas.get(i)?;
         let start = usize::try_from(m.off.checked_sub(base)?).ok()?;
         let data = bytes.get(start..start.checked_add(m.len as usize)?)?;
-        Some(Self::with_data(m, data))
+        Some(Self::with_data(i, m, data))
     }
 
-    fn with_data<'a>(m: &Meta, data: &'a [u8]) -> Frame<'a> {
+    fn with_data<'a>(i: usize, m: &Meta, data: &'a [u8]) -> Frame<'a> {
         Frame {
-            number: m.number,
+            number: i as u64 + 1,
             ts_sec: m.ts_sec,
             ts_nsec: m.ts_nsec,
             orig_len: m.orig_len,
@@ -358,7 +404,13 @@ impl Session {
 
     /// The frame's final fields as the dissector gives them (conversation fields applied), the
     /// conversation note, and its summary; the frame is added to the index.
-    fn index_frame(flows: &mut Flows, store: &mut Store, fr: &Frame<'_>, off: Option<u64>) {
+    fn index_frame(
+        flows: &mut Flows,
+        store: &mut Store,
+        fr: &Frame<'_>,
+        interface: PacketInterface,
+        off: Option<u64>,
+    ) {
         let mut fields = dissect_as(fr, Compat::default());
         let note = flows.annotate(fr, &fields);
         if let Some(a) = &note {
@@ -366,15 +418,20 @@ impl Session {
         }
         let info = FrameInfo {
             orig_len: fr.orig_len,
-            cap_len: u32::try_from(fr.data.len()).unwrap_or(u32::MAX),
+            cap_len: u32::try_from(fr.data.len()).unwrap_or(u32::MAX)
+                | if interface.section_number == 0 {
+                    0
+                } else {
+                    HAS_INTERFACE
+                },
             ts_sec: fr.ts_sec,
             ts_nsec: fr.ts_nsec,
         };
         store.counter.add(fr.number, &fields);
         let summary = Summary::build(&fields, info, &mut store.v6);
         match off {
-            Some(off) => store.add_stored(fr, off, note, summary),
-            None => store.add(fr, note, summary),
+            Some(off) => store.add_stored(fr, off, interface, note, summary),
+            None => store.add(fr, interface, note, summary),
         }
     }
 
@@ -398,11 +455,27 @@ impl Session {
             ) else {
                 break Ok(());
             };
-            let len = len as usize;
+            let (interface, header) = if len & HAS_INTERFACE == 0 {
+                (PacketInterface::default(), SPOOL_HDR)
+            } else {
+                let (Some(section_number), Some(interface_id)) =
+                    (le32(rest, SPOOL_HDR), le32(rest, SPOOL_HDR + 4))
+                else {
+                    break Ok(());
+                };
+                (
+                    PacketInterface {
+                        section_number,
+                        interface_id,
+                    },
+                    SPOOL_HDR + 8,
+                )
+            };
+            let len = (len & !HAS_INTERFACE) as usize;
             if len > MAX_RECORD {
                 break Err("the stored capture is corrupt (record too long)".to_owned());
             }
-            let Some(data) = rest.get(SPOOL_HDR..SPOOL_HDR + len) else {
+            let Some(data) = rest.get(header..header + len) else {
                 break Ok(());
             };
             let fr = Frame {
@@ -413,9 +486,9 @@ impl Session {
                 linktype: link,
                 data,
             };
-            let off = self.restore_pos + at as u64 + SPOOL_HDR as u64;
-            Self::index_frame(&mut self.flows, &mut self.store, &fr, Some(off));
-            at += SPOOL_HDR + len;
+            let off = self.restore_pos + at as u64 + header as u64;
+            Self::index_frame(&mut self.flows, &mut self.store, &fr, interface, Some(off));
+            at += header + len;
         };
         buf.drain(..at.min(buf.len()));
         self.restore_pos += at as u64;
@@ -448,7 +521,13 @@ impl Session {
                         if self.src_header.is_none() {
                             self.src_header = p.output_header();
                         }
-                        Self::index_frame(&mut self.flows, &mut self.store, &fr, None);
+                        Self::index_frame(
+                            &mut self.flows,
+                            &mut self.store,
+                            &fr,
+                            p.packet_interface(),
+                            None,
+                        );
                     }
                 }
                 Ok(Poll::NeedInput | Poll::End) => return Ok(()),
@@ -583,7 +662,7 @@ impl Session {
         } else {
             Fields::default()
         };
-        f.matches_partial(m.number, &fields, &s.view(known))
+        f.matches_partial(i as u64 + 1, &fields, &s.view(known))
     }
 
     /// Memory mode: indices in `[start, start + count)` that pass the filter.
@@ -788,7 +867,7 @@ impl Session {
                 out.push(',');
             }
             first = false;
-            let fr = Store::with_data(m, data);
+            let fr = Store::with_data(i as usize, m, data);
             push_json_row(
                 &mut out,
                 &row_cells(&fr, &self.store.fields(i as usize, &fr)),
@@ -1311,6 +1390,36 @@ mod tests {
     }
 
     #[test]
+    fn restore_legacy_record_and_extended_header_in_single_bytes() {
+        // A format 1 record (seconds, nanos, wire length, link type, length).
+        let mut stream = vec![0u8; 24];
+        stream[12] = 1;
+        stream[16] = 1;
+        stream[20] = 1;
+        stream.push(42);
+        let mut second = stream[..24].to_vec();
+        second[23] = 0x80;
+        stream.extend(second);
+        stream.extend(2u32.to_le_bytes());
+        stream.extend(7u32.to_le_bytes());
+        stream.push(43);
+        let mut session = Session::spooled();
+        for chunk in stream.chunks(1) {
+            session.restore(chunk).unwrap();
+        }
+        session.finish_restore(None).unwrap();
+        let store = &session.store;
+        let first = store.frame_in(0, &stream, 0).unwrap();
+        let last = store.frame_in(1, &stream, 0).unwrap();
+        assert_eq!(first.data, [42]);
+        assert_eq!(last.data, [43]);
+        assert_eq!(store.fields(0, &first).get("frame.interface_id"), None);
+        let fields = store.fields(1, &last);
+        assert_eq!(fields.get("frame.section_number"), Some("2"));
+        assert_eq!(fields.get("frame.interface_id"), Some("7"));
+    }
+
+    #[test]
     fn restored_session_equals_the_original() {
         // UDP and TCP frames (the TCP ones carry conversation fields), a cut record at the end.
         let mut f = capture();
@@ -1347,8 +1456,8 @@ mod tests {
             assert_eq!(r.store.len(), orig.store.len());
             for (a, b) in r.store.metas.iter().zip(&orig.store.metas) {
                 assert_eq!(
-                    (a.number, a.ts_sec, a.ts_nsec, a.orig_len),
-                    (b.number, b.ts_sec, b.ts_nsec, b.orig_len)
+                    (a.interface, a.ts_sec, a.ts_nsec, a.orig_len),
+                    (b.interface, b.ts_sec, b.ts_nsec, b.orig_len)
                 );
                 assert_eq!(
                     (a.linktype, a.off, a.len, a.note),

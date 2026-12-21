@@ -1048,20 +1048,28 @@ without `-w` or with classic pcap output returns exit code 1.
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still
-have a preceding tab. With 155 OxiShark output selectors, the observed field
+have a preceding tab. With 157 OxiShark output selectors, the observed field
 registries contain these distinct names (including all installed protocols).
 
 | TShark | Shared | Registered | Coverage |
 | --- | ---: | ---: | ---: |
-| 4.0.17 | 153 | 212439 | 0.072% |
-| 4.2.2 | 153 | 248574 | 0.062% |
-| 4.2.6 | 153 | 248598 | 0.062% |
-| 4.4.19 | 154 | 258514 | 0.060% |
-| 4.6.10 | 155 | 269527 | 0.058% |
+| 4.0.17 | 155 | 212439 | 0.073% |
+| 4.2.2 | 155 | 248574 | 0.062% |
+| 4.2.6 | 155 | 248598 | 0.062% |
+| 4.4.19 | 156 | 258514 | 0.060% |
+| 4.6.10 | 157 | 269527 | 0.058% |
 
 `tcp.analysis.partial_ack` appears from 4.4 and `tcp.analysis.ambiguous_ack`
 from 4.6 in this sample. `-G protocols` prints three columns in 4.0.17
 and six on the other four releases.
+
+On 4.4.19 and 4.6.10, `tshark -G fields,frame.number` prints the name,
+a tab and `Frame Number`. The prefix is case sensitive. `fields,ntp`
+includes the protocol and `fields,ntp.` omits it. An empty prefix lists
+all names in glossary order. A missing prefix such as `IP.SRC` produces
+no rows and exits 1. The 4.0.17, 4.2.2 and 4.2.6 binaries reject even
+`fields,` with exit 1. Only 4.6.10 accepted the attached form
+`-Gfields,frame.number` in these tests.
 
 The CLI reports just these output fields and their parent protocols. The
 metadata in `fields.txt` and `protocols.tsv` comes from these binary reports.
@@ -1331,6 +1339,19 @@ and the flags are `0x47`. The eight single-segment controls in the script
 cover port 123 in both directions, with lower ports 53 and 80 as controls.
 No TCP reassembly is required.
 
+### Section and interface columns (#55)
+
+On TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, run
+`python3 tools/oracle/record_fields.py` with the release CLI built.
+The fixture concatenates little- and big-endian sections, each with two
+interfaces. For Enhanced, obsolete and Simple Packet Blocks followed
+by Simple, Enhanced and obsolete blocks, `-T fields -e frame.section_number
+-e frame.interface_id` gives pairs (1,0), (1,1), (1,0), (2,0), (2,1),
+(2,0). Filtering out the first section keeps the second section numbered
+2. Classic pcap and Ethernet snoop give empty columns and omit the selected
+keys in JSON. The glossary lists both unsigned decimal fields after
+`frame.cap_len` among the supported frame fields.
+
 ### Stopping a pipe (#315)
 
 On Linux with TShark 4.6.10, pipe the bytes of
@@ -1342,3 +1363,14 @@ writer then yielded the 632-byte conversation table and exit status 0.
 In a separate SIGINT run the child was still waiting after five seconds.
 The OxiShark test requires a prompt stop even if the writer stays idle,
 as requested in #315. It compares the complete output to ordinary EOF.
+
+### Temporary directory validation (#59)
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, append `--temp-dir /tmp`
+or `--temp-dir=.` to `tshark -nr corpus/synthetic/arp_icmp.pcap -Tfields
+-eframe.number`. Both print the same four rows. An empty argument, a
+nonexistent directory, a file or a second setting exits 1 with no rows.
+An invalid first path takes precedence over a duplicate. On Linux with
+4.6.10, a directory owned by the caller with mode 0700 worked. Removing
+any of its owner read, write or execute bits gave "not a writable directory"
+when tested as an unprivileged user.

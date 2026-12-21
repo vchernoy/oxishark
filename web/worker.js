@@ -20,7 +20,7 @@
 //               rules-set, rules-checked, rule-counts (see handlers below).
 import wasm from "./pkg/oxishark_wasm_bg.wasm";
 import { initSync, Session, check_filters, filter_fields } from "./pkg/oxishark_wasm.js";
-import { FORMAT, evict, forgetCapture, idbDelete, idbGet, idbList, idbPut, listCaptures, manifestName, openDir, openSaveDir, purgeSaves, purgeStale, readManifest, saveName, spoolName, writeManifest } from "./store.js";
+import { FORMAT, readableFormat, evict, forgetCapture, idbDelete, idbGet, idbList, idbPut, listCaptures, manifestName, openDir, openSaveDir, purgeSaves, purgeStale, readManifest, saveName, spoolName, writeManifest } from "./store.js";
 import { inflate, compression } from "./compression.mjs";
 import { createStats } from "./worker-stats.js";
 import { CHIPS } from "./legend.mjs";
@@ -337,7 +337,7 @@ async function open(file, name, lastModified, keep, memoryOnly, restored = null)
 async function openStoredIdb(id) {
   const rec = await idbGet(id).catch((e) => { throw new Error(`cannot read the kept capture: ${e?.name}: ${e?.message}`); });
   if (!rec) throw new Error("this stored capture no longer exists");
-  if (rec.format !== FORMAT || rec.format !== Session.spool_format()) {
+  if (!readableFormat(rec.format) || FORMAT !== Session.spool_format()) {
     throw new Error(`stored by an incompatible version (format ${rec.format}, oxishark ${rec.oxishark}); forget it and open the file again`);
   }
   await open(new Blob([rec.data]), rec.name, rec.lastModified, false, false, { id });
@@ -359,7 +359,7 @@ async function openStored(id, backend = "opfs") {
   }
   const m = await readManifest(dir, id);
   if (!m) throw new Error("this stored capture no longer exists");
-  if (m.format !== FORMAT || m.format !== Session.spool_format()) {
+  if (!readableFormat(m.format) || FORMAT !== Session.spool_format()) {
     throw new Error(`stored by an incompatible version (format ${m.format}, oxishark ${m.oxishark}); forget it and open the file again`);
   }
   let handle;

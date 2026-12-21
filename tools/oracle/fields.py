@@ -5,7 +5,13 @@ While there is no analyzer, the list is a "target map". Field names are tshark n
 """
 
 PROTOCOLS = {
-    "frame": ["frame.len", "frame.cap_len", "frame.time_epoch"],
+    "frame": [
+        "frame.len",
+        "frame.cap_len",
+        "frame.time_epoch",
+        "frame.section_number",
+        "frame.interface_id",
+    ],
     "eth": ["eth.dst", "eth.src", "eth.type"],
     "sll": [
         "sll.pkttype",
