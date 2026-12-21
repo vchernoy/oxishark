@@ -27,6 +27,15 @@ def samples():
         quote = inner + udp + bytes([first]) + bytes(7)
         for captured in range(48, 57):
             yield quote, captured
+    # Payloads of 4 to 31 bytes (#204): the first byte, a zero or 0xff tail, and a flagged third byte.
+    for length in range(4, 32):
+        inner = header(8 + length, 17)
+        udp = struct.pack(">HHHH", 61234, 60000, 8 + length, 0)
+        for first in (0, 4, 0x20, 0x24, 0x28, 0x2C, 0x3F, 0x40, 0xFF):
+            for tail in (bytes(length - 1), b"\xff" * (length - 1), b"\0\x08" + bytes(length - 3)):
+                quote = inner + udp + bytes([first]) + tail
+                for captured in range(48, 49 + length):
+                    yield quote, captured
     # A final complete record keeps the last tested sample in its own bucket.
     yield inner + udp + bytes(8), 56
 
@@ -42,7 +51,7 @@ def check():
     actual = subprocess.check_output([CLI, *args], input=data, env=tshark_table.our_env())
     if actual != expected:
         raise SystemExit("partial ICMPv6 quote counts differ")
-    print(f"Exact io,stat on 3084 partial quote cases with {tshark_table.version()}")
+    print(f"Exact io,stat on partial quote cases with {tshark_table.version()}")
 
 
 if __name__ == "__main__":

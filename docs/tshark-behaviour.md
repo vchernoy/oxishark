@@ -610,7 +610,18 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   appears, 4.0.17, 4.2.2 and 4.2.6 need at least four bytes. On 4.4.19 and
   4.6.10 a first byte in 0x20–0x3f raises the requirement to eight, except
   0x24–0x27 and 0x34–0x37 which require seven. The sweep uses unregistered
-  ports. Other payload lengths and nested protocol chains need separate tests.
+  ports. Nested protocol chains need separate tests.
+- Quoted UDP payloads of 4 to 31 bytes (#204, swept on 4.2.2, 4.4.19 and 4.6.10; 4.4.19 and 4.6.10 agree). A payload of up to
+  3 bytes counts once any payload byte is there. For a longer one the frame is counted when this many payload bytes are
+  captured: 4 for a payload up to 12 bytes and 10 above that (all of 4.2.2, and 4.4/4.6 for a first byte outside
+  0x20-0x3f), but 4 whenever bits 3 to 6 of the third payload byte are set. On 4.4.19 and 4.6.10 a first byte in
+  0x20-0x3f needs more, by groups of four values. When every byte after the first is zero (the third may be non-zero):
+  0x20-23, 0x28-2b, 0x30-33, 0x38-3b need the whole payload up to 16 bytes (16 above); 0x24-27 and 0x34-37 need
+  4, 5, 5, 7, 7, 9 (9 to 14 bytes), 15 (15, 16), 16 above (4 with a non-zero third byte); 0x2c-2f and 0x3c-3f need
+  4, 5, 6, 6, 8, 8, 10 (10 to 15), 16 above. With other non-zero bytes (0xff and 0x41 tails were tried) those need
+  min(n, 13), 4 and min(n, 5). Later bytes matter in more ways than this (byte 3 changes the count for the 0x24
+  group); payloads of 32 bytes and more (the first byte 4 needs 16 there) are not modelled. `tools/oracle/quoted.py`
+  covers the modelled layouts.
 - Not done: `LOAD(field)`, unrestricted aggregate filters and field types, integer intervals written with a dot on 4.2.2 (`1.0`, `1.` print
   `1.000000` there).
 - For two packets spaced 123456.5 seconds apart, `-q -n -z io,stat,0.5` draws a
