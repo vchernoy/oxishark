@@ -1,5 +1,6 @@
 """Compare explicit packet summaries and summary plus hex output."""
 
+import re
 import struct
 import subprocess
 
@@ -34,9 +35,31 @@ def times(env):
     print(f"Summary timestamps: {2 * len(cases)} exact outputs on {env['OXISHARK_COMPAT']}")
 
 
+def psml(env):
+    cases = [
+        ("docs/samples/dns_basic.pcap", extra)
+        for extra in ([], ["-q"], ["-Yipv6", "-td"], ["-Yarp"], ["-P", "-c1"], ["-te"])
+    ]
+    cases.append(("corpus/synthetic/arp_icmp.pcap", ["-Yarp"]))
+    for name, flags in cases:
+        data = (ROOT / name).read_bytes()
+        args = ["-nr-", "-Tpsml", *flags]
+        ref, got = [
+            subprocess.check_output([exe, *args], input=data, env=env) for exe in ("tshark", CLI)
+        ]
+
+        def normalized(xml):
+            return re.sub(rb'creator="(?:wireshark|oxishark)/[^"]+"', b'creator=""', xml, count=1)
+
+        if b'creator="oxishark/' not in got or normalized(ref) != normalized(got):
+            raise SystemExit(f"PSML {name} {args} differs")
+    print(f"PSML: {len(cases)} comparisons on {env['OXISHARK_COMPAT']}")
+
+
 def check():
     env = tshark_table.our_env()
     times(env)
+    psml(env)
     count = 0
     for ext in ("pcap", "pcapng"):
         data = (ROOT / f"docs/samples/dns_basic.{ext}").read_bytes()

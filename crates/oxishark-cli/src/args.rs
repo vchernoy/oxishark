@@ -1182,7 +1182,7 @@ fn load_hosts(
 
 impl Options {
     pub(crate) fn text_summary(&self) -> bool {
-        matches!(self.format.as_deref(), Some("tabs" | "text"))
+        matches!(self.format.as_deref(), Some("tabs" | "text" | "psml"))
             && (self.hex.is_none() || self.print_packets)
     }
 }
@@ -1209,7 +1209,7 @@ fn check_hex(opts: &mut Options) -> Result<(), CliError> {
                 "summary plus hex requires uncolored output without --hexdump time",
             ));
         }
-        if opts.format.as_deref() == Some("pdml") {
+        if matches!(opts.format.as_deref(), Some("pdml" | "psml")) {
             return Err(bad(
                 "Raw packet hex data can only be printed as text, PostScript, JSON, JSONRAW or EK JSON",
             ));
@@ -1313,9 +1313,9 @@ fn check_destination(o: &Options, fmt: Option<&str>) -> Result<(), CliError> {
             "-W n with a filter requires an IPv4 field selection",
         ));
     }
-    if o.print_packets && !matches!(fmt, Some("fields" | "pdml" | "tabs" | "text")) {
+    if o.print_packets && !matches!(fmt, Some("fields" | "pdml" | "psml" | "tabs" | "text")) {
         return Err(unsupported(
-            "-P currently requires fields, selected PDML fields, tabs or text",
+            "-P currently requires fields, selected PDML fields, PSML, tabs or text",
         ));
     }
     if o.destination.is_some() {
@@ -1460,6 +1460,7 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     }
     check_destination(o, fmt)?;
     match fmt {
+        Some("psml") if !o.color && o.stats.is_empty() => {}
         Some("text" | "tabs") if o.hex.is_some() || !o.color => {}
         Some("fields" | "jsonraw") => {}
         Some("pdml") if !o.fields.is_empty() && o.stats.is_empty() => {}

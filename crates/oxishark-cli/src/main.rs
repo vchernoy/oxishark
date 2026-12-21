@@ -42,6 +42,7 @@ const USAGE: &str = "usage: oxishark -r <file|-> [-X read_format:<reader>] [--te
        oxishark -r <file|-> [-Y <filter>] -x [--color] [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|a|ad|adoy|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
        oxishark -G dissector-tables|dissectors|decodes|heuristic-decodes|values\n\
        oxishark --completions bash|zsh|fish\n\
+       oxishark -nr <capture> -T psml [-Y <filter>]   (ARP, UDP data and simple DNS queries)\n\
        oxishark summary <file|->   (JSON capture overview)\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 
@@ -819,6 +820,7 @@ fn run(o: &Options) -> ExitCode {
 fn preamble(out: &mut impl Write, row: &mut Vec<u8>, o: &Options) -> Sink {
     match o.format.as_deref() {
         Some("fields") if o.destination.is_none() => output::push_preamble(row, o),
+        Some("psml") => text::psml_start(row),
         Some("pdml") => pdml::start(row, o.input.as_deref().unwrap_or_default()),
         _ => return Sink::Ok,
     }
@@ -1019,8 +1021,14 @@ fn stream(
                     row.clear();
                     if summary {
                         let stamp = clock.summary_time(o, compat);
-                        if text::packet(&mut row, &fr, &dissected, &stamp, format == Some("tabs"))
-                            .is_none()
+                        if text::packet(
+                            &mut row,
+                            &fr,
+                            &dissected,
+                            &stamp,
+                            format.unwrap_or_default(),
+                        )
+                        .is_none()
                         {
                             eprintln!("oxishark: unsupported text summary for frame {}", fr.number);
                             return ExitCode::from(2);
@@ -1098,8 +1106,8 @@ fn finish(
             return code;
         }
     }
-    if format == Some("pdml") {
-        if let Sink::Failed(code) = sink(out.write_all(b"</pdml>\n")) {
+    if let Some(xml @ ("pdml" | "psml")) = format {
+        if let Sink::Failed(code) = sink(writeln!(out, "</{xml}>")) {
             return code;
         }
     }

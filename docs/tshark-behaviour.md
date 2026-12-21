@@ -1565,6 +1565,15 @@ background attributes, and `--color -Tjsonraw -j frame` adds coloring
 rule fields. In 4.0, both formats omit this metadata. See
 `color()` in `tools/oracle/hex_dump.py`.
 
+## PSML summaries (#61)
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
+`-nr docs/samples/dns_basic.pcap -Tpsml -Y ipv6 -td` prints one
+packet with number 3 and time 1.000000. The seven section values
+have no column padding. An empty selection keeps the structure
+and closing tag. In `tools/oracle/text_summary.py` only the creator
+attribute is normalized, since it identifies the producing tool.
+
 ## ARP text and tab summaries (#61)
 
 With `-nr corpus/synthetic/arp_icmp.pcap -Y arp -T tabs` the two MAC

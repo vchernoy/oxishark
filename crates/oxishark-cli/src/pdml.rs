@@ -5,7 +5,7 @@ use oxishark_core::{Fields, Frame};
 use std::io::Write as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-fn attribute(out: &mut Vec<u8>, text: &str) {
+pub(crate) fn attribute(out: &mut Vec<u8>, text: &str) {
     for ch in text.chars() {
         match ch {
             '&' => out.extend(b"&amp;"),
