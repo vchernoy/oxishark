@@ -50,6 +50,8 @@ export async function checkCompletion(page, tsv, matches) {
   }
   await box.fill("");
   await page.reload();
+  await page.click("#first-example");
+  await page.waitForSelector("#rows .r");
   await panel.waitFor();
   await toggle.click();
   assert.ok(await panel.isHidden());

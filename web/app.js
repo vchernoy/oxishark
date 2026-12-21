@@ -617,6 +617,23 @@ function gotScan(m) {
   scheduleDraw();
 }
 
+let opening = false;
+
+function workspace(active) {
+  document.body.classList.toggle("viewer", active);
+  document.body.classList.remove("choosing");
+  $("open-more").setAttribute("aria-expanded", "false");
+  $("recover").hidden = true;
+  $("guide").open = false;
+}
+
+function openError(message) {
+  opening = false;
+  status(message, true);
+  $("recover").hidden = false;
+  $("recover").focus();
+}
+
 function onMessage({ data }) {
   if (data.type === "progress" && data.expanded != null) {
     status(`decompressing ${data.codec}, ${(data.expanded / 2 ** 20).toFixed(1)} MiB expanded, ${data.frames.toLocaleString()} frames`);
@@ -627,9 +644,12 @@ function onMessage({ data }) {
   } else if (data.type === "error") {
     if (exporting) finishExport("Export failed");
     if (saving) finishSave(`Save failed: ${data.message}`, true);
-    status(`error: ${data.message}`, true);
+    if (opening) openError(`error: ${data.message}`);
+    else status(`error: ${data.message}`, true);
     refreshStored();
   } else if (data.type === "opened") {
+    opening = false;
+    workspace(true);
     showStorage(data.storage);
     refreshStored();
     total = data.total;
@@ -645,6 +665,7 @@ function onMessage({ data }) {
     rulesUi.attach();
     columnsUi.attach(data.available);
     $("filter").disabled = false;
+    if (document.activeElement === document.body || $("welcome").contains(document.activeElement)) $("filter").focus({ preventScroll: true });
     $("export").disabled = false;
     $("filter").value = "";
     legend.refresh();
@@ -655,7 +676,7 @@ function onMessage({ data }) {
     stats.reset(true);
     const note = data.storage.keepNote;
     status(`${total} frames ${data.storage.restored ? "restored from browser storage" : "parsed"} in ${data.ms.toFixed(0)} ms` +
-      (data.warning ? `; warning: ${data.warning}` : "") +
+      (data.warning ? `; warning: ${data.warning} (last complete frame: ${total})` : "") +
       (data.storage.stored && data.storage.keepRequested && !data.storage.restored ? "; kept for your next visit" : "") +
       (note ? `; NOT kept for your next visit: ${note}` : ""), Boolean(note));
     scheduleDraw();
@@ -779,6 +800,7 @@ function showStorage(st) {
   $("storage").dataset.summaryBytes = String(st?.summaryBytes ?? 0);
   $("storage").dataset.stored = st?.stored ? "true" : "false";
   $("storage").dataset.storedId = st?.stored ?? "";
+  $("storage-info").open = false;
   if (!st) {
     $("storage").textContent = "";
     $("storage").className = "";
@@ -818,7 +840,7 @@ async function refreshStored() {
     reopen.replaceChildren();
     const btn = Object.assign(document.createElement("button"), { textContent: `reopen ${last.name}`, id: "reopen-last" });
     btn.title = "Open the capture you kept last time without choosing the file";
-    btn.addEventListener("click", () => openStored(last.id, last.backend));
+    btn.addEventListener("click", () => openStored(last.id, last.backend, last.name));
     reopen.append(`Kept from your last visit: ${last.name} (${last.frames.toLocaleString()} frames, saved ${when(last.saved)}). `, btn);
   }
   box.replaceChildren(...items.map((c) => {
@@ -830,7 +852,7 @@ async function refreshStored() {
       (c.usable ? "" : ` (stored by an incompatible version, format ${c.format})`);
     const openBtn = Object.assign(document.createElement("button"), { textContent: "open", className: "open-stored", disabled: !c.usable });
     openBtn.title = "Open this capture again without choosing the file";
-    openBtn.addEventListener("click", () => openStored(c.id, c.backend));
+    openBtn.addEventListener("click", () => openStored(c.id, c.backend, c.name));
     const forgetBtn = Object.assign(document.createElement("button"), { textContent: "forget", className: "forget-stored" });
     forgetBtn.title = "Delete the stored copy from this browser";
     forgetBtn.addEventListener("click", async () => {
@@ -873,6 +895,9 @@ async function purgeOnLoad() {
 
 /** Starts a fresh Worker and resets the page for a capture; `message` is the first thing the worker is told. */
 async function begin(message, what) {
+  opening = true;
+  workspace(false);
+  status(what);
   finishExport("");
   $("export").disabled = true;
   completion.reset();
@@ -888,7 +913,8 @@ async function begin(message, what) {
   worker.onmessage = onMessage;
   worker.onerror = (e) => {
     if (exporting) finishExport("Export failed");
-    status(`worker failed: ${e.message}`, true);
+    if (opening) openError(`worker failed: ${e.message}`);
+    else status(`worker failed: ${e.message}`, true);
   };
   total = 0;
   saving = null;
@@ -907,10 +933,12 @@ async function begin(message, what) {
 // One path for both a picked file and a built-in example: a Blob goes to a fresh Worker.
 // Only a file the user picked is kept for the next visit (and only if the box is ticked).
 function open(blob, name, keep) {
+  $("capture-name").textContent = name;
   return begin({ type: "open", blob, name, lastModified: blob.lastModified ?? 0, keep, summary: useSummary }, `reading ${name}...`);
 }
 
-function openStored(id, backend) {
+function openStored(id, backend, name) {
+  $("capture-name").textContent = name;
   return begin({ type: "open-stored", id, backend, summary: useSummary }, "restoring from browser storage...");
 }
 
@@ -946,6 +974,9 @@ async function closeCapture(forget) {
   $("range").textContent = "";
   const kept = !forget && $("storage").dataset.stored === "true";
   showStorage(null);
+  workspace(false);
+  $("capture-name").textContent = "";
+  $("pick").focus();
   status(kept ? "Closed; the stored copy stays in this browser. Choose a capture file or open a stored one."
     : "Closed; stored data deleted. Choose a capture file.");
   scheduleDraw();
@@ -954,6 +985,52 @@ async function closeCapture(forget) {
 
 $("close").addEventListener("click", () => closeCapture(false));
 $("forget").addEventListener("click", () => closeCapture(true));
+
+$("open-more").addEventListener("click", () => {
+  const visible = document.body.classList.toggle("choosing");
+  $("open-more").setAttribute("aria-expanded", String(visible));
+  if (visible) $("pick").focus();
+});
+document.addEventListener("keydown", ev => {
+  if (ev.key !== "Escape") return;
+  if ($("guide").open) {
+    $("guide").open = false;
+    $("guide").querySelector("summary").focus();
+  } else if (document.body.classList.contains("choosing")) {
+    document.body.classList.remove("choosing");
+    $("open-more").setAttribute("aria-expanded", "false");
+    $("open-more").focus();
+  }
+});
+function pick() {
+  $("file").value = "";
+  $("file").click();
+}
+$("pick").addEventListener("click", pick);
+$("recover").addEventListener("click", pick);
+const zone = $("dropzone");
+for (const type of ["dragover", "drop"]) document.addEventListener(type, ev => {
+  if (ev.dataTransfer?.types.includes("Files")) ev.preventDefault();
+});
+zone.addEventListener("dragover", ev => {
+  if (!ev.dataTransfer?.types.includes("Files")) return;
+  ev.preventDefault();
+  ev.dataTransfer.dropEffect = "copy";
+  zone.classList.add("drag");
+});
+zone.addEventListener("dragleave", ev => {
+  if (!zone.contains(ev.relatedTarget)) zone.classList.remove("drag");
+});
+zone.addEventListener("drop", ev => {
+  ev.preventDefault();
+  zone.classList.remove("drag");
+  const files = ev.dataTransfer?.files;
+  if (files?.length !== 1) {
+    status("Drop one capture file at a time.", true);
+    return;
+  }
+  open(files[0], files[0].name, $("keep").checked);
+});
 
 $("file").addEventListener("change", (ev) => {
   const file = ev.target.files[0];

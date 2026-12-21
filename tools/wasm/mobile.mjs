@@ -52,6 +52,37 @@ async function checkRows(page, expected) {
   await page.check("#colors");
 }
 
+async function checkOpening(page) {
+  assert.ok(await page.isHidden("#filter"));
+  assert.ok(await page.isHidden("#tabs"));
+  assert.ok(await page.isHidden("#grid"));
+  assert.equal(await page.isChecked("#keep"), false);
+  const choosing = page.waitForEvent("filechooser");
+  await page.locator("#pick").focus();
+  await page.keyboard.press("Enter");
+  const chooser = await choosing;
+  await chooser.setFiles({ name: "unreadable.pcap", mimeType: "application/octet-stream", buffer: Buffer.alloc(64, 255) });
+  await page.waitForSelector("#recover");
+  assert.match(await page.textContent("#status"), /^error:/);
+  const truncated = readFileSync(join(root, "corpus/synthetic/dns_basic.pcap")).subarray(0, -1);
+  await page.locator("#dropzone").evaluate((zone, bytes) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([Uint8Array.from(bytes)], "partial.pcap"));
+    zone.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+  }, [...truncated]);
+  await page.waitForSelector("#rows .r");
+  assert.match(await page.textContent("#status"), /last complete frame: 1/);
+  assert.equal(await page.locator("#storage").getAttribute("data-stored"), "false");
+  assert.ok(await page.isHidden("#welcome"));
+  await page.click("#open-more");
+  assert.ok(await page.isVisible("#pick"));
+  await page.keyboard.press("Escape");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "open-more");
+  await page.click("#close");
+  await page.waitForSelector("#pick");
+  assert.ok(await page.isHidden("#stored"));
+}
+
 export async function checkMobile(browser, base) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
@@ -60,10 +91,13 @@ export async function checkMobile(browser, base) {
       .split("\n").filter(Boolean).slice(1).map(line => line.split("\t"));
     await page.goto(base);
     await fits(page, "empty");
+    await checkOpening(page);
     for (const id of ["first-example", "file", "keep", "status", "storage", "close", "forget", "stored", "reopen"]) {
       assert.ok(await page.locator("#files #" + id).evaluate(el =>
         !!(el.compareDocumentPosition(document.querySelector("#filter")) & Node.DOCUMENT_POSITION_FOLLOWING)), id);
     }
+    assert.equal(await page.isChecked("#keep"), false);
+    await page.check("#keep");
     await page.setInputFiles("#file", { name: "capture-" + "x".repeat(90) + ".pcap", mimeType: "application/octet-stream", buffer: readFileSync(file) });
     await checkRows(page, expected);
     assert.equal(await page.locator("#rows .ICMP").count(), 2);
