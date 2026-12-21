@@ -58,6 +58,10 @@ impl Compat {
     /// measured to dissect like 4.2.x apart from `ip.dst` with truncated options, a DNS record
     /// whose data runs past the capture and the UDP ports that other dissectors claim, which are
     /// handled separately).
+    pub(crate) fn is_46(self) -> bool {
+        matches!(self, Self::V46 | Self::V46Early)
+    }
+
     pub(crate) fn dissects_like_42(self) -> bool {
         matches!(self, Self::V42 | Self::V44)
     }
@@ -732,9 +736,20 @@ fn fill(frame: &Frame<'_>, f: &mut Fields) {
         }
         // LINKTYPE_IPV4: always the IPv4 dissector, which hands version 6 over to IPv6 (tshark
         // 4.6 repeats `ip.version` then, as for Ethernet; 4.2.2 does not: not in the corpus).
-        228 => ipv4(frame.data, rem, false, f),
+        228 => {
+            // 4.6 shows the `raw` dissector for these link types too.
+            if f.compat().is_46() {
+                f.proto("raw");
+            }
+            ipv4(frame.data, rem, false, f);
+        }
         // LINKTYPE_IPV6: always the IPv6 dissector, whatever the version nibble says.
-        229 => ipv6(frame.data, rem, false, f),
+        229 => {
+            if f.compat().is_46() {
+                f.proto("raw");
+            }
+            ipv6(frame.data, rem, false, f);
+        }
         _ => {}
     }
     // The payload's position in the frame, from where its slice lies in memory.
