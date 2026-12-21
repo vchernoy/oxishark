@@ -115,7 +115,9 @@ including protocol numbers and DNS query types. These describe TShark
 labels and do not change the numeric output of `-T fields`.
 
 Use `-G fields` and `-G protocols` for output field metadata and parent
-protocols. See [registry coverage by release and protocol](docs/tshark-behaviour.md#field-and-protocol-reports-54)
+protocols. With the 4.4 and 4.6 profiles, `-G fields,ntp.` lists matching
+names and labels, one pair per line. Use `-G fields,` for the compact
+list of all supported names. See [registry coverage by release and protocol](docs/tshark-behaviour.md#field-and-protocol-reports-54)
 for supported and missing names. Use `-G ftypes` for the TShark type glossary.
 `-G defaultprefs` lists the defaults for the three supported TCP switches.
 Use `-G currentprefs` to inspect their settings. The 4.6 profile applies

@@ -121,3 +121,31 @@ fn current_preferences_follow_version_and_argument_order() {
         assert_eq!(report(version, &after), defaults);
     }
 }
+
+#[test]
+fn compact_glossary_is_case_sensitive_and_profile_specific() {
+    for version in ["4.4", "4.6"] {
+        assert_eq!(
+            report(version, &["-G", "fields,frame.number"]),
+            "frame.number\tFrame Number\n"
+        );
+        assert!(report(version, &["-G", "fields,ntp"]).starts_with("ntp\tNetwork Time Protocol\n"));
+    }
+    assert_eq!(
+        report("4.6", &["-Gfields,frame.number"]),
+        "frame.number\tFrame Number\n"
+    );
+    for (version, name) in [
+        ("4.0", "fields,ip"),
+        ("4.2", "fields,"),
+        ("4.6", "fields,IP.SRC"),
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+            .env("OXISHARK_COMPAT", version)
+            .args(["-G", name])
+            .output()
+            .expect("run oxishark");
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stdout.is_empty());
+    }
+}
