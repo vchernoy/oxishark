@@ -19,7 +19,7 @@ use crate::capture::Frame;
 use crate::dissect::{Compat, Fields, TapIp};
 use crate::flow::Addr;
 pub use data::{Cell, TableData};
-pub use fragments::UdpFragments;
+pub use fragments::{UdpFragments, UdpPayloads};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 

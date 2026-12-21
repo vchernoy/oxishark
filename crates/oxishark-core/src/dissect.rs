@@ -902,6 +902,9 @@ fn fill(frame: &Frame<'_>, f: &mut Fields) {
         }
         _ => {}
     }
+    if let Some(fragment) = &mut f.5.fragment {
+        fragment.at = fragment.at.wrapping_sub(frame.data.as_ptr() as usize);
+    }
     for udp in &mut f.5.udp {
         udp.payload_at = udp.payload_at.wrapping_sub(frame.data.as_ptr() as usize);
     }
@@ -1671,8 +1674,12 @@ fn ipv4_taps(d: &[u8], rem: usize, hl: usize, quoted: bool, total: Option<u16>, 
     if size > d.len().min(rem) {
         return;
     }
-    let len = size.saturating_sub(hl);
+    let Some(fragment) = d.get(hl..size) else {
+        return;
+    };
+    let len = fragment.len();
     f.5.fragment = Some(crate::stats::fragments::Fragment {
+        at: fragment.as_ptr() as usize,
         id,
         offset,
         len: len as u16,
