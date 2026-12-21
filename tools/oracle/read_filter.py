@@ -24,9 +24,15 @@ def check():
         ["-R", "udp", "-c65", "-Y", "frame.number >= 63"],
     ]
     with tempfile.TemporaryDirectory() as tmp:
+        # Two-pass reads need real files. As for compressed captures in
+        # flags.py, use temporary fixtures that Ubuntu TShark can open.
+        classic = Path(tmp) / "basic.pcap"
+        classic.write_bytes(data)
+        ng = Path(tmp) / "basic.pcapng"
+        ng.write_bytes(sample.with_suffix(".pcapng").read_bytes())
         long = Path(tmp) / "long.pcap"
         long.write_bytes(data + data[24:] * 49)
-        for path in (sample, sample.with_suffix(".pcapng"), long):
+        for path in (classic, ng, long):
             for flags in cases:
                 args = ["-2", "-nr", str(path), *flags, *fields]
                 expected = subprocess.check_output(["tshark", *args], env=env)
@@ -34,7 +40,7 @@ def check():
                     actual = subprocess.check_output([CLI, *mode, *args], env=env)
                     if expected != actual:
                         raise SystemExit(f"{args}: {expected[:150]!r} != {actual[:150]!r}")
-    for flags in (["-2", "-r-"], ["-Rdns", "-r", str(sample)]):
+    for flags in (["-2", "-r-"], ["-Rdns", "-r-"]):
         results = [
             subprocess.run(
                 [exe, *flags, *fields], input=data, check=False, capture_output=True, env=env
