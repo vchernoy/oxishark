@@ -31,6 +31,13 @@ impl Aggregate {
             "frame.number"
                 | "frame.len"
                 | "frame.cap_len"
+                | "ip.hdr_len"
+                | "ip.id"
+                | "ip.flags"
+                | "ip.frag_offset"
+                | "ip.checksum"
+                | "ipv6.version"
+                | "ipv6.nxt"
                 | "ip.len"
                 | "ip.ttl"
                 | "ip.proto"
@@ -71,7 +78,10 @@ impl Aggregate {
                 for text in crate::table::output_values(fields, name) {
                     if matches!(self, Self::Count) {
                         self.add(cell, 1);
-                    } else if let Ok(number) = text.parse() {
+                    } else if let Ok(number) = match text.strip_prefix("0x") {
+                        Some(hex) => u64::from_str_radix(hex, 16),
+                        None => text.parse(),
+                    } {
                         self.add(cell, number);
                     }
                 }
@@ -105,7 +115,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn repeated_lengths_contribute_to_each_numeric_column() {
+    fn repeated_decimal_and_hexadecimal_values_contribute_to_numeric_columns() {
         let frame = Frame {
             number: 1,
             ts_sec: 0,
@@ -115,6 +125,13 @@ mod tests {
             data: &[],
         };
         let mut fields = Fields::default();
+        fields.0.extend([
+            ("ip.id", "0x00ff".to_owned()),
+            ("ip.id", "0x0001".to_owned()),
+        ]);
+        let mut ids = [0, 0];
+        Aggregate::Sum.update(&mut ids, &frame, &fields, "ip.id");
+        assert_eq!(ids, [256, 2]);
         fields
             .0
             .extend([("ip.len", "56".to_owned()), ("ip.len", "28".to_owned())]);
