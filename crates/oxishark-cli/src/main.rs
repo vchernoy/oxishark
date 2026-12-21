@@ -798,7 +798,10 @@ fn stream(
                     continue;
                 }
                 if let Some(names) = &mut names {
-                    names.observe(o, &dissected);
+                    if !names.observe(o, &dissected, limits.max_flows) {
+                        eprintln!("oxishark: too many addresses for pcapng name resolution");
+                        return ExitCode::from(2);
+                    }
                 }
                 if track_udp && !fragments.observe(&mut dissected) {
                     eprintln!("oxishark: too many pending IPv4 UDP datagrams");
@@ -895,7 +898,7 @@ fn stream(
         }
     }
     if let Some(mut writer) = capture {
-        if let Err(e) = writer.finish(names) {
+        if let Err(e) = writer.finish(names, &resolved.as_ref().unwrap_or(o).hosts) {
             return save::failure(&e);
         }
     }

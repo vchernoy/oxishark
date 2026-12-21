@@ -888,11 +888,11 @@ fn load_hosts(
         && (!hosts.is_empty()
             || opts.stats.iter().any(|s| !matches!(s, StatArg::HostList))
             || (!report && opts.fields.is_empty())
-            || opts.destination.is_some()
+            || (opts.destination.is_some() && !opts.write_names)
             || opts.udp_ports.is_some())
     {
         return Err(unsupported(
-            "captured DNS requires selected fields or -z hosts without -H, -d, -w or other statistics",
+            "captured DNS requires selected fields or -z hosts without -H, -d or other statistics. Writing requires -W n",
         ));
     }
     opts.capture_names = resolve

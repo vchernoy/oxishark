@@ -113,8 +113,10 @@ impl Hosts {
         if self.numeric_only || self.names.is_empty() {
             return None;
         }
-        self.names
-            .get(&text.parse::<IpAddr>().ok()?)
-            .map(String::as_str)
+        self.by_address(&text.parse::<IpAddr>().ok()?)
+    }
+
+    pub(crate) fn by_address(&self, addr: &IpAddr) -> Option<&str> {
+        self.names.get(addr).map(String::as_str)
     }
 }
