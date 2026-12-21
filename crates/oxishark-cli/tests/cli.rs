@@ -529,6 +529,59 @@ fn repeated_layer_selectors_keep_the_last_position_across_frames() {
     assert_eq!(out, "\t1\t\t64\n\t2\t\t64\n");
 }
 
+/// The compressed fixtures of the core crate: `corpus/synthetic/edge_seed100.pcap` in two gzip
+/// members and in two zstd frames.
+fn compressed(name: &str) -> (String, Vec<u8>) {
+    let path = format!(
+        "{}/../oxishark-core/tests/data/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let data = std::fs::read(&path).unwrap();
+    (path, data)
+}
+
+#[test]
+fn compressed_captures_read_like_the_uncompressed_file() {
+    let plain = format!(
+        "{}/../../corpus/synthetic/edge_seed100.pcap",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let fields = [
+        "-T",
+        "fields",
+        "-e",
+        "frame.number",
+        "-e",
+        "ip.src",
+        "-e",
+        "tcp.stream",
+        "-e",
+        "tcp.analysis.flags",
+    ];
+    let mut args = vec!["-r", plain.as_str()];
+    args.extend(fields);
+    let (rc, want, err) = run_as("4.6", &args, b"");
+    assert_eq!(rc, Some(0), "{err}");
+    assert!(want.lines().count() > 100);
+    for name in ["edge_seed100.pcap.gz", "edge_seed100.pcap.zst"] {
+        let (path, data) = compressed(name);
+        // By path and through the standard input: the compression is recognised by its magic.
+        let mut by_path = vec!["-r", path.as_str()];
+        by_path.extend(fields);
+        let mut by_stdin = vec!["-r", "-"];
+        by_stdin.extend(fields);
+        for (args, input) in [(by_path, &[][..]), (by_stdin, &data[..])] {
+            let (rc, out, err) = run_as("4.6", &args, input);
+            assert_eq!(rc, Some(0), "{name}: {err}");
+            assert_eq!(out, want, "{name}");
+        }
+        let (rc, out, err) = run(&["table", &path], b"");
+        let (_, table, _) = run(&["table", &plain], b"");
+        assert_eq!(rc, Some(0), "{name}: {err}");
+        assert_eq!(out, table, "{name}");
+    }
+}
+
 #[test]
 fn line_buffered_output_arrives_before_stdin_closes() {
     use std::io::{BufRead, BufReader};
@@ -569,6 +622,55 @@ fn raw_frame_json_rejects_unknown_spans_and_full_trees() {
         assert_eq!(code, Some(2));
         assert_eq!(out, "");
         assert_ne!(err, "");
+    }
+}
+
+#[test]
+fn truncated_and_corrupt_compressed_captures() {
+    let args = ["-r", "-", "-T", "fields", "-e", "frame.number"];
+    for name in ["edge_seed100.pcap.gz", "edge_seed100.pcap.zst"] {
+        let gzip = name.ends_with("gz");
+        let (_, data) = compressed(name);
+        let (_, all, _) = run(&args, &data);
+        // Cut in the second member/frame (the first ends on a record boundary). gzip: the frames
+        // before the cut are printed, then the capture is reported cut short in a record. zstd: the
+        // stream ends quietly after the first frame, as tshark 4.6.4 does.
+        let cut = &data[..data.len() - 100];
+        for (compat, code) in [("4.2", 2), ("4.6", 14)] {
+            let (rc, out, err) = run_as(compat, &args, cut);
+            assert!(!out.is_empty() && all.starts_with(&out), "{name}");
+            if gzip {
+                assert_eq!(rc, Some(code), "{name} {compat}: {err}");
+                assert!(err.contains("cut short"), "{err}");
+            } else {
+                assert_eq!(rc, Some(0), "{name} {compat}: {err}");
+                assert!(out.len() < all.len(), "{name}");
+            }
+        }
+        // Cut inside the file header: gzip cannot be read (like a truncated pcap header); zstd
+        // yields no bytes, which is an empty capture.
+        let (rc, out, err) = run(&args, &data[..6]);
+        assert_eq!(
+            (rc, out.as_str()),
+            (Some(if gzip { 3 } else { 0 }), ""),
+            "{name}: {err}"
+        );
+        // A flipped bit in the last checksum: the capture is reported damaged with the exit code of
+        // a damaged capture. gzip prints every frame; zstd drops the bytes of the failing frame's
+        // last block (here the whole second frame), as tshark 4.6.4 does.
+        let mut bad = data.clone();
+        let n = bad.len();
+        bad[n - 2] ^= 0x10;
+        for (compat, code) in [("4.2", 2), ("4.6", 14)] {
+            let (rc, out, err) = run_as(compat, &args, &bad);
+            assert_eq!(rc, Some(code), "{name} {compat}: {err}");
+            if gzip {
+                assert_eq!(out, all, "{name}");
+            } else {
+                assert!(!out.is_empty() && out.len() < all.len() && all.starts_with(&out));
+            }
+            assert!(err.contains("corrupt"), "{err}");
+        }
     }
 }
 
