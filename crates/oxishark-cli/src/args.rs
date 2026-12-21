@@ -735,6 +735,19 @@ fn check_destination(o: &Options, fmt: Option<&str>) -> Result<(), CliError> {
     Ok(())
 }
 
+// Restrict fragment mode to an explicit subset. The regular display
+// filter compiler still validates syntax and field names before execution.
+fn header_filter(expr: &str) -> bool {
+    expr.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '.'))
+        .filter(|word| word.starts_with(|c: char| c.is_ascii_alphabetic()))
+        .all(|word| {
+            matches!(
+                word.split('.').next(),
+                Some("ip" | "udp" | "frame" | "and" | "or" | "not" | "in" | "xor")
+            )
+        })
+}
+
 impl Options {
     pub(crate) fn udp_fragments(&self) -> bool {
         use oxishark_core::stats::Proto;
@@ -750,7 +763,15 @@ impl Options {
             let StatArg::Table(t) = stat else {
                 return false;
             };
-            if t.filter.is_some() || !matches!(t.proto, Proto::Udp | Proto::Ip) {
+            if !matches!(t.proto, Proto::Udp | Proto::Ip) {
+                return false;
+            }
+            // The fragment tracker has no application payload. Only use
+            // header filters for UDP tables, leaving mixed modes unchanged.
+            if t.filter
+                .as_deref()
+                .is_some_and(|expr| t.proto != Proto::Udp || !header_filter(expr))
+            {
                 return false;
             }
             udp |= t.proto == Proto::Udp;
@@ -763,7 +784,7 @@ impl Options {
 fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     if o.defrag == Some(true) && !o.udp_fragments() {
         return Err(unsupported(
-            "ip.defragment:TRUE requires unfiltered UDP statistics",
+            "ip.defragment:TRUE requires UDP statistics with at most header filters",
         ));
     }
     let fmt = o.format.as_deref();
@@ -1013,4 +1034,12 @@ mod tests {
         assert_eq!(p(&["-r", "x", "-q", "-o", "nonsense"]).unwrap_err().code, 1);
         assert_eq!(p(&["--version"]), Ok(Command::Version));
     }
+}
+
+#[test]
+fn udp_header_filter_scope() {
+    assert!(header_filter("udp.port == 6000 && frame.number == 4"));
+    assert!(header_filter("ip.src == 10.0.0.1 and udp.length > 10"));
+    assert!(!header_filter("udp && dns"));
+    assert!(!header_filter("dns.qry.name == \"example.org\""));
 }

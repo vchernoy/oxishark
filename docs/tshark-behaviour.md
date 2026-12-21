@@ -540,7 +540,11 @@ Open: a complete CIPSO option (kind 134) with malformed content gives no tap on 
   holes. Truncating the first fragment by one byte leaves the UDP hit
   on that first frame. See `tools/oracle/udp_fragments.py`. The general
   statistics suite continues to check FALSE because the coverage tracker
-  only supplies unfiltered UDP statistics, not reconstructed payloads.
+  supplies UDP headers without reconstructing application data.
+  With the original file, `-z 'endpoints,udp,udp.port == 6000 && frame.number == 4'`
+  counts both endpoints with defragmentation on and none with it off.
+  `udp.length == 3008 && udp.checksum == 0x4f16` matches the completing
+  frame as well. The oracle exercises these filters in all three modes.
 - The tables keep one row per conversation, as tshark does; memory grows with the number of conversations (about 100
   bytes each), not with the capture.
 

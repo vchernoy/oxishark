@@ -13,10 +13,10 @@ such as your IP address, the requested address, the time and the browser's
 user agent, when you load the page or its files. These requests never
 include a capture, packet contents, a file name or filter text.
 
-The page loads no analytics or other third-party scripts. Its Content
-Security Policy allows scripts only from the site itself, so if Cloudflare
-inserts its Web Analytics script, the browser blocks it before it runs and
-may report the blocked script in the console. The
+The page loads no analytics or other third-party scripts. The site owner has
+turned off the automatic injection of Cloudflare Web Analytics for this host, and
+the page's Content Security Policy allows scripts only from the site itself, so a
+script inserted by a proxy would be blocked before it ran. The
 [downloadable HTML](wasm.md#verify-local-processing) avoids the host
 entirely once saved.
 

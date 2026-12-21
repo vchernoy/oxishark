@@ -19,6 +19,7 @@ struct Pending {
     high: usize,
     end: Option<usize>,
     header: Option<TapUdp>,
+    udp_fields: Vec<(&'static str, String)>,
 }
 
 impl Pending {
@@ -48,8 +49,9 @@ impl Pending {
     }
 }
 
-/// Per-capture IPv4 fragment coverage for unfiltered UDP statistics.
-/// Does not change fields, protocol dissection or the IP taps.
+/// Per-capture IPv4 fragment coverage for UDP statistics.
+/// Move UDP header fields to the completing frame for table filters.
+/// No payload dissection or changes to the IP taps.
 #[derive(Default)]
 pub struct UdpFragments {
     pending: HashMap<(Addr, Addr, u16), Pending>,
@@ -73,9 +75,19 @@ impl UdpFragments {
             return false;
         }
         let state = self.pending.entry(key).or_default();
+        if frag.offset == 0 && state.header.is_none() && header.is_some() {
+            state.udp_fields = fields
+                .0
+                .iter()
+                .filter(|(key, _)| key.starts_with("udp."))
+                .cloned()
+                .collect();
+        }
+        fields.0.retain(|(key, _)| !key.starts_with("udp."));
         if state.insert(frag, header) {
             if let Some(hit) = state.header {
                 fields.5.udp.push(hit);
+                fields.0.append(&mut state.udp_fields);
             }
             self.pending.remove(&key);
         }
