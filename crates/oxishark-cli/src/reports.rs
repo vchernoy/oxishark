@@ -21,7 +21,7 @@ pub(crate) fn family(compat: Compat) -> &'static str {
 }
 
 fn listed(name: &str) -> bool {
-    name == crate::args::IF_NAME
+    matches!(name, crate::args::IF_NAME | crate::args::COMMENT)
         || table::is_supported_field(name)
         || oxishark_filter::registry::lookup(name)
             .is_some_and(oxishark_filter::registry::FieldDef::is_header_flag)

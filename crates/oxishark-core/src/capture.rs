@@ -854,6 +854,34 @@ fn packet_layout(r: Rd, btype: u32, mut tail: &[u8]) -> Option<PacketOptions> {
     Some(layout)
 }
 
+/// Borrowed pcapng packet comment options in file order.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PacketComments<'a> {
+    tail: &'a [u8],
+    le: bool,
+}
+
+impl<'a> PacketComments<'a> {
+    /// Read comment bytes up to the first malformed option or end marker.
+    pub fn values(mut self) -> impl Iterator<Item = &'a [u8]> {
+        let r = Rd { le: self.le };
+        std::iter::from_fn(move || {
+            loop {
+                let code = r.u16(self.tail, 0)?;
+                if code == 0 {
+                    return None;
+                }
+                let size = usize::from(r.u16(self.tail, 2)?);
+                let value = self.tail.get(4..4 + size)?;
+                self.tail = self.tail.get(4 + size.next_multiple_of(4)..)?;
+                if code == 1 {
+                    return Some(value);
+                }
+            }
+        })
+    }
+}
+
 /// Capture metadata for one borrowed frame.
 #[derive(Clone, Copy, Debug)]
 pub struct RecordInfo<'a> {
@@ -867,6 +895,8 @@ pub struct RecordInfo<'a> {
     pub options: Option<PacketOptions>,
     /// Capture container for this record.
     pub format: RecordFormat,
+    /// Comments on this packet only. No text is allocated while reading.
+    pub comments: PacketComments<'a>,
 }
 
 impl RecordInfo<'_> {
@@ -1081,6 +1111,17 @@ impl<R: Read> CaptureReader<R> {
         });
     }
 
+    fn packet_comments(&self) -> Option<PacketComments<'_>> {
+        let State::Pcapng { r, .. } = self.p.dec.state else {
+            return None;
+        };
+        let (head, data) = self.p.last.as_ref()?;
+        head.precision?; // Simple Packet Blocks have no options.
+        let start = data.end.checked_add(3)? & !3;
+        let tail = self.p.buf.get(start..self.p.pos.checked_sub(4)?)?;
+        Some(PacketComments { tail, le: r.le })
+    }
+
     /// Read one frame and its capture metadata, borrowing the same buffer as [`Self::next_frame`].
     ///
     /// # Errors
@@ -1101,6 +1142,7 @@ impl<R: Read> CaptureReader<R> {
                             .as_ref()
                             .and_then(|names| names.lookup(self.p.packet_interface())),
                         precision,
+                        comments: self.packet_comments().unwrap_or_default(),
                         options: match self.p.dec.state {
                             State::Pcapng { packet_options, .. } => packet_options,
                             _ => Some(PacketOptions::default()),

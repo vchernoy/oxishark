@@ -1621,6 +1621,17 @@ On the same profiles, `-Y "frame.interface_id == 0"` selects frames 1, 3,
 4 and 6 of the two-section file and none of the classic pcap file.
 `-Y "frame.section_number == 2 && frame.interface_id == 1"` selects frame 5.
 
+### Packet comments (#55)
+
+With `tools/oracle/record_fields.py`, `-Tfields -eframe.comment` returns
+comments in option order from both Enhanced Packet Blocks and obsolete
+Packet Blocks. Empty strings are present. NUL terminates the text. For
+`A`, LF, `B`, the 4.0.17 JSON array contains only the original string.
+4.2.2, 4.2.6, 4.4.19 and 4.6.10 give `["A","A","B","A\nB"]`.
+A trailing LF adds no last empty line. CR before LF remains part of
+the preceding line. Fields output escapes tab, LF and CR. Starting with
+4.4.19 in this matrix it also doubles literal backslashes.
+
 ### Interface names (#55)
 
 In `tools/oracle/record_fields.py`, the first section has one interface

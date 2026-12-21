@@ -636,6 +636,11 @@ fn stream(
     let mut flows = oxishark_core::Flows::new(o.prefs, limits);
     let (selectors, record_fields) = output::resolve(o, compat);
     let format = o.format.as_deref();
+    let comments = selectors
+        .iter()
+        .flatten()
+        .any(|(_, spec)| spec.name == args::COMMENT);
+    let split_lines = comments && reports::family(compat) != "4.0";
     let mut history = json::History::default();
     let dissection = Dissection::new(o, display_filter, &tables, capture.is_some(), &selectors);
     let track_udp = o.udp_fragments();
@@ -691,6 +696,11 @@ fn stream(
                         if format.is_none() || matches!(result, Sink::Closed) {
                             continue;
                         }
+                    }
+                    if comments && !output::add_comments(&mut dissected, info.comments, split_lines)
+                    {
+                        eprintln!("oxishark: too many packet comment values");
+                        return ExitCode::from(2);
                     }
                     row.clear();
                     if let Some(mode) = o.hex {
