@@ -279,13 +279,18 @@ not mix capture bytes with text or statistics. Discard partial files on
 error. Packet bytes include the original payload, even when filtered.
 
 For pcapng to pcapng, use `oxishark -r in.pcapng -Y udp -w out.pcapng`.
-One section with one or more initial Interface Description Blocks and
-only Enhanced Packet Blocks after them is supported. The section and
-interface headers together must fit in 16 MiB. The output keeps the
-input byte order, all initial interfaces and the selected packet blocks,
-including original comments, padding and options. Even an empty selection
-can disclose interface names and section metadata. The section length
-is set to unknown. Repeat `--capture-comment` to append section comments.
+Each section must start with one or more Interface Description Blocks,
+followed only by Enhanced Packet Blocks. The section and interface
+headers together must fit in 16 MiB per section. The 4.4 and 4.6 profiles
+combine sections of the same byte order into one output section when
+later section headers have no options. Filters see the original section
+and interface numbers. In the output, interface IDs count from zero
+across all sections. The 4.0 and 4.2 profiles require a single section.
+
+The output keeps the byte order, all interfaces and selected packet
+blocks with their comments, padding and options. Even an empty selection
+can disclose interface names and section metadata. The output section
+length is unknown. Repeat `--capture-comment` to append section comments.
 The header limit includes the new comments.
 A later unsupported block stops the copy. Discard partial output.
 

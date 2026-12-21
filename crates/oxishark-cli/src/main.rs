@@ -725,6 +725,11 @@ fn stream(
     let mut resolved = o.capture_dns.then(|| o.clone());
     let mut seen = 0u64;
     while seen < limit && result.read_more(capture.is_some()) {
+        if let Some(writer) = capture.as_mut().filter(|_| !compat.legacy_cli()) {
+            if let Err(error) = writer.interfaces(&mut reader.inner) {
+                return save::failure(&error);
+            }
+        }
         match reader.next_record() {
             Ok(Some((fr, info))) => {
                 seen += 1;

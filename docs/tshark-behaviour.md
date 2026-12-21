@@ -1622,6 +1622,15 @@ the input byte order. Compare little-endian blocks after the producer-specific
 section header and read both outputs back with TShark for interface name,
 epoch time and comment.
 
+For multiple input sections with two interfaces each, the output of
+`-nr- -w-` on 4.4.19 and 4.6.10 uses a single section with consecutive
+interface IDs. With `-Y 'frame.section_number == 3'`, reading the result
+shows IDs 4 and 5 in section 1. The original interface names and times
+survive. `--capture-comment multi` adds one comment. For two sections,
+4.0.17, 4.2.2 and 4.2.6 instead produce IDs 0, 1, 0, 1 in a single section
+(#426). The CLI rejects this case on those profiles. See `multi_section`
+in `tools/oracle/save.py` for tests in both byte orders.
+
 ### Raw IP and Linux cooked pcapng input
 
 On the same releases, convert the synthetic `rawip_101`, `rawip_228`,

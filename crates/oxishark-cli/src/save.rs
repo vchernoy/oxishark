@@ -55,6 +55,18 @@ fn destination(path: &str) -> io::Result<BufWriter<Box<dyn Write>>> {
 }
 
 impl Writer {
+    pub(crate) fn interfaces<R: io::Read>(
+        &mut self,
+        reader: &mut oxishark_core::capture::CaptureReader<R>,
+    ) -> io::Result<()> {
+        if self.conversion.is_none() {
+            while let Some(blocks) = reader.next_copy_interfaces()? {
+                self.out.write_all(&blocks)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn packet(&mut self, frame: &Frame<'_>, block: Option<&[u8]>) -> io::Result<()> {
         let Some((format, link)) = &self.conversion else {
             return self

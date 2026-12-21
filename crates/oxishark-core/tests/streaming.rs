@@ -441,3 +441,61 @@ fn snoop_ethernet_records_and_padding() {
         assert!(whole(&bad).is_err());
     }
 }
+
+#[test]
+fn copy_sections_in_one_byte_reads_preserves_input_ids() {
+    // Section with one interface, one byte of payload and three pad bytes.
+    let section: Vec<u8> = [
+        0x0a0d_0d0au32,
+        28,
+        0x1a2b_3c4d,
+        1,
+        u32::MAX,
+        u32::MAX,
+        28,
+        1,
+        20,
+        1,
+        65535,
+        20,
+        6,
+        36,
+        0,
+        0,
+        7,
+        1,
+        1,
+        0xaa,
+        36,
+    ]
+    .into_iter()
+    .flat_map(u32::to_le_bytes)
+    .collect();
+    let input = section.repeat(3);
+    let mut reader = CaptureReader::new(Pieces {
+        bytes: &input,
+        sizes: &[1],
+        n: 0,
+        interrupt: true,
+    })
+    .unwrap();
+    assert_eq!(reader.prepare_pcapng_copy().unwrap(), section[..48]);
+    for id in 0..3u32 {
+        if id > 0 {
+            assert_eq!(
+                reader.next_copy_interfaces().unwrap().unwrap(),
+                section[28..48]
+            );
+        }
+        assert!(reader.next_copy_interfaces().unwrap().is_none());
+        let (frame, record) = reader.next_record().unwrap().unwrap();
+        assert_eq!(frame.data, &[0xaa]);
+        assert_eq!(record.interface.section_number, id + 1);
+        assert_eq!(record.interface.interface_id, 0);
+        let mut expected = section[48..].to_vec();
+        expected[8..12].copy_from_slice(&id.to_le_bytes());
+        assert_eq!(record.packet_block.unwrap(), expected);
+    }
+    assert!(reader.next_copy_interfaces().unwrap().is_none());
+    assert!(reader.next_record().unwrap().is_none());
+}
