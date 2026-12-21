@@ -1,0 +1,197 @@
+//! `tshark -z io,phs[,<filter>]`: protocol hierarchy statistics.
+//!
+//! Every frame contributes its chain of protocols (see `Dissected::chain`) to a tree: one node per
+//! distinct path from the first protocol, with the number of frames and the bytes (the reported
+//! frame length) that went through it. [`Hierarchy::add`] is the whole accumulation, so memory
+//! depends on the number of distinct paths seen, never on the number of frames.
+//!
+//! The layout follows what tshark prints (see `docs/tshark-behaviour.md`, "Statistics: -z
+//! io,phs"): children are listed in the order their path was first met, a line is the name
+//! indented by two spaces per level, padded to 40 columns, and a path deeper than 16 levels keeps
+//! the indentation of the 16th and marks the name with a leading `...`.
+
+use crate::dissect::Compat;
+use std::fmt::Write as _;
+
+/// One node of the tree.
+#[derive(Debug, Clone)]
+struct Node {
+    name: &'static str,
+    frames: u64,
+    bytes: u64,
+    children: Vec<usize>,
+}
+
+/// A streaming protocol hierarchy.
+#[derive(Debug, Clone)]
+pub struct Hierarchy {
+    /// `nodes[0]` is the root, which has no name and is never printed.
+    nodes: Vec<Node>,
+    filter: Option<String>,
+}
+
+/// The deepest indentation, in levels: tshark stops indenting there and shows `...` instead.
+const MAX_LEVEL: usize = 16;
+
+impl Hierarchy {
+    /// An empty tree for the statistic with this tap filter.
+    #[must_use]
+    pub fn new(filter: Option<String>) -> Self {
+        Self {
+            nodes: vec![Node {
+                name: "",
+                frames: 0,
+                bytes: 0,
+                children: Vec::new(),
+            }],
+            filter,
+        }
+    }
+
+    /// The tap filter text, if any.
+    #[must_use]
+    pub fn filter(&self) -> Option<&str> {
+        self.filter.as_deref().filter(|f| !f.is_empty())
+    }
+
+    /// Counts one frame of `bytes` bytes whose protocols are `chain`, outermost first.
+    pub fn add(&mut self, chain: &[&'static str], bytes: u64) {
+        let mut at = 0usize;
+        for &name in chain {
+            let found = self
+                .nodes
+                .get(at)
+                .into_iter()
+                .flat_map(|n| n.children.iter().copied())
+                .find(|&c| self.nodes.get(c).is_some_and(|n| n.name == name));
+            at = if let Some(c) = found {
+                c
+            } else {
+                let id = self.nodes.len();
+                self.nodes.push(Node {
+                    name,
+                    frames: 0,
+                    bytes: 0,
+                    children: Vec::new(),
+                });
+                if let Some(parent) = self.nodes.get_mut(at) {
+                    parent.children.push(id);
+                }
+                id
+            };
+            if let Some(n) = self.nodes.get_mut(at) {
+                n.frames += 1;
+                n.bytes += bytes;
+            }
+        }
+    }
+
+    /// tshark's table. `compat` and `shows_frame` decide whether the `frame` node is printed (see
+    /// [`shows_frame`]); the chain given to [`Hierarchy::add`] never contains it.
+    #[must_use]
+    pub fn render(&self, compat: Compat, shows_frame: bool) -> String {
+        let mut out = String::from(
+            "\n===================================================================\n\
+             Protocol Hierarchy Statistics\n",
+        );
+        let _ = write!(out, "Filter: {}\n\n", self.filter.as_deref().unwrap_or(""));
+        let frame = frame_line(self, compat, shows_frame);
+        if let Some((frames, bytes)) = frame {
+            line(&mut out, 0, "frame", frames, bytes);
+        }
+        self.lines(0, usize::from(frame.is_some()), &mut out);
+        out.push_str("===================================================================\n");
+        out
+    }
+
+    fn lines(&self, at: usize, level: usize, out: &mut String) {
+        let Some(node) = self.nodes.get(at) else {
+            return;
+        };
+        for &c in &node.children {
+            if let Some(child) = self.nodes.get(c) {
+                line(out, level, child.name, child.frames, child.bytes);
+                self.lines(c, level + 1, out);
+            }
+        }
+    }
+}
+
+/// The totals of the `frame` line, if it is printed: every frame that has a protocol counts.
+fn frame_line(h: &Hierarchy, _compat: Compat, shows_frame: bool) -> Option<(u64, u64)> {
+    if !shows_frame {
+        return None;
+    }
+    let root = h.nodes.first()?;
+    let (mut frames, mut bytes) = (0, 0);
+    for &c in &root.children {
+        let n = h.nodes.get(c)?;
+        frames += n.frames;
+        bytes += n.bytes;
+    }
+    // Nothing to show (a filter that no frame passes): the root is not printed either.
+    (frames > 0).then_some((frames, bytes))
+}
+
+/// Whether tshark prints a `frame` line as the root of the tree: 4.6 always does; 4.2 and 4.4
+/// only when something in the command line (a display filter, a tap filter, an output field)
+/// refers to a `frame` field, because the `frame` item is built only then.
+#[must_use]
+pub fn shows_frame(compat: Compat, mentions_frame: bool) -> bool {
+    !matches!(compat, Compat::V42 | Compat::V44) || mentions_frame
+}
+
+fn line(out: &mut String, level: usize, name: &str, frames: u64, bytes: u64) {
+    let (indent, dots) = if level > MAX_LEVEL {
+        (MAX_LEVEL * 2, "...")
+    } else {
+        (level * 2, "")
+    };
+    let label = format!("{:indent$}{dots}{name}", "");
+    let _ = writeln!(out, "{label:<40} frames:{frames} bytes:{bytes}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_paths_in_first_seen_order() {
+        let mut h = Hierarchy::new(None);
+        h.add(&["eth", "ip", "udp", "dns"], 100);
+        h.add(&["eth", "ip", "tcp"], 60);
+        h.add(&["eth", "ip", "udp"], 40);
+        let out = h.render(Compat::V42, false);
+        let body: Vec<&str> = out.lines().skip(5).collect();
+        assert_eq!(body[0], format!("{:<40} frames:3 bytes:200", "eth"));
+        assert_eq!(body[1], format!("{:<40} frames:3 bytes:200", "  ip"));
+        assert_eq!(body[2], format!("{:<40} frames:2 bytes:140", "    udp"));
+        assert_eq!(body[3], format!("{:<40} frames:1 bytes:100", "      dns"));
+        assert_eq!(body[4], format!("{:<40} frames:1 bytes:60", "    tcp"));
+    }
+
+    #[test]
+    fn frame_root_depends_on_version() {
+        let mut h = Hierarchy::new(Some("tcp".into()));
+        h.add(&["eth", "ip"], 50);
+        assert!(
+            h.render(Compat::V46, shows_frame(Compat::V46, false))
+                .contains("\nframe ")
+        );
+        assert!(
+            !h.render(Compat::V42, shows_frame(Compat::V42, false))
+                .contains("frame ")
+        );
+        assert!(
+            h.render(Compat::V42, shows_frame(Compat::V42, true))
+                .contains("\nframe ")
+        );
+    }
+
+    #[test]
+    fn empty_capture_prints_header_and_footer() {
+        let out = Hierarchy::new(None).render(Compat::V42, false);
+        assert!(out.starts_with("\n====="));
+        assert!(out.contains("Filter: \n\n====="));
+    }
+}

@@ -169,6 +169,8 @@ pub(crate) enum StatArg {
     Table(oxishark_core::stats::Spec),
     /// `io,stat,*`.
     Io(oxishark_core::iostat::IoSpec),
+    /// `io,phs[,<filter>]`.
+    Phs(Option<String>),
 }
 
 /// Short options that take an argument in tshark 4.2.
@@ -376,6 +378,7 @@ pub(super) fn decode_udp(opts: &mut Options, arg: &str) -> Result<(), CliError> 
 }
 
 /// Applies one option with its argument.
+#[allow(clippy::too_many_lines)]
 fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), CliError> {
     match c {
         'd' => decode_udp(opts, arg)?,
@@ -447,6 +450,11 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
                     return Ok(());
                 }
             }
+            if arg == "io,phs" || arg.starts_with("io,phs,") {
+                let filter = arg.strip_prefix("io,phs,").map(str::to_string);
+                opts.stats.push(StatArg::Phs(filter));
+                return Ok(());
+            }
             if let Some(io) = oxishark_core::iostat::IoSpec::parse(arg, compat) {
                 match io {
                     Ok(spec) => opts.stats.push(StatArg::Io(spec)),
@@ -468,7 +476,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
             }
             let Some(spec) = oxishark_core::stats::Spec::parse(arg) else {
                 return Err(unsupported(format!(
-                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, plen,tree, ptype,tree, ip_hosts,tree and follow,udp are supported yet"
+                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, io,phs, plen,tree, ptype,tree, ip_hosts,tree and follow,udp are supported yet"
                 )));
             };
             opts.stats.push(StatArg::Table(spec));
@@ -488,6 +496,8 @@ fn follow_udp(opts: &mut Options, rest: &str) -> Result<(), CliError> {
     );
     Ok(())
 }
+
+pub(crate) const IF_NAME: &str = "frame.interface_name";
 
 /// What one `-e` argument asks for.
 pub(crate) struct FieldSpec<'a> {
@@ -509,14 +519,13 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     };
     if compat.legacy_cli() {
         let bits = flags(raw);
-        return (bits.is_some() || oxishark_core::table::is_supported_field(raw)).then_some(
-            FieldSpec {
+        return (bits.is_some() || raw == IF_NAME || oxishark_core::table::is_supported_field(raw))
+            .then_some(FieldSpec {
                 bits,
                 name: raw,
                 endpoint: oxishark_core::table::is_endpoint(raw),
                 nth: None,
-            },
-        );
+            });
     }
     let text = raw.trim();
     if text.is_empty() {
@@ -536,12 +545,14 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
         None => (text, None),
     };
     let bits = flags(name);
-    (bits.is_some() || oxishark_core::table::is_supported_field(name)).then_some(FieldSpec {
-        bits,
-        name,
-        nth,
-        endpoint: oxishark_core::table::is_endpoint(name),
-    })
+    (bits.is_some() || name == IF_NAME || oxishark_core::table::is_supported_field(name)).then_some(
+        FieldSpec {
+            bits,
+            name,
+            nth,
+            endpoint: oxishark_core::table::is_endpoint(name),
+        },
+    )
 }
 
 fn comment<'a>(
@@ -1006,9 +1017,15 @@ mod tests {
         assert!(
             matches!(&o.stats[1], StatArg::Table(t) if t.filter.as_deref() == Some("udp.port==53"))
         );
+        // io,phs takes everything after the first comma as its filter.
+        let o = run(&["-r", "x", "-q", "-z", "io,phs", "-z", "io,phs,a,b"]);
+        assert!(matches!(&o.stats[0], StatArg::Phs(None)));
+        assert!(matches!(&o.stats[1], StatArg::Phs(Some(f)) if f == "a,b"));
         // Valid in tshark but not implemented here: "not supported yet", never a panic.
         assert_eq!(
-            p(&["-r", "x", "-q", "-z", "io,phs"]).err().map(|e| e.code),
+            p(&["-r", "x", "-q", "-z", "io,graph"])
+                .err()
+                .map(|e| e.code),
             Some(2)
         );
     }
