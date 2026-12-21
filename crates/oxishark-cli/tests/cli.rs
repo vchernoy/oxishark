@@ -428,7 +428,7 @@ fn shell_completion() {
     for def in oxishark_filter::registry::fields() {
         assert!(all.lines().any(|s| s == def.name), "{}", def.name);
     }
-    for name in ["frame", "null", "ppp", "sll"] {
+    for name in ["frame", "null", "ppp", "sll", "eth", "udp"] {
         assert!(all.lines().any(|s| s == name));
         let (code, _, err) = run(&["-r", "-", "-Tfields", "-e", name], &sample_pcap());
         assert_eq!(code, Some(0), "{err}");

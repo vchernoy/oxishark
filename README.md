@@ -335,7 +335,10 @@ Type `-z follow,udp,` and press Tab to choose a format. The suggested stream
 number is 0. Replace it with the stream you want to follow. Inside a quoted
 `-Y` filter, completion uses the browser vocabulary (`--list-fields [prefix]`).
 For `-e`, it uses output columns (`--list-output-fields [prefix]`).
-Protocol selectors `frame`, `null`, `ppp` and `sll` print labels.
+Protocol selectors `frame`, `null`, `ppp`, `sll`, `eth` and `udp` print labels.
+Use `-e udp` for the port pair, including a UDP header quoted by ICMP.
+This follows the individual packet fields with IP defragmentation off.
+For separate columns use `-e udp.srcport -e udp.dstport`.
 For example, `-T fields -e frame` includes the reported and captured lengths
 and, for pcapng, the interface name and ID. Both lists include
 `eth.addr`, `ip.addr`, `ipv6.addr`, `tcp.port` and `udp.port`. These select

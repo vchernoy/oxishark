@@ -5,6 +5,7 @@ import subprocess
 
 import snoop
 import tshark_table
+from json_output import repeated
 from raw_json import CLI, ROOT, pcapng
 
 
@@ -96,6 +97,26 @@ def check():
         cases.append((data, ["-Tfields", "-Y", "frame.number > 1", *labels]))
     if env["OXISHARK_COMPAT"].startswith("4.6"):
         cases.append((links[-1], ["-Tfields", *labels, "-eframe#1", "-esll#1"]))
+    # Header labels and their boundaries: Ethernet II, 802.3 lengths,
+    # the unassigned range, UDP ports and an ICMP quote.
+    labels = ["-eeth", "-eudp"]
+    frame = classic[40 : 40 + int.from_bytes(classic[32:36], "little")]
+    cuts = classic[:24] + b"".join(
+        struct.pack("<4I", 1, 0, n, len(frame)) + frame[:n] for n in range(1, len(frame) + 1)
+    )
+    types = classic[:24] + b"".join(
+        struct.pack("<4I", 1, 0, len(frame), len(frame))
+        + frame[:12]
+        + struct.pack(">H", kind)
+        + frame[14:]
+        for kind in (0, 1, 1500, 1501, 1535, 1536, 2048)
+    )
+    for data in (cuts, types, repeated()):
+        for mode in ("fields", "json", "ek"):
+            cases.append((data, ["-T", mode, *labels]))
+        cases.append((data, ["-Tfields", "-Y", "udp", *labels]))
+    if env["OXISHARK_COMPAT"].startswith("4.6"):
+        cases.append((classic, ["-Tfields", *labels, "-eeth#1", "-eudp#1"]))
     for i, (data, options) in enumerate(cases):
         args = ["-n", "-r", "-", *options]
         expected = subprocess.check_output(["tshark", *args], env=env, input=data)
