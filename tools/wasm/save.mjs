@@ -128,10 +128,15 @@ export async function checkSave(page, { cli, file, tag, picker = "none", formats
 export async function checkSaveCancel(page, tag) {
   if (await page.isHidden("#save")) await page.click("#downloads > summary");
   await page.selectOption("#save-format", "pcapng");
+  // A format change disables Save while the worker computes the new size.
+  // The synchronous click pair below bypasses Playwright's actionability checks.
+  await page.waitForFunction(() => !document.getElementById("save").disabled);
   await page.evaluate(() => { window.showSaveFilePicker = undefined; });
   await page.evaluate(() => {
     document.getElementById("save").click();
-    document.getElementById("cancel-save").click();
+    const cancel = document.getElementById("cancel-save");
+    if (cancel.hidden) throw new Error("save did not start");
+    cancel.click();
   });
   await page.waitForFunction(() => /cancelled/.test(document.getElementById("save-progress").textContent), null, { timeout: 30000 });
   assert.deepEqual(await temps(page), [], `[${tag}] temporary file left after cancelling`);
