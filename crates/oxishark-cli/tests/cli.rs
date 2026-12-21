@@ -85,6 +85,38 @@ fn ipv6_hosts_keep_both_endpoints_in_descending_order_on_ties() {
     }
 }
 
+#[test]
+fn source_and_destination_trees_keep_directions_and_family_separate() {
+    let cap = include_bytes!("../../../docs/samples/dns_basic.pcap");
+    let args = [
+        "-nqr-",
+        "-z",
+        "ipv6_srcdst,tree",
+        "-z",
+        "ip_srcdst,tree,frame.number == 2",
+    ];
+    let (code, out, err) = run_as("4.6", &args, cap);
+    assert_eq!(code, Some(0), "{err}");
+    let (v4, v6) = out.split_once("IPv6 Statistics").unwrap();
+    for (text, family, src, dst, time) in [
+        (v4, "IPv4", "192.0.2.1", "192.0.2.2", "1.000"),
+        (v6, "IPv6", "2001:db8::1", "2001:db8::2", "2.000"),
+    ] {
+        let (sources, destinations) = text
+            .split_once(&format!("Destination {family} Addresses"))
+            .unwrap();
+        assert!(sources.contains(&format!("Source {family} Addresses")));
+        for (group, addr, other) in [(sources, src, dst), (destinations, dst, src)] {
+            assert!(!group.contains(other));
+            let row = group.lines().find(|line| line.contains(addr)).unwrap();
+            assert_eq!(
+                row.split_whitespace().collect::<Vec<_>>(),
+                [addr, "1", "100.00%", "0.0100", time]
+            );
+        }
+    }
+}
+
 /// Runs oxishark imitating tshark 4.2.2 (what most of these tests describe).
 fn run(args: &[&str], stdin: &[u8]) -> (Option<i32>, String, String) {
     run_as("4.2", args, stdin)

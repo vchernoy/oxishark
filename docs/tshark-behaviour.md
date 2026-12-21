@@ -516,6 +516,16 @@ start of 2.000. As with IPv4, 4.2 uses the shorter heading and the
 4.0.17 package lacks this tree. The stats checks compare both an
 unfiltered tree and a separate filter in a multi-table command.
 
+## Separate source and destination addresses (#57)
+
+With `-nr docs/samples/dns_basic.pcap -q -z ip_srcdst,tree`, 192.0.2.1
+accounts for both source events and 192.0.2.2 for both destinations.
+The IPv6 equivalent is `-z ipv6_srcdst,tree`. A filter excluding every
+packet leaves both headings with zero counts. The first column is at
+least 33 characters on 4.2 and 49 on 4.4 and 4.6. A 39-character IPv6
+address widens the 4.2 column to 42. See `tools/oracle/stats.py` for
+the paired tables with and without a frame number filter.
+
 ## IPv4 transport types (`-z ptype,tree`, #57)
 
 With `-n -q -o ip.defragment:FALSE -z ptype,tree -r web/examples/varied.pcap`,
