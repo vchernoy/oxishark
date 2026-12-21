@@ -329,7 +329,10 @@ fn cli_reader(path: &str, read_only: bool) -> Result<Reader, ExitCode> {
 }
 
 fn needs_flows(o: &Options) -> bool {
-    !o.stats.is_empty() || o.fields.iter().any(|f| oxishark_core::depends_on_flows(f))
+    !o.stats.is_empty()
+        || o.fields
+            .iter()
+            .any(|f| matches!(f.as_str(), "tcp" | "http") || oxishark_core::depends_on_flows(f))
 }
 
 fn uses_interface(f: &oxishark_filter::Filter) -> bool {
@@ -705,7 +708,8 @@ fn stream(
     let (selectors, record_fields) = output::resolve(o, compat);
     let format = o.format.as_deref();
     let protocols: Vec<_> = args::OUTPUT_PROTOCOLS
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|name| {
             selectors
                 .iter()

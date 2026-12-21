@@ -82,6 +82,30 @@ def arp_labels(classic):
     return cases
 
 
+def transport_labels(classic):
+    frames = bytearray(classic[:24])
+    for v6 in (False, True):
+        for size in range(21):
+            body = struct.pack(">HHIIHHHH", 43100 + size, 80, 1234, 999, 0x5018, 4096, 0, 0)
+            frames.extend(record(v6, 6, body, size))
+        variants = [
+            (0x5002, 0),
+            (0x5010, 0),
+            (0x5004, 34),
+            (0x4010, 22),
+            (0x7010, 22),
+            (0x5014, 0),
+            (0x5000, 9),
+        ]
+        for i, (flags, ack) in enumerate(variants):
+            body = struct.pack(">HHIIHHHH", 43400 + i, 80, 111, ack, flags, 1024, 0, 0)
+            frames.extend(record(v6, 6, body, len(body)))
+    for data in (bytes(frames), repeated()):
+        for mode in ("fields", "json", "ek"):
+            yield data, ["-T", mode, "-etcp", "-ehttp"]
+        yield data, ["-Tfields", "-Y", "frame.number > 1", "-etcp", "-ehttp"]
+
+
 def radio_labels():
     labels = ["-eradiotap", "-ewlan"]
     sample = (ROOT / "corpus/synthetic/radiotap.pcap").read_bytes()
@@ -268,6 +292,7 @@ def check():
     cases.extend(application_labels(classic))
     cases.extend(arp_labels(classic))
     cases.extend(radio_labels())
+    cases.extend(transport_labels(classic))
     for i, (data, options) in enumerate(cases):
         args = ["-n", "-r", "-", *options]
         expected = subprocess.check_output(["tshark", *args], env=env, input=data)
