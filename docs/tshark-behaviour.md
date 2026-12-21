@@ -1108,16 +1108,18 @@ verbatim. Compare decoded section comments in `tools/oracle/save.py`.
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still
-have a preceding tab. With 157 OxiShark output selectors, the observed field
-registries contain these distinct names (including all installed protocols).
+have a preceding tab. At 08f6e0f, four of the 169 OxiShark output selectors
+(`frame`, `null`, `ppp`, `sll`) appear only as protocol rows (`P`) on all
+five releases. Count distinct field rows (`F`, by abbreviation) across
+all installed protocols for the percentages below.
 
 | TShark | Shared | Registered | Coverage |
 | --- | ---: | ---: | ---: |
-| 4.0.17 | 155 | 212439 | 0.073% |
-| 4.2.2 | 155 | 248574 | 0.062% |
-| 4.2.6 | 155 | 248598 | 0.062% |
-| 4.4.19 | 156 | 258514 | 0.060% |
-| 4.6.10 | 157 | 269527 | 0.058% |
+| 4.0.17 | 163 | 212439 | 0.077% |
+| 4.2.2 | 163 | 248574 | 0.066% |
+| 4.2.6 | 163 | 248598 | 0.066% |
+| 4.4.19 | 164 | 258514 | 0.063% |
+| 4.6.10 | 165 | 269527 | 0.061% |
 
 `tcp.analysis.partial_ack` appears from 4.4 and `tcp.analysis.ambiguous_ack`
 from 4.6 in this sample. `-G protocols` prints three columns in 4.0.17
@@ -1134,14 +1136,16 @@ no rows and exits 1. The 4.0.17, 4.2.2 and 4.2.6 binaries reject even
 The CLI reports just these output fields and their parent protocols. The
 metadata in `fields.txt` and `protocols.tsv` comes from these binary reports.
 Run `python3 tools/oracle/reports.py` after a release build to compare supported
-rows in order and write three files under `target/oracle/`:
+rows in order and write four files under `target/oracle/`:
 
 - `registry.tsv` groups distinct field names by the parent reported by
   TShark, including protocols with zero supported fields. For example,
   4.6.10 gives 18/138 for `ip`. A shared name counts once per parent
   and only once globally.
 - `missing-fields.txt` lists reference names missing from OxiShark output.
-- `unregistered-fields.txt` lists OxiShark selectors absent from this release.
+- `protocol-selectors.txt` lists output selectors registered only as protocols.
+- `unregistered-fields.txt` lists output selectors absent from both kinds of
+  row in this release.
 
 These figures measure registry breadth. Coverage of fields present in actual
 captures is [measured separately](tshark-versions.md#compatibility-counts).

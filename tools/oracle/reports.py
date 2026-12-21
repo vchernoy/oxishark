@@ -43,15 +43,20 @@ def registry(rows, names, directory):
     """Count field abbreviations once per registered parent, regardless of prefix."""
     by_parent = defaultdict(set)
     fields = set()
+    protocols = set()
     for row in rows:
-        if row.startswith(b"F\t"):
+        if row.startswith(b"P\t"):
+            protocols.add(row.split(b"\t")[2])
+        elif row.startswith(b"F\t"):
             _, _, field, _, parent, *_ = row.split(b"\t", 5)
             by_parent[parent].add(field)
             fields.add(field)
+    protocol_only = (names & protocols) - fields
     directory.mkdir(parents=True, exist_ok=True)
     for filename, gap in [
         ("missing-fields.txt", fields - names),
-        ("unregistered-fields.txt", names - fields),
+        ("protocol-selectors.txt", protocol_only),
+        ("unregistered-fields.txt", names - fields - protocol_only),
     ]:
         (directory / filename).write_bytes(b"".join(n + b"\n" for n in sorted(gap)))
     parents = set()
@@ -62,7 +67,7 @@ def registry(rows, names, directory):
             if count:
                 parents.add(parent)
             out.write(parent + f"\t{count}\t{len(group)}\t{count / len(group):.3%}\n".encode())
-    return fields, parents
+    return fields, parents, protocol_only
 
 
 def compact_fields(names):
@@ -100,7 +105,7 @@ def check():
     names = set(report([CLI, "--list-output-fields"]))
     rows = report(["tshark", "-G", "fields"])
     directory = ROOT / "target/oracle"
-    fields, parents = registry(rows, names, directory)
+    fields, parents, protocol_only = registry(rows, names, directory)
     supported = names & fields
     expected = [
         r
@@ -138,8 +143,10 @@ def check():
         f"tshark {tshark_table.version()}: {len(values)} value rows, "
         f"{len(types)} types, {len(parents)} protocols, "
         f"{len(supported)}/{len(fields)} fields "
-        f"({len(supported) / len(fields):.3%}), {len(names - fields)} unregistered selectors, "
-        f"see {directory}/registry.tsv, missing-fields.txt and unregistered-fields.txt"
+        f"({len(supported) / len(fields):.3%}), {len(protocol_only)} protocol selectors, "
+        f"{len(names - fields - protocol_only)} unregistered selectors, "
+        f"see {directory}/registry.tsv, missing-fields.txt, protocol-selectors.txt "
+        "and unregistered-fields.txt"
     )
 
 

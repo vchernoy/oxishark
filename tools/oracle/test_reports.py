@@ -17,7 +17,9 @@ class Registry(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            fields, parents = registry(rows, {b"other.a", b"new"}, root)
+            fields, parents, protocols = registry(rows, {b"p", b"other.a", b"new"}, root)
+            self.assertEqual(protocols, {b"p"})
+            self.assertEqual((root / "protocol-selectors.txt").read_bytes(), b"p\n")
             self.assertEqual(fields, {b"other.a", b"p.b", b"z.a"})
             self.assertEqual(parents, {b"p", b"q"})
             self.assertEqual((root / "missing-fields.txt").read_bytes(), b"p.b\nz.a\n")
