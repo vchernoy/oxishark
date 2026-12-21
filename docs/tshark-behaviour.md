@@ -610,7 +610,18 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   appears, 4.0.17, 4.2.2 and 4.2.6 need at least four bytes. On 4.4.19 and
   4.6.10 a first byte in 0x20–0x3f raises the requirement to eight, except
   0x24–0x27 and 0x34–0x37 which require seven. The sweep uses unregistered
-  ports. Other payload lengths and nested protocol chains need separate tests.
+  ports. Nested protocol chains need separate tests.
+- Quoted UDP payloads of 4 to 31 bytes (#204, swept on 4.2.2, 4.4.19 and 4.6.10; 4.4.19 and 4.6.10 agree). A payload of up to
+  3 bytes counts once any payload byte is there. For a longer one the frame is counted when this many payload bytes are
+  captured: 4 for a payload up to 12 bytes and 10 above that (all of 4.2.2, and 4.4/4.6 for a first byte outside
+  0x20-0x3f), but 4 whenever bits 3 to 6 of the third payload byte are set. On 4.4.19 and 4.6.10 a first byte in
+  0x20-0x3f needs more, by groups of four values. When every byte after the first is zero (the third may be non-zero):
+  0x20-23, 0x28-2b, 0x30-33, 0x38-3b need the whole payload up to 16 bytes (16 above); 0x24-27 and 0x34-37 need
+  4, 5, 5, 7, 7, 9 (9 to 14 bytes), 15 (15, 16), 16 above (4 with a non-zero third byte); 0x2c-2f and 0x3c-3f need
+  4, 5, 6, 6, 8, 8, 10 (10 to 15), 16 above. With other non-zero bytes (0xff and 0x41 tails were tried) those need
+  min(n, 13), 4 and min(n, 5). Later bytes matter in more ways than this (byte 3 changes the count for the 0x24
+  group); payloads of 32 bytes and more (the first byte 4 needs 16 there) are not modelled. `tools/oracle/quoted.py`
+  covers the modelled layouts.
 - Not done: `LOAD(field)`, unrestricted aggregate filters and field types, integer intervals written with a dot on 4.2.2 (`1.0`, `1.` print
   `1.000000` there).
 - For two packets spaced 123456.5 seconds apart, `-q -n -z io,stat,0.5` draws a
@@ -928,16 +939,16 @@ without `-w` or with classic pcap output returns exit code 1.
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still
-have a preceding tab. With 149 OxiShark output selectors, the observed field
+have a preceding tab. With 151 OxiShark output selectors, the observed field
 registries contain these distinct names (including all installed protocols).
 
 | TShark | Shared | Registered | Coverage |
 | --- | ---: | ---: | ---: |
-| 4.0.17 | 147 | 212439 | 0.069% |
-| 4.2.2 | 147 | 248574 | 0.059% |
-| 4.2.6 | 147 | 248598 | 0.059% |
-| 4.4.19 | 148 | 258514 | 0.057% |
-| 4.6.10 | 149 | 269527 | 0.055% |
+| 4.0.17 | 149 | 212439 | 0.070% |
+| 4.2.2 | 149 | 248574 | 0.060% |
+| 4.2.6 | 149 | 248598 | 0.060% |
+| 4.4.19 | 150 | 258514 | 0.058% |
+| 4.6.10 | 151 | 269527 | 0.056% |
 
 `tcp.analysis.partial_ack` appears from 4.4 and `tcp.analysis.ambiguous_ack`
 from 4.6 in this sample. `-G protocols` prints three columns in 4.0.17
@@ -1066,6 +1077,15 @@ precision, always append Z and prefix the clock with a calendar or ordinal
 date and a space. For example 951782400 seconds gives `2000-02-29` or
 `2000/060`, while 4107542400 gives `2100-03-01` or `2100/060`.
 
+With the mixed pcapng in `tools/oracle/hex_dump.py`, TShark 4.6.10 uses
+the current interface even for deltas. The digit count is the number of
+whole powers of ten in the units per second, capped at nine. For example,
+128 ticks per second gives two digits. Mode `u` adds Z only at seven or
+more digits and truncates to seven. At zero digits there is no decimal
+point, `ud` retains Z and `udoy` drops it. Simple packet blocks give a
+blank line. The next delta is blank too, except for `dd` when the block
+was filtered out.
+
 On 4.6.10 `--hexdump time -u hms` affects `-t d` and `-t dd` only.
 Relative, epoch and UTC modes keep the same output as `-u s`. The
 first missing delta stays blank. A negative delta starts with a minus
@@ -1184,3 +1204,12 @@ appear then. `ah.spi` appears at eight bytes as eight hexadecimal digits
 after `0x`. `ah.sequence` appears at twelve as unsigned decimal, including
 4294967295. The same bytes after protocol 253 do not match. The CLI
 reports the four numeric fields only.
+
+## ESP outer header (#285)
+
+`python3 tools/oracle/esp.py` compares direct IPv4 and IPv6 protocol 50
+with a protocol 253 control. On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
+`-Y esp` matches even when a snap length leaves none of the eight bytes
+after the IP header. With zero payload length on the wire, only the IPv6
+case matches. `esp.spi` first appears after four bytes (1 prints as
+`0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.

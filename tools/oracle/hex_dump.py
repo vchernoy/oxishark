@@ -12,6 +12,25 @@ ROOT = Path(__file__).resolve().parents[2]
 CLI = os.getenv("OXISHARK", ROOT / "target/release/oxishark")
 
 
+def block(kind, body):
+    size = len(body) + 12
+    return struct.pack("<II", kind, size) + body + struct.pack("<I", size)
+
+
+def mixed():
+    data = block(0x0A0D0D0A, struct.pack("<IHHq", 0x1A2B3C4D, 1, 0, -1))
+    resolutions = [9, 6, 3, 0, 1, 2, 4, 5, 7, 8, 10, 128, 129, 135, 138, 147, 148, 154, 158]
+    for value in resolutions:
+        data += block(1, struct.pack("<HHIHHB3xI", 1, 0, 65535, 9, 1, value, 0))
+    for index, value in enumerate(resolutions):
+        units = 2 ** (value - 128) if value >= 128 else 10**value
+        high, low = divmod(4 * units + units * 8 // 9, 2**32)
+        data += block(6, struct.pack("<IIIII4s", index, high, low, 1, 1, b"x"))
+    # A simple packet block has no timestamp. Follow it with another timed frame.
+    data += block(3, struct.pack("<I4s", 1, b"x"))
+    return data + block(6, struct.pack("<IIIII4s", 0, 1, 42, 1, 1, b"x"))
+
+
 def cases(version):
     data = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
     yield data, ["-x"]
@@ -20,6 +39,12 @@ def cases(version):
     yield data, ["-T", "text", "--hexdump", "noascii"]
     yield data, ["--hexdump", "ascii", "-c", "1"]
     if version.startswith("4.6."):
+        for mode in ("e", "r", "d", "dd", "u", "ud", "udoy"):
+            flags = ["--hexdump", "time", "-t", mode]
+            yield mixed(), flags
+            if mode in ("d", "dd"):
+                yield mixed(), [*flags, "-u", "hms"]
+                yield mixed(), [*flags, "-Y", "frame.number != 20"]
         for magic in (0xA1B2C3D4, 0xA1B23C4D):
             timed = bytearray(struct.pack("<IHHIIII", magic, 2, 4, 0, 0, 262144, 1))
             for sec, sub in ((4, 200), (4, 200), (4, 0), (3665, 12345)):

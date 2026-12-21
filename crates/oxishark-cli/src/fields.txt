@@ -76,6 +76,9 @@
 *|F|Length|ah.length|FT_UINT8|ah|BASE_DEC|0x0|
 *|F|AH SPI|ah.spi|FT_UINT32|ah|BASE_HEX|0x0|IP Authentication Header Security Parameters Index
 *|F|AH Sequence|ah.sequence|FT_UINT32|ah|BASE_DEC|0x0|IP Authentication Header Sequence Number
+*|P|Encapsulating Security Payload|esp
+*|F|ESP SPI|esp.spi|FT_UINT32|esp|BASE_HEX_DEC|0x0|IP Encapsulating Security Payload Security Parameters Index
+*|F|ESP Sequence|esp.sequence|FT_UINT32|esp|BASE_DEC|0x0|IP Encapsulating Security Payload Sequence Number
 *|P|Internet Protocol Version 6|ipv6
 *|F|Version|ipv6.version|FT_UINT8|ipv6|BASE_DEC|0x0|
 *|F|Payload Length|ipv6.plen|FT_UINT16|ipv6|BASE_DEC|0x0|
