@@ -96,6 +96,18 @@ The default `-u s` prints seconds. Prefer seconds for gaps longer than
 2147483647 seconds because the reference HMS output wraps.
 Only original frame bytes are available, including unredacted payloads.
 
+### Export selected fields as PDML
+
+```sh
+oxishark -nr corpus/synthetic/dns_basic.pcap -T pdml -e frame.number -e udp.port -e dns.qry.name
+```
+
+Each packet contains general information and one XML field per selected
+value. Use `-E occurrence=f` or `-E occurrence=l` to keep the first or last
+value. Display timestamps use UTC. The root identifies OxiShark and records
+the input path and generation time. Full protocol trees and combining PDML
+with statistics are not supported.
+
 ### Inspect raw offsets
 
 `oxishark -r corpus/synthetic/dns_basic.pcap -T jsonraw -j frame` includes
@@ -182,6 +194,12 @@ Writing accepts classic pcap and Ethernet snoop v2 input. Use a new path or stdo
 version 2 with microsecond timestamps and zero cumulative drops. The CLI refuses existing paths and does
 not mix capture bytes with text or statistics. Discard partial files on
 error. Packet bytes include the original payload, even when filtered.
+
+For pcapng input with Ethernet interfaces, explicitly choose `-F pcap` or
+`-F nsecpcap`. Conversion flattens interfaces and sections, drops comments
+and other options, and uses timestamp zero for untimed Simple Packet Blocks.
+A later selected non-Ethernet frame stops conversion with an error. Discard
+any partial output. Writing pcapng input back to pcapng is not supported.
 
 For offline input, `--temp-dir DIR` or `--temp-dir=DIR` checks that the
 directory exists. On Unix it must allow reading, writing and traversal.

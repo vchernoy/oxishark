@@ -926,7 +926,7 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
         .map(String::as_str)
         .filter(|f| field_spec(f, compat).is_none())
         .collect();
-    if !invalid.is_empty() && matches!(fmt, Some("fields" | "json" | "ek")) {
+    if !invalid.is_empty() && wants_fields {
         return Err(bad(format!(
             "Some fields aren't valid or aren't supported yet:\n\t{}",
             invalid.join("\n\t")
@@ -951,6 +951,12 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     match fmt {
         Some("text" | "tabs") if o.hex.is_some() => {}
         Some("fields" | "jsonraw") => {}
+        Some("pdml") if !o.fields.is_empty() && o.stats.is_empty() => {}
+        Some("pdml") => {
+            return Err(unsupported(
+                "PDML currently requires selected -e fields without statistics",
+            ));
+        }
         Some("json" | "ek") if !o.fields.is_empty() => {}
         Some("json" | "ek") => return Err(unsupported("JSON and EK currently require -e fields")),
         None if o.quiet || o.destination.is_some() => {}
