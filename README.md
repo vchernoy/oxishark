@@ -123,8 +123,12 @@ Earlier profiles require `-G` first and ignore subsequent overrides. Local
 configuration files are not read. For those switches, only case-insensitive `TRUE` enables the option. Leading
 spaces and tabs are skipped. Other values, including `TRUE `, disable it.
 `-G dissector-tables` and `-G decodes` show eight selected reference tables
-and 27 or 28 bindings, depending on the profile. The Decode As column describes
-TShark. For `-T fields`, `-T json` and `-T ek` with selected fields, OxiShark
+and 29 or 30 bindings, depending on the profile. The Decode As column describes
+TShark. `-G heuristic-decodes` lists the reference heuristic registrations
+for the protocols in `-G protocols`, sorted by row. The flags reflect TShark
+defaults. OxiShark implements only a subset of those decoders.
+
+For `-T fields`, `-T json` and `-T ek` with selected fields, OxiShark
 accepts DNS overrides on either UDP
 endpoint. Use a decimal port, an inclusive range (`60000-61000`) or a
 start and count (`60000:1001`). Repeated `-d` rules combine and take
