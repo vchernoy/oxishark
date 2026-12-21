@@ -58,6 +58,11 @@ The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
 
 [Try a migration from tshark](docs/migration.md) and compare output, elapsed time and peak memory.
 
+For pcapng input, use `-T fields -e frame.section_number -e frame.interface_id`
+to identify the section (from 1) and its interface (from 0). These CLI
+output columns are empty for classic pcap and snoop. They are also available
+with selected-field JSON output. They cannot yet be used in display filters.
+
 On Unix, when reading a pipe from standard input (`-r -`) or a named
 FIFO, send SIGINT, SIGTERM or SIGHUP to finish an active capture.
 OxiShark flushes the output and prints the requested `-z` statistics
