@@ -133,6 +133,21 @@ pub(crate) fn add_protocols(
 ) {
     use std::fmt::Write as _;
     for &name in protocols {
+        // Count the first field in each header, including ICMP quotes.
+        // ESP and ICMPv6 may be present before their first field.
+        let first = match name {
+            "icmp" => Some("icmp.type"),
+            "icmpv6" => Some("icmpv6.type"),
+            "ah" => Some("ah.next_header"),
+            "esp" => Some("esp.spi"),
+            _ => None,
+        };
+        if let Some(field) = first {
+            let count =
+                fields.get_all(field).count() + usize::from(fields.fieldless_protocol(name));
+            fields.0.extend((0..count).map(|_| (name, name.to_owned())));
+            continue;
+        }
         let label = match name {
             "frame" => {
                 let packet = if matches!(compat, Compat::V46 | Compat::V46Early) {
@@ -204,6 +219,7 @@ pub(crate) fn add_protocols(
                 fields.0.extend(labels);
                 continue;
             }
+            "ip" | "ipv6" => continue, // Already collected by the IP dissectors.
             _ if !fields.chain().contains(&name) => continue,
             "sll" if fr.linktype == 276 => "Linux cooked capture v2".to_owned(),
             "sll" => "Linux cooked capture v1".to_owned(),

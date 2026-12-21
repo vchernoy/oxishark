@@ -39,9 +39,12 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
   - 101 (`LINKTYPE_RAW`) and DLT_RAW 12 and 14: by the high nibble of the first byte: 4 is IPv4, 6 is IPv6, any other
     version and an empty frame give only `frame.*`. A frame with fewer than 8 bytes captured is not dissected at all (even
     with version 4 or 6); `orig_len` does not matter here.
-  - 228 (`LINKTYPE_IPV4`): always the IPv4 dissector, with no length threshold: one byte gives `ip.version`, `ip.hdr_len`; version 6
-    is passed on to IPv6; in that case 4.2.2 gives `ip.version` once, 4.6 twice (`6|6`, as on Ethernet). We follow 4.6 (CI runs on it),
-    and the corpus has no frames with version 6 on linktype 228. Any other version gives only `ip.version`. An empty frame: nothing.
+  - 228 (`LINKTYPE_IPV4`): no length threshold. One IPv4 byte gives `ip.version` and `ip.hdr_len`.
+    With a version 6 header, 4.0.17, 4.2.2, 4.2.6 and 4.4.19 show only the IPv6 layer and a single
+    `ip.version`. On 4.6.10, the IPv4 layer hands off to IPv6 and the version appears twice (`6|6`).
+    For an invalid version such as 1, the earlier releases label `-e ip` as
+    `Internet Protocol, bogus version (1)` and 4.6.10 prints `ip`. The only IP field in this case
+    is `ip.version`. An empty frame has neither a label nor a version.
   - 229 (`LINKTYPE_IPV6`): always the IPv6 dissector, any version gives `ip.version` and `ipv6.version` with that number, the rest
     only for version 6. An empty frame: nothing.
   - The other types (0, 7, 9, 10, 11, 13, 113 ...) give only `frame.*` for now, as unsupported; tshark does not read 15 at all.
@@ -1844,6 +1847,24 @@ An invalid first path takes precedence over a duplicate. On Linux with
 4.6.10, a directory owned by the caller with mode 0700 worked. Removing
 any of its owner read, write or execute bits gave "not a writable directory"
 when tested as an unprivileged user.
+
+### Numeric IP labels (#123)
+
+With `-n -T fields -e ip -e ipv6`, 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
+show `ip` starting at the first IPv4 byte, the source at 16 bytes and
+the destination at 20 bytes for a header without options. With the loose
+source route `83 07 04 01 02 03 04 00`, the destination becomes `1.2.3.4`
+at 27 bytes and the original destination follows as `Via`. IPv6 shows
+`ipv6` even with zero captured bytes after its EtherType and waits for
+all 40 bytes to show both addresses. The generated `ip.version` on
+IPv6 does not by itself produce an `ip` label.
+
+For a truncated echo request, `-e icmp` prints `icmp` starting at six ICMP
+bytes, but `-e icmpv6` can print `icmpv6` with no payload bytes after the
+IPv6 header. For a truncated IPv6 authentication header, `-e ah` starts
+at two bytes. With IPv4 reporting an ESP header, `-e esp` prints `esp`
+even when no ESP bytes were captured. The packet boundaries are in
+`tools/oracle/record_fields.py`.
 
 ### Ethernet and UDP labels (#123)
 

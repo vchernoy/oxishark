@@ -5,6 +5,7 @@ import subprocess
 
 import snoop
 import tshark_table
+from ah import record
 from json_output import repeated
 from raw_json import CLI, ROOT, pcapng
 
@@ -117,6 +118,50 @@ def check():
         cases.append((data, ["-Tfields", "-Y", "udp", *labels]))
     if env["OXISHARK_COMPAT"].startswith("4.6"):
         cases.append((classic, ["-Tfields", *labels, "-eeth#1", "-eudp#1"]))
+    # Numeric IP labels on truncated, nested, source-routed and quoted packets.
+    ip = ["-eip", "-eipv6"]
+    v4, v6 = (record(version, 253, bytes(16), 16)[16:] for version in (False, True))
+    route = v4[:14] + bytes([0x47]) + v4[15:34] + bytes.fromhex("8307040102030400") + v4[34:]
+    snapshots = classic[:24] + b"".join(
+        struct.pack("<4I", 1, 0, n, len(raw)) + raw[:n]
+        for raw in (v4, v6, v4[:14] + v6[14:], route)
+        for n in range(14, len(raw) + 1)
+    )
+    nested = classic[:24] + b"".join(
+        record(outer, proto, raw[14:], len(raw) - 14)
+        for outer in (False, True)
+        for proto, raw in ((4, v4), (41, v6))
+    )
+    bare = (
+        classic[:20]
+        + struct.pack("<I", 228)
+        + b"".join(
+            struct.pack("<4I", 1, 0, len(raw), len(raw)) + raw for raw in (bytes([0x15]), v6[14:])
+        )
+    )
+    cases.append((bare, ["-Tfields", *ip, "-eip.version"]))
+    for data in (snapshots, nested, repeated()):
+        for mode in ("fields", "json", "ek"):
+            cases.append((data, ["-T", mode, *ip]))
+        cases.append((data, ["-Tfields", "-Y", "frame.number > 1", *ip]))
+    if env["OXISHARK_COMPAT"].startswith("4.6"):
+        cases.append((nested, ["-Tfields", *ip, "-eip#1", "-eipv6#1"]))
+    # A protocol node can precede the first decodable field.
+    headers = classic[:24] + b"".join(
+        record(v6, proto, body, n)
+        for v6, proto, body in (
+            (False, 1, bytes.fromhex("0800000000010002")),
+            (True, 58, bytes.fromhex("8000000000010002")),
+            (True, 51, bytes.fromhex("3b0100000000123400000002")),
+            (False, 50, bytes.fromhex("0000123400000002")),
+        )
+        for n in range(len(body) + 1)
+    )
+    short = ["-eicmp", "-eicmpv6", "-eah", "-eesp"]
+    for data in (headers, repeated()):
+        for mode in ("fields", "json", "ek"):
+            cases.append((data, ["-T", mode, *short]))
+        cases.append((data, ["-Tfields", "-Y", "frame.number > 1", *short]))
     for i, (data, options) in enumerate(cases):
         args = ["-n", "-r", "-", *options]
         expected = subprocess.check_output(["tshark", *args], env=env, input=data)
