@@ -1447,6 +1447,19 @@ bytes are nonzero. On 4.6.10 the epoch preamble for the second record is
 second record's final padding byte, leaves only the first frame and a
 short-read diagnostic on 4.6.10.
 
+## SSDP and the UDP hierarchy (#272)
+
+With fresh port pairs, `tools/oracle/ssdp.py` compares `-q -z io,phs,frame.number==N`
+on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10. Binary messages and unrecognized
+lines on UDP port 1900 stop at UDP. A request, response or header line adds
+`ssdp`. The HTTP/2 preface produces `http2` instead. A final incomplete header
+name after a request line adds `_ws.malformed` on a short datagram or
+`_ws.short` on a snapshot cut. A snapshot with fewer than two bytes of a
+20-byte binary payload also gives `_ws.short` after UDP. See frames 2612
+and 2632 of `edge_seed1.pcap` for DNS-shaped payloads on this port.
+Selection inherited from a previous message is tracked in #357.
+Short UDP headers with invalid lengths are tracked in #356.
+
 ## NTP flags (#292)
 
 `python3 tools/oracle/ntp.py` compares 1,224 Ethernet frames on TShark

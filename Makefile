@@ -45,6 +45,7 @@ oracle:
 	python3 tools/oracle/ah.py
 	python3 tools/oracle/esp.py
 	python3 tools/oracle/ntp.py
+	python3 tools/oracle/ssdp.py
 	python3 tools/oracle/reports.py
 	python3 tools/oracle/pipe_stop.py
 	python3 tools/oracle/preferences.py
