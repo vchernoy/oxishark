@@ -1640,7 +1640,19 @@ fn ipv6_layer<'a>(
     if d.is_empty() {
         f.9.mark(HeaderPresence::IPV6);
     }
-    let _ = !quoted && !f.layer("ipv6", (d.len(), rem), 0, 40);
+    // A directly selected IPv6 dissector can reject the version after
+    // one byte. Only the older bare LINKTYPE_IPV6 path stops without data.
+    if !quoted {
+        if d.first().is_some_and(|b| b >> 4 != 6) && matches!(f.chain(), [] | ["raw" | "eth"]) {
+            let bare = f.chain().is_empty();
+            f.proto("ipv6");
+            if !bare {
+                f.proto("data");
+            }
+        } else {
+            f.layer("ipv6", (d.len(), rem), 0, 40);
+        }
+    }
     let b0 = byte(d, 0)?;
     f.set("ipv6.version", b0 >> 4);
     f.set("ip.version", b0 >> 4); // tshark also sets this generated field for IPv6
@@ -1760,6 +1772,25 @@ fn quoted_packet(d: &[u8], rem: usize, v6_error: bool, f: &mut Fields) {
     }
 }
 
+// RFC 4861 sections 4.3, 4.4 and 4.6. The target ends at byte 24.
+// A zero length cannot advance to the next option.
+fn neighbor_options(d: &[u8], reported: usize, f: &mut Fields) {
+    let sizes = (d.len(), reported);
+    let mut at = 24;
+    if !f.check(sizes, at) {
+        return;
+    }
+    while at < reported && f.check(sizes, at + 2) {
+        let Some(units) = byte(d, at + 1).filter(|n| *n != 0) else {
+            return;
+        };
+        at += usize::from(units) * 8;
+        if !f.check(sizes, at) {
+            return;
+        }
+    }
+}
+
 fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: bool) {
     // tshark: ICMP shorter than 6 bytes is Malformed with no fields at all; ICMPv6 starts
     // yielding the type with the first byte (verified by truncating every length).
@@ -1786,6 +1817,9 @@ fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: boo
     }
     if let Some(v) = byte(d, 1) {
         f.set(cn, v);
+    }
+    if v6 && !quoted && matches!(kind, Some(135 | 136)) && !f.thrown() {
+        neighbor_options(d, reported.unwrap_or(d.len()), f);
     }
     let carries_packet = kind.is_some_and(|t| {
         if v6 {
@@ -2013,7 +2047,12 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
         if reported == 0 {
             return f.exception(false);
         }
+        let depth = f.11.len();
         udp_app(payload, reported, cut, (src, dst), f);
+        // Older profiles show unclaimed UDP data even inside an ICMP quote.
+        if quoted && f.compat().is_46() && matches!(f.11.get(depth..), Some(["data"])) {
+            f.11.truncate(depth);
+        }
     }
 }
 
@@ -2045,6 +2084,18 @@ fn incomplete_ssdp_header(payload: &[u8]) -> bool {
     false
 }
 
+// The hierarchy sees the first octet even if the rest of the header
+// is missing. Control and private NTP messages have shorter headers.
+fn ntp_udp(payload: &[u8], reported: usize, f: &mut Fields) {
+    let need = match payload.first().map(|b| b & 7) {
+        Some(6) => 12,
+        Some(7) => 4,
+        _ => 48,
+    };
+    f.layer("ntp", (payload.len(), reported), 1, need);
+    ntp_flags(payload, f);
+}
+
 /// tshark's choice of application dissector for a datagram: the lower port first, then the
 /// higher one, then the heuristics. A port owned by some other dissector ends the search
 /// (that dissector is not implemented here, so nothing is added).
@@ -2062,10 +2113,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
                 binding.matched = true;
                 return dns_udp(payload, "dns", false, f);
             }
-            Some(UdpProtocol::Ntp) => {
-                f.proto("ntp");
-                return ntp_flags(payload, f);
-            }
+            Some(UdpProtocol::Ntp) => return ntp_udp(payload, reported, f),
             None => {}
         }
     }
@@ -2082,7 +2130,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
                 }
                 return;
             }
-            123 => return ntp_flags(payload, f),
+            123 => return ntp_udp(payload, reported, f),
             1900 if payload.starts_with(b"PRI * HTTP/2.0\r\n") => {
                 f.4 = Some((src, dst));
                 return f.proto("http2");
@@ -2525,6 +2573,8 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
                         }
                     }
                     None if payload.len() < rep.min(4) => f.exception(true),
+                    // An unclaimed payload inside an ICMP quote is not a hierarchy node.
+                    None if quote != Quote::No => {}
                     None => f.proto("data"),
                 },
             }
