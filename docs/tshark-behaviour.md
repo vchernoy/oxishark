@@ -1161,6 +1161,17 @@ the missing argument on stderr and exits 1.
 
 ## Field and protocol reports (#54)
 
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-G fieldcount` includes
+protocols in the total and lists duplicate names, deregistrations,
+preallocation and storage separately. For example, the 4.6.10 binary
+here reports 290210 entries, of which 3170 are protocols. Counts and
+memory depend on the implementation. OxiShark counts the active `P`
+and `F` rows of its own `-G fields` output. The static glossary has no
+duplicate active keys, deregistrations or preallocated pointer array.
+Its storage line measures the embedded `fields.txt` in whole KiB.
+`tools/oracle/reports.py` compares the layout and checks the protocol
+count against each program's own `-G protocols`.
+
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still
 have a preceding tab. At 08f6e0f, four of the 176 OxiShark output selectors
 (`frame`, `null`, `ppp`, `sll`) appear only as protocol rows (`P`) on all

@@ -269,6 +269,11 @@ Shell completion uses the same profile-specific list. Use a space after
 as `-Gftypes`. Bare `-G` prints the field glossary through 4.4 and
 returns an argument error with help on 4.6.
 
+Use `-G fieldcount` to count active field and protocol rows in the
+OxiShark glossary for the selected profile. Its storage figure is the
+size of the embedded glossary for all profiles in whole KiB. There is
+no separately allocated table of registration slots.
+
 Use `-G fields` and `-G protocols` for output field metadata and protocol
 names, including protocols that share fields. For example, look up
 `mdns` and `llmnr` as protocols and `dns.qry.name` as a field. With the 4.4 and 4.6 profiles, `-G fields,ntp.` lists matching

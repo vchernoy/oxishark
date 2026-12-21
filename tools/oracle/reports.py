@@ -1,5 +1,6 @@
 """Compare supported -G rows, and save the missing field names for inspection."""
 
+import re
 import subprocess
 from collections import defaultdict
 from pathlib import Path
@@ -114,6 +115,20 @@ def named_dissectors(protocols):
             raise SystemExit(f"named dissector diagnostic differs for {args}")
 
 
+def field_count():
+    # Registry size and storage differ. Verify the report layout and the
+    # actual protocol count against each program's own active glossary.
+    outputs = []
+    for tool in ("tshark", CLI):
+        rows = report([tool, "-G", "fieldcount"])
+        protocols = report([tool, "-G", "protocols"])
+        if rows[2] != f"\t{len(protocols)} are protocols".encode():
+            raise SystemExit(f"wrong protocol count from {tool}")
+        outputs.append([re.sub(rb"[0-9]+", b"#", row) for row in rows])
+    if outputs[0] != outputs[1]:
+        raise SystemExit("fieldcount layout mismatch")
+
+
 def discovery():
     env = tshark_table.our_env()
     names = set(report([CLI, "--complete-reports"])) - {b"help"}
@@ -157,6 +172,7 @@ def discovery():
 
 
 def check():
+    field_count()
     discovery()
     names = set(report([CLI, "--list-output-fields"]))
     rows = report(["tshark", "-G", "fields"])
