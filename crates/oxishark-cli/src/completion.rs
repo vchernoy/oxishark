@@ -65,7 +65,10 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
             if cmd == "--list-fields" {
                 oxishark_filter::registry::completions(|name, _, _| emit(name));
                 if cli {
-                    for name in crate::time_fields::NAMES {
+                    for name in crate::time_fields::NAMES
+                        .iter()
+                        .chain(crate::args::PACKET_COLUMNS)
+                    {
                         emit(name);
                     }
                 }

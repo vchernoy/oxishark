@@ -313,11 +313,56 @@ static TIME_FIELDS: [FieldDef; 3] = [
     duration(CAPTURE_TIMES[2]),
 ];
 
+#[derive(Clone, Copy)]
+pub(crate) enum CaptureFields {
+    None,
+    Times,
+    Record,
+}
+
+const PACKET: [&str; 16] = oxishark_core::capture::RecordInfo::PACKET_COLUMNS;
+
+const fn number(name: &'static str, width: u32) -> FieldDef {
+    FieldDef {
+        name,
+        ty: FieldType::Uint(width),
+        source: Source::Direct(name),
+    }
+}
+
+const fn link_error(name: &'static str, bit: u32) -> FieldDef {
+    // Ignore profile-specific True/False vs 1/0 formatting.
+    FieldDef {
+        name,
+        ty: FieldType::Bool,
+        source: Source::Bits(PACKET[3], 1 << bit, bit),
+    }
+}
+
+static PACKET_FIELDS: [FieldDef; 16] = [
+    number(PACKET[0], 32),
+    number(PACKET[1], 64),
+    number(PACKET[2], 64),
+    number(PACKET[3], 32),
+    number(PACKET[4], 32),
+    number(PACKET[5], 32),
+    number(PACKET[6], 32),
+    number(PACKET[7], 32),
+    link_error(PACKET[8], 24),
+    link_error(PACKET[9], 25),
+    link_error(PACKET[10], 26),
+    link_error(PACKET[11], 27),
+    link_error(PACKET[12], 28),
+    link_error(PACKET[13], 29),
+    link_error(PACKET[14], 30),
+    link_error(PACKET[15], 31),
+];
+
 // Keep both operands on the same profile, including field-to-field comparisons.
 pub(crate) fn lookup_as(
     name: &str,
     compat: oxishark_core::Compat,
-    times: bool,
+    capture: CaptureFields,
 ) -> Option<&'static FieldDef> {
     if compat == oxishark_core::Compat::V40 {
         match name {
@@ -338,10 +383,14 @@ pub(crate) fn lookup_as(
             _ => (),
         }
     }
-    match lookup(name) {
-        None if times => TIME_FIELDS.iter().find(|f| f.name == name),
-        other => other,
-    }
+    lookup(name).or_else(|| match capture {
+        CaptureFields::None => None,
+        CaptureFields::Times => TIME_FIELDS.iter().find(|f| f.name == name),
+        CaptureFields::Record => TIME_FIELDS
+            .iter()
+            .chain(&PACKET_FIELDS)
+            .find(|f| f.name == name),
+    })
 }
 
 /// Every registered field.

@@ -1974,6 +1974,13 @@ False and True. A missing option leaves all thirteen columns empty.
 See `flag_columns` in `tools/oracle/record_fields.py` for both byte
 orders, repeated options, individual bit patterns and absent values.
 
+With `-Y frame.packet_flags_crc_error` a recorded zero word matches,
+but a missing flags option does not. Append `== 1` to require the bit
+to be set. Both forms work across the change in output spelling.
+`frame.packet_flags_direction == 1` matches the masked low bits.
+`frame.packet_id > 4294967295` tests the full 64-bit value. The CLI
+comparisons in `record_fields.py` also check the reference evaluator.
+
 ### Queue, packet ID and drop count (#55)
 
 Use `-Tfields -eframe.interface_queue -eframe.packet_id -eframe.drop_count`
