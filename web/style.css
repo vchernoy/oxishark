@@ -1,5 +1,8 @@
+/* The page declares both schemes and paints its own canvas and text in each, so the dark palettes below can
+   only ever apply on a dark page (and the pastel ones only on a light page). */
+:root { color-scheme: light dark; }
 html, body { height: 100%; }
-body { font: 14px/1.4 system-ui, sans-serif; margin: 0; color: #222; display: flex; flex-direction: column; }
+body { font: 14px/1.4 system-ui, sans-serif; margin: 0; color: #222; background: #fff; display: flex; flex-direction: column; }
 header, footer { padding: 8px 16px; background: #f3f4f6; flex: none; }
 footer { font-size: 12px; color: #555; }
 h1 { margin: 0; font-size: 20px; }
@@ -88,6 +91,21 @@ main { padding: 8px 16px; flex: 1 1 auto; min-height: 240px; display: flex; }
   .u7 { --tint: #1f512a; }
   .u8 { --tint: #46510f; }
   .u9 { --tint: #3b4049; }
+  html, body { background: #181b22; color: #f8fafc; }
+  header, footer { background: #232833; }
+  footer, #stats .hint, .rule-count { color: #cbd5e1; }
+  a { color: #8ab4ff; }
+  #files, .rule, #tabs, #stats { border-color: #343945; }
+  #filter, #error-position, #column-search, .rule input[type=text], .rule select { border-color: #6b7280; }
+  #choices { background: #232833; color: #f8fafc; border-color: #6b7280; }
+  #choices [aria-selected=true] { background: #2f5d9e; }
+  #grid, #stats, #stats .scroll { border-color: #343945; }
+  #head { background: #232833; border-bottom-color: #343945; }
+  .grip:hover { background: #6b7280; }
+  #fields summary, #bytes summary { background: #232833; }
+  #dump { background: #11141a; color: #dbe4f3; }
+  html #status.err, html .err, html #save-progress.err { color: #ff9aa9; }
+  #filter.invalid, .rule .invalid { outline-color: #ff9aa9; }
   #legend, #viewport { color: #f8fafc; }
   #viewport, .r { background: #181b22; }
   .r.odd { --stripe: #232833; }

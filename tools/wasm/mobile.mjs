@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkScheme } from "./scheme.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 
@@ -86,6 +87,7 @@ export async function checkMobile(browser, base) {
       assert.deepEqual(c.probes, [true, true, true, true], `chip ${c.name}: the corners of its hit area do not reach it`);
     }
     await fits(page, "legend");
+    await checkScheme(page, "390px");
     await page.tap('#legend [data-chip="ICMP"]');
     await page.waitForFunction(() => /done:/.test(document.getElementById("progress").textContent) && document.getElementById("range").textContent.endsWith(" of 2"));
     assert.equal(await page.locator("#rows .ICMP").count(), 2);

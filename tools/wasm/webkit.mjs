@@ -16,6 +16,7 @@ import { serve } from "./serve.mjs";
 import { checkMobile } from "./mobile.mjs";
 import { checkSave } from "./save.mjs";
 import { checkContrast, checkLegend } from "./legend.mjs";
+import { checkScheme } from "./scheme.mjs";
 import { checkColumns } from "./columns.mjs";
 import { checkRules } from "./rules.mjs";
 
@@ -57,6 +58,7 @@ async function sameTable(page, tag) {
   // The clickable legend (#231): tap, untap, `||`, typed text and counts as the CLI.
   try { await checkLegend(page, file, tag); } catch (e) { fail(`[${tag}] legend: ${e.message}`); }
   try { await checkContrast(page, tag); } catch (e) { fail(`[${tag}] contrast: ${e.message}`); }
+  try { await checkScheme(page, tag); } catch (e) { fail(`[${tag}] scheme: ${e.message}`); }
   // User coloring rules (#233), once: they reload the page.
   if (tag.endsWith("/picked")) { try { await checkRules(page, file, tag); } catch (e) { fail(`[${tag}] rules: ${e.stack ?? e.message}`); } }
   if (tag.endsWith("/picked")) { try { await checkColumns(page, file, tag); } catch (e) { fail(`[${tag}] columns: ${e.stack ?? e.message}`); } }
