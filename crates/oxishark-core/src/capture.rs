@@ -97,6 +97,48 @@ impl Rd {
     }
 }
 
+// Append before opt_endofopt, or at the option boundary when it is omitted.
+// Do not discard unrecognized options or bytes following a premature terminator.
+fn section_comments(block: &[u8], r: Rd, comments: &[String]) -> io::Result<Vec<u8>> {
+    let invalid = || io::Error::other("invalid pcapng section options");
+    let end = block.len().checked_sub(4).ok_or_else(invalid)?;
+    let mut pos = 24;
+    while pos < end {
+        let code = r.u16(block, pos).ok_or_else(invalid)?;
+        let size = usize::from(r.u16(block, pos + 2).ok_or_else(invalid)?);
+        if code == 0 {
+            if size != 0 || pos + 4 != end {
+                return Err(invalid());
+            }
+            break;
+        }
+        pos += 4 + size.next_multiple_of(4);
+        if pos > end {
+            return Err(invalid());
+        }
+    }
+    let options = crate::save::comment_options(comments, r.le)?;
+    let len = pos
+        .checked_add(4)
+        .and_then(|n| n.checked_add(options.len()))
+        .filter(|&n| n <= 16 * 1024 * 1024)
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(|| io::Error::other("pcapng section header too large"))?;
+    let encoded = if r.le {
+        len.to_le_bytes()
+    } else {
+        len.to_be_bytes()
+    };
+    let mut header = block.get(..pos).ok_or_else(invalid)?.to_vec();
+    header
+        .get_mut(4..8)
+        .ok_or_else(invalid)?
+        .copy_from_slice(&encoded);
+    header.extend(options);
+    header.extend(encoded);
+    Ok(header)
+}
+
 /// Everything about a frame except its bytes.
 #[derive(Debug, Clone, Copy)]
 struct Head {
@@ -972,6 +1014,20 @@ impl<R: Read> CaptureReader<R> {
     /// Read error, malformed header or unsupported layout. The copied prefix
     /// is limited to 16 MiB.
     pub fn prepare_pcapng_copy(&mut self) -> io::Result<Vec<u8>> {
+        self.prepare_pcapng_copy_with_comments(&[])
+    }
+
+    /// Like [`Self::prepare_pcapng_copy`], appending nonempty UTF-8 comments
+    /// after any existing section options, in the original byte order.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::prepare_pcapng_copy`]. Adding comments also rejects
+    /// malformed section options or a resulting prefix larger than 16 MiB.
+    pub fn prepare_pcapng_copy_with_comments(
+        &mut self,
+        comments: &[String],
+    ) -> io::Result<Vec<u8>> {
         let invalid =
             || io::Error::other("expected a pcapng section, interfaces and enhanced packets");
         let mut header = Vec::new();
@@ -1006,7 +1062,12 @@ impl<R: Read> CaptureReader<R> {
                     {
                         return Err(invalid());
                     }
-                    header.extend_from_slice(input.get(..n).ok_or_else(invalid)?);
+                    let block = input.get(..n).ok_or_else(invalid)?;
+                    if section && comments.iter().any(|s| !s.is_empty()) {
+                        header = section_comments(block, r, comments)?;
+                    } else {
+                        header.extend_from_slice(block);
+                    }
                     self.p.pos += n;
                 }
                 Step::More(n) if n <= 16 * 1024 * 1024 => self.fill()?,
