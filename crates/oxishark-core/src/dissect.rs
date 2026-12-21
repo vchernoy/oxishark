@@ -1710,6 +1710,20 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
     }
 }
 
+// A single payload byte suffices, even on a short message (#292).
+fn ntp_flags(payload: &[u8], f: &mut Fields) {
+    if let Some(&flags) = payload.first() {
+        let mode = flags & 7;
+        f.set_text("ntp.flags", || format!("0x{flags:02x}"));
+        // Private messages use the high bits for response and more.
+        if mode != 7 {
+            f.set("ntp.flags.li", flags >> 6);
+        }
+        f.set("ntp.flags.vn", (flags >> 3) & 7);
+        f.set("ntp.flags.mode", mode);
+    }
+}
+
 /// tshark's choice of application dissector for a datagram: the lower port first, then the
 /// higher one, then the heuristics. A port owned by some other dissector ends the search
 /// (that dissector is not implemented here, so nothing is added).
@@ -1734,6 +1748,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
                 }
                 return;
             }
+            123 => return ntp_flags(payload, f),
             1900 if payload.starts_with(b"PRI * HTTP/2.0\r\n") => {
                 f.4 = Some((src, dst));
                 return;
@@ -2069,6 +2084,9 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
             if let Some(sg) = f.2.as_deref_mut() {
                 sg.http_switch = f.7.switched;
             }
+        }
+        if owner == crate::http::Owner::Ntp {
+            ntp_flags(payload, f);
         }
         if owner == crate::http::Owner::Dns {
             crate::dns::dissect_tcp(payload, 0, [src, dst].contains(&5353), f);

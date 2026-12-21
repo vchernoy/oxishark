@@ -97,6 +97,11 @@ For IPv4 or IPv6 Authentication Header metadata (RFC 4302), use
 The length is the encoded byte value (32-bit words minus two). Parsing stops
 at AH. OxiShark does not verify authentication or decode its payload.
 
+For the first byte of NTP on port 123 (UDP or an individual TCP segment), use `-Y ntp -T fields
+-e ntp.flags -e ntp.flags.li -e ntp.flags.vn -e ntp.flags.mode`.
+Private mode (7) omits the leap indicator. A match does not validate
+the rest of the message.
+
 For the two public ESP fields directly over IPv4 or IPv6, use
 `-Y esp -T fields -e esp.spi -e esp.sequence`. A truncated frame can match
 `esp` before either field is present. UDP encapsulation and the protected
