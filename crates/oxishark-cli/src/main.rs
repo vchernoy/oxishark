@@ -37,7 +37,7 @@ const USAGE: &str = "usage: oxishark -r <file|-> [-X read_format:<reader>] [--te
        [--disable-heuristic dns_udp] [--enable-heuristic dns_udp]\n\
        oxishark -G help|fields|protocols|ftypes|defaultprefs|currentprefs\n\
        oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|snoop] [-g] [--compress gzip|lz4|none] -w <new-file|-> [ -P -T fields -e <field> ]\n\
-       oxishark -nr <capture> -T text|tabs [-Y <filter>] [-P -x]   (UDP data and simple DNS queries)\n\
+       oxishark -nr <capture> -T text|tabs [-Y <filter>] [-P -x]   (ARP, UDP data and simple DNS queries)\n\
        oxishark -r <capture> -T jsonraw -j frame [-Y <filter>]\n\
        oxishark -r <file|-> [-Y <filter>] -x [--color] [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|a|ad|adoy|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
        oxishark -G dissector-tables|dissectors|decodes|heuristic-decodes|values\n\

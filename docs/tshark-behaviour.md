@@ -1555,6 +1555,17 @@ background attributes, and `--color -Tjsonraw -j frame` adds coloring
 rule fields. In 4.0, both formats omit this metadata. See
 `color()` in `tools/oracle/hex_dump.py`.
 
+## ARP text and tab summaries (#61)
+
+With `-nr corpus/synthetic/arp_icmp.pcap -Y arp -T tabs` the two MAC
+addresses flank the arrow. The info columns are `Who has 10.0.0.1?
+Tell 10.0.0.5` and `10.0.0.1 is at aa:bb:cc:00:00:02`. In the
+`arp` cases in `tools/oracle/text_summary.py`, a request from
+0.0.0.0 with an all-ones target MAC prints `Tell 0.0.0.0` through
+4.4.19 and `(ARP Probe)` on 4.6.10. With matching IPv4 addresses,
+a zero target MAC gives an announcement and all ones give a
+gratuitous request. Duplicate address warnings are tracked in #521.
+
 ## UDP text and tab summaries (#61)
 
 `tshark -nr docs/samples/dns_basic.pcap -Ttabs` pads the packet
