@@ -191,6 +191,7 @@ export function setupRules(host) {
     $("rules-count").textContent = String(rules.length);
     $("rules-empty").hidden = rules.length > 0;
     $("highlight-color").value = String(nextColor(rules));
+    swatchClass($("highlight-color"), $("highlight-color").value);
     setBusy();
     setCountText();
   }
@@ -212,6 +213,7 @@ export function setupRules(host) {
 
   PALETTE.forEach((name, i) => $("highlight-color").append(Object.assign(document.createElement("option"), { value: String(i), textContent: name })));
 
+  $("highlight-color").addEventListener("change", e => swatchClass(e.target, e.target.value));
   $("highlight").addEventListener("click", async () => {
     const text = $("filter").value.trim();
     showError(msg, null);

@@ -55,6 +55,7 @@ const temps = (page) => page.evaluate(async () => {
  * download is expected), "native" leaves the browser's own (WebKit has none).
  */
 export async function checkSave(page, { cli, file, tag, picker = "none", formats = Object.keys(EXT), filters = FILTERS, total }) {
+  if (await page.isHidden("#save")) await page.click("#downloads > summary");
   const dir = mkdtempSync(join(tmpdir(), "oxishark-save-"));
   if (picker === "stub") {
     await page.evaluate(() => {
@@ -120,23 +121,32 @@ export async function checkSave(page, { cli, file, tag, picker = "none", formats
     }
   }
   if (picker === "stub") assert.deepEqual(await temps(page), [], `[${tag}] temporary file left after saving through the picker`);
+  await page.click("#dismiss-export");
 }
 
 /** Cancelling a running save leaves no file and no download; the page says so. */
 export async function checkSaveCancel(page, tag) {
+  if (await page.isHidden("#save")) await page.click("#downloads > summary");
   await page.selectOption("#save-format", "pcapng");
+  // A format change disables Save while the worker computes the new size.
+  // The synchronous click pair below bypasses Playwright's actionability checks.
+  await page.waitForFunction(() => !document.getElementById("save").disabled);
   await page.evaluate(() => { window.showSaveFilePicker = undefined; });
   await page.evaluate(() => {
     document.getElementById("save").click();
-    document.getElementById("cancel-save").click();
+    const cancel = document.getElementById("cancel-save");
+    if (cancel.hidden) throw new Error("save did not start");
+    cancel.click();
   });
   await page.waitForFunction(() => /cancelled/.test(document.getElementById("save-progress").textContent), null, { timeout: 30000 });
   assert.deepEqual(await temps(page), [], `[${tag}] temporary file left after cancelling`);
   console.log(`[${tag}] save cancelled: no file left`);
+  await page.click("#dismiss-export");
 }
 
 /** With almost no storage the page refuses with a clear message instead of failing in the middle. */
 export async function checkSaveStorage(page, tag) {
+  if (await page.isHidden("#save")) await page.click("#downloads > summary");
   await page.waitForFunction(() => !document.getElementById("save").disabled, null, { timeout: 30000 });
   await page.evaluate(() => { window.showSaveFilePicker = undefined; });
   await page.click("#save");
@@ -144,4 +154,5 @@ export async function checkSaveStorage(page, tag) {
   const msg = await page.textContent("#save-progress");
   assert.match(msg, /not enough browser storage/, `[${tag}] ${msg}`);
   console.log(`[${tag}] ${msg}`);
+  await page.click("#dismiss-export");
 }

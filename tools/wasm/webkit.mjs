@@ -16,6 +16,7 @@ import { lz4 } from "./lz4.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { serve } from "./serve.mjs";
 import { checkMobile } from "./mobile.mjs";
+import { checkScope } from "./export.mjs";
 import { checkSave } from "./save.mjs";
 import { checkContrast, checkLegend } from "./legend.mjs";
 import { checkScheme } from "./scheme.mjs";
@@ -192,6 +193,7 @@ async function standalone() {
 const profile = mkdtempSync(join(tmpdir(), "oxishark-webkit-"));
 try {
   await checkSummary(browser, base);
+  await checkScope(browser, base);
   await checkMobile(browser, base);
   await standalone();
   const probe = await browser.newContext(); // does this WebKit give an ephemeral context OPFS at all?
