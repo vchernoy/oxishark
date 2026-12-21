@@ -64,11 +64,19 @@ pub(crate) fn push_row(
         let Some((_, spec)) = entry else { continue };
         if spec.name == "frame.number" {
             if spec.nth.unwrap_or(1) == 1 {
-                let number = fr.number.to_string();
-                cell(out, std::iter::once(number.as_str()), o, compat);
+                // Decimal digits need no escaping unless one is the separator.
+                if o.quote == Quote::None && !o.separator.is_ascii_digit() {
+                    use std::io::Write as _;
+                    let _ = write!(out, "{}", fr.number);
+                } else {
+                    let number = fr.number.to_string();
+                    cell(out, std::iter::once(number.as_str()), o, compat);
+                }
             }
-        } else if let Some(values) = flag_values(spec, fr, dissected) {
-            cell(out, values.iter().map(String::as_str), o, compat);
+        } else if spec.bits.is_some() {
+            if let Some(values) = flag_values(spec, fr, dissected) {
+                cell(out, values.iter().map(String::as_str), o, compat);
+            }
         } else if o.hosts.applies(spec.name) {
             let values = selected_values(fr, dissected, spec, &o.hosts);
             cell(out, values.iter().map(String::as_str), o, compat);
@@ -142,7 +150,7 @@ fn cell<'a>(
 /// each identical raw selector emits a value, even for layer selectors.
 pub(crate) type Selector<'a> = Option<(&'a str, FieldSpec<'a>)>;
 
-pub(crate) fn resolve(o: &Options, compat: Compat) -> Vec<Selector<'_>> {
+pub(crate) fn resolve(o: &Options, compat: Compat) -> (Vec<Selector<'_>>, bool) {
     let mut seen = std::collections::HashSet::new();
     let mut plan: Vec<_> = o
         .fields
@@ -157,7 +165,11 @@ pub(crate) fn resolve(o: &Options, compat: Compat) -> Vec<Selector<'_>> {
         })
         .collect();
     plan.reverse();
-    plan
+    let metadata = plan
+        .iter()
+        .flatten()
+        .any(|(_, spec)| oxishark_core::capture::PacketInterface::COLUMNS.contains(&spec.name));
+    (plan, metadata)
 }
 
 fn selected_values(

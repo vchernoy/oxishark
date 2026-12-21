@@ -1,4 +1,4 @@
-//! Stream selected classic pcap records without reconstructing packet data.
+//! Stream selected pcap and snoop records without reconstructing packet data.
 use crate::args::Options;
 use oxishark_core::Frame;
 use oxishark_core::save::{CaptureWriter, Format};
@@ -15,13 +15,10 @@ pub(crate) fn open(opts: &Options, header: Option<(u32, u32, bool)>) -> io::Resu
     let Some(path) = &opts.destination else {
         return Ok(None);
     };
-    let (link, snap, precise) =
-        header.ok_or_else(|| io::Error::other("-w requires classic pcap input"))?;
-    let format = match opts.capture_format.as_deref() {
-        None | Some("pcapng") => Format::Pcapng,
-        Some("nsecpcap") => Format::NsecPcap,
-        Some(_) => Format::Pcap,
-    };
+    let (link, snap, precise) = header
+        .ok_or_else(|| io::Error::other("-w requires classic pcap or Ethernet snoop input"))?;
+    let format = Format::from_name(opts.capture_format.as_deref().unwrap_or("pcapng"))
+        .ok_or_else(|| io::Error::other("unknown capture format"))?;
     let format = CaptureWriter::new(format, precise);
     // Check the header before the destination file is created.
     format.header(&mut io::sink(), link, snap, &opts.comments)?;

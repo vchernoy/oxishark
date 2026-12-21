@@ -12,6 +12,8 @@ mod hex;
 mod hosts;
 mod json;
 mod output;
+#[cfg(unix)]
+mod pipe;
 mod raw;
 mod reports;
 mod save;
@@ -25,7 +27,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>... [-E header=y|n] [-E separator=<c>]\n\
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|ntp]... [-n | -N n -H <hosts>] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        oxishark -G fields|protocols|ftypes|defaultprefs|currentprefs\n\
-       oxishark -r <pcap|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap] [-g] -w <new-file|-> [ -P -T fields -e <field> ]\n\
+       oxishark -r <pcap|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|snoop] [-g] -w <new-file|-> [ -P -T fields -e <field> ]\n\
        oxishark -r <ethernet.pcap|ethernet.pcapng> -T jsonraw -j frame [-Y <filter>]\n\
        oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
        oxishark -G dissector-tables|decodes|heuristic-decodes|values\n\
@@ -67,6 +69,9 @@ const OUT_BUF: usize = 64 * 1024;
 /// (`CaptureReader`), never as a whole.
 fn open_input(path: &str) -> Result<Box<dyn Read>, String> {
     if path == "-" {
+        #[cfg(unix)]
+        return pipe::reader(std::io::stdin().lock()).map_err(|e| read_error(path, &e));
+        #[cfg(not(unix))]
         return Ok(Box::new(std::io::stdin().lock()));
     }
     match std::fs::metadata(path) {
@@ -79,7 +84,12 @@ fn open_input(path: &str) -> Result<Box<dyn Read>, String> {
         _ => {}
     }
     std::fs::File::open(path)
-        .map(|f| Box::new(f) as Box<dyn Read>)
+        .and_then(|f| {
+            #[cfg(unix)]
+            return pipe::reader(f);
+            #[cfg(not(unix))]
+            Ok(Box::new(f) as Box<dyn Read>)
+        })
         .map_err(|e| format!("The file \"{path}\" could not be opened: {e}."))
 }
 
@@ -117,6 +127,8 @@ impl Reader {
     ) -> std::io::Result<Option<(oxishark_core::Frame<'_>, oxishark_core::capture::RecordInfo)>>
     {
         match self.inner.next_record() {
+            #[cfg(unix)]
+            Err(e) if matches!(e.get_ref(), Some(cause) if cause.is::<pipe::Stopped>()) => Ok(None),
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
                 self.end = Some(End::CutShort(e.to_string()));
                 Ok(None)
@@ -133,8 +145,8 @@ impl Reader {
         self.inner.is_empty()
     }
 
-    fn pcap_header(&self) -> Option<(u32, u32, bool)> {
-        self.inner.pcap_header()
+    fn output_header(&self) -> Option<(u32, u32, bool)> {
+        self.inner.output_header()
     }
 
     /// Why reading stopped early, once `next_frame` has returned `None`.
@@ -238,9 +250,10 @@ fn table(path: &str, prefs: oxishark_core::Prefs) -> ExitCode {
     // The header is written even for a capture with no frames.
     let mut result = sink(oxishark_core::table::write_tsv_header(&mut out));
     while matches!(result, Sink::Ok) {
-        match reader.next_frame() {
-            Ok(Some(fr)) => {
-                let fields = flows.dissect(&fr, compat);
+        match reader.next_record() {
+            Ok(Some((fr, info))) => {
+                let mut fields = flows.dissect(&fr, compat);
+                info.interface.add_fields(&mut fields);
                 result = sink(oxishark_core::table::write_tsv_row(&mut out, &fr, &fields));
             }
             Ok(None) => break,
@@ -559,7 +572,7 @@ fn stream(
     display_filter: Option<&oxishark_filter::Filter>,
 ) -> ExitCode {
     let mut clock = hex::Clock::default();
-    let mut capture = match prepare_output(o, reader.pcap_header()) {
+    let mut capture = match prepare_output(o, reader.output_header()) {
         Ok(writer) => writer,
         Err(e) => {
             eprintln!("oxishark: cannot prepare output: {e}");
@@ -572,7 +585,7 @@ fn stream(
     };
     let compat = compat();
     let mut flows = oxishark_core::Flows::new(o.prefs, limits());
-    let selectors = output::resolve(o, compat);
+    let (selectors, record_fields) = output::resolve(o, compat);
     let format = o.format.as_deref();
     let mut history = json::History::default();
     let taps = !tables.is_empty();
@@ -620,6 +633,9 @@ fn stream(
                         if format.is_none() || matches!(result, Sink::Closed) {
                             continue;
                         }
+                    }
+                    if record_fields {
+                        info.interface.add_fields(&mut dissected);
                     }
                     row.clear();
                     if let Some(mode) = o.hex {

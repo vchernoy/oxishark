@@ -1048,20 +1048,28 @@ without `-w` or with classic pcap output returns exit code 1.
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still
-have a preceding tab. With 155 OxiShark output selectors, the observed field
+have a preceding tab. With 157 OxiShark output selectors, the observed field
 registries contain these distinct names (including all installed protocols).
 
 | TShark | Shared | Registered | Coverage |
 | --- | ---: | ---: | ---: |
-| 4.0.17 | 153 | 212439 | 0.072% |
-| 4.2.2 | 153 | 248574 | 0.062% |
-| 4.2.6 | 153 | 248598 | 0.062% |
-| 4.4.19 | 154 | 258514 | 0.060% |
-| 4.6.10 | 155 | 269527 | 0.058% |
+| 4.0.17 | 155 | 212439 | 0.073% |
+| 4.2.2 | 155 | 248574 | 0.062% |
+| 4.2.6 | 155 | 248598 | 0.062% |
+| 4.4.19 | 156 | 258514 | 0.060% |
+| 4.6.10 | 157 | 269527 | 0.058% |
 
 `tcp.analysis.partial_ack` appears from 4.4 and `tcp.analysis.ambiguous_ack`
 from 4.6 in this sample. `-G protocols` prints three columns in 4.0.17
 and six on the other four releases.
+
+On 4.4.19 and 4.6.10, `tshark -G fields,frame.number` prints the name,
+a tab and `Frame Number`. The prefix is case sensitive. `fields,ntp`
+includes the protocol and `fields,ntp.` omits it. An empty prefix lists
+all names in glossary order. A missing prefix such as `IP.SRC` produces
+no rows and exits 1. The 4.0.17, 4.2.2 and 4.2.6 binaries reject even
+`fields,` with exit 1. Only 4.6.10 accepted the attached form
+`-Gfields,frame.number` in these tests.
 
 The CLI reports just these output fields and their parent protocols. The
 metadata in `fields.txt` and `protocols.tsv` comes from these binary reports.
@@ -1350,6 +1358,17 @@ after the IP header. With zero payload length on the wire, only the IPv6
 case matches. `esp.spi` first appears after four bytes (1 prints as
 `0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
 
+## Ethernet snoop output (#47)
+
+With `-F snoop -w -`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
+write RFC 1761 version 2, network type 4, with zero dropped packets for
+classic Ethernet pcap input. The timestamp fraction 123456789 ns becomes
+123456 microseconds. Captured lengths 61 through 64 produce 88-byte
+records with 3, 2, 1 and 0 zero padding bytes. A zero-length capture
+still produces a 24-byte record. Converting this snoop file back to
+pcap, nsecpcap or pcapng uses a snapshot length of 262144. See
+`tools/oracle/save.py` for the byte comparisons and filtered read-back.
+
 ## Ethernet snoop input (#55)
 
 `python3 tools/oracle/snoop.py` generates RFC 1761 version 2 in network
@@ -1390,3 +1409,28 @@ On 4.6.10 the ports are 123 and 41978. The payload begins with 47 hex
 and the flags are `0x47`. The eight single-segment controls in the script
 cover port 123 in both directions, with lower ports 53 and 80 as controls.
 No TCP reassembly is required.
+
+### Section and interface columns (#55)
+
+On TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, run
+`python3 tools/oracle/record_fields.py` with the release CLI built.
+The fixture concatenates little- and big-endian sections, each with two
+interfaces. For Enhanced, obsolete and Simple Packet Blocks followed
+by Simple, Enhanced and obsolete blocks, `-T fields -e frame.section_number
+-e frame.interface_id` gives pairs (1,0), (1,1), (1,0), (2,0), (2,1),
+(2,0). Filtering out the first section keeps the second section numbered
+2. Classic pcap and Ethernet snoop give empty columns and omit the selected
+keys in JSON. The glossary lists both unsigned decimal fields after
+`frame.cap_len` among the supported frame fields.
+
+### Stopping a pipe (#315)
+
+On Linux with TShark 4.6.10, pipe the bytes of
+`corpus/synthetic/tcp_http.pcap` into
+`tshark -r - -n -l -Tfields -eframe.number -z conv,tcp`. Leave the
+writer open and send SIGINT, SIGTERM or SIGHUP after reading row 5.
+The child was still running after 400 ms for each signal. Closing the
+writer then yielded the 632-byte conversation table and exit status 0.
+In a separate SIGINT run the child was still waiting after five seconds.
+The OxiShark test requires a prompt stop even if the writer stays idle,
+as requested in #315. It compares the complete output to ordinary EOF.

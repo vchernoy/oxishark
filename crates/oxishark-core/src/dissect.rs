@@ -711,10 +711,14 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
 fn fill(frame: &Frame<'_>, f: &mut Fields) {
     f.set("frame.len", frame.orig_len);
     f.set("frame.cap_len", frame.data.len());
-    f.set(
-        "frame.time_epoch",
-        format_args!("{}.{:09}", frame.ts_sec, frame.ts_nsec),
-    );
+    f.set_text("frame.time_epoch", || {
+        use std::fmt::Write as _;
+        // Ten digits of seconds, the point and nine fractional digits fit
+        // without a second allocation. Larger pcapng values can still grow.
+        let mut text = String::with_capacity(20);
+        let _ = write!(text, "{}.{:09}", frame.ts_sec, frame.ts_nsec);
+        text
+    });
     let rem = frame.orig_len as usize;
     match frame.linktype {
         0 | 108 => loopback(frame.data, rem, frame.linktype == 108, f),

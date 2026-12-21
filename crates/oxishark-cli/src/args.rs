@@ -759,10 +759,10 @@ fn check_destination(o: &Options, fmt: Option<&str>) -> Result<(), CliError> {
     if o.destination.is_some() {
         if !matches!(
             o.capture_format.as_deref(),
-            None | Some("pcapng" | "pcap" | "nsecpcap")
+            None | Some("pcapng" | "pcap" | "nsecpcap" | "snoop")
         ) {
             return Err(unsupported(
-                "supported capture formats: pcapng, pcap, nsecpcap",
+                "supported capture formats: pcapng, pcap, nsecpcap, snoop",
             ));
         }
         if !matches!(fmt, None | Some("fields")) || !o.stats.is_empty() {

@@ -26,28 +26,60 @@ fn listed(name: &str) -> bool {
             .is_some_and(oxishark_filter::registry::FieldDef::is_header_flag)
 }
 
-fn versioned(out: &mut impl Write, version: &str, rows: &str) -> io::Result<()> {
-    for line in rows.lines() {
-        let Some((versions, row)) = line.split_once('|') else {
-            continue;
-        };
+fn selected_rows<'a>(version: &'a str, rows: &'a str) -> impl Iterator<Item = &'a str> {
+    rows.lines().filter_map(move |line| {
+        let (versions, row) = line.split_once('|')?;
         if versions != "*" && !versions.split(',').any(|v| v == version) {
-            continue;
+            return None;
         }
         if row.starts_with("F|") && !row.split('|').nth(2).is_some_and(listed) {
-            continue;
+            return None;
         }
         // Both enum metadata and individual values carry the field in column two.
         if (row.starts_with("V|") || row.starts_with("E|") || row.starts_with("T|"))
             && !row.split('|').nth(1).is_some_and(listed)
         {
-            continue;
+            return None;
         }
+        Some(row)
+    })
+}
+
+fn versioned(out: &mut impl Write, version: &str, rows: &str) -> io::Result<()> {
+    for row in selected_rows(version, rows) {
         // Preserve a trailing space observed in the PPP glossary.
         let row = row.replace(r"\s", " ");
         writeln!(out, "{}", row.replace('|', "\t"))?;
     }
     Ok(())
+}
+
+fn field_prefix(version: &str, prefix: &str, attached: bool) -> ExitCode {
+    if attached && version != "4.6" {
+        eprintln!("oxishark: -G only valid as first option");
+        return ExitCode::from(1);
+    }
+    if !matches!(version, "4.4" | "4.6") {
+        eprintln!(
+            r#"oxishark: Invalid "fields,{prefix}" option for -G flag, enter -G help for more help."#
+        );
+        return ExitCode::from(1);
+    }
+    let mut matches = selected_rows(version, include_str!("fields.txt"))
+        .filter_map(|row| {
+            let mut columns = row.split('|').skip(1);
+            let label = columns.next()?;
+            let name = columns.next()?;
+            name.starts_with(prefix).then_some((name, label))
+        })
+        .peekable();
+    if matches.peek().is_none() {
+        eprintln!(r#"oxishark: No field or protocol begins with "{prefix}""#);
+        return ExitCode::from(1);
+    }
+    let mut out = io::stdout().lock();
+    let result = matches.try_for_each(|(name, label)| writeln!(out, "{name}\t{label}"));
+    finish(result, &mut out)
 }
 
 fn protocols(out: &mut impl Write, version: &str) -> io::Result<()> {
@@ -134,6 +166,9 @@ pub(crate) fn handle(args: &[String], compat: Compat) -> Option<ExitCode> {
         [flag] => flag.strip_prefix("-G")?,
         _ => return None,
     };
+    if let Some(prefix) = name.strip_prefix("fields,") {
+        return Some(field_prefix(version, prefix, args.len() == 1));
+    }
     let mut out = io::stdout().lock();
     let result = match name {
         "fields" => versioned(&mut out, version, include_str!("fields.txt")),

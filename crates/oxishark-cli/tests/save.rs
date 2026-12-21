@@ -40,6 +40,37 @@ fn binary_stdout_truncates_nanoseconds_and_keeps_wire_length() {
 }
 
 #[test]
+fn snoop_truncates_nanoseconds_and_pads_outside_packet_data() {
+    let (_, output) = convert(&["-r-", "-Fsnoop", "-w-"]);
+    let mut expected = b"snoop\0\0\0".to_vec();
+    for word in [2u32, 4, 80, 3, 28, 0, 20, 123_456] {
+        expected.extend(word.to_be_bytes());
+    }
+    expected.extend([1, 2, 3, 0]);
+    assert_eq!(output, expected);
+    let parsed = oxishark_core::read_capture(&output).expect("snoop");
+    let frame = parsed.frames.first().expect("one packet");
+    assert_eq!(frame.data, [1, 2, 3]);
+    assert_eq!(frame.orig_len, 80);
+    assert_eq!(frame.ts_nsec, 123_456_000);
+}
+
+#[test]
+fn snoop_rejects_non_ethernet_before_writing() {
+    let input =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/synthetic/ppp.pcap");
+    let result = cli()
+        .arg("-r")
+        .arg(input)
+        .args(["-Fsnoop", "-w-"])
+        .output()
+        .expect("run");
+    assert_eq!(result.status.code(), Some(2));
+    assert_eq!(result.stdout, b"");
+    assert!(String::from_utf8_lossy(&result.stderr).contains("snoop requires Ethernet"));
+}
+
+#[test]
 fn existing_destination_is_untouched() {
     let path = std::env::temp_dir().join(format!("oxishark-save-{}.pcap", std::process::id()));
     let header = [

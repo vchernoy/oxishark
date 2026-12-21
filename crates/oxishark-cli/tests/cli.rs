@@ -111,6 +111,14 @@ fn fields_from_stdin() {
 }
 
 #[test]
+fn frame_number_digit_separator_respects_compat() {
+    let args = ["-r", "-", "-Tfields", "-eframe.number", "-Eseparator=1"];
+    let cap = sample_pcap();
+    assert_eq!(run_as("4.2", &args, &cap).1, "1\n2\n");
+    assert_eq!(run_as("4.6", &args, &cap).1, "\\1\n2\n");
+}
+
+#[test]
 fn separators_quotes_header_count() {
     let args = [
         "-r",

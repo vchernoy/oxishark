@@ -20,7 +20,7 @@ _oxishark() {
             prefix=${cur%"${cur##*[!a-zA-Z0-9_.]}"}
             while IFS= read -r name; do COMPREPLY+=("$prefix$name"); done < <(oxishark --list-fields "${cur#"$prefix"}")
             return ;;
-        -F) choices='pcapng pcap nsecpcap' ;;
+        -F) choices='pcapng pcap nsecpcap snoop' ;;
         -u) choices='s hms' ;;
         -t) choices='e r d dd u ud udoy' ;;
         --hexdump) choices='frames all ascii delimit noascii time' ;;
