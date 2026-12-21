@@ -63,6 +63,12 @@ to identify the section (from 1) and its interface (from 0). These CLI
 output columns are empty for classic pcap and snoop. They are also available
 with selected-field JSON output. They cannot yet be used in display filters.
 
+On Unix, when reading a pipe from standard input (`-r -`) or a named
+FIFO, send SIGINT, SIGTERM or SIGHUP to finish an active capture.
+OxiShark flushes the output and prints the requested `-z` statistics
+without waiting for the writer to close. Only complete frames count.
+Regular files retain normal signal handling.
+
 ### Hex dumps
 
 `oxishark -r input.pcap -Y dns -x` prints the captured bytes and ASCII

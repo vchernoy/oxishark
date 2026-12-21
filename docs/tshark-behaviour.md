@@ -1048,16 +1048,16 @@ without `-w` or with classic pcap output returns exit code 1.
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still
-have a preceding tab. With 155 OxiShark output selectors, the observed field
+have a preceding tab. With 157 OxiShark output selectors, the observed field
 registries contain these distinct names (including all installed protocols).
 
 | TShark | Shared | Registered | Coverage |
 | --- | ---: | ---: | ---: |
-| 4.0.17 | 153 | 212439 | 0.072% |
-| 4.2.2 | 153 | 248574 | 0.062% |
-| 4.2.6 | 153 | 248598 | 0.062% |
-| 4.4.19 | 154 | 258514 | 0.060% |
-| 4.6.10 | 155 | 269527 | 0.058% |
+| 4.0.17 | 155 | 212439 | 0.073% |
+| 4.2.2 | 155 | 248574 | 0.062% |
+| 4.2.6 | 155 | 248598 | 0.062% |
+| 4.4.19 | 156 | 258514 | 0.060% |
+| 4.6.10 | 157 | 269527 | 0.058% |
 
 `tcp.analysis.partial_ack` appears from 4.4 and `tcp.analysis.ambiguous_ack`
 from 4.6 in this sample. `-G protocols` prints three columns in 4.0.17
@@ -1343,3 +1343,15 @@ by Simple, Enhanced and obsolete blocks, `-T fields -e frame.section_number
 2. Classic pcap and Ethernet snoop give empty columns and omit the selected
 keys in JSON. The glossary lists both unsigned decimal fields after
 `frame.cap_len` among the supported frame fields.
+
+### Stopping a pipe (#315)
+
+On Linux with TShark 4.6.10, pipe the bytes of
+`corpus/synthetic/tcp_http.pcap` into
+`tshark -r - -n -l -Tfields -eframe.number -z conv,tcp`. Leave the
+writer open and send SIGINT, SIGTERM or SIGHUP after reading row 5.
+The child was still running after 400 ms for each signal. Closing the
+writer then yielded the 632-byte conversation table and exit status 0.
+In a separate SIGINT run the child was still waiting after five seconds.
+The OxiShark test requires a prompt stop even if the writer stays idle,
+as requested in #315. It compares the complete output to ordinary EOF.

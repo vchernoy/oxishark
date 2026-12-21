@@ -12,6 +12,8 @@ mod hex;
 mod hosts;
 mod json;
 mod output;
+#[cfg(unix)]
+mod pipe;
 mod raw;
 mod reports;
 mod save;
@@ -67,6 +69,9 @@ const OUT_BUF: usize = 64 * 1024;
 /// (`CaptureReader`), never as a whole.
 fn open_input(path: &str) -> Result<Box<dyn Read>, String> {
     if path == "-" {
+        #[cfg(unix)]
+        return pipe::reader(std::io::stdin().lock()).map_err(|e| read_error(path, &e));
+        #[cfg(not(unix))]
         return Ok(Box::new(std::io::stdin().lock()));
     }
     match std::fs::metadata(path) {
@@ -79,7 +84,12 @@ fn open_input(path: &str) -> Result<Box<dyn Read>, String> {
         _ => {}
     }
     std::fs::File::open(path)
-        .map(|f| Box::new(f) as Box<dyn Read>)
+        .and_then(|f| {
+            #[cfg(unix)]
+            return pipe::reader(f);
+            #[cfg(not(unix))]
+            Ok(Box::new(f) as Box<dyn Read>)
+        })
         .map_err(|e| format!("The file \"{path}\" could not be opened: {e}."))
 }
 
@@ -117,6 +127,8 @@ impl Reader {
     ) -> std::io::Result<Option<(oxishark_core::Frame<'_>, oxishark_core::capture::RecordInfo)>>
     {
         match self.inner.next_record() {
+            #[cfg(unix)]
+            Err(e) if matches!(e.get_ref(), Some(cause) if cause.is::<pipe::Stopped>()) => Ok(None),
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
                 self.end = Some(End::CutShort(e.to_string()));
                 Ok(None)
