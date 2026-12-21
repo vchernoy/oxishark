@@ -745,7 +745,10 @@ fn stream(
                     times.observe(&fr, info.precision.is_some());
                 }
                 if o.hex_time {
-                    clock.observe(&fr, info.precision, o.time_format.unwrap_or_default());
+                    let precision = info
+                        .precision
+                        .map(|digits| o.time_precision.unwrap_or(digits));
+                    clock.observe(&fr, precision, o.time_format.unwrap_or_default());
                 }
                 // Every frame goes through the conversation table, shown or not, unless nothing
                 // asked for can depend on it.

@@ -163,6 +163,10 @@ For the corresponding local times, use `-t a`, `-t ad` or `-t adoy`.
 The CLI reads `TZ` or the system zone on Unix. With no `TZ` on other
 platforms it uses UTC. A named zone requires installed zoneinfo files.
 An empty `TZ` selects UTC. The CLI reports an error for an unreadable zone.
+Append a dot and 0–9 to choose fractional digits, for example `-t e.3`
+for epoch milliseconds expressed in seconds. Use `-t .3` to change only
+precision or `-t .` to restore the capture resolution. Selected time
+fields retain their own precision. The 4.0 profile rejects dotted modes.
 For nanosecond timestamps, `-t u` follows TShark 4.6.10 and prints only seven
 fractional digits. The dated UTC modes retain all nine digits.
 Use `-u hms` with `-t d` or `-t dd` to show hours, minutes and seconds.
