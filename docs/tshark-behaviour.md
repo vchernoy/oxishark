@@ -772,6 +772,12 @@ backslash followed by t. The oracle tests this and reports generated response UR
 
 ## Raw frame JSON (#77)
 
+Adding a single 0x8100 or 0x9100 tag to the first ARP request or DNS
+query in the synthetic corpus produces `vlan_raw` at byte 14 with length
+4 in `-T jsonraw -j frame`. A 0x88a8 tag produces `ieee8021ad_raw` there.
+With 0x88a8 followed by 0x8100 the VLAN layer starts at 18 and ARP or
+IPv4 at 22. See `tools/oracle/raw_json.py` for the packet construction.
+
 With `-T jsonraw -j frame`, protocol bytes and offsets remain visible
 even for layers represented by a filtered placeholder. On 4.0.17,
 4.2.2, 4.2.6 and 4.4.19 the raw array has five elements. The 4.6.10
@@ -910,6 +916,24 @@ byte of each row. On 4.6.10 the selection covers 8 of 678 tables and
 26 of 13503 bindings. Counts depend on the installed reference profiles.
 These are reference registrations. They do not imply complete dissection
 or configurable dispatch in OxiShark.
+
+### Numeric host fields (#52)
+
+On `corpus/synthetic/dns_basic.pcap`, running
+`-n -T fields -e ip.src_host -e ip.host -e eth.addr_resolved` yields
+`10.0.0.5`, `10.0.0.5,10.0.0.1` and
+`aa:bb:cc:00:00:02,aa:bb:cc:00:00:01` on the first packet.
+On `rawip_229.pcap`, `-n -T fields -e ipv6.host` yields
+`2001:db8::1,2001:db8::2`. The CLI comparison checks both individual
+and paired numeric host fields without enabling external resolution.
+
+### Endpoint aliases (#123)
+
+Running `-n -r corpus/synthetic/dns_basic.pcap -T fields -e eth.addr -e ip.addr -e udp.port`
+shows destination then source for Ethernet and source then destination for
+IPv4 and UDP. The first packet has `10.0.0.5,10.0.0.1` and `53124,53`.
+The flags comparison includes IPv6 and TCP pairs and captures with
+more than one header of the same protocol.
 
 ### UDP Decode As (#48)
 

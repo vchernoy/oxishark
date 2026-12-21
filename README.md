@@ -71,7 +71,8 @@ Only original frame bytes are available, including unredacted payloads.
 
 `oxishark -r corpus/synthetic/dns_basic.pcap -T jsonraw -j frame` includes
 the original bytes and protocol offsets. This initial subset requires
-complete untagged Ethernet frames in classic pcap with no padding, IP
+complete Ethernet frames in classic pcap, optionally with one service
+tag (0x88a8) and/or one VLAN tag (0x8100 or 0x9100), with no padding, IP
 options, extension headers or fragments. It handles Ethernet/IPv4 ARP,
 UDP DNS, ICMP echo and header-only TCP. Other layouts may fail with
 exit code 2. Discard partial output on error. Full raw trees are pending.
@@ -145,8 +146,16 @@ With `oxishark` on your PATH, add the matching line to your shell startup file.
 Press Tab after `-r`, `summary` or `table` for files, after `-T` for formats
 or after `-z` for statistics such as `plen,tree` and `io,stat,1`. Inside a quoted
 `-Y` filter, completion uses the browser vocabulary (`--list-fields [prefix]`).
-For `-e`, it uses output columns (`--list-output-fields [prefix]`). For example,
-`tcp.port` tests both ports in filters, while output selects `tcp.srcport` or `tcp.dstport`.
+For `-e`, it uses output columns (`--list-output-fields [prefix]`). Both lists include
+`eth.addr`, `ip.addr`, `ipv6.addr`, `tcp.port` and `udp.port`. These select
+both endpoints in dissection order. Use `tcp.srcport` or `tcp.dstport` to
+select just one side. The fixed `table` schema is unchanged.
+
+OxiShark keeps name resolution off. As with TShark `-n`, the output fields
+`ip.src_host`, `ip.dst_host`, `ip.host` and their IPv6 equivalents display
+numeric IP addresses. The fields `eth.src_resolved`, `eth.dst_resolved` and
+`eth.addr_resolved` display numeric MAC addresses. These selectors do
+not consult DNS, hosts files or vendor databases.
 
 ## Comparison results against tshark
 

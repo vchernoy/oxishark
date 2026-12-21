@@ -382,6 +382,7 @@ fn shell_completion() {
     }
     let (_, output, _) = run(&["--list-output-fields", "tcp."], &[]);
     assert!(output.lines().any(|name| name == "tcp.srcport"));
+    assert!(output.lines().any(|name| name == "tcp.port"));
     assert!(
         output
             .lines()
@@ -630,4 +631,26 @@ fn udp_decode_as_dns() {
         invalid.push(arg);
         assert_eq!(run(&invalid, &capture).0, Some(code));
     }
+}
+
+#[test]
+fn endpoint_pairs_and_occurrences() {
+    let bytes = include_bytes!("../../../corpus/synthetic/dns_basic.pcap");
+    let args = [
+        "-r-",
+        "-c1",
+        "-Tfields",
+        "-eeth.addr",
+        "-eip.addr",
+        "-eudp.port",
+    ];
+    let (status, out, err) = run(&args, bytes);
+    assert_eq!(status, Some(0), "{err}");
+    assert_eq!(
+        out,
+        "aa:bb:cc:00:00:02,aa:bb:cc:00:00:01\t10.0.0.5,10.0.0.1\t53124,53\n"
+    );
+    let mut last = args.to_vec();
+    last.push("-Eoccurrence=l");
+    assert_eq!(run(&last, bytes).1, "aa:bb:cc:00:00:01\t10.0.0.1\t53\n");
 }

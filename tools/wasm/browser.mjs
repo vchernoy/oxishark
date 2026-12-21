@@ -537,6 +537,18 @@ async function checkPrivacy(browser, server) {
     .map((path) => base + path));
   for (const standalone of [false, true]) {
     const context = await browser.newContext({ offline: standalone });
+    // Exercise the copy path without touching the host clipboard. Catch CSP
+    // blocks too, since a blocked request may never reach the HTTP server.
+    await context.addInitScript(() => {
+      window.blockedDirectives = [];
+      window.copiedLengths = [];
+      document.addEventListener("securitypolicyviolation", event => {
+        window.blockedDirectives.push(event.effectiveDirective);
+      });
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: async text => { window.copiedLengths.push(text.length); } },
+      });
+    });
     const requests = [];
     const record = (req) => requests.push(req.url);
     server.on("request", record);
@@ -546,6 +558,7 @@ async function checkPrivacy(browser, server) {
       requests.push(r.url());
     });
     const page = await context.newPage();
+    page.on("websocket", () => fail("unexpected WebSocket in privacy check"));
     page.on("pageerror", (err) => fail("privacy check page error", String(err)));
     page.on("console", (m) => { if (m.type() === "error") fail("privacy check console error", m.text()); });
     const standaloneURL = pathToFileURL(join(root, "web/pkg/oxishark.html")).href;
@@ -572,8 +585,20 @@ async function checkPrivacy(browser, server) {
       await page.click("#first-example");
       await page.waitForFunction(() => /5 frames parsed/.test(document.getElementById("status").textContent));
       await setFilter(page, "frame.number == 2", 1, 10000, "2");
+      await page.locator("#viewport").press("Enter");
+      const field = page.getByRole("button", { name: "ip.src", exact: true });
+      await field.locator("..").locator("code").click();
+      await page.waitForSelector("#dump .marked");
+      await page.locator('#dump [data-offset="6"]').first().click();
+      assert.equal(await page.textContent("#fields .mapped button"), "eth.src");
+      for (const choice of ["hex", "ascii", "both"]) {
+        await page.click(`[data-copy="${choice}"]`);
+      }
+      await page.click("#hide-details");
+      assert.deepEqual(await page.evaluate(() => window.copiedLengths.map(n => n > 0)), [true, true, true]);
+      assert.deepEqual(await page.evaluate(() => window.blockedDirectives), []);
       if (requests.length) fail(`[${mode}] requests after load`, requests);
-      else console.log(`[${mode}] opened, filtered and ran example without network requests`);
+      else console.log(`[${mode}] opened, filtered, inspected and copied bytes without network requests`);
     }
     server.off("request", record);
     await context.close();
