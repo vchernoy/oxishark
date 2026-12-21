@@ -105,6 +105,10 @@ fn taps_fields(store: &Store, i: usize, fr: &Frame<'_>) -> Fields {
     {
         a.apply(&mut f);
     }
+    // Annotations refer to positions in the original dissection.
+    if let Some(meta) = store.metas.get(i) {
+        meta.interface.add_fields(&mut f);
+    }
     f
 }
 
