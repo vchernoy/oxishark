@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "./serve.mjs";
 import { checkMobile } from "./mobile.mjs";
 import { checkSave } from "./save.mjs";
-import { checkLegend } from "./legend.mjs";
+import { checkContrast, checkLegend } from "./legend.mjs";
 import { checkRules } from "./rules.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
@@ -55,6 +55,7 @@ async function sameTable(page, tag) {
   await page.$eval("#viewport", (e) => { e.scrollTop = 0; });
   // The clickable legend (#231): tap, untap, `||`, typed text and counts as the CLI.
   try { await checkLegend(page, file, tag); } catch (e) { fail(`[${tag}] legend: ${e.message}`); }
+  try { await checkContrast(page, tag); } catch (e) { fail(`[${tag}] contrast: ${e.message}`); }
   // User coloring rules (#233), once: they reload the page.
   if (tag.endsWith("/picked")) { try { await checkRules(page, file, tag); } catch (e) { fail(`[${tag}] rules: ${e.stack ?? e.message}`); } }
 }
