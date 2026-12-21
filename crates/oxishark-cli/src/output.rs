@@ -26,7 +26,7 @@ fn flag_values(spec: &FieldSpec<'_>, fr: &Frame<'_>, fields: &Fields) -> Option<
     let values = if let Some(n) = spec.nth {
         // A truncated header may not have flags. Select the parent by
         // protocol layer before extracting the bit.
-        let mut selected = Fields::default();
+        let mut selected = fields.empty_selection();
         def.each_dependency(|base| {
             selected
                 .0
@@ -40,6 +40,7 @@ fn flag_values(spec: &FieldSpec<'_>, fr: &Frame<'_>, fields: &Fields) -> Option<
         values
             .into_iter()
             .filter_map(|value| match value {
+                Value::Uint(v) => Some(v.to_string()),
                 Value::Bool(v) if numeric => Some(u8::from(v).to_string()),
                 Value::Bool(v) => Some(if v { "True" } else { "False" }.to_owned()),
                 _ => None,

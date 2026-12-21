@@ -411,6 +411,15 @@ impl Fields {
         }
     }
 
+    /// Empty field selection retaining the UDP Decode As decision of this frame.
+    #[must_use]
+    pub fn empty_selection(&self) -> Self {
+        Self {
+            10: self.10.clone(),
+            ..Self::default()
+        }
+    }
+
     /// Whether an explicit UDP port binding selected ordinary DNS.
     #[must_use]
     pub fn forced_dns(&self) -> bool {

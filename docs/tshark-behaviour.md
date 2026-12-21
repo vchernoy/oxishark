@@ -1844,3 +1844,15 @@ An invalid first path takes precedence over a duplicate. On Linux with
 4.6.10, a directory owned by the caller with mode 0700 worked. Removing
 any of its owner read, write or execute bits gave "not a writable directory"
 when tested as an unprivileged user.
+
+### Selected DNS header flags (#123)
+
+Run `python3 tools/oracle/dns_flags.py` with each reference binary on PATH.
+The probe uses DNS, mDNS and LLMNR queries and responses, including cuts
+before and after the flags word. In selected fields, JSON and EK, 4.0.17
+uses 0 and 1 for booleans. 4.2.2, 4.2.6, 4.4.19 and 4.6.10 use False and
+True. Opcode and reply code are decimal. Reply code, AA and RA are absent
+on queries. LLMNR omits AA, RD and RA. On 4.6.10 selecting layer 1
+after `-d udp.port==5355,dns` gives ordinary DNS flags even though the
+port alone would suggest LLMNR. The seven field definitions and their
+value rows from `-G fields` and `-G values` agree across the five binaries.
