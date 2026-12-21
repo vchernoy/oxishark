@@ -16,6 +16,7 @@ name = "oxishark"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.22.1"
 oxishark-core = { workspace = true, features = ["compression"] }
 oxishark-filter.workspace = true
 tz-rs = "0.7.3"

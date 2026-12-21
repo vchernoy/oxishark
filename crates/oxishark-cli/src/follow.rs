@@ -12,6 +12,7 @@ enum Mode {
     Raw,
     Ascii,
     Hex,
+    Yaml,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -40,6 +41,7 @@ impl Spec {
                 "ascii" => Mode::Ascii,
                 "raw" => Mode::Raw,
                 "hex" => Mode::Hex,
+                "yaml" => Mode::Yaml,
                 _ => return None,
             },
             number: stream.parse().ok()?,
@@ -51,6 +53,18 @@ impl Spec {
             Mode::Ascii => "ascii",
             Mode::Raw => "raw",
             Mode::Hex => "hex",
+            Mode::Yaml => {
+                writeln!(out, "peers:")?;
+                for (peer, endpoint) in [pair.map(|p| p.0), pair.map(|p| p.1)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let (host, port) = endpoint
+                        .map_or_else(|| (String::new(), 0), |(addr, port)| (addr.text(), port));
+                    writeln!(out, "  - peer: {peer}\n    host: {host}\n    port: {port}")?;
+                }
+                return writeln!(out, "packets:");
+            }
         };
         let (a, b) = pair.map_or_else(
             || (":0".to_owned(), ":0".to_owned()),
@@ -69,7 +83,11 @@ impl Spec {
         reverse: bool,
         bytes: &[u8],
         offsets: &mut [u64; 2],
+        frame: &oxishark_core::Frame<'_>,
     ) -> io::Result<()> {
+        if self.mode == Mode::Yaml {
+            return yaml_packet(out, reverse, bytes, frame);
+        }
         if self.mode == Mode::Hex {
             let [forward, reply] = offsets;
             return hex_packet(out, reverse, bytes, if reverse { reply } else { forward });
@@ -92,6 +110,29 @@ impl Spec {
         }
         writeln!(out)
     }
+}
+
+fn yaml_packet(
+    out: &mut impl Write,
+    reverse: bool,
+    bytes: &[u8],
+    frame: &oxishark_core::Frame<'_>,
+) -> io::Result<()> {
+    use base64::{display::Base64Display, engine::general_purpose::STANDARD};
+
+    // The reference converts the epoch to floating point before printing it.
+    let timestamp = std::time::Duration::new(frame.ts_sec, frame.ts_nsec).as_secs_f64();
+    writeln!(
+        out,
+        "  - packet: {}\n    peer: {}\n    timestamp: {timestamp:.9}\n    data: !!binary |",
+        frame.number,
+        u8::from(reverse)
+    )?;
+    // 57 input bytes give 76 Base64 characters, padded only on the last line.
+    for line in bytes.chunks(57) {
+        writeln!(out, "      {}", Base64Display::new(line, &STANDARD))?;
+    }
+    Ok(())
 }
 
 fn hex_packet(
@@ -202,6 +243,7 @@ pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> Ex
                     streams.first != Some(src),
                     bytes,
                     &mut streams.offsets,
+                    &fr,
                 )
             })) {
                 Sink::Ok => {}
@@ -217,7 +259,13 @@ pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> Ex
     };
     if let Sink::Failed(code) = sink(
         start
-            .and_then(|()| writeln!(out, "{BAR}"))
+            .and_then(|()| {
+                if spec.mode == Mode::Yaml {
+                    Ok(())
+                } else {
+                    writeln!(out, "{BAR}")
+                }
+            })
             .and_then(|()| out.flush()),
     ) {
         return code;

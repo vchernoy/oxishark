@@ -1703,6 +1703,15 @@ starting at zero. A new datagram starts a fresh line. Lines hold up to 16
 bytes in two groups of eight, with lowercase hex digits and a printable
 column (bytes 32 through 126). Every reverse line starts with a tab.
 
+With `-z follow,udp,yaml,0` the same versions emit `peers:` then
+`packets:` without a separator bar. IPv6 addresses have no brackets.
+A missing stream has two blank hosts and zero ports. A packet keeps
+its frame number even when an earlier empty datagram contributed no
+output. The second DNS packet in `corpus/synthetic/dns_basic.pcap`
+prints `1700000000.009999990`, consistent with a floating-point epoch
+printed to nine decimal places. The binary scalar wraps at 76 Base64
+characters, including a single line for exactly 57 bytes.
+
 ### Temporary directory validation (#59)
 
 On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, append `--temp-dir /tmp`
