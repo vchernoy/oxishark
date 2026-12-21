@@ -191,6 +191,11 @@ def main(subdir, minimum):
         jobs.extend((f, ["-z", "ipv6_ptype,tree"]) for f in files)
         jobs.extend((f, ["-z", "ip_hosts,tree"]) for f in files)
         jobs.extend((f, ["-z", "ipv6_hosts,tree"]) for f in files)
+        for suffix in ("", ",frame.number > 1"):
+            jobs.extend(
+                (f, ["-z", "ip_srcdst,tree" + suffix, "-z", "ipv6_srcdst,tree" + suffix])
+                for f in files
+            )
 
         jobs.extend(
             (

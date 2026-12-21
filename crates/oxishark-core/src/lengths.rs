@@ -159,6 +159,7 @@ pub struct Types {
     rows: Vec<(&'static str, Row)>,
     ipv6: bool,
     hosts: Option<BTreeMap<crate::flow::Addr, Row>>,
+    destinations: Option<BTreeMap<crate::flow::Addr, Row>>,
 }
 
 impl Types {
@@ -189,6 +190,16 @@ impl Types {
         }
     }
 
+    /// Count source and destination addresses in separate groups.
+    #[must_use]
+    pub fn source_destination(ipv6: bool) -> Self {
+        Self {
+            ipv6,
+            destinations: Some(BTreeMap::new()),
+            ..Self::hosts()
+        }
+    }
+
     /// Use every frame for the time origin and count outer taps of the selected family.
     pub fn add(&mut self, frame: &Frame<'_>, fields: &crate::Fields) {
         self.add_filtered(frame, fields, true);
@@ -210,9 +221,13 @@ impl Types {
             self.elapsed = elapsed - *self.first.get_or_insert(elapsed);
             self.all.add(0, elapsed);
             if let Some(hosts) = &mut self.hosts {
-                for addr in [ip.src, ip.dst] {
-                    hosts.entry(addr).or_default().add(0, elapsed);
-                }
+                hosts.entry(ip.src).or_default().add(0, elapsed);
+                self.destinations
+                    .as_mut()
+                    .unwrap_or(hosts)
+                    .entry(ip.dst)
+                    .or_default()
+                    .add(0, elapsed);
                 continue;
             }
             let legacy = fields.compat().is_40_or_42();
@@ -243,9 +258,13 @@ impl Types {
     /// Render only the types or addresses encountered in the capture.
     #[must_use]
     pub fn render(&self, compat: crate::Compat) -> String {
-        let (label, mut rows): (_, Vec<(_, _)>) = if let Some(hosts) = &self.hosts {
+        let (label, rows): (_, Vec<(_, _)>) = if let Some(hosts) = &self.hosts {
             (
-                "All Addresses",
+                if self.destinations.is_some() {
+                    "Source and Destination Addresses"
+                } else {
+                    "All Addresses"
+                },
                 hosts
                     .iter()
                     .map(|(addr, row)| (format!(" {}", addr.text()), row))
@@ -269,28 +288,38 @@ impl Types {
                 format!("{family} Statistics/{label}"),
             )
         };
-        let width = rows
+        let mut groups = if let Some(destinations) = &self.destinations {
+            let dst = destinations
+                .iter()
+                .map(|(addr, row)| (format!(" {}", addr.text()), row))
+                .collect();
+            vec![
+                (format!("Source {family} Addresses"), rows),
+                (format!("Destination {family} Addresses"), dst),
+            ]
+        } else {
+            vec![(name.clone(), rows)]
+        };
+        // The two-group tree reserves one extra column for the title.
+        let minimum = name.len() + if self.destinations.is_some() { 1 } else { 2 };
+        let width = groups
             .iter()
-            .map(|(k, _)| k.len())
-            .fold(name.len(), usize::max)
-            + 2;
+            .flat_map(|(_, entries)| entries)
+            .map(|(k, _)| k.len() + 2)
+            .fold(minimum, usize::max);
         let rule = "-".repeat(width + 111);
         let mut out = format!(
             "\n{}\n{title}:\n{:<width$}Count         Average       Min Val       Max Val       Rate (ms)     Percent       Burst Rate    Burst Start  \n{rule}\n",
             "=".repeat(width + 111),
             "Topic / Item"
         );
-        self.all
-            .write(&mut out, &name, None, self.elapsed, Some(width));
-        rows.sort_unstable_by(|(a, x), (b, y)| (y.count, b).cmp(&(x.count, a)));
-        for (k, row) in rows {
-            row.write(
-                &mut out,
-                &k,
-                Some(self.all.count),
-                self.elapsed,
-                Some(width),
-            );
+        for (heading, rows) in &mut groups {
+            self.all
+                .write(&mut out, heading, None, self.elapsed, Some(width));
+            rows.sort_unstable_by(|(a, x), (b, y)| (y.count, b).cmp(&(x.count, a)));
+            for (k, row) in rows {
+                row.write(&mut out, k, Some(self.all.count), self.elapsed, Some(width));
+            }
         }
         let _ = writeln!(out, "\n{rule}");
         out
