@@ -892,11 +892,15 @@ fn ppp(data: &[u8], rem: usize, f: &mut Fields) {
     let mut offset = 0;
     if data.first() == Some(&0xff) {
         f.set("ppp.address", "0xff");
-        let Some(control) = byte(data, 1) else { return };
+        let Some(control) = byte(data, 1) else {
+            f.exception(rem > data.len());
+            return;
+        };
         f.set_text("ppp.control", || format!("0x{control:02x}"));
         offset = 2;
     }
     let Some(first) = byte(data, offset) else {
+        f.exception(rem > data.len());
         return;
     };
     let kind = if first & 1 == 1 {
@@ -904,6 +908,7 @@ fn ppp(data: &[u8], rem: usize, f: &mut Fields) {
         u16::from(first)
     } else {
         let Some(kind) = be16(data, offset) else {
+            f.exception(rem > data.len());
             return;
         };
         offset += 2;
@@ -923,7 +928,12 @@ fn ppp(data: &[u8], rem: usize, f: &mut Fields) {
 /// Linux cooked capture. tshark reads packet type and hardware type before
 /// emitting either. SLL2 also reads the protocol and interface index up front.
 fn cooked(data: &[u8], rem: usize, v2: bool, f: &mut Fields) {
-    let _ = f.layer("sll", (data.len(), rem), 4, if v2 { 20 } else { 16 });
+    let _ = f.layer(
+        "sll",
+        (data.len(), rem),
+        if v2 { 12 } else { 4 },
+        if v2 { 20 } else { 16 },
+    );
     let (addr, len, protocol) = if v2 {
         let (Some(kind), Some(index), Some(hardware), Some(packet)) =
             (be16(data, 0), be32(data, 4), be16(data, 8), byte(data, 10))
@@ -1414,6 +1424,9 @@ fn ipv4_layer<'a>(
         f.set_text("ip.dst", || ipv4_addr(a));
     }
     if threw {
+        if !quoted && !cut {
+            f.exception(d.len() < hl && rem > d.len());
+        }
         return None; // an exception in the options: nothing above IP is dissected
     }
     ipv4_taps(d, rem, hl, quoted, total, f);
@@ -2237,6 +2250,10 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
     // An exception in the options (also one from the end of the capture) means the sequence
     // analysis, which is shown after them, and the payload dissectors are not reached.
     if d.len() < 20 || !tcp_options(d, hl, f) {
+        if quote == Quote::No && d.len() >= 20 {
+            let rep = reported.unwrap_or(d.len());
+            f.exception(d.len() < hl && rep > d.len());
+        }
         mark_end(f);
         return;
     }
