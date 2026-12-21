@@ -7,13 +7,15 @@ recorded in `docs/tshark-behaviour.md`). The agreement threshold in `make oracle
 ## Done
 
 - **Stage 0.** pcap/pcapng, Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6, ICMP, ICMPv6, TCP, UDP.
-  Field comparison: 100% on the hand-made and loopback-captured files, 99.83% on 3000 random frames.
+  Field comparison: 100% on the hand-made, loopback-captured and random files (tshark 4.2.2).
 - **Embedded packets in ICMP/ICMPv6 errors** and fields with several values (`4|12`).
-  99.99% on 5400 frames of `corpus/generated` (with 2400 errors carrying an embedded packet).
-- **DNS** (UDP/TCP on 53, mDNS, LLMNR): `dns.id/flags/count.*/qry.name/qry.type/a`. 99.98% on 8400 frames of `corpus/generated`.
+  100% on `corpus/generated` (which includes the errors carrying an embedded packet).
+- **DNS** (UDP/TCP on 53, mDNS, LLMNR): `dns.id/flags/count.*/qry.name/qry.type/a`. 100% on `corpus/generated`. DNS over TCP, including a message split over several segments.
 - **HTTP/1.x** within a single segment (`http.request.method/uri/version`, `http.response.code`, `http.host`,
-  `http.content_length`): several messages in a segment, chunked, guessing on any port. 100% on 3000 HTTP segments of
+  `http.content_length`): several messages in a segment, chunked, guessing on any port. 100% on the HTTP segments of
   `corpus/generated` (on 4.2.2 and 4.6.10).
+- **Protocol detection** ([#32](../../issues/32)): which application protocol takes a TCP or UDP payload (port ownership,
+  heuristics, bound conversations), including HART-IP on 5094, AllJoyn on 9955 and the payload-dependent ports 500 and 199.
 
 - **TCP conversations** ([#31](../../issues/31)): `tcp.stream` numbering, relative `tcp.seq`/`tcp.ack`/`tcp.nxtseq`
   and the `tcp.analysis.*` fields (retransmission, fast and spurious retransmission, out-of-order, lost segment,
@@ -29,22 +31,23 @@ recorded in `docs/tshark-behaviour.md`). The agreement threshold in `make oracle
   [#87](../../issues/87), [#88](../../issues/88)); held bytes bounded (64 MiB), see `docs/benchmarks.md`. Not done:
   `tcp.reassembled_in` ([#89](../../issues/89)), port 443 ([#90](../../issues/90)).
 
-- **Flag steps 1-3 and part of step 4.** `oxishark -r file|- -T fields -e field... -E header|separator|occurrence|aggregator|quote|bom -c N -n -q`
-  produce the same stdout as `tshark 4.2.2`, byte for byte: 100% on `synthetic` and `loopback`, 99.95% of rows on
-  `generated` (the remainder is individual misparsed cells, not flags). Exit codes on garbage
+- **Flag steps 1-4 and part of steps 5-11.** `oxishark -r file|- -T fields -e field... -E header|separator|occurrence|aggregator|quote|bom -c N -n -q`
+  produce the same stdout as `tshark 4.2.2`, byte for byte: 100% on `synthetic`, `loopback` and `generated`. Exit codes on garbage
   arguments and corrupt files match tshark (`make oracle`, the `flags` command). Additionally accepted is
   `-o pref:FALSE` for `ip.defragment` and `-o pref:TRUE|FALSE` for the TCP sequence and desegmentation prefs (step 5 so far covers only this part).
+  Also done, each with its own oracle comparison: `-Y` display filters and the browser page that uses the same engine, `-T json` and
+  `-T ek` for selected `-e` fields, `-T jsonraw -j frame` (a subset), `-x` hex dumps with `-t`, `-u` and `-S`, `-w` with `-F pcapng|pcap|nsecpcap|snoop`,
+  `-G` reports, `-d` Decode As for DNS and NTP, offline `-N n -H`, `-l`/`-Q`, `-z conv,*`, `endpoints,*`, `io,stat`, `plen,tree`, `ptype,tree` and `ip_hosts,tree`.
 
 ## Next: parsing coverage
 
-1. **Stage 1: HTTP/1.1**, reassembly of TCP streams and IP fragments (a comparison mode with tshark's
-   reassembly enabled). The conversation table and TCP reassembly of HTTP exist now (#31); the stream table (`-z conv,tcp`) is #27.
+1. **Stage 1: HTTP/1.1**, the rest of reassembly (`tcp.reassembled_in`, pipelined messages, loss and reordering: #86-#90, and IP fragments outside the UDP statistics). The conversation table, TCP reassembly of HTTP and `-z conv,tcp` exist now (#31, #27).
 2. TLS handshake without decryption (version, SNI, ciphers, certificate fields).
 
 ## tshark-compatible flags and output formats
 
-For now the only command is `oxishark table <file>` (an internal TSV for the oracle). The goal: a CLI that
-accepts the same flags as `tshark` and produces the same output. We add them one at a time, from simple
+`oxishark table <file>` is an internal TSV for the oracle. The goal: a CLI that
+accepts the same flags as `tshark` and produces the same output; it already does for the flags marked done or in progress below. We add them one at a time, from simple
 to complex. For every step the check is a comparison with `tshark` on the whole corpus with the same flags.
 
 | Step | Flags | How we compare | What is known about tshark |
@@ -53,13 +56,13 @@ to complex. For every step the check is a comparison with `tshark` on the whole 
 | 2 (done) | `-T fields -e field ...` | byte-for-byte comparison of stdout | the simplest format: values as strings, an empty cell for absent fields |
 | 3 (done) | `-E header=y`, `separator=`, `occurrence=f\|l\|a`, `aggregator=`, `quote=` | same, across the option matrix | we already use `header=y`, `occurrence=a`, `aggregator=\|`; check the rest |
 | 4 (done) | `-c N`, `-n`, `-q` | same | `-n` disables name resolution, and we have none |
-| 5 | `-o key:value` (first `tcp.desegment_tcp_streams`, `ip.defragment`, `tcp.relative_sequence_numbers`) | same, with each value | the oracle currently calls tshark with a set of such options; we must do the same |
+| 5 (partly done) | `-o key:value` (first `tcp.desegment_tcp_streams`, `ip.defragment`, `tcp.relative_sequence_numbers`) | same, with each value | the oracle currently calls tshark with a set of such options; we must do the same |
 | 6 (reference and optimized evaluator done) | `-Y expr` (display filter), `--reference` | the set of frame numbers that pass (`tools/oracle/filters.py`) | own engine, crate `oxishark-filter` ([#35](../../issues/35)): the reference evaluator first, then the optimized one (closures, benchmarked against an `enum`, `docs/benchmarks.md`); lazy dissection done (`docs/benchmarks.md`), adaptive ordering measured and not needed |
-| 7 | `-T json` | comparison after normalization (see below) | values as strings; **duplicate keys** (`ip.addr`, `tcp.port`); keys with free text (`"Queries"`, `"GET / HTTP/1.1\r\n"`) |
-| 8 | `-T ek` (and `-T jsonraw`) | same | fields renamed (`dns_dns_qry_name`), real boolean values, an extra `text` field |
-| 9 | default output (a summary line per frame) | text comparison | the Info column is built per protocol, which is separate work for every protocol |
-| 10 | `-V` (verbose tree), `-x` (hex dump) | text comparison | the heaviest step: a tree with human-readable labels |
-| 11 (in progress) | `-z` (statistics): `conv,eth\|ip\|ipv6\|tcp\|udp` and `endpoints,*` and `io,stat` (frames and bytes) done ([#27](../../issues/27)); `io,phs`, `follow,tcp` next | text comparison (`tools/oracle/stats.py`) | after the stream table |
+| 7 (selected fields done; full trees open, [#77](../../issues/77)) | `-T json` | comparison after normalization (see below) | values as strings; **duplicate keys** (`ip.addr`, `tcp.port`); keys with free text (`"Queries"`, `"GET / HTTP/1.1\r\n"`) |
+| 8 (selected fields and a `jsonraw` subset done, [#77](../../issues/77)) | `-T ek` (and `-T jsonraw`) | same | fields renamed (`dns_dns_qry_name`), real boolean values, an extra `text` field |
+| 9 (not done) | default output (a summary line per frame) | text comparison | the Info column is built per protocol, which is separate work for every protocol |
+| 10 (`-x` done, `-V` not) | `-V` (verbose tree), `-x` (hex dump) | text comparison | the heaviest step: a tree with human-readable labels |
+| 11 (in progress) | `-z` (statistics): `conv,eth\|ip\|ipv6\|tcp\|udp`, `endpoints,*`, `io,stat` (frames, bytes, `COUNT` and numeric aggregates), `plen,tree`, `ptype,tree` and `ip_hosts,tree` done ([#27](../../issues/27)); `io,phs` ([#199](../../issues/199)), `expert`, `follow,tcp` next | text comparison (`tools/oracle/stats.py`) | after the stream table |
 
 **Normalization for JSON/EK.** Read with a hook that preserves duplicate keys (the standard parser
 silently drops all but the last); bring numeric strings to one form; skip keys with free
@@ -75,24 +78,23 @@ text and compare nested fields named like `protocol.field`.
 
 ## Later
 
-- `cargo-fuzz` for the dissectors and file readers.
+- A differential fuzzing mode against tshark (the `cargo-fuzz` targets for the dissectors and file readers exist, see `CONTRIBUTING.md`).
 - An MCP server for agents (open a file, summary, list of streams, search by filter, show a packet).
-- A WASM build: parsing in the browser, the file never leaves the computer.
 - Live capture (a separate crate; needs the `CAP_NET_RAW` capability).
 
 ## Work plan (GitHub issues)
 
-The order and completion criteria are in the issues; #6 and #7 run in parallel, each in its own branch and PR.
+The order and completion criteria are in the issues. Closed issues are marked.
 
 | # | Track | Order |
 |---|---|---|
-| [#6](../../issues/6) | tshark-compatible output flags | parallel with #7 |
+| [#6](../../issues/6) | tshark-compatible output flags | parallel with #7 (closed) |
 | [#7](../../issues/7) | ICMP embedded packets → DNS → HTTP → TCP reassembly | parallel with #6 |
 | [#31](../../issues/31) | TCP conversations: stream numbers, relative numbers, sequence analysis, then reassembly | before #27 |
-| [#8](../../issues/8) | Speed benchmark against tshark | after #6 |
-| [#9](../../issues/9) | Memory profiling against tshark | after #8 |
-| [#10](../../issues/10) | Fuzzing (cargo-fuzz) | independent |
-| [#11](../../issues/11) | Release on crates.io, English README | after #6, #7 |
+| [#8](../../issues/8) | Speed benchmark against tshark | after #6 (closed) |
+| [#9](../../issues/9) | Memory profiling against tshark | after #8 (closed) |
+| [#10](../../issues/10) | Fuzzing (cargo-fuzz) | independent (closed) |
+| [#11](../../issues/11) | Release on crates.io, English README | after #6, #7 (closed) |
 | [#12](../../issues/12) | Research: parallel parsing by connection | separate, when nobody is changing the code: after #6, #7, #8 |
-| [#13](../../issues/13) | Research: plugin system | after the main tracks |
-| [#18](../../issues/18) | Research: what beats tshark in the AI era, see [`docs/research/ai-era.md`](docs/research/ai-era.md) | owner's decision |
+| [#13](../../issues/13) | Research: plugin system | after the main tracks (closed) |
+| [#18](../../issues/18) | Research: what beats tshark in the AI era, see [`docs/research/ai-era.md`](docs/research/ai-era.md) | owner's decision (closed) |

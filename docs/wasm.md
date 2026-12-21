@@ -79,8 +79,8 @@ node tools/wasm/browser.mjs --examples shots/   # clicks all three example butto
 
 `check.mjs` runs Wasm in Node on every `corpus/**/*.pcap[ng]` and compares the table with the output of
 `oxishark table` row by row, cell by cell, through `parse_capture` and through `Session.streaming()` with chunks of
-1, 7, 64 and 4096 bytes and 1 MiB (plus every truncation point of the small files, rows and warning) (22 files, 290 frames in the repository; on `corpus/generated`
-another 7984 frames: 0 differences). A file the CLI rejects must also be rejected by Wasm. In CI this is the `wasm` job.
+1, 7, 64 and 4096 bytes and 1 MiB (plus every truncation point of the small files, rows and warning) (32 files, 1619 frames in the repository; with `corpus/generated`
+and `corpus/detect` generated locally, 69 files and 57,935 frames: 0 differences). A file the CLI rejects must also be rejected by Wasm. In CI this is the `wasm` job.
 
 ### Verify a build
 

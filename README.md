@@ -3,9 +3,9 @@
 A network traffic analyzer in Rust, every field of which is checked against tshark.
 *A packet analyzer in safe Rust whose every dissected field is checked against tshark's output.*
 
-**Status: stage 0, DNS and HTTP.** Reads `pcap`, `pcapng` and Ethernet `snoop` version 2 (RFC 1761), plain or gzip/zstd compressed (recognised by content, streamed), dissects raw IP, Linux cooked (SLL and SLL2), BSD null and loopback, PPP, radiotap with basic 802.11 headers and unprotected SNAP data, Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
-(with extension headers), ICMP, ICMPv6, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options, stream numbers, relative seq/ack and tshark's sequence analysis: `tcp.stream`, `tcp.analysis.*`), UDP, DNS
-(UDP/TCP: header, questions, A addresses), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`; within a single segment). No `unsafe`; the only external dependencies are the compression libraries (flate2 and libzstd) for the CLI and libzstd for the browser. Not supported yet: stream reassembly,
+**Status: stage 0 and the start of stage 1 (TCP conversations, HTTP reassembly).** Reads `pcap`, `pcapng` and Ethernet `snoop` version 2 (RFC 1761), plain or gzip/zstd compressed (recognised by content, streamed), dissects raw IP, Linux cooked (SLL and SLL2), BSD null and loopback, PPP, radiotap with basic 802.11 headers and unprotected SNAP data, Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
+(with extension headers), IPv4/IPv6 tunnels (IP in IP, GRE version 0, and the inner Ethernet header of GRE 0x6558 and VXLAN), ICMP, ICMPv6, the Authentication Header and the fixed ESP header, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options, stream numbers, relative seq/ack, tshark's sequence analysis: `tcp.stream`, `tcp.analysis.*`, and reassembly of HTTP messages over several segments), UDP, DNS
+(UDP/TCP: header, questions, A addresses; a TCP message may span segments), NTP (the first byte: flags, version, mode), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`, also when a message spans TCP segments). The CLI depends only on the compression libraries (flate2 and libzstd) and, on Unix, `signal-hook` and `rustix` (stopping a pipe capture); the browser build depends on libzstd and `wasm-bindgen`. No `unsafe` in the CLI and the libraries. Not supported yet: `tcp.reassembled_in`, IP fragment reassembly (outside the UDP statistics), TLS and HTTP/2,
 802.11 aggregation and encrypted payloads. Supported link types are 0, 1, 9, 12, 14, 101, 108, 113, 127, 228, 229 and 276.
 
 ## The idea
@@ -28,7 +28,7 @@ and [SHA-256 checksums](https://vchernoy.xyz/oxishark/pkg/SHA256SUMS).
 
 ## Install the CLI
 
-With stable Rust and Cargo installed, install the released CLI from crates.io:
+With Rust 1.85 or newer and Cargo installed, install the released CLI (0.0.1) from crates.io:
 
 ```bash
 cargo install oxishark
@@ -51,7 +51,7 @@ cargo build --release
 target/release/oxishark table corpus/synthetic/tcp_http.pcap   # TSV: one column per field
 target/release/oxishark -r corpus/synthetic/tcp_http.pcap -T fields -e frame.number -e ip.src -E header=y   # like tshark
 target/release/oxishark -r corpus/synthetic/tcp_http.pcap -Y 'tcp.port == 80 and ip.src == 10.0.0.0/8' -T fields -e frame.number   # display filter
-make ci                                                         # fmt, clippy, tests, docs, deny, oracle
+make ci                                                         # marker check, fmt, clippy, tests, rustdoc, deny, oracle
 ```
 
 The oracle needs `tshark` and `scapy` (`pip install -r tools/requirements.txt`).
@@ -226,16 +226,15 @@ from `tshark -v`), so the agreement is the same on both versions:
 
 | Set | Frames | tshark 4.2.2 | tshark 4.6.4 (CI) | tshark 4.6.10 |
 |---|---|---|---|---|
-| `corpus/synthetic` (hand-made and the edge cases of `edge_seed100`: IPv4 options, IPv6 fragments, UDP lengths, short and malformed TCP, DNS heuristics, DNS names, truncation at every length) | 1543 | 100% | gated in CI | 100% |
-| `corpus/loopback` (real Linux kernel traffic; another 114 frames in the optional `http_big`) | 162 | 100% | 100% | 100% |
-| `corpus/generated` (random, including truncated and corrupted ones, ICMP errors with an embedded packet, DNS, HTTP, raw IP, edge cases `edge_seed1..2`) | 24645 | **100%** | **100%** | **100%** |
-| `corpus/detect` (generated, flow fields: HTTP and DNS on ports tshark owns, on free ports by heuristics, in bound conversations, HTTP/2 and `101` upgrades; `make corpus`) | about 2400 | 100% | gated in CI | 100% |
-| flags `-r -T fields -e -E -c -n -q` (`make oracle`, `flags`) on the same sets, output compared byte for byte | about 4100 runs | 100% | 100% | 100% |
-| statistics `-z conv,eth\|ip\|ipv6\|tcp\|udp` and `-z endpoints,*` (`make oracle`, `stats`; each table byte for byte; [`docs/tshark-behaviour.md`](docs/tshark-behaviour.md)) | 696 runs on `synthetic`, `loopback`, `generated`, `reasm`, `reasm_edge` | 100% | not checked | 100% |
-| display filters `-Y` (`make oracle`, `filters.py`): the set of passing frames, ~230 fixed and seeded random expressions | see `docs/tshark-behaviour.md` | 100% (dissection differences are tracked as issues) | 100% | not checked |
+| `corpus/synthetic` (hand-made and the edge cases of `edge_seed100`: IPv4 options, IPv6 fragments, UDP lengths, short and malformed TCP, DNS heuristics, DNS names, truncation at every length; link-layer and raw IP captures) | 1568 | 100% | gated in CI | 100% |
+| `corpus/loopback` (real Linux kernel traffic; more frames in the optional `http_big`) | 51 | 100% | 100% | 100% |
+| `corpus/generated` (random, including truncated and corrupted ones, ICMP errors with an embedded packet, DNS, HTTP, raw IP, edge cases `edge_seed1..2`; `make corpus`) | 32133 | **100%** | **100%** | **100%** |
+| `corpus/detect` (flow fields: HTTP and DNS on ports tshark owns, on free ports by heuristics, in bound conversations, HTTP/2 and `101` upgrades; `python3 tools/corpus/gen_detect.py corpus/detect 1` and `2`, not in CI) | 2482 | 100% | not checked | 100% |
+| flags `-r -T fields -e -E -c -n -q` (`make oracle`, `flags`) on the same sets, output compared byte for byte | thousands of runs (2736 on `synthetic`) | 100% | 100% | 100% |
+| statistics `-z conv,eth\|ip\|ipv6\|tcp\|udp` and `-z endpoints,*` (`make oracle`, `stats`; each table byte for byte; [`docs/tshark-behaviour.md`](docs/tshark-behaviour.md)) | runs on `synthetic`, `loopback`, `generated`, `reasm`, `reasm_edge` | 100% | not checked | 100% |
+| display filters `-Y` (`make oracle`, `filters.py`): the set of passing frames, fixed and seeded random expressions | see `docs/tshark-behaviour.md` | 100% (dissection differences are tracked as issues) | 100% | not checked |
 
-Before this work, `generated` was at 99.99% (4.2.2) and 99.94% (4.6.10), and the report showed IPv6 at 99.8% (on the current corpora it was already
-100%); the oracle used to compare text case-insensitively, and now it is case-sensitive.
+The oracle compares text case-sensitively.
 
 Caveat: the rules for "malformed" frames were tuned against divergences, including on `generated` and `edge`. An honest test of generalization
 is fresh seeds (`python3 tools/corpus/gen_random.py corpus/gen3 7`, `python3 tools/corpus/gen_edge.py corpus/gen3 11`)
@@ -279,7 +278,7 @@ Each filter applies only to its own table.
   per stream, we do not; header line continuation (`\t` at the start of a line), an empty `Host:`, and a body with
   `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of
   `gen_random` this affects a handful of cells.
-- Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, and `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above) so far (`io,phs`, `expert`, `follow` and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
+- Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z ip_hosts,tree` and `-z plen,tree` so far (`io,phs` ([#199](../../issues/199)), `expert`, `follow` and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
 - `-z conv,udp` and `-z endpoints,udp` (alone or with unfiltered IPv4
   tables) count a fragmented datagram on the frame that completes it. Use
   `-o ip.defragment:FALSE` to retain the first-fragment view. Explicit TRUE
@@ -321,9 +320,12 @@ Set `OXISHARK_COMPAT` for the target release. The 4.2 and 4.4 profiles include
 ## Benchmarks
 
 `make bench`, `make bench-mem`, `make bench-mawi` compare speed and memory with tshark on the same
-`-T fields` arguments; results and conclusions are in [docs/benchmarks.md](docs/benchmarks.md). In brief: on the
-current set of protocols oxishark is ~8-25 times faster than tshark, reads the capture as a stream, and its
-memory does not depend on the file size (about 13 MiB against 1.7 GiB for tshark on a 1.7 GB file).
+`-T fields` arguments (13 fields, capture on stdin); results, conditions and conclusions are in
+[docs/benchmarks.md](docs/benchmarks.md). In brief, against tshark 4.2.2 on generated captures: about 30 times faster on
+10,000 and 100,000 frames (re-measured on current `main`), 8-25 times on 1 to 4 million frames in the earlier full runs. oxishark reads the capture as a stream, and its
+memory does not depend on the file size (about 13 MiB against 1.7 GiB for tshark on a 1.7 GB file). These runs
+select Ethernet, IP, TCP and UDP header fields; tshark does more work per frame than oxishark, so the figures do not
+transfer to other field sets.
 
 ## Structure
 
@@ -333,10 +335,14 @@ crates/oxishark-filter display filter language (`-Y`): parser, field registry, r
 crates/oxishark-cli    the `oxishark` binary
 crates/oxishark-wasm   browser wrapper (wasm-bindgen): file bytes -> table JSON
 web/                   static page: parse pcap in the browser, filter it with display filters (same engine as `-Y`) in a virtual-scrolling table, the file never leaves the machine (docs/wasm.md); `web/examples/` - three examples for the buttons on the page (`tools/corpus/gen_examples.py`)
-tools/oracle           comparison with tshark (Python): fields.py, tshark_table.py, compare.py, run_all.py, flags.py (CLI flags), filters.py (`-Y`)
+tools/oracle           comparison with tshark (Python): fields.py, tshark_table.py, compare.py, run_all.py, flags.py (CLI flags), filters.py (`-Y`), stats.py (`-z`), and the other checks listed in `make oracle`
 tools/corpus           test data generators (scapy, loopback captures)
+tools/bench            speed and memory benchmarks against tshark, profiling and the performance regression check
+tools/wasm             build and browser checks for the web page; `docs.mjs` builds these Markdown files into static pages
+tools/analytics        streaming selected columns to Python, Arrow and Parquet
+fuzz/                  cargo-fuzz targets (outside the main workspace, see CONTRIBUTING.md)
 corpus/                test pcaps (see corpus/README.md)
-docs/                  notes on tshark behavior
+docs/                  notes on tshark behavior, benchmarks, profiling, the browser build and privacy
 ```
 
 ## Code quality
@@ -344,17 +350,18 @@ docs/                  notes on tshark behavior
 - `unsafe_code = "forbid"`; clippy `pedantic` + `indexing_slicing`/`unwrap_used`/`expect_used`/`panic`
   as warnings, `-D warnings` in CI. All byte access goes through `get(..)`, no panics on input.
 - Tests in `crates/oxishark-core/tests/robustness.rs`: all prefixes of known packets, 200 thousand
-  random mutations, random bytes and garbage files. Real fuzzing (`cargo-fuzz`) is planned.
+  random mutations, random bytes and garbage files. `cargo-fuzz` targets live in `fuzz/` (nightly toolchain, run by a
+  nightly workflow and `make fuzz-smoke`, not by `make ci`).
 - `cargo deny` (licenses, advisories), `ruff` for Python, `rustfmt`, `.editorconfig`.
 
 ## Plans
 
 In detail: [`ROADMAP.md`](ROADMAP.md). In brief:
 
-1. Stage 1: TCP reassembly, a stream table (DNS and HTTP/1.1 are already there).
+1. Stage 1: the rest of HTTP/1.1 reassembly (`tcp.reassembled_in`, pipelining, loss and reordering) and TLS handshake fields (DNS, HTTP/1.1, TCP conversations and conversation tables are already there).
 2. tshark-compatible flags and output formats (`-r`, `-T fields -e`, `-Y`, `-T json`, `-T ek` and so on),
    each checked by running tshark with the same flags and comparing the output.
-3. `cargo-fuzz`; an MCP server for agents; a WASM build (done: `docs/wasm.md`, the `web/` page).
+3. An MCP server for agents. Done: `cargo-fuzz` targets (`fuzz/`), a WASM build (`docs/wasm.md`, the `web/` page).
 
 ## License
 

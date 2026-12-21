@@ -2,6 +2,8 @@
 
 Status: baseline of `main` at 34d2f3f (issue #41). Profiling only finds problems; each finding below is its own
 issue and nothing was optimized in this change.
+The numbers below are that historical baseline. Findings #138, #139, #140, #141, #143 and #144 have been fixed since
+(closed on GitHub); #142 is still open. Run `make profile` or `make perf-check` for current counts.
 
 ## Tools and why these
 
@@ -73,15 +75,15 @@ CPU time here. Wasm in Node: opening 20,000 frames (8.1 MiB) takes about 280 ms 
 
 ## Findings (one issue each)
 
-| issue | finding |
+| issue | finding (status) |
 |---|---|
-| #138 | every field of every frame is formatted into a `String` during dissection, requested or not (72 allocations per frame) |
-| #139 | `mac()` / `ipv4_addr()` allocate a `String` per byte plus a `Vec` and a join (11% of instructions) |
-| #140 | `-T fields` output copies each cell three or four times (32 + 21 allocations per frame) |
-| #141 | `field_spec` / `is_supported_field` re-validate every `-e` field for every frame |
-| #142 | HTTP heuristic and `line()` scan the whole TCP payload byte by byte |
-| #143 | the `Fields` vector and the tap vectors grow from empty for every frame (46.7 MB, 47% of bytes allocated) |
-| #144 | wasm: `Summary::build` parses the address strings back; wasm memory is about 5x the capture |
+| #138 | every field of every frame is formatted into a `String` during dissection, requested or not (72 allocations per frame) (fixed) |
+| #139 | `mac()` / `ipv4_addr()` allocate a `String` per byte plus a `Vec` and a join (11% of instructions) (fixed) |
+| #140 | `-T fields` output copies each cell three or four times (32 + 21 allocations per frame) (fixed) |
+| #141 | `field_spec` / `is_supported_field` re-validate every `-e` field for every frame (fixed) |
+| #142 | HTTP heuristic and `line()` scan the whole TCP payload byte by byte (open) |
+| #143 | the `Fields` vector and the tap vectors grow from empty for every frame (46.7 MB, 47% of bytes allocated) (fixed) |
+| #144 | wasm: `Summary::build` parses the address strings back; wasm memory is about 5x the capture (fixed) |
 
 Not found: a leak or growth of memory with the file size, a quadratic cost in the number of conversations, or a
 redundant copy of the whole capture in the CLI. The `to_vec()` spots named in #41 for `capture.rs` and `table.rs`
