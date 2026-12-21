@@ -940,6 +940,7 @@ impl Conv {
     /// What the conversation's HTTP state adds to a segment: the reassembly (`desegment`), the
     /// HTTP fields of a segment the heuristic would not take once it has bound the conversation,
     /// and the end of HTTP after an upgrade.
+    #[allow(clippy::too_many_lines)]
     fn http(
         &mut self,
         seg: &TcpSeg,
@@ -948,25 +949,70 @@ impl Conv {
         desegment: bool,
         ann: &mut Annotation,
     ) {
+        let mut rest_at = None;
+        // A message HTTP is waiting for the rest of takes the next segments of the direction
+        // whole: HART-IP does not get to see them.
+        let http_pending = desegment && self.pair(dir).0.reasm.is_some();
+        let mut hart_tcp: Vec<(&'static str, String)> = Vec::new();
         if let Some(payload) = payload.filter(|_| match seg.hart {
+            _ if http_pending => false,
             crate::http::Hart::No => false,
             crate::http::Hart::Always => true,
             crate::http::Hart::UntilBound => !self.http_bound,
         }) {
             // A segment HART-IP takes never reaches HTTP: no fields, no binding, no reassembly.
+            // The bytes after the end of its message that start no other one are HTTP's, as a
+            // segment of their own.
             let (fwd, _) = self.pair(dir);
-            if crate::hart::feed(&mut fwd.hart, payload, desegment) {
-                ann.strip_http |= seg.http_candidate;
-                return;
+            let (took, done) = crate::hart::feed(&mut fwd.hart, payload, frame, desegment);
+            if let Some(d) = done {
+                // The segment ends a HART-IP message that took several segments.
+                let mut tcp = vec![
+                    ("tcp.reassembled.length", d.length.to_string()),
+                    ("tcp.segment.count", d.frames.len().to_string()),
+                ];
+                tcp.extend(d.frames.iter().map(|n| ("tcp.segment", n.to_string())));
+                tcp.push(("tcp.segments", "1".to_string()));
+                hart_tcp = tcp;
+            }
+            match took {
+                crate::hart::Took::No => {}
+                crate::hart::Took::All => {
+                    ann.strip_http |= seg.http_candidate;
+                    if !hart_tcp.is_empty() {
+                        ann.reasm = Some(Box::new(ReasmNote {
+                            tcp: hart_tcp,
+                            ..ReasmNote::default()
+                        }));
+                    }
+                    return;
+                }
+                crate::hart::Took::Rest(n) => {
+                    ann.strip_http |= seg.http_candidate;
+                    rest_at = Some(n);
+                }
             }
         }
+        // What HTTP sees: the segment, or the rest of it after a HART-IP message.
+        let (payload, seq, candidate) = match payload.zip(rest_at) {
+            Some((p, n)) => {
+                let rest = p.get(n..).unwrap_or_default();
+                let owner = crate::http::tcp_owner(seg.sport, seg.dport, rest, seg.compat);
+                (
+                    Some(rest),
+                    seg.seq.wrapping_add(u32::try_from(n).unwrap_or(0)),
+                    owner == crate::http::Owner::Http,
+                )
+            }
+            None => (payload, seg.seq, seg.http_candidate),
+        };
         if desegment {
             // With reassembly AllJoyn keeps what it took: from then on this direction is its
             // own, a segment HTTP would take by itself included, whatever the other direction
             // or the conversation went on to do.
             let bound = self.http_bound;
             let (fwd, _) = self.pair(dir);
-            fwd.alljoyn |= seg.alljoyn && !bound;
+            fwd.alljoyn |= seg.alljoyn && !bound && rest_at.is_none();
             if fwd.alljoyn {
                 ann.strip_http |= seg.http_candidate;
                 return;
@@ -980,10 +1026,10 @@ impl Conv {
         if let Some(payload) = payload.filter(|_| desegment && !upgraded) {
             let input = crate::reasm::Input {
                 frame,
-                seq: seg.seq,
+                seq,
                 fin: seg.flags & FIN != 0,
                 payload,
-                candidate: seg.http_candidate || self.http_bound,
+                candidate: candidate || self.http_bound,
                 flagged: ann.drop_payload,
             };
             let mut heads = self.heads;
@@ -998,8 +1044,8 @@ impl Conv {
             self.heads = heads;
             // A segment that does not look like HTTP by itself, in a conversation the heuristic
             // bound to HTTP: the plain dissection saw no message in it, the reassembly did.
-            let found_in_bound = !seg.http_candidate && !o.http.is_empty();
-            self.http_bound |= seg.http_candidate;
+            let found_in_bound = (!candidate || rest_at.is_some()) && !o.http.is_empty();
+            self.http_bound |= candidate;
             if o.touched || found_in_bound {
                 ann.strip_http = true;
                 if !o.tcp.is_empty() || !o.http.is_empty() {
@@ -1011,16 +1057,33 @@ impl Conv {
                 }
             }
         }
+        if !hart_tcp.is_empty() {
+            // The end of a HART-IP message that took several segments (what HTTP made of the
+            // rest comes after it).
+            if let Some(r) = ann.reasm.as_deref_mut() {
+                r.tcp = hart_tcp
+                    .into_iter()
+                    .chain(std::mem::take(&mut r.tcp))
+                    .collect();
+            } else {
+                ann.reasm = Some(Box::new(ReasmNote {
+                    tcp: hart_tcp,
+                    ..ReasmNote::default()
+                }));
+            }
+        }
         if !desegment && !upgraded {
             // tshark's heuristic bound the conversation to HTTP: from then on every segment goes
             // to HTTP, whether or not its own first line looks like a message.
-            if let Some(payload) = payload.filter(|_| self.http_bound && !seg.http_candidate) {
+            if let Some(payload) = payload
+                .filter(|_| (self.http_bound && !candidate) || (rest_at.is_some() && candidate))
+            {
                 let mut scratch = crate::dissect::Fields::scratch(seg.compat);
                 crate::http::dissect(payload, false, false, &mut scratch);
                 self.http_upgraded |= scratch.7.switched;
                 ann.bound_http = scratch.0;
             }
-            self.http_bound |= seg.http_candidate;
+            self.http_bound |= candidate;
         }
     }
 

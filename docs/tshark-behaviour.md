@@ -409,9 +409,28 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
   - The case of #98: a request on port 8080, then three bytes `00 01 02`, then a segment of header lines only (`Host: a`): with reassembly on the
     headers are joined to the three bytes, the joined header gets a huge length, and HTTP never sees them; with reassembly off three bytes are not a
     message and the headers are HTTP.
-  Not modelled: the HART-IP fields themselves and `tcp.reassembled.length` and the other reassembly fields tshark shows on the segment that completes
-  a message; and what is left of a segment after the end of a message that does not start another one, which tshark hands on to HTTP as if it were a
-  segment of its own (with reassembly on, a rest that begins with printable text is held back and joined to the next segment there).
+  - **What follows the end of a message** (#209; identical on 4.2.2, 4.4.19 and 4.6.10, with reassembly on and off): when a segment ends a
+    message that began in an earlier segment and the bytes after it start no message (the rule above), HTTP gets those bytes as a segment of their
+    own, as if the HART-IP bytes before them were not there. Probe: a request on port 8080, a HART-IP header of length 20 with 14 bytes, then
+    6 zero bytes and `cde`, then `Host: a`: with reassembly on `cde` has no line end, so HTTP holds it and the next segment joins it (frame 4
+    shows `tcp.segment` 3,4 and `tcp.reassembled.length` 14, no `http.host`); a rest of `Host: a` + CRLF CRLF shows `http.host` on the frame
+    that ends the message; a rest that is a whole request shows its `http.request.method`; a rest that begins with a byte below 0x20, or 8
+    bytes or more that HTTP does not hold, is not held (the next segment shows its own fields). With reassembly off the rest is read as a
+    segment of its own too. Whether HTTP takes the rest is decided for the rest, as for any segment (a port of HTTP's, the heuristic, or a
+    conversation it already took). Not so for a message that ends inside the segment it started in, or inside a header joined with the next
+    segment: what follows there is read as the start of the next message, or kept as the start of a header.
+  - **Reassembly fields** (reassembly on): the segment that ends a message that took several segments shows `tcp.reassembled.length`,
+    `tcp.segment.count`, `tcp.segment` (the frames that carried the message, the first one where it began, a header cut short included) and
+    `tcp.segments` 1. The length is the length of the message, except for a header that was cut short and joined with the next segment (3 to 7
+    bytes): then it is all the bytes of the joined segments, also when the joined bytes are no header (`tcp.segment` then lists the frames
+    of the header and of the segment that joined it, the joined bytes are not read as a message) or announce a length below 8. A message
+    that fits one segment, one of length 1 to 7 and one of length 0 show none. While HTTP waits for the rest of a message (a held first line
+    without a line end), the segments that follow it join that message whole and HART-IP does not see them.
+  Checked on `corpus/hart` (`tools/corpus/gen_hart.py`: eight seeds of 400 streams each, 100% of the cells on 4.2.2 and 4.6.10, and on 4.4.19
+  except two `tcp.analysis` fields that the 4.4 profile does not fill; flows and reasm modes). Left out of the corpus because they are
+  not modelled: port 443 (TLS, #90), port 3689 (another dissector takes it), lengths 1 to 7 followed by more segments, and text that follows a
+  header joined with the next segment (the text becomes a header of its own, whose rules are not worked out). Not modelled: the HART-IP fields
+  themselves.
 - **Port 9955 (AllJoyn) takes some requests** (found with the oracle, identical on 4.2.2, 4.4.19, 4.6.4 and 4.6.10; #97). On a segment
   with 9955 as either port, and no lower port that is HTTP's, a payload goes to AllJoyn when its first byte is even and not zero and its
   second byte without the top bit is at least 17; nothing else counts, not the length (two bytes are enough). So `POST`, `HEAD`, `PUT`,

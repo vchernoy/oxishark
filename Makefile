@@ -83,6 +83,9 @@ oracle:
 	@if [ -d corpus/detect ]; then python3 tools/oracle/run_all.py compare detect --mode reasm --min 100; fi
 	@# Segments that overlap the previous one by one or a few bytes, with reassembly (#202).
 	@if [ -d corpus/overlap ]; then python3 tools/oracle/run_all.py compare overlap --mode reasm --min 100; fi
+	@# HART-IP on port 5094 next to HTTP, with and without reassembly (#98, #209).
+	@if [ -d corpus/hart ]; then python3 tools/oracle/run_all.py compare hart --mode flows --min 100; fi
+	@if [ -d corpus/hart ]; then python3 tools/oracle/run_all.py compare hart --mode reasm --min 100; fi
 	@# Statistics (-z conv,* and endpoints,*): the tables byte for byte, tshark vs oxishark (tools/oracle/stats.py).
 	@# IP defragmentation is off on both sides (not implemented, see docs/tshark-behaviour.md).
 	python3 tools/oracle/quoted.py
