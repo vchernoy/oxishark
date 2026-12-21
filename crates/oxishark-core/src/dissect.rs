@@ -1128,6 +1128,13 @@ fn arp(d: &[u8], rem: usize, f: &mut Fields) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OptionWalk {
+    Done,
+    Cut,
+    Malformed,
+}
+
 /// Every `ip.dst` tshark shows for an IPv4 header (usually one, none when it throws, sometimes two).
 ///
 /// When the first loose/strict source route option has a valid pointer, the packet's destination
@@ -1135,14 +1142,14 @@ fn arp(d: &[u8], rem: usize, f: &mut Fields) {
 /// header's address (offset 16) is shown. Then every route option with a valid pointer adds its
 /// last address as another `ip.dst`.
 /// A read past the captured bytes (or an option dissector given too few bytes) throws: what was added
-/// so far stays, nothing above IP is dissected (the second value is true).
-fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, bool, usize) {
+/// so far stays, nothing above IP is dissected (the second value gives the outcome).
+fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, OptionWalk, usize) {
     // First pass: find the first loose/strict source route and check its pointer.
     let mut route = None;
     let mut pos = 20usize;
     while pos < hl {
         let Some(kind) = byte(d, pos) else {
-            return (Vec::new(), true, 16);
+            return (Vec::new(), OptionWalk::Cut, 16);
         };
         match kind {
             0 => break,
@@ -1156,14 +1163,14 @@ fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, bool, usize) {
             break;
         }
         let Some(len) = byte(d, pos + 1).map(usize::from) else {
-            return (Vec::new(), true, 16);
+            return (Vec::new(), OptionWalk::Cut, 16);
         };
         if len < 2 || pos + len > hl {
             break;
         }
         if kind == 131 || kind == 137 {
             let Some(ptr) = byte(d, pos + 2).map(usize::from) else {
-                return (Vec::new(), true, 16);
+                return (Vec::new(), OptionWalk::Cut, 16);
             };
             if ptr >= 4 && ptr % 4 == 0 && ptr <= len {
                 route = Some(pos + len - 4);
@@ -1174,20 +1181,20 @@ fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, bool, usize) {
     }
     let at = route.unwrap_or(16);
     let Some(addr) = slice(d, at, 4) else {
-        return (Vec::new(), true, at);
+        return (Vec::new(), OptionWalk::Cut, at);
     };
     let mut out = Vec::new();
     if route.is_none() {
         out.push(addr);
     }
     if hl <= 20 {
-        return (out, false, at);
+        return (out, OptionWalk::Done, at);
     }
     if compat == Compat::V42 && d.len() < hl {
-        return (out, true, at);
+        return (out, OptionWalk::Cut, at);
     }
-    let ok = route_options(d, hl, &mut out);
-    (out, !ok, at)
+    let status = route_options(d, hl, &mut out);
+    (out, status, at)
 }
 
 /// Whether tshark skips the IP statistics tap for an IPv4 header cut short inside its options.
@@ -1256,35 +1263,37 @@ fn ip_option_min_len(kind: u8, first: Option<u8>, compat: Compat) -> Option<usiz
 }
 
 /// Second walk over the options: each route option with a valid pointer adds its last address.
-/// Returns false when tshark throws on the way.
-fn route_options<'a>(d: &'a [u8], hl: usize, out: &mut Vec<&'a [u8]>) -> bool {
+/// A complete but undersized option can fail before a later snapshot cut.
+fn route_options<'a>(d: &'a [u8], hl: usize, out: &mut Vec<&'a [u8]>) -> OptionWalk {
     let (mut pos, mut length) = (20usize, hl - 20);
     while length > 0 {
         let Some(opt) = byte(d, pos) else {
-            return false;
+            return OptionWalk::Cut;
         };
         length -= 1;
         if opt > 1 {
             if length == 0 {
-                return true; // "length byte past end of options": expert info only
+                return OptionWalk::Done; // "length byte past end of options": expert info only
             }
             let Some(optlen) = byte(d, pos + 1).map(usize::from) else {
-                return false;
+                return OptionWalk::Cut;
             };
             length -= 1;
             if optlen < 2 || optlen - 2 > length {
-                return true; // bogus length: expert info only
+                return OptionWalk::Done; // bogus length: expert info only
             }
             match opt {
                 131 | 137 => {
                     // Even an invalid pointer does not exempt the rest of a
                     // source route from the capture-length check (#101).
                     if pos + optlen > d.len() {
-                        return false;
+                        return OptionWalk::Cut;
                     }
-                    let Some(ptr) = byte(d, pos + 2).filter(|_| optlen >= 3).map(usize::from)
-                    else {
-                        return false;
+                    if optlen < 3 {
+                        return OptionWalk::Malformed;
+                    }
+                    let Some(ptr) = byte(d, pos + 2).map(usize::from) else {
+                        return OptionWalk::Cut;
                     };
                     if ptr >= 4 && ptr.trailing_zeros() >= 2 {
                         // Addresses from offset 3 on; the one at `optlen - 4` is the destination
@@ -1292,7 +1301,7 @@ fn route_options<'a>(d: &'a [u8], hl: usize, out: &mut Vec<&'a [u8]>) -> bool {
                         if ptr <= optlen && (optlen - 3) % 4 == 0 && optlen >= 7 {
                             match slice(d, pos + optlen - 4, 4) {
                                 Some(a) => out.push(a),
-                                None => return false,
+                                None => return OptionWalk::Cut,
                             }
                         }
                     }
@@ -1310,8 +1319,11 @@ fn route_options<'a>(d: &'a [u8], hl: usize, out: &mut Vec<&'a [u8]>) -> bool {
                         82 => 12,
                         _ => 2,
                     };
-                    if pos + optlen > d.len() || optlen < least {
-                        return false;
+                    if pos + optlen > d.len() {
+                        return OptionWalk::Cut;
+                    }
+                    if optlen < least {
+                        return OptionWalk::Malformed;
                     }
                 }
                 _ => {}
@@ -1322,10 +1334,10 @@ fn route_options<'a>(d: &'a [u8], hl: usize, out: &mut Vec<&'a [u8]>) -> bool {
             pos += 1;
         }
         if opt == 0 {
-            return true;
+            return OptionWalk::Done;
         }
     }
-    true
+    OptionWalk::Done
 }
 
 /// `quoted`: this packet is the copy inside an ICMP error, which tshark dissects in a reduced way.
@@ -1447,7 +1459,10 @@ fn ipv4_layer<'a>(
     quoted: bool,
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
-    let mut cut = !quoted && !f.layer("ip", (d.len(), rem), 1, 20);
+    // A bogus version or IHL ends the hierarchy after just the first byte.
+    if !quoted {
+        f.layer("ip", (d.len(), rem), 1, 1);
+    }
     let b0 = byte(d, 0)?;
     f.set("ip.version", b0 >> 4);
     if b0 >> 4 == 6 && !quoted {
@@ -1459,12 +1474,12 @@ fn ipv4_layer<'a>(
     }
     let hl = ((b0 & 0x0f) as usize) * 4;
     f.set("ip.hdr_len", hl);
-    // A header cut inside its options still shows what is there (and feeds the taps), but
-    // nothing above it.
-    cut |= !cut && !quoted && hl > 20 && !f.check((d.len(), rem), hl);
     if hl < 20 {
         return None; // "Bogus IP header length": tshark stops here
     }
+    // A cut header still shows the captured fields. Check the base header
+    // before options to distinguish a short snapshot from a bad IHL.
+    let base_cut = !quoted && !f.check((d.len(), rem), 20);
     // `ip.len` of 0 is read as TCP segmentation offload: tshark shows the reported length of the
     // packet instead (as a 16-bit value), skips the "Bogus IP length" check and carries on.
     let raw_total = be16(d, 2);
@@ -1505,19 +1520,20 @@ fn ipv4_layer<'a>(
     if let Some(a) = slice(d, 12, 4) {
         f.set_text("ip.src", || ipv4_addr(a));
     }
-    let (dsts, threw, dst_at) = ipv4_dst(d, hl, f.compat());
+    let (dsts, options, dst_at) = ipv4_dst(d, hl, f.compat());
     // With a source route the destination, as far as TCP, UDP and the statistics go, is the last
     // address of the route.
     f.set_addrs(slice(d, 12, 4), slice(d, dst_at, 4));
     for a in dsts {
         f.set_text("ip.dst", || ipv4_addr(a));
     }
-    if threw {
-        if !quoted && !cut {
-            f.exception(d.len() < hl && rem > d.len());
+    if options != OptionWalk::Done {
+        if !quoted && !base_cut {
+            f.exception(options == OptionWalk::Cut && rem >= hl && d.len() < hl);
         }
-        return None; // an exception in the options: nothing above IP is dissected
+        return None;
     }
+    let cut = base_cut || (!quoted && hl > 20 && !f.check((d.len(), rem), hl));
     ipv4_taps(d, rem, hl, quoted, total, f);
     if cut {
         return None;
