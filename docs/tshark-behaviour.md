@@ -1166,7 +1166,7 @@ verbatim. Compare decoded section comments in `tools/oracle/save.py`.
 ## Report discovery (#54)
 
 On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-G help` and `-G '?'`
-list reports in the same order. The list includes `dissectors` starting
+list reports in the same order. The list includes `dissectors` and `services` starting
 with 4.2.2. OxiShark describes only the reports it supports.
 An empty argument or uppercase HELP exits 1. The attached forms
 `-Ghelp`, `-Gfields`, `-Gprotocols`, `-Gftypes`, `-Gvalues`, `-Gdecodes`,
@@ -1291,9 +1291,18 @@ last two releases. The 4.0 and 4.2 binaries list bindings in a different
 order. OxiShark sorts by table name and numeric selector. The oracle
 applies this ordering to the selected reference rows and compares every
 byte of each row. On 4.6.10 the selection covers 8 of 678 tables and
-30 of 13503 bindings. Counts depend on the installed reference profiles.
+40 of 13503 bindings. Counts depend on the installed reference profiles.
 These are reference registrations. They do not imply complete dissection
 or configurable dispatch in OxiShark.
+
+The five releases list TCP 1900 as http and 5353 as dns. UDP 1900,
+5353 and 5355 map to ssdp, mdns and llmnr respectively. For these
+and the other selected port bindings, `tshark -G services` has one
+row per transport and port, sorted by port with TCP before UDP.
+On 4.2.2 and 4.2.6 this selects 12 rows. On 4.4.19 and 4.6.10 it
+selects 13, including otv for UDP 8472. The 4.0.17 package rejects
+this report. Only 4.6.10 in this matrix accepts `-Gservices`.
+See `services` in `tools/oracle/reports.py`.
 
 For `tshark -G heuristic-decodes`, selecting rows whose second column
 is one of the registered output protocols yields six rows on 4.0.17,

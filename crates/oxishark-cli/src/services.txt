@@ -1,0 +1,13 @@
+*|domain|53|tcp|Domain Name Server
+*|domain|53|udp|Domain Name Server
+*|http|80|tcp|World Wide Web HTTP
+*|ntp|123|tcp|Network Time Protocol
+*|ntp|123|udp|Network Time Protocol
+*|ssdp|1900|tcp|SSDP
+*|ssdp|1900|udp|SSDP
+*|vxlan|4789|udp|Virtual eXtensible Local Area Network (VXLAN)
+*|mdns|5353|tcp|Multicast DNS
+*|mdns|5353|udp|Multicast DNS
+*|llmnr|5355|udp|LLMNR
+*|http-alt|8080|tcp|HTTP Alternate (see port 80)
+4.4,4.6|otv|8472|udp|Overlay Transport Virtualization (OTV)

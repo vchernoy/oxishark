@@ -126,6 +126,16 @@ fn dispatch_reports_follow_selector_profiles() {
             rows.contains("ethertype\t0x0800\tip\n"),
             version == "4.6.10"
         );
+        assert!(rows.contains("udp.port\t5355\tllmnr\n"));
+        if version != "4.0" {
+            let services = report(version, &["-G", "services"]);
+            assert!(services.contains("llmnr\t5355\tudp\tLLMNR\n"));
+            assert_eq!(
+                services.contains("otv\t8472\tudp\t"),
+                rows.contains("udp.port\t8472\tvxlan")
+            );
+            assert!(!services.contains("llmnr\t5355\ttcp\t"));
+        }
         for line in rows.lines() {
             let (name, _) = line.split_once('\t').expect("selector");
             assert!(
@@ -223,6 +233,10 @@ fn report_help_and_completion_follow_profile() {
         let list = report(version, &["--complete-reports"]);
         assert_eq!(
             list.lines().any(|name| name == "dissectors"),
+            version != "4.0"
+        );
+        assert_eq!(
+            list.lines().any(|name| name == "services"),
             version != "4.0"
         );
         assert_eq!(
