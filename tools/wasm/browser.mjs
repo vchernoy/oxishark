@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { patchWorker } from "./patch-worker.mjs";
 import { serve } from "./serve.mjs";
 import { checkMobile } from "./mobile.mjs";
+import { cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
 import { checkExports, download } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
 import { checkDetails } from "./details.mjs";
@@ -541,6 +542,22 @@ async function checkStorage(browser, base, file) {
   srv.close();
 }
 
+// Exercise each worker-backed statistics tab while the request monitor is active.
+async function checkPrivateStats(page, file) {
+  const filter = "ip";
+  for (const [tab, what] of [["conversations", "conv"], ["endpoints", "endpoints"]]) {
+    const rows = await pageTable(page, tab, { type: "ip", filter });
+    assert.ok(rows.length > 0, tab);
+    assert.deepEqual(rows.map(words), cliTable(file, what, "ip", filter));
+  }
+  const rows = await pageTable(page, "io", { interval: "1", filter });
+  const expected = cliIo(file, "1", filter);
+  assert.deepEqual(rows.map(words), expected.map(([a, b, n, size]) => [a, "<>", b, n, size]));
+  await page.check('input[name="stats-metric"][value="bytes"]');
+  await page.waitForSelector("#stats-chart svg rect.bar");
+  await page.click("#tab-packets");
+}
+
 // Watch the whole context (including workers) and the local server. A blob:
 // worker is an in-memory object, not a network request.
 async function checkPrivacy(browser, server) {
@@ -610,6 +627,7 @@ async function checkPrivacy(browser, server) {
       if (standalone && (await storageInfo(page)).mode !== "memory") fail("standalone used OPFS");
       await sameAsCli(page, mode, file, ["http.request.method == \"GET\"", "frame.number == 3"]);
       await checkExports(page, cli, file, tableTsv(file), setFilter);
+      await checkPrivateStats(page, file);
       await page.click("#close");
       await page.waitForFunction(() => document.getElementById("filter").disabled);
       await page.click("#first-example");
@@ -628,7 +646,7 @@ async function checkPrivacy(browser, server) {
       assert.deepEqual(await page.evaluate(() => window.copiedLengths.map(n => n > 0)), [true, true, true]);
       assert.deepEqual(await page.evaluate(() => window.blockedDirectives), []);
       if (requests.length) fail(`[${mode}] requests after load`, requests);
-      else console.log(`[${mode}] opened, filtered, exported CSV and JSON, inspected and copied bytes without network requests`);
+      else console.log(`[${mode}] opened, filtered, exported CSV and JSON, checked statistics, inspected and copied bytes without network requests`);
     }
     server.off("request", record);
     await context.close();
