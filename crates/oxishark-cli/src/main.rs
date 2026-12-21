@@ -970,6 +970,20 @@ fn main() -> ExitCode {
             println!("{USAGE}");
             ExitCode::SUCCESS
         }
+        Ok(Command::HexHelp) => {
+            println!("Usage: oxishark --hexdump <option>");
+            println!("  all      Print all available data sources (frame only)");
+            println!("  frames   Print original frame bytes");
+            println!("  ascii    Include printable text");
+            println!("  delimit  Put vertical bars around text");
+            println!("  noascii  Omit text");
+            if reports::family(compat()) == "4.6" {
+                println!("  time     Include a timestamp before each dump");
+                println!("  notime   Omit timestamps (default)");
+            }
+            println!("  help     Show these options");
+            ExitCode::SUCCESS
+        }
         Ok(Command::Version) => {
             println!("oxishark {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS

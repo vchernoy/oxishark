@@ -1715,6 +1715,17 @@ still produces a 24-byte record. Converting this snoop file back to
 pcap, nsecpcap or pcapng uses a snapshot length of 262144. See
 `tools/oracle/save.py` for the byte comparisons and filtered read-back.
 
+## PDML and hex dump options (#61)
+
+On all five releases, `-V`, `-P` and `-O` with a comma-separated list,
+an unregistered name or repeated values preserve the selected PDML
+tree. The options `-x`, `--hexdump frames` and `--hexdump noascii`
+before or after `-Tpdml` exit 1 and produce no XML. See
+`tools/oracle/pdml.py`. In a plain dump, `--hexdump help` lists
+`time` and `notime` on 4.6.10, where the last of those switches wins.
+The earlier four versions reject both with exit code 1.
+See `tools/oracle/hex_dump.py`.
+
 ## Selected fields in PDML (#61)
 
 With `TZ=UTC`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 give
