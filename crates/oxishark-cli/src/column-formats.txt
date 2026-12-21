@@ -1,0 +1,51 @@
+4.0|%q|802.1Q VLAN id|
+*|%Yt|Absolute date, as YYYY-MM-DD, and time|abs_ymd_time
+*|%YDOYt|Absolute date, as YYYY/DOY, and time|abs_ydoy_time
+*|%At|Absolute time|abs_time
+4.0|%V|Cisco VSAN|
+*|%B|Cumulative Bytes|
+*|%Cus|Custom|
+4.0|%y|DCE/RPC call (cn_call_id / dg_seqnum)|
+*|%Tt|Delta time|delta_time
+*|%Gt|Delta time displayed|
+*|%rd|Dest addr (resolved)|res_dst
+*|%ud|Dest addr (unresolved)|unres_dst
+*|%rD|Dest port (resolved)|res_dst_port
+*|%uD|Dest port (unresolved)|unres_dst_port
+*|%d|Destination address|def_dst
+*|%D|Destination port|def_dst_port
+*|%a|Expert Info Severity|expert
+*|%I|FW-1 monitor if/direction|if_dir
+*|%F|Frequency/Channel|freq_chan
+*|%hd|Hardware dest addr|def_dl_dst
+*|%hs|Hardware src addr|def_dl_src
+*|%rhd|Hw dest addr (resolved)|res_dl_dst
+*|%uhd|Hw dest addr (unresolved)|unres_dl_dst
+*|%rhs|Hw src addr (resolved)|res_dl_src
+*|%uhs|Hw src addr (unresolved)|unres_dl_src
+*|%e|IEEE 802.11 RSSI|rssi
+*|%x|IEEE 802.11 TX rate|tx_rate
+*|%f|IP DSCP Value|dscp
+*|%i|Information|info
+*|%rnd|Net dest addr (resolved)|res_net_dst
+*|%und|Net dest addr (unresolved)|unres_net_dst
+*|%rns|Net src addr (resolved)|res_net_src
+*|%uns|Net src addr (unresolved)|unres_net_src
+*|%nd|Network dest addr|def_net_dst
+*|%ns|Network src addr|def_net_src
+*|%m|Number|number
+4.6|%md|Number displayed|
+*|%L|Packet length (bytes)|packet_length
+*|%p|Protocol|protocol
+*|%Rt|Relative time|rel_time
+*|%s|Source address|def_src
+*|%S|Source port|def_src_port
+*|%rs|Src addr (resolved)|res_src
+*|%us|Src addr (unresolved)|unres_src
+*|%rS|Src port (resolved)|res_src_port
+*|%uS|Src port (unresolved)|unres_src_port
+4.0|%E|TEI|
+*|%Yut|UTC date, as YYYY-MM-DD, and time|utc_ymc_time
+*|%YDOYut|UTC date, as YYYY/DOY, and time|utc_ydoy_time
+*|%Aut|UTC time|utc_time
+*|%t|Time (format as specified)|cls_time

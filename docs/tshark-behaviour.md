@@ -1161,6 +1161,19 @@ the missing argument on stderr and exits 1.
 
 ## Field and protocol reports (#54)
 
+For `-G column-formats`, 4.0.17 prints 50 rows starting with a percent
+sign. 4.2.2, 4.2.6 and 4.4.19 omit `%q`, `%V`, `%y` and `%E`. On 4.6.10
+the extra `%md` row means Number displayed. In that release the second
+column is padded to at least 35 characters and each row ends with a
+third column, sometimes empty. For example, `%Yut` has the abbreviation
+`_ws.col.utc_ymc_time`. The comparison in `tools/oracle/reports.py`
+checks each format row verbatim. OxiShark omits the explanatory text
+and preference examples that follow the table.
+
+`-G plugins` reports installed extensions with version, type and path.
+Rows depend on local installation. The tests check the exit status of
+both command spellings and require an empty list for OxiShark.
+
 On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-G fieldcount` includes
 protocols in the total and lists duplicate names, deregistrations,
 preallocation and storage separately. For example, the 4.6.10 binary
