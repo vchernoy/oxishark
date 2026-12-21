@@ -2,8 +2,7 @@
 
 Status: baseline of `main` at 34d2f3f (issue #41). Profiling only finds problems; each finding below is its own
 issue and nothing was optimized in this change.
-The numbers below are that historical baseline. Findings #138, #139, #140, #141, #143 and #144 have been fixed since
-(closed on GitHub); #142 is still open. Run `make profile` or `make perf-check` for current counts.
+The numbers below are that historical baseline. Findings #138 through #144 have since been addressed. Run `make profile` or `make perf-check` for current counts.
 
 ## Tools and why these
 
@@ -81,7 +80,7 @@ CPU time here. Wasm in Node: opening 20,000 frames (8.1 MiB) takes about 280 ms 
 | #139 | `mac()` / `ipv4_addr()` allocate a `String` per byte plus a `Vec` and a join (11% of instructions) (fixed) |
 | #140 | `-T fields` output copies each cell three or four times (32 + 21 allocations per frame) (fixed) |
 | #141 | `field_spec` / `is_supported_field` re-validate every `-e` field for every frame (fixed) |
-| #142 | HTTP heuristic and `line()` scan the whole TCP payload byte by byte (open) |
+| #142 | HTTP heuristic and `line()` now find CR or LF with `memchr2` |
 | #143 | the `Fields` vector and the tap vectors grow from empty for every frame (46.7 MB, 47% of bytes allocated) (fixed) |
 | #144 | wasm: `Summary::build` parses the address strings back; wasm memory is about 5x the capture (fixed) |
 
@@ -98,3 +97,21 @@ are no longer on the hot path (streaming, #30): the remaining copies are the one
   counts do not see them either.
 - Instruction counts say nothing about cache misses or I/O; the wall-clock benchmarks in
   [benchmarks.md](benchmarks.md) remain the measure of absolute speed.
+
+
+## HTTP line search (#142)
+
+On x86-64, compare two release builds of ca882a1, before and after replacing
+both scalar searches. Run `python3 tools/bench/regress.py measure --no-tshark`
+for each build with the default 20,000 frames. Callgrind counts instructions,
+so these percentages do not predict elapsed time.
+
+| Workload | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| fields13 | 274,531,026 | 268,855,698 | −2.07% |
+| flows_tcp_analysis | 527,924,680 | 429,685,890 | −18.61% |
+| http_reassembly | 704,304,743 | 608,647,242 | −13.58% |
+
+Output, allocation counts, allocated bytes and peak heap were identical.
+The heuristic still accepts long request lines ending in an HTTP version,
+so the search continues to the first CR or LF or the end of the input.

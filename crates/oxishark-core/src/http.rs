@@ -116,7 +116,7 @@ fn ascii(f: &mut Fields, name: &'static str, b: &[u8]) {
 /// (CRLF counts as one terminator) or at the end of the data.
 fn line(d: &[u8], at: usize) -> Option<(&[u8], usize)> {
     let rest = d.get(at..).filter(|r| !r.is_empty())?;
-    let end = rest.iter().position(|&c| c == b'\r' || c == b'\n');
+    let end = memchr::memchr2(b'\r', b'\n', rest);
     let text = rest.get(..end.unwrap_or(rest.len()))?;
     let next = match end {
         None => rest.len(),
@@ -720,7 +720,7 @@ pub(crate) fn tcp_owner(src: u16, dst: u16, d: &[u8], compat: Compat) -> Owner {
 /// is terminated and ends in `HTTP/1.x` (a request, or anything that looks like one) or starts with
 /// `HTTP/1.` (a status line).
 fn heuristic(d: &[u8]) -> bool {
-    let Some(end) = d.iter().position(|&c| c == b'\r' || c == b'\n') else {
+    let Some(end) = memchr::memchr2(b'\r', b'\n', d) else {
         return false;
     };
     // a CR at the very end may be the start of CRLF: tshark waits for more
@@ -745,6 +745,29 @@ fn heuristic(d: &[u8]) -> bool {
 #[cfg(test)]
 mod payload_port_tests {
     use super::*;
+
+    #[test]
+    fn long_lines_still_use_the_first_terminator() {
+        for len in [15, 16, 31, 32, 63, 64, 1000, 65536] {
+            let mut data = vec![b'x'; len];
+            data.extend_from_slice(b" HTTP/1.1");
+            let end = data.len();
+            assert!(!heuristic(&data));
+            data.push(b'\r');
+            assert!(!heuristic(&data));
+            data.extend_from_slice(b"\nHost: test\n\r");
+            assert!(heuristic(&data));
+            assert_eq!(
+                line(&data, 0).map(|(l, n)| (l.len(), n)),
+                Some((end, end + 2))
+            );
+            assert_eq!(
+                line(&data, end + 2),
+                Some((b"Host: test".as_slice(), end + 13))
+            );
+            assert_eq!(line(&data, end + 13), Some((b"".as_slice(), end + 14)));
+        }
+    }
 
     #[test]
     fn ports_500_and_199_take_a_segment_by_its_payload() {
