@@ -330,7 +330,7 @@ pub(super) fn decode_udp(opts: &mut Options, arg: &str) -> Result<(), CliError> 
     use oxishark_core::dissect::UdpProtocol;
     let invalid_rule = || {
         unsupported(
-            "supported Decode As rules: udp.port==N,dns, udp.port==N,ntp, udp.port==N,ssdp or udp.port==N,data",
+            "supported Decode As rules: udp.port==N,dns, udp.port==N,mdns, udp.port==N,ntp, udp.port==N,ssdp or udp.port==N,data",
         )
     };
     let (selector, protocol) = arg
@@ -340,6 +340,7 @@ pub(super) fn decode_udp(opts: &mut Options, arg: &str) -> Result<(), CliError> 
     let protocol = match protocol {
         "data" => UdpProtocol::Data,
         "dns" => UdpProtocol::Dns,
+        "mdns" => UdpProtocol::Mdns,
         "ntp" => UdpProtocol::Ntp,
         "ssdp" => UdpProtocol::Ssdp,
         _ => return Err(invalid_rule()),
@@ -498,10 +499,18 @@ fn follow_udp(opts: &mut Options, rest: &str) -> Result<(), CliError> {
     if opts.follow.is_some() {
         return Err(unsupported("only one UDP follow stream is supported"));
     }
-    opts.follow =
-        Some(crate::follow::Spec::parse(rest).ok_or_else(|| {
-            unsupported("expected follow,udp,raw|ascii|hex|yaml,<stream number>")
-        })?);
+    let mut parts = rest.splitn(3, ',');
+    let mode = parts.next().unwrap_or_default();
+    let stream = parts.next().unwrap_or_default();
+    let mut spec = crate::follow::Spec::parse(mode, stream).ok_or_else(|| {
+        unsupported("expected follow,udp,raw|ascii|hex|yaml,<stream number>[,<chunk range>]")
+    })?;
+    if let Some(text) = parts.next() {
+        spec = spec
+            .with_chunks(text)
+            .ok_or_else(|| bad("follow - Invalid range value."))?;
+    }
+    opts.follow = Some(spec);
     Ok(())
 }
 

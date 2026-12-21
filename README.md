@@ -7,7 +7,7 @@ or the [same packets in pcapng](https://raw.githubusercontent.com/vchernoy/oxish
 Frame 1 asks for an IPv4 address, frame 2 contains unrelated UDP data and
 frame 3 asks for an IPv6 address.
 
-**Offline browser** — Save [oxishark.html](https://vchernoy.xyz/oxishark/pkg/oxishark.html),
+**Offline browser** — Save [oxishark.html](https://oxishark.org/pkg/oxishark.html),
 disconnect, open the HTML and choose the sample. Enter `dns` in the filter.
 Read the frame numbers on the left and scroll across to `dns.qry.name`.
 Export the filtered rows as JSON to see both fields together.
@@ -36,9 +36,9 @@ using synthetic data. Keep private captures on your device.
 A network traffic analyzer in Rust, every field of which is checked against tshark.
 *A packet analyzer in safe Rust whose every dissected field is checked against tshark's output.*
 
-**Status: stage 0 and the start of stage 1 (TCP conversations, HTTP reassembly).** Reads `pcap`, `pcapng` and Ethernet `snoop` version 2 (RFC 1761), plain or gzip/zstd compressed (recognised by content, streamed), dissects raw IP, Linux cooked (SLL and SLL2), BSD null and loopback, PPP, radiotap with basic 802.11 headers and unprotected SNAP data, Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
+**Status: stage 0 and the start of stage 1 (TCP conversations, HTTP reassembly).** Reads `pcap`, `pcapng` and Ethernet `snoop` version 2 (RFC 1761), plain or gzip/LZ4/zstd compressed in the CLI (recognised by content, streamed), dissects raw IP, Linux cooked (SLL and SLL2), BSD null and loopback, PPP, radiotap with basic 802.11 headers and unprotected SNAP data, Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
 (with extension headers), IPv4/IPv6 tunnels (IP in IP, GRE version 0, and the inner Ethernet header of GRE 0x6558 and VXLAN), ICMP, ICMPv6, the Authentication Header and the fixed ESP header, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options, stream numbers, relative seq/ack, tshark's sequence analysis: `tcp.stream`, `tcp.analysis.*`, and reassembly of HTTP messages over several segments), UDP, DNS
-(UDP/TCP: header, questions, A addresses; a TCP message may span segments), NTP (the first byte: flags, version, mode), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`, also when a message spans TCP segments). The CLI depends only on the compression libraries (flate2 and libzstd) and, on Unix, `signal-hook` and `rustix` (stopping a pipe capture); the browser build depends on libzstd and `wasm-bindgen`. No `unsafe` in the CLI and the libraries. Not supported yet: `tcp.reassembled_in`, IP fragment reassembly (outside the UDP statistics), TLS and HTTP/2,
+(UDP/TCP: header, questions, A addresses; a TCP message may span segments), NTP (flags, version, mode and stratum), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`, also when a message spans TCP segments). The CLI depends only on the compression libraries (flate2, lz4_flex and libzstd) and, on Unix, `signal-hook` and `rustix` (stopping a pipe capture); the browser build depends on libzstd and `wasm-bindgen`. No `unsafe` in the CLI and the libraries. Not supported yet: `tcp.reassembled_in`, IP fragment reassembly (outside the UDP statistics), TLS and HTTP/2,
 802.11 aggregation and encrypted payloads. Supported link types are 0, 1, 9, 12, 14, 101, 108, 113, 127, 228, 229 and 276.
 
 ## The idea
@@ -51,13 +51,13 @@ handed to agents: "bring the divergences for protocol X down to zero".
 
 ## Open a capture locally
 
-Use the [browser analyzer](https://vchernoy.xyz/oxishark/) or download
-[oxishark.html](https://vchernoy.xyz/oxishark/pkg/oxishark.html) and open it offline.
+Use the [browser analyzer](https://oxishark.org/) or download
+[oxishark.html](https://oxishark.org/pkg/oxishark.html) and open it offline.
 The analyzer parses and filters captures on your device. Wait for **Works offline**, disconnect,
 reload and choose a file. In DevTools → Network, opening and filtering the file should make
 no network requests. The hosted app can keep a local copy for your next visit. The standalone
 file runs in memory. See [verification and build instructions](docs/wasm.md#verify-local-processing)
-and [SHA-256 checksums](https://vchernoy.xyz/oxishark/pkg/SHA256SUMS).
+and [SHA-256 checksums](https://oxishark.org/pkg/SHA256SUMS).
 
 ## Install the CLI
 
@@ -126,6 +126,16 @@ Select `-e frame.time_relative` for seconds since the first timestamp,
 that passed `-Y`. These CLI output fields keep nine fractional digits
 even with `-t` or `-u`. They are unavailable as filter operands.
 
+### Compressed CLI input
+
+The CLI detects gzip, Zstandard and standard LZ4 frames from their first
+bytes, including on stdin. For example, use `oxishark -r trace.pcap.lz4
+-T fields -e frame.number`. Consecutive LZ4 frames can split a packet.
+The decoder buffers blocks of up to 4 MiB. Legacy LZ4 streams, external
+dictionaries and leading skippable LZ4 frames are unsupported. The CLI
+reports truncated LZ4 frames, including cuts older TShark releases ignore.
+The browser currently handles gzip and Zstandard.
+
 ### Hex dumps
 
 `oxishark -r input.pcap -Y dns -x` prints the captured bytes and ASCII
@@ -187,6 +197,8 @@ at AH. OxiShark does not verify authentication or decode its payload.
 
 For the first byte of NTP on port 123 (UDP or an individual TCP segment), use `-Y ntp -T fields
 -e ntp.flags -e ntp.flags.li -e ntp.flags.vn -e ntp.flags.mode`.
+Use `-Y 'ntp.stratum == 1' -T fields -e frame.number -e ntp.stratum`
+for primary references. Modes 0–5 report stratum from the second byte.
 Private mode (7) omits the leap indicator. A match does not validate
 the rest of the message.
 
@@ -221,7 +233,7 @@ registrations for the short names in `-G protocols`. OxiShark
 implements only a subset of those decoders.
 
 For `-T fields`, `-T json` and `-T ek` with selected fields, OxiShark
-accepts DNS, NTP, SSDP and raw data overrides on either UDP endpoint.
+accepts DNS, mDNS, NTP, SSDP and raw data overrides on either UDP endpoint.
 Use `-d udp.port==53,data` to keep the UDP header and skip application
 decoding for traffic on port 53. Use a decimal port, an inclusive range (`60000-61000`) or a
 start and count (`60000:1001`). Repeated `-d` rules combine and take
@@ -231,6 +243,7 @@ When both endpoints have overrides, the lower port wins.
 ```sh
 oxishark -r input.pcap -d udp.port==42000,ssdp -Y ssdp -T fields -e frame.number -e http.request.method
 oxishark -r input.pcap -d udp.port==60000,ntp -Y ntp -T fields -e frame.number -e ntp.flags
+oxishark -r input.pcap -d udp.port==60000,mdns -Y mdns -T fields -e frame.number -e dns.a
 oxishark -r input.pcap -d udp.port==60000,dns -Y dns -T fields -e frame.number -e dns.qry.name
 ```
 
@@ -312,7 +325,9 @@ With the compact glossary, `-G fields,frame.nu` completes to
 `fields,frame.number`.
 
 Press Tab after `-r`, `summary` or `table` for files, after `-T` for formats
-or after `-z` for statistics such as `plen,tree` and `io,stat,1`. Inside a quoted
+or after `-z` for statistics such as `io,phs`, `plen,tree` and `io,stat,1`.
+Type `-z follow,udp,` and press Tab to choose a format. The suggested stream
+number is 0. Replace it with the stream you want to follow. Inside a quoted
 `-Y` filter, completion uses the browser vocabulary (`--list-fields [prefix]`).
 For `-e`, it uses output columns (`--list-output-fields [prefix]`).
 Protocol selectors `frame`, `null`, `ppp` and `sll` print labels.
@@ -416,6 +431,9 @@ Each filter applies only to its own table.
   keeps at most `OXISHARK_MAX_FLOWS` earlier endpoint pairs (default 100000)
   and streams payloads directly to stdout. YAML includes the original
   packet number, peer, timestamp and Base64 payload.
+  Append a one-based chunk number or inclusive range in any of these modes.
+  For example, `-q -z follow,udp,hex,0,2-4` selects the second through fourth
+  nonempty datagrams of stream 0. Skipped payloads still count toward hex offsets.
 - `-z conv,udp` and `-z endpoints,udp` (alone or with unfiltered IPv4
   tables) count a fragmented datagram on the frame that completes it. Use
   `-o ip.defragment:FALSE` to retain the first-fragment view. Explicit TRUE

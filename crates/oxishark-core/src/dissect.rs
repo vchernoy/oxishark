@@ -211,7 +211,7 @@ impl FieldPlan {
         prepare(fields, compat, collect_stats);
         fields.10 = udp_ports.map(|ports| UdpBinding {
             ports,
-            matched: false,
+            matched: None,
         });
         if !collect_stats {
             fields.8 = self;
@@ -250,7 +250,7 @@ pub struct Fields(
 #[derive(Debug, Clone)]
 struct UdpBinding {
     ports: UdpPorts,
-    matched: bool,
+    matched: Option<UdpProtocol>,
 }
 
 /// Original name for callers using only DNS overrides.
@@ -263,6 +263,8 @@ pub enum UdpProtocol {
     Data,
     /// Ordinary unicast DNS.
     Dns,
+    /// Multicast DNS.
+    Mdns,
     /// Network Time Protocol.
     Ntp,
     /// Simple Service Discovery Protocol.
@@ -412,7 +414,17 @@ impl Fields {
     /// Whether an explicit UDP port binding selected ordinary DNS.
     #[must_use]
     pub fn forced_dns(&self) -> bool {
-        self.10.as_ref().is_some_and(|binding| binding.matched)
+        self.forced_dns_kind() == Some("dns")
+    }
+
+    /// Explicitly selected DNS protocol, if any, independent of the UDP ports.
+    #[must_use]
+    pub fn forced_dns_kind(&self) -> Option<&'static str> {
+        match self.10.as_ref()?.matched? {
+            UdpProtocol::Dns => Some("dns"),
+            UdpProtocol::Mdns => Some("mdns"),
+            _ => None,
+        }
     }
 
     /// Whether tshark's `io,stat` tap would miss this frame (an ICMP error with a quote the capture cut).
@@ -2252,7 +2264,7 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
 }
 
 // A single payload byte suffices, even on a short message (#292).
-fn ntp_flags(payload: &[u8], f: &mut Fields) {
+fn ntp_header(payload: &[u8], f: &mut Fields) {
     if let Some(&flags) = payload.first() {
         let mode = flags & 7;
         f.set_text("ntp.flags", || format!("0x{flags:02x}"));
@@ -2262,6 +2274,12 @@ fn ntp_flags(payload: &[u8], f: &mut Fields) {
         }
         f.set("ntp.flags.vn", (flags >> 3) & 7);
         f.set("ntp.flags.mode", mode);
+        // Control and private modes use a different layout after the flags.
+        if mode < 6 {
+            if let Some(&stratum) = payload.get(1) {
+                f.set("ntp.stratum", stratum);
+            }
+        }
     }
 }
 
@@ -2309,7 +2327,7 @@ fn ntp_udp(payload: &[u8], reported: usize, f: &mut Fields) {
         _ => 48,
     };
     f.layer("ntp", (payload.len(), reported), 1, need);
-    ntp_flags(payload, f);
+    ntp_header(payload, f);
 }
 
 fn ssdp_udp(payload: &[u8], cut: bool, ports: (u16, u16), f: &mut Fields) {
@@ -2344,9 +2362,10 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
         match binding.ports.selected(src, dst) {
             Some(UdpProtocol::Ssdp) => return ssdp_udp(payload, cut, (src, dst), f),
             Some(UdpProtocol::Data) => return,
-            Some(UdpProtocol::Dns) => {
-                binding.matched = true;
-                return dns_udp(payload, "dns", false, f);
+            Some(kind @ (UdpProtocol::Dns | UdpProtocol::Mdns)) => {
+                binding.matched = Some(kind);
+                let mdns = kind == UdpProtocol::Mdns;
+                return dns_udp(payload, if mdns { "mdns" } else { "dns" }, mdns, f);
             }
             Some(UdpProtocol::Ntp) => return ntp_udp(payload, reported, f),
             None => {}
@@ -2766,7 +2785,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
             }
         }
         if owner == crate::http::Owner::Ntp {
-            ntp_flags(payload, f);
+            ntp_header(payload, f);
         }
         if owner == crate::http::Owner::Dns {
             crate::dns::dissect_tcp(payload, 0, [src, dst].contains(&5353), f);

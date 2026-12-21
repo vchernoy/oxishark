@@ -102,6 +102,7 @@
 *|F|Leap Indicator|ntp.flags.li|FT_UINT8|ntp|BASE_DEC|0xc0|Warning of an impending leap second to be inserted or deleted in the last minute of the current month
 *|F|Version number|ntp.flags.vn|FT_UINT8|ntp|BASE_DEC|0x38|
 *|F|Mode|ntp.flags.mode|FT_UINT8|ntp|BASE_DEC|0x7|
+*|F|Peer Clock Stratum|ntp.stratum|FT_UINT8|ntp|BASE_DEC|0x0|
 *|P|Null/Loopback|null
 *|F|Type|null.type|FT_UINT16|null|BASE_HEX|0x0|
 *|F|Family|null.family|FT_UINT32|null|BASE_DEC|0x0|

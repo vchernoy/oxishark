@@ -840,6 +840,15 @@ oxishark imitates the chosen version.
   when the first frame ends on a record boundary: the first frame's frames are printed, exit code **0** (no
   truncation is reported); a cut that leaves a partial record gives the cut-record exit code. A `.gz` cut
   inside its second member gives the cut-record exit code even when the first member ends on a record boundary.
+- **LZ4 frames (#55).** Run `tools/oracle/lz4_input.py` on 4.0.17, 4.2.2,
+  4.2.6, 4.4.19 and 4.6.10. A frame with literal sequences or stored blocks
+  yields the plain capture rows. Splitting the stream at byte 57 across two
+  frames works even inside a packet, both via stdin and from a file named
+  `archive.bin`. The CLI detects the standard magic `04 22 4d 18`.
+  Removing two bytes of the end marker on the literal DNS fixture retains
+  both rows. TShark exits 0 up to 4.2.6, 2 on 4.4.19 and 14 on 4.6.10.
+  OxiShark always diagnoses the incomplete frame. See #389 for other
+  damaged inputs and version differences.
 - **Known oxishark differences:** a field we cannot handle but tshark knows is an error for us too
   (not an empty column): a silently empty column would distort the comparison. Our error message
   texts are our own; the exit code and stdout match. Without `-T` (text output) it is still exit code 2, "not supported".
@@ -1224,6 +1233,13 @@ and `-d udp.port==61000,dns`, the loopback query between those ports
 in either direction yields `ntp.flags` = `0xbe` in either rule order.
 When two rules set the same port, the later rule wins. With DNS assigned
 last on 60000 the same bytes yield `dns.id` = `0xbeef`.
+
+On those five releases, `-d udp.port==60000,mdns` selects `mdns`
+instead of `dns` even opposite port 53. Fields retain the `dns.`
+prefix. A synthetic A answer on 61000 to 60000 with class 0x8001
+and address 1.2.3.4 still gives `dns.a` = `1.2.3.4`, just like class
+1. The mDNS cache-flush bit is independent of port 5353 in this case.
+For the separate plain DNS difference on 4.0.17 see #385.
 
 On the same five releases, `-d udp.port==53,data` on
 `corpus/synthetic/dns_basic.pcap` leaves the source ports 53124 and 53
@@ -1686,7 +1702,14 @@ loopback sockets on ephemeral ports. Use first bytes 0x23 and 0x24 and
 zero the remaining bytes except for stratum 1 in the reply. Wrap the
 received payloads with `packet` from the same script, using 42000 and
 123 as client and server ports. All five versions give leap indicator 0,
-version 4 and modes 3 then 4. Later NTP fields are outside this check.
+version 4 and modes 3 then 4. Adding `-e ntp.stratum` gives 0 then 1.
+
+For #382, all five releases report the second octet as an unsigned
+decimal stratum for modes 0 through 5, even on a two-byte datagram.
+Control and private modes omit it. The field is absent if the snapshot
+ends after the flags. `tools/oracle/ntp.py` checks all 256 values and
+selection by presence, equality and the secondary reference range.
+`-G values` gives five ranges, including reserved values 17 through 255.
 
 The separate detection corpus also needs flags for the bytes already
 present in a single TCP segment on port 123. Reproduce with
@@ -1782,6 +1805,14 @@ For `-z follow,udp,hex,0`, each direction has its own uppercase hex offset
 starting at zero. A new datagram starts a fresh line. Lines hold up to 16
 bytes in two groups of eight, with lowercase hex digits and a printable
 column (bytes 32 through 126). Every reverse line starts with a tab.
+
+In all four modes a final `,2` selects the second payload and `,2-4`
+includes the fourth. Empty packets and other streams consume no chunk
+numbers. Skipping the first three-byte payload leaves the next forward
+hex offset at 3. A range beyond the last chunk still prints the peers.
+Zero and reversed bounds fail with exit code 1. The observed chunk
+numbers use unsigned 32-bit wraparound: `+1`, `4294967297` and
+`-4294967295` all select the first payload. Stream IDs start at zero.
 
 With `-z follow,udp,yaml,0` the same versions emit `peers:` then
 `packets:` without a separator bar. IPv6 addresses have no brackets.
