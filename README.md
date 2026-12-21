@@ -507,6 +507,11 @@ Use `oxishark -n -q -r file.pcap -o ip.defragment:FALSE -z ptype,tree`
 for IPv4 counts, rates and bursts by transport type. The unfiltered report
 recognizes TCP, UDP and NONE. Use the same fragment setting in TShark.
 Other port types such as SCTP are outside this subset.
+Use `-n -q -z icmp,srt` to measure ICMPv4 echo response times and packet loss.
+This table supports unfiltered, unfragmented echoes. It retains up to
+`OXISHARK_MAX_FLOWS` outstanding keys and one million matched timings for the
+exact median. Exceeding either limit stops the command with status 2.
+
 Use `-n -q -z ip_hosts,tree` for the IPv4 address distribution. The
 tree counts both endpoints, even on loopback, and keeps
 one row with up to twenty burst buckets per distinct IPv4 address.

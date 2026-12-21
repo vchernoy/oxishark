@@ -524,6 +524,7 @@ fn prepare_output(o: &Options, reader: &mut Reader) -> std::io::Result<Option<sa
 
 /// One `-z` statistic being computed.
 enum Stat {
+    Icmp(oxishark_core::stats::IcmpSrt),
     HostList,
     Types(Box<oxishark_core::lengths::Types>),
     Lengths(Box<oxishark_core::lengths::Lengths>),
@@ -539,6 +540,10 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
     o.stats
         .iter()
         .map(|spec| match spec {
+            args::StatArg::Icmp => Ok((
+                Stat::Icmp(oxishark_core::stats::IcmpSrt::default()),
+                Vec::new(),
+            )),
             args::StatArg::HostList => Ok((Stat::HostList, Vec::new())),
             args::StatArg::Hosts(src) => Ok((
                 Stat::Types(Box::new(oxishark_core::lengths::Types::hosts())),
@@ -582,10 +587,16 @@ fn feed(
     dissected: &oxishark_core::Fields,
     o: &Options,
     matched: &mut Vec<bool>,
-) {
+    max_flows: usize,
+) -> bool {
     for (stat, fs) in tables {
         let passes = || filter::passes(fr, fs.first().and_then(Option::as_ref), dissected, o);
         match stat {
+            Stat::Icmp(s) => {
+                if !s.add(fr, dissected, max_flows) {
+                    return false;
+                }
+            }
             Stat::HostList => {}
             Stat::Types(t) => t.add_filtered(fr, dissected, passes()),
             Stat::Lengths(t) => t.add(fr, !dissected.io_tap_skipped() && passes()),
@@ -610,6 +621,7 @@ fn feed(
             }
         }
     }
+    true
 }
 
 /// Whether any filter or output field of the command line names a `frame` field: 4.2 and 4.4 then
@@ -630,6 +642,7 @@ fn mentions_frame(o: &Options) -> bool {
             args::StatArg::Io(spec) => spec.columns.iter().any(|c| has(c)),
             args::StatArg::Table(t) => t.filter.as_deref().is_some_and(has),
             args::StatArg::Lengths(_)
+            | args::StatArg::Icmp
             | args::StatArg::Types
             | args::StatArg::Hosts(_)
             | args::StatArg::HostList => false,
@@ -802,7 +815,17 @@ fn stream(
                 if record_fields || dissection.metadata {
                     info.add_fields(&mut dissected);
                 }
-                feed(&mut tables, &fr, &dissected, o, &mut matched);
+                if !feed(
+                    &mut tables,
+                    &fr,
+                    &dissected,
+                    o,
+                    &mut matched,
+                    limits.max_flows,
+                ) {
+                    eprintln!("oxishark: ICMP response statistics limit exceeded");
+                    return ExitCode::from(2);
+                }
                 if let Some(clock) = times.as_ref().filter(|_| filter_times) {
                     clock.add_fields(&mut dissected);
                 }
@@ -887,7 +910,7 @@ fn stream(
         &mut out,
         resolved.as_ref().unwrap_or(o),
         printed,
-        &tables,
+        &mut tables,
         (compat, mentions_frame),
         reader.report(),
     )
@@ -897,7 +920,7 @@ fn finish(
     out: &mut impl Write,
     o: &Options,
     printed: bool,
-    tables: &[StatTable],
+    tables: &mut [StatTable],
     (compat, mentions_frame): (oxishark_core::Compat, bool),
     reader_report: Option<String>,
 ) -> ExitCode {
@@ -913,8 +936,9 @@ fn finish(
         }
     }
     // Statistics are printed when the capture is done, last registered first (as tshark does).
-    for (stat, _) in tables.iter().rev() {
+    for (stat, _) in tables.iter_mut().rev() {
         let text = match stat {
+            Stat::Icmp(s) => s.render(),
             Stat::HostList => o.hosts.report(o.input.as_deref().unwrap_or("-")),
             Stat::Types(t) => t.render(compat),
             Stat::Lengths(t) => t.render(),

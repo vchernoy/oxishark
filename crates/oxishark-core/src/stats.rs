@@ -14,6 +14,8 @@
 //! never kept.
 
 mod data;
+pub(crate) mod icmp;
+pub use icmp::IcmpSrt;
 pub(crate) mod fragments;
 use crate::capture::Frame;
 use crate::dissect::{Compat, Fields, TapIp};

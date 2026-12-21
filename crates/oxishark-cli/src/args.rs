@@ -168,6 +168,8 @@ fn unsupported(message: impl Into<String>) -> CliError {
 /// One `-z` statistic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StatArg {
+    /// Unfiltered ICMP echo statistics.
+    Icmp,
     /// `plen,tree`.
     Lengths(String),
     /// `ptype,tree`.
@@ -447,6 +449,10 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
                     return Ok(());
                 }
             }
+            if arg == "icmp,srt" {
+                opts.stats.push(StatArg::Icmp);
+                return Ok(());
+            }
             if arg == "io,phs" || arg.starts_with("io,phs,") {
                 let filter = arg.strip_prefix("io,phs,").map(str::to_string);
                 opts.stats.push(StatArg::Phs(filter));
@@ -473,7 +479,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
             }
             let Some(spec) = oxishark_core::stats::Spec::parse(arg) else {
                 return Err(unsupported(format!(
-                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, io,phs, plen,tree, ptype,tree, ip_hosts,tree, hosts and follow,udp are supported yet"
+                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, io,phs, icmp,srt, plen,tree, ptype,tree, ip_hosts,tree, hosts and follow,udp are supported yet"
                 )));
             };
             opts.stats.push(StatArg::Table(spec));

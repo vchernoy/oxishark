@@ -2168,3 +2168,20 @@ zero and no accompanying filtered `raw` object. The IP header starts at
 offset zero too. With 228 (IPv4) or 229 (IPv6), 4.0.17, 4.2.2, 4.2.6
 and 4.4.19 omit `raw_raw` entirely. On 4.6.10 these two types use the same
 shape as 101. The shape follows the packet interface in a mixed capture.
+
+### ICMP echo response statistics
+
+In 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-nqr - -z icmp,srt`
+counts each IPv4 echo request with a captured eight-byte header. Repeating a
+request keeps only the latest timestamp for the first matching reply.
+Changing either address, the identifier, the sequence or the checksum alone
+prevents a match. Reversing the address pair is optional. Changing only the
+code byte without updating the checksum still yields a match. The expected
+reply checksum is the request checksum adjusted for removing the type byte
+(RFC 792, Internet checksum).
+
+Minimum and maximum frame numbers refer to replies, with the first winning
+ties. The maximum starts at zero even with a negative round trip. Durations
+of 1 and 3 ms yield a median of 2.000 and a sample deviation of 1.414.
+Without requests the last frame column has no trailing spaces. Reproduce
+with `python3 tools/oracle/icmp_srt.py`.

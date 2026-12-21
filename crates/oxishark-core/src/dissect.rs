@@ -456,6 +456,7 @@ pub(crate) struct Taps {
     pub(crate) ip: Vec<TapIp>,
     /// Source, destination, ports of every UDP header that reached its tap.
     pub(crate) udp: Vec<TapUdp>,
+    pub(crate) echo: Option<crate::stats::icmp::Echo>,
     pub(crate) fragment: Option<crate::stats::fragments::Fragment>,
     pub(crate) pending_extension: Option<usize>,
     /// Source and destination of every Ethernet header whose 14 bytes were captured.
@@ -831,6 +832,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     next.0.clear();
     next.5.ip.clear();
     next.5.udp.clear();
+    next.5.echo = None;
     next.5.fragment = None;
     next.5.pending_extension = None;
     next.5.eth.clear();
@@ -2199,6 +2201,19 @@ fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: boo
     }
     if let Some(v) = byte(d, 1) {
         f.set(cn, v);
+    }
+    if !v6 && !quoted && !f.5.disabled && matches!(kind, Some(0 | 8)) {
+        if let (Some(pair), Some(sum), Some(id), Some(seq)) =
+            (f.3, be16(d, 2), be16(d, 4), be16(d, 6))
+        {
+            f.5.echo = Some(crate::stats::icmp::Echo::new(
+                pair,
+                kind == Some(8),
+                sum,
+                id,
+                seq,
+            ));
+        }
     }
     if v6 && !quoted && matches!(kind, Some(135 | 136)) && !f.thrown() {
         neighbor_options(d, reported.unwrap_or(d.len()), f);
