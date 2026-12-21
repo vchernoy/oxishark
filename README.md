@@ -253,7 +253,8 @@ interface headers together must fit in 16 MiB. The output keeps the
 input byte order, all initial interfaces and the selected packet blocks,
 including original comments, padding and options. Even an empty selection
 can disclose interface names and section metadata. The section length
-is set to unknown. Adding `--capture-comment` in this mode is unsupported.
+is set to unknown. Repeat `--capture-comment` to append section comments.
+The header limit includes the new comments.
 A later unsupported block stops the copy. Discard partial output.
 
 For pcapng to classic pcap, choose `-F pcap` or `-F nsecpcap`. The initial

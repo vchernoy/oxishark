@@ -128,6 +128,45 @@ def from_pcapng(env):
                     raise SystemExit(f"expected refusal before writing for {tool}")
 
 
+def copy_comments(env):
+    for order in ("<", ">"):
+        source = pcapng(order, named=True, sequence=[6])
+        old = struct.pack(order + "HH4sHH4s", 1, 3, b"old", 2, 4, b"host")
+        new = struct.pack(order + "HH4sHH4sI", 1, 3, b"one", 1, 2, "é".encode(), 0)
+
+        def section(options, endian=order, source=source):
+            length = struct.pack(endian + "I", 28 + len(options))
+            return source[:4] + length + source[8:24] + options + length
+
+        args = ["-n", "-r-", "-w-", "--capture-comment", "one", "--capture-comment", "é"]
+        for existing in (b"", old + bytes(4)):
+            data = section(existing) + source[28:]
+            for extra, suffix in [([], source[28:]), (["-Y", "frame.number == 0"], source[28:108])]:
+                expected = subprocess.check_output(["tshark", *args, *extra], input=data)
+                actual = subprocess.check_output([CLI, *args, *extra], input=data, env=env)
+                if actual != section(existing[:-4] + new) + suffix:
+                    raise SystemExit("section update changed existing data")
+                # Read back through tshark to compare comment options in native byte order.
+                reread = subprocess.check_output(["tshark", "-n", "-r-", "-w-"], input=actual)
+                if comments(reread) != comments(expected):
+                    raise SystemExit("copied section comments differ from tshark")
+
+        for malformed in (
+            bytes(8),
+            struct.pack(order + "HH", 1, 8),
+            struct.pack(order + "HH", 0, 2),
+        ):
+            result = subprocess.run(
+                [CLI, *args],
+                input=section(malformed) + source[28:],
+                capture_output=True,
+                env=env,
+                check=False,
+            )
+            if not result.returncode or result.stdout:
+                raise SystemExit("modified a damaged section")
+
+
 def copy_pcapng(env):
     for order in ("<", ">"):
         options = struct.pack(order + "HH3sxI", 1, 3, b"abc", 0)
@@ -195,6 +234,7 @@ def check():
     data = source.read_bytes()
     env = tshark_table.our_env()
     snoop_round_trip(env)
+    copy_comments(env)
     copy_pcapng(env)
     from_pcapng(env)
     pcapng_links(env)

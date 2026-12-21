@@ -178,13 +178,14 @@ impl CaptureWriter {
 
 // Section comments are UTF-8 options, padded individually to a four-byte boundary.
 // Only the unpadded byte count is stored in each option header.
-fn section(out: &mut impl Write, comments: &[String]) -> io::Result<()> {
+pub(crate) fn comment_options(comments: &[String], le: bool) -> io::Result<Vec<u8>> {
+    let encode = |n: u16| if le { n.to_le_bytes() } else { n.to_be_bytes() };
     let mut options = Vec::new();
     for comment in comments.iter().filter(|c| !c.is_empty()) {
         let size =
             u16::try_from(comment.len()).map_err(|_| io::Error::other("comment too long"))?;
-        options.extend(1_u16.to_le_bytes());
-        options.extend(size.to_le_bytes());
+        options.extend(encode(1));
+        options.extend(encode(size));
         options.extend_from_slice(comment.as_bytes());
         while options.len() % 4 != 0 {
             options.push(0);
@@ -193,6 +194,11 @@ fn section(out: &mut impl Write, comments: &[String]) -> io::Result<()> {
     if !options.is_empty() {
         options.extend(0_u32.to_le_bytes());
     }
+    Ok(options)
+}
+
+fn section(out: &mut impl Write, comments: &[String]) -> io::Result<()> {
+    let options = comment_options(comments, true)?;
     let len = u32::try_from(options.len())
         .ok()
         .and_then(|n| n.checked_add(28))

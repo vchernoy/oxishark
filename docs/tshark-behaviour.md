@@ -1089,6 +1089,13 @@ code 1 records in the section header. Each length counts UTF-8 bytes
 before padding to four bytes. An empty comment adds no option. A comment
 without `-w` or with classic pcap output returns exit code 1.
 
+For pcapng input on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
+`-r - --capture-comment one --capture-comment é -w -` keeps an existing
+section comment before both additions. TShark on x86-64 writes a
+little-endian output section even for big-endian input. OxiShark keeps
+the input byte order so that interfaces and packet blocks can be copied
+verbatim. Compare decoded section comments in `tools/oracle/save.py`.
+
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still

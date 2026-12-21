@@ -464,12 +464,10 @@ fn prepare_output(o: &Options, reader: &mut Reader) -> std::io::Result<Option<sa
     if let (Some(path), None, None | Some("pcapng")) =
         (&o.destination, header, o.capture_format.as_deref())
     {
-        if !o.comments.is_empty() {
-            return Err(std::io::Error::other(
-                "cannot add capture comments when copying pcapng",
-            ));
-        }
-        return save::copy(path, &reader.inner.prepare_pcapng_copy()?).map(Some);
+        let prefix = reader
+            .inner
+            .prepare_pcapng_copy_with_comments(&o.comments)?;
+        return save::copy(path, &prefix).map(Some);
     }
     save::open(o, header)
 }
