@@ -104,6 +104,11 @@ def main(subdir, minimum):
         jobs.extend((f, ["-z", "ptype,tree"]) for f in files)
         jobs.extend((f, ["-z", "ip_hosts,tree"]) for f in files)
 
+        jobs.extend(
+            (f, ["-z", "plen,tree,frame.number > 1", "-z", "ip_hosts,tree,frame.number > 1"])
+            for f in files
+        )
+
     def work(ix_job):
         ix, (path, args) = ix_job
         data = Path(path).read_bytes()

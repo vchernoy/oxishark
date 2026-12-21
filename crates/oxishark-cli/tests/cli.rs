@@ -28,6 +28,42 @@ fn sample_pcap() -> Vec<u8> {
     p
 }
 
+#[test]
+fn tree_filters_keep_the_capture_origin_and_separate_the_tables() {
+    let (code, out, err) = run(
+        &[
+            "-n",
+            "-q",
+            "-r",
+            "-",
+            "-z",
+            "plen,tree,frame.number == 2",
+            "-z",
+            "ip_hosts,tree,frame.number == 1",
+        ],
+        &sample_pcap(),
+    );
+    assert_eq!(code, Some(0), "{err}");
+    let lengths = out
+        .lines()
+        .find(|l| l.starts_with("Packet Lengths "))
+        .unwrap();
+    assert_eq!(
+        lengths.split_whitespace().collect::<Vec<_>>(),
+        [
+            "Packet", "Lengths", "1", "42.00", "42", "42", "100%", "0.0100", "1.000"
+        ]
+    );
+    let host = out.lines().find(|l| l.contains("10.0.0.1")).unwrap();
+    assert!(host.trim_end().ends_with("0.000"));
+    for bad in ["ptype,tree,udp", "plen,tree,frame.number =="] {
+        assert_ne!(
+            run(&["-q", "-r", "-", "-z", bad], &sample_pcap()).0,
+            Some(0)
+        );
+    }
+}
+
 /// Runs oxishark imitating tshark 4.2.2 (what most of these tests describe).
 fn run(args: &[&str], stdin: &[u8]) -> (Option<i32>, String, String) {
     run_as("4.2", args, stdin)
@@ -383,11 +419,12 @@ fn shell_completion() {
     let (_, output, _) = run(&["--list-output-fields", "tcp."], &[]);
     assert!(output.lines().any(|name| name == "tcp.srcport"));
     assert!(output.lines().any(|name| name == "tcp.port"));
-    assert!(
-        output
-            .lines()
-            .all(|name| name.starts_with("tcp.") && oxishark_core::table::is_supported_field(name))
-    );
+    assert!(output.lines().all(|name| {
+        name.starts_with("tcp.")
+            && (oxishark_core::table::is_supported_field(name)
+                || oxishark_filter::registry::lookup(name)
+                    .is_some_and(oxishark_filter::registry::FieldDef::is_header_flag))
+    }));
 }
 
 // Cargo runs these probes in CI as well. Local machines need only their own shells.
@@ -653,4 +690,44 @@ fn endpoint_pairs_and_occurrences() {
     let mut last = args.to_vec();
     last.push("-Eoccurrence=l");
     assert_eq!(run(&last, bytes).1, "aa:bb:cc:00:00:01\t10.0.0.1\t53\n");
+}
+
+#[test]
+fn offline_hosts_only_change_selected_host_fields() {
+    let pcap = sample_pcap();
+    let base = [
+        "-r",
+        "-",
+        "-c1",
+        "-Tfields",
+        "-eip.host",
+        "-eip.src_host",
+        "-eip.src",
+    ];
+    let hosts = [
+        "-H",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hosts.txt"),
+    ];
+    let args = [base.as_slice(), &hosts, &["-N", "n"]].concat();
+    let numeric = "10.0.0.1,10.0.0.2\t10.0.0.1\t10.0.0.1\n";
+    for version in ["4.0", "4.4", "4.6"] {
+        let (code, out, err) = run_as(version, &args, &pcap);
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(out, "source.test,10.0.0.2\tsource.test\t10.0.0.1\n");
+    }
+    assert_eq!(run_as("4.2", &args, &pcap).1, numeric);
+    assert_eq!(
+        run_as("4.6", &[args.as_slice(), &["-n"]].concat(), &pcap).1,
+        numeric
+    );
+    assert_eq!(
+        run_as("4.6", &[base.as_slice(), &hosts].concat(), &pcap).1,
+        numeric
+    );
+    for bad in [["-N", "N"], ["-N", "n"], ["-H", "tests/missing-hosts"]] {
+        assert_ne!(
+            run_as("4.6", &[base.as_slice(), &bad].concat(), &pcap).0,
+            Some(0)
+        );
+    }
 }

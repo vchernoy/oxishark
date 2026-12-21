@@ -11,7 +11,7 @@
 
 use crate::summary::{FrameInfo, Need, Summary, resolve};
 use crate::{push_json_row, push_json_str, row_cells};
-use oxishark_core::dissect::{Compat, Fields, dissect_as};
+use oxishark_core::dissect::{Compat, FieldPlan, Fields, dissect_as};
 use oxishark_core::table::COLUMNS;
 use oxishark_core::{Annotation, ChunkParser, Flows, Frame, Limits, Poll, Prefs};
 use oxishark_filter::{ErrorKind, Filter};
@@ -171,7 +171,13 @@ impl Store {
     /// The fields of frame `i` (whose bytes are in `fr`): dissected, plus what its conversation
     /// adds.
     fn fields(&self, i: usize, fr: &Frame<'_>) -> Fields {
-        let mut f = dissect_as(fr, Compat::default());
+        self.fields_with(FieldPlan::default(), i, fr)
+    }
+
+    /// Like [`Store::fields`], keeping only what `plan` asks for (lazy dissection, issue #35).
+    fn fields_with(&self, plan: FieldPlan, i: usize, fr: &Frame<'_>) -> Fields {
+        let mut f = Fields::default();
+        plan.extract(fr, Compat::default(), &mut f, false);
         if let Some(a) = self
             .metas
             .get(i)
@@ -246,6 +252,8 @@ pub struct Session {
     needed: Vec<Need>,
     /// The names among them that a summary covers.
     known: Vec<&'static str>,
+    /// Keeps what the current filter reads of a dissected frame (issue #35).
+    probe: FieldPlan,
     /// Answer from the summaries where they can (default), or dissect every frame.
     use_summary: bool,
     /// A scan in progress in spooled mode: see [`Session::scan_begin`].
@@ -281,6 +289,7 @@ impl Session {
             restore_pos: 0,
             needed: Vec::new(),
             known: Vec::new(),
+            probe: FieldPlan::default(),
             use_summary: true,
             stage: Stage::default(),
             stats: None,
@@ -448,11 +457,17 @@ impl Session {
             self.filter = None;
             self.needed.clear();
             self.known.clear();
+            self.probe = FieldPlan::default();
             return "{\"ok\":true}".to_owned();
         }
         match Filter::parse(text) {
             Ok(f) => {
                 (self.needed, self.known) = resolve(&f.field_names());
+                let needs = f.needs();
+                self.probe = FieldPlan::with_protocols(
+                    needs.fields.iter().copied(),
+                    needs.protocols.iter().copied(),
+                );
                 self.filter = Some(f);
                 "{\"ok\":true}".to_owned()
             }
@@ -493,7 +508,7 @@ impl Session {
     fn full_pass(&self, i: usize, fr: &Frame<'_>) -> bool {
         self.filter
             .as_ref()
-            .is_none_or(|f| f.matches(fr.number, &self.store.fields(i, fr)))
+            .is_none_or(|f| f.matches(fr.number, &self.store.fields_with(self.probe, i, fr)))
     }
 
     /// What the summary of frame `i` says about the filter: `Some(answer)` (the reference
@@ -1473,6 +1488,10 @@ mod tests {
                 // The scan as the page runs it (summaries first, then the optimized evaluator, checked against the reference).
                 if k % 25 == 0 && n == s.store.len() {
                     assert_eq!(s.scan_range(0, usize::MAX), want, "{name}: filter {e}");
+                    // And every frame dissected lazily, keeping only what the filter reads.
+                    s.use_summary = false;
+                    assert_eq!(s.scan_range(0, usize::MAX), want, "{name}: lazy {e}");
+                    s.use_summary = true;
                 }
             }
         }

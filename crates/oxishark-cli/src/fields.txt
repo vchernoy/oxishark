@@ -14,9 +14,12 @@
 *|F|Answer RRs|dns.count.answers|FT_UINT16|dns|BASE_DEC|0x0|Number of answers in packet
 *|P|Ethernet|eth
 *|F|Destination|eth.dst|FT_ETHER|eth||0x0|Destination Hardware Address
+*|F|Destination (resolved)|eth.dst_resolved|FT_STRING|eth||0x0|Destination Hardware Address (resolved)
 *|F|Source|eth.src|FT_ETHER|eth||0x0|Source Hardware Address
+*|F|Source (resolved)|eth.src_resolved|FT_STRING|eth||0x0|Source Hardware Address (resolved)
 *|F|Type|eth.type|FT_UINT16|eth|BASE_HEX|0x0|
 *|F|Address|eth.addr|FT_ETHER|eth||0x0|Source or Destination Hardware Address
+*|F|Address (resolved)|eth.addr_resolved|FT_STRING|eth||0x0|Source or Destination Hardware Address (resolved)
 *|P|Frame|frame
 4.0|F|Epoch Time|frame.time_epoch|FT_RELATIVE_TIME|frame||0x0|Epoch time when this frame was captured
 4.2,4.4,4.6|F|Epoch Arrival Time|frame.time_epoch|FT_ABSOLUTE_TIME|frame||0x0|Absolute time when this frame was captured, in Epoch time (also known as Unix time)
@@ -53,10 +56,16 @@
 *|F|Total Length|ip.len|FT_UINT16|ip|BASE_DEC|0x0|
 *|F|Identification|ip.id|FT_UINT16|ip|BASE_HEX_DEC|0x0|
 *|F|Destination Address|ip.dst|FT_IPv4|ip||0x0|
+*|F|Destination Host|ip.dst_host|FT_STRING|ip||0x0|
 *|F|Source Address|ip.src|FT_IPv4|ip||0x0|
+*|F|Source Host|ip.src_host|FT_STRING|ip||0x0|
 *|F|Source or Destination Address|ip.addr|FT_IPv4|ip||0x0|
+*|F|Source or Destination Host|ip.host|FT_STRING|ip||0x0|
 4.0,4.2|F|Flags|ip.flags|FT_UINT8|ip|BASE_HEX|0xe0|Flags (3 bits)
 4.4,4.6|F|Flags|ip.flags|FT_UINT8|ip|BASE_HEX|0xe0|
+*|F|Reserved bit|ip.flags.rb|FT_BOOLEAN|ip|8|0x80|
+*|F|Don't fragment|ip.flags.df|FT_BOOLEAN|ip|8|0x40|
+*|F|More fragments|ip.flags.mf|FT_BOOLEAN|ip|8|0x20|
 4.0,4.2|F|Fragment Offset|ip.frag_offset|FT_UINT16|ip|BASE_DEC|0x1fff|Fragment offset (13 bits)
 4.4,4.6|F|Fragment Offset|ip.frag_offset|FT_UINT16|ip|BASE_DEC|0x1fff|
 *|F|Time to Live|ip.ttl|FT_UINT8|ip|BASE_DEC|0x0|
@@ -68,8 +77,11 @@
 *|F|Next Header|ipv6.nxt|FT_UINT8|ipv6|BASE_DEC|0x0|
 *|F|Hop Limit|ipv6.hlim|FT_UINT8|ipv6|BASE_DEC|0x0|
 *|F|Source Address|ipv6.src|FT_IPv6|ipv6||0x0|Source IPv6 Address
+*|F|Source Host|ipv6.src_host|FT_STRING|ipv6||0x0|Source IPv6 Host
 *|F|Destination Address|ipv6.dst|FT_IPv6|ipv6||0x0|Destination IPv6 Address
+*|F|Destination Host|ipv6.dst_host|FT_STRING|ipv6||0x0|Destination IPv6 Host
 *|F|Source or Destination Address|ipv6.addr|FT_IPv6|ipv6||0x0|
+*|F|Source or Destination Host|ipv6.host|FT_STRING|ipv6||0x0|
 *|P|Null/Loopback|null
 *|F|Type|null.type|FT_UINT16|null|BASE_HEX|0x0|
 *|F|Family|null.family|FT_UINT32|null|BASE_DEC|0x0|
@@ -103,6 +115,14 @@
 *|F|Header Length|tcp.hdr_len|FT_UINT8|tcp|BASE_DEC|0x0|Data offset in 32-bit words
 4.0,4.2|F|Flags|tcp.flags|FT_UINT16|tcp|BASE_HEX|0xfff|Flags (12 bits)
 4.4,4.6|F|Flags|tcp.flags|FT_UINT16|tcp|BASE_HEX|0xfff|
+*|F|Congestion Window Reduced|tcp.flags.cwr|FT_BOOLEAN|tcp|12|0x80|
+*|F|ECN-Echo|tcp.flags.ece|FT_BOOLEAN|tcp|12|0x40|
+*|F|Urgent|tcp.flags.urg|FT_BOOLEAN|tcp|12|0x20|
+*|F|Acknowledgment|tcp.flags.ack|FT_BOOLEAN|tcp|12|0x10|
+*|F|Push|tcp.flags.push|FT_BOOLEAN|tcp|12|0x8|
+*|F|Reset|tcp.flags.reset|FT_BOOLEAN|tcp|12|0x4|
+*|F|Syn|tcp.flags.syn|FT_BOOLEAN|tcp|12|0x2|
+*|F|Fin|tcp.flags.fin|FT_BOOLEAN|tcp|12|0x1|
 *|F|Window|tcp.window_size_value|FT_UINT16|tcp|BASE_DEC|0x0|The window size value from the TCP header
 *|F|Checksum|tcp.checksum|FT_UINT16|tcp|BASE_HEX|0x0|Details at: https://www.wireshark.org/docs/wsug_html_chunked/ChAdvChecksums.html
 *|F|TCP Analysis Flags|tcp.analysis.flags|FT_NONE|tcp||0x0|This frame has some of the TCP analysis flags set

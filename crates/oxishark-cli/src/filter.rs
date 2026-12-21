@@ -6,7 +6,8 @@
 //! where that switch lives. The two give the same answer on every frame (differential tests).
 
 use crate::args::Options;
-use oxishark_core::{Fields, Frame};
+use oxishark_core::dissect::FieldPlan;
+use oxishark_core::{Compat, Fields, Flows, Frame};
 use oxishark_filter::{ErrorKind, Filter};
 use std::process::ExitCode;
 
@@ -27,6 +28,88 @@ pub(crate) fn compile(o: &Options) -> Result<Option<Filter>, ExitCode> {
                 Err(ExitCode::from(4))
             }
         }
+    }
+}
+
+/// How `-Y` frames are dissected when only the fields the filter reads are needed to decide
+/// (issue #35, lazy dissection): a first dissection that keeps just those, and a second, of the
+/// frames that pass, with what the output needs.
+pub(crate) struct Lazy<'f> {
+    filter: &'f Filter,
+    /// Keeps the fields and protocols the filter reads.
+    probe: FieldPlan,
+    /// What the output needs of a frame that passes.
+    plan: FieldPlan,
+    /// Whether the filter or the output can depend on the conversation table.
+    flows: bool,
+    /// Whether anything is printed or saved (else no frame needs a verdict).
+    printed: bool,
+    /// Whether the output needs the fields of a passing frame.
+    redo: bool,
+}
+
+impl<'f> Lazy<'f> {
+    /// Frames are dissected in full, with the reference tree walk, under `--reference` and when
+    /// statistics taps are on (they watch every frame's complete dissection).
+    pub(crate) fn applies(o: &Options, taps: bool) -> bool {
+        !o.reference && !taps
+    }
+
+    /// `plan` is what the output keeps of a passing frame; `output_flows` is whether the output
+    /// depends on the conversation table; `printed` whether any frame is output at all and
+    /// `redo` whether the output reads fields.
+    pub(crate) fn new(
+        filter: &'f Filter,
+        plan: FieldPlan,
+        output_flows: bool,
+        printed: bool,
+        redo: bool,
+    ) -> Self {
+        let needs = filter.needs();
+        Self {
+            filter,
+            probe: FieldPlan::with_protocols(
+                needs.fields.iter().copied(),
+                needs.protocols.iter().copied(),
+            ),
+            plan,
+            flows: needs.flows || output_flows,
+            printed,
+            redo,
+        }
+    }
+
+    /// Dissects `fr` into `dissected` for the output if it passes the filter, and returns whether
+    /// it did. A frame that does not pass is only dissected as far as the filter needs.
+    pub(crate) fn dissect(
+        &self,
+        fr: &Frame<'_>,
+        o: &Options,
+        compat: Compat,
+        dissected: &mut Fields,
+        flows: &mut Flows,
+    ) -> bool {
+        self.probe
+            .extract_with_dns_ports(fr, compat, dissected, false, o.dns_ports.clone());
+        let note = if self.flows {
+            flows.annotate(fr, dissected)
+        } else {
+            None
+        };
+        if let Some(note) = &note {
+            note.apply(dissected);
+        }
+        if !self.printed || !self.filter.matches(fr.number, dissected) {
+            return false;
+        }
+        if self.redo {
+            self.plan
+                .extract_with_dns_ports(fr, compat, dissected, false, o.dns_ports.clone());
+            if let Some(note) = &note {
+                note.apply(dissected);
+            }
+        }
+        true
     }
 }
 
@@ -64,7 +147,7 @@ pub(crate) fn compile_stat(spec: &oxishark_core::stats::Spec) -> Result<Option<F
     }
 }
 
-/// Like [`compile_stat`] for the text of one `io,stat` column; an empty text accepts every frame.
+/// Like [`compile_stat`] for a tree or one `io,stat` column; an empty text accepts every frame.
 pub(crate) fn compile_stat_text(src: &str) -> Result<Option<Filter>, ExitCode> {
     if src.is_empty() {
         return Ok(None);
@@ -72,7 +155,9 @@ pub(crate) fn compile_stat_text(src: &str) -> Result<Option<Filter>, ExitCode> {
     match Filter::parse(src) {
         Ok(f) => Ok(Some(f)),
         Err(e) => {
-            eprintln!("oxishark: Couldn't register io,stat tap: Filter \"{src}\" is invalid - {e}");
+            eprintln!(
+                "oxishark: Couldn't register statistics tap: Filter \"{src}\" is invalid - {e}"
+            );
             Err(ExitCode::from(1))
         }
     }

@@ -143,6 +143,11 @@ With `oxishark` on your PATH, add the matching line to your shell startup file.
 | Zsh | `~/.zshrc`, after `autoload -Uz compinit && compinit` | `source <(oxishark --completions zsh)` |
 | Fish | `~/.config/fish/config.fish` | `oxishark --completions fish | source` |
 
+The IPv4 and TCP header flags also work with `-e`, for example
+`-e ip.flags.df -e tcp.flags.syn -e tcp.flags.ack`. Missing flags
+produce blank cells. The 4.0 profile prints 0 or 1 and newer profiles
+print False or True.
+
 Press Tab after `-r`, `summary` or `table` for files, after `-T` for formats
 or after `-z` for statistics such as `plen,tree` and `io,stat,1`. Inside a quoted
 `-Y` filter, completion uses the browser vocabulary (`--list-fields [prefix]`).
@@ -150,6 +155,18 @@ For `-e`, it uses output columns (`--list-output-fields [prefix]`). Both lists i
 `eth.addr`, `ip.addr`, `ipv6.addr`, `tcp.port` and `udp.port`. These select
 both endpoints in dissection order. Use `tcp.srcport` or `tcp.dstport` to
 select just one side. The fixed `table` schema is unchanged.
+
+Name resolution is off by default. As with TShark `-n`, the output fields
+`ip.src_host`, `ip.dst_host`, `ip.host` and their IPv6 equivalents display
+numeric IP addresses. The fields `eth.src_resolved`, `eth.dst_resolved` and
+`eth.addr_resolved` display numeric MAC addresses. OxiShark never consults
+DNS, system hosts files or vendor databases.
+
+For offline IP names, use `oxishark -r file.pcap -N n -H hosts.txt -T fields -e ip.host`.
+Only explicitly named UTF-8 files are read. A line like `192.0.2.1 router.test`
+maps an address to the first name. Unlisted addresses remain numeric.
+The 4.2 profile keeps all addresses numeric. Supported for selected fields
+in fields, JSON and EK output without statistics. Filters still use addresses.
 
 ## Comparison results against tshark
 
@@ -195,22 +212,27 @@ for IPv4 counts, rates and bursts by transport type. The unfiltered report
 recognizes TCP, UDP and NONE. Use the same fragment setting in TShark.
 Other port types such as SCTP are outside this subset.
 Use `-n -q -z ip_hosts,tree` for the IPv4 address distribution. The
-unfiltered tree counts both endpoints, even on loopback, and keeps
+tree counts both endpoints, even on loopback, and keeps
 one row with up to twenty burst buckets per distinct IPv4 address.
 
+Use `-z plen,tree` for packet length counts, averages, rates and 100 ms
+bursts in the default size ranges. Append a display filter to the length
+or address tree, for example `-z 'plen,tree,udp' -z 'ip_hosts,tree,frame.number > 1'`.
+Each filter applies only to its own table.
+
 ### Known gaps
-- Use `oxishark -n -q -r file.pcap -z plen,tree` for packet length counts,
-  averages, rates and 100 ms bursts in the default size ranges. Only the
-  unfiltered table with default settings is supported.
 - HTTP: TCP reassembly covers the common cases (see `docs/tshark-behaviour.md`; `tcp.reassembled_in` is not produced, pipelined messages, loss and reordering differ in rare cases, [#86](../../issues/86), [#87](../../issues/87)); tshark "remembers" port guessing
   per stream, we do not; header line continuation (`\t` at the start of a line), an empty `Host:`, and a body with
   `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of
   `gen_random` this affects a handful of cells.
 - Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, and `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above) so far (`io,phs`, `expert`, `follow` and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
-- Unfiltered `-z conv,udp` and `-z endpoints,udp` (alone or with unfiltered IPv4
+- `-z conv,udp` and `-z endpoints,udp` (alone or with unfiltered IPv4
   tables) count a fragmented datagram on the frame that completes it. Use
   `-o ip.defragment:FALSE` to retain the first-fragment view. Explicit TRUE
-  is limited to those statistics. Other output, filters and mixed modes still
+  is limited to those statistics, including UDP tables filtered on frame,
+  IPv4 or UDP headers (`-z 'conv,udp,udp.port == 6000'`). The supported
+  subset uses symbolic comparisons and Boolean operators. Application
+  filters, other output and mixed modes still
   see individual fragments. The tracker keeps no payload and stops with a
   diagnostic at more than 4096 pending datagrams. Overlapping conflicting
   content and reuse of an ID before completion are outside this model.
@@ -223,7 +245,7 @@ one row with up to twenty burst buckets per distinct IPv4 address.
 ## Capture overview
 
 `oxishark summary corpus/loopback/http_keepalive.pcap` emits a single JSON
-object with capture totals, TCP streams and analysis flags linked to frame
+object with capture totals, UDP conversations, TCP streams and analysis flags linked to frame
 numbers. See the [v1 contract and limits](docs/summary.md).
 
 ## Streaming JSON and Elasticsearch bulk output
