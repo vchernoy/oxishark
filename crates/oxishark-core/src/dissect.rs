@@ -701,9 +701,7 @@ fn fill(frame: &Frame<'_>, f: &mut Fields) {
 /// `rem` = bytes remaining according to the *reported* frame length (may exceed `d.len()`
 /// when the capture was truncated, may be less than `d.len()` never).
 fn ethernet(d: &[u8], rem: usize, f: &mut Fields) {
-    if !f.layer("eth", (d.len(), rem), 14, 14) {
-        return;
-    }
+    let _ = f.layer("eth", (d.len(), rem), 14, 14);
     if let Some(kind) = ethernet_header(d, f) {
         eth_payload(d, rem, kind, 14, f);
     }
@@ -858,9 +856,7 @@ fn wlan(data: &[u8], rem: usize, padded: bool, f: &mut Fields) {
 }
 
 fn loopback(data: &[u8], rem: usize, network_order: bool, f: &mut Fields) {
-    if !f.layer("null", (data.len(), rem), 4, 4) {
-        return;
-    }
+    let _ = f.layer("null", (data.len(), rem), 4, 4);
     let Some(mut family) = be32(data, 0) else {
         return;
     };
@@ -892,9 +888,7 @@ fn loopback(data: &[u8], rem: usize, network_order: bool, f: &mut Fields) {
 // RFC 1661 sections 6.5 and 6.6: the address/control pair can be absent,
 // and an odd first protocol octet is the complete compressed protocol.
 fn ppp(data: &[u8], rem: usize, f: &mut Fields) {
-    if !f.layer("ppp", (data.len(), rem), 1, 1) {
-        return;
-    }
+    let _ = f.layer("ppp", (data.len(), rem), 1, 1);
     let mut offset = 0;
     if data.first() == Some(&0xff) {
         f.set("ppp.address", "0xff");
@@ -990,14 +984,12 @@ fn cooked_protocol(kind: u16, f: &mut Fields) {
 fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields) {
     while matches!(t, 0x8100 | 0x88a8 | 0x9100) {
         let name = if t == 0x88a8 { "ieee8021ad" } else { "vlan" };
-        if !f.layer(
+        let _ = f.layer(
             name,
             (d.len().saturating_sub(off), rem.saturating_sub(off)),
             2,
             4,
-        ) {
-            return;
-        }
+        );
         let Some(inner) = be16(d, off + 2) else {
             return;
         };
@@ -1019,10 +1011,8 @@ fn arp(d: &[u8], rem: usize, f: &mut Fields) {
         (Some(h), Some(p)) => 8 + 2 * (usize::from(h) + usize::from(p)),
         _ => 8,
     };
-    if !f.layer("arp", (d.len(), rem), 2, need) {
-        f.9.arp |= (2..8).contains(&d.len());
-        return;
-    }
+    // A cut packet still shows what is there; the exception is already in the chain.
+    let _ = f.layer("arp", (d.len(), rem), 2, need);
     // The hardware type suffices for -Y arp. Our first column is the opcode.
     f.9.arp |= (2..8).contains(&d.len());
     if let Some(v) = be16(d, 6) {
