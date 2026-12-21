@@ -72,10 +72,12 @@ Only original frame bytes are available, including unredacted payloads.
 `oxishark -r corpus/synthetic/dns_basic.pcap -T jsonraw -j frame` includes
 the original bytes and protocol offsets. This initial subset requires
 complete Ethernet frames in classic pcap, optionally with one service
-tag (0x88a8) and/or one VLAN tag (0x8100 or 0x9100), with no padding, IP
+tag (0x88a8) and/or stacked VLAN tags (0x8100 or 0x9100), with no padding, IP
 options, extension headers or fragments. It handles Ethernet/IPv4 ARP,
 UDP DNS, ICMP echo and header-only TCP. Other layouts may fail with
 exit code 2. Discard partial output on error. Full raw trees are pending.
+Repeated VLAN tags produce duplicate keys by default. Use `--no-duplicate-keys`
+to preserve all tags as arrays in parsers that keep only the last key.
 A layer filter does not redact the payload.
 
 ### Inspect the reference profile
@@ -263,7 +265,7 @@ Use `--index-offset +09:00` to match `TZ=Asia/Tokyo tshark`, or for example
 `--index-offset -03:30` west of UTC. The fixed offset applies to the index
 date only. It does not follow daylight saving changes or alter timestamps.
 Set `OXISHARK_COMPAT` for the target release. The 4.2 and 4.4 profiles include
-`_type`. Full protocol trees and `-T jsonraw` remain open in [#77](https://github.com/vchernoy/oxishark/issues/77).
+`_type`. Full protocol trees and additional `-T jsonraw` layouts remain open in [#77](https://github.com/vchernoy/oxishark/issues/77).
 
 ## Benchmarks
 
