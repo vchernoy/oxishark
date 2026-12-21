@@ -980,6 +980,22 @@ impl RecordInfo<'_> {
         "frame.packet_flags_symbol_error",
     ];
 
+    /// Declared Ethernet FCS in octets, if the packet has a flags option.
+    pub(crate) fn packet_fcs(&self) -> usize {
+        let r = Rd {
+            le: self.comments.le,
+        };
+        self.comments
+            .entries()
+            .find_map(|(code, value)| {
+                if code == 2 && value.len() == 4 {
+                    return r.u32(value, 0).map(|word| ((word >> 5) & 15) as usize);
+                }
+                None
+            })
+            .unwrap_or(0)
+    }
+
     /// Read only the first option of each kind. Unknown options do not
     /// hide later fields, even when raw JSON cannot describe the layout.
     pub fn add_packet_fields(self, fields: &mut crate::Fields) {

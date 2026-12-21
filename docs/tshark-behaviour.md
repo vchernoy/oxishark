@@ -801,6 +801,18 @@ and now case, whitespace and escaping are significant (numbers in `0x...` are st
 
 ## Command-line flags (found by cross-checking with `tools/oracle/flags.py`)
 
+### Ethernet bounds from pcapng packet flags (#472)
+
+Run `python3 tools/oracle/packet_fcs.py`. In a 71-byte Ethernet frame
+from dns_basic.pcap, packet flags 0x80 declare four FCS bytes. Both
+`frame.len` and `frame.cap_len` still show 71. The DNS name disappears
+and `-q -z io,phs` shows `_ws.malformed` below DNS. With reported length
+75 and captured length 71 the same bytes include the full name.
+Cutting one to three bytes from the original frame leaves a partial FCS
+and adds `_ws.short` after the DNS exception. A cut of exactly four
+leaves no FCS bytes and no second exception. Other trailer protocols
+can contribute their own diagnostics (#477).
+
 ### Boolean preferences
 
 On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-G defaultprefs` reports

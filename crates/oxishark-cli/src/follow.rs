@@ -292,15 +292,22 @@ pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> Ex
     let limit = super::limits().max_flows;
     let mut fields = oxishark_core::Fields::default();
     for _ in 0..o.count.map_or(u64::MAX, u64::from) {
-        let fr = match reader.next_record() {
-            Ok(Some((fr, _))) => fr,
+        let (fr, info) = match reader.next_record() {
+            Ok(Some((fr, info))) => (fr, info),
             Ok(None) => break,
             Err(e) => {
                 eprintln!("oxishark: {}", super::read_error(path, &e));
                 return ExitCode::from(2);
             }
         };
-        oxishark_core::dissect::dissect_into(&fr, compat, &mut fields, true);
+        oxishark_core::dissect::FieldPlan::default().extract_record(
+            &fr,
+            compat,
+            &mut fields,
+            true,
+            None,
+            Some(&info),
+        );
         let completed = match fragments.observe(&fr, &mut fields) {
             Err(message) => {
                 eprintln!("oxishark: {message}");
