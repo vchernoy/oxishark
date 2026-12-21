@@ -280,6 +280,7 @@ impl Streams {
 pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> ExitCode {
     let compat = super::compat();
     let mut out = BufWriter::with_capacity(super::OUT_BUF, io::stdout().lock());
+    let mut fragments = (o.defrag != Some(false)).then(oxishark_core::stats::UdpPayloads::default);
     let mut streams = Streams::default();
     let limit = super::limits().max_flows;
     let mut fields = oxishark_core::Fields::default();
@@ -293,7 +294,15 @@ pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> Ex
             }
         };
         oxishark_core::dissect::dissect_into(&fr, compat, &mut fields, true);
-        for (src, dst, bytes) in udp_datagrams(&fr, &fields) {
+        let completed = match fragments.as_mut().map(|t| t.observe(&fr, &mut fields)) {
+            Some(Err(message)) => {
+                eprintln!("oxishark: {message}");
+                return ExitCode::from(2);
+            }
+            Some(Ok(result)) => result,
+            None => None,
+        };
+        for (src, dst, bytes) in udp_datagrams(&fr, &fields).chain(completed) {
             // Empty packets count for numbering but do not set the direction.
             match streams.select((src, dst), spec.target, limit) {
                 Ok(false) => continue,

@@ -129,6 +129,7 @@ PROTOCOLS = {
     ],
     "ah": ["ah.next_header", "ah.length", "ah.spi", "ah.sequence"],
     "esp": ["esp.spi", "esp.sequence"],
+    "igmp": ["igmp.type", "igmp.version", "igmp.maddr"],
     "ntp": [
         "ntp.flags",
         "ntp.flags.li",

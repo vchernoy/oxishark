@@ -58,11 +58,7 @@ fn versioned(out: &mut impl Write, version: &str, rows: &str) -> io::Result<()> 
     Ok(())
 }
 
-fn field_prefix(version: &str, prefix: &str, attached: bool) -> ExitCode {
-    if attached && version != "4.6" {
-        eprintln!("oxishark: -G only valid as first option");
-        return ExitCode::from(1);
-    }
+fn field_prefix(version: &str, prefix: &str) -> ExitCode {
     if !matches!(version, "4.4" | "4.6") {
         eprintln!(
             r#"oxishark: Invalid "fields,{prefix}" option for -G flag, enter -G help for more help."#
@@ -168,40 +164,103 @@ fn finish(result: io::Result<()>, out: &mut impl Write) -> ExitCode {
     }
 }
 
+pub(crate) fn reports(version: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    [
+        ("decodes", "Protocol bindings by selector"),
+        ("dissector-tables", "Selector types and table properties"),
+        ("dissectors", "Named dissectors"),
+        ("fields", "Field glossary"),
+        ("ftypes", "Field types and widths"),
+        ("heuristic-decodes", "Heuristic registrations"),
+        ("protocols", "Protocol names and filter keys"),
+        ("values", "Labels for field values"),
+        ("currentprefs", "Current preference values"),
+        ("defaultprefs", "Default preference values"),
+    ]
+    .into_iter()
+    .filter(move |(name, _)| version != "4.0" || *name != "dissectors")
+}
+
+fn help(out: &mut impl Write, version: &str) -> io::Result<()> {
+    writeln!(
+        out,
+        "OxiShark {} (profile {version})\n\nUsage: oxishark -G <report>\n",
+        env!("CARGO_PKG_VERSION")
+    )?;
+    for (name, description) in reports(version) {
+        writeln!(out, "  -G {name:22}{description}")?;
+    }
+    if matches!(version, "4.4" | "4.6") {
+        writeln!(
+            out,
+            "\nUse -G fields,<prefix> to list matching field names and labels."
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) fn handle(args: &[String], compat: Compat) -> Option<ExitCode> {
     let version = family(compat);
     if let Some(code) = preference_report(args, version) {
         return Some(code);
     }
+    let mut out = io::stdout().lock();
     let name = match args {
         [flag, value] if flag == "-G" => value.as_str(),
-        [flag] => flag.strip_prefix("-G")?,
+        [flag, value, trailing]
+            if flag == "-G" && matches!(value.as_str(), "help" | "?") && trailing == "-n" =>
+        {
+            value.as_str()
+        }
+        [flag] if flag == "-G" => {
+            if version == "4.6" {
+                eprintln!("oxishark: option requires an argument: G");
+                let _ = finish(help(&mut out, version), &mut out);
+                return Some(ExitCode::from(1));
+            }
+            if version == "4.4" {
+                eprintln!(
+                    "-G with no argument is deprecated and will removed in a future version.\nGenerating fields glossary."
+                );
+            }
+            "fields"
+        }
+        [flag] => {
+            let name = flag.strip_prefix("-G")?;
+            if version != "4.6" {
+                eprintln!("oxishark: -G only valid as first option");
+                return Some(ExitCode::from(1));
+            }
+            name
+        }
         _ => return None,
     };
     if let Some(prefix) = name.strip_prefix("fields,") {
-        return Some(field_prefix(version, prefix, args.len() == 1));
+        return Some(field_prefix(version, prefix));
     }
-    let mut out = io::stdout().lock();
     let result = match name {
+        "help" | "?" => help(&mut out, version),
         "fields" => versioned(&mut out, version, include_str!("fields.txt")),
         "values" => versioned(&mut out, version, include_str!("values.txt")),
         "ftypes" => versioned(&mut out, version, include_str!("ftypes.txt")),
-        "dissectors" if args.len() == 1 && version != "4.6" => {
-            eprintln!("oxishark: -G only valid as first option");
-            return Some(ExitCode::from(1));
+        "dissectors" if version != "4.0" => {
+            versioned(&mut out, version, include_str!("dissectors.txt"))
         }
-        "dissectors" if version == "4.0" => {
-            eprintln!(
-                r#"oxishark: Invalid "dissectors" option for -G flag, enter -G help for more help."#
-            );
-            return Some(ExitCode::from(1));
-        }
-        "dissectors" => versioned(&mut out, version, include_str!("dissectors.txt")),
         "dissector-tables" => out.write_all(include_bytes!("tables.tsv")),
         "heuristic-decodes" => versioned(&mut out, version, include_str!("heuristics.txt")),
         "decodes" => versioned(&mut out, version, include_str!("decodes.txt")),
         "protocols" => protocols(&mut out, version),
-        _ => return None,
+        "column-formats" | "elastic-mapping" | "enterprises" | "fieldcount" | "folders"
+        | "manuf" | "plugins" | "services" => {
+            eprintln!("oxishark: unsupported report {name}, see -G help");
+            return Some(ExitCode::from(2));
+        }
+        _ => {
+            eprintln!(
+                r#"oxishark: Invalid "{name}" option for -G flag, enter -G help for more help."#
+            );
+            return Some(ExitCode::from(1));
+        }
     };
     Some(finish(result, &mut out))
 }

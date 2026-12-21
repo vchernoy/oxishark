@@ -67,6 +67,14 @@ impl Hosts {
         Ok(())
     }
 
+    pub(crate) fn learn(&mut self, addr: IpAddr, name: &str, limit: usize) -> bool {
+        if self.names.len() >= limit && !self.names.contains_key(&addr) {
+            return false;
+        }
+        self.names.insert(addr, name.to_owned());
+        true
+    }
+
     pub(crate) fn observe(
         &mut self,
         frame: &oxishark_core::Frame<'_>,

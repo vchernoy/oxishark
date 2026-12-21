@@ -1146,6 +1146,19 @@ little-endian output section even for big-endian input. OxiShark keeps
 the input byte order so that interfaces and packet blocks can be copied
 verbatim. Compare decoded section comments in `tools/oracle/save.py`.
 
+## Report discovery (#54)
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-G help` and `-G '?'`
+list reports in the same order. The list includes `dissectors` starting
+with 4.2.2. OxiShark describes only the reports it supports.
+An empty argument or uppercase HELP exits 1. The attached forms
+`-Ghelp`, `-Gfields`, `-Gprotocols`, `-Gftypes`, `-Gvalues`, `-Gdecodes`,
+`-Gdissector-tables` and `-Gheuristic-decodes` work on 4.6.10. Earlier
+releases print `-G only valid as first option` and exit 1. With no
+argument, `-G` generates the fields glossary through 4.4.19, which
+warns about deprecation. On 4.6.10 it prints usage on stdout, reports
+the missing argument on stderr and exits 1.
+
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still
@@ -1588,6 +1601,17 @@ authority and additional sections all contribute. Later records for
 the same address replace the earlier name, including a zero TTL.
 The fixture exercises compressed names and both A and AAAA records.
 
+## Embedded pcapng names (#52)
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, reading stdin with
+`-N n -T fields -e ip.src_host -e ipv6.src_host` prints numeric
+addresses until a Name Resolution Block supplies a label. For two
+names in the same record or two records for the same address in one
+block, 4.0.17 uses the last name. The other four versions use the
+first. A later block updates both address families on every version.
+With `-n` the values remain numeric. See `tools/oracle/name_blocks.py`
+for both byte orders and a filter that hides the first three frames.
+
 ## Offline hosts files (#52)
 
 With `127.0.0.1 foo.example alias` in hosts.txt and
@@ -1640,6 +1664,21 @@ with a protocol 253 control. On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
 after the IP header. With zero payload length on the wire, only the IPv6
 case matches. `esp.spi` first appears after four bytes (1 prints as
 `0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
+
+## IPv4 IGMP membership (#445)
+
+Run `python3 tools/oracle/igmp.py` for synthetic membership messages
+under IPv4 protocol 2, including a protocol 253 control. For the
+eight-byte query (0x11), the type and version first appear at two
+captured bytes. A zero response time indicates v1, a nonzero byte v2.
+Reports 0x12 and 0x16 and leave 0x17 need only the first byte.
+`igmp.maddr` needs all eight bytes and includes 0.0.0.0.
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 a query with reported
+length 12 gives version 3 even with only one byte captured. The group
+address remains absent through byte 11. A type 0x22 report with no
+group records has no multicast address. The named dissector list in
+4.2 and later also contains igmp_v0, igmp_v1 and igmp_v2.
 
 ## UDP DNS hierarchy (#275)
 
@@ -1725,6 +1764,17 @@ records with 3, 2, 1 and 0 zero padding bytes. A zero-length capture
 still produces a 24-byte record. Converting this snoop file back to
 pcap, nsecpcap or pcapng uses a snapshot length of 262144. See
 `tools/oracle/save.py` for the byte comparisons and filtered read-back.
+
+## PDML and hex dump options (#61)
+
+On all five releases, `-V`, `-P` and `-O` with a comma-separated list,
+an unregistered name or repeated values preserve the selected PDML
+tree. The options `-x`, `--hexdump frames` and `--hexdump noascii`
+before or after `-Tpdml` exit 1 and produce no XML. See
+`tools/oracle/pdml.py`. In a plain dump, `--hexdump help` lists
+`time` and `notime` on 4.6.10, where the last of those switches wins.
+The earlier four versions reject both with exit code 1.
+See `tools/oracle/hex_dump.py`.
 
 ## Selected fields in PDML (#61)
 
@@ -1958,6 +2008,15 @@ Node 0 remains 10.0.0.2, which sends the first nonempty payload.
 With `[::1]:60001,[::2]:60002` the filter uses unbracketed IPv6 addresses
 and the node labels retain brackets. Mixed address families and zero
 or out-of-range ports return 1 on all five releases.
+
+On `corpus/synthetic/ipv4_fragments.pcap` the default UDP follow
+payload has 3000 bytes. With `-o ip.defragment:TRUE`, YAML attributes
+it to frame 4. FALSE exposes the first fragment on frame 1 instead.
+Removing a middle fragment leaves the default stream empty. Reordering,
+repeating a middle fragment or delivering the initial fragment last
+still yields one chunk on completion. A one-byte cut to the captured
+first fragment exposes the shortened first payload. See `fragments()`
+in the same script for both directions and repeated IDs.
 
 For `-z follow,udp,hex,0`, each direction has its own uppercase hex offset
 starting at zero. A new datagram starts a fresh line. Lines hold up to 16

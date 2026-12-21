@@ -6,6 +6,7 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
     let (cmd, rest) = args.split_first()?;
     let mut out = io::stdout().lock();
     match cmd.as_str() {
+        "--complete-reports" => complete_reports(&mut out),
         "--complete-pref" => {
             let prefix = rest.first().map_or("", String::as_str);
             for (name, _) in crate::args::preferences(oxishark_core::Prefs::default(), true) {
@@ -98,4 +99,12 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
         _ => return None,
     }
     Some(ExitCode::SUCCESS)
+}
+
+fn complete_reports(out: &mut impl Write) {
+    let version = crate::reports::family(crate::compat());
+    let _ = writeln!(out, "help");
+    for (name, _) in crate::reports::reports(version) {
+        let _ = writeln!(out, "{name}");
+    }
 }

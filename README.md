@@ -37,7 +37,7 @@ A network traffic analyzer in Rust, every field of which is checked against tsha
 *A packet analyzer in safe Rust whose every dissected field is checked against tshark's output.*
 
 **Status: stage 0 and the start of stage 1 (TCP conversations, HTTP reassembly).** Reads `pcap`, `pcapng` and Ethernet `snoop` version 2 (RFC 1761), plain or gzip/LZ4/zstd compressed in the CLI (recognised by content, streamed), dissects raw IP, Linux cooked (SLL and SLL2), BSD null and loopback, PPP, radiotap with basic 802.11 headers and unprotected SNAP data, Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
-(with extension headers), IPv4/IPv6 tunnels (IP in IP, GRE version 0, and the inner Ethernet header of GRE 0x6558 and VXLAN), ICMP, ICMPv6, the Authentication Header and the fixed ESP header, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options, stream numbers, relative seq/ack, tshark's sequence analysis: `tcp.stream`, `tcp.analysis.*`, and reassembly of HTTP messages over several segments), UDP, DNS
+(with extension headers), IPv4/IPv6 tunnels (IP in IP, GRE version 0, and the inner Ethernet header of GRE 0x6558 and VXLAN), ICMP, ICMPv6, IGMP membership headers, the Authentication Header and the fixed ESP header, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options, stream numbers, relative seq/ack, tshark's sequence analysis: `tcp.stream`, `tcp.analysis.*`, and reassembly of HTTP messages over several segments), UDP, DNS
 (UDP/TCP: header, questions, A addresses; a TCP message may span segments), NTP (flags, version, mode, stratum, poll and precision), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`, also when a message spans TCP segments). The CLI depends only on the compression libraries (flate2, lz4_flex and libzstd) and, on Unix, `signal-hook` and `rustix` (stopping a pipe capture); the browser build depends on libzstd, lz4_flex and `wasm-bindgen`. No `unsafe` in the CLI and the libraries. Not supported yet: `tcp.reassembled_in`, IP fragment reassembly (outside the UDP statistics), TLS and HTTP/2,
 802.11 aggregation and encrypted payloads. Supported link types are 0, 1, 9, 12, 14, 101, 108, 113, 127, 228, 229 and 276.
 
@@ -155,7 +155,9 @@ The browser handles gzip, Zstandard and standard LZ4 frames locally, including i
 `oxishark -r input.pcap -Y dns -x` prints the captured bytes and ASCII
 of each matching frame. Use `--hexdump delimit` for ASCII between pipes,
 `--hexdump noascii` for hex only, or `-S "---"` to mark frame boundaries.
-With the 4.6 profile, `--hexdump time` adds a timestamp. For pcapng it
+Use `--hexdump help` to list options for the current profile.
+With the 4.6 profile, `--hexdump time` adds a timestamp and
+`--hexdump notime` turns it off. The last setting wins. For pcapng it
 uses each interface’s resolution and leaves the line blank for simple
 packet blocks. The reader applies signed `if_tsoffset` values in seconds
 to both Enhanced Packet Blocks and obsolete Packet Blocks. If the adjusted
@@ -190,8 +192,9 @@ value. Use `-E occurrence=f` or `-E occurrence=l` to keep the first or last
 value. Display timestamps use UTC. The root identifies OxiShark and records
 the input path and generation time. Explicit fields take precedence over
 `-j` and `-J`. Use protocol and field names from `--list-fields`.
-Full protocol trees and combining PDML
-with statistics are not supported.
+With explicit fields, `-V`, `-O dns,ip` and `-P` leave the selected XML
+unchanged. Combining PDML with a hex dump is an error. Full protocol
+trees and combining PDML with statistics are not supported.
 
 ### Inspect raw offsets
 
@@ -228,6 +231,13 @@ With `OXISHARK_COMPAT=4.0`, both fields are unsigned. Use
 `-Y 'ntp.precision >= 128'` to select the same packets on that release. Private mode (7) omits the leap indicator. A match does not validate
 the rest of the message.
 
+For IPv4 multicast membership (RFC 1112 and RFC 2236), use
+`-Y igmp -T fields -e igmp.type -e igmp.version -e igmp.maddr`.
+Filter by group with `-Y 'igmp.maddr == 233.1.2.3'`. A general query
+may use 0.0.0.0. The fixed v3 query header and report type are also
+recognized. Source lists, report group records and routing extensions
+are outside this subset. The three fields are appended to the TSV table.
+
 For the two public ESP fields directly over IPv4 or IPv6, use
 `-Y esp -T fields -e esp.spi -e esp.sequence`. A truncated frame can match
 `esp` before either field is present. UDP encapsulation and the protected
@@ -238,6 +248,12 @@ payload are outside this subset.
 Use `-G values` for the reference value names of supported output fields,
 including protocol numbers and DNS query types. These describe TShark
 labels and do not change the numeric output of `-T fields`.
+
+List supported reports with `oxishark -G help` or `oxishark -G '?'`.
+Shell completion uses the same profile-specific list. Use a space after
+`-G` for portability. Only the 4.6 profile accepts attached names such
+as `-Gftypes`. Bare `-G` prints the field glossary through 4.4 and
+returns an argument error with help on 4.6.
 
 Use `-G fields` and `-G protocols` for output field metadata and protocol
 names, including protocols that share fields. For example, look up
@@ -255,7 +271,7 @@ Earlier profiles require `-G` first and ignore subsequent overrides. Local
 configuration files are not read. For those switches, only case-insensitive `TRUE` enables the option. Leading
 spaces and tabs are skipped. Other values, including `TRUE `, disable it.
 `-G dissector-tables` and `-G decodes` show eight selected reference tables
-and 29 or 30 bindings, depending on the profile. The Decode As column describes
+and 30 or 31 bindings, depending on the profile. The Decode As column describes
 TShark. `-G heuristic-decodes` lists the reference heuristic registrations
 for the protocols in `-G protocols`, sorted by row. The flags reflect TShark
 defaults. From the 4.2 profile, `-G dissectors` lists reference
@@ -412,6 +428,15 @@ numeric IP addresses. The fields `eth.src_resolved`, `eth.dst_resolved` and
 `eth.addr_resolved` display numeric MAC addresses. OxiShark never queries
 external DNS, system hosts files or vendor databases.
 
+To use names embedded in pcapng, run
+`oxishark -r file.pcapng -N n -T fields -e ip.host -e ipv6.host`.
+Each Name Resolution Block labels subsequent packets, including when a
+display filter hides earlier frames. Treat these names as untrusted.
+This mode accepts UTF-8 names of 1–255 bytes and up to
+`OXISHARK_MAX_FLOWS` distinct addresses. It requires selected fields
+without statistics, `-H` or `-w`. Filters still see numeric addresses.
+Captured DNS and explicit hosts files use separate modes.
+
 To label subsequent packets from captured DNS responses, use
 `oxishark -r file.pcap -N nd -T fields -e frame.number -e ip.host -e ipv6.host`.
 Standard UDP responses from port 53 supply A and AAAA owners even when
@@ -503,7 +528,13 @@ Each filter applies only to its own table.
 - Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z hosts`, `-z ip_hosts,tree` and `-z plen,tree`, `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TCP and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
 - `-q -z follow,udp,raw,0`, `-q -z follow,udp,ascii,0`,
   `-q -z follow,udp,hex,0` or `-q -z follow,udp,yaml,0` prints a single
-  UDP stream on its own. Use unfragmented captures. To select by numeric endpoints,
+  UDP stream on its own. By default IPv4 fragments produce one chunk
+  when the datagram completes. Use `-o ip.defragment:FALSE` to show only
+  the payload captured in the first fragment. The follow command buffers
+  up to 256 incomplete IPv4 UDP datagrams (16 MiB of payload storage).
+  It stops on conflicting bytes or incompatible final lengths. Reusing an
+  ID before completion and fragmented IPv6 are outside this subset.
+  To select by numeric endpoints,
   replace the number with two addresses including ports. For example, use
   `-q -z follow,udp,raw,10.0.0.1:60001,10.0.0.2:60002` or
   `-q -z 'follow,udp,ascii,[::1]:60001,[::2]:60002'`.
@@ -519,7 +550,7 @@ Each filter applies only to its own table.
 - `-z conv,udp` and `-z endpoints,udp` (alone or with unfiltered IPv4
   tables) count a fragmented datagram on the frame that completes it. Use
   `-o ip.defragment:FALSE` to retain the first-fragment view. Explicit TRUE
-  is limited to those statistics, including UDP tables filtered on frame,
+  is limited to UDP follow and these statistics, including tables filtered on frame,
   IPv4 or UDP headers (`-z 'conv,udp,udp.port == 6000'`). The supported
   subset uses symbolic comparisons and Boolean operators. Application
   filters, other output and mixed modes still

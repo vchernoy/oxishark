@@ -142,6 +142,9 @@ pub const COLUMNS: &[&str] = &[
     "ntp.stratum",
     "ntp.ppoll",
     "ntp.precision",
+    "igmp.type",
+    "igmp.version",
+    "igmp.maddr",
 ];
 
 /// Endpoint selectors available to -e in addition to the fixed TSV schema.

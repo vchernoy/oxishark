@@ -36,6 +36,7 @@ pub(crate) struct Options {
     /// Group repeated raw layers with `--no-duplicate-keys`.
     pub(crate) unique_keys: bool,
     pub(crate) hosts: crate::hosts::Hosts,
+    pub(crate) capture_names: bool,
     pub(crate) capture_dns: bool,
     /// `-r` value; `-` means standard input.
     pub(crate) input: Option<String>,
@@ -92,6 +93,7 @@ impl Default for Options {
         Self {
             unique_keys: false,
             hosts: crate::hosts::Hosts::default(),
+            capture_names: false,
             capture_dns: false,
             input: None,
             hex: None,
@@ -135,6 +137,7 @@ pub(crate) enum Command {
     Run(Box<Options>),
     /// `-h` / `--help`.
     Help,
+    HexHelp,
     /// `-v` / `--version`.
     Version,
 }
@@ -694,6 +697,7 @@ fn long_option<'a>(
     it: &mut impl Iterator<Item = &'a String>,
     opts: &mut Options,
     temp_set: &mut bool,
+    compat: Compat,
 ) -> Result<Option<Command>, CliError> {
     if long == "temp-dir" || long.starts_with("temp-dir=") {
         let path = long
@@ -716,7 +720,10 @@ fn long_option<'a>(
             .strip_prefix("hexdump=")
             .or_else(|| it.next().map(String::as_str))
             .ok_or_else(|| bad("missing --hexdump option"))?;
-        set_hex(opts, value)?;
+        if value == "help" {
+            return Ok(Some(Command::HexHelp));
+        }
+        set_hex(opts, value, compat)?;
         return Ok(None);
     }
     match long {
@@ -771,6 +778,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
     let mut resolve = false;
     let mut hosts = Vec::new();
     let mut layers = Vec::new();
+    let mut verbose = false;
     let mut temp_set = false;
     let mut vxlan_set = false;
     let mut it = args.iter();
@@ -792,7 +800,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             continue;
         }
         if let Some(long) = a.strip_prefix("--") {
-            if let Some(command) = long_option(long, &mut it, &mut opts, &mut temp_set)? {
+            if let Some(command) = long_option(long, &mut it, &mut opts, &mut temp_set, compat)? {
                 return Ok(command);
             }
             continue;
@@ -813,6 +821,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                     rest
                 };
                 match c {
+                    'O' => verbose = true,
                     'H' => hosts.push(arg),
                     'N' if matches!(arg, "n" | "d" | "nd" | "dn") => {
                         opts.capture_dns = arg.contains('d');
@@ -836,6 +845,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                     opts.hex.get_or_insert_default();
                 }
                 'l' => opts.line_buffered = true,
+                'V' => verbose = true,
                 'P' => opts.print_packets = true,
                 'q' | 'Q' => opts.quiet = true,
                 'h' => return Ok(Command::Help),
@@ -847,8 +857,14 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             }
         }
     }
+    // Explicit PDML fields take precedence over verbose protocol selection.
+    if verbose && opts.format.as_deref() != Some("pdml") {
+        return Err(unsupported(
+            "-V and -O currently require selected PDML fields",
+        ));
+    }
     check_layers(&opts, &layers, compat)?;
-    check_hex(&mut opts, compat)?;
+    check_hex(&mut opts)?;
     check(&opts, compat)?;
     load_hosts(&mut opts, hosts, resolve, compat)?;
     Ok(Command::Run(Box::new(opts)))
@@ -873,7 +889,13 @@ fn load_hosts(
             "captured DNS requires selected fields or -z hosts without -H, -d, -w or other statistics",
         ));
     }
+    opts.capture_names = resolve
+        && hosts.is_empty()
+        && !opts.fields.is_empty()
+        && opts.stats.is_empty()
+        && opts.destination.is_none();
     if resolve
+        && !opts.capture_names
         && (hosts.is_empty()
             || (opts.fields.is_empty() && opts.stats.is_empty())
             || opts
@@ -882,7 +904,7 @@ fn load_hosts(
                 .any(|stat| !matches!(stat, StatArg::Table(_) | StatArg::HostList)))
     {
         return Err(unsupported(
-            "-N n requires -H and selected fields, hosts or conversation/endpoint tables",
+            "-N n requires selected fields or -H with hosts or conversation/endpoint tables",
         ));
     }
     if !resolve && !opts.capture_dns && report {
@@ -899,10 +921,7 @@ fn load_hosts(
     Ok(())
 }
 
-fn check_hex(opts: &mut Options, compat: Compat) -> Result<(), CliError> {
-    if opts.hex_time && matches!(compat, Compat::V40 | Compat::V42 | Compat::V44) {
-        return Err(bad("--hexdump time requires the 4.6 profile"));
-    }
+fn check_hex(opts: &mut Options) -> Result<(), CliError> {
     let selected = !opts.fields.is_empty()
         && matches!(
             opts.format.as_deref(),
@@ -915,6 +934,11 @@ fn check_hex(opts: &mut Options, compat: Compat) -> Result<(), CliError> {
         return Err(unsupported("-t requires selected fields or --hexdump time"));
     }
     if opts.hex.is_some() {
+        if opts.format.as_deref() == Some("pdml") {
+            return Err(bad(
+                "Raw packet hex data can only be printed as text, PostScript, JSON, JSONRAW or EK JSON",
+            ));
+        }
         if opts.destination.is_some()
             || !matches!(opts.format.as_deref(), None | Some("tabs" | "text"))
         {
@@ -927,18 +951,20 @@ fn check_hex(opts: &mut Options, compat: Compat) -> Result<(), CliError> {
     Ok(())
 }
 
-fn set_hex(opts: &mut Options, value: &str) -> Result<(), CliError> {
+fn set_hex(opts: &mut Options, value: &str, compat: Compat) -> Result<(), CliError> {
     use crate::hex::Ascii;
     let mode = opts.hex.get_or_insert_default();
     match value {
         "frames" | "all" => {}
-        "time" => opts.hex_time = true,
+        "time" | "notime" if crate::reports::family(compat) == "4.6" => {
+            opts.hex_time = value == "time";
+        }
         "ascii" => *mode = Ascii::Plain,
         "delimit" => *mode = Ascii::Delimited,
         "noascii" => *mode = Ascii::Hidden,
         _ => {
-            return Err(unsupported(format!(
-                "unsupported --hexdump option: {value}"
+            return Err(bad(format!(
+                "\"{value}\" is an invalid value for --hexdump <hexoption>\nFor valid <hexoption> values enter: oxishark --hexdump help"
             )));
         }
     }
@@ -1004,8 +1030,10 @@ fn check_destination(o: &Options, fmt: Option<&str>) -> Result<(), CliError> {
             "-W n with a filter requires an IPv4 field selection",
         ));
     }
-    if o.print_packets && fmt != Some("fields") {
-        return Err(unsupported("-P currently requires -T fields"));
+    if o.print_packets && !matches!(fmt, Some("fields" | "pdml")) {
+        return Err(unsupported(
+            "-P currently requires -T fields or selected PDML fields",
+        ));
     }
     if o.destination.is_some() {
         if !matches!(
@@ -1085,9 +1113,9 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     {
         return Err(unsupported("UDP follow requires standalone -q output"));
     }
-    if o.defrag == Some(true) && !o.udp_fragments() {
+    if o.defrag == Some(true) && o.follow.is_none() && !o.udp_fragments() {
         return Err(unsupported(
-            "ip.defragment:TRUE requires UDP statistics with at most header filters",
+            "ip.defragment:TRUE requires UDP follow or UDP statistics with at most header filters",
         ));
     }
     let fmt = o.format.as_deref();

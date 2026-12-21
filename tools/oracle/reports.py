@@ -18,7 +18,7 @@ def dispatch():
     selectors = {
         b"ethertype": {0x0800, 0x0806, 0x86DD},
         b"gre.proto": {0x0800, 0x6558, 0x86DD},
-        b"ip.proto": {1, 4, 6, 17, 41, 47, 50, 51, 58},
+        b"ip.proto": {1, 2, 4, 6, 17, 41, 47, 50, 51, 58},
         b"null.type": {2, 24, 28, 30},
         b"ppp.protocol": {0x21, 0x57},
         b"tcp.port": {53, 80, 123, 8080},
@@ -114,7 +114,50 @@ def named_dissectors(protocols):
             raise SystemExit(f"named dissector diagnostic differs for {args}")
 
 
+def discovery():
+    env = tshark_table.our_env()
+    names = set(report([CLI, "--complete-reports"])) - {b"help"}
+
+    def advertised(rows):
+        return [
+            row.split()[1].split(b"[")[0].rstrip(b",") for row in rows if row.startswith(b"  -G ")
+        ]
+
+    reference = advertised(report(["tshark", "-G", "help"]))
+    ours = advertised(report([CLI, "-G", "help"]))
+    if set(ours) != names or ours != [name for name in reference if name in names]:
+        raise SystemExit("Report list differs from help or shell completion")
+    for args in (
+        ["-G", "?"],
+        ["-Ghelp"],
+        ["-G", "HELP"],
+        ["-G", ""],
+        ["-G", "unknown"],
+        ["-Gftypes"],
+    ):
+        ref, got = [
+            subprocess.run([exe, *args], capture_output=True, env=env, check=False)
+            for exe in ("tshark", CLI)
+        ]
+        if ref.returncode != got.returncode:
+            raise SystemExit(f"Report status differs for {args}")
+        if ref.returncode:
+            message = ref.stderr[ref.stderr.rfind(b"tshark:") :].replace(b"tshark:", b"oxishark:")
+            if got.stderr != message or got.stdout != ref.stdout:
+                raise SystemExit(f"Report diagnostic differs for {args}")
+        elif args == ["-Gftypes"]:
+            if got.stdout != ref.stdout:
+                raise SystemExit("Attached type report differs")
+        elif (
+            advertised(got.stdout.splitlines()) != ours
+            or advertised(ref.stdout.splitlines()) != reference
+        ):
+            raise SystemExit(f"Help alias differs for {args}")
+    print(f"Report discovery: {len(ours)} supported reports on {env['OXISHARK_COMPAT']}")
+
+
 def check():
+    discovery()
     names = set(report([CLI, "--list-output-fields"]))
     rows = report(["tshark", "-G", "fields"])
     directory = ROOT / "target/oracle"

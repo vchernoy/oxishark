@@ -471,6 +471,23 @@
 *|V|wlan.fc.subtype|0x5|Reserved
 *|V|wlan.fc.subtype|0x6|Reserved
 *|V|wlan.fc.subtype|0x7|Reserved
+*|V|igmp.type|0x1|Create Group Request
+*|V|igmp.type|0x2|Create Group Reply
+*|V|igmp.type|0x3|Join Group Request
+*|V|igmp.type|0x4|Join Group Reply
+*|V|igmp.type|0x5|Leave Group Request
+*|V|igmp.type|0x6|Leave Group Reply
+*|V|igmp.type|0x7|Confirm Group Request
+*|V|igmp.type|0x8|Confirm Group Reply
+*|V|igmp.type|0x11|Membership Query
+*|V|igmp.type|0x12|Membership Report
+*|V|igmp.type|0x13|DVMRP Protocol
+*|V|igmp.type|0x14|PIM Routing Message
+*|V|igmp.type|0x16|Membership Report
+*|V|igmp.type|0x17|Leave Group
+*|V|igmp.type|0x1e|Traceroute Response
+*|V|igmp.type|0x1f|Traceroute Query or Request
+*|V|igmp.type|0x22|Membership Report
 *|T|ip.flags.rb|Set|Not set
 *|T|ip.flags.df|Set|Not set
 *|T|ip.flags.mf|Set|Not set

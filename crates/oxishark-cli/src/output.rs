@@ -270,6 +270,7 @@ pub(crate) fn add_protocols(
         // Count the first field in each header, including ICMP quotes.
         // ESP and ICMPv6 may be present before their first field.
         let first = match name {
+            "igmp" => Some("igmp.type"),
             "icmp" => Some("icmp.type"),
             "icmpv6" => Some("icmpv6.type"),
             "ah" => Some("ah.next_header"),

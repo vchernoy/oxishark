@@ -1318,6 +1318,38 @@ mod tests {
     }
 
     #[test]
+    fn igmp_membership_filters_survive_indexing() {
+        let mut data = capture();
+        for (kind, length) in [(0x11, 35u32), (0x11, 36), (0x16, 42)] {
+            data.extend([0; 8]);
+            data.extend(length.to_le_bytes());
+            data.extend(42u32.to_le_bytes());
+            data.extend([0; 12]);
+            data.extend([8, 0, 0x45, 0, 0, 28, 0, 0, 0, 0, 64, 2]);
+            data.extend([0; 10]);
+            data.extend(
+                [kind, 0, 0, 0, 233, 1, 2, 3]
+                    .into_iter()
+                    .take(length as usize - 34),
+            );
+        }
+        let mut session = Session::from_bytes(&data).unwrap();
+        for indexed in [true, false] {
+            session.use_summary = indexed;
+            for (expr, hits) in [
+                ("igmp", vec![3, 4]),
+                ("igmp && !igmp.maddr", vec![3]),
+                ("igmp.type == 0x16", vec![4]),
+                ("igmp.version == 1", vec![3]),
+                ("igmp.maddr == 233.1.2.3", vec![4]),
+            ] {
+                assert_eq!(session.apply_filter(expr), r#"{"ok":true}"#);
+                assert_eq!(session.scan_range(0, 5), hits, "{expr}, summary={indexed}");
+            }
+        }
+    }
+
+    #[test]
     fn esp_presence_without_fields_survives_indexing() {
         let mut data = capture();
         for length in [34u32, 38, 42] {

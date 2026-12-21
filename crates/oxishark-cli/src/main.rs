@@ -32,7 +32,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: oxishark -r <file|-> [--temp-dir <dir>] [--disable-protocol vxlan] [--enable-protocol vxlan] -T fields|json|ek|pdml -e <field>... [-E header=y|n] [-E separator=<c>]\n\
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|ntp|ssdp|vxlan|data]... [-n | -N n -H <hosts>] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
-       oxishark -G fields|protocols|ftypes|defaultprefs|currentprefs\n\
+       oxishark -G help|fields|protocols|ftypes|defaultprefs|currentprefs\n\
        oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|snoop] [-g] -w <new-file|-> [ -P -T fields -e <field> ]\n\
        oxishark -r <capture> -T jsonraw -j frame [-Y <filter>]\n\
        oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|a|ad|adoy|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
@@ -746,7 +746,10 @@ fn stream(
     }
     // Keep dynamic labels out of filtering and out of the default path.
     let mut names = o.write_names.then(|| nrb::Names::new(o, compat));
-    let mut resolved = o.capture_dns.then(|| o.clone());
+    if o.capture_names {
+        reader.inner.collect_address_names(compat, limits.max_flows);
+    }
+    let mut resolved = (o.capture_dns || o.capture_names).then(|| o.clone());
     let mut seen = 0u64;
     while seen < limit && result.read_more(capture.is_some()) {
         if let Some(writer) = capture.as_mut().filter(|_| !compat.legacy_cli()) {
@@ -757,6 +760,15 @@ fn stream(
         match reader.next_record() {
             Ok(Some((fr, info))) => {
                 seen += 1;
+                if let Some(opts) = resolved.as_mut().filter(|opts| opts.capture_names) {
+                    if !info
+                        .address_names()
+                        .all(|(addr, name)| opts.hosts.learn(addr, name, limits.max_flows))
+                    {
+                        eprintln!("oxishark: too many captured address mappings");
+                        return ExitCode::from(2);
+                    }
+                }
                 let pos = history.observe(info);
                 if let Some(times) = &mut times {
                     times.observe(&fr, info.precision.is_some());
@@ -844,7 +856,7 @@ fn stream(
                     result = write_packet(&mut out, &row, o.line_buffered);
                 }
                 // Learn only after the current row, even for hidden responses.
-                if let Some(opts) = &mut resolved {
+                if let Some(opts) = resolved.as_mut().filter(|opts| opts.capture_dns) {
                     if !opts.hosts.observe(&fr, &dissected, limits.max_flows) {
                         eprintln!("oxishark: too many DNS address mappings");
                         return ExitCode::from(2);
@@ -968,6 +980,20 @@ fn main() -> ExitCode {
         Ok(Command::Run(o)) => run(&o),
         Ok(Command::Help) => {
             println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        Ok(Command::HexHelp) => {
+            println!("Usage: oxishark --hexdump <option>");
+            println!("  all      Print all available data sources (frame only)");
+            println!("  frames   Print original frame bytes");
+            println!("  ascii    Include printable text");
+            println!("  delimit  Put vertical bars around text");
+            println!("  noascii  Omit text");
+            if reports::family(compat()) == "4.6" {
+                println!("  time     Include a timestamp before each dump");
+                println!("  notime   Omit timestamps (default)");
+            }
+            println!("  help     Show these options");
             ExitCode::SUCCESS
         }
         Ok(Command::Version) => {

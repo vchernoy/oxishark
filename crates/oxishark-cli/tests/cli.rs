@@ -522,6 +522,8 @@ fn load_completion_scripts() {
             autoload -Uz compinit; compinit -D && source <(oxishark --completions zsh) || exit 1
             # Record what the function hands to the Zsh completion system.
             compadd() { print -rl -- "$@"; }
+            words=(oxishark -G he); CURRENT=3
+            _oxishark | grep -qx help || exit 1
             words=(oxishark -z conv); CURRENT=3
             _oxishark | grep -qx conv,eth || exit 1
             _oxishark | grep -qx io,phs || exit 1
@@ -554,6 +556,7 @@ fn load_completion_scripts() {
             complete -C 'oxishark -z follow,udp,y' | grep -qx follow,udp,yaml,0; or exit 1
             complete -C 'oxishark -z io,stat,' | grep -q '^io,stat,0'; or exit 1
             complete -C 'oxishark -d udp.port==53:2,n' | grep -qx 'udp.port==53:2,ntp'; or exit 1
+            complete -C 'oxishark -G hel' | grep -qx help; or exit 1
             complete -C 'oxishark -G fields,frame.nu' | grep -q '^fields,frame.number'; or exit 1
             complete -C 'oxishark -o ip.defragment:F' | grep -qx ip.defragment:FALSE; or exit 1
             complete -C 'oxishark -T jsonr' | grep -q '^jsonraw'; or exit 1
@@ -1041,7 +1044,11 @@ fn offline_hosts_only_change_selected_host_fields() {
         run_as("4.6", &[base.as_slice(), &hosts].concat(), &pcap).1,
         numeric
     );
-    for bad in [["-N", "N"], ["-N", "n"], ["-H", "tests/missing-hosts"]] {
+    assert_eq!(
+        run_as("4.6", &[base.as_slice(), &["-N", "n"]].concat(), &pcap).1,
+        numeric
+    );
+    for bad in [["-N", "N"], ["-H", "tests/missing-hosts"]] {
         assert_ne!(
             run_as("4.6", &[base.as_slice(), &bad].concat(), &pcap).0,
             Some(0)
