@@ -146,7 +146,7 @@ main [hidden] { display: none !important; }
 .chart .tick { fill: #4b5563; }
 @media (prefers-color-scheme: dark) {
   #tabs, #stats { border-color: #343945; }
-  #tabs [role=tab] { background: #232833; border-color: #343945; }
+  #tabs [role=tab] { color: #f8fafc; background: #232833; border-color: #343945; }
   #tabs [role=tab][aria-selected=true] { background: #181b22; border-bottom-color: #181b22; }
   #stats { color: #f8fafc; background: #181b22; }
   #stats thead th { background: #232833; }

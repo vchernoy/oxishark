@@ -132,7 +132,7 @@ async function checkColors(page) {
   assert.equal(await page.locator("#rows .HTTP").count(), 2);
   for (const colorScheme of ["dark", "light"]) {
     await page.emulateMedia({ colorScheme });
-    const palette = await page.locator("#legend .chip").evaluateAll(items => items.map(item => {
+    const contrast = items => items.map(item => {
       function luminance(rgb) {
         return rgb.match(/\d+/g).reduce((sum, n, i) => {
           const v = Number(n) / 255;
@@ -142,7 +142,15 @@ async function checkColors(page) {
       const { color, backgroundColor } = getComputedStyle(item);
       const a = luminance(color), b = luminance(backgroundColor);
       return [backgroundColor, (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)];
-    }));
+    });
+    const palette = await page.locator("#legend .chip").evaluateAll(contrast);
+    for (const selected of ["true", "false"]) {
+      const state = await page.locator(`#tabs [role=tab][aria-selected=${selected}]`).evaluateAll(contrast);
+      assert.ok(state.length > 0, `missing tab state ${selected}`);
+      for (const [background, ratio] of state) {
+        assert.ok(ratio >= 4.5, `${colorScheme} tab selected=${selected} on ${background}: contrast ${ratio}`);
+      }
+    }
     assert.equal(new Set(palette.map(([color]) => color)).size, 7);
     assert.ok(palette.every(([, ratio]) => ratio >= 4.5));
     assert.equal(await first.evaluate(row => getComputedStyle(row).backgroundColor), palette[2][0]);
