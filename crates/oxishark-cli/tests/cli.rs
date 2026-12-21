@@ -488,6 +488,8 @@ const BASH_PROBE: &str = r#"
             _oxishark && [[ ${COMPREPLY[*]} == hms ]] || exit 1
             COMP_WORDS=(oxishark summ); COMP_CWORD=1
             _oxishark && [[ ${COMPREPLY[*]} == summary ]] || exit 1
+            COMP_WORDS=(oxishark -z icmpv6); COMP_CWORD=2
+            _oxishark && [[ ${COMPREPLY[*]} == icmpv6,srt ]] || exit 1
             COMP_WORDS=(oxishark -z plen); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[*]} == plen,tree ]] || exit 1
             COMP_WORDS=(oxishark -z io,p)
@@ -538,6 +540,7 @@ fn load_completion_scripts() {
             words=(oxishark -z conv); CURRENT=3
             _oxishark | grep -qx conv,eth || exit 1
             _oxishark | grep -qx io,phs || exit 1
+            _oxishark | grep -qx icmpv6,srt || exit 1
             _oxishark | grep -qx follow,udp,hex,0 || exit 1
             compadd() { print -rl -- "$names[@]"; }
             words=(oxishark -o ip.defragment:F); CURRENT=3; PREFIX=$words[3]
@@ -567,6 +570,7 @@ fn load_completion_scripts() {
             complete -C 'oxishark summ' | grep -q '^summary'; or exit 1
             complete -C 'oxishark -z io,p' | grep -qx io,phs; or exit 1
             complete -C 'oxishark -z follow,udp,y' | grep -qx follow,udp,yaml,0; or exit 1
+            complete -C 'oxishark -z icmpv6' | grep -qx 'icmpv6,srt'; or exit 1
             complete -C 'oxishark -z io,stat,' | grep -q '^io,stat,0'; or exit 1
             complete -C 'oxishark -d udp.port==53:2,n' | grep -qx 'udp.port==53:2,ntp'; or exit 1
             complete -C 'oxishark -G hel' | grep -qx help; or exit 1

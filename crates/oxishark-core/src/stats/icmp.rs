@@ -12,15 +12,21 @@ struct Key {
 pub(crate) struct Echo {
     key: Key,
     request: bool,
+    v6: bool,
 }
 
 impl Echo {
-    pub(crate) fn new((a, b): (Addr, Addr), request: bool, sum: u16, id: u16, seq: u16) -> Self {
-        // Removing the type byte (8 -> 0) adds 0x0800 to the Internet checksum
-        // with end-around carry. No payload bytes need to be retained.
+    pub(crate) fn new((a, b): (Addr, Addr), kind: u8, sum: u16, id: u16, seq: u16) -> Self {
+        let v6 = kind >= 128;
+        let request = matches!(kind, 8 | 128);
+        // Adjust the Internet checksum with end-around carry. IPv4 changes
+        // type 8 to 0, IPv6 changes 128 to 129 (subtract 0x0100).
         let reply_sum = if request {
-            let (value, carry) = sum.overflowing_add(0x0800);
+            let (value, carry) = sum.overflowing_add(if v6 { 0xfeff } else { 0x0800 });
             value.wrapping_add(u16::from(carry))
+        } else if sum == 0 {
+            // Both encodings of zero match the adjusted request checksum.
+            u16::MAX
         } else {
             sum
         };
@@ -32,13 +38,15 @@ impl Echo {
                 reply_sum,
             },
             request,
+            v6,
         }
     }
 }
 
-/// `ICMPv4` echo response times for `-z icmp,srt`.
+/// Echo response times for one ICMP address family.
 #[derive(Default)]
 pub struct IcmpSrt {
+    v6: bool,
     filter: Option<String>,
     pending: HashMap<Key, i64>,
     requests: u64,
@@ -54,6 +62,15 @@ impl IcmpSrt {
         Self {
             filter,
             ..Self::default()
+        }
+    }
+
+    /// Select an `ICMPv6` table instead of the default `ICMPv4` table.
+    #[must_use]
+    pub fn ipv6(filter: Option<String>) -> Self {
+        Self {
+            v6: true,
+            ..Self::new(filter)
         }
     }
 
@@ -76,7 +93,7 @@ impl IcmpSrt {
         max_pending: usize,
         passes: bool,
     ) -> bool {
-        let Some(echo) = fields.5.echo else {
+        let Some(echo) = fields.5.echo.filter(|echo| echo.v6 == self.v6) else {
             return true;
         };
         let time = Table::time(frame);
@@ -136,11 +153,12 @@ impl IcmpSrt {
         let (min, first) = if replies == 0 { (0.0, 0) } else { self.min };
         let (max, last) = if replies == 0 { (0.0, 0) } else { self.max };
         let width = if requests == 0 { 0 } else { 10 };
+        let protocol = if self.v6 { "ICMPv6" } else { "ICMP" };
         let rule = "=".repeat(74);
         format!(
             "
 {rule}
-ICMP Service Response Time (SRT) Statistics (all times in ms):
+{protocol} Service Response Time (SRT) Statistics (all times in ms):
 Filter: {filter}
 
 Requests  Replies   Lost      % Loss
@@ -171,15 +189,15 @@ mod tests {
             data: &[],
         };
         let endpoints = (Addr::default(), Addr::default());
-        fields.5.echo = Some(Echo::new(endpoints, true, 0xff00, 42, 1));
+        fields.5.echo = Some(Echo::new(endpoints, 8, 0xff00, 42, 1));
         assert!(stats.add(&frame, &fields, 1));
         frame.ts_nsec = 500_000;
         assert!(stats.add(&frame, &fields, 1));
-        fields.5.echo = Some(Echo::new(endpoints, true, 0xff00, 42, 2));
+        fields.5.echo = Some(Echo::new(endpoints, 8, 0xff00, 42, 2));
         assert!(!stats.add(&frame, &fields, 1));
         frame.number = 4;
         frame.ts_nsec = 2_000_000;
-        fields.5.echo = Some(Echo::new(endpoints, false, 0x0701, 42, 1));
+        fields.5.echo = Some(Echo::new(endpoints, 0, 0x0701, 42, 1));
         assert!(stats.add(&frame, &fields, 1));
         assert!(stats.add(&frame, &fields, 1));
         assert_eq!(stats.samples, [1.5]);
