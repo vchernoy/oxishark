@@ -36,7 +36,10 @@ pub(crate) struct History {
 }
 
 impl History {
-    pub(crate) fn observe(&mut self, info: oxishark_core::capture::RecordInfo) -> Position {
+    pub(crate) fn observe<'a>(
+        &mut self,
+        info: oxishark_core::capture::RecordInfo<'a>,
+    ) -> Position<'a> {
         let previous = *self;
         self.captured = info.precision.is_some();
         Position { previous, info }
@@ -44,12 +47,12 @@ impl History {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Position {
+pub(crate) struct Position<'a> {
     pub previous: History,
-    pub info: oxishark_core::capture::RecordInfo,
+    pub info: oxishark_core::capture::RecordInfo<'a>,
 }
 
-impl Position {
+impl Position<'_> {
     fn raw_supported(self) -> bool {
         use oxishark_core::capture::RecordFormat;
         self.info.options.is_some()
@@ -68,7 +71,7 @@ pub(crate) fn packet(
     opts: &Options,
     compat: Compat,
     selectors: &[Selector<'_>],
-    position: Position,
+    position: Position<'_>,
 ) -> Result<(), std::process::ExitCode> {
     let ek = opts.format.as_deref() == Some("ek");
     let typed = matches!(compat, Compat::V42 | Compat::V44);

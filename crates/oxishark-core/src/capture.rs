@@ -161,6 +161,7 @@ enum State {
 /// ([`read_capture`]) or whatever has been buffered so far ([`CaptureReader`]). It never copies
 /// frame bytes and keeps no reference to the input between steps.
 struct Decoder {
+    names: Option<InterfaceNames>,
     state: State,
     /// Frames returned so far.
     count: u64,
@@ -171,6 +172,7 @@ struct Decoder {
 impl Decoder {
     fn new() -> Self {
         Self {
+            names: None,
             state: State::Start,
             count: 0,
             offset: 0,
@@ -428,11 +430,22 @@ impl Decoder {
         *state_r = r;
         if section {
             ifaces.clear();
+            if let Some(names) = &mut self.names {
+                if !names.global {
+                    names.values.clear();
+                    names.bytes = 0;
+                }
+            }
             interface.section_number = interface.section_number.saturating_add(1);
         }
         let number = self.count + 1;
         match btype {
-            1 => ifaces.push(parse_idb(r, body)),
+            1 => {
+                ifaces.push(parse_idb(r, body));
+                if self.names.as_mut().is_some_and(|names| !names.add(r, body)) {
+                    return self.warn("pcapng interface names exceed the memory limit".into());
+                }
+            }
             2 | 6 => {
                 let Some((mut head, data, offset, id)) =
                     parse_packet(r, body, ifaces, number, btype)
@@ -464,17 +477,7 @@ impl Decoder {
                 interface.interface_id = 0;
                 *packet_options = Some(PacketOptions::default());
                 // Simple packet block: no timestamp, interface 0.
-                if let (Some(orig), Some(iface)) = (r.u32(body, 0), ifaces.first()) {
-                    let avail = body.len().saturating_sub(4);
-                    let kept = (orig as usize).min(avail);
-                    let head = Head {
-                        number,
-                        precision: None,
-                        ts_sec: 0,
-                        ts_nsec: 0,
-                        orig_len: orig,
-                        linktype: iface.linktype,
-                    };
+                if let Some((head, kept)) = simple_packet(r, body, ifaces, number) {
                     self.count += 1;
                     return Step::Frame {
                         consumed: self.eat(blen),
@@ -840,7 +843,9 @@ fn packet_layout(r: Rd, btype: u32, mut tail: &[u8]) -> Option<PacketOptions> {
 
 /// Capture metadata for one borrowed frame.
 #[derive(Clone, Copy, Debug)]
-pub struct RecordInfo {
+pub struct RecordInfo<'a> {
+    /// Requested pcapng interface name, or `unknown` for an unnamed interface.
+    pub interface_name: Option<&'a str>,
     /// Decimal timestamp digits, absent for untimed simple packet blocks.
     pub precision: Option<u32>,
     /// Interface metadata, if provided by the container.
@@ -849,6 +854,18 @@ pub struct RecordInfo {
     pub options: Option<PacketOptions>,
     /// Capture container for this record.
     pub format: RecordFormat,
+}
+
+impl RecordInfo<'_> {
+    /// Add the requested per-record metadata to the first frame layer.
+    pub fn add_fields(self, fields: &mut crate::Fields) {
+        if let Some(name) = self.interface_name {
+            fields
+                .0
+                .insert(0, ("frame.interface_name", name.to_owned()));
+        }
+        self.interface.add_fields(fields);
+    }
 }
 
 /// The container determines which metadata accompanies the packet bytes.
@@ -987,12 +1004,23 @@ impl<R: Read> CaptureReader<R> {
             .map(|(frame, info)| (frame, info.precision)))
     }
 
+    /// Collect pcapng interface names. Enable before reading any frames.
+    /// The 4.0 and 4.2 profiles index names across sections. Other profiles
+    /// restart the list at each section. Retained names are limited to 16 MiB.
+    pub fn collect_interface_names(&mut self, compat: crate::Compat) {
+        self.p.dec.names = Some(InterfaceNames {
+            global: compat == crate::Compat::V42,
+            values: Vec::new(),
+            bytes: 0,
+        });
+    }
+
     /// Read one frame and its capture metadata, borrowing the same buffer as [`Self::next_frame`].
     ///
     /// # Errors
     ///
     /// Only I/O errors of the source.
-    pub fn next_record(&mut self) -> io::Result<Option<(Frame<'_>, RecordInfo)>> {
+    pub fn next_record(&mut self) -> io::Result<Option<(Frame<'_>, RecordInfo<'_>)>> {
         while !self.done {
             // `poll` fails only on the header, which `new` has read.
             match self.p.poll() {
@@ -1000,6 +1028,12 @@ impl<R: Read> CaptureReader<R> {
                     let precision = self.p.last.as_ref().and_then(|(head, _)| head.precision);
                     let info = RecordInfo {
                         interface: self.p.packet_interface(),
+                        interface_name: self
+                            .p
+                            .dec
+                            .names
+                            .as_ref()
+                            .and_then(|names| names.lookup(self.p.packet_interface())),
                         precision,
                         options: match self.p.dec.state {
                             State::Pcapng { packet_options, .. } => packet_options,
@@ -1021,6 +1055,59 @@ impl<R: Read> CaptureReader<R> {
             }
         }
         Ok(None)
+    }
+}
+
+fn simple_packet(r: Rd, body: &[u8], ifaces: &[Iface], number: u64) -> Option<(Head, usize)> {
+    let orig_len = r.u32(body, 0)?;
+    let kept = (orig_len as usize).min(body.len().saturating_sub(4));
+    let head = Head {
+        number,
+        precision: None,
+        ts_sec: 0,
+        ts_nsec: 0,
+        orig_len,
+        linktype: ifaces.first()?.linktype,
+    };
+    Some((head, kept))
+}
+
+struct InterfaceNames {
+    global: bool,
+    values: Vec<Option<Box<str>>>,
+    bytes: usize,
+}
+
+impl InterfaceNames {
+    fn lookup(&self, interface: PacketInterface) -> Option<&str> {
+        self.values
+            .get(interface.interface_id as usize)
+            .map(|value| value.as_deref().unwrap_or("unknown"))
+    }
+
+    fn add(&mut self, r: Rd, body: &[u8]) -> bool {
+        let mut rest = body.get(8..).unwrap_or_default();
+        let mut name = None;
+        while let (Some(code), Some(n)) = (r.u16(rest, 0), r.u16(rest, 2)) {
+            let len = usize::from(n);
+            if code == 0 {
+                break;
+            }
+            if code == 2 {
+                name = rest
+                    .get(4..4 + len)
+                    .and_then(|v| v.split(|&b| b == 0).next())
+                    .map(|v| String::from_utf8_lossy(v).into_owned().into_boxed_str());
+                break;
+            }
+            rest = rest.get(4 + len.next_multiple_of(4)..).unwrap_or_default();
+        }
+        self.bytes += std::mem::size_of_val(&name) + name.as_deref().map_or(0, str::len);
+        if self.bytes > 16 * 1024 * 1024 {
+            return false;
+        }
+        self.values.push(name);
+        true
     }
 }
 

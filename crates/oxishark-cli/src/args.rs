@@ -473,6 +473,8 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
     Ok(())
 }
 
+pub(crate) const IF_NAME: &str = "frame.interface_name";
+
 /// What one `-e` argument asks for.
 pub(crate) struct FieldSpec<'a> {
     /// The field; empty for a blank column.
@@ -493,14 +495,13 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     };
     if compat.legacy_cli() {
         let bits = flags(raw);
-        return (bits.is_some() || oxishark_core::table::is_supported_field(raw)).then_some(
-            FieldSpec {
+        return (bits.is_some() || raw == IF_NAME || oxishark_core::table::is_supported_field(raw))
+            .then_some(FieldSpec {
                 bits,
                 name: raw,
                 endpoint: oxishark_core::table::is_endpoint(raw),
                 nth: None,
-            },
-        );
+            });
     }
     let text = raw.trim();
     if text.is_empty() {
@@ -520,12 +521,14 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
         None => (text, None),
     };
     let bits = flags(name);
-    (bits.is_some() || oxishark_core::table::is_supported_field(name)).then_some(FieldSpec {
-        bits,
-        name,
-        nth,
-        endpoint: oxishark_core::table::is_endpoint(name),
-    })
+    (bits.is_some() || name == IF_NAME || oxishark_core::table::is_supported_field(name)).then_some(
+        FieldSpec {
+            bits,
+            name,
+            nth,
+            endpoint: oxishark_core::table::is_endpoint(name),
+        },
+    )
 }
 
 fn comment<'a>(
