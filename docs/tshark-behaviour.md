@@ -2489,6 +2489,15 @@ the captured prefix and its offset follows any tags. At 28 bytes the
 short marker disappears. See `arp_cuts` in `tools/oracle/raw_json.py`
 for request and reply opcodes with zero, one and two tags.
 
+### Raw DCCP spans (#77)
+
+For a DCCP Data packet with no options or payload, `-T jsonraw -j frame`
+shows `dccp_raw` as soon as both ports are present. The span includes
+all captured DCCP bytes. Before the fourth byte only `_ws.short_raw`
+follows IP. The short marker disappears when all 12 or 16 bytes are
+present, depending on the sequence number format. See `dccp_cuts`
+in `tools/oracle/raw_json.py` for both IP families and sequence lengths.
+
 ### Raw SCTP spans (#77)
 
 With `-T jsonraw -j frame`, a capture ending before byte 12 of the SCTP

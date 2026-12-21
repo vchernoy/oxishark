@@ -138,6 +138,21 @@ def ntp_cases(env):
     return count + 3
 
 
+def dccp_cuts(env):
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    for v6 in (False, True):
+        for bits, offset in ((4, 3), (5, 4)):
+            for coverage, checksum in ((0, 0), (0xAB, 0x1234)):
+                header = struct.pack(">HHBBHB", 4567, 9876, offset, coverage, checksum, bits)
+                header += bytes(range(4 * offset - len(header)))
+                for cut in range(len(header) + 1):
+                    data.extend(ah.record(v6, 33, header, cut))
+    cases = ([], ["-Y", "dccp"], ["-Y", "dccp.type == 2"], ["--no-duplicate-keys"])
+    for args in cases:
+        compare(env, data, "DCCP cuts", args)
+    return len(cases)
+
+
 def sctp_cuts(env):
     data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
     for v6 in (False, True):
@@ -192,6 +207,8 @@ def udp_cuts(env):
 def echo_cases(env):
     # Unsupported application layers must still fail.
     unsupported = [
+        ah.record(False, 33, bytes(12), 12),
+        ah.record(True, 33, bytes(4) + bytes([3]) + bytes(7), 12),
         ah.record(False, 132, bytes(11), 11),
         ah.record(True, 132, bytes(12) + bytes([14, 0, 0, 8]), 16),
         ah.record(False, 132, bytes(12) + bytes([1, 0, 0, 4]), 16),
@@ -282,7 +299,7 @@ def check():
     ]:
         compare(env, mixed, "mixed timestamps", ["-Y", expr] if expr else [])
     extra = packet_options(env) + link_cases(env) + echo_cases(env) + udp_cuts(env) + arp_cuts(env)
-    extra += sctp_cuts(env)
+    extra += sctp_cuts(env) + dccp_cuts(env)
     # Link type 101 now works for bare IP. Mislabeled Ethernet must still fail.
     invalid_raw = subprocess.run(
         [CLI, "-n", "-r", "-", "-T", "jsonraw", "-j", "frame"],
