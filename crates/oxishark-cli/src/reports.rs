@@ -135,8 +135,12 @@ fn protocols(out: &mut impl Write, version: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn print_preferences(out: &mut impl Write, prefs: Prefs, defrag: bool) -> io::Result<()> {
-    let defaults = crate::args::preferences(Prefs::default(), true);
+fn print_preferences(
+    out: &mut impl Write,
+    prefs: Prefs,
+    defrag: crate::args::Defrag,
+) -> io::Result<()> {
+    let defaults = crate::args::default_preferences();
     for ((name, enabled), (_, default)) in crate::args::preferences(prefs, defrag)
         .into_iter()
         .zip(defaults)
@@ -176,20 +180,16 @@ fn preference_report(args: &[String], version: &str) -> Option<ExitCode> {
     }
     let name = report?;
     let mut prefs = Prefs::default();
-    let mut defrag = true;
+    let mut defrag = crate::args::Defrag::default();
     for value in overrides {
-        match crate::args::apply_pref(&mut prefs, value) {
-            Ok(Some(value)) => defrag = value,
-            Ok(None) => {}
-            Err(err) => {
-                eprintln!("oxishark: {}", err.message);
-                return Some(ExitCode::from(err.code));
-            }
+        if let Err(err) = crate::args::apply_pref(&mut prefs, &mut defrag, value) {
+            eprintln!("oxishark: {}", err.message);
+            return Some(ExitCode::from(err.code));
         }
     }
     if name == "defaultprefs" {
         prefs = Prefs::default();
-        defrag = true;
+        defrag = crate::args::Defrag::default();
     }
     let mut out = io::stdout().lock();
     Some(finish(print_preferences(&mut out, prefs, defrag), &mut out))

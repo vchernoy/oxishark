@@ -13,7 +13,7 @@ NAMES = [
     "tcp.analyze_sequence_numbers",
     "tcp.relative_sequence_numbers",
 ]
-REPORT_NAMES = ["ip.defragment", *NAMES]
+REPORT_NAMES = ["ip.defragment", "ipv6.defragment", *NAMES]
 
 
 def check_current(env):
@@ -27,6 +27,9 @@ def check_current(env):
             report + ["-o", f"ip.defragment:{v}"]
             for v in ("FALSE", "tRuE", " TRUE", "TRUE ", "1", "yes", "", "\ttrue")
         ),
+        report + ["-oipv6.defragment:FALSE"],
+        report + ["-oip.defragment:FALSE", "-oipv6.defragment:FALSE"],
+        report + ["-oipv6.defragment:FALSE", *off, "-oipv6.defragment:TRUE"],
         report + off,
         off + report,
         report + off + ["-o", f"{NAMES[1]}:TRUE"],

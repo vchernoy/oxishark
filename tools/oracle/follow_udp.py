@@ -158,6 +158,10 @@ def ipv6_fragments(env):
         for spec, pref in (
             ("raw,0", []),
             ("yaml,0", ["-oip.defragment:FALSE"]),
+            ("raw,0", ["-oipv6.defragment:FALSE"]),
+            ("yaml,0", ["-oipv6.defragment:FALSE", "-oip.defragment:TRUE"]),
+            ("ascii,0", ["-oipv6.defragment:FALSE", "-oipv6.defragment:TRUE"]),
+            ("hex,0", ["-oip.defragment:FALSE", "-o", "ipv6.defragment:FALSE"]),
             ("hex,[::1]:60001,[::2]:60002", []),
         ):
             args = ["-nqr", "-", *pref, "-z", f"follow,udp,{spec}"]

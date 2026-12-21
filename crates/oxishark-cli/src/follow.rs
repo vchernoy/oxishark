@@ -280,11 +280,14 @@ impl Streams {
 pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> ExitCode {
     let compat = super::compat();
     let mut out = BufWriter::with_capacity(super::OUT_BUF, io::stdout().lock());
-    let mut fragments = if o.defrag == Some(false) {
+    let mut fragments = if o.defrag.v4 == Some(false) {
         oxishark_core::stats::UdpPayloads::ipv6_only()
     } else {
         oxishark_core::stats::UdpPayloads::default()
     };
+    if o.defrag.v6 == Some(false) {
+        fragments = fragments.first_ipv6_fragments();
+    }
     let mut streams = Streams::default();
     let limit = super::limits().max_flows;
     let mut fields = oxishark_core::Fields::default();

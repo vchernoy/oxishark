@@ -476,6 +476,8 @@ const BASH_PROBE: &str = r#"
             _oxishark && [[ ${COMPREPLY[*]} == FALSE ]] || exit 1
             COMP_WORDS=(oxishark -o ip.defragment :); COMP_CWORD=3
             _oxishark && [[ ${COMPREPLY[*]} == "TRUE FALSE" ]] || exit 1
+            COMP_WORDS=(oxishark -o ipv6.defragment:F); COMP_CWORD=2
+            _oxishark && [[ ${COMPREPLY[*]} == ipv6.defragment:FALSE ]] || exit 1
             COMP_WORDS=(oxishark -o ip.defragment:F); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[*]} == ip.defragment:FALSE ]] || exit 1
             COMP_WORDS=(oxishark -u h); COMP_CWORD=2

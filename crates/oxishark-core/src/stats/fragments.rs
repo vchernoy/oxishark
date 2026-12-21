@@ -11,6 +11,7 @@ pub(crate) enum Identification {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Fragment {
+    pub(crate) cut: bool,
     pub(crate) at: usize,
     pub(crate) id: Identification,
     pub(crate) offset: u16,
@@ -164,6 +165,7 @@ impl Payload {
 pub struct UdpPayloads {
     pending: HashMap<(Addr, Addr, Identification), Payload>,
     skip_v4: bool,
+    skip_v6: bool,
     complete: Vec<u8>,
 }
 
@@ -179,8 +181,16 @@ impl UdpPayloads {
         }
     }
 
+    /// Emit captured UDP bytes from each initial IPv6 fragment on arrival.
+    #[must_use]
+    pub fn first_ipv6_fragments(mut self) -> Self {
+        self.skip_v6 = true;
+        self
+    }
+
     /// Consume a fragment before iterating ordinary UDP taps. Return a
-    /// complete payload only on the frame that fills the final hole.
+    /// complete payload on the frame that fills the final hole, or
+    /// an initial fragment when the corresponding preference is off.
     ///
     /// # Errors
     ///
@@ -193,11 +203,28 @@ impl UdpPayloads {
         let (Some(fragment), Some((src, dst))) = (fields.5.fragment.take(), fields.3) else {
             return Ok(None);
         };
-        // IPv6 fragments have no individual UDP taps. Read ports only
-        // after completion. IPv4 has an existing tap on its first piece.
+        let bytes = || {
+            frame
+                .data
+                .get(fragment.at..)
+                .and_then(|b| b.get(..usize::from(fragment.len)))
+                .ok_or("invalid IP fragment range")
+        };
+        // IPv4 has an existing tap on its first piece. IPv6 supplies
+        // only a byte range, including any captured prefix on a cut.
         let header = match fragment.id {
             Identification::V4(_) if self.skip_v4 => return Ok(None),
             Identification::V4(_) => fields.5.udp.pop(),
+            Identification::V6(_) if self.skip_v6 => {
+                if fragment.offset != 0 {
+                    return Ok(None);
+                }
+                let data = bytes()?;
+                self.complete.clear();
+                self.complete.extend_from_slice(data);
+                return Ok(self.datagram(src, dst));
+            }
+            Identification::V6(_) if fragment.cut => return Ok(None),
             Identification::V6(_) => None,
         };
         let len = usize::from(fragment.len);
@@ -207,11 +234,7 @@ impl UdpPayloads {
         {
             return Ok(None);
         }
-        let data = frame
-            .data
-            .get(fragment.at..)
-            .and_then(|bytes| bytes.get(..len))
-            .ok_or("invalid IP fragment range")?;
+        let data = bytes()?;
         let key = (src, dst, fragment.id);
         if self.pending.len() >= MAX_PENDING && !self.pending.contains_key(&key) {
             return Err("too many incomplete UDP datagrams");
@@ -233,16 +256,19 @@ impl UdpPayloads {
             return Ok(None);
         }
         self.complete = payload.bytes;
+        Ok(self.datagram(src, dst))
+    }
+
+    fn datagram(&self, src: Addr, dst: Addr) -> Option<Datagram<'_>> {
         let [a, b, c, d, hi, lo, _, _, ..] = self.complete.as_slice() else {
-            return Ok(None);
+            return None;
         };
         let sport = u16::from_be_bytes([*a, *b]);
         let dport = u16::from_be_bytes([*c, *d]);
         let size = usize::from(u16::from_be_bytes([*hi, *lo]));
-        Ok(self
-            .complete
+        self.complete
             .get(8..size.min(self.complete.len()))
-            .map(|bytes| ((src, sport), (dst, dport), bytes)))
+            .map(|bytes| ((src, sport), (dst, dport), bytes))
     }
 }
 
@@ -250,6 +276,7 @@ impl UdpPayloads {
 fn holes_duplicates_and_reordered_tail() {
     let mut state = Pending::default();
     let first = Fragment {
+        cut: false,
         at: 0,
         id: Identification::V4(1),
         offset: 0,
@@ -275,6 +302,7 @@ fn pending_budget_allows_completion() {
     fields.3 = Some((Addr::default(), Addr::default()));
     let mut feed = |id, offset| {
         fields.5.fragment = Some(Fragment {
+            cut: false,
             at: 0,
             id: Identification::V4(id),
             offset,
@@ -306,6 +334,7 @@ fn payload_conflicts_and_budget() {
     fields.3 = Some((Addr::default(), Addr::default()));
     let mut feed = |id, offset, more, at| {
         fields.5.fragment = Some(Fragment {
+            cut: false,
             id,
             offset,
             len: 8,
@@ -328,4 +357,32 @@ fn payload_conflicts_and_budget() {
     assert_eq!(feed(Identification::V6(1), 0, true, 0), Ok(false));
     assert!(feed(Identification::V6(1), 0, true, 8).is_err());
     assert!(feed(Identification::V4(256), 0, true, 0).is_err());
+}
+
+#[test]
+fn first_ipv6_fragments_do_not_queue_or_consume_an_ipv4_slot() {
+    let mut tracker = UdpPayloads::default().first_ipv6_fragments();
+    let frame = crate::Frame {
+        number: 1,
+        ts_sec: 0,
+        ts_nsec: 0,
+        orig_len: 16,
+        linktype: 1,
+        data: b"\x00\x01\x00\x02\x00\x20\0\0payload",
+    };
+    let mut fields = Fields::default();
+    fields.3 = Some((Addr::default(), Addr::default()));
+    for id in 0..=256 {
+        fields.5.fragment = Some(Fragment {
+            id: Identification::V6(id),
+            at: 0,
+            offset: 0,
+            len: 15,
+            more: true,
+            cut: true,
+        });
+        let (_, _, bytes) = tracker.observe(&frame, &mut fields).unwrap().unwrap();
+        assert_eq!(bytes, b"payload");
+    }
+    assert!(tracker.pending.is_empty());
 }

@@ -576,7 +576,7 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
             args::StatArg::Phs(text) => Ok((
                 Stat::Phs(
                     oxishark_core::hierarchy::Hierarchy::new(text.clone())
-                        .first_fragments(o.defrag == Some(false)),
+                        .first_fragments(o.defrag.v4 == Some(false)),
                 ),
                 vec![filter::compile_phs(text.as_deref().unwrap_or(""))?],
             )),
@@ -1010,7 +1010,10 @@ fn main() -> ExitCode {
             while let Some(a) = it.next() {
                 let ok = a == "-o"
                     && it.next().is_some_and(|v| {
-                        args::apply_pref(&mut prefs, v).is_ok_and(|ip| ip != Some(true))
+                        let mut defrag = args::Defrag::default();
+                        args::apply_pref(&mut prefs, &mut defrag, v).is_ok()
+                            && defrag.v4 != Some(true)
+                            && defrag.v6.is_none()
                     });
                 if !ok {
                     eprintln!("{USAGE}");

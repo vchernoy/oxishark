@@ -307,8 +307,9 @@ names and labels, one pair per line. Use `-G fields,` for the compact
 list of all supported names. See [registry coverage by release and protocol](docs/tshark-behaviour.md#field-and-protocol-reports-54)
 for supported and missing names. Use `-G ftypes` for the TShark type glossary.
 `-G defaultprefs` lists the three supported TCP switches and the TShark
-default for `ip.defragment` (TRUE). OxiShark supports defragmentation only
-for the UDP statistics described below. Bash, Zsh and Fish complete
+defaults for `ip.defragment` and `ipv6.defragment` (both TRUE).
+UDP follow accepts both switches. The UDP statistics described below
+support IPv4 defragmentation only. Bash, Zsh and Fish complete
 preference names and Boolean values after `-o`.
 Use `-G currentprefs` to inspect their settings. The 4.6 profile applies
 command-line overrides such as `-G currentprefs -o tcp.analyze_sequence_numbers:FALSE`.
@@ -597,7 +598,9 @@ Each filter applies only to its own table.
   the payload captured in the first IPv4 fragment. IPv6 follow also
   waits for completion when the Fragment header immediately follows the
   base header and points directly to UDP. The IPv4 preference does not
-  affect IPv6. Truncated IPv6 fragments do not contribute bytes.
+  affect IPv6. By default truncated IPv6 fragments do not contribute
+  bytes. Use `-o ipv6.defragment:FALSE` for the UDP payload captured
+  in each initial IPv6 fragment, including repeats and partial captures.
   The two families share a limit of 256 incomplete UDP datagrams
   (16 MiB of payload storage). Conflicting bytes or incompatible final
   lengths stop the command. Reusing an ID before completion and other

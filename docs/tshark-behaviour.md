@@ -804,7 +804,7 @@ and now case, whitespace and escaping are significant (numbers in `0x...` are st
 ### Boolean preferences
 
 On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-G defaultprefs` reports
-`ip.defragment`, `tcp.desegment_tcp_streams`, `tcp.analyze_sequence_numbers` and
+`ip.defragment`, `ipv6.defragment`, `tcp.desegment_tcp_streams`, `tcp.analyze_sequence_numbers` and
 `tcp.relative_sequence_numbers` as TRUE. On synthetic/tcp_back_fast.pcap,
 `-o tcp.analyze_sequence_numbers:tRuE` and a leading space before TRUE
 enable analysis. Empty values, 1, yes and TRUE with a trailing space disable
@@ -2134,6 +2134,13 @@ does not duplicate the output. The same addresses with IDs 1 and
 65537 yield two distinct payloads. An atomic fragment reaches UDP
 immediately. The YAML output with `-o ip.defragment:FALSE` still
 shows the completed IPv6 datagram.
+
+On all five versions, `-o ipv6.defragment:FALSE -z follow,udp,raw,0`
+shows `0001020304050607` from the first fragment of the same datagram.
+This also holds if it arrives last or the tail is missing. Repeating
+the initial fragment gives two lines. A one-byte snapshot cut to that
+fragment leaves seven bytes. A fragment with only the UDP header gives
+no output bytes. Atomic fragments keep all 35 payload bytes.
 
 For `-z follow,udp,hex,0`, each direction has its own uppercase hex offset
 starting at zero. A new datagram starts a fresh line. Lines hold up to 16
