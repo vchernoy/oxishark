@@ -31,7 +31,7 @@ const USAGE: &str = "usage: oxishark -r <file|-> [--temp-dir <dir>] -T fields|js
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|ntp|ssdp|data]... [-n | -N n -H <hosts>] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        oxishark -G fields|protocols|ftypes|defaultprefs|currentprefs\n\
        oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|snoop] [-g] -w <new-file|-> [ -P -T fields -e <field> ]\n\
-       oxishark -r <ethernet.pcap|ethernet.pcapng> -T jsonraw -j frame [-Y <filter>]\n\
+       oxishark -r <capture> -T jsonraw -j frame [-Y <filter>]\n\
        oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|a|ad|adoy|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
        oxishark -G dissector-tables|dissectors|decodes|heuristic-decodes|values\n\
        oxishark --completions bash|zsh|fish\n\
@@ -447,8 +447,10 @@ fn write_packet(out: &mut impl Write, row: &[u8], flush: bool) -> Sink {
 
 fn prepare_output(o: &Options, reader: &mut Reader) -> std::io::Result<Option<save::Writer>> {
     let header = reader.output_header();
-    if o.format.as_deref() == Some("jsonraw") && header.is_some_and(|(link, _, _)| link != 1) {
-        return Err(std::io::Error::other("jsonraw requires Ethernet input"));
+    if o.format.as_deref() == Some("jsonraw")
+        && header.is_some_and(|(link, _, _)| !raw::supported_link(link))
+    {
+        return Err(std::io::Error::other("unsupported jsonraw link type"));
     }
     if o.destination.is_some()
         && header.is_none()

@@ -176,9 +176,11 @@ with statistics are not supported.
 ### Inspect raw offsets
 
 `oxishark -r corpus/synthetic/dns_basic.pcap -T jsonraw -j frame` includes
-the original bytes and protocol offsets. This initial subset requires
-complete Ethernet frames in classic pcap, snoop v2 or pcapng (Simple,
-Enhanced and obsolete Packet Blocks). Enhanced blocks can carry comments,
+the original bytes and protocol offsets. Use complete frames in classic
+pcap or pcapng (Simple, Enhanced and obsolete Packet Blocks), or Ethernet
+in snoop v2. In addition to Ethernet, IPv4 and IPv6 can use bare IP
+(link types 101, 228 and 229), NULL or LOOP, PPP with a four-byte header,
+and Linux cooked v1 or v2. Enhanced blocks can carry comments,
 a queue number, a drop count, a packet ID and flags for direction,
 reception type and link errors (bits 0–4 and 24–31). FCS lengths and
 other packet options are unsupported. Frames may have one service

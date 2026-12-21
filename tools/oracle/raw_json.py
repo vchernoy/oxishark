@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CLI = os.getenv("OXISHARK", ROOT / "target/release/oxishark")
 
 
-def pcapng(order, named=False, kind=6, options=b"", link=1, sequence=None):
+def pcapng(order, named=False, kind=6, options=b"", link=1, sequence=None, second=None):
     def pack(fmt, *args):
         return struct.pack(order + fmt, *args)
 
@@ -23,7 +23,7 @@ def pcapng(order, named=False, kind=6, options=b"", link=1, sequence=None):
 
     cap = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
     n = int.from_bytes(cap[32:36], "little")
-    packet = cap[40 : 40 + n] + bytes(-n % 4)
+    first = cap[40 : 40 + n]
     data = block(0x0A0D0D0A, pack("IHHq", 0x1A2B3C4D, 1, 0, -1))
     for d in (6, 9):
         name = pack("HH4s", 2, 4, b"eth0") if named else b""
@@ -31,6 +31,9 @@ def pcapng(order, named=False, kind=6, options=b"", link=1, sequence=None):
             1, pack("HHIHHB3x", link if d == 9 else 1, 0, 65535, 9, 1, d) + name + bytes(4)
         )
     for number, record in enumerate(sequence or [kind, kind]):
+        frame = second if second is not None and number % 2 and record != 3 else first
+        n = len(frame)
+        packet = frame + bytes(-n % 4)
         if record == 3:
             data += block(3, pack("I", n) + packet)
             continue
@@ -67,6 +70,35 @@ def packet_options(env):
     return count
 
 
+def link_cases(env):
+    cap = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
+    ip = cap[54 : 40 + int.from_bytes(cap[32:36], "little")]
+    udp = ip[20:]
+    ipv6 = struct.pack(">IHBB", 6 << 28, len(udp), 17, 64) + bytes(31) + b"\1" + udp
+    count = 0
+    for packet, family, kind, proto, raw in [
+        (ip, 2, 0x0800, 0x21, 228),
+        (ipv6, 24, 0x86DD, 0x57, 229),
+    ]:
+        links = {
+            101: b"",
+            raw: b"",
+            0: struct.pack("<I", family),
+            108: struct.pack(">I", family),
+            9: bytes([255, 3, 0, proto]),
+            113: struct.pack(">HHH8sH", 0, 1, 6, bytes(8), kind),
+            276: struct.pack(">HHIHBB8s", kind, 0, 1, 1, 0, 6, bytes(8)),
+        }
+        for link, prefix in links.items():
+            frame = prefix + packet
+            label = f"link {link} family {family}"
+            data = cap[:20] + struct.pack("<I", link) + cap[24:32]
+            compare(env, data + struct.pack("<II", len(frame), len(frame)) + frame, label, [])
+            compare(env, pcapng("<", link=link, second=frame), label + " pcapng", [])
+            count += 2
+    return count
+
+
 def check():
     env = dict(tshark_table.our_env(), TZ="UTC")
     cases = [
@@ -95,9 +127,19 @@ def check():
         "frame.number == 4",
     ]:
         compare(env, mixed, "mixed timestamps", ["-Y", expr] if expr else [])
-    extra = packet_options(env)
+    extra = packet_options(env) + link_cases(env)
+    # Link type 101 now works for bare IP. Mislabeled Ethernet must still fail.
+    invalid_raw = subprocess.run(
+        [CLI, "-n", "-r", "-", "-T", "jsonraw", "-j", "frame"],
+        input=pcapng("<", link=101),
+        env=env,
+        capture_output=True,
+        check=False,
+    )
+    if invalid_raw.returncode != 2 or b"unsupported raw layer layout" not in invalid_raw.stderr:
+        raise SystemExit("expected Ethernet mislabeled as raw IP to fail")
     for invalid in (
-        pcapng("<", link=101),
+        pcapng("<", link=127),
         pcapng("<", options=struct.pack("<HH4sI", 3, 4, b"hash", 0)),
         pcapng("<", options=struct.pack("<HHI", 4, 8, 0)),
         pcapng("<", options=struct.pack("<HHII", 2, 4, 0x100, 0)),

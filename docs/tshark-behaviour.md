@@ -1844,3 +1844,18 @@ An invalid first path takes precedence over a duplicate. On Linux with
 4.6.10, a directory owned by the caller with mode 0700 worked. Removing
 any of its owner read, write or execute bits gave "not a writable directory"
 when tested as an unprivileged user.
+
+### Raw JSON on IP links (#77)
+
+The `link_cases` probe in `tools/oracle/raw_json.py` places the same UDP
+DNS query after IPv4 and IPv6 headers in classic pcap and on interface 1
+of mixed Ethernet/IP pcapng files. With `-T jsonraw -j frame`, NULL and
+LOOP give a four-byte `null_raw` span. PPP with address, control and a
+two-byte protocol gives a four-byte `ppp_raw` span. Linux cooked v1 and
+v2 both use `sll_raw`, with lengths 16 and 20 respectively.
+
+For link type 101, the whole packet is repeated in `raw_raw` with offset
+zero and no accompanying filtered `raw` object. The IP header starts at
+offset zero too. With 228 (IPv4) or 229 (IPv6), 4.0.17, 4.2.2, 4.2.6
+and 4.4.19 omit `raw_raw` entirely. On 4.6.10 these two types use the same
+shape as 101. The shape follows the packet interface in a mixed capture.

@@ -98,7 +98,7 @@ pub(crate) fn packet(
         out.extend(b"    \"_score\": null,\n    \"_source\": {\n      \"layers\": {");
     }
     if opts.format.as_deref() == Some("jsonraw") {
-        if !position.raw_supported() || fr.linktype != 1 {
+        if !position.raw_supported() || !crate::raw::supported_link(fr.linktype) {
             eprintln!(
                 "oxishark: unsupported jsonraw capture record at frame {}",
                 fr.number
