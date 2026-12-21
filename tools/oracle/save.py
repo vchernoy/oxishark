@@ -106,7 +106,7 @@ def pcapng_links(env):
 def from_pcapng(env):
     section = pcapng("<", sequence=[6, 2, 3]) + pcapng(">", named=True)
     empty = pcapng(">")[:60]  # Section and one interface.
-    for fmt in ("pcap", "nsecpcap"):
+    for fmt in ("pcap", "nsecpcap", "snoop"):
         for data, extra in (
             (empty, []),
             (section, []),
@@ -119,6 +119,12 @@ def from_pcapng(env):
             actual = subprocess.check_output([CLI, *args], input=data, env=env)
             if actual != expected:
                 raise SystemExit(f"pcapng to {fmt} differs for {extra} ({len(data)} bytes)")
+            if fmt == "snoop":
+                fields = ["-nr-", "-Tfields", "-eframe.time_epoch", "-eframe.cap_len", "-eeth.src"]
+                reference = subprocess.check_output(["tshark", *fields], input=actual)
+                ours = subprocess.check_output([CLI, *fields], input=expected, env=env)
+                if reference != ours:
+                    raise SystemExit(f"snoop readback differs for {extra}")
     with tempfile.TemporaryDirectory() as tmp:
         for data in (pcapng("<", link=101), empty[:28]):
             path = Path(tmp) / "refused.pcap"
