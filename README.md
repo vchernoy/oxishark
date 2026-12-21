@@ -242,7 +242,10 @@ names, including protocols that share fields. For example, look up
 names and labels, one pair per line. Use `-G fields,` for the compact
 list of all supported names. See [registry coverage by release and protocol](docs/tshark-behaviour.md#field-and-protocol-reports-54)
 for supported and missing names. Use `-G ftypes` for the TShark type glossary.
-`-G defaultprefs` lists the defaults for the three supported TCP switches.
+`-G defaultprefs` lists the three supported TCP switches and the TShark
+default for `ip.defragment` (TRUE). OxiShark supports defragmentation only
+for the UDP statistics described below. Bash, Zsh and Fish complete
+preference names and Boolean values after `-o`.
 Use `-G currentprefs` to inspect their settings. The 4.6 profile applies
 command-line overrides such as `-G currentprefs -o tcp.analyze_sequence_numbers:FALSE`.
 Earlier profiles require `-G` first and ignore subsequent overrides. Local
@@ -296,6 +299,14 @@ Writing accepts classic pcap, Ethernet snoop v2 and the pcapng subset below. Use
 version 2 with microsecond timestamps and zero cumulative drops. The CLI refuses existing paths and does
 not mix capture bytes with text or statistics. Discard partial files on
 error. Packet bytes include the original payload, even when filtered.
+
+To include names from an explicit hosts file in pcapng, use
+`oxishark -r in.pcap -N n -H hosts.txt -T fields -e ip.host -e ipv6.host -W n -w out.pcapng`.
+**The name block may disclose addresses and names from packets hidden by
+a display filter.** Omit `-W n` to avoid adding this block. Only names seen
+on input are included. When filtering, select an IPv4 field too. The 4.2
+profile ignores host files. Captured DNS and external lookups are unavailable
+for this export.
 
 For pcapng to pcapng, use `oxishark -r in.pcapng -Y udp -w out.pcapng`.
 Each section must start with one or more Interface Description Blocks,
@@ -485,7 +496,12 @@ Each filter applies only to its own table.
 - Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z hosts`, `-z ip_hosts,tree` and `-z plen,tree`, `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TCP and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
 - `-q -z follow,udp,raw,0`, `-q -z follow,udp,ascii,0`,
   `-q -z follow,udp,hex,0` or `-q -z follow,udp,yaml,0` prints a single
-  numbered UDP stream on its own. Use unfragmented captures. Stream IDs start
+  UDP stream on its own. Use unfragmented captures. To select by numeric endpoints,
+  replace the number with two addresses including ports. For example, use
+  `-q -z follow,udp,raw,10.0.0.1:60001,10.0.0.2:60002` or
+  `-q -z 'follow,udp,ascii,[::1]:60001,[::2]:60002'`.
+  Either order selects both directions without tracking earlier streams.
+  For selection by number, stream IDs start
   at zero in capture order. The first payload sets the direction. The CLI
   keeps at most `OXISHARK_MAX_FLOWS` earlier endpoint pairs (default 100000)
   and streams payloads directly to stdout. YAML includes the original

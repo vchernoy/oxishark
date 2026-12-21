@@ -471,6 +471,12 @@ const BASH_PROBE: &str = r#"
             _oxishark && [[ ${COMPREPLY[*]} == fields,frame.number ]] || exit 1
             COMP_WORDS=(oxishark -Y frame.time_delta_d); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[*]} == frame.time_delta_displayed ]] || exit 1
+            COMP_WORDS=(oxishark -o ip.defragment : F); COMP_CWORD=4
+            _oxishark && [[ ${COMPREPLY[*]} == FALSE ]] || exit 1
+            COMP_WORDS=(oxishark -o ip.defragment :); COMP_CWORD=3
+            _oxishark && [[ ${COMPREPLY[*]} == "TRUE FALSE" ]] || exit 1
+            COMP_WORDS=(oxishark -o ip.defragment:F); COMP_CWORD=2
+            _oxishark && [[ ${COMPREPLY[*]} == ip.defragment:FALSE ]] || exit 1
             COMP_WORDS=(oxishark -u h); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[*]} == hms ]] || exit 1
             COMP_WORDS=(oxishark summ); COMP_CWORD=1
@@ -523,6 +529,8 @@ fn load_completion_scripts() {
             _oxishark | grep -qx io,phs || exit 1
             _oxishark | grep -qx follow,udp,hex,0 || exit 1
             compadd() { print -rl -- "$names[@]"; }
+            words=(oxishark -o ip.defragment:F); CURRENT=3; PREFIX=$words[3]
+            _oxishark | grep -qx ip.defragment:FALSE || exit 1
             words=(oxishark -e dns.flags.rc); CURRENT=3; PREFIX=$words[3]
             _oxishark | grep -qx dns.flags.rcode || exit 1
             words=(oxishark -e fram); CURRENT=3; PREFIX=$words[3]
@@ -550,6 +558,7 @@ fn load_completion_scripts() {
             complete -C 'oxishark -d udp.port==53:2,n' | grep -qx 'udp.port==53:2,ntp'; or exit 1
             complete -C 'oxishark -G hel' | grep -qx help; or exit 1
             complete -C 'oxishark -G fields,frame.nu' | grep -q '^fields,frame.number'; or exit 1
+            complete -C 'oxishark -o ip.defragment:F' | grep -qx ip.defragment:FALSE; or exit 1
             complete -C 'oxishark -T jsonr' | grep -q '^jsonraw'; or exit 1
             complete -C 'oxishark -e fram' | grep -qx frame; or exit 1
             complete -C 'oxishark -e dns.flags.rc' | grep -qx dns.flags.rcode; or exit 1
@@ -1040,6 +1049,30 @@ fn offline_hosts_only_change_selected_host_fields() {
             run_as("4.6", &[base.as_slice(), &bad].concat(), &pcap).0,
             Some(0)
         );
+    }
+}
+
+#[test]
+fn follow_udp_endpoints() {
+    let data = include_bytes!("../../../corpus/synthetic/dns_basic.pcap");
+    let args = [
+        "-nqr",
+        "-",
+        "-z",
+        "follow,udp,hex,10.0.0.1:53,10.0.0.5:53124,2",
+    ];
+    let (code, out, err) = run(&args, data);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Filter: ((ip.src eq 10.0.0.1 and udp.srcport eq 53)"));
+    assert!(out.contains("Node 0: 10.0.0.5:53124\nNode 1: 10.0.0.1:53\n\t00000000"));
+    for spec in [
+        "follow,udp,raw,10.0.0.1:53,[::1]:53",
+        "follow,udp,raw,10.0.0.1:0,10.0.0.5:53124",
+        "follow,udp,raw,10.0.0.1:65536,10.0.0.5:53124",
+    ] {
+        let (code, out, _) = run(&["-nqr", "-", "-z", spec], data);
+        assert_eq!(code, Some(1));
+        assert_eq!(out, "");
     }
 }
 

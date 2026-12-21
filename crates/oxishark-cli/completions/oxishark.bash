@@ -20,6 +20,15 @@ _oxishark() {
         left=${COMP_WORDS[i-1]}${COMP_WORDS[i]}$left
         i=$((i-2))
     done
+    if [[ $cur == : && COMP_CWORD -ge 3 && ${COMP_WORDS[COMP_CWORD-2]} == -o ]]; then
+        left=$prev:
+        cur=
+        i=$((COMP_CWORD-2))
+    fi
+    if (( i > 0 )) && [[ ${COMP_WORDS[i]} == -o ]]; then
+        while IFS= read -r name; do COMPREPLY+=("${name#"$left"}"); done < <(oxishark --complete-pref "$left$cur")
+        return 0
+    fi
     if (( i > 0 )) && [[ ${COMP_WORDS[i]} == -d ]]; then
         while IFS= read -r name; do
             [[ $name == udp.port== ]] && compopt -o nospace 2>/dev/null
@@ -40,6 +49,7 @@ _oxishark() {
             prefix=${cur%"${cur##*[!a-zA-Z0-9_.]}"}
             while IFS= read -r name; do COMPREPLY+=("$prefix$name"); done < <(oxishark --list-fields --cli "${cur#"$prefix"}")
             return ;;
+        -W) choices='n' ;;
         -F) choices='pcapng pcap nsecpcap snoop' ;;
         -u) choices='s hms' ;;
         -t) choices='e r d dd a ad adoy u ud udoy' ;;
@@ -49,7 +59,7 @@ _oxishark() {
         -E) choices='header=y header=n quote=d quote=s quote=n occurrence=f occurrence=l occurrence=a bom=y bom=n separator= aggregator=' ;;
         -z) choices='conv,eth conv,ip conv,ipv6 conv,tcp conv,udp endpoints,eth endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp io,stat,0 io,stat,1 plen,tree ptype,tree ip_hosts,tree hosts hosts,ipv4 hosts,ipv6 io,phs follow,udp,raw,0 follow,udp,ascii,0 follow,udp,hex,0 follow,udp,yaml,0' ;;
         --completions) choices='bash zsh fish' ;;
-        *) choices='-r -w --capture-comment -F -G -d -x -S -t -u --hexdump --temp-dir -Y -T -e -E -c -n -N -H -g -P -q -Q -l -z -o -h -v --help --version --reference --index-offset --completions'
+        *) choices='-r -w -W --capture-comment -F -G -d -x -S -t -u --hexdump --temp-dir -Y -T -e -E -c -n -N -H -g -P -q -Q -l -z -o -h -v --help --version --reference --index-offset --completions'
            if (( COMP_CWORD == 1 )); then choices+=' table summary'; fi ;;
     esac
     while IFS= read -r name; do
