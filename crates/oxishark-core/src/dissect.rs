@@ -1175,6 +1175,22 @@ fn gre<'a>(d: &'a [u8], rem: usize, f: &mut Fields) -> Option<(&'a [u8], usize, 
     }
 }
 
+// RFC 4302 section 2. The first two fields appear together. Report
+// only the fixed numeric header, without processing any protected data.
+fn authentication_header(data: &[u8], f: &mut Fields) {
+    let (Some(next), Some(length)) = (byte(data, 0), byte(data, 1)) else {
+        return;
+    };
+    f.set("ah.next_header", next);
+    f.set("ah.length", length);
+    if let Some(spi) = be32(data, 4) {
+        f.set_text("ah.spi", || format!("0x{spi:08x}"));
+    }
+    if let Some(seq) = be32(data, 8) {
+        f.set("ah.sequence", seq);
+    }
+}
+
 fn ipv4_taps(d: &[u8], rem: usize, hl: usize, quoted: bool, total: Option<u16>, f: &mut Fields) {
     // A header cut short inside its options: whether the tap is reached depends on the release
     // ("Cut-short IPv4 headers with options" in docs/tshark-behaviour.md).
@@ -1302,6 +1318,7 @@ fn ipv4_layer<'a>(
         1 => icmp(payload, reported, quoted, f, false),
         4 | 41 => return Some((payload, reported?, proto == 41)),
         47 => return gre(payload, reported?, f),
+        51 => authentication_header(payload, f),
         6 => tcp(
             payload,
             reported,
@@ -1384,6 +1401,7 @@ fn ipv6_layer<'a>(
     match nh {
         4 | 41 => return Some((payload, reported?, nh == 41)),
         47 => return gre(payload, reported?, f),
+        51 => authentication_header(payload, f),
         6 => tcp(
             payload,
             reported,
@@ -1983,6 +2001,27 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         }
         if owner == crate::http::Owner::Dns {
             crate::dns::dissect_tcp(payload, 0, [src, dst].contains(&5353), f);
+        }
+    }
+}
+
+#[cfg(test)]
+mod ah_tests {
+    use super::{Fields, authentication_header};
+
+    #[test]
+    fn fixed_fields_appear_only_at_complete_boundaries() {
+        let header = [59, 4, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255];
+        for end in 0..=header.len() {
+            let mut fields = Fields::default();
+            authentication_header(header.get(..end).unwrap_or_default(), &mut fields);
+            assert_eq!(fields.get("ah.next_header"), (end >= 2).then_some("59"));
+            assert_eq!(fields.get("ah.length"), (end >= 2).then_some("4"));
+            assert_eq!(fields.get("ah.spi"), (end >= 8).then_some("0x00000001"));
+            assert_eq!(
+                fields.get("ah.sequence"),
+                (end >= 12).then_some("4294967295")
+            );
         }
     }
 }
