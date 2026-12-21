@@ -15,7 +15,7 @@ complete -c oxishark -s e -x -a '(oxishark --list-output-fields)'
 complete -c oxishark -s g
 complete -c oxishark -s P
 complete -c oxishark -s w -r -F
-complete -c oxishark -s F -x -a 'pcapng pcap nsecpcap'
+complete -c oxishark -s F -x -a 'pcapng pcap nsecpcap snoop'
 complete -c oxishark -s x -f
 complete -c oxishark -s S -x
 complete -c oxishark -l hexdump -x -a 'frames all ascii delimit noascii time'

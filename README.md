@@ -154,9 +154,10 @@ oxishark -r input.pcap -Y udp -w udp.pcapng -P -T fields -e frame.number
 Conversion keeps the captured bytes but drops the optional classic pcap
 frame check sequence (FCS) length declaration, as observed in TShark.
 
-Writing currently requires classic pcap input. Use a new path or stdout
+Writing accepts classic pcap and Ethernet snoop v2 input. Use a new path or stdout
 (`-w -`). The default is pcapng. Choose `-F pcap` for microseconds or
-`-F nsecpcap` for nanoseconds. The CLI refuses existing paths and does
+`-F nsecpcap` for nanoseconds. For Ethernet, `-F snoop` writes RFC 1761
+version 2 with microsecond timestamps and zero cumulative drops. The CLI refuses existing paths and does
 not mix capture bytes with text or statistics. Discard partial files on
 error. Packet bytes include the original payload, even when filtered.
 

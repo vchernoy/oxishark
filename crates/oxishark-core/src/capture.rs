@@ -808,6 +808,12 @@ impl<R: Read> CaptureReader<R> {
         (network & (1 << 26) != 0).then_some(((network >> 28) * 2) as u8)
     }
 
+    /// True before reading frames from a supported Ethernet snoop capture.
+    #[must_use]
+    pub fn is_snoop(&self) -> bool {
+        matches!(self.p.dec.state, State::Snoop)
+    }
+
     /// Classic pcap link type, snapshot length and nanosecond precision flag. Call before reading frames.
     /// Empty sources, snoop and pcapng have no global pcap header.
     #[must_use]

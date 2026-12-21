@@ -46,7 +46,7 @@ impl Session {
 
     fn writer_for(&self, format: &str) -> Result<CaptureWriter, String> {
         let format = Format::from_name(format).ok_or_else(|| {
-            format!("unknown capture format {format:?} (pcapng, pcap or nsecpcap)")
+            format!("unknown capture format {format:?} (pcapng, pcap, nsecpcap or snoop)")
         })?;
         Ok(CaptureWriter::new(
             format,
@@ -200,7 +200,7 @@ impl Session {
 
 #[wasm_bindgen]
 impl Session {
-    /// Starts saving as `format` (`pcapng`, `pcap` or `nsecpcap`) the frames passing the display
+    /// Starts saving as `format` (`pcapng`, `pcap`, `nsecpcap` or `snoop`) the frames passing the display
     /// filter text `filter` (blank: all frames); independent of the filter the table uses.
     /// Returns the file header, the first bytes of the output.
     ///
@@ -309,6 +309,7 @@ mod tests {
             ("pcapng", Format::Pcapng),
             ("pcap", Format::Pcap),
             ("nsecpcap", Format::NsecPcap),
+            ("snoop", Format::Snoop),
         ] {
             for budget in [1, 100, 1 << 20] {
                 let mut s = Session::from_bytes(&capture()).unwrap();
