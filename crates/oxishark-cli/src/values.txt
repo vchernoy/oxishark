@@ -673,6 +673,236 @@
 *|V|ip.proto|222|Unassigned
 *|V|ip.proto|223|Unassigned
 *|V|ip.proto|224|Novell NCS Heartbeat
+*|E|ah.next_header|225|ipproto_val|[Direct (indexed) Access]
+*|V|ah.next_header|0|IPv6 Hop-by-Hop Option
+*|V|ah.next_header|1|ICMP
+*|V|ah.next_header|2|IGMP
+*|V|ah.next_header|3|GGP
+*|V|ah.next_header|4|IPIP
+*|V|ah.next_header|5|Stream
+*|V|ah.next_header|6|TCP
+*|V|ah.next_header|7|CBT
+*|V|ah.next_header|8|EGP
+*|V|ah.next_header|9|IGRP
+*|V|ah.next_header|10|BBN RCC
+*|V|ah.next_header|11|Network Voice
+*|V|ah.next_header|12|PUP
+*|V|ah.next_header|13|ARGUS
+*|V|ah.next_header|14|EMCON
+*|V|ah.next_header|15|XNET
+*|V|ah.next_header|16|CHAOS
+*|V|ah.next_header|17|UDP
+*|V|ah.next_header|18|Multiplex
+*|V|ah.next_header|19|DCN Measurement
+*|V|ah.next_header|20|Host Monitoring
+*|V|ah.next_header|21|Packet radio
+*|V|ah.next_header|22|IDP
+*|V|ah.next_header|23|Trunk-1
+*|V|ah.next_header|24|Trunk-2
+*|V|ah.next_header|25|Leaf-1
+*|V|ah.next_header|26|Leaf-2
+*|V|ah.next_header|27|Reliable Data
+*|V|ah.next_header|28|IRT
+*|V|ah.next_header|29|ISO TP4
+*|V|ah.next_header|30|Bulk Data
+*|V|ah.next_header|31|MFE NSP
+*|V|ah.next_header|32|Merit Internodal
+*|V|ah.next_header|33|Datagram Congestion Control Protocol
+*|V|ah.next_header|34|3rd Party Connect
+*|V|ah.next_header|35|Inter-Domain Policy Routing Protocol
+*|V|ah.next_header|36|XTP
+*|V|ah.next_header|37|Datagram delivery
+*|V|ah.next_header|38|Control Message
+*|V|ah.next_header|39|TP++
+*|V|ah.next_header|40|IL
+*|V|ah.next_header|41|IPv6
+*|V|ah.next_header|42|Source demand routing
+*|V|ah.next_header|43|Routing Header for IPv6
+*|V|ah.next_header|44|Fragment Header for IPv6
+*|V|ah.next_header|45|Inter-Domain Routing Protocol
+*|V|ah.next_header|46|Reservation Protocol
+*|V|ah.next_header|47|Generic Routing Encapsulation
+*|V|ah.next_header|48|Dynamic source routing
+*|V|ah.next_header|49|BNA
+*|V|ah.next_header|50|Encap Security Payload
+*|V|ah.next_header|51|Authentication Header
+*|V|ah.next_header|52|INSLP
+*|V|ah.next_header|53|SWIPE
+*|V|ah.next_header|54|NBMA ARP
+*|V|ah.next_header|55|IP Mobility
+*|V|ah.next_header|56|TLSP Kryptonet
+*|V|ah.next_header|57|SKIP
+*|V|ah.next_header|58|ICMPv6
+*|V|ah.next_header|59|No Next Header for IPv6
+*|V|ah.next_header|60|Destination Options for IPv6
+*|V|ah.next_header|61|any host internal protocol
+*|V|ah.next_header|62|Mobile IPv6 (old)
+*|V|ah.next_header|63|any local network
+*|V|ah.next_header|64|SATNET EXPAK
+*|V|ah.next_header|65|Kryptolan
+*|V|ah.next_header|66|Remote Virtual Disk
+*|V|ah.next_header|67|IPPC
+*|V|ah.next_header|68|any distributed file system
+*|V|ah.next_header|69|SATNET Monitoring
+*|V|ah.next_header|70|VISA
+*|V|ah.next_header|71|IPCV
+*|V|ah.next_header|72|CPNX
+*|V|ah.next_header|73|CPHB
+*|V|ah.next_header|74|Wang Span
+*|V|ah.next_header|75|Packet Video
+*|V|ah.next_header|76|Backroom SATNET Mon
+*|V|ah.next_header|77|Sun ND Protocol
+*|V|ah.next_header|78|Wideband Mon
+*|V|ah.next_header|79|Wideband Expak
+*|V|ah.next_header|80|ISO Internet Protocol
+*|V|ah.next_header|81|VMTP
+*|V|ah.next_header|82|Secure VMTP
+*|V|ah.next_header|83|VINES
+*|V|ah.next_header|84|TTP
+*|V|ah.next_header|85|NSFNET IGP
+*|V|ah.next_header|86|Dissimilar Gateway
+*|V|ah.next_header|87|TCF
+*|V|ah.next_header|88|EIGRP
+*|V|ah.next_header|89|OSPF IGP
+*|V|ah.next_header|90|Sprite RPC
+*|V|ah.next_header|91|Locus ARP
+*|V|ah.next_header|92|Multicast Transport
+*|V|ah.next_header|93|AX.25 Frames
+*|V|ah.next_header|94|IP in IP
+*|V|ah.next_header|95|MICP
+*|V|ah.next_header|96|Semaphore
+*|V|ah.next_header|97|Ether in IP
+*|V|ah.next_header|98|ENCAP
+*|V|ah.next_header|99|any private encryption scheme
+*|V|ah.next_header|100|GMTP
+*|V|ah.next_header|101|Ipsilon Flow
+*|V|ah.next_header|102|PNNI over IP
+*|V|ah.next_header|103|PIM
+*|V|ah.next_header|104|ARIS
+*|V|ah.next_header|105|SCPS
+*|V|ah.next_header|106|QNX
+*|V|ah.next_header|107|Active Networks
+*|V|ah.next_header|108|IPComp
+*|V|ah.next_header|109|Sitara Networks
+*|V|ah.next_header|110|Compaq Peer
+*|V|ah.next_header|111|IPX IN IP
+*|V|ah.next_header|112|VRRP
+*|V|ah.next_header|113|PGM
+*|V|ah.next_header|114|any 0-hop protocol
+*|V|ah.next_header|115|Layer 2 Tunneling
+*|V|ah.next_header|116|DDX
+*|V|ah.next_header|117|IATP
+*|V|ah.next_header|118|STP
+*|V|ah.next_header|119|SpectraLink
+*|V|ah.next_header|120|UTI
+*|V|ah.next_header|121|SMP
+*|V|ah.next_header|122|SM
+*|V|ah.next_header|123|PTP
+*|V|ah.next_header|124|ISIS over IP
+*|V|ah.next_header|125|FIRE
+*|V|ah.next_header|126|CRTP
+*|V|ah.next_header|127|CRUDP
+*|V|ah.next_header|128|SSCOPMCE
+*|V|ah.next_header|129|IPLT
+*|V|ah.next_header|130|Secure Packet
+*|V|ah.next_header|131|PIPE
+*|V|ah.next_header|132|SCTP
+*|V|ah.next_header|133|Fibre Channel
+*|V|ah.next_header|134|RSVP E2EI
+*|V|ah.next_header|135|Mobile IPv6
+*|V|ah.next_header|136|UDPLite
+*|V|ah.next_header|137|MPLS in IP
+*|V|ah.next_header|138|MANET
+*|V|ah.next_header|139|HIP
+*|V|ah.next_header|140|Shim6 header
+*|V|ah.next_header|141|WESP
+*|V|ah.next_header|142|ROHC
+*|V|ah.next_header|143|Ethernet
+4.0,4.2|V|ah.next_header|144|Unassigned
+4.0,4.2|V|ah.next_header|145|Unassigned
+4.0,4.2|V|ah.next_header|146|Unassigned
+4.0,4.2|V|ah.next_header|147|Unassigned
+4.4,4.6|V|ah.next_header|144|AGGFRAG
+4.4,4.6|V|ah.next_header|145|NSH
+4.4,4.6|V|ah.next_header|146|Homa
+4.4,4.6|V|ah.next_header|147|Bit-stream Emulation
+*|V|ah.next_header|148|Unassigned
+*|V|ah.next_header|149|Unassigned
+*|V|ah.next_header|150|Unassigned
+*|V|ah.next_header|151|Unassigned
+*|V|ah.next_header|152|Unassigned
+*|V|ah.next_header|153|Unassigned
+*|V|ah.next_header|154|Unassigned
+*|V|ah.next_header|155|Unassigned
+*|V|ah.next_header|156|Unassigned
+*|V|ah.next_header|157|Unassigned
+*|V|ah.next_header|158|Unassigned
+*|V|ah.next_header|159|Unassigned
+*|V|ah.next_header|160|Unassigned
+*|V|ah.next_header|161|Unassigned
+*|V|ah.next_header|162|Unassigned
+*|V|ah.next_header|163|Unassigned
+*|V|ah.next_header|164|Unassigned
+*|V|ah.next_header|165|Unassigned
+*|V|ah.next_header|166|Unassigned
+*|V|ah.next_header|167|Unassigned
+*|V|ah.next_header|168|Unassigned
+*|V|ah.next_header|169|Unassigned
+*|V|ah.next_header|170|Unassigned
+*|V|ah.next_header|171|Unassigned
+*|V|ah.next_header|172|Unassigned
+*|V|ah.next_header|173|AX/4000 Testframe
+*|V|ah.next_header|174|Unassigned
+*|V|ah.next_header|175|Unassigned
+*|V|ah.next_header|176|Unassigned
+*|V|ah.next_header|177|Unassigned
+*|V|ah.next_header|178|Unassigned
+*|V|ah.next_header|179|Unassigned
+*|V|ah.next_header|180|Unassigned
+*|V|ah.next_header|181|Unassigned
+*|V|ah.next_header|182|Unassigned
+*|V|ah.next_header|183|Unassigned
+*|V|ah.next_header|184|Unassigned
+*|V|ah.next_header|185|Unassigned
+*|V|ah.next_header|186|Unassigned
+*|V|ah.next_header|187|Unassigned
+*|V|ah.next_header|188|Unassigned
+*|V|ah.next_header|189|Unassigned
+*|V|ah.next_header|190|Unassigned
+*|V|ah.next_header|191|Unassigned
+*|V|ah.next_header|192|Unassigned
+*|V|ah.next_header|193|Unassigned
+*|V|ah.next_header|194|Unassigned
+*|V|ah.next_header|195|Unassigned
+*|V|ah.next_header|196|Unassigned
+*|V|ah.next_header|197|Unassigned
+*|V|ah.next_header|198|Unassigned
+*|V|ah.next_header|199|Unassigned
+*|V|ah.next_header|200|Unassigned
+*|V|ah.next_header|201|Unassigned
+*|V|ah.next_header|202|Unassigned
+*|V|ah.next_header|203|Unassigned
+*|V|ah.next_header|204|Unassigned
+*|V|ah.next_header|205|Unassigned
+*|V|ah.next_header|206|Unassigned
+*|V|ah.next_header|207|Unassigned
+*|V|ah.next_header|208|Unassigned
+*|V|ah.next_header|209|Unassigned
+*|V|ah.next_header|210|Unassigned
+*|V|ah.next_header|211|Unassigned
+*|V|ah.next_header|212|Unassigned
+*|V|ah.next_header|213|Unassigned
+*|V|ah.next_header|214|Unassigned
+*|V|ah.next_header|215|Unassigned
+*|V|ah.next_header|216|Unassigned
+*|V|ah.next_header|217|Unassigned
+*|V|ah.next_header|218|Unassigned
+*|V|ah.next_header|219|Unassigned
+*|V|ah.next_header|220|Unassigned
+*|V|ah.next_header|221|Unassigned
+*|V|ah.next_header|222|Unassigned
+*|V|ah.next_header|223|Unassigned
+*|V|ah.next_header|224|Novell NCS Heartbeat
 *|E|ipv6.nxt|225|ipproto_val|[Direct (indexed) Access]
 *|V|ipv6.nxt|0|IPv6 Hop-by-Hop Option
 *|V|ipv6.nxt|1|ICMP
