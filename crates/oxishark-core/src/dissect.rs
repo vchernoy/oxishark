@@ -347,6 +347,8 @@ pub(crate) struct TapIp {
 /// A datagram queued for the UDP taps; `error` as for [`TapIp`].
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TapUdp {
+    pub(crate) payload_at: usize,
+    pub(crate) payload_len: usize,
     pub(crate) src: Addr,
     pub(crate) dst: Addr,
     pub(crate) sport: u16,
@@ -644,6 +646,9 @@ fn fill(frame: &Frame<'_>, f: &mut Fields) {
         // LINKTYPE_IPV6: always the IPv6 dissector, whatever the version nibble says.
         229 => ipv6(frame.data, rem, false, f),
         _ => {}
+    }
+    for udp in &mut f.5.udp {
+        udp.payload_at = udp.payload_at.wrapping_sub(frame.data.as_ptr() as usize);
     }
     // The payload's position in the frame, from where its slice lies in memory.
     if let Some(sg) = f.2.as_deref_mut() {
@@ -1722,9 +1727,13 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
         f.set_text("udp.checksum", || format!("0x{v:04x}"));
     }
     let Some((src, dst)) = ports else { return };
+    let end = length.filter(|_| !jumbo).map_or(d.len(), usize::from);
+    let payload = d.get(8..end.min(d.len()));
     if !f.5.disabled && length.is_some() && be16(d, 6).is_some() {
         if let Some((a, b)) = f.3 {
             f.5.udp.push(TapUdp {
+                payload_at: payload.map_or(0, |p| p.as_ptr() as usize),
+                payload_len: payload.map_or(0, <[u8]>::len),
                 src: a,
                 dst: b,
                 sport: src,
@@ -1734,8 +1743,7 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
         }
     }
     // The application protocol sees only what udp.length covers.
-    let end = length.filter(|_| !jumbo).map_or(d.len(), usize::from);
-    if let Some(payload) = d.get(8..end.min(d.len())) {
+    if let Some(payload) = payload {
         // What the datagram claims, but no more than the packet that carries it really has.
         let carried = on_wire.map_or(payload.len(), |r| r.saturating_sub(8));
         let reported = if jumbo {

@@ -1,0 +1,73 @@
+"""Byte comparisons for standalone numeric UDP streams (#46)."""
+
+import os
+import struct
+import subprocess
+from pathlib import Path
+
+import tshark_table
+
+ROOT = Path(__file__).resolve().parents[2]
+CLI = os.getenv("OXISHARK", ROOT / "target/release/oxishark")
+HEADER = struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
+
+
+def packet(payload, src=1, dst=2, cut=0, v6=False):
+    udp = struct.pack(">HHHH", 60000 + src, 60000 + dst, 8 + len(payload), 0) + payload
+    if v6:
+        ip = bytes.fromhex("86dd60000000") + struct.pack(
+            ">HBBQQQQ", len(udp), 17, 64, 0, src, 0, dst
+        )
+    else:
+        ip = bytes.fromhex("08004500") + struct.pack(">H4xBB2x", 20 + len(udp), 64, 17)
+        ip += bytes([10, 0, 0, src, 10, 0, 0, dst])
+    frame = bytes(12) + ip + udp
+    size = len(frame) - cut
+    return struct.pack("<IIII", 1, 0, size, len(frame)) + frame[:size]
+
+
+def cases():
+    empty = packet(b"")
+    other = packet(b"second", 3, 4)
+    reply = packet(bytes(range(256)), 2, 1)
+    yield HEADER + empty, 0
+    yield HEADER + empty + reply + other + packet(b"back"), 0
+    yield HEADER + empty + other, 1
+    yield HEADER + packet(b"abcdef", cut=2) + reply, 0
+    yield HEADER + packet(b"hi", v6=True) + packet(b"ok", 2, 1, v6=True), 0
+    yield HEADER + reply, 42
+    yield (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes(), 0
+    yield (ROOT / "web/examples/varied.pcap").read_bytes(), 0
+
+
+def main():
+    env = tshark_table.our_env()
+    count = 0
+    for data, number in cases():
+        for mode in ("ascii", "raw"):
+            args = [
+                "-n",
+                "-q",
+                "-r",
+                "-",
+                "-o",
+                "ip.defragment:FALSE",
+                "-z",
+                f"follow,udp,{mode},{number}",
+            ]
+            expected = subprocess.run(
+                ["tshark", *args], input=data, capture_output=True, check=True
+            )
+            actual = subprocess.run(
+                [CLI, *args], input=data, capture_output=True, check=True, env=env
+            )
+            if actual.stdout != expected.stdout:
+                raise SystemExit(
+                    f"UDP {count} {actual.stdout[:230]!r} != {expected.stdout[:230]!r}"
+                )
+            count += 1
+    print(f"UDP follow: {count} exact outputs")
+
+
+if __name__ == "__main__":
+    main()

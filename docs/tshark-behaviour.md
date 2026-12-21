@@ -1363,3 +1363,14 @@ writer then yielded the 632-byte conversation table and exit status 0.
 In a separate SIGINT run the child was still waiting after five seconds.
 The OxiShark test requires a prompt stop even if the writer stays idle,
 as requested in #315. It compares the complete output to ordinary EOF.
+
+### Following numbered UDP streams (#46)
+
+Observed with TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 via
+`python3 tools/oracle/follow_udp.py`. With `-n -q -o ip.defragment:FALSE`,
+`-z follow,udp,ascii,0` assigns a number even to an empty UDP datagram.
+The first payload sets Node 0. An empty or missing stream prints both
+nodes as `:0`. IPv6 addresses have brackets. The reverse direction adds
+a tab before the decimal byte count (before the hex digits for raw).
+ASCII preserves CR, LF and bytes 32 through 126, replacing the others
+with dots. A truncated payload contributes only the captured bytes.
