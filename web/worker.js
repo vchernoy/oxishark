@@ -15,11 +15,12 @@
 //
 // Messages in:  {type:"save", id, format, filter, expected} | {type:"save-cancel"} | {type:"save-size", id, format, indices, all} |
 //               {type:"open", blob, name, lastModified, keep, summary} | {type:"open-stored", id, summary} | {type:"filter", id, text} |
-//               {type:"rows", id, indices} | {type:"close", forget}
+//               {type:"rows", id, indices} | {type:"close", forget} | {type:"stats", ...} | {type:"stats-cancel"}
 // Messages out: progress, opened, scan, filter-error, rows, closed, error, save-progress, saved, save-error, save-size (see handlers below).
 import wasm from "./pkg/oxishark_wasm_bg.wasm";
 import { initSync, Session, filter_fields } from "./pkg/oxishark_wasm.js";
 import { FORMAT, evict, forgetCapture, idbDelete, idbGet, idbList, idbPut, listCaptures, manifestName, openDir, openSaveDir, purgeSaves, purgeStale, readManifest, saveName, spoolName, writeManifest } from "./store.js";
+import { createStats } from "./worker-stats.js";
 import { CHIPS } from "./legend.mjs";
 
 const SLICE = 4 * 1024 * 1024;
@@ -121,8 +122,15 @@ async function release(forget = false) {
 async function closeCurrent(forget = false) {
   epoch += 1;
   generation += 1;
+  stats.cancel();
   await release(forget);
 }
+
+// Statistics tabs (see worker-stats.js).
+const stats = createStats({
+  session: () => session, mode: () => mode, readSpool: (at, len) => readSpool(at, len), buffer: () => readBuf,
+  yieldToMessages, post: (m) => self.postMessage(m), stepBytes: STEP_BYTES,
+});
 
 /** Reads `len` bytes at `at` of the spool into the reused buffer. */
 function readSpool(at, len, dest = 0) {
@@ -546,6 +554,8 @@ self.onmessage = async ({ data }) => {
     else if (data.type === "save-size" && session) {
       self.postMessage({ type: "save-size", id: data.id, bytes: session.save_size(data.format, data.indices ?? new Uint32Array(0), Boolean(data.all)) });
     }
+    else if (data.type === "stats") await stats.run(data.id, data.spec, data.filter);
+    else if (data.type === "stats-cancel") stats.cancel();
     else if (data.type === "details" && session) {
       let bytes = new Uint8Array();
       if (mode === "opfs") {

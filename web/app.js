@@ -25,6 +25,7 @@ const RETIRE_MS = 1500; // how long a closing worker may take to delete its stor
 import { forgetAny, listAll, openDir, openSaveDir, purgeSaves, purgeStale } from "./store.js";
 
 import { setupCompletion } from "./complete.js";
+import { setupStats } from "./stats.js";
 
 const $ = (id) => document.getElementById(id);
 const completion = setupCompletion($("filter"), $("choices"), $("error-position"));
@@ -32,6 +33,11 @@ const status = (msg, err = false) => {
   $("status").textContent = msg;
   $("status").className = err ? "err" : "";
 };
+// Statistics tabs (stats.js): the worker counts, the module draws; a click on a row sets the filter.
+const stats = setupStats({
+  $, send: (m) => worker?.postMessage(m), filterText: () => $("filter").value,
+  select: (expression) => { insertFilter(expression); stats.show("packets"); },
+});
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
 // `?summary=off` makes every filter dissect every frame (for comparing timings); the results are the same.
@@ -598,6 +604,7 @@ function onMessage({ data }) {
     $("progress").textContent = "";
     $("scanbar").hidden = true;
     finishSave("");
+    stats.reset(true);
     const note = data.storage.keepNote;
     status(`${total} frames ${data.storage.restored ? "restored from browser storage" : "parsed"} in ${data.ms.toFixed(0)} ms` +
       (data.warning ? `; warning: ${data.warning}` : "") +
@@ -612,6 +619,8 @@ function onMessage({ data }) {
     gotSaveError(data);
   } else if (data.type === "save-size") {
     gotSize(data);
+  } else if (data.type.startsWith("stats-")) {
+    stats.message(data);
   } else if (data.type === "details") {
     renderDetails(data);
   } else if (data.type === "scan") {
@@ -790,6 +799,7 @@ async function begin(message, what) {
   const old = worker;
   worker = null;
   if (old) await retire(old);
+  stats.reset(false);
   await purged;
   $("reopen").hidden = true;
   showStorage(null);
@@ -829,6 +839,7 @@ async function closeCapture(forget) {
   const old = worker;
   worker = null;
   if (old) await retire(old, forget);
+  stats.reset(false);
   total = 0;
   saving = null;
   saveSize = null;
@@ -877,6 +888,7 @@ for (const btn of document.querySelectorAll("button[data-example]")) {
 $("filter").addEventListener("input", () => {
   if (!worker || !total) return;
   showFilterError(null);
+  stats.filterChanged();
   filterSeq += 1;
   filterTexts.set(filterSeq, $("filter").value);
   worker.postMessage({ type: "filter", id: filterSeq, text: $("filter").value });
