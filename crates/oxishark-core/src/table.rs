@@ -136,9 +136,19 @@ pub const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("ipv6.addr", "ipv6.src", "ipv6.dst"),
     ("tcp.port", "tcp.srcport", "tcp.dstport"),
     ("udp.port", "udp.srcport", "udp.dstport"),
+    // With resolution disabled, the host fields present numeric addresses.
+    ("eth.dst_resolved", "eth.dst", "eth.dst"),
+    ("eth.src_resolved", "eth.src", "eth.src"),
+    ("eth.addr_resolved", "eth.dst", "eth.src"),
+    ("ip.src_host", "ip.src", "ip.src"),
+    ("ip.dst_host", "ip.dst", "ip.dst"),
+    ("ip.host", "ip.src", "ip.dst"),
+    ("ipv6.src_host", "ipv6.src", "ipv6.src"),
+    ("ipv6.dst_host", "ipv6.dst", "ipv6.dst"),
+    ("ipv6.host", "ipv6.src", "ipv6.dst"),
 ];
 
-/// True if the selector needs both endpoint fields.
+/// True if a selector reads one or both endpoint fields under another name.
 #[must_use]
 pub fn is_endpoint(name: &str) -> bool {
     ENDPOINTS.iter().any(|&(alias, _, _)| alias == name)

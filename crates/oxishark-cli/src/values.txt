@@ -440,6 +440,9 @@
 *|V|wlan.fc.subtype|0x5|Reserved
 *|V|wlan.fc.subtype|0x6|Reserved
 *|V|wlan.fc.subtype|0x7|Reserved
+*|T|ip.flags.rb|Set|Not set
+*|T|ip.flags.df|Set|Not set
+*|T|ip.flags.mf|Set|Not set
 *|E|ip.proto|225|ipproto_val|[Direct (indexed) Access]
 *|V|ip.proto|0|IPv6 Hop-by-Hop Option
 *|V|ip.proto|1|ICMP
@@ -1439,3 +1442,11 @@
 4.4,4.6|V|sll.etype|0xfbac|Allied Telesis Resiliency Link
 *|V|sll.etype|0xfff2|Cisco ACI ARP gleaning
 *|V|sll.etype|0xf1c1|802.1CB Frame Replication and Elimination for Reliability
+*|T|tcp.flags.cwr|Set|Not set
+*|T|tcp.flags.ece|Set|Not set
+*|T|tcp.flags.urg|Set|Not set
+*|T|tcp.flags.ack|Set|Not set
+*|T|tcp.flags.push|Set|Not set
+*|T|tcp.flags.reset|Set|Not set
+*|T|tcp.flags.syn|Set|Not set
+*|T|tcp.flags.fin|Set|Not set

@@ -917,6 +917,16 @@ byte of each row. On 4.6.10 the selection covers 8 of 678 tables and
 These are reference registrations. They do not imply complete dissection
 or configurable dispatch in OxiShark.
 
+### Numeric host fields (#52)
+
+On `corpus/synthetic/dns_basic.pcap`, running
+`-n -T fields -e ip.src_host -e ip.host -e eth.addr_resolved` yields
+`10.0.0.5`, `10.0.0.5,10.0.0.1` and
+`aa:bb:cc:00:00:02,aa:bb:cc:00:00:01` on the first packet.
+On `rawip_229.pcap`, `-n -T fields -e ipv6.host` yields
+`2001:db8::1,2001:db8::2`. The CLI comparison checks both individual
+and paired numeric host fields without enabling external resolution.
+
 ### Endpoint aliases (#123)
 
 Running `-n -r corpus/synthetic/dns_basic.pcap -T fields -e eth.addr -e ip.addr -e udp.port`
@@ -924,6 +934,13 @@ shows destination then source for Ethernet and source then destination for
 IPv4 and UDP. The first packet has `10.0.0.5,10.0.0.1` and `53124,53`.
 The flags comparison includes IPv6 and TCP pairs and captures with
 more than one header of the same protocol.
+
+### Individual IP and TCP flags (#123)
+
+With `-nr corpus/synthetic/tcp_http.pcap -c1 -Tfields -etcp.flags.syn -etcp.flags.fin`
+4.0.17 prints 1 and 0. On 4.2.2, 4.2.6, 4.4.19 and 4.6.10 the same
+fields are True and False. Selected-field JSON and EK retain the spelling as
+strings. The flags comparison covers all three IPv4 flags and eight TCP flags.
 
 ### UDP Decode As (#48)
 

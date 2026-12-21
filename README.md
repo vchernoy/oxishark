@@ -143,6 +143,11 @@ With `oxishark` on your PATH, add the matching line to your shell startup file.
 | Zsh | `~/.zshrc`, after `autoload -Uz compinit && compinit` | `source <(oxishark --completions zsh)` |
 | Fish | `~/.config/fish/config.fish` | `oxishark --completions fish | source` |
 
+The IPv4 and TCP header flags also work with `-e`, for example
+`-e ip.flags.df -e tcp.flags.syn -e tcp.flags.ack`. Missing flags
+produce blank cells. The 4.0 profile prints 0 or 1 and newer profiles
+print False or True.
+
 Press Tab after `-r`, `summary` or `table` for files, after `-T` for formats
 or after `-z` for statistics such as `plen,tree` and `io,stat,1`. Inside a quoted
 `-Y` filter, completion uses the browser vocabulary (`--list-fields [prefix]`).
@@ -150,6 +155,12 @@ For `-e`, it uses output columns (`--list-output-fields [prefix]`). Both lists i
 `eth.addr`, `ip.addr`, `ipv6.addr`, `tcp.port` and `udp.port`. These select
 both endpoints in dissection order. Use `tcp.srcport` or `tcp.dstport` to
 select just one side. The fixed `table` schema is unchanged.
+
+OxiShark keeps name resolution off. As with TShark `-n`, the output fields
+`ip.src_host`, `ip.dst_host`, `ip.host` and their IPv6 equivalents display
+numeric IP addresses. The fields `eth.src_resolved`, `eth.dst_resolved` and
+`eth.addr_resolved` display numeric MAC addresses. These selectors do
+not consult DNS, hosts files or vendor databases.
 
 ## Comparison results against tshark
 
