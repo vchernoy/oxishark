@@ -14,6 +14,24 @@
 4a. A field becomes filterable once it is in the registry `crates/oxishark-filter/src/registry.rs` (name, type, where the value comes from); a test there checks that the name is in `COLUMNS`. Also add expressions using it to `tools/oracle/filters.py`.
 5. Panics are not allowed: access bytes only through `get`, and the robustness test must pass.
 
+## Test a CLI package
+
+Run `cargo build --locked --release -p oxishark` and
+`python3 tools/oracle/package_cli.py` on the target platform. The script
+writes a ZIP and `SHA256SUMS` under `target/packages/`. It checks the archive,
+unpacks it in a temporary directory and runs the README query against
+both included DNS captures. Only that directory is on the CLI's search
+path. The build runner itself has Rust installed.
+
+The **CLI packages** workflow runs on changes to the packaging workflow,
+script or DNS fixtures. Use **Run workflow** on a candidate branch to
+build Linux, macOS and Windows artifacts. Download the artifact for your
+platform and unpack the outer Actions archive. Compare the inner ZIP's
+digest with the build log and `SHA256SUMS` before extracting it. Use
+`sha256sum -c SHA256SUMS` on Linux, `shasum -a 256 -c SHA256SUMS` on macOS
+or `Get-FileHash *.zip -Algorithm SHA256` in PowerShell. These are unsigned
+test builds. The workflow does not create tags or publish releases.
+
 ## Fuzzing
 
 The `fuzz/` directory (cargo-fuzz, libFuzzer) is outside the main workspace and outside `make ci`; it needs nightly:
