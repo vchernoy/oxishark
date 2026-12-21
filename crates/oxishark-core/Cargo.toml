@@ -12,6 +12,7 @@ keywords = ["pcap", "network", "packet", "dissector"]
 categories = ["network-programming", "parser-implementations"]
 
 [dependencies]
+memchr = "2.7"
 # libzstd, the reference zstd decoder: it hands out every complete block, as it is decoded, so
 # a truncated archive yields all the data before the cut (`ruzstd` keeps a whole window back).
 zstd = { version = "0.14", default-features = false, optional = true }
