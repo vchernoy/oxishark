@@ -932,6 +932,17 @@ even for a named interface. Checked with 4.0.17, 4.2.2, 4.2.6, 4.4.19 and
 4.6.10 using `tools/oracle/raw_json.py`, including opposite-endian sections,
 two timestamp resolutions and a filter skipping the first packet.
 
+Ethernet snoop v2 uses the classic pcap frame layout for these DNS
+records. A pcapng Simple Packet Block keeps section and interface metadata
+but has no time fields. In UTC the index date is 1970-01-01. On 4.6.10
+a timed frame immediately after an untimed one lacks `frame.time_delta_raw`.
+Its `frame.time_delta_displayed_raw` instead follows the previous displayed
+frame. For timed, timed, untimed, timed, timed records with
+`-Y "frame.number != 3"`, frame 4 therefore has only the displayed delta.
+With `-Y "frame.number == 3 || frame.number == 5"`, frame 5 has only
+the capture delta. On 4.0.17, 4.2.2, 4.2.6 and 4.4.19, timed frames
+always include both delta fields.
+
 For UDP DNS queries, `-T jsonraw -j frame` labels both the raw layer and
 its filtered placeholder according to the lowest registered DNS-family port.
 Port 53 selects dns, 5353 mdns and 5355 llmnr in either direction. Two

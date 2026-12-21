@@ -525,7 +525,7 @@ fn stream(
     let mut flows = oxishark_core::Flows::new(o.prefs, limits());
     let selectors = output::resolve(o, compat);
     let format = o.format.as_deref();
-    let mut printed = false;
+    let mut history = json::History::default();
     let taps = !tables.is_empty();
     let dissection = Dissection::new(o, display_filter, taps, capture.is_some(), &selectors);
     let track_udp = o.udp_fragments();
@@ -546,6 +546,7 @@ fn stream(
         match reader.next_record() {
             Ok(Some((fr, info))) => {
                 seen += 1;
+                let pos = history.observe(info);
                 if o.hex_time {
                     clock.observe(&fr, info.precision, o.time_format.unwrap_or_default());
                 }
@@ -578,14 +579,13 @@ fn stream(
                         output::push_row(&mut row, &fr, &dissected, o, compat, &selectors);
                     } else {
                         dissected = dissected.into_structured();
-                        let pos = json::Position { printed, info };
                         if let Err(code) =
                             json::packet(&mut row, &fr, &dissected, o, compat, &selectors, pos)
                         {
                             return code;
                         }
                     }
-                    printed = true;
+                    history.displayed = Some(history.captured);
                     result = write_packet(&mut out, &row, o.line_buffered);
                 }
             }
@@ -607,6 +607,7 @@ fn stream(
         Sink::Closed => return capture_status(compat, reader.report()),
         Sink::Ok => {}
     }
+    let printed = history.displayed.is_some();
     finish(&mut out, format, printed, &tables, compat, reader.report())
 }
 
