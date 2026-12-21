@@ -1141,7 +1141,13 @@ no rows and exits 1. The 4.0.17, 4.2.2 and 4.2.6 binaries reject even
 `fields,` with exit 1. Only 4.6.10 accepted the attached form
 `-Gfields,frame.number` in these tests.
 
-The CLI reports just these output fields and their parent protocols. The
+With `-G fields` on all five releases, the mDNS and LLMNR protocol
+rows follow DNS in that order, before its fields. SSDP follows HTTP
+before the HTTP fields. In `-G protocols`, LLMNR precedes mDNS instead.
+`-G dissectors` on 4.2 through 4.6 lists `llmnr` and `mdns` with their
+own short names. There is no separate registration for SSDP in this
+report. The CLI includes protocols known to the filter vocabulary even
+when they share all selected fields with a different parent. The
 metadata in `fields.txt` and `protocols.tsv` comes from these binary reports.
 Run `python3 tools/oracle/reports.py` after a release build to compare supported
 rows in order and write four files under `target/oracle/`:

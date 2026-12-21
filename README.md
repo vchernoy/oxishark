@@ -221,8 +221,9 @@ Use `-G values` for the reference value names of supported output fields,
 including protocol numbers and DNS query types. These describe TShark
 labels and do not change the numeric output of `-T fields`.
 
-Use `-G fields` and `-G protocols` for output field metadata and parent
-protocols. With the 4.4 and 4.6 profiles, `-G fields,ntp.` lists matching
+Use `-G fields` and `-G protocols` for output field metadata and protocol
+names, including protocols that share fields. For example, look up
+`mdns` and `llmnr` as protocols and `dns.qry.name` as a field. With the 4.4 and 4.6 profiles, `-G fields,ntp.` lists matching
 names and labels, one pair per line. Use `-G fields,` for the compact
 list of all supported names. See [registry coverage by release and protocol](docs/tshark-behaviour.md#field-and-protocol-reports-54)
 for supported and missing names. Use `-G ftypes` for the TShark type glossary.
