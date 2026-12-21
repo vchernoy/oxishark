@@ -521,14 +521,23 @@ impl Session {
         if !self.use_summary {
             return None;
         }
-        let f = self.filter.as_ref()?;
+        self.verdict_for(i, self.filter.as_ref()?, &self.needed, &self.known)
+    }
+
+    fn verdict_for(
+        &self,
+        i: usize,
+        f: &Filter,
+        needed: &[Need],
+        known: &[&'static str],
+    ) -> Option<bool> {
         let (m, s) = (self.store.metas.get(i)?, self.store.summaries.get(i)?);
         let fields = if s.valid() {
-            s.fields(&self.needed, m.info(), &self.store.v6)
+            s.fields(needed, m.info(), &self.store.v6)
         } else {
             Fields::default()
         };
-        f.matches_partial(m.number, &fields, &s.view(&self.known))
+        f.matches_partial(m.number, &fields, &s.view(known))
     }
 
     /// Memory mode: indices in `[start, start + count)` that pass the filter.
