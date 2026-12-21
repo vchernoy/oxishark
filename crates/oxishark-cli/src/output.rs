@@ -133,6 +133,105 @@ fn append(out: &mut Vec<u8>, body: &[u8], o: &Options, compat: Compat) {
     }
 }
 
+fn frame_label(
+    fr: &Frame<'_>,
+    info: oxishark_core::capture::RecordInfo<'_>,
+    compat: Compat,
+) -> String {
+    use std::fmt::Write as _;
+    let packet = if matches!(compat, Compat::V46 | Compat::V46Early) {
+        "Packet, "
+    } else {
+        ""
+    };
+    let wire = fr.orig_len;
+    let cap = u32::try_from(fr.data.len()).unwrap_or(u32::MAX);
+    let unit = |n| if n == 1 { "byte" } else { "bytes" };
+    let mut text = format!(
+        "Frame {}: {packet}{wire} {} on wire ({} bits), {cap} {} captured ({} bits)",
+        fr.number,
+        unit(wire),
+        wire.wrapping_mul(8),
+        unit(cap),
+        cap.wrapping_mul(8)
+    );
+    if let Some(interface) = info.interface_name {
+        let _ = write!(
+            text,
+            " on interface {interface}, id {}",
+            info.interface.interface_id
+        );
+    }
+    text
+}
+
+fn arp_label(fields: &Fields) -> String {
+    use oxishark_core::dissect::ArpOperation;
+    let Some(op) = fields.arp_operation() else {
+        return "arp".to_owned();
+    };
+    let description = match op {
+        ArpOperation::Announcement => "ARP Announcement",
+        ArpOperation::Probe => "ARP Probe",
+        ArpOperation::GratuitousRequest => "request/gratuitous ARP",
+        ArpOperation::GratuitousReply => "reply/gratuitous ARP",
+        ArpOperation::Opcode(code) => {
+            // Reuse the version-independent opcode names printed by -G values.
+            let known = include_str!("values.txt").lines().find_map(|line| {
+                let (n, text) = line.strip_prefix("*|V|arp.opcode|")?.split_once('|')?;
+                (n.parse() == Ok(code)).then_some(text)
+            });
+            let Some(text) = known else {
+                return format!("Address Resolution Protocol (opcode 0x{code:04x})");
+            };
+            text
+        }
+    };
+    format!("Address Resolution Protocol ({description})")
+}
+
+fn ntp_label(fields: &Fields) -> Option<String> {
+    let version = match fields.get("ntp.flags.vn")? {
+        "1" => "NTP Version 1",
+        "2" => "NTP Version 2",
+        "3" => "NTP Version 3",
+        "4" => "NTP Version 4",
+        _ => "reserved",
+    };
+    let mode = match fields.get("ntp.flags.mode")? {
+        "1" => "symmetric active",
+        "2" => "symmetric passive",
+        "3" => "client",
+        "4" => "server",
+        "5" => "broadcast",
+        "6" => "control",
+        "7" => "private",
+        _ => "reserved",
+    };
+    Some(format!("Network Time Protocol ({version}, {mode})"))
+}
+
+fn dns_labels(name: &'static str, fields: &mut Fields) {
+    let protocol = match name {
+        "mdns" => "Multicast Domain Name System",
+        "llmnr" => "Link-local Multicast Name Resolution",
+        _ => "Domain Name System",
+    };
+    let labels = fields
+        .get_all("dns.flags")
+        .filter_map(|flags| {
+            let flags = u16::from_str_radix(flags.strip_prefix("0x")?, 16).ok()?;
+            let kind = if flags & 0x8000 == 0 {
+                "query"
+            } else {
+                "response"
+            };
+            Some((name, format!("{protocol} ({kind})")))
+        })
+        .collect::<Vec<_>>();
+    fields.0.extend(labels);
+}
+
 /// Protocol selectors are labels in the output tree. A numbered
 /// selector such as frame#1 only looks up ordinary fields.
 pub(crate) fn add_protocols(
@@ -142,7 +241,6 @@ pub(crate) fn add_protocols(
     compat: Compat,
     protocols: &[&'static str],
 ) {
-    use std::fmt::Write as _;
     for &name in protocols {
         // Count the first field in each header, including ICMP quotes.
         // ESP and ICMPv6 may be present before their first field.
@@ -160,32 +258,7 @@ pub(crate) fn add_protocols(
             continue;
         }
         let label = match name {
-            "frame" => {
-                let packet = if matches!(compat, Compat::V46 | Compat::V46Early) {
-                    "Packet, "
-                } else {
-                    ""
-                };
-                let wire = fr.orig_len;
-                let cap = u32::try_from(fr.data.len()).unwrap_or(u32::MAX);
-                let unit = |n| if n == 1 { "byte" } else { "bytes" };
-                let mut text = format!(
-                    "Frame {}: {packet}{wire} {} on wire ({} bits), {cap} {} captured ({} bits)",
-                    fr.number,
-                    unit(wire),
-                    wire.wrapping_mul(8),
-                    unit(cap),
-                    cap.wrapping_mul(8)
-                );
-                if let Some(interface) = info.interface_name {
-                    let _ = write!(
-                        text,
-                        " on interface {interface}, id {}",
-                        info.interface.interface_id
-                    );
-                }
-                text
-            }
+            "frame" => frame_label(fr, info, compat),
             "udp" => {
                 // Ports are emitted together. Include a UDP header inside an
                 // ICMP quote, even though it is not in the hierarchy chain.
@@ -232,6 +305,17 @@ pub(crate) fn add_protocols(
             }
             "ip" | "ipv6" => continue, // Already collected by the IP dissectors.
             _ if !fields.chain().contains(&name) => continue,
+            "dns" | "mdns" | "llmnr" => {
+                dns_labels(name, fields);
+                continue;
+            }
+            "ntp" => {
+                let Some(label) = ntp_label(fields) else {
+                    continue;
+                };
+                label
+            }
+            "arp" => arp_label(fields),
             "sll" if fr.linktype == 276 => "Linux cooked capture v2".to_owned(),
             "sll" => "Linux cooked capture v1".to_owned(),
             _ => name.to_owned(),

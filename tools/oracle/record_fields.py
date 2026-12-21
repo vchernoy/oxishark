@@ -7,7 +7,51 @@ import snoop
 import tshark_table
 from ah import record
 from json_output import repeated
+from ntp import packet
 from raw_json import CLI, ROOT, pcapng
+
+
+def application_labels(classic):
+    cases = []
+    # Application protocol labels follow the selected dissector and header bits.
+    apps = ["-edns", "-emdns", "-ellmnr", "-entp"]
+    names = classic[:24] + b"".join(
+        packet(False, 62000, port, struct.pack(">6H", 1234, flags, 0, 0, 0, 0), cut)
+        for port in (53, 5353, 5355)
+        for flags in (0, 0x8000, 0x2800, 0xFFFF)
+        for cut in (0, 2, 4, 8, 12)
+    )
+    clocks = classic[:24] + b"".join(
+        packet(True, 123, 62000, bytes([flags]) + bytes(47), cut)
+        for flags in range(64)
+        for cut in (0, 1, 48)
+    )
+    for data in (names, clocks):
+        for mode in ("fields", "json", "ek"):
+            cases.append((data, ["-T", mode, *apps]))
+        cases.append((data, ["-Tfields", "-Y", "udp", *apps]))
+    cases.append((names, ["-Tfields", "-d", "udp.port==5355,mdns", *apps]))
+    cases.append((names, ["-Tfields", "-d", "udp.port==5353,dns", *apps]))
+    return cases
+
+
+def arp_labels(classic):
+    data = bytearray(classic[:24])
+    for opcode in (*range(27), 65535):
+        for src, dst, target in ((1, 2, 0), (0, 2, 0), (0, 2, 1), (1, 1, 0), (1, 1, 1)):
+            raw = (
+                bytes(12)
+                + struct.pack(">HHHBBH", 0x0806, 1, 0x0800, 6, 4, opcode)
+                + bytes.fromhex("000102030405")
+                + struct.pack(">I", src)
+                + bytes([target]) * 6
+                + struct.pack(">I", dst)
+            )
+            for size in (14, 15, 16, 21, 22, 41, 42) if opcode == 1 else (42,):
+                data.extend(struct.pack("<4I", 1, 0, size, len(raw)) + raw[:size])
+    cases = [(data, ["-T", mode, "-earp"]) for mode in ("fields", "json", "ek")]
+    cases.append((data, ["-Tfields", "-earp", "-Y", "arp"]))
+    return cases
 
 
 def check():
@@ -162,6 +206,8 @@ def check():
         for mode in ("fields", "json", "ek"):
             cases.append((data, ["-T", mode, *short]))
         cases.append((data, ["-Tfields", "-Y", "frame.number > 1", *short]))
+    cases.extend(application_labels(classic))
+    cases.extend(arp_labels(classic))
     for i, (data, options) in enumerate(cases):
         args = ["-n", "-r", "-", *options]
         expected = subprocess.check_output(["tshark", *args], env=env, input=data)

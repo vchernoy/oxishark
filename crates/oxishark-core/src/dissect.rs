@@ -258,7 +258,23 @@ pub struct Fields(
     pub(crate) usize,
     /// Only allocated when rendering IP protocol columns.
     Option<Box<IpLabels>>,
+    Option<ArpOperation>,
 );
+
+/// Operation shown for a complete ARP packet, including RFC 5227 cases.
+#[derive(Clone, Copy, Debug)]
+pub enum ArpOperation {
+    /// The ordinary name of this opcode.
+    Opcode(u16),
+    /// A request testing whether an address is in use.
+    Probe,
+    /// An announcement with matching protocol addresses.
+    Announcement,
+    /// Other gratuitous request.
+    GratuitousRequest,
+    /// Gratuitous reply.
+    GratuitousReply,
+}
 
 #[derive(Debug, Clone, Default)]
 struct IpLabels(Vec<(&'static str, String)>);
@@ -450,6 +466,12 @@ pub(crate) struct Taps {
 }
 
 impl Fields {
+    /// The ARP operation label is absent until all addresses are captured.
+    #[must_use]
+    pub fn arp_operation(&self) -> Option<ArpOperation> {
+        self.14
+    }
+
     /// Collect numeric IP labels for this and subsequent extractions into this buffer.
     /// Kept apart from the field list until after filtering.
     pub fn collect_ip_labels(&mut self) {
@@ -634,6 +656,7 @@ impl Fields {
             None,
             Vec::new(),
             0,
+            None,
             None,
         )
     }
@@ -1271,6 +1294,23 @@ fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields)
     }
 }
 
+fn arp_operation(d: &[u8], hw: usize, proto: usize, compat: Compat) -> Option<ArpOperation> {
+    let opcode = be16(d, 6)?;
+    let sender = 8 + hw;
+    let target = sender + proto;
+    let same = proto != 0 && slice(d, sender, proto)? == slice(d, target + hw, proto)?;
+    let zero_target = slice(d, target, 6) == Some(&[0; 6]);
+    Some(match opcode {
+        1 if same && zero_target => ArpOperation::Announcement,
+        1 if same => ArpOperation::GratuitousRequest,
+        2 if same => ArpOperation::GratuitousReply,
+        1 if (compat.is_46() || zero_target) && slice(d, sender, 4)? == [0; 4] => {
+            ArpOperation::Probe
+        }
+        _ => ArpOperation::Opcode(opcode),
+    })
+}
+
 fn arp(d: &[u8], rem: usize, f: &mut Fields) {
     let need = match (byte(d, 4), byte(d, 5)) {
         (Some(h), Some(p)) => 8 + 2 * (usize::from(h) + usize::from(p)),
@@ -1291,6 +1331,7 @@ fn arp(d: &[u8], rem: usize, f: &mut Fields) {
         if d.len() < 8 + 2 * (hln as usize + pln as usize) {
             return;
         }
+        f.14 = arp_operation(d, usize::from(hln), usize::from(pln), f.compat());
         if be16(d, 0) == Some(1) && hln == 6 {
             if let Some(m) = slice(d, 8, 6) {
                 f.set_text("arp.src.hw_mac", || mac(m));
