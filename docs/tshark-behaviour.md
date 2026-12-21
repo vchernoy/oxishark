@@ -939,16 +939,16 @@ without `-w` or with classic pcap output returns exit code 1.
 ## Field and protocol reports (#54)
 
 `-G fields` interleaves protocol rows with field rows. Empty descriptions still
-have a preceding tab. With 151 OxiShark output selectors, the observed field
+have a preceding tab. With 155 OxiShark output selectors, the observed field
 registries contain these distinct names (including all installed protocols).
 
 | TShark | Shared | Registered | Coverage |
 | --- | ---: | ---: | ---: |
-| 4.0.17 | 149 | 212439 | 0.070% |
-| 4.2.2 | 149 | 248574 | 0.060% |
-| 4.2.6 | 149 | 248598 | 0.060% |
-| 4.4.19 | 150 | 258514 | 0.058% |
-| 4.6.10 | 151 | 269527 | 0.056% |
+| 4.0.17 | 153 | 212439 | 0.072% |
+| 4.2.2 | 153 | 248574 | 0.062% |
+| 4.2.6 | 153 | 248598 | 0.062% |
+| 4.4.19 | 154 | 258514 | 0.060% |
+| 4.6.10 | 155 | 269527 | 0.058% |
 
 `tcp.analysis.partial_ack` appears from 4.4 and `tcp.analysis.ambiguous_ack`
 from 4.6 in this sample. `-G protocols` prints three columns in 4.0.17
@@ -979,7 +979,7 @@ last two releases. The 4.0 and 4.2 binaries list bindings in a different
 order. OxiShark sorts by table name and numeric selector. The oracle
 applies this ordering to the selected reference rows and compares every
 byte of each row. On 4.6.10 the selection covers 8 of 678 tables and
-26 of 13503 bindings. Counts depend on the installed reference profiles.
+29 of 13503 bindings. Counts depend on the installed reference profiles.
 These are reference registrations. They do not imply complete dissection
 or configurable dispatch in OxiShark.
 
@@ -1142,3 +1142,22 @@ with a protocol 253 control. On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
 after the IP header. With zero payload length on the wire, only the IPv6
 case matches. `esp.spi` first appears after four bytes (1 prints as
 `0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
+
+## NTP flags over UDP (#292)
+
+`python3 tools/oracle/ntp.py` compares 1,216 Ethernet frames on TShark
+4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10. Each version exposes
+`ntp.flags` as two hexadecimal digits with a `0x` prefix. Bits 3 through
+5 give the version and the low three bits give the mode. The high two
+bits give `ntp.flags.li` except in private mode (7), where the field
+is absent. One captured payload byte suffices. No payload byte gives no
+`ntp` match. Both directions on UDP 123 match, unless a lower port
+such as 53 takes precedence. The oracle checks both IP versions, every
+first byte, actual short messages and snapshot cuts.
+
+As a separate local check, exchange two 48-byte datagrams between UDP
+loopback sockets on ephemeral ports. Use first bytes 0x23 and 0x24 and
+zero the remaining bytes except for stratum 1 in the reply. Wrap the
+received payloads with `packet` from the same script, using 42000 and
+123 as client and server ports. All five versions give leap indicator 0,
+version 4 and modes 3 then 4. TCP and later NTP fields are outside this check.

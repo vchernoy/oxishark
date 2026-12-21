@@ -18,21 +18,21 @@ Stage 0, with reassembly and sequence analysis off. Each run uses the matching
 
 | Corpus | tshark | Files | Field coverage | Non-empty cells | Exact rows |
 |---|---|---:|---:|---:|---:|
-| synthetic | 4.0.17 | 28 | 89/482 (18.46%) | 25219/25222 (99.99%) | 1567/1568 (99.94%) |
+| synthetic | 4.0.17 | 28 | 93/482 (19.29%) | 25233/25236 (99.99%) | 1567/1568 (99.94%) |
 | loopback | 4.0.17 | 4 | 52/175 (29.71%) | 1714/1714 (100.00%) | 51/51 (100.00%) |
-| generated | 4.0.17 | 25 | 66/604 (10.93%) | 774544/774898 (99.95%) | 32005/32133 (99.60%) |
-| synthetic | 4.2.2 | 28 | 89/495 (17.98%) | 25219/25219 (100.00%) | 1568/1568 (100.00%) |
+| generated | 4.0.17 | 25 | 70/604 (11.59%) | 775716/776070 (99.95%) | 32005/32133 (99.60%) |
+| synthetic | 4.2.2 | 28 | 93/495 (18.79%) | 25233/25233 (100.00%) | 1568/1568 (100.00%) |
 | loopback | 4.2.2 | 4 | 52/186 (27.96%) | 1714/1714 (100.00%) | 51/51 (100.00%) |
-| generated | 4.2.2 | 25 | 66/628 (10.51%) | 774545/774545 (100.00%) | 32133/32133 (100.00%) |
-| synthetic | 4.2.6 | 28 | 89/495 (17.98%) | 25219/25219 (100.00%) | 1568/1568 (100.00%) |
+| generated | 4.2.2 | 25 | 70/628 (11.15%) | 775717/775717 (100.00%) | 32133/32133 (100.00%) |
+| synthetic | 4.2.6 | 28 | 93/495 (18.79%) | 25233/25233 (100.00%) | 1568/1568 (100.00%) |
 | loopback | 4.2.6 | 4 | 52/186 (27.96%) | 1714/1714 (100.00%) | 51/51 (100.00%) |
-| generated | 4.2.6 | 25 | 66/628 (10.51%) | 774545/774545 (100.00%) | 32133/32133 (100.00%) |
-| synthetic | 4.4.19 | 28 | 89/561 (15.86%) | 25220/25221 (>99.99%) | 1567/1568 (99.94%) |
+| generated | 4.2.6 | 25 | 70/628 (11.15%) | 775717/775717 (100.00%) | 32133/32133 (100.00%) |
+| synthetic | 4.4.19 | 28 | 93/561 (16.58%) | 25234/25235 (>99.99%) | 1567/1568 (99.94%) |
 | loopback | 4.4.19 | 4 | 52/186 (27.96%) | 1714/1718 (99.77%) | 47/51 (92.16%) |
-| generated | 4.4.19 | 25 | 66/731 (9.03%) | 774557/774557 (100.00%) | 32133/32133 (100.00%) |
-| synthetic | 4.6.10 | 28 | 89/567 (15.70%) | 25262/25263 (>99.99%) | 1567/1568 (99.94%) |
+| generated | 4.4.19 | 25 | 70/731 (9.58%) | 775729/775729 (100.00%) | 32133/32133 (100.00%) |
+| synthetic | 4.6.10 | 28 | 93/567 (16.40%) | 25276/25277 (>99.99%) | 1567/1568 (99.94%) |
 | loopback | 4.6.10 | 4 | 52/187 (27.81%) | 1714/1718 (99.77%) | 47/51 (92.16%) |
-| generated | 4.6.10 | 25 | 66/778 (8.48%) | 775416/775416 (100.00%) | 32133/32133 (100.00%) |
+| generated | 4.6.10 | 25 | 70/778 (9.00%) | 776588/776588 (100.00%) | 32133/32133 (100.00%) |
 
 Known differences and version history (DNS records, names, HTTP URIs and escaping): [#44](https://github.com/vchernoy/oxishark/issues/44), [#45](https://github.com/vchernoy/oxishark/issues/45), [#64](https://github.com/vchernoy/oxishark/issues/64), [#68](https://github.com/vchernoy/oxishark/issues/68).
 Synthetic and loopback use tracked captures only. Generated results use the local
@@ -42,7 +42,7 @@ system tshark and downloaded binaries under `target/tshark-versions` or `TSHARK_
 Run `make oracle-versions` for the full report. CI verifies the tracked captures and
 report digest and reruns both tracked sets for the installed release when available.
 
-<!-- inputs and results: d19cc0d48d093e99cca70e69613ae1671dad9fccd5dc8ae528b18dd6535167aa -->
+<!-- inputs and results: 4752e372ad1c277a98f440772acb67a1edfef0ef9884a4f93860c55b9ea380a2 -->
 <!-- end compatibility counts -->
 
 ## Versions

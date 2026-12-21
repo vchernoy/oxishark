@@ -1734,6 +1734,19 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
                 }
                 return;
             }
+            123 => {
+                if let Some(&flags) = payload.first() {
+                    let mode = flags & 7;
+                    f.set_text("ntp.flags", || format!("0x{flags:02x}"));
+                    // Private messages use the high bits for response and more.
+                    if mode != 7 {
+                        f.set("ntp.flags.li", flags >> 6);
+                    }
+                    f.set("ntp.flags.vn", (flags >> 3) & 7);
+                    f.set("ntp.flags.mode", mode);
+                }
+                return;
+            }
             1900 if payload.starts_with(b"PRI * HTTP/2.0\r\n") => {
                 f.4 = Some((src, dst));
                 return;

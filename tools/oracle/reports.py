@@ -22,7 +22,7 @@ def dispatch():
         b"null.type": {2, 24, 28, 30},
         b"ppp.protocol": {0x21, 0x57},
         b"tcp.port": {53, 80, 8080},
-        b"udp.port": {53, 4789, 8472},
+        b"udp.port": {53, 123, 4789, 8472},
         b"wtap_encap": {1},
     }
     tables = report(["tshark", "-G", "dissector-tables"])

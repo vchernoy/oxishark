@@ -1023,6 +1023,33 @@ mod tests {
     }
 
     #[test]
+    fn ntp_flags_in_indexed_and_full_scans() {
+        let mut data = capture();
+        for flags in [0x23, 0x24, 0xff] {
+            data.extend([0; 8]);
+            data.extend(43u32.to_le_bytes());
+            data.extend(43u32.to_le_bytes());
+            data.extend([0; 12]);
+            data.extend([8, 0, 0x45, 0, 0, 29, 0, 0, 0, 0, 64, 17]);
+            data.extend([0; 10]);
+            data.extend([0xa4, 0x10, 0, 123, 0, 9, 0, 0, flags]);
+        }
+        let mut session = Session::from_bytes(&data).unwrap();
+        for indexed in [true, false] {
+            session.set_summary(indexed);
+            for (expr, hits) in [
+                ("ntp", vec![2, 3, 4]),
+                ("ntp.flags == 0x23", vec![2]),
+                ("ntp.flags.vn == 4 && ntp.flags.mode == 4", vec![3]),
+                ("ntp && !ntp.flags.li", vec![4]),
+            ] {
+                assert_eq!(session.apply_filter(expr), r#"{"ok":true}"#);
+                assert_eq!(session.scan_range(0, 5), hits);
+            }
+        }
+    }
+
+    #[test]
     fn esp_presence_without_fields_survives_indexing() {
         let mut data = capture();
         for length in [34u32, 38, 42] {

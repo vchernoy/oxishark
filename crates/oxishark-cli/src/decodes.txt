@@ -31,6 +31,7 @@
 *|tcp.port|80|http
 *|tcp.port|8080|http
 *|udp.port|53|dns
+*|udp.port|123|ntp
 *|udp.port|4789|vxlan
 4.4,4.6|udp.port|8472|vxlan
 *|wtap_encap|1|eth
