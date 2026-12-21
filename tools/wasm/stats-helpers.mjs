@@ -27,9 +27,17 @@ export async function pageTable(page, tab, { type, interval, filter }) {
   await page.press("#filter", "Escape"); // closes the suggestions, which cover the tabs
   if (!(await page.$eval(`#tab-${tab}`, (t) => t.getAttribute("aria-selected") === "true"))) await page.click(`#tab-${tab}`);
   if (tab === "io") await page.selectOption("#stats-interval", interval);
-  else await page.selectOption("#stats-type", type);
-  const spec = tab === "io" ? `io,stat,${interval}` : `${tab === "conversations" ? "conv" : "endpoints"},${type}`;
+  else if (tab !== "protocols") await page.selectOption("#stats-type", type);
+  const spec = tab === "protocols" ? "io,phs" : tab === "io" ? `io,stat,${interval}` : `${tab === "conversations" ? "conv" : "endpoints"},${type}`;
   await page.waitForFunction((k) => document.getElementById("stats-body").dataset.key === k, `${spec}|${filter.trim()}`, { timeout: 60000 });
   while (await page.$("#stats-all")) await page.click("#stats-all");
   return page.$$eval("#stats-table tbody tr", (rows) => rows.map((r) => [...r.children].map((c) => c.textContent).join(" ")));
+}
+
+/** Keep indentation in the comparison so a child cannot move to another level. */
+export function cliHierarchy(file, filter) {
+  const arg = filter ? `io,phs,${filter}` : "io,phs";
+  const text = execFileSync(cli, ["-r", file, "-q", "-z", arg], { encoding: "utf8" });
+  return text.split("\n").map((line) => line.match(/^( *\S+) +frames:(\d+) bytes:(\d+)$/))
+    .filter(Boolean).map((m) => m.slice(1).join(" "));
 }

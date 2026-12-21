@@ -441,8 +441,13 @@ fn prepare_output(o: &Options, reader: &mut Reader) -> std::io::Result<Option<sa
         && header.is_none()
         && matches!(o.capture_format.as_deref(), Some("pcap" | "nsecpcap"))
     {
-        reader.inner.prepare_ethernet_pcap()?;
-        return save::open(o, Some((1, 262_144, true)));
+        let link = reader.inner.prepare_pcap_linktype()?;
+        if !matches!(link, 1 | 101 | 113 | 228 | 229 | 276) {
+            return Err(std::io::Error::other(
+                "unsupported pcapng link type for conversion",
+            ));
+        }
+        return save::open(o, Some((link, 262_144, true)));
     }
     save::open(o, header)
 }
@@ -515,25 +520,8 @@ fn feed(
                 }
             }
             Stat::Phs(h) => {
-                if !dissected.io_tap_skipped()
-                    && filter::passes(fr, fs.first().and_then(Option::as_ref), dissected, o)
-                {
-                    let chain = dissected.chain();
-                    // 4.6 has no `tcp.segments` pseudo-protocol.
-                    if matches!(
-                        compat(),
-                        oxishark_core::Compat::V46 | oxishark_core::Compat::V46Early
-                    ) && chain.contains(&"tcp.segments")
-                    {
-                        let kept: Vec<&'static str> = chain
-                            .iter()
-                            .copied()
-                            .filter(|n| *n != "tcp.segments")
-                            .collect();
-                        h.add(&kept, u64::from(fr.orig_len));
-                    } else {
-                        h.add(chain, u64::from(fr.orig_len));
-                    }
+                if passes() {
+                    h.add_frame(dissected, fr.orig_len, compat());
                 }
             }
             Stat::Io(io) => {

@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Reproducible benchmark: tshark vs oxishark, same `-T fields` output, TCP sessions on or off.
+
+usage: repro.py [--captures gen10,gen100,loop20,bigflows,file:PATH,...] [--repeats 5]
+                [--oxishark PATH] [--tshark PATH]
+
+Captures (all go to bench-data/, which is in .gitignore; nothing is committed):
+  gen10 gen100 gen500  seeded well-formed HTTP/DNS/ICMP/ARP of that many MB (gen_proto.py)
+  loop20 loop300       real Linux loopback traffic, HTTP from 16 clients plus DNS (gen_loopback.py;
+                       needs root and tshark; not byte-reproducible, the kernel decides timing)
+  bigflows             the public Tcpreplay bigFlows.pcap, SHA-256 checked, cut to whole HTTP, DNS,
+                       ICMP and ARP conversations (bigflows.py); `bigflows=PATH` takes your copy
+  file:PATH            any capture of yours (classic pcap or pcapng)
+
+Method: the capture is on stdin (`-r -`), output to /dev/null, `-n`, LC_ALL=C. For every capture and
+mode, three programs run: tshark, tshark "trimmed" (--disable-protocol ALL --enable-protocol
+frame,eth,ethertype,ip,ipv6,arp,icmp,tcp,udp,dns,http) and oxishark. One untimed run writes the
+output to a file (this also warms the page cache) and gives the SHA-256; then the median of
+`--repeats` timed runs (3 for captures over 200 MB) is taken. Peak RSS and times come from
+wait4() of the child, so they are those of the program alone.
+Mode ON: -o tcp.desegment_tcp_streams:TRUE -o tcp.analyze_sequence_numbers:TRUE
+-o tcp.relative_sequence_numbers:TRUE -o ip.defragment:FALSE, 38 fields. Mode OFF: the same with
+FALSE, 29 base fields. If outputs differ, the differing fields are listed.
+Prints markdown. No network access except the bigFlows download on demand.
+"""
+
+import argparse
+import hashlib
+import os
+import platform
+import re
+import statistics
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, f"{ROOT}/tools")
+import bigflows  # noqa: E402
+
+import compare_capture as cc  # noqa: E402
+
+DATA = f"{ROOT}/bench-data"
+TRIM = [
+    "--disable-protocol",
+    "ALL",
+    "--enable-protocol",
+    "frame,eth,ethertype,ip,ipv6,arp,icmp,tcp,udp,dns,http",
+]
+PROGRAMS = ["tshark", "tshark-trimmed", "oxishark"]
+
+# A tiny fresh interpreter forks the tool, so that its peak RSS is not inflated by this script.
+HELPER = (
+    "import os,subprocess,sys,time\n"
+    "t=time.perf_counter()\n"
+    "p=subprocess.Popen(sys.argv[1:],stderr=subprocess.DEVNULL)\n"
+    "_,st,ru=os.wait4(p.pid,0)\n"
+    "print(time.perf_counter()-t,ru.ru_maxrss,os.waitstatus_to_exitcode(st),file=sys.stderr)\n"
+)
+
+
+def build(capture):
+    """Returns the path of the named capture, creating it when needed."""
+    kind, _, arg = capture.partition(":")
+    if kind == "file":
+        return arg
+    if capture.startswith("bigflows"):
+        return bigflows.prepare(capture.partition("=")[2] or None)
+    path = f"{DATA}/{capture}.pcap"
+    if os.path.exists(path):
+        return path
+    os.makedirs(DATA, exist_ok=True)
+    m = re.fullmatch(r"(gen|loop)(\d+)", capture)
+    if not m:
+        sys.exit(f"unknown capture {capture}")
+    script = "gen_proto.py" if m[1] == "gen" else "gen_loopback.py"
+    extra = ["1"] if m[1] == "gen" else []
+    print(f"generating {path} ...", file=sys.stderr)
+    subprocess.run([sys.executable, f"{HERE}/{script}", path, m[2], *extra], check=True)
+    return path
+
+
+def cmd(prog, tools, mode):
+    opts, fields = cc.MODES[mode]
+    extra = TRIM if prog == "tshark-trimmed" else []
+    exe = tools["oxishark" if prog == "oxishark" else "tshark"]
+    c = cc.command(exe, opts, fields)
+    return c[:1] + extra + c[1:]
+
+
+def run(command, path, out, env):
+    with open(path, "rb") as fin:
+        r = subprocess.run(
+            [sys.executable, "-I", "-S", "-c", HELPER, *command],
+            stdin=fin,
+            stdout=out,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+            check=True,
+        )
+    wall, rss, code = r.stderr.split()
+    if int(code) != 0:
+        sys.exit(f"{command[0]} exited with {code}")
+    return float(wall), int(rss) / 1024
+
+
+def sha(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def machine(tools):
+    with open("/proc/cpuinfo") as f:
+        cpu = re.search(r"model name\s*:\s*(.*)", f.read())
+    with open("/proc/meminfo") as f:
+        mem = int(re.search(r"MemTotal:\s+(\d+)", f.read())[1]) // 1024
+    compat, nb = cc.tshark_compat(tools["tshark"]), len(cc.BASE_FIELDS)
+    ts = subprocess.run([tools["tshark"], "-v"], capture_output=True, text=True, check=False)
+    ox = subprocess.run(
+        [tools["oxishark"], "--version"], capture_output=True, text=True, check=False
+    )
+    return [
+        f"- CPU: {cpu[1] if cpu else '?'}, {os.cpu_count()} logical CPUs",
+        f"- RAM: {mem} MiB; kernel {platform.release()}; Python {platform.python_version()}",
+        f"- tshark: {ts.stdout.splitlines()[0]}",
+        f"- oxishark: {ox.stdout.strip()} (release build), OXISHARK_COMPAT={compat}",
+        f"- fields: {nb} base, {nb + len(cc.FLOW_FIELDS)} with the 9 flow fields",
+    ]
+
+
+def differing_fields(mode, a, b):
+    fields = cc.MODES[mode][1]
+    st = cc.compare_outputs(fields, a, b, 0)
+    bad = {f: st.cells[f] - st.agree[f] for f in fields[1:] if st.cells[f] != st.agree[f]}
+    return st, bad
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    ap.add_argument("--captures", default="gen10,gen100,loop20,bigflows")
+    ap.add_argument("--repeats", type=int, default=5)
+    ap.add_argument("--oxishark", default=f"{ROOT}/target/release/oxishark")
+    ap.add_argument("--tshark", default="tshark")
+    a = ap.parse_args()
+    tools = {"oxishark": a.oxishark, "tshark": a.tshark}
+    env = dict(os.environ, LC_ALL="C")
+    compat = cc.tshark_compat(a.tshark)
+    if compat:
+        env["OXISHARK_COMPAT"] = compat
+    print("\n".join(machine(tools)) + "\n")
+    time_rows, mem_rows, notes, spread = [], [], [], 0.0
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in a.captures.split(","):
+            path = build(name)
+            mb = os.path.getsize(path) / 1e6
+            reps = a.repeats if mb <= 200 else min(a.repeats, 3)
+            for mode in cc.MODES:
+                res, outs = {}, {}
+                for prog in PROGRAMS:
+                    outs[prog] = f"{tmp}/{prog}.out"
+                    with open(outs[prog], "wb") as o:
+                        run(cmd(prog, tools, mode), path, o, env)  # warm-up and output
+                    runs = [
+                        run(cmd(prog, tools, mode), path, subprocess.DEVNULL, env)
+                        for _ in range(reps)
+                    ]
+                    ws = [r[0] for r in runs]
+                    med = statistics.median(ws)
+                    spread = max(spread, (max(ws) - min(ws)) / med)
+                    res[prog] = (med, min(ws), max(ws), statistics.median(r[1] for r in runs))
+                    print(f"# {name} {mode} {prog}: {med:.3f} s", file=sys.stderr, flush=True)
+                digests = {p: sha(outs[p]) for p in PROGRAMS}
+                st, bad = differing_fields(mode, outs["tshark"], outs["oxishark"])
+                eq = digests["tshark"] == digests["oxishark"]
+                eqt = digests["tshark"] == digests["tshark-trimmed"]
+                t, tt, o = (res[p][0] for p in PROGRAMS)
+                time_rows.append(
+                    f"| {name} | {mb:.0f} | {st.frames} | {mode} | "
+                    + " | ".join(
+                        f"{res[p][0]:.2f} ({res[p][1]:.2f}-{res[p][2]:.2f})" for p in PROGRAMS
+                    )
+                    + f" | {t / o:.1f}x | {tt / o:.1f}x |"
+                )
+                r = [res[p][3] for p in PROGRAMS]
+                mem_rows.append(
+                    f"| {name} | {mode} | {r[0]:.0f} | {r[1]:.0f} | {r[2]:.1f} "
+                    f"| {r[0] / r[2]:.0f}x "
+                    f"| {'yes' if eq else 'NO'} | {'yes' if eqt else 'NO'} |"
+                )
+                if not eq:
+                    notes.append(
+                        f"- {name} {mode}: oxishark differs from tshark in "
+                        f"{sum(bad.values())} cells: "
+                        + ", ".join(f"{f} {n}" for f, n in bad.items())
+                        + f"; frames only in one output: {st.only_tshark + st.only_ox}"
+                    )
+                if not eqt:
+                    notes.append(f"- {name} {mode}: trimmed tshark output differs from full tshark")
+                for p in outs.values():
+                    os.unlink(p)
+    print(
+        "Wall time, median s (min-max) of the timed runs; speedup = tshark time / oxishark time.\n"
+    )
+    print(
+        "| capture | MB | frames | mode | tshark | tshark trimmed | oxishark "
+        "| speedup vs tshark | vs trimmed |"
+    )
+    print("|---|---:|---:|---|---|---|---|---:|---:|")
+    print("\n".join(time_rows))
+    print(
+        "\nPeak RSS, MiB (median; includes ~10 MiB of the measuring helper) and output identity.\n"
+    )
+    print(
+        "| capture | mode | tshark | tshark trimmed | oxishark | memory ratio "
+        "| sha256 equal (oxishark) | sha256 equal (trimmed) |"
+    )
+    print("|---|---|---:|---:|---:|---:|---|---|")
+    print("\n".join(mem_rows))
+    print(f"\nLargest (max-min)/median spread of any cell: {100 * spread:.0f}%.")
+    if notes:
+        print("\nDifferences:\n" + "\n".join(notes))
+
+
+if __name__ == "__main__":
+    main()

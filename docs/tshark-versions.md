@@ -16,23 +16,224 @@ Stage 0, with reassembly and sequence analysis off. Each run uses the matching
   Both comparisons include `frame.number` and all shared fields from `tools/oracle/fields.py`.
   They preserve repeats, escaping and generated values, including response URIs.
 
-| Corpus | tshark | Files | Field coverage | Non-empty cells | Exact rows |
-|---|---|---:|---:|---:|---:|
-| synthetic | 4.0.17 | 28 | 95/482 (19.71%) | 25259/25262 (99.99%) | 1567/1568 (99.94%) |
-| loopback | 4.0.17 | 4 | 54/175 (30.86%) | 1740/1740 (100.00%) | 51/51 (100.00%) |
-| generated | 4.0.17 | 25 | 72/604 (11.92%) | 777552/777906 (99.95%) | 32005/32133 (99.60%) |
-| synthetic | 4.2.2 | 28 | 95/495 (19.19%) | 25259/25259 (100.00%) | 1568/1568 (100.00%) |
-| loopback | 4.2.2 | 4 | 54/186 (29.03%) | 1740/1740 (100.00%) | 51/51 (100.00%) |
-| generated | 4.2.2 | 25 | 72/628 (11.46%) | 777553/777553 (100.00%) | 32133/32133 (100.00%) |
-| synthetic | 4.2.6 | 28 | 95/495 (19.19%) | 25259/25259 (100.00%) | 1568/1568 (100.00%) |
-| loopback | 4.2.6 | 4 | 54/186 (29.03%) | 1740/1740 (100.00%) | 51/51 (100.00%) |
-| generated | 4.2.6 | 25 | 72/628 (11.46%) | 777553/777553 (100.00%) | 32133/32133 (100.00%) |
-| synthetic | 4.4.19 | 28 | 95/561 (16.93%) | 25260/25261 (>99.99%) | 1567/1568 (99.94%) |
-| loopback | 4.4.19 | 4 | 54/186 (29.03%) | 1740/1744 (99.77%) | 47/51 (92.16%) |
-| generated | 4.4.19 | 25 | 72/731 (9.85%) | 777565/777565 (100.00%) | 32133/32133 (100.00%) |
-| synthetic | 4.6.10 | 28 | 95/567 (16.75%) | 25302/25303 (>99.99%) | 1567/1568 (99.94%) |
-| loopback | 4.6.10 | 4 | 54/187 (28.88%) | 1740/1744 (99.77%) | 47/51 (92.16%) |
-| generated | 4.6.10 | 25 | 72/778 (9.25%) | 778424/778424 (100.00%) | 32133/32133 (100.00%) |
+| Corpus | tshark | Files | Field coverage | Non-empty cells | Exact rows | Cell diffs | Row diffs |
+|---|---|---:|---:|---:|---:|---:|---:|
+| synthetic | 4.0.17 | 28 | 95/482 (19.71%) | 25259/25262 (99.99%) | 1567/1568 (99.94%) | 3 | 1 |
+| loopback | 4.0.17 | 4 | 54/175 (30.86%) | 1740/1740 (100.00%) | 51/51 (100.00%) | 0 | 0 |
+| generated | 4.0.17 | 25 | 72/604 (11.92%) | 777552/777906 (99.95%) | 32005/32133 (99.60%) | 354 | 128 |
+| synthetic | 4.2.2 | 28 | 95/495 (19.19%) | 25259/25259 (100.00%) | 1568/1568 (100.00%) | 0 | 0 |
+| loopback | 4.2.2 | 4 | 54/186 (29.03%) | 1740/1740 (100.00%) | 51/51 (100.00%) | 0 | 0 |
+| generated | 4.2.2 | 25 | 72/628 (11.46%) | 777553/777553 (100.00%) | 32133/32133 (100.00%) | 0 | 0 |
+| synthetic | 4.2.6 | 28 | 95/495 (19.19%) | 25259/25259 (100.00%) | 1568/1568 (100.00%) | 0 | 0 |
+| loopback | 4.2.6 | 4 | 54/186 (29.03%) | 1740/1740 (100.00%) | 51/51 (100.00%) | 0 | 0 |
+| generated | 4.2.6 | 25 | 72/628 (11.46%) | 777553/777553 (100.00%) | 32133/32133 (100.00%) | 0 | 0 |
+| synthetic | 4.4.19 | 28 | 95/561 (16.93%) | 25260/25261 (>99.99%) | 1567/1568 (99.94%) | 1 | 1 |
+| loopback | 4.4.19 | 4 | 54/186 (29.03%) | 1740/1744 (99.77%) | 47/51 (92.16%) | 4 | 4 |
+| generated | 4.4.19 | 25 | 72/731 (9.85%) | 777565/777565 (100.00%) | 32133/32133 (100.00%) | 0 | 0 |
+| synthetic | 4.6.10 | 28 | 95/567 (16.75%) | 25302/25303 (>99.99%) | 1567/1568 (99.94%) | 1 | 1 |
+| loopback | 4.6.10 | 4 | 54/187 (28.88%) | 1740/1744 (99.77%) | 47/51 (92.16%) | 4 | 4 |
+| generated | 4.6.10 | 25 | 72/778 (9.25%) | 778424/778424 (100.00%) | 32133/32133 (100.00%) | 0 | 0 |
+
+Expand a run for the selected fields with at least one non-empty tshark value.
+Empty reference columns give no positive example, even when all rows match.
+An oxishark-only value still counts as a mismatch. Fields outside the selection,
+display filters and other output modes are untested here.
+[Private holdout results](private-holdout.md) remain separate and aggregate-only.
+
+<details>
+<summary>synthetic · tshark 4.0.17 · 95 populated fields</summary>
+
+**Mismatched cells by field** `http.request.method` (1), `http.request.uri` (1), `http.request.version` (1)
+
+**Populated by tshark** `frame.number`, `frame.len`, `frame.cap_len`, `frame.time_epoch`, `frame.section_number`, `frame.interface_id`, `eth.dst`, `eth.src`, `eth.type`, `sll.pkttype`, `sll.hatype`, `sll.halen`, `sll.ifindex`, `sll.src.eth`, `sll.src.ipv4`, `sll.etype`, `sll.ltype`, `null.family`, `null.type`, `ppp.address`, `ppp.control`, `ppp.protocol`, `radiotap.version`, `radiotap.length`, `radiotap.flags`, `wlan.fc.type`, `wlan.fc.subtype`, `wlan.ra`, `wlan.ta`, `wlan.da`, `wlan.sa`, `wlan.bssid`, `arp.opcode`, `arp.src.hw_mac`, `arp.src.proto_ipv4`, `arp.dst.proto_ipv4`, `ip.version`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`, `ip.ttl`, `ip.proto`, `ip.checksum`, `ip.src`, `ip.dst`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`, `ipv6.src`, `ipv6.dst`, `icmp.type`, `icmp.code`, `icmpv6.type`, `icmpv6.code`, `tcp.srcport`, `tcp.dstport`, `tcp.seq_raw`, `tcp.ack_raw`, `tcp.hdr_len`, `tcp.flags`, `tcp.window_size_value`, `tcp.checksum`, `tcp.urgent_pointer`, `tcp.len`, `tcp.options.mss_val`, `tcp.options.wscale.shift`, `tcp.options.timestamp.tsval`, `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `udp.srcport`, `udp.dstport`, `udp.length`, `udp.checksum`, `dns.id`, `dns.flags`, `dns.count.queries`, `dns.count.answers`, `dns.qry.name`, `dns.qry.type`, `dns.a`, `http.request.method`, `http.request.uri`, `http.request.version`, `http.response.code`, `http.host`, `http.content_length`, `ntp.flags`, `ntp.flags.li`, `ntp.flags.vn`, `ntp.flags.mode`
+
+**Selected without a tshark value** `tcp.analysis.flags`, `tcp.analysis.reused_ports`, `tcp.analysis.retransmission`, `tcp.analysis.fast_retransmission`, `tcp.analysis.spurious_retransmission`, `tcp.analysis.out_of_order`, `tcp.analysis.lost_segment`, `tcp.analysis.ack_lost_segment`, `tcp.analysis.window_update`, `tcp.analysis.window_full`, `tcp.analysis.keep_alive`, `tcp.analysis.keep_alive_ack`, `tcp.analysis.zero_window`, `tcp.analysis.zero_window_probe`, `tcp.analysis.zero_window_probe_ack`, `tcp.analysis.duplicate_ack`, `tcp.analysis.duplicate_ack_num`, `tcp.analysis.duplicate_ack_frame`, `tcp.analysis.acks_frame`, `tcp.analysis.ack_rtt`, `tcp.analysis.initial_rtt`, `tcp.analysis.rto`, `tcp.analysis.rto_frame`, `tcp.analysis.bytes_in_flight`, `tcp.analysis.push_bytes_sent`, `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments`, `ah.next_header`, `ah.length`, `ah.spi`, `ah.sequence`, `esp.spi`, `esp.sequence`
+
+**Unregistered in this release and skipped** `tcp.analysis.partial_ack`, `tcp.analysis.ambiguous_ack`
+
+</details>
+
+<details>
+<summary>loopback · tshark 4.0.17 · 54 populated fields</summary>
+
+**Mismatched cells by field** none
+
+**Populated by tshark** `frame.number`, `frame.len`, `frame.cap_len`, `frame.time_epoch`, `frame.section_number`, `frame.interface_id`, `eth.dst`, `eth.src`, `eth.type`, `ip.version`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`, `ip.ttl`, `ip.proto`, `ip.checksum`, `ip.src`, `ip.dst`, `tcp.srcport`, `tcp.dstport`, `tcp.seq_raw`, `tcp.ack_raw`, `tcp.hdr_len`, `tcp.flags`, `tcp.window_size_value`, `tcp.checksum`, `tcp.urgent_pointer`, `tcp.len`, `tcp.options.mss_val`, `tcp.options.wscale.shift`, `tcp.options.timestamp.tsval`, `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `udp.srcport`, `udp.dstport`, `udp.length`, `udp.checksum`, `dns.id`, `dns.flags`, `dns.count.queries`, `dns.count.answers`, `dns.qry.name`, `dns.qry.type`, `dns.a`, `http.request.method`, `http.request.uri`, `http.request.version`, `http.response.code`, `http.host`, `http.content_length`
+
+**Selected without a tshark value** `sll.pkttype`, `sll.hatype`, `sll.halen`, `sll.ifindex`, `sll.src.eth`, `sll.src.ipv4`, `sll.etype`, `sll.ltype`, `null.family`, `null.type`, `ppp.address`, `ppp.control`, `ppp.protocol`, `radiotap.version`, `radiotap.length`, `radiotap.flags`, `wlan.fc.type`, `wlan.fc.subtype`, `wlan.ra`, `wlan.ta`, `wlan.da`, `wlan.sa`, `wlan.bssid`, `arp.opcode`, `arp.src.hw_mac`, `arp.src.proto_ipv4`, `arp.dst.proto_ipv4`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`, `ipv6.src`, `ipv6.dst`, `icmp.type`, `icmp.code`, `icmpv6.type`, `icmpv6.code`, `tcp.analysis.flags`, `tcp.analysis.reused_ports`, `tcp.analysis.retransmission`, `tcp.analysis.fast_retransmission`, `tcp.analysis.spurious_retransmission`, `tcp.analysis.out_of_order`, `tcp.analysis.lost_segment`, `tcp.analysis.ack_lost_segment`, `tcp.analysis.window_update`, `tcp.analysis.window_full`, `tcp.analysis.keep_alive`, `tcp.analysis.keep_alive_ack`, `tcp.analysis.zero_window`, `tcp.analysis.zero_window_probe`, `tcp.analysis.zero_window_probe_ack`, `tcp.analysis.duplicate_ack`, `tcp.analysis.duplicate_ack_num`, `tcp.analysis.duplicate_ack_frame`, `tcp.analysis.acks_frame`, `tcp.analysis.ack_rtt`, `tcp.analysis.initial_rtt`, `tcp.analysis.rto`, `tcp.analysis.rto_frame`, `tcp.analysis.bytes_in_flight`, `tcp.analysis.push_bytes_sent`, `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments`, `ah.next_header`, `ah.length`, `ah.spi`, `ah.sequence`, `esp.spi`, `esp.sequence`, `ntp.flags`, `ntp.flags.li`, `ntp.flags.vn`, `ntp.flags.mode`
+
+**Unregistered in this release and skipped** `tcp.analysis.partial_ack`, `tcp.analysis.ambiguous_ack`
+
+</details>
+
+<details>
+<summary>generated · tshark 4.0.17 · 72 populated fields</summary>
+
+**Mismatched cells by field** `dns.id` (20), `dns.flags` (20), `dns.count.queries` (20), `dns.count.answers` (20), `dns.a` (5), `http.request.method` (69), `http.request.uri` (64), `http.request.version` (56), `http.response.code` (29), `http.host` (44), `http.content_length` (7)
+
+**Populated by tshark** `frame.number`, `frame.len`, `frame.cap_len`, `frame.time_epoch`, `frame.section_number`, `frame.interface_id`, `eth.dst`, `eth.src`, `eth.type`, `arp.opcode`, `arp.src.hw_mac`, `arp.src.proto_ipv4`, `arp.dst.proto_ipv4`, `ip.version`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`, `ip.ttl`, `ip.proto`, `ip.checksum`, `ip.src`, `ip.dst`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`, `ipv6.src`, `ipv6.dst`, `icmp.type`, `icmp.code`, `icmpv6.type`, `icmpv6.code`, `tcp.srcport`, `tcp.dstport`, `tcp.seq_raw`, `tcp.ack_raw`, `tcp.hdr_len`, `tcp.flags`, `tcp.window_size_value`, `tcp.checksum`, `tcp.urgent_pointer`, `tcp.len`, `tcp.options.mss_val`, `tcp.options.wscale.shift`, `tcp.options.timestamp.tsval`, `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `udp.srcport`, `udp.dstport`, `udp.length`, `udp.checksum`, `dns.id`, `dns.flags`, `dns.count.queries`, `dns.count.answers`, `dns.qry.name`, `dns.qry.type`, `dns.a`, `http.request.method`, `http.request.uri`, `http.request.version`, `http.response.code`, `http.host`, `http.content_length`, `ntp.flags`, `ntp.flags.li`, `ntp.flags.vn`, `ntp.flags.mode`
+
+**Selected without a tshark value** `sll.pkttype`, `sll.hatype`, `sll.halen`, `sll.ifindex`, `sll.src.eth`, `sll.src.ipv4`, `sll.etype`, `sll.ltype`, `null.family`, `null.type`, `ppp.address`, `ppp.control`, `ppp.protocol`, `radiotap.version`, `radiotap.length`, `radiotap.flags`, `wlan.fc.type`, `wlan.fc.subtype`, `wlan.ra`, `wlan.ta`, `wlan.da`, `wlan.sa`, `wlan.bssid`, `tcp.analysis.flags`, `tcp.analysis.reused_ports`, `tcp.analysis.retransmission`, `tcp.analysis.fast_retransmission`, `tcp.analysis.spurious_retransmission`, `tcp.analysis.out_of_order`, `tcp.analysis.lost_segment`, `tcp.analysis.ack_lost_segment`, `tcp.analysis.window_update`, `tcp.analysis.window_full`, `tcp.analysis.keep_alive`, `tcp.analysis.keep_alive_ack`, `tcp.analysis.zero_window`, `tcp.analysis.zero_window_probe`, `tcp.analysis.zero_window_probe_ack`, `tcp.analysis.duplicate_ack`, `tcp.analysis.duplicate_ack_num`, `tcp.analysis.duplicate_ack_frame`, `tcp.analysis.acks_frame`, `tcp.analysis.ack_rtt`, `tcp.analysis.initial_rtt`, `tcp.analysis.rto`, `tcp.analysis.rto_frame`, `tcp.analysis.bytes_in_flight`, `tcp.analysis.push_bytes_sent`, `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments`, `ah.next_header`, `ah.length`, `ah.spi`, `ah.sequence`, `esp.spi`, `esp.sequence`
+
+**Unregistered in this release and skipped** `tcp.analysis.partial_ack`, `tcp.analysis.ambiguous_ack`
+
+</details>
+
+<details>
+<summary>synthetic · tshark 4.2.2 · 95 populated fields</summary>
+
+**Mismatched cells by field** none
+
+**Populated by tshark** `frame.number`, `frame.len`, `frame.cap_len`, `frame.time_epoch`, `frame.section_number`, `frame.interface_id`, `eth.dst`, `eth.src`, `eth.type`, `sll.pkttype`, `sll.hatype`, `sll.halen`, `sll.ifindex`, `sll.src.eth`, `sll.src.ipv4`, `sll.etype`, `sll.ltype`, `null.family`, `null.type`, `ppp.address`, `ppp.control`, `ppp.protocol`, `radiotap.version`, `radiotap.length`, `radiotap.flags`, `wlan.fc.type`, `wlan.fc.subtype`, `wlan.ra`, `wlan.ta`, `wlan.da`, `wlan.sa`, `wlan.bssid`, `arp.opcode`, `arp.src.hw_mac`, `arp.src.proto_ipv4`, `arp.dst.proto_ipv4`, `ip.version`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`, `ip.ttl`, `ip.proto`, `ip.checksum`, `ip.src`, `ip.dst`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`, `ipv6.src`, `ipv6.dst`, `icmp.type`, `icmp.code`, `icmpv6.type`, `icmpv6.code`, `tcp.srcport`, `tcp.dstport`, `tcp.seq_raw`, `tcp.ack_raw`, `tcp.hdr_len`, `tcp.flags`, `tcp.window_size_value`, `tcp.checksum`, `tcp.urgent_pointer`, `tcp.len`, `tcp.options.mss_val`, `tcp.options.wscale.shift`, `tcp.options.timestamp.tsval`, `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `udp.srcport`, `udp.dstport`, `udp.length`, `udp.checksum`, `dns.id`, `dns.flags`, `dns.count.queries`, `dns.count.answers`, `dns.qry.name`, `dns.qry.type`, `dns.a`, `http.request.method`, `http.request.uri`, `http.request.version`, `http.response.code`, `http.host`, `http.content_length`, `ntp.flags`, `ntp.flags.li`, `ntp.flags.vn`, `ntp.flags.mode`
+
+**Selected without a tshark value** `tcp.analysis.flags`, `tcp.analysis.reused_ports`, `tcp.analysis.retransmission`, `tcp.analysis.fast_retransmission`, `tcp.analysis.spurious_retransmission`, `tcp.analysis.out_of_order`, `tcp.analysis.lost_segment`, `tcp.analysis.ack_lost_segment`, `tcp.analysis.window_update`, `tcp.analysis.window_full`, `tcp.analysis.keep_alive`, `tcp.analysis.keep_alive_ack`, `tcp.analysis.zero_window`, `tcp.analysis.zero_window_probe`, `tcp.analysis.zero_window_probe_ack`, `tcp.analysis.duplicate_ack`, `tcp.analysis.duplicate_ack_num`, `tcp.analysis.duplicate_ack_frame`, `tcp.analysis.acks_frame`, `tcp.analysis.ack_rtt`, `tcp.analysis.initial_rtt`, `tcp.analysis.rto`, `tcp.analysis.rto_frame`, `tcp.analysis.bytes_in_flight`, `tcp.analysis.push_bytes_sent`, `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments`, `ah.next_header`, `ah.length`, `ah.spi`, `ah.sequence`, `esp.spi`, `esp.sequence`
+
+**Unregistered in this release and skipped** `tcp.analysis.partial_ack`, `tcp.analysis.ambiguous_ack`
+
+</details>
+
+<details>
+<summary>loopback · tshark 4.2.2 · 54 populated fields</summary>
+
+**Mismatched cells by field** none
+
+**Populated by tshark** `frame.number`, `frame.len`, `frame.cap_len`, `frame.time_epoch`, `frame.section_number`, `frame.interface_id`, `eth.dst`, `eth.src`, `eth.type`, `ip.version`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`, `ip.ttl`, `ip.proto`, `ip.checksum`, `ip.src`, `ip.dst`, `tcp.srcport`, `tcp.dstport`, `tcp.seq_raw`, `tcp.ack_raw`, `tcp.hdr_len`, `tcp.flags`, `tcp.window_size_value`, `tcp.checksum`, `tcp.urgent_pointer`, `tcp.len`, `tcp.options.mss_val`, `tcp.options.wscale.shift`, `tcp.options.timestamp.tsval`, `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `udp.srcport`, `udp.dstport`, `udp.length`, `udp.checksum`, `dns.id`, `dns.flags`, `dns.count.queries`, `dns.count.answers`, `dns.qry.name`, `dns.qry.type`, `dns.a`, `http.request.method`, `http.request.uri`, `http.request.version`, `http.response.code`, `http.host`, `http.content_length`
+
+**Selected without a tshark value** `sll.pkttype`, `sll.hatype`, `sll.halen`, `sll.ifindex`, `sll.src.eth`, `sll.src.ipv4`, `sll.etype`, `sll.ltype`, `null.family`, `null.type`, `ppp.address`, `ppp.control`, `ppp.protocol`, `radiotap.version`, `radiotap.length`, `radiotap.flags`, `wlan.fc.type`, `wlan.fc.subtype`, `wlan.ra`, `wlan.ta`, `wlan.da`, `wlan.sa`, `wlan.bssid`, `arp.opcode`, `arp.src.hw_mac`, `arp.src.proto_ipv4`, `arp.dst.proto_ipv4`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`, `ipv6.src`, `ipv6.dst`, `icmp.type`, `icmp.code`, `icmpv6.type`, `icmpv6.code`, `tcp.analysis.flags`, `tcp.analysis.reused_ports`, `tcp.analysis.retransmission`, `tcp.analysis.fast_retransmission`, `tcp.analysis.spurious_retransmission`, `tcp.analysis.out_of_order`, `tcp.analysis.lost_segment`, `tcp.analysis.ack_lost_segment`, `tcp.analysis.window_update`, `tcp.analysis.window_full`, `tcp.analysis.keep_alive`, `tcp.analysis.keep_alive_ack`, `tcp.analysis.zero_window`, `tcp.analysis.zero_window_probe`, `tcp.analysis.zero_window_probe_ack`, `tcp.analysis.duplicate_ack`, `tcp.analysis.duplicate_ack_num`, `tcp.analysis.duplicate_ack_frame`, `tcp.analysis.acks_frame`, `tcp.analysis.ack_rtt`, `tcp.analysis.initial_rtt`, `tcp.analysis.rto`, `tcp.analysis.rto_frame`, `tcp.analysis.bytes_in_flight`, `tcp.analysis.push_bytes_sent`, `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments`, `ah.next_header`, `ah.length`, `ah.spi`, `ah.sequence`, `esp.spi`, `esp.sequence`, `ntp.flags`, `ntp.flags.li`, `ntp.flags.vn`, `ntp.flags.mode`
+
+**Unregistered in this release and skipped** `tcp.analysis.partial_ack`, `tcp.analysis.ambiguous_ack`
+
+</details>
+
+<details>
+<summary>generated · tshark 4.2.2 · 72 populated fields</summary>
+
+**Mismatched cells by field** none
+
+**Populated by tshark** `frame.number`, `frame.len`, `frame.cap_len`, `frame.time_epoch`, `frame.section_number`, `frame.interface_id`, `eth.dst`, `eth.src`, `eth.type`, `arp.opcode`, `arp.src.hw_mac`, `arp.src.proto_ipv4`, `arp.dst.proto_ipv4`, `ip.version`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`, `ip.ttl`, `ip.proto`, `ip.checksum`, `ip.src`, `ip.dst`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`, `ipv6.src`, `ipv6.dst`, `icmp.type`, `icmp.code`, `icmpv6.type`, `icmpv6.code`, `tcp.srcport`, `tcp.dstport`, `tcp.seq_raw`, `tcp.ack_raw`, `tcp.hdr_len`, `tcp.flags`, `tcp.window_size_value`, `tcp.checksum`, `tcp.urgent_pointer`, `tcp.len`, `tcp.options.mss_val`, `tcp.options.wscale.shift`, `tcp.options.timestamp.tsval`, `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `udp.srcport`, `udp.dstport`, `udp.length`, `udp.checksum`, `dns.id`, `dns.flags`, `dns.count.queries`, `dns.count.answers`, `dns.qry.name`, `dns.qry.type`, `dns.a`, `http.request.method`, `http.request.uri`, `http.request.version`, `http.response.code`, `http.host`, `http.content_length`, `ntp.flags`, `ntp.flags.li`, `ntp.flags.vn`, `ntp.flags.mode`
+
+**Selected without a tshark value** `sll.pkttype`, `sll.hatype`, `sll.halen`, `sll.ifindex`, `sll.src.eth`, `sll.src.ipv4`, `sll.etype`, `sll.ltype`, `null.family`, `null.type`, `ppp.address`, `ppp.control`, `ppp.protocol`, `radiotap.version`, `radiotap.length`, `radiotap.flags`, `wlan.fc.type`, `wlan.fc.subtype`, `wlan.ra`, `wlan.ta`, `wlan.da`, `wlan.sa`, `wlan.bssid`, `tcp.analysis.flags`, `tcp.analysis.reused_ports`, `tcp.analysis.retransmission`, `tcp.analysis.fast_retransmission`, `tcp.analysis.spurious_retransmission`, `tcp.analysis.out_of_order`, `tcp.analysis.lost_segment`, `tcp.analysis.ack_lost_segment`, `tcp.analysis.window_update`, `tcp.analysis.window_full`, `tcp.analysis.keep_alive`, `tcp.analysis.keep_alive_ack`, `tcp.analysis.zero_window`, `tcp.analysis.zero_window_probe`, `tcp.analysis.zero_window_probe_ack`, `tcp.analysis.duplicate_ack`, `tcp.analysis.duplicate_ack_num`, `tcp.analysis.duplicate_ack_frame`, `tcp.analysis.acks_frame`, `tcp.analysis.ack_rtt`, `tcp.analysis.initial_rtt`, `tcp.analysis.rto`, `tcp.analysis.rto_frame`, `tcp.analysis.bytes_in_flight`, `tcp.analysis.push_bytes_sent`, `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments`, `ah.next_header`, `ah.length`, `ah.spi`, `ah.sequence`, `esp.spi`, `esp.sequence`
+
+**Unregistered in this release and skipped** `tcp.analysis.partial_ack`, `tcp.analysis.ambiguous_ack`
+
+</details>
+
+<details>
+<summary>synthetic · tshark 4.2.6 · 95 populated fields</summary>
+
+**Mismatched cells by field** none
+
+**Populated by tshark** `frame.number`, `frame.len`, `frame.cap_len`, `frame.time_epoch`, `frame.section_number`, `frame.interface_id`, `eth.dst`, `eth.src`, `eth.type`, `sll.pkttype`, `sll.hatype`, `sll.halen`, `sll.ifindex`, `sll.src.eth`, `sll.src.ipv4`, `sll.etype`, `sll.ltype`, `null.family`, `null.type`, `ppp.address`, `ppp.control`, `ppp.protocol`, `radiotap.version`, `radiotap.length`, `radiotap.flags`, `wlan.fc.type`, `wlan.fc.subtype`, `wlan.ra`, `wlan.ta`, `wlan.da`, `wlan.sa`, `wlan.bssid`, `arp.opcode`, `arp.src.hw_mac`, `arp.src.proto_ipv4`, `arp.dst.proto_ipv4`, `ip.version`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`, `ip.ttl`, `ip.proto`, `ip.checksum`, `ip.src`, `ip.dst`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`, `ipv6.src`, `ipv6.dst`, `icmp.type`, `icmp.code`, `icmpv6.type`, `icmpv6.code`, `tcp.srcport`, `tcp.dstport`, `tcp.seq_raw`, `tcp.ack_raw`, `tcp.hdr_len`, `tcp.flags`, `tcp.window_size_value`, `tcp.checksum`, `tcp.urgent_pointer`, `tcp.len`, `tcp.options.mss_val`, `tcp.options.wscale.shift`, `tcp.options.timestamp.tsval`, `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `udp.srcport`, `udp.dstport`, `udp.length`, `udp.checksum`, `dns.id`, `dns.flags`, `dns.count.queries`, `dns.count.answers`, `dns.qry.name`, `dns.qry.type`, `dns.a`, `http.request.method`, `http.request.uri`, `http.request.version`, `http.response.code`, `http.host`, `http.content_length`, `ntp.flags`, `ntp.flags.li`, `ntp.flags.vn`, `ntp.flags.mode`
+
+**Selected without a tshark value** `tcp.analysis.flags`, `tcp.analysis.reused_ports`, `tcp.analysis.retransmission`, `tcp.analysis.fast_retransmission`, `tcp.analysis.spurious_retransmission`, `tcp.analysis.out_of_order`, `tcp.analysis.lost_segment`, `tcp.analysis.ack_lost_segment`, `tcp.analysis.window_update`, `tcp.analysis.window_full`, `tcp.analysis.keep_alive`, `tcp.analysis.keep_alive_ack`, `tcp.analysis.zero_window`, `tcp.analysis.zero_window_probe`, `tcp.analysis.zero_window_probe_ack`, `tcp.analysis.duplicate_ack`, `tcp.analysis.duplicate_ack_num`, `tcp.analysis.duplicate_ack_frame`, `tcp.analysis.acks_frame`, `tcp.analysis.ack_rtt`, `tcp.analysis.initial_rtt`, `tcp.analysis.rto`, `tcp.analysis.rto_frame`, `tcp.analysis.bytes_in_flight`, `tcp.analysis.push_bytes_sent`, `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments`, `ah.next_header`, `ah.length`, `ah.spi`, `ah.sequence`, `esp.spi`, `esp.sequence`
+
+**Unregistered in this release and skipped** `tcp.analysis.partial_ack`, `tcp.analysis.ambiguous_ack`
+
+</details>
+
+<details>
+<summary>loopback · tshark 4.2.6 · 54 populated fields</summary>
+
+**Mismatched cells by field** none
+
+**Populated by tshark** `frame.number`, `frame.len`, `frame.cap_len`, `frame.time_epoch`, `frame.section_number`, `frame.interface_id`, `eth.dst`, `eth.src`, `eth.type`, `ip.version`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`, `ip.ttl`, `ip.proto`, `ip.checksum`, `ip.src`, `ip.dst`, `tcp.srcport`, `tcp.dstport`, `tcp.seq_raw`, `tcp.ack_raw`, `tcp.hdr_len`, `tcp.flags`, `tcp.window_size_value`, `tcp.checksum`, `tcp.urgent_pointer`, `tcp.len`, `tcp.options.mss_val`, `tcp.options.wscale.shift`, `tcp.options.timestamp.tsval`, `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `udp.srcport`, `udp.dstport`, `udp.length`, `udp.checksum`, `dns.id`, `dns.flags`, `dns.count.queries`, `dns.count.answers`, `dns.qry.name`, `dns.qry.type`, `dns.a`, `http.request.method`, `http.request.uri`, `http.request.version`, `http.response.code`, `http.host`, `http.content_length`
+
+**Selected without a tshark value** `sll.pkttype`, `sll.hatype`, `sll.halen`, `sll.ifindex`, `sll.src.eth`, `sll.src.ipv4`, `sll.etype`, `sll.ltype`, `null.family`, `null.type`, `ppp.address`, `ppp.control`, `ppp.protocol`, `radiotap.version`, `radiotap.length`, `radiotap.flags`, `wlan.fc.type`, `wlan.fc.subtype`, `wlan.ra`, `wlan.ta`, `wlan.da`, `wlan.sa`, `wlan.bssid`, `arp.opcode`, `arp.src.hw_mac`, `arp.src.proto_ipv4`, `arp.dst.proto_ipv4`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`, `ipv6.src`, `ipv6.dst`, `icmp.type`, `icmp.code`, `icmpv6.type`, `icmpv6.code`, `tcp.analysis.flags`, `tcp.analysis.reused_ports`, `tcp.analysis.retransmission`, `tcp.analysis.fast_retransmission`, `tcp.analysis.spurious_retransmission`, `tcp.analysis.out_of_order`, `tcp.analysis.lost_segment`, `tcp.analysis.ack_lost_segment`, `tcp.analysis.window_update`, `tcp.analysis.window_full`, `tcp.analysis.keep_alive`, `tcp.analysis.keep_alive_ack`, `tcp.analysis.zero_window`, `tcp.analysis.zero_window_probe`, `tcp.analysis.zero_window_probe_ack`, `tcp.analysis.duplicate_ack`, `tcp.analysis.duplicate_ack_num`, `tcp.analysis.duplicate_ack_frame`, `tcp.analysis.acks_frame`, `tcp.analysis.ack_rtt`, `tcp.analysis.initial_rtt`, `tcp.analysis.rto`, `tcp.analysis.rto_frame`, `tcp.analysis.bytes_in_flight`, `tcp.analysis.push_bytes_sent`, `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments`, `ah.next_header`, `ah.length`, `ah.spi`, `ah.sequence`, `esp.spi`, `esp.sequence`, `ntp.flags`, `ntp.flags.li`, `ntp.flags.vn`, `ntp.flags.mode`
+
+**Unregistered in this release and skipped** `tcp.analysis.partial_ack`, `tcp.analysis.ambiguous_ack`
+
+</details>
+
+<details>
+<summary>generated · tshark 4.2.6 · 72 populated fields</summary>
+
+**Mismatched cells by field** none
+
+**Populated by tshark** `frame.number`, `frame.len`, `frame.cap_len`, `frame.time_epoch`, `frame.section_number`, `frame.interface_id`, `eth.dst`, `eth.src`, `eth.type`, `arp.opcode`, `arp.src.hw_mac`, `arp.src.proto_ipv4`, `arp.dst.proto_ipv4`, `ip.version`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`, `ip.ttl`, `ip.proto`, `ip.checksum`, `ip.src`, `ip.dst`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`, `ipv6.src`, `ipv6.dst`, `icmp.type`, `icmp.code`, `icmpv6.type`, `icmpv6.code`, `tcp.srcport`, `tcp.dstport`, `tcp.seq_raw`, `tcp.ack_raw`, `tcp.hdr_len`, `tcp.flags`, `tcp.window_size_value`, `tcp.checksum`, `tcp.urgent_pointer`, `tcp.len`, `tcp.options.mss_val`, `tcp.options.wscale.shift`, `tcp.options.timestamp.tsval`, `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `udp.srcport`, `udp.dstport`, `udp.length`, `udp.checksum`, `dns.id`, `dns.flags`, `dns.count.queries`, `dns.count.answers`, `dns.qry.name`, `dns.qry.type`, `dns.a`, `http.request.method`, `http.request.uri`, `http.request.version`, `http.response.code`, `http.host`, `http.content_length`, `ntp.flags`, `ntp.flags.li`, `ntp.flags.vn`, `ntp.flags.mode`
+
+**Selected without a tshark value** `sll.pkttype`, `sll.hatype`, `sll.halen`, `sll.ifindex`, `sll.src.eth`, `sll.src.ipv4`, `sll.etype`, `sll.ltype`, `null.family`, `null.type`, `ppp.address`, `ppp.control`, `ppp.protocol`, `radiotap.version`, `radiotap.length`, `radiotap.flags`, `wlan.fc.type`, `wlan.fc.subtype`, `wlan.ra`, `wlan.ta`, `wlan.da`, `wlan.sa`, `wlan.bssid`, `tcp.analysis.flags`, `tcp.analysis.reused_ports`, `tcp.analysis.retransmission`, `tcp.analysis.fast_retransmission`, `tcp.analysis.spurious_retransmission`, `tcp.analysis.out_of_order`, `tcp.analysis.lost_segment`, `tcp.analysis.ack_lost_segment`, `tcp.analysis.window_update`, `tcp.analysis.window_full`, `tcp.analysis.keep_alive`, `tcp.analysis.keep_alive_ack`, `tcp.analysis.zero_window`, `tcp.analysis.zero_window_probe`, `tcp.analysis.zero_window_probe_ack`, `tcp.analysis.duplicate_ack`, `tcp.analysis.duplicate_ack_num`, `tcp.analysis.duplicate_ack_frame`, `tcp.analysis.acks_frame`, `tcp.analysis.ack_rtt`, `tcp.analysis.initial_rtt`, `tcp.analysis.rto`, `tcp.analysis.rto_frame`, `tcp.analysis.bytes_in_flight`, `tcp.analysis.push_bytes_sent`, `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments`, `ah.next_header`, `ah.length`, `ah.spi`, `ah.sequence`, `esp.spi`, `esp.sequence`
+
+**Unregistered in this release and skipped** `tcp.analysis.partial_ack`, `tcp.analysis.ambiguous_ack`
+
+</details>
+
+<details>
+<summary>synthetic · tshark 4.4.19 · 95 populated fields</summary>
+
+**Mismatched cells by field** `http.request.uri` (1)
+
+**Populated by tshark** `frame.number`, `frame.len`, `frame.cap_len`, `frame.time_epoch`, `frame.section_number`, `frame.interface_id`, `eth.dst`, `eth.src`, `eth.type`, `sll.pkttype`, `sll.hatype`, `sll.halen`, `sll.ifindex`, `sll.src.eth`, `sll.src.ipv4`, `sll.etype`, `sll.ltype`, `null.family`, `null.type`, `ppp.address`, `ppp.control`, `ppp.protocol`, `radiotap.version`, `radiotap.length`, `radiotap.flags`, `wlan.fc.type`, `wlan.fc.subtype`, `wlan.ra`, `wlan.ta`, `wlan.da`, `wlan.sa`, `wlan.bssid`, `arp.opcode`, `arp.src.hw_mac`, `arp.src.proto_ipv4`, `arp.dst.proto_ipv4`, `ip.version`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`, `ip.ttl`, `ip.proto`, `ip.checksum`, `ip.src`, `ip.dst`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`, `ipv6.src`, `ipv6.dst`, `icmp.type`, `icmp.code`, `icmpv6.type`, `icmpv6.code`, `tcp.srcport`, `tcp.dstport`, `tcp.seq_raw`, `tcp.ack_raw`, `tcp.hdr_len`, `tcp.flags`, `tcp.window_size_value`, `tcp.checksum`, `tcp.urgent_pointer`, `tcp.len`, `tcp.options.mss_val`, `tcp.options.wscale.shift`, `tcp.options.timestamp.tsval`, `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `udp.srcport`, `udp.dstport`, `udp.length`, `udp.checksum`, `dns.id`, `dns.flags`, `dns.count.queries`, `dns.count.answers`, `dns.qry.name`, `dns.qry.type`, `dns.a`, `http.request.method`, `http.request.uri`, `http.request.version`, `http.response.code`, `http.host`, `http.content_length`, `ntp.flags`, `ntp.flags.li`, `ntp.flags.vn`, `ntp.flags.mode`
+
+**Selected without a tshark value** `tcp.analysis.flags`, `tcp.analysis.reused_ports`, `tcp.analysis.retransmission`, `tcp.analysis.fast_retransmission`, `tcp.analysis.spurious_retransmission`, `tcp.analysis.out_of_order`, `tcp.analysis.lost_segment`, `tcp.analysis.ack_lost_segment`, `tcp.analysis.window_update`, `tcp.analysis.window_full`, `tcp.analysis.keep_alive`, `tcp.analysis.keep_alive_ack`, `tcp.analysis.zero_window`, `tcp.analysis.zero_window_probe`, `tcp.analysis.zero_window_probe_ack`, `tcp.analysis.duplicate_ack`, `tcp.analysis.duplicate_ack_num`, `tcp.analysis.duplicate_ack_frame`, `tcp.analysis.acks_frame`, `tcp.analysis.ack_rtt`, `tcp.analysis.initial_rtt`, `tcp.analysis.rto`, `tcp.analysis.rto_frame`, `tcp.analysis.bytes_in_flight`, `tcp.analysis.push_bytes_sent`, `tcp.analysis.partial_ack`, `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments`, `ah.next_header`, `ah.length`, `ah.spi`, `ah.sequence`, `esp.spi`, `esp.sequence`
+
+**Unregistered in this release and skipped** `tcp.analysis.ambiguous_ack`
+
+</details>
+
+<details>
+<summary>loopback · tshark 4.4.19 · 54 populated fields</summary>
+
+**Mismatched cells by field** `http.request.uri` (4)
+
+**Populated by tshark** `frame.number`, `frame.len`, `frame.cap_len`, `frame.time_epoch`, `frame.section_number`, `frame.interface_id`, `eth.dst`, `eth.src`, `eth.type`, `ip.version`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`, `ip.ttl`, `ip.proto`, `ip.checksum`, `ip.src`, `ip.dst`, `tcp.srcport`, `tcp.dstport`, `tcp.seq_raw`, `tcp.ack_raw`, `tcp.hdr_len`, `tcp.flags`, `tcp.window_size_value`, `tcp.checksum`, `tcp.urgent_pointer`, `tcp.len`, `tcp.options.mss_val`, `tcp.options.wscale.shift`, `tcp.options.timestamp.tsval`, `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `udp.srcport`, `udp.dstport`, `udp.length`, `udp.checksum`, `dns.id`, `dns.flags`, `dns.count.queries`, `dns.count.answers`, `dns.qry.name`, `dns.qry.type`, `dns.a`, `http.request.method`, `http.request.uri`, `http.request.version`, `http.response.code`, `http.host`, `http.content_length`
+
+**Selected without a tshark value** `sll.pkttype`, `sll.hatype`, `sll.halen`, `sll.ifindex`, `sll.src.eth`, `sll.src.ipv4`, `sll.etype`, `sll.ltype`, `null.family`, `null.type`, `ppp.address`, `ppp.control`, `ppp.protocol`, `radiotap.version`, `radiotap.length`, `radiotap.flags`, `wlan.fc.type`, `wlan.fc.subtype`, `wlan.ra`, `wlan.ta`, `wlan.da`, `wlan.sa`, `wlan.bssid`, `arp.opcode`, `arp.src.hw_mac`, `arp.src.proto_ipv4`, `arp.dst.proto_ipv4`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`, `ipv6.src`, `ipv6.dst`, `icmp.type`, `icmp.code`, `icmpv6.type`, `icmpv6.code`, `tcp.analysis.flags`, `tcp.analysis.reused_ports`, `tcp.analysis.retransmission`, `tcp.analysis.fast_retransmission`, `tcp.analysis.spurious_retransmission`, `tcp.analysis.out_of_order`, `tcp.analysis.lost_segment`, `tcp.analysis.ack_lost_segment`, `tcp.analysis.window_update`, `tcp.analysis.window_full`, `tcp.analysis.keep_alive`, `tcp.analysis.keep_alive_ack`, `tcp.analysis.zero_window`, `tcp.analysis.zero_window_probe`, `tcp.analysis.zero_window_probe_ack`, `tcp.analysis.duplicate_ack`, `tcp.analysis.duplicate_ack_num`, `tcp.analysis.duplicate_ack_frame`, `tcp.analysis.acks_frame`, `tcp.analysis.ack_rtt`, `tcp.analysis.initial_rtt`, `tcp.analysis.rto`, `tcp.analysis.rto_frame`, `tcp.analysis.bytes_in_flight`, `tcp.analysis.push_bytes_sent`, `tcp.analysis.partial_ack`, `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments`, `ah.next_header`, `ah.length`, `ah.spi`, `ah.sequence`, `esp.spi`, `esp.sequence`, `ntp.flags`, `ntp.flags.li`, `ntp.flags.vn`, `ntp.flags.mode`
+
+**Unregistered in this release and skipped** `tcp.analysis.ambiguous_ack`
+
+</details>
+
+<details>
+<summary>generated · tshark 4.4.19 · 72 populated fields</summary>
+
+**Mismatched cells by field** none
+
+**Populated by tshark** `frame.number`, `frame.len`, `frame.cap_len`, `frame.time_epoch`, `frame.section_number`, `frame.interface_id`, `eth.dst`, `eth.src`, `eth.type`, `arp.opcode`, `arp.src.hw_mac`, `arp.src.proto_ipv4`, `arp.dst.proto_ipv4`, `ip.version`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`, `ip.ttl`, `ip.proto`, `ip.checksum`, `ip.src`, `ip.dst`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`, `ipv6.src`, `ipv6.dst`, `icmp.type`, `icmp.code`, `icmpv6.type`, `icmpv6.code`, `tcp.srcport`, `tcp.dstport`, `tcp.seq_raw`, `tcp.ack_raw`, `tcp.hdr_len`, `tcp.flags`, `tcp.window_size_value`, `tcp.checksum`, `tcp.urgent_pointer`, `tcp.len`, `tcp.options.mss_val`, `tcp.options.wscale.shift`, `tcp.options.timestamp.tsval`, `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `udp.srcport`, `udp.dstport`, `udp.length`, `udp.checksum`, `dns.id`, `dns.flags`, `dns.count.queries`, `dns.count.answers`, `dns.qry.name`, `dns.qry.type`, `dns.a`, `http.request.method`, `http.request.uri`, `http.request.version`, `http.response.code`, `http.host`, `http.content_length`, `ntp.flags`, `ntp.flags.li`, `ntp.flags.vn`, `ntp.flags.mode`
+
+**Selected without a tshark value** `sll.pkttype`, `sll.hatype`, `sll.halen`, `sll.ifindex`, `sll.src.eth`, `sll.src.ipv4`, `sll.etype`, `sll.ltype`, `null.family`, `null.type`, `ppp.address`, `ppp.control`, `ppp.protocol`, `radiotap.version`, `radiotap.length`, `radiotap.flags`, `wlan.fc.type`, `wlan.fc.subtype`, `wlan.ra`, `wlan.ta`, `wlan.da`, `wlan.sa`, `wlan.bssid`, `tcp.analysis.flags`, `tcp.analysis.reused_ports`, `tcp.analysis.retransmission`, `tcp.analysis.fast_retransmission`, `tcp.analysis.spurious_retransmission`, `tcp.analysis.out_of_order`, `tcp.analysis.lost_segment`, `tcp.analysis.ack_lost_segment`, `tcp.analysis.window_update`, `tcp.analysis.window_full`, `tcp.analysis.keep_alive`, `tcp.analysis.keep_alive_ack`, `tcp.analysis.zero_window`, `tcp.analysis.zero_window_probe`, `tcp.analysis.zero_window_probe_ack`, `tcp.analysis.duplicate_ack`, `tcp.analysis.duplicate_ack_num`, `tcp.analysis.duplicate_ack_frame`, `tcp.analysis.acks_frame`, `tcp.analysis.ack_rtt`, `tcp.analysis.initial_rtt`, `tcp.analysis.rto`, `tcp.analysis.rto_frame`, `tcp.analysis.bytes_in_flight`, `tcp.analysis.push_bytes_sent`, `tcp.analysis.partial_ack`, `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments`, `ah.next_header`, `ah.length`, `ah.spi`, `ah.sequence`, `esp.spi`, `esp.sequence`
+
+**Unregistered in this release and skipped** `tcp.analysis.ambiguous_ack`
+
+</details>
+
+<details>
+<summary>synthetic · tshark 4.6.10 · 95 populated fields</summary>
+
+**Mismatched cells by field** `http.request.uri` (1)
+
+**Populated by tshark** `frame.number`, `frame.len`, `frame.cap_len`, `frame.time_epoch`, `frame.section_number`, `frame.interface_id`, `eth.dst`, `eth.src`, `eth.type`, `sll.pkttype`, `sll.hatype`, `sll.halen`, `sll.ifindex`, `sll.src.eth`, `sll.src.ipv4`, `sll.etype`, `sll.ltype`, `null.family`, `null.type`, `ppp.address`, `ppp.control`, `ppp.protocol`, `radiotap.version`, `radiotap.length`, `radiotap.flags`, `wlan.fc.type`, `wlan.fc.subtype`, `wlan.ra`, `wlan.ta`, `wlan.da`, `wlan.sa`, `wlan.bssid`, `arp.opcode`, `arp.src.hw_mac`, `arp.src.proto_ipv4`, `arp.dst.proto_ipv4`, `ip.version`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`, `ip.ttl`, `ip.proto`, `ip.checksum`, `ip.src`, `ip.dst`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`, `ipv6.src`, `ipv6.dst`, `icmp.type`, `icmp.code`, `icmpv6.type`, `icmpv6.code`, `tcp.srcport`, `tcp.dstport`, `tcp.seq_raw`, `tcp.ack_raw`, `tcp.hdr_len`, `tcp.flags`, `tcp.window_size_value`, `tcp.checksum`, `tcp.urgent_pointer`, `tcp.len`, `tcp.options.mss_val`, `tcp.options.wscale.shift`, `tcp.options.timestamp.tsval`, `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `udp.srcport`, `udp.dstport`, `udp.length`, `udp.checksum`, `dns.id`, `dns.flags`, `dns.count.queries`, `dns.count.answers`, `dns.qry.name`, `dns.qry.type`, `dns.a`, `http.request.method`, `http.request.uri`, `http.request.version`, `http.response.code`, `http.host`, `http.content_length`, `ntp.flags`, `ntp.flags.li`, `ntp.flags.vn`, `ntp.flags.mode`
+
+**Selected without a tshark value** `tcp.analysis.flags`, `tcp.analysis.reused_ports`, `tcp.analysis.retransmission`, `tcp.analysis.fast_retransmission`, `tcp.analysis.spurious_retransmission`, `tcp.analysis.out_of_order`, `tcp.analysis.lost_segment`, `tcp.analysis.ack_lost_segment`, `tcp.analysis.window_update`, `tcp.analysis.window_full`, `tcp.analysis.keep_alive`, `tcp.analysis.keep_alive_ack`, `tcp.analysis.zero_window`, `tcp.analysis.zero_window_probe`, `tcp.analysis.zero_window_probe_ack`, `tcp.analysis.duplicate_ack`, `tcp.analysis.duplicate_ack_num`, `tcp.analysis.duplicate_ack_frame`, `tcp.analysis.acks_frame`, `tcp.analysis.ack_rtt`, `tcp.analysis.initial_rtt`, `tcp.analysis.rto`, `tcp.analysis.rto_frame`, `tcp.analysis.bytes_in_flight`, `tcp.analysis.push_bytes_sent`, `tcp.analysis.partial_ack`, `tcp.analysis.ambiguous_ack`, `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments`, `ah.next_header`, `ah.length`, `ah.spi`, `ah.sequence`, `esp.spi`, `esp.sequence`
+
+**Unregistered in this release and skipped** none
+
+</details>
+
+<details>
+<summary>loopback · tshark 4.6.10 · 54 populated fields</summary>
+
+**Mismatched cells by field** `http.request.uri` (4)
+
+**Populated by tshark** `frame.number`, `frame.len`, `frame.cap_len`, `frame.time_epoch`, `frame.section_number`, `frame.interface_id`, `eth.dst`, `eth.src`, `eth.type`, `ip.version`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`, `ip.ttl`, `ip.proto`, `ip.checksum`, `ip.src`, `ip.dst`, `tcp.srcport`, `tcp.dstport`, `tcp.seq_raw`, `tcp.ack_raw`, `tcp.hdr_len`, `tcp.flags`, `tcp.window_size_value`, `tcp.checksum`, `tcp.urgent_pointer`, `tcp.len`, `tcp.options.mss_val`, `tcp.options.wscale.shift`, `tcp.options.timestamp.tsval`, `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `udp.srcport`, `udp.dstport`, `udp.length`, `udp.checksum`, `dns.id`, `dns.flags`, `dns.count.queries`, `dns.count.answers`, `dns.qry.name`, `dns.qry.type`, `dns.a`, `http.request.method`, `http.request.uri`, `http.request.version`, `http.response.code`, `http.host`, `http.content_length`
+
+**Selected without a tshark value** `sll.pkttype`, `sll.hatype`, `sll.halen`, `sll.ifindex`, `sll.src.eth`, `sll.src.ipv4`, `sll.etype`, `sll.ltype`, `null.family`, `null.type`, `ppp.address`, `ppp.control`, `ppp.protocol`, `radiotap.version`, `radiotap.length`, `radiotap.flags`, `wlan.fc.type`, `wlan.fc.subtype`, `wlan.ra`, `wlan.ta`, `wlan.da`, `wlan.sa`, `wlan.bssid`, `arp.opcode`, `arp.src.hw_mac`, `arp.src.proto_ipv4`, `arp.dst.proto_ipv4`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`, `ipv6.src`, `ipv6.dst`, `icmp.type`, `icmp.code`, `icmpv6.type`, `icmpv6.code`, `tcp.analysis.flags`, `tcp.analysis.reused_ports`, `tcp.analysis.retransmission`, `tcp.analysis.fast_retransmission`, `tcp.analysis.spurious_retransmission`, `tcp.analysis.out_of_order`, `tcp.analysis.lost_segment`, `tcp.analysis.ack_lost_segment`, `tcp.analysis.window_update`, `tcp.analysis.window_full`, `tcp.analysis.keep_alive`, `tcp.analysis.keep_alive_ack`, `tcp.analysis.zero_window`, `tcp.analysis.zero_window_probe`, `tcp.analysis.zero_window_probe_ack`, `tcp.analysis.duplicate_ack`, `tcp.analysis.duplicate_ack_num`, `tcp.analysis.duplicate_ack_frame`, `tcp.analysis.acks_frame`, `tcp.analysis.ack_rtt`, `tcp.analysis.initial_rtt`, `tcp.analysis.rto`, `tcp.analysis.rto_frame`, `tcp.analysis.bytes_in_flight`, `tcp.analysis.push_bytes_sent`, `tcp.analysis.partial_ack`, `tcp.analysis.ambiguous_ack`, `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments`, `ah.next_header`, `ah.length`, `ah.spi`, `ah.sequence`, `esp.spi`, `esp.sequence`, `ntp.flags`, `ntp.flags.li`, `ntp.flags.vn`, `ntp.flags.mode`
+
+**Unregistered in this release and skipped** none
+
+</details>
+
+<details>
+<summary>generated · tshark 4.6.10 · 72 populated fields</summary>
+
+**Mismatched cells by field** none
+
+**Populated by tshark** `frame.number`, `frame.len`, `frame.cap_len`, `frame.time_epoch`, `frame.section_number`, `frame.interface_id`, `eth.dst`, `eth.src`, `eth.type`, `arp.opcode`, `arp.src.hw_mac`, `arp.src.proto_ipv4`, `arp.dst.proto_ipv4`, `ip.version`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`, `ip.ttl`, `ip.proto`, `ip.checksum`, `ip.src`, `ip.dst`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`, `ipv6.src`, `ipv6.dst`, `icmp.type`, `icmp.code`, `icmpv6.type`, `icmpv6.code`, `tcp.srcport`, `tcp.dstport`, `tcp.seq_raw`, `tcp.ack_raw`, `tcp.hdr_len`, `tcp.flags`, `tcp.window_size_value`, `tcp.checksum`, `tcp.urgent_pointer`, `tcp.len`, `tcp.options.mss_val`, `tcp.options.wscale.shift`, `tcp.options.timestamp.tsval`, `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `udp.srcport`, `udp.dstport`, `udp.length`, `udp.checksum`, `dns.id`, `dns.flags`, `dns.count.queries`, `dns.count.answers`, `dns.qry.name`, `dns.qry.type`, `dns.a`, `http.request.method`, `http.request.uri`, `http.request.version`, `http.response.code`, `http.host`, `http.content_length`, `ntp.flags`, `ntp.flags.li`, `ntp.flags.vn`, `ntp.flags.mode`
+
+**Selected without a tshark value** `sll.pkttype`, `sll.hatype`, `sll.halen`, `sll.ifindex`, `sll.src.eth`, `sll.src.ipv4`, `sll.etype`, `sll.ltype`, `null.family`, `null.type`, `ppp.address`, `ppp.control`, `ppp.protocol`, `radiotap.version`, `radiotap.length`, `radiotap.flags`, `wlan.fc.type`, `wlan.fc.subtype`, `wlan.ra`, `wlan.ta`, `wlan.da`, `wlan.sa`, `wlan.bssid`, `tcp.analysis.flags`, `tcp.analysis.reused_ports`, `tcp.analysis.retransmission`, `tcp.analysis.fast_retransmission`, `tcp.analysis.spurious_retransmission`, `tcp.analysis.out_of_order`, `tcp.analysis.lost_segment`, `tcp.analysis.ack_lost_segment`, `tcp.analysis.window_update`, `tcp.analysis.window_full`, `tcp.analysis.keep_alive`, `tcp.analysis.keep_alive_ack`, `tcp.analysis.zero_window`, `tcp.analysis.zero_window_probe`, `tcp.analysis.zero_window_probe_ack`, `tcp.analysis.duplicate_ack`, `tcp.analysis.duplicate_ack_num`, `tcp.analysis.duplicate_ack_frame`, `tcp.analysis.acks_frame`, `tcp.analysis.ack_rtt`, `tcp.analysis.initial_rtt`, `tcp.analysis.rto`, `tcp.analysis.rto_frame`, `tcp.analysis.bytes_in_flight`, `tcp.analysis.push_bytes_sent`, `tcp.analysis.partial_ack`, `tcp.analysis.ambiguous_ack`, `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments`, `ah.next_header`, `ah.length`, `ah.spi`, `ah.sequence`, `esp.spi`, `esp.sequence`
+
+**Unregistered in this release and skipped** none
+
+</details>
 
 Known differences and version history (DNS records, names, HTTP URIs and escaping): [#44](https://github.com/vchernoy/oxishark/issues/44), [#45](https://github.com/vchernoy/oxishark/issues/45), [#64](https://github.com/vchernoy/oxishark/issues/64), [#68](https://github.com/vchernoy/oxishark/issues/68).
 Synthetic and loopback use tracked captures only. Generated results use the local
@@ -42,7 +243,7 @@ system tshark and downloaded binaries under `target/tshark-versions` or `TSHARK_
 Run `make oracle-versions` for the full report. CI verifies the tracked captures and
 report digest and reruns both tracked sets for the installed release when available.
 
-<!-- inputs and results: 1bb09090be4436631aa1652240967299596c89c874127f71848b2960b76b3415 -->
+<!-- inputs and results: 7a4e5ded510764802ded2f947935def81b3c97d2f81bec990556443adc71c32a -->
 <!-- end compatibility counts -->
 
 ## Versions

@@ -1,8 +1,7 @@
-//! Statistics passes (conversations, endpoints, I/O over time) over the frames of a session.
+//! Statistics passes over the frames of a session.
 //!
-//! The counting is the CLI's (`oxishark_core::stats::Table`, `oxishark_core::iostat::IoStat`,
-//! `-z conv,*`, `-z endpoints,*`, `-z io,stat`), so the page and the CLI cannot diverge; this
-//! module only walks the frames in small steps, like the filter scan: the page calls
+//! The CLI and browser use the same table, I/O and hierarchy accumulators.
+//! This module walks the frames in small steps, like the filter scan. The page calls
 //! [`Session::stats_begin`], then [`Session::stats_step`] (memory mode) or
 //! [`Session::stats_plan`] and [`Session::stats_step_bytes`] (spooled mode) until
 //! [`Session::stats_progress`] says it is done, then reads [`Session::stats_result`]. A new
@@ -13,13 +12,15 @@
 //! A table keeps one row per conversation or endpoint, at most [`MAX_ROWS`]: past that no new row
 //! is made and the result says it is truncated. An I/O pass keeps one counter pair per interval
 //! that holds a frame and stops with an error past [`MAX_ROWS`] of them (the interval is too
-//! small); the result holds at most [`MAX_ROWS`] intervals.
+//! small). The hierarchy counts distinct paths and stops if the result would
+//! exceed [`MAX_ROWS`] rows including the frame root.
 
 use super::{Session, Store, from_js, js_num};
 use crate::push_json_str;
 use crate::summary::{Need, resolve};
 use oxishark_core::Frame;
 use oxishark_core::dissect::{Compat, FieldPlan, Fields};
+use oxishark_core::hierarchy::{Hierarchy, shows_frame};
 use oxishark_core::iostat::{IoSpec, IoStat};
 use oxishark_core::stats::{Kind, Proto, Spec, Table, UdpFragments};
 use oxishark_filter::{ErrorKind, Filter};
@@ -31,6 +32,7 @@ pub(super) const MAX_ROWS: usize = 20_000;
 
 enum Stat {
     Table(Table),
+    Phs(Hierarchy),
     Io(IoStat),
 }
 
@@ -112,6 +114,26 @@ fn taps_fields(store: &Store, i: usize, fr: &Frame<'_>) -> Fields {
     f
 }
 
+fn push_hierarchy(out: &mut String, tree: &Hierarchy) {
+    out.push_str("\"kind\":\"phs\",\"rows\":[");
+    let compat = Compat::default();
+    let mut comma = false;
+    tree.visit(
+        compat,
+        shows_frame(compat, false),
+        |level, name, frames, bytes| {
+            if comma {
+                out.push(',');
+            }
+            comma = true;
+            let _ = write!(out, "[{level},");
+            push_json_str(out, name);
+            let _ = write!(out, ",{frames},{bytes}]");
+        },
+    );
+    out.push(']');
+}
+
 impl StatRun {
     // Count one frame without reading its bytes when the index is sufficient.
     fn count_indexed(&mut self, session: &Session) -> bool {
@@ -127,6 +149,7 @@ impl StatRun {
             Some(filter) => session.verdict_for(self.next, filter, &self.needed, &self.known),
         };
         match &mut self.stat {
+            Stat::Phs(_) if verdict() == Some(false) => {}
             Stat::Table(table) if verdict() == Some(false) => {
                 // A rejected frame still sets the origin for relative time.
                 table.frame(&fr);
@@ -172,6 +195,16 @@ impl StatRun {
             .as_ref()
             .is_none_or(|f| f.matches(fr.number, &fields));
         match &mut self.stat {
+            Stat::Phs(tree) => {
+                if pass {
+                    tree.add_frame(&fields, fr.orig_len, Compat::default());
+                    if tree.paths() >= MAX_ROWS {
+                        self.error = Some(format!(
+                            "more than {MAX_ROWS} hierarchy rows, narrow the filter"
+                        ));
+                    }
+                }
+            }
             Stat::Table(t) => {
                 t.frame(fr);
                 if pass {
@@ -188,6 +221,7 @@ impl StatRun {
     fn result(&self) -> String {
         let mut out = String::from("{\"ok\":true,");
         match &self.stat {
+            Stat::Phs(tree) => push_hierarchy(&mut out, tree),
             Stat::Table(t) => {
                 let spec = t.spec();
                 let (kind, proto) = kind_name(spec);
@@ -306,7 +340,7 @@ impl Session {
 #[wasm_bindgen]
 impl Session {
     /// Starts a statistics pass, dropping the one in progress. `spec` is `conv,<type>`,
-    /// `endpoints,<type>` (`eth`, `ip`, `ipv6`, `tcp`, `udp`) or `io,stat,<interval>` (seconds,
+    /// `io,phs`, `endpoints,<type>` (`eth`, `ip`, `ipv6`, `tcp`, `udp`) or `io,stat,<interval>` (seconds,
     /// 0 for the whole capture), the arguments of the CLI's `-z`; `filter` is a display filter
     /// (blank for none) that restricts the counted frames like `-z conv,tcp,<filter>` does.
     /// Returns `{"ok":true,"total":N}` or `{"ok":false,"message":".."}` (the shape of
@@ -323,7 +357,9 @@ impl Session {
             }
         };
         let text = (!filter.is_empty()).then(|| filter.to_owned());
-        let (stat, fragments) = if let Some(io) = IoSpec::parse(spec, Compat::default()) {
+        let (stat, fragments) = if spec == "io,phs" {
+            (Stat::Phs(Hierarchy::new(text)), None)
+        } else if let Some(io) = IoSpec::parse(spec, Compat::default()) {
             let mut io = match io {
                 Ok(s) => s,
                 Err(e) => return failure(e.message()),
@@ -533,6 +569,9 @@ mod tests {
         assert!(spooled.finish().is_ok());
         stream.extend(spooled.take_spool());
         for (spec, filter) in [
+            ("io,phs", ""),
+            ("io,phs", "frame.number == 0"),
+            ("io,phs", "udp or icmp"),
             ("conv,tcp", ""),
             ("conv,ip", "tcp.port == 80"),
             ("conv,ip", "frame.number > 3"),
