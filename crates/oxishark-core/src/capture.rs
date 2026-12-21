@@ -80,6 +80,15 @@ struct Rd {
 }
 
 impl Rd {
+    fn section(input: &[u8]) -> Option<Self> {
+        let magic = Self { le: true }.u32(input, 8)?;
+        match magic {
+            0x1a2b_3c4d => Some(Self { le: true }),
+            0x4d3c_2b1a => Some(Self { le: false }),
+            _ => None,
+        }
+    }
+
     fn u16(self, b: &[u8], o: usize) -> Option<u16> {
         let a: [u8; 2] = b.get(o..o.checked_add(2)?)?.try_into().ok()?;
         Some(if self.le {
@@ -439,10 +448,10 @@ impl Decoder {
         }
     }
 
-    fn short_isb(&mut self, size: usize) -> Step {
+    fn invalid_isb(&mut self, reason: &str) -> Step {
         self.state = State::InvalidMetadata;
         Step::Warn(format!(
-            "pcapng Interface Statistics Block (ISB) at byte {} has only {size} body bytes, expected at least 12",
+            "pcapng Interface Statistics Block (ISB) at byte {} {reason}",
             self.offset
         ))
     }
@@ -470,11 +479,10 @@ impl Decoder {
         let section = btype == 0x0a0d_0d0a;
         if section {
             // Section header: its byte-order magic sets the endianness for the section.
-            r = match (Rd { le: true }).u32(input, 8) {
-                Some(0x1a2b_3c4d) => Rd { le: true },
-                Some(0x4d3c_2b1a) => Rd { le: false },
-                _ => return self.warn("bad pcapng byte-order magic".into()),
+            let Some(order) = Rd::section(input) else {
+                return self.warn("bad pcapng byte-order magic".into());
             };
+            r = order;
         }
         let blen = r.u32(input, 4).unwrap_or(0) as usize;
         if blen < 12 || blen % 4 != 0 {
@@ -505,8 +513,11 @@ impl Decoder {
             4 if !AddressUpdates::record(&mut self.addresses, r, body, self.offset) => {
                 return self.warn("invalid or oversized pcapng name resolution records".into());
             }
-            // ISB: interface ID and two timestamp words precede all options.
-            5 if body.len() < 12 => return self.short_isb(body.len()),
+            5 => {
+                if let Err(reason) = check_isb(r, body) {
+                    return self.invalid_isb(&reason);
+                }
+            }
             2 | 6 => {
                 let Some((mut head, data, offset, id)) =
                     parse_packet(r, body, ifaces, number, btype)
@@ -1655,6 +1666,26 @@ impl<R: Read> CaptureReader<R> {
         }
         Ok(None)
     }
+}
+
+// Reading skips option values of any width, but the entire padded
+// value must fit inside the block, even for unknown or end options.
+fn check_isb(r: Rd, body: &[u8]) -> Result<(), String> {
+    // Interface ID and two timestamp words precede all options.
+    let mut options = body
+        .get(12..)
+        .ok_or_else(|| format!("has only {} body bytes, expected at least 12", body.len()))?;
+    while let (Some(code), Some(len)) = (r.u16(options, 0), r.u16(options, 2)) {
+        let padded = usize::from(len).div_ceil(4) * 4;
+        let Some(rest) = options.get(4 + padded..) else {
+            return Err(format!("has insufficient data for option of length {len}"));
+        };
+        if code == 0 {
+            break;
+        }
+        options = rest;
+    }
+    Ok(())
 }
 
 // Accept timestamps and counters only. Never copy unexamined custom

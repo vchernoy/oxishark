@@ -565,3 +565,30 @@ fn short_interface_statistics_stop_before_later_packets() {
         }
     }
 }
+
+#[test]
+fn interface_statistics_options_stay_inside_the_block() {
+    let section = tiny_section();
+    for len in [0u16, 1, 4, 5, 8, u16::MAX] {
+        let mut data = section.clone();
+        data.extend(5u32.to_le_bytes());
+        data.extend(32u32.to_le_bytes());
+        data.extend([0; 12]);
+        data.extend(4u16.to_le_bytes());
+        data.extend(len.to_le_bytes());
+        data.extend([0; 4]);
+        data.extend(32u32.to_le_bytes());
+        data.extend_from_slice(&section[48..]);
+        let result = whole(&data);
+        assert_eq!(streamed(&data, &[1], true), result);
+        assert_eq!(pushed(&data, 3), result);
+        let (rows, warning) = result.unwrap();
+        if len > 4 {
+            assert_eq!(rows.len(), 1);
+            assert!(warning.unwrap().contains("option of length"));
+        } else {
+            assert_eq!(rows.len(), 2);
+            assert_eq!(warning, None);
+        }
+    }
+}
