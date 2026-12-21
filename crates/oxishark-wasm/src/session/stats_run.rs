@@ -385,7 +385,7 @@ mod tests {
     #[test]
     fn steps_do_not_change_the_result_and_spooled_equals_memory() {
         let bytes = capture();
-        assert!(!bytes.is_empty());
+        assert!(bytes.len() > 24);
         let mut whole = Session::from_bytes(&bytes).unwrap_or_else(|_| unreachable!());
         let mut spooled = Session::spooled();
         let mut stream = Vec::new();
