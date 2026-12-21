@@ -528,6 +528,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     if compat.legacy_cli() {
         let bits = flags(raw);
         return (bits.is_some()
+            || crate::time_fields::NAMES.contains(&raw)
             || matches!(raw, IF_NAME | COMMENT)
             || OUTPUT_PROTOCOLS.contains(&raw)
             || oxishark_core::table::is_supported_field(raw))
@@ -557,6 +558,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     };
     let bits = flags(name);
     (bits.is_some()
+        || crate::time_fields::NAMES.contains(&name)
         || matches!(name, IF_NAME | COMMENT)
         || OUTPUT_PROTOCOLS.contains(&name)
         || oxishark_core::table::is_supported_field(name))
@@ -786,11 +788,16 @@ fn check_hex(opts: &mut Options, compat: Compat) -> Result<(), CliError> {
     if opts.hex_time && matches!(compat, Compat::V42 | Compat::V44) {
         return Err(bad("--hexdump time requires the 4.6 profile"));
     }
-    if opts.hms.is_some() && !opts.hex_time {
-        return Err(unsupported("-u currently requires --hexdump time"));
+    let selected = !opts.fields.is_empty()
+        && matches!(
+            opts.format.as_deref(),
+            Some("fields" | "ek" | "json" | "pdml")
+        );
+    if opts.hms.is_some() && !opts.hex_time && !selected {
+        return Err(unsupported("-u requires selected fields or --hexdump time"));
     }
-    if opts.time_format.is_some() && !opts.hex_time {
-        return Err(unsupported("-t currently requires --hexdump time"));
+    if opts.time_format.is_some() && !opts.hex_time && !selected {
+        return Err(unsupported("-t requires selected fields or --hexdump time"));
     }
     if opts.hex.is_some() {
         if opts.destination.is_some()

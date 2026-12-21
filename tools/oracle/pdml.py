@@ -12,6 +12,10 @@ def cases():
     dns = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
     fields = ["-eframe.number", "-eip.src", "-eudp.port", "-edns.qry.name", "-etcp.stream"]
     yield dns, fields
+    yield (
+        dns,
+        ["-eframe.time_relative", "-eframe.time_delta", "-eframe.time_delta_displayed", "-t", "dd"],
+    )
     yield dns.replace(b"example", b'a&b<"c>'), fields
     yield dns, [*fields, "-eip.src", "-Eoccurrence=l"]
     yield dns, [*fields, "-Eoccurrence=f", "-Y", "frame.number==2"]

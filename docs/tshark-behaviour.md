@@ -1241,6 +1241,24 @@ use bytes in 4.0.17 and bits thereafter. Only the two tested 4.2 releases
 omit the space before `bits` in FT_UINT64 and FT_INT8. The listing is
 reference metadata and includes types absent from the selected fields.
 
+## Selected time fields (#59)
+
+With TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, run
+`tools/oracle/time_fields.py` against the corresponding binary. At
+4.1, 5.5 and 3.8 seconds with frame 1 filtered out, frame 2 has
+`frame.time_relative` and `frame.time_delta` of `1.400000000`.
+The next delta is `-1.700000000`. The first displayed frame lacks a
+previous displayed time. For that delta 4.6.10 omits the field and
+earlier releases print `0.000000000`. The same rule applies to the
+first captured delta. Selected times keep nine digits with `-t r`,
+`-t dd` or `-u hms`.
+
+A pcapng Simple Packet Block has none of these fields and interrupts
+the corresponding previous-time sequence. On 4.0.17 it counts as
+epoch zero for later subtraction, including as the initial reference
+if it comes first. Later releases start relative time at the first
+timed frame and treat a missing previous time like the first delta.
+
 ## Hexadecimal frame dumps (#59, #61)
 
 For `-x`, 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 agree on 16 bytes
