@@ -2,19 +2,19 @@
 
 ## Verify local processing
 
-1. Open the [hosted page](https://vchernoy.xyz/oxishark/) in a clean browser profile over HTTPS.
+1. Open the [hosted page](https://oxishark.org/) in a clean browser profile over HTTPS.
    Wait for **Works offline**. The service worker caches the app, including the three public examples.
    Disconnect Wi-Fi or choose **Offline** in DevTools → Network and reload the page.
 2. Clear the Network log, pick a capture and enter `frame.number == 1`. Try the examples too.
    Expect no network traffic. A `blob:` worker URL refers to bytes in the tab.
    With **keep for next visit** checked, the browser stores a private local copy when supported.
    Click **forget** to delete it. The offline app cache is separate from capture storage.
-3. Alternatively, download [oxishark.html](https://vchernoy.xyz/oxishark/pkg/oxishark.html),
+3. Alternatively, download [oxishark.html](https://oxishark.org/pkg/oxishark.html),
    disconnect, double-click the file and repeat the test. This version runs from `file://`, uses
    memory only, and requires neither a service worker nor a server.
 
 To check just the standalone download, save
-[oxishark.html.sha256](https://vchernoy.xyz/oxishark/pkg/oxishark.html.sha256)
+[oxishark.html.sha256](https://oxishark.org/pkg/oxishark.html.sha256)
 beside `oxishark.html`. In that directory run `sha256sum -c oxishark.html.sha256`
 (Linux) or `shasum -a 256 -c oxishark.html.sha256` (macOS). Check for
 `oxishark.html: OK` before opening the file. If a deployment changed between
@@ -94,7 +94,7 @@ in `tools/wasm/package-lock.json`. The CI web artifact includes `web/pkg/oxishar
 and its adjacent checksum. For a release, use a successful CI run on the
 release commit, extract this artifact, verify the pair and attach both files.
 
-To compare with Pages, download [SHA256SUMS](https://vchernoy.xyz/oxishark/pkg/SHA256SUMS)
+To compare with Pages, download [SHA256SUMS](https://oxishark.org/pkg/SHA256SUMS)
 to a separate location. In a clean checkout of the revision in its header, use the listed
 Rust, Clang, wasm-bindgen and Node versions and the same Linux build environment as Pages.
 Run `make wasm` and compare the hashes for the Wasm and standalone HTML. For the whole site,
