@@ -1737,6 +1737,18 @@ Ethernet and a raw IP interface declared before the first packet, conversion
 fails before any bytes are emitted, even with `-Y "frame.number == 1"`.
 See `from_pcapng` in `tools/oracle/save.py`.
 
+### Saving names learned from DNS (#47)
+
+With `-N nd -W n -w saved.pcapng -Tfields -eip.host -eipv6.host`, the
+last learned DNS owner of each encountered address is saved, even if the
+address occurs only before the answer. An answer for an address absent
+from packet endpoints creates no record. `-Y frame.number>22` on the
+22-frame dual-stack fixture still writes names for both families, while
+`-c2` stops at the first answer. With only `-eframe.number`, 4.0.17,
+4.2.2 and 4.2.6 keep both families, while 4.4.19 and 4.6.10 keep IPv6
+only. With `-N d` alone the same selections write no names. See
+`dns_names` in `tools/oracle/save.py`.
+
 ### Saving names from a hosts file (#47)
 
 With `-N n -H hosts -W n -w saved.pcapng -Tfields -eip.host -eipv6.host`

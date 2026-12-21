@@ -345,11 +345,14 @@ error. Packet bytes include the original payload, even when filtered.
 
 To include names from an explicit hosts file in pcapng, use
 `oxishark -r in.pcap -N n -H hosts.txt -T fields -e ip.host -e ipv6.host -W n -w out.pcapng`.
+To use DNS responses from the input instead, replace `-N n -H hosts.txt`
+with `-N nd`. This writes the last learned name for each encountered
+address, even if the address appeared before the answer. Tracking stops
+with an error above `OXISHARK_MAX_FLOWS` distinct tracked addresses.
 **The name block may disclose addresses and names from packets hidden by
 a display filter.** Omit `-W n` to avoid adding this block. Only names seen
 on input are included. When filtering, select an IPv4 field too. The 4.2
-profile ignores host files. Captured DNS and external lookups are unavailable
-for this export.
+profile ignores host files. External lookups are unavailable.
 
 For pcapng to pcapng, use `oxishark -r in.pcapng -Y udp -w out.pcapng`.
 Each section must start with one or more Interface Description Blocks,
@@ -463,7 +466,8 @@ Standard UDP responses from port 53 supply A and AAAA owners even when
 hidden by a display filter. Treat names as untrusted input. A later record
 replaces an earlier one, with no TTL expiry. The table is limited to
 `OXISHARK_MAX_FLOWS` distinct addresses. This mode supports selected
-fields and `-z hosts` without `-H`, `-d`, `-w` or other statistics. Filters stay numeric.
+fields and `-z hosts` without `-H`, `-d` or other statistics. For capture output,
+use selected fields with `-W n` and `-w` as described above. Filters stay numeric.
 
 Use `oxishark -r file.pcap -q -N d -z hosts` to list captured names
 without resolving addresses in field output. Select `-z hosts,ipv4`

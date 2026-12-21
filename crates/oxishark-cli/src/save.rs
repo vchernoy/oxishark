@@ -84,9 +84,13 @@ impl Writer {
         format.packet(&mut self.out, frame)
     }
 
-    pub(crate) fn finish(&mut self, names: Option<crate::nrb::Names<'_>>) -> io::Result<()> {
+    pub(crate) fn finish(
+        &mut self,
+        names: Option<crate::nrb::Names>,
+        hosts: &crate::hosts::Hosts,
+    ) -> io::Result<()> {
         if let Some(names) = names {
-            names.write(&mut self.out, self.le)?;
+            names.write(&mut self.out, self.le, hosts)?;
         }
         self.out.flush()
     }

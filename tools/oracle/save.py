@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 import tshark_table
+from captured_dns import answer, packet
 from captured_dns import capture as dns_capture
 from raw_json import pcapng
 
@@ -324,6 +325,29 @@ def nrb_rows(data):
     return sorted(rows)
 
 
+def dns_names(data):
+    for options in (
+        ["-eip.host", "-eipv6.host"],
+        ["-eframe.number"],
+        ["-eip.src", "-c2"],
+        ["-eip.host", "-c4"],
+        ["-eip.host", "-Y", "!dns"],
+        ["-eip.host", "-Y", "frame.number==1"],
+        ["-eip.host", "-Y", "frame.number>22"],
+    ):
+        yield data, ["-N", "nd", *options]
+    yield data, ["-N", "dn", "-eip.host"]
+    yield data, ["-N", "d", "-eip.host"]
+    for v6 in (False, True):
+        # Return an address absent from the reply endpoints. It can appear
+        # before or after the answer, or never occur in an IP header.
+        reply = answer(v6, b"\xc0\x0c", (1, 0, 0), 1)[:-1] + bytes([7])
+        related = bytearray(packet(v6, 61234, 60000, b"abc"))
+        related[16 + 14 + (23 if v6 else 15)] = 7
+        for records in (reply, related + reply, reply + related):
+            yield data[:24] + records, ["-N", "nd", "-eip.host", "-eipv6.host"]
+
+
 def names(env):
 
     data = dns_capture()
@@ -342,6 +366,8 @@ def names(env):
             (pcapng(">"), ["-eip.src"]),
             (pcapng("<"), ["-eip.dst"]),
         ]
+        cases = [(source, ["-N", "n", "-H", str(hosts), *flags]) for source, flags in cases]
+        cases.extend(dns_names(data))
         for i, (source, flags) in enumerate(cases):
             results = []
             for tool in ("tshark", CLI):
@@ -349,10 +375,6 @@ def names(env):
                 args = [
                     tool,
                     "-nr-",
-                    "-N",
-                    "n",
-                    "-H",
-                    str(hosts),
                     "-W",
                     "n",
                     "-w",
@@ -370,6 +392,20 @@ def names(env):
                 results.append((text, nrb_rows(saved), readback))
             if results[0] != results[1]:
                 raise SystemExit(f"NRB mismatch on {env['OXISHARK_COMPAT']} for {i}: {results}")
+        limited = Path(tmp) / "address-limit"
+        proc = subprocess.run(
+            [CLI, "-nr-", "-Nnd", "-Wn", "-w", str(limited), "-Tfields", "-eip.host"],
+            input=data,
+            env=dict(env, OXISHARK_MAX_FLOWS="1"),
+            capture_output=True,
+            check=False,
+        )
+        if (
+            proc.returncode != 2
+            or b"too many addresses" not in proc.stderr
+            or nrb_rows(limited.read_bytes())
+        ):
+            raise SystemExit("expected bounded address tracking without a partial name block")
         print(f"NRB: {len(cases)} exact selections, record sets and readbacks")
 
 

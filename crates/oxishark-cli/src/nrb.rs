@@ -1,13 +1,13 @@
-//! Write only names from an explicit hosts file seen during dissection.
+//! Resolve encountered addresses at EOF so later DNS answers can label earlier packets.
 use crate::args::Options;
 use oxishark_core::{Compat, Fields};
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::net::IpAddr;
 
-pub(crate) struct Names<'a> {
+pub(crate) struct Names {
     ipv4: bool,
-    used: BTreeMap<IpAddr, &'a str>,
+    used: BTreeSet<IpAddr>,
 }
 
 pub(crate) fn selects_ip(opts: &Options) -> bool {
@@ -16,30 +16,48 @@ pub(crate) fn selects_ip(opts: &Options) -> bool {
         .any(|s| s == "ip" || s.starts_with("ip."))
 }
 
-impl<'a> Names<'a> {
+impl Names {
     pub(crate) fn new(opts: &Options, compat: Compat) -> Self {
         Self {
-            ipv4: selects_ip(opts) || compat == Compat::V40,
-            used: BTreeMap::new(),
+            ipv4: selects_ip(opts)
+                || compat == Compat::V40
+                || (opts.capture_dns && compat.is_40_or_42()),
+            used: BTreeSet::new(),
         }
     }
 
-    pub(crate) fn observe(&mut self, opts: &'a Options, fields: &Fields) {
+    pub(crate) fn observe(&mut self, opts: &Options, fields: &Fields, limit: usize) -> bool {
         for &(name, ref value) in &fields.0 {
             if matches!(name, "ipv6.src" | "ipv6.dst")
                 || (self.ipv4 && matches!(name, "ip.src" | "ip.dst"))
             {
-                if let (Some(host), Ok(ip)) = (opts.hosts.lookup(value), value.parse::<IpAddr>()) {
-                    self.used.insert(ip, host);
+                // Only captured DNS can introduce new mappings later.
+                if !opts.capture_dns && opts.hosts.lookup(value).is_none() {
+                    continue;
+                }
+                if let Ok(ip) = value.parse::<IpAddr>() {
+                    if opts.capture_dns && self.used.len() >= limit && !self.used.contains(&ip) {
+                        return false;
+                    }
+                    self.used.insert(ip);
                 }
             }
         }
+        true
     }
 
-    pub(crate) fn write(self, out: &mut impl Write, le: bool) -> io::Result<()> {
+    pub(crate) fn write(
+        self,
+        out: &mut impl Write,
+        le: bool,
+        hosts: &crate::hosts::Hosts,
+    ) -> io::Result<()> {
         let short = |n: u16| if le { n.to_le_bytes() } else { n.to_be_bytes() };
         let mut records = Vec::new();
-        for (ip, host) in self.used {
+        for ip in self.used {
+            let Some(host) = hosts.by_address(&ip) else {
+                continue;
+            };
             let (kind, size) = if ip.is_ipv4() { (1, 4) } else { (2, 16) };
             let length = u16::try_from(host.len() + size + 1)
                 .map_err(|_| io::Error::other("pcapng host name too long"))?;
