@@ -1321,6 +1321,16 @@ is the only item. After it is entered, `need > rep` adds `_ws.malformed`, else `
 | null | 4 | 4 |
 | sll | 4 | 16 (sll2: 20) |
 
+**IPv6 extension boundaries (#269).** On 4.0.17, 4.2.2, 4.2.6, 4.4.19
+and 4.6.10, `python3 tools/oracle/ipv6_extensions.py` compares 241
+per-frame `-z io,phs` tables. A snapshot inside the fragment header ends
+in `ipv6:_ws.short` (edge_seed1 frame 3829). A non-atomic fragment with
+captured payload gives `ipv6:data` (1049). When only its eight-byte
+header is present, a declared IPv6 payload of eight gives
+`_ws.malformed`, while a larger declared length ends at `ipv6`
+(edge_seed2 frame 1004). Atomic fragments can continue to UDP, as can
+complete routing, hop-by-hop and destination headers.
+
 **Direct IPv6 with a different version (#267).** Run `-q -z io,phs,frame.number==400`
 on `corpus/generated/rawip_229_seed1.pcap`. When a byte is present and its high
 nibble is not 6, link type 229 gives `ipv6` on 4.0.17, 4.2.2, 4.2.6 and 4.4.19,

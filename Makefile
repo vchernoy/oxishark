@@ -43,6 +43,7 @@ oracle:
 	python3 tools/oracle/decode_as.py
 	python3 tools/oracle/udp_fragments.py
 	python3 tools/oracle/ah.py
+	python3 tools/oracle/ipv6_extensions.py
 	python3 tools/oracle/esp.py
 	python3 tools/oracle/ntp.py
 	python3 tools/oracle/reports.py
