@@ -12,8 +12,28 @@ _oxishark() {
         key=${COMP_WORDS[COMP_CWORD-2]}=
         prev=-E
     fi
+    # Readline may split udp.port==60000:10,d at both == and :.
+    # Rebuild the selector but replace only the fragment under the cursor.
+    local i=$((COMP_CWORD-1)) left=
+    while (( i > 0 )) && [[ ${COMP_WORDS[i]} == [=:]* ]]; do
+        (( i >= 2 )) || break
+        left=${COMP_WORDS[i-1]}${COMP_WORDS[i]}$left
+        i=$((i-2))
+    done
+    if (( i > 0 )) && [[ ${COMP_WORDS[i]} == -d ]]; then
+        while IFS= read -r name; do
+            [[ $name == udp.port== ]] && compopt -o nospace 2>/dev/null
+            COMPREPLY+=("${name#"$left"}")
+        done < <(oxishark --complete-decode-as "$left$cur")
+        return 0
+    fi
+    if [[ $prev == -G && $cur == fields,* ]]; then
+        while IFS=$'\t' read -r name _; do COMPREPLY+=("fields,$name"); done < <(oxishark -G "$cur" 2>/dev/null)
+        return 0
+    fi
     case $prev in
         -N) choices=n ;;
+        --temp-dir) compopt -o filenames; mapfile -t COMPREPLY < <(compgen -d -- "$cur"); return ;;
         -r|-w|-H|table|summary) compopt -o filenames; mapfile -t COMPREPLY < <(compgen -f -- "$cur"); return ;;
         -e) mapfile -t COMPREPLY < <(oxishark --list-output-fields "$cur"); return ;;
         -Y)
@@ -29,7 +49,7 @@ _oxishark() {
         -E) choices='header=y header=n quote=d quote=s quote=n occurrence=f occurrence=l occurrence=a bom=y bom=n separator= aggregator=' ;;
         -z) choices='conv,eth conv,ip conv,ipv6 conv,tcp conv,udp endpoints,eth endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp io,stat,0 io,stat,1 plen,tree ptype,tree ip_hosts,tree' ;;
         --completions) choices='bash zsh fish' ;;
-        *) choices='-r -w -F -G -d -x -S -t -u --hexdump -Y -T -e -E -c -n -N -H -g -P -q -Q -l -z -o -h -v --help --version --reference --index-offset --completions'
+        *) choices='-r -w -F -G -d -x -S -t -u --hexdump --temp-dir -Y -T -e -E -c -n -N -H -g -P -q -Q -l -z -o -h -v --help --version --reference --index-offset --completions'
            if (( COMP_CWORD == 1 )); then choices+=' table summary'; fi ;;
     esac
     while IFS= read -r name; do

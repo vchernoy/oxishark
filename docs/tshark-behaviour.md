@@ -1159,6 +1159,14 @@ in either direction yields `ntp.flags` = `0xbe` in either rule order.
 When two rules set the same port, the later rule wins. With DNS assigned
 last on 60000 the same bytes yield `dns.id` = `0xbeef`.
 
+On the same five releases, `-d udp.port==53,data` on
+`corpus/synthetic/dns_basic.pcap` leaves the source ports 53124 and 53
+visible. Both `dns.id` cells are empty and `-Y dns` returns no frames.
+A subsequent DNS binding for port 53 restores both IDs. On the 25
+port pairs from `tools/oracle/decode_as.py`, explicit data bindings
+also suppress automatic NTP and mDNS selection. The same range and
+precedence rules apply to all three choices.
+
 ### Field types (#54)
 
 Filtering `tshark -G values` by column two for the declared output fields
@@ -1374,3 +1382,14 @@ nodes as `:0`. IPv6 addresses have brackets. The reverse direction adds
 a tab before the decimal byte count (before the hex digits for raw).
 ASCII preserves CR, LF and bytes 32 through 126, replacing the others
 with dots. A truncated payload contributes only the captured bytes.
+
+### Temporary directory validation (#59)
+
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, append `--temp-dir /tmp`
+or `--temp-dir=.` to `tshark -nr corpus/synthetic/arp_icmp.pcap -Tfields
+-eframe.number`. Both print the same four rows. An empty argument, a
+nonexistent directory, a file or a second setting exits 1 with no rows.
+An invalid first path takes precedence over a duplicate. On Linux with
+4.6.10, a directory owned by the caller with mode 0700 worked. Removing
+any of its owner read, write or execute bits gave "not a writable directory"
+when tested as an unprivileged user.

@@ -6,6 +6,23 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
     let (cmd, rest) = args.split_first()?;
     let mut out = io::stdout().lock();
     match cmd.as_str() {
+        "--complete-decode-as" => {
+            let prefix = rest.first().map_or("", String::as_str);
+            if "udp.port==".starts_with(prefix) {
+                let _ = writeln!(out, "udp.port==");
+            } else {
+                let selector = prefix.split(',').next().unwrap_or_default();
+                for protocol in ["dns", "ntp", "data"] {
+                    let rule = format!("{selector},{protocol}");
+                    if rule.starts_with(prefix)
+                        && crate::args::decode_udp(&mut crate::args::Options::default(), &rule)
+                            .is_ok()
+                    {
+                        let _ = writeln!(out, "{rule}");
+                    }
+                }
+            }
+        }
         "--completions" => {
             let script = match rest {
                 [name] if name == "bash" => include_str!("../completions/oxishark.bash"),

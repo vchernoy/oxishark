@@ -143,8 +143,9 @@ for the protocols in `-G protocols`, sorted by row. The flags reflect TShark
 defaults. OxiShark implements only a subset of those decoders.
 
 For `-T fields`, `-T json` and `-T ek` with selected fields, OxiShark
-accepts DNS and NTP overrides on either UDP
-endpoint. Use a decimal port, an inclusive range (`60000-61000`) or a
+accepts DNS, NTP and raw data overrides on either UDP endpoint.
+Use `-d udp.port==53,data` to keep the UDP header and skip application
+decoding for traffic on port 53. Use a decimal port, an inclusive range (`60000-61000`) or a
 start and count (`60000:1001`). Repeated `-d` rules combine and take
 priority over normal port assignments. The last rule for a port wins.
 When both endpoints have overrides, the lower port wins.
@@ -174,6 +175,11 @@ version 2 with microsecond timestamps and zero cumulative drops. The CLI refuses
 not mix capture bytes with text or statistics. Discard partial files on
 error. Packet bytes include the original payload, even when filtered.
 
+For offline input, `--temp-dir DIR` or `--temp-dir=DIR` checks that the
+directory exists. On Unix it must allow reading, writing and traversal.
+The option may appear once. Offline processing streams the capture
+without creating files in that directory or changing the environment.
+
 With offline input, `-g` is accepted and has no effect. On Unix OxiShark
 requests mode 0600 for new captures even with `-g`. TShark can create
 more permissive files depending on the process umask.
@@ -201,6 +207,11 @@ The IPv4 and TCP header flags also work with `-e`, for example
 `-e ip.flags.df -e tcp.flags.syn -e tcp.flags.ack`. Missing flags
 produce blank cells. The 4.0 profile prints 0 or 1 and newer profiles
 print False or True.
+
+For UDP Decode As, press Tab after `-d udp.port==53,` or a range such
+as `-d udp.port==60000:3,` for the supported protocol choices.
+With the compact glossary, `-G fields,frame.nu` completes to
+`fields,frame.number`.
 
 Press Tab after `-r`, `summary` or `table` for files, after `-T` for formats
 or after `-z` for statistics such as `plen,tree` and `io,stat,1`. Inside a quoted

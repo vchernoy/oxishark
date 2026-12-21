@@ -1,11 +1,12 @@
 import { csvLine } from "../../web/csv.mjs";
+import { clickDownload } from "./download.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 export async function download(page, format, timeout) {
   await page.selectOption("#export-format", format);
-  const [file] = await Promise.all([page.waitForEvent("download", { timeout }), page.click("#export")]);
+  const file = await clickDownload(page, "#export", timeout);
   assert.equal(file.suggestedFilename(), "oxishark." + format);
   const data = readFileSync(await file.path(), "utf8");
   await file.delete();
