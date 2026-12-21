@@ -628,8 +628,11 @@ Each filter applies only to its own table.
   Append a one-based chunk number or inclusive range in any of these modes.
   For example, `-q -z follow,udp,hex,0,2-4` selects the second through fourth
   nonempty datagrams of stream 0. Skipped payloads still count toward hex offsets.
-- `-z conv,udp` and `-z endpoints,udp` (alone or with unfiltered IPv4
-  tables) count a fragmented datagram on the frame that completes it. Use
+- `-z conv,udp` and `-z endpoints,udp` count a fragmented IPv4 datagram
+  on the frame that completes it. IPv4 conversation and endpoint tables
+  keep each individual frame. A UDP header filter on either type of table
+  sees the same completing frame, even when the request only includes
+  IPv4 tables (for example, `-z 'conv,ip,udp.port == 6000'`). Use
   `-o ip.defragment:FALSE` to retain the first-fragment view. Explicit TRUE
   is limited to UDP follow and these statistics, including tables filtered on frame,
   IPv4 or UDP headers (`-z 'conv,udp,udp.port == 6000'`). The supported

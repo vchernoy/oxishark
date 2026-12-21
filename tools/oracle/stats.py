@@ -181,8 +181,8 @@ def main(subdir, minimum):
     def work(ix_job):
         ix, (path, args) = ix_job
         data = Path(path).read_bytes()
-        # IP defragmentation is not implemented (tracked in the issues named in the docs): both
-        # sides read the fragments as they are.
+        # Compare all tables in first-fragment mode. udp_fragments.py also
+        # checks completion for the supported IPv4 and UDP table filters.
         base = ["-q", "-n", "-o", "ip.defragment:FALSE", *args]
         exp = run(["tshark", "-r", "-", *base], data)
         got = run([OURS, "-r", "-", *base], data) if ix % 2 else run([OURS, "-r", path, *base], b"")
