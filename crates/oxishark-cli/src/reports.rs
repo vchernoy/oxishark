@@ -1,6 +1,7 @@
 //! Reference metadata observed with the tshark binaries (see docs/tshark-behaviour.md).
 //! The versioned reports use pipes to preserve empty trailing columns. Each row begins
 //! with its release families or "*" for all releases.
+mod elastic;
 use oxishark_core::{Compat, Prefs, table};
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -208,6 +209,10 @@ pub(crate) fn reports(version: &str) -> impl Iterator<Item = (&'static str, &'st
         ("decodes", "Protocol bindings by selector"),
         ("dissector-tables", "Selector types and table properties"),
         ("dissectors", "Named dissectors"),
+        (
+            "elastic-mapping",
+            "Elasticsearch mapping for mapped glossary fields",
+        ),
         ("fieldcount", "Local field and protocol counts"),
         ("fields", "Field glossary"),
         ("ftypes", "Field types and widths"),
@@ -242,7 +247,9 @@ fn help(out: &mut impl Write, version: &str) -> io::Result<()> {
 
 pub(crate) fn handle(args: &[String], compat: Compat) -> Option<ExitCode> {
     let version = family(compat);
-    if let Some(code) = preference_report(args, version) {
+    if let Some(code) =
+        elastic::filtered(args, version).or_else(|| preference_report(args, version))
+    {
         return Some(code);
     }
     let mut out = io::stdout().lock();
@@ -295,7 +302,8 @@ pub(crate) fn handle(args: &[String], compat: Compat) -> Option<ExitCode> {
         "heuristic-decodes" => versioned(&mut out, version, include_str!("heuristics.txt")),
         "decodes" => versioned(&mut out, version, include_str!("decodes.txt")),
         "protocols" => protocols(&mut out, version),
-        "elastic-mapping" | "enterprises" | "folders" | "manuf" | "services" => {
+        "elastic-mapping" => elastic::write(&mut out, version, None),
+        "enterprises" | "folders" | "manuf" | "services" => {
             eprintln!("oxishark: unsupported report {name}, see -G help");
             return Some(ExitCode::from(2));
         }

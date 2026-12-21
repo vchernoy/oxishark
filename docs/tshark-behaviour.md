@@ -1251,6 +1251,28 @@ rows in order and write four files under `target/oracle/`:
 These figures measure registry breadth. Coverage of fields present in actual
 captures is [measured separately](tshark-versions.md#compatibility-counts).
 
+### Elasticsearch mapping (#54)
+
+With `-G elastic-mapping --elastic-mapping-filter udp,ospf`, all five
+profiles use `mappings.properties.layers.properties`. UDP port fields
+map to integer and OSPF area IDs to ip. The 4.0, 4.2 and 4.4 reports
+set dynamic to false. The 4.6 report instead includes a top-level
+index_patterns array containing `packets-*`. It uses date_nanos and
+double for absolute and relative times, byte for signed eight-bit
+fields and the literal string `unsigned long` for unsigned 64-bit
+fields. Earlier releases give date for both time types, short for
+signed bytes and long for unsigned 64-bit fields. Only 4.6 accepts the
+filter before `-G`. Protocol keys are case-sensitive and a space after
+a comma is significant. Unrecognized keys select nothing.
+
+The projection skips text, hardware addresses and untyped flags.
+The WLAN type and subtype map to integer despite their FT_UINT8
+glossary type. In 4.6.10 the command with `--elastic-mapping-filter frame,ah`
+can emit multiple frame objects. The comparison in
+`tools/oracle/reports.py` combines properties from repeated groups
+before comparing the supported subset as JSON. Selected-field
+`-T ek -e udp.srcport` places `udp_srcport` directly under layers.
+
 ### Dispatch reports (#54)
 
 `tshark -G dissectors` prints the registered name and the short protocol
