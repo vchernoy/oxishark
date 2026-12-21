@@ -982,25 +982,32 @@ impl<'a> Switches<'a> {
             }
             return Ok(true);
         }
-        let set: fn(&mut UdpPorts, bool) = match protocol {
-            "vxlan" => UdpPorts::set_vxlan,
-            "ntp" => UdpPorts::set_ntp,
-            "ssdp" => UdpPorts::set_ssdp,
-            "mdns" => UdpPorts::set_mdns,
-            "llmnr" => UdpPorts::set_llmnr,
-            _ => {
-                return Err(unsupported(format!(
-                    "{option} currently supports only vxlan, ntp, ssdp, mdns or llmnr"
-                )));
+        let ignored = matches!(compat, Compat::V40) && protocol.contains(',');
+        for protocol in protocol.split(',') {
+            let set: fn(&mut UdpPorts, bool) = match protocol {
+                "vxlan" => UdpPorts::set_vxlan,
+                "ntp" => UdpPorts::set_ntp,
+                "ssdp" => UdpPorts::set_ssdp,
+                "mdns" => UdpPorts::set_mdns,
+                "llmnr" => UdpPorts::set_llmnr,
+                _ => {
+                    return Err(unsupported(format!(
+                        "{option} currently supports only vxlan, ntp, ssdp, mdns or llmnr"
+                    )));
+                }
+            };
+            // 4.0 treats the entire comma-separated list as one unknown name.
+            if ignored {
+                continue;
             }
-        };
-        // Disabling wins on 4.0, enabling on later releases, per protocol.
-        let first = !self.seen.contains(&protocol);
-        if first {
-            self.seen.push(protocol);
-        }
-        if first || enabled != matches!(compat, Compat::V40) {
-            set(opts.udp_ports.get_or_insert_default(), enabled);
+            // Disabling wins on 4.0, enabling on later releases, per protocol.
+            let first = !self.seen.contains(&protocol);
+            if first {
+                self.seen.push(protocol);
+            }
+            if first || enabled != matches!(compat, Compat::V40) {
+                set(opts.udp_ports.get_or_insert_default(), enabled);
+            }
         }
         Ok(true)
     }
@@ -1521,11 +1528,27 @@ mod tests {
     #[test]
     fn protocol_controls_require_a_supported_protocol() {
         for option in ["--disable-protocol", "--enable-protocol"] {
-            for arg in ["", "dns", "vxlan,dns"] {
+            for arg in [
+                "",
+                "dns",
+                "vxlan,dns",
+                "mdns,",
+                ",ssdp",
+                "ntp,,ssdp",
+                "mdns, llmnr",
+            ] {
                 assert!(p(&["-rx", "-Tfields", "-eeth.src", option, arg]).is_err());
             }
             assert!(p(&["-rx", "-Tfields", "-eeth.src", option]).is_err());
-            for protocol in ["vxlan", "ntp", "ssdp", "mdns", "llmnr"] {
+            for protocol in [
+                "vxlan",
+                "ntp",
+                "ssdp",
+                "mdns",
+                "llmnr",
+                "mdns,llmnr",
+                "ntp,ssdp,vxlan",
+            ] {
                 assert!(p(&["-rx", "-Tfields", "-eeth.src", option, protocol]).is_ok());
             }
         }

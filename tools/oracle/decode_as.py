@@ -96,6 +96,7 @@ def check():
         + ntp_switches(env)
         + ssdp_switches(env)
         + dns_heuristic(env)
+        + protocol_lists(env)
         + multicast_switches(env, "mdns", 5353)
         + multicast_switches(env, "llmnr", 5355)
     )
@@ -148,6 +149,28 @@ def dns_heuristic(env):
         for expr, fmt in (("", "fields"), ("dns", "json"), ("not dns", "ek")):
             compare(data, env, columns, (), expr, fmt, controls)
     return 3 * len(cases)
+
+
+def protocol_lists(env):
+    ports = (53, 5353, 5355, 60000, 61000)
+    data = capture(ports, ports)
+    disable = ["--disable-protocol", "mdns,llmnr"]
+    enable = ["--enable-protocol=llmnr,mdns"]
+    cases = [
+        disable,
+        disable + enable,
+        enable + disable,
+        ["--disable-protocol=llmnr,mdns,mdns"],
+        ["--disable-protocol=ssdp,ntp,mdns,vxlan,llmnr"],
+        [*disable, "--enable-protocol=mdns"],
+        ["--disable-protocol=mdns", *enable],
+        ["-d", "udp.port==60000,llmnr", *disable],
+    ]
+    columns = ["frame.number", "udp.srcport", "udp.dstport", "dns.id", "dns.qry.name"]
+    for controls in cases:
+        for expr, fmt in (("", "fields"), ("mdns", "json"), ("dns", "ek"), ("llmnr", "fields")):
+            compare(data, env, columns, (), expr, fmt, controls)
+    return 4 * len(cases)
 
 
 def multicast_switches(env, protocol, port):

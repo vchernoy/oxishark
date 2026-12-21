@@ -430,7 +430,10 @@ dissector on its usual ports and in explicit UDP overrides. The other
 port and then payload heuristics can still select a dissector. For example, a UDP query
 on port 5353 may still match `dns` with mDNS disabled. NTP
 controls also apply to individual TCP segments on port 123. This does
-not change TCP reassembly. Use one switch per protocol. If you also
+not change TCP reassembly. Starting with 4.2, both switches accept
+a comma-separated list without spaces, for example
+`--disable-protocol mdns,llmnr`. The 4.0 profile ignores lists,
+so use one switch per protocol on that release. If you also
 use `--enable-protocol` for the same protocol, the 4.0 profile keeps
 it disabled and later profiles enable it, regardless of order.
 
