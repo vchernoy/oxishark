@@ -519,6 +519,7 @@ fn prepare_output(o: &Options, reader: &mut Reader) -> std::io::Result<Option<sa
 
 /// One `-z` statistic being computed.
 enum Stat {
+    HostList,
     Types(Box<oxishark_core::lengths::Types>),
     Lengths(Box<oxishark_core::lengths::Lengths>),
     Table(oxishark_core::stats::Table),
@@ -533,6 +534,7 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
     o.stats
         .iter()
         .map(|spec| match spec {
+            args::StatArg::HostList => Ok((Stat::HostList, Vec::new())),
             args::StatArg::Hosts(src) => Ok((
                 Stat::Types(Box::new(oxishark_core::lengths::Types::hosts())),
                 vec![filter::compile_stat_text(src)?],
@@ -579,6 +581,7 @@ fn feed(
     for (stat, fs) in tables {
         let passes = || filter::passes(fr, fs.first().and_then(Option::as_ref), dissected, o);
         match stat {
+            Stat::HostList => {}
             Stat::Types(t) => t.add_filtered(fr, dissected, passes()),
             Stat::Lengths(t) => t.add(fr, !dissected.io_tap_skipped() && passes()),
             Stat::Table(table) => {
@@ -621,7 +624,10 @@ fn mentions_frame(o: &Options) -> bool {
             args::StatArg::Phs(f) => f.as_deref().is_some_and(has),
             args::StatArg::Io(spec) => spec.columns.iter().any(|c| has(c)),
             args::StatArg::Table(t) => t.filter.as_deref().is_some_and(has),
-            args::StatArg::Lengths(_) | args::StatArg::Types | args::StatArg::Hosts(_) => false,
+            args::StatArg::Lengths(_)
+            | args::StatArg::Types
+            | args::StatArg::Hosts(_)
+            | args::StatArg::HostList => false,
         })
 }
 
@@ -847,7 +853,7 @@ fn stream(
     let printed = history.displayed.is_some();
     finish(
         &mut out,
-        o,
+        resolved.as_ref().unwrap_or(o),
         printed,
         &tables,
         (compat, mentions_frame),
@@ -877,6 +883,7 @@ fn finish(
     // Statistics are printed when the capture is done, last registered first (as tshark does).
     for (stat, _) in tables.iter().rev() {
         let text = match stat {
+            Stat::HostList => o.hosts.report(o.input.as_deref().unwrap_or("-")),
             Stat::Types(t) => t.render(compat),
             Stat::Lengths(t) => t.render(),
             Stat::Table(t) => t.render_with_addresses(compat, |address| {

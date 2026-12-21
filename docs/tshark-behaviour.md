@@ -484,6 +484,19 @@ its payload appears as `data`. Frame 399 is unfragmented and gives
 `ipv6.hopopts:_ws.malformed` both ways. These observations cover a
 single extension and do not imply IPv4 fragment reassembly.
 
+## Host lists (`-z hosts`, #57)
+
+On the A and AAAA responses in `tools/oracle/captured_dns.py` with
+`-nr- -N nd -q -z hosts`, 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
+print `192.0.2.1` and `2001:db8::1` with the final name `zzz.test`.
+`-Y "frame.number == 1"` keeps both mappings. With `-c 2`, only the
+IPv4 row with `ask.test` remains. `-N d` also collects the names.
+`-z hosts,ip` selects IPv4, and `-z hosts,ipv4 -z hosts,ipv6`
+prints two IPv6 reports. Invalid families return 1.
+With `-n -H hosts.txt`, a supplied but unseen address also appears
+except on 4.2. The order within a family varies. Compare the header
+and the sorted rows for this case.
+
 ## All IPv4 addresses (`-z ip_hosts,tree`, #57)
 
 On 4.2.2, 4.2.6, 4.4.19 and 4.6.10,

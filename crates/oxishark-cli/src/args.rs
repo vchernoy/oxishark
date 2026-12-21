@@ -165,6 +165,8 @@ pub(crate) enum StatArg {
     Lengths(String),
     /// `ptype,tree`.
     Types,
+    /// `hosts[,ipv4|ipv6]`.
+    HostList,
     /// `ip_hosts,tree`.
     Hosts(String),
     /// `conv,*` and `endpoints,*`.
@@ -427,6 +429,13 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
             }
             let (name, rest) = arg.split_once(',').unwrap_or((arg, ""));
             let (kind, filter) = rest.split_once(',').unwrap_or((rest, ""));
+            if name == "hosts" {
+                if !opts.hosts.select(arg) {
+                    return Err(bad(r#"invalid "-z hosts[,ip|ipv4|ipv6]" argument"#));
+                }
+                opts.stats.push(StatArg::HostList);
+                return Ok(());
+            }
             if kind == "tree" {
                 let tree = match name {
                     "ip_hosts" => Some(StatArg::Hosts(filter.into())),
@@ -465,7 +474,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
             }
             let Some(spec) = oxishark_core::stats::Spec::parse(arg) else {
                 return Err(unsupported(format!(
-                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, io,phs, plen,tree, ptype,tree, ip_hosts,tree and follow,udp are supported yet"
+                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, io,phs, plen,tree, ptype,tree, ip_hosts,tree, hosts and follow,udp are supported yet"
                 )));
             };
             opts.stats.push(StatArg::Table(spec));
@@ -744,7 +753,8 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                 match c {
                     'H' => hosts.push(arg),
                     'N' if matches!(arg, "n" | "d" | "nd" | "dn") => {
-                        opts.capture_dns = matches!(arg, "nd" | "dn");
+                        opts.capture_dns = arg.contains('d');
+                        opts.hosts.numeric_only = arg == "d";
                         resolve = arg == "n";
                     }
                     'j' | 'J' => layers.push((c, arg)),
@@ -758,6 +768,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                 'n' => {
                     resolve = false;
                     opts.capture_dns = false;
+                    opts.hosts.numeric_only = true;
                 }
                 'x' => {
                     opts.hex.get_or_insert_default();
@@ -787,15 +798,17 @@ fn load_hosts(
     resolve: bool,
     compat: Compat,
 ) -> Result<(), CliError> {
+    let report = opts.hosts.requested();
+    opts.capture_dns &= report || !opts.hosts.numeric_only;
     if opts.capture_dns
         && (!hosts.is_empty()
-            || !opts.stats.is_empty()
-            || opts.fields.is_empty()
+            || opts.stats.iter().any(|s| !matches!(s, StatArg::HostList))
+            || (!report && opts.fields.is_empty())
             || opts.destination.is_some()
             || opts.udp_ports.is_some())
     {
         return Err(unsupported(
-            "-N nd requires selected fields without -H, -d, -w or statistics",
+            "captured DNS requires selected fields or -z hosts without -H, -d, -w or other statistics",
         ));
     }
     if resolve
@@ -804,19 +817,22 @@ fn load_hosts(
             || opts
                 .stats
                 .iter()
-                .any(|stat| !matches!(stat, StatArg::Table(_))))
+                .any(|stat| !matches!(stat, StatArg::Table(_) | StatArg::HostList)))
     {
         return Err(unsupported(
-            "-N n requires -H and selected fields or conversation/endpoint tables",
+            "-N n requires -H and selected fields, hosts or conversation/endpoint tables",
         ));
+    }
+    if !resolve && !opts.capture_dns && report {
+        opts.hosts.numeric_only = true;
     }
     for path in hosts {
         opts.hosts
             .load(path)
             .map_err(|_| bad(format!("Can't read host entries from \"{path}\"")))?;
     }
-    if !resolve || crate::reports::family(compat) == "4.2" {
-        opts.hosts = crate::hosts::Hosts::default();
+    if (!resolve && !report) || crate::reports::family(compat) == "4.2" {
+        opts.hosts.clear_names();
     }
     Ok(())
 }

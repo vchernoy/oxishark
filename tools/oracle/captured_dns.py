@@ -2,7 +2,9 @@
 
 import struct
 import subprocess
+import tempfile
 from ipaddress import ip_address
+from pathlib import Path
 
 import tshark_table
 from ntp import CLI, packet
@@ -34,9 +36,49 @@ def capture():
     return bytes(data)
 
 
+def host_reports(env, data):
+    args = ["-r-", "-q"]
+    checks = [
+        ["-n", "-z", "hosts"],
+        ["-N", "d", "-z", "hosts"],
+        ["-N", "nd", "-z", "hosts", "-Y", "frame.number == 1"],
+        ["-N", "dn", "-z", "hosts", "-c", "2"],
+        ["-N", "nd", "-z", "hosts,ipv4", "-z", "hosts,ipv6"],
+    ]
+    for family in ("ip", "ipv4", "ipv6", "ipv6,ipv4", "ipv4,ipv4", "foo", "", "ipv4,x"):
+        checks.append(["-N", "nd", "-z", f"hosts,{family}"])
+    for flags in ("d", "nd"):
+        checks.append(["-N", flags, "-z", "hosts", "-Tfields", "-eip.host", "-eipv6.host"])
+    for check in checks:
+        ref, got = [
+            subprocess.run(
+                [cmd, *args, *check], env=env, input=data, capture_output=True, check=False
+            )
+            for cmd in ("tshark", CLI)
+        ]
+        if ref.returncode != got.returncode or ref.stdout != got.stdout:
+            raise SystemExit(f"host report differs on {env['OXISHARK_COMPAT']} {check}")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "hosts"
+        path.write_text("192.0.2.1 one\\n192.0.2.2 two\\n198.51.100.5 extra\\n2001:db8::1 three\\n")
+        for flags in (["-n"], ["-N", "n"]):
+            reports = []
+            for cmd in ("tshark", CLI):
+                text = subprocess.check_output(
+                    [cmd, *args, *flags, "-H", str(path), "-z", "hosts"], env=env, input=data
+                )
+                # TShark varies the order of addresses within a family between runs.
+                header, sep, rows = text.partition(b"\\n\\n")
+                reports.append((header, sep, sorted(rows.splitlines(keepends=True))))
+            if reports[0] != reports[1]:
+                raise SystemExit(f"hosts file report differs on {env['OXISHARK_COMPAT']} {flags}")
+    print(f"Host lists: {len(checks)} exact comparisons and 2 normalized reports")
+
+
 def main():
     data = capture()
     env = tshark_table.our_env()
+    host_reports(env, data)
     fields = ["-eframe.number", "-eip.host", "-eip.src_host", "-eipv6.host", "-eipv6.src_host"]
     count = 0
     for flags in ("d", "nd", "dn"):
