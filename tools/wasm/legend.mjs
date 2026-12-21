@@ -81,6 +81,46 @@ const drawn = async (page) => {
   return page.$$eval("#rows .r", (rs) => rs.map((r) => ({ n: r.children[0].textContent, cls: [...r.classList] })));
 };
 
+/**
+ * Readable text (WCAG AA, 4.5:1) on the legend chips and the statistics tabs in both color schemes.
+ * Disabled controls are exempt (WCAG 1.4.3), so only enabled tabs are measured. The legend swatches
+ * must also stay small: the touch target comes from an invisible hit area, not from a bigger swatch.
+ */
+export async function checkContrast(page, tag) {
+  const scheme0 = await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  try {
+    for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      const items = await page.evaluate(() => {
+        const lum = (rgb) => rgb.match(/[\d.]+/g).slice(0, 3).reduce((sum, n, i) => {
+          const v = Number(n) / 255;
+          return sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+        }, 0);
+        const measure = (kind) => (el) => {
+          const { color, backgroundColor } = getComputedStyle(el);
+          if (backgroundColor.endsWith(", 0)") || backgroundColor === "transparent") throw Error(`${kind} ${el.textContent}: translucent background`);
+          const [a, b] = [lum(color), lum(backgroundColor)];
+          return { kind, text: el.textContent.trim().slice(0, 20), color, backgroundColor, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), height: el.getBoundingClientRect().height };
+        };
+        return [
+          ...[...document.querySelectorAll("#legend .chip")].map(measure("legend")),
+          ...[...document.querySelectorAll("#tabs [role=tab]")].filter((t) => !t.disabled).map(measure("tab")),
+        ];
+      });
+      const legend = items.filter((i) => i.kind === "legend"), tabs = items.filter((i) => i.kind === "tab");
+      assert.equal(legend.length, 7, `[${tag}] ${colorScheme}: legend chips`);
+      assert.ok(tabs.length >= 1, `[${tag}] ${colorScheme}: no enabled tab to measure`);
+      for (const i of items) {
+        assert.ok(i.ratio >= 4.5, `[${tag}] ${colorScheme}: ${i.kind} "${i.text}" contrast ${i.ratio.toFixed(2)} (${i.color} on ${i.backgroundColor})`);
+      }
+      for (const i of legend) assert.ok(i.height <= 24, `[${tag}] legend swatch "${i.text}" is ${i.height}px high, it must stay small`);
+    }
+  } finally {
+    await page.emulateMedia({ colorScheme: scheme0 });
+  }
+  console.log(`[${tag}] contrast: legend labels and tab labels >= 4.5:1 in light and dark`);
+}
+
 export async function checkLegend(page, file, tag) {
   const sets = colorSets(file);
   const frames = table(file).length - 1;

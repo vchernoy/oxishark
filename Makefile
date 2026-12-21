@@ -106,6 +106,7 @@ oracle:
 	@# listed as known gaps with their issue number and kept out of the count, never skipped silently.
 	python3 tools/oracle/filters.py all
 	python3 tools/oracle/json_output.py
+	python3 tools/oracle/pdml.py
 	python3 tools/oracle/raw_json.py
 	python3 tools/oracle/record_fields.py
 	python3 tools/oracle/link_aggregates.py

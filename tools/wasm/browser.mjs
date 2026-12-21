@@ -23,7 +23,7 @@ import { checkExports, download } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
 import { checkDetails } from "./details.mjs";
 import { checkSave, checkSaveCancel, checkSaveStorage } from "./save.mjs";
-import { checkComposition, checkLegend, chipFiltersMatchColors } from "./legend.mjs";
+import { checkComposition, checkContrast, checkLegend, chipFiltersMatchColors } from "./legend.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const require = createRequire(import.meta.url);
@@ -757,6 +757,7 @@ try {
     await checkTable(page, c, tsv);
     await checkFilters(page, c, tsv);
     await checkLegend(page, c.file, c.name);
+    await checkContrast(page, c.name);
     if (c.name === "varied") await checkExports(page, cli, c.file, tsv, setFilter);
     if (c.name === "varied") {
       const frames = tsv.length - 1;
