@@ -52,7 +52,7 @@ fn parse_rules(text: &str) -> (Vec<Option<Filter>>, String) {
         if k > 0 {
             out.push(',');
         }
-        match Filter::parse(line) {
+        match crate::session::parse_filter(line) {
             Ok(f) => {
                 filters.push(Some(f));
                 out.push_str("{\"ok\":true}");

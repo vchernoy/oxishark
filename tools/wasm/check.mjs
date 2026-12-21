@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
-const { initSync, parse_capture, Session, Lz4Stream } = await import(join(root, "web/pkg/oxishark_wasm.js"));
+const { initSync, parse_capture, Session, Lz4Stream, filter_fields } = await import(join(root, "web/pkg/oxishark_wasm.js"));
 initSync({ module: readFileSync(join(root, "web/pkg/oxishark_wasm_bg.wasm")) });
 
 const cli = join(root, "target/release/oxishark");
@@ -59,6 +59,63 @@ function checkTimePrecision() {
   for (const s of [memory, spooled, reopened]) s.free();
 }
 checkTimePrecision();
+
+// Numeric packet options are sparse and must survive the spool without
+// changing packet offsets. Compare both byte orders and the legacy drop count.
+function checkPacketMetadata() {
+  const fixture = spawnSync("python3", ["-c", `
+import record_fields as r, sys
+for cases in (r.flag_columns(), r.packet_columns()):
+    for data, opts in cases:
+        if opts[:2] == ["-T", "fields"]:
+            sys.stdout.buffer.write(data)
+`], { cwd: join(root, "tools/oracle") });
+  assert.equal(fixture.status, 0, String(fixture.stderr));
+  const bytes = fixture.stdout;
+  const names = JSON.parse(filter_fields()).map(([name]) => name).filter(name =>
+    name.startsWith("frame.packet_") || ["frame.interface_queue", "frame.drop_count"].includes(name));
+  assert.equal(new Set(names).size, 16);
+  const queries = ["frame.packet_flags_direction == 1", "frame.packet_flags_crc_error == 0",
+    "frame.interface_queue == 0", "frame.packet_id > 4294967295", "not frame.drop_count"];
+  function fields(columns, expr) {
+    const args = ["-nr-", "-Tfields", ...columns.map(n => "-e" + n)];
+    if (expr) args.push("-Y", expr);
+    const result = spawnSync(cli, args, { input: bytes, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.split("\n").slice(0, -1).map(line => line.split("\t"));
+  }
+  const expected = fields(names);
+  const hits = queries.map(q => fields(["frame.number"], q).map(([n]) => Number(n) - 1));
+  const memory = Session.streaming(), spooled = Session.spooled(), reopened = Session.spooled();
+  for (const s of [memory, spooled, reopened]) assert(s.set_count_filters(queries.join("\n")));
+  for (const s of [memory, spooled]) {
+    for (const byte of bytes) s.push(Uint8Array.of(byte));
+    s.finish();
+  }
+  const data = spooled.take_spool();
+  for (const b of data) reopened.restore(Uint8Array.of(b));
+  reopened.finish_restore();
+  const ids = Uint32Array.from(expected, (_, i) => i);
+  const spans = reopened.locate(ids);
+  const blob = Buffer.concat(Array.from(ids, i => data.subarray(spans[2*i], spans[2*i+1] + spans[2*i])));
+  for (const s of [memory, spooled, reopened]) {
+    assert.deepEqual(Array.from(s.filter_counts()), hits.map(list => list.length));
+    assert(JSON.parse(s.set_columns(names.join("\n"))).ok);
+    const rows = JSON.parse(s === memory ? s.rows(ids) : s.rows_bytes(ids, blob));
+    assert.deepEqual(rows.map(row => row.slice(0, names.length)), expected);
+    for (const [i, q] of queries.entries()) {
+      assert(JSON.parse(s.set_filter(q)).ok);
+      for (const on of [true, false]) {
+        s.set_summary(on);
+        assert.deepEqual(allHits(s, s === memory ? null : data), hits[i], q);
+      }
+    }
+    s.free();
+  }
+  console.log("pcapng packet options: 16 columns, indexed and full scans, spool and restore");
+}
+checkPacketMetadata();
+
 
 // What the page does: chunks in, then the rows back. Returns { tsv, error, warning, frames }.
 function stream(bytes, chunk) {

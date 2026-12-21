@@ -13,6 +13,7 @@ pub(super) struct Counter {
     filters: Vec<Filter>,
     counts: Vec<u32>,
     pub(super) interface: bool,
+    pub(super) packet: bool,
 }
 
 impl Counter {
@@ -31,7 +32,8 @@ impl Session {
     /// Sets the filters (one per line) whose frames are counted while frames are indexed; call it
     /// before the first chunk is pushed. Returns false (and counts nothing) when one of them does not parse.
     pub fn set_count_filters(&mut self, filters: &str) -> bool {
-        let parsed: Result<Vec<Filter>, _> = filters.lines().map(Filter::parse).collect();
+        let parsed: Result<Vec<Filter>, _> =
+            filters.lines().map(crate::session::parse_filter).collect();
         let Ok(filters) = parsed else {
             return false;
         };
@@ -39,6 +41,11 @@ impl Session {
             counts: vec![0; filters.len()],
             interface: filters.iter().any(|f| {
                 super::PacketInterface::COLUMNS
+                    .iter()
+                    .any(|name| f.references_field(name))
+            }),
+            packet: filters.iter().any(|f| {
+                oxishark_core::capture::RecordInfo::PACKET_COLUMNS
                     .iter()
                     .any(|name| f.references_field(name))
             }),

@@ -501,7 +501,15 @@ The page lists the stored captures (`web/store.js`) with an "open" and a "forget
   after a spool/restore round trip; `browser.mjs` does the same through the page). Only the spool is stored, not the
   index: the index is derived data, so a new oxishark version (which may dissect differently) never reads a stale one
   and no index version needs migrating. The manifest's `format` (also `Session.spool_format()`) covers the stream layout;
-  format 3 uses two high length bits for microseconds and nanoseconds, with an extra byte for other precisions and untimed frames, and reads formats 1 and 2 (without per-frame precision). An unknown format is listed as incompatible and can only be forgotten. The spool size is checked against
+  format 4 reads formats 1 and 2 (without per-frame precision) and format 3 (without packet options).
+  As in format 3, two high length bits encode microseconds and nanoseconds or signal a precision byte.
+  On timed records with options, that byte is 0x10 plus the decimal precision. A presence mask
+  follows, then the selected little-endian values in bit order, from bit 0 through bit 3
+  (flags and queue as u32, packet ID and drops as u64). An absent option differs from a recorded zero.
+  The sparse in-memory index adds two Wasm offsets and 5 to 25 encoded bytes per affected record
+  before vector capacity overhead. Frames without options add no entries. Indexed filters can read
+  these fields without fetching packet data. Old spools cannot recover discarded options.
+  An unknown format is listed as incompatible and can only be forgotten. The spool size is checked against
   the manifest, and the frame count after indexing; a mismatch is reported with advice to forget and reopen the file.
 - **Quota.** Before copying a file the worker compares its size with `navigator.storage.estimate()`; if there is too
   little room it evicts stored captures, least recently opened first, until the file fits (the open capture and any
