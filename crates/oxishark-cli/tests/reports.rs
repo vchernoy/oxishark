@@ -146,6 +146,6 @@ fn compact_glossary_is_case_sensitive_and_profile_specific() {
             .output()
             .expect("run oxishark");
         assert_eq!(result.status.code(), Some(1));
-        assert!(result.stdout.is_empty());
+        assert_eq!(result.stdout, [] as [u8; 0]);
     }
 }
