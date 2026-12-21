@@ -566,7 +566,23 @@ async function checkPrivacy(browser, server) {
     for (const mode of standalone ? ["standalone"] : ["online", "offline"]) {
       if (mode === "offline") {
         await context.setOffline(true);
+        // Chromium can check for an updated service worker shortly after
+        // navigation, even with the page offline. Finish that startup check
+        // before choosing the file. No URL is exempt once processing starts.
+        const update = new Promise(resolve => {
+          const finish = () => {
+            clearTimeout(timer);
+            server.off("request", onRequest);
+            resolve();
+          };
+          const onRequest = req => {
+            if (req.method === "GET" && req.url === "/sw.js" && req.headers["service-worker"] === "script") finish();
+          };
+          const timer = setTimeout(finish, 5000); // no update due
+          server.on("request", onRequest);
+        });
         const response = await page.reload();
+        await update;
         if (!response.fromServiceWorker()) fail("offline reload missed the service worker");
       }
       await page.waitForSelector("#offline");
@@ -580,6 +596,7 @@ async function checkPrivacy(browser, server) {
       if ((await totalRows(page)) !== 5 || /error/.test(await page.textContent("#status"))) fail("cannot parse local file", mode);
       if (standalone && (await storageInfo(page)).mode !== "memory") fail("standalone used OPFS");
       await sameAsCli(page, mode, file, ["http.request.method == \"GET\"", "frame.number == 3"]);
+      await checkExports(page, cli, file, tableTsv(file), setFilter);
       await page.click("#close");
       await page.waitForFunction(() => document.getElementById("filter").disabled);
       await page.click("#first-example");
@@ -598,7 +615,7 @@ async function checkPrivacy(browser, server) {
       assert.deepEqual(await page.evaluate(() => window.copiedLengths.map(n => n > 0)), [true, true, true]);
       assert.deepEqual(await page.evaluate(() => window.blockedDirectives), []);
       if (requests.length) fail(`[${mode}] requests after load`, requests);
-      else console.log(`[${mode}] opened, filtered, inspected and copied bytes without network requests`);
+      else console.log(`[${mode}] opened, filtered, exported CSV and JSON, inspected and copied bytes without network requests`);
     }
     server.off("request", record);
     await context.close();

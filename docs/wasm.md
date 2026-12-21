@@ -30,6 +30,10 @@ hosted page can contact the origin for static files. The worker caches a fixed l
 never a user file. Close all tabs of the app to activate a waiting update.
 
 The CI browser check tests the built site, offline reload and the standalone file.
+In each mode it monitors requests while a local capture is open, including
+CSV and JSON export. It checks the downloaded rows against CLI output and
+exercises cancellation and empty results. A download leaves a separate copy
+on disk that closing the capture does not remove.
 A reverse proxy can modify the delivered HTML. In particular, keep the automatic injection of Cloudflare
 Web Analytics off for this site (it is set to "Enable with JS Snippet installation", and the snippet is not
 installed on these pages); otherwise the page attempts a third-party script that the policy blocks (see #62).
