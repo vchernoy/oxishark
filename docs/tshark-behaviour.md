@@ -1151,6 +1151,14 @@ in either direction yields `ntp.flags` = `0xbe` in either rule order.
 When two rules set the same port, the later rule wins. With DNS assigned
 last on 60000 the same bytes yield `dns.id` = `0xbeef`.
 
+On the same five releases, `-d udp.port==53,data` on
+`corpus/synthetic/dns_basic.pcap` leaves the source ports 53124 and 53
+visible. Both `dns.id` cells are empty and `-Y dns` returns no frames.
+A subsequent DNS binding for port 53 restores both IDs. On the 25
+port pairs from `tools/oracle/decode_as.py`, explicit data bindings
+also suppress automatic NTP and mDNS selection. The same range and
+precedence rules apply to all three choices.
+
 ### Field types (#54)
 
 Filtering `tshark -G values` by column two for the declared output fields
