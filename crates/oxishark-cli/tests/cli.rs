@@ -460,12 +460,10 @@ fn load_completion_scripts() {
             _oxishark && [[ ${COMPREPLY[*]} == 53,dns ]] || exit 1
             COMP_WORDS=(oxishark -d udp.port==53-123,n); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[*]} == udp.port==53-123,ntp ]] || exit 1
-            COMP_WORDS=(oxishark -d udp.port==42000,m)
-            _oxishark && [[ ${COMPREPLY[*]} == udp.port==42000,mdns ]] || exit 1
-            COMP_WORDS=(oxishark -d udp.port==42000,s)
-            _oxishark && [[ ${COMPREPLY[*]} == udp.port==42000,ssdp ]] || exit 1
-            COMP_WORDS=(oxishark -d udp.port==42000,v)
-            _oxishark && [[ ${COMPREPLY[*]} == udp.port==42000,vxlan ]] || exit 1
+            for protocol in mdns ssdp vxlan; do
+                COMP_WORDS=(oxishark -d udp.port==42000,"${protocol:0:1}")
+                _oxishark && [[ ${COMPREPLY[*]} == udp.port==42000,"$protocol" ]] || exit 1
+            done
             COMP_WORDS=(oxishark -d udp.port==65535:2,n)
             _oxishark && [[ ${#COMPREPLY[@]} == 0 ]] || exit 1
             COMP_WORDS=(oxishark -G fields,frame.nu); COMP_CWORD=2
