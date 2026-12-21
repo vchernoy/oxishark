@@ -2190,6 +2190,10 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
 
 /// The DNS dissector, under the name of the protocol that owns the port.
 fn dns_udp(payload: &[u8], name: &'static str, mdns: bool, f: &mut Fields) {
+    // The transaction ID and flags precede the protocol node.
+    if !f.check((payload.len(), f.12), 4) {
+        return;
+    }
     let at = f.11.len();
     crate::dns::dissect(payload, mdns, f);
     if let Some(slot) = f.11.get_mut(at) {
