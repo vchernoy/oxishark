@@ -86,7 +86,20 @@ export async function checkSave(page, { cli, file, tag, picker = "none", formats
         const chunks = await page.evaluate(() => (window.__picked ?? []).map((c) => Array.from(c)));
         got = Buffer.concat(chunks.map((c) => Buffer.from(c)));
       } else {
-        const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 60000 }), page.click("#save")]);
+        const state = () => page.evaluate(() => ({
+          progress: document.getElementById("save-progress").textContent,
+          disabled: document.getElementById("save").disabled,
+          label: document.getElementById("save").textContent,
+        }));
+        const before = await state();
+        let dl;
+        try {
+          [dl] = await Promise.all([page.waitForEvent("download", { timeout: 60000 }), page.click("#save")]);
+        } catch (e) {
+          // Report what the page shows, so a failure on a slow runner says why no download arrived.
+          const after = await state();
+          throw new Error(`[${tag}] ${format} "${filter}": no download (${e.message.split("\n")[0]}); before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`);
+        }
         assert.equal(dl.suggestedFilename(), `oxishark.${EXT[format]}`);
         got = readFileSync(await dl.path());
         await dl.delete();
