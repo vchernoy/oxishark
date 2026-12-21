@@ -15,6 +15,11 @@ def capture():
             struct.pack(">6I", 60, size, 24 + size + padding, 2, 1700000000 + i, i * 111111)
         )
         data.extend(bytes(size) + b"X" * padding)
+    append_dns(data)
+    return data
+
+
+def append_dns(data):
     # Same actual Ethernet frames as the classic pcap example.
     pcap = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
     off = 24
@@ -25,7 +30,6 @@ def capture():
         data.extend(struct.pack(">6I", wire, cap, 24 + cap + padding, 0, sec, micros))
         data.extend(pcap[off : off + cap] + bytes(padding))
         off += cap
-    return data
 
 
 def check():

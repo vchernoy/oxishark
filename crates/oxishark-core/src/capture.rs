@@ -761,6 +761,8 @@ pub enum RecordFormat {
         /// Packet options beyond an end marker.
         packet_options: bool,
     },
+    /// RFC 1761 snoop.
+    Snoop,
     /// Another capture format.
     Other,
 }
@@ -892,6 +894,7 @@ impl<R: Read> CaptureReader<R> {
                         precision,
                         format: match self.p.dec.state {
                             State::Pcap { .. } => RecordFormat::Pcap,
+                            State::Snoop => RecordFormat::Snoop,
                             State::Pcapng { packet_options, .. } => {
                                 RecordFormat::Pcapng { packet_options }
                             }
