@@ -153,11 +153,11 @@ fn unsupported(message: impl Into<String>) -> CliError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StatArg {
     /// `plen,tree`.
-    Lengths,
+    Lengths(String),
     /// `ptype,tree`.
     Types,
     /// `ip_hosts,tree`.
-    Hosts,
+    Hosts(String),
     /// `conv,*` and `endpoints,*`.
     Table(oxishark_core::stats::Spec),
     /// `io,stat,*`.
@@ -408,17 +408,19 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         },
         'Y' => opts.display_filter = Some(arg.to_string()),
         'z' => {
-            if arg == "ip_hosts,tree" {
-                opts.stats.push(StatArg::Hosts);
-                return Ok(());
-            }
-            if arg == "ptype,tree" {
-                opts.stats.push(StatArg::Types);
-                return Ok(());
-            }
-            if arg == "plen,tree" {
-                opts.stats.push(StatArg::Lengths);
-                return Ok(());
+            let (name, rest) = arg.split_once(',').unwrap_or((arg, ""));
+            let (kind, filter) = rest.split_once(',').unwrap_or((rest, ""));
+            if kind == "tree" {
+                let tree = match name {
+                    "ip_hosts" => Some(StatArg::Hosts(filter.into())),
+                    "ptype" if filter.is_empty() => Some(StatArg::Types),
+                    "plen" => Some(StatArg::Lengths(filter.into())),
+                    _ => None,
+                };
+                if let Some(tree) = tree {
+                    opts.stats.push(tree);
+                    return Ok(());
+                }
             }
             if let Some(io) = oxishark_core::iostat::IoSpec::parse(arg, compat) {
                 match io {
