@@ -979,7 +979,7 @@ last two releases. The 4.0 and 4.2 binaries list bindings in a different
 order. OxiShark sorts by table name and numeric selector. The oracle
 applies this ordering to the selected reference rows and compares every
 byte of each row. On 4.6.10 the selection covers 8 of 678 tables and
-29 of 13503 bindings. Counts depend on the installed reference profiles.
+30 of 13503 bindings. Counts depend on the installed reference profiles.
 These are reference registrations. They do not imply complete dissection
 or configurable dispatch in OxiShark.
 
@@ -1143,9 +1143,9 @@ after the IP header. With zero payload length on the wire, only the IPv6
 case matches. `esp.spi` first appears after four bytes (1 prints as
 `0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
 
-## NTP flags over UDP (#292)
+## NTP flags (#292)
 
-`python3 tools/oracle/ntp.py` compares 1,216 Ethernet frames on TShark
+`python3 tools/oracle/ntp.py` compares 1,224 Ethernet frames on TShark
 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10. Each version exposes
 `ntp.flags` as two hexadecimal digits with a `0x` prefix. Bits 3 through
 5 give the version and the low three bits give the mode. The high two
@@ -1160,4 +1160,13 @@ loopback sockets on ephemeral ports. Use first bytes 0x23 and 0x24 and
 zero the remaining bytes except for stratum 1 in the reply. Wrap the
 received payloads with `packet` from the same script, using 42000 and
 123 as client and server ports. All five versions give leap indicator 0,
-version 4 and modes 3 then 4. TCP and later NTP fields are outside this check.
+version 4 and modes 3 then 4. Later NTP fields are outside this check.
+
+The separate detection corpus also needs flags for the bytes already
+present in a single TCP segment on port 123. Reproduce with
+`tshark -nr corpus/detect/detect_seed1.pcap -o tcp.desegment_tcp_streams:FALSE
+-Y "frame.number == 85" -T fields -e tcp.port -e ntp.flags -e tcp.payload`.
+On 4.6.10 the ports are 123 and 41978. The payload begins with 47 hex
+and the flags are `0x47`. The eight single-segment controls in the script
+cover port 123 in both directions, with lower ports 53 and 80 as controls.
+No TCP reassembly is required.

@@ -26,6 +26,10 @@ def check():
                 data.extend(packet(v6, 123, 42000, payload[:cut]))
             for ports in ((42000, 42001), (53, 123), (123, 53), (123, 123)):
                 data.extend(packet(v6, *ports, payload))
+        for index, ports in enumerate(((42000, 123), (123, 42001), (53, 123), (123, 80))):
+            header = struct.pack(">HHIIHHHH", *ports, 1, 0, 0x5018, 4096, 0, 0)
+            payload = bytes([0x23 + index])
+            data.extend(record(v6, 6, header + payload, len(header) + 1))
     filters = [
         "",
         "ntp",

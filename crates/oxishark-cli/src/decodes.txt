@@ -29,6 +29,7 @@
 4.6|ppp.protocol|0x0057|ipv6
 *|tcp.port|53|dns
 *|tcp.port|80|http
+*|tcp.port|123|ntp
 *|tcp.port|8080|http
 *|udp.port|53|dns
 *|udp.port|123|ntp
