@@ -9,7 +9,7 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
         "--complete-reports" => complete_reports(&mut out),
         "--complete-pref" => {
             let prefix = rest.first().map_or("", String::as_str);
-            for (name, _) in crate::args::preferences(oxishark_core::Prefs::default(), true) {
+            for (name, _) in crate::args::default_preferences() {
                 for value in ["TRUE", "FALSE"] {
                     let candidate = format!("{name}:{value}");
                     if candidate.starts_with(prefix) {

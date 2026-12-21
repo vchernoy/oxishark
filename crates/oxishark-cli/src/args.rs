@@ -87,7 +87,7 @@ pub(crate) struct Options {
     pub(crate) follow: Option<crate::follow::Spec>,
     /// `-z` statistics in the order given (tshark prints them in the reverse order).
     pub(crate) stats: Vec<StatArg>,
-    pub(crate) defrag: Option<bool>,
+    pub(crate) defrag: Defrag,
 }
 
 impl Default for Options {
@@ -128,7 +128,7 @@ impl Default for Options {
             prefs: Prefs::default(),
             follow: None,
             stats: Vec::new(),
-            defrag: None,
+            defrag: Defrag::default(),
         }
     }
 }
@@ -298,18 +298,34 @@ fn parse_e(opts: &mut Options, s: &str) -> Result<(), CliError> {
     Ok(())
 }
 
-/// `TShark` preference report order. IPv4 defragmentation only applies to UDP statistics.
-pub(crate) fn preferences(p: Prefs, defrag: bool) -> [(&'static str, bool); 4] {
+/// Explicit settings are distinct from the defaults when checking command support.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Defrag {
+    pub(crate) v4: Option<bool>,
+    pub(crate) v6: Option<bool>,
+}
+
+pub(crate) fn default_preferences() -> [(&'static str, bool); 5] {
+    preferences(Prefs::default(), Defrag::default())
+}
+
+/// `TShark` preference report order.
+pub(crate) fn preferences(p: Prefs, defrag: Defrag) -> [(&'static str, bool); 5] {
     [
-        ("ip.defragment", defrag),
+        ("ip.defragment", defrag.v4.unwrap_or(true)),
+        ("ipv6.defragment", defrag.v6.unwrap_or(true)),
         ("tcp.desegment_tcp_streams", p.desegment),
         ("tcp.analyze_sequence_numbers", p.analyze),
         ("tcp.relative_sequence_numbers", p.relative),
     ]
 }
 
-/// Apply a TCP preference or return the explicit IPv4 defragmentation override.
-pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<Option<bool>, CliError> {
+/// Apply a Boolean preference. The last value for each key wins.
+pub(crate) fn apply_pref(
+    prefs: &mut Prefs,
+    defrag: &mut Defrag,
+    arg: &str,
+) -> Result<(), CliError> {
     let Some((name, value)) = arg.split_once(':') else {
         return Err(bad(format!("Invalid -o flag \"{arg}\"")));
     };
@@ -322,17 +338,16 @@ pub(crate) fn apply_pref(prefs: &mut Prefs, arg: &str) -> Result<Option<bool>, C
         "tcp.analyze_sequence_numbers" => prefs.analyze = enabled,
         "tcp.relative_sequence_numbers" => prefs.relative = enabled,
         "tcp.desegment_tcp_streams" => prefs.desegment = enabled,
-        "ip.defragment" => return Ok(Some(enabled)),
+        "ip.defragment" => defrag.v4 = Some(enabled),
+        "ipv6.defragment" => defrag.v6 = Some(enabled),
         _ => {
             return Err(unsupported(format!(
                 "-o {arg}: supported Boolean preferences are {}",
-                preferences(Prefs::default(), true)
-                    .map(|(name, _)| name)
-                    .join(", ")
+                default_preferences().map(|(name, _)| name).join(", ")
             )));
         }
     }
-    Ok(None)
+    Ok(())
 }
 
 pub(super) fn decode_udp(opts: &mut Options, arg: &str) -> Result<(), CliError> {
@@ -425,7 +440,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         'e' => opts.fields.push(arg.to_string()),
         'E' => parse_e(opts, arg)?,
         'c' => opts.count = Some(parse_count(arg)?),
-        'o' => opts.defrag = apply_pref(&mut opts.prefs, arg)?.or(opts.defrag),
+        'o' => apply_pref(&mut opts.prefs, &mut opts.defrag, arg)?,
         'Y' => opts.display_filter = Some(arg.to_string()),
         'z' => {
             if let Some(rest) = arg.strip_prefix("follow,udp,") {
@@ -1117,7 +1132,7 @@ fn header_filter(expr: &str) -> bool {
 impl Options {
     pub(crate) fn udp_fragments(&self) -> bool {
         use oxishark_core::stats::Proto;
-        if self.defrag == Some(false)
+        if self.defrag.v4 == Some(false)
             || self.format.is_some()
             || self.destination.is_some()
             || self.display_filter.is_some()
@@ -1156,7 +1171,10 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     {
         return Err(unsupported("UDP follow requires standalone -q output"));
     }
-    if o.defrag == Some(true) && o.follow.is_none() && !o.udp_fragments() {
+    if o.defrag.v6.is_some() && o.follow.is_none() {
+        return Err(unsupported("ipv6.defragment requires UDP follow"));
+    }
+    if o.defrag.v4 == Some(true) && o.follow.is_none() && !o.udp_fragments() {
         return Err(unsupported(
             "ip.defragment:TRUE requires UDP follow or UDP statistics with at most header filters",
         ));
@@ -1412,6 +1430,7 @@ mod tests {
         assert!(matches!(p(&["-r", "x", "-q"]), Ok(Command::Run(_))));
         assert_eq!(p(&["-h"]), Ok(Command::Help));
         assert!(p(&["-r", "x", "-q", "-o", "ip.defragment:FALSE"]).is_ok());
+        assert!(p(&["-r", "x", "-q", "-o", "ipv6.defragment:FALSE"]).is_err());
         assert_eq!(
             p(&["-r", "x", "-q", "-o", "ip.defragment:TRUE"])
                 .unwrap_err()

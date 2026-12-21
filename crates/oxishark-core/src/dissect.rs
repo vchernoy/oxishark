@@ -1819,6 +1819,7 @@ fn ipv4_taps(d: &[u8], rem: usize, hl: usize, quoted: bool, total: Option<u16>, 
     };
     let len = fragment.len();
     f.5.fragment = Some(crate::stats::fragments::Fragment {
+        cut: false,
         at: fragment.as_ptr() as usize,
         id: crate::stats::fragments::Identification::V4(id),
         offset,
@@ -2184,16 +2185,12 @@ fn ipv6_layer<'a>(
                 }
                 let word = be16(d, off + 2)?;
                 if word & 0xfff9 != 0 {
-                    // RFC 8200 section 4.5. For UDP follow, retain only a
-                    // fully captured fragment directly following IPv6.
-                    if !quoted
-                        && !f.5.disabled
-                        && off == 40
-                        && end == 40 + usize::from(plen)
-                        && byte(d, off) == Some(17)
-                    {
+                    // RFC 8200 section 4.5. A cut initial fragment can still
+                    // supply UDP bytes when IPv6 defragmentation is off.
+                    if !quoted && !f.5.disabled && off == 40 && byte(d, off) == Some(17) {
                         let body = d.get(off + 8..end)?;
                         f.5.fragment = Some(crate::stats::fragments::Fragment {
+                            cut: end != 40 + usize::from(plen),
                             at: body.as_ptr() as usize,
                             id: crate::stats::fragments::Identification::V6(be32(d, off + 4)?),
                             offset: word >> 3,

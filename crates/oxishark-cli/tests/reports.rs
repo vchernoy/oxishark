@@ -150,7 +150,11 @@ fn current_preferences_follow_version_and_argument_order() {
     );
     assert_eq!(changed, report("4.6", &before));
     let defaults = report("4.6", &["-G", "defaultprefs"]);
-    assert!(defaults.starts_with("#ip.defragment: TRUE\n"));
+    assert!(defaults.starts_with("#ip.defragment: TRUE\n#ipv6.defragment: TRUE\n"));
+    assert_eq!(
+        report("4.6", &["-G", "currentprefs", "-oipv6.defragment:FALSE"]),
+        defaults.replace("#ipv6.defragment: TRUE", "ipv6.defragment: FALSE")
+    );
     let mixed = report(
         "4.6",
         &["-G", "currentprefs", "-oip.defragment:FALSE", "-o", off],
