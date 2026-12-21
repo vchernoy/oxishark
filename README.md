@@ -98,12 +98,14 @@ with selected-field JSON output. Use
 `frame.section_number == 2 && frame.interface_id == 0` in CLI or web display
 filters to select the first interface in the second section.
 
-The CLI also supports `-e frame.interface_name` for UTF-8 pcapng interface
-names. Unnamed interfaces show `unknown`. The 4.0 and 4.2 profiles look up
-names by file-wide index. Newer profiles look up the current section.
-Only commands selecting this field collect names. The reader stops with a
-warning at 16 MiB of name entries and text. This field is not available
-in display filters or the browser table.
+Use `-e frame.interface_name -e frame.interface_description` for UTF-8
+pcapng interface metadata. If the name is missing, the name column and
+`-e frame` use the description, then `unknown` if neither option exists.
+The description column shows only an explicit description.
+The 4.0 and 4.2 profiles use a file-wide index. Newer profiles use the
+current section. Only commands selecting these columns or `-e frame`
+collect the text. The reader stops with a warning at 16 MiB of entries
+and text. These strings are unavailable in filters or the browser table.
 
 Use `-T fields -e frame.comment` or `-T json -e frame.comment`
 to read UTF-8 comments in pcapng Enhanced Packet Blocks and Packet

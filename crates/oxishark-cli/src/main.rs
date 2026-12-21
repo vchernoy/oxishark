@@ -652,8 +652,9 @@ fn run(o: &Options) -> ExitCode {
     let reader = match cli_reader(path, o.destination.is_none() && compat().legacy_cli()) {
         Ok(mut reader) => {
             if o.fields.iter().any(|f| {
-                args::field_spec(f, compat())
-                    .is_some_and(|s| matches!(s.name, args::IF_NAME | "frame"))
+                args::field_spec(f, compat()).is_some_and(|s| {
+                    matches!(s.name, args::IF_NAME | args::IF_DESCRIPTION | "frame")
+                })
             }) {
                 reader.inner.collect_interface_names(compat());
             }

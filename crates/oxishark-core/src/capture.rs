@@ -934,6 +934,8 @@ pub struct RecordInfo<'a> {
     pub packet_block: Option<&'a [u8]>,
     /// Requested pcapng interface name, or `unknown` for an unnamed interface.
     pub interface_name: Option<&'a str>,
+    /// Requested pcapng interface description, absent if no `if_description` option.
+    pub interface_description: Option<&'a str>,
     /// Decimal timestamp digits, absent for untimed simple packet blocks.
     pub precision: Option<u32>,
     /// Interface metadata, if provided by the container.
@@ -949,6 +951,11 @@ pub struct RecordInfo<'a> {
 impl RecordInfo<'_> {
     /// Add the requested per-record metadata to the first frame layer.
     pub fn add_fields(self, fields: &mut crate::Fields) {
+        if let Some(description) = self.interface_description {
+            fields
+                .0
+                .insert(0, ("frame.interface_description", description.to_owned()));
+        }
         if let Some(name) = self.interface_name {
             fields
                 .0
@@ -1280,9 +1287,9 @@ impl<R: Read> CaptureReader<R> {
             .map(|(frame, info)| (frame, info.precision)))
     }
 
-    /// Collect pcapng interface names. Enable before reading any frames.
+    /// Collect pcapng interface names and descriptions. Enable before reading any frames.
     /// The 4.0 and 4.2 profiles index names across sections. Other profiles
-    /// restart the list at each section. Retained names are limited to 16 MiB.
+    /// restart the list at each section. Retained entries are limited to 16 MiB.
     pub fn collect_interface_names(&mut self, compat: crate::Compat) {
         self.p.dec.names = Some(InterfaceNames {
             global: compat.is_40_or_42(),
@@ -1347,15 +1354,25 @@ impl<R: Read> CaptureReader<R> {
                     } else {
                         None
                     };
+                    let interface = self.p.packet_interface();
+                    let text = self
+                        .p
+                        .dec
+                        .names
+                        .as_ref()
+                        .and_then(|names| names.values.get(interface.interface_id as usize));
+                    let interface_description = text.and_then(|entry| entry.description.as_deref());
                     let info = RecordInfo {
                         packet_block,
-                        interface: self.p.packet_interface(),
-                        interface_name: self
-                            .p
-                            .dec
-                            .names
-                            .as_ref()
-                            .and_then(|names| names.lookup(self.p.packet_interface())),
+                        interface,
+                        interface_name: text.map(|entry| {
+                            entry
+                                .name
+                                .as_deref()
+                                .or(interface_description)
+                                .unwrap_or("unknown")
+                        }),
+                        interface_description,
                         precision,
                         comments: self.packet_comments().unwrap_or_default(),
                         options: match self.p.dec.state {
@@ -1403,41 +1420,46 @@ fn simple_packet(r: Rd, body: &[u8], ifaces: &[Iface], number: u64) -> Option<(H
     Some((head, kept))
 }
 
+#[derive(Default)]
+struct InterfaceText {
+    name: Option<Box<str>>,
+    description: Option<Box<str>>,
+}
+
 struct InterfaceNames {
     global: bool,
-    values: Vec<Option<Box<str>>>,
+    values: Vec<InterfaceText>,
     bytes: usize,
 }
 
 impl InterfaceNames {
-    fn lookup(&self, interface: PacketInterface) -> Option<&str> {
-        self.values
-            .get(interface.interface_id as usize)
-            .map(|value| value.as_deref().unwrap_or("unknown"))
-    }
-
     fn add(&mut self, r: Rd, body: &[u8]) -> bool {
         let mut rest = body.get(8..).unwrap_or_default();
-        let mut name = None;
+        let mut text = InterfaceText::default();
+        self.bytes += std::mem::size_of::<InterfaceText>();
         while let (Some(code), Some(n)) = (r.u16(rest, 0), r.u16(rest, 2)) {
             let len = usize::from(n);
-            if code == 0 {
-                break;
-            }
-            if code == 2 {
-                name = rest
-                    .get(4..4 + len)
-                    .and_then(|v| v.split(|&b| b == 0).next())
-                    .map(|v| String::from_utf8_lossy(v).into_owned().into_boxed_str());
-                break;
+            let field = match code {
+                0 => break,
+                2 => Some(&mut text.name),
+                3 => Some(&mut text.description),
+                _ => None,
+            };
+            if let Some(slot) = field.filter(|s| s.is_none()) {
+                let Some(value) = rest.get(4..4 + len) else {
+                    break;
+                };
+                let value = value.split(|&b| b == 0).next().unwrap_or_default();
+                let decoded = String::from_utf8_lossy(value);
+                self.bytes += decoded.len();
+                *slot = Some(decoded.into_owned().into_boxed_str());
             }
             rest = rest.get(4 + len.next_multiple_of(4)..).unwrap_or_default();
         }
-        self.bytes += std::mem::size_of_val(&name) + name.as_deref().map_or(0, str::len);
         if self.bytes > 16 * 1024 * 1024 {
             return false;
         }
-        self.values.push(name);
+        self.values.push(text);
         true
     }
 }
