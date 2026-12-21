@@ -394,23 +394,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
                 }
             });
         }
-        't' => {
-            use crate::hex::Time;
-            opts.time_format = Some(match arg {
-                "e" => Time::Epoch,
-                "r" => Time::Relative,
-                "d" => Time::Delta,
-                "dd" => Time::DisplayedDelta,
-                "u" => Time::Utc,
-                "ud" => Time::UtcDate,
-                "udoy" => Time::UtcOrdinal,
-                _ => {
-                    return Err(unsupported(
-                        "supported -t modes are e, r, d, dd, u, ud and udoy",
-                    ));
-                }
-            });
-        }
+        't' => opts.time_format = Some(parse_time(arg)?),
         'S' => opts.packet_separator = Some(arg.to_owned()),
         'F' => opts.capture_format = Some(arg.to_string()),
         'r' => opts.input = Some(arg.to_string()),
@@ -484,6 +468,27 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         _ => return Err(unsupported(format!("option -{c} is not supported yet"))),
     }
     Ok(())
+}
+
+fn parse_time(arg: &str) -> Result<crate::hex::Time, CliError> {
+    use crate::hex::Time;
+    Ok(match arg {
+        "e" => Time::Epoch,
+        "r" => Time::Relative,
+        "d" => Time::Delta,
+        "dd" => Time::DisplayedDelta,
+        "a" => Time::Local,
+        "ad" => Time::LocalDate,
+        "adoy" => Time::LocalOrdinal,
+        "u" => Time::Utc,
+        "ud" => Time::UtcDate,
+        "udoy" => Time::UtcOrdinal,
+        _ => {
+            return Err(unsupported(
+                "supported -t modes are e, r, d, dd, a, ad, adoy, u, ud and udoy",
+            ));
+        }
+    })
 }
 
 fn follow_udp(opts: &mut Options, rest: &str) -> Result<(), CliError> {

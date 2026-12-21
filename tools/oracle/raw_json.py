@@ -55,6 +55,15 @@ def packet_options(env):
             data = pcapng(order, options=layout + bytes(4)) + pcapng(order)
             compare(env, data, f"EPB options {order} {i}", [])
             count += 1
+        # Compare all reception types and directions, each high error bit and
+        # their combination. Batch sections to avoid hundreds of CLI startups.
+        for mask in [0, *(1 << bit for bit in range(24, 32)), 0xFF000000]:
+            data = b"".join(
+                pcapng(order, options=struct.pack(order + "HHII", 2, 4, mask | low, 0))
+                for low in range(32)
+            )
+            compare(env, data, f"EPB flags {order} {mask:#x}", [])
+            count += 1
     return count
 
 

@@ -40,4 +40,5 @@ When a crash is found:
 
 Next (not done): a differential mode against tshark on the same inputs.
 
-CI skips the heavy jobs for pull requests that change only Markdown files; any other change runs the full CI.
+CI skips the heavy jobs for pull requests that change only Markdown files other than `README.md` and `docs/*.md`.
+Those two feed the static documentation pages (`tools/wasm/docs.mjs`, which also checks links), so a change to either, like any other change, runs the full CI.

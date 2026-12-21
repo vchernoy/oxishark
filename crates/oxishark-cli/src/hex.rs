@@ -47,10 +47,14 @@ pub(crate) enum Time {
     Utc,
     UtcDate,
     UtcOrdinal,
+    Local,
+    LocalDate,
+    LocalOrdinal,
 }
 
 #[derive(Default)]
 pub(crate) struct Clock {
+    zone: Option<tz::TimeZone>,
     first: Option<i128>,
     previous: Option<i128>,
     displayed: Option<i128>,
@@ -59,6 +63,21 @@ pub(crate) struct Clock {
 }
 
 impl Clock {
+    pub(crate) fn new(mode: Option<Time>) -> Result<Self, tz::Error> {
+        let mut clock = Self::default();
+        if matches!(
+            mode,
+            Some(Time::Local | Time::LocalDate | Time::LocalOrdinal)
+        ) {
+            clock.zone = Some(match std::env::var("TZ") {
+                Ok(zone) if zone.is_empty() => tz::TimeZone::utc(),
+                Ok(zone) => tz::TimeZone::from_posix_tz(&zone)?,
+                Err(_) => tz::TimeZone::local()?,
+            });
+        }
+        Ok(clock)
+    }
+
     // Called before display filtering. Only write() advances displayed.
     pub(crate) fn observe(
         &mut self,
@@ -75,7 +94,13 @@ impl Clock {
         let now = i128::from(frame.ts_sec) * 1_000_000_000 + i128::from(frame.ts_nsec);
         let base = match mode {
             Time::Relative => Some(*self.first.get_or_insert(now)),
-            Time::Epoch | Time::Utc | Time::UtcDate | Time::UtcOrdinal => Some(0),
+            Time::Epoch
+            | Time::Utc
+            | Time::UtcDate
+            | Time::UtcOrdinal
+            | Time::Local
+            | Time::LocalDate
+            | Time::LocalOrdinal => Some(0),
             Time::Delta => self.previous,
             Time::DisplayedDelta => self.displayed,
         };
@@ -115,25 +140,31 @@ impl Clock {
             let magnitude = delta.unsigned_abs();
             let seconds = magnitude / 1_000_000_000;
             let fraction = magnitude % 1_000_000_000;
-            let dated = matches!(mode, Time::UtcDate | Time::UtcOrdinal);
+            let utc_date = matches!(mode, Time::UtcDate | Time::UtcOrdinal);
             if hms {
                 write_hms(out, seconds);
-            } else if dated || mode == Time::Utc {
-                // Absolute seconds originate in the unsigned capture timestamp.
-                if dated {
+            } else if utc_date || mode == Time::Utc || self.zone.is_some() {
+                let seconds = u64::try_from(seconds).unwrap_or_default();
+                let offset = self
+                    .zone
+                    .as_ref()
+                    .and_then(|zone| zone.find_local_time_type(i64::try_from(seconds).ok()?).ok())
+                    .map_or(0, tz::LocalTimeType::ut_offset);
+                if utc_date || matches!(mode, Time::LocalDate | Time::LocalOrdinal) {
                     let day = crate::calendar::date(
-                        u64::try_from(seconds).unwrap_or_default(),
-                        0,
-                        mode == Time::UtcOrdinal,
+                        seconds,
+                        offset,
+                        matches!(mode, Time::UtcOrdinal | Time::LocalOrdinal),
                     );
                     let _ = write!(out, "{day} ");
                 }
+                let local = (i128::from(seconds) + i128::from(offset)).rem_euclid(86400);
                 let _ = write!(
                     out,
                     "{:02}:{:02}:{:02}",
-                    seconds / 3600 % 24,
-                    seconds / 60 % 60,
-                    seconds % 60
+                    local / 3600,
+                    local / 60 % 60,
+                    local % 60
                 );
             } else {
                 let _ = write!(out, "{seconds}");
@@ -148,7 +179,7 @@ impl Clock {
             }
             if hms {
                 out.push(b's');
-            } else if dated && (mode == Time::UtcDate || self.digits > 0) {
+            } else if utc_date && (mode == Time::UtcDate || self.digits > 0) {
                 out.push(b'Z');
             }
         }

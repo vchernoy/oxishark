@@ -64,6 +64,7 @@ oracle:
 	python3 tools/oracle/tunnels.py
 	python3 tools/oracle/bridges.py
 	python3 tools/oracle/save.py
+	python3 tools/oracle/first_dns.py
 	python3 tools/oracle/hex_dump.py
 	python3 tools/oracle/packet_blocks.py
 	python3 tools/oracle/snoop.py

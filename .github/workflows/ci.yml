@@ -157,6 +157,7 @@ jobs:
           node tools/wasm/browser.mjs corpus/synthetic/tcp_http.pcap web-screenshot.png
           mkdir -p web-examples-shots
           node tools/wasm/browser.mjs --examples web-examples-shots
+          node tools/wasm/upgrade.mjs chromium
       - name: Keep for next visit in headless WebKit vs `oxishark table`
         if: needs.changes.outputs.code == 'true'
         run: |
@@ -164,6 +165,7 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           export NODE_PATH=/tmp/pw/node_modules
           node tools/wasm/webkit.mjs
+          node tools/wasm/upgrade.mjs webkit
           node tools/wasm/bytes.mjs
       - name: Statistics tabs vs `oxishark -z conv,*`, `endpoints,*` and `io,stat` (Chromium and WebKit)
         if: needs.changes.outputs.code == 'true'

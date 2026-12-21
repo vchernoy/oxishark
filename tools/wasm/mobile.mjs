@@ -91,6 +91,24 @@ export async function checkMobile(browser, base) {
     assert.equal(await page.locator("#rows .ICMP").count(), 2);
     await page.tap('#legend [data-chip="ICMP"]');
     await page.waitForFunction(n => document.querySelectorAll("#rows .r").length === n, expected.length);
+    // Coloring rules (#233): Highlight and the editor are tap targets of at least 44x44 px, nothing overflows,
+    // and the rule's color replaces the built-in one on the rows it matches.
+    await page.tap("#rules summary");
+    await page.fill("#filter", "icmp || icmpv6");
+    await page.press("#filter", "Escape"); // the suggestion list would sit over the button
+    await page.tap("#highlight");
+    await page.waitForSelector("#rules-list .rule");
+    await page.fill("#filter", "");
+    await page.waitForFunction(n => document.querySelectorAll("#rows .r").length === n, expected.length);
+    await page.waitForFunction(() => document.querySelectorAll("#rows .u0").length === 2 && document.querySelectorAll("#rows .ICMP").length === 0);
+    const targets = await page.locator("#highlight, #highlight-color, #rules summary, #rules-list input[type=text], #rules-list select, #rules-list button, #rules-list .rule-on")
+      .evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return [e.id || e.className || e.tagName, r.width, r.height]; }));
+    assert.ok(targets.length >= 8, "rules controls: " + targets.length);
+    for (const [name, w, h] of targets) assert.ok(w >= 44 && h >= 44, `rules control ${name} is ${w}x${h}`);
+    await fits(page, "coloring rules");
+    await page.tap("#rules-list .del");
+    await page.waitForFunction(() => document.querySelectorAll("#rules-list .rule").length === 0 && document.querySelectorAll("#rows .ICMP").length === 2);
+    await fits(page, "no rules");
     await page.reload();
     await page.waitForSelector("#reopen-last");
     await fits(page, "stored capture");

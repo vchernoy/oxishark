@@ -938,8 +938,12 @@ order yield these additional fields with `-T jsonraw -j frame` (see
 empty `pkt_comment_raw` span with a filtered `pkt_comment` before the frame.
 The queue, flags (with a filtered subtree) and packet ID precede the
 encapsulation in that order, independent of option order. The drop count
-follows the captured length. Flags 1 and 2 add `frame.p2p_dir_raw` after
-`frame.ignored_raw`, while 0 and 3 do not.
+follows the captured length. Direction values 1 and 2 in the low two
+bits add `frame.p2p_dir_raw` after `frame.ignored_raw`, while 0 and 3 do
+not. The same rule holds for all eight reception types combined with
+each of bits 24–31 separately or together. FCS lengths are outside this
+layout. With the DNS fixture in `packet_options` and flags 0x20, TShark
+4.6.10 shortens the DNS span and emits a malformed layer.
 
 Ethernet snoop v2 uses the classic pcap frame layout for these DNS
 records. A pcapng Simple Packet Block keeps section and interface metadata
@@ -1230,6 +1234,13 @@ eight-record captures in `tools/oracle/hex_dump.py`, with and without the
 filter selecting records two and four. TShark 4.0.17, 4.2.2 and 4.4.19
 reject the time option.
 
+With TShark 4.6.10 and `TZ=America/New_York`, `--hexdump time -t ad`
+at Unix second zero and 123456789 ns gives `1969-12-31 19:00:00.123456789`.
+Mode `adoy` uses `1969/365` and `a` omits the date. All retain the full
+fraction without a Z. The offset changes at seconds 1710054000 and
+1730613600. See the mixed pcapng and nanosecond pcap comparisons in
+`tools/oracle/hex_dump.py`, also with UTC, Kathmandu and an empty TZ.
+
 With 4.6.10 the UTC forms ignore the process time zone. For microsecond
 pcap `-t u` prints `00:00:04.000200`. For nanosecond pcap it truncates
 to seven fractional digits and appends Z (200 ns gives `00:00:04.0000002Z`,
@@ -1374,6 +1385,14 @@ with a protocol 253 control. On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
 after the IP header. With zero payload length on the wire, only the IPv6
 case matches. `esp.spi` first appears after four bytes (1 prints as
 `0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
+
+## DNS quick start (#339)
+
+With TShark 4.6.10, run `-Y dns -T fields -e frame.number -e dns.qry.name`
+on either file under `docs/samples/dns_basic.*`. The two rows are frame
+1 (`alpha.example`) and frame 3 (`beta.example`). Frame 2 is a UDP
+datagram to port 60001. `tools/oracle/first_dns.py` regenerates both
+containers and checks the same rows in the CLI and TShark.
 
 ## Converting Ethernet pcapng to classic pcap (#47)
 

@@ -6,6 +6,7 @@ import { csvLine } from "./csv.mjs";
 import { filterString } from "./literal.mjs";
 import { classify } from "./legend.mjs";
 import { setupLegend } from "./legend-ui.mjs";
+import { setupRules } from "./rules-ui.mjs";
 import workerSource from "./pkg/worker.txt";
 import small from "./examples/small.pcap";
 import varied from "./examples/varied.pcap";
@@ -75,10 +76,13 @@ colors.addEventListener("change", () => {
 let field;
 function labelRow(row, cells) {
   const { proto, warning, color } = classify(cells, field);
-  if (color) {
-    row.classList.add(color);
-    row.dataset.protocol = (warning ? "! " : "") + proto;
-  }
+  // A rule of the user wins over the protocol color and the Warning color; the gutter still names the protocol.
+  const user = rulesUi.colorOf(cells.rule);
+  if (user >= 0) {
+    row.classList.add(`u${user}`);
+    row.dataset.rule = String(cells.rule);
+  } else if (color) row.classList.add(color);
+  if (color) row.dataset.protocol = (warning ? "! " : "") + proto;
 }
 
 function defaultWidth(name) {
@@ -205,16 +209,25 @@ function scheduleDraw() {
 
 function request(indices) {
   for (const f of indices) inflight.add(f);
-  worker.postMessage({ type: "rows", id: ++requestSeq, indices: Uint32Array.from(indices) });
+  worker.postMessage({ type: "rows", id: ++requestSeq, indices: Uint32Array.from(indices), colors: rulesUi.active(), ver: rulesUi.version() });
 }
 
-function gotRows({ indices, json }) {
+function gotRows({ indices, json, colors, ver }) {
+  // Rows fetched under older coloring rules are dropped (their colors may be wrong); they are asked for again.
+  if (ver !== rulesUi.version()) {
+    for (const f of indices) inflight.delete(f);
+    scheduleDraw();
+    return;
+  }
   const rows = JSON.parse(json);
   completion.observe(rows);
   if (cache.size + rows.length > CACHE_MAX) cache.clear();
   indices.forEach((f, k) => {
     inflight.delete(f);
-    if (rows[k]) cache.set(f, rows[k]);
+    if (rows[k]) {
+      if (colors) rows[k].rule = colors[k]; // index of the first rule the frame passes, 255 = none
+      cache.set(f, rows[k]);
+    }
   });
   scheduleDraw();
 }
@@ -598,6 +611,7 @@ function onMessage({ data }) {
     completion.reset(data.fields, data.columns);
     legend.setEnabled(true);
     legend.setCounts(data.counts);
+    rulesUi.attach();
     $("filter").disabled = false;
     $("export").disabled = false;
     $("filter").value = "";
@@ -627,6 +641,12 @@ function onMessage({ data }) {
     renderDetails(data);
   } else if (data.type === "scan") {
     gotScan(data);
+  } else if (data.type === "rules-checked") {
+    rulesUi.checked(data);
+  } else if (data.type === "rules-set") {
+    rulesUi.applied(data);
+  } else if (data.type === "rule-counts") {
+    rulesUi.counts(data);
   } else if (data.type === "filter-error") {
     if (data.id === filterSeq) showFilterError(data);
   } else if (data.type === "rows") {
@@ -642,6 +662,17 @@ const legend = setupLegend($("legend"), $("filter"), (text) => {
   completion.close();
 });
 legend.setEnabled(false);
+
+// The user's coloring rules (rules.mjs, rules-ui.mjs): saved in this browser only, applied by the worker.
+let storage = null;
+try { storage = localStorage; } catch { /* storage unavailable: the rules last until the page closes */ }
+const rulesUi = setupRules({
+  $, storage: storage ?? { getItem: () => null, setItem() {}, removeItem() {} }, legend, send: (m) => worker?.postMessage(m),
+  // The colors of the rows already fetched may be wrong: fetch them again.
+  changed() { cache.clear(); inflight.clear(); lastKey = ""; scheduleDraw(); },
+  redraw() { lastKey = ""; scheduleDraw(); },
+  fix: (name, start, end) => insertFilter(name, start, end),
+});
 
 function insertFilter(text, start = 0, end = $("filter").value.length) {
   const input = $("filter");
@@ -856,6 +887,7 @@ async function closeCapture(forget) {
   completion.reset();
   legend.setEnabled(false);
   legend.setCounts(null);
+  rulesUi.detach();
   $("filter").value = "";
   legend.refresh();
   $("filter").disabled = true;
@@ -906,6 +938,16 @@ if (location.protocol === "file:") {
 } else {
   purged = purgeOnLoad();
   if ("serviceWorker" in navigator) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      // A new build took over. Never reload by ourselves: an open capture would be lost.
+      if (!hadController || $("update")) return;
+      const note = Object.assign(document.createElement("div"), { id: "update", role: "status" });
+      const btn = Object.assign(document.createElement("button"), { textContent: "reload" });
+      btn.addEventListener("click", () => location.reload());
+      note.append("A new version is available. ", btn, " (an open capture stays on this page until you reload).");
+      $("reopen").after(note);
+    });
     navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" })
       .then(() => navigator.serviceWorker.ready)
       .then(() => { $("offline").hidden = false; })
