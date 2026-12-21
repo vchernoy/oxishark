@@ -90,7 +90,7 @@ release commit, extract this artifact, verify the pair and attach both files.
 
 To compare with Pages, download [SHA256SUMS](https://vchernoy.xyz/oxishark/pkg/SHA256SUMS)
 to a separate location. In a clean checkout of the revision in its header, use the listed
-Rust, Clang, wasm-bindgen and Node versions and the same Linux build environment as Pages.
+Rust, Clang, LLVM, wasm-bindgen and Node versions and the same Linux build environment as Pages.
 Run `make wasm` and compare the hashes for the Wasm and standalone HTML. For the whole site,
 reproduce the deployment URL stamping **on a copy**:
 
@@ -100,6 +100,12 @@ cp -R web/. "$site/"
 python3 tools/wasm/stamp.py "$site" "$(git rev-parse HEAD)"
 (cd "$site" && sha256sum -c /path/to/downloaded/SHA256SUMS)
 ```
+
+The browser build maps the local Cargo registry source directory to
+`/oxishark-deps` in Rust source locations embedded in Wasm. The built module
+is checked for the original path before bundling. To check independence from
+the build directory, repeat the build with a different absolute `CARGO_HOME`
+and compare the two sets of checksums at the same revision.
 
 The versions in the header help reproduce a given build. Different compilers can produce
 different bytes. For an independent check, use a trusted source revision.
