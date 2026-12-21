@@ -63,6 +63,7 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
                 }
                 emit(crate::args::COMMENT);
                 emit(crate::args::IF_NAME);
+                emit(crate::args::IF_DESCRIPTION);
                 for field in crate::time_fields::NAMES {
                     emit(field);
                 }

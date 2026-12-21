@@ -454,8 +454,10 @@ pub(crate) fn resolve(o: &Options, compat: Compat) -> (Vec<Selector<'_>>, bool) 
         .collect();
     plan.reverse();
     let metadata = plan.iter().flatten().any(|(_, spec)| {
-        spec.name == crate::args::IF_NAME
-            || oxishark_core::capture::PacketInterface::COLUMNS.contains(&spec.name)
+        matches!(
+            spec.name,
+            crate::args::IF_NAME | crate::args::IF_DESCRIPTION
+        ) || oxishark_core::capture::PacketInterface::COLUMNS.contains(&spec.name)
     });
     (plan, metadata)
 }

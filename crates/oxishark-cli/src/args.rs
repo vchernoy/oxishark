@@ -520,6 +520,7 @@ pub(crate) const OUTPUT_PROTOCOLS: [&str; 17] = [
     "dns", "mdns", "llmnr", "ntp", "arp",
 ];
 pub(crate) const COMMENT: &str = "frame.comment";
+pub(crate) const IF_DESCRIPTION: &str = "frame.interface_description";
 pub(crate) const IF_NAME: &str = "frame.interface_name";
 
 /// What one `-e` argument asks for.
@@ -546,7 +547,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
         let bits = flags(raw);
         return (bits.is_some()
             || crate::time_fields::NAMES.contains(&raw)
-            || matches!(raw, IF_NAME | COMMENT)
+            || matches!(raw, IF_NAME | IF_DESCRIPTION | COMMENT)
             || OUTPUT_PROTOCOLS.contains(&raw)
             || oxishark_core::table::is_supported_field(raw))
         .then_some(FieldSpec {
@@ -578,7 +579,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     let bits = flags(name);
     (bits.is_some()
         || crate::time_fields::NAMES.contains(&name)
-        || matches!(name, IF_NAME | COMMENT)
+        || matches!(name, IF_NAME | IF_DESCRIPTION | COMMENT)
         || OUTPUT_PROTOCOLS.contains(&name)
         || oxishark_core::table::is_supported_field(name))
     .then_some(FieldSpec {

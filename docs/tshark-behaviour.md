@@ -1803,11 +1803,19 @@ In `tools/oracle/record_fields.py`, the first section has one interface
 `wan1`, then the second has `wan2` and `eth0`. With `-Tfields -eframe.interface_name`,
 4.0.17, 4.2.2 and 4.2.6 return `wan1`, `wan1`, `wan2`. Their interface
 numbers restart at zero, but the names use the file-wide list. On 4.4.19
-and 4.6.10 the result is `wan1`, `wan2`, `eth0`. Without if_name the
+and 4.6.10 the result is `wan1`, `wan2`, `eth0`. Without if_name or if_description the
 value is `unknown` in pcapng and absent in classic pcap and snoop.
 A NUL terminates the name. For the bytes 61 ff 62 63, 4.0.17 passes
 through ff while the other releases and OxiShark use U+FFFD. Only valid
 UTF-8 names are covered by the comparison.
+
+In `description_cases` in `tools/oracle/record_fields.py`, compare
+`-Tfields -eframe.interface_name -eframe.interface_description -eframe`
+on little- and big-endian interface blocks. All five releases prefer
+if_name (option 2), including a present but empty name. With only
+if_description (option 3), both columns and the frame label use the
+first description. A NUL ends the text. An interface with just a name
+has no description field. The same section lookup applies to both.
 
 ### Stopping a pipe (#315)
 

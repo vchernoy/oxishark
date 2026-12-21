@@ -41,6 +41,7 @@
 *|F|Section number|frame.section_number|FT_UINT32|frame|BASE_DEC|0x0|The number of the file section this frame is in
 *|F|Interface id|frame.interface_id|FT_UINT32|frame|BASE_DEC|0x0|
 *|F|Interface name|frame.interface_name|FT_STRING|frame||0x0|The friendly name for this interface
+*|F|Interface description|frame.interface_description|FT_STRING|frame||0x0|The description for this interface
 *|F|Comment|frame.comment|FT_STRING|frame||0x0|
 *|P|Hypertext Transfer Protocol|http
 *|F|Request Method|http.request.method|FT_STRING|http||0x0|HTTP Request Method

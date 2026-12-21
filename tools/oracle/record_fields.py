@@ -11,6 +11,34 @@ from ntp import packet
 from raw_json import CLI, ROOT, pcapng
 
 
+def description_cases():
+    def capture(order, options):
+        # Replace the first IDB name option, retaining timestamp resolution.
+        base = pcapng(order, named=True)
+        extra = b"".join(
+            struct.pack(order + "HH", code, len(text)) + text + bytes(-len(text) % 4)
+            for code, text in options
+        )
+        size = struct.pack(order + "I", 32 + len(extra))
+        return base[:32] + size + base[36:52] + extra + base[60:64] + size + base[68:]
+
+    sections = [
+        capture("<", [(2, b"wan"), (3, b"test")]),
+        capture(">", [(3, "café".encode()), (2, b"wan")]),
+        capture("<", [(3, b"first"), (3, b"next")]),
+        capture(">", [(2, b""), (3, b"abc")]),
+        capture("<", [(3, b"")]),
+        capture(">", [(3, b"abc\x00def")]),
+    ]
+    description = "-eframe.interface_description"
+    labels = ["-eframe.interface_name", description, "-eframe"]
+    for data in sections:
+        yield data, ["-Tfields", *labels]
+        yield data, ["-Tjson", description]
+    for mode in ("fields", "json", "ek"):
+        yield b"".join(sections), ["-T", mode, *labels, "-Y", "frame.interface_id == 0"]
+
+
 def application_labels(classic):
     cases = []
     # Application protocol labels follow the selected dissector and header bits.
@@ -81,6 +109,7 @@ def check():
     cases.append((sections, ["-q", "-z", "conv,udp,frame.interface_id == 1"]))
     named = pcapng(">", named=True).replace(b"eth0", b"wan1", 1)
     single = named[:68] + named[108:212]  # First interface and packet only.
+    cases.extend(description_cases())
     name = "-eframe.interface_name"
     for data in (
         classic,
