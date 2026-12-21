@@ -751,9 +751,16 @@ fn load_hosts(
     resolve: bool,
     compat: Compat,
 ) -> Result<(), CliError> {
-    if resolve && (hosts.is_empty() || opts.fields.is_empty() || !opts.stats.is_empty()) {
+    if resolve
+        && (hosts.is_empty()
+            || (opts.fields.is_empty() && opts.stats.is_empty())
+            || opts
+                .stats
+                .iter()
+                .any(|stat| !matches!(stat, StatArg::Table(_))))
+    {
         return Err(unsupported(
-            "-N n requires -H and selected output fields without statistics",
+            "-N n requires -H and selected fields or conversation/endpoint tables",
         ));
     }
     for path in hosts {

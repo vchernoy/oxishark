@@ -886,6 +886,36 @@ fn endpoint_pairs_and_occurrences() {
 }
 
 #[test]
+fn explicit_hosts_label_tables_after_grouping() {
+    let pcap = sample_pcap();
+    let args = [
+        "-qr",
+        "-",
+        "-z",
+        "conv,udp",
+        "-z",
+        "endpoints,ip",
+        "-Nn",
+        "-H",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hosts.txt"),
+    ];
+    for version in ["4.0", "4.2", "4.4", "4.6"] {
+        let (code, out, err) = run_as(version, &args, &pcap);
+        assert_eq!(code, Some(0), "{err}");
+        let numeric = run_as(version, &[args.as_slice(), &["-n"]].concat(), &pcap).1;
+        assert!(numeric.contains("10.0.0.1:1234"));
+        let expected = if version == "4.2" {
+            numeric
+        } else {
+            numeric
+                .replace("10.0.0.1:1234   ", "source.test:1234")
+                .replace("10.0.0.1   ", "source.test")
+        };
+        assert_eq!(out, expected);
+    }
+}
+
+#[test]
 fn offline_hosts_only_change_selected_host_fields() {
     let pcap = sample_pcap();
     let base = [

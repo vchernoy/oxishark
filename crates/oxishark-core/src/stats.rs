@@ -465,6 +465,13 @@ impl Table {
     /// tshark's output for the table: rows by falling packet count, ties in order of appearance.
     #[must_use]
     pub fn render(&self, compat: Compat) -> String {
+        self.render_with_addresses(compat, |addr| addr.text())
+    }
+
+    /// Render the same rows with caller-supplied address labels. Names affect
+    /// only the display, never grouping, ordering or filters.
+    #[must_use]
+    pub fn render_with_addresses(&self, compat: Compat, label: impl Fn(Addr) -> String) -> String {
         // A row only noted for a packet quoted in an ICMP error has no frames and is never printed.
         let mut order: Vec<&Row> = self
             .rows
@@ -498,7 +505,7 @@ impl Table {
                     "{pad}                                               | Frames  Bytes | | Frames  Bytes | | Frames  Bytes |      Start     |              |"
                 );
                 for r in order {
-                    conv_line(&mut s, r, ports);
+                    conv_line(&mut s, r, ports, label(r.a), label(r.b));
                 }
             }
             Kind::Endpoints => {
@@ -514,7 +521,7 @@ impl Table {
                     "                       |{pad}{port_head}Packets{pad}| |  Bytes  | | Tx Packets | | Tx Bytes | | Rx Packets | | Rx Bytes |"
                 );
                 for r in order {
-                    endpoint_line(&mut s, r, ports, wide);
+                    endpoint_line(&mut s, r, ports, wide, &label(r.a));
                 }
             }
         }
@@ -523,19 +530,22 @@ impl Table {
     }
 }
 
-fn conv_line(s: &mut String, r: &Row, ports: bool) {
-    let (src, dst) = if ports {
-        (
-            format!("{}:{}", r.a.text(), r.aport),
-            format!("{}:{}", r.b.text(), r.bport),
-        )
-    } else {
-        (r.a.text(), r.b.text())
-    };
+// The reference pads to a byte width. Rust counts Unicode characters.
+fn label_width(text: &str, width: usize) -> usize {
+    width.saturating_sub(text.len() - text.chars().count())
+}
+
+fn conv_line(s: &mut String, r: &Row, ports: bool, mut src: String, mut dst: String) {
+    if ports {
+        let _ = write!(src, ":{}", r.aport);
+        let _ = write!(dst, ":{}", r.bport);
+    }
     let w = if ports { 26 } else { 20 };
+    let src_width = label_width(&src, w);
+    let dst_width = label_width(&dst, w);
     let _ = write!(
         s,
-        "{src:<w$} <-> {dst:<w$}  {:>6} {:<9}  {:>6} {:<9}  {:>6} {:<9}  ",
+        "{src:<src_width$} <-> {dst:<dst_width$}  {:>6} {:<9}  {:>6} {:<9}  {:>6} {:<9}  ",
         r.rx_frames,
         format_size(r.rx_bytes),
         r.tx_frames,
@@ -551,14 +561,15 @@ fn conv_line(s: &mut String, r: &Row, ports: bool) {
     );
 }
 
-fn endpoint_line(s: &mut String, r: &Row, ports: bool, wide: bool) {
+fn endpoint_line(s: &mut String, r: &Row, ports: bool, wide: bool, address: &str) {
+    let width = label_width(address, 20);
     let total_frames = r.tx_frames + r.rx_frames;
     let total_bytes = r.tx_bytes + r.rx_bytes;
     if wide {
         let host = if ports {
-            format!("{:<20}      {:>5}", r.a.text(), r.aport)
+            format!("{address:<width$}      {:>5}", r.aport)
         } else {
-            format!("{:<20}", r.a.text())
+            format!("{address:<width$}")
         };
         let _ = writeln!(
             s,
@@ -572,8 +583,8 @@ fn endpoint_line(s: &mut String, r: &Row, ports: bool, wide: bool) {
     } else if ports {
         let _ = writeln!(
             s,
-            "{:<20}      {:>5}     {:>6}     {:>9}     {:>6}       {:>9}      {:>6}       {:>9}   ",
-            r.a.text(),
+            "{:<width$}      {:>5}     {:>6}     {:>9}     {:>6}       {:>9}      {:>6}       {:>9}   ",
+            address,
             r.aport,
             total_frames,
             total_bytes,
@@ -585,20 +596,21 @@ fn endpoint_line(s: &mut String, r: &Row, ports: bool, wide: bool) {
     } else {
         let _ = writeln!(
             s,
-            "{:<20}      {:>6}     {:>9}     {:>6}       {:>9}      {:>6}       {:>9}   ",
-            r.a.text(),
-            total_frames,
-            total_bytes,
-            r.tx_frames,
-            r.tx_bytes,
-            r.rx_frames,
-            r.rx_bytes
+            "{:<width$}      {:>6}     {:>9}     {:>6}       {:>9}      {:>6}       {:>9}   ",
+            address, total_frames, total_bytes, r.tx_frames, r.tx_bytes, r.rx_frames, r.rx_bytes
         );
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn name_padding_counts_bytes() {
+        assert_eq!(super::label_width("café.test", 20), 19);
+        assert_eq!(super::label_width("host.test", 20), 20);
+        assert_eq!(super::label_width("東京", 2), 0);
+    }
+
     use super::*;
 
     #[test]

@@ -41,6 +41,9 @@ impl Hosts {
     }
 
     pub(crate) fn lookup(&self, text: &str) -> Option<&str> {
+        if self.names.is_empty() {
+            return None;
+        }
         self.names
             .get(&text.parse::<IpAddr>().ok()?)
             .map(String::as_str)
