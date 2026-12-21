@@ -1101,15 +1101,21 @@ fn check_destination(o: &Options, fmt: Option<&str>) -> Result<(), CliError> {
 
 // Restrict fragment mode to an explicit subset. The regular display
 // filter compiler still validates syntax and field names before execution.
-fn header_filter(expr: &str) -> bool {
-    expr.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '.'))
+// Some(true) needs the UDP header, Some(false) needs only IP or frame
+// fields. None excludes a filter that may require application data.
+fn header_filter(expr: &str) -> Option<bool> {
+    let mut udp = false;
+    for word in expr
+        .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '.'))
         .filter(|word| word.starts_with(|c: char| c.is_ascii_alphabetic()))
-        .all(|word| {
-            matches!(
-                word.split('.').next(),
-                Some("ip" | "udp" | "frame" | "and" | "or" | "not" | "in" | "xor")
-            )
-        })
+    {
+        match word.split('.').next()? {
+            "udp" => udp = true,
+            "ip" | "frame" | "and" | "or" | "not" | "in" | "xor" => {}
+            _ => return None,
+        }
+    }
+    Some(udp)
 }
 
 impl Options {
@@ -1130,13 +1136,13 @@ impl Options {
             if !matches!(t.proto, Proto::Udp | Proto::Ip) {
                 return false;
             }
-            // The fragment tracker has no application payload. Only use
-            // header filters for UDP tables, leaving mixed modes unchanged.
-            if t.filter
-                .as_deref()
-                .is_some_and(|expr| t.proto != Proto::Udp || !header_filter(expr))
-            {
-                return false;
+            // IPv4 taps stay on their original frames, but filters on
+            // either table may need the UDP header on completion.
+            if let Some(expr) = &t.filter {
+                let Some(needs_udp) = header_filter(expr) else {
+                    return false;
+                };
+                udp |= needs_udp;
             }
             udp |= t.proto == Proto::Udp;
         }
@@ -1434,8 +1440,16 @@ mod tests {
 
 #[test]
 fn udp_header_filter_scope() {
-    assert!(header_filter("udp.port == 6000 && frame.number == 4"));
-    assert!(header_filter("ip.src == 10.0.0.1 and udp.length > 10"));
-    assert!(!header_filter("udp && dns"));
-    assert!(!header_filter("dns.qry.name == \"example.org\""));
+    assert_eq!(
+        header_filter("udp.port == 6000 && frame.number == 4"),
+        Some(true)
+    );
+    assert_eq!(
+        header_filter("ip.src == 10.0.0.1 and udp.length > 10"),
+        Some(true)
+    );
+    assert_eq!(header_filter("not udp"), Some(true));
+    assert_eq!(header_filter("ip.proto == 17"), Some(false));
+    assert_eq!(header_filter("udp && dns"), None);
+    assert_eq!(header_filter(r#"dns.qry.name == "example.org""#), None);
 }

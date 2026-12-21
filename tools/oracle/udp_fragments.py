@@ -85,6 +85,11 @@ def check():
                 "endpoints,udp,frame.number == 1",
                 "conv,udp,udp && ip",
                 "conv,udp,udp.dstport == 5000",
+                "conv,ip,udp.srcport == 5000",
+                "endpoints,ip,udp.port == 6000 && frame.number == 4",
+                "conv,ip,not udp",
+                "endpoints,ip,frame.number == 1",
+                "conv,ip,ip.proto == 17",
             ):
                 args.extend(["-z", table])
             expected = subprocess.check_output(["tshark", *args], input=data)
@@ -92,6 +97,14 @@ def check():
             if actual != expected:
                 raise SystemExit(f"IPv4 UDP statistics differ for {name}, defragment={pref}")
             total += 1
+        # No UDP table in this request. The IP tap filter alone needs
+        # the reconstructed header.
+        args = ["-nqr-", "-z", "conv,ip,udp", "-z", "endpoints,ip,not udp.port"]
+        expected = subprocess.check_output(["tshark", *args], input=data)
+        actual = subprocess.check_output([CLI, *args], input=data, env=env)
+        if actual != expected:
+            raise SystemExit(f"IP tables with a UDP filter differ for {name}")
+        total += 1
     print(f"IPv4 UDP statistics: {total} exact comparisons on {env['OXISHARK_COMPAT']}")
 
 

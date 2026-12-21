@@ -655,6 +655,11 @@ Open: a complete CIPSO option (kind 134) with malformed content gives no tap on 
   supplies UDP headers without reconstructing application data.
   With the original file, `-z 'endpoints,udp,udp.port == 6000 && frame.number == 4'`
   counts both endpoints with defragmentation on and none with it off.
+  For the same input, combine `-z 'conv,ip,udp.port == 6000'` with
+  `-z 'conv,ip,not udp'`. The first table counts 42 bytes and the
+  second counts 3102 bytes across the other three frames. With
+  `-o ip.defragment:FALSE` the totals are 1034 and 2110 respectively.
+  Adding a UDP table does not change the IPv4 totals.
   `udp.length == 3008 && udp.checksum == 0x4f16` matches the completing
   frame as well. The oracle exercises these filters in all three modes.
 - The tables keep one row per conversation, as tshark does; memory grows with the number of conversations (about 100
