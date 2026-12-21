@@ -63,6 +63,7 @@ pub struct Hierarchy {
     /// `nodes[0]` is the root, which has no name and is never printed.
     nodes: Vec<Node>,
     filter: Option<String>,
+    first_fragments: bool,
 }
 
 /// The deepest indentation, in levels: tshark stops indenting there and shows `...` instead.
@@ -80,7 +81,15 @@ impl Hierarchy {
                 children: Vec::new(),
             }],
             filter,
+            first_fragments: false,
         }
+    }
+
+    /// Show first-fragment extension dissection (`ip.defragment:FALSE`).
+    #[must_use]
+    pub fn first_fragments(mut self, enabled: bool) -> Self {
+        self.first_fragments = enabled;
+        self
     }
 
     /// The tap filter text, if any.
@@ -92,6 +101,16 @@ impl Hierarchy {
     /// Add one matching frame as seen by the protocol hierarchy tap.
     pub fn add_frame(&mut self, fields: &crate::Fields, bytes: u32, compat: Compat) {
         if fields.io_tap_skipped() {
+            return;
+        }
+        // A whole first fragment waiting for the rest is opaque by default.
+        if let Some(prefix) = fields
+            .5
+            .pending_extension
+            .filter(|_| !self.first_fragments)
+            .and_then(|at| fields.chain().get(..at))
+        {
+            self.count(prefix.iter().copied().chain(["data"]), u64::from(bytes));
             return;
         }
         // 4.6 has no tcp.segments pseudo-protocol.

@@ -465,6 +465,22 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
 - **Differences, each with an issue**: port 443 (TLS) is not owned in our table: DNS on 53/5353 against 443 is
   read as DNS where tshark gives it to TLS (#90).
 
+## IPv6 extension protocols directly inside IPv4 (#270)
+
+`tools/oracle/ipv4_extensions.py` checks each capture and wire length
+through an eight-byte header and a UDP or opaque payload. On 4.0.17,
+4.2.2, 4.2.6, 4.4.19 and 4.6.10, IPv4 protocol numbers 0, 43, 44 and
+60 add `ipv6.hopopts`, `ipv6.routing`, `ipv6.fraghdr` and `ipv6.dstopts`
+after 2, 0, 8 and 2 captured bytes respectively, for nonempty reported
+payloads. A missing byte can give `_ws.short` before entering the node.
+
+Compare `-nr corpus/generated/rawip_101_seed1.pcap -q -z io,phs,frame.number==297`
+with and without `-o ip.defragment:FALSE`. With the preference off the
+first fragment ends in `ipv6.hopopts:_ws.unreassembled`. By default
+its payload appears as `data`. Frame 399 is unfragmented and gives
+`ipv6.hopopts:_ws.malformed` both ways. These observations cover a
+single extension and do not imply IPv4 fragment reassembly.
+
 ## All IPv4 addresses (`-z ip_hosts,tree`, #57)
 
 On 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
