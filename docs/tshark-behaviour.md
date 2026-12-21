@@ -2646,3 +2646,17 @@ filter, it prints as 1. Replacing the read filter with
 candidate as one plus the number retained so far. Standard input
 fails with status 2 on 4.0.17 and 3 on the newer versions.
 See `tools/oracle/read_filter.py` for classic and pcapng examples.
+
+### Time references with read filters (#53)
+
+For the nine packets spaced one second apart in
+`tools/oracle/read_filter.py`, run `-2 -R ipv6 -Tfields -eframe.number
+-eframe.time_relative -eframe.time_delta -eframe.time_delta_displayed`.
+On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 the retained packets
+have relative times 2, 5 and 8. Both deltas on the second retained
+packet are 5, consistent with references to packet one using the
+capture origin. The next deltas are 3. With `-Y 'frame.number > 1'`
+the second retained packet has no previous displayed packet, so
+its displayed delta is empty in 4.6.10 and zero on the other releases.
+With `-R 'ipv6 || frame.time_delta > 3'`, relative times are 2, 4,
+5 and 8. Rejected candidates do not move the delta reference.

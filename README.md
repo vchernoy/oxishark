@@ -153,9 +153,13 @@ the second of them. `-c` limits the number retained before display filtering.
 Use an unchanged regular file. OxiShark scans it twice and keeps one bit
 per input packet (up to 134,217,728 packets, 16 MiB).
 
-This supports stateless selected fields and filters. Flow-dependent fields
-(including `dns.*`), relative and delta times, captured names, Decode As,
-statistics and capture writes are outside this subset.
+Use `frame.time_relative`, `frame.time_delta` and
+`frame.time_delta_displayed` as columns or in either filter. Relative
+time stays anchored at the capture origin even when `-R` drops the
+first packet. A read-filter rejection does not advance the previous
+packet used for deltas. Flow-dependent fields (including `dns.*`),
+captured names, Decode As, statistics and capture writes are outside
+this subset.
 
 ### Relative timestamps
 

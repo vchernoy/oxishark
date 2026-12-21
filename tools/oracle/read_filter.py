@@ -1,5 +1,6 @@
 """Exercise read filtering on seekable inputs and check error statuses."""
 
+import struct
 import subprocess
 import tempfile
 from pathlib import Path
@@ -13,7 +14,16 @@ def check():
     sample = ROOT / "docs/samples/dns_basic.pcap"
     data = sample.read_bytes()
     fields = ["-Tfields", "-eframe.number", "-eframe.len", "-eudp.dstport", "-eip.src"]
+    fields.extend(["-eframe.time_relative", "-eframe.time_delta", "-eframe.time_delta_displayed"])
     cases = [
+        ["-Ripv6"],
+        ["-R", "frame.time_relative >= 1"],
+        ["-R", "ipv6 || frame.time_delta > 3"],
+        ["-R", "frame.number == 1 || frame.time_delta_displayed > 2"],
+        ["-R", "frame.time_relative >= 1 && frame.time_delta >= 0"],
+        ["-Ripv6", "-Y", "frame.time_delta > 0"],
+        ["-Ripv6", "-Y", "frame.time_relative > 3"],
+        ["-Rudp", "-Y", "frame.number == 1 || frame.time_delta_displayed >= 2"],
         [],
         ["-Ripv6", "-c1"],
         ["-R", "udp.dstport == 53", "-c2"],
@@ -32,7 +42,14 @@ def check():
         ng.write_bytes(sample.with_suffix(".pcapng").read_bytes())
         long = Path(tmp) / "long.pcap"
         long.write_bytes(data + data[24:] * 49)
-        for path in (classic, ng, long):
+        spaced = Path(tmp) / "spaced.pcap"
+        frames = bytearray(data + data[24:] * 2)
+        offset = 24
+        for second in range(9):
+            struct.pack_into("<I", frames, offset, second + 100)
+            offset += 16 + struct.unpack_from("<I", frames, offset + 8)[0]
+        spaced.write_bytes(frames)
+        for path in (classic, ng, long, spaced):
             for flags in cases:
                 args = ["-2", "-nr", str(path), *flags, *fields]
                 expected = subprocess.check_output(["tshark", *args], env=env)
@@ -57,7 +74,7 @@ def check():
         )
         if result.returncode != 2 or result.stdout:
             raise SystemExit(f"stateful selection accepted: {result}")
-    print(f"Read filters: {3 * len(cases)} selections on {env['OXISHARK_COMPAT']}")
+    print(f"Read filters: {4 * len(cases)} selections on {env['OXISHARK_COMPAT']}")
 
 
 if __name__ == "__main__":

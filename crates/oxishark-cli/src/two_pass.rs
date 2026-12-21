@@ -44,16 +44,12 @@ fn validate(o: &Options, read: Option<&Filter>, display: Option<&Filter>) -> Res
             .iter()
             .filter_map(|f| crate::args::field_spec(f, crate::compat()))
             .any(|s| {
-                crate::time_fields::NAMES.contains(&s.name)
-                    || matches!(s.name, "frame" | "ssdp" | "tcp" | "http")
+                matches!(s.name, "frame" | "ssdp" | "tcp" | "http")
                     || oxishark_core::depends_on_flows(s.name)
             })
-        || read
-            .into_iter()
-            .chain(display)
-            .any(|f| f.needs().flows || crate::time_fields::needed(f))
+        || read.into_iter().chain(display).any(|f| f.needs().flows)
     {
-        eprintln!("oxishark: -2 currently requires stateless -T fields output and filters");
+        eprintln!("oxishark: -2 currently requires -T fields without flow tracking");
         return Err(ExitCode::from(2));
     }
     Ok(())
@@ -86,6 +82,11 @@ pub(super) fn scan(
     let mut keep = Selection::default();
     let mut fields = oxishark_core::Fields::default();
     let plan = oxishark_core::dissect::FieldPlan::default();
+    let mut times = crate::time_fields::Times::selected(
+        &[],
+        crate::compat(),
+        read.as_ref().is_some_and(crate::time_fields::needed),
+    );
     let mut accepted = 0;
     while accepted < o.count.map_or(u64::MAX, u64::from) {
         let Some((mut fr, info)) = reader.next_record().map_err(failure)? else {
@@ -97,8 +98,19 @@ pub(super) fn scan(
             plan.extract_record(&fr, crate::compat(), &mut fields, false, None, Some(&info));
             info.add_fields(&mut fields);
             info.add_packet_fields(&mut fields);
+            if let Some(clock) = &mut times {
+                clock.observe(&fr, info.precision.is_some(), true);
+                clock.add_fields(&mut fields);
+            }
         }
         let pass = filter::passes(&fr, read.as_ref(), &fields, o);
+        if let Some(clock) = &mut times {
+            if pass {
+                clock.accept();
+            } else {
+                clock.reject_candidate();
+            }
+        }
         keep.push(physical, pass)?;
         accepted += u64::from(pass);
     }
