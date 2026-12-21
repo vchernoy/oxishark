@@ -21,7 +21,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y tshark
       # The pinned file (1.4 GB gzip) is cached; tools/bench/mawi.py verifies its SHA-256.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: bench-data/mawi
           key: mawi-201604011400

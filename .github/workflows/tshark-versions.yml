@@ -19,7 +19,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y tshark
       - run: pip install -r tools/requirements.txt
       # Downloaded .deb files are checked against the repository index; nothing is installed.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: target/tshark-versions
           key: tshark-versions-${{ hashFiles('tools/oracle/fetch_tshark.py') }}

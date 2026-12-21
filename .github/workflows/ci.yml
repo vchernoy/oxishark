@@ -128,7 +128,7 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         if: needs.changes.outputs.code == 'true'
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         if: needs.changes.outputs.code == 'true'
         id: bindgen
         with:

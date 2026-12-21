@@ -35,7 +35,7 @@ jobs:
           mkdir -p fuzz/corpus/${{ matrix.target }}
           find corpus -type f \( -name '*.pcap' -o -name '*.pcapng' \) -exec cp {} fuzz/corpus/${{ matrix.target }}/ \;
       - name: Restore evolved corpus
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: fuzz/corpus/${{ matrix.target }}
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
