@@ -68,7 +68,7 @@ impl Aggregate {
             "frame.cap_len" => self.add(cell, fr.data.len() as u64),
             _ => {
                 // The filter selects a frame. Every occurrence on that frame contributes.
-                for text in fields.get_all(name) {
+                for text in crate::table::output_values(fields, name) {
                     if matches!(self, Self::Count) {
                         self.add(cell, 1);
                     } else if let Ok(number) = text.parse() {

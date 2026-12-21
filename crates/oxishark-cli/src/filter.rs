@@ -64,7 +64,7 @@ pub(crate) fn compile_stat(spec: &oxishark_core::stats::Spec) -> Result<Option<F
     }
 }
 
-/// Like [`compile_stat`] for the text of one `io,stat` column; an empty text accepts every frame.
+/// Like [`compile_stat`] for a tree or one `io,stat` column; an empty text accepts every frame.
 pub(crate) fn compile_stat_text(src: &str) -> Result<Option<Filter>, ExitCode> {
     if src.is_empty() {
         return Ok(None);
@@ -72,7 +72,9 @@ pub(crate) fn compile_stat_text(src: &str) -> Result<Option<Filter>, ExitCode> {
     match Filter::parse(src) {
         Ok(f) => Ok(Some(f)),
         Err(e) => {
-            eprintln!("oxishark: Couldn't register io,stat tap: Filter \"{src}\" is invalid - {e}");
+            eprintln!(
+                "oxishark: Couldn't register statistics tap: Filter \"{src}\" is invalid - {e}"
+            );
             Err(ExitCode::from(1))
         }
     }

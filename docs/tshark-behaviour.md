@@ -405,6 +405,16 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
 - **Differences, each with an issue**: port 443 (TLS) is not owned in our table: DNS on 53/5353 against 443 is
   read as DNS where tshark gives it to TLS (#90).
 
+## All IPv4 addresses (`-z ip_hosts,tree`, #57)
+
+On 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
+`-n -q -o ip.defragment:FALSE -z ip_hosts,tree -r web/examples/varied.pcap`
+shows 531 events and 1062 occurrences of 127.0.0.1. On generated/random_seed1.pcap
+the equal counts start with 99.99.108.213 followed by 99.34.31.130. Ties use
+descending address text, not numeric order. In the 4.2 table the longest
+indented address can widen the first column beyond the All Addresses label.
+The 4.0.17 package lacks this tree.
+
 ## IPv4 transport types (`-z ptype,tree`, #57)
 
 With `-n -q -o ip.defragment:FALSE -z ptype,tree -r web/examples/varied.pcap`,
@@ -420,8 +430,13 @@ while the burst times use the capture origin, like packet lengths.
 With `-n -q -o ip.defragment:FALSE` on TShark 4.6.10, the packet length
 table uses the reported length even if just 10 bytes were captured. A
 record of length 60 goes in 40-79. The ten ranges start at 0, 20, 40, 80,
-160, 320, 640, 1280, 2560 and 5120. Rates divide by the last tapped
-timestamp relative to the first input frame, in milliseconds. A duration
+160, 320, 640, 1280, 2560 and 5120. Rates divide by the time between
+the first and last matching taps, in milliseconds. With
+`-r web/examples/varied.pcap -z 'plen,tree,frame.number >= 530'`, frames
+530 and 531 are 22 microseconds apart. The rate is 90.9091 while the burst
+starts at 21.930 seconds relative to the first input frame. The same
+filter and time origins work for `ip_hosts,tree`. Filtered `ptype,tree`
+is outside this subset (#251). A duration
 of zero leaves that column blank. Single precision reproduces the
 average rounding on `rawip_229_seed1.pcap` and `rawip_dlt12_seed2.pcap`
 (51.10 and 59.97).
@@ -530,7 +545,11 @@ Open: a complete CIPSO option (kind 134) with malformed content gives no tap on 
   holes. Truncating the first fragment by one byte leaves the UDP hit
   on that first frame. See `tools/oracle/udp_fragments.py`. The general
   statistics suite continues to check FALSE because the coverage tracker
-  only supplies unfiltered UDP statistics, not reconstructed payloads.
+  supplies UDP headers without reconstructing application data.
+  With the original file, `-z 'endpoints,udp,udp.port == 6000 && frame.number == 4'`
+  counts both endpoints with defragmentation on and none with it off.
+  `udp.length == 3008 && udp.checksum == 0x4f16` matches the completing
+  frame as well. The oracle exercises these filters in all three modes.
 - The tables keep one row per conversation, as tshark does; memory grows with the number of conversations (about 100
   bytes each), not with the capture.
 
@@ -762,6 +781,12 @@ backslash followed by t. The oracle tests this and reports generated response UR
 
 ## Raw frame JSON (#77)
 
+Adding a single 0x8100 or 0x9100 tag to the first ARP request or DNS
+query in the synthetic corpus produces `vlan_raw` at byte 14 with length
+4 in `-T jsonraw -j frame`. A 0x88a8 tag produces `ieee8021ad_raw` there.
+With 0x88a8 followed by 0x8100 the VLAN layer starts at 18 and ARP or
+IPv4 at 22. See `tools/oracle/raw_json.py` for the packet construction.
+
 With `-T jsonraw -j frame`, protocol bytes and offsets remain visible
 even for layers represented by a filtered placeholder. On 4.0.17,
 4.2.2, 4.2.6 and 4.4.19 the raw array has five elements. The 4.6.10
@@ -901,6 +926,31 @@ byte of each row. On 4.6.10 the selection covers 8 of 678 tables and
 These are reference registrations. They do not imply complete dissection
 or configurable dispatch in OxiShark.
 
+### Numeric host fields (#52)
+
+On `corpus/synthetic/dns_basic.pcap`, running
+`-n -T fields -e ip.src_host -e ip.host -e eth.addr_resolved` yields
+`10.0.0.5`, `10.0.0.5,10.0.0.1` and
+`aa:bb:cc:00:00:02,aa:bb:cc:00:00:01` on the first packet.
+On `rawip_229.pcap`, `-n -T fields -e ipv6.host` yields
+`2001:db8::1,2001:db8::2`. The CLI comparison checks both individual
+and paired numeric host fields without enabling external resolution.
+
+### Endpoint aliases (#123)
+
+Running `-n -r corpus/synthetic/dns_basic.pcap -T fields -e eth.addr -e ip.addr -e udp.port`
+shows destination then source for Ethernet and source then destination for
+IPv4 and UDP. The first packet has `10.0.0.5,10.0.0.1` and `53124,53`.
+The flags comparison includes IPv6 and TCP pairs and captures with
+more than one header of the same protocol.
+
+### Individual IP and TCP flags (#123)
+
+With `-nr corpus/synthetic/tcp_http.pcap -c1 -Tfields -etcp.flags.syn -etcp.flags.fin`
+4.0.17 prints 1 and 0. On 4.2.2, 4.2.6, 4.4.19 and 4.6.10 the same
+fields are True and False. Selected-field JSON and EK retain the spelling as
+strings. The flags comparison covers all three IPv4 flags and eight TCP flags.
+
 ### UDP Decode As (#48)
 
 With `-d udp.port==60000,dns`, TShark selects ordinary DNS for both directions
@@ -915,7 +965,9 @@ On the same 24 port pairs, `udp.port==60000-61000,dns` matches 14
 frames with `-Y dns`, as does `udp.port==60000:1001,dns`. The shorter
 `60000:1000` selector leaves out port 61000 and gives 10 frames.
 Repeated `-d` bindings to DNS at 60000 and 67 give 17. The oracle
-also covers a range overlapping a single selector.
+also covers a range overlapping a single selector. With `-T json` and
+`-T ek` the same filters retain the same packets. The oracle compares
+the complete selected-field output, including DNS IDs and query names.
 
 ### Field types (#54)
 

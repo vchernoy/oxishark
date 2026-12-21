@@ -10,6 +10,7 @@ const BOUNDS: [u32; 10] = [0, 20, 40, 80, 160, 320, 640, 1280, 2560, 5120];
 #[derive(Default)]
 pub struct Lengths {
     base: Option<i128>,
+    first: Option<i128>,
     elapsed: i128,
     all: Row,
     rows: [Row; BOUNDS.len()],
@@ -117,7 +118,7 @@ impl Lengths {
         let ns = i128::from(frame.ts_sec) * 1_000_000_000 + i128::from(frame.ts_nsec);
         let elapsed = ns - *self.base.get_or_insert(ns);
         if tapped {
-            self.elapsed = elapsed;
+            self.elapsed = elapsed - *self.first.get_or_insert(elapsed);
             self.all.add(frame.orig_len, elapsed);
             let i = BOUNDS.partition_point(|&n| n <= frame.orig_len);
             if let Some(row) = self.rows.get_mut(i.saturating_sub(1)) {
@@ -148,7 +149,7 @@ impl Lengths {
     }
 }
 
-/// IPv4 protocol type statistics for `-z ptype,tree`.
+/// IPv4 statistics for `-z ptype,tree` (default) and `-z ip_hosts,tree`.
 #[derive(Default)]
 pub struct Types {
     first: Option<i128>,
@@ -156,14 +157,40 @@ pub struct Types {
     elapsed: i128,
     all: Row,
     rows: Vec<(&'static str, Row)>,
+    hosts: Option<BTreeMap<crate::flow::Addr, Row>>,
 }
 
 impl Types {
+    /// Count both endpoints instead of classifying the packet by transport.
+    #[must_use]
+    pub fn hosts() -> Self {
+        Self {
+            hosts: Some(BTreeMap::new()),
+            ..Self::default()
+        }
+    }
+
     /// Use every frame for the time origin and count each outer IPv4 tap.
     pub fn add(&mut self, frame: &Frame<'_>, fields: &crate::Fields) {
+        self.add_filtered(frame, fields, true);
+    }
+
+    /// Preserve the capture time origin even for frames rejected by the filter.
+    pub fn add_filtered(&mut self, frame: &Frame<'_>, fields: &crate::Fields, matched: bool) {
         let ns = i128::from(frame.ts_sec) * 1_000_000_000 + i128::from(frame.ts_nsec);
         let elapsed = ns - *self.base.get_or_insert(ns);
-        for _ in fields.5.ip.iter().filter(|ip| ip.src.is_v4() && !ip.error) {
+        if !matched {
+            return;
+        }
+        for ip in fields.5.ip.iter().filter(|ip| ip.src.is_v4() && !ip.error) {
+            self.elapsed = elapsed - *self.first.get_or_insert(elapsed);
+            self.all.add(0, elapsed);
+            if let Some(hosts) = &mut self.hosts {
+                for addr in [ip.src, ip.dst] {
+                    hosts.entry(addr).or_default().add(0, elapsed);
+                }
+                continue;
+            }
             let legacy = fields.compat() == crate::Compat::V42;
             let name = if fields.5.udp.iter().any(|udp| legacy || !udp.error) {
                 " UDP"
@@ -174,8 +201,7 @@ impl Types {
             } else {
                 " NONE"
             };
-            self.elapsed = elapsed - *self.first.get_or_insert(elapsed);
-            self.all.add(0, elapsed);
+
             if let Some((_, row)) = self.rows.iter_mut().find(|(k, _)| *k == name) {
                 row.add(0, elapsed);
             } else {
@@ -186,18 +212,39 @@ impl Types {
         }
     }
 
-    /// Render only the transport types encountered in the capture.
+    /// Render only the types or addresses encountered in the capture.
     #[must_use]
     pub fn render(&self, compat: crate::Compat) -> String {
-        let (title, name, width) = if matches!(compat, crate::Compat::V42) {
-            ("IPv4 Statistics/IP Protocol Types", "IP Protocol Types", 19)
+        let (label, mut rows): (_, Vec<(_, _)>) = if let Some(hosts) = &self.hosts {
+            (
+                "All Addresses",
+                hosts
+                    .iter()
+                    .map(|(addr, row)| (format!(" {}", addr.text()), row))
+                    .collect(),
+            )
         } else {
             (
-                "IPv4 Statistics / IP Protocol Types",
-                "IPv4 Statistics/IP Protocol Types",
-                35,
+                "IP Protocol Types",
+                self.rows
+                    .iter()
+                    .map(|(key, row)| ((*key).to_owned(), row))
+                    .collect(),
             )
         };
+        let (title, name) = if compat == crate::Compat::V42 {
+            (format!("IPv4 Statistics/{label}"), label.to_owned())
+        } else {
+            (
+                format!("IPv4 Statistics / {label}"),
+                format!("IPv4 Statistics/{label}"),
+            )
+        };
+        let width = rows
+            .iter()
+            .map(|(k, _)| k.len())
+            .fold(name.len(), usize::max)
+            + 2;
         let rule = "-".repeat(width + 111);
         let mut out = format!(
             "\n{}\n{title}:\n{:<width$}Count         Average       Min Val       Max Val       Rate (ms)     Percent       Burst Rate    Burst Start  \n{rule}\n",
@@ -205,11 +252,16 @@ impl Types {
             "Topic / Item"
         );
         self.all
-            .write(&mut out, name, None, self.elapsed, Some(width));
-        let mut rows: Vec<_> = self.rows.iter().collect();
-        rows.sort_by_key(|(name, row)| std::cmp::Reverse((row.count, *name)));
+            .write(&mut out, &name, None, self.elapsed, Some(width));
+        rows.sort_unstable_by(|(a, x), (b, y)| (y.count, b).cmp(&(x.count, a)));
         for (k, row) in rows {
-            row.write(&mut out, k, Some(self.all.count), self.elapsed, Some(width));
+            row.write(
+                &mut out,
+                &k,
+                Some(self.all.count),
+                self.elapsed,
+                Some(width),
+            );
         }
         let _ = writeln!(out, "\n{rule}");
         out
@@ -249,6 +301,30 @@ mod tests {
             assert_eq!(text.lines().nth(1).map(str::len), Some(width));
             assert!(!text.contains(" NONE"));
         }
+    }
+
+    #[test]
+    fn loopback_is_counted_at_both_ends() {
+        let mut table = Types::hosts();
+        let frame = Frame {
+            number: 1,
+            linktype: 1,
+            ts_sec: 0,
+            ts_nsec: 0,
+            orig_len: 60,
+            data: &[],
+        };
+        let mut fields = crate::Fields::default();
+        let addr = crate::flow::Addr::new(&[127, 0, 0, 1]).unwrap_or_default();
+        fields.5.ip.push(crate::dissect::TapIp {
+            src: addr,
+            dst: addr,
+            error: false,
+        });
+        table.add(&frame, &fields);
+        let text = table.render(crate::Compat::V46);
+        assert!(text.contains("200.00%"));
+        assert_eq!(text.matches("127.0.0.1").count(), 1);
     }
 
     #[test]

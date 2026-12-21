@@ -202,10 +202,12 @@ fn field_plan(
     // outside the requested columns. Preserve those boundaries in full.
     let plain = format == Some("fields")
         && !use_flows
-        && selectors
-            .iter()
-            .flatten()
-            .all(|(_, spec)| spec.nth.is_none() && !oxishark_core::depends_on_flows(spec.name));
+        && selectors.iter().flatten().all(|(_, spec)| {
+            spec.nth.is_none()
+                && spec.bits.is_none()
+                && !spec.endpoint
+                && !oxishark_core::depends_on_flows(spec.name)
+        });
     if plain {
         oxishark_core::dissect::FieldPlan::new(
             selectors.iter().flatten().map(|(_, spec)| spec.name),
@@ -265,8 +267,15 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
     o.stats
         .iter()
         .map(|spec| match spec {
+            args::StatArg::Hosts(src) => Ok((
+                Stat::Types(Box::new(oxishark_core::lengths::Types::hosts())),
+                vec![filter::compile_stat_text(src)?],
+            )),
             args::StatArg::Types => Ok((Stat::Types(Box::default()), Vec::new())),
-            args::StatArg::Lengths => Ok((Stat::Lengths(Box::default()), Vec::new())),
+            args::StatArg::Lengths(src) => Ok((
+                Stat::Lengths(Box::default()),
+                vec![filter::compile_stat_text(src)?],
+            )),
             args::StatArg::Table(spec) => Ok((
                 Stat::Table(oxishark_core::stats::Table::new(spec.clone())),
                 vec![filter::compile_stat(spec)?],
@@ -295,12 +304,13 @@ fn feed(
     matched: &mut Vec<bool>,
 ) {
     for (stat, fs) in tables {
+        let passes = || filter::passes(fr, fs.first().and_then(Option::as_ref), dissected, o);
         match stat {
-            Stat::Types(t) => t.add(fr, dissected),
-            Stat::Lengths(t) => t.add(fr, !dissected.io_tap_skipped()),
+            Stat::Types(t) => t.add_filtered(fr, dissected, passes()),
+            Stat::Lengths(t) => t.add(fr, !dissected.io_tap_skipped() && passes()),
             Stat::Table(table) => {
                 table.frame(fr);
-                if filter::passes(fr, fs.first().and_then(Option::as_ref), dissected, o) {
+                if passes() {
                     table.add(fr, dissected);
                 }
             }
