@@ -336,6 +336,8 @@ struct Dir {
     prev_push: bool,
     /// The HTTP message being reassembled in this direction.
     reasm: Option<Box<crate::reasm::Pending>>,
+    /// The sequence range of the last message the reassembly put together from several segments.
+    reasm_done: Option<(u32, u32)>,
     /// Reassembly on: `AllJoyn` took a segment of this direction (port 9955), and keeps it.
     alljoyn: bool,
     /// DNS over TCP in this direction (see [`DnsTcp`]).
@@ -369,6 +371,7 @@ impl Dir {
             since_push: 0,
             prev_push: false,
             reasm: None,
+            reasm_done: None,
             alljoyn: false,
             dns: None,
             hart: None,
@@ -985,7 +988,13 @@ impl Conv {
             };
             let mut heads = self.heads;
             let (fwd, _) = self.pair(dir);
-            let o = crate::reasm::feed(&mut fwd.reasm, &input, seg.compat, &mut heads);
+            let o = crate::reasm::feed(
+                &mut fwd.reasm,
+                &mut fwd.reasm_done,
+                &input,
+                seg.compat,
+                &mut heads,
+            );
             self.heads = heads;
             // A segment that does not look like HTTP by itself, in a conversation the heuristic
             // bound to HTTP: the plain dissection saw no message in it, the reassembly did.

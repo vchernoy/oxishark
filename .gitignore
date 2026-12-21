@@ -18,3 +18,4 @@ web/pkg/
 /tools/wasm/node_modules/
 /web/sw.js
 /web/docs/
+/corpus/overlap/

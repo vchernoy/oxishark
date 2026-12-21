@@ -20,6 +20,7 @@
 import wasm from "./pkg/oxishark_wasm_bg.wasm";
 import { initSync, Session, filter_fields } from "./pkg/oxishark_wasm.js";
 import { FORMAT, evict, forgetCapture, idbDelete, idbGet, idbList, idbPut, listCaptures, manifestName, openDir, openSaveDir, purgeSaves, purgeStale, readManifest, saveName, spoolName, writeManifest } from "./store.js";
+import { inflate, compression } from "./compression.mjs";
 import { createStats } from "./worker-stats.js";
 import { CHIPS } from "./legend.mjs";
 
@@ -144,12 +145,10 @@ function readSpool(at, len, dest = 0) {
 }
 
 /** Parses the file into `next`; in spool mode the captured bytes go to OPFS meanwhile. */
-async function parseInto(next, file, myEpoch) {
+async function parseInto(next, file, myEpoch, codec) {
   let written = 0;
-  for (let off = 0; off < file.size; off += SLICE) {
-    const buf = await file.slice(off, off + SLICE).arrayBuffer();
-    if (epoch !== myEpoch) return false;
-    next.push(new Uint8Array(buf));
+  function push(chunk) {
+    next.push(chunk);
     if (spool) {
       const bytes = next.take_spool();
       spool.handle.write(bytes, { at: written });
@@ -158,7 +157,25 @@ async function parseInto(next, file, myEpoch) {
     if (next.frames() > MAX_FRAMES) {
       throw new Error(`the capture has more than ${MAX_FRAMES.toLocaleString("en-US")} frames; the browser build cannot index that many (use the oxishark CLI)`);
     }
-    self.postMessage({ type: "progress", done: Math.min(off + SLICE, file.size), total: file.size, frames: next.frames() });
+  }
+  if (codec) {
+    let reported = 0;
+    for await (const { bytes, expanded } of inflate(file, codec, spool ? Infinity : MAX_BYTES)) {
+      if (epoch !== myEpoch) return false;
+      push(bytes);
+      if (expanded - reported >= SLICE || !reported) {
+        self.postMessage({ type: "progress", codec, expanded, frames: next.frames() });
+        reported = expanded;
+      }
+    }
+    if (epoch !== myEpoch) return false;
+  } else {
+    for (let off = 0; off < file.size; off += SLICE) {
+      const buf = await file.slice(off, off + SLICE).arrayBuffer();
+      if (epoch !== myEpoch) return false;
+      push(new Uint8Array(buf));
+      self.postMessage({ type: "progress", done: Math.min(off + SLICE, file.size), total: file.size, frames: next.frames() });
+    }
   }
   next.finish();
   if (spool) {
@@ -236,13 +253,15 @@ async function open(file, name, lastModified, keep, memoryOnly, restored = null)
   const myEpoch = epoch;
   const t0 = performance.now();
   let reason = memoryOnly ? "standalone file" : null; // why this is not the OPFS mode
+  const codec = await compression(file);
+  if (epoch !== myEpoch) return;
   let tryOpfs = !memoryOnly;
   let evicted = false;
   for (;;) {
     mode = "memory";
     if (tryOpfs) {
       try {
-        const sp = await openSpool(file.size);
+        const sp = await openSpool(codec ? 0 : file.size);
         if (epoch !== myEpoch) { // closed while the file was being created
           sp.handle.close();
           await forgetCapture(sp.dir, sp.id);
@@ -254,13 +273,13 @@ async function open(file, name, lastModified, keep, memoryOnly, restored = null)
         reason = e.message;
       }
     }
-    if (mode === "memory" && file.size > MAX_BYTES) {
+    if (mode === "memory" && !codec && file.size > MAX_BYTES) {
       throw new Error(`file is ${mib(file.size)}; without browser storage the page handles up to ${mib(MAX_BYTES)}` +
         (reason ? ` (storage: ${reason})` : "") + " (use the oxishark CLI for larger captures)");
     }
     building = counting(mode === "opfs" ? Session.spooled() : Session.streaming());
     try {
-      if (!(await parseInto(building, file, myEpoch))) return; // closed or replaced meanwhile
+      if (!(await parseInto(building, file, myEpoch, codec))) return; // closed or replaced meanwhile
       break;
     } catch (e) {
       if (epoch !== myEpoch) return; // the failure is a consequence of the close
@@ -269,7 +288,8 @@ async function open(file, name, lastModified, keep, memoryOnly, restored = null)
       // The browser refused more data: make room (stored captures nobody has open go) and try
       // once more, else parse again without storage (if the file fits in memory).
       reason = `${e?.name}: ${e?.message}`;
-      if (!evicted) {
+      // Never evict other captures to make room for an unknown expanded size.
+      if (!codec && !evicted) {
         evicted = true;
         const dir = await openDir().catch(() => null);
         if (dir && (await evict(dir, Infinity)) > 0) continue;

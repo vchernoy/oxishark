@@ -16,6 +16,7 @@
 *|ip.proto|17|udp
 *|ip.proto|41|ipv6
 *|ip.proto|47|gre
+*|ip.proto|50|esp
 *|ip.proto|51|ah
 *|ip.proto|58|icmpv6
 *|null.type|2|ip
@@ -28,8 +29,10 @@
 4.6|ppp.protocol|0x0057|ipv6
 *|tcp.port|53|dns
 *|tcp.port|80|http
+*|tcp.port|123|ntp
 *|tcp.port|8080|http
 *|udp.port|53|dns
+*|udp.port|123|ntp
 *|udp.port|4789|vxlan
 4.4,4.6|udp.port|8472|vxlan
 *|wtap_encap|1|eth
