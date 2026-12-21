@@ -24,7 +24,7 @@ use oxishark_core::{CaptureReader, OpenError};
 use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>... [-E header=y|n] [-E separator=<c>]\n\
+const USAGE: &str = "usage: oxishark -r <file|-> [--temp-dir <dir>] -T fields|json|ek -e <field>... [-E header=y|n] [-E separator=<c>]\n\
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|ntp|data]... [-n | -N n -H <hosts>] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        oxishark -G fields|protocols|ftypes|defaultprefs|currentprefs\n\
        oxishark -r <pcap|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|snoop] [-g] -w <new-file|-> [ -P -T fields -e <field> ]\n\
@@ -250,9 +250,10 @@ fn table(path: &str, prefs: oxishark_core::Prefs) -> ExitCode {
     // The header is written even for a capture with no frames.
     let mut result = sink(oxishark_core::table::write_tsv_header(&mut out));
     while matches!(result, Sink::Ok) {
-        match reader.next_frame() {
-            Ok(Some(fr)) => {
-                let fields = flows.dissect(&fr, compat);
+        match reader.next_record() {
+            Ok(Some((fr, info))) => {
+                let mut fields = flows.dissect(&fr, compat);
+                info.interface.add_fields(&mut fields);
                 result = sink(oxishark_core::table::write_tsv_row(&mut out, &fr, &fields));
             }
             Ok(None) => break,
@@ -535,7 +536,7 @@ fn stream(
     };
     let compat = compat();
     let mut flows = oxishark_core::Flows::new(o.prefs, limits());
-    let selectors = output::resolve(o, compat);
+    let (selectors, record_fields) = output::resolve(o, compat);
     let format = o.format.as_deref();
     let mut history = json::History::default();
     let taps = !tables.is_empty();
@@ -583,6 +584,9 @@ fn stream(
                         if format.is_none() || matches!(result, Sink::Closed) {
                             continue;
                         }
+                    }
+                    if record_fields {
+                        info.interface.add_fields(&mut dissected);
                     }
                     row.clear();
                     if let Some(mode) = o.hex {

@@ -65,6 +65,19 @@ def registry(rows, names, directory):
     return fields, parents
 
 
+def compact_fields(names):
+    env = tshark_table.our_env()
+    for prefix in ("", "ntp", "ntp.", "frame.number", "ip.sr", "IP.SRC", "no_such_name"):
+        args = ["-G", f"fields,{prefix}"]
+        ref, got = [
+            subprocess.run([cmd, *args], env=env, capture_output=True, check=False)
+            for cmd in ("tshark", CLI)
+        ]
+        expected = [row for row in ref.stdout.splitlines() if row.partition(b"\t")[0] in names]
+        if ref.returncode != got.returncode or expected != got.stdout.splitlines():
+            raise SystemExit(f"compact glossary differs for {args}: {len(expected)} rows expected")
+
+
 def check():
     names = set(report([CLI, "--list-output-fields"]))
     rows = report(["tshark", "-G", "fields"])
@@ -77,6 +90,7 @@ def check():
         if (r.startswith(b"F\t") and r.split(b"\t")[2] in supported)
         or (r.startswith(b"P\t") and r.split(b"\t")[2] in parents)
     ]
+    compact_fields(supported | parents)
     protocols = [r for r in report(["tshark", "-G", "protocols"]) if r.split(b"\t")[2] in parents]
     heuristics = sorted(
         r for r in report(["tshark", "-G", "heuristic-decodes"]) if r.split(b"\t")[1] in parents
