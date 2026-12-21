@@ -78,6 +78,24 @@ def compact_fields(names):
             raise SystemExit(f"compact glossary differs for {args}: {len(expected)} rows expected")
 
 
+def named_dissectors(protocols):
+    names = {r.split(b"\t")[1] for r in protocols}
+    for args in (["-G", "dissectors"], ["-Gdissectors"]):
+        ref, got = [
+            subprocess.run(
+                [cmd, *args], env=tshark_table.our_env(), capture_output=True, check=False
+            )
+            for cmd in ("tshark", CLI)
+        ]
+        expected = [r for r in ref.stdout.splitlines() if r.partition(b"\t")[2] in names]
+        if ref.returncode != got.returncode or got.stdout.splitlines() != expected:
+            raise SystemExit(f"named dissectors differ for {args}")
+        if ref.returncode and ref.stderr.split(b"tshark: ")[-1] != got.stderr.removeprefix(
+            b"oxishark: "
+        ):
+            raise SystemExit(f"named dissector diagnostic differs for {args}")
+
+
 def check():
     names = set(report([CLI, "--list-output-fields"]))
     rows = report(["tshark", "-G", "fields"])
@@ -92,6 +110,7 @@ def check():
     ]
     compact_fields(supported | parents)
     protocols = [r for r in report(["tshark", "-G", "protocols"]) if r.split(b"\t")[2] in parents]
+    named_dissectors(protocols)
     heuristics = sorted(
         r for r in report(["tshark", "-G", "heuristic-decodes"]) if r.split(b"\t")[1] in parents
     )

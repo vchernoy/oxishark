@@ -175,6 +175,17 @@ pub(crate) fn handle(args: &[String], compat: Compat) -> Option<ExitCode> {
         "fields" => versioned(&mut out, version, include_str!("fields.txt")),
         "values" => versioned(&mut out, version, include_str!("values.txt")),
         "ftypes" => versioned(&mut out, version, include_str!("ftypes.txt")),
+        "dissectors" if args.len() == 1 && version != "4.6" => {
+            eprintln!("oxishark: -G only valid as first option");
+            return Some(ExitCode::from(1));
+        }
+        "dissectors" if version == "4.0" => {
+            eprintln!(
+                r#"oxishark: Invalid "dissectors" option for -G flag, enter -G help for more help."#
+            );
+            return Some(ExitCode::from(1));
+        }
+        "dissectors" => versioned(&mut out, version, include_str!("dissectors.txt")),
         "dissector-tables" => out.write_all(include_bytes!("tables.tsv")),
         "heuristic-decodes" => versioned(&mut out, version, include_str!("heuristics.txt")),
         "decodes" => versioned(&mut out, version, include_str!("decodes.txt")),

@@ -1,0 +1,36 @@
+*|ah|AH
+*|arp|ARP/RARP
+*|ax25_arp|ARP/RARP
+*|dns|DNS
+*|dns.doq|DNS
+*|esp|ESP
+*|eth_maybefcs|Ethernet
+*|eth_withfcs|Ethernet
+*|eth_withoutfcs|Ethernet
+*|frame|Frame
+*|http|HTTP
+*|http-over-sctp|HTTP
+*|http-over-tcp|HTTP
+*|http-over-tls|HTTP
+*|icmp|ICMP
+*|icmp_extension|ICMP
+*|icmpv6|ICMPv6
+*|ip|IPv4
+4.6|ipv4|IPv4
+*|ipv6|IPv6
+*|ntp|NTP
+*|null|Null
+*|null.loop|Null
+*|ppp|PPP
+*|ppp_hdlc|PPP
+*|ppp_lcp_options|PPP
+*|radiotap|802.11 Radiotap
+*|sll_v1|SLL
+*|sll_v2|SLL
+*|tcp|TCP
+*|udp|UDP
+*|wlan|IEEE 802.11
+*|wlan_bsfc|IEEE 802.11
+*|wlan_noqos|IEEE 802.11
+*|wlan_withfcs|IEEE 802.11
+*|wlan_withoutfcs|IEEE 802.11
