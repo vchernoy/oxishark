@@ -122,6 +122,7 @@ enum State {
     Pcapng {
         r: Rd,
         ifaces: Vec<Iface>,
+        packet_options: bool,
     },
     Done,
 }
@@ -184,6 +185,7 @@ impl Decoder {
                 self.state = State::Pcapng {
                     r: Rd { le: true },
                     ifaces: Vec::new(),
+                    packet_options: false,
                 };
                 return Ok(Step::Skip(0));
             }
@@ -316,7 +318,9 @@ impl Decoder {
             return self.bad_block();
         };
         let State::Pcapng {
-            r: state_r, ifaces, ..
+            r: state_r,
+            ifaces,
+            packet_options,
         } = &mut self.state
         else {
             return Step::End;
@@ -342,6 +346,9 @@ impl Decoder {
                         "pcapng timestamp outside the supported range after if_tsoffset".into(),
                     );
                 };
+                // Options follow packet data padded to a 32-bit boundary.
+                let tail = body.get(data.end.next_multiple_of(4)..).unwrap_or_default();
+                *packet_options = !tail.is_empty() && tail != [0; 4];
                 head.ts_sec = seconds;
                 self.count += 1;
                 return Step::Frame {
@@ -351,6 +358,7 @@ impl Decoder {
                 };
             }
             3 => {
+                *packet_options = false;
                 // Simple packet block: no timestamp, interface 0.
                 if let (Some(orig), Some(iface)) = (r.u32(body, 0), ifaces.first()) {
                     let avail = body.len().saturating_sub(4);
@@ -646,6 +654,30 @@ pub struct CaptureReader<R> {
     done: bool,
 }
 
+/// Capture metadata for one borrowed frame.
+#[derive(Clone, Copy, Debug)]
+pub struct RecordInfo {
+    /// Decimal timestamp digits, absent for untimed simple packet blocks.
+    pub precision: Option<u32>,
+    /// Capture container for this record.
+    pub format: RecordFormat,
+}
+
+/// The container determines which metadata accompanies the packet bytes.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub enum RecordFormat {
+    /// Classic libpcap.
+    Pcap,
+    /// A packet block in a pcapng section.
+    Pcapng {
+        /// Packet options beyond an end marker.
+        packet_options: bool,
+    },
+    /// Another capture format.
+    Other,
+}
+
 impl<R: Read> CaptureReader<R> {
     /// Reads the file header. An empty source is accepted (no frames, see [`Self::is_empty`]).
     ///
@@ -753,12 +785,33 @@ impl<R: Read> CaptureReader<R> {
     ///
     /// Only I/O errors of the source.
     pub fn next_frame_with_precision(&mut self) -> io::Result<Option<(Frame<'_>, Option<u32>)>> {
+        Ok(self
+            .next_record()?
+            .map(|(frame, info)| (frame, info.precision)))
+    }
+
+    /// Read one frame and its capture metadata, borrowing the same buffer as [`Self::next_frame`].
+    ///
+    /// # Errors
+    ///
+    /// Only I/O errors of the source.
+    pub fn next_record(&mut self) -> io::Result<Option<(Frame<'_>, RecordInfo)>> {
         while !self.done {
             // `poll` fails only on the header, which `new` has read.
             match self.p.poll() {
                 Ok(Poll::Frame) => {
                     let precision = self.p.last.as_ref().and_then(|(head, _)| head.precision);
-                    return Ok(self.p.frame().map(|frame| (frame, precision)));
+                    let info = RecordInfo {
+                        precision,
+                        format: match self.p.dec.state {
+                            State::Pcap { .. } => RecordFormat::Pcap,
+                            State::Pcapng { packet_options, .. } => {
+                                RecordFormat::Pcapng { packet_options }
+                            }
+                            _ => RecordFormat::Other,
+                        },
+                    };
+                    return Ok(self.p.frame().map(|frame| (frame, info)));
                 }
                 Ok(Poll::NeedInput) => self.fill()?,
                 Ok(Poll::End) | Err(_) => self.done = true,

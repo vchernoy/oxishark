@@ -27,6 +27,12 @@ pub(crate) fn string(out: &mut Vec<u8>, text: &str) {
     out.push(b'"');
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Position {
+    pub printed: bool,
+    pub info: oxishark_core::capture::RecordInfo,
+}
+
 /// Append one matching packet. Only JSON uses inter-packet commas.
 pub(crate) fn packet(
     out: &mut Vec<u8>,
@@ -35,7 +41,7 @@ pub(crate) fn packet(
     opts: &Options,
     compat: Compat,
     selectors: &[Selector<'_>],
-    printed: bool,
+    position: Position,
 ) -> Result<(), std::process::ExitCode> {
     let ek = opts.format.as_deref() == Some("ek");
     let typed = matches!(compat, Compat::V42 | Compat::V44);
@@ -49,7 +55,7 @@ pub(crate) fn packet(
         let millis = u128::from(fr.ts_sec) * 1000 + u128::from(fr.ts_nsec / 1_000_000);
         let _ = write!(out, r#"{{"timestamp":"{millis}","layers":{{"#);
     } else {
-        out.push(if printed { b',' } else { b'[' });
+        out.push(if position.printed { b',' } else { b'[' });
         let _ = write!(out, "\n  {{\n    \"_index\": \"packets-{day}\",\n");
         if typed {
             out.extend(b"    \"_type\": \"doc\",\n");
@@ -57,12 +63,27 @@ pub(crate) fn packet(
         out.extend(b"    \"_score\": null,\n    \"_source\": {\n      \"layers\": {");
     }
     if opts.format.as_deref() == Some("jsonraw") {
+        use oxishark_core::capture::RecordFormat;
+        let supported = matches!(
+            position.info.format,
+            RecordFormat::Pcap
+                | RecordFormat::Pcapng {
+                    packet_options: false
+                }
+        );
+        if !supported || position.info.precision.is_none() || fr.linktype != 1 {
+            eprintln!(
+                "oxishark: unsupported jsonraw capture record at frame {}",
+                fr.number
+            );
+            return Err(std::process::ExitCode::from(2));
+        }
         if crate::raw::layers(
             out,
             fr,
             fields,
             crate::reports::family(compat),
-            printed,
+            position,
             opts.unique_keys,
         )
         .is_none()

@@ -83,7 +83,8 @@ Only original frame bytes are available, including unredacted payloads.
 
 `oxishark -r corpus/synthetic/dns_basic.pcap -T jsonraw -j frame` includes
 the original bytes and protocol offsets. This initial subset requires
-complete Ethernet frames in classic pcap, optionally with one service
+complete Ethernet frames in classic pcap or timestamped pcapng Packet
+Blocks or Enhanced Packet Blocks without packet options. Frames may have one service
 tag (0x88a8) and/or stacked VLAN tags (0x8100 or 0x9100), with no padding, IP
 options, extension headers or fragments. It handles Ethernet/IPv4 ARP,
 UDP DNS, ICMP echo and header-only TCP. Other layouts may fail with

@@ -27,18 +27,35 @@ fn span(out: &mut Vec<u8>, name: &str, bytes: &[u8], start: usize, legacy: bool)
     }
 }
 
-fn metadata(out: &mut Vec<u8>, first: bool, printed: bool, family: &str) {
+fn metadata(out: &mut Vec<u8>, first: bool, position: crate::json::Position, family: &str) {
     let legacy = family != "4.6";
     let extra = if legacy { "" } else { ",\n            0" };
+    let mut comma = false;
     let mut field = |name: &str, kind: u8| {
-        if name != "encap_type" {
+        if comma {
             out.push(b',');
         }
+        comma = true;
         let _ = write!(
             out,
             "\n          \"frame.{name}_raw\": [\n            \"\",\n            0,\n            0,\n            0,\n            {kind}{extra}\n          ]"
         );
+        if name == "interface_id" {
+            out.extend(
+                br#",
+          "frame.interface_id_tree": {
+            "filtered": "frame.interface_id"
+          }"#,
+            );
+        }
     };
+    if matches!(
+        position.info.format,
+        oxishark_core::capture::RecordFormat::Pcapng { .. }
+    ) {
+        field("section_number", 7);
+        field("interface_id", 7);
+    }
     field("encap_type", 13);
     field("time", 24);
     if family == "4.0" {
@@ -52,7 +69,7 @@ fn metadata(out: &mut Vec<u8>, first: bool, printed: bool, family: &str) {
     if legacy || !first {
         field("time_delta", 25);
     }
-    if legacy || printed {
+    if legacy || position.printed {
         field("time_delta_displayed", 25);
     }
     field("time_relative", 25);
@@ -93,7 +110,7 @@ pub(crate) fn layers(
     fr: &Frame<'_>,
     f: &Fields,
     family: &str,
-    printed: bool,
+    position: crate::json::Position,
     unique_keys: bool,
 ) -> Option<()> {
     let data = fr.data;
@@ -102,7 +119,7 @@ pub(crate) fn layers(
     }
     let legacy = family != "4.6";
     span(out, "frame", data, 0, legacy);
-    metadata(out, fr.number == 1, printed, family);
+    metadata(out, fr.number == 1, position, family);
     out.push(b',');
     span(out, "eth", data.get(..14)?, 0, legacy);
     let mut offset = 14;

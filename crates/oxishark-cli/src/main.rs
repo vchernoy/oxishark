@@ -26,7 +26,7 @@ const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>...
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns]... [-n | -N n -H <hosts>] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        oxishark -G fields|protocols|ftypes|defaultprefs|currentprefs\n\
        oxishark -r <pcap|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap] [-g] -w <new-file|-> [ -P -T fields -e <field> ]\n\
-       oxishark -r <ethernet.pcap> -T jsonraw -j frame [-Y <filter>]\n\
+       oxishark -r <ethernet.pcap|ethernet.pcapng> -T jsonraw -j frame [-Y <filter>]\n\
        oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
        oxishark -G dissector-tables|decodes|values\n\
        oxishark --completions bash|zsh|fish\n\
@@ -109,13 +109,14 @@ struct Reader {
 
 impl Reader {
     fn next_frame(&mut self) -> std::io::Result<Option<oxishark_core::Frame<'_>>> {
-        Ok(self.next_frame_with_precision()?.map(|(frame, _)| frame))
+        Ok(self.next_record()?.map(|(frame, _)| frame))
     }
 
-    fn next_frame_with_precision(
+    fn next_record(
         &mut self,
-    ) -> std::io::Result<Option<(oxishark_core::Frame<'_>, Option<u32>)>> {
-        match self.inner.next_frame_with_precision() {
+    ) -> std::io::Result<Option<(oxishark_core::Frame<'_>, oxishark_core::capture::RecordInfo)>>
+    {
+        match self.inner.next_record() {
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
                 self.end = Some(End::CutShort(e.to_string()));
                 Ok(None)
@@ -401,10 +402,8 @@ fn prepare_output(
     o: &Options,
     header: Option<(u32, u32, bool)>,
 ) -> std::io::Result<Option<save::Writer>> {
-    if o.format.as_deref() == Some("jsonraw") && !matches!(header, Some((1, _, _))) {
-        return Err(std::io::Error::other(
-            "jsonraw requires classic Ethernet pcap input",
-        ));
+    if o.format.as_deref() == Some("jsonraw") && header.is_some_and(|(link, _, _)| link != 1) {
+        return Err(std::io::Error::other("jsonraw requires Ethernet input"));
     }
     save::open(o, header)
 }
@@ -544,11 +543,11 @@ fn stream(
     let mut dissected = oxishark_core::Fields::default();
     let mut seen = 0u64;
     while seen < limit && result.read_more(capture.is_some()) {
-        match reader.next_frame_with_precision() {
-            Ok(Some((fr, precision))) => {
+        match reader.next_record() {
+            Ok(Some((fr, info))) => {
                 seen += 1;
                 if o.hex_time {
-                    clock.observe(&fr, precision, o.time_format.unwrap_or_default());
+                    clock.observe(&fr, info.precision, o.time_format.unwrap_or_default());
                 }
                 // Every frame goes through the conversation table, shown or not, unless nothing
                 // asked for can depend on it.
@@ -579,8 +578,9 @@ fn stream(
                         output::push_row(&mut row, &fr, &dissected, o, compat, &selectors);
                     } else {
                         dissected = dissected.into_structured();
+                        let pos = json::Position { printed, info };
                         if let Err(code) =
-                            json::packet(&mut row, &fr, &dissected, o, compat, &selectors, printed)
+                            json::packet(&mut row, &fr, &dissected, o, compat, &selectors, pos)
                         {
                             return code;
                         }
