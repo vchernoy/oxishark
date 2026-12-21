@@ -18,6 +18,7 @@ use oxishark_filter::{ErrorKind, Filter};
 use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
 
+mod legend;
 mod stats_run;
 
 /// Segment size of the frame arena; a larger frame gets a segment of its own.
@@ -110,6 +111,8 @@ struct Store {
     summaries: Vec<Summary>,
     /// IPv6 address pairs the summaries point to.
     v6: Vec<[u8; 32]>,
+    /// Frames passing the page's legend filters, counted as the frames are indexed.
+    counter: legend::Counter,
 }
 
 /// Bookkeeping of the spooled mode.
@@ -315,6 +318,7 @@ impl Session {
             ts_sec: fr.ts_sec,
             ts_nsec: fr.ts_nsec,
         };
+        store.counter.add(fr.number, &fields);
         let summary = Summary::build(&fields, info, &mut store.v6);
         match off {
             Some(off) => store.add_stored(fr, off, note, summary),

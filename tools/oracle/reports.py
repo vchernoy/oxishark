@@ -1,6 +1,7 @@
 """Compare supported -G rows, and save the missing field names for inspection."""
 
 import subprocess
+from collections import defaultdict
 from pathlib import Path
 
 import tshark_table
@@ -38,14 +39,38 @@ def dispatch():
     ]
 
 
+def registry(rows, names, directory):
+    """Count field abbreviations once per registered parent, regardless of prefix."""
+    by_parent = defaultdict(set)
+    fields = set()
+    for row in rows:
+        if row.startswith(b"F\t"):
+            _, _, field, _, parent, *_ = row.split(b"\t", 5)
+            by_parent[parent].add(field)
+            fields.add(field)
+    directory.mkdir(parents=True, exist_ok=True)
+    for filename, gap in [
+        ("missing-fields.txt", fields - names),
+        ("unregistered-fields.txt", names - fields),
+    ]:
+        (directory / filename).write_bytes(b"".join(n + b"\n" for n in sorted(gap)))
+    parents = set()
+    with (directory / "registry.tsv").open("wb") as out:
+        out.write(b"protocol\tsupported\tregistered\tcoverage\n")
+        for parent, group in sorted(by_parent.items()):
+            count = len(group & names)
+            if count:
+                parents.add(parent)
+            out.write(parent + f"\t{count}\t{len(group)}\t{count / len(group):.3%}\n".encode())
+    return fields, parents
+
+
 def check():
     names = set(report([CLI, "--list-output-fields"]))
     rows = report(["tshark", "-G", "fields"])
-    fields = {r.split(b"\t")[2] for r in rows if r.startswith(b"F\t")}
+    directory = ROOT / "target/oracle"
+    fields, parents = registry(rows, names, directory)
     supported = names & fields
-    parents = {
-        r.split(b"\t")[4] for r in rows if r.startswith(b"F\t") and r.split(b"\t")[2] in supported
-    }
     expected = [
         r
         for r in rows
@@ -72,14 +97,12 @@ def check():
                 if a != b:
                     raise SystemExit(f"{name} row {index}: {a!r} != {b!r}")
             raise SystemExit(f"{name}: got {len(got)} rows, expected {len(want)}")
-    missing = ROOT / "target/oracle/missing-fields.txt"
-    missing.parent.mkdir(parents=True, exist_ok=True)
-    missing.write_bytes(b"".join(n + b"\n" for n in sorted(fields - names)))
     print(
         f"tshark {tshark_table.version()}: {len(values)} value rows, "
         f"{len(types)} types, {len(parents)} protocols, "
         f"{len(supported)}/{len(fields)} fields "
-        f"({len(supported) / len(fields):.3%}), missing names in {missing}"
+        f"({len(supported) / len(fields):.3%}), {len(names - fields)} unregistered selectors, "
+        f"see {directory}/registry.tsv, missing-fields.txt and unregistered-fields.txt"
     )
 
 
