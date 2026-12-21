@@ -3,6 +3,9 @@
 // `Session.streaming()` (the page's path: chunks in, rows out) with several chunk sizes, including
 // 1 byte, and on every truncation of the small files. Usage: node tools/wasm/check.mjs [dir-or-file ...]
 // Needs: tools/wasm/build.sh and `cargo build --release` (target/release/oxishark).
+import { gzipSync } from "node:zlib";
+import assert from "node:assert/strict";
+import { inflate, isGzip } from "../../web/compression.mjs";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -133,11 +136,22 @@ function cliTable(path) {
   return r.status === 0 ? { text: r.stdout, warning } : null;
 }
 
+async function gunzip(blob, limit) {
+  assert.ok(await isGzip(blob));
+  const chunks = [];
+  for await (const { bytes } of inflate(blob, limit)) chunks.push(bytes);
+  return Buffer.concat(chunks);
+}
+await assert.rejects(gunzip(new Blob([gzipSync(Buffer.alloc(65536))]), 65535), /memory limit/);
+await assert.rejects(isGzip(new Blob([Buffer.from("28b52ffd", "hex")])), /zstd/);
+
 let bad = 0, n = 0, frames = 0;
 for (const input of inputs) {
   for (const f of files(input)) {
     n += 1;
-    const bytes = readFileSync(f);
+    const original = readFileSync(f);
+    const bytes = await gunzip(new Blob([gzipSync(original)]), original.length);
+    assert.deepEqual(bytes, original, f);
     const res = JSON.parse(parse_capture(bytes));
     const want = cliTable(f);
     if (!want) {

@@ -43,6 +43,7 @@ oracle:
 	python3 tools/oracle/decode_as.py
 	python3 tools/oracle/udp_fragments.py
 	python3 tools/oracle/ah.py
+	python3 tools/oracle/esp.py
 	python3 tools/oracle/reports.py
 	python3 tools/oracle/preferences.py
 	python3 -m unittest discover -s tools/oracle -p 'test_metrics.py'
@@ -95,6 +96,7 @@ oracle:
 	python3 tools/oracle/json_output.py
 	python3 tools/oracle/raw_json.py
 	python3 tools/oracle/long_io.py
+	python3 tools/oracle/io_dot.py
 
 # oxishark against several tshark versions (issue #37; slow, downloads ~40 MB, not in `make ci`).
 # Needs `make corpus` for the generated corpus. Writes docs/tshark-versions.md and target/oracle/versions.json.

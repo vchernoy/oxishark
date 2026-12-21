@@ -13,7 +13,7 @@
 <body>
 <header>
   <h1>oxishark <small id="offline" hidden>Works offline</small></h1>
-  <p>Analyze <code>.pcap</code> and <code>.pcapng</code> files locally with Wireshark display filters.
+  <p>Analyze <code>.pcap</code> and <code>.pcapng</code> files locally, including gzip archives, with Wireshark display filters.
      Extract fields from large captures with the streaming Rust CLI and
      <a href="docs/index.html#comparison-results-against-tshark">compare supported fields with tshark</a>.</p>
   <nav class="bar" aria-label="Get started">
@@ -36,7 +36,7 @@
       <button data-example="bad.pcap" title="Truncated and corrupted frames, retransmits, duplicates: parsing must not crash.">bad: broken frames</button>
     </div>
     <div class="bar">
-      <input id="file" type="file" accept=".pcap,.pcapng,.cap">
+      <input id="file" type="file" accept=".pcap,.pcapng,.cap,.gz,.gzip">
       <label title="Keep a copy of the file in this browser's private storage so you can open it again later without choosing it. Nothing is uploaded; you can forget it at any time."><input id="keep" type="checkbox" checked> keep for next visit</label>
       <span id="status" role="status">Choose a capture file.</span>
     </div>

@@ -7,6 +7,7 @@
 // Usage: node tools/wasm/browser.mjs [file.pcap] [screenshot.png]   one picked file (default: corpus tcp_http)
 //        node tools/wasm/browser.mjs --examples [screenshot-dir]    click each "example" button
 // Needs `playwright` (NODE_PATH is honoured) and target/release/oxishark.
+import { gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -17,6 +18,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { patchWorker } from "./patch-worker.mjs";
 import { serve } from "./serve.mjs";
 import { checkMobile } from "./mobile.mjs";
+import { cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
 import { checkExports, download } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
 import { checkDetails } from "./details.mjs";
@@ -317,6 +319,32 @@ async function sameAsCli(page, tag, file, filters) {
 }
 
 /** Browser storage: spool file and index, cleanup, a second tab, fallbacks. `file` is a few hundred frames or more. */
+function compressed(file) {
+  return { name: "capture.gz", mimeType: "application/gzip", buffer: gzipSync(readFileSync(file)) };
+}
+
+async function checkGzipStorage(page, file, tsv) {
+  const archive = compressed(file);
+  const corrupt = Buffer.from(archive.buffer);
+  corrupt[corrupt.length - 8] ^= 1; // CRC
+  for (const buffer of [archive.buffer.subarray(0, -4), corrupt]) {
+    await page.setInputFiles("#file", []);
+    await page.evaluate(() => { document.getElementById("status").textContent = ""; });
+    await page.setInputFiles("#file", { ...archive, buffer });
+    await page.waitForFunction(() => /error.*gzip/.test(document.getElementById("status").textContent));
+    assert.deepEqual(await opfsFiles(page), []);
+  }
+  await openFile(page, archive);
+  assert.equal((await storageInfo(page)).stored, true);
+  await checkTable(page, { name: "gzip" }, tsv);
+  await page.click("#close");
+  await page.reload();
+  await openStoredFirst(page, archive.name);
+  await checkTable(page, { name: "gzip restored" }, tsv);
+  await page.click("#forget");
+  await until(async () => (await opfsFiles(page)).length === 0);
+}
+
 async function checkStorage(browser, base, file) {
   const filters = ["tcp", "dns.qry.name contains \"example\"", "udp.port in {53, 9}"];
   const tsv = tableTsv(file);
@@ -332,6 +360,7 @@ async function checkStorage(browser, base, file) {
   // 1. Spooling: a spool file and its manifest in OPFS, a compact index, filters over spooled data.
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 700 } });
   const a = await newTab(ctx);
+  await checkGzipStorage(a, file, tsv);
   await openFile(a, file);
   const st = await storageInfo(a);
   const files = await spools(a);
@@ -495,6 +524,12 @@ async function checkStorage(browser, base, file) {
     if ((await totalRows(p)) !== frames) fail(`[storage/${name}] frame count differs from the CLI`);
     if ((await opfsFiles(p)).length !== 0) fail(`[storage/${name}] left a file in OPFS`, await opfsFiles(p));
     await sameAsCli(p, `storage/${name}`, file, filters);
+    await openFile(p, compressed(file));
+    assert.equal((await storageInfo(p)).mode, "memory");
+    await checkTable(p, { name: "gzip fallback" }, tsv);
+    await p.click("#close");
+    await openStoredFirst(p, "capture.gz");
+    await checkTable(p, { name: "gzip IndexedDB" }, tsv);
     console.log(`[storage/${name}] fallback: ${s.text}`);
     await c.close();
   }
@@ -539,6 +574,22 @@ async function checkStorage(browser, base, file) {
   await p.waitForFunction(() => /5 frames parsed/.test(document.getElementById("status").textContent));
   await c.close();
   srv.close();
+}
+
+// Exercise each worker-backed statistics tab while the request monitor is active.
+async function checkPrivateStats(page, file) {
+  const filter = "ip";
+  for (const [tab, what] of [["conversations", "conv"], ["endpoints", "endpoints"]]) {
+    const rows = await pageTable(page, tab, { type: "ip", filter });
+    assert.ok(rows.length > 0, tab);
+    assert.deepEqual(rows.map(words), cliTable(file, what, "ip", filter));
+  }
+  const rows = await pageTable(page, "io", { interval: "1", filter });
+  const expected = cliIo(file, "1", filter);
+  assert.deepEqual(rows.map(words), expected.map(([a, b, n, size]) => [a, "<>", b, n, size]));
+  await page.check('input[name="stats-metric"][value="bytes"]');
+  await page.waitForSelector("#stats-chart svg rect.bar");
+  await page.click("#tab-packets");
 }
 
 // Watch the whole context (including workers) and the local server. A blob:
@@ -610,6 +661,9 @@ async function checkPrivacy(browser, server) {
       if (standalone && (await storageInfo(page)).mode !== "memory") fail("standalone used OPFS");
       await sameAsCli(page, mode, file, ["http.request.method == \"GET\"", "frame.number == 3"]);
       await checkExports(page, cli, file, tableTsv(file), setFilter);
+      await checkPrivateStats(page, file);
+      await openFile(page, { ...compressed(file), name: "no-extension" });
+      await checkTable(page, { name: mode + " gzip" }, tableTsv(file));
       await page.click("#close");
       await page.waitForFunction(() => document.getElementById("filter").disabled);
       await page.click("#first-example");
@@ -628,7 +682,7 @@ async function checkPrivacy(browser, server) {
       assert.deepEqual(await page.evaluate(() => window.copiedLengths.map(n => n > 0)), [true, true, true]);
       assert.deepEqual(await page.evaluate(() => window.blockedDirectives), []);
       if (requests.length) fail(`[${mode}] requests after load`, requests);
-      else console.log(`[${mode}] opened, filtered, exported CSV and JSON, inspected and copied bytes without network requests`);
+      else console.log(`[${mode}] opened, filtered, exported CSV and JSON, checked statistics, inspected and copied bytes without network requests`);
     }
     server.off("request", record);
     await context.close();
