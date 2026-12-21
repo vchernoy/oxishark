@@ -35,7 +35,7 @@ const USAGE: &str = "usage: oxishark -r <file|-> [--temp-dir <dir>] [--disable-p
        oxishark -G help|fields|protocols|ftypes|defaultprefs|currentprefs\n\
        oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|snoop] [-g] -w <new-file|-> [ -P -T fields -e <field> ]\n\
        oxishark -r <capture> -T jsonraw -j frame [-Y <filter>]\n\
-       oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|a|ad|adoy|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
+       oxishark -r <file|-> [-Y <filter>] -x [--color] [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|a|ad|adoy|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
        oxishark -G dissector-tables|dissectors|decodes|heuristic-decodes|values\n\
        oxishark --completions bash|zsh|fish\n\
        oxishark summary <file|->   (JSON capture overview)\n\

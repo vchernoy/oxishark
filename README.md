@@ -159,6 +159,12 @@ The browser handles gzip, Zstandard and standard LZ4 frames locally, including i
 `oxishark -r input.pcap -Y dns -x` prints the captured bytes and ASCII
 of each matching frame. Use `--hexdump delimit` for ASCII between pipes,
 `--hexdump noascii` for hex only, or `-S "---"` to mark frame boundaries.
+The `--color` option takes no argument. Hex dumps, selected fields,
+selected JSON and EK, and statistics remain plain. The 4.0 profile
+also accepts it with selected PDML and frame JSONRAW. Later profiles
+reject those two combinations because they require coloring metadata.
+Packet coloring rules and their field selectors are not implemented.
+
 Use `--hexdump help` to list options for the current profile.
 With the 4.6 profile, `--hexdump time` adds a timestamp and
 `--hexdump notime` turns it off. The last setting wins. For pcapng it

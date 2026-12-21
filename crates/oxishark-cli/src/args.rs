@@ -35,6 +35,8 @@ pub(crate) enum Occurrence {
 pub(crate) struct Options {
     /// Group repeated raw layers with `--no-duplicate-keys`.
     pub(crate) unique_keys: bool,
+    /// Request packet coloring. Raw trees can include extra metadata.
+    pub(crate) color: bool,
     pub(crate) hosts: crate::hosts::Hosts,
     pub(crate) capture_names: bool,
     pub(crate) capture_dns: bool,
@@ -92,6 +94,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             unique_keys: false,
+            color: false,
             hosts: crate::hosts::Hosts::default(),
             capture_names: false,
             capture_dns: false,
@@ -740,6 +743,11 @@ fn long_option<'a>(
             )?);
             Ok(None)
         }
+        "color" => {
+            opts.color = true;
+            Ok(None)
+        }
+        _ if long.starts_with("color=") => Err(bad("option does not take an argument: color")),
         "no-duplicate-keys" => {
             // Selected JSON fields already have unique keys and array values.
             opts.unique_keys = true;
@@ -1002,6 +1010,14 @@ fn check_pdml_layers(layers: &[(char, &str)], compat: Compat) -> Result<(), CliE
 }
 
 fn check_layers(opts: &Options, layers: &[(char, &str)], compat: Compat) -> Result<(), CliError> {
+    if opts.color
+        && !matches!(compat, Compat::V40)
+        && matches!(opts.format.as_deref(), Some("jsonraw" | "pdml"))
+    {
+        return Err(unsupported(
+            "--color with jsonraw or PDML requires packet coloring rules",
+        ));
+    }
     // tshark applies -j/-J only to full trees. An explicit -e list takes precedence.
     if opts.format.as_deref() == Some("jsonraw") {
         if layers != [('j', "frame")] {
