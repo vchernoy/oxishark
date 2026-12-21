@@ -1425,6 +1425,16 @@ matches `dns` and from 5355 to 5353 matches `mdns`. An explicit
 The switch precedence is the same as for mDNS. See
 `multicast_switches` in `tools/oracle/decode_as.py`.
 
+### Protocol lists (#48)
+
+With the same query sent between ports 53, 5353, 5355, 60000 and
+61000, `--disable-protocol=mdns,llmnr` gives the same selections
+as two separate switches on 4.2.2, 4.2.6, 4.4.19 and 4.6.10.
+Adding `--enable-protocol=mdns` restores mDNS alone. On 4.0.17
+the comma-separated option leaves both protocols enabled, while
+two separate switches disable them. See `protocol_lists` in
+`tools/oracle/decode_as.py`.
+
 ### UDP DNS heuristic (#48)
 
 With the first query from dns_loopback.pcap on UDP 60000 to 61000,
