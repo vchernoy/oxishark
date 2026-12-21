@@ -2614,6 +2614,18 @@ bytes are available the span includes all captured AH bytes.
 See `ipsec_cuts` in `tools/oracle/raw_json.py` for 12-byte and
 24-byte AH examples and every capture boundary.
 
+### DHCPv4 fixed header (#528)
+
+In `tools/oracle/dhcp.py` a request with six hardware address bytes
+needs 34 captured payload bytes for `dhcp.type`. A reply or a zero
+address length exposes the opcode, hardware type and length at
+three bytes. Hops and transaction ID then require four and eight.
+Addresses appear at 16, 20, 24 and 28 bytes. The ID prints as
+`0x01223344`. For the request with cookie and options `35 01 01 ff`,
+snapshots of 240 through 243 bytes still match `-Y dhcp` but have
+empty fixed fields. A datagram ending at the same offset exposes
+the fixed fields. The tests cover both UDP port directions.
+
 ### Mandatory LLDP fields (#523)
 
 In `tools/oracle/lldp.py`, the Ethernet payload

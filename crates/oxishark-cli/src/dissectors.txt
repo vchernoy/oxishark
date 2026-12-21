@@ -2,6 +2,7 @@
 *|arp|ARP/RARP
 *|ax25_arp|ARP/RARP
 *|dccp|DCCP
+*|dhcp|DHCP/BOOTP
 *|dns|DNS
 *|dns.doq|DNS
 *|esp|ESP

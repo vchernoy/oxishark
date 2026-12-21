@@ -660,11 +660,12 @@ fn follow_udp(opts: &mut Options, rest: &str) -> Result<(), CliError> {
 }
 
 // DCCP labels use relative sequence numbers. MPLS labels can include special-purpose names.
+// DHCP labels depend on the message type option.
 pub(crate) fn output_protocols() -> impl Iterator<Item = &'static str> {
     oxishark_filter::registry::PROTOCOLS
         .iter()
         .copied()
-        .filter(|p| !matches!(*p, "dccp" | "mpls"))
+        .filter(|p| !matches!(*p, "dccp" | "mpls" | "dhcp"))
 }
 
 pub(crate) fn is_output_protocol(name: &str) -> bool {

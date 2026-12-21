@@ -1,4 +1,26 @@
 4.6|dect_nr.dlc|ipv6|T|T|ipv6_dect_nr|IPv6 over DECT NR+
+4.0|dhcp.vendor_id|dhcp|T
+4.0|dhcp.vendor_id|dhcp|T
+4.0|dhcp.vendor_id|dhcp|T
+4.0|dhcp.vendor_info|dhcp|T
+4.0|dhcp.vendor_info|dhcp|T
+4.0|dhcp.vendor_info|dhcp|T
+4.0|dhcp.vendor_info|dhcp|T
+4.0|dhcp.vendor_info|dhcp|T
+4.0|dhcp.vendor_info|dhcp|T
+4.0|dhcp.vendor_info|dhcp|T
+4.0|dhcp.vendor_info|dhcp|T
+4.2,4.4,4.6|dhcp.vendor_id|dhcp|T|T|apple_bsdp_dhcp|Apple BSDP
+4.2,4.4,4.6|dhcp.vendor_id|dhcp|T|T|packetcable_cm_dhcp|PacketCable CM
+4.2,4.4,4.6|dhcp.vendor_id|dhcp|T|T|packetcable_mta_dhcp|PacketCable MTA
+4.2,4.4,4.6|dhcp.vendor_info|dhcp|T|T|aerohive_info_dhcp|AEROHIVE
+4.2,4.4,4.6|dhcp.vendor_info|dhcp|T|T|alcatel_lucent_dhcp|Alcatel-Lucent
+4.2,4.4,4.6|dhcp.vendor_info|dhcp|T|T|apple_bsdp_info_dhcp|Apple BSDP
+4.2,4.4,4.6|dhcp.vendor_info|dhcp|T|T|aruba_ap_dhcp|ArubaAP
+4.2,4.4,4.6|dhcp.vendor_info|dhcp|T|T|aruba_instant_ap_dhcp|ArubaInstantAP
+4.2,4.4,4.6|dhcp.vendor_info|dhcp|T|T|cablelabs_dhcp|CableLabs
+4.2,4.4,4.6|dhcp.vendor_info|dhcp|T|T|cisco_info_dhcp|Cisco
+4.2,4.4,4.6|dhcp.vendor_info|dhcp|T|T|pxeclient_dhcp|PXEClient
 4.6|gtp.tpdu|eth|T|T|eth_gtp.tpdu|Ethernet over GTP
 4.6|gtp.tpdu|ip|T|T|ip_gtp.tpdu|IP over GTP
 4.0|tcp|http|T

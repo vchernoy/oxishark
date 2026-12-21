@@ -311,6 +311,18 @@ FIXED = [
     "tcp.options.mss_val",
     "tcp.options.wscale.shift",
     "tcp.options.timestamp.tsval > 0",
+    # DHCPv4
+    "dhcp",
+    "not dhcp",
+    "dhcp.type == 1",
+    "dhcp.hw.type == 0x01",
+    "dhcp.hw.len == 6",
+    "dhcp.hops == 1",
+    "dhcp.id == 0x01223344",
+    "dhcp.ip.client == 10.0.0.1",
+    "dhcp.ip.your == 10.0.0.2",
+    "dhcp.ip.server == 10.0.0.3",
+    "dhcp.ip.relay == 10.0.0.4",
     # LLDP
     "lldp",
     "not lldp",

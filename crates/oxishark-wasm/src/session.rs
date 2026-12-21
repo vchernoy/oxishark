@@ -1321,6 +1321,37 @@ mod tests {
     }
 
     #[test]
+    fn dhcp_header_in_indexed_and_full_scans() {
+        let mut data = capture();
+        for size in [3u32, 33, 34, 240, 244] {
+            let mut body = vec![1, 1, 6, 1, 1, 34, 51, 68, 0, 0, 0, 0, 10, 0, 0, 1];
+            body.resize(236, 0);
+            body.extend([99, 130, 83, 99, 53, 1, 1, 255]);
+            data.extend([0; 8]);
+            data.extend((42 + size).to_le_bytes());
+            data.extend(286u32.to_le_bytes());
+            data.extend([0; 12]);
+            data.extend([8, 0, 0x45, 0, 1, 16, 0, 0, 0, 0, 64, 17]);
+            data.extend([0; 10]);
+            data.extend([0, 68, 0, 67, 0, 252, 0, 0]);
+            data.extend(body.iter().take(size as usize));
+        }
+        let mut session = Session::from_bytes(&data).unwrap();
+        for indexed in [true, false] {
+            session.set_summary(indexed);
+            for (expr, hits) in [
+                ("dhcp", vec![4, 5, 6]),
+                ("dhcp.type == 1 && dhcp.id == 0x01223344", vec![4, 6]),
+                ("dhcp.ip.client == 10.0.0.1", vec![4, 6]),
+                ("dhcp && !dhcp.hops", vec![5]),
+            ] {
+                assert_eq!(session.apply_filter(expr), r#"{"ok":true}"#);
+                assert_eq!(session.scan_range(0, 7), hits);
+            }
+        }
+    }
+
+    #[test]
     fn ntp_flags_in_indexed_and_full_scans() {
         let mut data = capture();
         for (flags, extra) in [

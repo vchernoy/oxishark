@@ -309,6 +309,13 @@ For IPv4 or IPv6 Authentication Header metadata (RFC 4302), use
 The length is the encoded byte value (32-bit words minus two). Parsing stops
 at AH. OxiShark does not verify authentication or decode its payload.
 
+For DHCPv4 and BOOTP over UDP ports 67 and 68, use `-Y dhcp -T fields
+-e dhcp.type -e dhcp.id -e dhcp.ip.your`. The type is the BOOTP opcode
+(request or reply). Other fixed fields include `dhcp.hw.type`,
+`dhcp.hw.len`, `dhcp.hops`, `dhcp.ip.client`, `dhcp.ip.server` and
+`dhcp.ip.relay`. DHCP options, the `-e dhcp` message label and DHCPv6
+are outside this subset.
+
 For the first byte of NTP on port 123 (UDP or an individual TCP segment), use `-Y ntp -T fields
 -e ntp.flags -e ntp.flags.li -e ntp.flags.vn -e ntp.flags.mode`.
 Use `-Y 'ntp.stratum == 1' -T fields -e frame.number -e ntp.stratum`
@@ -417,7 +424,7 @@ Earlier profiles require `-G` first and ignore subsequent overrides. Local
 configuration files are not read. For those switches, only case-insensitive `TRUE` enables the option. Leading
 spaces and tabs are skipped. Other values, including `TRUE `, disable it.
 `-G dissector-tables` and `-G decodes` show eight selected reference tables
-and 39 or 40 bindings, depending on the profile. The Decode As column describes
+and 45 or 46 bindings, depending on the profile. The Decode As column describes
 TShark. From the 4.2 profile, `-G services` lists service names and descriptions
 for the TCP and UDP bindings in `-G decodes`. The service name can differ from
 the dissector. For example, UDP port 8472 has service name `otv` and selects
@@ -639,7 +646,7 @@ external DNS, system hosts files or vendor databases.
 Use `oxishark -r docs/samples/dns_basic.pcap -q -N t -z conv,udp -z endpoints,udp`
 for offline service names in TCP and UDP tables. On 4.2 and later,
 the built-in list covers TCP 53, 80, 123, 1900, 5353, 8080 and 40000 and UDP
-53, 123, 1900, 4789, 5353, 5355 and 8472. Other ports and the 4.0
+53, 67, 68, 123, 1900, 4789, 5353, 5355 and 8472. Other ports and the 4.0
 profile keep numeric labels. Filters still use numeric ports.
 With `-N t -T fields -e udp -e udp.dstport` or `-e tcp -e tcp.dstport`,
 the protocol label includes the service and port, such as `domain (53)`.

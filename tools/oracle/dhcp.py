@@ -1,0 +1,72 @@
+"""Compare DHCP fields over UDP at each header cut."""
+
+import struct
+import subprocess
+
+import tshark_table
+from ah import CLI
+from ntp import packet
+
+
+def check():
+    env = tshark_table.our_env()
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    fixed = bytes.fromhex("0101060101223344000000000a0000010a0000020a0000030a000004") + bytes(208)
+    request = fixed + bytes.fromhex("63825363350101ff")
+    for v6 in (False, True):
+        for src, dst in [
+            (68, 67),
+            (67, 68),
+            (67, 67),
+            (68, 68),
+            (40000, 67),
+            (67, 40000),
+            (40000, 68),
+            (68, 40000),
+            (40000, 40001),
+        ]:
+            data.extend(packet(v6, src, dst, request))
+    for body in (request, bytes(244), bytes([2]) + fixed[1:] + bytes(8)):
+        for cut in range(len(body) + 1):
+            data.extend(packet(False, 68, 67, body, cut))
+            data.extend(packet(False, 68, 67, body[:cut]))
+    names = [
+        "frame.number",
+        "dhcp.type",
+        "dhcp.hw.type",
+        "dhcp.hw.len",
+        "dhcp.hops",
+        "dhcp.id",
+        "dhcp.ip.client",
+        "dhcp.ip.your",
+        "dhcp.ip.server",
+        "dhcp.ip.relay",
+    ]
+    filters = (
+        "",
+        "dhcp",
+        "not dhcp",
+        "dhcp.type == 1",
+        "dhcp.hw.type == 0x01",
+        "dhcp.hw.len == 6",
+        "dhcp.hops == 1",
+        "dhcp.id == 0x01223344",
+        "dhcp.ip.client == 10.0.0.1",
+        "dhcp.ip.your == 10.0.0.2",
+        "dhcp.ip.server == 10.0.0.3",
+        "dhcp.ip.relay == 10.0.0.4",
+    )
+    for expr in filters:
+        args = ["-nr", "-", "-Tfields", *["-e" + name for name in names]]
+        if expr:
+            args += ["-Y", expr]
+        want, got = [
+            subprocess.check_output([cmd, *args], input=data, env=env) for cmd in ("tshark", CLI)
+        ]
+        if want != got:
+            raise SystemExit(f"DHCP differs on {env['OXISHARK_COMPAT']} for {expr!r}")
+    print(f"DHCP: {len(filters)} exact selections on {env['OXISHARK_COMPAT']}", flush=True)
+
+
+if __name__ == "__main__":
+    check()

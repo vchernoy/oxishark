@@ -2,6 +2,7 @@ IEEE 802.11 Radiotap Capture header	802.11 Radiotap	radiotap	T	T	T
 Authentication Header	AH	ah	T	T	T
 Address Resolution Protocol	ARP/RARP	arp	T	T	T
 Datagram Congestion Control Protocol	DCCP	dccp	T	T	T
+Dynamic Host Configuration Protocol	DHCP/BOOTP	dhcp	T	T	T
 Domain Name System	DNS	dns	T	T	T
 Encapsulating Security Payload	ESP	esp	T	T	T
 Ethernet	Ethernet	eth	T	T	T
