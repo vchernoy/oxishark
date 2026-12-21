@@ -1,0 +1,45 @@
+"""Normalize producer metadata and compare selected-field PDML trees."""
+
+import struct
+import subprocess
+import xml.etree.ElementTree as ET
+
+import tshark_table
+from raw_json import CLI, ROOT, pcapng
+
+
+def cases():
+    dns = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
+    fields = ["-eframe.number", "-eip.src", "-eudp.port", "-edns.qry.name", "-etcp.stream"]
+    yield dns, fields
+    yield dns.replace(b"example", b'a&b<"c>'), fields
+    yield dns, [*fields, "-eip.src", "-Eoccurrence=l"]
+    yield dns, [*fields, "-Eoccurrence=f", "-Y", "frame.number==2"]
+    yield dns, [*fields, "-Y", "frame.number==0"]
+    yield dns[:32] + struct.pack("<II", 62, 123) + dns[40:102], ["-eframe.len", "-eframe.cap_len"]
+    yield pcapng("<", sequence=[6, 3, 2]), ["-eframe.number", "-eframe.interface_id"]
+    yield (ROOT / "web/examples/varied.pcap").read_bytes(), ["-eframe.number", "-c10"]
+
+
+def normalized(tool, env, data, flags):
+    args = [tool, "-nr", "-", "-Tpdml", *flags]
+    xml = subprocess.check_output(args, input=data, env=env)
+    root = ET.fromstring(xml)
+    creator = root.attrib.pop("creator")
+    if not root.attrib.pop("time") or not creator.startswith(
+        "wireshark/" if tool == "tshark" else "oxishark/"
+    ):
+        raise SystemExit(f"invalid PDML metadata: {creator}")
+    return ET.canonicalize(ET.tostring(root), strip_text=True)
+
+
+def check():
+    env = dict(tshark_table.our_env(), TZ="UTC", LC_ALL="C")
+    for count, (data, flags) in enumerate(cases(), 1):
+        if normalized("tshark", env, data, flags) != normalized(CLI, env, data, flags):
+            raise SystemExit(f"PDML case {count} differs on {env['OXISHARK_COMPAT']}: {flags}")
+    print(f"PDML: {count} exact trees on {env['OXISHARK_COMPAT']}")
+
+
+if __name__ == "__main__":
+    check()

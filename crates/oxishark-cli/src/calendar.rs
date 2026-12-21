@@ -1,6 +1,6 @@
 // Gregorian calendar with March as month zero. The epoch is 719468 days
 // after March 1 of year zero. Leap days fall at the end of each year.
-pub(crate) fn date(seconds: u64, offset: i32, day_of_year: bool) -> String {
+pub(crate) fn parts(seconds: u64, offset: i32) -> (i128, i128, i128, i128) {
     // Widen before shifting. Just west of UTC the first day may be 1969-12-31.
     let local = i128::from(seconds) + i128::from(offset);
     let days = local.div_euclid(86_400) + 719_468;
@@ -12,10 +12,15 @@ pub(crate) fn date(seconds: u64, offset: i32, day_of_year: bool) -> String {
     let d = ordinal - (153 * month + 2) / 5 + 1;
     let y = 400 * cycle + year + i128::from(month >= 10);
     let m = (month + 2) % 12 + 1;
+    (y, m, d, ordinal)
+}
+
+pub(crate) fn date(seconds: u64, offset: i32, day_of_year: bool) -> String {
+    let (y, m, d, ordinal) = parts(seconds, offset);
     if day_of_year {
         // Shift the March-based ordinal to January, accounting for leap day.
         let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
-        let n = if month >= 10 {
+        let n = if m <= 2 {
             ordinal - 305
         } else {
             ordinal + 60 + i128::from(leap)
