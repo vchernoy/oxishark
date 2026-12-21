@@ -1,0 +1,236 @@
+// Checks of the custom columns and the time format (issue #225), shared by the Chromium and WebKit runs.
+// For several column lists and every time format, the rows the page draws, its JSON and CSV exports equal
+// the CLI cell by cell: `oxishark -r <file> -T fields -e <field>...` for the fields, and the time line of
+// `-x --hexdump time -t <format>` for the time column. Also: the column menu (search, add, remove, reorder,
+// short list, reset), the details panel's action, persistence in localStorage and the limit of 32 columns.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { csvLine } from "../../web/csv.mjs";
+import { download } from "./export.mjs";
+
+const root = resolve(fileURLToPath(import.meta.url), "../../..");
+const { CHIPS, classify } = await import(pathToFileURL(join(root, "web/legend.mjs")).href);
+const { COMPACT, MAX_COLUMNS, STORAGE_KEY, TIME_FIELD, TIME_FORMATS } = await import(pathToFileURL(join(root, "web/columns.mjs")).href);
+const cli = join(root, "target/release/oxishark");
+const BUILTIN = new Set(CHIPS.map((c) => c.name));
+
+const run = (args) => execFileSync(cli, args, { encoding: "utf8", maxBuffer: 1 << 28 });
+const table = (file) => run(["table", file]).split("\n").filter(Boolean).map((l) => l.split("\t"));
+
+/** The cells of every frame for `names`, as `-T fields` prints them (repeated values joined with `|`). */
+function cliCells(file, names) {
+  const out = run(["-r", file, "-T", "fields", "-E", "separator=/t", "-E", "aggregator=|", ...names.flatMap((n) => ["-e", n])]);
+  const lines = out.split("\n");
+  lines.pop(); // the newline after the last row
+  return lines.map((l) => l.split("\t"));
+}
+
+/** The time text of every frame in format `cli` (the `-t` argument), from the hexdump's time lines. */
+function cliTimes(file, mode) {
+  const lines = run(["-r", file, "-x", "--hexdump", "time", "-t", mode]).split("\n");
+  lines.pop(); // the newline after the last line
+  const out = [];
+  for (let i = 0; i < lines.length;) {
+    out.push(lines[i++]); // the time line (empty for the first frame of a delta)
+    while (i < lines.length && /^[0-9a-f]{4,}  /.test(lines[i])) i++;
+    i++; // the blank line that ends the frame
+    if (i >= lines.length) break;
+  }
+  return out;
+}
+
+const headers = (page) => page.$$eval("#headrow .h", (hs) => hs.map((h) => h.title));
+const listed = (page) => page.$$eval("#column-list .column", (ls) => ls.map((l) => l.dataset.field));
+
+/** Waits until the table header is `names` (time column suffixes dropped) and the rows have their cells. */
+async function headerIs(page, names, timeout = 15000) {
+  await page.waitForFunction((want) => {
+    const hs = [...document.querySelectorAll("#headrow .h")].map((h) => h.title.replace(/ \(-t .*\)$/, ""));
+    const rows = [...document.querySelectorAll("#rows .r")];
+    return hs.length === want.length && hs.every((h, i) => h === want[i]) &&
+      rows.length > 0 && rows.every((r) => r.children.length === want.length && r.firstChild.textContent !== "");
+  }, names, { timeout }).catch(async (e) => {
+    const seen = await page.evaluate(() => ({ h: [...document.querySelectorAll("#headrow .h")].map((x) => x.title), r: [...document.querySelectorAll("#rows .r")].slice(0, 2).map((r) => [...r.children].map((c) => c.textContent)), s: document.getElementById("columns-status").textContent }));
+    throw new Error(`header is not ${names}: ${JSON.stringify(seen)}\n${e.message}`);
+  });
+}
+
+/** The drawn rows: [row index, cells, classes]. */
+const drawn = (page) => page.$$eval("#rows .r", (rs) => rs.map((r) => [Number(r.dataset.row), [...r.children].map((c) => c.textContent), [...r.classList]]));
+
+/** The built-in color class of every frame (from the default table), to see the coloring survive any list. */
+function colorOf(file) {
+  const [head, ...rows] = table(file);
+  const field = Object.fromEntries(head.map((n, i) => [n, i]));
+  return rows.map((cells) => classify(cells, field).color);
+}
+
+/** The first rows and, after scrolling, the last rows equal `want` (all frames' cells) and are colored as `colors`. */
+async function rowsAre(page, want, colors, what) {
+  for (const end of [false, true]) {
+    await page.$eval("#viewport", (e, bottom) => { e.scrollTop = bottom ? e.scrollHeight : 0; }, end);
+    await page.waitForFunction((last) => {
+      const rs = [...document.querySelectorAll("#rows .r")];
+      return rs.length > 0 && rs.every((r) => r.firstChild.textContent !== "") && (!last || Number(rs.at(-1).dataset.row) >= last);
+    }, end ? want.length - 1 : 0, { timeout: 15000 });
+    // The cells are drawn from the cache a frame later than the scroll: look until they settle.
+    let rows;
+    for (let tries = 0; tries < 20; tries++) {
+      rows = await drawn(page);
+      if (rows.every(([i, cells]) => cells.join("\t") === want[i].join("\t"))) break;
+      await page.waitForTimeout(100);
+    }
+    for (const [i, cells, classes] of rows) {
+      assert.deepEqual(cells, want[i], `${what}: row ${i}`);
+      const cls = classes.filter((c) => BUILTIN.has(c));
+      assert.deepEqual(cls, colors[i] ? [colors[i]] : [], `${what}: row ${i} color`);
+    }
+  }
+}
+
+async function pick(page, file) {
+  await page.setInputFiles("#file", file);
+  await page.waitForFunction(() => /frames (parsed|restored)/.test(document.getElementById("status").textContent), null, { timeout: 30000 });
+  await page.evaluate(() => { document.getElementById("columns").open = true; });
+}
+
+/** Adds `name` through the search box and its "Add" button. */
+async function addThroughSearch(page, name) {
+  await page.fill("#column-search", name);
+  await page.click(`#column-results li[data-field="${name}"] button.add`);
+}
+
+export async function checkColumns(page, file, tag) {
+  const foreign = [];
+  const onRequest = (r) => { if (!(r.method() === "GET" && /^(http:\/\/127\.0\.0\.1|blob:)/.test(r.url()))) foreign.push(`${r.method()} ${r.url()}`); };
+  page.on("request", onRequest);
+  await page.evaluate((k) => { localStorage.removeItem(k); localStorage.removeItem("oxishark.rules"); }, STORAGE_KEY);
+  await page.reload();
+  await pick(page, file);
+  const defaults = table(file);
+  const colors = colorOf(file);
+  const frames = defaults.length - 1;
+
+  // Default: every column, and no saved choice.
+  assert.equal(await page.textContent("#columns-count"), "all");
+  assert.deepEqual(await headers(page), defaults[0]);
+  assert.equal(await page.evaluate((k) => localStorage.getItem(k), STORAGE_KEY), null);
+  await rowsAre(page, defaults.slice(1), colors, `[${tag}] default`);
+
+  // The short list.
+  await page.click("#columns-compact");
+  const short = COMPACT;
+  await headerIs(page, short);
+  assert.deepEqual(await listed(page), short);
+  assert.equal(await page.textContent("#columns-count"), String(short.length));
+  let want = cliCells(file, short);
+  await rowsAre(page, want, colors, `[${tag}] short list`);
+
+  // Search, add (also an endpoint selector), reorder, remove.
+  await page.fill("#column-search", "http.host");
+  assert.ok((await page.$$eval("#column-results li", (ls) => ls.map((l) => l.dataset.field))).includes("http.host"));
+  await addThroughSearch(page, "http.host");
+  await addThroughSearch(page, "ip.addr");
+  await addThroughSearch(page, "tcp.flags");
+  let names = [...short, "http.host", "ip.addr", "tcp.flags"];
+  await headerIs(page, names);
+  assert.deepEqual(await listed(page), names);
+  await page.fill("#column-search", "ip.addr");
+  assert.equal(await page.getAttribute('#column-results li[data-field="ip.addr"] button', "disabled"), "", "a shown field cannot be added twice");
+  want = cliCells(file, names);
+  await rowsAre(page, want, colors, `[${tag}] added`);
+  await page.click(`#column-list .column[data-field="ip.addr"] .up`);
+  names = [...short, "http.host", "ip.addr", "tcp.flags"];
+  names.splice(names.indexOf("ip.addr") - 1, 2, "ip.addr", "http.host");
+  await headerIs(page, names);
+  await page.click(`#column-list .column[data-field="frame.len"] .del`);
+  names = names.filter((n) => n !== "frame.len");
+  await headerIs(page, names);
+  want = cliCells(file, names);
+  await rowsAre(page, want, colors, `[${tag}] reordered and removed`);
+
+  // The exports use the same columns and cells.
+  const objects = JSON.parse(await download(page, "json"));
+  assert.equal(objects.length, frames);
+  assert.deepEqual(Object.keys(objects[0]), names);
+  assert.deepEqual(objects.map((o) => names.map((n) => o[n])), want, `[${tag}] JSON export`);
+  assert.equal(await download(page, "csv"), [csvLine(names), ...want.map(csvLine)].join(""), `[${tag}] CSV export`);
+
+  // Time formats: the page's time column equals the CLI's time line of every frame, in the table and the exports.
+  await page.click("#columns-reset");
+  await headerIs(page, defaults[0]);
+  assert.equal(await page.textContent("#columns-count"), "all");
+  await page.click("#columns-compact");
+  await headerIs(page, COMPACT);
+  const withTime = COMPACT;
+  assert.ok(withTime.includes(TIME_FIELD));
+  const t = withTime.indexOf(TIME_FIELD);
+  const base = cliCells(file, withTime);
+  for (const f of TIME_FORMATS) {
+    await page.selectOption("#time-format", f.value);
+    await page.waitForFunction((v) => document.getElementById("time-format").value === v && /\(-t /.test([...document.querySelectorAll("#headrow .h")][1]?.title ?? "") === (v !== "raw"), f.value);
+    const times = f.cli ? cliTimes(file, f.cli) : base.map((r) => r[t]);
+    assert.equal(times.length, frames, `[${tag}] -t ${f.cli}: ${times.length} time lines for ${frames} frames`);
+    want = base.map((r, i) => r.map((c, k) => (k === t ? times[i] : c)));
+    await headerIs(page, withTime);
+    await rowsAre(page, want, colors, `[${tag}] time ${f.value}`);
+    const json = JSON.parse(await download(page, "json"));
+    assert.deepEqual(json.map((o) => o[TIME_FIELD]), times, `[${tag}] JSON export, time ${f.value}`);
+    assert.equal(await download(page, "csv"), [csvLine(withTime), ...want.map(csvLine)].join(""), `[${tag}] CSV export, time ${f.value}`);
+  }
+  // The time format also applies to the default (every field) table.
+  await page.click("#columns-reset");
+  await headerIs(page, defaults[0]);
+  await page.selectOption("#time-format", "r");
+  const rel = cliTimes(file, "r");
+  await headerIs(page, defaults[0]);
+  const k = defaults[0].indexOf(TIME_FIELD);
+  await rowsAre(page, defaults.slice(1).map((r, i) => r.map((c, j) => (j === k ? rel[i] : c))), colors, `[${tag}] default columns, relative time`);
+
+  // Saved in this browser, restored on the next visit; Reset clears it.
+  await page.click("#columns-compact");
+  await headerIs(page, COMPACT);
+  await page.selectOption("#time-format", "ud");
+  await headerIs(page, COMPACT);
+  const saved = JSON.parse(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY));
+  assert.deepEqual(saved, { v: 1, columns: COMPACT, time: "ud" });
+  await page.reload();
+  assert.equal(await page.textContent("#columns-count"), String(COMPACT.length), "the choice is shown before a capture is open");
+  assert.ok(await page.$eval("#columns-compact", (b) => b.disabled), "the menu needs an open capture");
+  await pick(page, file);
+  await headerIs(page, COMPACT);
+  assert.equal(await page.inputValue("#time-format"), "ud");
+  const ud = cliTimes(file, "ud");
+  await rowsAre(page, cliCells(file, COMPACT).map((r, i) => r.map((c, j) => (j === t ? ud[i] : c))), colors, `[${tag}] after reload`);
+
+  // The details panel adds a column.
+  await page.click("#rows .r");
+  await page.waitForSelector('#fields .addcol[aria-label="Add ip.ttl as a column"]');
+  await page.click('#fields .addcol[aria-label="Add ip.ttl as a column"]');
+  names = [...COMPACT, "ip.ttl"];
+  await headerIs(page, names);
+  assert.equal(await page.textContent("#columns-count"), String(names.length));
+  await page.click("#hide-details");
+
+  // The limit.
+  const many = ["frame.number", ...table(file)[0].filter((n) => n !== "frame.number").slice(0, 40)];
+  await page.evaluate(([key, v]) => localStorage.setItem(key, v), [STORAGE_KEY, JSON.stringify({ v: 1, columns: many, time: "raw" })]);
+  await page.reload();
+  await pick(page, file);
+  assert.equal((await listed(page)).length, MAX_COLUMNS);
+  const extra = table(file)[0].find((n) => !many.slice(0, MAX_COLUMNS).includes(n));
+  await addThroughSearch(page, extra);
+  assert.match(await page.textContent("#columns-status"), new RegExp(`At most ${MAX_COLUMNS}`));
+  assert.equal((await listed(page)).length, MAX_COLUMNS);
+
+  // Reset: every field again, nothing saved, the cells as `oxishark table`.
+  await page.click("#columns-reset");
+  await headerIs(page, defaults[0]);
+  assert.equal(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY), null);
+  await rowsAre(page, defaults.slice(1), colors, `[${tag}] reset`);
+  page.off("request", onRequest);
+  assert.deepEqual(foreign, [], `[${tag}] requests left the page`);
+  console.log(`[${tag}] columns: short list, search, add, reorder, remove, ${TIME_FORMATS.length} time formats, exports, reload, details action, limit ${MAX_COLUMNS} and reset as -T fields and -t`);
+}

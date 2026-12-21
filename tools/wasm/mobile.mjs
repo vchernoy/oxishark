@@ -109,6 +109,22 @@ export async function checkMobile(browser, base) {
     await page.tap("#rules-list .del");
     await page.waitForFunction(() => document.querySelectorAll("#rules-list .rule").length === 0 && document.querySelectorAll("#rows .ICMP").length === 2);
     await fits(page, "no rules");
+    // Columns and time format (#225): the controls are tap targets of at least 44x44 px, nothing overflows, and
+    // the short list leaves only its columns in the table.
+    await page.tap("#columns summary");
+    await page.tap("#columns-compact");
+    await page.waitForFunction(() => document.querySelectorAll("#headrow .h").length > 0 && document.querySelectorAll("#headrow .h").length < 20 && document.getElementById("columns-count").textContent !== "all");
+    await page.fill("#column-search", "ip.ttl");
+    await page.tap('#column-results li[data-field="ip.ttl"] button.add');
+    await page.waitForSelector('#column-list .column[data-field="ip.ttl"]');
+    const colTargets = await page.locator("#columns summary, #columns-compact, #columns-reset, #time-format, #column-search, #column-results button, #column-list button")
+      .evaluateAll(els => els.filter(e => !e.disabled).map(e => { const r = e.getBoundingClientRect(); return [e.id || e.className || e.tagName, r.width, r.height]; }));
+    assert.ok(colTargets.length >= 8, "column controls: " + colTargets.length);
+    for (const [name, w, h] of colTargets) assert.ok(w >= 44 && h >= 44, `column control ${name} is ${w}x${h}`);
+    await fits(page, "columns");
+    await page.tap("#columns-reset");
+    await page.waitForFunction(() => document.getElementById("columns-count").textContent === "all");
+    await fits(page, "all columns");
     await page.reload();
     await page.waitForSelector("#reopen-last");
     await fits(page, "stored capture");

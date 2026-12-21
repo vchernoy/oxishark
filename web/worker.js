@@ -13,11 +13,11 @@
 //  - "memory" (fallback when OPFS is unavailable or fails: file:// pages, some private modes,
 //    quota): the captured bytes stay in Wasm memory, which limits the file size to MAX_BYTES.
 //
-// Messages in:  {type:"rules", id, text, enabled} | {type:"rules-check", id, text} | {type:"save", id, format, filter, expected} | {type:"save-cancel"} | {type:"save-size", id, format, indices, all} |
+// Messages in:  {type:"layout", id, columns, time} | {type:"rules", id, text, enabled} | {type:"rules-check", id, text} | {type:"save", id, format, filter, expected} | {type:"save-cancel"} | {type:"save-size", id, format, indices, all} |
 //               {type:"open", blob, name, lastModified, keep, summary} | {type:"open-stored", id, summary} | {type:"filter", id, text} |
 //               {type:"rows", id, indices, colors, ver} | {type:"close", forget} | {type:"stats", ...} | {type:"stats-cancel"}
 // Messages out: progress, opened, scan, filter-error, rows, closed, error, save-progress, saved, save-error, save-size,
-//               rules-set, rules-checked, rule-counts (see handlers below).
+//               layout-set, rules-set, rules-checked, rule-counts (see handlers below).
 import wasm from "./pkg/oxishark_wasm_bg.wasm";
 import { initSync, Session, check_filters, filter_fields } from "./pkg/oxishark_wasm.js";
 import { FORMAT, readableFormat, evict, forgetCapture, idbDelete, idbGet, idbList, idbPut, listCaptures, manifestName, openDir, openSaveDir, purgeSaves, purgeStale, readManifest, saveName, spoolName, writeManifest } from "./store.js";
@@ -207,7 +207,7 @@ function announce(t0, extra) {
   total = info.total;
   self.postMessage({
     fields: JSON.parse(filter_fields()),
-    type: "opened", columns: info.columns, total, counts: Array.from(session.filter_counts()), warning: info.warning, ms: performance.now() - t0,
+    type: "opened", columns: info.columns, available: info.available, digits: info.digits, total, counts: Array.from(session.filter_counts()), warning: info.warning, ms: performance.now() - t0,
     storage: { mode, indexBytes: session.index_bytes(), summaryBytes: session.summary_bytes(), ...extra },
   });
   return info;
@@ -217,7 +217,7 @@ function announce(t0, extra) {
 async function keepCopy(file, info) {
   const m = {
     format: FORMAT, id: spool.id, oxishark: Session.version(), name: file.name ?? "capture", fileBytes: file.size,
-    lastModified: file.lastModified ?? 0, frames: info.total, spoolBytes: spool.handle.getSize(), warning: info.warning,
+    lastModified: file.lastModified ?? 0, frames: info.total, digits: info.digits, spoolBytes: spool.handle.getSize(), warning: info.warning,
     saved: Date.now(), lastOpened: Date.now(),
   };
   try {
@@ -387,6 +387,7 @@ async function openStored(id, backend = "opfs") {
       await yieldToMessages();
       if (epoch !== myEpoch) return;
     }
+    if (Number.isInteger(m.digits)) building.set_time_digits(m.digits); // else inferred from the timestamps
     building.finish_restore(m.warning ?? undefined);
     if (building.frames() !== m.frames) throw new Error("the stored capture does not match its manifest; forget it and open the file again");
   } catch (e) {
@@ -643,6 +644,10 @@ self.onmessage = async ({ data }) => {
       self.postMessage({ type: "closed" });
     }
     else if (data.type === "filter") await filter(data.id, data.text);
+    else if (data.type === "layout" && session) {
+      const result = JSON.parse(session.set_columns(data.columns));
+      self.postMessage({ type: "layout-set", id: data.id, result, timeOk: session.set_time_format(data.time), digits: session.time_digits() });
+    }
     else if (data.type === "rules-check") self.postMessage({ type: "rules-checked", id: data.id, results: JSON.parse(check_filters(data.text)) });
     else if (data.type === "rules") setRules(data.id, data.text, data.enabled);
     else if (data.type === "save" && session) await save(data.id, data.format, data.filter, data.expected);

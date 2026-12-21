@@ -774,6 +774,13 @@ impl ChunkParser {
         }
     }
 
+    /// Decimal digits of the timestamp of the frame found by the last [`poll`](Self::poll) (6 for
+    /// microseconds, 9 for nanoseconds, ...), or `None` when that frame has no timestamp.
+    #[must_use]
+    pub fn precision(&self) -> Option<u32> {
+        self.last.as_ref().and_then(|(head, _)| head.precision)
+    }
+
     /// The frame found by the last [`poll`](Self::poll), if it returned [`Poll::Frame`].
     #[must_use]
     pub fn frame(&self) -> Option<Frame<'_>> {
