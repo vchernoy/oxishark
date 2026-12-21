@@ -103,6 +103,10 @@
 *|F|Version number|ntp.flags.vn|FT_UINT8|ntp|BASE_DEC|0x38|
 *|F|Mode|ntp.flags.mode|FT_UINT8|ntp|BASE_DEC|0x7|
 *|F|Peer Clock Stratum|ntp.stratum|FT_UINT8|ntp|BASE_DEC|0x0|
+4.0|F|Peer Polling Interval|ntp.ppoll|FT_UINT8|ntp|BASE_DEC|0x0|Maximum interval between successive messages
+4.2,4.4,4.6|F|Peer Polling Interval|ntp.ppoll|FT_INT8|ntp|BASE_DEC|0x0|Maximum interval between successive messages
+4.0|F|Peer Clock Precision|ntp.precision|FT_UINT8|ntp|BASE_DEC|0x0|The precision of the system clock
+4.2,4.4,4.6|F|Peer Clock Precision|ntp.precision|FT_INT8|ntp|BASE_DEC|0x0|The precision of the system clock
 *|P|Null/Loopback|null
 *|F|Type|null.type|FT_UINT16|null|BASE_HEX|0x0|
 *|F|Family|null.family|FT_UINT32|null|BASE_DEC|0x0|

@@ -129,7 +129,15 @@ PROTOCOLS = {
     ],
     "ah": ["ah.next_header", "ah.length", "ah.spi", "ah.sequence"],
     "esp": ["esp.spi", "esp.sequence"],
-    "ntp": ["ntp.flags", "ntp.flags.li", "ntp.flags.vn", "ntp.flags.mode", "ntp.stratum"],
+    "ntp": [
+        "ntp.flags",
+        "ntp.flags.li",
+        "ntp.flags.vn",
+        "ntp.flags.mode",
+        "ntp.stratum",
+        "ntp.ppoll",
+        "ntp.precision",
+    ],
 }
 
 KEY = "frame.number"  # row key, always present

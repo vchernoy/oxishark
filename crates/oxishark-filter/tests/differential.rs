@@ -193,6 +193,7 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
                 .chain(["fe80::/10".to_owned(), "::/0".to_owned()])
                 .collect(),
             FieldType::Mac => values.iter().take(3).cloned().collect(),
+            FieldType::Int8 => vec!["-127".into(), "-1".into(), "0".into(), "127".into()],
             FieldType::Uint(_) => values
                 .iter()
                 .take(3)

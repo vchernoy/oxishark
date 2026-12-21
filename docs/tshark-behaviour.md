@@ -1699,6 +1699,17 @@ ends after the flags. `tools/oracle/ntp.py` checks all 256 values and
 selection by presence, equality and the secondary reference range.
 `-G values` gives five ranges, including reserved values 17 through 255.
 
+For #397, request `-T fields -e ntp.ppoll -e ntp.precision` on the same
+messages. Modes 0 through 5 add the fields at three and four captured
+payload bytes respectively, including short datagrams. With octets ff
+and 80, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 print -1 and -128. Their
+`-G fields` reports FT_INT8 for each. 4.0.17 reports FT_UINT8 and
+prints 255 and 128 instead (#398). The shared dissection profile uses
+the 4.2 interpretation. The signed releases reject
+`-Y 'ntp.precision == -128'` with exit 4 and a maximum of 127 for
+the magnitude. `-Y 'ntp.precision < -127'` selects that same octet.
+See `tools/oracle/ntp.py` for the value sweep on IPv4 and IPv6.
+
 The separate detection corpus also needs flags for the bytes already
 present in a single TCP segment on port 123. Reproduce with
 `tshark -nr corpus/detect/detect_seed1.pcap -o tcp.desegment_tcp_streams:FALSE
