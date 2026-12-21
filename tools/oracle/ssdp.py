@@ -44,5 +44,54 @@ def check():
     print(f"SSDP hierarchy: {number} exact tables on {env['OXISHARK_COMPAT']}")
 
 
+def conversations():
+    env = tshark_table.our_env()
+    messages = [
+        b"GET / HTTP/1.1\r\n\r\n",
+        b"M-SEARCH * HTTP/1.1\r\n\r\n",
+        b"Host: a\r\n\r\n",
+        bytes(20),
+    ]
+    # The V42 profile follows 4.2 for the cases where 4.0 differs.
+    if not tshark_table.version().startswith("4.0."):
+        messages.extend([b"NOTIFY * HTTP/1.1\r\n\r\n", b"HTTP/1.1 200 OK\r\n\r\n"])
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    args = ["-n", "-q", "-r", "-", "-z", "io,phs", "-z", "io,phs,ssdp"]
+    number = 0
+    for v6 in (False, True):
+        for i, message in enumerate(messages):
+            port = 61000 + i
+            reply = bytearray(packet(v6, 1900, port, bytes(20)))
+            start, width = (38, 16) if v6 else (42, 4)
+            mid = start + width
+            reply[start:mid], reply[mid : mid + width] = reply[mid : mid + width], reply[start:mid]
+            for datagram in (
+                packet(v6, port, 1900, bytes(20)),
+                packet(v6, port, 1900, message),
+                packet(v6, port, 1900, bytes(20)),
+                reply,
+                packet(v6, port, 1900, b""),
+                packet(v6, port + 100, 1900, bytes(20)),
+            ):
+                data.extend(datagram)
+                number += 1
+                args.extend(["-z", f"io,phs,frame.number=={number}"])
+    expected = subprocess.check_output(["tshark", *args], input=data)
+    actual = subprocess.check_output([CLI, *args], input=data, env=env)
+    if actual != expected or expected.count(b"Filter:") != number + 2:
+        raise SystemExit(f"SSDP conversation differs on {env['OXISHARK_COMPAT']}")
+    limited = subprocess.run(
+        [CLI, "-nr", "-", "-q", "-z", "io,phs"],
+        input=data,
+        capture_output=True,
+        env={**env, "OXISHARK_MAX_FLOWS": "1"},
+        check=False,
+    )
+    if limited.returncode != 2 or b"too many SSDP conversations" not in limited.stderr:
+        raise SystemExit("SSDP flow limit was ignored")
+    print(f"SSDP conversations: {number + 2} exact tables and flow limit")
+
+
 if __name__ == "__main__":
     check()
+    conversations()

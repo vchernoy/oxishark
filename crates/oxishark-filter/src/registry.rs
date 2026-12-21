@@ -272,7 +272,10 @@ pub fn protocol_present(name: &str, fields: &Fields) -> bool {
         // DNS fields are `dns.*` for all three protocols; the port tells which one tshark names.
         "dns" | "mdns" | "llmnr" => has_prefix(fields, "dns") && dns_kind(fields) == name,
         // SSDP is HTTP over UDP port 1900: the fields are `http.*`, the protocol is `ssdp`.
-        "ssdp" => has_prefix(fields, "http") && udp_port_is(fields, "1900"),
+        "ssdp" => {
+            fields.chain().contains(&"ssdp")
+                || (has_prefix(fields, "http") && udp_port_is(fields, "1900"))
+        }
         "http" => has_prefix(fields, "http") && !udp_port_is(fields, "1900"),
         _ => fields.fieldless_protocol(name) || has_prefix(fields, name),
     }

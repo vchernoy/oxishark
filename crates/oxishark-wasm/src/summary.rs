@@ -433,6 +433,11 @@ impl Summary {
         })
     }
 
+    // A rejected frame can still establish SSDP for a later datagram.
+    pub(crate) fn excludes_ssdp(&self) -> bool {
+        self.valid() && self.sport != 1900 && self.dport != 1900
+    }
+
     pub(crate) fn valid(&self) -> bool {
         self.analysis & VALID != 0
     }

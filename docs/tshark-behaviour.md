@@ -1500,8 +1500,18 @@ name after a request line adds `_ws.malformed` on a short datagram or
 `_ws.short` on a snapshot cut. A snapshot with fewer than two bytes of a
 20-byte binary payload also gives `_ws.short` after UDP. See frames 2612
 and 2632 of `edge_seed1.pcap` for DNS-shaped payloads on this port.
-Selection inherited from a previous message is tracked in #357.
-Short UDP headers with invalid lengths are tracked in #356.
+After a GET or M-SEARCH, later nonempty datagrams on the same address
+and port pair in either direction contribute SSDP, even if the tap
+filter excludes the initial request (#357). A header alone does not
+establish this state. 4.2 and later also remember a response but do
+not remember NOTIFY, SUBSCRIBE or UNSUBSCRIBE. 4.0.17 reverses those
+last choices (#365). The shared V42 profile follows 4.2.
+
+The hierarchy pass tracks the pairs once per capture, up to
+`OXISHARK_MAX_FLOWS` in the CLI and 20,000 in the browser. Exceeding
+the bound stops the pass. This state is local to hierarchy statistics.
+See `tools/oracle/ssdp.py` for filtered and unfiltered tests on both
+address families.
 
 ## NTP flags (#292)
 

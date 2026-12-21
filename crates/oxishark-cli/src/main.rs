@@ -348,7 +348,11 @@ impl<'f> Dissection<'f> {
         } else {
             filter.is_some() || needs_flows(o)
         };
-        let plan = field_plan(format, use_flows, selectors);
+        let plan = if tables.iter().any(|(stat, _)| matches!(stat, Stat::Phs(_))) {
+            oxishark_core::dissect::FieldPlan::default()
+        } else {
+            field_plan(format, use_flows, selectors)
+        };
         let lazy = lazy_filter.map(|f| {
             filter::Lazy::new(
                 f,
@@ -625,12 +629,17 @@ fn stream(
         Err(code) => return code,
     };
     let compat = compat();
-    let mut flows = oxishark_core::Flows::new(o.prefs, limits());
+    let limits = limits();
+    let mut flows = oxishark_core::Flows::new(o.prefs, limits);
     let (selectors, record_fields) = output::resolve(o, compat);
     let format = o.format.as_deref();
     let mut history = json::History::default();
     let dissection = Dissection::new(o, display_filter, &tables, capture.is_some(), &selectors);
     let track_udp = o.udp_fragments();
+    let mut ssdp = tables
+        .iter()
+        .any(|(stat, _)| matches!(stat, Stat::Phs(_)))
+        .then(oxishark_core::hierarchy::SsdpConversations::default);
     let mut fragments = oxishark_core::stats::UdpFragments::default();
     let limit = o.count.map_or(u64::MAX, u64::from);
     let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
@@ -655,6 +664,13 @@ fn stream(
                 }
                 if track_udp && !fragments.observe(&mut dissected) {
                     eprintln!("oxishark: too many pending IPv4 UDP datagrams");
+                    return ExitCode::from(2);
+                }
+                if ssdp
+                    .as_mut()
+                    .is_some_and(|s| !s.observe(&mut dissected, limits.max_flows))
+                {
+                    eprintln!("oxishark: too many SSDP conversations");
                     return ExitCode::from(2);
                 }
                 if record_fields || dissection.metadata {
