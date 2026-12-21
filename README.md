@@ -618,9 +618,10 @@ For example, `-z 'io,stat,0,AVG(radiotap.length)radiotap.length'` gives
 the integer mean of the reported header lengths.
 
 Use `oxishark -n -q -r file.pcap -o ip.defragment:FALSE -z ptype,tree`
-for IPv4 counts, rates and bursts by transport type. The unfiltered report
-recognizes TCP, UDP and NONE. Use the same fragment setting in TShark.
-Other port types such as SCTP are outside this subset.
+for IPv4 counts, rates and bursts by transport type. Use
+`-z ipv6_ptype,tree` for IPv6. The unfiltered reports recognize TCP,
+UDP, SCTP, DCCP and NONE. Use the same fragment setting in TShark.
+Other port types and filtered protocol type trees remain unsupported.
 Use `-n -q -z icmp,srt` for ICMPv4 or `-n -q -z icmpv6,srt` for ICMPv6
 echo response times and packet loss. Each table counts its own family.
 For unfragmented echoes, append a display filter to the statistic, for
@@ -646,7 +647,7 @@ Each filter applies only to its own table.
   per stream, we do not; header line continuation (`\t` at the start of a line), an empty `Host:`, and a body with
   `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of
   `gen_random` this affects a handful of cells.
-- Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z hosts`, `-z icmp,srt`, `-z icmpv6,srt`, `-z ip_hosts,tree`, `-z ipv6_hosts,tree` and `-z plen,tree`, `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TCP and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
+- Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z ipv6_ptype,tree`, `-z hosts`, `-z icmp,srt`, `-z icmpv6,srt`, `-z ip_hosts,tree`, `-z ipv6_hosts,tree` and `-z plen,tree`, `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TCP and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
 - `-q -z follow,udp,raw,0`, `-q -z follow,udp,ascii,0`,
   `-q -z follow,udp,hex,0` or `-q -z follow,udp,yaml,0` prints a single
   UDP stream on its own. By default IPv4 fragments produce one chunk

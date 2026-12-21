@@ -19,6 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import ah
 import tshark_table
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -154,6 +155,20 @@ def ipv4_versions():
         header_hierarchy(link, prefix, cases)
 
 
+def transport_types():
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    header = struct.pack(">HH", 5000, 6000) + bytes([4]) + bytes(11)
+    for v6 in (False, True):
+        for proto in (33, 132):
+            for cut in range(len(header) + 1):
+                data.extend(ah.record(v6, proto, header, cut))
+    for name in ("ptype", "ipv6_ptype"):
+        args = ["-nr-", "-q", "-z", name + ",tree"]
+        ref, got = [run([exe, *args], data) for exe in ("tshark", OURS)]
+        if ref[0] or ref != got:
+            sys.exit(f"{name} differs for SCTP and DCCP capture cuts")
+
+
 def main(subdir, minimum):
     if not os.path.exists(OURS):
         sys.exit("no binary: cargo build --release")
@@ -169,8 +184,11 @@ def main(subdir, minimum):
     jobs += [(f, a) for f in files for a in PHS_CASES]
     # The 4.0 reference package does not provide the packet length statistics tap.
     if not ver.startswith("4.0."):
+        if subdir == "synthetic":
+            transport_types()
         jobs.extend((f, ["-z", "plen,tree"]) for f in files)
         jobs.extend((f, ["-z", "ptype,tree"]) for f in files)
+        jobs.extend((f, ["-z", "ipv6_ptype,tree"]) for f in files)
         jobs.extend((f, ["-z", "ip_hosts,tree"]) for f in files)
         jobs.extend((f, ["-z", "ipv6_hosts,tree"]) for f in files)
 

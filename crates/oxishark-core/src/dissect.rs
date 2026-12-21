@@ -559,6 +559,8 @@ pub(crate) struct Taps {
     /// The frame is an ICMP error whose quoted packet the capture cut short: tshark's `io,stat` tap
     /// does not see such a frame (see `docs/tshark-behaviour.md`).
     pub(crate) io_skipped: bool,
+    /// The SCTP port type is known before the common header fields.
+    pub(crate) sctp_ports: bool,
 }
 
 impl Fields {
@@ -935,6 +937,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     next.5.pending_extension = None;
     next.5.eth.clear();
     next.5.io_skipped = false;
+    next.5.sctp_ports = false;
     std::mem::swap(&mut next.11, &mut fields.11);
     next.11.clear();
     next.13 = fields.13.take();
@@ -1775,6 +1778,9 @@ fn ospf_header(data: &[u8], quoted: bool, f: &mut Fields) {
 fn sctp_header(data: &[u8], quoted: bool, f: &mut Fields) {
     if !quoted {
         f.proto("sctp");
+    }
+    if !f.5.disabled && data.len() >= 4 && (!quoted || f.compat().is_40_or_42()) {
+        f.5.sctp_ports = true;
     }
     if data.len() < 12 {
         return;
