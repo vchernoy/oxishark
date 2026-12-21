@@ -98,15 +98,16 @@ fn push_f64(out: &mut String, v: f64) {
 fn taps_fields(store: &Store, i: usize, fr: &Frame<'_>) -> Fields {
     let mut f = Fields::default();
     FieldPlan::default().extract(fr, Compat::default(), &mut f, true);
-    if let Some(meta) = store.metas.get(i) {
-        meta.interface.add_fields(&mut f);
-    }
     if let Some(a) = store
         .metas
         .get(i)
         .and_then(|m| store.notes.get(m.note as usize))
     {
         a.apply(&mut f);
+    }
+    // Annotations refer to positions in the original dissection.
+    if let Some(meta) = store.metas.get(i) {
+        meta.interface.add_fields(&mut f);
     }
     f
 }

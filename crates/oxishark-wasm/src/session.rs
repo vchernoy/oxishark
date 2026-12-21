@@ -235,15 +235,16 @@ impl Store {
     fn fields_with(&self, plan: FieldPlan, i: usize, fr: &Frame<'_>) -> Fields {
         let mut f = Fields::default();
         plan.extract(fr, Compat::default(), &mut f, false);
-        if let Some(meta) = self.metas.get(i) {
-            meta.interface.add_fields(&mut f);
-        }
         if let Some(a) = self
             .metas
             .get(i)
             .and_then(|m| self.notes.get(m.note as usize))
         {
             a.apply(&mut f);
+        }
+        // Annotations refer to positions in the original dissection.
+        if let Some(meta) = self.metas.get(i) {
+            meta.interface.add_fields(&mut f);
         }
         f
     }
