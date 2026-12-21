@@ -231,6 +231,52 @@ fn ethernet_span(
     ))
 }
 
+// A capture may end between two header reads. The failing read is
+// malformed if it could not fit even on the wire, short otherwise.
+fn echo(
+    out: &mut Vec<u8>,
+    fr: &Frame<'_>,
+    ip_start: usize,
+    start: usize,
+    v6: bool,
+    legacy: bool,
+) -> Option<()> {
+    let bytes = fr.data.get(start..)?;
+    let wire = usize::try_from(fr.orig_len).ok()?.checked_sub(start)?;
+    if wire == 0 {
+        return None;
+    }
+    if let Some(kind) = bytes.first() {
+        if !matches!((v6, kind), (true, 128 | 129) | (false, 0 | 8)) {
+            return None;
+        }
+    }
+    if v6 && bytes.is_empty() {
+        out.extend(b",\n        \"icmpv6_raw\": ");
+        raw_value(out, bytes, start, legacy, "        ");
+    } else if v6 || bytes.len() >= 6 {
+        out.push(b',');
+        span(
+            out,
+            if v6 { "icmpv6" } else { "icmp" },
+            bytes,
+            start,
+            legacy,
+        );
+    }
+    let boundaries: &[usize] = if v6 { &[1, 2, 4, 6, 8] } else { &[1, 2, 6, 8] };
+    if let Some(required) = boundaries.iter().find(|&&n| n > bytes.len()) {
+        out.push(b',');
+        if *required > wire {
+            span(out, "_ws.malformed", &[], ip_start, legacy);
+        } else {
+            out.extend(b"\n        \"_ws.short_raw\": ");
+            raw_value(out, &[], 0, legacy, "        ");
+        }
+    }
+    Some(())
+}
+
 pub(crate) fn layers(
     out: &mut Vec<u8>,
     fr: &Frame<'_>,
@@ -240,9 +286,8 @@ pub(crate) fn layers(
     unique_keys: bool,
 ) -> Option<()> {
     let data = fr.data;
-    if usize::try_from(fr.orig_len).ok()? != data.len() {
-        return None;
-    }
+    let wire = usize::try_from(fr.orig_len).ok()?;
+    let missing = wire.checked_sub(data.len())?;
     let legacy = family != "4.6";
     if position.info.options?.comment {
         span(out, "pkt_comment", &[], 0, legacy);
@@ -263,14 +308,15 @@ pub(crate) fn layers(
     let length = |name| f.get(name)?.parse::<usize>().ok();
     let (protocol, size) = match kind {
         0x0806
-            if payload.len() == 28
+            if missing == 0
+                && payload.len() == 28
                 && payload.get(4..6)? == [6, 4]
                 && f.get("arp.opcode").is_some() =>
         {
             return layer("arp", 28);
         }
         0x0800
-            if length("ip.len")? == payload.len()
+            if length("ip.len")? == wire.checked_sub(ip_start)?
                 && length("ip.hdr_len")? == 20
                 && length("ip.frag_offset")? == 0
                 && matches!(f.get("ip.flags"), Some("0x00" | "0x02")) =>
@@ -278,13 +324,16 @@ pub(crate) fn layers(
             layer("ip", 20)?;
             (f.get("ip.proto")?, payload.len().checked_sub(20)?)
         }
-        0x86dd if length("ipv6.plen")? + 40 == payload.len() => {
+        0x86dd if length("ipv6.plen")?.checked_add(40)? == wire.checked_sub(ip_start)? => {
             layer("ipv6", 40)?;
             (f.get("ipv6.nxt")?, payload.len().checked_sub(40)?)
         }
         _ => return None,
     };
     match protocol {
+        "1" if kind == 0x0800 => echo(out, fr, ip_start, offset, false, legacy),
+        "58" if kind == 0x86dd => echo(out, fr, ip_start, offset, true, legacy),
+        _ if missing != 0 => None,
         "17" if size == 8 && length("udp.length")? == size => layer("udp", 8),
         "17" if size > 8
             && length("udp.length")? == size
@@ -312,10 +361,6 @@ pub(crate) fn layers(
                 .copied()
                 .find(|name| matches!(*name, "dns" | "mdns" | "llmnr"))?;
             layer(name, size.checked_sub(8)?)
-        }
-        "1" if size >= 8 && matches!(f.get("icmp.type"), Some("0" | "8")) => layer("icmp", size),
-        "58" if size >= 8 && matches!(f.get("icmpv6.type"), Some("128" | "129")) => {
-            layer("icmpv6", size)
         }
         "6" if size >= 20 && length("tcp.hdr_len")? == size => layer("tcp", size),
         _ => None,

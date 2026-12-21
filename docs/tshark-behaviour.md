@@ -2154,6 +2154,19 @@ after `-d udp.port==5355,dns` gives ordinary DNS flags even though the
 port alone would suggest LLMNR. The seven field definitions and their
 value rows from `-G fields` and `-G values` agree across the five binaries.
 
+### Raw echo spans (#77)
+
+With `-T jsonraw -j frame` on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
+the ICMP echo span appears from six captured bytes. ICMPv6 starts with
+an empty raw span and gains the filtered placeholder at one byte.
+Both spans end at the capture boundary. For an incomplete echo header,
+the first unmet boundary is 1, 2, 6 or 8 bytes for IPv4, and 1, 2, 4,
+6 or 8 for IPv6. If the wire length covers that boundary, the final key
+is `_ws.short_raw` at offset zero. Otherwise `_ws.malformed_raw` starts at
+the enclosing IP header and has a filtered placeholder. See `echo_cases`
+in `tools/oracle/raw_json.py` for requests and replies over Ethernet,
+tagged Ethernet and raw IP.
+
 ### Raw UDP spans (#77)
 
 With `-T jsonraw -j frame`, the eight-byte UDP header is followed
