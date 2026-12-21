@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import tshark_table
+import udp_fragments
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = os.getenv("OXISHARK", ROOT / "target/release/oxishark")
@@ -104,9 +105,58 @@ def ranges(env):
     return count
 
 
+def mixed_fragments():
+    # Odd final length. Reuse the same IPv4 ID on the reverse path.
+    def part(src, dst, offset, more, data):
+        flags = (0x2000 if more else 0) | (offset // 8)
+        ip = bytes.fromhex("08004500") + struct.pack(">HHHBBH", 20 + len(data), 7, flags, 64, 17, 0)
+        frame = bytes(12) + ip + bytes([10, 0, 0, src, 10, 0, 0, dst]) + data
+        return struct.pack("<IIII", 1, 0, len(frame), len(frame)) + frame
+
+    payload = bytes(range(35))
+    question = struct.pack(">4H", 60001, 60002, 43, 0) + payload
+    reply = struct.pack(">4H", 60002, 60001, 43, 0) + payload[::-1]
+    return (
+        HEADER
+        + part(1, 2, 16, False, question[16:])
+        + packet(b"other", 3, 4)
+        + part(2, 1, 0, True, reply[:24])
+        + part(1, 2, 0, True, question[:16])
+        + part(2, 1, 24, False, reply[24:])
+    )
+
+
+def fragments(env):
+    count = 0
+    for name, data in udp_fragments.cases():
+        for mode, pref in (
+            ("raw", []),
+            ("yaml", ["-oip.defragment:TRUE"]),
+            ("ascii", ["-oip.defragment:FALSE"]),
+        ):
+            args = ["-nqr", "-", *pref, "-z", f"follow,udp,{mode},0"]
+            ref, got = [
+                subprocess.check_output([exe, *args], input=data, env=env)
+                for exe in ("tshark", CLI)
+            ]
+            if ref != got:
+                raise SystemExit(f"UDP fragments differ for {name}, {mode}, {pref}")
+            count += 1
+    for spec in ("raw,0", "raw,1", "hex,1", "yaml,1,2", "ascii,10.0.0.1:60001,10.0.0.2:60002"):
+        args = ["-nqr", "-", "-z", f"follow,udp,{spec}"]
+        ref, got = [
+            subprocess.check_output([exe, *args], input=mixed_fragments(), env=env)
+            for exe in ("tshark", CLI)
+        ]
+        if ref != got:
+            raise SystemExit(f"Mixed UDP fragments differ for {spec}")
+        count += 1
+    return count
+
+
 def main():
     env = tshark_table.our_env()
-    count = ranges(env)
+    count = ranges(env) + fragments(env)
     for data, number in itertools.chain(cases(), pairs()):
         for mode in ("ascii", "raw", "hex", "yaml"):
             args = [

@@ -487,7 +487,13 @@ Each filter applies only to its own table.
 - Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z hosts`, `-z ip_hosts,tree` and `-z plen,tree`, `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TCP and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
 - `-q -z follow,udp,raw,0`, `-q -z follow,udp,ascii,0`,
   `-q -z follow,udp,hex,0` or `-q -z follow,udp,yaml,0` prints a single
-  UDP stream on its own. Use unfragmented captures. To select by numeric endpoints,
+  UDP stream on its own. By default IPv4 fragments produce one chunk
+  when the datagram completes. Use `-o ip.defragment:FALSE` to show only
+  the payload captured in the first fragment. The follow command buffers
+  up to 256 incomplete IPv4 UDP datagrams (16 MiB of payload storage).
+  It stops on conflicting bytes or incompatible final lengths. Reusing an
+  ID before completion and fragmented IPv6 are outside this subset.
+  To select by numeric endpoints,
   replace the number with two addresses including ports. For example, use
   `-q -z follow,udp,raw,10.0.0.1:60001,10.0.0.2:60002` or
   `-q -z 'follow,udp,ascii,[::1]:60001,[::2]:60002'`.
@@ -503,7 +509,7 @@ Each filter applies only to its own table.
 - `-z conv,udp` and `-z endpoints,udp` (alone or with unfiltered IPv4
   tables) count a fragmented datagram on the frame that completes it. Use
   `-o ip.defragment:FALSE` to retain the first-fragment view. Explicit TRUE
-  is limited to those statistics, including UDP tables filtered on frame,
+  is limited to UDP follow and these statistics, including tables filtered on frame,
   IPv4 or UDP headers (`-z 'conv,udp,udp.port == 6000'`). The supported
   subset uses symbolic comparisons and Boolean operators. Application
   filters, other output and mixed modes still

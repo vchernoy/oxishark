@@ -1921,6 +1921,15 @@ With `[::1]:60001,[::2]:60002` the filter uses unbracketed IPv6 addresses
 and the node labels retain brackets. Mixed address families and zero
 or out-of-range ports return 1 on all five releases.
 
+On `corpus/synthetic/ipv4_fragments.pcap` the default UDP follow
+payload has 3000 bytes. With `-o ip.defragment:TRUE`, YAML attributes
+it to frame 4. FALSE exposes the first fragment on frame 1 instead.
+Removing a middle fragment leaves the default stream empty. Reordering,
+repeating a middle fragment or delivering the initial fragment last
+still yields one chunk on completion. A one-byte cut to the captured
+first fragment exposes the shortened first payload. See `fragments()`
+in the same script for both directions and repeated IDs.
+
 For `-z follow,udp,hex,0`, each direction has its own uppercase hex offset
 starting at zero. A new datagram starts a fresh line. Lines hold up to 16
 bytes in two groups of eight, with lowercase hex digits and a printable

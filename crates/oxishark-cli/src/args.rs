@@ -1037,9 +1037,9 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     {
         return Err(unsupported("UDP follow requires standalone -q output"));
     }
-    if o.defrag == Some(true) && !o.udp_fragments() {
+    if o.defrag == Some(true) && o.follow.is_none() && !o.udp_fragments() {
         return Err(unsupported(
-            "ip.defragment:TRUE requires UDP statistics with at most header filters",
+            "ip.defragment:TRUE requires UDP follow or UDP statistics with at most header filters",
         ));
     }
     let fmt = o.format.as_deref();
