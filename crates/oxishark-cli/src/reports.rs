@@ -58,6 +58,29 @@ fn versioned(out: &mut impl Write, version: &str, rows: &str) -> io::Result<()> 
     Ok(())
 }
 
+fn field_count(out: &mut impl Write, version: &str) -> io::Result<()> {
+    // The glossary is embedded once for all profiles. No heap table or
+    // spare slots are allocated. Each active key has exactly one row.
+    let glossary = include_str!("fields.txt");
+    let mut total = 0usize;
+    let mut protocols = 0usize;
+    for row in selected_rows(version, glossary) {
+        total += 1;
+        protocols += usize::from(row.starts_with("P|"));
+    }
+    writeln!(out, "There are {total} header fields registered, of which:")?;
+    writeln!(out, "\t0 are deregistered")?;
+    writeln!(out, "\t{protocols} are protocols")?;
+    writeln!(out, "\t0 have the same name as another field\n")?;
+    writeln!(out, "0 fields were pre-allocated.\n")?;
+    writeln!(out, "The header field table consumes 0 KiB of memory.")?;
+    writeln!(
+        out,
+        "The fields themselves consume {} KiB of memory.",
+        glossary.len() / 1024
+    )
+}
+
 fn field_prefix(version: &str, prefix: &str) -> ExitCode {
     if !matches!(version, "4.4" | "4.6") {
         eprintln!(
@@ -169,6 +192,7 @@ pub(crate) fn reports(version: &str) -> impl Iterator<Item = (&'static str, &'st
         ("decodes", "Protocol bindings by selector"),
         ("dissector-tables", "Selector types and table properties"),
         ("dissectors", "Named dissectors"),
+        ("fieldcount", "Local field and protocol counts"),
         ("fields", "Field glossary"),
         ("ftypes", "Field types and widths"),
         ("heuristic-decodes", "Heuristic registrations"),
@@ -240,6 +264,7 @@ pub(crate) fn handle(args: &[String], compat: Compat) -> Option<ExitCode> {
     }
     let result = match name {
         "help" | "?" => help(&mut out, version),
+        "fieldcount" => field_count(&mut out, version),
         "fields" => versioned(&mut out, version, include_str!("fields.txt")),
         "values" => versioned(&mut out, version, include_str!("values.txt")),
         "ftypes" => versioned(&mut out, version, include_str!("ftypes.txt")),
@@ -250,8 +275,8 @@ pub(crate) fn handle(args: &[String], compat: Compat) -> Option<ExitCode> {
         "heuristic-decodes" => versioned(&mut out, version, include_str!("heuristics.txt")),
         "decodes" => versioned(&mut out, version, include_str!("decodes.txt")),
         "protocols" => protocols(&mut out, version),
-        "column-formats" | "elastic-mapping" | "enterprises" | "fieldcount" | "folders"
-        | "manuf" | "plugins" | "services" => {
+        "column-formats" | "elastic-mapping" | "enterprises" | "folders" | "manuf" | "plugins"
+        | "services" => {
             eprintln!("oxishark: unsupported report {name}, see -G help");
             return Some(ExitCode::from(2));
         }

@@ -14,6 +14,25 @@ fn report(version: &str, args: &[&str]) -> String {
 }
 
 #[test]
+fn field_counts_reflect_the_active_glossary() {
+    for version in ["4.0", "4.2", "4.4", "4.6"] {
+        let rows = report(version, &["-G", "fields"]);
+        let keys: std::collections::HashSet<_> = rows
+            .lines()
+            .filter_map(|row| row.split('\t').nth(2))
+            .collect();
+        assert_eq!(keys.len(), rows.lines().count());
+        let total = keys.len();
+        let protocols = rows.lines().filter(|r| r.starts_with("P\t")).count();
+        let counts = report(version, &["-G", "fieldcount"]);
+        assert!(counts.starts_with(&format!("There are {total} header fields registered, of which:\n\t0 are deregistered\n\t{protocols} are protocols\n\t0 have the same name as another field\n")));
+        if version == "4.6" {
+            assert_eq!(counts, report(version, &["-Gfieldcount"]));
+        }
+    }
+}
+
+#[test]
 fn reports_follow_the_profile_and_registry() {
     for version in ["4.0", "4.2", "4.4", "4.6"] {
         let rows = report(version, &["-G", "fields"]);
