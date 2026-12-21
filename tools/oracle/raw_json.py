@@ -140,9 +140,8 @@ def check():
         record[:50] + struct.pack(">HH", src, dst) + record[54:] for src in ports for dst in ports
     )
     compare(env, capture[:24] + queries, "DNS port pairs", [])
-    print(
-        f"jsonraw -j frame: {len(cases) + 11 + tagged + extra} exact cases on {env['OXISHARK_COMPAT']}"
-    )
+    total = len(cases) + 11 + tagged + extra
+    print(f"jsonraw -j frame: {total} exact cases on {env['OXISHARK_COMPAT']}")
 
 
 def compare(env, data, path, options):
