@@ -316,7 +316,7 @@ impl IoStat {
 /// The numbers that decide how the table is laid out.
 struct Layout {
     modern: bool,
-    /// The whole capture is one interval.
+    /// Use whole-capture precision and column widths, even for the boundary row (#305).
     whole: bool,
     /// Decimals of the interval labels.
     p: u32,
@@ -340,7 +340,12 @@ impl Layout {
         let whole = iv == 0 || iv >= dur_us;
         let (p, iv_us, nint) = if whole {
             let p = if dur_us < 10_000_000 { 3 } else { 1 };
-            (p, dur_us, u64::from(dur_us > 0))
+            // An explicit interval exactly as long as the capture keeps
+            // the final bucket if the displayed span rounds up (ties down).
+            // The interval itself is then truncated to the display precision.
+            let unit = 10u64.pow(6 - p);
+            let boundary = iv == dur_us && dur_us % unit > unit / 2;
+            (p, dur_us, u64::from(dur_us > 0) + u64::from(boundary))
         } else {
             let s = format!("{:06}", iv % 1_000_000);
             let p = match io.spec.written_decimals {
@@ -547,7 +552,12 @@ impl Layout {
             };
             self.width - short + extra
         };
-        (time_width(self.dur_us), time_width(self.iv_us))
+        // Before 4.6 both headings retain the same trailing padding even
+        // when rounding adds a digit to the duration alone (9.999999 s).
+        let carry = usize::from(
+            !self.modern && self.whole && self.nint == 2 && self.d_round > self.d_trunc,
+        );
+        (time_width(self.dur_us), time_width(self.iv_us) - carry)
     }
 
     /// The text of `Duration:` and `Interval:`.
@@ -563,7 +573,7 @@ impl Layout {
         } else {
             fmt_scaled(round_scaled(self.dur_us, self.p, self.modern), self.p)
         };
-        let iv = if self.whole {
+        let iv = if self.whole && self.nint <= 1 {
             fmt_scaled(round_scaled(self.dur_us, self.p, false), self.p)
         } else {
             // The whole part is right-aligned to the digits of the duration's whole part.
@@ -579,7 +589,7 @@ impl Layout {
     fn label_pair(&self, i: u64) -> (String, String) {
         let p = self.p;
         let scale = |us: u64| fmt_scaled(us / 10u64.pow(6 - p), p);
-        if self.whole {
+        if self.whole && self.nint <= 1 {
             return (
                 fmt_scaled(0, p),
                 fmt_scaled(round_scaled(self.dur_us, p, false), p),

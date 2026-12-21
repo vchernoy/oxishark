@@ -56,11 +56,8 @@ impl IoStat {
                 let (start, end) = l.label_pair(i);
                 let c = self.buckets.get(&i).and_then(|c| c.first()).copied();
                 let [frames, bytes] = c.unwrap_or([0, 0]);
-                let (start_us, end_us) = if l.whole {
-                    (0, l.dur_us)
-                } else {
-                    (i * l.iv_us, ((i + 1) * l.iv_us).min(l.dur_us))
-                };
+                let start_us = i * l.iv_us;
+                let end_us = ((i + 1) * l.iv_us).min(l.dur_us);
                 IoRow {
                     start,
                     end,
@@ -86,6 +83,42 @@ mod tests {
     use super::*;
     use crate::capture::Frame;
     use crate::iostat::IoSpec;
+
+    #[test]
+    fn final_boundary_has_a_counter_and_a_clipped_time_range() {
+        let spec = IoSpec::parse("io,stat,19.355676", Compat::V46)
+            .and_then(Result::ok)
+            .unwrap_or_else(|| unreachable!());
+        let mut io = IoStat::new(spec);
+        for (number, ts_sec, ts_nsec) in [(1, 0, 0), (2, 19, 355_676_000)] {
+            io.add(
+                &Frame {
+                    number,
+                    ts_sec,
+                    ts_nsec,
+                    orig_len: 70,
+                    linktype: 1,
+                    data: &[],
+                },
+                &[true],
+                true,
+            );
+        }
+        for (compat, last) in [
+            (Compat::V42, "19.4"),
+            (Compat::V44, "19.4"),
+            (Compat::V46, "38.7"),
+        ] {
+            let d = io.data(compat, 2);
+            assert_eq!(d.intervals, 2);
+            assert_eq!(d.rows[0].end, "19.3");
+            let row = &d.rows[1];
+            assert_eq!((row.start.as_str(), row.end.as_str()), ("19.3", last));
+            assert_eq!((row.start_us, row.end_us), (19_355_676, 19_355_676));
+            assert_eq!((row.frames, row.bytes), (1, 70));
+            assert!(io.data(compat, 1).truncated);
+        }
+    }
 
     #[test]
     fn rows_carry_the_cli_labels_and_counters() {
