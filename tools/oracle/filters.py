@@ -311,6 +311,12 @@ FIXED = [
     "tcp.options.mss_val",
     "tcp.options.wscale.shift",
     "tcp.options.timestamp.tsval > 0",
+    # SCTP common header
+    "sctp",
+    "sctp.srcport == 4567",
+    "sctp.dstport == 9876",
+    "sctp.port == 4567",
+    "sctp.verification_tag == 0x12345678",
     # udp / dns
     "udp.srcport == 53",
     "ntp",
