@@ -72,6 +72,21 @@ CASES = [
     fields(["eth.addr", "ip.addr", "ipv6.addr", "tcp.port", "udp.port"]),
     fields(F_BASIC),
     fields(F_WIDE),
+    fields(
+        [
+            "tcp.flags.fin",
+            "tcp.flags.syn",
+            "tcp.flags.reset",
+            "tcp.flags.push",
+            "tcp.flags.ack",
+            "tcp.flags.urg",
+            "tcp.flags.ece",
+            "tcp.flags.cwr",
+            "ip.flags.rb",
+            "ip.flags.df",
+            "ip.flags.mf",
+        ]
+    ),
     fields(F_WIDE[::-1]),
     [
         "-Tfields",

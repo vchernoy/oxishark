@@ -143,6 +143,11 @@ With `oxishark` on your PATH, add the matching line to your shell startup file.
 | Zsh | `~/.zshrc`, after `autoload -Uz compinit && compinit` | `source <(oxishark --completions zsh)` |
 | Fish | `~/.config/fish/config.fish` | `oxishark --completions fish | source` |
 
+The IPv4 and TCP header flags also work with `-e`, for example
+`-e ip.flags.df -e tcp.flags.syn -e tcp.flags.ack`. Missing flags
+produce blank cells. The 4.0 profile prints 0 or 1 and newer profiles
+print False or True.
+
 Press Tab after `-r`, `summary` or `table` for files, after `-T` for formats
 or after `-z` for statistics such as `plen,tree` and `io,stat,1`. Inside a quoted
 `-Y` filter, completion uses the browser vocabulary (`--list-fields [prefix]`).

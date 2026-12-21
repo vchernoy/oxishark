@@ -57,6 +57,9 @@
 *|F|Source or Destination Address|ip.addr|FT_IPv4|ip||0x0|
 4.0,4.2|F|Flags|ip.flags|FT_UINT8|ip|BASE_HEX|0xe0|Flags (3 bits)
 4.4,4.6|F|Flags|ip.flags|FT_UINT8|ip|BASE_HEX|0xe0|
+*|F|Reserved bit|ip.flags.rb|FT_BOOLEAN|ip|8|0x80|
+*|F|Don't fragment|ip.flags.df|FT_BOOLEAN|ip|8|0x40|
+*|F|More fragments|ip.flags.mf|FT_BOOLEAN|ip|8|0x20|
 4.0,4.2|F|Fragment Offset|ip.frag_offset|FT_UINT16|ip|BASE_DEC|0x1fff|Fragment offset (13 bits)
 4.4,4.6|F|Fragment Offset|ip.frag_offset|FT_UINT16|ip|BASE_DEC|0x1fff|
 *|F|Time to Live|ip.ttl|FT_UINT8|ip|BASE_DEC|0x0|
@@ -103,6 +106,14 @@
 *|F|Header Length|tcp.hdr_len|FT_UINT8|tcp|BASE_DEC|0x0|Data offset in 32-bit words
 4.0,4.2|F|Flags|tcp.flags|FT_UINT16|tcp|BASE_HEX|0xfff|Flags (12 bits)
 4.4,4.6|F|Flags|tcp.flags|FT_UINT16|tcp|BASE_HEX|0xfff|
+*|F|Congestion Window Reduced|tcp.flags.cwr|FT_BOOLEAN|tcp|12|0x80|
+*|F|ECN-Echo|tcp.flags.ece|FT_BOOLEAN|tcp|12|0x40|
+*|F|Urgent|tcp.flags.urg|FT_BOOLEAN|tcp|12|0x20|
+*|F|Acknowledgment|tcp.flags.ack|FT_BOOLEAN|tcp|12|0x10|
+*|F|Push|tcp.flags.push|FT_BOOLEAN|tcp|12|0x8|
+*|F|Reset|tcp.flags.reset|FT_BOOLEAN|tcp|12|0x4|
+*|F|Syn|tcp.flags.syn|FT_BOOLEAN|tcp|12|0x2|
+*|F|Fin|tcp.flags.fin|FT_BOOLEAN|tcp|12|0x1|
 *|F|Window|tcp.window_size_value|FT_UINT16|tcp|BASE_DEC|0x0|The window size value from the TCP header
 *|F|Checksum|tcp.checksum|FT_UINT16|tcp|BASE_HEX|0x0|Details at: https://www.wireshark.org/docs/wsug_html_chunked/ChAdvChecksums.html
 *|F|TCP Analysis Flags|tcp.analysis.flags|FT_NONE|tcp||0x0|This frame has some of the TCP analysis flags set

@@ -925,6 +925,13 @@ IPv4 and UDP. The first packet has `10.0.0.5,10.0.0.1` and `53124,53`.
 The flags comparison includes IPv6 and TCP pairs and captures with
 more than one header of the same protocol.
 
+### Individual IP and TCP flags (#123)
+
+With `-nr corpus/synthetic/tcp_http.pcap -c1 -Tfields -etcp.flags.syn -etcp.flags.fin`
+4.0.17 prints 1 and 0. On 4.2.2, 4.2.6, 4.4.19 and 4.6.10 the same
+fields are True and False. Selected-field JSON and EK retain the spelling as
+strings. The flags comparison covers all three IPv4 flags and eight TCP flags.
+
 ### UDP Decode As (#48)
 
 With `-d udp.port==60000,dns`, TShark selects ordinary DNS for both directions

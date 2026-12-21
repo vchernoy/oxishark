@@ -203,7 +203,10 @@ fn field_plan(
     let plain = format == Some("fields")
         && !use_flows
         && selectors.iter().flatten().all(|(_, spec)| {
-            spec.nth.is_none() && !spec.endpoint && !oxishark_core::depends_on_flows(spec.name)
+            spec.nth.is_none()
+                && spec.bits.is_none()
+                && !spec.endpoint
+                && !oxishark_core::depends_on_flows(spec.name)
         });
     if plain {
         oxishark_core::dissect::FieldPlan::new(

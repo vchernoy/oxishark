@@ -383,11 +383,12 @@ fn shell_completion() {
     let (_, output, _) = run(&["--list-output-fields", "tcp."], &[]);
     assert!(output.lines().any(|name| name == "tcp.srcport"));
     assert!(output.lines().any(|name| name == "tcp.port"));
-    assert!(
-        output
-            .lines()
-            .all(|name| name.starts_with("tcp.") && oxishark_core::table::is_supported_field(name))
-    );
+    assert!(output.lines().all(|name| {
+        name.starts_with("tcp.")
+            && (oxishark_core::table::is_supported_field(name)
+                || oxishark_filter::registry::lookup(name)
+                    .is_some_and(oxishark_filter::registry::FieldDef::is_header_flag))
+    }));
 }
 
 // Cargo runs these probes in CI as well. Local machines need only their own shells.
