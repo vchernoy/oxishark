@@ -1682,34 +1682,51 @@ fn ipv6_layer<'a>(
     let (Some(plen), Some(mut nh)) = (plen, nxt) else {
         return None;
     };
+    let claimed = (40 + plen as usize).min(rem);
+    let end = claimed.min(d.len());
     // Walk extension headers (hop-by-hop, routing, destination options, fragment).
     let (mut off, mut ext) = (40usize, 0usize);
     loop {
         let step = match nh {
-            0 | 43 | 60 => byte(d, off + 1).map(|l| (l as usize + 1) * 8),
-            44 => {
-                // Only a whole datagram goes on to the upper layer: the first fragment of several
-                // (more-fragments set) is left to reassembly, which shows no upper layer here.
-                if be16(d, off + 2).is_none_or(|v| v & 0xfff9 != 0) {
+            0 | 43 | 60 => {
+                if !quoted && !f.check((end, claimed), off + 2) {
                     return None;
                 }
-                Some(8)
+                let size = (usize::from(byte(d, off + 1)?) + 1) * 8;
+                if !quoted && !f.check((end, claimed), off + size) {
+                    return None;
+                }
+                size
+            }
+            44 => {
+                // A fragment header is eight bytes. Only atomic fragments
+                // continue to the next protocol. A real fragment must have
+                // payload on the wire, and shows data once a byte is captured.
+                if !quoted && !f.check((end, claimed), off + 8) {
+                    return None;
+                }
+                if be16(d, off + 2)? & 0xfff9 != 0 {
+                    if !quoted {
+                        if usize::from(plen) == ext + 8 {
+                            f.exception(false);
+                        } else if end > off + 8 {
+                            f.proto("data");
+                        }
+                    }
+                    return None;
+                }
+                8
             }
             _ => break,
         };
-        let (Some(advance), Some(following)) = (step, byte(d, off)) else {
-            return None;
-        };
-        nh = following;
-        off += advance;
-        ext += advance;
+        nh = byte(d, off)?;
+        off += step;
+        ext += step;
     }
     // An extension header cut short by the end of the capture throws before the tap.
     if off <= d.len() {
         f.tap_ip(quoted);
     }
-    let claimed = (40 + plen as usize).min(rem);
-    let end = claimed.min(d.len());
     let payload = d.get(off..end).unwrap_or(&[]);
     let reported = claimed.checked_sub(40 + ext);
     match nh {
