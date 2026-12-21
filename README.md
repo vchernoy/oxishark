@@ -268,7 +268,10 @@ DNS and NTP over UDP, empty UDP datagrams, UDP payloads classified as
 `data`, ICMP echo, header-only TCP and the SCTP common header alone or
 with one four-byte SHUTDOWN ACK, COOKIE ACK or SHUTDOWN COMPLETE chunk
 with zero flags. DCCP Data headers can use either sequence number
-length, without options or payload. Raw output also handles eight-byte
+length, without options or payload. Raw Ethernet MPLS output
+covers ordinary stacks, including capture cuts, ending without data or
+with opaque data beginning with a high nibble of 0xf. Other MPLS
+payloads are unsupported. Raw output also handles eight-byte
 ESP headers and terminal AH (12 or 24 bytes, next header 59) over
 IPv4 and IPv6, including capture cuts. Use complete frames except for
 these headers, ARP,

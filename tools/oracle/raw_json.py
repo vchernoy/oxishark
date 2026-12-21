@@ -138,6 +138,23 @@ def ntp_cases(env):
     return count + 3
 
 
+def mpls_cuts(env):
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    for kind in (0x8847, 0x8848):
+        for tag in (b"", bytes.fromhex("81000004")):
+            prefix = bytes(12) + tag + struct.pack(">H", kind)
+            for count in (1, 2, 3):
+                stack = bytes.fromhex("03039c40") * (count - 1) + bytes.fromhex("fffff103")
+                for tail in (b"", bytes.fromhex("ff11223344556677")):
+                    full = prefix + stack + tail
+                    for cut in range(len(prefix), len(full) + 1):
+                        data.extend(struct.pack("<4I", 1, 0, cut, len(full)) + full[:cut])
+    cases = ([], ["-Y", "mpls"], ["-Y", "mpls.label == 12345"], ["--no-duplicate-keys"])
+    for args in cases:
+        compare(env, data, "MPLS cuts", args)
+    return len(cases)
+
+
 def ipsec_cuts(env):
     data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
     for v6 in (False, True):
@@ -317,7 +334,7 @@ def check():
     ]:
         compare(env, mixed, "mixed timestamps", ["-Y", expr] if expr else [])
     extra = packet_options(env) + link_cases(env) + echo_cases(env) + udp_cuts(env) + arp_cuts(env)
-    extra += sctp_cuts(env) + dccp_cuts(env) + ipsec_cuts(env)
+    extra += sctp_cuts(env) + dccp_cuts(env) + ipsec_cuts(env) + mpls_cuts(env)
     # Link type 101 now works for bare IP. Mislabeled Ethernet must still fail.
     invalid_raw = subprocess.run(
         [CLI, "-n", "-r", "-", "-T", "jsonraw", "-j", "frame"],

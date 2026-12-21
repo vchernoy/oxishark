@@ -2584,6 +2584,17 @@ the experimental bits are 6,0, the bottom flags are 0,1 and the
 TTLs are 64,3. Both Ethernet types work behind a VLAN tag.
 An incomplete next word leaves the preceding values intact.
 
+### Raw MPLS spans (#77)
+
+In `-Tjsonraw -j frame`, each complete Ethernet MPLS entry contributes
+a four-byte `mpls_raw` span. With `--no-duplicate-keys` two or more
+entries form arrays of spans and filtered objects. A capture cut
+before the next label or the first payload byte gives `_ws.short_raw`.
+When the wire ends at the bottom entry, the malformed marker points
+at the start of the stack. A payload starting with 0xff gives a
+`data_raw` span for the captured portion. See `mpls_cuts` in
+`tools/oracle/raw_json.py` for both EtherTypes, with and without VLAN.
+
 ### Raw DCCP spans (#77)
 
 For a DCCP Data packet with no options or payload, `-T jsonraw -j frame`
