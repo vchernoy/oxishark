@@ -1306,6 +1306,17 @@ still produces a 24-byte record. Converting this snoop file back to
 pcap, nsecpcap or pcapng uses a snapshot length of 262144. See
 `tools/oracle/save.py` for the byte comparisons and filtered read-back.
 
+## Selected fields in PDML (#61)
+
+With `TZ=UTC`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 give
+the same packet structure on `-n -r - -Tpdml -eudp.port -eframe.number`.
+General information precedes the selected fields. Number and length
+values are hexadecimal without a prefix. Sizes use captured length,
+including when the original length is larger. Each occurrence has its
+own element. A duplicate selector keeps its last position. See
+`tools/oracle/pdml.py` for XML comparisons with the producer name and
+generation time checked separately, including metacharacters in DNS names.
+
 ## Ethernet snoop input (#55)
 
 `python3 tools/oracle/snoop.py` generates RFC 1761 version 2 in network

@@ -1,5 +1,5 @@
 //! Streaming JSON and Elasticsearch bulk output for explicit field lists.
-use crate::args::{Occurrence, Options};
+use crate::args::Options;
 use crate::output::{Selector, selected};
 use oxishark_core::{Compat, Fields, Frame};
 use std::io::Write as _;
@@ -140,11 +140,7 @@ pub(crate) fn packet(
             string(out, name);
             out.extend(b": [");
         }
-        let items = match opts.occurrence {
-            Occurrence::First => values.first_chunk::<1>().map_or(&[][..], |v| v.as_slice()),
-            Occurrence::Last => values.last_chunk::<1>().map_or(&[][..], |v| v.as_slice()),
-            Occurrence::All => &values,
-        };
+        let items = crate::output::occurrences(&values, opts.occurrence);
         for (i, value) in items.iter().enumerate() {
             if i > 0 {
                 out.push(b',');
