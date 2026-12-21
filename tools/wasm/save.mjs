@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { clickDownload } from "./download.mjs";
 
 const EXT = { pcapng: "pcapng", pcap: "pcap", nsecpcap: "pcap" };
 const FILTERS = ["", "tcp", "frame.number > 3 and not icmp", "udp.port in {53, 9}", "frame.number == 0"];
@@ -94,7 +95,7 @@ export async function checkSave(page, { cli, file, tag, picker = "none", formats
         const before = await state();
         let dl;
         try {
-          [dl] = await Promise.all([page.waitForEvent("download", { timeout: 60000 }), page.click("#save")]);
+          dl = await clickDownload(page, "#save", 60000);
         } catch (e) {
           // Report what the page shows, so a failure on a slow runner says why no download arrived.
           const after = await state();
