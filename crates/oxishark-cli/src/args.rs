@@ -392,12 +392,15 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
                 "r" => Time::Relative,
                 "d" => Time::Delta,
                 "dd" => Time::DisplayedDelta,
+                "a" => Time::Local,
+                "ad" => Time::LocalDate,
+                "adoy" => Time::LocalOrdinal,
                 "u" => Time::Utc,
                 "ud" => Time::UtcDate,
                 "udoy" => Time::UtcOrdinal,
                 _ => {
                     return Err(unsupported(
-                        "supported -t modes are e, r, d, dd, u, ud and udoy",
+                        "supported -t modes are e, r, d, dd, a, ad, adoy, u, ud and udoy",
                     ));
                 }
             });

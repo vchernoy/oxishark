@@ -83,6 +83,10 @@ reading stops with a warning and keeps earlier frames.
 Use `-t r` (relative, default), `-t e` (epoch), `-t d` (previous input frame)
 or `-t dd` (previous displayed frame). UTC modes are `-t u` (clock),
 `-t ud` (calendar date and clock) and `-t udoy` (year, ordinal day and clock).
+For the corresponding local times, use `-t a`, `-t ad` or `-t adoy`.
+The CLI reads `TZ` or the system zone on Unix. With no `TZ` on other
+platforms it uses UTC. A named zone requires installed zoneinfo files.
+An empty `TZ` selects UTC. The CLI reports an error for an unreadable zone.
 For nanosecond timestamps, `-t u` follows TShark 4.6.10 and prints only seven
 fractional digits. The dated UTC modes retain all nine digits.
 Use `-u hms` with `-t d` or `-t dd` to show hours, minutes and seconds.

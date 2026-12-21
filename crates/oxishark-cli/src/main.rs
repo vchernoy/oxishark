@@ -29,7 +29,7 @@ const USAGE: &str = "usage: oxishark -r <file|-> [--temp-dir <dir>] -T fields|js
        oxishark -G fields|protocols|ftypes|defaultprefs|currentprefs\n\
        oxishark -r <pcap|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|snoop] [-g] -w <new-file|-> [ -P -T fields -e <field> ]\n\
        oxishark -r <ethernet.pcap|ethernet.pcapng> -T jsonraw -j frame [-Y <filter>]\n\
-       oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
+       oxishark -r <file|-> [-Y <filter>] -x [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|a|ad|adoy|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
        oxishark -G dissector-tables|decodes|heuristic-decodes|values\n\
        oxishark --completions bash|zsh|fish\n\
        oxishark summary <file|->   (JSON capture overview)\n\
@@ -509,11 +509,18 @@ fn run(o: &Options) -> ExitCode {
     };
     // tshark treats an empty input as a capture with no packets (header and BOM are still printed;
     // 14 with the 4.6 profile): `CaptureReader` accepts it and yields no frames.
+    let clock = match hex::Clock::new(o.time_format) {
+        Ok(clock) => clock,
+        Err(e) => {
+            eprintln!("oxishark: cannot load local time zone: {e}");
+            return ExitCode::from(2);
+        }
+    };
     let reader = match cli_reader(path) {
         Ok(r) => r,
         Err(code) => return code,
     };
-    stream(o, path, reader, display_filter.as_ref())
+    stream(o, path, reader, display_filter.as_ref(), clock)
 }
 
 fn stream(
@@ -521,8 +528,8 @@ fn stream(
     path: &str,
     mut reader: Reader,
     display_filter: Option<&oxishark_filter::Filter>,
+    mut clock: hex::Clock,
 ) -> ExitCode {
-    let mut clock = hex::Clock::default();
     let mut capture = match prepare_output(o, reader.output_header()) {
         Ok(writer) => writer,
         Err(e) => {

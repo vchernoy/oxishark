@@ -20,7 +20,7 @@ _oxishark() {
             compadd -a names ;;
         -F) compadd pcapng pcap nsecpcap snoop ;;
         -u) compadd s hms ;;
-        -t) compadd e r d dd u ud udoy ;;
+        -t) compadd e r d dd a ad adoy u ud udoy ;;
         --hexdump) compadd frames all ascii delimit noascii time ;;
         -G) compadd fields protocols ftypes dissector-tables decodes heuristic-decodes defaultprefs currentprefs values ;;
         -T) compadd fields json jsonraw ek ;;

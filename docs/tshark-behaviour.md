@@ -1213,6 +1213,13 @@ eight-record captures in `tools/oracle/hex_dump.py`, with and without the
 filter selecting records two and four. TShark 4.0.17, 4.2.2 and 4.4.19
 reject the time option.
 
+With TShark 4.6.10 and `TZ=America/New_York`, `--hexdump time -t ad`
+at Unix second zero and 123456789 ns gives `1969-12-31 19:00:00.123456789`.
+Mode `adoy` uses `1969/365` and `a` omits the date. All retain the full
+fraction without a Z. The offset changes at seconds 1710054000 and
+1730613600. See the mixed pcapng and nanosecond pcap comparisons in
+`tools/oracle/hex_dump.py`, also with UTC, Kathmandu and an empty TZ.
+
 With 4.6.10 the UTC forms ignore the process time zone. For microsecond
 pcap `-t u` prints `00:00:04.000200`. For nanosecond pcap it truncates
 to seven fractional digits and appends Z (200 ns gives `00:00:04.0000002Z`,

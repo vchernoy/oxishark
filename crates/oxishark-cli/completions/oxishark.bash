@@ -42,7 +42,7 @@ _oxishark() {
             return ;;
         -F) choices='pcapng pcap nsecpcap snoop' ;;
         -u) choices='s hms' ;;
-        -t) choices='e r d dd u ud udoy' ;;
+        -t) choices='e r d dd a ad adoy u ud udoy' ;;
         --hexdump) choices='frames all ascii delimit noascii time' ;;
         -G) choices='fields protocols ftypes dissector-tables decodes heuristic-decodes defaultprefs currentprefs values' ;;
         -T) choices='fields json jsonraw ek' ;;
