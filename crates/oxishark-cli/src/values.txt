@@ -25,6 +25,22 @@
 *|V|arp.opcode|25|experimental 2
 *|V|arp.opcode|0|reserved
 *|V|arp.opcode|65535|reserved
+*|V|dccp.type|0|Request
+*|V|dccp.type|1|Response
+*|V|dccp.type|2|Data
+*|V|dccp.type|3|Ack
+*|V|dccp.type|4|DataAck
+*|V|dccp.type|5|CloseReq
+*|V|dccp.type|6|Close
+*|V|dccp.type|7|Reset
+*|V|dccp.type|8|Sync
+*|V|dccp.type|9|SyncAck
+*|V|dccp.type|10|Listen
+*|V|dccp.type|11|Reserved
+*|V|dccp.type|12|Reserved
+*|V|dccp.type|13|Reserved
+*|V|dccp.type|14|Reserved
+*|V|dccp.type|15|Reserved
 *|T|dns.flags.response|Message is a response|Message is a query
 *|V|dns.flags.opcode|0|Standard query
 *|V|dns.flags.opcode|1|Inverse query

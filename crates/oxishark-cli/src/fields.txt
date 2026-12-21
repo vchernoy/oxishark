@@ -3,6 +3,15 @@
 *|F|Sender MAC address|arp.src.hw_mac|FT_ETHER|arp||0x0|
 *|F|Sender IP address|arp.src.proto_ipv4|FT_IPv4|arp||0x0|
 *|F|Target IP address|arp.dst.proto_ipv4|FT_IPv4|arp||0x0|
+*|P|Datagram Congestion Control Protocol|dccp
+*|F|Source Port|dccp.srcport|FT_UINT16|dccp|BASE_PT_DCCP|0x0|
+*|F|Destination Port|dccp.dstport|FT_UINT16|dccp|BASE_PT_DCCP|0x0|
+*|F|Source or Destination Port|dccp.port|FT_UINT16|dccp|BASE_PT_DCCP|0x0|
+*|F|Data Offset|dccp.data_offset|FT_UINT8|dccp|BASE_DEC|0x0|
+*|F|CCVal|dccp.ccval|FT_UINT8|dccp|BASE_DEC|0x0|
+*|F|Checksum Coverage|dccp.cscov|FT_UINT8|dccp|BASE_DEC|0x0|
+*|F|Checksum|dccp.checksum|FT_UINT16|dccp|BASE_HEX|0x0|
+*|F|Type|dccp.type|FT_UINT8|dccp|BASE_DEC|0x0|
 *|P|Domain Name System|dns
 *|P|Multicast Domain Name System|mdns
 *|P|Link-local Multicast Name Resolution|llmnr

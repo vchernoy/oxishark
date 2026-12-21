@@ -47,6 +47,7 @@ oracle:
 	python3 tools/oracle/esp.py
 	python3 tools/oracle/igmp.py
 	python3 tools/oracle/vrrp.py
+	python3 tools/oracle/dccp.py
 	python3 tools/oracle/ospf.py
 	python3 tools/oracle/sctp.py
 	python3 tools/oracle/ntp.py

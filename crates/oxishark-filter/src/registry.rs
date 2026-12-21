@@ -220,7 +220,7 @@ fn direct(ty: FieldType, name: &str, fields: &Fields) -> Vec<Value> {
 pub const PROTOCOLS: &[&str] = &[
     "frame", "eth", "sll", "null", "ppp", "radiotap", "wlan", "arp", "ip", "ipv6", "icmp",
     "icmpv6", "tcp", "udp", "dns", "mdns", "llmnr", "http", "ssdp", "ah", "esp", "ntp", "igmp",
-    "vrrp", "sctp", "ospf",
+    "vrrp", "sctp", "ospf", "dccp",
 ];
 
 /// Which protocol name tshark gives a frame carrying `dns.*` fields: UDP port 53 is `dns`, 5353
@@ -596,6 +596,46 @@ static FIELDS: &[FieldDef] = &[
         name: "ntp.precision",
         ty: FieldType::Int8,
         source: Source::Direct("ntp.precision"),
+    },
+    FieldDef {
+        name: "dccp.srcport",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dccp.srcport"),
+    },
+    FieldDef {
+        name: "dccp.dstport",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dccp.dstport"),
+    },
+    FieldDef {
+        name: "dccp.data_offset",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dccp.data_offset"),
+    },
+    FieldDef {
+        name: "dccp.ccval",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dccp.ccval"),
+    },
+    FieldDef {
+        name: "dccp.cscov",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dccp.cscov"),
+    },
+    FieldDef {
+        name: "dccp.checksum",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dccp.checksum"),
+    },
+    FieldDef {
+        name: "dccp.type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dccp.type"),
+    },
+    FieldDef {
+        name: "dccp.port",
+        ty: FieldType::Uint(16),
+        source: Source::Union(&["dccp.srcport", "dccp.dstport"]),
     },
     FieldDef {
         name: "ospf.version",

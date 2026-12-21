@@ -431,15 +431,21 @@ fn shell_completion() {
     }
     let (_, all, _) = run(&["--list-output-fields"], &[]);
     let mut args = vec!["-r", "-", "-Tfields"];
+    let mut filter_only = Vec::new();
     for name in cli.lines() {
         assert!(
             oxishark_filter::Filter::parse_with_record(name, oxishark_core::Compat::default())
                 .is_ok(),
             "{name}"
         );
-        assert!(all.lines().any(|s| s == name), "{name}");
-        args.extend(["-e", name]);
+        if all.lines().any(|s| s == name) {
+            args.extend(["-e", name]);
+        } else {
+            filter_only.push(name);
+        }
     }
+    // A DCCP protocol label needs relative sequence numbers.
+    assert_eq!(filter_only, ["dccp"]);
     let (code, _, err) = run(&args, &sample_pcap());
     assert_eq!(code, Some(0), "{err}");
     let (_, output, _) = run(&["--list-output-fields", "tcp."], &[]);

@@ -259,6 +259,13 @@ With `OXISHARK_COMPAT=4.0`, both fields are unsigned. Use
 `-Y 'ntp.precision >= 128'` to select the same packets on that release. Private mode (7) omits the leap indicator. A match does not validate
 the rest of the message.
 
+For DCCP over IPv4 or IPv6, use
+`-Y 'dccp.port == 4567' -T fields -e dccp.srcport -e dccp.dstport -e dccp.type`.
+The other common fields are `dccp.data_offset`, `dccp.ccval`, `dccp.cscov`
+and `dccp.checksum`. Use `-Y dccp` once both ports are present. The
+conversation-dependent label `-e dccp`, sequence numbers, options and
+checksum validation are outside this subset.
+
 For OSPFv2 or OSPFv3, use
 `-Y 'ospf.area_id == 0.0.0.0' -T fields -e ospf.version -e ospf.msg -e ospf.packet_length -e ospf.srcrouter`.
 Both IDs use dotted decimal even for IPv6. Authentication and message bodies

@@ -747,9 +747,7 @@ fn stream(
     let mut flows = oxishark_core::Flows::new(o.prefs, limits);
     let (selectors, record_fields) = output::resolve(o, compat);
     let format = o.format.as_deref();
-    let protocols: Vec<_> = args::OUTPUT_PROTOCOLS
-        .iter()
-        .copied()
+    let protocols: Vec<_> = args::output_protocols()
         .filter(|name| {
             selectors
                 .iter()
