@@ -1717,6 +1717,17 @@ after the IP header. With zero payload length on the wire, only the IPv6
 case matches. `esp.spi` first appears after four bytes (1 prints as
 `0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
 
+## OSPF common fields (#471)
+
+With IP protocol 89, versions 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
+first match `-Y ospf` at four captured payload bytes. For `02 01 00 2c`,
+`-T fields -e ospf -e ospf.version -e ospf.msg -e ospf.packet_length`
+prints `ospf`, `2`, `1`, `44`. Following those bytes with `c0 00 02 01`
+gives `ospf.srcrouter` 192.0.2.1. Another four bytes `0a 00 00 01`
+give `ospf.area_id` 10.0.0.1. The same cut points and ID format apply
+to OSPFv3 over IPv6 and even version 9. Reproduce with
+`python3 tools/oracle/ospf.py`.
+
 ## SCTP common header (#465)
 
 With 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, use IP protocol 132

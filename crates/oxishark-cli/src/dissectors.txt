@@ -27,6 +27,7 @@
 *|ntp|NTP
 *|null|Null
 *|null.loop|Null
+*|ospf|OSPF
 *|ppp|PPP
 *|ppp_hdlc|PPP
 *|ppp_lcp_options|PPP

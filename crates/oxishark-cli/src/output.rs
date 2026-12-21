@@ -288,6 +288,7 @@ pub(crate) fn add_protocols(
         // ESP and ICMPv6 may be present before their first field.
         let first = match name {
             "igmp" => Some("igmp.type"),
+            "ospf" => Some("ospf.version"),
             "vrrp" => Some("vrrp.typever"),
             "icmp" => Some("icmp.type"),
             "icmpv6" => Some("icmpv6.type"),

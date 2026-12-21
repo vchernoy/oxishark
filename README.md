@@ -37,7 +37,7 @@ A network traffic analyzer in Rust, every field of which is checked against tsha
 *A packet analyzer in safe Rust whose every dissected field is checked against tshark's output.*
 
 **Status: stage 0 and the start of stage 1 (TCP conversations, HTTP reassembly).** Reads `pcap`, `pcapng` and Ethernet `snoop` version 2 (RFC 1761), plain or gzip/LZ4/zstd compressed in the CLI (recognised by content, streamed), dissects raw IP, Linux cooked (SLL and SLL2), BSD null and loopback, PPP, radiotap with basic 802.11 headers and unprotected SNAP data, Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
-(with extension headers), IPv4/IPv6 tunnels (IP in IP, GRE version 0, and the inner Ethernet header of GRE 0x6558 and VXLAN), ICMP, ICMPv6, IGMP membership headers, VRRP advertisement headers, SCTP common headers, the Authentication Header and the fixed ESP header, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options, stream numbers, relative seq/ack, tshark's sequence analysis: `tcp.stream`, `tcp.analysis.*`, and reassembly of HTTP messages over several segments), UDP, DNS
+(with extension headers), IPv4/IPv6 tunnels (IP in IP, GRE version 0, and the inner Ethernet header of GRE 0x6558 and VXLAN), ICMP, ICMPv6, IGMP membership headers, VRRP advertisement headers, OSPFv2/v3 common fields, SCTP common headers, the Authentication Header and the fixed ESP header, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options, stream numbers, relative seq/ack, tshark's sequence analysis: `tcp.stream`, `tcp.analysis.*`, and reassembly of HTTP messages over several segments), UDP, DNS
 (UDP/TCP: header, questions, A addresses; a TCP message may span segments), NTP (flags, version, mode, stratum, poll and precision), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`, also when a message spans TCP segments). The CLI depends only on the compression libraries (flate2, lz4_flex and libzstd) and, on Unix, `signal-hook` and `rustix` (stopping a pipe capture); the browser build depends on libzstd, lz4_flex and `wasm-bindgen`. No `unsafe` in the CLI and the libraries. Not supported yet: `tcp.reassembled_in`, IP fragment reassembly (outside the UDP statistics), TLS and HTTP/2,
 802.11 aggregation and encrypted payloads. Supported link types are 0, 1, 9, 12, 14, 101, 108, 113, 127, 228, 229 and 276.
 
@@ -248,6 +248,11 @@ With `OXISHARK_COMPAT=4.0`, both fields are unsigned. Use
 `-Y 'ntp.precision >= 128'` to select the same packets on that release. Private mode (7) omits the leap indicator. A match does not validate
 the rest of the message.
 
+For OSPFv2 or OSPFv3, use
+`-Y 'ospf.area_id == 0.0.0.0' -T fields -e ospf.version -e ospf.msg -e ospf.packet_length -e ospf.srcrouter`.
+Both IDs use dotted decimal even for IPv6. Authentication and message bodies
+are outside this subset.
+
 For SCTP over IPv4 or IPv6, use
 `-Y 'sctp.port == 4567' -T fields -e sctp.srcport -e sctp.dstport -e sctp.verification_tag`.
 These three fields are appended to the TSV table. Use `-e sctp.port`
@@ -451,7 +456,7 @@ number is 0. Replace it with the stream you want to follow. Inside a quoted
 `-Y` filter, completion uses `--list-fields --cli [prefix]`, including the three
 CLI time fields and the numeric pcapng packet options. Without `--cli`, `--list-fields` lists the browser vocabulary.
 For `-e`, it uses output columns (`--list-output-fields [prefix]`).
-Protocol selectors `frame`, `null`, `ppp`, `sll`, `eth`, `udp`, `tcp`, `sctp`, `http`, `ip`, `ipv6`,
+Protocol selectors `frame`, `null`, `ppp`, `sll`, `eth`, `udp`, `tcp`, `sctp`, `ospf`, `http`, `ip`, `ipv6`,
 `icmp`, `icmpv6`, `ah`, `esp`, `arp`, `dns`, `mdns`, `llmnr`, `ntp`, `ssdp`, `radiotap` and
 `wlan` print labels. For basic 802.11 over radiotap, use `-e radiotap -e wlan`
 for the capture header, frame subtype and flags.

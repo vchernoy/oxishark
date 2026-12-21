@@ -154,6 +154,11 @@ pub const COLUMNS: &[&str] = &[
     "sctp.srcport",
     "sctp.dstport",
     "sctp.verification_tag",
+    "ospf.version",
+    "ospf.msg",
+    "ospf.packet_length",
+    "ospf.srcrouter",
+    "ospf.area_id",
 ];
 
 /// Endpoint selectors available to -e in addition to the fixed TSV schema.

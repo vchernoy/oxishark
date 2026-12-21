@@ -311,6 +311,16 @@ FIXED = [
     "tcp.options.mss_val",
     "tcp.options.wscale.shift",
     "tcp.options.timestamp.tsval > 0",
+    # OSPF common header
+    "ospf",
+    "not ospf",
+    "ospf.version == 2",
+    "ipv6 && ospf.version == 3",
+    "ospf.msg == 5",
+    "ospf.packet_length == 44",
+    "ospf.srcrouter == 192.0.2.1",
+    "ospf.area_id == 10.0.0.1",
+    "ospf.area_id == 0.0.0.0",
     # SCTP common header
     "sctp",
     "sctp.srcport == 4567",
