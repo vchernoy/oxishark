@@ -138,6 +138,22 @@ def ntp_cases(env):
     return count + 3
 
 
+def arp_cuts(env):
+    original = (ROOT / "corpus/synthetic/arp_icmp.pcap").read_bytes()
+    data = bytearray(original[:24])
+    for tag in (b"", bytes.fromhex("81000001"), bytes.fromhex("88a8000181000002")):
+        prefix = original[40:52] + tag + original[52:54]
+        for opcode in (1, 2):
+            body = original[54:60] + struct.pack(">H", opcode) + original[62:82]
+            for cut in range(len(body) + 1):
+                data.extend(struct.pack("<4I", 1, 0, len(prefix) + cut, len(prefix) + len(body)))
+                data.extend(prefix + body[:cut])
+    cases = ([], ["-Y", "frame.cap_len < frame.len"], ["--no-duplicate-keys"])
+    for args in cases:
+        compare(env, data, "ARP cuts", args)
+    return len(cases)
+
+
 def udp_cuts(env):
     count = 0
     for link, tag in ((1, b""), (1, bytes.fromhex("81000001")), (101, b"")):
@@ -246,7 +262,7 @@ def check():
         "frame.number == 4",
     ]:
         compare(env, mixed, "mixed timestamps", ["-Y", expr] if expr else [])
-    extra = packet_options(env) + link_cases(env) + echo_cases(env) + udp_cuts(env)
+    extra = packet_options(env) + link_cases(env) + echo_cases(env) + udp_cuts(env) + arp_cuts(env)
     # Link type 101 now works for bare IP. Mislabeled Ethernet must still fail.
     invalid_raw = subprocess.run(
         [CLI, "-n", "-r", "-", "-T", "jsonraw", "-j", "frame"],
