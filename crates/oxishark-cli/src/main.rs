@@ -9,6 +9,7 @@ mod calendar;
 mod completion;
 mod filter;
 mod hex;
+mod hosts;
 mod json;
 mod output;
 mod raw;
@@ -22,7 +23,7 @@ use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: oxishark -r <file|-> -T fields|json|ek -e <field>... [-E header=y|n] [-E separator=<c>]\n\
-       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns]... [-n] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
+       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns]... [-n | -N n -H <hosts>] [-q|-Q] [-l] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        oxishark -G fields|protocols|ftypes|defaultprefs\n\
        oxishark -r <pcap|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap] [-g] -w <new-file|-> [ -P -T fields -e <field> ]\n\
        oxishark -r <ethernet.pcap> -T jsonraw -j frame [-Y <filter>]\n\
@@ -193,6 +194,72 @@ fn needs_flows(o: &Options) -> bool {
     !o.stats.is_empty() || o.fields.iter().any(|f| oxishark_core::depends_on_flows(f))
 }
 
+/// How each frame is dissected: in full for the output (with the conversation table when the
+/// filter or the output can depend on it), or lazily for `-Y` (issue #35, see `filter::Lazy`).
+struct Dissection<'f> {
+    plan: oxishark_core::dissect::FieldPlan,
+    lazy: Option<filter::Lazy<'f>>,
+    use_flows: bool,
+    taps: bool,
+}
+
+impl<'f> Dissection<'f> {
+    fn new(
+        o: &Options,
+        filter: Option<&'f oxishark_filter::Filter>,
+        taps: bool,
+        saving: bool,
+        selectors: &[output::Selector<'_>],
+    ) -> Self {
+        let format = o.format.as_deref();
+        let output_flows = needs_flows(o) || (format.is_some() && format != Some("fields"));
+        let lazy_filter = filter.filter(|_| filter::Lazy::applies(o, taps));
+        let use_flows = if lazy_filter.is_some() {
+            output_flows
+        } else {
+            filter.is_some() || needs_flows(o)
+        };
+        let plan = field_plan(format, use_flows, selectors);
+        let lazy = lazy_filter.map(|f| {
+            filter::Lazy::new(
+                f,
+                plan,
+                output_flows,
+                format.is_some() || saving,
+                format.is_some() && o.hex.is_none(),
+            )
+        });
+        Self {
+            plan,
+            lazy,
+            use_flows,
+            taps,
+        }
+    }
+
+    /// Dissects `fr` into `dissected`; false if the frame is known not to pass the filter.
+    fn frame(
+        &self,
+        fr: &oxishark_core::Frame<'_>,
+        o: &Options,
+        compat: oxishark_core::Compat,
+        dissected: &mut oxishark_core::Fields,
+        flows: &mut oxishark_core::Flows,
+    ) -> bool {
+        if let Some(lz) = &self.lazy {
+            return lz.dissect(fr, o, compat, dissected, flows);
+        }
+        self.plan
+            .extract_with_dns_ports(fr, compat, dissected, self.taps, o.dns_ports.clone());
+        if self.use_flows {
+            if let Some(note) = flows.annotate(fr, dissected) {
+                note.apply(dissected);
+            }
+        }
+        true
+    }
+}
+
 fn field_plan(
     format: Option<&str>,
     use_flows: bool,
@@ -267,12 +334,15 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
     o.stats
         .iter()
         .map(|spec| match spec {
-            args::StatArg::Hosts => Ok((
+            args::StatArg::Hosts(src) => Ok((
                 Stat::Types(Box::new(oxishark_core::lengths::Types::hosts())),
-                Vec::new(),
+                vec![filter::compile_stat_text(src)?],
             )),
             args::StatArg::Types => Ok((Stat::Types(Box::default()), Vec::new())),
-            args::StatArg::Lengths => Ok((Stat::Lengths(Box::default()), Vec::new())),
+            args::StatArg::Lengths(src) => Ok((
+                Stat::Lengths(Box::default()),
+                vec![filter::compile_stat_text(src)?],
+            )),
             args::StatArg::Table(spec) => Ok((
                 Stat::Table(oxishark_core::stats::Table::new(spec.clone())),
                 vec![filter::compile_stat(spec)?],
@@ -301,12 +371,13 @@ fn feed(
     matched: &mut Vec<bool>,
 ) {
     for (stat, fs) in tables {
+        let passes = || filter::passes(fr, fs.first().and_then(Option::as_ref), dissected, o);
         match stat {
-            Stat::Types(t) => t.add(fr, dissected),
-            Stat::Lengths(t) => t.add(fr, !dissected.io_tap_skipped()),
+            Stat::Types(t) => t.add_filtered(fr, dissected, passes()),
+            Stat::Lengths(t) => t.add(fr, !dissected.io_tap_skipped() && passes()),
             Stat::Table(table) => {
                 table.frame(fr);
-                if filter::passes(fr, fs.first().and_then(Option::as_ref), dissected, o) {
+                if passes() {
                     table.add(fr, dissected);
                 }
             }
@@ -367,9 +438,8 @@ fn stream(
     let selectors = output::resolve(o, compat);
     let format = o.format.as_deref();
     let mut printed = false;
-    let use_flows = display_filter.is_some() || needs_flows(o);
-    let plan = field_plan(format, use_flows, &selectors);
     let taps = !tables.is_empty();
+    let dissection = Dissection::new(o, display_filter, taps, capture.is_some(), &selectors);
     let track_udp = o.udp_fragments();
     let mut fragments = oxishark_core::stats::UdpFragments::default();
     let limit = o.count.map_or(u64::MAX, u64::from);
@@ -393,11 +463,8 @@ fn stream(
                 }
                 // Every frame goes through the conversation table, shown or not, unless nothing
                 // asked for can depend on it.
-                plan.extract_with_dns_ports(&fr, compat, &mut dissected, taps, o.dns_ports.clone());
-                if use_flows {
-                    if let Some(note) = flows.annotate(&fr, &dissected) {
-                        note.apply(&mut dissected);
-                    }
+                if !dissection.frame(&fr, o, compat, &mut dissected, &mut flows) {
+                    continue;
                 }
                 if track_udp && !fragments.observe(&mut dissected) {
                     eprintln!("oxishark: too many pending IPv4 UDP datagrams");
@@ -405,7 +472,8 @@ fn stream(
                 }
                 feed(&mut tables, &fr, &dissected, o, &mut matched);
                 if (format.is_some() || capture.is_some())
-                    && filter::passes(&fr, display_filter, &dissected, o)
+                    && (dissection.lazy.is_some()
+                        || filter::passes(&fr, display_filter, &dissected, o))
                 {
                     if let Some(writer) = &mut capture {
                         if let Err(e) = writer.packet(&fr) {

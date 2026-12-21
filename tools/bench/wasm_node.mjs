@@ -27,6 +27,16 @@ for (const [name, filter] of [["tcp443", "tcp.port == 443"], ["dns", "dns"], ["i
   out[`scan_${name}_ms`] = scanMs;
   out[`scan_${name}_hits`] = hits.length;
 }
+// Every frame dissected (no summary): what a filter the summary cannot decide costs; with lazy
+// dissection (issue #35) only the fields the filter reads are kept.
+s.set_summary(false);
+for (const [name, filter] of [["tcp443", "tcp.port == 443"], ["dns", "dns"], ["ipaddr", "udp and ip.addr == 10.1.2.0/24"], ["ttl", "ip.ttl > 60 and tcp.flags.syn == 1"]]) {
+  s.set_filter(filter);
+  const [hits, scanMs] = ms(() => s.scan(0, total));
+  out[`dissect_${name}_ms`] = scanMs;
+  out[`dissect_${name}_hits`] = hits.length;
+}
+s.set_summary(true);
 const [rows, rowsMs] = ms(() => s.rows(Array.from({ length: Math.min(total, 5000) }, (_, i) => i)));
 out.rows5000_ms = rowsMs;
 out.rows5000_json_bytes = rows.length;

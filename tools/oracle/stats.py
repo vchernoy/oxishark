@@ -52,6 +52,7 @@ CASES = [
     ["-z", "io,stat,0,COUNT(tcp.srcport)tcp.srcport"],
     ["-z", "io,stat,0,SUM(ip.len)udp && (ip.len > 0),MIN(frame.number)ip && frame.number"],
     ["-z", "io,stat,0,SUM(ip.len)ip.len > 20,AVG(udp.length)udp.length"],
+    ["-z", "io,stat,0,SUM(ip.id)ip.id,MIN(ip.id)ip.id,MAX(ip.id)ip.id,AVG(ip.id)ip.id"],
     ["-z", "io,stat,0,MIN(frame.cap_len)frame.cap_len,MAX(frame.number)frame.number"],
     ["-z", "io,stat,0.1,udp,COUNT(frame.len)frame.len"],
     [
@@ -103,6 +104,11 @@ def main(subdir, minimum):
         jobs.extend((f, ["-z", "plen,tree"]) for f in files)
         jobs.extend((f, ["-z", "ptype,tree"]) for f in files)
         jobs.extend((f, ["-z", "ip_hosts,tree"]) for f in files)
+
+        jobs.extend(
+            (f, ["-z", "plen,tree,frame.number > 1", "-z", "ip_hosts,tree,frame.number > 1"])
+            for f in files
+        )
 
     def work(ix_job):
         ix, (path, args) = ix_job

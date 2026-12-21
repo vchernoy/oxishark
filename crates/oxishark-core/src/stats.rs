@@ -21,6 +21,19 @@ pub use fragments::UdpFragments;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+/// Address and port of one transport endpoint.
+pub type Endpoint = (Addr, u16);
+
+/// UDP tap endpoints, excluding quoted datagrams as in conversation counts.
+pub fn udp_endpoints(fields: &Fields) -> impl Iterator<Item = (Endpoint, Endpoint)> + '_ {
+    fields
+        .5
+        .udp
+        .iter()
+        .filter(|u| !u.error)
+        .map(|u| ((u.src, u.sport), (u.dst, u.dport)))
+}
+
 /// Which table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {

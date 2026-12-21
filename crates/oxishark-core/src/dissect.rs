@@ -104,6 +104,9 @@ impl Compat {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FieldPlan {
     skip: u128,
+    /// Protocol names (the part before the first dot) whose fields are all kept, for a display
+    /// filter that tests a bare protocol; 0 for none.
+    keep_protocols: u128,
 }
 
 impl FieldPlan {
@@ -114,7 +117,23 @@ impl FieldPlan {
         let keep = names.fold(Self::bit("http.response.code"), |bits, name| {
             bits | Self::bit(name)
         });
-        Self { skip: !keep }
+        Self {
+            skip: !keep,
+            keep_protocols: 0,
+        }
+    }
+
+    /// Like [`FieldPlan::new`], and also keeps every field of the protocols in `protocols`
+    /// (`tcp` keeps `tcp.*`): what a bare protocol name in a display filter needs, since it
+    /// is true when the frame has any field of that protocol.
+    #[must_use]
+    pub fn with_protocols<'a>(
+        names: impl Iterator<Item = &'a str>,
+        protocols: impl Iterator<Item = &'a str>,
+    ) -> Self {
+        let mut plan = Self::new(names);
+        plan.keep_protocols = protocols.fold(0, |bits, p| bits | Self::bit(p));
+        plan
     }
 
     #[inline]
@@ -127,7 +146,10 @@ impl FieldPlan {
 
     #[inline]
     fn wants(self, name: &str) -> bool {
-        self.skip == 0 || self.skip & Self::bit(name) == 0
+        self.skip == 0
+            || self.skip & Self::bit(name) == 0
+            || (self.keep_protocols != 0
+                && self.keep_protocols & Self::bit(name.split('.').next().unwrap_or(name)) != 0)
     }
 
     /// Extract only for plain named columns. Layer selectors, filters,
