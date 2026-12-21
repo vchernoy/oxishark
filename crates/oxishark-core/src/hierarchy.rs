@@ -11,7 +11,42 @@
 //! the indentation of the 16th and marks the name with a leading `...`.
 
 use crate::dissect::Compat;
+use crate::flow::Addr;
+use std::collections::HashSet;
 use std::fmt::Write as _;
+
+/// SSDP selection shared by all hierarchy filters in one pass.
+/// Observe complete dissections before applying any tap filters.
+#[derive(Debug, Default)]
+pub struct SsdpConversations(HashSet<[(Addr, u16); 2]>);
+
+impl SsdpConversations {
+    /// Returns false if another remembered conversation would exceed the limit.
+    pub fn observe(&mut self, fields: &mut crate::Fields, limit: usize) -> bool {
+        let Some(udp) = fields.5.udp.last() else {
+            return true;
+        };
+        if udp.error || udp.payload_len == 0 || ![udp.sport, udp.dport].contains(&1900) {
+            return true;
+        }
+        let mut pair = [(udp.src, udp.sport), (udp.dst, udp.dport)];
+        pair.sort_unstable();
+        if fields.chain().last() == Some(&"udp") && self.0.contains(&pair) {
+            fields.proto("ssdp");
+        } else if fields.chain().contains(&"ssdp")
+            && (fields.get("http.response.code").is_some()
+                || fields
+                    .get("http.request.method")
+                    .is_some_and(|m| !matches!(m, "NOTIFY" | "SUBSCRIBE" | "UNSUBSCRIBE")))
+        {
+            if self.0.len() >= limit && !self.0.contains(&pair) {
+                return false;
+            }
+            self.0.insert(pair);
+        }
+        true
+    }
+}
 
 /// One node of the tree.
 #[derive(Debug, Clone)]

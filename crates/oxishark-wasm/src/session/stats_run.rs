@@ -20,7 +20,7 @@ use crate::push_json_str;
 use crate::summary::{Need, resolve};
 use oxishark_core::Frame;
 use oxishark_core::dissect::{Compat, FieldPlan, Fields};
-use oxishark_core::hierarchy::{Hierarchy, shows_frame};
+use oxishark_core::hierarchy::{Hierarchy, SsdpConversations, shows_frame};
 use oxishark_core::iostat::{IoSpec, IoStat};
 use oxishark_core::stats::{Kind, Proto, Spec, Table, UdpFragments};
 use oxishark_filter::{ErrorKind, Filter};
@@ -45,6 +45,7 @@ pub(super) struct StatRun {
     known: Vec<&'static str>,
     /// IPv4 fragments of unfiltered UDP and IP tables (see the CLI's `udp_fragments`).
     fragments: Option<UdpFragments>,
+    ssdp: SsdpConversations,
     /// The next frame to count.
     next: usize,
     total: usize,
@@ -149,7 +150,13 @@ impl StatRun {
             Some(filter) => session.verdict_for(self.next, filter, &self.needed, &self.known),
         };
         match &mut self.stat {
-            Stat::Phs(_) if verdict() == Some(false) => {}
+            Stat::Phs(_)
+                if verdict() == Some(false)
+                    && session
+                        .store
+                        .summaries
+                        .get(self.next)
+                        .is_some_and(crate::summary::Summary::excludes_ssdp) => {}
             Stat::Table(table) if verdict() == Some(false) => {
                 // A rejected frame still sets the origin for relative time.
                 table.frame(&fr);
@@ -189,6 +196,10 @@ impl StatRun {
                 self.error = Some("too many pending IPv4 UDP datagrams".to_owned());
                 return;
             }
+        }
+        if matches!(self.stat, Stat::Phs(_)) && !self.ssdp.observe(&mut fields, MAX_ROWS) {
+            self.error = Some("too many SSDP conversations".to_owned());
+            return;
         }
         let pass = self
             .filter
@@ -382,6 +393,7 @@ impl Session {
             .map(|f| resolve(&f.field_names()))
             .unwrap_or_default();
         self.stats = Some(Box::new(StatRun {
+            ssdp: SsdpConversations::default(),
             needed,
             known,
             stat,
@@ -507,6 +519,61 @@ mod tests {
             assert!(s.stats_step(budget) > 0);
         }
         s.stats_result()
+    }
+
+    #[test]
+    fn filtered_ssdp_remembers_rejected_requests() {
+        let mut bytes = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0];
+        bytes.extend([0; 8]);
+        bytes.extend([255, 255, 0, 0, 1, 0, 0, 0]);
+        for body in [b"GET / HTTP/1.1\r\n\r\n".as_slice(), &[0; 20]] {
+            let n = u8::try_from(body.len()).unwrap_or_default();
+            bytes.extend([0; 8]);
+            bytes.extend([42 + n, 0, 0, 0, 42 + n, 0, 0, 0]);
+            bytes.extend([0; 12]);
+            bytes.extend([
+                8,
+                0,
+                0x45,
+                0,
+                0,
+                28 + n,
+                0,
+                1,
+                0,
+                0,
+                64,
+                17,
+                0,
+                0,
+                10,
+                0,
+                0,
+                1,
+                10,
+                0,
+                0,
+                2,
+            ]);
+            bytes.extend([0xee, 0x48, 7, 0x6c, 0, 8 + n, 0, 0]);
+            bytes.extend(body);
+        }
+        let mut whole = Session::from_bytes(&bytes).unwrap_or_else(|_| unreachable!());
+        let filter = "frame.number == 2 && ssdp";
+        whole.set_summary(false);
+        let want = memory(&mut whole, "io,phs", filter, 1);
+        assert!(want.contains("\"ssdp\",1,62"), "{want}");
+        whole.set_summary(true);
+        assert_eq!(memory(&mut whole, "io,phs", filter, 1), want);
+        let mut spooled = Session::spooled();
+        assert!(spooled.push(&bytes).is_ok());
+        let mut stream = spooled.take_spool();
+        assert!(spooled.finish().is_ok());
+        stream.extend(spooled.take_spool());
+        spooled.stats_begin("io,phs", filter);
+        assert_eq!(spooled.stats_skip(2), 0);
+        assert_eq!(spooled.stats_step_bytes(&stream, 0.0), 2);
+        assert_eq!(spooled.stats_result(), want);
     }
 
     #[test]
