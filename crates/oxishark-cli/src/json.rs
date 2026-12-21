@@ -74,7 +74,7 @@ pub(crate) fn packet(
     position: Position<'_>,
 ) -> Result<(), std::process::ExitCode> {
     let ek = opts.format.as_deref() == Some("ek");
-    let typed = matches!(compat, Compat::V42 | Compat::V44);
+    let typed = matches!(compat, Compat::V40 | Compat::V42 | Compat::V44);
     let day = date(fr.ts_sec, opts.index_offset.unwrap_or_default());
     if ek {
         let _ = write!(out, r#"{{"index":{{"_index":"packets-{day}""#);

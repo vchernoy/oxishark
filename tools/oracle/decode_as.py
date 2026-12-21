@@ -45,7 +45,7 @@ def check():
     # Exercise mDNS cache-flush on a nonstandard port, including ordinary
     # DNS and LLMNR registrations at the opposite endpoint.
     answers = bytearray(data[:24])
-    for src, cls in itertools.product((53, 5353, 5355, 61000), (1, 0x8001)):
+    for src, cls in itertools.product((53, 5353, 5355, 61000), (0, 1, 3, 255, 0x8001, 0xFFFF)):
         header = struct.pack(">6H", 0, 0x8400, 0, 1, 0, 0)
         rr = b"\x01a\x00" + struct.pack(">HHIH4B", 1, cls, 5, 4, 1, 2, 3, 4)
         answers.extend(packet(False, src, 60000, header + rr))
@@ -55,6 +55,7 @@ def check():
         (data, ("67,mdns", "60000,dns")),
         (data, ("5353-5355,dns", "5355,mdns")),
         (answers, ("60000,mdns",)),
+        (answers, ("60000,dns",)),
     ]
     for sample, ports in mdns:
         for expr, fmt in (("", "fields"), ("mdns", "json"), ("dns", "ek"), ("llmnr", "fields")):

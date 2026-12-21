@@ -52,7 +52,7 @@ def hierarchy(env):
 
 def check():
     env = tshark_table.our_env()
-    # 4.0 prints the octets as unsigned (#398). Cover the common range there.
+    # 4.0 prints the octets as unsigned (#398).
     signed = not env["OXISHARK_COMPAT"].startswith("4.0.")
     data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
     for v6 in (False, True):
@@ -62,7 +62,7 @@ def check():
             data.extend(packet(v6, 123, 42000, payload))
         for value in range(256):
             data.extend(packet(v6, 123, 42000, bytes([36, value]) + bytes(46)))
-        maximum = 255 if signed else 127
+        maximum = 255
         for value in range(maximum + 1):
             payload = bytes([36, 1, value, maximum - value]) + bytes(44)
             data.extend(packet(v6, 123, 42000, payload))
@@ -102,6 +102,17 @@ def check():
                 "ntp.ppoll > ntp.precision",
             ]
         )
+    else:
+        filters.extend(
+            [
+                "ntp.ppoll == 255",
+                "ntp.precision >= 128",
+                "ntp.ppoll in {0, 127, 128, 255}",
+                "ntp.precision >= 128 && ntp.precision <= 254",
+                "ntp.ppoll > ntp.precision",
+                "ntp.stratum < ntp.ppoll",
+            ]
+        )
     hierarchy(env)
     for expr in filters:
         args = ["-nr", "-", "-Tfields", "-eframe.number"]
@@ -119,6 +130,10 @@ def check():
             args.extend(["-Y", expr])
         want = subprocess.check_output(["tshark", *args], input=data, env=env)
         got = subprocess.check_output([CLI, *args], input=data, env=env)
+        if "ntp.ppoll" in expr or "ntp.precision" in expr:
+            reference = subprocess.check_output([CLI, "--reference", *args], input=data, env=env)
+            if reference != got:
+                raise SystemExit(f"NTP reference differs for {expr!r} on {env['OXISHARK_COMPAT']}")
         if got != want:
             raise SystemExit(f"NTP selection differs for {expr!r} on {env['OXISHARK_COMPAT']}")
     print(f"NTP: {len(filters)} exact selections on {env['OXISHARK_COMPAT']}")

@@ -20,7 +20,9 @@ enum Quote {
 /// "Differences between tshark versions"). The default is the newest release the oracle knows.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Compat {
-    /// tshark 4.0.x and 4.2.x (Ubuntu 24.04's own package): 4.2 dissection and 4.2 command line.
+    /// tshark 4.0.x uses unsigned NTP poll and precision fields.
+    V40,
+    /// tshark 4.2.x (Ubuntu 24.04's own package): 4.2 dissection and 4.2 command line.
     V42,
     /// tshark 4.4.x (Debian 13): the dissection of 4.2, but the command line of 4.6 (`-e field#N`,
     /// escaping in `-T fields`; the exit code of a truncated capture is still 2).
@@ -34,7 +36,8 @@ pub enum Compat {
 }
 
 impl Compat {
-    /// Parses `4.2` / `4.4` / `4.6` (also `4.2.2`, `4.4.19`, `4.6.4`, `4.6.10`, ...): before 4.3 is
+    /// Parses release families and patch versions such as `4.0.17` and `4.2.2`.
+    /// The 4.0 family selects `V40`. Other versions before 4.3 select
     /// `V42`, 4.3 to 4.5 is `V44`, `4.6.0` to `4.6.9` is `V46Early`, and `4.6.10` on (or a bare
     /// `4.6`, the newest) is `V46`. `None` for text that is not a version.
     #[must_use]
@@ -43,7 +46,9 @@ impl Compat {
         let major: u32 = it.next()?.parse().ok()?;
         let minor: u32 = it.next()?.parse().ok()?;
         let patch: Option<u32> = it.next().and_then(|p| p.parse().ok());
-        Some(if (major, minor) < (4, 3) {
+        Some(if (major, minor) == (4, 0) {
+            Self::V40
+        } else if (major, minor) < (4, 3) {
             Self::V42
         } else if (major, minor) < (4, 6) {
             Self::V44
@@ -54,7 +59,7 @@ impl Compat {
         })
     }
 
-    /// Whether the dissection follows 4.2 where 4.2 and 4.6 disagree (`V42`, and `V44`, which was
+    /// Whether the dissection follows 4.2 where 4.2 and 4.6 disagree (`V40`, `V42`, and `V44`, which was
     /// measured to dissect like 4.2.x apart from `ip.dst` with truncated options, a DNS record
     /// whose data runs past the capture and the UDP ports that other dissectors claim, which are
     /// handled separately).
@@ -63,21 +68,27 @@ impl Compat {
     }
 
     pub(crate) fn dissects_like_42(self) -> bool {
-        matches!(self, Self::V42 | Self::V44)
+        matches!(self, Self::V40 | Self::V42 | Self::V44)
+    }
+
+    /// Shared behavior before 4.4.
+    #[must_use]
+    pub fn is_40_or_42(self) -> bool {
+        matches!(self, Self::V40 | Self::V42)
     }
 
     /// Whether the command line follows 4.2 (`-e` taken literally, no escaping in `-T fields`,
-    /// exit code 2 on a truncated capture): `V42` only; 4.4 already has the 4.6 behaviour, except
+    /// exit code 2 on a truncated capture): `V40` and `V42`; 4.4 already has the 4.6 behaviour, except
     /// for the exit code of a truncated capture (see [`Self::truncated_exit_code`]).
     #[must_use]
     pub fn legacy_cli(self) -> bool {
-        self == Self::V42
+        self.is_40_or_42()
     }
 
     /// The exit code for a capture cut short in the middle of a record: 2 up to 4.4, 14 from 4.6.
     #[must_use]
     pub fn truncated_exit_code(self) -> u8 {
-        if matches!(self, Self::V42 | Self::V44) {
+        if matches!(self, Self::V40 | Self::V42 | Self::V44) {
             2
         } else {
             14
@@ -93,7 +104,7 @@ impl Compat {
     /// Whether a TCP segment whose options throw (or are cut short) still reaches the statistics
     /// taps: 4.4 and 4.6 still count it in the statistics, 4.2 does not.
     pub(crate) fn taps_unfinished_tcp(self) -> bool {
-        self != Self::V42
+        !self.is_40_or_42()
     }
 
     /// Releases before 4.6.10 unpack an ICMP error quoted inside an ICMP error, to any depth.
@@ -1359,7 +1370,7 @@ fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, OptionWalk, usi
     if hl <= 20 {
         return (out, OptionWalk::Done, at);
     }
-    if compat == Compat::V42 && d.len() < hl {
+    if compat.is_40_or_42() && d.len() < hl {
         return (out, OptionWalk::Cut, at);
     }
     let status = route_options(d, hl, &mut out);
@@ -1370,7 +1381,7 @@ fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, OptionWalk, usi
 /// Written from the observation table in `docs/tshark-behaviour.md` ("Cut-short IPv4 headers with
 /// options"), which comes from black-box experiments (`tools/oracle/ipopt_tap_matrix.py`).
 /// `d` holds the captured bytes, `hl` is the header length from the IHL field, `d.len() < hl`.
-/// For every release but [`Compat::V42`], which never taps a cut-short header.
+/// For 4.4 and newer. Earlier releases never tap a cut-short header.
 fn ip_tap_skipped(d: &[u8], hl: usize, compat: Compat) -> bool {
     let cap = d.len();
     let mut pos = 20;
@@ -1597,7 +1608,7 @@ fn ipv4_taps(d: &[u8], rem: usize, hl: usize, quoted: bool, total: Option<u16>, 
     let cut = d.len() < hl;
     let skip = cut
         && match f.compat() {
-            Compat::V42 => true,
+            Compat::V40 | Compat::V42 => true,
             Compat::V44 | Compat::V46Early | Compat::V46 => ip_tap_skipped(d, hl, f.compat()),
         };
     if !skip {
@@ -2236,7 +2247,7 @@ fn udp_payload_needed(
     (rest_zero, third): (bool, u8),
 ) -> usize {
     let plain = if third & 0x78 != 0 || n <= 12 { 4 } else { 10 };
-    if compat == Compat::V42 || !(0x20..=0x3f).contains(&start) {
+    if compat.is_40_or_42() || !(0x20..=0x3f).contains(&start) {
         return plain;
     }
     if !rest_zero {
@@ -2370,7 +2381,11 @@ fn ntp_header(payload: &[u8], f: &mut Fields) {
             // RFC 5905 section 7.3: signed log2 seconds, not durations.
             for (offset, name) in [(2, "ntp.ppoll"), (3, "ntp.precision")] {
                 if let Some(&octet) = payload.get(offset) {
-                    f.set(name, i8::from_be_bytes([octet]));
+                    if f.compat() == Compat::V40 {
+                        f.set(name, octet);
+                    } else {
+                        f.set(name, i8::from_be_bytes([octet]));
+                    }
                 }
             }
         }
@@ -2663,7 +2678,7 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> bool {
                     // The blocks are kept for the bytes-in-flight count (three at most), also when
                     // the option then throws.
                     // 4.2 keeps three blocks, 4.6 four.
-                    let keep = if f.compat() == Compat::V42 { 3 } else { 4 };
+                    let keep = if f.compat().is_40_or_42() { 3 } else { 4 };
                     if let Some(sg) = f.2.as_deref_mut() {
                         sg.sack = sack
                             .0

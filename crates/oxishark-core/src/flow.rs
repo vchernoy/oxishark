@@ -356,7 +356,7 @@ impl Dir {
             scale: -1,
             window: u32::MAX,
             // 4.2 starts out trusting the bytes-in-flight figure, 4.6 waits for an ACK.
-            flight_ok: compat == Compat::V42,
+            flight_ok: compat.is_40_or_42(),
             awaiting_first_ack: false,
             prev_flags: 0,
             next_seq: 0,
@@ -912,7 +912,7 @@ impl Flows {
             // conversation and takes the new number as the base; 4.6 (like for a SYN) also
             // starts a new conversation after a RST or FIN.
             let base = conv.dirs.get(dir).map_or(0, |d| d.base_seq);
-            if seg.compat == Compat::V42 {
+            if seg.compat.is_40_or_42() {
                 if seg.seq != base {
                     if let Some(d) = conv.dirs.get_mut(dir) {
                         d.base_seq = seg.seq;
@@ -1249,7 +1249,7 @@ impl Conv {
             let (fwd, _) = self.pair(dir);
             fwd.sack.clear();
         }
-        let v42 = s.compat == Compat::V42;
+        let v42 = s.compat.is_40_or_42();
         // The first segment of a direction fixes its base: the SYN's own number, or one below the
         // first data seen when the handshake is missing. 4.2 does this only for a segment whose
         // length is known; 4.6 for any segment that is not an ICMP-quoted copy.
@@ -1455,7 +1455,7 @@ impl Conv {
             ta.is_some_and(|t| t.flags & bits != 0)
         }
 
-        let v42 = s.compat == Compat::V42;
+        let v42 = s.compat.is_40_or_42();
         let flags = s.flags;
         let (seq, ack) = (s.seq, s.ack);
         let window = u32::from(s.window);

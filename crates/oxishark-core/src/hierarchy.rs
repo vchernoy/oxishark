@@ -33,12 +33,7 @@ impl SsdpConversations {
         pair.sort_unstable();
         if fields.chain().last() == Some(&"udp") && self.0.contains(&pair) {
             fields.proto("ssdp");
-        } else if fields.chain().contains(&"ssdp")
-            && (fields.get("http.response.code").is_some()
-                || fields
-                    .get("http.request.method")
-                    .is_some_and(|m| !matches!(m, "NOTIFY" | "SUBSCRIBE" | "UNSUBSCRIBE")))
-        {
+        } else if fields.chain().contains(&"ssdp") && remembers_ssdp(fields) {
             if self.0.len() >= limit && !self.0.contains(&pair) {
                 return false;
             }
@@ -46,6 +41,17 @@ impl SsdpConversations {
         }
         true
     }
+}
+
+// 4.0 remembers requests including NOTIFY. From 4.2, responses
+// establish the conversation too, but event subscriptions do not.
+fn remembers_ssdp(fields: &crate::Fields) -> bool {
+    let method = fields.get("http.request.method");
+    if fields.compat() == Compat::V40 {
+        return method.is_some();
+    }
+    fields.get("http.response.code").is_some()
+        || method.is_some_and(|m| !matches!(m, "NOTIFY" | "SUBSCRIBE" | "UNSUBSCRIBE"))
 }
 
 /// One node of the tree.
@@ -226,7 +232,7 @@ fn frame_line(h: &Hierarchy, _compat: Compat, shows_frame: bool) -> Option<(u64,
 /// refers to a `frame` field, because the `frame` item is built only then.
 #[must_use]
 pub fn shows_frame(compat: Compat, mentions_frame: bool) -> bool {
-    !matches!(compat, Compat::V42 | Compat::V44) || mentions_frame
+    !matches!(compat, Compat::V40 | Compat::V42 | Compat::V44) || mentions_frame
 }
 
 fn line(out: &mut String, level: usize, name: &str, frames: u64, bytes: u64) {

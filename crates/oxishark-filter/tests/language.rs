@@ -366,3 +366,20 @@ fn detail_literals_round_trip() {
         &t
     ));
 }
+
+#[test]
+fn ntp_exponents_use_the_selected_release_on_both_sides() -> Result<(), oxishark_filter::FilterError>
+{
+    use oxishark_core::Compat;
+    let unsigned = fields(&[("ntp.ppoll", "255"), ("ntp.precision", "128")]);
+    let signed = fields(&[("ntp.ppoll", "-1"), ("ntp.precision", "-128")]);
+    let old = Filter::parse_as("ntp.ppoll == 255 && ntp.ppoll > ntp.precision", Compat::V40)?;
+    let current = Filter::parse("ntp.ppoll == -1 && ntp.precision < -127")?;
+    for (filter, frame) in [(old, unsigned), (current, signed)] {
+        assert!(filter.matches(1, &frame));
+        assert!(filter.matches_enum(1, &frame));
+        assert!(filter.matches_reference(1, &frame));
+    }
+    assert!(Filter::parse_as("ntp.ppoll == 255", Compat::V42).is_err());
+    Ok(())
+}

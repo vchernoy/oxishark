@@ -51,10 +51,11 @@ def conversations():
         b"M-SEARCH * HTTP/1.1\r\n\r\n",
         b"Host: a\r\n\r\n",
         bytes(20),
+        b"NOTIFY * HTTP/1.1\r\n\r\n",
+        b"SUBSCRIBE * HTTP/1.1\r\n\r\n",
+        b"UNSUBSCRIBE * HTTP/1.1\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\n\r\n",
     ]
-    # The V42 profile follows 4.2 for the cases where 4.0 differs.
-    if not tshark_table.version().startswith("4.0."):
-        messages.extend([b"NOTIFY * HTTP/1.1\r\n\r\n", b"HTTP/1.1 200 OK\r\n\r\n"])
     data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
     args = ["-n", "-q", "-r", "-", "-z", "io,phs", "-z", "io,phs,ssdp"]
     number = 0

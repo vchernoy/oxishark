@@ -291,6 +291,30 @@ pub fn lookup(name: &str) -> Option<&'static FieldDef> {
     FIELDS.iter().find(|f| f.name == name)
 }
 
+// Keep both operands on the same profile, including field-to-field comparisons.
+pub(crate) fn lookup_as(name: &str, compat: oxishark_core::Compat) -> Option<&'static FieldDef> {
+    if compat == oxishark_core::Compat::V40 {
+        match name {
+            "ntp.ppoll" => {
+                return Some(&FieldDef {
+                    name: "ntp.ppoll",
+                    ty: FieldType::Uint(8),
+                    source: Source::Direct("ntp.ppoll"),
+                });
+            }
+            "ntp.precision" => {
+                return Some(&FieldDef {
+                    name: "ntp.precision",
+                    ty: FieldType::Uint(8),
+                    source: Source::Direct("ntp.precision"),
+                });
+            }
+            _ => (),
+        }
+    }
+    lookup(name)
+}
+
 /// Every registered field.
 #[must_use]
 pub fn fields() -> &'static [FieldDef] {

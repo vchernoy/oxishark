@@ -515,7 +515,7 @@ pub(crate) const UDP: &[(u16, u8, u8, &str)] = &[
 
 fn bit(compat: Compat) -> u8 {
     match compat {
-        Compat::V42 => 1,
+        Compat::V40 | Compat::V42 => 1,
         Compat::V44 => 2,
         Compat::V46 | Compat::V46Early => 4,
     }

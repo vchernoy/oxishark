@@ -38,7 +38,7 @@ const USAGE: &str = "usage: oxishark -r <file|-> [--temp-dir <dir>] -T fields|js
        oxishark summary <file|->   (JSON capture overview)\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 
-/// The tshark release to imitate where releases differ: `OXISHARK_COMPAT=4.2`, `=4.4` or `=4.6` (the
+/// The tshark release to imitate where releases differ: `OXISHARK_COMPAT=4.0`, `=4.2`, `=4.4` or `=4.6` (the
 /// default). The oracle sets it from the version of the tshark it compares against.
 fn compat() -> oxishark_core::Compat {
     std::env::var("OXISHARK_COMPAT")

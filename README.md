@@ -203,7 +203,8 @@ Use `-Y 'ntp.stratum == 1' -T fields -e frame.number -e ntp.stratum`
 for primary references. Modes 0–5 report stratum from the second byte.
 In the same modes, `-Y 'ntp.precision < 0' -T fields -e ntp.ppoll -e ntp.precision`
 prints signed base-two exponents in seconds, following TShark 4.2 and newer.
-TShark 4.0 printed unsigned values (#398). Private mode (7) omits the leap indicator. A match does not validate
+With `OXISHARK_COMPAT=4.0`, both fields are unsigned. Use
+`-Y 'ntp.precision >= 128'` to select the same packets on that release. Private mode (7) omits the leap indicator. A match does not validate
 the rest of the message.
 
 For the two public ESP fields directly over IPv4 or IPv6, use

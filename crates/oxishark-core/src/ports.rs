@@ -39,7 +39,7 @@ const CLAIMED_46: &[u16] = &[502, 2002, 2003, 3702, 4059, 6277, 7010, 7943, 8472
 pub(crate) fn claimed(port: u16, dst: bool, response: bool, len: usize, compat: Compat) -> bool {
     CLAIMED.binary_search(&port).is_ok()
         || match compat {
-            Compat::V42 => CLAIMED_42.binary_search(&port).is_ok(),
+            Compat::V40 | Compat::V42 => CLAIMED_42.binary_search(&port).is_ok(),
             Compat::V44 => CLAIMED_44.binary_search(&port).is_ok(),
             Compat::V46 | Compat::V46Early => CLAIMED_46.binary_search(&port).is_ok(),
         }
