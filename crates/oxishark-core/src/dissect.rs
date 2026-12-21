@@ -1640,7 +1640,19 @@ fn ipv6_layer<'a>(
     if d.is_empty() {
         f.9.mark(HeaderPresence::IPV6);
     }
-    let _ = !quoted && !f.layer("ipv6", (d.len(), rem), 0, 40);
+    // A directly selected IPv6 dissector can reject the version after
+    // one byte. Only the older bare LINKTYPE_IPV6 path stops without data.
+    if !quoted {
+        if d.first().is_some_and(|b| b >> 4 != 6) && matches!(f.chain(), [] | ["raw" | "eth"]) {
+            let bare = f.chain().is_empty();
+            f.proto("ipv6");
+            if !bare {
+                f.proto("data");
+            }
+        } else {
+            f.layer("ipv6", (d.len(), rem), 0, 40);
+        }
+    }
     let b0 = byte(d, 0)?;
     f.set("ipv6.version", b0 >> 4);
     f.set("ip.version", b0 >> 4); // tshark also sets this generated field for IPv6
