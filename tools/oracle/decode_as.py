@@ -95,6 +95,7 @@ def check():
         + switches(env)
         + ntp_switches(env)
         + ssdp_switches(env)
+        + dns_heuristic(env)
         + multicast_switches(env, "mdns", 5353)
         + multicast_switches(env, "llmnr", 5355)
     )
@@ -125,6 +126,28 @@ def vxlan(env):
         ):
             compare(data, env, columns, ports, expr, fmt)
     return len(rules) * 4
+
+
+def dns_heuristic(env):
+    ports = (53, 5353, 5355, 60000, 61000)
+    data = capture(ports, ports)
+    disable = ["--disable-heuristic", "dns_udp"]
+    enable = ["--enable-heuristic=dns_udp"]
+    cases = [
+        disable,
+        enable,
+        disable + enable,
+        enable + disable,
+        ["--disable-heuristic=dns_udp", "-d", "udp.port==60000,dns"],
+        [*disable, "--disable-protocol=mdns"],
+        [*disable, "--disable-protocol=llmnr"],
+        [*enable, "-d", "udp.port==53,data"],
+    ]
+    columns = ["frame.number", "udp.srcport", "udp.dstport", "dns.id", "dns.qry.name"]
+    for controls in cases:
+        for expr, fmt in (("", "fields"), ("dns", "json"), ("not dns", "ek")):
+            compare(data, env, columns, (), expr, fmt, controls)
+    return 3 * len(cases)
 
 
 def multicast_switches(env, protocol, port):

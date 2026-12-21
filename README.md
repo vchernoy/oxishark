@@ -393,7 +393,12 @@ controls also apply to individual TCP segments on port 123. This does
 not change TCP reassembly. Use one switch per protocol. If you also
 use `--enable-protocol` for the same protocol, the 4.0 profile keeps
 it disabled and later profiles enable it, regardless of order.
-Other selectors, protocols and enable/disable switches remain unsupported.
+
+Use `--disable-heuristic dns_udp` to stop identifying DNS by payload
+on unclaimed UDP ports. Port 53 and explicit DNS bindings still work.
+The heuristic is on by default. If you also specify
+`--enable-heuristic dns_udp`, disabling wins in either order on every
+profile. Other selectors, protocols and switches remain unsupported.
 
 ### Require an input format
 
