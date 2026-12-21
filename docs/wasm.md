@@ -217,7 +217,18 @@ one of the top-level `||` operands of the box, so typing by hand keeps working a
 
 ## Large files and browser storage (OPFS)
 
-The file is never held whole, neither in JS nor in Wasm memory. The worker reads it in 4 MiB slices
+For gzip pcap and pcapng files the worker detects the first two bytes
+(`1f 8b`) regardless of the name. It feeds 16 KiB slices to the browser's
+`DecompressionStream("gzip")` locally. Progress reports expanded MiB and
+frames because the final size is unknown. The memory limit applies to
+expanded data. When OPFS runs out of space, the worker retries in memory
+without evicting older captures to accommodate an unknown size. With
+**keep for next visit**, OPFS stores frame records as usual. The IndexedDB
+fallback copies the original compressed bytes and decompresses again on
+reopen. An incomplete or damaged gzip stream fails the import. For zstd
+or browsers without gzip support, decompress locally first or use the CLI.
+
+For uncompressed files the worker reads 4 MiB slices
 (`File.slice().arrayBuffer()`) and pushes each slice into `Session.push`; the same parser (`ChunkParser` in
 `oxishark-core`) that the CLI uses keeps only the bytes of the unfinished record. What happens to the captured bytes of
 each complete frame depends on the storage mode, which the page shows under the filter box:

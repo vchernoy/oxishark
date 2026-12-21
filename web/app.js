@@ -402,7 +402,9 @@ function gotScan(m) {
 }
 
 function onMessage({ data }) {
-  if (data.type === "progress") {
+  if (data.type === "progress" && data.expanded != null) {
+    status(`decompressing gzip, ${(data.expanded / 2 ** 20).toFixed(1)} MiB expanded, ${data.frames.toLocaleString()} frames`);
+  } else if (data.type === "progress") {
     status(`${data.restoring ? "restoring" : "reading"} ${(data.done / 2 ** 20).toFixed(0)} / ${(data.total / 2 ** 20).toFixed(0)} MiB, ${data.frames.toLocaleString()} frames`);
   } else if (data.type === "parsing") {
     status("parsing...");
