@@ -112,30 +112,11 @@ tshark 4.6.10). The pinned record-aligned prefix had 283,760 rows. On 13f75d8
 inside IPv6 as well brought it to zero. This compares only those fields on this
 prefix. No packet contents are included in the report.
 
-## Speed: re-measured on current main (2026-12-21)
-
-The tables above come from the first full runs. The same `make bench` command (`tools/bench/bench.py speed --sizes
-10000,100000 --repeats 3`, the 13 fields above, stdin, tshark 4.2.2 with `OXISHARK_COMPAT=4.2.2`, output to
-`/dev/null` and to a file) was repeated on `main` at 5e28ee3, on Intel Xeon @ 2.10GHz with 4 logical CPUs, in a shared
-container. Only the two smaller sizes were repeated, because a tshark run over 1M and 4M frames takes many minutes.
-
-| frames | MB | sink | tshark median, s | oxishark median, s | oxishark/tshark |
-|---:|---:|---|---:|---:|---:|
-| 10000 | 4.3 | /dev/null | 0.544 | 0.016 | 0.03 |
-| 10000 | 4.3 | file | 0.608 | 0.015 | 0.02 |
-| 100000 | 42.5 | /dev/null | 3.877 | 0.124 | 0.03 |
-| 100000 | 42.5 | file | 3.852 | 0.128 | 0.03 |
-
-That is about 30 times faster, with 800,000 frames/s for oxishark on 100,000 frames (the first run measured 300,000;
-the CLI has been optimised since, see [profiling.md](profiling.md)). Peak memory at 100,000 frames (`make bench-mem`):
-tshark 194.0 MiB, oxishark 12.5 MiB. The benchmark with TCP sessions switched on in both tools (`bench.py flows`,
-below) was not repeated here.
-
 ## Caveats on speed
 
 - tshark builds the full dissection tree of all protocols (including what the output does not need); oxishark
-  dissects a subset of protocols (see the README). Part of the gain is less work, not only efficiency. The
-  advantage can shrink as protocols are added.
+  dissects only Ethernet/ARP/IPv4/IPv6/TCP/UDP/ICMP. Part of the gain is less work, not only efficiency. The
+  advantage will shrink as protocols are added.
 - Both are single-threaded. The generator's packet pool repeats, which helps the branch predictor and the cache;
   MAWI (real variety) gives a result of the same order.
 
@@ -375,9 +356,8 @@ output and lost 6-20% on 13 columns, because the failing frames then pay for for
 
 ## What is still open
 
-- Speed was profiled under valgrind and the findings were fixed (see [profiling.md](profiling.md)); #142 (the HTTP
-  heuristic scans the whole TCP payload) is open. Real traffic (MAWI) and the 1M and 4M generated files were not
-  re-measured after those changes.
+- Speed (about 300k frames/s, about 125 MB/s) is limited mostly by dissection and building strings per field
+  (`field_values` returns a `Vec<String>` per cell); no profiling under perf was done.
 
 ## Regular performance check
 

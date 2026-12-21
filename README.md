@@ -332,12 +332,9 @@ Set `OXISHARK_COMPAT` for the target release. The 4.2 and 4.4 profiles include
 ## Benchmarks
 
 `make bench`, `make bench-mem`, `make bench-mawi` compare speed and memory with tshark on the same
-`-T fields` arguments (13 fields, capture on stdin); results, conditions and conclusions are in
-[docs/benchmarks.md](docs/benchmarks.md). In brief, against tshark 4.2.2 on generated captures: about 30 times faster on
-10,000 and 100,000 frames (re-measured on current `main`), 8-25 times on 1 to 4 million frames in the earlier full runs. oxishark reads the capture as a stream, and its
-memory does not depend on the file size (about 13 MiB against 1.7 GiB for tshark on a 1.7 GB file). These runs
-select Ethernet, IP, TCP and UDP header fields; tshark does more work per frame than oxishark, so the figures do not
-transfer to other field sets.
+`-T fields` arguments; results and conclusions are in [docs/benchmarks.md](docs/benchmarks.md). In brief: on the
+current set of protocols oxishark is ~8-25 times faster than tshark, reads the capture as a stream, and its
+memory does not depend on the file size (about 13 MiB against 1.7 GiB for tshark on a 1.7 GB file).
 
 ## Structure
 
