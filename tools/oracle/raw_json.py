@@ -29,8 +29,17 @@ def check():
     for fixture in ("arp_icmp", "dns_basic"):
         original = (ROOT / f"corpus/synthetic/{fixture}.pcap").read_bytes()
         size = int.from_bytes(original[32:36], "little")
-        for tags in ((0x8100,), (0x88A8,), (0x9100,), (0x88A8, 0x8100)):
-            header = b"".join(struct.pack(">HH", tag, 100) for tag in tags)
+        for tags in (
+            (0x8100,),
+            (0x88A8,),
+            (0x9100,),
+            (0x88A8, 0x8100),
+            (0x8100, 0x8100),
+            (0x9100, 0x8100),
+            (0x8100, 0x9100, 0x8100),
+            (0x88A8, 0x8100, 0x8100),
+        ):
+            header = b"".join(struct.pack(">HH", tag, 100 + i) for i, tag in enumerate(tags))
             length = size + len(header)
             packet = (
                 original[:32]
@@ -40,7 +49,8 @@ def check():
                 + original[52 : 40 + size]
             )
             compare(env, packet, f"{fixture} {tags}", [])
-            tagged += 1
+            compare(env, packet, f"{fixture} {tags}", ["--no-duplicate-keys"])
+            tagged += 2
 
     # Repeat the first Ethernet/IPv4 DNS query with conflicting registrations
     # and two unregistered ports. No transport checksum validation is requested.
