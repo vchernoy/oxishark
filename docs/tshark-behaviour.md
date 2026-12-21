@@ -693,6 +693,16 @@ oxishark imitates the chosen version.
 - **Read exit codes:** the file is missing, is a directory, or the format is unrecognized or truncated inside
   the file header: **3**. A file cut off mid-record: the frames before the cut are printed, exit code **2** **[4.0-4.4]** or **14** **[4.6]**.
   Only a pcap header (24 bytes): exit code 0, the header (if requested) is printed. Empty stdin: exit code 0, the header and BOM are present.
+- **Compressed captures** (observed with tshark 4.6.4, `tshark -r f.pcap.gz` / `f.pcap.zst`, the compressed
+  cases of `tools/oracle/flags.py`: each synthetic file compressed whole, and in two members/frames split in the
+  middle or on a record boundary, then cut inside the second member/frame or with a flipped bit in its last
+  checksum byte): an intact archive prints exactly what the uncompressed file prints, exit code 0. A flipped
+  bit in the gzip CRC-32 or ISIZE trailer: every frame is printed, exit code **14**. A flipped bit in a zstd
+  content checksum: exit code **14**, and the frames of that frame's last block are missing (`edge_seed100.pcap`
+  in two single-block frames prints only the 562 frames of the first). A `.zst` cut inside its second frame,
+  when the first frame ends on a record boundary: the first frame's frames are printed, exit code **0** (no
+  truncation is reported); a cut that leaves a partial record gives the cut-record exit code. A `.gz` cut
+  inside its second member gives the cut-record exit code even when the first member ends on a record boundary.
 - **Known oxishark differences:** a field we cannot handle but tshark knows is an error for us too
   (not an empty column): a silently empty column would distort the comparison. Our error message
   texts are our own; the exit code and stdout match. Without `-T` (text output) it is still exit code 2, "not supported".

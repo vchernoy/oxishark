@@ -655,15 +655,20 @@ fn truncated_and_corrupt_compressed_captures() {
             (Some(if gzip { 3 } else { 0 }), ""),
             "{name}: {err}"
         );
-        // A flipped bit in the last checksum: the frames are printed, and the capture is reported
-        // damaged with the exit code of a damaged capture.
+        // A flipped bit in the last checksum: the capture is reported damaged with the exit code of
+        // a damaged capture. gzip prints every frame; zstd drops the bytes of the failing frame's
+        // last block (here the whole second frame), as tshark 4.6.4 does.
         let mut bad = data.clone();
         let n = bad.len();
         bad[n - 2] ^= 0x10;
         for (compat, code) in [("4.2", 2), ("4.6", 14)] {
             let (rc, out, err) = run_as(compat, &args, &bad);
             assert_eq!(rc, Some(code), "{name} {compat}: {err}");
-            assert_eq!(out, all, "{name}");
+            if gzip {
+                assert_eq!(out, all, "{name}");
+            } else {
+                assert!(!out.is_empty() && out.len() < all.len() && all.starts_with(&out));
+            }
             assert!(err.contains("corrupt"), "{err}");
         }
     }

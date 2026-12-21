@@ -17,7 +17,8 @@
 
 use flate2::read::MultiGzDecoder;
 use std::fmt;
-use std::io::{self, BufReader, Read};
+use std::io::{self, Read};
+use zstd::stream::raw::{Decoder as ZstdDecoder, InBuffer, Operation, OutBuffer};
 
 /// The compression of an input, as recognised by its first bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,9 +92,7 @@ pub fn reader<'a, R: Read + 'a>(mut src: R) -> io::Result<(Compression, Box<dyn 
     let r: Box<dyn Read + 'a> = match kind {
         Compression::None => Box::new(src),
         Compression::Gzip => Box::new(Gzip(MultiGzDecoder::new(src))),
-        Compression::Zstd => Box::new(Zstd(zstd::stream::read::Decoder::with_buffer(
-            BufReader::new(src),
-        )?)),
+        Compression::Zstd => Box::new(Zstd::new(src)?),
     };
     Ok((kind, r))
 }
@@ -159,20 +158,95 @@ impl<R: Read> Read for Gzip<R> {
     }
 }
 
+/// Size of each zstd input read and of each decoded chunk (libzstd's recommended stream sizes are
+/// about 128 KiB, one block).
+const ZSTD_CHUNK: usize = 128 * 1024;
+
 /// Streaming zstd decoder (libzstd): every frame in order, skippable frames skipped, content
 /// checksums checked.
-struct Zstd<R: Read>(zstd::stream::read::Decoder<'static, BufReader<Source<R>>>);
+///
+/// Each libzstd call gets all buffered input and a fresh 128 KiB output chunk, and its output is
+/// handed out only if the call succeeds. So when a frame's checksum fails, the bytes decoded in
+/// the same call (its last block) are dropped, which is what tshark 4.6.4 shows: a two-frame `.zst`
+/// with a flipped bit in the second frame's checksum prints only the frames of the first frame.
+struct Zstd<R: Read> {
+    src: Source<R>,
+    dec: ZstdDecoder<'static>,
+    input: Vec<u8>,
+    in_pos: usize,
+    in_end: usize,
+    out: Vec<u8>,
+    out_pos: usize,
+    out_end: usize,
+    /// A frame has started and not finished.
+    in_frame: bool,
+}
+
+impl<R: Read> Zstd<R> {
+    fn new(src: Source<R>) -> io::Result<Self> {
+        Ok(Self {
+            src,
+            dec: ZstdDecoder::new()?,
+            input: vec![0; ZSTD_CHUNK],
+            in_pos: 0,
+            in_end: 0,
+            out: vec![0; ZSTD_CHUNK],
+            out_pos: 0,
+            out_end: 0,
+            in_frame: false,
+        })
+    }
+}
 
 impl<R: Read> Read for Zstd<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.0.read(buf).map_err(|e| {
-            if self.0.get_ref().get_ref().eof || e.kind() == io::ErrorKind::UnexpectedEof {
-                truncated(Compression::Zstd)
-            } else if e.kind() == io::ErrorKind::Interrupted {
-                e
-            } else {
-                corrupt(Compression::Zstd, e)
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        loop {
+            if let Some(ready) = self
+                .out
+                .get(self.out_pos..self.out_end)
+                .filter(|r| !r.is_empty())
+            {
+                let n = ready.len().min(buf.len());
+                buf.get_mut(..n)
+                    .unwrap_or_default()
+                    .copy_from_slice(ready.get(..n).unwrap_or_default());
+                self.out_pos += n;
+                return Ok(n);
             }
-        })
+            if self.in_pos == self.in_end {
+                let n = self.src.read(&mut self.input)?;
+                (self.in_pos, self.in_end) = (0, n);
+                if n == 0 {
+                    return if self.in_frame {
+                        Err(truncated(Compression::Zstd))
+                    } else {
+                        Ok(0)
+                    };
+                }
+            }
+            let mut input =
+                InBuffer::around(self.input.get(self.in_pos..self.in_end).unwrap_or(&[]));
+            let mut output = OutBuffer::around(self.out.as_mut_slice());
+            let hint = self
+                .dec
+                .run(&mut input, &mut output)
+                .map_err(|e| corrupt(Compression::Zstd, e))?;
+            let (used, made) = (input.pos(), output.pos());
+            self.in_pos += used;
+            (self.out_pos, self.out_end) = (0, made);
+            if hint == 0 {
+                // The frame is complete; the next bytes, if any, start a new one.
+                self.in_frame = false;
+                self.dec.reinit()?;
+            } else {
+                self.in_frame = true;
+                if used == 0 && made == 0 && self.in_pos < self.in_end {
+                    return Err(corrupt(Compression::Zstd, "the decoder made no progress"));
+                }
+            }
+        }
     }
 }
