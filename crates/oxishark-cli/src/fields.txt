@@ -224,3 +224,13 @@
 *|F|Source or Destination Port|udp.port|FT_UINT16|udp|BASE_PT_UDP|0x0|
 *|F|Length|udp.length|FT_UINT16|udp|BASE_DEC|0x0|Length in octets including this header and the data
 *|F|Checksum|udp.checksum|FT_UINT16|udp|BASE_HEX|0x0|Details at: https://www.wireshark.org/docs/wsug_html_chunked/ChAdvChecksums.html
+*|P|Virtual Router Redundancy Protocol|vrrp
+4.0,4.2|F|VRRP message version and type|vrrp.typever|FT_UINT8|vrrp|BASE_DEC|0x0|VRRP version and type
+4.4,4.6|F|VRRP message version and type|vrrp.typever|FT_UINT8|vrrp|BASE_DEC|0x0|
+4.0,4.2|F|VRRP protocol version|vrrp.version|FT_UINT8|vrrp|BASE_DEC|0xf0|VRRP version
+4.4,4.6|F|VRRP protocol version|vrrp.version|FT_UINT8|vrrp|BASE_DEC|0xf0|
+4.0,4.2|F|VRRP packet type|vrrp.type|FT_UINT8|vrrp|BASE_DEC|0xf|VRRP type
+4.4,4.6|F|VRRP packet type|vrrp.type|FT_UINT8|vrrp|BASE_DEC|0xf|
+*|F|Virtual Rtr ID|vrrp.virt_rtr_id|FT_UINT8|vrrp|BASE_DEC|0x0|Virtual router this packet is reporting status for
+*|F|Priority|vrrp.prio|FT_UINT8|vrrp|BASE_DEC|0x0|Sending VRRP router's priority for the virtual router
+*|F|Addr Count|vrrp.addr_count|FT_UINT8|vrrp|BASE_DEC|0x0|The number of addresses contained in this VRRP advertisement

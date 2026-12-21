@@ -1318,6 +1318,39 @@ mod tests {
     }
 
     #[test]
+    fn vrrp_prefix_and_fields_survive_indexing() {
+        let mut data = capture();
+        for size in 0u32..=4 {
+            data.extend([0; 8]);
+            data.extend((34 + size).to_le_bytes());
+            data.extend(42u32.to_le_bytes());
+            data.extend([0; 12]);
+            data.extend([8, 0, 0x45, 0, 0, 28, 0, 0, 0, 0, 255, 112]);
+            data.extend([0; 10]);
+            data.extend([0x31, 7, 255, 1].into_iter().take(size as usize));
+        }
+        let mut session = Session::from_bytes(&data).unwrap();
+        for indexed in [true, false] {
+            session.use_summary = indexed;
+            for (expr, hits) in [
+                ("vrrp", vec![3, 4, 5, 6]),
+                ("vrrp && !vrrp.version", vec![3, 4, 5]),
+                (
+                    "vrrp.typever == 0x31 && vrrp.version == 3 && vrrp.type == 1",
+                    vec![6],
+                ),
+                (
+                    "vrrp.virt_rtr_id == 7 && vrrp.prio == 255 && vrrp.addr_count == 1",
+                    vec![6],
+                ),
+            ] {
+                assert_eq!(session.apply_filter(expr), r#"{"ok":true}"#);
+                assert_eq!(session.scan_range(0, 7), hits, "{expr}, summary={indexed}");
+            }
+        }
+    }
+
+    #[test]
     fn igmp_membership_filters_survive_indexing() {
         let mut data = capture();
         for (kind, length) in [(0x11, 35u32), (0x11, 36), (0x16, 42)] {

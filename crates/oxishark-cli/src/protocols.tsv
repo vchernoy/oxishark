@@ -21,3 +21,4 @@ Linux cooked-mode capture	SLL	sll	T	T	T
 Simple Service Discovery Protocol	SSDP	ssdp	T	T	T
 Transmission Control Protocol	TCP	tcp	T	T	T
 User Datagram Protocol	UDP	udp	T	T	T
+Virtual Router Redundancy Protocol	VRRP	vrrp	T	T	T

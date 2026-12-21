@@ -1665,6 +1665,18 @@ after the IP header. With zero payload length on the wire, only the IPv6
 case matches. `esp.spi` first appears after four bytes (1 prints as
 `0x00000001`). `esp.sequence` needs eight bytes and prints unsigned decimal.
 
+## VRRP header (#453)
+
+In 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, protocol 112 over IPv4
+and IPv6 starts matching the bare filter `vrrp` with the first captured
+payload byte. The selector `-e vrrp` prints `vrrp` at the same point.
+At four bytes, the combined version and type, both nibbles, virtual
+router ID, priority and address count appear together in decimal.
+For example, `31 ff ff 02` in hex gives 49, 3, 1, 255, 255 and 2.
+This also works for unassigned type values and zero priority.
+Compare with `python3 tools/oracle/vrrp.py`, including reported lengths
+from zero up, a protocol 253 control and RFC 3768 and 9568 layouts.
+
 ## IPv4 IGMP membership (#445)
 
 Run `python3 tools/oracle/igmp.py` for synthetic membership messages

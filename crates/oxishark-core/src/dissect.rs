@@ -422,6 +422,7 @@ impl HeaderPresence {
     const ESP: u8 = 1 << 1;
     const IPV6: u8 = 1 << 2;
     const ICMPV6: u8 = 1 << 3;
+    const VRRP: u8 = 1 << 4;
 
     fn mark(&mut self, flag: u8) {
         self.0 |= flag;
@@ -433,6 +434,7 @@ impl HeaderPresence {
             "esp" => Self::ESP,
             "ipv6" => Self::IPV6,
             "icmpv6" => Self::ICMPV6,
+            "vrrp" => Self::VRRP,
             _ => return false,
         };
         self.0 & flag != 0
@@ -1634,6 +1636,26 @@ fn gre<'a>(d: &'a [u8], rem: usize, f: &mut Fields) -> Option<(&'a [u8], usize, 
     }
 }
 
+// RFC 3768 and RFC 9568 share this prefix. TShark exposes the
+// protocol after one byte, but waits for all four before adding fields.
+fn vrrp_header(data: &[u8], quoted: bool, f: &mut Fields) {
+    if !quoted {
+        f.proto("vrrp");
+    }
+    let [first, router, priority, count, ..] = data else {
+        if !data.is_empty() {
+            f.9.mark(HeaderPresence::VRRP);
+        }
+        return;
+    };
+    f.set("vrrp.typever", *first);
+    f.set("vrrp.version", first >> 4);
+    f.set("vrrp.type", first & 15);
+    f.set("vrrp.virt_rtr_id", *router);
+    f.set("vrrp.prio", *priority);
+    f.set("vrrp.addr_count", *count);
+}
+
 // Membership messages (RFC 1112 and RFC 2236). A query needs its
 // response time byte to distinguish v1 from v2 unless its reported
 // length already identifies the longer v3 query header.
@@ -1890,6 +1912,7 @@ fn ipv4_layer<'a>(
             f,
         ),
         17 => udp(payload, reported, (false, quoted), f),
+        112 => vrrp_header(payload, quoted, f),
         _ if !quoted => ip_other(proto, payload.len(), reported.unwrap_or(0), f),
         _ => {}
     }
@@ -1976,7 +1999,6 @@ const IP_PROTOS: &[(u8, &str)] = &[
     (103, "pim"),
     (106, "lwl4"),
     (108, "ipcomp"),
-    (112, "vrrp"),
     (113, "pgm"),
     (115, "l2tp"),
     (132, "sctp"),
@@ -2153,6 +2175,7 @@ fn ipv6_layer<'a>(
             }
             icmp(payload, reported, quoted, f, true);
         }
+        112 => vrrp_header(payload, quoted, f),
         _ if !quoted => ip_other(nh, payload.len(), reported.unwrap_or(0), f),
         _ => {}
     }
