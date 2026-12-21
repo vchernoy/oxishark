@@ -1070,9 +1070,10 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
             return Err(bad("--capture-comment requires pcapng output"));
         }
     }
-    if o.udp_ports.is_some() && !matches!(fmt, Some("fields" | "json" | "ek" | "jsonraw")) {
+    if o.udp_ports.is_some() && !matches!(fmt, Some("fields" | "json" | "ek" | "jsonraw" | "pdml"))
+    {
         return Err(unsupported(
-            "Decode As currently requires -T fields, json, jsonraw or ek",
+            "Decode As currently requires -T fields, json, jsonraw, ek or pdml",
         ));
     }
     check_destination(o, fmt)?;

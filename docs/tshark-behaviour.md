@@ -1719,6 +1719,12 @@ own element. A duplicate selector keeps its last position. See
 `tools/oracle/pdml.py` for XML comparisons with the producer name and
 generation time checked separately, including metacharacters in DNS names.
 
+UDP Decode As also applies before PDML field selection and display filtering.
+For example, `-d udp.port==60000:1001,mdns -Y mdns -j frame -edns.qry.name`
+retains the query name on matching packets. With overlapping rules the
+last assignment to a port wins, including a final `data` override.
+See `decode_cases()` in the same script for IPv4 and IPv6 examples.
+
 On `corpus/synthetic/dns_basic.pcap` with `-Tpdml -eip.src`, adding
 `-j tcp` or `-J "ip.src udp"` retains the selected column. With
 `-j frame -J dns`, 4.0.17 warns that the second filter overwrites

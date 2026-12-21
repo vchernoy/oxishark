@@ -253,7 +253,7 @@ defaults. From the 4.2 profile, `-G dissectors` lists reference
 registrations for the short names in `-G protocols`. OxiShark
 implements only a subset of those decoders.
 
-For `-T fields`, `-T json` and `-T ek` with selected fields, OxiShark
+For `-T fields`, `-T json`, `-T ek` and `-T pdml` with selected fields, OxiShark
 accepts DNS, mDNS, NTP, SSDP, VXLAN and raw data overrides on either UDP endpoint.
 For `-T jsonraw -j frame`, use `dns`, `mdns`, `ntp` or `data` on supported
 UDP layouts. For example, `-d udp.port==53,data` shows the bytes of a DNS
