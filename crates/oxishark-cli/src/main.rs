@@ -571,8 +571,12 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
                 vec![filter::compile_stat_text(src.as_deref().unwrap_or(""))?],
             )),
             args::StatArg::HostList => Ok((Stat::HostList, Vec::new())),
-            args::StatArg::Hosts(src) => Ok((
-                Stat::Types(Box::new(oxishark_core::lengths::Types::hosts())),
+            args::StatArg::Hosts(src, v6) => Ok((
+                Stat::Types(Box::new(if *v6 {
+                    oxishark_core::lengths::Types::ipv6_hosts()
+                } else {
+                    oxishark_core::lengths::Types::hosts()
+                })),
                 vec![filter::compile_stat_text(src)?],
             )),
             args::StatArg::Types => Ok((Stat::Types(Box::default()), Vec::new())),
@@ -669,7 +673,7 @@ fn mentions_frame(o: &Options) -> bool {
             args::StatArg::Table(t) => t.filter.as_deref().is_some_and(has),
             args::StatArg::Lengths(_)
             | args::StatArg::Types
-            | args::StatArg::Hosts(_)
+            | args::StatArg::Hosts(..)
             | args::StatArg::HostList => false,
         })
 }

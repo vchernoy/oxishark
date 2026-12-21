@@ -149,7 +149,7 @@ impl Lengths {
     }
 }
 
-/// IPv4 statistics for `-z ptype,tree` (default) and `-z ip_hosts,tree`.
+/// IPv4 transport types (default) or address counts for one IP family.
 #[derive(Default)]
 pub struct Types {
     first: Option<i128>,
@@ -157,6 +157,7 @@ pub struct Types {
     elapsed: i128,
     all: Row,
     rows: Vec<(&'static str, Row)>,
+    ipv6: bool,
     hosts: Option<BTreeMap<crate::flow::Addr, Row>>,
 }
 
@@ -170,7 +171,16 @@ impl Types {
         }
     }
 
-    /// Use every frame for the time origin and count each outer IPv4 tap.
+    /// Count both IPv6 endpoints for `-z ipv6_hosts,tree`.
+    #[must_use]
+    pub fn ipv6_hosts() -> Self {
+        Self {
+            ipv6: true,
+            ..Self::hosts()
+        }
+    }
+
+    /// Use every frame for the time origin and count outer taps of the selected family.
     pub fn add(&mut self, frame: &Frame<'_>, fields: &crate::Fields) {
         self.add_filtered(frame, fields, true);
     }
@@ -182,7 +192,12 @@ impl Types {
         if !matched {
             return;
         }
-        for ip in fields.5.ip.iter().filter(|ip| ip.src.is_v4() && !ip.error) {
+        for ip in fields
+            .5
+            .ip
+            .iter()
+            .filter(|ip| ip.src.is_v4() != self.ipv6 && !ip.error)
+        {
             self.elapsed = elapsed - *self.first.get_or_insert(elapsed);
             self.all.add(0, elapsed);
             if let Some(hosts) = &mut self.hosts {
@@ -232,12 +247,13 @@ impl Types {
                     .collect(),
             )
         };
+        let family = if self.ipv6 { "IPv6" } else { "IPv4" };
         let (title, name) = if compat.is_40_or_42() {
-            (format!("IPv4 Statistics/{label}"), label.to_owned())
+            (format!("{family} Statistics/{label}"), label.to_owned())
         } else {
             (
-                format!("IPv4 Statistics / {label}"),
-                format!("IPv4 Statistics/{label}"),
+                format!("{family} Statistics / {label}"),
+                format!("{family} Statistics/{label}"),
             )
         };
         let width = rows
