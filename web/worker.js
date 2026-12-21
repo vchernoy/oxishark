@@ -13,12 +13,13 @@
 //  - "memory" (fallback when OPFS is unavailable or fails: file:// pages, some private modes,
 //    quota): the captured bytes stay in Wasm memory, which limits the file size to MAX_BYTES.
 //
-// Messages in:  {type:"save", id, format, filter, expected} | {type:"save-cancel"} | {type:"save-size", id, format, indices, all} |
+// Messages in:  {type:"rules", id, text, enabled} | {type:"rules-check", id, text} | {type:"save", id, format, filter, expected} | {type:"save-cancel"} | {type:"save-size", id, format, indices, all} |
 //               {type:"open", blob, name, lastModified, keep, summary} | {type:"open-stored", id, summary} | {type:"filter", id, text} |
-//               {type:"rows", id, indices} | {type:"close", forget} | {type:"stats", ...} | {type:"stats-cancel"}
-// Messages out: progress, opened, scan, filter-error, rows, closed, error, save-progress, saved, save-error, save-size (see handlers below).
+//               {type:"rows", id, indices, colors, ver} | {type:"close", forget} | {type:"stats", ...} | {type:"stats-cancel"}
+// Messages out: progress, opened, scan, filter-error, rows, closed, error, save-progress, saved, save-error, save-size,
+//               rules-set, rules-checked, rule-counts (see handlers below).
 import wasm from "./pkg/oxishark_wasm_bg.wasm";
-import { initSync, Session, filter_fields } from "./pkg/oxishark_wasm.js";
+import { initSync, Session, check_filters, filter_fields } from "./pkg/oxishark_wasm.js";
 import { FORMAT, readableFormat, evict, forgetCapture, idbDelete, idbGet, idbList, idbPut, listCaptures, manifestName, openDir, openSaveDir, purgeSaves, purgeStale, readManifest, saveName, spoolName, writeManifest } from "./store.js";
 import { inflate, compression } from "./compression.mjs";
 import { createStats } from "./worker-stats.js";
@@ -54,12 +55,21 @@ let generation = 0; // bumped by every valid filter: a running scan stops when i
 let epoch = 0; // bumped by every open and close: a running open stops when it notices
 let readBuf = new Uint8Array(0); // bytes read back from OPFS, reused
 let saving = null; // {id, cancel}: the save in progress
+let ruleGen = 0; // bumped by every rule change, open and close: a running rule count stops when it notices
+let ruleOn = []; // per rule of the page's list: on and parsed (the others never color a row)
 let useSummary = true; // answer filters from the per-frame summaries where they can (the page's ?summary=off turns it off)
 
 // Lets queued messages (a new filter, a rows request) run between two scan steps.
+// Several loops (the filter scan, the rule counts, a statistics pass) can wait at once.
 const channel = new MessageChannel();
+let waiting = [];
+channel.port1.onmessage = () => {
+  const now = waiting;
+  waiting = [];
+  for (const resolve of now) resolve();
+};
 const yieldToMessages = () => new Promise((resolve) => {
-  channel.port1.onmessage = resolve;
+  waiting.push(resolve);
   channel.port2.postMessage(0);
 });
 
@@ -123,6 +133,8 @@ async function release(forget = false) {
 async function closeCurrent(forget = false) {
   epoch += 1;
   generation += 1;
+  ruleGen += 1;
+  ruleOn = [];
   stats.cancel();
   await release(forget);
 }
@@ -404,16 +416,78 @@ function scanStep(start, step) {
   return { hits: session.scan_take(), n };
 }
 
-/** Table rows (JSON) of the frames `indices`. */
-function rowsOf(indices) {
-  if (mode !== "opfs") return session.rows(indices);
+/**
+ * Table rows (JSON) of the frames `indices`, and, when `colors` is asked for and some rule is on, the
+ * index of the first rule each frame passes (255 = none). Both come from the same bytes.
+ */
+function rowsOf(indices, colors = false) {
+  const withColors = colors && ruleOn.some(Boolean);
+  if (mode !== "opfs") return { json: session.rows(indices), colors: withColors ? session.rule_colors(indices) : null };
   const spans = session.locate(indices);
   let at = 0;
   for (let k = 0; k < spans.length; k += 2) {
     readSpool(spans[k], spans[k + 1], at);
     at += spans[k + 1];
   }
-  return session.rows_bytes(indices, readBuf.subarray(0, at));
+  const blob = readBuf.subarray(0, at);
+  return { json: session.rows_bytes(indices, blob), colors: withColors ? session.rule_colors_bytes(indices, blob) : null };
+}
+
+/** How many frames of [start, start + step) rule `k` matches (the summaries first, then dissection of the rest). */
+function countStep(k, start, step) {
+  let left = session.count_begin(k, start, step);
+  if (mode !== "opfs") {
+    if (left > 0) session.count_pending(new Uint8Array(0), 0);
+  } else {
+    while (left > 0) {
+      const [off, bytes] = session.count_plan(STEP_BYTES);
+      readSpool(off, bytes);
+      const done = session.count_pending(readBuf.subarray(0, bytes), off);
+      if (done === 0) throw new Error("the rule count made no progress (the spool does not match the index)");
+      left -= done;
+    }
+  }
+  return session.count_take();
+}
+
+/**
+ * Sets the user's coloring rules (see rules.mjs) and answers which parse; then counts the frames
+ * each rule matches in the whole capture, rule by rule in small steps between other messages. A new
+ * set of rules, an open or a close stops the count at its next step.
+ */
+function setRules(id, text, enabled) {
+  if (!session) return;
+  const results = JSON.parse(session.set_rules(text, enabled));
+  ruleOn = results.map((r, k) => Boolean(r.ok && enabled[k]));
+  const mine = ++ruleGen;
+  self.postMessage({ type: "rules-set", id, results });
+  countRules(id, mine).catch((e) => {
+    if (mine === ruleGen) self.postMessage({ type: "error", message: String(e?.message ?? e) });
+  });
+}
+
+async function countRules(id, mine) {
+  const counts = ruleOn.map(() => null);
+  const send = (done) => self.postMessage({ type: "rule-counts", id, counts: counts.slice(), done });
+  for (let k = 0; k < ruleOn.length; k++) {
+    if (!ruleOn[k]) continue;
+    let hits = 0;
+    let start = 0;
+    let step = 500;
+    while (start < total) {
+      if (mine !== ruleGen) return;
+      const t = performance.now();
+      hits += countStep(k, start, step);
+      const dt = performance.now() - t;
+      start = Math.min(start + step, total);
+      step = Math.max(100, Math.min(2_000_000, Math.round(step * Math.min(2, STEP_MS / Math.max(dt, 1)))));
+      await yieldToMessages();
+    }
+    if (mine !== ruleGen) return;
+    counts[k] = hits;
+    send(false);
+  }
+  if (mine === ruleGen) send(true);
 }
 
 /**
@@ -569,6 +643,8 @@ self.onmessage = async ({ data }) => {
       self.postMessage({ type: "closed" });
     }
     else if (data.type === "filter") await filter(data.id, data.text);
+    else if (data.type === "rules-check") self.postMessage({ type: "rules-checked", id: data.id, results: JSON.parse(check_filters(data.text)) });
+    else if (data.type === "rules") setRules(data.id, data.text, data.enabled);
     else if (data.type === "save" && session) await save(data.id, data.format, data.filter, data.expected);
     else if (data.type === "save-cancel") { if (saving) saving.cancel = true; }
     else if (data.type === "save-size" && session) {
@@ -586,7 +662,8 @@ self.onmessage = async ({ data }) => {
       self.postMessage({ type: "details", id: data.id, preview: session.frame_bytes(data.index, bytes), json: session.details(data.index, bytes) });
     }
     else if (data.type === "rows" && session) {
-      self.postMessage({ type: "rows", id: data.id, indices: data.indices, json: rowsOf(data.indices) });
+      const { json, colors } = rowsOf(data.indices, data.colors);
+      self.postMessage({ type: "rows", id: data.id, indices: data.indices, json, colors, ver: data.ver });
     }
   } catch (e) {
     self.postMessage({ type: "error", message: String(e?.message ?? e) });

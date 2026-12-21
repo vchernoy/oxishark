@@ -28,6 +28,10 @@ use private storage (OPFS) for packet bytes while a capture is open. With
 in site storage, using IndexedDB as a fallback. Anyone using this browser
 profile may be able to reopen it. See [storage limits](wasm.md#large-files-and-browser-storage-opfs).
 
+Your **coloring rules** (the display filters you highlight and their colors) are saved in this browser's
+local storage only. They are never sent anywhere, and they are not part of a stored capture. Clearing site
+data removes them; so does deleting every rule in the editor. See [coloring rules](wasm.md#coloring-rules-user-rules-like-wiresharks-coloring-rules).
+
 Uncheck **keep for next visit** before opening a sensitive capture. Close
 the capture when finished. For a saved capture, use **forget** or **close
 and delete stored data**. Close other tabs using it first. Clearing site

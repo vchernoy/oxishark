@@ -53,7 +53,7 @@ from the files in this directory.
 ```
 crates/oxishark-wasm   cdylib: `Session` (push a capture in chunks, set a display filter, scan, fetch rows) and
                        parse_capture(bytes) -> JSON (whole table at once; used by check.mjs)
-web/                   index.html, app.js (virtual table, filter box, list of stored captures), legend.mjs and legend-ui.mjs (row-color legend chips), worker.js (reads the file, spools it to OPFS, scans with the filter, serves rows), store.js (stored captures in OPFS: manifest, forget, purge, eviction)
+web/                   index.html, app.js (virtual table, filter box, list of stored captures), legend.mjs and legend-ui.mjs (row-color legend chips), rules.mjs and rules-ui.mjs (user coloring rules), worker.js (reads the file, spools it to OPFS, scans with the filter, serves rows), store.js (stored captures in OPFS: manifest, forget, purge, eviction)
 web/examples/          three built-in examples: small.pcap, varied.pcap, bad.pcap (in git)
 tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), measure.mjs (sizes and timings), serve.mjs (static server), stamp.py (deploy)
 ```
@@ -267,6 +267,47 @@ one of the top-level `||` operands of the box, so typing by hand keeps working a
   `oxishark -Y '<chip filter>'` selects equal the rows whose color class is the chip's, on the examples and every
   synthetic and loopback capture; in the page, a tap shows exactly those rows, a second tap clears, chips compose with
   `||`, follow typed text, and every count equals the CLI's.
+
+## Coloring rules (user rules, like Wireshark's Coloring Rules)
+
+Next to the filter box, **Highlight** makes a rule of the current filter text and a color from the picker (a palette of ten
+colors that works on light and dark themes, text contrast at least 4.5:1). Matching frames get the color but **stay in the
+table** (nothing is filtered out). The **Coloring rules** section below the filter lists the rules (name, filter, color,
+on/off, move up/down, delete) and lets you edit them. `tshark` itself has no such thing (`--color` only applies the default rules).
+
+- **Precedence (decided and documented here):** the first enabled rule, from the top, that a frame passes gives its color.
+  User rules win over the built-in protocol colors and over the Warning color, so "show these in blue even when TCP analysis
+  flags them" works. The gutter badge still names the protocol. Highlight puts the new rule at the top, as Wireshark's
+  "Colorize with Filter" does.
+- **Storage: local only.** The rules are kept in this browser's `localStorage` (key `oxishark.rules`: name, filter text,
+  color, on/off). They are never sent anywhere and the strict content security policy is unchanged (`connect-src 'none'`).
+  They are not part of a stored capture, and clearing site data removes them. See [privacy](privacy.md).
+- **Invalid expressions** are refused with the filter box's own message and "did you mean" names (the same parser,
+  `check_filters` in the Wasm module) and are not saved. A saved rule that stops parsing (a field renamed by a newer version)
+  is marked on its row and never matches.
+- **Cost.** Colors are worked out for the rows being shown only: when the page asks for the rows of the visible window
+  (which are dissected for their cells anyway) the worker also returns, per row, the index of the first rule it passes
+  (`Session.rule_colors` / `rule_colors_bytes`). The cost is the number of rules times the number of rows drawn (about
+  50 to 100 rows), with no pass over the capture and no row dropped. Rows fetched before a rule change are discarded
+  and fetched again.
+- **Cap: 20 rules.** Each costs a filter evaluation per row drawn and a count pass; the page says so when you try to add
+  a twenty-first.
+- **Legend chips and counts.** Every enabled rule also gets a chip after the built-in ones. Tapping it filters by the rule's
+  expression, in parentheses, like the other chips (they compose with `||`). The chip's count is the number of frames
+  the expression matches in the whole capture (what the same text as a filter shows), also those that an earlier rule
+  colors. Counting is a separate pass (`Session.count_begin`, `count_plan`, `count_pending`, `count_take`): one rule
+  at a time, in steps of about 25 ms, between other messages, so the display filter, scrolling and statistics stay
+  responsive; the summaries decide what they can and only the other frames are dissected (read back from OPFS in
+  spooled mode). Any change of the rules, opening or closing a capture stops the pass at its next step. A chip has no
+  count until its own pass completes.
+- **Phone layout:** the editor is a collapsible section below the file block and the filter; controls are at least
+  44 x 44 px and wrap, with no horizontal overflow (`tools/wasm/mobile.mjs`).
+- **Checks** (`tools/wasm/rules.mjs`, run by `browser.mjs` in Chromium and by `webkit.mjs` in WebKit, plus a large capture in
+  `browser.mjs`): for several rules on the examples and the corpus file, the rows that carry a rule's color are exactly
+  the frames `oxishark -Y '<expression>'` selects, less those of the rules above it (first match wins, user over
+  built-in, also over the Warning color); chips, taps and counts equal the CLI; on/off, order, color, name, edit and
+  delete; invalid expressions give the filter box's message and save nothing; the rules survive a reload; the cap; no request
+  other than local GETs. On a large capture a newer rule cancels the older count, and a display filter is answered meanwhile.
 
 ## Large files and browser storage (OPFS)
 
