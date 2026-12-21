@@ -1317,6 +1317,14 @@ is the only item. After it is entered, `need > rep` adds `_ws.malformed`, else `
 | null | 4 | 4 |
 | sll | 4 | 16 (sll2: 20) |
 
+**Direct IPv6 with a different version (#267).** Run `-q -z io,phs,frame.number==400`
+on `corpus/generated/rawip_229_seed1.pcap`. When a byte is present and its high
+nibble is not 6, link type 229 gives `ipv6` on 4.0.17, 4.2.2, 4.2.6 and 4.4.19,
+and `raw:ipv6:data` on 4.6.10. Ethernet with EtherType 0x86dd gives
+`eth:ipv6:data` on all five. This happens even for a single captured byte.
+Without that byte or with version 6, the usual short and malformed checks apply.
+See `ipv6_versions` in `tools/oracle/stats.py`.
+
 IPv4 skips tcp, udp and icmp if the reported payload is 0. A payload no dissector claims is
 `data` when something was captured; a non-first IPv4 fragment is `data`. A UDP payload beyond
 udp.len 8 with nothing captured is `_ws.short`; with nothing reported `_ws.malformed`.

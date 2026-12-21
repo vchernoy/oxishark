@@ -14,6 +14,7 @@ see how far off a differing table is. The threshold applies to identical tables.
 import concurrent.futures
 import glob
 import os
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -110,10 +111,33 @@ def first_diff(a, b):
     return ""
 
 
+def ipv6_versions():
+    """#267: a bad version can stop before the rest of the IPv6 header is read."""
+    for link, prefix in ((229, b""), (1, bytes(12) + b"\x86\xdd")):
+        data = bytearray(struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, link))
+        args = ["-r", "-", "-n", "-q"]
+        number = 0
+        for version in (0, 4, 5, 6, 15):
+            header = bytes([version << 4]) + bytes(5) + bytes([59]) + bytes(33)
+            for size in (0, 1, 7, 33, 39, 40):
+                packet = prefix + header[:size]
+                for reported in sorted({len(packet), len(prefix) + 40}):
+                    data.extend(struct.pack("<IIII", 1, 0, len(packet), reported))
+                    data.extend(packet)
+                    number += 1
+                    args.extend(["-z", f"io,phs,frame.number=={number}"])
+        rc, expected = run(["tshark", *args], data)
+        status, actual = run([OURS, *args], data)
+        if rc or status or expected != actual or expected.count(b"Filter:") != number:
+            sys.exit(f"IPv6 hierarchy link {link}: {rc}/{status} {first_diff(expected, actual)}")
+
+
 def main(subdir, minimum):
     if not os.path.exists(OURS):
         sys.exit("no binary: cargo build --release")
     ver = tshark_table.version()
+    if subdir == "synthetic":
+        ipv6_versions()
     files = sorted(
         glob.glob(f"{ROOT}/corpus/{subdir}/*.pcap") + glob.glob(f"{ROOT}/corpus/{subdir}/*.pcapng")
     )
