@@ -1935,6 +1935,19 @@ after `-d udp.port==5355,dns` gives ordinary DNS flags even though the
 port alone would suggest LLMNR. The seven field definitions and their
 value rows from `-G fields` and `-G values` agree across the five binaries.
 
+### Raw UDP spans (#77)
+
+With `-T jsonraw -j frame`, the eight-byte UDP header is followed
+by `ntp_raw` covering the entire NTP payload. This includes control
+and private messages, tails beyond byte 48 and short messages.
+For example, a one-byte NTP message in tagged IPv4 Ethernet gives
+offset 46 and length 1. The accompanying `_ws.malformed_raw` has
+offset 18 and length 0 (the start of IP). The latter offset is 0
+on bare IP and 20 on Linux cooked v2, including for IPv6. Empty UDP
+datagrams end at `udp` even on port 53 or 123. An unclaimed UDP payload
+has a separate `data_raw` span. See `ntp_cases` in `tools/oracle/raw_json.py`
+on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10.
+
 ### Raw JSON on IP links (#77)
 
 The `link_cases` probe in `tools/oracle/raw_json.py` places the same UDP

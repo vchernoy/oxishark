@@ -683,13 +683,24 @@ fn raw_frame_json_rejects_unknown_spans_and_full_trees() {
     for args in [
         &["-r", "-", "-T", "jsonraw"][..],
         &["-r", "-", "-T", "jsonraw", "-j", "ip"],
-        &["-r", "-", "-T", "jsonraw", "-j", "frame"],
     ] {
         let (code, out, err) = run(args, &pcap);
         assert_eq!(code, Some(2));
         assert_eq!(out, "");
         assert_ne!(err, "");
     }
+    let args = ["-r", "-", "-Tjsonraw", "-j", "frame"];
+    let (code, out, err) = run(&args, &pcap);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(out.matches("\"udp_raw\"").count(), 2);
+    assert!(!out.contains("\"data_raw\""));
+    // A UDP length exceeding the enclosing IP payload is still unsupported.
+    let mut bad = pcap;
+    bad[24 + 16 + 14 + 20 + 5] = 9;
+    let (code, out, err) = run(&args, &bad);
+    assert_eq!(code, Some(2));
+    assert_eq!(out, "");
+    assert!(err.contains("unsupported raw layer layout"));
 }
 
 #[test]

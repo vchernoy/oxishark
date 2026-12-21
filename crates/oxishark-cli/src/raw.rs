@@ -251,6 +251,7 @@ pub(crate) fn layers(
     span(out, "frame", data, 0, legacy);
     metadata(out, position, family);
     let (mut offset, kind) = link_span(out, fr, legacy, unique_keys)?;
+    let ip_start = offset;
     let payload = data.get(offset..)?;
     let mut layer = |name: &str, size: usize| {
         let end = offset.checked_add(size)?;
@@ -284,6 +285,24 @@ pub(crate) fn layers(
         _ => return None,
     };
     match protocol {
+        "17" if size == 8 && length("udp.length")? == size => layer("udp", 8),
+        "17" if size > 8
+            && length("udp.length")? == size
+            && f.chain().ends_with(&["udp", "data"]) =>
+        {
+            layer("udp", 8)?;
+            layer("data", size.checked_sub(8)?)
+        }
+        "17" if size > 8 && length("udp.length")? == size && f.get("ntp.flags").is_some() => {
+            layer("udp", 8)?;
+            layer("ntp", size.checked_sub(8)?)?;
+            // The empty exception marker starts at the enclosing IP header.
+            if f.chain().last() == Some(&"_ws.malformed") {
+                out.push(b',');
+                span(out, "_ws.malformed", &[], ip_start, legacy);
+            }
+            Some(())
+        }
         "17" if size >= 20 && length("udp.length")? == size && f.get("dns.id").is_some() => {
             layer("udp", 8)?;
             // udp_app tries registered ports in ascending order. Heuristic

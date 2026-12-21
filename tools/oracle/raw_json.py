@@ -8,6 +8,7 @@ from pathlib import Path
 
 import snoop
 import tshark_table
+from ntp import packet as udp_packet
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = os.getenv("OXISHARK", ROOT / "target/release/oxishark")
@@ -97,6 +98,43 @@ def link_cases(env):
             compare(env, pcapng("<", link=link, second=frame), label + " pcapng", [])
             count += 2
     return count
+
+
+def ntp_cases(env):
+    count = 0
+    for link in (1, 101, 276):
+        data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, link))
+        for v6 in (False, True):
+            for mode in range(8):
+                for size in (1, 3, 4, 8, 11, 12, 47, 48, 49, 52, 68, 96):
+                    body = bytes([32 + mode]) + bytes(size - 1)
+                    src, dst = (123, 42000) if size % 2 else (42000, 123)
+                    frame = udp_packet(v6, src, dst, body)[16:]
+                    if link == 101:
+                        frame = frame[14:]
+                    elif link == 276:
+                        frame = frame[12:14] + bytes(18) + frame[14:]
+                    elif size % 2:
+                        frame = frame[:12] + bytes.fromhex("81000001") + frame[12:]
+                    data.extend(struct.pack("<4I", 1, 0, len(frame), len(frame)) + frame)
+        for args in ([], ["-Y", "ntp.flags.mode == 3"], ["--no-duplicate-keys"]):
+            compare(env, data, f"NTP link {link}", args)
+            count += 1
+    empty = struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
+    empty += b"".join(
+        udp_packet(v6, 60000, port, b"")
+        for v6 in (False, True)
+        for port in (53, 123, 5353, 1900, 4789, 61000)
+    )
+    opaque = empty + b"".join(
+        udp_packet(v6, 60000, 61000, bytes([0x99]) * size)
+        for v6 in (False, True)
+        for size in (1, 2, 3, 4, 12, 36, 512)
+    )
+    compare(env, empty, "empty UDP datagrams", [])
+    compare(env, opaque, "UDP data", [])
+    compare(env, opaque, "filtered UDP data", ["-Y", "udp.length > 8"])
+    return count + 3
 
 
 def check():
@@ -191,7 +229,7 @@ def check():
         record[:50] + struct.pack(">HH", src, dst) + record[54:] for src in ports for dst in ports
     )
     compare(env, capture[:24] + queries, "DNS port pairs", [])
-    total = len(cases) + 11 + tagged + extra
+    total = len(cases) + 11 + tagged + extra + ntp_cases(env)
     print(f"jsonraw -j frame: {total} exact cases on {env['OXISHARK_COMPAT']}")
 
 
