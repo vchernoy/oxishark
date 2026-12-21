@@ -9,6 +9,15 @@ import tshark_table
 from raw_json import CLI, ROOT
 
 
+def compare(env, path, flags, fields):
+    args = ["-2", "-nr", str(path), *flags, *fields]
+    expected = subprocess.check_output(["tshark", *args], env=env)
+    for mode in ([], ["--reference"]):
+        actual = subprocess.check_output([CLI, *mode, *args], env=env)
+        if expected != actual:
+            raise SystemExit(f"{args}: {expected[:480]!r} != {actual[:480]!r}")
+
+
 def check():
     env = tshark_table.our_env()
     sample = ROOT / "docs/samples/dns_basic.pcap"
@@ -51,12 +60,12 @@ def check():
         spaced.write_bytes(frames)
         for path in (classic, ng, long, spaced):
             for flags in cases:
-                args = ["-2", "-nr", str(path), *flags, *fields]
-                expected = subprocess.check_output(["tshark", *args], env=env)
-                for mode in ([], ["--reference"]):
-                    actual = subprocess.check_output([CLI, *mode, *args], env=env)
-                    if expected != actual:
-                        raise SystemExit(f"{args}: {expected[:150]!r} != {actual[:150]!r}")
+                compare(env, path, flags, fields)
+        for fmt in ("json", "ek"):
+            selected = ["-T", fmt, *fields[1:], "-eudp.port"]
+            for path in (ng, spaced):
+                for flags in (["-Ripv6"], ["-Rudp", "-Yipv6", "-c5"], ["-R", "frame.number > 1"]):
+                    compare(env, path, flags, selected)
     for flags in (["-2", "-r-"], ["-Rdns", "-r-"]):
         results = [
             subprocess.run(
@@ -74,7 +83,7 @@ def check():
         )
         if result.returncode != 2 or result.stdout:
             raise SystemExit(f"stateful selection accepted: {result}")
-    print(f"Read filters: {4 * len(cases)} selections on {env['OXISHARK_COMPAT']}")
+    print(f"Read filters: {4 * len(cases) + 12} selections on {env['OXISHARK_COMPAT']}")
 
 
 if __name__ == "__main__":
