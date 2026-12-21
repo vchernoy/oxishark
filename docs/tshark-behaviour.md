@@ -1459,6 +1459,15 @@ is absent. One captured payload byte suffices. No payload byte gives no
 such as 53 takes precedence. The oracle checks both IP versions, every
 first byte, actual short messages and snapshot cuts.
 
+For UDP `-q -z io,phs,frame.number==N` on the same releases (#274), the
+first captured payload octet adds `ntp` to the chain. Messages shorter
+than the fixed header add `_ws.malformed`. A capture cut inside a complete
+header adds `_ws.short`, without an `ntp` node when no payload byte was
+captured. With zero-filled bodies the minimum header sizes observed are
+48 bytes in modes 0–5, 12 in control mode (6) and 4 in private mode (7).
+See `hierarchy` in `tools/oracle/ntp.py`. Later variable-length data and
+authentication are outside this check.
+
 As a separate local check, exchange two 48-byte datagrams between UDP
 loopback sockets on ephemeral ports. Use first bytes 0x23 and 0x24 and
 zero the remaining bytes except for stratum 1 in the reply. Wrap the
