@@ -6,6 +6,7 @@
 //   - a persistent context: OPFS works and is used;
 //   - an ephemeral context whose IndexedDB is broken too: the UI must say that nothing was kept.
 // Usage: node tools/wasm/webkit.mjs [file.pcap]     (needs `playwright` with the webkit browser, and target/release/oxishark)
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { mkdtempSync } from "node:fs";
@@ -74,6 +75,8 @@ async function newTab(ctx, base) {
 /** Pick, keep, reload, reopen both ways, forget. `expectMode` is the storage mode this context should end up in (or null). */
 async function keepFlow(ctx, base, tag, expectMode) {
   const page = await newTab(ctx, base);
+  assert.equal(await page.isChecked("#keep"), false);
+  await page.check("#keep");
   await page.setInputFiles("#file", file);
   await page.waitForFunction(DONE, null, { timeout: 60000 });
   const st = await info(page);
@@ -123,6 +126,8 @@ async function visibleFailure(ctx, base) {
       ? new Blob([source, "\n", blob], { type: blob.type }) : blob);
   }, patch);
   await page.goto(base);
+  assert.equal(await page.isChecked("#keep"), false);
+  await page.check("#keep");
   await page.setInputFiles("#file", file);
   await page.waitForFunction(DONE, null, { timeout: 60000 });
   const status = await page.textContent("#status");

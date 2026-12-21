@@ -7,7 +7,7 @@
    Disconnect Wi-Fi or choose **Offline** in DevTools → Network and reload the page.
 2. Clear the Network log, pick a capture and enter `frame.number == 1`. Try the examples too.
    Expect no network traffic. A `blob:` worker URL refers to bytes in the tab.
-   With **keep for next visit** checked, the browser stores a private local copy when supported.
+   With **Keep a local copy for my next visit** checked, the browser stores a private local copy when supported.
    Click **forget** to delete it. The offline app cache is separate from capture storage.
 3. Alternatively, download [oxishark.html](https://vchernoy.xyz/oxishark/pkg/oxishark.html),
    disconnect, double-click the file and repeat the test. This version runs from `file://`, uses
@@ -360,7 +360,7 @@ Both codecs work offline. Progress reports expanded MiB and
 frames because the final size is unknown. The memory limit applies to
 expanded data. When OPFS runs out of space, the worker retries in memory
 without evicting older captures to accommodate an unknown size. With
-**keep for next visit**, OPFS stores frame records as usual. The IndexedDB
+**Keep a local copy for my next visit**, OPFS stores frame records as usual. The IndexedDB
 fallback copies the original compressed bytes and decompresses again on
 reopen. A decoder error stops the import and discards the partial spool.
 On browsers without gzip support, decompress gzip locally first or use the CLI.
@@ -451,8 +451,8 @@ the CLI and the reference evaluator).
 the scan is cancelled between steps exactly as in memory mode. Rows for the table are fetched with
 `Session.locate(indices)` (one read per visible row) and `Session.rows_bytes`.
 
-**Stored captures (reopening without uploading, issue #34).** A capture opened from the file picker stays in OPFS after
-the tab is closed (the "keep for next visit" box, ticked by default; the built-in examples are never kept). It is two
+**Stored captures (reopening without uploading, issue #34).** If you select "Keep a local copy for my next visit",
+a picked capture stays in OPFS after the tab closes. This option defaults to off. Examples are never kept. The copy consists of two
 files in `oxishark-spool/`: `capture-<id>.spool` (the spooled stream above) and `capture-<id>.json`, the manifest
 (`format`, `oxishark` version, name, size and date of the picked file, frame count, spool size, reader warning, saved
 and last-opened times), which the worker writes last: a spool without a manifest is an interrupted copy, not a capture.

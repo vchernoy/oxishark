@@ -57,6 +57,7 @@ const sampler = setInterval(() => { peak = Math.max(peak, treeRss(pid)); }, 150)
 const gib = (n) => (n / 2 ** 30).toFixed(2);
 
 const t0 = Date.now();
+if (process.argv.includes("--reopen") && !memoryOnly) await page.check("#keep");
 await page.setInputFiles("#file", file);
 await page.waitForFunction(() => /frames parsed|error/.test(document.getElementById("status").textContent), null, { timeout: 900000 });
 const openMs = Date.now() - t0;

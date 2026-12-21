@@ -154,6 +154,7 @@ async function checkColors(page) {
   assert.ok(await page.locator("#legend").isHidden());
   assert.equal(await first.evaluate(row => getComputedStyle(row).backgroundColor), "rgba(0, 0, 0, 0)");
   await page.reload();
+  await page.click("#first-example");
   await page.waitForSelector("#colors");
   assert.ok(!await page.isChecked("#colors"));
   await page.check("#colors");
@@ -344,6 +345,7 @@ async function checkCompressedStorage(page, file, tsv, codec) {
       document.getElementById("status").textContent.includes(kind), codec);
     assert.deepEqual(await opfsFiles(page), []);
   }
+  await page.check("#keep");
   await openFile(page, archive);
   assert.equal((await storageInfo(page)).stored, true);
   await checkTable(page, { name: codec }, tsv);
@@ -364,6 +366,8 @@ async function checkStorage(browser, base, file) {
     if (patch) await patchWorker(page, patch);
     page.on("pageerror", (e) => fail("[storage] page error", String(e)));
     await page.goto(base);
+    assert.equal(await page.isChecked("#keep"), false);
+    await page.check("#keep");
     return page;
   };
 
@@ -371,6 +375,7 @@ async function checkStorage(browser, base, file) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 700 } });
   const a = await newTab(ctx);
   for (const codec of ["gzip", "zstd"]) await checkCompressedStorage(a, file, tsv, codec);
+  await a.check("#keep");
   await openFile(a, file);
   const st = await storageInfo(a);
   const files = await spools(a);
@@ -386,6 +391,7 @@ async function checkStorage(browser, base, file) {
   const off = await ctx.newPage();
   off.on("pageerror", (e) => fail("[storage] page error", String(e)));
   await off.goto(`${base}?summary=off`);
+  await off.check("#keep");
   await openFile(off, file);
   await sameAsCli(off, "storage/summary-off", file, filters);
   await off.click("#forget");
@@ -440,6 +446,7 @@ async function checkStorage(browser, base, file) {
   if ((await spools(a)).length !== 1 || !/stays/.test(await a.textContent("#status"))) fail("[storage] close should keep the stored copy", await a.textContent("#status"));
   await a.reload();
   await a.waitForSelector("#stored-list .open-stored");
+  await a.check("#keep");
   const t0 = Date.now();
   await openStoredFirst(a);
   await a.waitForFunction(() => Boolean(document.querySelector("#rows .r .c")?.textContent), null, { timeout: 10000 });
@@ -773,7 +780,6 @@ try {
     if (c.shot) await page.screenshot({ path: c.shot });
     if (c.name === "small") {
       await checkColors(page);
-      await page.click(c.button);
       await page.waitForSelector("#rows .TCP");
     }
     if (examples) await checkDetails(page, cli, c.file, tsv, setFilter);

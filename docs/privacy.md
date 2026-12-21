@@ -24,7 +24,7 @@ entirely once saved.
 
 The hosted page caches the application for offline use. The browser can also
 use private storage (OPFS) for packet bytes while a capture is open. With
-**keep for next visit** checked, the browser can retain a copy and its index
+**Keep a local copy for my next visit** checked, the browser can retain a copy and its index
 in site storage, using IndexedDB as a fallback. Anyone using this browser
 profile may be able to reopen it. See [storage limits](wasm.md#large-files-and-browser-storage-opfs).
 
@@ -36,7 +36,7 @@ Your **table columns and time format** choice (field names and one format letter
 local storage only, never sent anywhere and not part of a stored capture. Reset or clearing site data removes it.
 See [table columns](wasm.md#table-columns-and-time-format-225).
 
-Uncheck **keep for next visit** before opening a sensitive capture. Close
+Capture retention is off by default. Leave **Keep a local copy for my next visit** unchecked for sensitive captures. Close
 the capture when finished. For a saved capture, use **forget** or **close
 and delete stored data**. Close other tabs using it first. Clearing site
 data in the browser removes all captures saved by this site and its offline
