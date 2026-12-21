@@ -31,9 +31,11 @@ never a user file. Close all tabs of the app to activate a waiting update.
 
 The CI browser check tests the built site, offline reload and the standalone file.
 In each mode it monitors requests while a local capture is open, including
-CSV and JSON export, conversations, endpoints and the I/O chart. It compares
-the filtered statistics and downloaded rows with CLI output and
-exercises cancellation and empty results. A download leaves a separate copy
+CSV and JSON export, capture downloads, conversations, endpoints and the I/O
+chart. It checks pcapng, pcap and nanosecond pcap files byte for byte against
+CLI output, using both downloads and an in-memory substitute for the system
+file picker. It also compares filtered statistics and exported rows with the CLI
+and exercises cancellation and empty results. A download leaves a separate copy
 on disk that closing the capture does not remove.
 A reverse proxy can modify the delivered HTML. In particular, keep the automatic injection of Cloudflare
 Web Analytics off for this site (it is set to "Enable with JS Snippet installation", and the snippet is not
