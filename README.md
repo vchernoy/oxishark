@@ -330,6 +330,14 @@ date only. It does not follow daylight saving changes or alter timestamps.
 Set `OXISHARK_COMPAT` for the target release. The 4.2 and 4.4 profiles include
 `_type`. Full protocol trees and additional `-T jsonraw` layouts remain open in [#77](https://github.com/vchernoy/oxishark/issues/77).
 
+## How we test
+
+Every CI run compares oxishark with tshark field by field on the open corpus in `corpus/`; a hidden
+holdout set (aggregate numbers only) is planned. To check your own capture, run
+`tools/compare.sh your.pcap --summary-only`: it runs both programs locally, uploads nothing and prints only
+aggregate percentages that are safe to paste into a bug report. Method and reproduction commands:
+[docs/testing.md](docs/testing.md).
+
 ## Benchmarks
 
 `make bench`, `make bench-mem`, `make bench-mawi` compare speed and memory with tshark on the same
