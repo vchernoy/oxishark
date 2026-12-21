@@ -587,6 +587,17 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   otherwise. A single spare character becomes two.
 - **Interval.** Read like `strtod`, taken as microseconds rounded half up. An interval below 5e-7 (but not 0) or too large is an error
   (rc 1; rc 10 on 4.2.2). 0, a negative one or NaN: the whole capture is one row. So is an interval of at least the capture's duration.
+- **An integer interval written with a dot** (#178; `1.0`, `1.`, `2.0e0`, `0.9999999`, `1.0000000`; checked on a 19.355676 s capture with
+  `tools/oracle/io_dot.py`, 13 spellings, exact tables). The decimals are counted as the characters after the dot (`2.0e0` has three, `2.00E+0`
+  five), at most six, and only for an interval whose value is a whole number of seconds; `0.9999999` is rounded to 1 second and written with
+  six decimals; `1.5`, `.5` and `2.5e0` print as before. **4.4.19 and 4.6.10** print the interval and the row labels with the decimals written
+  (`Interval:  2.0 secs`, `| 0.0 <>  2.0 |`) and the duration with as many (`Duration: 19.4 secs`); `1.` prints as `1`. **4.2.2** prints
+  every such interval with six decimals (`Interval:  3.000000 secs`, `|  0.000000 <>  3.000000 |`, `Duration: 19.355676 secs`) **and dies with
+  SIGFPE (exit status 136, nothing printed) in roughly half of the runs**: `-z io,stat,1.0` on a 2-packet capture of 19.5 s, repeated
+  20 times, gave status 0 and SIGFPE in turns, and on a 19.4 s capture 1.0, 2.0, 3.0, 5.0, 10.0 and 0.9999999 crashed in 35 to 50 % of 20 runs each, `1.` in 3 of 20; intervals
+  like 0.5, 1.5, 2.5, 0.25 and 20.0 (not below the duration) never crashed in 20 runs each. The crash is not reproducible byte for byte, so
+  **oxishark never crashes**: it prints the table 4.2.2 prints when it survives (and exits 0). Whether to imitate the exit status was decided
+  against: a status that depends on a random event cannot be matched, and scripts that read the table need the table.
 - **Rows.** `ceil(duration / interval)` rows. A frame goes to row `time / interval` counted from the first frame; one that falls
   on the last boundary (or beyond) is not counted at all (`io,stat,0` counts everything). The *current* row only moves forward: a
   frame stamped before it (a capture out of time order) is counted in the current row. The duration is the largest relative time.
@@ -611,8 +622,7 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   4.6.10 a first byte in 0x20–0x3f raises the requirement to eight, except
   0x24–0x27 and 0x34–0x37 which require seven. The sweep uses unregistered
   ports. Other payload lengths and nested protocol chains need separate tests.
-- Not done: `LOAD(field)`, unrestricted aggregate filters and field types, integer intervals written with a dot on 4.2.2 (`1.0`, `1.` print
-  `1.000000` there).
+- Not done: `LOAD(field)`, unrestricted aggregate filters and field types.
 - For two packets spaced 123456.5 seconds apart, `-q -n -z io,stat,0.5` draws a
   39-character frame with 246913 data rows in 4.2.2 and 4.6.10. The interval
   column reserves up to five digits before the decimal point. In 4.2.2 and
