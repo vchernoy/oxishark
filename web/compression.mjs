@@ -1,9 +1,10 @@
-import { ZstdStream } from "./pkg/oxishark_wasm.js";
+import { Lz4Stream, ZstdStream } from "./pkg/oxishark_wasm.js";
 
 // Detect by content, including a leading skippable Zstandard frame.
 export async function compression(file) {
   const [a, b, c, d] = new Uint8Array(await file.slice(0, 4).arrayBuffer());
   if (a === 0x1f && b === 0x8b) return "gzip";
+  if (a === 0x04 && b === 0x22 && c === 0x4d && d === 0x18) return "lz4";
   if (a === 0x28 && b === 0xb5 && c === 0x2f && d === 0xfd) return "zstd";
   if ((a & 0xf0) === 0x50 && b === 0x2a && c === 0x4d && d === 0x18) return "zstd";
   return null;
@@ -11,15 +12,16 @@ export async function compression(file) {
 
 export async function* inflate(file, codec, limit) {
   let expanded = 0;
-  for await (const bytes of codec === "gzip" ? gunzip(file) : unzstd(file)) {
+  const chunks = codec === "gzip" ? gunzip(file) : decode(file, codec);
+  for await (const bytes of chunks) {
     expanded += bytes.byteLength;
     if (expanded > limit) throw new Error(`expanded ${codec} capture exceeds the browser memory limit; use the oxishark CLI`);
     yield { bytes, expanded };
   }
 }
 
-async function* unzstd(file) {
-  const decoder = new ZstdStream();
+async function* decode(file, codec) {
+  const decoder = codec === "lz4" ? new Lz4Stream() : new ZstdStream();
   try {
     const slice = 128 * 1024;
     let pending = 0;

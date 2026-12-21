@@ -3,6 +3,7 @@
 // `Session.streaming()` (the page's path: chunks in, rows out) with several chunk sizes, including
 // 1 byte, and on every truncation of the small files. Usage: node tools/wasm/check.mjs [dir-or-file ...]
 // Needs: tools/wasm/build.sh and `cargo build --release` (target/release/oxishark).
+import { lz4 } from "./lz4.mjs";
 import { gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { inflate, compression } from "../../web/compression.mjs";
@@ -13,7 +14,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
-const { initSync, parse_capture, Session } = await import(join(root, "web/pkg/oxishark_wasm.js"));
+const { initSync, parse_capture, Session, Lz4Stream } = await import(join(root, "web/pkg/oxishark_wasm.js"));
 initSync({ module: readFileSync(join(root, "web/pkg/oxishark_wasm_bg.wasm")) });
 
 const cli = join(root, "target/release/oxishark");
@@ -183,6 +184,33 @@ function zstd(input) {
   return result.stdout;
 }
 const zeros = Buffer.alloc(5 * 1024 * 1024);
+function readLz4(data, step) {
+  const decoder = new Lz4Stream();
+  const output = [];
+  try {
+    let pos = 0;
+    do {
+      const end = Math.min(data.length, pos + step);
+      decoder.feed(data.subarray(pos, end), end === data.length);
+      pos = end;
+      for (;;) {
+        const bytes = decoder.drain();
+        if (!bytes.length) break;
+        assert.ok(bytes.length <= 128 * 1024);
+        output.push(bytes);
+      }
+    } while (pos < data.length);
+    return Buffer.concat(output);
+  } finally { decoder.free(); }
+}
+const small = readFileSync(join(root, "web/examples/small.pcap"));
+const packed = lz4(small);
+assert.equal(await compression(new Blob([packed])), "lz4");
+assert.deepEqual(readLz4(packed, 1), small);
+for (let end = 0; end < packed.length; end++) {
+  assert.throws(() => readLz4(packed.subarray(0, end), 17), /lz4/);
+}
+assert.deepEqual(readLz4(Buffer.concat([packed, lz4(zeros)]), 131072), Buffer.concat([small, zeros]));
 const skip = Buffer.from("502a4d180100000000", "hex");
 const multi = new Blob([skip, zstd(zeros), zstd(zeros)]);
 assert.deepEqual(await unpack(multi, Infinity, "zstd"), Buffer.concat([zeros, zeros]));

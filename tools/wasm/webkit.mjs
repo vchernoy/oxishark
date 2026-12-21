@@ -9,10 +9,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { lz4 } from "./lz4.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { serve } from "./serve.mjs";
 import { checkMobile } from "./mobile.mjs";
 import { checkSave } from "./save.mjs";
@@ -161,10 +162,38 @@ async function saveFlow(ctx, base, tag) {
 const server = await serve(0);
 const base = `http://127.0.0.1:${server.address().port}/`;
 const browser = await webkit.launch();
+
+async function standalone() {
+  const context = await browser.newContext({ offline: true });
+  const page = await context.newPage();
+  const requests = [];
+  page.on("request", request => {
+    if (/^https?:/.test(request.url())) requests.push(request.url());
+  });
+  try {
+    const url = pathToFileURL(join(root, "web/pkg/oxishark.html")).href;
+    const data = readFileSync(join(root, "web/examples/varied.pcap"));
+    for (const buffer of [data, lz4(data)]) {
+      await page.goto(url);
+      await page.setInputFiles("#file", { name: "local", mimeType: "application/octet-stream", buffer });
+      await page.waitForFunction(DONE);
+      assert.match(await page.textContent("#status"), /531 frames parsed/);
+      await page.fill("#filter", "dns");
+      await page.waitForFunction(() => document.querySelector("#range").textContent.endsWith("of 56"));
+    }
+    await page.goto(url);
+    await page.click("#first-example");
+    await page.waitForFunction(DONE);
+    assert.match(await page.textContent("#status"), /5 frames parsed/);
+    assert.deepEqual(requests, []);
+    console.log("[webkit] standalone: plain, LZ4 and built-in example offline");
+  } finally { await context.close(); }
+}
 const profile = mkdtempSync(join(tmpdir(), "oxishark-webkit-"));
 try {
   await checkSummary(browser, base);
   await checkMobile(browser, base);
+  await standalone();
   const probe = await browser.newContext(); // does this WebKit give an ephemeral context OPFS at all?
   const pp = await probe.newPage();
   await pp.goto(base);

@@ -7,6 +7,7 @@
 // Usage: node tools/wasm/browser.mjs [file.pcap] [screenshot.png]   one picked file (default: corpus tcp_http)
 //        node tools/wasm/browser.mjs --examples [screenshot-dir]    click each "example" button
 // Needs `playwright` (NODE_PATH is honoured) and target/release/oxishark.
+import { lz4 } from "./lz4.mjs";
 import { gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -326,6 +327,11 @@ async function sameAsCli(page, tag, file, filters) {
 
 /** Browser storage: spool file and index, cleanup, a second tab, fallbacks. `file` is a few hundred frames or more. */
 function compressed(file, codec = "gzip") {
+  if (codec === "lz4") {
+    const data = readFileSync(file);
+    const buffer = Buffer.concat([lz4(data.subarray(0, 57)), lz4(data.subarray(57))]);
+    return { name: "capture.lz4", mimeType: "application/octet-stream", buffer };
+  }
   if (codec === "zstd") {
     const buffer = execFileSync("zstd", ["-q", "-c", "--check", file], { maxBuffer: 1 << 24 });
     return { name: "capture.zst", mimeType: "application/zstd", buffer };
@@ -336,7 +342,8 @@ function compressed(file, codec = "gzip") {
 async function checkCompressedStorage(page, file, tsv, codec) {
   const archive = compressed(file, codec);
   const corrupt = Buffer.from(archive.buffer);
-  corrupt[corrupt.length - (codec === "gzip" ? 8 : 4)] ^= 1; // checksum
+  const checksum = codec === "lz4" ? 6 : corrupt.length - (codec === "gzip" ? 8 : 4);
+  corrupt[checksum] ^= 1;
   for (const buffer of [archive.buffer.subarray(0, -4), corrupt]) {
     await page.setInputFiles("#file", []);
     await page.evaluate(() => { document.getElementById("status").textContent = ""; });
@@ -375,7 +382,7 @@ async function checkStorage(browser, base, file) {
   // 1. Spooling: a spool file and its manifest in OPFS, a compact index, filters over spooled data.
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 700 } });
   const a = await newTab(ctx);
-  for (const codec of ["gzip", "zstd"]) await checkCompressedStorage(a, file, tsv, codec);
+  for (const codec of ["gzip", "zstd", "lz4"]) await checkCompressedStorage(a, file, tsv, codec);
   await a.check("#keep");
   await openFile(a, file);
   const st = await storageInfo(a);
@@ -705,7 +712,7 @@ async function checkPrivacy(browser, server) {
       // The picker stub collects bytes in memory without opening a system dialog.
       await checkSave(page, { cli, file, tag: mode + "/download", total: 5, filters: ["", "frame.number >= 3"] });
       await checkSave(page, { cli, file, tag: mode + "/picker", total: 5, picker: "stub", filters: ["frame.number == 2"] });
-      for (const codec of ["gzip", "zstd"]) {
+      for (const codec of ["gzip", "zstd", "lz4"]) {
         await openFile(page, { ...compressed(file, codec), name: "no-extension" });
         await checkTable(page, { name: mode + " " + codec }, tableTsv(file));
       }

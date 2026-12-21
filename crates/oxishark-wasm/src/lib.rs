@@ -10,6 +10,7 @@
 //! Nothing here parses packets; it only renders the core's result.
 
 mod bytes;
+mod lz4;
 mod session;
 mod summary;
 mod zstd;

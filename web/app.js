@@ -950,7 +950,25 @@ async function begin(message, what) {
   filterSeq = 0;
   resetView();
   status(what);
-  worker.postMessage({ ...message, memoryOnly: location.protocol === "file:" });
+  const memoryOnly = location.protocol === "file:";
+  if (memoryOnly && message.type === "open") {
+    // On file: WebKit can read a picked Blob in the page but not in a
+    // blob: worker. Transfer just the slice requested by the parser.
+    const { blob, ...metadata } = message;
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = async ({ data }) => {
+      if (!data) return port1.close();
+      try {
+        const bytes = await blob.slice(data.start, data.end).arrayBuffer();
+        port1.postMessage(bytes, [bytes]);
+      } catch {
+        port1.postMessage(null);
+      }
+    };
+    worker.postMessage({ ...metadata, memoryOnly, port: port2, size: blob.size }, [port2]);
+  } else {
+    worker.postMessage({ ...message, memoryOnly });
+  }
 }
 
 // One path for both a picked file and a built-in example: a Blob goes to a fresh Worker.
