@@ -1,5 +1,6 @@
 """Compare saved classic pcap bytes and read the filtered result back with tshark."""
 
+import gzip
 import os
 import struct
 import subprocess
@@ -409,11 +410,59 @@ def names(env):
         print(f"NRB: {len(cases)} exact selections, record sets and readbacks")
 
 
+def compressed_output(env):
+    modern = not env["OXISHARK_COMPAT"].startswith(("4.0", "4.2"))
+    cases = [
+        (".gz", [], "gzip", "pcap"),
+        (".lz4", [], "lz4", "pcapng"),
+        (".GZ", [], "none", "pcap"),
+        (".gzip", [], "none", "pcap"),
+        (".gz", ["--compress=none"], "none", "pcap"),
+        ("-", ["--compress", "gzip"], "gzip", "nsecpcap"),
+    ]
+    if modern:
+        cases += [
+            ("-", ["--compress=lz4"], "lz4", "pcap"),
+            (".lz4", ["--compress=gzip"], "gzip", "pcapng"),
+            (".gz", ["--compress", "lz4"], "lz4", "pcap"),
+        ]
+    magic = {"gzip": bytes.fromhex("1f8b"), "lz4": bytes.fromhex("04224d18")}
+    fields = ["-nr-", "-Tfields", "-eframe.len", "-edns.qry.name"]
+    with tempfile.TemporaryDirectory() as directory:
+        for i, (suffix, opts, codec, fmt) in enumerate(cases):
+            # Both the block-copy and the format-conversion paths.
+            source = "dns_basic.pcapng" if fmt == "pcapng" else "dns_basic.pcap"
+            data = (ROOT / "docs/samples" / source).read_bytes()
+            for writer, reader in (("tshark", CLI), (CLI, "tshark")):
+                path = Path(directory) / f"{i}-{Path(writer).name}{suffix}"
+                dest = "-" if suffix == "-" else str(path)
+                args = ["-nr-", "-Ydns", "-F", fmt, *opts, "-w", dest]
+                out = subprocess.check_output([writer, *args], input=data, env=env)
+                saved = out if dest == "-" else path.read_bytes()
+                actual = next((k for k, v in magic.items() if saved.startswith(v)), "none")
+                if actual != (codec if modern else "none"):
+                    raise SystemExit(f"{writer} {args}: unexpected compression {actual}")
+                if actual == "gzip":
+                    gzip.decompress(saved)  # Validate the trailer and CRC.
+                rows = subprocess.check_output([reader, *fields], input=saved, env=env)
+                if rows != b"73\talpha.example\n92\tbeta.example\n":
+                    raise SystemExit(f"{reader} reading {writer} {args}: {rows!r}")
+        existing = Path(directory) / "existing.gz"
+        existing.write_bytes(b"keep")
+        result = subprocess.run(
+            [CLI, "-nr-", "-w", existing], input=data, env=env, capture_output=True, check=False
+        )
+        if not result.returncode or existing.read_bytes() != b"keep":
+            raise SystemExit("compressed output replaced an existing file")
+    print(f"capture compression: {len(cases)} bidirectional checks on {env['OXISHARK_COMPAT']}")
+
+
 def check():
     source = ROOT / "web/examples/varied.pcap"
     # Feed tshark via stdin as in tshark_table.py (Ubuntu AppArmor).
     data = source.read_bytes()
     env = tshark_table.our_env()
+    compressed_output(env)
     names(env)
     snoop_round_trip(env)
     multi_section(env)

@@ -389,6 +389,8 @@ Other selectors, protocols and enable/disable switches remain unsupported.
 oxishark -r input.pcap -Y 'udp' -w selected.pcapng
 oxishark -r input.pcap -F pcap -w - > selected.pcap
 oxishark -r input.pcap -Y udp -w udp.pcapng -P -T fields -e frame.number
+oxishark -r input.pcap -Y dns -w dns.pcapng.gz
+oxishark -r input.pcap -F pcap --compress lz4 -w - > packets.pcap.lz4
 ```
 
 Conversion keeps the captured bytes but drops the optional classic pcap
@@ -400,6 +402,13 @@ Writing accepts classic pcap, Ethernet snoop v2 and the pcapng subset below. Use
 version 2 with microsecond timestamps and zero cumulative drops. The CLI refuses existing paths and does
 not mix capture bytes with text or statistics. Discard partial files on
 error. Packet bytes include the original payload, even when filtered.
+
+On profiles 4.4 and 4.6, a lowercase `.gz` or `.lz4` suffix selects
+streaming compression. Use `--compress gzip`, `--compress lz4` or
+`--compress none` to override the filename or choose a codec for stdout.
+Zstandard output is unsupported. **Profiles 4.0 and 4.2 write plain bytes
+even with `.gz` or `--compress gzip`**, matching offline TShark. Those
+profiles reject explicit LZ4 output.
 
 To include names from an explicit hosts file in pcapng, use
 `oxishark -r in.pcap -N n -H hosts.txt -T fields -e ip.host -e ipv6.host -W n -w out.pcapng`.

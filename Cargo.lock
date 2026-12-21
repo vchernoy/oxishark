@@ -142,6 +142,8 @@ name = "oxishark"
 version = "0.0.1"
 dependencies = [
  "base64",
+ "flate2",
+ "lz4_flex",
  "oxishark-core",
  "oxishark-filter",
  "rustix",
