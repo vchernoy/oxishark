@@ -237,7 +237,7 @@ one row with up to twenty burst buckets per distinct IPv4 address.
 ## Capture overview
 
 `oxishark summary corpus/loopback/http_keepalive.pcap` emits a single JSON
-object with capture totals, TCP streams and analysis flags linked to frame
+object with capture totals, UDP conversations, TCP streams and analysis flags linked to frame
 numbers. See the [v1 contract and limits](docs/summary.md).
 
 ## Streaming JSON and Elasticsearch bulk output
