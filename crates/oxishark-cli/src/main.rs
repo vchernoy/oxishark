@@ -415,7 +415,7 @@ fn field_plan(
         && selectors.iter().flatten().all(|(_, spec)| {
             spec.nth.is_none()
                 && spec.bits.is_none()
-                && !matches!(spec.name, "udp" | "eth")
+                && !matches!(spec.name, "udp" | "eth" | "icmp" | "icmpv6" | "ah" | "esp")
                 && !spec.endpoint
                 && !oxishark_core::depends_on_flows(spec.name)
         });
@@ -682,6 +682,9 @@ fn stream(
     let mut result = preamble(&mut out, &mut row, o);
     // With -c the reader stops before it would reach the damaged part.
     let mut dissected = oxishark_core::Fields::default();
+    if protocols.contains(&"ip") || protocols.contains(&"ipv6") {
+        dissected.collect_ip_labels();
+    }
     // Keep dynamic labels out of filtering and out of the default path.
     let mut resolved = o.capture_dns.then(|| o.clone());
     let mut seen = 0u64;
@@ -730,6 +733,7 @@ fn stream(
                         }
                     }
                     if !protocols.is_empty() {
+                        dissected.append_ip_labels();
                         output::add_protocols(&fr, info, &mut dissected, compat, &protocols);
                     }
                     if comments && !output::add_comments(&mut dissected, info.comments, split_lines)

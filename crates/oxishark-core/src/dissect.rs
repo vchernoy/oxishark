@@ -245,7 +245,40 @@ pub struct Fields(
     pub(crate) Vec<&'static str>,
     /// The reported length of the application payload being dissected.
     pub(crate) usize,
+    /// Only allocated when rendering IP protocol columns.
+    Option<Box<IpLabels>>,
 );
+
+#[derive(Debug, Clone, Default)]
+struct IpLabels(Vec<(&'static str, String)>);
+
+impl IpLabels {
+    fn addresses(&mut self, d: &[u8], v6: bool, destination: Option<usize>) {
+        use std::fmt::Write as _;
+        let Some((_, label)) = self.0.last_mut() else {
+            return;
+        };
+        if v6 {
+            if let (Some(src), Some(dst)) = (slice(d, 8, 16), slice(d, 24, 16)) {
+                *label = format!(
+                    "Internet Protocol Version 6, Src: {}, Dst: {}",
+                    ipv6_addr(src),
+                    ipv6_addr(dst)
+                );
+            }
+        } else if let Some(src) = slice(d, 12, 4) {
+            *label = format!("Internet Protocol Version 4, Src: {}", ipv4_addr(src));
+            if let Some(at) = destination {
+                if let Some(dst) = slice(d, at, 4) {
+                    let _ = write!(label, ", Dst: {}", ipv4_addr(dst));
+                    if let Some(via) = slice(d, 16, 4).filter(|_| at != 16) {
+                        let _ = write!(label, ", Via: {}", ipv4_addr(via));
+                    }
+                }
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 struct UdpBinding {
@@ -406,6 +439,19 @@ pub(crate) struct Taps {
 }
 
 impl Fields {
+    /// Collect numeric IP labels for this and subsequent extractions into this buffer.
+    /// Kept apart from the field list until after filtering.
+    pub fn collect_ip_labels(&mut self) {
+        self.13.get_or_insert_with(Box::default);
+    }
+
+    /// Move the current frame's labels into its output fields.
+    pub fn append_ip_labels(&mut self) {
+        if let Some(labels) = &mut self.13 {
+            self.0.append(&mut labels.0);
+        }
+    }
+
     pub(crate) fn uses_ssdp(&self, a: u16, b: u16) -> bool {
         match self.10.as_ref().and_then(|bnd| bnd.ports.selected(a, b)) {
             Some(protocol) => protocol == UdpProtocol::Ssdp,
@@ -577,6 +623,7 @@ impl Fields {
             None,
             Vec::new(),
             0,
+            None,
         )
     }
     pub(crate) fn segment(&self) -> Option<&TcpSeg> {
@@ -756,6 +803,10 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     next.5.io_skipped = false;
     std::mem::swap(&mut next.11, &mut fields.11);
     next.11.clear();
+    next.13 = fields.13.take();
+    if let Some(labels) = &mut next.13 {
+        labels.0.clear();
+    }
     next.5.disabled = !collect_stats;
     *fields = next;
 }
@@ -790,14 +841,23 @@ fn fill(frame: &Frame<'_>, f: &mut Fields) {
                 }
             }
         }
-        // LINKTYPE_IPV4: always the IPv4 dissector, which hands version 6 over to IPv6 (tshark
-        // 4.6 repeats `ip.version` then, as for Ethernet; 4.2.2 does not: not in the corpus).
+        // LINKTYPE_IPV4 goes directly to IPv6 for a version 6 packet
+        // before 4.6. In 4.6 the IPv4 layer runs first and hands it over.
         228 => {
-            // 4.6 shows the `raw` dissector for these link types too.
+            let version = frame.data.first().map(|b| b >> 4);
             if f.compat().is_46() {
                 f.proto("raw");
+                ipv4(frame.data, rem, false, f);
+            } else if version == Some(6) {
+                ipv6(frame.data, rem, false, f);
+            } else {
+                ipv4(frame.data, rem, false, f);
+                if let (Some(labels), Some(v)) = (&mut f.13, version.filter(|v| *v != 4)) {
+                    if let Some((_, label)) = labels.0.first_mut() {
+                        *label = format!("Internet Protocol, bogus version ({v})");
+                    }
+                }
             }
-            ipv4(frame.data, rem, false, f);
         }
         // LINKTYPE_IPV6: always the IPv6 dissector, whatever the version nibble says.
         229 => {
@@ -1462,6 +1522,13 @@ fn ipv6(d: &[u8], rem: usize, quoted: bool, f: &mut Fields) {
 // bytes of the bounded outer payload without growing the call stack.
 fn ip_layers(mut d: &[u8], mut rem: usize, mut v6: bool, quoted: bool, f: &mut Fields) {
     loop {
+        // IPv4 needs its first byte to enter. IPv6 can have an empty layer.
+        if let Some(labels) = &mut f.13 {
+            if v6 || !d.is_empty() {
+                let name = if v6 { "ipv6" } else { "ip" };
+                labels.0.push((name, name.to_owned()));
+            }
+        }
         let next = if v6 {
             ipv6_layer(d, rem, quoted, f)
         } else {
@@ -1630,6 +1697,13 @@ fn ipv4_layer<'a>(
         f.set_text("ip.src", || ipv4_addr(a));
     }
     let (dsts, options, dst_at) = ipv4_dst(d, hl, f.compat());
+    if let Some(labels) = &mut f.13 {
+        labels.addresses(
+            d,
+            false,
+            (dst_at != 16 || !dsts.is_empty()).then_some(dst_at),
+        );
+    }
     // With a source route the destination, as far as TCP, UDP and the statistics go, is the last
     // address of the route.
     f.set_addrs(slice(d, 12, 4), slice(d, dst_at, 4));
@@ -1866,6 +1940,9 @@ fn ipv6_layer<'a>(
     }
     if let Some(a) = slice(d, 24, 16) {
         f.set_text("ipv6.dst", || ipv6_addr(a));
+    }
+    if let Some(labels) = &mut f.13 {
+        labels.addresses(d, true, None);
     }
     f.set_addrs(slice(d, 8, 16), slice(d, 24, 16));
     let (Some(plen), Some(mut nh)) = (plen, nxt) else {
