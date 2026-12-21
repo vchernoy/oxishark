@@ -445,9 +445,6 @@ fn shell_completion() {
 #[cfg(unix)]
 #[test]
 fn load_completion_scripts() {
-    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_oxishark"))
-        .parent()
-        .unwrap();
     for (shell, flags, probe) in [
         (
             "bash",
@@ -538,19 +535,27 @@ fn load_completion_scripts() {
         ",
         ),
     ] {
-        let status = Command::new(shell)
-            .env("OXISHARK_COMPAT", "4.6")
-            .env(
-                "PATH",
-                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
-            )
-            .args(flags)
-            .arg(probe)
-            .status();
-        match status {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            other => assert!(other.unwrap().success(), "{shell}"),
-        }
+        check_shell(shell, flags, probe);
+    }
+}
+
+#[cfg(unix)]
+fn check_shell(shell: &str, flags: &[&str], probe: &str) {
+    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_oxishark"))
+        .parent()
+        .unwrap();
+    let status = Command::new(shell)
+        .env("OXISHARK_COMPAT", "4.6")
+        .env(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+        )
+        .args(flags)
+        .arg(probe)
+        .status();
+    match status {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        other => assert!(other.unwrap().success(), "{shell}"),
     }
 }
 
