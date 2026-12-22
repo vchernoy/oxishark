@@ -270,6 +270,34 @@ fn io_error_is_reported() {
     assert!(r.next_frame().is_err());
 }
 
+#[test]
+fn damaged_source_after_the_first_record_still_returns_it() {
+    // A classic capture whose first record is followed by a byte of the next one and then a
+    // read error: the lookahead that tells Red Hat 6.1 from plain pcap must not hide frame 1.
+    struct Cut(Vec<u8>, bool);
+    impl Read for Cut {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.0.is_empty() {
+                return if self.1 {
+                    Ok(0)
+                } else {
+                    Err(io::Error::other("damaged"))
+                };
+            }
+            let n = self.0.len().min(buf.len());
+            buf[..n].copy_from_slice(&self.0[..n]);
+            self.0.drain(..n);
+            Ok(n)
+        }
+    }
+    let mut data = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    data.extend([0xff, 0xff, 0, 0, 1, 0, 0, 0]);
+    data.extend([1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 3, 0, 0, 0, 9, 8, 7, 7]);
+    let mut r = CaptureReader::new(Cut(data, false)).unwrap();
+    assert_eq!(r.next_frame().unwrap().unwrap().data, [9, 8, 7]);
+    assert!(r.next_frame().is_err());
+}
+
 /// The push interface: `feed` pieces, `poll` after each, `finish` at the end.
 fn pushed(bytes: &[u8], piece: usize) -> Outcome {
     let mut p = ChunkParser::new();
@@ -435,6 +463,13 @@ fn snoop_ethernet_records_and_padding() {
         assert_eq!(kept, frames);
         assert!(warning.unwrap().contains("bad snoop record"));
     }
+    // Captured length above the original length is read as is (tshark does the same).
+    let mut longer = data.clone();
+    words(&mut longer, &[40, 3, 28, 0, 44, 5]);
+    longer.extend(b"xyzX");
+    let (kept, warning) = whole(&longer).unwrap();
+    assert_eq!((kept.len(), warning), (3, None));
+    assert_eq!((kept[2].3, kept[2].5.clone()), (40, b"xyz".to_vec()));
     for header in [[1, 4], [2, 8]] {
         let mut bad = b"snoop\0\0\0".to_vec();
         words(&mut bad, &header);
