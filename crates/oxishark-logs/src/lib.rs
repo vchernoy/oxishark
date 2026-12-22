@@ -75,6 +75,13 @@ impl Logs {
             });
         }
         for c in &mut conns {
+            if self
+                .analyzers
+                .iter()
+                .any(|a| a.decides_service().is_some_and(|s| c.service == Some(s)))
+            {
+                c.service = None;
+            }
             if c.service.is_none() {
                 c.service = self.analyzers.iter().find_map(|a| a.service(&c.uid));
             }

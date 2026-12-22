@@ -158,7 +158,7 @@ pub(crate) fn extract(frame: &Frame<'_>, f: &Fields) -> Option<Packet> {
         }
         _ => (declared.unwrap_or(0), Transport::Other),
     };
-    let payload = payload_range(frame.data, src, dst, use_v6, ip_bytes, &transport);
+    let payload = payload_range(frame.data, src, dst, use_v6, ip_bytes, header, &transport);
     let service = if position(f, "http.request.method").is_some()
         || position(f, "http.response.code").is_some()
     {
@@ -182,18 +182,21 @@ pub(crate) fn extract(frame: &Frame<'_>, f: &Fields) -> Option<Packet> {
 
 /// Finds the IP header in the frame by its addresses and returns the range of the transport
 /// payload: it ends where the IP packet ends (as its length field says) and is as long as the
-/// transport header says, so link-layer padding and trailers are left out.
+/// transport header says, so link-layer padding and trailers are left out. The UDP length field
+/// is not trusted: like Zeek, the datagram is the rest of the IP packet after the UDP header.
 fn payload_range(
     data: &[u8],
     src: IpAddr,
     dst: IpAddr,
     v6: bool,
     ip_bytes: u64,
+    ip_header: u64,
     transport: &Transport,
 ) -> std::ops::Range<usize> {
     let len = match *transport {
         Transport::Tcp { len, .. } => u64::from(len),
-        Transport::Udp { payload, .. } | Transport::Icmp { payload, .. } => payload,
+        Transport::Udp { .. } => ip_bytes.saturating_sub(ip_header).saturating_sub(8),
+        Transport::Icmp { payload, .. } => payload,
         Transport::Other => return 0..0,
     };
     let mut addrs = Vec::with_capacity(32);

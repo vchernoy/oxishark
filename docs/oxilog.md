@@ -138,3 +138,88 @@ handling):
 - clicking a connection sets a display filter for its packets (both addresses and both ports;
   connections split by timeouts on the same ports are not told apart yet);
 - a "Download conn.log" button that saves the exact text `oxilog` writes, for Zeek tooling.
+
+## dns.log
+
+`src/analyzers/dns.rs` writes Zeek's `dns.log`: one row per DNS query and its reply, with Zeek 9's
+26 default columns in Zeek's order (`ts`, `uid`, `id.*`, `proto`, `trans_id`, `rtt`, `query`,
+`qclass`/`qclass_name`, `qtype`/`qtype_name`, `rcode`/`rcode_name`, `AA`, `TC`, `RD`, `RA`, `Z`,
+`answers`, `TTLs`, `rejected`, `opcode`/`opcode_name`).
+
+```
+oxilog -r capture.pcap                       # writes conn.log and dns.log
+oxilog -r capture.pcap --stdout --log dns
+```
+
+How it works:
+
+- The DNS messages are parsed from the transport payload by the analyzer itself, not taken from
+  oxishark's DNS dissection, because Zeek decodes them its own way. Zeek's DNS analyzer is attached by
+  port: UDP 53, 137, 5353, 5355 and TCP 53 on the responder side (`DNS::ports`). DNS over TCP is
+  reassembled per direction and split on the 2-byte message lengths.
+- Queries and replies are paired the way Zeek's DNS script does it (`base/protocols/dns/main.zeek`):
+  per connection, by transaction id, first in first out, with Zeek's limits of 50 waiting ids and
+  50 waiting messages per id; a reply seen first waits for its query; rows still waiting when the
+  capture ends are written as they are. Messages to a multicast address are each a row of their own.
+- Which fields a message fills follows that script: `RD`, `TC`, `Z`, `qclass` and `qtype` come from
+  the query; `rcode` from the reply; `AA`, `RA`, `rtt` and `query` (when the query was not seen)
+  only from an answer record; `rejected` for a reply without any record, or with an error code and
+  no question. A zero round trip leaves `rtt` unset.
+- A UDP connection is turned around as Zeek does for `dns.log`: when its first packet comes from a
+  port of Zeek's `likely_server_ports` to one that is not, and when its first DNS message is a reply
+  sent by the originator (not towards a multicast address).
+- `answers` holds the text Zeek gives each record type (addresses, names, `TXT <len> <text>`,
+  `HINFO`, `CAA`, `NAPTR`, `RRSIG <type> <signer>`, `DNSKEY`, `DS`, `NSEC`, `NSEC3`, `SSHFP`, `LOC`,
+  `SVCB`/`HTTPS`, `<unknown type=N>`, and `pre:`/`add:`/`del:` for dynamic updates); names are in
+  lower case. Text is escaped like Zeek's ASCII writer: valid UTF-8 without control characters is
+  written as it is, any other text byte by byte as `\xNN`.
+- Damaged messages give what Zeek gives: the fields decoded before the damage. Zeek reads each
+  record type field by field, so a record whose stated length is wrong moves the next record; this
+  and the other details (records cut short, empty records, more than 25 questions, NetBIOS opcodes,
+  update zones that are not SOA) were observed on `tools/corpus/gen_zeek_dns.py`'s captures.
+- `conn.log` gets `service` `dns` exactly where the analyzer decoded a message through its answers
+  (Zeek's protocol confirmation); a protocol violation (more than 25 questions, a NAPTR record too
+  short) removes it and stops the analyzer for the connection, unless the connection has carried
+  more than 10 KiB (`DPD::ignore_violations_after`). An analyzer can claim a service this way
+  (`Analyzer::decides_service`); oxishark's own dissection no longer decides `dns` in `oxilog`.
+- The UDP payload given to analyzers is the rest of the IP packet after the UDP header, whatever
+  the UDP length field says, as Zeek does.
+
+### Agreement with Zeek
+
+Reference: Zeek 9.0.2 (`zeek -C -r in.pcap`, official container image); `tools/zeek/compare.py
+<dir> --log dns` matches rows on `ts`, `id.*` and `trans_id`. On 2026-12-22:
+
+| captures | Zeek rows | rows matched | cells equal |
+|---|---|---|---|
+| the 13 captures of the repository with DNS in Zeek's output | 138 | 137 (+10 extra) | 3425 of 3425 |
+| `gen_zeek_dns.py`: `zeek_dns_udp`, `zeek_dns_records`, `zeek_dns_tcp` | 339 | 339 | 8450 of 8450 |
+| `gen_zeek_dns.py --random 1`, `2`, `3` (1,800 connections of random messages) | 4064 | 4064 | 101003 of 101025 (99.98%) |
+
+`tests/zeek_dns.rs` keeps Zeek's `dns.log` for eight captures (five from the repository and the
+three generated ones, in `tests/data/`) and fails on any difference, and checks `conn.log`'s
+`service` against Zeek's for the generated ones.
+
+### Known differences
+
+- Frames that are cut short without a snap length (captured length equal to the original length,
+  but shorter than the IP length) are dropped by Zeek and still read by oxilog (8 extra rows in
+  `corpus/synthetic/edge_seed100.pcap` and `web/examples/bad.pcap`); link types 229 and 14 differ as
+  for `conn.log` (3 rows). Both are connection-table questions (#565).
+- In random, heavily damaged messages a few records are still decoded differently (22 cells in
+  4064 rows): records whose length is wrong for their type and are followed by more damage.
+- `conn.log` rows are not yet turned around for DNS the way the DNS rows are (#565); the `uid` is
+  the same.
+- NetBIOS name service replies (types NB and NBSTAT) are decoded for their length only, as Zeek
+  reports nothing for them; `decode_netbios_name` is emulated for query names of 32 letters.
+
+### Zeek source read
+
+Zeek's documentation does not describe how its DNS parser handles damaged messages. Besides its
+documentation and output, these parts of Zeek were read, and the behaviour reimplemented, not
+copied: the DNS script `base/protocols/dns/main.zeek` (pairing, which field comes from which event),
+`base/frameworks/analyzer/dpd.zeek` (protocol violations and `service`), the defaults in
+`init-bare.zeek` (`dns_max_queries`, `dns_skip_all_auth`/`addl`), and in `src/analyzer/protocol/dns/DNS.cc`
+`ParseMessage` (confirmation and violations), `ParseAnswer` (dynamic update records, empty records),
+`ParseRR_AAAA`, `ParseRR_NSEC3`, `ParseRR_NAPTR` and the `Extract*` helpers (how a field past the
+end of the message is read).

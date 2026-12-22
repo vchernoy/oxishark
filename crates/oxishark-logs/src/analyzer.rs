@@ -87,4 +87,10 @@ pub trait Analyzer {
     fn service(&self, _uid: &str) -> Option<&'static str> {
         None
     }
+    /// A service that only this analyzer decides: `conn.log` then names it exactly for the
+    /// connections where [`Analyzer::service`] does, instead of where oxishark's dissection saw
+    /// the protocol.
+    fn decides_service(&self) -> Option<&'static str> {
+        None
+    }
 }
