@@ -913,6 +913,7 @@ fn stream(
         }
     });
     let summary = o.text_summary();
+    let mut arp = summary.then(text::ArpHistory::default);
     let mut history = json::History::default();
     let mut dissection = Dissection::new(o, display_filter, &tables, capture.is_some(), &selectors);
     let track_udp = o.udp_fragments();
@@ -984,6 +985,13 @@ fn stream(
                         .map(|digits| o.time_precision.unwrap_or(digits));
                     clock.observe(&fr, precision, o.time_format.unwrap_or_default());
                 }
+                let Ok(conflict) = arp
+                    .as_mut()
+                    .map_or(Ok(None), |history| history.observe(&fr, limits.max_flows))
+                else {
+                    eprintln!("oxishark: too many ARP addresses for packet summaries");
+                    return ExitCode::from(2);
+                };
                 // Every frame goes through the conversation table, shown or not, unless nothing
                 // asked for can depend on it.
                 if !dissection.frame(&fr, &info, o, compat, &mut dissected, &mut flows) {
@@ -1078,6 +1086,7 @@ fn stream(
                             &dissected,
                             &stamp,
                             format.unwrap_or_default(),
+                            conflict,
                         )
                         .is_none()
                         {

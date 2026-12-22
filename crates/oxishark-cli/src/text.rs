@@ -111,6 +111,9 @@ fn summary<'a>(
     Some((src, dst, protocol, info))
 }
 
+mod arp_history;
+pub(crate) use arp_history::ArpHistory;
+
 fn sections(out: &mut Vec<u8>, tag: &str, columns: [&str; 7]) {
     let _ = writeln!(out, "<{tag}>");
     for value in columns {
@@ -149,11 +152,16 @@ pub(crate) fn packet(
     fields: &Fields,
     time: &str,
     format: &str,
+    conflict: Option<std::net::Ipv4Addr>,
 ) -> Option<()> {
     if frame.linktype != 1 || frame.data.len() != usize::try_from(frame.orig_len).ok()? {
         return None;
     }
-    let (src, dst, protocol, info) = summary(frame, fields)?;
+    let (src, dst, protocol, mut info) = summary(frame, fields)?;
+    if let Some(ip) = conflict {
+        use std::fmt::Write as _;
+        let _ = write!(info, " (duplicate use of {ip} detected!)");
+    }
     if format == "psml" {
         sections(
             out,

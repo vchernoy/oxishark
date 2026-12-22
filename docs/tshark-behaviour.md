@@ -1620,6 +1620,22 @@ Tell 10.0.0.5` and `10.0.0.1 is at aa:bb:cc:00:00:02`. In the
 a zero target MAC gives an announcement and all ones give a
 gratuitous request. Duplicate address warnings are tracked in #521.
 
+## Duplicate IPv4 warnings in ARP summaries (#521)
+
+In `tools/oracle/text_summary.py`, append an announcement for 10.0.0.1 by
+aa:bb:cc:00:00:01 after the reply from aa:bb:cc:00:00:02. All five
+profiles append ` (duplicate use of 10.0.0.1 detected!)` to the third
+row, even with `-Y 'frame.number == 3'`. Repeating the announcement
+after 36000 seconds still warns. The first hardware address remains
+the reference, and its own announcements do not warn. Two probes
+from different hardware addresses with source 0.0.0.0 do not conflict.
+
+Ordinary replies also register the target. A distinct target with
+a nonzero unicast hardware address determines the displayed warning,
+even if the sender conflicts. With zero or multicast target hardware
+addresses, or when the sender and target IPv4 addresses coincide,
+the sender determines the warning.
+
 ## UDP text and tab summaries (#61)
 
 `tshark -nr docs/samples/dns_basic.pcap -Ttabs` pads the packet

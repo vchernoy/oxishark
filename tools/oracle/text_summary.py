@@ -36,6 +36,55 @@ def times(env):
     print(f"Summary timestamps: {2 * len(cases)} exact outputs on {env['OXISHARK_COMPAT']}")
 
 
+def normalized(xml):
+    return re.sub(rb'creator="(?:wireshark|oxishark)/[^"]+"', b'creator=""', xml, count=1)
+
+
+def conflicts(env):
+    sample = (ROOT / "corpus/synthetic/arp_icmp.pcap").read_bytes()
+    announcement = bytearray(sample[24:82])
+    announcement[44:48] = announcement[54:58]
+    data = bytearray(sample[:140] + announcement)
+    for i, mac in enumerate([1, 2, 3, 2]):
+        record = bytearray(announcement)
+        record[27] = record[43] = mac
+        struct.pack_into("<II", record, 0, 1700000000 + (i + 1) * 36000, 0)
+        data.extend(record)
+    # The reply target can also introduce an address or conflict with an existing owner.
+    for i, (src, dst) in enumerate([(3, 1), (1, 3), (3, 1), (3, 3)]):
+        record = bytearray(sample[82:140])
+        record[47] = src
+        record[57] = dst
+        struct.pack_into("<II", record, 0, 1700200000 + i, 0)
+        data.extend(record)
+    # Different probes must not claim address zero.
+    for mac in (1, 2):
+        record = bytearray(sample[24:82])
+        record[27] = record[43] = mac
+        record[44:48] = bytes(4)
+        data.extend(record)
+    count = 0
+    for fmt in ("-Ttext", "-Ttabs", "-Tpsml"):
+        for flags in ([], ["-Yframe.number == 3"], ["-Yarp.opcode == 1"], ["-Yarp.opcode == 2"]):
+            args = ["-nr-", fmt, *flags]
+            want = subprocess.check_output(["tshark", *args], input=data, env=env)
+            for opts in ([], ["--reference"]):
+                got = subprocess.check_output([CLI, *args, *opts], input=data, env=env)
+                if normalized(want) != normalized(got) or b"duplicate use of" not in want:
+                    raise SystemExit(f"ARP conflict {args} {opts} on {env['OXISHARK_COMPAT']}")
+            count += 1
+    limited = subprocess.run(
+        [CLI, "-nr-", "-Ttext", "-Yframe.number == 3"],
+        input=data,
+        env=dict(env, OXISHARK_MAX_FLOWS="1"),
+        capture_output=True,
+        check=False,
+    )
+    if limited.returncode != 2 or limited.stdout or b"too many ARP addresses" not in limited.stderr:
+        raise SystemExit("ARP history must enforce its address limit before filtering")
+    print(f"ARP conflicts: {count} comparisons on {env['OXISHARK_COMPAT']}")
+
+
 def psml(env):
     cases = [
         ("docs/samples/dns_basic.pcap", extra)
@@ -50,9 +99,6 @@ def psml(env):
             subprocess.check_output([exe, *args], input=data, env=env) for exe in ("tshark", CLI)
         ]
 
-        def normalized(xml):
-            return re.sub(rb'creator="(?:wireshark|oxishark)/[^"]+"', b'creator=""', xml, count=1)
-
         if b'creator="oxishark/' not in got or normalized(ref) != normalized(got):
             raise SystemExit(f"PSML {name} {args} differs")
     print(f"PSML: {len(cases)} comparisons on {env['OXISHARK_COMPAT']}")
@@ -62,6 +108,7 @@ def check():
     env = tshark_table.our_env()
     times(env)
     psml(env)
+    conflicts(env)
     count = 0
     for ext in ("pcap", "pcapng"):
         data = (ROOT / f"docs/samples/dns_basic.{ext}").read_bytes()
