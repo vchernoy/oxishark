@@ -25,6 +25,7 @@ import { FORMAT, readableFormat, evict, forgetCapture, idbDelete, idbGet, idbLis
 import { inflate, compression } from "./compression.mjs";
 import { createStats } from "./worker-stats.js";
 import { createObjects } from "./worker-objects.js";
+import { createNames } from "./names-worker.js";
 import { CHIPS } from "./legend.mjs";
 
 const SLICE = 4 * 1024 * 1024;
@@ -139,6 +140,7 @@ async function closeCurrent(forget = false) {
   ruleOn = [];
   stats.cancel();
   objects.cancel();
+  names.cancel();
   await release(forget);
 }
 
@@ -149,6 +151,11 @@ const stats = createStats({
 });
 // HTTP objects dialog (see worker-objects.js).
 const objects = createObjects({
+  session: () => session, mode: () => mode, readSpool: (at, len) => readSpool(at, len), buffer: () => readBuf,
+  yieldToMessages, post: (m) => self.postMessage(m), stepBytes: STEP_BYTES,
+});
+// The "Resolve names" View setting (see names-worker.js).
+const names = createNames({
   session: () => session, mode: () => mode, readSpool: (at, len) => readSpool(at, len), buffer: () => readBuf,
   yieldToMessages, post: (m) => self.postMessage(m), stepBytes: STEP_BYTES,
 });
@@ -697,6 +704,7 @@ self.onmessage = async ({ data }) => {
     else if (data.type === "objects-cancel") objects.cancel();
     else if (data.type === "objects-file") objects.file(data.id, data.index);
     else if (data.type === "objects-zip") objects.zip(data.id);
+    else if (data.type.startsWith("names-")) names.handle(data);
     else if (data.type === "details" && session) {
       let bytes = new Uint8Array();
       if (mode === "opfs") {

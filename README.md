@@ -751,22 +751,27 @@ and, for pcapng, the interface name and ID. Both lists include
 both endpoints in dissection order. Use `tcp.srcport` or `tcp.dstport` to
 select just one side. The fixed `table` schema is unchanged.
 
-Name resolution is off by default. As with TShark `-n`, the output fields
-`ip.src_host`, `ip.dst_host`, `ip.host` and their IPv6 equivalents display
-numeric IP addresses. The fields `eth.src_resolved`, `eth.dst_resolved` and
-`eth.addr_resolved` display numeric MAC addresses. OxiShark never queries
-external DNS, system hosts files or vendor databases.
+As in TShark, MAC names are on by default and network and port names are off.
+`eth.src_resolved`, `eth.dst_resolved` and `eth.addr_resolved`, the `eth`
+label, ARP summary columns and `-z conv,eth`/`endpoints,eth` show `Broadcast`,
+`IPv4mcast_fb`, `IPv6mcast_02` or a vendor label with the last three bytes
+(`VMware_ab:cd:ef`). Vendor labels come from the IEEE MA-L, MA-M, MA-S and IAB
+listings built into the binary, so some differ from TShark's own data; see
+[docs/name-resolution.md](docs/name-resolution.md). `-n` turns them off, and
+`-N` enables exactly the letters given (`m` MAC, `t` ports, `n` addresses from
+offline sources, `d` captured DNS; `N`, `g` and `v` are accepted and change
+nothing). The IP host fields `ip.src_host`, `ip.dst_host`, `ip.host` and their
+IPv6 equivalents stay numeric unless `-N n` has an offline source. OxiShark never
+queries external DNS or reads system hosts files.
 
 Use `oxishark -r docs/samples/dns_basic.pcap -q -N t -z conv,udp -z endpoints,udp`
-for offline service names in TCP and UDP tables. On 4.2 and later,
-the built-in list covers TCP 53, 80, 123, 1900, 5353, 8080 and 40000 and UDP
-53, 67, 68, 123, 1900, 4789, 5353, 5355 and 8472. Other ports and the 4.0
-profile keep numeric labels. Filters still use numeric ports.
-With `-N t -T fields -e udp -e udp.dstport` or `-e tcp -e tcp.dstport`,
+for service names in TCP and UDP tables. Names come from the IANA port registry
+built into the binary; the 4.0 profile keeps numeric labels. Filters still use
+numeric ports. With `-N t -T fields -e udp -e udp.dstport` (or `tcp`, `sctp`),
 the protocol label includes the service and port, such as `domain (53)`.
 Unknown services appear as the number twice, such as `55555 (55555)`.
-The port columns remain numeric. A later `-n` turns resolution off.
-Combining transport lookup with a hosts file is unsupported.
+The port columns and the Info column remain numeric, as in TShark. A later `-n`
+turns resolution off. The tables are regenerated with `tools/names/generate.py`.
 
 To use names embedded in pcapng, run
 `oxishark -r file.pcapng -N n -T fields -e ip.host -e ipv6.host`.
@@ -802,8 +807,7 @@ maps an address to the first name. Unlisted addresses remain numeric.
 The 4.2 profile keeps all addresses numeric. Supported for selected fields
 in fields, JSON and EK and for conversation and endpoint tables. For example,
 `oxishark -r file.pcap -q -N n -H hosts.txt -z conv,udp -z endpoints,ip`
-labels addresses after grouping. Filters still use numeric addresses. Ports
-and Ethernet addresses stay numeric.
+labels addresses after grouping. Filters still use numeric addresses.
 
 ## Comparison results against tshark
 

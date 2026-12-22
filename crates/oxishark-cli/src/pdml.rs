@@ -84,7 +84,7 @@ pub(crate) fn packet(
         fr.ts_sec,
         fr.ts_nsec
     );
-    for (name, values) in selected(fr, fields, selectors, &o.hosts).flatten() {
+    for (name, values) in selected(fr, fields, selectors, o).flatten() {
         for value in occurrences(&values, o.occurrence) {
             out.extend(b"  <field name=\"");
             attribute(out, name);

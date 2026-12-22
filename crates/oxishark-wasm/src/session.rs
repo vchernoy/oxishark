@@ -24,8 +24,10 @@ use wasm_bindgen::prelude::wasm_bindgen;
 mod columns;
 mod legend;
 mod more_stats;
+pub(crate) mod names;
 mod objects;
 mod packet;
+mod problems;
 pub(crate) mod rules;
 mod stats_run;
 mod time;
@@ -299,6 +301,7 @@ impl Store {
             .metas
             .get(i)
             .and_then(|m| self.notes.get(m.note as usize))
+            .filter(|a| !(taps && a.is_datagram()))
         {
             a.apply(&mut f);
         }
@@ -393,6 +396,8 @@ pub struct Session {
     rules: rules::RuleSet,
     /// The columns and the time format of the rows (see [`columns`]).
     cols: columns::ColumnSet,
+    /// IP names from the capture's DNS answers (see [`names`]).
+    names: names::Names,
     /// The finest timestamp precision seen while parsing, then the digits the time formats use.
     digits_seen: Option<u32>,
     time_digits: Option<u32>,
@@ -450,7 +455,11 @@ impl Session {
             parser: Some(ChunkParser::new()),
             warning: None,
             filter: None,
-            flows: Flows::new(Prefs::default(), Limits::default()),
+            flows: {
+                let mut flows = Flows::new(Prefs::default(), Limits::default());
+                flows.set_ip_defrag(true);
+                flows
+            },
             restore_buf: Vec::new(),
             restore_pos: 0,
             needed: Vec::new(),
@@ -464,6 +473,7 @@ impl Session {
             objects: None,
             rules: rules::RuleSet::default(),
             cols: columns::ColumnSet::default(),
+            names: names::Names::default(),
             digits_seen: None,
             time_digits: None,
         }

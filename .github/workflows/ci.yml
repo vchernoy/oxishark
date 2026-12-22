@@ -198,6 +198,12 @@ jobs:
           export NODE_PATH=/tmp/pw/node_modules
           node tools/wasm/more-stats.mjs chromium
           node tools/wasm/more-stats.mjs webkit
+      - name: Problems tab vs `oxishark -Y <group filter>` (Chromium and WebKit)
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          export NODE_PATH=/tmp/pw/node_modules
+          node tools/wasm/problems.mjs chromium
+          node tools/wasm/problems.mjs webkit
       - name: Connections tab vs `oxiwatch` (Chromium and WebKit, desktop and phone)
         if: needs.changes.outputs.code == 'true'
         run: |
@@ -216,6 +222,12 @@ jobs:
           export NODE_PATH=/tmp/pw/node_modules
           node tools/wasm/objects.mjs chromium
           node tools/wasm/objects.mjs webkit
+      - name: Resolve names setting vs `oxishark -N` (Chromium and WebKit, desktop and phone)
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          export NODE_PATH=/tmp/pw/node_modules
+          node tools/wasm/names.mjs chromium
+          node tools/wasm/names.mjs webkit
       - name: Verify the standalone download independently of the site tree
         if: needs.changes.outputs.code == 'true'
         run: |
