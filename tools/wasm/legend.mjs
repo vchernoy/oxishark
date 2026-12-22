@@ -12,7 +12,7 @@ const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const { CHIPS, WARNING, classify, isActive, operands, toggle } = await import(pathToFileURL(join(root, "web/legend.mjs")).href);
 const cli = join(root, "target/release/oxishark");
 
-const table = (file) => execFileSync(cli, ["table", file], { encoding: "utf8", maxBuffer: 1 << 28 })
+const table = (file) => execFileSync(cli, ["table", file, "-o", "ip.defragment:TRUE"], { encoding: "utf8", maxBuffer: 1 << 28 })
   .split("\n").filter(Boolean).map((l) => l.split("\t"));
 /** Frame numbers passing `-Y filter` (strings), or null if the CLI rejects it. */
 function matches(file, filter) {

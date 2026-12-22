@@ -243,6 +243,7 @@ pub struct Types {
     destinations: Option<BTreeMap<crate::flow::Addr, Row>>,
     hops: Option<Box<PathNode>>,
     ports: Option<Box<PathNode>>,
+    filtered: bool,
 }
 
 impl Types {
@@ -271,6 +272,11 @@ impl Types {
             ipv6: true,
             ..Self::hosts()
         }
+    }
+
+    /// Tells the table whether the run has a filter anywhere (see [`Types::add`]).
+    pub fn set_filtered(&mut self, on: bool) {
+        self.filtered = on;
     }
 
     /// Group by destination address, transport type and destination port.
@@ -344,7 +350,20 @@ impl Types {
                     .add(0, elapsed);
                 continue;
             }
-            let (name, port) = transport(fields);
+            let (mut name, mut port) = transport(fields);
+            // With a filter anywhere in the run (a table's or -Y), tshark 4.0 and 4.2 do not
+            // count a TCP header quoted in an ICMPv4 error as TCP unless the quote reaches the
+            // sequence number (8 bytes); without a filter they do (#659). An IPv6 packet quoted
+            // in the error is not affected.
+            if name == " TCP"
+                && self.filtered
+                && fields.compat().is_40_or_42()
+                && fields.get("icmp.type").is_some()
+                && fields.get_all("ip.version").nth(1) == Some("4")
+                && fields.get("tcp.seq").is_none()
+            {
+                (name, port) = (" NONE", 0);
+            }
             if let Some(ports) = &mut self.ports {
                 ports.add(
                     [

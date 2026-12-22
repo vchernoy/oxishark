@@ -25,6 +25,7 @@ import { FORMAT, readableFormat, evict, forgetCapture, idbDelete, idbGet, idbLis
 import { inflate, compression } from "./compression.mjs";
 import { createStats } from "./worker-stats.js";
 import { createFollow } from "./worker-follow.js";
+import { createNames } from "./names-worker.js";
 import { CHIPS } from "./legend.mjs";
 
 const SLICE = 4 * 1024 * 1024;
@@ -139,11 +140,17 @@ async function closeCurrent(forget = false) {
   ruleOn = [];
   stats.cancel();
   follow.cancel();
+  names.cancel();
   await release(forget);
 }
 
 // Statistics tabs (see worker-stats.js).
 const stats = createStats({
+  session: () => session, mode: () => mode, readSpool: (at, len) => readSpool(at, len), buffer: () => readBuf,
+  yieldToMessages, post: (m) => self.postMessage(m), stepBytes: STEP_BYTES,
+});
+// The "Resolve names" View setting (see names-worker.js).
+const names = createNames({
   session: () => session, mode: () => mode, readSpool: (at, len) => readSpool(at, len), buffer: () => readBuf,
   yieldToMessages, post: (m) => self.postMessage(m), stepBytes: STEP_BYTES,
 });
@@ -698,6 +705,7 @@ self.onmessage = async ({ data }) => {
     else if (data.type === "follow-text") follow.text(data.id, data.mode, data.peer, data.max);
     else if (data.type === "follow-download") follow.download(data.id, data.mode);
     else if (data.type === "follow-cancel") follow.cancel();
+    else if (data.type.startsWith("names-")) names.handle(data);
     else if (data.type === "details" && session) {
       let bytes = new Uint8Array();
       if (mode === "opfs") {
