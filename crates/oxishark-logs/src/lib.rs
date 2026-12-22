@@ -7,8 +7,10 @@
 pub mod analyzer;
 pub mod analyzers;
 mod conn;
+mod frag;
 pub mod log;
 mod packet;
+mod tcp;
 pub mod writer;
 
 pub use conn::{Conn, Proto, Seen, Table};
@@ -39,6 +41,16 @@ pub struct Output {
 }
 
 impl Logs {
+    /// Every log, with TCP and UDP checksums checked as Zeek does without `-C` (see
+    /// [`Table::checking_checksums`]).
+    #[must_use]
+    pub fn checking_checksums() -> Self {
+        Logs {
+            conn: Table::checking_checksums(),
+            analyzers: analyzers::all(),
+        }
+    }
+
     /// Adds one captured frame.
     pub fn frame(&mut self, frame: &Frame<'_>) {
         let fields = dissect_as(frame, Compat::default());
@@ -47,7 +59,7 @@ impl Logs {
 
     /// Adds one frame that the caller has already dissected.
     pub fn frame_fields(&mut self, frame: &Frame<'_>, fields: &Fields) {
-        let Some(p) = packet::extract(frame, fields) else {
+        let Some(p) = packet::extract(frame, fields).and_then(|p| self.conn.defrag(p)) else {
             return;
         };
         let seen = self.conn.add(&p);
@@ -111,7 +123,7 @@ impl Table {
     /// Adds one frame that the caller has already dissected (the browser dissects every frame
     /// once for its own tables).
     pub fn frame_fields(&mut self, frame: &Frame<'_>, fields: &Fields) {
-        if let Some(p) = packet::extract(frame, fields) {
+        if let Some(p) = packet::extract(frame, fields).and_then(|p| self.defrag(p)) {
             self.add(&p);
         }
     }

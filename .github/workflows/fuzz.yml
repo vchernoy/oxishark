@@ -14,6 +14,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # rust-toolchain.toml pins stable, which rejects -Zsanitizer; the fuzz job needs nightly.
+  RUSTUP_TOOLCHAIN: nightly
 
 jobs:
   fuzz:
@@ -22,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [read_capture, dissect_frame, cli_table, filter_parse]
+        target: [read_capture, dissect_frame, cli_table, filter_parse, ethernet, vlan, arp, ipv4, ipv6, icmp, icmpv6, mpls]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
@@ -33,7 +35,10 @@ jobs:
       - name: Seed corpus from corpus/
         run: |
           mkdir -p fuzz/corpus/${{ matrix.target }}
-          find corpus -type f \( -name '*.pcap' -o -name '*.pcapng' \) -exec cp {} fuzz/corpus/${{ matrix.target }}/ \;
+          case "${{ matrix.target }}" in
+            ethernet|vlan|arp|ipv4|ipv6|icmp|icmpv6|mpls) python3 fuzz/make_seeds.py corpus fuzz/corpus ;;
+            *) find corpus -type f \( -name '*.pcap' -o -name '*.pcapng' \) -exec cp {} fuzz/corpus/${{ matrix.target }}/ \; ;;
+          esac
       - name: Restore evolved corpus
         uses: actions/cache@v6
         with:
