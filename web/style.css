@@ -185,6 +185,10 @@ main [hidden] { display: none !important; }
 #stats tbody tr:hover, #stats tbody tr:focus { background: #eef2fa; }
 #stats .more { margin: 6px 0; }
 #stats .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0; }
+#stats-more-kind { max-width: calc(100vw - 7em); }
+#stats pre.cli { margin: 0; padding: 6px 8px; font: 12px ui-monospace, monospace; white-space: pre; }
+#stats details { margin: 6px 0; }
+#stats details summary { cursor: pointer; font-size: 13px; }
 #stats .state { display: inline-block; min-width: 3.2em; text-align: center; padding: 0 4px; border-radius: 3px; font-weight: 600; }
 #stats .state.ok { background: #dcfce7; color: #14532d; }
 #stats .state.warn { background: #fef3c7; color: #78350f; }
@@ -520,3 +524,76 @@ main { flex-direction:column; }
   #filter-help { position:fixed; left:8px; right:8px; bottom:max(8px, env(safe-area-inset-bottom)); top:auto; width:auto;
     max-height:50vh; max-height:50dvh; z-index:20; overscroll-behavior:contain; }
 }
+
+/* Two-line packet rows at phone width (#698, two-line.mjs): the Summary layout draws
+     No. · Time · Protocol · Source → Destination
+     Info
+   inside the width of the screen, so the Info column needs no sideways scroll. The fixed columns are as wide as the
+   widest value drawn (--c0, --c1, --c4 in ch); Source and Destination share what is left. Length stays in the
+   inspector and the export. */
+#grid.two-line #headrow, #grid.two-line .r {
+  display:grid; grid-template-columns:var(--c0) var(--c1) var(--c4) minmax(0, max-content) minmax(0, max-content) minmax(0, 1fr);
+  column-gap:8px; padding-inline:6px; box-sizing:border-box;
+}
+#grid.two-line #headrow, #grid.two-line #spacer, #grid.two-line #rows, #grid.two-line .r { width:100% !important; min-width:0; }
+#grid.two-line .r { grid-template-rows:var(--row-line, 20px) var(--row-line, 20px); line-height:var(--row-line, 20px); align-content:center; }
+#grid.two-line .h, #grid.two-line .c { width:auto !important; min-width:0; padding:0; }
+#grid.two-line .c:nth-child(1), #grid.two-line .h:nth-child(1) { text-align:right; }
+#grid.two-line .c:nth-child(1) { grid-area:1 / 1; }
+#grid.two-line .c:nth-child(2) { grid-area:1 / 2; }
+#grid.two-line .c:nth-child(3) { grid-area:1 / 4; }
+#grid.two-line .c:nth-child(4) { grid-area:1 / 5; }
+#grid.two-line .c:nth-child(5) { grid-area:1 / 3; }
+#grid.two-line .c:nth-child(7) { grid-area:2 / 2 / 3 / -1; }
+#grid.two-line .h { grid-row:1; }
+#grid.two-line .h:nth-child(1) { grid-column:1; }
+#grid.two-line .h:nth-child(2) { grid-column:2; }
+#grid.two-line .h:nth-child(3) { grid-column:4; }
+#grid.two-line .h:nth-child(4) { grid-column:5; }
+#grid.two-line .h:nth-child(5) { grid-column:3; }
+#grid.two-line .c:nth-child(4)::before, #grid.two-line .h:nth-child(4)::before { content:"→ "; }
+#grid.two-line .c:nth-child(6), #grid.two-line .h:nth-child(6), #grid.two-line .h:nth-child(7), #grid.two-line .grip { display:none; }
+#grid.two-line #viewport { overflow-x:hidden; }
+
+/* Controls at phone width (#698): the filter box, "?" and a "More" button share one line; Clear, Apply, Highlight,
+   View, Export and the row colors fold behind "More", so the packet list gets most of the screen. The filter bar's
+   children become items of #analysis, so that the folded controls can sit on lines of their own when shown. */
+#tools-toggle { display:none; }
+#tools-toggle {
+  box-sizing:border-box; align-items:center; justify-content:center; gap:6px; position:relative;
+  min-height:var(--ctl); min-width:var(--ctl); margin:0; padding:0 12px; border-radius:8px;
+  font:600 14px/1.2 system-ui,sans-serif; cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent;
+  background:var(--surface); color:var(--ink); border:1px solid var(--edge);
+}
+#tools-toggle::before { content:"\25B8"; font-size:12px; transition:transform .12s; }
+#tools-toggle[aria-expanded="true"] { background:var(--wash); }
+#tools-toggle[aria-expanded="true"]::before { transform:rotate(90deg); }
+@media (max-width:620px) {
+  header { padding:6px 8px; }
+  main { padding:4px 8px; }
+  footer.bar { padding:4px 8px; }
+  #tabs { padding-inline:8px; }
+  #tabs [role=tab] { padding:3px 9px; }
+  .viewer #offline { display:none; }
+  #session { margin:2px 0; }
+  #analysis { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  #filter-bar { display:contents; }
+  #analysis > * { flex:0 0 100%; order:8; min-width:0; }
+  #filter-bar > .filter-box { order:0; flex:1 1 0; max-width:none; }
+  #help-toggle, #tools-toggle { order:0; flex:none; }
+  #tools-toggle { display:inline-flex; }
+  #current-filter, #filter-msg, #rules-msg { order:1; margin:0; }
+  #reset-range { order:2; flex:none; }
+  .tools-open #analysis::before { content:""; order:3; flex:0 0 100%; margin-top:-6px; }
+  #clear-filter, #apply-filter { order:4; flex:none; }
+  #view, #downloads { order:5; flex:none; float:none; margin:0; }
+  #highlight-bar { order:6; }
+  #legend-bar { order:7; }
+  body:not(.tools-open) :is(#clear-filter, #apply-filter, #view, #downloads, #highlight-bar, #legend-bar > label, #legend) { display:none; }
+  body:not(.tools-open) #legend-bar:not(:has(#scanbar:not([hidden]))) { display:none; }
+  #tools-toggle::after { content:""; position:absolute; inset:calc((var(--ctl) - 44px) / 2 - 1px) 0; }
+}
+/* Alerts tab: rule switches and the user's own rules. */
+#stats .rules { flex-wrap: wrap; }
+#alert-custom { width: 100%; box-sizing: border-box; font: 12px ui-monospace, monospace; }
+#alert-about { margin: 6px 0; padding-left: 18px; }

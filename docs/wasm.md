@@ -254,8 +254,37 @@ as a coloured label (its meaning on hover) and the history letters as small chip
 case: responder). A click on a row sets a display filter for that connection's packets; **Download conn.log**
 saves the same text as `oxiwatch -r <capture> --stdout` (only the `#open`/`#close` times differ). The display filter
 of the page restricts the frames counted, like the other tabs. The Wasm spec is `conn,<unix seconds>`; the seconds
-are the page's clock for the `#open`/`#close` lines. `tools/wasm/connections.mjs` checks it against `oxiwatch` in
+are the page's clock for the `#open`/`#close` lines.
+
+The **Log** picker of the tab shows the other logs of the same pass: `dns.log`, `http.log`, `ssl.log`, `ssh.log`,
+`dhcp.log` and the three NTP logs (`ntp.log`, `ntp_control.log`, `ntp_private.log`), each with its row count (a
+log without rows cannot be picked). A protocol log is shown with Zeek's own column names and cells, sortable
+(numeric columns by value), with a download button (**Download dns.log** and so on) for the text of `oxiwatch -r <capture> --stdout --log
+<name>`. A click on a row sets the display filter of its connection (found by the row's `uid`; a `dhcp.log` row,
+whose `uids` can name several connections, selects them all). `tools/wasm/connections.mjs` checks every log
+against `oxiwatch` on every capture of `web/examples` and on captures with SSL, SSH, DHCP and NTP traffic, in
 Chromium and WebKit, on a desktop and a 390 px phone screen.
+
+**Alerts** shows the `notice.log` of oxiwatch rules on the logs of the same pass as Connections (switching between
+the two tabs does not count again): the built-in rules of `crates/oxiwatch/rules/builtin.rules` (a port scan, an
+NXDOMAIN storm, repeated failed connections), each with a switch that the browser remembers, and rules of the user's
+in the `oxiwatch --rules` format. A click on an alert sets a display filter for the connections of the log rows it
+counted; **Download notice.log** saves the same text as `oxiwatch -r <capture> --rules <file> --stdout --log notice`.
+The Wasm call is `Session::stats_notices(off, custom)` after a finished `conn` pass. `tools/wasm/alerts.mjs` checks it
+against `oxiwatch` in Chromium and WebKit (see "Built-in rules" in `docs/oxiwatch.md`).
+
+**More statistics** runs the CLI's other `-z` statistics, chosen in a picker: `plen,tree`, `ptype,tree`,
+`ip_hosts,tree`, `ip_srcdst,tree`, `dests,tree`, `ip_ttl,tree` and their IPv6 forms (`ipv6_ptype`, `ipv6_hosts`,
+`ipv6_srcdst`, `ipv6_dests`, `ipv6_hop`), `icmp,srt`, `icmpv6,srt`, `dns,tree` and `hosts`. The counting is the CLI's
+own code (`lengths::Lengths`, `lengths::Types`, `lengths::DnsTree`, `stats::IcmpSrt` and `stats::hosts_report` in
+`oxishark_core`), so the text shown is what `oxishark -r <capture> -q -z <statistic>[,<filter>]` prints; a tree
+also shows as a table and **Download text** saves the text. The display filter applies as the statistic's filter,
+except for `ptype,tree` and `hosts`, which take none (the page says so). `hosts` lists the names that A and AAAA
+answers in the capture gave addresses, the text of `-N d -z hosts`; a click on a host shows its packets and the
+answer that named it. Where the CLI refuses a statistic (`dns,tree` takes only single plain UDP IN A or AAAA
+queries so far) the page shows the same message. The Wasm specs are the `-z` names (`hosts;<capture name>` for
+`hosts`). `tools/wasm/more-stats.mjs` compares the text with the CLI on the examples and corpus captures with and
+without a filter, in Chromium and WebKit, and checks the 390 px phone layout.
 
 **Protocols** shows each protocol under its parent, in order of first appearance.
 Counts include descendants. Bytes use the reported frame length. A protocol can appear
@@ -265,7 +294,7 @@ skip definite nonmatches. Matching packets still need their full protocol chain.
 The [CLI limitations](https://github.com/vchernoy/oxishark/issues/199) apply.
 
 - **Wasm API** (`Session`): `stats_begin(spec, filter)` (`spec` is `conv,tcp`, `endpoints,eth`,
-  `io,phs`, `io,stat,1`, ...), then `stats_step(budget)` (memory mode) or `stats_skip(budget)`,
+  `io,phs`, `io,stat,1`, `plen,tree`, ...), then `stats_step(budget)` (memory mode) or `stats_skip(budget)`,
   `stats_plan(max_bytes, max_frames)` and
   `stats_step_bytes(bytes, base)` (spooled mode, bytes read back from OPFS like the filter scan),
   `stats_progress()`, `stats_result()` (JSON), `stats_cancel()`. A new filter, tab, type or interval
@@ -364,6 +393,13 @@ on/off, move up/down, delete) and lets you edit them. `tshark` itself has no suc
 Open **View → Columns** to switch layouts. **Summary** shows the frame number, time since the first captured
 frame (even after filtering), source, destination, protocol, wire length and a short description. Hover over a length
 to see captured bytes. A dash marks unavailable data. Summary exports the complete raw table with epoch time.
+
+On a screen up to 620 px wide (a phone), Summary draws each frame on two lines: number, time, protocol and
+source → destination on the first, the description on the second, so the table needs no sideways scroll. Length
+stays in the details and the export. All fields and Custom keep the wide table, which scrolls sideways inside the
+packet list. At that width **Clear filter**, **Apply filter**, **Highlight**, **View**, **Export** and the row colors
+fold behind **More** next to the filter box, so the list gets most of the screen; typing still filters and Enter
+applies. `tools/wasm/mobile.mjs` checks this in Chromium and WebKit at 390, 360 and 320 px (#698).
 
 **All fields** shows the columns of `oxishark table`. **Custom** recalls your last column selection, or starts
 with a short list. Choosing a different time format in Summary opens All fields.
