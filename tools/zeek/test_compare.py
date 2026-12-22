@@ -65,36 +65,71 @@ class Measure(unittest.TestCase):
 
 
 class Thresholds(unittest.TestCase):
-    T = {"logs": {"conn": {"cells": 99.5, "rows": 98.0}, "dns": {"cells": 100.0}}}
+    T = {
+        "logs": ["conn", "dns"],
+        "captures": {
+            "a.pcap": {"conn": {"cells": 99.5, "rows": 98.0}, "dns": {"cells": 100.0}},
+            "gone.pcap": {"conn": {"rows": 100.0}},
+        },
+    }
+    PRESENT = {"a.pcap", "b.pcap"}
 
     def test_floor(self):
         self.assertEqual(compare.floor2(99.8287), 99.82)
         self.assertEqual(compare.floor2(100.0), 100.0)
 
     def test_check(self):
-        ok = {"conn": {"cells": 99.5, "rows": 99.0}, "dns": {"cells": 100.0, "rows": 1.0}}
-        self.assertEqual(compare.check(ok, self.T), [])
-        low = {"conn": {"cells": 99.49, "rows": 99.0}, "dns": {"cells": None, "rows": None}}
-        failures = compare.check(low, self.T)
-        self.assertEqual(len(failures), 2)
-        self.assertIn("conn.log: cells 99.49%", failures[0])
-        self.assertIn("dns.log: no cells", failures[1])
+        ok = {"a.pcap": {"conn": {"cells": 99.5, "rows": 99.0}, "dns": {"cells": 100.0}}}
+        failures, notes = compare.check(ok, self.T, self.PRESENT)
+        self.assertEqual(failures, [])
+        self.assertEqual(len(notes), 1)
+        self.assertIn("gone.pcap", notes[0])
+        low = {"a.pcap": {"conn": {"cells": 99.49, "rows": 99.0}}, "b.pcap": {"conn": {}}}
+        failures, notes = compare.check(low, self.T, self.PRESENT)
+        # dns.log of a.pcap: nothing on either side now counts as agreement for rows, and its
+        # cells cannot be measured; only the conn cells fail.
+        self.assertEqual(failures, ["a.pcap: conn.log cells 99.49% < threshold 99.5%"])
+        self.assertIn("b.pcap: conn.log has no threshold yet (--update adds it)", notes)
+
+    def test_rows_dropped_to_nothing(self):
+        t = {"logs": ["conn"], "captures": {"a.pcap": {"conn": {"rows": 50.0}}}}
+        failures, _ = compare.check({"a.pcap": {"conn": {"rows": 0.0}}}, t, {"a.pcap"})
+        self.assertEqual(failures, ["a.pcap: conn.log rows 0.00% < threshold 50.0%"])
 
     def test_raise_never_lowers(self):
-        got = {"conn": {"cells": 99.912, "rows": 97.0}, "dns": {"cells": 100.0, "rows": 99.5}}
-        new = compare.raised(got, self.T)
-        self.assertEqual(new["logs"]["conn"], {"cells": 99.91, "rows": 98.0})
-        self.assertEqual(new["logs"]["dns"], {"cells": 100.0, "rows": 99.5})
-        self.assertEqual(self.T["logs"]["conn"]["cells"], 99.5)  # the input is not changed
+        got = {
+            "a.pcap": {"conn": {"cells": 99.91, "rows": 97.0}, "dns": {"cells": 100.0}},
+            "b.pcap": {"conn": {"rows": 50.0}},
+        }
+        new = compare.raised(got, self.T, self.PRESENT)
+        self.assertEqual(
+            new["captures"],
+            {
+                "a.pcap": {"conn": {"cells": 99.91, "rows": 98.0}, "dns": {"cells": 100.0}},
+                "b.pcap": {"conn": {"rows": 50.0}},
+            },
+        )
+        self.assertIn("gone.pcap", self.T["captures"])  # the input is not changed
 
     def test_lowered(self):
-        self.assertEqual(compare.lowered(self.T, self.T), [])
-        new = {"logs": {"conn": {"cells": 99.4, "rows": 98.0}, "ssl": {"cells": 1.0}}}
-        failures = compare.lowered(new, self.T)
+        self.assertEqual(compare.lowered(self.T, self.T, self.PRESENT), [])
+        new = {
+            "logs": ["conn"],
+            "captures": {"a.pcap": {"conn": {"cells": 99.4, "rows": 98.0}}},
+        }
         self.assertEqual(
-            failures,
-            ["conn.log: cells threshold lowered from 99.5", "dns.log: its thresholds were removed"],
+            compare.lowered(new, self.T, self.PRESENT),
+            [
+                "dns.log is no longer compared",
+                "a.pcap: conn.log cells threshold lowered from 99.5",
+                "a.pcap: dns.log cells threshold removed",
+            ],
         )
+
+    def test_dump_one_line_per_capture(self):
+        text = compare.dump_thresholds(self.T)
+        self.assertEqual(compare.json.loads(text), self.T)
+        self.assertIn('    "a.pcap": {"conn": {"cells": 99.5, "rows": 98.0}', text)
 
 
 class Captures(unittest.TestCase):

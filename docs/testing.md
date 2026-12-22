@@ -159,8 +159,8 @@ threshold applies to every release.
 
 `oxiwatch` (Zeek-style logs) is checked the same way against Zeek 9.0.2: the `Zeek comparison`
 workflow (`.github/workflows/zeek.yml`) runs the official Zeek image on every capture in the
-repository and fails when agreement drops below thresholds that only go up
-(`tools/zeek/thresholds.json`). Details and the local command: [oxiwatch.md](oxiwatch.md#comparison-in-ci).
+repository and fails when agreement on a capture drops below its threshold; the thresholds only go
+up (`tools/zeek/thresholds.json`). Details and the local command: [oxiwatch.md](oxiwatch.md#comparison-in-ci).
 
 ## Public held-out comparison (generated captures)
 

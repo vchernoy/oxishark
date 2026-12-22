@@ -17,12 +17,15 @@ any column that holds uids or file ids (`conn_uids`, `orig_fuids`, `resp_fuids`)
 (Zeek's are random), and neither are the `#open`/`#close` stamps. Add a log's key here when you
 add the log.
 
-Two numbers are measured for each log: `cells`, the share of equal cells in the rows found on both
-sides, and `rows`, the share of rows found on both sides among all rows (matched, missing in
-oxiwatch, extra in oxiwatch). With `--thresholds FILE` (tools/zeek/thresholds.json in CI) every
-log listed there is compared and the exit code is 1 when a number is below its threshold. The
-thresholds only go up: `--update` raises them to the measured values, `--not-below BASE` fails
-when the file lowers or drops a threshold of BASE (the file on the base branch).
+Two numbers are measured for each log of each capture: `cells`, the share of equal cells in the
+rows found on both sides, and `rows`, the share of rows found on both sides among all rows
+(matched, missing in oxiwatch, extra in oxiwatch). With `--thresholds FILE`
+(tools/zeek/thresholds.json in CI) the logs listed there are compared, and the exit code is 1 when
+a capture's number is below its threshold in the file. Thresholds are kept per capture, so a new
+capture is only reported until `--update` records it, and a regression names its capture. The
+thresholds only go up: `--update` raises them to the measured numbers (adding new captures and
+dropping removed ones), and `--not-below BASE` fails when the file lowers or drops a threshold of
+BASE (the file on the base branch) for a capture that is still compared.
 """
 
 from __future__ import annotations
@@ -210,7 +213,8 @@ def read(path: pathlib.Path) -> list[dict[str, str]]:
 
 def compare_log(
     log: str, work: list[pathlib.Path], key_override: str | None, verbose: bool
-) -> tuple[collections.Counter[str], dict[str, dict[str, int]]]:
+) -> tuple[collections.Counter[str], dict[str, collections.Counter[str]]]:
+    """Totals of one log over all captures, and the counts of each capture that has rows."""
     set_key(log, key_override)
     stats: collections.Counter[str] = collections.Counter()
     per_case = {}
@@ -220,81 +224,113 @@ def compare_log(
         one: collections.Counter[str] = collections.Counter()
         compare(ours, theirs, case.name, one, verbose)
         one["rows (zeek)"] += len(theirs)
+        one["rows (oxiwatch)"] += len(ours)
         stats.update(one)
         if theirs or ours:
-            per_case[case.name] = {
-                "rows (zeek)": len(theirs),
-                "rows (oxiwatch)": len(ours),
-                "matched rows": one["matched rows"],
-                "cells": one["cells"],
-                "equal": one["equal"],
-            }
+            per_case[case.name] = one
     return stats, per_case
+
+
+def numbers(stats: collections.Counter[str]) -> dict[str, float]:
+    """The numbers of one capture's log that can be measured, floored to 0.01%."""
+    return {m: floor2(v) for m, v in measure(stats).items() if v is not None}
 
 
 def load_thresholds(path: pathlib.Path) -> dict:
     return json.loads(path.read_text())
 
 
-def check(results: dict[str, dict[str, float | None]], thresholds: dict) -> list[str]:
-    """Failures: a measured number below its threshold."""
-    failures = []
-    for log, minimum in thresholds["logs"].items():
-        for metric in METRICS:
-            want = minimum.get(metric)
-            got = results.get(log, {}).get(metric)
-            if want is None:
-                continue
-            if got is None:
-                failures.append(f"{log}.log: no {metric} to measure (threshold {want}%)")
-            elif got + 1e-9 < want:
-                failures.append(f"{log}.log: {metric} {got:.2f}% < threshold {want}%")
-    return failures
+def dump_thresholds(thresholds: dict) -> str:
+    """JSON with one line per capture, so a change shows as a one-line diff."""
+    head = {k: v for k, v in thresholds.items() if k != "captures"}
+    text = json.dumps(head, indent=2)[: -len("\n}")]
+    lines = [
+        f"    {json.dumps(name)}: {json.dumps(logs, sort_keys=True)}"
+        for name, logs in sorted(thresholds.get("captures", {}).items())
+    ]
+    return text + ',\n  "captures": {\n' + ",\n".join(lines) + "\n  }\n}\n"
 
 
-def raised(results: dict[str, dict[str, float | None]], thresholds: dict) -> dict:
-    """The thresholds raised to the measured numbers (never lowered)."""
+def check(
+    results: dict[str, dict[str, dict[str, float]]], thresholds: dict, present: set[str]
+) -> tuple[list[str], list[str]]:
+    """Failures (a number below its threshold) and notes (captures without thresholds)."""
+    failures, notes = [], []
+    for case, logs in sorted(thresholds.get("captures", {}).items()):
+        if case not in present:
+            notes.append(f"{case}: has thresholds but was not compared (--update drops it)")
+            continue
+        for log, minimum in logs.items():
+            got = results.get(case, {}).get(log, {})
+            for metric, want in minimum.items():
+                # Nothing on either side counts as full agreement; no matched rows leaves
+                # `cells` unmeasured, and then `rows` has dropped and fails.
+                value = got.get(metric, 100.0 if metric == "rows" and not got else None)
+                if value is not None and value + 1e-9 < want:
+                    failures.append(f"{case}: {log}.log {metric} {value:.2f}% < threshold {want}%")
+    for case, logs in sorted(results.items()):
+        for log in logs:
+            if log not in thresholds.get("captures", {}).get(case, {}):
+                notes.append(f"{case}: {log}.log has no threshold yet (--update adds it)")
+    return failures, notes
+
+
+def raised(
+    results: dict[str, dict[str, dict[str, float]]], thresholds: dict, present: set[str]
+) -> dict:
+    """The thresholds raised to the measured numbers (never lowered), new captures added and
+    captures that were not compared dropped."""
     out = json.loads(json.dumps(thresholds))
-    for log, minimum in out["logs"].items():
-        for metric in METRICS:
-            got = results.get(log, {}).get(metric)
-            if got is not None:
-                minimum[metric] = max(minimum.get(metric, 0), floor2(got))
+    old = out.get("captures", {})
+    new: dict[str, dict[str, dict[str, float]]] = {}
+    for case in sorted(present):
+        logs = {log: dict(m) for log, m in old.get(case, {}).items()}
+        for log, got in results.get(case, {}).items():
+            minimum = logs.setdefault(log, {})
+            for metric, value in got.items():
+                minimum[metric] = max(minimum.get(metric, 0.0), value)
+        if logs:
+            new[case] = logs
+    out["captures"] = new
     return out
 
 
-def lowered(current: dict, base: dict) -> list[str]:
-    """Failures: a threshold of `base` that `current` lowers or drops."""
+def lowered(current: dict, base: dict, present: set[str]) -> list[str]:
+    """Failures: a threshold of `base` that `current` lowers or drops, for a capture that is
+    still compared (a capture that was removed or that Zeek cannot read may lose its entry)."""
     failures = []
-    for log, minimum in base["logs"].items():
-        now = current["logs"].get(log)
-        if now is None:
-            failures.append(f"{log}.log: its thresholds were removed")
+    for log in base.get("logs", []):
+        if log not in current.get("logs", []):
+            failures.append(f"{log}.log is no longer compared")
+    for case, logs in sorted(base.get("captures", {}).items()):
+        if case not in present:
             continue
-        for metric, want in minimum.items():
-            if metric in METRICS and now.get(metric, -1) < want:
-                failures.append(f"{log}.log: {metric} threshold lowered from {want}")
+        now = current.get("captures", {}).get(case, {})
+        for log, minimum in logs.items():
+            for metric, want in minimum.items():
+                value = now.get(log, {}).get(metric)
+                if value is None:
+                    failures.append(f"{case}: {log}.log {metric} threshold removed")
+                elif value < want:
+                    failures.append(f"{case}: {log}.log {metric} threshold lowered from {want}")
     return failures
 
 
-def markdown(results: dict, totals: dict, thresholds: dict | None) -> str:
-    lines = [
-        "| log | rows matched | cells equal | rows threshold | cells threshold |",
-        "|---|---|---|---|---|",
-    ]
+def markdown(totals: dict, failures: list[str]) -> str:
+    def pct(v):
+        return "-" if v is None else f"{v:.2f}%"
+
+    lines = ["| log | rows matched | cells equal |", "|---|---|---|"]
     for log, stats in totals.items():
         rows = stats["matched rows"] + stats["missing rows"] + stats["extra rows"]
-        got = results[log]
-        want = (thresholds or {}).get("logs", {}).get(log, {})
-
-        def pct(v):
-            return "-" if v is None else f"{v:.2f}%"
-
+        got = measure(stats)
         lines.append(
             f"| {log} | {stats['matched rows']}/{rows} ({pct(got['rows'])}) |"
             f" {stats['equal']}/{stats['cells']} ({pct(got['cells'])}) |"
-            f" {want.get('rows', '-')} | {want.get('cells', '-')} |"
         )
+    if failures:
+        lines += ["", "**Below the thresholds or lowered:**", ""]
+        lines += [f"- {f}" for f in failures]
     return "\n".join(lines) + "\n"
 
 
@@ -341,8 +377,6 @@ def main() -> int:
 
     thresholds = load_thresholds(args.thresholds) if args.thresholds else None
     failures: list[str] = []
-    if args.not_below and thresholds is not None and args.not_below.exists():
-        failures += lowered(thresholds, load_thresholds(args.not_below))
 
     if args.captures:
         captures = find_captures(args.captures)
@@ -367,6 +401,7 @@ def main() -> int:
         if error:
             errors += 1
             print(f"{case.name}: oxiwatch {error}")
+    present = {case.name for case in work}
 
     logs = args.log or (list(thresholds["logs"]) if thresholds else ["conn"])
     written = {p.stem for case in work for p in (case / OURS).glob("*.log")}
@@ -374,7 +409,7 @@ def main() -> int:
         print(f"::warning::{log}.log is written by oxiwatch but not compared with Zeek")
 
     totals = {}
-    results = {}
+    results: dict[str, dict[str, dict[str, float]]] = collections.defaultdict(dict)
     report: dict = {
         "captures": len(work),
         "skipped (zeek could not read)": skipped,
@@ -384,39 +419,41 @@ def main() -> int:
     for log in logs:
         stats, per_case = compare_log(log, work, args.key, args.verbose)
         totals[log] = stats
-        results[log] = measure(stats)
+        for name, one in per_case.items():
+            results[name][log] = numbers(one)
+        got = measure(stats)
         print(f"== {log}.log")
         for k in sorted(stats):
             print(f"{k}: {stats[k]}")
-        got = results[log]
         if got["cells"] is not None:
             print(f"agreement: {got['cells']:.2f}% of cells in matched rows")
         if got["rows"] is not None:
             print(f"rows: {got['rows']:.2f}% matched")
-        report["logs"][log] = {**got, "counts": dict(sorted(stats.items())), "captures": per_case}
+        report["logs"][log] = {
+            **got,
+            "counts": dict(sorted(stats.items())),
+            "captures": {n: dict(sorted(c.items())) for n, c in per_case.items()},
+        }
 
     if thresholds is not None:
+        new = raised(results, thresholds, present)
         if args.update:
-            new = raised(results, thresholds)
-            args.thresholds.write_text(json.dumps(new, indent=2) + "\n")
+            args.thresholds.write_text(dump_thresholds(new))
             print(f"updated {args.thresholds}")
         else:
-            failures += check(results, thresholds)
-            new = raised(results, thresholds)
-            above = [
-                f"{log}.log {metric} {thresholds['logs'][log].get(metric)}% -> {now}%"
-                for log in new["logs"]
-                for metric in METRICS
-                if (now := new["logs"][log].get(metric)) is not None
-                and now > thresholds["logs"][log].get(metric, 0)
-            ]
-            if above:
-                print("above the thresholds, raise them with --update: " + ", ".join(above))
+            bad, notes = check(results, thresholds, present)
+            failures += bad
+            for note in notes:
+                print(f"::notice::{note}")
+            if dump_thresholds(new) != dump_thresholds(raised({}, thresholds, present)):
+                print("numbers above their thresholds or without one: record them with --update")
+        if args.not_below and args.not_below.exists():
+            failures += lowered(thresholds, load_thresholds(args.not_below), present)
     if args.json:
         args.json.write_text(json.dumps(report, indent=2) + "\n")
     if args.markdown:
         with args.markdown.open("a") as f:
-            f.write(markdown(results, totals, thresholds))
+            f.write(markdown(totals, failures))
     for failure in failures:
         print(f"FAIL: {failure}")
     return 1 if failures else 0

@@ -445,18 +445,23 @@ The `Zeek comparison` workflow (`.github/workflows/zeek.yml`, #564) runs on ever
 push to `main` that touches `crates/oxiwatch`, `crates/oxishark-core`, `crates/oxishark-input`,
 `tools/zeek`, the captures or the workflow. It builds `oxiwatch`, runs Zeek 9.0.2 from the official
 image (pinned by digest) with `zeek -C -r` on every capture in `corpus/`, `web/examples/`,
-`docs/samples/`, `docs/upstream/` and `crates/oxiwatch/tests/data/` (66 captures, about 15 seconds
-for Zeek), and compares each log listed in `tools/zeek/thresholds.json` with
+`docs/samples/`, `docs/upstream/` and `crates/oxiwatch/tests/data/` (67 captures today;
+Zeek takes about 10 seconds), and compares each log listed in `tools/zeek/thresholds.json` with
 `tools/zeek/compare.py`. Captures Zeek cannot read (DLT 14) are skipped.
 
-Two numbers per log: `cells`, the share of equal cells in rows found on both sides, and `rows`, the
-share of rows found on both sides among all rows (matched, missing, extra). The job fails when one
-is below its threshold in `tools/zeek/thresholds.json`, or when a pull request lowers or removes a
-threshold of the base branch. A log that oxiwatch writes but that has no threshold gives a warning.
-The job summary shows the table; the `zeek-comparison` artifact holds the counts per capture (JSON)
-and every differing row and cell.
+Two numbers per log and capture: `cells`, the share of equal cells in rows found on both sides,
+and `rows`, the share of rows found on both sides among all rows (matched, missing, extra).
+`tools/zeek/thresholds.json` keeps both, per capture, for every log it lists (one line per
+capture). The job fails when a capture's number is below its threshold, or when a pull request
+lowers or removes a threshold of the base branch for a capture that is still compared. Keeping
+them per capture names the capture that got worse, and a capture added to the repository (by any
+pull request) is only reported until its numbers are recorded, so adding a capture never fails the
+job. A log that oxiwatch writes but `thresholds.json` does not list gives a warning. The job
+summary shows the totals; the `zeek-comparison` artifact holds the counts per capture (JSON) and
+every differing row and cell.
 
-When agreement improves, the job says so; raise the thresholds in the same pull request:
+When agreement improves, or a capture is new, the job says so; record the numbers in the same pull
+request:
 
 ```
 cargo build --release -p oxiwatch
@@ -465,5 +470,7 @@ python3 tools/zeek/compare.py /tmp/zeek \
   --zeek-image zeek/zeek:9.0.2 --thresholds tools/zeek/thresholds.json --update
 ```
 
-Without `--update` this is the CI check; `-v` lists the differences. Thresholds on 2026-12-22:
-conn 99.90% of cells and 98.86% of rows, dns 100% and 99.80%, http and ssl 100% and 100%.
+Without `--update` this is the CI check; `-v` lists the differences. Totals on 2026-12-22 (67
+captures, 65 read by Zeek): conn.log 875/935 rows (93.58%) and 99.90% of cells, dns.log 505/556
+rows (90.83%) and 100% of cells, http.log and ssl.log 100% and 100%. Most of the missing conn and
+dns rows are one capture, `corpus/synthetic/dns_tcp_retrans.pcap` (#642).

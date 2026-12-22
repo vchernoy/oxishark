@@ -63,7 +63,7 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          echo '{"logs": {}}' > "$RUNNER_TEMP/base-thresholds.json"
+          echo '{"logs": [], "captures": {}}' > "$RUNNER_TEMP/base-thresholds.json"
           if [ -n "$BASE" ] && git fetch --quiet --depth=1 origin "$BASE" \
               && git cat-file -e "$BASE:tools/zeek/thresholds.json" 2>/dev/null; then
             git show "$BASE:tools/zeek/thresholds.json" > "$RUNNER_TEMP/base-thresholds.json"
