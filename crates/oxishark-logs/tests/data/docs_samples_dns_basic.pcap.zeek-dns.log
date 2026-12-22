@@ -1,0 +1,11 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	dns
+#open	2026-12-22-04-28-33
+#fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	proto	trans_id	rtt	query	qclass	qclass_name	qtype	qtype_name	rcode	rcode_name	AA	TC	RD	RA	Z	answers	TTLs	rejected	opcode	opcode_name
+#types	time	string	addr	port	addr	port	enum	count	interval	string	count	string	count	string	count	string	bool	bool	bool	bool	count	vector[string]	vector[interval]	bool	count	string
+1700000000.000000	CyF3sx1vECQ3xxJa5j	192.0.2.1	55555	192.0.2.2	53	udp	1234	-	alpha.example	1	C_INTERNET	1	A	-	-	F	F	T	F	0	-	-	F	0	query
+1700000002.000000	CDSBlX30aVMAcRr9ci	2001:db8::1	55555	2001:db8::2	53	udp	1234	-	beta.example	1	C_INTERNET	28	AAAA	-	-	F	F	T	F	0	-	-	F	0	query
+#close	2026-12-22-04-28-33
