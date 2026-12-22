@@ -1,0 +1,49 @@
+# Built-in alert rules of the oxishark web page (its Alerts tab), for `oxiwatch --rules` too:
+#
+#     oxiwatch -r capture.pcap --rules crates/oxiwatch/rules/builtin.rules --stdout --log notice
+#
+# Format: docs/oxiwatch.md, "Rules and notice.log". The thresholds are low on purpose: the page is
+# used on short captures, where a handful of failed connections or NXDOMAIN answers is already
+# worth a look. For a busy network, start from examples.rules instead.
+#
+# The comment lines right above a rule are its description in the page.
+
+# One host gets failed TCP connections (rejected, unanswered or reset before an answer) on more
+# than 5 ports of other hosts within a minute: a port scan.
+rule Scan::Port_Scan {
+    log      conn
+    where    proto == tcp and conn_state in {REJ, S0, RSTOS0}
+    group    id.orig_h
+    count    distinct id.resp_p
+    above    5
+    window   60s
+    msg      "{id.orig_h} scanned at least {n} ports in {window}"
+    sub      "last target {id.resp_h}:{id.resp_p}"
+}
+
+# One client gets NXDOMAIN ("no such name") answers for more than 2 different names within a
+# minute: a wrong search domain, a broken resolver list, malware trying generated names, or DNS
+# tunnelling.
+rule DNS::NXDOMAIN_Storm {
+    log      dns
+    where    rcode_name == NXDOMAIN
+    group    id.orig_h
+    count    distinct query
+    above    2
+    window   60s
+    msg      "{id.orig_h} got NXDOMAIN for {n} names in {window}"
+    sub      "last name {query}"
+}
+
+# More than 5 failed TCP connections (rejected, unanswered or reset before an answer) from one
+# host to one other host within a minute: a service that is down or refuses this client, or
+# repeated attempts to get in.
+rule Conn::Repeated_Failures {
+    log      conn
+    where    proto == tcp and conn_state in {REJ, S0, RSTOS0}
+    group    id.orig_h, id.resp_h
+    above    5
+    window   60s
+    msg      "{n} failed connections from {id.orig_h} to {id.resp_h} in {window}"
+    sub      "last port {id.resp_p}, state {conn_state}"
+}
