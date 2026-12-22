@@ -236,13 +236,13 @@ Next to the packet table, the tabs **Conversations**, **Endpoints**, **Protocols
 the page applies to every tab, like `-z conv,tcp,<filter>`. The counting is the CLI's own code
 (`stats::Table`, `hierarchy::Hierarchy` and `iostat::IoStat` in `oxishark_core`).
 
-**Connections** shows one row per connection, the `conn.log` that the `oxilog` command writes
-(`docs/oxilog.md`): endpoints, protocol, service, duration, bytes and packets each way, the connection state
+**Connections** shows one row per connection, the `conn.log` that the `oxiwatch` command writes
+(`docs/oxiwatch.md`): endpoints, protocol, service, duration, bytes and packets each way, the connection state
 as a coloured label (its meaning on hover) and the history letters as small chips (upper case: originator, lower
 case: responder). A click on a row sets a display filter for that connection's packets; **Download conn.log**
-saves the same text as `oxilog -r <capture> --stdout` (only the `#open`/`#close` times differ). The display filter
+saves the same text as `oxiwatch -r <capture> --stdout` (only the `#open`/`#close` times differ). The display filter
 of the page restricts the frames counted, like the other tabs. The Wasm spec is `conn,<unix seconds>`; the seconds
-are the page's clock for the `#open`/`#close` lines. `tools/wasm/connections.mjs` checks it against `oxilog` in
+are the page's clock for the `#open`/`#close` lines. `tools/wasm/connections.mjs` checks it against `oxiwatch` in
 Chromium and WebKit, on a desktop and a 390 px phone screen.
 
 **Protocols** shows each protocol under its parent, in order of first appearance.

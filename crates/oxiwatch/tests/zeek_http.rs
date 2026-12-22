@@ -15,7 +15,7 @@ use std::path::Path;
 const CASES: &[(&str, &str)] = &[
     (
         "http_cases.pcap",
-        "crates/oxishark-logs/tests/data/http_cases.pcap",
+        "crates/oxiwatch/tests/data/http_cases.pcap",
     ),
     ("web_examples_varied.pcap", "web/examples/varied.pcap"),
     ("web_examples_bad.pcap", "web/examples/bad.pcap"),
@@ -47,7 +47,7 @@ const KEY: [&str; 6] = [
     "trans_depth",
 ];
 
-/// File ids are random in Zeek and not written by oxilog (no `files.log` yet).
+/// File ids are random in Zeek and not written by oxiwatch (no `files.log` yet).
 const IGNORED: [&str; 2] = ["orig_fuids", "resp_fuids"];
 
 /// Zeek writes a set's elements in no fixed order.
@@ -75,7 +75,7 @@ fn http_log_matches_zeek() {
         let reference = std::fs::read_to_string(data.join(format!("{name}.zeek-http.log")))
             .unwrap_or_else(|e| panic!("{name}: no Zeek http.log: {e}"));
         let zeek = common::rows(&reference, &KEY);
-        let logs = common::oxilog(capture);
+        let logs = common::oxiwatch(capture);
         let ours = common::rows(logs.get("http").map_or("", String::as_str), &KEY);
         assert!(!zeek.is_empty(), "{name}: no reference rows");
         assert_eq!(
@@ -125,7 +125,7 @@ fn every_capture_parses() {
     }
     let root = common::root();
     let mut captures = Vec::new();
-    for dir in ["corpus", "web/examples", "crates/oxishark-logs/tests/data"] {
+    for dir in ["corpus", "web/examples", "crates/oxiwatch/tests/data"] {
         walk(&root.join(dir), &mut captures);
     }
     assert!(
@@ -134,6 +134,6 @@ fn every_capture_parses() {
         captures.len()
     );
     for capture in captures {
-        let _ = common::oxilog(&capture);
+        let _ = common::oxiwatch(&capture);
     }
 }

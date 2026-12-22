@@ -1,4 +1,4 @@
-"""Turns Zeek's ssl.log for the sweep captures into oxilog's TLS name tables.
+"""Turns Zeek's ssl.log for the sweep captures into oxiwatch's TLS name tables.
 
 The names are observed behaviour: tools/corpus/gen_tls_sweep.py writes one handshake per value
 of a field (cipher suite, key-share group, version, alert description), Zeek names each value in
@@ -9,7 +9,7 @@ ssl.log, and this script keeps every value Zeek names (it prints `unknown-N` for
         python3 tools/corpus/gen_tls_sweep.py $m /tmp/sweep/$m/in.pcap
         (cd /tmp/sweep/$m && docker run --rm -v "$PWD":/w -w /w zeek/zeek:latest zeek -C -r in.pcap)
     done
-    python3 tools/zeek/ssl_names.py /tmp/sweep > crates/oxishark-logs/src/analyzers/ssl/names.rs
+    python3 tools/zeek/ssl_names.py /tmp/sweep > crates/oxiwatch/src/analyzers/ssl/names.rs
 """
 
 from __future__ import annotations

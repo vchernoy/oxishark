@@ -34,8 +34,8 @@ enum Stat {
     Table(Table),
     Phs(Hierarchy),
     Io(IoStat),
-    /// Zeek-style connections (`oxilog`'s `conn.log`); the string is the `#open`/`#close` stamp.
-    Conn(Box<oxishark_logs::Logs>, String),
+    /// Zeek-style connections (`oxiwatch`'s `conn.log`); the string is the `#open`/`#close` stamp.
+    Conn(Box<oxiwatch::Logs>, String),
 }
 
 /// A statistics pass in progress.
@@ -125,9 +125,9 @@ fn push_hierarchy(out: &mut String, tree: &Hierarchy) {
 }
 
 /// `"kind":"conn","rows":[[22 conn.log cells],..],"selectors":[..],"log":".."`: the cells
-/// exactly as `oxilog` writes them, a display filter per connection and the whole file.
-fn push_connections(out: &mut String, logs: &oxishark_logs::Logs, stamp: &str) {
-    use oxishark_logs::log;
+/// exactly as `oxiwatch` writes them, a display filter per connection and the whole file.
+fn push_connections(out: &mut String, logs: &oxiwatch::Logs, stamp: &str) {
+    use oxiwatch::log;
     let rows = logs.conns();
     out.push_str("\"kind\":\"conn\",\"rows\":[");
     for (k, c) in rows.iter().enumerate() {
@@ -402,10 +402,7 @@ impl Session {
         let (stat, fragments) = if let Some(rest) = spec.strip_prefix("conn") {
             // `conn,<unix seconds>`: the page's clock for the `#open`/`#close` lines.
             let secs = rest.trim_start_matches(',').parse::<u64>().unwrap_or(0);
-            (
-                Stat::Conn(Box::default(), oxishark_logs::log::stamp(secs)),
-                None,
-            )
+            (Stat::Conn(Box::default(), oxiwatch::log::stamp(secs)), None)
         } else if spec == "io,phs" {
             (Stat::Phs(Hierarchy::new(text)), None)
         } else if let Some(io) = IoSpec::parse(spec, Compat::default()) {

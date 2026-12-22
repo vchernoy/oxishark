@@ -1,4 +1,4 @@
-// Statistics tabs of the page: Connections (Zeek-style conn.log, see docs/oxilog.md), Conversations,
+// Statistics tabs of the page: Connections (Zeek-style conn.log, see docs/oxiwatch.md), Conversations,
 // Endpoints, Protocols and I/O (packets and bytes over time).
 // The worker counts (the CLI's `-z conv,*`, `-z endpoints,*`, `-z io,stat`, see worker-stats.js); this
 // file draws the result: sortable tables, a click on a row sets the display filter, and an inline SVG
@@ -405,7 +405,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     const title = "Connections (Zeek conn.log)";
     const caption = el("caption", { textContent: `${title}${shown.filter.trim() ? ` (filter: ${shown.filter.trim()})` : ""}` });
     const table = el("table", { className: "stats conn", id: "stats-table" }, caption, header(view.columns, true, view.keys[0]?.map((k) => k === null) ?? []), tbody);
-    const download = el("button", { type: "button", id: "conn-download", textContent: "Download conn.log", title: "The same text the oxilog command writes" });
+    const download = el("button", { type: "button", id: "conn-download", textContent: "Download conn.log", title: "The same text the oxiwatch command writes" });
     download.disabled = !data.rows.length;
     download.addEventListener("click", () => {
       const url = URL.createObjectURL(new Blob([data.log], { type: "text/plain" }));
@@ -416,7 +416,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
     const wrap = el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": title }, table);
-    body.replaceChildren(el("p", { className: "bar" }, download, " ", el("span", { className: "hint", textContent: "One row per connection, as Zeek's conn.log (docs/oxilog.md). Click a connection to show its packets." })), wrap, more(idx.length, upto, draw) ?? "");
+    body.replaceChildren(el("p", { className: "bar" }, download, " ", el("span", { className: "hint", textContent: "One row per connection, as Zeek's conn.log (docs/oxiwatch.md). Click a connection to show its packets." })), wrap, more(idx.length, upto, draw) ?? "");
   }
 
   function drawIo(data) {
