@@ -320,7 +320,6 @@ PROTOCOLS = {
         "dns.rrsig.signers_name",
         "dns.rrsig.signature",
         "dns.dnskey.flags",
-        "dns.dnskey.flags.reserved",
         "dns.dnskey.protocol",
         "dns.dnskey.algorithm",
         "dns.dnskey.key_id",

@@ -1272,7 +1272,6 @@
 *|V|dns.rrsig.algorithm|254|Private, OID
 *|T|dns.dnskey.flags.zone_key|This is the zone key for specified zone|This it not a zone key
 *|T|dns.dnskey.flags.key_revoked|Yes|No
-*|T|dns.dnskey.flags.secure_entry_point|Yes|No
 *|V|dns.dnskey.algorithm|1|RSA/MD5
 *|V|dns.dnskey.algorithm|2|Diffie-Hellman
 *|V|dns.dnskey.algorithm|3|DSA

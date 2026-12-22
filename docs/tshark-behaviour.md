@@ -173,7 +173,7 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     - RRSIG (46): type covered, algorithm, labels, original TTL, expiration and inception (UTC, whole seconds: `May 18, 2033
       03:33:20.000000000 UTC` up to 4.4, `2033-05-18T03:33:20.000000000+0000` on 4.6), key tag, signer's name, signature (hex).
     - DNSKEY (48): flags as `0x%04x` with `zone_key` (0x100), `key_revoked` (0x80), `secure_entry_point` (0x1) and `reserved`
-      (`(flags & 0xfe7e) >> 1`, `0x%04x`), protocol, algorithm, `key_id` (the key tag of RFC 4034 appendix B over the data, the
+      (`(flags & 0xfe7e) >> 1`, `0x%04x`; these two are not registered here, see #729), protocol, algorithm, `key_id` (the key tag of RFC 4034 appendix B over the data, the
       algorithm 1 variant included) and the key as hex. A data length under 4 shows `dns.key_id_buffer_too_short` instead of the
       key tag. An empty key reads `<MISSING>`, as do an empty DS digest and an empty NSEC3 salt (an empty signature reads empty).
     - DS (43): key tag `0x%04x`, algorithm, digest type, digest. NSEC (47): next name, then the type bit map.

@@ -2882,16 +2882,6 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Bits("dns.dnskey.flags", 0x80, 0),
     },
     FieldDef {
-        name: "dns.dnskey.flags.secure_entry_point",
-        ty: FieldType::Bool,
-        source: Source::Bits("dns.dnskey.flags", 0x1, 0),
-    },
-    FieldDef {
-        name: "dns.dnskey.flags.reserved",
-        ty: FieldType::Uint(16),
-        source: Source::Direct("dns.dnskey.flags.reserved"),
-    },
-    FieldDef {
         name: "dns.dnskey.protocol",
         ty: FieldType::Uint(8),
         source: Source::Direct("dns.dnskey.protocol"),

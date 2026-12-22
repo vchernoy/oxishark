@@ -230,10 +230,6 @@
 *|F|Flags|dns.dnskey.flags|FT_UINT16|dns|BASE_HEX|0x0|
 *|F|Zone Key|dns.dnskey.flags.zone_key|FT_BOOLEAN|dns|16|0x100|
 *|F|Key Revoked|dns.dnskey.flags.key_revoked|FT_BOOLEAN|dns|16|0x80|
-4.0,4.2|F|Key Signing Key|dns.dnskey.flags.secure_entry_point|FT_BOOLEAN|dns|16|0x1|
-4.4,4.6|F|Secure Entry Point|dns.dnskey.flags.secure_entry_point|FT_BOOLEAN|dns|16|0x1|
-4.0,4.2|F|Key Signing Key|dns.dnskey.flags.reserved|FT_UINT16|dns|BASE_HEX|0xfe7e|Must be zero
-4.4,4.6|F|Reserved|dns.dnskey.flags.reserved|FT_UINT16|dns|BASE_HEX|0xfe7e|Must be zero
 *|F|Protocol|dns.dnskey.protocol|FT_UINT8|dns|BASE_DEC|0x0|Must be 3
 *|F|Algorithm|dns.dnskey.algorithm|FT_UINT8|dns|BASE_DEC|0x0|Identifies the public key's cryptographic algorithm and determines the format of the Public Key field
 *|F|Key id|dns.dnskey.key_id|FT_UINT16|dns|BASE_DEC|0x0|
