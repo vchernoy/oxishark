@@ -18,6 +18,10 @@ use std::fmt;
 
 pub use parse::RuleError;
 
+/// The built-in rules of the web page's Alerts tab (`crates/oxiwatch/rules/builtin.rules`), the
+/// same file `oxiwatch --rules` reads.
+pub const BUILTIN: &str = include_str!("../../rules/builtin.rules");
+
 /// The columns of Zeek 9's default `notice.log`, as Zeek 9.0.2 writes them.
 pub static SPEC: LogSpec = LogSpec {
     path: "notice",
@@ -108,8 +112,9 @@ pub struct Rules {
 /// The state of one group of one rule.
 #[derive(Default)]
 struct Group {
-    /// Rows in the window: time and the value they add (a distinct value or a number).
-    events: VecDeque<(i64, Item)>,
+    /// Rows in the window: time, the value they add (a distinct value or a number) and the row's
+    /// index in the log.
+    events: VecDeque<(i64, Item, usize)>,
     distinct: HashMap<String, usize>,
     sum: f64,
     epoch: i64,
@@ -131,7 +136,7 @@ impl Group {
 
     fn pop(&mut self) {
         match self.events.pop_front() {
-            Some((_, Item::Value(v))) => {
+            Some((_, Item::Value(v), _)) => {
                 if let Some(c) = self.distinct.get_mut(&v) {
                     *c -= 1;
                     if *c == 0 {
@@ -139,7 +144,7 @@ impl Group {
                     }
                 }
             }
-            Some((_, Item::Number(x))) => self.sum -= x,
+            Some((_, Item::Number(x), _)) => self.sum -= x,
             _ => {}
         }
     }
@@ -153,6 +158,25 @@ impl Group {
             Agg::Sum(_) => self.sum,
         }
     }
+}
+
+/// A notice of one rule: its time, its notice.log row and the rows of its log that were counted
+/// when it fired.
+struct Fired {
+    t: i64,
+    row: Vec<String>,
+    log: &'static str,
+    rows: Vec<usize>,
+}
+
+/// The rows of a log that made a notice fire: the rows of the group counted in the window when the
+/// value went above the threshold (for a `count distinct`, every counted row, repeated values too).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trigger {
+    /// The log the rule reads (`conn`, `dns`, ...).
+    pub log: &'static str,
+    /// Indices into that log's rows ([`Output::rows`]), in time order.
+    pub rows: Vec<usize>,
 }
 
 /// A Zeek time cell (`1700000000.123456`) in microseconds.
@@ -288,18 +312,19 @@ impl Rule {
         ]
     }
 
-    /// Runs the rule over the rows of its log, in time order; returns (time, notice row).
-    fn run(&self, rows: &[Vec<String>]) -> Vec<(i64, Vec<String>)> {
+    /// Runs the rule over the rows of its log, in time order; returns the notices.
+    fn run(&self, rows: &[Vec<String>]) -> Vec<Fired> {
         let ts = column(self.log, "ts");
-        let mut timed: Vec<(i64, &Vec<String>)> = rows
+        let mut timed: Vec<(i64, usize, &Vec<String>)> = rows
             .iter()
-            .filter_map(|r| Some((micros(r.get(ts?)?)?, r)))
+            .enumerate()
+            .filter_map(|(k, r)| Some((micros(r.get(ts?)?)?, k, r)))
             .collect();
-        timed.sort_by_key(|(t, _)| *t);
-        let start = timed.first().map_or(0, |(t, _)| *t);
+        timed.sort_by_key(|(t, _, _)| *t);
+        let start = timed.first().map_or(0, |(t, _, _)| *t);
         let mut groups: HashMap<Vec<String>, Group> = HashMap::new();
         let mut out = Vec::new();
-        for (t, row) in timed {
+        for (t, k, row) in timed {
             if self.cond.as_ref().is_some_and(|c| !c.matches(row)) {
                 continue;
             }
@@ -318,7 +343,7 @@ impl Rule {
                     }
                 }
                 Some(w) => {
-                    while g.events.front().is_some_and(|(e, _)| *e <= t - w.micros) {
+                    while g.events.front().is_some_and(|(e, _, _)| *e <= t - w.micros) {
                         g.pop();
                     }
                 }
@@ -344,10 +369,15 @@ impl Rule {
                     Item::Number(x)
                 }
             };
-            g.events.push_back((t, item));
+            g.events.push_back((t, item, k));
             let value = g.value(&self.agg);
             if value > self.above && g.quiet_until.is_none_or(|q| t >= q) {
-                out.push((t, self.notice(row, value)));
+                out.push(Fired {
+                    t,
+                    row: self.notice(row, value),
+                    log: self.log.path,
+                    rows: g.events.iter().map(|(_, _, k)| *k).collect(),
+                });
                 g.clear();
                 g.quiet_until = Some(t.saturating_add(self.suppress));
             }
@@ -398,7 +428,14 @@ impl Rules {
     /// (rules in file order for the same time). It has no rows when no rule fired.
     #[must_use]
     pub fn notices(&self, logs: &[Output]) -> Output {
-        let mut all: Vec<(i64, Vec<String>)> = Vec::new();
+        self.notices_with_triggers(logs).0
+    }
+
+    /// [`Rules::notices`], and for each notice row the log rows that made it fire (the browser
+    /// links an alert to their packets).
+    #[must_use]
+    pub fn notices_with_triggers(&self, logs: &[Output]) -> (Output, Vec<Trigger>) {
+        let mut all: Vec<Fired> = Vec::new();
         for r in &self.rules {
             if let Some(log) = logs.iter().find(|o| o.spec.path == r.log.path) {
                 // Rules see the cells as the tab-separated log shows them (times and intervals
@@ -411,11 +448,19 @@ impl Rules {
                 all.extend(r.run(&rows));
             }
         }
-        all.sort_by_key(|(t, _)| *t);
-        Output {
+        all.sort_by_key(|f| f.t);
+        let triggers = all
+            .iter()
+            .map(|f| Trigger {
+                log: f.log,
+                rows: f.rows.clone(),
+            })
+            .collect();
+        let out = Output {
             spec: &SPEC,
-            rows: all.into_iter().map(|(_, row)| row).collect(),
-        }
+            rows: all.into_iter().map(|f| f.row).collect(),
+        };
+        (out, triggers)
     }
 }
 
@@ -535,6 +580,40 @@ mod tests {
             })
             .collect();
         assert_eq!(run(SCAN, same).len(), 0);
+    }
+
+    #[test]
+    fn builtin_rules_parse() {
+        let r = Rules::parse(BUILTIN).unwrap();
+        assert_eq!(r.len(), 3);
+        assert_eq!(r.logs(), vec!["conn", "dns"]);
+    }
+
+    #[test]
+    fn triggers_are_the_rows_counted() {
+        // Rows out of time order; one SF row that does not match; the 2nd port repeats.
+        let rows = vec![
+            conn_row("104.0", "10.0.0.9", "10.0.0.1", "4", "S0"),
+            conn_row("101.0", "10.0.0.9", "10.0.0.1", "1", "REJ"),
+            conn_row("102.0", "10.0.0.9", "10.0.0.1", "2", "SF"),
+            conn_row("102.5", "10.0.0.9", "10.0.0.1", "2", "REJ"),
+            conn_row("103.0", "10.0.0.9", "10.0.0.1", "3", "REJ"),
+            conn_row("103.5", "10.0.0.9", "10.0.0.1", "3", "REJ"),
+            conn_row("105.0", "10.0.0.9", "10.0.0.1", "5", "REJ"),
+        ];
+        let r = Rules::parse(SCAN).unwrap();
+        let (out, triggers) = r.notices_with_triggers(&[Output {
+            spec: &crate::log::SPEC,
+            rows,
+        }]);
+        assert_eq!(out.rows.len(), 1);
+        assert_eq!(
+            triggers,
+            vec![Trigger {
+                log: "conn",
+                rows: vec![1, 3, 4, 5, 0]
+            }]
+        );
     }
 
     #[test]
