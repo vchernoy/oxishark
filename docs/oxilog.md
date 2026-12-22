@@ -51,8 +51,14 @@ behaviour-compatible reimplementation, not a port:
   `zeek -e 'print Site::private_address_space;'` (the list of local networks in `src/log.rs`)
   and the inactivity timeouts.
 - Reading Zeek's source is allowed only where the documentation is silent, never to copy code
-  line by line, and a PR that does it says what was read and where. Nothing in this first version
-  came from Zeek's source.
+  line by line, and a PR that does it says what was read and where. The first version used none.
+  The TCP details of `conn.log` (#565) were taken from Zeek 9.0.2's sources where the
+  documentation says nothing: what counts as a retransmission, a content gap or a zero window,
+  the TCP endpoint states and payload sizes, the role flips (likely server ports, a SYN-ACK
+  seen first, a DNS response seen first), the connection timers, fragment reassembly and which
+  malformed IP headers are dropped. The files read are listed in `src/tcp.rs`, `src/frag.rs`
+  and `src/conn.rs`; every rule was checked against Zeek's output on generated captures
+  (`tools/corpus/gen_conn_gaps.py`).
 - The Wireshark/tshark rule in `CLAUDE.md` is unchanged: never read its source.
 
 ## What the first version does
@@ -62,20 +68,42 @@ lines (`#open`/`#close` are the current UTC time, as Zeek writes the local time)
 
 | column | how it is filled |
 |---|---|
-| `ts`, `duration` | first packet; time of the latest packet minus the first, as doubles. Packets after a TCP close or reset do not extend it. Times are cut to microseconds (Zeek reads captures with microsecond precision). One-packet connections leave `duration` and the byte counts unset (`-`). |
+| `ts`, `duration` | first packet; time of the latest packet minus the first, as doubles. TCP packets after both sides have closed (FIN or RST) do not extend it. Times are cut to microseconds (Zeek reads captures with microsecond precision). A zero duration (one packet) leaves `duration` and the byte counts unset (`-`). |
 | `uid` | `C` + 17 base-62 characters, derived from the connection, so the same capture always gives the same ids. Zeek's are random; they are never compared. |
-| `id.*`, `proto` | the outermost IP and transport headers. ICMP uses the type and the reply type as ports (8/0, 13/14, 15/16, 17/18; ICMPv6 128/129, 133/134, 135/136), otherwise type and code. Other IP protocols are `unknown_transport` with ports 0. |
-| originator | the sender of the first packet; a SYN-ACK or an ICMP reply seen first flips it (`^` in `history` for TCP). |
+| `id.*`, `proto` | the outermost IP and transport headers, read as Zeek reads them: the protocol the IP header names, at the place its header length says (IPv4 addresses from the header, not the last hop of a source route). ICMP uses the type and the reply type as ports (8/0, 13/14, 15/16, 17/18; ICMPv6 128/129, 133/134, 135/136), otherwise type and code. Other IP protocols, and an IPv6 extension header cut short, are `unknown_transport` with ports 0. |
+| originator | the sender of the first packet, unless: it comes from one of Zeek's `likely_server_ports` and goes to one that is not (TCP: not a plain SYN; both likely: towards the lower port), which flips it at once (`^` first in `history`); a TCP connection that starts with a SYN-ACK is flipped when an ACK or data follows (`^h`); an ICMP reply seen first; a UDP connection on a DNS port whose first message, from the originator, is a DNS response (`^` after the first letter; the counters stay). |
 | `service` | `http` or `dns` when oxishark dissects that protocol in the connection; for TCP only when the handshake was seen. |
-| `orig_bytes`, `resp_bytes` | TCP: payload span covered by sequence numbers; UDP: UDP payload; ICMP: bytes after the 8-byte header. |
-| `conn_state` | TCP: the definitions of `S0`, `S1`, `SF`, `REJ`, `S2`, `S3`, `RSTO`, `RSTR`, `RSTOS0`, `RSTRH`, `SH`, `SHR`, `OTH` from the documentation. UDP: `SF` when both sides sent, `S0` otherwise, `OTH` when the first packet's UDP length is shorter than the header. ICMP and others: `OTH`. |
-| `history` | `S`, `H`, `A`, `D`, `F`, `R` (upper case for the originator), each recorded once per side, in order; `^` for a flipped connection. |
+| `orig_bytes`, `resp_bytes` | TCP: the sequence space each side used, from its first sequence number to the highest one sent or acknowledged (SYN and FIN not counted); UDP: the sum of the UDP length fields minus 8; ICMP: bytes after the 8-byte header. |
+| `conn_state` | TCP: Zeek's endpoint states (inactive, SYN sent, SYN-ACK sent, partial, established, closed, reset) moved by every segment, then mapped to `S0`, `S1`, `SF`, `REJ`, `S2`, `S3`, `RSTO`, `RSTR`, `RSTOS0`, `RSTRH`, `SH`, `SHR`, `OTH` as Zeek's `conn_state` script function does. UDP: `SF` when both sides sent, `S0` (originator only), `SHR` (responder only), `OTH` (neither: a UDP length below 8 does not count). ICMP and others: `OTH`. |
+| `history` | every letter of the documentation: `S`, `H`, `A`, `D`, `F`, `R`, `I` (FIN+RST), `Q` (SYN with FIN or RST), `T` (retransmission: a data segment that does not pass the highest sequence number), `W` (zero window, not with or after a RST or once the peer closed), `G` (content gap, reported when the peer acknowledges data that was never seen, while both sides are established), `C` (bad checksum, with `--checksums`), `X` (a reassembly limit, or a DNS message with more than 25 questions), `^` (flip). Upper case for the originator. `A`, `D`, `I`, `Q` once per side; `S`, `H`, `F`, `R` again when the sequence number differs; `T`, `W`, `G`, `C` at the 1st, 10th, 100th... time. |
 | `local_orig`, `local_resp` | membership in Zeek's default `Site::private_address_space`. |
-| `missed_bytes` | always 0; `tunnel_parents` always `-`. |
+| `missed_bytes` | bytes of the content gaps. `tunnel_parents` is always `-`. |
 | `ip_proto` | the IP protocol number. |
 
-Connections on the same endpoints are split after Zeek's default inactivity timeouts (TCP 5 min,
-UDP/ICMP/other 1 min) and when a fresh SYN follows a closed or reset TCP connection.
+Connections on the same endpoints are split as Zeek removes them:
+
+- after the inactivity timeouts (TCP 5 min, UDP/ICMP/other 1 min);
+- by Zeek's TCP timers, which run at the time of the packet that moves the clock past them: a
+  completed close removes the connection 5 s after its last packet; an unanswered SYN after 5 s;
+  a periodic check (5 s after the start, then every 6 s) removes a connection quiet for 5 s that
+  is closed on one side while the other closed, reset or never spoke, or where neither spoke;
+- by the DNS analyzer's check on UDP DNS ports (every 10 s: quiet for 9 s or more);
+- when a SYN starts a new connection: any SYN once a side has closed, otherwise a SYN with
+  another initial sequence number.
+
+IP fragments are reassembled (keyed on the addresses and the identification, the first data
+received winning where fragments overlap, given up after 5 min); the datagram counts once, at the
+time of the fragment that completes it, with its whole size. A fragment cut by the snap length is
+dropped, unless it is the first one, which is read as it is. Packets Zeek drops are dropped too:
+an IP header that is cut short, shorter than 20 bytes, longer than the packet, or announcing more
+bytes than the frame had on the wire; a TCP header cut before 20 bytes, UDP or ICMP before 8. A TCP
+header whose length field is too small or too large keeps the connection but is not counted; an
+ICMP message cut by the snap length counts its bytes but not the packet.
+
+`oxilog --checksums` checks IPv4 header, TCP, UDP and ICMP checksums as Zeek does without `-C`:
+a bad IPv4 header is dropped, a bad TCP or UDP segment is recorded as `C`/`c` and otherwise
+ignored (so its data later shows as a gap). By default checksums are ignored, like `zeek -C`,
+because captures taken on the sending host often carry checksums the network card fills in later.
 
 Rows are written sorted by start time. Zeek writes a row when the connection is removed, so its
 order differs; the comparison sorts both.
@@ -95,29 +123,36 @@ On 2026-12-22, on the 39 captures in this repository:
 - the 11 ordinary captures (loopback HTTP and DNS, `web/examples/varied.pcap`, the DNS samples,
   `tcp_http`, VLAN, SLL): all 62 connections found, 1301 of 1302 cells equal; the one difference
   is TLS (`service` is `ssl` in Zeek);
-- all captures, including the synthetic edge and malformed ones: 98.4% of the cells of matched
-  rows equal, with 41 Zeek rows not matched and 107 extra rows of ours.
+- all captures, including the synthetic edge and malformed ones: 235 of Zeek's 241 rows found
+  (before #565: 200), 99.0% of the cells of matched rows equal (before: 98.4%), 11 extra rows of
+  ours (before: 107). Of the 48 cells that differ, 38 are `service` and the other 10 are in
+  captures whose link layer Zeek decodes differently (see below);
+- the five captures of `tools/corpus/gen_conn_gaps.py` (retransmissions, zero windows, gaps,
+  odd flags, flips, fragments, timers, checksums): all 69 rows found, every cell equal except 6
+  `service` cells.
 
-`tests/zeek.rs` keeps five of Zeek's logs (`tests/data/*.zeek-conn.log`) and fails on any new
-difference.
+`tests/zeek.rs` keeps Zeek's logs for 15 captures (`tests/data/*.zeek-conn.log`, the generated
+captures next to them) and fails on any new difference.
 
 ## Known differences (not done yet)
 
-- TLS is not detected (`service` `ssl`), nor any service besides HTTP and DNS.
-- IP fragments are not reassembled: later fragments are skipped and the connection gets the
-  first fragment's time and size (Zeek reports the reassembled datagram at the last fragment).
-- History letters `T`/`t` (retransmission), `I` (inconsistent flags), `Q`, `C` (bad checksum),
-  `G` (gap), `W` (zero window) and `X` are not produced; `missed_bytes` is always 0.
+- TLS is not detected (`service` `ssl`), nor any service besides HTTP and DNS; which UDP
+  traffic counts as DNS, NTP or HTTP also differs from Zeek's analyzers (`service` is set when
+  oxishark dissects the protocol, Zeek sets it when its analyzer confirms it).
 - Tunnels (VXLAN, GRE, IP-in-IP) are logged as the outer connection only; Zeek also logs the
   inner one with `tunnel_parents`.
-- Zeek flips a UDP connection that starts with a DNS response (`^`); oxilog does not.
-- Link types or headers Zeek does not decode (some PPP and raw-IP variants in `corpus/synthetic`)
-  give rows that Zeek does not have, and malformed headers are counted differently.
+- `X` is produced for TCP reassembly limits and DNS question counts only (not for other
+  analyzer limits).
+- The link layer is decoded by oxishark's dissection, which follows tshark: Zeek does not decode
+  some link types (DLT 14 raw IP, some BSD loopback and PPP variants, radiotap details), reads
+  IPv4 in a DLT 229 (IPv6) capture, and reads an IPv4 packet behind an Ethernet type that says
+  IPv6; those rows differ (`corpus/synthetic/{loop,null,ppp,radiotap,rawip_229,rawip_dlt14}`,
+  `web/examples/bad.pcap`).
 
 ## Next
 
 1. Comparison in CI (a job with the `zeek/zeek` image, like the tshark comparison).
-2. Close the gaps above, most used first: TLS detection, retransmission letters, fragments.
+2. Close the gaps above, most used first: TLS detection (ssl.log), tunnels.
 3. More logs on the same table: `dns.log`, `http.log`.
 4. ~~A connections view in the web page~~: done, the **Connections** tab (`docs/wasm.md`).
 
@@ -165,9 +200,9 @@ How it works:
   the query; `rcode` from the reply; `AA`, `RA`, `rtt` and `query` (when the query was not seen)
   only from an answer record; `rejected` for a reply without any record, or with an error code and
   no question. A zero round trip leaves `rtt` unset.
-- A UDP connection is turned around as Zeek does for `dns.log`: when its first packet comes from a
-  port of Zeek's `likely_server_ports` to one that is not, and when its first DNS message is a reply
-  sent by the originator (not towards a multicast address).
+- The roles of a connection are those of the connection table, which turns connections around as
+  Zeek does (by likely server ports, and for DNS when the first message is a reply sent by the
+  originator); the analyzer is attached by the responder's port before that DNS flip.
 - `answers` holds the text Zeek gives each record type (addresses, names, `TXT <len> <text>`,
   `HINFO`, `CAA`, `NAPTR`, `RRSIG <type> <signer>`, `DNSKEY`, `DS`, `NSEC`, `NSEC3`, `SSHFP`, `LOC`,
   `SVCB`/`HTTPS`, `<unknown type=N>`, and `pre:`/`add:`/`del:` for dynamic updates); names are in
@@ -182,8 +217,8 @@ How it works:
   short) removes it and stops the analyzer for the connection, unless the connection has carried
   more than 10 KiB (`DPD::ignore_violations_after`). An analyzer can claim a service this way
   (`Analyzer::decides_service`); oxishark's own dissection no longer decides `dns` in `oxilog`.
-- The UDP payload given to analyzers is the rest of the IP packet after the UDP header, whatever
-  the UDP length field says, as Zeek does.
+- The browser's **Connections** tab uses the same analyzers (`Logs::conns`), so its `service`
+  column and its "Download conn.log" stay equal to `oxilog`'s `conn.log`.
 
 ### Agreement with Zeek
 
@@ -192,7 +227,7 @@ Reference: Zeek 9.0.2 (`zeek -C -r in.pcap`, official container image); `tools/z
 
 | captures | Zeek rows | rows matched | cells equal |
 |---|---|---|---|
-| the 13 captures of the repository with DNS in Zeek's output | 138 | 137 (+10 extra) | 3425 of 3425 |
+| the 13 captures of the repository with DNS in Zeek's output | 138 | 137 (+2 extra) | 3425 of 3425 |
 | `gen_zeek_dns.py`: `zeek_dns_udp`, `zeek_dns_records`, `zeek_dns_tcp` | 339 | 339 | 8450 of 8450 |
 | `gen_zeek_dns.py --random 1`, `2`, `3` (1,800 connections of random messages) | 4064 | 4064 | 101003 of 101025 (99.98%) |
 
@@ -202,14 +237,10 @@ three generated ones, in `tests/data/`) and fails on any difference, and checks 
 
 ### Known differences
 
-- Frames that are cut short without a snap length (captured length equal to the original length,
-  but shorter than the IP length) are dropped by Zeek and still read by oxilog (8 extra rows in
-  `corpus/synthetic/edge_seed100.pcap` and `web/examples/bad.pcap`); link types 229 and 14 differ as
-  for `conn.log` (3 rows). Both are connection-table questions (#565).
+- The 3 unmatched rows of the repository captures come from link types 229 and 14
+  (`corpus/synthetic/rawip_*`), which oxilog and Zeek decode differently, as in `conn.log`.
 - In random, heavily damaged messages a few records are still decoded differently (22 cells in
   4064 rows): records whose length is wrong for their type and are followed by more damage.
-- `conn.log` rows are not yet turned around for DNS the way the DNS rows are (#565); the `uid` is
-  the same.
 - NetBIOS name service replies (types NB and NBSTAT) are decoded for their length only, as Zeek
   reports nothing for them; `decode_netbios_name` is emulated for query names of 32 letters.
 
@@ -221,5 +252,5 @@ copied: the DNS script `base/protocols/dns/main.zeek` (pairing, which field come
 `base/frameworks/analyzer/dpd.zeek` (protocol violations and `service`), the defaults in
 `init-bare.zeek` (`dns_max_queries`, `dns_skip_all_auth`/`addl`), and in `src/analyzer/protocol/dns/DNS.cc`
 `ParseMessage` (confirmation and violations), `ParseAnswer` (dynamic update records, empty records),
-`ParseRR_AAAA`, `ParseRR_NSEC3`, `ParseRR_NAPTR` and the `Extract*` helpers (how a field past the
-end of the message is read).
+`ParseRR_AAAA`, `ParseRR_NSEC3`, `ParseRR_NAPTR`, `ParseRR_TXT`, `ParseRR_HINFO` and the `Extract*`
+and `extract_char_string` helpers (how a field past the end of the record or message is read).

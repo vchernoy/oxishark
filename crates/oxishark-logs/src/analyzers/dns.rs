@@ -59,14 +59,6 @@ const UDP_PORTS: [u16; 4] = [53, 137, 5353, 5355];
 const TCP_PORT: u16 = 53;
 const NETBIOS_PORT: u16 = 137;
 
-/// The UDP ports of Zeek 9.0.2's default `likely_server_ports` (printed at the end of a run):
-/// a UDP connection whose first packet comes from one of these to a port that is not one is
-/// turned around, so its originator is the client.
-const LIKELY_SERVER_UDP: [u16; 24] = [
-    53, 67, 88, 123, 137, 161, 162, 389, 443, 514, 1812, 2123, 2152, 3389, 3544, 4011, 4754, 4789,
-    5060, 5072, 5353, 5355, 6081, 20000,
-];
-
 /// Zeek's `DPD::ignore_violations_after`.
 const IGNORE_VIOLATIONS_AFTER: u64 = 10 * 1024;
 
@@ -215,12 +207,9 @@ struct Conn {
     orig: (IpAddr, u16),
     resp: (IpAddr, u16),
     proto: Proto,
-    /// Whether this connection's originator is the responder of oxilog's connection table.
-    swapped: bool,
     attached: bool,
     multicast: bool,
     netbios: bool,
-    first_message: bool,
     /// Payload bytes so far, as `conn.log` counts them (Zeek's `c$orig$size + c$resp$size`).
     bytes: u64,
     current: Option<usize>,
@@ -249,30 +238,31 @@ impl Analyzer for Dns {
 
     fn packet(&mut self, ctx: &Ctx<'_>) {
         let seen = ctx.conn;
+        let sender = match ctx.packet.transport {
+            Transport::Tcp { sport, .. } | Transport::Udp { sport, .. } => (ctx.addrs().0, sport),
+            _ => return,
+        };
+        // The connection table turns connections around as Zeek does (by likely server ports,
+        // and for DNS when the first message is a reply from the originator), so its roles are
+        // used as they stand after each packet.
+        let from_orig = sender == seen.orig;
         let conn = self.conns.entry(seen.uid.clone()).or_insert_with(|| {
-            let udp = seen.proto == Proto::Udp;
-            let swapped = udp
-                && LIKELY_SERVER_UDP.contains(&seen.orig.1)
-                && !LIKELY_SERVER_UDP.contains(&seen.resp.1);
-            let (orig, resp) = if swapped {
-                (seen.resp, seen.orig)
-            } else {
-                (seen.orig, seen.resp)
-            };
-            let attached = match seen.proto {
-                Proto::Udp => UDP_PORTS.contains(&resp.1),
-                Proto::Tcp => resp.1 == TCP_PORT,
+            let dns_port = |port: u16| match seen.proto {
+                Proto::Udp => UDP_PORTS.contains(&port),
+                Proto::Tcp => port == TCP_PORT,
                 _ => false,
             };
+            // Zeek attaches its DNS analyzer by the responder's port before the DNS flip, which
+            // has already happened when the first packet is a reply from the originator.
+            let attached = dns_port(seen.resp.1)
+                || (seen.proto == Proto::Udp && !from_orig && dns_port(seen.orig.1));
             Conn {
-                orig,
-                resp,
+                orig: seen.orig,
+                resp: seen.resp,
                 proto: seen.proto,
-                swapped,
                 attached,
-                multicast: is_multicast(resp.0),
-                netbios: orig.1 == NETBIOS_PORT || resp.1 == NETBIOS_PORT,
-                first_message: true,
+                multicast: is_multicast(seen.resp.0),
+                netbios: seen.orig.1 == NETBIOS_PORT || seen.resp.1 == NETBIOS_PORT,
                 bytes: 0,
                 current: None,
                 pending_query: None,
@@ -281,6 +271,8 @@ impl Analyzer for Dns {
                 streams: [Stream::default(), Stream::default()],
             }
         });
+        conn.orig = seen.orig;
+        conn.resp = seen.resp;
         conn.bytes += match ctx.packet.transport {
             Transport::Udp { payload, .. } => payload,
             Transport::Tcp { len, .. } => u64::from(len),
@@ -289,7 +281,6 @@ impl Analyzer for Dns {
         if !conn.attached {
             return;
         }
-        let from_orig = seen.from_orig != conn.swapped;
         let mut state = Session {
             uid: &seen.uid,
             conn,
@@ -307,10 +298,10 @@ impl Analyzer for Dns {
                     .map(|s| s.add(flags, seq, ctx.payload()))
                     .unwrap_or_default();
                 for m in messages {
-                    state.message(&m, ctx.ts(), from_orig);
+                    state.message(&m, ctx.ts());
                 }
             }
-            None => state.message(ctx.payload(), ctx.ts(), from_orig),
+            None => state.message(ctx.payload(), ctx.ts()),
         }
     }
 
@@ -388,18 +379,10 @@ impl Session<'_> {
 
     /// One DNS message, in the order Zeek's events see it: the message, its questions, its
     /// answers, its end.
-    fn message(&mut self, data: &[u8], ts: u64, from_orig: bool) {
+    fn message(&mut self, data: &[u8], ts: u64) {
         let Some(m) = parse(data, self.conn.netbios) else {
             return;
         };
-        if self.conn.first_message {
-            self.conn.first_message = false;
-            // A UDP connection that starts with a reply from its originator is turned around.
-            if m.qr && from_orig && self.conn.proto == Proto::Udp && !self.conn.multicast {
-                self.conn.swapped = !self.conn.swapped;
-                std::mem::swap(&mut self.conn.orig, &mut self.conn.resp);
-            }
-        }
         if m.answers_ok {
             self.confirmed.insert(self.uid.to_string());
         }
@@ -654,7 +637,7 @@ fn char_string(data: &[u8], at: usize, end: usize) -> Option<(&[u8], usize)> {
 
 /// A `<character-string>` as Zeek reads it in TXT and HINFO records: at the record's end nothing
 /// is read (`Err(at)`); a string longer than the record leaves the reader after its length byte
-/// (`Err(at + 1)`).
+/// (`Err(at + 1)`), and the record counts as used up only if that byte was its last.
 fn char_str(data: &[u8], at: usize, end: usize) -> Result<(&[u8], usize), usize> {
     if at >= end {
         return Err(at);
@@ -948,9 +931,9 @@ fn rdata(
             while q < end {
                 let (s, after) = match char_str(data, q, end) {
                     Ok(v) => v,
-                    // A string past the record's end: the strings before it are reported and the
-                    // next record is read from just after the length byte.
-                    Err(next) => return Some((Some(out), Some(next))),
+                    // A string past the record's end: the strings before it are reported; the
+                    // rest of the message is read only if the record was used up.
+                    Err(at) => return Some((Some(out), (at == end).then_some(end))),
                 };
                 if !out.is_empty() {
                     out.push(b' ');
@@ -963,20 +946,24 @@ fn rdata(
             text(out)
         }
         13 => {
-            let (cpu, after) = match char_str(data, start, end) {
-                Ok(v) => v,
-                Err(next) => return Some((None, Some(next))),
+            // Both strings are read even when the first fails; the record is reported only when
+            // both are there, and the rest of the message only if the record was used up.
+            let (cpu, at) = match char_str(data, start, end) {
+                Ok((s, after)) => (Some(s), after),
+                Err(at) => (None, at),
             };
-            let (os, after) = match char_str(data, after, end) {
-                Ok(v) => v,
-                Err(next) => return Some((None, Some(next))),
+            let (os, at) = match char_str(data, at, end) {
+                Ok((s, after)) => (Some(s), after),
+                Err(at) => (None, at),
             };
-            let mut out = b"HINFO ".to_vec();
-            out.extend_from_slice(cpu);
-            out.push(b' ');
-            out.extend_from_slice(os);
-            // Bytes left after the two strings: the record is reported, the rest is not read.
-            Some((Some(out), (after == end).then_some(end)))
+            let text = cpu.zip(os).map(|(cpu, os)| {
+                let mut out = b"HINFO ".to_vec();
+                out.extend_from_slice(cpu);
+                out.push(b' ');
+                out.extend_from_slice(os);
+                out
+            });
+            Some((text, (at == end).then_some(end)))
         }
         257 => {
             let flags = *data.get(start)?;

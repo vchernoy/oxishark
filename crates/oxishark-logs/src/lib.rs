@@ -7,8 +7,10 @@
 pub mod analyzer;
 pub mod analyzers;
 mod conn;
+mod frag;
 pub mod log;
 mod packet;
+mod tcp;
 pub mod writer;
 
 pub use conn::{Conn, Proto, Seen, Table};
@@ -39,6 +41,16 @@ pub struct Output {
 }
 
 impl Logs {
+    /// Every log, with TCP and UDP checksums checked as Zeek does without `-C` (see
+    /// [`Table::checking_checksums`]).
+    #[must_use]
+    pub fn checking_checksums() -> Self {
+        Logs {
+            conn: Table::checking_checksums(),
+            analyzers: analyzers::all(),
+        }
+    }
+
     /// Adds one captured frame.
     pub fn frame(&mut self, frame: &Frame<'_>) {
         let fields = dissect_as(frame, Compat::default());
@@ -47,7 +59,7 @@ impl Logs {
 
     /// Adds one frame that the caller has already dissected.
     pub fn frame_fields(&mut self, frame: &Frame<'_>, fields: &Fields) {
-        let Some(p) = packet::extract(frame, fields) else {
+        let Some(p) = packet::extract(frame, fields).and_then(|p| self.conn.defrag(p)) else {
             return;
         };
         let seen = self.conn.add(&p);
@@ -62,6 +74,26 @@ impl Logs {
         }
     }
 
+    /// The connections so far, as `conn.log` would list them now (the browser's Connections tab).
+    #[must_use]
+    pub fn conns(&self) -> Vec<Conn> {
+        let mut conns = self.conn.snapshot();
+        services(&self.analyzers, &mut conns);
+        conns
+    }
+
+    /// Connections seen so far (open and finished).
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.conn.len()
+    }
+
+    /// Whether no connection was seen.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.conn.is_empty()
+    }
+
     /// Ends the capture: `conn.log` first, then every protocol log that has rows.
     #[must_use]
     pub fn finish(mut self) -> Vec<Output> {
@@ -74,24 +106,29 @@ impl Logs {
                 rows: a.finish(),
             });
         }
-        for c in &mut conns {
-            if self
-                .analyzers
-                .iter()
-                .any(|a| a.decides_service().is_some_and(|s| c.service == Some(s)))
-            {
-                c.service = None;
-            }
-            if c.service.is_none() {
-                c.service = self.analyzers.iter().find_map(|a| a.service(&c.uid));
-            }
-        }
+        services(&self.analyzers, &mut conns);
         out.push(Output {
             spec: &log::SPEC,
             rows: conns.iter().map(log::cells).collect(),
         });
         out.extend(logs.into_iter().filter(|o| !o.rows.is_empty()));
         out
+    }
+}
+
+/// The `service` of each connection: an analyzer that decides a service alone replaces what
+/// oxishark's dissection found, and analyzers fill the connections that have none.
+fn services(analyzers: &[Box<dyn analyzer::Analyzer>], conns: &mut [Conn]) {
+    for c in conns {
+        if analyzers
+            .iter()
+            .any(|a| a.decides_service().is_some_and(|s| c.service == Some(s)))
+        {
+            c.service = None;
+        }
+        if c.service.is_none() {
+            c.service = analyzers.iter().find_map(|a| a.service(&c.uid));
+        }
     }
 }
 
@@ -105,7 +142,7 @@ impl Table {
     /// Adds one frame that the caller has already dissected (the browser dissects every frame
     /// once for its own tables).
     pub fn frame_fields(&mut self, frame: &Frame<'_>, fields: &Fields) {
-        if let Some(p) = packet::extract(frame, fields) {
+        if let Some(p) = packet::extract(frame, fields).and_then(|p| self.defrag(p)) {
             self.add(&p);
         }
     }
