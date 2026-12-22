@@ -25,6 +25,21 @@ with it, and mixing the two would make flags collide. Both binaries share the li
 `oxilog` itself is only the connection table (`src/conn.rs`), the reduction of a dissected frame
 to what the table needs (`src/packet.rs`) and Zeek's log format (`src/log.rs`).
 
+## Adding a log
+
+Every frame is dissected once; the connection table counts it and returns its connection (`Seen`:
+uid, endpoints, direction). Then each protocol analyzer sees the packet (`analyzer::Ctx`: the
+frame, oxishark's dissected fields, the connection, the transport payload bytes). At the end each
+analyzer gives its rows; `writer::text` writes them in Zeek's format and an analyzer can name the
+connection's `service` for conn.log.
+
+A new log is one file under `crates/oxishark-logs/src/analyzers/` that implements
+`analyzer::Analyzer`, plus one line in `analyzers::all()`, so work on different logs does not touch
+the same code. `oxilog` writes every log that has rows (`<name>.log`); `--stdout --log <name>`
+prints one. Compare with Zeek: `tools/zeek/compare.py <dir> --log <name>` (add the log's key
+columns to `KEYS` there), and keep a test with Zeek's reference log in `tests/data/` using
+`tests/common`.
+
 ## Clean-room rule for Zeek
 
 Zeek is BSD-licensed, so the rule is lighter than for Wireshark/tshark, but it is still a
@@ -68,11 +83,11 @@ order differs; the comparison sorts both.
 ## Agreement with Zeek
 
 Reference: Zeek 9.0.2, `zeek -C -r <capture>`, official `zeek/zeek` container image.
-`tools/zeek/compare_conn.py` matches rows on (proto, endpoints, ts) and compares every other
+`tools/zeek/compare.py` matches rows on (proto, endpoints, ts) and compares every other
 column except `uid`:
 
 ```
-python3 tools/zeek/compare_conn.py <dir> --zeek "docker run --rm -v {dir}:/w -w /w zeek/zeek:latest zeek -C -r in.pcap"
+python3 tools/zeek/compare.py <dir> --zeek "docker run --rm -v {dir}:/w -w /w zeek/zeek:latest zeek -C -r in.pcap"
 ```
 
 On 2026-12-22, on the 39 captures in this repository:
