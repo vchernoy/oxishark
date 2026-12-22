@@ -164,7 +164,7 @@ jobs:
 
   installers:
     name: Installer test (${{ matrix.os }})
-    needs: assemble
+    needs: [version, assemble]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -227,6 +227,7 @@ jobs:
         if: runner.os == 'macOS'
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
           brew tap-new --no-git local/oxishark-check
           # Newer Homebrew refuses formulae from a tap nobody has trusted; this one is CI's own.
@@ -235,8 +236,12 @@ jobs:
           cp assets/oxishark.rb "$tap/Formula/oxishark.rb"
           brew audit --strict --formula local/oxishark-check/oxishark
           # The release URLs do not exist yet: point the same formula at the local archives.
-          sed -i '' "s|https://github.com/vchernoy/oxishark/releases/download/v[^/]*/|file://$PWD/assets/|" \
-            "$tap/Formula/oxishark.rb"
+          # Local URLs carry no version, so state the one Homebrew read from the release URL.
+          ASSETS="$PWD/assets" VERSION="${TAG#v}" perl -pi -e '
+            s{https://github\.com/vchernoy/oxishark/releases/download/v[^/]*/}{file://$ENV{ASSETS}/};
+            s{^(  homepage .*\n)}{$1  version "$ENV{VERSION}"\n};
+          ' "$tap/Formula/oxishark.rb"
+          cat "$tap/Formula/oxishark.rb"
           brew install --formula local/oxishark-check/oxishark
           brew test local/oxishark-check/oxishark
           oxishark --version
