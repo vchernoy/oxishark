@@ -253,7 +253,7 @@ mod tests {
 
     #[test]
     fn truncated_hello_gives_nothing() {
-        assert!(fingerprints(&[3, 3, 0, 0], false, 3).is_empty());
+        assert_eq!(fingerprints(&[3, 3, 0, 0], false, 3).len(), 0);
     }
 
     #[test]
