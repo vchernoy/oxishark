@@ -24,7 +24,9 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
                 let _ = writeln!(out, "udp.port==");
             } else {
                 let selector = prefix.split(',').next().unwrap_or_default();
-                for protocol in ["dns", "mdns", "llmnr", "ntp", "data", "ssdp", "vxlan"] {
+                for protocol in [
+                    "dns", "mdns", "llmnr", "dhcp", "ntp", "data", "ssdp", "vxlan",
+                ] {
                     let rule = format!("{selector},{protocol}");
                     if rule.starts_with(prefix)
                         && crate::args::decode_udp(&mut crate::args::Options::default(), &rule)

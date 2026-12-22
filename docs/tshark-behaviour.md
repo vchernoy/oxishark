@@ -1435,6 +1435,13 @@ matches `dns` and from 5355 to 5353 matches `mdns`. An explicit
 The switch precedence is the same as for mDNS. See
 `multicast_switches` in `tools/oracle/decode_as.py`.
 
+With `-d udp.port==60000-60001,dhcp`, the Discover in
+`tools/oracle/dhcp.py` shows `dhcp.id` 0x01223344 on either endpoint
+in that range. A later `-d udp.port==60000,data` leaves 60001 bound
+to DHCP. Disabling DHCP suppresses the fixed header fields both on
+the range and on 67 and 68. When both switches are present, 4.0.17
+disables DHCP and 4.2.2 through 4.6.10 enable it in either order.
+
 ### Protocol lists (#48)
 
 With the same query sent between ports 53, 5353, 5355, 60000 and
