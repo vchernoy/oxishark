@@ -32,6 +32,26 @@ fuzz_target!(|data: &[u8]| {
         let n = s.len(400);
         recs.push((sec, nsec, orig, s.bytes(n)));
     }
+    // Red Hat 6.1 has no magic of its own (same header as plain pcap with eight extra bytes per
+    // record), so the reader tells the two by the first two records: the plain layout wins when
+    // they chain, the Red Hat one is taken when only it chains. Keep the generated records out of
+    // that inherent ambiguity: a Red Hat record has an original length not below the captured
+    // one, a length of at least 8 and a last byte of 0xff, which makes the plain reading of the
+    // next header carry a fraction of at least 0xff00_0000.
+    if format == Format::RedHatPcap {
+        for r in &mut recs {
+            if r.3.len() < 8 {
+                r.3.resize(8, 0);
+            }
+            if let Some(last) = r.3.last_mut() {
+                *last = 0xff;
+            }
+            r.2 = r.2.max(r.3.len() as u32);
+            // A timestamp of exactly 0.000000 is not accepted as a Red Hat record, nor a second record
+            // dated before the first or a year after it.
+            r.0 = 1_000_000_000;
+        }
+    }
     let w = CaptureWriter::new(format, precise);
     let mut out = Vec::new();
     if w.header(&mut out, link, snap, &comments).is_err() {
@@ -53,9 +73,8 @@ fuzz_target!(|data: &[u8]| {
         let first = out.len() as u64 - written.iter().map(|r| w.packet_len(r.3.len() as u32)).sum::<u64>();
         assert_eq!(first, hl, "header_len");
     }
-    // The reader reads pcap, nsecpcap and pcapng only: snoop, modpcap and rh6_1pcap are write-only
-    // (known gap, see the filed issue), so they are only checked for the size predictions.
-    if matches!(format, Format::Snoop | Format::ModPcap | Format::RedHatPcap) {
+    if format == Format::RedHatPcap && written.len() == 1 {
+        // One record plus eight extra bytes is the same as a truncated plain capture.
         let _ = read_capture(&out);
         return;
     }
