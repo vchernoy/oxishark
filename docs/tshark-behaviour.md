@@ -370,6 +370,12 @@ observed, not necessarily its intent.
   exactly; the length is then exact and bytes after it start a new message. A response without length runs to the
   FIN: the frame with the FIN completes it (a FIN that arrives when the headers were completed by a later segment and
   nothing followed does not).
+- Observed on 4.2.2 (`corpus/tcp_cases`, #87): a request whose body is still missing (a `PUT` with `Content-Length: 400` and 100 bytes
+  sent) is not yet the newest request: a `HEAD` before it still makes the next response bodyless. The request counts once its
+  message is complete (the segments that finish its body).
+- Observed on 4.2.2 (`corpus/tcp_cases`, #87): header lines with no request or status line (`User-Agent: ...` with a `Content-Length`
+  bigger than the data, in the first segment seen of a stream) do not start a reassembly, with or without a blank line in front;
+  the following segments show no reassembly fields.
 - A response to `HEAD` has no body whatever its `Content-Length`; the request a response belongs to is the newest
   one seen in the conversation (not the oldest), ignoring `NOTIFY`, `SUBSCRIBE` and `UNSUBSCRIBE`. The HEAD state lasts for **two** responses
   (`corpus/tcp_cases`, #86, #87; identical on 4.2.2, 4.4.19 and 4.6.10): after one `HEAD` request a response whose headers promise a
