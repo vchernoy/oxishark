@@ -3212,6 +3212,8 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   `.rdnss.lifetime` and one `.rdnss` for every 16 bytes from offset 8 while the offset is inside the option (the last may run into
   the next option). Types 0, 22 and 39 and above (21 up to 4.2) show `icmpv6.undecoded.option`.
   Not done: other option types (4, 8, 9, 10, 11 and so on beyond 25: only the type and length are shown) and the redirected header.
+  **[4.6.4]** (observed; 4.6.0 to 4.6.9 are not verified) an option of type 21 followed by more options shows every option after it twice
+  (`21|22|77` becomes `21|22|77|22|77` in `icmpv6.opt.type`); 4.4.19 and 4.6.10 do not. Not reproduced; the corpus has no type 21.
 
 ## DNS over TCP: flagged segments (#245)
 

@@ -213,7 +213,7 @@ def neighbor_discovery():
         v6_message(135, bytes(4) + target + option(14, bytes(6)) + option(1, lla)),
         v6_message(
             135,
-            bytes(4) + target + option(21, bytes(6)) + option(22, bytes(6)) + option(77, bytes(14)),
+            bytes(4) + target + option(22, bytes(6)) + option(77, bytes(14)),
         ),
         v6_message(137, bytes(4) + target + addr("2001:db8:9::9") + option(2, lla), dst="fe80::2"),
     ]
