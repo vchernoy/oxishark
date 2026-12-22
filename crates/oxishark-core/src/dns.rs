@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use crate::dissect::{Fields, be16, byte, slice};
+use crate::dissect::{Fields, be16, be32, byte, slice};
 
 impl Fields {
     /// Return type and name for a single plain UDP Internet A or AAAA question.
@@ -48,6 +48,11 @@ fn put(out: &mut Vec<u8>, room: &mut usize, text: &[u8]) {
 /// Reads a (possibly compressed) domain name at `start` as tshark prints it; returns its text and
 /// the offset just after the name in the record it was read from. `None` is a thrown exception (the dissection ends there).
 fn name(d: &[u8], start: usize) -> Option<(String, usize)> {
+    name_labels(d, start).map(|n| (n.0, n.1))
+}
+
+/// Like [`name`], and also the number of labels the name was made of.
+fn name_labels(d: &[u8], start: usize) -> Option<(String, usize, usize, usize)> {
     const BUDGET: usize = 255;
     const MAX_POINTERS: usize = 255;
     let mut text: Vec<u8> = Vec::new();
@@ -133,16 +138,20 @@ fn name(d: &[u8], start: usize) -> Option<(String, usize)> {
         if used < 2 {
             return None;
         }
-        return Some((s.to_string(), start + used));
+        return Some((s.to_string(), start + used, 1, s.len()));
     }
     if text.is_empty() && used <= 2 {
-        return Some(("<Root>".to_string(), start + used));
+        return Some(("<Root>".to_string(), start + used, 1, 6));
     }
     if used < 2 || (used > 2 && shown == 0) {
         return None;
     }
+    let raw = shown;
     let shown = text.get(..shown.min(text.len())).unwrap_or(&[]);
-    Some((render(shown), start + used))
+    // tshark counts the dots of the text, so a dot inside a label makes one more.
+    let labels = shown.split(|&b| b == b'.').count();
+    let _ = pieces;
+    Some((render(shown), start + used, labels, raw))
 }
 
 /// Characters tshark shows as `\uXXXX` instead of themselves (`GLib`'s "not printable"): C1
@@ -154,48 +163,60 @@ fn hidden(c: char) -> bool {
             u,
             0xad | 0x600..=0x605 | 0x61c | 0x6dd | 0x70f | 0x180e | 0x200b..=0x200f
                 | 0x2028..=0x202e | 0x2060..=0x2064 | 0x2066..=0x206f | 0xe000..=0xf8ff
-                | 0xfdd0..=0xfdef | 0xfeff | 0xfff9..=0xfffb | 0x000f_0000..=0x0010_ffff
+                | 0xfdd0..=0xfdef | 0xfeff | 0xfff9..=0xfffb | 0x4_0000..=0xd_ffff
+                | 0x000f_0000..=0x0010_ffff
         )
         || u & 0xfffe == 0xfffe
 }
 
 /// Name bytes as tshark prints them: control bytes as C escapes or `\ooo`, other hidden
-/// characters as `\uXXXX`, malformed UTF-8 as U+FFFD.
+/// characters as `\uXXXX`, malformed UTF-8 as U+FFFD. `GLib` decodes a lead byte with all its
+/// continuation bytes as one unit without checking for overlong forms (`c0 af` is `/`), and a
+/// unit that is cut short, beyond U+10FFFF or a surrogate gives one U+FFFD.
 fn render(raw: &[u8]) -> String {
     let mut out = String::new();
-    let mut rest = raw;
-    while !rest.is_empty() {
-        let (valid, bad) = match std::str::from_utf8(rest) {
-            Ok(v) => (v, 0),
-            Err(e) => {
-                let upto = e.valid_up_to();
-                let v = rest.get(..upto).and_then(|b| std::str::from_utf8(b).ok());
-                let mut bad = e.error_len().unwrap_or(rest.len() - upto);
-                // Leads 0xf5..=0xfd (4, 5 and 6 byte forms beyond Unicode) are still one unit for tshark.
-                if let Some(&lead) = rest.get(upto).filter(|b| (0xf5..=0xfd).contains(*b)) {
-                    let more = match lead {
-                        0xfc.. => 5,
-                        0xf8.. => 4,
-                        _ => 3,
-                    };
-                    bad += rest
-                        .get(upto + bad..)
-                        .unwrap_or(&[])
-                        .iter()
-                        .take(more)
-                        .take_while(|b| (0x80..0xc0).contains(*b))
-                        .count();
-                }
-                (v.unwrap_or(""), bad)
+    let mut i = 0;
+    while let Some(&b) = raw.get(i) {
+        if b < 0x80 {
+            push_char(char::from(b), &mut out);
+            i += 1;
+            continue;
+        }
+        let more = match b {
+            0xc0..=0xdf => 1,
+            0xe0..=0xef => 2,
+            0xf0..=0xf7 => 3,
+            0xf8..=0xfb => 4,
+            0xfc..=0xfd => 5,
+            _ => {
+                out.push('\u{fffd}');
+                i += 1;
+                continue;
             }
         };
-        for c in valid.chars() {
-            push_char(c, &mut out);
-        }
-        rest = rest.get(valid.len()..).unwrap_or(&[]);
-        if bad > 0 {
-            out.push('\u{fffd}');
-            rest = rest.get(bad..).unwrap_or(&[]);
+        let conts = raw
+            .get(i + 1..)
+            .unwrap_or(&[])
+            .iter()
+            .take(more)
+            .take_while(|c| (0x80..0xc0).contains(*c))
+            .count();
+        let unit = raw.get(i..i + 1 + conts).unwrap_or(&[]);
+        i += 1 + conts;
+        let value = (conts == more)
+            .then(|| {
+                let lead = u32::from(b) & (0x7f >> (more + 1));
+                unit.iter()
+                    .skip(1)
+                    .fold(lead, |v, c| v << 6 | (u32::from(*c) & 0x3f))
+            })
+            .and_then(char::from_u32);
+        match value {
+            Some(c) if u32::from(c) < 0x80 && (c.is_control()) => {
+                let _ = write!(out, "\\u{:04X}", u32::from(c));
+            }
+            Some(c) => push_char(c, &mut out),
+            None => out.push('\u{fffd}'),
         }
     }
     out
@@ -226,26 +247,126 @@ pub(crate) fn push_char(c: char, out: &mut String) {
 /// Record types whose data holds domain names: tshark parses them and a name that runs off
 /// the message ends the dissection ("Malformed Packet"); the data length does not bound it.
 fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool, f: &mut Fields) -> bool {
-    let after_names = |skip: usize, names: usize| {
-        let mut pos = at + skip;
-        for _ in 0..names {
-            match name(d, pos) {
-                Some((_, end)) => pos = end,
-                None => return None,
-            }
-        }
-        Some(pos)
-    };
+    // One domain name that fills the data: shown under `field`.
+    let single = |f: &mut Fields, field: &'static str| single_at(d, at, f, field);
     match rtype {
-        2 | 5 | 7..=9 | 12 | 39 => after_names(0, 1).is_some(),
-        6 => after_names(0, 2).is_some_and(|p| slice(d, p, 20).is_some()),
-        15 => after_names(2, 1).is_some(),
-        33 => after_names(6, 1).is_some(),
+        2 => single(f, "dns.ns"),
+        5 => single(f, "dns.cname"),
+        7 => single(f, "dns.mb"),
+        8 => single(f, "dns.mg"),
+        9 => single(f, "dns.mr"),
+        12 => single(f, "dns.ptr.domain_name"),
+        39 => single(f, "dns.dname"),
+        6 => soa(d, at, f),
+        15 => match (be16(d, at), name(d, at + 2)) {
+            (Some(pref), Some((text, _))) => {
+                f.set("dns.mx.preference", pref);
+                f.set("dns.mx.mail_exchange", text);
+                true
+            }
+            _ => false,
+        },
+        33 => {
+            for (i, field) in ["dns.srv.priority", "dns.srv.weight", "dns.srv.port"]
+                .into_iter()
+                .enumerate()
+            {
+                let Some(v) = be16(d, at + 2 * i) else {
+                    return false;
+                };
+                f.set(field, v);
+            }
+            single_at(d, at + 6, f, "dns.srv.target")
+        }
         16 => txt_fits(d, at, rdlen, f),
-        28 => f.check((d.len(), f.12), at + 16),
+        28 => {
+            let ok = f.check((d.len(), f.12), at + 16);
+            if let Some(a) = slice(d, at, 16).and_then(|b| <[u8; 16]>::try_from(b).ok()) {
+                f.set("dns.aaaa", std::net::Ipv6Addr::from(a));
+            }
+            ok
+        }
         41 => opt_options_fit(d, at, rdlen),
         _ => fits || known_type(rtype) || f.check((d.len(), f.12), at + rdlen),
     }
+}
+
+/// One domain name at `at`, shown under `field`.
+fn single_at(d: &[u8], at: usize, f: &mut Fields, field: &'static str) -> bool {
+    match name(d, at) {
+        Some((text, _)) => {
+            f.set(field, text);
+            true
+        }
+        None => false,
+    }
+}
+
+/// The owner name of a `SRV` record, taken apart: `[instance.]service.proto.name`; the instance
+/// is there when the third label starts with an underscore (4.0 has no instance).
+fn srv_owner(owner: &str, f: &mut Fields) {
+    let instance = f.compat() != crate::Compat::V40;
+    let parts: Vec<&str> = owner.split('.').collect();
+    let rest = if instance && parts.get(2).is_some_and(|p| p.starts_with('_')) {
+        f.set("dns.srv.instance", parts.first().copied().unwrap_or(""));
+        parts.get(1..).unwrap_or(&[])
+    } else {
+        &parts[..]
+    };
+    f.set("dns.srv.service", rest.first().copied().unwrap_or(""));
+    if let Some(proto) = rest.get(1) {
+        f.set("dns.srv.proto", *proto);
+    }
+    if let Some(tail) = rest.get(2..).filter(|t| !t.is_empty()) {
+        f.set("dns.srv.name", tail.join("."));
+    }
+}
+
+/// `SOA` data: two names and five numbers.
+fn soa(d: &[u8], at: usize, f: &mut Fields) -> bool {
+    let Some((mname, p)) = name(d, at) else {
+        return false;
+    };
+    f.set("dns.soa.mname", mname);
+    let Some((rname, p)) = name(d, p) else {
+        return false;
+    };
+    f.set("dns.soa.rname", rname);
+    let names = [
+        "dns.soa.serial_number",
+        "dns.soa.refresh_interval",
+        "dns.soa.retry_interval",
+        "dns.soa.expire_limit",
+        "dns.soa.minimum_ttl",
+    ];
+    for (i, n) in names.into_iter().enumerate() {
+        let Some(v) = be32(d, p + i * 4) else {
+            return false;
+        };
+        f.set(n, v);
+    }
+    true
+}
+
+/// A `TXT` string as tshark shows it: it ends at a NUL, every byte from 0x80 up is U+FFFD of its
+/// own, and the controls from BEL to CR are written as C escapes.
+fn txt_text(raw: &[u8], escapes: bool) -> String {
+    let mut out = String::new();
+    for &b in raw.iter().take_while(|&&b| b != 0) {
+        match b {
+            7..=13 if !escapes => out.push(char::from(b)),
+            7 => out.push_str("\\a"),
+            8 => out.push_str("\\b"),
+            9 => out.push_str("\\t"),
+            10 => out.push_str("\\n"),
+            11 => out.push_str("\\v"),
+            12 => out.push_str("\\f"),
+            13 => out.push_str("\\r"),
+            0x80.. => out.push('\u{fffd}'),
+            _ => out.push(char::from(b)),
+        }
+    }
+    out
 }
 
 /// `TXT` data is a list of length-prefixed strings. tshark counts the data length down to
@@ -256,11 +377,19 @@ fn txt_fits(d: &[u8], at: usize, rdlen: usize, f: &mut Fields) -> bool {
         let Some(n) = byte(d, pos).map(usize::from) else {
             return false;
         };
-        if !f.check((d.len(), f.12), pos + 1 + n) || left < 1 + n {
+        f.set("dns.txt.length", n);
+        if !f.check((d.len(), f.12), pos + 1 + n) {
             return false;
         }
+        f.set(
+            "dns.txt",
+            txt_text(
+                d.get(pos + 1..pos + 1 + n).unwrap_or(&[]),
+                f.compat().is_40_or_42(),
+            ),
+        );
         pos += 1 + n;
-        left -= 1 + n;
+        left = left.wrapping_sub(1 + n);
     }
     true
 }
@@ -315,8 +444,13 @@ pub(crate) fn heuristic(d: &[u8], reported: usize) -> bool {
 }
 
 pub(crate) fn dissect(d: &[u8], mdns: bool, f: &mut Fields) {
+    dissect_in(d, mdns, false, f);
+}
+
+/// `tcp`: the message came in a TCP segment (which shows no mDNS-only formatting).
+fn dissect_in(d: &[u8], mdns: bool, tcp: bool, f: &mut Fields) {
     f.proto("dns");
-    if !parse(d, mdns, f) {
+    if !parse(d, (mdns, tcp), f) {
         // Ran off the message: the capture ended first, or the message did.
         f.exception(f.12 > d.len());
     }
@@ -324,12 +458,12 @@ pub(crate) fn dissect(d: &[u8], mdns: bool, f: &mut Fields) {
 
 // A reserved or unknown initial label is malformed even when the
 // capture also cuts the tail of the message.
-fn owner(d: &[u8], pos: usize, f: &mut Fields) -> Option<(String, usize)> {
+fn owner(d: &[u8], pos: usize, f: &mut Fields) -> Option<(String, usize, usize, usize)> {
     if matches!(byte(d, pos), Some(0x40 | 0x42..=0xbf)) {
         f.exception(false);
         return None;
     }
-    name(d, pos)
+    name_labels(d, pos)
 }
 
 /// Address owners from one standard DNS response, in wire order. Only
@@ -370,8 +504,49 @@ fn address_records(d: &[u8], records: &mut Vec<(std::net::IpAddr, String)>) -> O
     Some(())
 }
 
+fn set_opt(f: &mut Fields, name: &'static str, value: Option<u16>) {
+    if let Some(v) = value {
+        f.set(name, v);
+    }
+}
+
+/// The fields every resource record has; an `OPT` record shows its class and TTL as EDNS fields.
+fn record_fields(
+    d: &[u8],
+    after: usize,
+    (owner_name, t, class, rdlen): (String, u16, u16, usize),
+    (mdns, tcp): (bool, bool),
+    f: &mut Fields,
+) {
+    if t == 33 {
+        srv_owner(&owner_name, f);
+    } else {
+        f.set("dns.resp.name", owner_name);
+    }
+    f.set("dns.resp.type", t);
+    let ttl = be32(d, after + 4).unwrap_or(0);
+    if t == 41 {
+        if mdns && !tcp {
+            f.set(
+                "dns.rr.udp_payload_size",
+                format!("0x{:04x}", class & 0x7fff),
+            );
+        } else {
+            f.set("dns.rr.udp_payload_size", class);
+        }
+        f.set("dns.resp.ext_rcode", format!("0x{:02x}", ttl >> 24));
+        f.set("dns.resp.edns0_version", (ttl >> 16) & 0xff);
+        f.set("dns.resp.z", format!("0x{:04x}", ttl & 0xffff));
+        f.set("dns.resp.z.reserved", format!("0x{:04x}", ttl & 0x7fff));
+    } else {
+        f.set("dns.resp.class", format!("0x{class:04x}"));
+        f.set("dns.resp.ttl", ttl);
+    }
+    f.set("dns.resp.len", rdlen);
+}
+
 /// Adds the fields; false when the message ends before its records do.
-fn parse(d: &[u8], mdns: bool, f: &mut Fields) -> bool {
+fn parse(d: &[u8], (mdns, tcp): (bool, bool), f: &mut Fields) -> bool {
     // id and flags are added together, and only once both are present.
     if let (Some(id), Some(flags)) = (be16(d, 0), be16(d, 2)) {
         f.set("dns.id", format!("0x{id:04x}"));
@@ -381,13 +556,35 @@ fn parse(d: &[u8], mdns: bool, f: &mut Fields) -> bool {
     let opcode = be16(d, 2).map(|flags| (flags >> 11) & 0xf);
     let update = opcode == Some(5);
     let qd = be16(d, 4);
-    if let Some(v) = qd.filter(|_| !update) {
-        f.set("dns.count.queries", v);
-    }
+    set_opt(
+        f,
+        if update {
+            "dns.count.zones"
+        } else {
+            "dns.count.queries"
+        },
+        qd,
+    );
     let (an, ns, ar) = (be16(d, 6), be16(d, 8), be16(d, 10));
-    if let Some(v) = an.filter(|_| !update) {
-        f.set("dns.count.answers", v);
-    }
+    set_opt(
+        f,
+        if update {
+            "dns.count.prerequisites"
+        } else {
+            "dns.count.answers"
+        },
+        an,
+    );
+    set_opt(
+        f,
+        if update {
+            "dns.count.updates"
+        } else {
+            "dns.count.auth_rr"
+        },
+        ns,
+    );
+    set_opt(f, "dns.count.add_rr", ar);
     let (Some(qd), Some(an), Some(ns), Some(ar)) = (qd, an, ns, ar) else {
         return false;
     };
@@ -397,19 +594,25 @@ fn parse(d: &[u8], mdns: bool, f: &mut Fields) -> bool {
     }
     let mut pos = 12usize;
     for _ in 0..qd {
-        let Some((n, after)) = owner(d, pos, f) else {
+        let Some((n, after, labels, raw)) = owner(d, pos, f) else {
             return false;
         };
         // Name, type and class are added as one unit: a question cut anywhere inside gives nothing.
-        let (Some(t), Some(_class)) = (be16(d, after), be16(d, after + 2)) else {
+        let (Some(t), Some(class)) = (be16(d, after), be16(d, after + 2)) else {
             return false;
         };
+        // A one character name counts as no name at all, the root as its own six characters.
+        let (len, labels) = if raw == 1 { (0, 0) } else { (raw, labels) };
         f.set("dns.qry.name", n);
+        f.set("dns.qry.name.len", len);
+        f.set("dns.count.labels", labels);
         f.set("dns.qry.type", t);
+        let class = if mdns && !tcp { class & 0x7fff } else { class };
+        f.set("dns.qry.class", format!("0x{class:04x}"));
         pos = after + 4;
     }
     for _ in 0..(u32::from(an) + u32::from(ns) + u32::from(ar)) {
-        let Some((_, after)) = owner(d, pos, f) else {
+        let Some((owner_name, after, _, _)) = owner(d, pos, f) else {
             return false;
         };
         let (Some(t), Some(class), Some(rdlen)) =
@@ -429,6 +632,7 @@ fn parse(d: &[u8], mdns: bool, f: &mut Fields) -> bool {
             f.check((d.len(), f.12), rdata + rdlen);
             return false;
         }
+        record_fields(d, after, (owner_name, t, class, rdlen), (mdns, tcp), f);
         // A record without data has nothing more to read.
         if rdlen > 0 {
             // tshark reads the address from the first four bytes whatever the data length says.
@@ -472,7 +676,7 @@ pub(crate) fn dissect_tcp(d: &[u8], skip: usize, mdns: bool, f: &mut Fields) -> 
         let end = start + usize::from(len);
         if let Some(msg) = d.get(start..end.min(d.len())) {
             f.12 = usize::from(len);
-            dissect(msg, mdns, f);
+            dissect_in(msg, mdns, true, f);
         }
         if end > d.len() {
             return end - d.len();
@@ -493,7 +697,7 @@ pub(crate) fn dissect_pdus(d: &[u8], mdns: bool, f: &mut Fields) -> usize {
             break;
         };
         f.12 = msg.len();
-        dissect(msg, mdns, f);
+        dissect_in(msg, mdns, true, f);
         pos = end;
     }
     pos
@@ -505,7 +709,30 @@ pub(crate) fn dissect_pdus(d: &[u8], mdns: bool, f: &mut Fields) -> usize {
 pub(crate) fn dissect_completed(d: &[u8], mdns: bool, f: &mut Fields) -> Option<(usize, usize)> {
     let need = 2 + usize::from(be16(d, 0)?);
     f.12 = need - 2;
-    dissect(d.get(2..need)?, mdns, f);
+    dissect_in(d.get(2..need)?, mdns, true, f);
     let more = dissect_pdus(d.get(need..)?, mdns, f);
     Some((need, need + more))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn render_follows_glib_units() {
+        assert_eq!(render(b"\xc0\xaf"), "/");
+        assert_eq!(render(b"\xc0\x80"), "\\u0000");
+        assert_eq!(render(b"\xf4\xad"), "\u{fffd}");
+        assert_eq!(render(b"\xf4\x90\x80\x80"), "\u{fffd}");
+        assert_eq!(render(b"\xe0\x80"), "\u{fffd}");
+        assert_eq!(render(b"\xe2(\xa1"), "\u{fffd}(\u{fffd}");
+        assert_eq!(render(b"caf\xc3\xa9"), "caf\u{e9}");
+    }
+
+    #[test]
+    fn txt_text_stops_at_nul() {
+        assert_eq!(txt_text(b"a\0b", true), "a");
+        assert_eq!(txt_text(b"\x08\xc3", true), "\\b\u{fffd}");
+        assert_eq!(txt_text(b"\x08", false), "\u{8}");
+    }
 }

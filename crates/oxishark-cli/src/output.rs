@@ -122,6 +122,14 @@ fn append(out: &mut Vec<u8>, body: &[u8], o: &Options, compat: Compat) {
         return;
     }
     for &c in body {
+        // The controls from BEL to CR are written as C escapes.
+        if let Some(letter) = b"abtnvfr"
+            .get(usize::from(c.wrapping_sub(7)))
+            .filter(|_| (7..=13).contains(&c))
+        {
+            out.extend_from_slice(&[b'\\', *letter]);
+            continue;
+        }
         match c {
             b'\\' => out.push(b'\\'),
             b'"' if o.quote == Quote::Double => out.push(c),

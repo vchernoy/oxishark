@@ -2964,3 +2964,30 @@ preferences (reassembly and sequence analysis on).
   overlap). **[4.2, 4.4]** do not. 4.6.0 to 4.6.9 are assumed to behave like 4.4 (not verified).
 - **[4.6.10]** a flagged segment cut short by the snapshot length (captured payload shorter than `tcp.len`) is dissected on its own
   captured bytes: `dns.id` and `dns.flags` appear when at least six payload bytes were captured. **[4.2, 4.4]** show nothing.
+
+## DNS record fields (observed with `corpus/synthetic/dns_records.pcap`, `tools/corpus/gen_dns_records.py`, and the generated DNS captures; tshark 4.0.17, 4.2.6, 4.4.19, 4.6.10)
+
+- Fields per record, in the order `-e` lists occurrences: `dns.resp.name`, `type`, `class` (hex, four digits), `ttl`, `len`, then the
+  type's own fields. `dns.count.auth_rr` and `dns.count.add_rr` follow the two other counts; a dynamic update (opcode 5) names the
+  counts `dns.count.zones`, `prerequisites`, `updates` and `add_rr`.
+- A question adds `dns.qry.name.len` (the length of the name as read, before any escaping), `dns.count.labels` (the number of dots
+  of the name text plus one, so a dot inside a label counts) and `dns.qry.class`. A name of one character shows length 0 and 0 labels
+  (observed for `a`, `b`, `1`, `_`, `A`; `ab` shows 2 and 1). The root shows `<Root>` with length 6 and 1 label, and the other
+  placeholder names (`<Unknown extended label>`, ...) show their own text length and 1.
+- `dns.rr.udp_payload_size` of an OPT record is the class, decimal, except on UDP port 5353 where it is `0x`-prefixed hex of
+  class & 0x7fff. An OPT record has no `dns.resp.class` and `dns.resp.ttl`; the TTL shows as `dns.resp.ext_rcode` (hex, two digits),
+  `dns.resp.edns0_version`, `dns.resp.z` (hex, four digits), `dns.resp.z.do` and `dns.resp.z.reserved` (hex, z & 0x7fff).
+- `SRV` replaces `dns.resp.name` by `dns.srv.service`, `proto` and `name` (the owner split at its first two dots); when the third
+  label starts with an underscore the first one is `dns.srv.instance` and the rest shifts by one. `dns.srv.priority`, `weight`,
+  `port` and `target` follow.
+- `TXT` shows `dns.txt.length` and `dns.txt` for every string. The data length counts down to exactly zero, so strings that do not
+  add up to it run on until they leave the message (the length is added before the string; a string that leaves the message adds
+  only its length). A string ends at a NUL byte, each byte from 0x80 up is one U+FFFD, controls stay raw (4.0 and 4.2 write BEL to
+  CR as `\a` ... `\r`; from 4.4 the `-T fields` output does).
+- Where the record's data runs past the capture, 4.0 and 4.2 add none of the record's fields (the subtree throws first); 4.4 and 4.6
+  add them up to the point where the dissection stops. `SOA` shows `mname`, `rname` and then each number that is there.
+- Flags: `dns.flags.z` and `dns.flags.checkdisable` exist in queries and responses (not on LLMNR). `dns.flags.authenticated` exists in
+  responses, and up to 4.2 also in a query that has the bit set.
+- UTF-8 in names: a lead byte takes the continuation bytes it needs as one unit and is never checked for overlong forms
+  (`c0 af` is `/`, `c0 80` is `\u0000`); a cut-short unit, a surrogate and a value above U+10FFFF give one U+FFFD for the whole unit.
+  Code points 0x40000 to 0xdffff are not printable.
