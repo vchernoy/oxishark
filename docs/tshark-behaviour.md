@@ -436,7 +436,8 @@ tshark 4.6.0 to 4.6.9 not verified here (#91).
 
 ## Export objects: `--export-objects http,<dir>` (#50)
 
-Observed with tshark 4.2.2 (`tshark -r f.pcap -q --export-objects http,<dir>`); the cases are in
+Observed with tshark 4.2.2 (`tshark -r f.pcap -q --export-objects http,<dir>`), and identical on 4.4.7, 4.6.4 and
+4.6.10 except where said; the cases are in
 `crates/oxishark-cli/tests/data/http_objects.pcap` (`tools/corpus/gen_http_objects.py`), and what tshark writes for
 them and for the repository captures is recorded in `crates/oxishark-cli/tests/data/export_objects.txt`
 (`tools/oracle/export_objects.py --write-expected`; `make oracle` compares both tools directly). The code is
@@ -460,8 +461,12 @@ the capture cut short gives nothing.
 and trailers are dropped). `Content-Encoding` `gzip`, `x-gzip` (the first member only, anything after it ignored, a
 missing trailer is fine), `deflate` (zlib-wrapped or raw), `br` and `identity` are undone, compared without case
 against the value as sent (`gzip ` with a trailing space is unknown). A stream cut short gives what it decoded so far
-(none: no file); a broken stream, an empty body with a coding, an unknown or empty coding, `zstd` (4.2.2) and lists
-such as `gzip, br` give no file.
+(none: no file); a broken stream, an empty body with a coding, an unknown or empty coding and lists such as
+`gzip, br` give no file. `zstd` gives no file on 4.2.2 and 4.4.7; 4.6.4 and 4.6.10 undo it, all or nothing: a body
+of whole frames (any case of `zstd`, frames one after another concatenated, skippable frames skipped, an empty body
+or a frame of nothing is an empty file, even when chunked) is written, while a frame cut anywhere (also after a
+complete block, or in its checksum), a wrong checksum, bytes after the last frame or garbage give no file. oxishark
+also writes no file for a body that would decode to more than 256 MiB (a guard; not observed in tshark).
 
 **Names.** A request's own URI names its body; a response is named after the newest request of its conversation
 that no response took yet (one request answers one response: with pipelined requests the first response takes the
@@ -498,7 +503,8 @@ is chunked has no body (the next message starts after its headers); a response t
 
 **Known differences** (each its own issue): a segment cut short by the capture is not read (#718); a body dissector
 that throws (`image/png` that is no PNG) ends HTTP for the rest of the segment in tshark (#719); a direction whose
-first data segment comes after a gap is `data` in tshark (#720). On the repository captures and the cases above the
+first data segment comes after a gap is `data` in tshark (#720); on 4.6, an out-of-order or retransmitted segment
+with data not seen before is HTTP (and exported) where 4.2 leaves it as TCP (`bad.pcap`, `edge_seed100.pcap`; #728). On the repository captures and the cases above the
 files are identical, and on the seeded corpora of `gen_reasm.py`, `gen_overlap.py`, `gen_detect.py`,
 `gen_http_header.py` and `gen_tcp_cases.py` too; the differences looked at on `gen_http.py` and
 `gen_http_zeek.py --random` are cases of those three issues. tshark 4.4 and 4.6 were not checked by hand (CI compares

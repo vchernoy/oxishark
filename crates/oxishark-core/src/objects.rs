@@ -753,7 +753,8 @@ impl Out<'_> {
         } else {
             parsed.body
         };
-        let Some(data) = decode::decode(parsed.encoding.as_deref(), &body) else {
+        let Some(data) = decode::decode(parsed.encoding.as_deref(), &body, self.compat.is_46())
+        else {
             return stop;
         };
         let (name, host) = match (&parsed.kind, sh.info(frame)) {
