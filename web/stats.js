@@ -1,4 +1,5 @@
-// Statistics tabs of the page: Connections (Zeek-style conn.log, see docs/oxiwatch.md), Conversations,
+// Statistics tabs of the page: Connections (Zeek-style conn.log and the protocol logs dns.log,
+// http.log, ..., see docs/oxiwatch.md), Conversations,
 // Endpoints, Protocols and I/O (packets and bytes over time).
 // The worker counts (the CLI's `-z conv,*`, `-z endpoints,*`, `-z io,stat`, see worker-stats.js); this
 // file draws the result: sortable tables, a click on a row sets the display filter, and an inline SVG
@@ -59,6 +60,18 @@ export const HISTORY = {
 };
 
 const hostPort = (h, p, proto) => (proto === "tcp" || proto === "udp" ? (h.includes(":") ? `[${h}]:${p}` : `${h}:${p}`) : h);
+
+const NUMERIC = new Set(["count", "int", "port", "time", "interval", "double"]);
+
+/**
+ * The table shown for a protocol log of a conn result (`data.logs[i]`): Zeek's columns and cells,
+ * sort keys for the numeric columns (an unset `-` sorts first).
+ */
+export function logView(log) {
+  const numeric = log.types.map((t) => NUMERIC.has(t));
+  const keys = log.rows.map((r) => r.map((v, c) => (numeric[c] ? (v === "-" ? -Infinity : Number(v)) : null)));
+  return { columns: log.fields, rows: log.rows, keys };
+}
 
 /** The table shown for a conn result: columns, display rows and sort keys (null: sort as text). */
 export function connectionView(data, epoch) {
@@ -129,6 +142,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
   let sort = { col: -1, dir: 1 };
   let limit = SHOW;
   let metric = "frames";
+  let logName = "conn"; // the log the Connections tab shows
   let timer = 0;
 
   const panel = $("stats");
@@ -270,8 +284,15 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
       return;
     }
     if (data.kind === "conn") {
-      note.textContent = data.rows.length ? `${data.rows.length.toLocaleString("en-US")} connections found in ${time}` : "No connections.";
-      drawConnections(data);
+      const log = logName === "conn" ? null : data.logs?.find((l) => l.name === logName);
+      if (log) {
+        note.textContent = log.rows.length ? `${log.rows.length.toLocaleString("en-US")} rows in ${log.name}.log, ${data.rows.length.toLocaleString("en-US")} connections, found in ${time}` : `No rows in ${log.name}.log.`;
+        drawLog(data, log);
+      } else {
+        logName = "conn";
+        note.textContent = data.rows.length ? `${data.rows.length.toLocaleString("en-US")} connections found in ${time}` : "No connections.";
+        drawConnections(data);
+      }
       return;
     }
     if (data.kind === "io") {
@@ -405,18 +426,73 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     const title = "Connections (Zeek conn.log)";
     const caption = el("caption", { textContent: `${title}${shown.filter.trim() ? ` (filter: ${shown.filter.trim()})` : ""}` });
     const table = el("table", { className: "stats conn", id: "stats-table" }, caption, header(view.columns, true, view.keys[0]?.map((k) => k === null) ?? []), tbody);
-    const download = el("button", { type: "button", id: "conn-download", textContent: "Download conn.log", title: "The same text the oxiwatch command writes" });
-    download.disabled = !data.rows.length;
+    const wrap = el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": title }, table);
+    body.replaceChildren(logBar(data, "conn", data.log, data.rows.length, "One row per connection, as Zeek's conn.log (docs/oxiwatch.md). Click a connection to show its packets."), wrap, more(idx.length, upto, draw) ?? "");
+  }
+
+  /**
+   * The bar above a log: the log picker (conn.log and every protocol log, with its row count), the
+   * download of the log's text (what `oxiwatch -r <capture>` writes) and a hint.
+   */
+  function logBar(data, name, text, count, hint) {
+    const picker = el("select", { id: "conn-log" });
+    picker.append(el("option", { value: "conn", textContent: `conn.log (${data.rows.length.toLocaleString("en-US")})` }));
+    for (const l of data.logs ?? []) {
+      picker.append(el("option", { value: l.name, textContent: `${l.name}.log (${l.rows.length.toLocaleString("en-US")})`, disabled: !l.rows.length && l.name !== name }));
+    }
+    picker.value = name;
+    picker.addEventListener("change", () => {
+      logName = picker.value;
+      sort = { col: -1, dir: 1 };
+      limit = SHOW;
+      draw();
+      $("conn-log")?.focus();
+    });
+    const download = el("button", { type: "button", id: "conn-download", textContent: `Download ${name}.log`, title: "The same text the oxiwatch command writes" });
+    download.disabled = !count;
     download.addEventListener("click", () => {
-      const url = URL.createObjectURL(new Blob([data.log], { type: "text/plain" }));
-      const a = el("a", { href: url, download: "conn.log" });
+      const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+      const a = el("a", { href: url, download: `${name}.log` });
       document.body.append(a);
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
+    return el("p", { className: "bar" }, el("label", {}, "Log ", picker), " ", download, " ", el("span", { className: "hint", textContent: hint }));
+  }
+
+  /** A protocol log of the Connections tab (dns.log, http.log, ...) with Zeek's columns. */
+  function drawLog(data, log) {
+    const view = logView(log);
+    const idx = order(view);
+    const tbody = el("tbody");
+    const upto = Math.min(idx.length, limit);
+    for (let k = 0; k < upto; k++) {
+      const i = idx[k];
+      const tr = el("tr");
+      const filter = log.selectors[i];
+      if (filter) {
+        tr.tabIndex = 0;
+        tr.title = `Show packets: ${filter}`;
+        tr.dataset.filter = filter;
+      }
+      view.rows[i].forEach((text, c) => {
+        const td = el("td", { textContent: text });
+        if (view.keys[i][c] !== null) td.className = "num";
+        tr.append(td);
+      });
+      tbody.append(tr);
+    }
+    tbody.addEventListener("click", (e) => { const r = e.target.closest("tr"); if (r?.dataset.filter) select(r.dataset.filter); });
+    tbody.addEventListener("keydown", (e) => {
+      const r = e.target.closest("tr");
+      if (r?.dataset.filter && e.key === "Enter") { select(r.dataset.filter); e.preventDefault(); }
+    });
+    const title = `${log.name}.log (Zeek)`;
+    const caption = el("caption", { textContent: `${title}${shown.filter.trim() ? ` (filter: ${shown.filter.trim()})` : ""}` });
+    const table = el("table", { className: "stats zeek", id: "stats-table" }, caption, header(view.columns, true, view.keys[0]?.map((k) => k === null) ?? []), tbody);
     const wrap = el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": title }, table);
-    body.replaceChildren(el("p", { className: "bar" }, download, " ", el("span", { className: "hint", textContent: "One row per connection, as Zeek's conn.log (docs/oxiwatch.md). Click a connection to show its packets." })), wrap, more(idx.length, upto, draw) ?? "");
+    body.replaceChildren(logBar(data, log.name, log.log, log.rows.length, `One row per ${log.name} event, as Zeek's ${log.name}.log (docs/oxiwatch.md). Click a row to show its connection's packets.`), wrap, more(idx.length, upto, draw) ?? "");
   }
 
   function drawIo(data) {

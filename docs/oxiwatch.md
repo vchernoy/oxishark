@@ -173,7 +173,12 @@ handling):
   connection columns such as `conn_state == "REJ"` would come later);
 - clicking a connection sets a display filter for its packets (both addresses and both ports;
   connections split by timeouts on the same ports are not told apart yet);
-- a "Download conn.log" button that saves the exact text `oxiwatch` writes, for Zeek tooling.
+- a "Download conn.log" button that saves the exact text `oxiwatch` writes, for Zeek tooling;
+- a **Log** picker for the protocol logs of the same pass (`dns.log`, `http.log`, `ssl.log`,
+  `ssh.log`, `dhcp.log`, the NTP logs): Zeek's columns, sorting, a download of the same text as
+  `oxiwatch --stdout --log <name>`, and a click on a row filters the packets of its connection
+  (by `uid`, or every connection of a `dhcp.log` row's `uids`). The rows come from
+  `Logs::finish_with_conns`, so they are the ones `oxiwatch` writes at the end of the capture.
 
 ## dns.log
 
@@ -769,9 +774,17 @@ the endpoints and `ts`. On 2026-12-22:
 |---|---|---|---|
 | `gen_zeek_ssh.py` (41 scenarios: logins that succeed, fail or use `none`, banners, compression, line endings, split lines, versions 1.5/1.99/2.0, negotiation failures, DH, group exchange and ECDH, unknown key exchanges, other ports, lower-case versions, missed handshakes, local and remote addresses, IPv6, SSH 1) | 41 | 41 | 697 of 697 |
 | `gen_zeek_ssh.py --random 1` to `7` (2100 random conversations, some damaged) | 1938 | 1938 | 32946 of 32946 |
+| `record_ssh_live.sh` (51 recordings of real OpenSSH 9.6 sessions on loopback: password and key logins that succeed or fail, 12 key exchanges including `sntrup761x25519-sha512`, 7 ciphers, 7 MACs, 5 host key types, compression, negotiation failures, `ssh-keyscan`, a bare version line, HTTP sent to port 22, scp, sftp, an interactive session, a multiplexed one, port 2222) | 52 | 52 | 884 of 884 |
 
-`conn.log`'s `service` agrees on all of these connections. `tests/zeek_ssh.rs` keeps the first
-capture with Zeek's `ssh.log` and `conn.log` and fails on any difference.
+`conn.log`'s `service` agrees on all of these connections; on the live recordings all of `conn.log`
+(53 rows, 1113 cells) and the one `http.log` row agree too, also as JSON. `tests/zeek_ssh.rs` keeps
+the first generated capture and the live recordings (`tests/data/zeek_ssh_live.pcap.gz`) with Zeek's
+logs and fails on any difference.
+
+The live recordings use one client and server, OpenSSH 9.6p1 on Ubuntu 24.04, over IPv4 only (the
+sandbox where they were made has no IPv6); other implementations and IPv6 are covered by the
+generated captures. `tools/corpus/record_ssh_live.sh` makes them again; it creates local users and
+starts its own `sshd`, so it is meant for a throwaway container.
 
 ### Known differences
 

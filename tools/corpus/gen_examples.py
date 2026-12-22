@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Examples for the web page (web/examples/): small.pcap, reassembly.pcap, retransmission.pcap,
 nxdomain.pcap, arp.pcap, icmp.pcap, ndp.pcap, dhcp.pcap, fragments.pcap, portscan.pcap,
-teardown.pcap, vlan.pcap, httppipe.pcap, varied.pcap, bad.pcap.
+teardown.pcap, vlan.pcap, httppipe.pcap, tls.pcap, varied.pcap, bad.pcap.
 
 small.pcap  copy of corpus/synthetic/tcp_http.pcap (5 hand-built frames: handshake, GET, 200).
 varied.pcap real kernel traffic on the loopback interface of this machine (needs root,
@@ -61,9 +61,13 @@ httppipe.pcap
             built with scapy, deterministic: one HTTP connection with three pipelined requests in
             one segment, a chunked response and a chunked request body. Also in corpus/synthetic.
 
+tls.pcap    two real TLS handshakes (TLS 1.2 and TLS 1.3, recorded against a local openssl
+            s_server by gen_tls_dissect.py), read from corpus/synthetic, so deterministic. Also
+            in corpus/synthetic as tls_handshakes.pcap.
+
 Usage: tools/corpus/gen_examples.py [out_dir] [name ...]
 names: small reassembly retransmission nxdomain arp icmp ndp dhcp fragments portscan teardown
-      vlan httppipe varied bad
+      vlan httppipe tls varied bad
 """
 
 import contextlib
@@ -129,6 +133,7 @@ NAMES = (
     "teardown",
     "vlan",
     "httppipe",
+    "tls",
     "varied",
     "bad",
 )
@@ -1225,6 +1230,23 @@ def make_httppipe():
     save("httppipe", "http_pipelining_chunked", frames)
 
 
+# ---------------------------------------------------------------- tls
+def make_tls():
+    """Two real handshakes from corpus/synthetic (recorded by gen_tls_dissect.py against a local
+    `openssl s_server` / `s_client`): TLS 1.2 (ECDHE, SNI example.com) and TLS 1.3 (SNI
+    www.example.org). The frames are copied as they are; only the times are laid out again so that
+    the file is the same every time."""
+    frames, times, start = [], [], 0.0
+    for name in ("tls12_443", "tls13_443"):
+        for i, frame in enumerate(
+            rdpcap(os.path.join(ROOT, "corpus", "synthetic", f"{name}.pcap"))
+        ):
+            frames.append(Raw(load=bytes(frame)))
+            times.append(start + i * 0.01)
+        start = times[-1] + 1.0
+    save("tls", "tls_handshakes", frames, times)
+
+
 if want("small"):
     make_small()
 if want("bad"):
@@ -1255,3 +1277,5 @@ if want("vlan"):
     make_vlan()
 if want("httppipe"):
     make_httppipe()
+if want("tls"):
+    make_tls()
