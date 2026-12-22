@@ -1,0 +1,29 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	notice
+#open	2026-12-22-08-51-58
+#fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	fuid	file_mime_type	file_desc	proto	note	msg	sub	src	dst	p	n	peer_descr	actions	email_dest	suppress_for	remote_location.country_code	remote_location.region	remote_location.city	remote_location.latitude	remote_location.longitude
+#types	time	string	addr	port	addr	port	string	string	string	enum	enum	string	string	addr	addr	port	count	string	set[enum]	set[string]	interval	string	string	string	double	double
+1700000020.010000	CswmXk3oGrvchPilM1	10.1.0.1	40001	10.1.0.2	80	-	-	-	tcp	Test::Port_Scan	many ports	sub text	10.1.0.1	10.1.0.2	80	42	-	Notice::ACTION_LOG	(empty)	3600.000000	-	-	-	-	-
+1700000020.010000	-	-	-	-	-	-	-	-	tcp	Test::Plain	plain 10.1.0.1	-	10.1.0.1	10.1.0.2	80	7	-	Notice::ACTION_LOG	(empty)	0.000000	-	-	-	-	-
+1700000030.010000	-	-	-	-	-	-	-	-	tcp	Test::Plain	plain 10.1.0.1	-	10.1.0.1	10.1.0.2	80	7	-	Notice::ACTION_LOG	(empty)	0.000000	-	-	-	-	-
+1700000040.010000	-	-	-	-	-	-	-	-	tcp	Test::Plain	plain 10.1.0.1	-	10.1.0.1	10.1.0.2	80	7	-	Notice::ACTION_LOG	(empty)	0.000000	-	-	-	-	-
+1700000050.010000	-	-	-	-	-	-	-	-	tcp	Test::Plain	plain 10.1.0.1	-	10.1.0.1	10.1.0.2	80	7	-	Notice::ACTION_LOG	(empty)	0.000000	-	-	-	-	-
+1700000060.010000	-	-	-	-	-	-	-	-	tcp	Test::Plain	plain 10.1.0.1	-	10.1.0.1	10.1.0.2	80	7	-	Notice::ACTION_LOG	(empty)	0.000000	-	-	-	-	-
+1700000070.010000	-	-	-	-	-	-	-	-	tcp	Test::Plain	plain 10.1.0.1	-	10.1.0.1	10.1.0.2	80	7	-	Notice::ACTION_LOG	(empty)	0.000000	-	-	-	-	-
+1700000080.010000	-	-	-	-	-	-	-	-	tcp	Test::Plain	plain 10.1.0.1	-	10.1.0.1	10.1.0.2	80	7	-	Notice::ACTION_LOG	(empty)	0.000000	-	-	-	-	-
+1700000090.010000	-	-	-	-	-	-	-	-	tcp	Test::Plain	plain 10.1.0.1	-	10.1.0.1	10.1.0.2	80	7	-	Notice::ACTION_LOG	(empty)	0.000000	-	-	-	-	-
+1700000100.010000	-	-	-	-	-	-	-	-	tcp	Test::Plain	plain 10.1.0.1	-	10.1.0.1	10.1.0.2	80	7	-	Notice::ACTION_LOG	(empty)	0.000000	-	-	-	-	-
+1700000110.010000	-	-	-	-	-	-	-	-	tcp	Test::Plain	plain 10.1.0.1	-	10.1.0.1	10.1.0.2	80	7	-	Notice::ACTION_LOG	(empty)	0.000000	-	-	-	-	-
+1700000110.030000	-	-	-	-	-	-	-	-	tcp	Test::Plain	plain 10.1.0.1	-	10.1.0.1	10.1.0.2	80	7	-	Notice::ACTION_LOG	(empty)	0.000000	-	-	-	-	-
+1700000120.010000	-	-	-	-	-	-	-	-	tcp	Test::Plain	plain 10.1.0.1	-	10.1.0.1	10.1.0.2	80	7	-	Notice::ACTION_LOG	(empty)	0.000000	-	-	-	-	-
+1700000130.010000	-	-	-	-	-	-	-	-	tcp	Test::Plain	plain 10.1.0.1	-	10.1.0.1	10.1.0.2	80	7	-	Notice::ACTION_LOG	(empty)	0.000000	-	-	-	-	-
+1700000140.010000	-	-	-	-	-	-	-	-	tcp	Test::Plain	plain 10.1.0.1	-	10.1.0.1	10.1.0.2	80	7	-	Notice::ACTION_LOG	(empty)	0.000000	-	-	-	-	-
+1700000160.010000	-	-	-	-	-	-	-	-	tcp	Test::Plain	plain 10.1.0.1	-	10.1.0.1	10.1.0.2	80	7	-	Notice::ACTION_LOG	(empty)	0.000000	-	-	-	-	-
+1700000170.010000	CvzXgh3pWZqafDSyFf	2001:db8::1	40016	2001:db8::2	80	-	-	-	tcp	Test::Port_Scan	many ports	sub text	2001:db8::1	2001:db8::2	80	42	-	Notice::ACTION_LOG	(empty)	3600.000000	-	-	-	-	-
+1700000170.010000	-	-	-	-	-	-	-	-	tcp	Test::Plain	plain 2001:db8::1	-	2001:db8::1	2001:db8::2	80	7	-	Notice::ACTION_LOG	(empty)	0.000000	-	-	-	-	-
+1700000170.080000	-	-	-	-	-	-	-	-	tcp	Test::Plain	plain 10.1.0.1	-	10.1.0.1	10.1.0.2	80	7	-	Notice::ACTION_LOG	(empty)	0.000000	-	-	-	-	-
+1700000170.080000	-	-	-	-	-	-	-	-	tcp	Test::Plain	plain 10.1.0.1	-	10.1.0.1	10.1.0.2	80	7	-	Notice::ACTION_LOG	(empty)	0.000000	-	-	-	-	-
+#close	2026-12-22-08-51-58

@@ -306,6 +306,8 @@ struct DnsTcp {
     /// the frames they came in.
     buf: Vec<u8>,
     frames: Vec<u32>,
+    /// The sequence number of the first byte of `buf`.
+    start_seq: u32,
 }
 
 /// One direction of a conversation.
@@ -528,6 +530,8 @@ struct ReasmNote {
     /// A DNS over TCP segment that takes part in a message of other segments: the DNS fields of
     /// the plain dissection are replaced by these.
     dns: Option<Vec<(&'static str, String)>>,
+    /// The segment is flagged by the analysis, yet its DNS fields stay (tshark 4.6.10).
+    show_dns: bool,
     /// The protocols of the messages, as the chain shows them.
     chain: Vec<&'static str>,
 }
@@ -587,10 +591,15 @@ impl Annotation {
             f.11.push("http");
         } else if self.drop_chain || self.strip_http || self.reasm.is_some() {
             f.11.truncate(chain_at);
-            if let Some(r) = self.reasm.as_ref().filter(|_| !self.drop_chain) {
+            if let Some(r) = self
+                .reasm
+                .as_ref()
+                .filter(|r| !self.drop_chain || r.show_dns)
+            {
                 f.11.extend(r.chain.iter().copied());
             }
         }
+        let show_dns = self.reasm.as_ref().is_some_and(|r| r.show_dns);
         if self.drop_payload {
             f.0.truncate(at);
         } else if self.reasm.as_ref().is_some_and(|r| r.dns.is_some()) {
@@ -612,6 +621,8 @@ impl Annotation {
         }
         if !self.drop_payload {
             f.0.extend(self.bound_http.iter().cloned());
+        }
+        if !self.drop_payload || show_dns {
             if let Some(dns) = self.reasm.as_ref().and_then(|r| r.dns.as_ref()) {
                 f.0.extend(dns.iter().cloned());
             }
@@ -855,7 +866,13 @@ impl Flows {
             .checked_add(seg.payload_len)
             .filter(|_| seg.app && !seg.cut && !seg.in_error)
             .and_then(|end| fr.data.get(seg.payload_at..end));
-        Some(self.process(fr.number, fr.ts_sec, fr.ts_nsec, seg, payload))
+        // The captured payload even when the frame was cut short (only DNS reads that one).
+        let whole = seg
+            .payload_at
+            .checked_add(seg.payload_len)
+            .filter(|_| seg.app && seg.cut && !seg.in_error)
+            .and_then(|end| fr.data.get(seg.payload_at..end));
+        Some(self.process(fr.number, fr.ts_sec, fr.ts_nsec, seg, (payload, whole)))
     }
 
     /// Dissects `fr` like [`dissect_as`] and adds the conversation fields.
@@ -873,7 +890,7 @@ impl Flows {
         secs: u64,
         nanos: u32,
         seg: &TcpSeg,
-        payload: Option<&[u8]>,
+        (payload, whole): (Option<&[u8]>, Option<&[u8]>),
     ) -> Annotation {
         let frame = u32::try_from(frame_no).unwrap_or(u32::MAX);
         let ts = i64::try_from(secs)
@@ -946,7 +963,7 @@ impl Flows {
         conv.last_frame = frame;
         let mut ann = conv.segment(seg, dir, frame, ts, prefs, ta, fresh);
         conv.http(seg, dir, (frame, payload), prefs.desegment, &mut ann);
-        conv.dns(seg, dir, (frame, payload), prefs, &mut ann);
+        conv.dns(seg, dir, (frame, payload, whole), prefs, &mut ann);
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let after_reasm = conv.reasm_size();
         self.segments = (self.segments + after).saturating_sub(before);
@@ -1095,6 +1112,7 @@ impl Conv {
                         tcp: o.tcp,
                         http: o.http,
                         dns: None,
+                        show_dns: false,
                         chain: o.chain,
                     }));
                 }
@@ -1138,18 +1156,41 @@ impl Conv {
         &mut self,
         seg: &TcpSeg,
         dir: usize,
-        (frame, payload): (u32, Option<&[u8]>),
+        (frame, payload, whole): (u32, Option<&[u8]>, Option<&[u8]>),
         prefs: Prefs,
         ann: &mut Annotation,
     ) {
-        let Some(payload) = payload.filter(|p| seg.dns && !ann.drop_payload && !p.is_empty())
-        else {
+        let payload = payload.or(whole.filter(|_| ann.drop_payload));
+        let Some(payload) = payload.filter(|p| seg.dns && !p.is_empty()) else {
             return;
         };
+        let flagged = ann.drop_payload;
         let (fwd, _) = self.pair(dir);
         let st = fwd.dns.get_or_insert_with(Box::default);
         let mut scratch = crate::dissect::Fields::scratch(seg.compat);
         let mut note = ReasmNote::default();
+        if flagged {
+            // A segment the analysis flagged (retransmission, out of order, keep-alive) shows no
+            // DNS, with two exceptions of tshark 4.6.10 (4.2 and 4.4 show neither, observed with
+            // `tools/corpus/gen_dns_tcp.py`): a captured part of a longer payload is dissected on
+            // its own, and a retransmission that starts where an unfinished message started and
+            // runs on past its end completes it (4.2 and 4.4 still list the segments).
+            let v46 = seg.compat == Compat::V46;
+            let truncated = seg.seglen.is_some_and(|n| payload.len() < n as usize);
+            if prefs.desegment && v46 && truncated {
+                crate::dns::dissect_tcp(payload, 0, seg.mdns, &mut scratch);
+                note.chain.clone_from(&scratch.11);
+                note.dns = Some(scratch.0);
+                note.show_dns = true;
+                ann.reasm = Some(Box::new(note));
+                return;
+            }
+            let pending = st.buf.len() >= 2 && st.start_seq == seg.seq;
+            let need = crate::dissect::be16(&st.buf, 0).map(|n| 2 + usize::from(n));
+            if !(prefs.desegment && pending && need.is_some_and(|n| payload.len() > n)) {
+                return;
+            }
+        }
         if !prefs.desegment {
             if !prefs.analyze {
                 return; // tshark carries the message over only with the sequence analysis on
@@ -1166,7 +1207,14 @@ impl Conv {
         let had = !st.buf.is_empty();
         let known = st.buf.len() >= 2;
         let mut data = std::mem::take(&mut st.buf);
-        data.extend_from_slice(payload);
+        let held = data.len();
+        if flagged {
+            // The held bytes win where they overlap the segment.
+            data.extend_from_slice(payload.get(held..).unwrap_or(&[]));
+        } else {
+            data.extend_from_slice(payload);
+        }
+        let first_seq = if had { st.start_seq } else { seg.seq };
         let mut frames = std::mem::take(&mut st.frames);
         frames.push(frame);
         // `length`: the length of the reassembled data; `tail`: where the rest, which starts a new
@@ -1187,6 +1235,7 @@ impl Conv {
             // Still unfinished: the segment shows nothing of DNS.
             st.buf = data;
             st.frames = frames;
+            st.start_seq = first_seq;
             note.dns = Some(Vec::new());
             ann.reasm = Some(Box::new(note));
             return;
@@ -1203,11 +1252,13 @@ impl Conv {
         if tail < data.len() {
             st.buf = data.split_off(tail);
             st.frames = vec![frame];
+            st.start_seq = first_seq.wrapping_add(tail as u32);
         }
         note.chain.clone_from(&scratch.11);
         if length.is_some() {
             note.chain.push("tcp.segments");
         }
+        note.show_dns = flagged && seg.compat == Compat::V46;
         note.dns = Some(scratch.0);
         ann.reasm = Some(Box::new(note));
     }
@@ -1346,10 +1397,13 @@ impl Conv {
             self.verify_window_scaling(flags & ACK != 0, dir);
         }
         out.show_analysis = true;
-        out.drop_payload = prefs.analyze
-            && ta.is_some_and(|t| {
-                t.flags & (flag::RETRANSMISSION | flag::OUT_OF_ORDER | flag::KEEP_ALIVE) != 0
-            });
+        // A spurious retransmission loses its application fields on 4.6, and on 4.0 to 4.4 only
+        // with reassembly on (the same frame keeps `http.*` with `tcp.desegment_tcp_streams:FALSE`).
+        let mut dropped = flag::RETRANSMISSION | flag::OUT_OF_ORDER | flag::KEEP_ALIVE;
+        if prefs.desegment || matches!(s.compat, Compat::V46 | Compat::V46Early) {
+            dropped |= flag::SPURIOUS_RETRANSMISSION;
+        }
+        out.drop_payload = prefs.analyze && ta.is_some_and(|t| t.flags & dropped != 0);
         out.drop_chain = out.drop_payload
             || prefs.analyze
                 && ta.is_some_and(|t| {
@@ -1369,7 +1423,8 @@ impl Conv {
                 bytes_in_flight: t.bytes_in_flight,
                 push_bytes_sent: t.push_bytes_sent,
                 partial: t.partial,
-                karn: t.ambiguous,
+                // 4.4.19 has no `tcp.analysis.ambiguous_ack` field (#584).
+                karn: t.ambiguous && s.compat != Compat::V44,
             };
         }
         out

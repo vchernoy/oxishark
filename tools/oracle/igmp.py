@@ -23,7 +23,33 @@ def membership():
         for cut in range(length + 1):
             data.extend(record(False, 2, query, cut))
     data.extend(record(False, 2, bytes([0x22]) + bytes(7), 8))
+    for report in v3_reports():
+        for cut in range(len(report) + 1):
+            data.extend(record(False, 2, report, cut))
     return data
+
+
+def v3_reports():
+    """Version 3 reports (RFC 3376): one or several group records, sources, auxiliary data."""
+
+    def group(kind, address, sources=(), aux=b""):
+        body = struct.pack(">BBH", kind, len(aux) // 4, len(sources))
+        body += bytes(map(int, address.split(".")))
+        for source in sources:
+            body += bytes(map(int, source.split(".")))
+        return body + aux
+
+    def report(*records, count=None):
+        count = len(records) if count is None else count
+        return bytes([0x22, 0, 0, 0, 0, 0]) + struct.pack(">H", count) + b"".join(records)
+
+    return [
+        report(group(3, "239.255.255.250")),
+        report(group(1, "224.1.1.1"), group(2, "224.1.1.2", ["10.0.0.1", "10.0.0.2"])),
+        report(group(4, "224.1.1.3", ["10.0.0.3"], bytes(8)), group(5, "0.0.0.0")),
+        report(group(1, "224.1.1.4"), count=3),
+        report(count=0),
+    ]
 
 
 def check():
@@ -41,6 +67,8 @@ def check():
         "igmp.version == 2",
         "igmp.maddr == 233.1.2.3",
         "igmp.maddr == 0.0.0.0",
+        "igmp.maddr == 224.1.1.2",
+        "igmp.maddr == 239.255.255.250",
     )
     for expr in filters:
         args = ["-nr", "-", "-Tfields", *["-e" + name for name in fields]]

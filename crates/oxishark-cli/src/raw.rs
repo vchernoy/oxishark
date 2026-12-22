@@ -462,8 +462,13 @@ fn lldp_layout(bytes: &[u8], missing: usize, start: usize, older: bool) -> Optio
             return Some((bytes.len(), true));
         }
     }
-    // Only an unpadded frame or the minimum Ethernet frame without FCS.
-    if wire != pos + 2 && (wire.checked_add(start)? != 60 || !matches!(start, 14 | 18)) {
+    // Only an unpadded frame, the minimum Ethernet frame without FCS, or a
+    // single-tag frame with four extra trailer bytes (64 wire bytes, #530).
+    let total = wire.checked_add(start)?;
+    if wire != pos + 2
+        && !(total == 60 && matches!(start, 14 | 18))
+        && !(total == 64 && start == 18)
+    {
         return None;
     }
     let tail = bytes.get(pos..)?;
@@ -475,7 +480,7 @@ fn lldp_layout(bytes: &[u8], missing: usize, start: usize, older: bool) -> Optio
     let short = tail.len() == 1
         || (missing > 0
             && if older {
-                shutdown && tail.len() >= 2
+                shutdown && tail.len() >= 2 && bytes.len() + start < 60
             } else {
                 wire == 46 && tail.len() > 2
             });

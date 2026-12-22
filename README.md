@@ -98,7 +98,7 @@ The macOS binaries are not notarized yet, so a copy downloaded with a browser ha
 once in System Settings → Privacy & Security (the installer and Homebrew are not affected).
 See [releasing](docs/releasing.md) for how releases are built and checked.
 
-With Rust 1.85 or newer and Cargo installed, install the released CLI (0.0.1) from crates.io:
+With Rust 1.85 or newer and Cargo installed, install the released CLI from crates.io:
 
 ```bash
 cargo install oxishark
@@ -388,9 +388,12 @@ at AH. OxiShark does not verify authentication or decode its payload.
 For DHCPv4 and BOOTP over UDP ports 67 and 68, use `-Y dhcp -T fields
 -e dhcp.type -e dhcp.id -e dhcp.ip.your`. The type is the BOOTP opcode
 (request or reply). Other fixed fields include `dhcp.hw.type`,
-`dhcp.hw.len`, `dhcp.hops`, `dhcp.ip.client`, `dhcp.ip.server` and
-`dhcp.ip.relay`. DHCP options and the `-e dhcp` message label
-are outside this subset.
+`dhcp.hw.len`, `dhcp.hops`, `dhcp.hw.mac_addr`, `dhcp.ip.client`,
+`dhcp.ip.server` and `dhcp.ip.relay`, `dhcp.secs`, `dhcp.flags`, `dhcp.server` and `dhcp.file`. Options 1
+through 76 and 81 (client FQDN) with a plain address, number, flag or text body, 93 and 252 give their
+`dhcp.option.*` fields together with `dhcp.option.type`, `.length` and `.end`. Sub-option
+layouts (43, 77, 82 and others), byte-valued fields such as `dhcp.option.value`, and the
+`-e dhcp` message label are outside this subset.
 
 For DHCPv6 on UDP ports 546 and 547, use `-Y dhcpv6 -T fields
 -e dhcpv6.msgtype -e dhcpv6.xid`. The transaction ID is a 24-bit
@@ -688,7 +691,7 @@ With `oxishark` on your PATH, add the matching line to your shell startup file.
 
 | Shell | Startup file | Line |
 | --- | --- | --- |
-| Bash 4+ | `~/.bashrc` | `source <(oxishark --completions bash)` |
+| Bash (3.2+, including macOS `/bin/bash`) | `~/.bashrc` (macOS: `~/.bash_profile`) | `eval "$(oxishark --completions bash)"` |
 | Zsh | `~/.zshrc`, after `autoload -Uz compinit && compinit` | `source <(oxishark --completions zsh)` |
 | Fish | `~/.config/fish/config.fish` | `oxishark --completions fish | source` |
 
@@ -1022,7 +1025,7 @@ crates/oxishark-core   library: pcap/pcapng reading, dissectors, TSV output
 crates/oxishark-filter display filter language (`-Y`): parser, field registry, reference and optimized evaluators; no dependencies
 crates/oxishark-input  capture input shared by the tools: files, standard input, FIFOs, compressed captures, stop on signal
 crates/oxishark-cli    the `oxishark` binary
-crates/oxishark-logs   the `oxilog` binary: Zeek-style conn.log from a capture (docs/oxilog.md)
+crates/oxiwatch   the `oxiwatch` binary: Zeek-style conn.log from a capture (docs/oxiwatch.md)
 crates/oxishark-wasm   browser wrapper (wasm-bindgen): file bytes -> table JSON
 web/                   static page: parse pcap in the browser, filter it with display filters (same engine as `-Y`) in a virtual-scrolling table, the file never leaves the machine (docs/wasm.md); `web/examples/` - six examples for the buttons on the page (`tools/corpus/gen_examples.py`)
 tools/oracle           comparison with tshark (Python): fields.py, tshark_table.py, compare.py, run_all.py, flags.py (CLI flags), filters.py (`-Y`), stats.py (`-z`), and the other checks listed in `make oracle`

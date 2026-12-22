@@ -1,0 +1,1 @@
+{"ts":1700000000.0,"uid":"CDHXj016PFxPmdqLyb","id.orig_h":"10.0.0.1","id.orig_p":40000,"id.resp_h":"10.0.0.2","id.resp_p":80,"proto":"tcp","duration":0.015000104904174805,"orig_bytes":200,"resp_bytes":0,"conn_state":"S1","local_orig":true,"local_resp":true,"missed_bytes":0,"history":"ShADaT","orig_pkts":5,"orig_ip_bytes":500,"resp_pkts":5,"resp_ip_bytes":200,"ip_proto":6}

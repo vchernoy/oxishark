@@ -237,6 +237,10 @@ analysis created a result for the segment; `initial_rtt` only then.
 
 **Subdissectors.** With the analysis on, a segment flagged retransmission (any kind, including fast and spurious),
 out-of-order or keep-alive is not handed to HTTP or DNS (preference `tcp.no_subdissector_on_error`, on by default): their fields are absent.
+A *spurious* retransmission (a segment entirely below the peer's last ACK) is different between releases
+(`corpus/tcp_cases`, `tools/corpus/gen_tcp_cases.py`, issue #349): with reassembly on (`tcp.desegment_tcp_streams:TRUE`) its
+`http.*` fields are absent on 4.2.2, 4.4.19 and 4.6.10; with reassembly off they are present on 4.2.2 and 4.4.19 and absent on
+4.6.10. Seen on `bigFlows.pcap`: 208 of the 432 differing cells were such retransmissions of complete one-segment responses.
 
 **The analysis** checks, in this order of precedence: zero-window probe (1 byte at the next
 expected number into a zero window); zero window; lost segment (sequence number above the next expected one, not RST;
@@ -271,7 +275,8 @@ zero-window probe's byte was taken); retransmission family; the unacknowledged-s
   the second (4.6.10: frame 10 carries both `retransmission` and `fast_retransmission`).
 - **[4.6]** a partial ACK (inside a segment) creates the analysis result: `acks_frame`, `ack_rtt` and the new
   `tcp.analysis.partial_ack`; an ACK for a retransmitted segment adds `tcp.analysis.ambiguous_ack`. 4.2 has neither field
-  (the oracle asks tshark only for fields its release knows).
+  (the oracle asks tshark only for fields its release knows). 4.4.19 has `partial_ack` but no `tcp.analysis.ambiguous_ack`
+  field at all (`tshark -G fields`; no capture of `corpus/` shows it, #584): it never prints it.
 - **[4.6]** a window update on a segment that carries a SACK option is turned into a duplicate ACK by the SACK option
   dissector (the count goes up, `window_update` disappears). 4.2 keeps the window update.
 - **[4.6]** the bytes-in-flight figure starts disabled and is enabled by the first ACK from the other side; **[4.2]**
@@ -324,7 +329,11 @@ observed, not necessarily its intent.
   FIN: the frame with the FIN completes it (a FIN that arrives when the headers were completed by a later segment and
   nothing followed does not).
 - A response to `HEAD` has no body whatever its `Content-Length`; the request a response belongs to is the newest
-  one seen in the conversation (not the oldest), ignoring `NOTIFY`, `SUBSCRIBE` and `UNSUBSCRIBE`. A
+  one seen in the conversation (not the oldest), ignoring `NOTIFY`, `SUBSCRIBE` and `UNSUBSCRIBE`. The HEAD state lasts for **two** responses
+  (`corpus/tcp_cases`, #86, #87; identical on 4.2.2, 4.4.19 and 4.6.10): after one `HEAD` request a response whose headers promise a
+  body is complete at its headers twice; the third response is read with its body. A newer request (HEAD or not) restarts the
+  count (a GET ends the state, a second HEAD sets two again, not four); ACKs in between do not count. Seen on
+  `reasm_edge`-style pipelines: a response after two answered requests was read as another HEAD answer. A
   `Content-Length` on a 1xx, 204 or 304 response is honoured by the stage 0 scanner too, but never waited for.
 - Port 80 and the heuristic: on port 80 any unterminated first line is waited for. Elsewhere tshark's heuristic must
   recognise the first segment; once it did the conversation is bound to HTTP and every later segment of it goes to
@@ -332,6 +341,12 @@ observed, not necessarily its intent.
 - A segment that is flagged by the analysis as retransmission, out of order or keep-alive shows no `http.*`, but a
   flagged segment that completes a message keeps its `tcp.reassembled.*` fields. A retransmission of the first segment
   does not join the message; one in the middle is listed in `tcp.segment` and counted.
+- **A response without a length and the FIN on the segment that holds its headers** (#349; 4.2.2 and 4.6.10): the message
+  is whole at that frame. A segment with the headers (and any body) and the FIN is a message of one segment, so it shows
+  `http.*` and no `tcp.reassembled.*`; when the headers are cut over two segments and the second carries the rest and the
+  FIN, the second shows `http.*` with `tcp.reassembled.length` and `tcp.segment` of both. (A FIN in a separate empty segment
+  after the headers is the rule above.) 66 cells of the 432 on `bigFlows.pcap` were such responses (`302` with
+  `Connection: close`).
 - Segments with holes are kept as ranges; a message completes when the ranges cover it.
 - **FIN in a segment of a response with no length** (issues #557, #556; observed with tshark 4.2.2 on synthetic captures,
   `tools/corpus/gen_http_header.py`, and on a public capture; header lines ending in a bare LF behave like CRLF ones in all of
@@ -2075,6 +2090,17 @@ address remains absent through byte 11. A type 0x22 report with no
 group records has no multicast address. The named dissector list in
 4.2 and later also contains igmp_v0, igmp_v1 and igmp_v2.
 
+### IGMPv3 group records (#555)
+
+On 4.2.2 a type 0x22 report with a record count at bytes 6 and 7 gives one
+`igmp.maddr` per group record, in order, so a report with two records prints
+`224.1.1.1|224.1.1.2` with `-E occurrence=a -E aggregator='|'`. Each record
+has an 8-byte header (type, auxiliary length in words, source count, group
+address) followed by the sources and the auxiliary data. A record counts
+once its four address bytes are captured, and a count larger than the
+records present stops at the last captured one. `tools/oracle/igmp.py`
+covers every capture cut of five synthetic reports.
+
 ## UDP DNS hierarchy (#275)
 
 With 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, run
@@ -2746,6 +2772,62 @@ snapshots of 240 through 243 bytes still match `-Y dhcp` but have
 empty fixed fields. A datagram ending at the same offset exposes
 the fixed fields. The tests cover both UDP port directions.
 
+### DHCPv4 client identifier and hardware address (#554)
+
+On 4.2.2 an option 61 (client identifier) with a seven-byte body repeats
+`dhcp.hw.type` once for its first byte when that byte is 1 through 47, so
+`-E occurrence=a -E aggregator='|'` prints `0x01|0x01`. Bytes 0 and 48
+through 255 add nothing (byte 255 starts a DUID layout instead). Types 1 and
+6 also add `dhcp.hw.mac_addr` for the six bytes that follow. Other body
+lengths add neither field. Each option counts only when its whole body
+is captured, in either order of repeated options, and the end option stops
+the walk; a message that ends inside an option keeps the fields found so far.
+
+On 4.6.10 a message with option 61 twice gives neither occurrence (4.0.17 through 4.4.19 count both).
+
+The fixed header gives `dhcp.hw.mac_addr` only for a six-byte hardware address
+with hardware type 1 or 6. Other lengths expose the bytes through
+`dhcp.hw.addr` and `dhcp.hw.addr_padding`, which oxishark does not support
+yet. `tools/oracle/dhcp.py` covers all 256 hardware type bytes, body lengths 0
+through 13 and snapshot cuts through the address.
+
+### DHCPv4 options and fixed fields (#554)
+
+`tools/oracle/dhcp.py` compares 94 fields (`dhcp.secs`, `dhcp.flags`,
+`dhcp.server`, `dhcp.file`, `dhcp.cookie`, `dhcp.option.type`, `.length`,
+`.end`, nine `dhcp.fqdn.*` fields and 77 option fields) on 4.0.17, 4.2.2, 4.4.19 and 4.6.10.
+Observed on all of them unless noted:
+
+- Every option with a length byte gives `dhcp.option.type` and `.length`
+  even when its body is cut. A run of padding bytes gives one type 0, and the
+  end option gives type 0 and `dhcp.option.end` 255 (not 255 as type).
+  Nothing follows the end option as a field except padding.
+- Addresses in list options (router, name servers and others) give one value
+  per whole four bytes, so length 9 gives two values. Single address options
+  (subnet mask, swap server, broadcast address, router solicitation, requested
+  address, server identifier) need length 4 exactly; the same holds for 16-bit
+  and 32-bit numbers (length 2 and 4) and for single-byte numbers and booleans
+  (length 1). Option 52 takes the first byte of any non-empty body; 55 gives
+  one value per byte; 25 and 93 one per two bytes.
+- Text options stop at the first NUL. Control characters `\a` through `\r` show
+  as backslash escapes, bytes of 0x80 and above as U+FFFD. Text with a NUL
+  only gives an empty value for an empty body. `dhcp.server` and `dhcp.file`
+  behave the same way and give an empty value when all bytes are zero.
+- Booleans print `True` and `False` (1 and 0 on 4.0).
+- `dhcp.cookie` appears only for 99.130.83.99, and options are read only then.
+- 4.6.10 joins the bodies of an option repeated in one message and decodes the
+  result once (two hostname options `A` and `B` give `AB`, two option 61 give
+  nothing because 14 bytes is not a client identifier). The type and
+  length entries stay per occurrence. 4.0.17 through 4.4.19 decode each
+  occurrence.
+- Option 81 needs three bytes: flags (`dhcp.fqdn.flags`, the high four bits as
+  `dhcp.fqdn.mbz`, then the N, E, O and S bits), two response codes and a name. The
+  name is plain text unless the E bit is set; then it is DNS labels joined with dots,
+  and `<Root>` for a lone zero label. A label running past the option stops the
+  option walk (no later option gives fields, not even type and length).
+- Options 43, 63, 77, 82 (and others with sub-options) add sub-option fields and, if
+  malformed, stop the option walk; they are not modelled (#631 for option overload).
+
 ### Mandatory LLDP fields (#523)
 
 In `tools/oracle/lldp.py`, the Ethernet payload
@@ -2778,8 +2860,17 @@ and triggers one. At 60 wire bytes, 4.0 and 4.2 include padding in
 the span and show a short marker for cut padding with zero TTL.
 With 4.4 and 4.6 the span ends at the end TLV. Partially captured
 padding gives a short marker on untagged frames with 46 bytes of
-reported payload, absent with a VLAN tag and 42 bytes. See #530
-for extra trailer bytes.
+reported payload, absent with a VLAN tag and 42 bytes.
+
+A single-tag frame with 64 wire bytes (four trailer bytes after the
+minimum frame, #530) and zero padding after the end TLV, captured
+at 58 through 64 bytes: on 4.0.17, 4.2.2 and 4.2.6 `lldp_raw` holds all
+captured payload bytes (40 through 46) and the short marker stops at 60
+captured bytes. On 4.4.19 and 4.6.10 `lldp_raw` is 16 bytes and the
+marker stays until the last frame. Other wire lengths above 60 behave
+irregularly (for example, untagged 64-byte frames and single-tag frames of
+65 through 71 bytes end the marker at different captured lengths) and are not
+modelled; oxishark reports an unsupported layout for them.
 
 ### Raw MPLS spans (#77)
 
@@ -2972,3 +3063,16 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   (class 2) and identification (class 3).
 - Not done: `icmp.resp_to`/`resptime`/`data_time*`, Mobile IP advertisements (`icmp.mip.*`), extended echo (types 42 and 43),
   unknown address families in interface objects, messages cut on the wire inside an interface object, and the ICMPv6 options.
+
+## DNS over TCP: flagged segments (#245)
+
+Observed with `corpus/synthetic/dns_tcp_retrans.pcap` (`tools/corpus/gen_dns_tcp.py`), tshark 4.2.6, 4.4.19 and 4.6.10, default TCP
+preferences (reassembly and sequence analysis on).
+
+- A segment flagged as retransmission shows no `dns.*` fields. A retransmission that starts at the first byte of an unfinished
+  message and runs at least one byte past the end of it completes the message: every version shows `tcp.reassembled.length` and
+  `tcp.segment.*`. A retransmission that ends exactly at the end of the message shows no reassembly at all.
+- **[4.6.10]** such a completing retransmission also shows the `dns.*` fields of the message (the bytes held first win where they
+  overlap). **[4.2, 4.4]** do not. 4.6.0 to 4.6.9 are assumed to behave like 4.4 (not verified).
+- **[4.6.10]** a flagged segment cut short by the snapshot length (captured payload shorter than `tcp.len`) is dissected on its own
+  captured bytes: `dns.id` and `dns.flags` appear when at least six payload bytes were captured. **[4.2, 4.4]** show nothing.

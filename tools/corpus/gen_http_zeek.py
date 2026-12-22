@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""HTTP/1.x conversations over full TCP connections, for comparing oxilog's http.log with Zeek's.
+"""HTTP/1.x conversations over full TCP connections, for comparing oxiwatch's http.log with Zeek's.
 
 Stdlib only (no scapy). Each scenario is one TCP connection with a handshake, data segments split
 where the scenario says, ACKs and a FIN close, on its own client port, so the rows of http.log can
-be told apart. The capture is written to `crates/oxishark-logs/tests/data/http_cases.pcap` unless
+be told apart. The capture is written to `crates/oxiwatch/tests/data/http_cases.pcap` unless
 another path is given.
 
 With `--random SEED`, writes instead seeded random conversations (methods, headers, bodies by
@@ -24,7 +24,7 @@ import struct
 import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DEFAULT_OUT = os.path.join(ROOT, "crates", "oxishark-logs", "tests", "data", "http_cases.pcap")
+DEFAULT_OUT = os.path.join(ROOT, "crates", "oxiwatch", "tests", "data", "http_cases.pcap")
 
 CLIENT = bytes([10, 1, 0, 2])
 SERVER = bytes([10, 1, 0, 1])

@@ -2,6 +2,7 @@
 
 Reproduce the README speed claim: [Reproduce](#reproduce-same-output-tcp-sessions-on-in-both) (`make bench-repro`).
 Results of every run over time: [speed history](speed-history.md).
+oxiwatch against Zeek (time and memory): [oxiwatch.md](oxiwatch.md#speed-and-memory-against-zeek).
 Older benchmarks: `make bench` (speed, generated files), `make bench-mem` (peak memory), `make bench-mawi` (real MAWI
 traffic, speed and memory). Not run in CI (noisy, slow); there is a manual `Benchmark (manual)` workflow for MAWI
 with a cache of the downloaded file. The deterministic regression check (`make perf-check`, nightly `Performance
