@@ -1690,6 +1690,14 @@ when available and applies the same selections to the local Capture
 message. The diagnostic for a missing argument follows the log-level
 version split.
 
+With `--log-file run.log` and the same capture, the reference creates
+an empty file at the default threshold on the five test installations.
+With `--log-file=run.log --log-level=debug`, startup messages appear in
+both the file and stderr. The packet rows stay unchanged. A missing
+parent directory gives status 1. An empty path is a missing argument
+through 4.4 and a file open error on 4.6. OxiShark supports a single new
+log file and logs its own Capture message.
+
 ### Hex timestamps (#59)
 
 With TShark 4.6.10, `--hexdump time` adds a line before each displayed

@@ -603,6 +603,12 @@ or semicolons without spaces. The last list wins. Errors and capture
 diagnostics remain visible at every threshold. Fatal thresholds and logging
 switches on reports are unsupported.
 
+For one offline capture, `--log-file run.log` or `--log-file=run.log`
+creates a new file after opening the capture. It mirrors the selected
+Capture log message and stays empty when logging is suppressed.
+Packet output stays on stdout. Errors remain on stderr. Use a single
+new path distinct from the capture output. Existing files are refused.
+
 For offline input, `--temp-dir DIR` or `--temp-dir=DIR` checks that the
 directory exists. On Unix it must allow reading, writing and traversal.
 The option may appear once. Offline processing streams the capture

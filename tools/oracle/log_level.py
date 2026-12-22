@@ -1,6 +1,8 @@
 """Check offline --log-level syntax, diagnostics and stdout isolation."""
 
 import subprocess
+import tempfile
+from pathlib import Path
 
 import tshark_table
 from raw_json import CLI, ROOT
@@ -61,6 +63,53 @@ def domains(data, env, base):
         raise SystemExit("Capture errors must remain visible")
 
 
+def log_files(data, env, base):
+    with tempfile.TemporaryDirectory() as folder:
+        directory = Path(folder)
+        for i, (options, enabled) in enumerate(
+            [
+                ([], False),
+                (["--log-level=debug"], True),
+                (["--log-level=info", "--log-domains=Capture"], True),
+                (["--log-level=debug", "--log-domains=!Capture"], False),
+            ]
+        ):
+            outputs = []
+            for exe, tag in (("tshark", "reference"), (CLI, "ours")):
+                path = directory / f"{tag}-{i}"
+                opt = ["--log-file", str(path)] if i % 2 == 0 else [f"--log-file={path}"]
+                run = subprocess.run(
+                    [exe, *opt, *options, *base],
+                    input=data,
+                    env=env,
+                    capture_output=True,
+                    check=True,
+                )
+                outputs.append(run.stdout)
+                log = path.read_bytes()
+                if tag == "ours" and (log != run.stderr or (b"[Capture INFO]" in log) != enabled):
+                    raise SystemExit("log file must mirror selected diagnostics")
+                if tag == "reference" and i == 1 and log and not run.stderr:
+                    raise SystemExit("unexpected suppression of reference stderr")
+            if outputs[0] != outputs[1]:
+                raise SystemExit("log option changed packet output")
+        old = directory / "existing"
+        old.write_bytes(b"keep")
+        new = directory / "unused"
+        for extra in (["--log-file", str(old)], ["--log-file", str(new), "--log-file", str(old)]):
+            result = subprocess.run(
+                [CLI, *extra, *base], input=data, env=env, capture_output=True, check=False
+            )
+            if (
+                not result.returncode
+                or result.stdout
+                or old.read_bytes() != b"keep"
+                or new.exists()
+            ):
+                raise SystemExit("log path collision")
+        return str(directory / "missing" / "file")
+
+
 def check():
     env = tshark_table.our_env()
     data = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
@@ -85,7 +134,14 @@ def check():
         if ref.stdout != got.stdout or (b"[Capture INFO]" in got.stderr) != verbose:
             raise SystemExit(f"Log threshold or stdout differs for {args}")
     domains(data, env, base)
-    errors = [["--log-level"], ["--log-domains"]]
+    missing = log_files(data, env, base)
+    errors = [
+        ["--log-level"],
+        ["--log-domains"],
+        ["--log-file"],
+        ["--log-file", ""],
+        ["--log-file", missing],
+    ]
     errors.extend(
         [f"--log-level={value}"] for value in ("", "fatal", "trace", "1", "warn", "info ")
     )
