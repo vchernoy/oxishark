@@ -335,12 +335,48 @@ observed, not necessarily its intent.
   count (a GET ends the state, a second HEAD sets two again, not four); ACKs in between do not count. Seen on
   `reasm_edge`-style pipelines: a response after two answered requests was read as another HEAD answer. A
   `Content-Length` on a 1xx, 204 or 304 response is honoured by the stage 0 scanner too, but never waited for.
+  A response to HEAD with a `Content-Length` takes the bytes it promises when they are in the segment (nothing is waited for),
+  so a second response in the same segment starts after them; with no length at all the rest of the segment belongs to it
+  and a cut second response is never completed (`corpus/tcp_cases`, `head_reply_*`; found on `reasm_edge` frame 1052 of
+  the #86 pipeline reproduction; 4.2.2, 4.4.19, 4.6.10). Not so for 1xx, 204 and 304, which keep ending at their headers.
 - Port 80 and the heuristic: on port 80 any unterminated first line is waited for. Elsewhere tshark's heuristic must
   recognise the first segment; once it did the conversation is bound to HTTP and every later segment of it goes to
   the HTTP dissector, a partial first line included. Port 443 goes to TLS and behaves differently; it is not covered.
 - A segment that is flagged by the analysis as retransmission, out of order or keep-alive shows no `http.*`, but a
   flagged segment that completes a message keeps its `tcp.reassembled.*` fields. A retransmission of the first segment
-  does not join the message; one in the middle is listed in `tcp.segment` and counted.
+  does not join the message unless it brings more bytes than are held (see below); one in the middle is listed in
+  `tcp.segment` and counted.
+- **Flagged segments and a message that waits for its headers** (issues #87, #93, #349; probes made with
+  `tools/corpus/gen_tcp_cases.py`, `retransmit_*` and `late_piece_completes`; 4.2.2, 4.4.19 and 4.6.10 alike unless noted).
+  A request is cut in pieces P0, P1, ... and the last one holds the blank line.
+  - A segment the analysis flags as retransmission, out of order or keep-alive (not a *spurious* retransmission) that joins such a
+    message with new bytes **completes** it, whatever the bytes hold: nobody dissects the segment, so nobody asks for one more.
+    The segment shows `tcp.reassembled.length` and `tcp.segment` but no `http.*` (**[4.2, 4.4]**; on **[4.6]** the message is
+    put together as well but no reassembly field is shown on the flagged frame). The bytes after the flagged segment are
+    not read as a message and no body is waited for. A flagged segment learns no length: a header block it completes
+    waits no `Content-Length` body.
+  - A spurious retransmission that joins is dissected like any segment: it completes the message only when the headers end in it.
+  - **The segment after a retransmission of a held segment is counted and listed twice** (`tcp.segment.count` grows by one,
+    the frame appears twice in `tcp.segment`) **and does not complete the message**, even when it holds the blank line; the
+    segment after it does. Exception: a segment of one byte is not doubled and completes. Seen when the retransmitted piece is
+    any but the first (a retransmission of the first piece is not listed at all). Where the retransmitted piece is the one
+    before the last, the message never completes (the last piece is the doubled one). 4.0.17 neither lists the retransmission nor
+    doubles anything.
+  - **A segment after a hole starts a message of its own and the one in the making stays waiting** (the analysis marks it
+    "previous segment not captured"): a later segment inside the first message (a spurious retransmission, the late piece)
+    joins it, one past it joins the second.
+  - **A repeat of the first segment (same sequence number) that brings more bytes than the pending message holds joins it**
+    (flagged or not): 6 bytes pending, then the same sequence number with 47 bytes: `tcp.segment.count` 2, and `tcp.segment`
+    lists the first frame (the repeat too when its bytes agree with the held ones; not when they differ). A flagged one completes the
+    message with `tcp.reassembled.length` the longer length. Once complete, a further repeat is nothing. A repeat that is not longer
+    than what is held does not join (`corpus/generated/edge_seed2.pcap`, frames 1687 and 1707).
+- **After a header line with no colon the reassembling dissector still waits for the blank line** (observed with synthetic
+  captures, 4.2.2 and 4.6.10; without reassembly the line ends the headers at once, as above). `GET / HTTP/1.1\r\nHost: a\r\nbogus\r\n`
+  in one segment is not complete; the segment that brings `\r\n` (or any line and then the blank line) completes it, and a request
+  line after the bad line is just one more bad line. The header fields stop at the bad line (`http.host` after it is not
+  shown) but a `Content-Length` after it is honoured for the length of the message: `POST` with `bogus`, `Host`, `Content-Length: 4`,
+  the blank line and two body bytes waits for two more. A folded line (starting with a space or tab, no colon) behaves the same.
+  What follows the end of the headers within the same segment is still not read as a message (the body starts at the bad line).
 - **A response without a length and the FIN on the segment that holds its headers** (#349; 4.2.2 and 4.6.10): the message
   is whole at that frame. A segment with the headers (and any body) and the FIN is a message of one segment, so it shows
   `http.*` and no `tcp.reassembled.*`; when the headers are cut over two segments and the second carries the rest and the
