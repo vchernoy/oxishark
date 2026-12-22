@@ -2970,3 +2970,16 @@ the second retained packet has no previous displayed packet, so
 its displayed delta is empty in 4.6.10 and zero on the other releases.
 With `-R 'ipv6 || frame.time_delta > 3'`, relative times are 2, 4,
 5 and 8. Rejected candidates do not move the delta reference.
+
+## DNS over TCP: flagged segments (#245)
+
+Observed with `corpus/synthetic/dns_tcp_retrans.pcap` (`tools/corpus/gen_dns_tcp.py`), tshark 4.2.6, 4.4.19 and 4.6.10, default TCP
+preferences (reassembly and sequence analysis on).
+
+- A segment flagged as retransmission shows no `dns.*` fields. A retransmission that starts at the first byte of an unfinished
+  message and runs at least one byte past the end of it completes the message: every version shows `tcp.reassembled.length` and
+  `tcp.segment.*`. A retransmission that ends exactly at the end of the message shows no reassembly at all.
+- **[4.6.10]** such a completing retransmission also shows the `dns.*` fields of the message (the bytes held first win where they
+  overlap). **[4.2, 4.4]** do not. 4.6.0 to 4.6.9 are assumed to behave like 4.4 (not verified).
+- **[4.6.10]** a flagged segment cut short by the snapshot length (captured payload shorter than `tcp.len`) is dissected on its own
+  captured bytes: `dns.id` and `dns.flags` appear when at least six payload bytes were captured. **[4.2, 4.4]** show nothing.

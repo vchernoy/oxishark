@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Records real TLS handshakes on the loopback interface, one pcap per scenario.
 
-Used for oxilog's ssl.log tests (crates/oxishark-logs/tests/data/tls/). Needs root (or
+Used for oxiwatch's ssl.log tests (crates/oxiwatch/tests/data/tls/). Needs root (or
 CAP_NET_RAW) and the `openssl` command; the capture itself is stdlib only: an AF_PACKET socket on
 `lo` written as a classic pcap (Ethernet link type, as Linux shows loopback). Only 127.0.0.1 and
 the names example.com / other.example are used. Keys and certificates are made fresh on every run,
@@ -26,7 +26,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 OUT = (
     sys.argv[1]
     if len(sys.argv) > 1
-    else os.path.join(ROOT, "crates", "oxishark-logs", "tests", "data", "tls")
+    else os.path.join(ROOT, "crates", "oxiwatch", "tests", "data", "tls")
 )
 ONLY = set(sys.argv[2:])
 LO = "127.0.0.1"

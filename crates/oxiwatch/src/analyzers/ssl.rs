@@ -1,7 +1,7 @@
 //! `ssl.log`: the TLS handshake of each connection, read without decryption.
 //!
 //! Columns and `ssl_history` letters follow Zeek's `ssl.log` documentation; where it is silent the
-//! behaviour was matched against Zeek 9.0.2's output (see `docs/oxilog.md`, section `ssl.log`).
+//! behaviour was matched against Zeek 9.0.2's output (see `docs/oxiwatch.md`, section `ssl.log`).
 //! Each direction of a TCP connection is put back in sequence order, cut into TLS records, and the
 //! handshake messages are read until both sides encrypt: then the session counts as established
 //! and, like Zeek, nothing later is looked at.

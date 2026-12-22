@@ -9,7 +9,7 @@ three-way handshake, a TLS 1.2 ClientHello and the server's answer:
   version  a ServerHello whose supported_versions extension names version N
   alert    an alert record (fatal, description N) instead of a ServerHello
 
-Run Zeek on the result and turn its ssl.log into oxilog's name tables with
+Run Zeek on the result and turn its ssl.log into oxiwatch's name tables with
 tools/zeek/ssl_names.py. Stdlib only.
 
     python3 tools/corpus/gen_tls_sweep.py MODE OUT.pcap [FIRST LAST]
