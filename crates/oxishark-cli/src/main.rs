@@ -31,7 +31,7 @@ use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: oxishark -r <file|-> [-X read_format:<reader>] [--temp-dir <dir>] [--log-level <level>] [--log-domains <list>] [--log-file <new-file>] [--disable-protocol vxlan|ntp|ssdp|mdns|llmnr|dhcp] [--enable-protocol vxlan|ntp|ssdp|mdns|llmnr|dhcp] -T fields|json|ek|pdml -e <field>... [-E header=y|n] [-E separator=<c>]\n\
-       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|llmnr|dhcp|ntp|ssdp|vxlan|data]... [-n | -N n -H <hosts> | -N t] [-q|-Q] [-l] [--flush-lines N] [--flush-interval T] [-2 [-R <read filter>] | -M <packets>] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
+       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|llmnr|dhcp|ntp|ssdp|vxlan|data]... [-n | -N n -H <hosts> | -N t] [-q|-Q] [-l] [--flush-lines N] [--flush-interval T] [--stats-interval T] [--stats-file <file>] [-2 [-R <read filter>] | -M <packets>] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        [--disable-heuristic dns_udp] [--enable-heuristic dns_udp]\n\
        oxishark -G help|fields|protocols|ftypes|defaultprefs|currentprefs\n\
        oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|modpcap|rh6_1pcap|snoop] [-g] [--compress gzip|lz4|none] -w <new-file|-> [ -P -T fields -e <field> ]\n\
@@ -374,6 +374,24 @@ fn write_packet(out: &mut impl Write, row: &[u8], flush: bool) -> Sink {
     match out.write_all(row) {
         Ok(()) if flush => sink(out.flush()),
         result => sink(result),
+    }
+}
+
+/// Starts the statistics snapshots (SIGUSR1/SIGINFO, `--stats-interval`, `--stats-file`) and makes
+/// the reader count its frames into them.
+pub(crate) fn start_stats(
+    o: &Options,
+    reader: &mut Reader,
+) -> Result<oxishark_input::Stats, ExitCode> {
+    match oxishark_input::Stats::start(&o.snapshot_config()) {
+        Ok(stats) => {
+            reader.set_stats(stats.clone());
+            Ok(stats)
+        }
+        Err(e) => {
+            eprintln!("oxishark: cannot start statistics: {e}");
+            Err(ExitCode::from(2))
+        }
     }
 }
 
@@ -730,6 +748,10 @@ fn stream(
             return ExitCode::from(2);
         }
     };
+    let stats = match start_stats(o, &mut reader) {
+        Ok(stats) => stats,
+        Err(code) => return code,
+    };
     let mut tables = match stat_tables(o) {
         Ok(tables) => tables,
         Err(code) => return code,
@@ -967,6 +989,7 @@ fn stream(
                     }
                     history.displayed = Some(history.captured);
                     result = write_packet(&mut out, &row, o.line_buffered);
+                    stats.add_shown();
                 }
                 // Learn only after the current row, even for hidden responses.
                 if let Some(opts) = resolved.as_mut().filter(|opts| opts.capture_dns) {
@@ -984,6 +1007,7 @@ fn stream(
             }
         }
     }
+    stats.finish();
     if let Some(writer) = capture {
         if let Err(e) = writer.finish(names, &resolved.as_ref().unwrap_or(o).hosts) {
             return save::failure(&e);

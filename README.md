@@ -958,6 +958,23 @@ tcpdump -U -w - -i eth0 | oxishark -r - --flush-lines 10 --flush-interval 200ms 
   every 200 ms, and a regular file stays block-buffered. tshark without `-l` waits for the end of
   the input; the output content is the same.
 
+### Statistics snapshots of a long run
+
+```sh
+kill -USR1 $(pidof oxishark)                       # one line on stderr, the run continues
+oxishark -r - --stats-interval 10 ...              # a line on stderr every 10 s
+oxishark -r - --stats-interval 10 --stats-file stats.jsonl ...   # JSON lines in a file instead
+```
+
+- `SIGUSR1` (and `SIGINFO` on macOS and BSD, Ctrl+T) prints one line on stderr without stopping:
+  frames read, bytes, frames shown, elapsed time and the frame rate since the previous snapshot.
+  tshark is killed by SIGUSR1, so this is an extension. Windows has no such signals.
+- `--stats-interval T` (seconds such as `10` or `0.5`, or `500ms`) prints the same snapshot on a timer.
+- `--stats-file PATH` appends the snapshots as JSON lines (`time`, `reason` = `signal`, `interval`
+  or `final`, `elapsed`, `frames_read`, `bytes_read`, `frames_shown`, `rate`) instead of printing
+  them on stderr, and adds a `final` line when the run ends. Frames and `-z` tables stay on stdout.
+- `frames_shown` counts printed frames; it stays 0 for `-z follow` output.
+
 See [docs/live-input.md](docs/live-input.md) for the design and the comparison with other tools.
 
 ## Streaming JSON and Elasticsearch bulk output
