@@ -8,6 +8,8 @@
 use crate::capture::Frame;
 use crate::flow::{Addr, TcpSeg};
 
+mod icmp;
+
 /// Whether a packet sits inside an ICMP error, and in which IP version.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Quote {
@@ -813,6 +815,9 @@ impl Fields {
         if self.8.wants(name) {
             self.0.push((name, value.to_string()));
         }
+    }
+    pub(crate) fn wants(&self, name: &str) -> bool {
+        self.8.wants(name)
     }
     pub(crate) fn set_text(&mut self, name: &'static str, render: impl FnOnce() -> String) {
         if self.8.wants(name) {
@@ -2047,6 +2052,11 @@ fn ipv4_layer<'a>(
     let base_cut = !quoted && !f.check((d.len(), rem), 20);
     // `ip.len` of 0 is read as TCP segmentation offload: tshark shows the reported length of the
     // packet instead (as a 16-bit value), skips the "Bogus IP length" check and carries on.
+    if let Some(v) = byte(d, 1) {
+        f.set_text("ip.dsfield", || format!("0x{v:02x}"));
+        f.set("ip.dsfield.dscp", v >> 2);
+        f.set("ip.dsfield.ecn", v & 3);
+    }
     let raw_total = be16(d, 2);
     let tso = raw_total == Some(0);
     let total = if tso {
@@ -2081,6 +2091,8 @@ fn ipv4_layer<'a>(
     }
     if let Some(v) = be16(d, 10) {
         f.set_text("ip.checksum", || format!("0x{v:04x}"));
+        // Checksum verification is off by default: tshark reports "Unverified".
+        f.set("ip.checksum.status", 2);
     }
     if let Some(a) = slice(d, 12, 4) {
         f.set_text("ip.src", || ipv4_addr(a));
@@ -2142,7 +2154,16 @@ fn ipv4_layer<'a>(
             }
             ipv4_extension(proto, payload, reported?, more_fragments, f);
         }
-        1 => icmp(payload, reported, quoted, f, false),
+        0 | 43 | 44 | 60 if quoted => {
+            if proto == 44 {
+                ipv6_fraghdr_fields(payload, f);
+            } else {
+                ipv6_ext_head(proto, payload, f);
+                let size = (usize::from(byte(payload, 1).unwrap_or(0)) + 1) * 8;
+                ipv6_ext_fields(proto, payload, size, f);
+            }
+        }
+        1 => icmp(payload, reported, (quoted, more_fragments), f, false),
         2 if total > hl => {
             if !quoted {
                 f.proto("igmp");
@@ -2201,7 +2222,17 @@ fn ipv4_extension(proto: u8, d: &[u8], reported: usize, more: bool, f: &mut Fiel
     } else {
         (usize::from(byte(d, 1).unwrap_or(0)) + 1) * 8
     };
-    if f.layer(name, (d.len(), reported), enter, size) {
+    let entered = !f.thrown() && d.len() >= enter;
+    let complete = f.layer(name, (d.len(), reported), enter, size);
+    if entered {
+        if proto == 44 {
+            ipv6_fraghdr_fields(d, f);
+        } else {
+            ipv6_ext_head(proto, d, f);
+            ipv6_ext_fields(proto, d, size, f);
+        }
+    }
+    if complete {
         if matches!(proto, 0 | 60) {
             check_ipv6_options(d, reported, size, f);
         }
@@ -2219,6 +2250,99 @@ fn ipv4_extension(proto: u8, d: &[u8], reported: usize, more: bool, f: &mut Fiel
             .filter(|last| more && **last == "_ws.malformed")
     {
         *last = "_ws.unreassembled";
+    }
+}
+
+/// How `-T fields` prints a boolean: tshark 4.0 prints 1 and 0, later releases True and False.
+fn bool_text(v: bool, compat: Compat) -> &'static str {
+    match (compat == Compat::V40, v) {
+        (true, true) => "1",
+        (true, false) => "0",
+        (false, true) => "True",
+        (false, false) => "False",
+    }
+}
+
+fn ipv6_fraghdr_fields(h: &[u8], f: &mut Fields) {
+    if let (Some(n), Some(word), Some(id)) = (byte(h, 0), be16(h, 2), be32(h, 4)) {
+        f.set("ipv6.fraghdr.nxt", n);
+        f.set_text("ipv6.fraghdr.reserved_octet", || {
+            format!("0x{:02x}", byte(h, 1).unwrap_or(0))
+        });
+        f.set("ipv6.fraghdr.offset", word >> 3);
+        f.set("ipv6.fraghdr.reserved_bits", (word >> 1) & 3);
+        f.set("ipv6.fraghdr.more", bool_text(word & 1 != 0, f.compat()));
+        f.set_text("ipv6.fraghdr.ident", || format!("0x{id:08x}"));
+    }
+}
+
+fn ipv6_ext_head(nh: u8, h: &[u8], f: &mut Fields) {
+    let (nxt, len, oct) = match nh {
+        0 => (
+            "ipv6.hopopts.nxt",
+            "ipv6.hopopts.len",
+            "ipv6.hopopts.len_oct",
+        ),
+        43 => (
+            "ipv6.routing.nxt",
+            "ipv6.routing.len",
+            "ipv6.routing.len_oct",
+        ),
+        _ => (
+            "ipv6.dstopts.nxt",
+            "ipv6.dstopts.len",
+            "ipv6.dstopts.len_oct",
+        ),
+    };
+    // Nothing is shown until the length octet is there too.
+    if let (Some(&n), Some(&l)) = (h.first(), h.get(1)) {
+        f.set(nxt, n);
+        f.set(len, l);
+        f.set(oct, (usize::from(l) + 1) * 8);
+    }
+}
+
+/// Fields of the body of a hop-by-hop, destination options or routing header (`h` starts at its
+/// next-header octet and may be cut short by the capture).
+fn ipv6_ext_fields(nh: u8, h: &[u8], size: usize, f: &mut Fields) {
+    if nh == 43 {
+        if let (Some(t), Some(s)) = (byte(h, 2), byte(h, 3)) {
+            f.set("ipv6.routing.type", t);
+            f.set("ipv6.routing.segleft", s);
+        }
+        return;
+    }
+    let mut pos = 2;
+    while pos < size {
+        // The length octet is read before anything is shown, even for Pad1.
+        let (Some(&t), Some(&l)) = (h.get(pos), h.get(pos + 1)) else {
+            return;
+        };
+        f.set_text("ipv6.opt.type", || format!("0x{t:02x}"));
+        if t == 0 {
+            pos += 1;
+            continue;
+        }
+        let l = usize::from(l);
+        f.set("ipv6.opt.type.action", t >> 6);
+        f.set("ipv6.opt.type.change", bool_text(t & 0x20 != 0, f.compat()));
+        f.set_text("ipv6.opt.type.rest", || format!("0x{:02x}", t & 0x1f));
+        f.set("ipv6.opt.length", l);
+        // The values are read at the option's start whatever its declared length is.
+        match t {
+            5 => {
+                if let Some(v) = be16(h, pos + 2) {
+                    f.set("ipv6.opt.router_alert", v);
+                }
+            }
+            0xc2 => {
+                if let Some(v) = be32(h, pos + 2) {
+                    f.set("ipv6.opt.jumbo", v);
+                }
+            }
+            _ => {}
+        }
+        pos += 2 + l;
     }
 }
 
@@ -2317,6 +2441,12 @@ fn ipv6_layer<'a>(
     if b0 >> 4 != 6 {
         return None;
     }
+    if let Some(w) = be32(d, 0) {
+        f.set_text("ipv6.tclass", || format!("0x{:08x}", (w >> 20) & 0xff));
+        f.set("ipv6.tclass.dscp", (w >> 22) & 0x3f);
+        f.set("ipv6.tclass.ecn", (w >> 20) & 3);
+        f.set_text("ipv6.flow", || format!("0x{:06x}", w & 0xfffff));
+    }
     let nxt = byte(d, 6);
     // tshark adds payload length and next header together: neither shows up in a header cut
     // before byte 7 (verified on quoted headers of 1..49 bytes).
@@ -2351,10 +2481,14 @@ fn ipv6_layer<'a>(
     loop {
         let step = match nh {
             0 | 43 | 60 => {
+                ipv6_ext_head(nh, d.get(off..).unwrap_or_default(), f);
                 if !quoted && !f.check((end, claimed), off + 2) {
                     return None;
                 }
                 let size = (usize::from(byte(d, off + 1)?) + 1) * 8;
+                if let Some(h) = d.get(off..) {
+                    ipv6_ext_fields(nh, h, size, f);
+                }
                 if !quoted && !f.check((end, claimed), off + size) {
                     return None;
                 }
@@ -2374,6 +2508,7 @@ fn ipv6_layer<'a>(
                     return None;
                 }
                 let word = be16(d, off + 2)?;
+                ipv6_fraghdr_fields(d.get(off..).unwrap_or_default(), f);
                 if word & 0xfff9 != 0 {
                     // RFC 8200 section 4.5. A cut initial fragment can still
                     // supply UDP bytes when IPv6 defragmentation is off.
@@ -2454,7 +2589,7 @@ fn ipv6_layer<'a>(
                     f.9.mark(HeaderPresence::ICMPV6);
                 }
             }
-            icmp(payload, reported, quoted, f, true);
+            icmp(payload, reported, (quoted, false), f, true);
         }
         33 => dccp_header(payload, quoted, f),
         89 => ospf_header(payload, quoted, f),
@@ -2496,7 +2631,9 @@ fn neighbor_options(d: &[u8], reported: usize, f: &mut Fields) {
     }
 }
 
-fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: bool) {
+/// `context`: the message is quoted in an error, and it is the first piece of a fragmented packet.
+fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields, v6: bool) {
+    let (quoted, fragmented) = context;
     // tshark: ICMP shorter than 6 bytes is Malformed with no fields at all; ICMPv6 starts
     // yielding the type with the first byte (verified by truncating every length).
     if !quoted {
@@ -2522,6 +2659,11 @@ fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: boo
     }
     if let Some(v) = byte(d, 1) {
         f.set(cn, v);
+    }
+    if v6 {
+        icmp::message_v6(d, reported.unwrap_or(d.len()), (quoted, fragmented), f);
+    } else {
+        icmp::message(d, reported.unwrap_or(d.len()), (quoted, fragmented), f);
     }
     if !quoted
         && !f.5.disabled
@@ -2733,6 +2875,17 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
     }
     if let Some(v) = be16(d, 6) {
         f.set_text("udp.checksum", || format!("0x{v:04x}"));
+        // 3 is "Not present" (a zero checksum over IPv4), 4 "Illegal" (zero over IPv6).
+        f.set(
+            "udp.checksum.status",
+            if v != 0 {
+                2
+            } else if v6 {
+                4
+            } else {
+                3
+            },
+        );
     }
     let Some((src, dst)) = ports else { return };
     let end = length.filter(|_| !jumbo).map_or(d.len(), usize::from);
@@ -3072,6 +3225,20 @@ fn dns_udp(payload: &[u8], name: &'static str, mdns: bool, f: &mut Fields) {
 
 /// The protocol the first port of a segment that has one selects, if a port selects any: a port
 /// that another dissector owns without a known name ends the search.
+/// Hands a TCP payload to TLS; the flow table redoes this with the conversation's state.
+fn tls_payload(payload: &[u8], registered: bool, f: &mut Fields) {
+    if let Some(sg) = f.2.as_deref_mut() {
+        sg.tls = Some(registered);
+    }
+    crate::tls::dissect(
+        payload,
+        registered,
+        &mut crate::tls::State::default(),
+        0,
+        &mut crate::tls::Sink::Frame(f),
+    );
+}
+
 fn tcp_name(src: u16, dst: u16, compat: Compat, ntp: bool) -> Option<&'static str> {
     let order = if src < dst {
         [(src, false), (dst, true)]
@@ -3453,6 +3620,9 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
                 _ => match tcp_name(src, dst, f.compat(), ntp) {
                     Some(name) => {
                         f.proto(name);
+                        if name == "tls" {
+                            tls_payload(payload, true, f);
+                        }
                         // Observed: the SSH dissector wants more than four bytes.
                         if name == "ssh" && rep <= 4 {
                             f.exception(false);
@@ -3461,7 +3631,20 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
                     None if payload.len() < rep.min(4) => f.exception(true),
                     // An unclaimed payload inside an ICMP quote is not a hierarchy node.
                     None if quote != Quote::No => {}
-                    None => f.proto("data"),
+                    None if owner == crate::http::Owner::Other
+                        && crate::tls::heuristic(payload) =>
+                    {
+                        f.proto("tls");
+                        tls_payload(payload, false, f);
+                    }
+                    None => {
+                        if owner == crate::http::Owner::Other {
+                            if let Some(sg) = f.2.as_deref_mut() {
+                                sg.tls_data = true;
+                            }
+                        }
+                        f.proto("data");
+                    }
                 },
             }
         }

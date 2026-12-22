@@ -25,6 +25,8 @@
 4.6|gtp.tpdu|ip|T|T|ip_gtp.tpdu|IP over GTP
 4.0|tcp|http|T
 4.2,4.4,4.6|tcp|http|T|T|http_tcp|HTTP over TCP
+4.0|tcp|tls|T
+4.2,4.4,4.6|tcp|tls|T|T|tls_tcp|SSL/TLS over TCP
 4.0|tipc|ip|T
 4.2,4.4,4.6|tipc|ip|T|T|ip_tipc|IP over TIPC
 4.0|tls|http|T

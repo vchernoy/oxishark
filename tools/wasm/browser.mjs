@@ -18,7 +18,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { patchWorker } from "./patch-worker.mjs";
 import { serve } from "./serve.mjs";
-import { checkMobile } from "./mobile.mjs";
+import { checkExampleGroups, checkMobile } from "./mobile.mjs";
 import { cliHierarchy, cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
 import { checkExports, checkScope, download } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
@@ -38,7 +38,7 @@ const cli = join(root, "target/release/oxishark");
 const ROW_H = 20; // web/app.js
 
 const cases = examples
-  ? ["small", "reassembly", "retransmission", "nxdomain", "varied", "bad"].map((n) => ({ name: n, file: join(root, `web/examples/${n}.pcap`), button: `button[data-example="${n}.pcap"]`, shot: shotDir && join(shotDir, `${n}.png`) }))
+  ? ["small", "reassembly", "retransmission", "nxdomain", "arp", "icmp", "ndp", "dhcp", "fragments", "portscan", "teardown", "vlan", "httppipe", "varied", "bad"].map((n) => ({ name: n, file: join(root, `web/examples/${n}.pcap`), button: `button[data-example="${n}.pcap"]`, shot: shotDir && join(shotDir, `${n}.png`) }))
   : [{ name: "picked", file: resolve(process.argv[2] ?? join(root, "corpus/synthetic/tcp_http.pcap")), shot: process.argv[3] }];
 
 // Display filters compared with `oxishark -Y` on every case file (those the CLI rejects must be rejected by the page).
@@ -141,6 +141,23 @@ async function checkNxdomain(page, file, setFilter, total) {
     assert.deepEqual(cliMatches(file, filter).map(Number), want, `the CLI selects ${filter}`);
     await setFilter(page, filter, want.length, 30000, String(want[0]));
     assert.deepEqual((await rendered(page)).map((r) => Number(r.cells[0])), want, `the page agrees for ${filter}`);
+  }
+  await setFilter(page, "", total);
+}
+
+/** Filters whose matching frames the CLI and the page must agree on; `expect` maps a filter to the frame numbers. */
+async function checkFrames(page, file, setFilter, total, expect) {
+  for (const [filter, want] of Object.entries(expect)) {
+    assert.deepEqual(cliMatches(file, filter).map(Number), want, `the CLI selects ${filter}`);
+    await setFilter(page, filter, want.length, 30000, String(want[0]));
+    // the cells are drawn a frame after the rows appear: wait until they settle
+    let got = [];
+    for (let i = 0; i < 50; i++) {
+      got = (await rendered(page)).map((r) => Number(r.cells[0]));
+      if (JSON.stringify(got) === JSON.stringify(want)) break;
+      await page.waitForTimeout(100);
+    }
+    assert.deepEqual(got, want, `the page agrees for ${filter}`);
   }
   await setFilter(page, "", total);
 }
@@ -835,6 +852,7 @@ try {
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     // iOS greys out files whose type an `accept` list does not cover (a .pcap in iCloud Drive): the format comes from the content.
     assert.equal(await page.getAttribute("#file", "accept"), null, "the file input must not restrict types with accept");
+    if (examples && c === cases[0]) await checkExampleGroups(page, 2);
     if (c.button) await page.click(c.button);
     else await page.setInputFiles("#file", c.file);
     await page.waitForFunction(() => /frames parsed|error/.test(document.getElementById("status").textContent), null, { timeout: 30000 });
@@ -857,6 +875,81 @@ try {
     if (c.name === "reassembly") await checkReassembly(page, c.file, setFilter, tsv.length - 1);
     if (c.name === "retransmission") await checkRetransmission(page, c.file, setFilter, tsv.length - 1);
     if (c.name === "nxdomain") await checkNxdomain(page, c.file, setFilter, tsv.length - 1);
+    if (c.name === "arp") {
+      // 4 resolutions in 2 request/reply pairs plus a unicast one; probes, announcement, gratuitous reply, 3 unanswered
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "arp.opcode == 1": [1, 3, 5, 7, 8, 9, 11, 12, 13],
+        "arp.opcode == 2": [2, 4, 6, 10],
+        "arp.src.proto_ipv4 == 0.0.0.0": [7, 8],
+        'arp.dst.proto_ipv4 == 192.168.1.99': [11, 12, 13],
+      });
+    }
+    if (c.name === "icmp") {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "icmp.type == 0": [2, 4, 6],
+        "icmp.type == 11": [7, 8, 9, 10, 11, 12, 13, 14, 15],
+        "icmp.type == 3 && icmp.code == 3": [16, 17, 18],
+        "icmp.type == 3 && icmp.code == 1": [19],
+      });
+    }
+    if (c.name === "ndp") {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "icmpv6.type == 133": [2],
+        "icmpv6.type == 134": [3, 12],
+        "icmpv6.type == 135": [1, 4, 5, 7, 9],
+        "icmpv6.type == 136": [6, 8, 10, 11],
+        "ipv6.src == ::": [1, 4],
+      });
+    }
+    if (c.name === "dhcp") {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "dhcp.type == 1": [1, 3, 5, 7, 9, 11],
+        "dhcp.type == 2": [2, 4, 6, 8, 10],
+        "dhcp.id == 0x3903f326": [1, 2, 3, 4],
+        "dhcp.ip.your != 0.0.0.0": [2, 4, 6, 10],
+      });
+    }
+    if (c.name === "fragments") {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "ip.flags.mf == 1": [1, 2, 4, 5, 8, 9, 10, 11, 13, 14, 16],
+        "ip.frag_offset > 0": [2, 3, 5, 6, 7, 9, 11, 12, 14, 15, 17],
+        "ip.frag_offset == 0 && ip.flags.mf == 1": [1, 4, 8, 10, 13, 16],
+      });
+    }
+    if (c.name === "portscan") {
+      // twelve ports: 3 open (SYN/ACK), 5 closed (RST/ACK), 3 filtered (the SYN is sent twice)
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "tcp.flags.syn == 1 && tcp.flags.ack == 1": [4, 11, 18],
+        "tcp.flags.reset == 1 && tcp.flags.ack == 1": [2, 7, 9, 14, 23],
+        "tcp.analysis.retransmission": [16, 21, 25],
+      });
+    }
+    if (c.name === "teardown") {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "tcp.flags.fin == 1": [7, 9, 15, 21, 42, 44],
+        "tcp.flags.reset == 1": [29, 31],
+        "tcp.analysis.zero_window": [38],
+        "tcp.analysis.window_update": [39],
+        "tcp.analysis.flags": [37, 38, 39],
+      });
+    }
+    if (c.name === "httppipe") {
+      // 3 pipelined requests share frame 4; five responses end on frames 6, 8, 11, 16 (chunked) and 21
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "http.request.method": [4, 13, 20],
+        "http.response.code == 200": [6, 8, 11, 16],
+        "http.response.code == 201": [21],
+        'http.request.uri contains "/static/"': [4],
+      });
+    }
+    if (c.name === "vlan") {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "eth.type == 0x8100": [1, 2, 3, 4, 5, 6, 11],
+        "eth.type == 0x88a8": [8, 9, 10],
+        "icmp.type == 8": [3, 7, 8, 10, 11],
+        "udp": [5, 6],
+      });
+    }
     await checkTable(page, c, tsv);
     await checkFilters(page, c, tsv);
     await checkLegend(page, c.file, c.name);

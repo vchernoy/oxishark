@@ -2293,6 +2293,51 @@ The first packet starts at offset 48 after eight extra zero bytes.
 With `-Yipv6`, the file has 140 bytes.
 The comparison also covers empty selections and nanosecond inputs.
 
+## Reading modified pcap and Red Hat 6.1 pcap (#629)
+
+Observed with `tshark -r`, `capinfos -t` and `-T fields -e frame.len`
+on 4.2.2 and 4.6.10, with files built byte by byte. Only the cases
+that agree on both versions are compared by the oracle; on 4.2.2 a Red
+Hat file with version 2.1 is read like version 2.4, and a single record
+with a captured length above the original one is read as plain pcap,
+which 4.6.10 does not do (it reads Red Hat 6.1 there, and reads the
+version 2.1 file as plain pcap).
+
+- Magic `a1b2cd34` (either byte order) is "Modified tcpdump - pcap":
+  the 24-byte global header of classic pcap, then records with eight
+  extra bytes after the 16-byte record header. The version field (2.4 or
+  2.1), the link type (0, 1, 101) and the content of the eight bytes do
+  not change the result.
+- Red Hat 6.1 files carry the plain magic `a1b2c3d4` and the same global
+  header as plain pcap (`-F rh6_1pcap` writes version 2.4); capinfos
+  reports "RedHat 6.1 tcpdump - pcap". There is no field to tell it
+  apart, so the records decide. Files with one, two or three such records
+  are read as Red Hat 6.1. The same
+  records without the extra bytes stay "Wireshark/tcpdump/... - pcap",
+  as do plain files with 8 or 20 trailing bytes after two records, and a
+  file with a header only. A record whose captured length is above its
+  original length (with eight extra bytes) is read as plain pcap and
+  ends with "cut short in the middle of a packet".
+- A cut file keeps the earlier frames and ends with the same message.
+- Snoop records with a captured length above the original length are read
+  as they are (`frame.len` is the original length, `frame.cap_len` the
+  captured one).
+
+Known differences: a file with a single record plus eight extra bytes
+is Red Hat 6.1 for tshark but looks like a truncated plain capture
+(and is read as one) in oxishark, whose result must not depend on how
+the bytes arrive. With eight extra bytes, a first record of captured
+length 0 (1 s, 0 us, original 0) followed by the record (2 s, 0 us,
+44 bytes, original 44) is also read as Red Hat 6.1 by tshark, while
+the plain reading of those bytes chains too; oxishark reads it as
+plain pcap.
+
+oxishark reads the three formats the same way (see
+`extended_pcap_readback` in `tools/oracle/save.py`): a plain-magic file
+uses the plain layout when its first two records chain, else the Red Hat
+layout when they chain with the eight extra bytes (fraction below a
+million, captured length not above the original one).
+
 ## Ethernet snoop output (#47)
 
 With `-F snoop -w -`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
@@ -3079,6 +3124,37 @@ its displayed delta is empty in 4.6.10 and zero on the other releases.
 With `-R 'ipv6 || frame.time_delta > 3'`, relative times are 2, 4,
 5 and 8. Rejected candidates do not move the delta reference.
 
+### IP, IPv6 and UDP header fields (observations on 4.0.17 to 4.6.10)
+
+Compared with `-T fields` on `corpus/synthetic/ip_fields.pcap` and the generated corpora.
+
+- `ip.dsfield` prints as `0x%02x` and `ip.dsfield.dscp` and `.ecn` as decimal numbers. `ipv6.tclass` prints as eight hex digits (`0x000000b9`), `ipv6.flow` as six (`0x012345`), `ipv6.tclass.dscp` and `.ecn` as decimal.
+- `ip.checksum.status` and `udp.checksum.status` are `2` (Unverified) while checksum verification is off, which is the default.
+- IPv4 protocols 0, 43, 44 and 60 (extension headers carried directly in IPv4) produce the same `ipv6.hopopts.*`, `ipv6.routing.*`, `ipv6.dstopts.*` and `ipv6.fraghdr.*` fields as IPv6, including inside an ICMP-quoted packet.
+- The extension header's `nxt`, `len` and `len_oct` appear together and only when both the first and second byte are captured. The option fields (`ipv6.opt.type` and, except for Pad1, `.action`, `.change`, `.rest`, `.length`) appear as long as the option's type and length bytes are captured, even if the option data is cut. `ipv6.opt.router_alert` and `ipv6.opt.jumbo` read two and four bytes at the option start whatever the declared option length is.
+- Booleans (`ipv6.fraghdr.more`, `ipv6.opt.type.change`) print as `1` and `0` on 4.0.17 and as `True` and `False` on later releases.
+
+## ICMP and ICMPv6 fields
+
+Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message of
+`corpus/synthetic/icmp_types.pcap` and `icmpv6_types.pcap` whole, cut by the snapshot length at every byte, and cut on the wire
+(the IP length shrinks with it), `-T fields` rows and a few `-Y` selections compared.
+
+- A field is shown once all its bytes are captured. `icmp.checksum.status` is 1 or 0 only when the whole message is captured;
+  a message cut by the snapshot length, quoted in an error, or sent in a fragment (more-fragments set) gives 2.
+  `icmp.checksum_bad` (and `icmpv6.checksum_bad.expert`) is present for status 0. ICMPv6 sums a pseudo-header of the IPv6 addresses.
+- Echo and timestamp/mask messages show `icmp.ident`, `icmp.ident_le`, `icmp.seq`, `icmp.seq_le`; `icmpv6.echo.identifier` is hex, the sequence decimal.
+- Types 3, 11 and 12 (RFC 4884): a non-zero byte 5 is `icmp.length` (words) with `icmp.length.original_datagram` (bytes), and the
+  `icmp.unused` bytes around it are split in two. Type 3 code 4 shows `icmp.mtu`, type 12 `icmp.pointer`. Router advertisements
+  show addresses and preferences only when the entry size is 2.
+- An extension structure (`icmp.ext`) exists when the message reports more than 128 bytes after its header; it starts at 4 times the length
+  byte (128 when zero) and the item appears once the capture reaches that offset. `icmp.ext.version` needs 1 captured byte,
+  `.res` 2, and `.checksum`, `.checksum.status` the whole structure (status 3 when the checksum is zero). Objects: length, class and
+  type (an unknown type of class 0 or 1 shows the type twice), MPLS label stack entries (class 1, type 1), interface information
+  (class 2) and identification (class 3).
+- Not done: `icmp.resp_to`/`resptime`/`data_time*`, Mobile IP advertisements (`icmp.mip.*`), extended echo (types 42 and 43),
+  unknown address families in interface objects, messages cut on the wire inside an interface object, and the ICMPv6 options.
+
 ## DNS over TCP: flagged segments (#245)
 
 Observed with `corpus/synthetic/dns_tcp_retrans.pcap` (`tools/corpus/gen_dns_tcp.py`), tshark 4.2.6, 4.4.19 and 4.6.10, default TCP
@@ -3091,3 +3167,59 @@ preferences (reassembly and sequence analysis on).
   overlap). **[4.2, 4.4]** do not. 4.6.0 to 4.6.9 are assumed to behave like 4.4 (not verified).
 - **[4.6.10]** a flagged segment cut short by the snapshot length (captured payload shorter than `tcp.len`) is dissected on its own
   captured bytes: `dns.id` and `dns.flags` appear when at least six payload bytes were captured. **[4.2, 4.4]** show nothing.
+
+## Display filter `matches`: limits of the regex engine (issue #640)
+
+oxishark runs `matches` patterns with its own engine (`crates/oxishark-filter/src/regex.rs`), which compiles
+the pattern to an NFA and simulates all threads in lock step. Evaluating one value therefore costs at most
+`value length x program size` operations, whatever the pattern, so a hostile filter such as
+`http.request.uri matches "(a*)*b"` cannot run away (it used to cost about 55 ms per value, 46 s for a
+frame with 1000 values). There is no step budget and no silent "no match" on hard patterns; the answer is exact.
+
+Limits:
+
+- The compiled program may have at most 8192 instructions. Counted repeats are expanded, so
+  `(a{1000}){1000}` is rejected when the filter is parsed ("pattern too large"); `[0-9]{1,1000}` is fine.
+- Single repeat counts are at most 1000, groups nest at most 100 deep.
+- Unsupported syntax (back-references, look-around, possessive quantifiers, Unicode classes) is rejected when
+  the filter is parsed. The worst case for one frame is bounded by the program size times the bytes of all
+  values of the field.
+
+### TLS records and hello messages (#566)
+
+Observed with tshark 4.2.2 and 4.6.10 (identical on both) on the captures in `corpus/synthetic/tls*.pcap`
+(real `openssl s_server` / `s_client` handshakes on loopback) and on one-segment conversations built with
+scapy (`tools/corpus/gen_tls_dissect.py`); command `-r f -o tcp.desegment_tcp_streams:FALSE -Y 'tcp.len>0' -T fields -e _ws.col.Protocol -e frame.protocols`.
+
+- Ports TLS owns (443 and the others in the protocol table): the segment is `tls` whatever it holds. A first
+  record with a content type 20 to 25 and a version 0x0300 to 0x0304 gives `tls.record.*` fields; any other
+  payload (types 0 to 19, 26 to 255, versions such as 0x0305 or 0x0200) gives `tls` and no fields.
+- Other ports: a segment is `tls` when its first record has content type 22 or 23, a version 0x0300 to 0x0303
+  and a length of 1 to 0x47ff (18431; 0x4800 and 0 are refused; version 0x0304 is refused). A type 20 or 21 first
+  record, or a version 0x0304, is `data`. The rule is the same for each segment (a garbage segment after a
+  ClientHello is not `tls`), except that once the conversation has had one such segment, a later segment that
+  starts with a record of the port rule above (an alert, say) is `tls` too. Source port 40000 hits another
+  heuristic (SAP) in the test setup, so the captures avoid it.
+- Records follow each other in a segment until one is not valid or does not end inside the segment (the rest
+  is `tls.segment.data` only).
+- `tls.record.opaque_type` replaces `tls.record.content_type` for type 23 records once a ServerHello with the
+  supported_versions extension 0x0304 was seen in the conversation, in the same segment too. Types 20, 21, 22 keep
+  `content_type`. Type 24 in a TLS 1.3 conversation adds an expert info (not modelled).
+- Handshake messages: `tls.handshake.type` and `.length` appear for the types 0 to 6, 8, 11 to 16, 20 to 25 and 67 that
+  fit in the record; an unknown type, a message cut by the end of the record, or any handshake record after a
+  ChangeCipherSpec of the same direction (encrypted Finished) shows an empty `tls.handshake`.
+- ClientHello: version, session id length (id only when not empty), cipher suites length, one
+  `tls.handshake.ciphersuite` per suite, compression methods length and methods, extensions length, then per extension
+  `extension.type` and `extension.len` and for server_name / ALPN / supported_versions their own fields. ServerHello: version,
+  session id, one cipher suite and one compression method, extensions. In a ServerHello supported_versions has only
+  `supported_version`. `-T fields` prints session ids as plain hex and versions and suites as `0x%04x`.
+- Reassembly (`-o tcp.desegment_tcp_streams:TRUE`, `corpus/tls_reasm`): a record that runs past the end of a segment is
+  held. The segment that starts it shows the complete records before it and `tls` in `frame.protocols`; the middle
+  segments show only `tcp` (the `tls` layer stays while fewer than 5 bytes of the record header are known); the segment that
+  completes it carries `tcp.reassembled.length` (the record size with its 5 byte header), `tcp.segment.count`,
+  `tcp.segment` for every frame and `tcp.segments`, the fields of the record and of the records after it. Its
+  hierarchy is `tls`, `tcp.segments`, and a second `tls` when bytes follow the reassembled record (4.6 has no
+  `tcp.segments` row). Observed identical on 4.2.2 and 4.6.10 for segment sizes of 50 bytes and more.
+- Without reassembly, a segment that begins in the middle of a record is shown as "Ignored Unknown Record" and later
+  segments of the conversation can be misread; this is not modelled (see the issue for split records without reassembly).
+- The Elasticsearch mapping of `tls.handshake.session_id_length` is `short` although its glossary type is FT_UINT16.

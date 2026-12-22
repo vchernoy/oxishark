@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Examples for the web page (web/examples/): small.pcap, reassembly.pcap, retransmission.pcap,
-nxdomain.pcap, varied.pcap, bad.pcap.
+nxdomain.pcap, arp.pcap, icmp.pcap, ndp.pcap, dhcp.pcap, fragments.pcap, portscan.pcap,
+teardown.pcap, vlan.pcap, httppipe.pcap, varied.pcap, bad.pcap.
 
 small.pcap  copy of corpus/synthetic/tcp_http.pcap (5 hand-built frames: handshake, GET, 200).
 varied.pcap real kernel traffic on the loopback interface of this machine (needs root,
@@ -24,10 +25,49 @@ nxdomain.pcap
             built with scapy, deterministic: DNS queries answered with NXDOMAIN, SERVFAIL, REFUSED
             and "no data", between normal answers. Also in corpus/synthetic.
 
-Usage: tools/corpus/gen_examples.py [out_dir] [small|reassembly|retransmission|nxdomain|varied|bad]
+arp.pcap    built with scapy, deterministic: ARP who-has / is-at, a probe, a gratuitous ARP, a
+            request that nobody answers. Also in corpus/synthetic.
+
+icmp.pcap   built with scapy, deterministic: ping (echo request and reply) and a UDP traceroute
+            seen through the capture filter "icmp": TTL exceeded from three routers and port
+            unreachable from the target, each quoting the probe, and an error for a host that
+            cannot be reached. Also in corpus/synthetic.
+
+ndp.pcap    built with scapy, deterministic: IPv6 neighbor discovery: duplicate address detection,
+            router solicitation and advertisement, neighbor solicitation and advertisement, and a
+            neighbor advertisement that claims an address. Also in corpus/synthetic.
+
+dhcp.pcap   built with scapy, deterministic: a DHCP lease (discover, offer, request, ack), a
+            renewal, a request for an address on another network that is refused (NAK) and a
+            release. Also in corpus/synthetic.
+
+fragments.pcap
+            built with scapy, deterministic: UDP datagrams and a ping that are cut into IP
+            fragments, one in order, one out of order. Also in corpus/synthetic.
+
+portscan.pcap
+            built with scapy, deterministic: a SYN scan of twelve ports: open (SYN/ACK, then a
+            reset), closed (RST/ACK) and filtered (no answer). Also in corpus/synthetic.
+
+teardown.pcap
+            built with scapy, deterministic: four TCP connections that end in different ways:
+            FIN/ACK, half-close, reset in the middle of a transfer, zero window. Also in
+            corpus/synthetic.
+
+vlan.pcap   built with scapy, deterministic: frames in two VLANs, an untagged frame, a double-tagged
+            (QinQ) frame and a priority tag. Also in corpus/synthetic.
+
+httppipe.pcap
+            built with scapy, deterministic: one HTTP connection with three pipelined requests in
+            one segment, a chunked response and a chunked request body. Also in corpus/synthetic.
+
+Usage: tools/corpus/gen_examples.py [out_dir] [name ...]
+names: small reassembly retransmission nxdomain arp icmp ndp dhcp fragments portscan teardown
+      vlan httppipe varied bad
 """
 
 import contextlib
+import ipaddress
 import json
 import os
 import random
@@ -42,10 +82,56 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from scapy.all import DNS, DNSQR, DNSRR, DNSRRSOA, ICMP, IP, TCP, UDP, Ether, Raw, rdpcap
+from scapy.all import (
+    ARP,
+    BOOTP,
+    DHCP,
+    DNS,
+    DNSQR,
+    DNSRR,
+    DNSRRSOA,
+    ICMP,
+    IP,
+    TCP,
+    UDP,
+    Dot1AD,
+    Dot1Q,
+    Ether,
+    ICMPv6ND_NA,
+    ICMPv6ND_NS,
+    ICMPv6ND_RA,
+    ICMPv6ND_RS,
+    ICMPv6NDOptDstLLAddr,
+    ICMPv6NDOptMTU,
+    ICMPv6NDOptPrefixInfo,
+    ICMPv6NDOptSrcLLAddr,
+    IPerror,
+    IPv6,
+    Raw,
+    UDPerror,
+    fragment,
+    mac2str,
+    rdpcap,
+)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-NAMES = ("small", "reassembly", "retransmission", "nxdomain", "varied", "bad")
+NAMES = (
+    "small",
+    "reassembly",
+    "retransmission",
+    "nxdomain",
+    "arp",
+    "icmp",
+    "ndp",
+    "dhcp",
+    "fragments",
+    "portscan",
+    "teardown",
+    "vlan",
+    "httppipe",
+    "varied",
+    "bad",
+)
 args = sys.argv[1:]
 OUT = args[0] if args and args[0] not in NAMES else os.path.join(ROOT, "web", "examples")
 ONLY = {a for a in args if a in NAMES}
@@ -623,6 +709,522 @@ def make_nxdomain():
     save("nxdomain", "dns_nxdomain", frames, times)
 
 
+# ---------------------------------------------------------------- arp
+def make_arp():
+    a, b, r = "aa:bb:cc:00:00:0a", "aa:bb:cc:00:00:0b", "aa:bb:cc:00:00:01"
+    bc, zero = "ff:ff:ff:ff:ff:ff", "00:00:00:00:00:00"
+    ia, ib, ir, ic = "192.168.1.10", "192.168.1.20", "192.168.1.1", "192.168.1.77"
+    frames, times = [], []
+    clock = [0.0]
+
+    def add(frame, dt):
+        clock[0] += dt
+        frames.append(frame)
+        times.append(clock[0])
+
+    def who_has(src, hwsrc, psrc, pdst):
+        return Ether(src=hwsrc, dst=bc) / ARP(op=1, hwsrc=hwsrc, psrc=psrc, hwdst=zero, pdst=pdst)
+
+    def is_at(src, dst, psrc, pdst):
+        return Ether(src=src, dst=dst) / ARP(op=2, hwsrc=src, psrc=psrc, hwdst=dst, pdst=pdst)
+
+    # A resolves the router and B, each answered in a few milliseconds
+    add(who_has(a, a, ia, ir), 0)
+    add(is_at(r, a, ir, ia), 0.0008)
+    add(who_has(a, a, ia, ib), 0.4)
+    add(is_at(b, a, ib, ia), 0.0011)
+    # B refreshes its entry for A with a request that is sent straight to A (unicast)
+    add(Ether(src=b, dst=a) / ARP(op=1, hwsrc=b, psrc=ib, hwdst=a, pdst=ia), 2.0)
+    add(is_at(a, b, ia, ib), 0.0007)
+    # a probe (sender address 0.0.0.0) for an address that is free, then an announcement of it
+    add(Ether(src=a, dst=bc) / ARP(op=1, hwsrc=a, psrc="0.0.0.0", hwdst=zero, pdst=ic), 3.0)
+    add(Ether(src=a, dst=bc) / ARP(op=1, hwsrc=a, psrc="0.0.0.0", hwdst=zero, pdst=ic), 1.0)
+    add(Ether(src=a, dst=bc) / ARP(op=1, hwsrc=a, psrc=ic, hwdst=zero, pdst=ic), 2.0)
+    # a gratuitous reply: the router tells everybody its address again
+    add(Ether(src=r, dst=bc) / ARP(op=2, hwsrc=r, psrc=ir, hwdst=bc, pdst=ir), 5.0)
+    # a request for a host that is not there: asked three times, never answered
+    for dt in (4.0, 1.0, 2.0):
+        add(who_has(a, a, ia, "192.168.1.99"), dt)
+    save("arp", "arp_resolution", frames, times)
+
+
+# ---------------------------------------------------------------- icmp
+def make_icmp():
+    m1, m2 = "aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"
+    c, t = "10.0.0.5", "93.184.216.34"
+    hops = ["10.0.0.1", "172.16.4.1", "198.51.100.9"]
+    frames, times = [], []
+    clock = [0.0]
+
+    def add(frame, dt):
+        clock[0] += dt
+        frames.append(frame)
+        times.append(clock[0])
+
+    # ping: three echo requests, one second apart
+    for i in range(3):
+        payload = bytes(range(32))
+        request = Ether(src=m1, dst=m2) / IP(src=c, dst=t, id=0x2000 + i)
+        add(request / ICMP(type=8, id=0x4D2, seq=i + 1) / Raw(payload), 1.0 if i else 0)
+        add(
+            Ether(src=m2, dst=m1)
+            / IP(src=t, dst=c, id=0x7000 + i)
+            / ICMP(type=0, id=0x4D2, seq=i + 1)
+            / Raw(payload),
+            0.021 + 0.002 * i,
+        )
+    # traceroute: UDP probes to a high port with TTL 1, 2, 3 (three per hop) and finally to the
+    # target. The capture was taken with the filter "icmp", so the probes are not in the file;
+    # what is left are the error messages, each quoting the probe that caused it
+    ident = 0x3000
+    for ttl in (1, 2, 3, 4):
+        for k in range(3):
+            sport, dport = 40100 + (ttl - 1) * 3 + k, 33434 + (ttl - 1) * 3 + k
+            quoted = (
+                IPerror(src=c, dst=t, ttl=1 if ttl < 4 else 64, id=ident)
+                / UDPerror(sport=sport, dport=dport, len=40)
+                / Raw(bytes(32))
+            )
+            if ttl < 4:
+                err, src = ICMP(type=11, code=0), hops[ttl - 1]  # TTL exceeded in transit
+            else:
+                err, src = ICMP(type=3, code=3), t  # port unreachable: the probe arrived
+            add(
+                Ether(src=m2, dst=m1)
+                / IP(src=src, dst=c, id=0x7100 + ident - 0x3000, ttl=64 - ttl)
+                / err
+                / quoted,
+                1.5 if ident == 0x3000 else 0.004 * ttl + 0.001 * k,
+            )
+            ident += 1
+    # a ping to a host on a remote network that the first router cannot reach: host unreachable
+    add(
+        Ether(src=m2, dst=m1)
+        / IP(src=hops[0], dst=c, id=0x7200)
+        / ICMP(type=3, code=1)
+        / IPerror(src=c, dst="203.0.113.7", id=0x3100, proto=1)
+        / ICMP(type=8, id=0x4D3, seq=1)
+        / Raw(bytes(32)),
+        3.0,
+    )
+    save("icmp", "icmp_ping_traceroute", frames, times)
+
+
+def timeline():
+    """Returns (frames, times, add); `add(frame, dt)` appends a frame `dt` s after the last."""
+    frames, times, clock = [], [], [0.0]
+
+    def add(frame, dt):
+        clock[0] += dt
+        frames.append(frame)
+        times.append(clock[0])
+
+    return frames, times, add
+
+
+# ---------------------------------------------------------------- ndp
+def solicited_node(addr):
+    """Solicited-node multicast address and Ethernet address of an IPv6 unicast address."""
+    low = ipaddress.IPv6Address(addr).packed[-3:]
+    group = f"ff02::1:ff{low[0]:02x}:{low[1] << 8 | low[2]:04x}"
+    return group, "33:33:ff:" + ":".join(f"{b:02x}" for b in low)
+
+
+def make_ndp():
+    host, rtr, peer = "aa:bb:cc:00:00:0a", "aa:bb:cc:00:00:01", "aa:bb:cc:00:00:0b"
+    h_ll, r_ll, p_ll = "fe80::a8bb:ccff:fe00:a", "fe80::a8bb:ccff:fe00:1", "fe80::a8bb:ccff:fe00:b"
+    h_gl, p_gl = "2001:db8:0:1::a", "2001:db8:0:1::b"
+    all_nodes, all_nodes_mac = "ff02::1", "33:33:00:00:00:01"
+    all_routers, all_routers_mac = "ff02::2", "33:33:00:00:00:02"
+    frames, times, add = timeline()
+
+    def nd(src_mac, dst_mac, src, dst, message, *options):
+        packet = Ether(src=src_mac, dst=dst_mac) / IPv6(src=src, dst=dst, hlim=255) / message
+        for option in options:
+            packet = packet / option
+        return packet
+
+    def lladdr(mac):
+        return ICMPv6NDOptSrcLLAddr(lladdr=mac)
+
+    def target(mac):
+        return ICMPv6NDOptDstLLAddr(lladdr=mac)
+
+    def advertisement():
+        prefix = ICMPv6NDOptPrefixInfo(
+            prefixlen=64,
+            L=1,
+            A=1,
+            validlifetime=86400,
+            preferredlifetime=14400,
+            prefix="2001:db8:0:1::",
+        )
+        message = ICMPv6ND_RA(chlim=64, routerlifetime=1800)
+        return message, lladdr(rtr), ICMPv6NDOptMTU(mtu=1500), prefix
+
+    def solicit(src_mac, src, tgt, dst=None, dst_mac=None):
+        group, group_mac = solicited_node(tgt)
+        dst, dst_mac = dst or group, dst_mac or group_mac
+        options = [lladdr(src_mac)] if src != "::" else []
+        return nd(src_mac, dst_mac, src, dst, ICMPv6ND_NS(tgt=tgt), *options)
+
+    # the host joins the link: duplicate address detection for its link-local address (the source
+    # is the unspecified address and nobody answers), then a router solicitation
+    add(solicit(host, "::", h_ll), 0)
+    add(nd(host, all_routers_mac, h_ll, all_routers, ICMPv6ND_RS(), lladdr(host)), 1.0)
+    add(nd(rtr, host, r_ll, h_ll, *advertisement()), 0.0012)
+    # duplicate address detection for the global address configured from the advertised prefix
+    add(solicit(host, "::", h_gl), 1.0)
+    # the host resolves the router and a neighbor (multicast request, unicast answer)
+    add(solicit(host, h_gl, r_ll), 2.0)
+    answer = ICMPv6ND_NA(R=1, S=1, O=1, tgt=r_ll)
+    add(nd(rtr, host, r_ll, h_gl, answer, target(rtr)), 0.0009)
+    add(solicit(host, h_gl, p_gl), 3.0)
+    answer = ICMPv6ND_NA(R=0, S=1, O=1, tgt=p_gl)
+    add(nd(peer, host, p_ll, h_gl, answer, target(peer)), 0.0011)
+    # later the neighbor entry is checked again with a unicast solicitation
+    add(solicit(host, h_gl, p_gl, dst=p_gl, dst_mac=peer), 30.0)
+    add(nd(peer, host, p_gl, h_gl, ICMPv6ND_NA(R=0, S=1, O=0, tgt=p_gl)), 0.0008)
+    # an unsolicited advertisement (S=0) to everybody, then a router advertisement nobody asked for
+    unsolicited = ICMPv6ND_NA(R=1, S=0, O=1, tgt=r_ll)
+    add(nd(rtr, all_nodes_mac, r_ll, all_nodes, unsolicited, target(rtr)), 20.0)
+    add(nd(rtr, all_nodes_mac, r_ll, all_nodes, *advertisement()), 40.0)
+    save("ndp", "ipv6_neighbor_discovery", frames, times)
+
+
+# ---------------------------------------------------------------- dhcp
+def make_dhcp():
+    cm, sm = "aa:bb:cc:00:00:0a", "aa:bb:cc:00:00:01"
+    server, mine, other = "192.168.1.1", "192.168.1.50", "10.9.8.7"
+    bc, bc_ip = "ff:ff:ff:ff:ff:ff", "255.255.255.255"
+    frames, times, add = timeline()
+    host = ("hostname", "laptop")
+    wanted = ("param_req_list", [1, 3, 6, 15, 51, 58, 59])
+    lease = [
+        ("server_id", server),
+        ("lease_time", 3600),
+        ("renewal_time", 1800),
+        ("rebinding_time", 3150),
+        ("subnet_mask", "255.255.255.0"),
+        ("router", server),
+        ("name_server", server),
+        ("domain", "home.example"),
+    ]
+
+    def message(xid, op, options, ciaddr="0.0.0.0", yiaddr="0.0.0.0", flags=0x8000):
+        boot = BOOTP(op=op, xid=xid, chaddr=mac2str(cm) + bytes(10), ciaddr=ciaddr, yiaddr=yiaddr)
+        boot.flags = flags
+        boot.siaddr = server if op == 2 else "0.0.0.0"
+        return boot / DHCP(options=[*options, "end"])
+
+    def client(xid, options, src="0.0.0.0", dst=bc_ip, ciaddr="0.0.0.0", flags=0x8000):
+        eth = Ether(src=cm, dst=bc if dst == bc_ip else sm) / IP(src=src, dst=dst)
+        return eth / UDP(sport=68, dport=67) / message(xid, 1, options, ciaddr, flags=flags)
+
+    def reply(xid, options, yiaddr="0.0.0.0", ciaddr="0.0.0.0"):
+        unicast = ciaddr != "0.0.0.0"
+        eth = Ether(src=sm, dst=cm if unicast else bc) / IP(
+            src=server, dst=ciaddr if unicast else bc_ip
+        )
+        flags = 0 if unicast else 0x8000
+        return eth / UDP(sport=67, dport=68) / message(xid, 2, options, ciaddr, yiaddr, flags)
+
+    # discover, offer, request, ack
+    xid = 0x3903F326
+    add(client(xid, [("message-type", "discover"), host, wanted]), 0)
+    add(reply(xid, [("message-type", "offer"), *lease], yiaddr=mine), 0.012)
+    request = [("message-type", "request"), ("requested_addr", mine), ("server_id", server)]
+    add(client(xid, [*request, host, wanted]), 0.004)
+    add(reply(xid, [("message-type", "ack"), *lease], yiaddr=mine), 0.010)
+    # half a lease later: the client renews, talking to its server directly (unicast)
+    xid = 0x5A1B2C3D
+    renew = [("message-type", "request"), host, wanted]
+    add(client(xid, renew, src=mine, dst=server, ciaddr=mine, flags=0), 1800.0)
+    add(reply(xid, [("message-type", "ack"), *lease], yiaddr=mine, ciaddr=mine), 0.003)
+    # the laptop moves to another network and asks to keep its address: that server refuses
+    xid = 0x77C0FFEE
+    add(client(xid, [("message-type", "request"), ("requested_addr", mine), wanted]), 600.0)
+    refusal = [("message-type", "nak"), ("server_id", server), ("message", "wrong network")]
+    add(reply(xid, refusal), 0.006)
+    xid = 0x77C0FFEF
+    add(client(xid, [("message-type", "discover"), host, wanted]), 0.9)
+    add(reply(xid, [("message-type", "offer"), *lease], yiaddr=other), 0.010)
+    # the host is shut down: it gives the address back
+    xid = 0x1122AABB
+    release = [("message-type", "release"), ("server_id", server)]
+    add(client(xid, release, src=mine, dst=server, ciaddr=mine, flags=0), 900.0)
+    save("dhcp", "dhcp_lease", frames, times)
+
+
+# ---------------------------------------------------------------- fragments
+def make_fragments():
+    m1, m2 = "aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"
+    c, s = "10.0.0.5", "10.0.0.9"
+    frames, times, add = timeline()
+
+    def datagram(src, dst, payload, ident, proto):
+        base = IP(src=src, dst=dst, id=ident, proto=proto)
+        return fragment(base / Raw(payload), fragsize=1480)
+
+    def wire(packets, src_mac, dst_mac):
+        return [Ether(src=src_mac, dst=dst_mac) / p for p in packets]
+
+    body = bytes(i % 251 for i in range(3000))
+    # 1. a UDP datagram of 3008 bytes in three fragments, in order; a reply of the same size
+    udp = bytes(UDP(sport=40001, dport=7) / Raw(body))
+    for i, f in enumerate(wire(datagram(c, s, udp, 0x1111, 17), m1, m2)):
+        add(f, 0 if not i else 0.0002)
+    udp = bytes(UDP(sport=7, dport=40001) / Raw(body))
+    for i, f in enumerate(wire(datagram(s, c, udp, 0x2222, 17), m2, m1)):
+        add(f, 0.0005 if not i else 0.0002)
+    # 2. the next datagram arrives out of order: last fragment, first, then the middle one
+    udp = bytes(UDP(sport=40002, dport=7) / Raw(body))
+    parts = wire(datagram(c, s, udp, 0x1112, 17), m1, m2)
+    for dt, i in zip((1.0, 0.0003, 0.0004), (2, 0, 1), strict=True):
+        add(parts[i], dt)
+    # 3. a ping with a 4000 byte payload: the request and the reply are both fragmented
+    icmp = bytes(ICMP(type=8, id=0x77, seq=1) / Raw(bytes(range(256)) * 15 + bytes(160)))
+    for i, f in enumerate(wire(datagram(c, s, icmp, 0x1113, 1), m1, m2)):
+        add(f, 2.0 if not i else 0.0002)
+    icmp = bytes(ICMP(type=0, id=0x77, seq=1) / Raw(bytes(range(256)) * 15 + bytes(160)))
+    for i, f in enumerate(wire(datagram(s, c, icmp, 0x2223, 1), m2, m1)):
+        add(f, 0.001 if not i else 0.0002)
+    # 4. a datagram whose middle fragment never arrives (the others stay unassembled)
+    udp = bytes(UDP(sport=40003, dport=7) / Raw(body))
+    parts = wire(datagram(c, s, udp, 0x1114, 17), m1, m2)
+    add(parts[0], 3.0)
+    add(parts[2], 0.0003)
+    save("fragments", "ip_fragments", frames, times)
+
+
+# ---------------------------------------------------------------- portscan
+def make_portscan():
+    ms, mt = "aa:bb:cc:00:00:66", "aa:bb:cc:00:00:05"
+    scanner, target = "10.0.0.66", "10.0.0.5"
+    frames, times, add = timeline()
+    sport, isn_s, isn_t = 54321, 0x5CA11000, 0x70000000
+    open_ports, closed, filtered = {22, 80, 443}, {21, 23, 25, 110, 3306}, {139, 445, 8080}
+    out = Ether(src=ms, dst=mt) / IP(src=scanner, dst=target, ttl=47)
+    back = Ether(src=mt, dst=ms) / IP(src=target, dst=scanner)
+    first = True
+    for port in sorted(open_ports | closed | filtered):
+        isn = isn_s + port
+        syn = TCP(sport=sport, dport=port, flags="S", seq=isn, window=1024)
+        add(out / syn, 0.0 if first else 0.0004)
+        first = False
+        if port in open_ports:
+            synack = TCP(sport=port, dport=sport, flags="SA", seq=isn_t + port, ack=isn + 1)
+            add(back / synack, 0.0003)
+            # a half-open scan: the scanner never completes the handshake, it resets it
+            rst = TCP(sport=sport, dport=port, flags="R", seq=isn + 1, window=0)
+            add(out / rst, 0.0002)
+        elif port in closed:
+            rst = TCP(sport=port, dport=sport, flags="RA", seq=0, ack=isn + 1)
+            add(back / rst, 0.0003)
+        else:
+            # nothing comes back: the scanner tries once more a second later and gives up
+            add(out / TCP(sport=sport, dport=port, flags="S", seq=isn, window=1024), 1.0)
+    save("portscan", "tcp_port_scan", frames, times)
+
+
+# ---------------------------------------------------------------- teardown
+def make_teardown():
+    m1, m2 = "aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"
+    c, s = "10.0.0.5", "10.0.0.9"
+    frames, times, add = timeline()
+
+    class Conn:
+        """One TCP connection; `send` keeps sequence numbers consistent (data and FIN count)."""
+
+        def __init__(self, sport, dport, isn_c, isn_s):
+            self.ports = {"c": (sport, dport), "s": (dport, sport)}
+            self.seq = {"c": isn_c, "s": isn_s}
+            self.ip = {
+                "c": Ether(src=m1, dst=m2) / IP(src=c, dst=s),
+                "s": Ether(src=m2, dst=m1) / IP(src=s, dst=c),
+            }
+
+        def send(self, who, flags="A", data=b"", dt=0.001, win=64240, ack=None, seq=None):
+            other = "s" if who == "c" else "c"
+            tcp = TCP(
+                sport=self.ports[who][0],
+                dport=self.ports[who][1],
+                flags=flags,
+                seq=self.seq[who] if seq is None else seq,
+                ack=self.seq[other] if ack is None else ack,
+                window=win,
+            )
+            add(self.ip[who] / tcp / Raw(data) if data else self.ip[who] / tcp, dt)
+            if seq is None:
+                self.seq[who] += len(data) + ("S" in flags) + ("F" in flags)
+
+        def open(self, dt):
+            self.send("c", "S", dt=dt)
+            self.send("s", "SA", dt=0.010)
+            self.send("c", dt=0.010)
+
+    # 1. an orderly close: the client sends FIN first, the server answers with its own FIN
+    a = Conn(40001, 80, 1000, 5000)
+    a.open(0)
+    a.send("c", "PA", b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n", 0.001)
+    a.send("s", "A", dt=0.005)
+    a.send("s", "PA", b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", 0.002)
+    a.send("c", "FA", dt=0.020)
+    a.send("s", "A", dt=0.002)
+    a.send("s", "FA", dt=0.002)
+    a.send("c", "A", dt=0.010)
+    # 2. a half-close: the client is done sending and says so, the server keeps sending
+    b = Conn(40002, 5001, 2000, 7000)
+    b.open(0.5)
+    b.send("c", "PA", b"upload 100 bytes\n", 0.001)
+    b.send("c", "FA", dt=0.001)
+    b.send("s", "A", dt=0.005)
+    b.send("s", "PA", bytes(range(200)), 0.050)
+    b.send("c", "A", dt=0.010)
+    b.send("s", "PA", bytes(range(100)), 0.050)
+    b.send("c", "A", dt=0.010)
+    b.send("s", "FA", dt=0.050)
+    b.send("c", "A", dt=0.010)
+    # 3. an abortive close: the server drops the connection with a reset in the middle of a transfer
+    r = Conn(40003, 5002, 3000, 9000)
+    r.open(0.5)
+    r.send("c", "PA", b"send me the file\n", 0.001)
+    r.send("s", "PA", bytes(1000), 0.005)
+    r.send("c", "A", dt=0.010)
+    r.send("s", "RA", dt=0.200)
+    r.send("c", "PA", b"hello?\n", 0.300)
+    r.send("s", "R", dt=0.001, seq=r.seq["s"], ack=0)
+    # 4. a receiver that runs out of buffer space: zero window, then a window update (the 1-byte
+    # window probe is left out, see the issue about io,phs counting it as data)
+    z = Conn(40004, 5003, 4000, 11000)
+    z.open(0.5)
+    z.send("c", "PA", bytes(1000), 0.001)
+    z.send("s", "A", dt=0.005, win=1000)
+    z.send("c", "PA", bytes(1000), 0.001)
+    z.send("s", "A", dt=0.005, win=0)
+    z.send("s", "A", dt=1.000, win=4000)
+    z.send("c", "PA", bytes(1000), 0.002)
+    z.send("s", "A", dt=0.005, win=3000)
+    z.send("c", "FA", dt=0.020)
+    z.send("s", "A", dt=0.002, win=3000)
+    z.send("s", "FA", dt=0.002, win=3000)
+    z.send("c", "A", dt=0.010)
+    save("teardown", "tcp_teardown", frames, times)
+
+
+# ---------------------------------------------------------------- vlan
+def make_vlan():
+    ma, mb, mr = "aa:bb:cc:00:00:0a", "aa:bb:cc:00:00:0b", "aa:bb:cc:00:00:01"
+    frames, times, add = timeline()
+    bc = "ff:ff:ff:ff:ff:ff"
+
+    def tagged(src, dst, *tags):
+        """An Ethernet frame behind one or more tags: (vlan id, priority) pairs, outermost first."""
+        first = 0x88A8 if len(tags) > 1 else 0x8100
+        frame = Ether(src=src, dst=dst, type=first)
+        for i, (vid, prio) in enumerate(tags):
+            cls = Dot1AD if i == 0 and len(tags) > 1 else Dot1Q
+            frame = frame / cls(vlan=vid, prio=prio)
+        return frame
+
+    ping = ICMP(type=8, id=0x10, seq=1) / Raw(bytes(range(32)))
+    pong = ICMP(type=0, id=0x10, seq=1) / Raw(bytes(range(32)))
+    # VLAN 10: ARP, then a ping (all frames carry the tag)
+    add(tagged(ma, bc, (10, 0)) / ARP(op=1, hwsrc=ma, psrc="10.10.0.5", pdst="10.10.0.1"), 0)
+    add(
+        tagged(mr, ma, (10, 0)) / ARP(op=2, hwsrc=mr, psrc="10.10.0.1", hwdst=ma, pdst="10.10.0.5"),
+        0.001,
+    )
+    add(tagged(ma, mr, (10, 0)) / IP(src="10.10.0.5", dst="10.10.0.1") / ping, 0.001)
+    add(tagged(mr, ma, (10, 0)) / IP(src="10.10.0.1", dst="10.10.0.5") / pong, 0.001)
+    # VLAN 20: another subnet (the same host numbers), voice traffic marked with priority 5
+    udp = UDP(sport=16384, dport=16384) / Raw(bytes(160))
+    add(tagged(mb, mr, (20, 5)) / IP(src="10.20.0.5", dst="10.20.0.1", tos=0xB8) / udp, 0.5)
+    add(tagged(mr, mb, (20, 5)) / IP(src="10.20.0.1", dst="10.20.0.5", tos=0xB8) / udp, 0.020)
+    # a frame without a tag, the same ping as on VLAN 10
+    add(Ether(src=ma, dst=mr) / IP(src="10.0.0.5", dst="10.0.0.1") / ping, 0.5)
+    # QinQ: a provider tag (VLAN 100, type 0x88a8) around the customer tag (VLAN 10)
+    add(tagged(ma, mr, (100, 0), (10, 0)) / IP(src="10.10.0.5", dst="10.10.0.1") / ping, 0.5)
+    add(tagged(mr, ma, (100, 0), (10, 0)) / IP(src="10.10.0.1", dst="10.10.0.5") / pong, 0.001)
+    # a second customer behind another provider tag, and a priority tag (VLAN 0)
+    add(tagged(mb, mr, (200, 0), (10, 0)) / IP(src="10.30.0.5", dst="10.30.0.1") / ping, 0.5)
+    add(tagged(mb, mr, (0, 6)) / IP(src="10.40.0.5", dst="10.40.0.1") / ping, 0.5)
+    save("vlan", "vlan_qinq", frames, times)
+
+
+# ---------------------------------------------------------------- httppipe
+def make_httppipe():
+    m1, m2 = "aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"
+    c, s = "10.0.0.5", "93.184.216.34"
+    sp, dp = 41500, 80
+    fwd, rev = Ether(src=m1, dst=m2) / IP(src=c, dst=s), Ether(src=m2, dst=m1) / IP(src=s, dst=c)
+    seq = {"c": 7000, "s": 3000}
+    frames = []
+
+    def send(who, payload=b"", flags="A"):
+        mine, other = ("c", "s") if who == "c" else ("s", "c")
+        base, ports = (fwd, (sp, dp)) if who == "c" else (rev, (dp, sp))
+        tcp = TCP(sport=ports[0], dport=ports[1], flags=flags, seq=seq[mine], ack=seq[other])
+        frames.append(base / tcp / Raw(payload) if payload else base / tcp)
+        seq[mine] += len(payload) + ("S" in flags or "F" in flags)
+
+    def answer(*parts):
+        """Segments from the server, then one acknowledgement from the client."""
+        for i, part in enumerate(parts):
+            send("s", part, "PA" if i == len(parts) - 1 else "A")
+        send("c")
+
+    def chunked(*chunks):
+        body = b"".join(b"%x\r\n" % len(chunk) + chunk + b"\r\n" for chunk in chunks)
+        return body + b"0\r\n\r\n"
+
+    def response(status, body, headers=b""):
+        head = b"HTTP/1.1 %s\r\nContent-Type: text/plain\r\n%s" % (status, headers)
+        return head + b"Content-Length: %d\r\n\r\n" % len(body) + body
+
+    send("c", flags="S")
+    send("s", flags="SA")
+    send("c")
+    # 1. pipelining: three requests leave in one segment, before the first answer is back
+    host = b"Host: example.com\r\n\r\n"
+    pipelined = b"".join(
+        b"GET /static/%s HTTP/1.1\r\n%s" % (n, host) for n in (b"a.css", b"b.js", b"c.txt")
+    )
+    send("c", pipelined, "PA")
+    send("s")
+    answer(response(b"200 OK", b"body { margin: 0 }\n"))
+    answer(response(b"200 OK", b"console.log('b');\n"))
+    # the third answer is cut in two segments
+    third = response(b"200 OK", b"third file, the last of the pipeline\n")
+    answer(third[:40], third[40:])
+    # 2. a chunked response: the size of the body is not known when the headers are sent
+    send("c", b"GET /stream HTTP/1.1\r\n" + host, "PA")
+    head = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n"
+    lines = [
+        b"first chunk of the stream\n",
+        b"second chunk, a little longer than the first\n",
+        b"third\n",
+    ]
+    body = chunked(*lines)
+    cut = head + body[:30]  # the first chunk and the beginning of the second one share a segment
+    answer(cut, body[30:75], body[75:])
+    # 3. a chunked request: an upload of unknown size; the answer has a Content-Length
+    upload = (
+        b"POST /upload HTTP/1.1\r\nHost: example.com\r\nContent-Type: text/plain\r\n"
+        b"Transfer-Encoding: chunked\r\n\r\n"
+    )
+    parts = [b"uploaded in two chunks, ", b"the first and the second"]
+    request = upload + chunked(*parts)
+    send("c", request[: len(upload) + 10], "A")
+    send("s")
+    send("c", request[len(upload) + 10 :], "PA")
+    answer(response(b"201 Created", b"stored 48 bytes\n", b"Location: /uploads/1\r\n"))
+    send("c", flags="FA")
+    send("s", flags="FA")
+    send("c")
+    save("httppipe", "http_pipelining_chunked", frames)
+
+
 if want("small"):
     make_small()
 if want("bad"):
@@ -635,3 +1237,21 @@ if want("retransmission"):
     make_retransmission()
 if want("nxdomain"):
     make_nxdomain()
+if want("arp"):
+    make_arp()
+if want("icmp"):
+    make_icmp()
+if want("ndp"):
+    make_ndp()
+if want("dhcp"):
+    make_dhcp()
+if want("fragments"):
+    make_fragments()
+if want("portscan"):
+    make_portscan()
+if want("teardown"):
+    make_teardown()
+if want("vlan"):
+    make_vlan()
+if want("httppipe"):
+    make_httppipe()
