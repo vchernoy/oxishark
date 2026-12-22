@@ -49,7 +49,7 @@ const FILTERS = [
 ];
 const INVALID = ["nosuch.field == 1", "ip.addr ==", "frame matches \"a\""];
 
-const tableTsv = (file) => execFileSync(cli, ["table", file], { encoding: "utf8", maxBuffer: 1 << 28 })
+const tableTsv = (file) => execFileSync(cli, ["table", file, "-o", "ip.defragment:TRUE"], { encoding: "utf8", maxBuffer: 1 << 28 })
   .split("\n").filter(Boolean).map((l) => l.split("\t"));
 /** Frame numbers passing `-Y filter`, or null when the CLI rejects the filter. */
 function cliMatches(file, filter) {

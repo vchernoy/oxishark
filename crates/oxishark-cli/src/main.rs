@@ -107,7 +107,7 @@ fn sink(r: std::io::Result<()>) -> Sink {
     }
 }
 
-fn table(path: &str, prefs: oxishark_core::Prefs) -> ExitCode {
+fn table(path: &str, prefs: oxishark_core::Prefs, defrag: bool) -> ExitCode {
     let mut reader = match open_capture(path, false) {
         Ok(r) => r,
         Err((e, OpenFailure::Format)) => {
@@ -126,6 +126,7 @@ fn table(path: &str, prefs: oxishark_core::Prefs) -> ExitCode {
     }
     let compat = compat();
     let mut flows = oxishark_core::Flows::new(prefs, oxishark_core::Limits::default());
+    flows.set_ip_defrag(defrag);
     let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
     // The header is written even for a capture with no frames.
     let mut result = sink(oxishark_core::table::write_tsv_header(&mut out));
@@ -1149,20 +1150,23 @@ fn main() -> ExitCode {
             // `oxishark table <file> [-o pref:value]...`
             let mut prefs = oxishark_core::Prefs::default();
             let mut it = rest.iter();
+            let mut ip_defrag = false;
             while let Some(a) = it.next() {
                 let ok = a == "-o"
                     && it.next().is_some_and(|v| {
                         let mut defrag = args::Defrag::default();
-                        args::apply_pref(&mut prefs, &mut defrag, v).is_ok()
-                            && defrag.v4 != Some(true)
-                            && defrag.v6.is_none()
+                        let ok = args::apply_pref(&mut prefs, &mut defrag, v).is_ok()
+                            && defrag.v6.is_none();
+                        // Only IPv4 defragmentation can be asked for (the default is off).
+                        ip_defrag |= defrag.v4 == Some(true);
+                        ok
                     });
                 if !ok {
                     eprintln!("{USAGE}");
                     return ExitCode::from(2);
                 }
             }
-            return table(path, prefs);
+            return table(path, prefs, ip_defrag);
         }
     }
     match args::parse(&argv, compat()) {

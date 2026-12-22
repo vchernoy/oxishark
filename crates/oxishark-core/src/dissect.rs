@@ -775,6 +775,7 @@ impl Fields {
     pub(crate) fn wants_field(&self, name: &str) -> bool {
         self.8.wants(name)
     }
+
     pub(crate) fn truncate_chain(&mut self, len: usize) {
         self.11.truncate(len);
     }

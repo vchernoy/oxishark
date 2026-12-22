@@ -141,6 +141,7 @@ fn table_json(bytes: &[u8]) -> Result<String, oxishark_core::OpenError> {
     }
     out.push_str("],\"rows\":[");
     let mut flows = Flows::new(Prefs::default(), Limits::default());
+    flows.set_ip_defrag(true);
     let mut first = true;
     while let Some((fr, info)) = reader.next_record()? {
         if !first {

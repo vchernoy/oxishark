@@ -1466,3 +1466,26 @@ fn selected_time_fields_track_filtered_frames() {
         assert_eq!(out, format!("1.000000000\t1.000000000\t{displayed}\n"));
     }
 }
+
+#[test]
+fn udp_conversation_fields_survive_a_display_filter() {
+    // The conversation of a frame counts the frames the filter rejects (#622).
+    let data = include_bytes!("../../../corpus/synthetic/dns_basic.pcap");
+    let args = [
+        "-r",
+        "-",
+        "-T",
+        "fields",
+        "-e",
+        "frame.number",
+        "-e",
+        "udp.stream",
+        "-e",
+        "udp.time_delta",
+        "-Y",
+        "frame.number == 2",
+    ];
+    let (code, out, err) = run(&args, data);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(out, "2\t0\t0.010000000\n");
+}

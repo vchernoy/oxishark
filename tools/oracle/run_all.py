@@ -80,10 +80,10 @@ def cmd_selftest():
     rep, ex, mf = compare.compare(cols, rows, our_cols, bad, protos)
     assert rep["tcp"]["agree"] == rep["tcp"]["cells"] - 2, rep["tcp"]
     assert rep["ip"]["agree"] == rep["ip"]["cells"] - 1, rep["ip"]
-    assert rep["udp"]["cov"][0] == 4 and rep["udp"]["cov"][1] == 5
+    assert rep["udp"]["cov"][0] == 8 and rep["udp"]["cov"][1] == 9, rep["udp"]["cov"]
     print(
         "2. 3 cells swapped and a column removed: exactly these mismatches found, "
-        "udp coverage 4/5 -- ok"
+        "udp coverage 8/9 -- ok"
     )
     # 3) normalisation: hex vs decimal and case
     r2 = copy.deepcopy(rows)

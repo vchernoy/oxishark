@@ -589,13 +589,6 @@ struct TaOut {
     karn: bool,
 }
 
-/// Whether any field of the UDP conversation is asked for.
-fn udp_wanted(f: &Fields) -> bool {
-    ["udp.stream", "udp.time_relative", "udp.time_delta"]
-        .iter()
-        .any(|n| f.wants_field(n))
-}
-
 /// `secs.nanos` as tshark prints a time difference.
 fn rel_time(ns: Ns) -> String {
     let sign = if ns < 0 { "-" } else { "" };
@@ -1011,7 +1004,7 @@ impl Flows {
             conv.last_frame = u32::try_from(fr.number).unwrap_or(u32::MAX);
             self.enforce_limits();
         }
-        if let Some(h) = f.5.udp_hdr.filter(|_| udp_wanted(f)) {
+        if let Some(h) = f.5.udp_hdr {
             return Some(Annotation {
                 reasm: Some(Box::new(ReasmNote {
                     datagram: Some(Datagram {

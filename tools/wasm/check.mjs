@@ -95,7 +95,7 @@ for cases in (r.flag_columns(), r.packet_columns()):
   }
   const expected = fields(names);
   const whole = JSON.parse(parse_capture(bytes));
-  const table = spawnSync(cli, ["table", "-"], { input: bytes, encoding: "utf8", maxBuffer: 16 << 20 });
+  const table = spawnSync(cli, ["table", "-", "-o", "ip.defragment:TRUE"], { input: bytes, encoding: "utf8", maxBuffer: 16 << 20 });
   assert.equal(table.status, 0, table.stderr);
   assert.deepEqual(table.stdout.split("\n").slice(0, -1).map(line => line.split("\t")),
     [whole.columns, ...whole.rows]);
@@ -250,7 +250,7 @@ const header = JSON.parse(parse_capture(readFileSync(join(root, "corpus/syntheti
 const tmp = mkdtempSync(join(tmpdir(), "oxishark-check-"));
 process.on("exit", () => rmSync(tmp, { recursive: true, force: true }));
 function cliTable(path) {
-  const r = spawnSync(cli, ["table", path], { encoding: "utf8", maxBuffer: 1 << 30 });
+  const r = spawnSync(cli, ["table", path, "-o", "ip.defragment:TRUE"], { encoding: "utf8", maxBuffer: 1 << 30 });
   const warning = /^oxishark: warning: (.*)$/m.exec(r.stderr)?.[1] ?? null;
   return r.status === 0 ? { text: r.stdout, warning } : null;
 }

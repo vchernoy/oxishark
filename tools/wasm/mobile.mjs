@@ -220,7 +220,7 @@ export async function checkMobile(browser, base) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
     const file = join(root, "corpus/synthetic/arp_icmp.pcap");
-    const expected = execFileSync(join(root, "target/release/oxishark"), ["table", file], { encoding: "utf8" })
+    const expected = execFileSync(join(root, "target/release/oxishark"), ["table", file, "-o", "ip.defragment:TRUE"], { encoding: "utf8" })
       .split("\n").filter(Boolean).slice(1).map(line => line.split("\t"));
     await page.goto(base);
     await fits(page, "empty");
