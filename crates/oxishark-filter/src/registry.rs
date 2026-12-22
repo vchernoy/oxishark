@@ -218,9 +218,40 @@ fn direct(ty: FieldType, name: &str, fields: &Fields) -> Vec<Value> {
 
 /// Protocol names usable on their own (`tcp`, `dns`).
 pub const PROTOCOLS: &[&str] = &[
-    "frame", "eth", "sll", "null", "ppp", "radiotap", "wlan", "arp", "ip", "ipv6", "icmp",
-    "icmpv6", "tcp", "udp", "dns", "mdns", "llmnr", "http", "ssdp", "ah", "esp", "ntp", "igmp",
-    "vrrp", "sctp", "ospf", "dccp", "mpls", "lldp", "dhcp", "dhcpv6", "tls",
+    "frame",
+    "eth",
+    "vlan",
+    "ieee8021ad",
+    "sll",
+    "null",
+    "ppp",
+    "radiotap",
+    "wlan",
+    "arp",
+    "ip",
+    "ipv6",
+    "icmp",
+    "icmpv6",
+    "tcp",
+    "udp",
+    "dns",
+    "mdns",
+    "llmnr",
+    "http",
+    "ssdp",
+    "ah",
+    "esp",
+    "ntp",
+    "igmp",
+    "vrrp",
+    "sctp",
+    "ospf",
+    "dccp",
+    "mpls",
+    "lldp",
+    "dhcp",
+    "dhcpv6",
+    "tls",
 ];
 
 /// Which protocol name tshark gives a frame carrying `dns.*` fields: UDP port 53 is `dns`, 5353
@@ -1424,6 +1455,141 @@ static FIELDS: &[FieldDef] = &[
         name: "arp.dst.proto_ipv4",
         ty: FieldType::Ipv4,
         source: Source::Direct("arp.dst.proto_ipv4"),
+    },
+    FieldDef {
+        name: "eth.len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("eth.len"),
+    },
+    FieldDef {
+        name: "eth.invalid_lentype",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("eth.invalid_lentype"),
+    },
+    FieldDef {
+        name: "eth.dst.oui",
+        ty: FieldType::Uint(24),
+        source: Source::Direct("eth.dst.oui"),
+    },
+    FieldDef {
+        name: "eth.src.oui",
+        ty: FieldType::Uint(24),
+        source: Source::Direct("eth.src.oui"),
+    },
+    FieldDef {
+        name: "eth.addr.oui",
+        ty: FieldType::Uint(24),
+        source: Source::Direct("eth.addr.oui"),
+    },
+    FieldDef {
+        name: "eth.dst.ig",
+        ty: FieldType::Bool,
+        source: Source::Bits("eth.dst.oui", 0x1_0000, 16),
+    },
+    FieldDef {
+        name: "eth.dst.lg",
+        ty: FieldType::Bool,
+        source: Source::Bits("eth.dst.oui", 0x2_0000, 17),
+    },
+    FieldDef {
+        name: "eth.src.ig",
+        ty: FieldType::Bool,
+        source: Source::Bits("eth.src.oui", 0x1_0000, 16),
+    },
+    FieldDef {
+        name: "eth.src.lg",
+        ty: FieldType::Bool,
+        source: Source::Bits("eth.src.oui", 0x2_0000, 17),
+    },
+    FieldDef {
+        name: "eth.ig",
+        ty: FieldType::Bool,
+        source: Source::Bits("eth.addr.oui", 0x1_0000, 16),
+    },
+    FieldDef {
+        name: "eth.lg",
+        ty: FieldType::Bool,
+        source: Source::Bits("eth.addr.oui", 0x2_0000, 17),
+    },
+    FieldDef {
+        name: "vlan.priority",
+        ty: FieldType::Uint(16),
+        source: Source::Bits("vlan.tci", 0xe000, 13),
+    },
+    FieldDef {
+        name: "vlan.dei",
+        ty: FieldType::Bool,
+        source: Source::Bits("vlan.tci", 0x1000, 12),
+    },
+    FieldDef {
+        name: "vlan.id",
+        ty: FieldType::Uint(16),
+        source: Source::Bits("vlan.tci", 0xfff, 0),
+    },
+    FieldDef {
+        name: "vlan.etype",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("vlan.etype"),
+    },
+    FieldDef {
+        name: "vlan.len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("vlan.len"),
+    },
+    FieldDef {
+        name: "ieee8021ad.priority",
+        ty: FieldType::Uint(16),
+        source: Source::Bits("ieee8021ad.tci", 0xe000, 13),
+    },
+    FieldDef {
+        name: "ieee8021ad.dei",
+        ty: FieldType::Uint(16),
+        source: Source::Bits("ieee8021ad.tci", 0x1000, 12),
+    },
+    FieldDef {
+        name: "ieee8021ad.id",
+        ty: FieldType::Uint(16),
+        source: Source::Bits("ieee8021ad.tci", 0xfff, 0),
+    },
+    FieldDef {
+        name: "arp.hw.type",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("arp.hw.type"),
+    },
+    FieldDef {
+        name: "arp.proto.type",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("arp.proto.type"),
+    },
+    FieldDef {
+        name: "arp.hw.size",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("arp.hw.size"),
+    },
+    FieldDef {
+        name: "arp.proto.size",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("arp.proto.size"),
+    },
+    FieldDef {
+        name: "arp.dst.hw_mac",
+        ty: FieldType::Mac,
+        source: Source::Direct("arp.dst.hw_mac"),
+    },
+    FieldDef {
+        name: "arp.isgratuitous",
+        ty: FieldType::Bool,
+        source: Source::Present("arp.isgratuitous"),
+    },
+    FieldDef {
+        name: "arp.isprobe",
+        ty: FieldType::Bool,
+        source: Source::Present("arp.isprobe"),
+    },
+    FieldDef {
+        name: "arp.isannouncement",
+        ty: FieldType::Bool,
+        source: Source::Present("arp.isannouncement"),
     },
     FieldDef {
         name: "ip.version",
@@ -2745,7 +2911,8 @@ mod tests {
             };
             for n in names {
                 assert!(
-                    oxishark_core::table::is_supported_field(n),
+                    oxishark_core::table::is_supported_field(n)
+                        || oxishark_core::table::HIDDEN.contains(&n),
                     "{} reads {n}, which the dissector does not emit",
                     f.name
                 );
@@ -2795,7 +2962,8 @@ mod presence_tests {
             };
             dissect_into(&frame, Compat::V46, &mut fields, false);
             assert_eq!(protocol_present(proto, &fields), expected);
-            assert!(!super::has_prefix(&fields, proto));
+            // ARP shows its hardware type as soon as two bytes are there.
+            assert!(proto == "arp" || !super::has_prefix(&fields, proto));
         }
     }
 
