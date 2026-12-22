@@ -1,3 +1,5 @@
+*|P|Short Frame|_ws.short
+*|P|Malformed Packet|_ws.malformed
 *|P|Address Resolution Protocol|arp
 *|F|Hardware type|arp.hw.type|FT_UINT16|arp|BASE_DEC|0x0|
 *|F|Protocol type|arp.proto.type|FT_UINT16|arp|BASE_HEX|0x0|
