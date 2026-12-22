@@ -230,6 +230,8 @@ jobs:
           HOMEBREW_NO_INSTALL_FROM_API: '1'
         run: |
           brew tap-new --no-git local/oxishark-check
+          # Newer Homebrew refuses formulae from a tap nobody has trusted; this one is CI's own.
+          brew trust local/oxishark-check
           tap="$(brew --repository)/Library/Taps/local/homebrew-oxishark-check"
           cp assets/oxishark.rb "$tap/Formula/oxishark.rb"
           brew audit --strict --formula local/oxishark-check/oxishark
