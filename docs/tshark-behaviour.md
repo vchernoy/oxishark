@@ -2140,6 +2140,17 @@ Moving the blocks after the first packet removes them from TShark
 output. OxiShark still rejects later statistics on copy to avoid
 silently discarding metadata.
 
+## Short Custom Blocks (#55)
+
+For both 0x00000bad and 0x40000bad, a total length of 12 leaves no
+room for the four-byte private enterprise number. With `-nr- -Tfields
+-eframe.number -eframe.time_epoch`, TShark reports a CB error and
+retains only packets before the block. Even before the first packet this is a read error,
+with status 2 through 4.4 and 14 on 4.6. See `short_custom_blocks` in `tools/oracle/isb.py`.
+A valid 24-byte block with enterprise number 32473 and eight data
+bytes produces a numbered row of length 8. Its timestamp is empty
+on 4.0.17 and can repeat the previous packet time on 4.6.10 (#541).
+
 ## Interface Statistics Blocks (#55)
 
 An ISB option must fit inside the body.

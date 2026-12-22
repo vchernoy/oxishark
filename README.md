@@ -96,6 +96,9 @@ On pcapng input, Interface Statistics Blocks do not count as packets.
 Decoding stops if the interface ID or timestamp is missing or an option
 extends past the end of the block. The reader
 keeps earlier frames and does not expose the optional interface counters.
+The same stop rule applies to Custom Blocks missing their private
+enterprise number. The reader skips well-formed Custom Blocks, so
+frame numbers after them can differ from TShark (see [#541](../../issues/541)).
 
 For pcapng input, use `-T fields -e frame.section_number -e frame.interface_id`
 to identify the section (from 1) and its interface (from 0). These CLI

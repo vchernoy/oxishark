@@ -541,6 +541,25 @@ fn copy_sections_in_one_byte_reads_preserves_input_ids() {
 }
 
 #[test]
+fn missing_custom_block_enterprise_number_stops_decoding() {
+    let section = tiny_section();
+    for kind in [0xbadu32, 0x4000_0bad] {
+        for (offset, count) in [(48, 0), (section.len(), 1)] {
+            let mut data = section[..offset].to_vec();
+            data.extend(kind.to_le_bytes());
+            data.extend(12u32.to_le_bytes().repeat(2));
+            data.extend_from_slice(&section[48..]);
+            let result = whole(&data);
+            assert_eq!(streamed(&data, &[1], true), result);
+            assert_eq!(pushed(&data, 3), result);
+            let (rows, warning) = result.unwrap();
+            assert_eq!(rows.len(), count);
+            assert!(warning.unwrap().contains("CB"));
+        }
+    }
+}
+
+#[test]
 fn short_interface_statistics_stop_before_later_packets() {
     let section = tiny_section();
     for (offset, count) in [(48, 0), (section.len(), 1)] {

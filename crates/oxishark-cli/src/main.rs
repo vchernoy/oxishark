@@ -179,13 +179,13 @@ impl Reader {
 
     /// The message for a capture that stopped early, once `next_frame` has returned `None`.
     fn report(&self) -> Option<ReadReport> {
-        if let Some(count) = self.inner.packets_before_metadata_error() {
+        if self.inner.packets_before_metadata_error().is_some() {
             return Some(ReadReport {
                 message: format!(
                     "The capture file appears to be damaged or corrupt: {}.",
                     self.inner.warning()?
                 ),
-                opening: count == 0,
+                opening: self.inner.metadata_opening_error(),
             });
         }
         let cut = match &self.end {

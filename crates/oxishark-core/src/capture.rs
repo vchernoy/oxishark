@@ -207,7 +207,9 @@ enum State {
         interface: PacketInterface,
         packet_options: Option<PacketOptions>,
     },
-    InvalidMetadata,
+    InvalidMetadata {
+        opening: bool,
+    },
     Done,
 }
 
@@ -253,7 +255,7 @@ impl Decoder {
             State::Snoop => Ok(self.snoop_record(input, eof)),
             State::Pcap { .. } => Ok(self.pcap_record(input, eof)),
             State::Pcapng { .. } => Ok(self.pcapng_block(input, eof)),
-            State::InvalidMetadata | State::Done => Ok(Step::End),
+            State::InvalidMetadata { .. } | State::Done => Ok(Step::End),
         }
     }
 
@@ -448,12 +450,30 @@ impl Decoder {
         }
     }
 
-    fn invalid_isb(&mut self, reason: &str) -> Step {
-        self.state = State::InvalidMetadata;
-        Step::Warn(format!(
-            "pcapng Interface Statistics Block (ISB) at byte {} {reason}",
-            self.offset
-        ))
+    fn metadata_block(&mut self, kind: u32, r: Rd, body: &[u8], len: usize) -> Step {
+        if kind == 5 {
+            if let Err(reason) = check_isb(r, body) {
+                return self.invalid_metadata(
+                    "Interface Statistics Block (ISB)",
+                    &reason,
+                    self.count == 0,
+                );
+            }
+        } else if body.len() < 4 {
+            // Custom Blocks are records, so a missing enterprise number
+            // is a read error even when no packets have been delivered.
+            return self.invalid_metadata(
+                "Custom Block (CB)",
+                "has no private enterprise number",
+                false,
+            );
+        }
+        Step::Skip(self.eat(len))
+    }
+
+    fn invalid_metadata(&mut self, name: &str, reason: &str, opening: bool) -> Step {
+        self.state = State::InvalidMetadata { opening };
+        Step::Warn(format!("pcapng {name} at byte {} {reason}", self.offset))
     }
 
     fn pcapng_block(&mut self, input: &[u8], eof: bool) -> Step {
@@ -513,11 +533,7 @@ impl Decoder {
             4 if !AddressUpdates::record(&mut self.addresses, r, body, self.offset) => {
                 return self.warn("invalid or oversized pcapng name resolution records".into());
             }
-            5 => {
-                if let Err(reason) = check_isb(r, body) {
-                    return self.invalid_isb(&reason);
-                }
-            }
+            5 | 0x0000_0bad | 0x4000_0bad => return self.metadata_block(btype, r, body, blen),
             2 | 6 => {
                 let Some((mut head, data, offset, id)) =
                     parse_packet(r, body, ifaces, number, btype)
@@ -1506,10 +1522,16 @@ impl<R: Read> CaptureReader<R> {
     }
 
     /// Number of packets before a malformed metadata block stopped parsing.
-    /// Zero distinguishes an opening error from a later read failure.
+    /// Custom Blocks are read as records even before the first packet.
     #[must_use]
     pub fn packets_before_metadata_error(&self) -> Option<u64> {
-        matches!(self.p.dec.state, State::InvalidMetadata).then_some(self.p.dec.count)
+        matches!(self.p.dec.state, State::InvalidMetadata { .. }).then_some(self.p.dec.count)
+    }
+
+    /// Whether the input failed while reading initial metadata, before record processing.
+    #[must_use]
+    pub fn metadata_opening_error(&self) -> bool {
+        matches!(self.p.dec.state, State::InvalidMetadata { opening: true })
     }
 
     /// Reads once from the source into the parser (sets end of input on EOF).

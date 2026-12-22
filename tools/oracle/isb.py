@@ -7,8 +7,40 @@ import tshark_table
 from raw_json import CLI, pcapng
 
 
+def short_custom_blocks(env):
+    count = 0
+    for order in ("<", ">"):
+        data = pcapng(order)
+        first = 92
+        second = first + struct.unpack_from(order + "I", data, first + 4)[0]
+        for kind in (0xBAD, 0x40000BAD):
+            block = struct.pack(order + "III", kind, 12, 12)
+            for offset in (first, second, len(data)):
+                sample = data[:offset] + block + data[offset:]
+                for flags in ([], ["-Yframe.number == 2"]):
+                    args = ["-nr-", "-Tfields", "-eframe.number", "-eframe.time_epoch", *flags]
+                    ref, got = [
+                        subprocess.run(
+                            [exe, *args], input=sample, env=env, capture_output=True, check=False
+                        )
+                        for exe in ("tshark", CLI)
+                    ]
+                    if (
+                        not ref.returncode
+                        or (ref.returncode, ref.stdout) != (got.returncode, got.stdout)
+                        or b"CB" not in ref.stderr
+                        or b"CB" not in got.stderr
+                    ):
+                        raise SystemExit(
+                            f"CB {order} {kind} {offset} {flags}: {ref.returncode}/{got.returncode}"
+                        )
+                    count += 1
+    print(f"Short custom blocks: {count} selections on {env['OXISHARK_COMPAT']}")
+
+
 def check():
     env = tshark_table.our_env()
+    short_custom_blocks(env)
     count = 0
     for order in ("<", ">"):
         data = pcapng(order)
