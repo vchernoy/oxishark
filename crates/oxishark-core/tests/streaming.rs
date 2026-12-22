@@ -435,6 +435,13 @@ fn snoop_ethernet_records_and_padding() {
         assert_eq!(kept, frames);
         assert!(warning.unwrap().contains("bad snoop record"));
     }
+    // Captured length above the original length is read as is (tshark does the same).
+    let mut longer = data.clone();
+    words(&mut longer, &[40, 3, 28, 0, 44, 5]);
+    longer.extend(b"xyzX");
+    let (kept, warning) = whole(&longer).unwrap();
+    assert_eq!((kept.len(), warning), (3, None));
+    assert_eq!((kept[2].3, kept[2].5.clone()), (40, b"xyz".to_vec()));
     for header in [[1, 4], [2, 8]] {
         let mut bad = b"snoop\0\0\0".to_vec();
         words(&mut bad, &header);

@@ -2242,6 +2242,46 @@ The first packet starts at offset 48 after eight extra zero bytes.
 With `-Yipv6`, the file has 140 bytes.
 The comparison also covers empty selections and nanosecond inputs.
 
+## Reading modified pcap and Red Hat 6.1 pcap (#629)
+
+Observed with `tshark -r`, `capinfos -t` and `-T fields -e frame.len`
+on 4.2.2, with files built byte by byte.
+
+- Magic `a1b2cd34` (either byte order) is "Modified tcpdump - pcap":
+  the 24-byte global header of classic pcap, then records with eight
+  extra bytes after the 16-byte record header. The version field (2.4 or
+  2.1), the link type (0, 1, 101) and the content of the eight bytes do
+  not change the result.
+- Red Hat 6.1 files carry the plain magic `a1b2c3d4` and the same global
+  header as plain pcap (`-F rh6_1pcap` writes version 2.4); capinfos
+  reports "RedHat 6.1 tcpdump - pcap". There is no field to tell it
+  apart, so the records decide. Files with one, two or three such records
+  are read as Red Hat 6.1. The same
+  records without the extra bytes stay "Wireshark/tcpdump/... - pcap",
+  as do plain files with 8 or 20 trailing bytes after two records, and a
+  file with a header only. A record whose captured length is above its
+  original length (with eight extra bytes) is read as plain pcap and
+  ends with "cut short in the middle of a packet".
+- A cut file keeps the earlier frames and ends with the same message.
+- Snoop records with a captured length above the original length are read
+  as they are (`frame.len` is the original length, `frame.cap_len` the
+  captured one).
+
+Known differences: a file with a single record plus eight extra bytes
+is Red Hat 6.1 for tshark but looks like a truncated plain capture
+(and is read as one) in oxishark, whose result must not depend on how
+the bytes arrive. With eight extra bytes, a first record of captured
+length 0 (1 s, 0 us, original 0) followed by the record (2 s, 0 us,
+44 bytes, original 44) is also read as Red Hat 6.1 by tshark, while
+the plain reading of those bytes chains too; oxishark reads it as
+plain pcap.
+
+oxishark reads the three formats the same way (see
+`extended_pcap_readback` in `tools/oracle/save.py`): a plain-magic file
+uses the plain layout when its first two records chain, else the Red Hat
+layout when they chain with the eight extra bytes (fraction below a
+million, captured length not above the original one).
+
 ## Ethernet snoop output (#47)
 
 With `-F snoop -w -`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
