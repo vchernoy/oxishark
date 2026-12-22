@@ -98,7 +98,14 @@ impl Logs {
 
     /// Ends the capture: `conn.log` first, then every protocol log that has rows.
     #[must_use]
-    pub fn finish(mut self) -> Vec<Output> {
+    pub fn finish(self) -> Vec<Output> {
+        self.finish_with_conns().1
+    }
+
+    /// [`Logs::finish`], also giving the connections behind `conn.log` (the browser builds a
+    /// display filter for each, see [`log::selector`]).
+    #[must_use]
+    pub fn finish_with_conns(mut self) -> (Vec<Conn>, Vec<Output>) {
         let mut conns = self.conn.finish();
         let mut out = Vec::new();
         let mut logs = Vec::new();
@@ -114,7 +121,7 @@ impl Logs {
             rows: conns.iter().map(log::values).collect(),
         });
         out.extend(logs.into_iter().filter(|o| !o.rows.is_empty()));
-        out
+        (conns, out)
     }
 }
 
