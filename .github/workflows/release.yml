@@ -290,9 +290,11 @@ jobs:
           exit 1
 
   tests:
-    name: "Official only: full test suite on ${{ matrix.target }}"
+    name: "Official: full test suite on ${{ matrix.target }}"
     needs: version
-    if: needs.version.outputs.official == 'true'
+    # Also on pull requests that change the release files, so this job is known to work before
+    # the first official release depends on it.
+    if: needs.version.outputs.official == 'true' || github.event_name == 'pull_request'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
