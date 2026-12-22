@@ -38,7 +38,7 @@ const cli = join(root, "target/release/oxishark");
 const ROW_H = 20; // web/app.js
 
 const cases = examples
-  ? ["small", "reassembly", "retransmission", "nxdomain", "arp", "icmp", "ndp", "dhcp", "fragments", "portscan", "teardown", "vlan", "httppipe", "varied", "bad"].map((n) => ({ name: n, file: join(root, `web/examples/${n}.pcap`), button: `button[data-example="${n}.pcap"]`, shot: shotDir && join(shotDir, `${n}.png`) }))
+  ? ["small", "reassembly", "retransmission", "nxdomain", "arp", "icmp", "ndp", "dhcp", "fragments", "portscan", "teardown", "vlan", "httppipe", "tls", "varied", "bad"].map((n) => ({ name: n, file: join(root, `web/examples/${n}.pcap`), button: `button[data-example="${n}.pcap"]`, shot: shotDir && join(shotDir, `${n}.png`) }))
   : [{ name: "picked", file: resolve(process.argv[2] ?? join(root, "corpus/synthetic/tcp_http.pcap")), shot: process.argv[3] }];
 
 // Display filters compared with `oxishark -Y` on every case file (those the CLI rejects must be rejected by the page).
@@ -946,6 +946,16 @@ try {
         "http.response.code == 200": [6, 8, 11, 16],
         "http.response.code == 201": [21],
         'http.request.uri contains "/static/"': [4],
+      });
+    }
+    if (c.name === "tls") {
+      // frames 4 and 21 are the two ClientHellos, 6 and 23 the ServerHellos (TLS 1.2 first, then TLS 1.3)
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "tls.handshake.type == 1": [4, 21],
+        "tls.handshake.type == 2": [6, 23],
+        'tls.handshake.extensions_server_name == "www.example.org"': [21],
+        "tls.record.content_type == 23": [10, 11],
+        "tls.record.content_type == 21": [12, 14],
       });
     }
     if (c.name === "vlan") {
