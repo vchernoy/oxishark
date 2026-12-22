@@ -2863,7 +2863,17 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
     }
     if let Some(v) = be16(d, 6) {
         f.set_text("udp.checksum", || format!("0x{v:04x}"));
-        f.set("udp.checksum.status", 2);
+        // 3 is "Not present" (a zero checksum over IPv4), 4 "Illegal" (zero over IPv6).
+        f.set(
+            "udp.checksum.status",
+            if v != 0 {
+                2
+            } else if v6 {
+                4
+            } else {
+                3
+            },
+        );
     }
     let Some((src, dst)) = ports else { return };
     let end = length.filter(|_| !jumbo).map_or(d.len(), usize::from);
