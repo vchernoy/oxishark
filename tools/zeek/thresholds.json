@@ -47,6 +47,7 @@
     "crates_oxiwatch_tests_data_conn_tcp_history.pcap": {"conn": {"cells": 100.0, "rows": 100.0}},
     "crates_oxiwatch_tests_data_conn_timers.pcap": {"conn": {"cells": 100.0, "rows": 100.0}, "dns": {"cells": 100.0, "rows": 100.0}},
     "crates_oxiwatch_tests_data_http_cases.pcap": {"conn": {"cells": 99.64, "rows": 100.0}, "http": {"cells": 100.0, "rows": 100.0}},
+    "crates_oxiwatch_tests_data_rules_events.pcap": {"conn": {"cells": 100.0, "rows": 100.0}, "dns": {"cells": 100.0, "rows": 100.0}},
     "crates_oxiwatch_tests_data_tls_sweep_alert.pcap.gz": {"conn": {"cells": 100.0, "rows": 100.0}, "ssl": {"cells": 100.0, "rows": 100.0}},
     "crates_oxiwatch_tests_data_tls_tls12_client_cert.pcap": {"conn": {"cells": 100.0, "rows": 100.0}, "ssl": {"cells": 100.0, "rows": 100.0}},
     "crates_oxiwatch_tests_data_tls_tls12_resumption.pcap": {"conn": {"cells": 100.0, "rows": 100.0}, "ssl": {"cells": 100.0, "rows": 100.0}},
