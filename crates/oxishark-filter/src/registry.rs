@@ -2922,6 +2922,146 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("dns.soa.minimum_ttl"),
     },
     FieldDef {
+        name: "dns.naptr.order",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.naptr.order"),
+    },
+    FieldDef {
+        name: "dns.naptr.preference",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.naptr.preference"),
+    },
+    FieldDef {
+        name: "dns.naptr.flags_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.naptr.flags_length"),
+    },
+    FieldDef {
+        name: "dns.naptr.flags",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.naptr.flags"),
+    },
+    FieldDef {
+        name: "dns.naptr.service_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.naptr.service_length"),
+    },
+    FieldDef {
+        name: "dns.naptr.service",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.naptr.service"),
+    },
+    FieldDef {
+        name: "dns.naptr.regex_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.naptr.regex_length"),
+    },
+    FieldDef {
+        name: "dns.naptr.regex",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.naptr.regex"),
+    },
+    FieldDef {
+        name: "dns.naptr.replacement_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.naptr.replacement_length"),
+    },
+    FieldDef {
+        name: "dns.naptr.replacement",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.naptr.replacement"),
+    },
+    FieldDef {
+        name: "dns.hinfo.cpu_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.hinfo.cpu_length"),
+    },
+    FieldDef {
+        name: "dns.hinfo.cpu",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.hinfo.cpu"),
+    },
+    FieldDef {
+        name: "dns.hinfo.os_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.hinfo.os_length"),
+    },
+    FieldDef {
+        name: "dns.hinfo.os",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.hinfo.os"),
+    },
+    FieldDef {
+        name: "dns.wks.address",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dns.wks.address"),
+    },
+    FieldDef {
+        name: "dns.wks.protocol",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.wks.protocol"),
+    },
+    FieldDef {
+        name: "dns.wks.bits",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.wks.bits"),
+    },
+    FieldDef {
+        name: "dns.minfo.r",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.minfo.r"),
+    },
+    FieldDef {
+        name: "dns.minfo.e",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.minfo.e"),
+    },
+    FieldDef {
+        name: "dns.caa.flags",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.caa.flags"),
+    },
+    FieldDef {
+        name: "dns.caa.flags.issuer_critical",
+        ty: FieldType::Bool,
+        source: Source::Bits("dns.caa.flags", 0x80, 0),
+    },
+    FieldDef {
+        name: "dns.caa.issue",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.caa.issue"),
+    },
+    FieldDef {
+        name: "dns.caa.issuewild",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.caa.issuewild"),
+    },
+    FieldDef {
+        name: "dns.caa.iodef",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.caa.iodef"),
+    },
+    FieldDef {
+        name: "dns.caa.unknown",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.caa.unknown"),
+    },
+    FieldDef {
+        name: "dns.caa.tag_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.caa.tag_length"),
+    },
+    FieldDef {
+        name: "dns.caa.tag",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.caa.tag"),
+    },
+    FieldDef {
+        name: "dns.caa.value",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.caa.value"),
+    },
+    FieldDef {
         name: "http.request.method",
         ty: FieldType::Str,
         source: Source::Direct("http.request.method"),
