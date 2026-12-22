@@ -4,12 +4,89 @@
 //! packet counts, `conn_state` and `history`. Captures are read through `oxishark-input`, the same
 //! way the `oxishark` CLI reads them (files, standard input, FIFOs, gzip/LZ4/zstd).
 
+pub mod analyzer;
+pub mod analyzers;
 mod conn;
 pub mod log;
 mod packet;
+pub mod writer;
 
-pub use conn::{Conn, Proto, Table};
+pub use conn::{Conn, Proto, Seen, Table};
 use oxishark_core::{Compat, Fields, Frame, dissect_as};
+
+/// Every log of a capture: the connection table and the protocol analyzers.
+pub struct Logs {
+    /// The connection table behind `conn.log`.
+    pub conn: Table,
+    analyzers: Vec<Box<dyn analyzer::Analyzer>>,
+}
+
+impl Default for Logs {
+    fn default() -> Self {
+        Logs {
+            conn: Table::default(),
+            analyzers: analyzers::all(),
+        }
+    }
+}
+
+/// One finished log: its name (`conn`, `dns`, ...) and its rows.
+pub struct Output {
+    /// The log's columns and file name.
+    pub spec: &'static writer::LogSpec,
+    /// The rows, cells in the order of `spec.fields`.
+    pub rows: Vec<Vec<String>>,
+}
+
+impl Logs {
+    /// Adds one captured frame.
+    pub fn frame(&mut self, frame: &Frame<'_>) {
+        let fields = dissect_as(frame, Compat::default());
+        self.frame_fields(frame, &fields);
+    }
+
+    /// Adds one frame that the caller has already dissected.
+    pub fn frame_fields(&mut self, frame: &Frame<'_>, fields: &Fields) {
+        let Some(p) = packet::extract(frame, fields) else {
+            return;
+        };
+        let seen = self.conn.add(&p);
+        let ctx = analyzer::Ctx {
+            frame,
+            fields,
+            conn: &seen,
+            packet: &p,
+        };
+        for a in &mut self.analyzers {
+            a.packet(&ctx);
+        }
+    }
+
+    /// Ends the capture: `conn.log` first, then every protocol log that has rows.
+    #[must_use]
+    pub fn finish(mut self) -> Vec<Output> {
+        let mut conns = self.conn.finish();
+        let mut out = Vec::new();
+        let mut logs = Vec::new();
+        for a in &mut self.analyzers {
+            logs.push(Output {
+                spec: a.spec(),
+                rows: a.finish(),
+            });
+        }
+        for c in &mut conns {
+            if c.service.is_none() {
+                c.service = self.analyzers.iter().find_map(|a| a.service(&c.uid));
+            }
+        }
+        out.push(Output {
+            spec: &log::SPEC,
+            rows: conns.iter().map(log::cells).collect(),
+        });
+        out.extend(logs.into_iter().filter(|o| !o.rows.is_empty()));
+        out
+    }
+}
 
 impl Table {
     /// Adds one captured frame; frames without an IP packet are ignored.

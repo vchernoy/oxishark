@@ -102,6 +102,26 @@ pub struct Conn {
     pub history: String,
     /// Order of creation, to break ties in the output.
     pub index: u64,
+    /// The connection id (`uid` column), fixed when the connection is created so that the rows
+    /// of other logs can name it.
+    pub uid: String,
+}
+
+/// What the connection table tells about one packet it has just counted.
+#[derive(Debug, Clone)]
+pub struct Seen {
+    /// The connection's id.
+    pub uid: String,
+    /// The connection's originator and responder.
+    pub orig: (IpAddr, u16),
+    /// The responder.
+    pub resp: (IpAddr, u16),
+    /// Transport protocol.
+    pub proto: Proto,
+    /// Whether the originator sent this packet.
+    pub from_orig: bool,
+    /// Packets of the connection so far, this one included.
+    pub pkts: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -149,8 +169,8 @@ pub struct Table {
 }
 
 impl Table {
-    /// Adds one packet.
-    pub(crate) fn add(&mut self, p: &Packet) {
+    /// Adds one packet; returns its connection.
+    pub(crate) fn add(&mut self, p: &Packet) -> Seen {
         let (proto, sender, receiver, reply) = match p.transport {
             Transport::Tcp { sport, dport, .. } => {
                 (Proto::Tcp, (p.src, sport), (p.dst, dport), false)
@@ -203,6 +223,7 @@ impl Table {
                         String::new()
                     },
                     index: *created,
+                    uid: String::new(),
                 },
                 tcp: [Side::default(); 2],
                 first_rst: None,
@@ -210,8 +231,20 @@ impl Table {
                 bad_udp: false,
             }
         });
+        if live.conn.uid.is_empty() {
+            live.conn.uid = crate::log::uid(&live.conn);
+        }
         let side = usize::from(sender != live.conn.orig);
         update(live, side, p);
+        let c = &live.conn;
+        Seen {
+            uid: c.uid.clone(),
+            orig: c.orig,
+            resp: c.resp,
+            proto: c.proto,
+            from_orig: side == 0,
+            pkts: c.pkts[0] + c.pkts[1],
+        }
     }
 
     /// Whether `p` begins a new connection on the same endpoints instead of continuing `live`.

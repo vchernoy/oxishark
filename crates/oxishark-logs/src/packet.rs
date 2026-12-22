@@ -30,7 +30,7 @@ pub(crate) enum Transport {
 }
 
 /// One IP packet, reduced to what `conn.log` reports.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct Packet {
     /// Capture time in nanoseconds since the Unix epoch.
     pub(crate) ts: u64,
@@ -42,6 +42,9 @@ pub(crate) struct Packet {
     pub(crate) transport: Transport,
     /// An application protocol recognised in this packet.
     pub(crate) service: Option<&'static str>,
+    /// Where the transport payload (TCP or UDP data, ICMP body) lies in the frame's captured
+    /// bytes; empty when it was not captured.
+    pub(crate) payload: std::ops::Range<usize>,
 }
 
 pub(crate) const TCP_FIN: u16 = 0x01;
@@ -155,6 +158,7 @@ pub(crate) fn extract(frame: &Frame<'_>, f: &Fields) -> Option<Packet> {
         }
         _ => (declared.unwrap_or(0), Transport::Other),
     };
+    let payload = payload_range(frame.data, src, dst, use_v6, ip_bytes, &transport);
     let service = if position(f, "http.request.method").is_some()
         || position(f, "http.response.code").is_some()
     {
@@ -172,5 +176,47 @@ pub(crate) fn extract(frame: &Frame<'_>, f: &Fields) -> Option<Packet> {
         ip_proto,
         transport,
         service,
+        payload,
     })
+}
+
+/// Finds the IP header in the frame by its addresses and returns the range of the transport
+/// payload: it ends where the IP packet ends (as its length field says) and is as long as the
+/// transport header says, so link-layer padding and trailers are left out.
+fn payload_range(
+    data: &[u8],
+    src: IpAddr,
+    dst: IpAddr,
+    v6: bool,
+    ip_bytes: u64,
+    transport: &Transport,
+) -> std::ops::Range<usize> {
+    let len = match *transport {
+        Transport::Tcp { len, .. } => u64::from(len),
+        Transport::Udp { payload, .. } | Transport::Icmp { payload, .. } => payload,
+        Transport::Other => return 0..0,
+    };
+    let mut addrs = Vec::with_capacity(32);
+    for a in [src, dst] {
+        match a {
+            IpAddr::V4(v) => addrs.extend_from_slice(&v.octets()),
+            IpAddr::V6(v) => addrs.extend_from_slice(&v.octets()),
+        }
+    }
+    let at = if v6 { 8 } else { 12 };
+    let version = if v6 { 6 } else { 4 };
+    let start = data.windows(addrs.len()).enumerate().find_map(|(i, w)| {
+        let header = i.checked_sub(at)?;
+        (w == addrs.as_slice() && data.get(header).is_some_and(|b| b >> 4 == version))
+            .then_some(header)
+    });
+    let Some(header) = start else {
+        return 0..0;
+    };
+    let (Ok(ip_len), Ok(len)) = (usize::try_from(ip_bytes), usize::try_from(len)) else {
+        return 0..0;
+    };
+    let end = header.saturating_add(ip_len);
+    let begin = end.saturating_sub(len).max(header);
+    begin.min(data.len())..end.min(data.len())
 }

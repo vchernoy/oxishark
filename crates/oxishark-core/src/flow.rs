@@ -1041,6 +1041,11 @@ impl Conv {
                 return;
             }
         }
+        // tshark 4.6 hands a spurious retransmission to no application protocol even without
+        // reassembly (4.2 and 4.4 do, observed).
+        if !desegment && ann.drop_chain && matches!(seg.compat, Compat::V46 | Compat::V46Early) {
+            ann.strip_http = true;
+        }
         let upgraded = self.http_upgraded;
         if upgraded {
             ann.strip_http = true;
@@ -1053,7 +1058,9 @@ impl Conv {
                 fin: seg.flags & FIN != 0,
                 payload,
                 candidate: candidate || self.http_bound,
-                flagged: ann.drop_payload,
+                // A spurious retransmission is no subdissector's either with reassembly on
+                // (observed; without it the application fields stay).
+                flagged: ann.drop_chain,
             };
             let mut heads = self.heads;
             let (fwd, _) = self.pair(dir);
@@ -1065,6 +1072,9 @@ impl Conv {
                 &mut heads,
             );
             self.heads = heads;
+            if ann.drop_chain && !o.touched {
+                ann.strip_http = true;
+            }
             // A segment that does not look like HTTP by itself, in a conversation the heuristic
             // bound to HTTP: the plain dissection saw no message in it, the reassembly did.
             let found_in_bound = (!candidate || rest_at.is_some()) && !o.http.is_empty();
