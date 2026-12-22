@@ -142,16 +142,16 @@ def scenarios(p: Pcap) -> None:
     # A renewal: the client unicasts to the server from its address.
     t, xid = c.next()
     m = mac(3)
-    send(
-        t, "10.3.0.103", 68, SRV, 67, bootp(1, xid, m, mtype(REQUEST), ciaddr="10.3.0.103")
-    )
+    send(t, "10.3.0.103", 68, SRV, 67, bootp(1, xid, m, mtype(REQUEST), ciaddr="10.3.0.103"))
     send(
         t + 0.01,
         SRV,
         67,
         "10.3.0.103",
         68,
-        bootp(2, xid, m, mtype(ACK) + lease_opts(SRV, 7200), ciaddr="10.3.0.103", yiaddr="10.3.0.103"),
+        bootp(
+            2, xid, m, mtype(ACK) + lease_opts(SRV, 7200), ciaddr="10.3.0.103", yiaddr="10.3.0.103"
+        ),
     )
     # INFORM and its ACK (no address handed out).
     t, xid = c.next()
@@ -214,7 +214,10 @@ def scenarios(p: Pcap) -> None:
         t, xid = c.next()
         dora(t, xid, mac(8), "10.3.0.108", cl=cl)
     # Client FQDN (option 81) with the name in DNS wire format and in ASCII.
-    for fqdn in (b"\x05\x00\x00" + b"\x04host\x07example\x03com\x00", b"\x01\x00\x00host.example.com"):
+    for fqdn in (
+        b"\x05\x00\x00" + b"\x04host\x07example\x03com\x00",
+        b"\x01\x00\x00host.example.com",
+    ):
         t, xid = c.next()
         dora(t, xid, mac(9), "10.3.0.109", cl=opt(81, fqdn))
     # Through a relay agent (giaddr set, server to relay on port 67).
@@ -280,9 +283,18 @@ def scenarios(p: Pcap) -> None:
         dora(t, xid, mac(14), "10.3.0.114", req=opt(12, name), domain=name)
     # Options that run past the end, a missing end option, padding, a zero-length lease.
     t, xid = c.next()
-    send(t, ANY, 68, BCAST, 67, bootp(1, xid, mac(15), mtype(DISCOVER) + b"\x0c\x20short", end=False))
+    send(
+        t, ANY, 68, BCAST, 67, bootp(1, xid, mac(15), mtype(DISCOVER) + b"\x0c\x20short", end=False)
+    )
     t, xid = c.next()
-    send(t, ANY, 68, BCAST, 67, bootp(1, xid, mac(15), b"\x00\x00" + mtype(DISCOVER) + b"\x00", end=False))
+    send(
+        t,
+        ANY,
+        68,
+        BCAST,
+        67,
+        bootp(1, xid, mac(15), b"\x00\x00" + mtype(DISCOVER) + b"\x00", end=False),
+    )
     t, xid = c.next()
     send(t, ANY, 68, BCAST, 67, bootp(1, xid, mac(15), mtype(DISCOVER) + opt(51, b"\x00\x00")))
     t, xid = c.next()
@@ -321,7 +333,9 @@ def scenarios(p: Pcap) -> None:
     send(t, ANY, 68, BCAST, 67, bootp(1, xid, mac(18), mtype(DISCOVER))[:200])
     # proxyDHCP on port 4011, DHCP between other ports (found by the cookie), other UDP on 67.
     t, xid = c.next()
-    send(t, "10.3.0.120", 68, SRV, 4011, bootp(1, xid, mac(20), mtype(REQUEST), ciaddr="10.3.0.120"))
+    send(
+        t, "10.3.0.120", 68, SRV, 4011, bootp(1, xid, mac(20), mtype(REQUEST), ciaddr="10.3.0.120")
+    )
     send(
         t + 0.1,
         SRV,
@@ -331,7 +345,9 @@ def scenarios(p: Pcap) -> None:
         bootp(2, xid, mac(20), mtype(ACK) + opt(54, ip(SRV)), ciaddr="10.3.0.120"),
     )
     t, xid = c.next()
-    send(t, "10.3.0.121", 5000, SRV, 6000, bootp(1, xid, mac(21), mtype(INFORM), ciaddr="10.3.0.121"))
+    send(
+        t, "10.3.0.121", 5000, SRV, 6000, bootp(1, xid, mac(21), mtype(INFORM), ciaddr="10.3.0.121")
+    )
     t, xid = c.next()
     send(t, "10.3.0.122", 1234, SRV, 67, b"not dhcp at all")
     # Server ports both 67, both 68; the client using port 67.
@@ -368,6 +384,23 @@ def scenarios(p: Pcap) -> None:
     t, xid = c.next()
     send(t, "10.3.0.127", 68, SRV, 67, bootp(1, xid, mac(27), opt(12, b"x")))
     send(t + 1, "10.3.0.127", 68, SRV, 67, bootp(1, xid + 1, mac(27), mtype(INFORM)))
+    # A message too short for the fixed header, or with a wrong cookie, stops the analyzer
+    # without a match of Zeek's cookie signature; the next good message matches it, the analyzer
+    # is attached again and the buffered messages are replayed to it (the bad one stops it again
+    # after the good one is logged).
+    for bad in (
+        bootp(1, xid, mac(29), mtype(DISCOVER))[:212],
+        bootp(1, xid, mac(29), mtype(DISCOVER), cookie=b"\0\0\0\0"),
+    ):
+        t, xid = c.next()
+        send(t, "10.3.0.129", 68, SRV, 67, bad)
+        for i in (1, 2):
+            send(t + i, "10.3.0.129", 68, SRV, 67, bootp(1, xid + i, mac(29), mtype(INFORM)))
+    # The same after a good message: the signature has matched already, nothing is replayed.
+    t, xid = c.next()
+    send(t, "10.3.0.130", 68, SRV, 67, bootp(1, xid, mac(30), mtype(INFORM)))
+    send(t + 1, "10.3.0.130", 68, SRV, 67, bootp(1, xid + 1, mac(30), mtype(INFORM))[:200])
+    send(t + 2, "10.3.0.130", 68, SRV, 67, bootp(1, xid + 2, mac(30), mtype(INFORM)))
     # Overlapping transactions at irregular times among other traffic, for the timing of Zeek's
     # table expiry (transactions are looked at every 10 s, from the packet that moved the clock).
     t, xid = c.next()

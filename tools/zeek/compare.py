@@ -6,9 +6,9 @@ Zeek's `conn.log`), or let the script run Zeek itself with `--zeek "<command>"`,
 `--zeek "docker run --rm -v {dir}:/w -w /w zeek/zeek:latest zeek -C -r in.pcap"`.
 
 Rows are matched on the key columns of the log (KEYS below; `--key` overrides them). `uid` and
-any column that holds uids or file ids (`uids`, `conn_uids`, `orig_fuids`, `resp_fuids`) are never compared
-(Zeek's are random), and neither are the `#open`/`#close` stamps. Add a log's key here when you
-add the log.
+any column that holds uids or file ids (`uids`, `conn_uids`, `orig_fuids`, `resp_fuids`) are
+never compared (Zeek's are random), and neither are the `#open`/`#close` stamps. Add a log's key
+here when you add the log.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ KEYS = {
     "ssl": (*ID, "ts"),
     "http": ("ts", *ID, "trans_depth"),
     "dhcp": ("ts", "msg_types"),
+    "ssh": (*ID, "ts"),
     "ntp": ("ts", *ID, "mode"),
     "ntp_control": ("ts", *ID, "sequence"),
     "ntp_private": ("ts", *ID, "req_code"),

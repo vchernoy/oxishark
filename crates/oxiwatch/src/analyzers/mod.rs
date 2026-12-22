@@ -5,6 +5,7 @@ mod dhcp;
 mod dns;
 mod http;
 mod ntp;
+mod ssh;
 mod ssl;
 mod text;
 
@@ -18,6 +19,7 @@ pub fn all() -> Vec<Box<dyn Analyzer>> {
     list.push(Box::new(dns::Dns::default()));
     list.push(Box::new(http::Http::default()));
     list.push(Box::new(ssl::Ssl::default()));
+    list.push(Box::new(ssh::Ssh::default()));
     list.push(Box::new(dhcp::Dhcp::default()));
     list.push(Box::new(ntp::Ntp::standard()));
     list.push(Box::new(ntp::Ntp::control()));

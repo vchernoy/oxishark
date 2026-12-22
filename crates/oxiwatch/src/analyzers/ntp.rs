@@ -259,15 +259,15 @@ impl Analyzer for Ntp {
             (seen.orig, seen.resp)
         };
         let ts = ctx.ts();
-        let rest = |r: Vec<String>| -> Vec<String> {
+        let after_id = |r: Vec<String>| -> Vec<String> {
             let mut row = vec![msg.version.to_string(), msg.mode.to_string()];
             row.extend(r);
             row
         };
         let new = match (&msg.body, self.kind) {
-            (Body::Standard(s), Kind::Standard) => Some(rest(standard_cells(s))),
-            (Body::Control(c), Kind::Control) => Some(rest(control_cells(c))),
-            (Body::Private(p), Kind::Private) => Some(rest(private_cells(p))),
+            (Body::Standard(s), Kind::Standard) => Some(after_id(standard_cells(s))),
+            (Body::Control(c), Kind::Control) => Some(after_id(control_cells(c))),
+            (Body::Private(p), Kind::Private) => Some(after_id(private_cells(p))),
             _ => None,
         };
         if let Some(cells) = new {
@@ -432,6 +432,7 @@ fn parse(data: &[u8]) -> Option<Msg> {
     })
 }
 
+#[allow(clippy::similar_names)] // the names of RFC 5905
 fn standard(r: &mut Reader<'_>) -> Option<Standard> {
     let stratum = r.u8()?;
     #[allow(clippy::cast_possible_wrap)]

@@ -205,6 +205,20 @@ def scenarios(p: Pcap) -> None:
     port = c.conn()
     t = c.at(0)
     p.add(t, udp(S4, 123, C4, port, std(4, org=t, xmt=t)))
+    # Zeek's NTP analyzer turns a connection around for a server message from the originator or
+    # a client message from the responder (both on port 123 here, so port rules do not): a reply
+    # first, then the request; a control message kept and written again after the turn.
+    c.conn()
+    t = c.at(0)
+    p.add(t, udp("10.2.0.9", 123, S4, 123, std(4, org=t, xmt=t)))
+    p.add(t + 0.5, udp(S4, 123, "10.2.0.9", 123, std(3, xmt=t + 0.5)))
+    p.add(t + 1.0, udp("10.2.0.9", 123, S4, 123, std(4, org=t, xmt=t + 1)))
+    p.add(t + 1.5, udp(S4, 123, "10.2.0.9", 123, std(3, xmt=t + 1.5)))
+    port = c.conn()
+    t = c.at(0)
+    p.add(t, udp(C4, port, S4, 123, control(2, 5)))
+    p.add(t + 0.5, udp(S4, 123, C4, port, std(3, xmt=t)))
+    p.add(t + 1.0, udp(C4, port, S4, 123, std(4, org=t, xmt=t)))
     # Broadcast and multicast servers (mode 5).
     c.conn()
     t = c.at(0)
@@ -258,7 +272,9 @@ def random_scenarios(p: Pcap, seed: int) -> None:
         for i in range(rnd.randint(1, 3)):
             mode = rnd.choice([1, 2, 3, 4, 5, 3, 4, 0, 6, 7])
             if mode == 6:
-                msg = control(rnd.randrange(32), rnd.randrange(65536), rnd.randbytes(rnd.randrange(9)))
+                msg = control(
+                    rnd.randrange(32), rnd.randrange(65536), rnd.randbytes(rnd.randrange(9))
+                )
             elif mode == 7:
                 msg = private(rnd.randrange(256), data=rnd.randbytes(rnd.randrange(9)))
             else:

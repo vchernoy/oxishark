@@ -297,18 +297,17 @@ impl Dhcp {
     /// `DHCP::aggregate_msgs`.
     fn aggregate(&mut self, ts: u64, ctx: &Ctx<'_>, is_orig: bool, msg: &Msg) {
         let seen = ctx.conn;
-        let at = match self.join.iter().position(|i| i.xid == msg.xid) {
-            Some(at) => at,
-            None => {
-                self.join.push(Info {
-                    xid: msg.xid,
-                    ts,
-                    eligible: ts + CREATE_EXPIRE,
-                    uids: vec![seen.uid.clone()],
-                    ..Info::default()
-                });
-                self.join.len() - 1
-            }
+        let at = if let Some(at) = self.join.iter().position(|i| i.xid == msg.xid) {
+            at
+        } else {
+            self.join.push(Info {
+                xid: msg.xid,
+                ts,
+                eligible: ts + CREATE_EXPIRE,
+                uids: vec![seen.uid.clone()],
+                ..Info::default()
+            });
+            self.join.len() - 1
         };
         let Some(info) = self.join.get_mut(at) else {
             return;
