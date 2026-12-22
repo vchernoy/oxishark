@@ -146,6 +146,21 @@ OxiShark flushes the output and prints the requested `-z` statistics
 without waiting for the writer to close. Only complete frames count.
 Regular files retain normal signal handling.
 
+### Automatic session resets
+
+Use `-M N` to start a new session after every N input packets.
+For example, `oxishark -nr docs/samples/dns_basic.pcap -M 2 -T fields
+-e frame.number -e frame.time_relative` prints numbers 1, 2, 1 and
+times 0, 1, 2 seconds. Each reset clears conversation state and prints
+`resetting session.` on stderr. Packet numbers and stream IDs can
+repeat. Filters see the session-local numbers and `-c` counts input
+packets across all sessions.
+
+Use selected fields with `-T fields`, `-T json` or `-T ek`. Combining
+`-M` with two passes, capture writes, captured names or statistics
+is unsupported. Relative time retains the file origin. Deltas
+referencing packet 1 use that origin, even in later sessions.
+
 ### Two-pass read filters
 
 `oxishark -2 -nr dns_basic.pcap -R 'udp.dstport == 53' -Y ipv6 -T fields -e frame.number`

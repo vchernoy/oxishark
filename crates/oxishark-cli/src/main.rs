@@ -33,7 +33,7 @@ use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: oxishark -r <file|-> [-X read_format:<reader>] [--temp-dir <dir>] [--log-level <level>] [--log-domains <list>] [--disable-protocol vxlan|ntp|ssdp|mdns|llmnr] [--enable-protocol vxlan|ntp|ssdp|mdns|llmnr] -T fields|json|ek|pdml -e <field>... [-E header=y|n] [-E separator=<c>]\n\
-       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|llmnr|ntp|ssdp|vxlan|data]... [-n | -N n -H <hosts> | -N t] [-q|-Q] [-l] [-2 [-R <read filter>]] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
+       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|llmnr|ntp|ssdp|vxlan|data]... [-n | -N n -H <hosts> | -N t] [-q|-Q] [-l] [-2 [-R <read filter>] | -M <packets>] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        [--disable-heuristic dns_udp] [--enable-heuristic dns_udp]\n\
        oxishark -G help|fields|protocols|ftypes|defaultprefs|currentprefs\n\
        oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|modpcap|snoop] [-g] [--compress gzip|lz4|none] -w <new-file|-> [ -P -T fields -e <field> ]\n\
@@ -917,6 +917,16 @@ fn stream(
                     }
                     fr.number = seen + 1;
                 }
+                if let Some(interval) = o.reset_count {
+                    fr.number = seen % u64::from(interval) + 1;
+                    if seen != 0 && fr.number == 1 {
+                        eprintln!("resetting session.");
+                        flows = oxishark_core::Flows::new(o.prefs, limits);
+                        if let Some(ssdp) = &mut dissection.ssdp {
+                            *ssdp = oxishark_core::hierarchy::SsdpConversations::default();
+                        }
+                    }
+                }
                 seen += 1;
                 if let Some(opts) = resolved.as_mut().filter(|opts| opts.capture_names) {
                     if !info
@@ -929,6 +939,9 @@ fn stream(
                 }
                 let pos = history.observe(info);
                 if let Some(times) = &mut times {
+                    if o.reset_count.is_some() {
+                        times.session_packet(fr.number);
+                    }
                     times.observe(&fr, info.precision.is_some(), o.two_pass);
                 }
                 if o.hex_time || summary {
@@ -988,7 +1001,11 @@ fn stream(
                         if !filter_times {
                             clock.add_fields(&mut dissected);
                         }
-                        clock.accept();
+                        if o.reset_count.is_some() && fr.number == 1 {
+                            clock.accept_origin();
+                        } else {
+                            clock.accept();
+                        }
                     }
                     if let Some(writer) = &mut capture {
                         if let Err(e) = writer.packet(&fr, info.packet_block) {
