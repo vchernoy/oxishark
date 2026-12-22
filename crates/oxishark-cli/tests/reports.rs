@@ -99,7 +99,7 @@ fn heuristic_registrations_follow_protocol_profiles() {
         let rows = report(version, &["-G", "heuristic-decodes"]);
         assert_eq!(
             rows.lines().count(),
-            if version == "4.6.10" { 20 } else { 17 }
+            if version == "4.6.10" { 21 } else { 18 }
         );
         assert_eq!(rows.matches("dhcp.vendor_id\tdhcp\tT").count(), 3);
         assert_eq!(rows.matches("dhcp.vendor_info\tdhcp\tT").count(), 8);

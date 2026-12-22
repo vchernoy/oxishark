@@ -188,10 +188,11 @@ fn protocol_bits(fields: &Fields) -> u32 {
         // A recognized SSDP header can leave only a layer in the chain.
         let any = fields.fieldless_protocol(gate)
             || bit(gate).is_some_and(|g| seen & (1 << g) != 0)
-            || (*p == "ssdp" && fields.chain().contains(&"ssdp"));
+            || (*p == "ssdp" && fields.chain().contains(&"ssdp"))
+            || (*p == "tls" && fields.chain().contains(&"tls"));
         let on = any
             && match *p {
-                "ip" | "ipv6" | "dns" | "mdns" | "llmnr" | "http" | "ssdp" => {
+                "ip" | "ipv6" | "dns" | "mdns" | "llmnr" | "http" | "ssdp" | "tls" => {
                     protocol_present(p, fields)
                 }
                 _ => true,
