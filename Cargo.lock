@@ -146,8 +146,8 @@ dependencies = [
  "lz4_flex",
  "oxishark-core",
  "oxishark-filter",
+ "oxishark-input",
  "rustix",
- "signal-hook",
  "tz-rs",
 ]
 
@@ -166,6 +166,15 @@ name = "oxishark-filter"
 version = "0.0.1"
 dependencies = [
  "oxishark-core",
+]
+
+[[package]]
+name = "oxishark-input"
+version = "0.0.1"
+dependencies = [
+ "oxishark-core",
+ "rustix",
+ "signal-hook",
 ]
 
 [[package]]
