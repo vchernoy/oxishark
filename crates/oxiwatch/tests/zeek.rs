@@ -3,7 +3,7 @@
 mod common;
 
 /// Cells that differ from Zeek on purpose, as (capture, row key, field), `*` for every row: the
-/// gaps are documented in `docs/oxilog.md`.
+/// gaps are documented in `docs/oxiwatch.md`.
 const KNOWN: &[(&str, &str, &str)] = &[
     // Which UDP traffic Zeek's DNS, NTP and HTTP analyzers accept as their protocol differs from
     // what oxishark dissects (`service`).
@@ -84,23 +84,23 @@ const EDGES: &[(&str, &str)] = &[
     // Made by tools/corpus/gen_conn_gaps.py.
     (
         "conn_tcp_history.pcap",
-        "crates/oxishark-logs/tests/data/conn_tcp_history.pcap",
+        "crates/oxiwatch/tests/data/conn_tcp_history.pcap",
     ),
     (
         "conn_flip.pcap",
-        "crates/oxishark-logs/tests/data/conn_flip.pcap",
+        "crates/oxiwatch/tests/data/conn_flip.pcap",
     ),
     (
         "conn_fragments.pcap",
-        "crates/oxishark-logs/tests/data/conn_fragments.pcap",
+        "crates/oxiwatch/tests/data/conn_fragments.pcap",
     ),
     (
         "conn_timers.pcap",
-        "crates/oxishark-logs/tests/data/conn_timers.pcap",
+        "crates/oxiwatch/tests/data/conn_timers.pcap",
     ),
     (
         "conn_checksums.pcap",
-        "crates/oxishark-logs/tests/data/conn_checksums.pcap",
+        "crates/oxiwatch/tests/data/conn_checksums.pcap",
     ),
 ];
 
@@ -122,7 +122,7 @@ fn conn_log_edge_cases_match_zeek() {
 fn conn_log_with_checksums_matches_zeek() {
     let cases = [(
         "conn_checksums.pcap",
-        "crates/oxishark-logs/tests/data/conn_checksums.pcap",
+        "crates/oxiwatch/tests/data/conn_checksums.pcap",
     )];
     let checked = common::compare_with("conn", &cases, &KEY, KNOWN, true);
     assert!(checked > 100, "only {checked} cells compared");

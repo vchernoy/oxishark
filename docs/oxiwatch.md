@@ -1,15 +1,15 @@
-# oxilog: Zeek-style logs on the oxishark core
+# oxiwatch: Zeek-style logs on the oxishark core
 
-`oxilog` is a second, thin binary in this workspace (crate `crates/oxishark-logs`). It reads the
+`oxiwatch` is a second, thin binary in this workspace (crate `crates/oxiwatch`). It reads the
 same captures as `oxishark` and writes connection logs in the format of
 [Zeek](https://zeek.org)'s `conn.log`: one row per connection instead of one row per packet.
 This is the first thing Zeek gives that oxishark does not: a per-connection summary with a
 connection state and a compact history of what each side did.
 
 ```
-oxilog -r capture.pcap              # writes ./conn.log
-oxilog -r capture.pcapng.gz -d out  # writes out/conn.log
-cat capture.pcap | oxilog -r - --stdout
+oxiwatch -r capture.pcap              # writes ./conn.log
+oxiwatch -r capture.pcapng.gz -d out  # writes out/conn.log
+cat capture.pcap | oxiwatch -r - --stdout
 ```
 
 ## Why a separate binary
@@ -22,7 +22,7 @@ with it, and mixing the two would make flags collide. Both binaries share the li
 - `oxishark-input`: opening files and standard input, gzip/LZ4/zstd, stopping a FIFO read on
   SIGINT/SIGTERM/SIGHUP, reporting a cut-short capture (moved out of the CLI for this, #558).
 
-`oxilog` itself is only the connection table (`src/conn.rs`), the reduction of a dissected frame
+`oxiwatch` itself is only the connection table (`src/conn.rs`), the reduction of a dissected frame
 to what the table needs (`src/packet.rs`) and Zeek's log format (`src/log.rs`).
 
 ## Adding a log
@@ -33,9 +33,9 @@ frame, oxishark's dissected fields, the connection, the transport payload bytes)
 analyzer gives its rows; `writer::text` writes them in Zeek's format and an analyzer can name the
 connection's `service` for conn.log.
 
-A new log is one file under `crates/oxishark-logs/src/analyzers/` that implements
+A new log is one file under `crates/oxiwatch/src/analyzers/` that implements
 `analyzer::Analyzer`, plus one line in `analyzers::all()`, so work on different logs does not touch
-the same code. `oxilog` writes every log that has rows (`<name>.log`); `--stdout --log <name>`
+the same code. `oxiwatch` writes every log that has rows (`<name>.log`); `--stdout --log <name>`
 prints one. Compare with Zeek: `tools/zeek/compare.py <dir> --log <name>` (add the log's key
 columns to `KEYS` there), and keep a test with Zeek's reference log in `tests/data/` using
 `tests/common`.
@@ -100,7 +100,7 @@ bytes than the frame had on the wire; a TCP header cut before 20 bytes, UDP or I
 header whose length field is too small or too large keeps the connection but is not counted; an
 ICMP message cut by the snap length counts its bytes but not the packet.
 
-`oxilog --checksums` checks IPv4 header, TCP, UDP and ICMP checksums as Zeek does without `-C`:
+`oxiwatch --checksums` checks IPv4 header, TCP, UDP and ICMP checksums as Zeek does without `-C`:
 a bad IPv4 header is dropped, a bad TCP or UDP segment is recorded as `C`/`c` and otherwise
 ignored (so its data later shows as a gap). By default checksums are ignored, like `zeek -C`,
 because captures taken on the sending host often carry checksums the network card fills in later.
@@ -159,7 +159,7 @@ captures next to them) and fails on any new difference.
 ## Connections in the web page
 
 The **Connections** tab next to the packet list shows the `conn.log` view of the same file, computed
-in the browser by the same code (`oxishark-logs` without its `cli` feature, so without file and signal
+in the browser by the same code (`oxiwatch` without its `cli` feature, so without file and signal
 handling):
 
 - one row per connection: start, endpoints, protocol, service, duration, bytes each way, packets,
@@ -172,7 +172,7 @@ handling):
   connection columns such as `conn_state == "REJ"` would come later);
 - clicking a connection sets a display filter for its packets (both addresses and both ports;
   connections split by timeouts on the same ports are not told apart yet);
-- a "Download conn.log" button that saves the exact text `oxilog` writes, for Zeek tooling.
+- a "Download conn.log" button that saves the exact text `oxiwatch` writes, for Zeek tooling.
 
 ## dns.log
 
@@ -182,8 +182,8 @@ handling):
 `answers`, `TTLs`, `rejected`, `opcode`/`opcode_name`).
 
 ```
-oxilog -r capture.pcap                       # writes conn.log and dns.log
-oxilog -r capture.pcap --stdout --log dns
+oxiwatch -r capture.pcap                       # writes conn.log and dns.log
+oxiwatch -r capture.pcap --stdout --log dns
 ```
 
 How it works:
@@ -216,9 +216,9 @@ How it works:
   (Zeek's protocol confirmation); a protocol violation (more than 25 questions, a NAPTR record too
   short) removes it and stops the analyzer for the connection, unless the connection has carried
   more than 10 KiB (`DPD::ignore_violations_after`). An analyzer can claim a service this way
-  (`Analyzer::decides_service`); oxishark's own dissection no longer decides `dns` in `oxilog`.
+  (`Analyzer::decides_service`); oxishark's own dissection no longer decides `dns` in `oxiwatch`.
 - The browser's **Connections** tab uses the same analyzers (`Logs::conns`), so its `service`
-  column and its "Download conn.log" stay equal to `oxilog`'s `conn.log`.
+  column and its "Download conn.log" stay equal to `oxiwatch`'s `conn.log`.
 
 ### Agreement with Zeek
 
@@ -238,7 +238,7 @@ three generated ones, in `tests/data/`) and fails on any difference, and checks 
 ### Known differences
 
 - The 3 unmatched rows of the repository captures come from link types 229 and 14
-  (`corpus/synthetic/rawip_*`), which oxilog and Zeek decode differently, as in `conn.log`.
+  (`corpus/synthetic/rawip_*`), which oxiwatch and Zeek decode differently, as in `conn.log`.
 - In random, heavily damaged messages a few records are still decoded differently (22 cells in
   4064 rows): records whose length is wrong for their type and are followed by more damage.
 - NetBIOS name service replies (types NB and NBSTAT) are decoded for their length only, as Zeek
@@ -320,13 +320,13 @@ equal. The four sweeps (71424 synthetic handshakes) agree in every cell of `ssl.
 - `x509.log` and `files.log` are not written. A certificate gets a fingerprint when a small DER
   reader accepts it (Zeek uses OpenSSL's parser); `sni_matches_cert` does not consider IP
   addresses or partial wildcards (`w*.example.com`).
-- Not verified against Zeek: TLS 1.3 early data, record types other than 20 to 24 (oxilog stops
-  reading the connection), and a `HelloRetryRequest` that ends the connection (oxilog reports its
+- Not verified against Zeek: TLS 1.3 early data, record types other than 20 to 24 (oxiwatch stops
+  reading the connection), and a `HelloRetryRequest` that ends the connection (oxiwatch reports its
   group as `curve`).
 
 ## http.log
 
-`crates/oxishark-logs/src/analyzers/http/`: one row per HTTP/1.x request and its reply, in Zeek 9's
+`crates/oxiwatch/src/analyzers/http/`: one row per HTTP/1.x request and its reply, in Zeek 9's
 default columns and order (`ts` … `resp_mime_types`, 30 columns).
 
 How it works:
@@ -396,7 +396,7 @@ Reference Zeek 9.0.2 (`zeek -C -r`), `tools/zeek/compare.py <dir> --log http` (r
 `ts`, endpoints and `trans_depth`; file ids not compared; sets compared as sets), on 2026-12-22:
 
 - the 7 captures in the repository with HTTP (39 rows): all rows found, all cells equal;
-- `crates/oxishark-logs/tests/data/http_cases.pcap` (85 rows, written by
+- `crates/oxiwatch/tests/data/http_cases.pcap` (85 rows, written by
   `tools/corpus/gen_http_zeek.py`: bodies of each kind, gzip/deflate, multipart, pipelining, split,
   reordered and retransmitted segments, 1xx, HEAD/204/304, HTTP/0.9, CONNECT, upgrade, escapes, odd
   lines and lengths): all rows found, all cells equal;
@@ -409,16 +409,31 @@ any difference; it also runs every capture in the repository through the analyze
 
 ### Known differences (http.log)
 
-- `orig_fuids`/`resp_fuids` are always `-`: oxilog writes no `files.log` yet, and Zeek's file ids
+- `orig_fuids`/`resp_fuids` are always `-`: oxiwatch writes no `files.log` yet, and Zeek's file ids
   are random anyway. `orig_filenames`, `*_mime_types` are filled.
 - MIME types: only the signatures for `text/html`, `text/plain`, `text/json`, `text/ini`,
   `application/xml`, PNG, GIF, JPEG, WebP, PDF, ZIP, gzip and `MZ` executables are implemented;
   Zeek knows hundreds more and may name a more specific type.
 - After a protocol violation, Zeek's DPD can attach a new HTTP analyzer later in the connection
   (when a reply matches its signature) and replay the start of the stream: it then logs some
-  requests a second time. oxilog does not (the missing rows in the random runs).
+  requests a second time. oxiwatch does not (the missing rows in the random runs).
 - Holes that are never filled are only skipped at the end of the capture (Zeek resolves them
   earlier, from acknowledgements), so a row after a hole can get a later `ts`.
 - Partial-content (206) bodies, `multipart/byteranges` and the `tags` added by optional scripts are
   not handled; `tags` is always `(empty)`.
 - Policy scripts (`password` logging, `HTTP::default_capture_password`) are not modelled.
+
+## Name and publishing
+
+The tool was first called `oxilog`; it was renamed to `oxiwatch` (it watches connections, parses
+protocols and raises alerts, and "log" read like a generic logger). The crate `oxiwatch` is
+publishable on crates.io together with what it needs, in this order (cargo orders them itself
+when given all three):
+
+```
+cargo publish -p oxishark-core -p oxishark-input -p oxiwatch
+```
+
+`oxishark-core` is at 0.0.2 because 0.0.1 on crates.io predates the API that `oxishark-input` and
+`oxiwatch` use; the workspace version, which drives CLI releases, is unchanged. Release binaries
+for `oxiwatch` come through the shared release process.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Captures for the conn.log details oxilog matches against Zeek (issue #565), built byte by byte.
+"""Captures for the conn.log details oxiwatch matches against Zeek (issue #565), built byte by byte.
 
   conn_tcp_history.pcap  retransmissions (T/t, counted logarithmically), zero windows (W/w),
                          content gaps (G/g, missed_bytes), SYN+FIN (Q), FIN+RST (I), repeated

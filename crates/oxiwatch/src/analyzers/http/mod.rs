@@ -4,7 +4,7 @@
 //! status lines, headers (with continuation lines), bodies by `Content-Length`, chunked transfer
 //! coding or the end of the connection, keep-alive and pipelining (replies are matched to
 //! requests in order). Bodies are measured after transfer and content decoding (gzip, deflate),
-//! as Zeek measures them. See `docs/oxilog.md` for what Zeek does that is not done here.
+//! as Zeek measures them. See `docs/oxiwatch.md` for what Zeek does that is not done here.
 mod body;
 mod magic;
 mod stream;
@@ -862,7 +862,7 @@ impl Conn {
             opt(&tx.username),
             UNSET.to_string(),
             list(&proxied),
-            // File ids belong to files.log, which oxilog does not write yet.
+            // File ids belong to files.log, which oxiwatch does not write yet.
             UNSET.to_string(),
             names(&tx.orig_files),
             mimes(&tx.orig_files),
