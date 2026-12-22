@@ -179,6 +179,12 @@ impl Addr {
     pub fn is_v4(&self) -> bool {
         self.len == 4
     }
+
+    /// Whether this is an Ethernet (MAC) address.
+    #[must_use]
+    pub fn is_mac(&self) -> bool {
+        self.len == 6
+    }
 }
 
 impl crate::Fields {

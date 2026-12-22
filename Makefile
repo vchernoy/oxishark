@@ -60,6 +60,7 @@ oracle:
 	python3 tools/oracle/ntp.py
 	python3 tools/oracle/captured_dns.py
 	python3 tools/oracle/service_names.py
+	python3 tools/oracle/name_resolution.py
 	python3 tools/oracle/name_blocks.py
 	python3 tools/oracle/ssdp.py
 	python3 tools/oracle/reports.py

@@ -2031,6 +2031,42 @@ print `src.test:49153` and leave the unmapped destination numeric.
 to the same name keep separate endpoint rows. Compared with network
 calls blocked, on IPv4 and IPv6, including TCP and UDP tables.
 
+## Default MAC and port names (#52)
+
+Observed with TShark 4.2.2 and outbound DNS blocked (`unshare -rn`):
+
+- `tshark -r corpus/synthetic/link_fields.pcap -c3 -T fields -e eth -e eth.dst_resolved`
+  prints `Ethernet II, Src: aa:bb:cc:00:00:01 (aa:bb:cc:00:00:01), Dst: IPv4mcast_fb
+  (01:00:5e:00:00:fb)` and `IPv4mcast_fb` on the second frame and `Broadcast` for
+  `ff:ff:ff:ff:ff:ff` on the third: MAC names are on by default. Unresolved addresses repeat
+  in parentheses. With `-n` the label is `Src: aa:bb:cc:00:00:01, Dst: 01:00:5e:00:00:fb`
+  and the resolved fields are numeric. `-N m` gives the default output, `-N t` the numeric
+  MAC output.
+- On `corpus/synthetic/arp_icmp.pcap` the default text summary shows
+  `aa:bb:cc:00:00:01 → Broadcast` for the ARP request; `-n` shows `ff:ff:ff:ff:ff:ff`. The
+  ARP reply Info `10.0.0.1 is at aa:bb:cc:00:00:02` stays numeric with a vendor MAC too.
+- `-q -z conv,eth -z endpoints,eth` on the same capture shows `Broadcast`,
+  `IPv4mcast_fb` and `00:00:00_00:00:00` by default.
+- `33:33:00:00:00:02` is `IPv6mcast_02`, `33:33:ff:00:00:0a` is `IPv6mcast_ff:00:00:0a`,
+  `33:33:00:01:00:03` is `IPv6mcast_01:00:03`, `01:00:5e:00:01:02` is `IPv4mcast_01:02` and
+  `01:00:5e:7f:ff:fa` is `IPv4mcast_7f:ff:fa`: the group bytes without leading zero bytes.
+- A vendor block prints a label and the last three bytes for MA-L, MA-M, MA-S and IAB
+  blocks alike (`VMware_ab:cd:ef`, `IOGProducts_b1:23:45`, `Teleplatform_f2:f1:23`). The
+  group bit is ignored (`01:50:56:00:00:01` is `VMware_00:00:01`); a locally administered
+  address (`02:50:56:00:00:01`) and a private MA-M block (`74:1a:e0:91:23:45`) stay numeric.
+  `eth.src.oui_resolved` gives the full organization name even with `-n`.
+- Port names are off by default: `42230 → 8080` in a TCP summary and
+  `Src Port: 1000, Dst Port: 2000` in the UDP label. With `-N t` the label shows
+  `cadlock2 (1000)` and `cisco-sccp (2000)`, an SCTP label `m3ua (2905)` and
+  `diameter (3868)` (without `-N t` SCTP prints `2905 (2905)`), and the Info column of TCP
+  and UDP summaries stays numeric.
+- `-N x` exits with status 1 and lists the letters `d g m n N t v`; `-N N`, `-N v` and
+  `-N g` alone change nothing in these outputs.
+
+The vendor labels and port names themselves come from tshark's data files, which
+OxiShark does not use; see [name-resolution.md](name-resolution.md) for the IEEE and IANA
+tables and the measured differences. Reproduce with `tools/oracle/name_resolution.py`.
+
 ## Radiotap hierarchy (#277)
 
 Run `tshark -n -r corpus/synthetic/radiotap.pcap -q -z io,phs,frame.number==47`.
