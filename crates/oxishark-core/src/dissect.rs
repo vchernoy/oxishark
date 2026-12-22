@@ -2491,7 +2491,7 @@ fn ipv4_layer<'a>(
         proto,
         payload,
         reported,
-        (whole, more_fragments, d.len() >= hl),
+        (whole, more_fragments, d.len() >= hl, whole_fragment),
         quoted,
         f,
     )
@@ -2517,7 +2517,7 @@ pub(crate) fn dissect_reassembled(
         proto,
         data,
         Some(data.len()),
-        (true, false, true),
+        (true, false, true, false),
         false,
         &mut f,
     ) {
@@ -2534,7 +2534,7 @@ fn ipv4_upper<'a>(
     proto: u8,
     payload: &'a [u8],
     reported: Option<usize>,
-    (whole, more_fragments, header): (bool, bool, bool),
+    (whole, more_fragments, header, whole_fragment): (bool, bool, bool, bool),
     quoted: bool,
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
