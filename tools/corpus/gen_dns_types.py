@@ -177,6 +177,15 @@ def cases_all():
             svcb(1, b"\xc0\x0c", (3, b"\x00\x50")),
             svcb(1, b"\xc0", (3, b"\x00\x50")),
         ]
+    cases[99] = [
+        chars(b"v=spf1 -all"),
+        chars(b"v=spf1", b"mx", b"-all"),
+        chars(b""),
+        b"\x05ab",
+        b"\x03abc\x05ab",
+        chars(b"\xc3\xa9", b"a b"),
+        b"",
+    ]
     cases[13] = [
         chars(b"AMD64", b"Linux"),
         chars(b"", b""),
@@ -218,13 +227,22 @@ def cases_all():
         bytes([0]),
         b"",
     ]
+    # URI: priority, weight and a target; the target is shown when printable, and six bytes of
+    # the message have to follow the weight.
+    cases[256] = [struct.pack(">HH", 1, 2) + b"https://example.com/"]
+    cases[256] += [struct.pack(">HH", 3, 4) + b"a" * n for n in range(0, 10)]
+    cases[256] += [
+        struct.pack(">HH", 5, 6) + target for target in (b"\xff", b"a\xffb", b"\x7f", b" ", b"a\0b")
+    ]
+    cases[256] += [b"", b"\0", b"\0\1", b"\0\1\0", b"\0\1\0\2"]
     return cases
 
 
 GROUPS = {
-    "types": (35, 13, 11, 14, 10, 257),
+    "types": (35, 13, 11, 14, 10, 257, 99),
     "dnssec": (46, 48, 43, 47, 50),
     "svcb": (64, 65),
+    "uri": (256,),
 }
 
 
@@ -292,6 +310,11 @@ def build(group):
             out.append(datagram(query + tail, 40000, 53))
             out.append(datagram(header(1, 0x8100, 0, 0, 0, 0) + tail, 53))
             out.append(datagram(message(1, bytes([1, 2, 3, 4])) + tail))
+    if group == "uri":
+        # The six bytes after the weight may be the next message bytes.
+        for data in cases_all()[256][:6]:
+            for tail in (b"zz", b"zzzzzzzz", b"\xffzzzzzzz"):
+                out.append(datagram(message(256, data) + tail))
     return out
 
 

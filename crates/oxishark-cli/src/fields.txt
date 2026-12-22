@@ -141,6 +141,7 @@
 *|P|Domain Name System|dns
 *|P|Multicast Domain Name System|mdns
 *|P|Link-local Multicast Name Resolution|llmnr
+*|F|Length|dns.length|FT_UINT16|dns|BASE_DEC|0x0|Length of DNS-over-TCP request or response
 *|F|Flags|dns.flags|FT_UINT16|dns|BASE_HEX|0x0|
 *|F|Response|dns.flags.response|FT_BOOLEAN|dns|16|0x8000|Is the message a response?
 *|F|Opcode|dns.flags.opcode|FT_UINT16|dns|BASE_DEC|0x7800|Operation code
@@ -237,6 +238,8 @@
 *|F|IP|dns.svcb.svcparam.ipv6hint.ip|FT_IPv6|dns||0x0|IPv6 address hints
 4.2,4.4,4.6|F|DoH path|dns.svcb.svcparam.dohpath|FT_STRING|dns||0x0|DoH URI template
 *|F|ODoHConfig|dns.svcb.svcparam.odohconfig|FT_BYTES|dns||0x0|Oblivious DoH keys
+*|F|SPF Length|dns.spf.length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|SPF|dns.spf|FT_STRING|dns||0x0|
 *|F|Type Covered|dns.rrsig.type_covered|FT_UINT16|dns|BASE_DEC|0x0|Identifies the type of the RRset that is covered by this RRSIG record
 *|F|Algorithm|dns.rrsig.algorithm|FT_UINT8|dns|BASE_DEC|0x0|Identifies the cryptographic algorithm used to create the signature
 *|F|Labels|dns.rrsig.labels|FT_UINT8|dns|BASE_DEC|0x0|Specifies the number of labels in the original RRSIG RR owner name
@@ -295,6 +298,12 @@
 *|F|Salt value|dns.nsec3.salt_value|FT_BYTES|dns||0x0|
 *|F|Hash length|dns.nsec3.hash_length|FT_UINT8|dns|BASE_DEC|0x0|Length in bytes of next hashed owner
 *|F|Next hashed owner|dns.nsec3.hash_value|FT_STRING|dns||0x0|
+*|F|Request In|dns.response_to|FT_FRAMENUM|dns||0x0|This is a response to the DNS query in this frame
+*|F|Retransmission|dns.retransmission|FT_BOOLEAN|dns|0|0x0|This is a retransmission
+*|F|Retransmitted request. Original request in|dns.retransmit_request_in|FT_FRAMENUM|dns||0x0|This is a retransmitted DNS query
+*|F|Retransmitted response. Original response in|dns.retransmit_response_in|FT_FRAMENUM|dns||0x0|This is a retransmitted DNS response
+*|F|Time|dns.time|FT_RELATIVE_TIME|dns||0x0|The time between the Query and the Response
+*|F|Unsolicited|dns.unsolicited|FT_BOOLEAN|dns|0|0x0|This is an unsolicited response
 *|F|Additional RRs|dns.count.add_rr|FT_UINT16|dns|BASE_DEC|0x0|Number of additional records in packet
 *|F|Key id|dns.ds.key_id|FT_UINT16|dns|BASE_HEX|0x0|
 *|F|Algorithm|dns.ds.algorithm|FT_UINT8|dns|BASE_DEC|0x0|
@@ -312,6 +321,8 @@
 *|F|Extraneous Data Bytes|dns.extraneous.data|FT_BYTES|dns||0x0|
 *|F|Extraneous Data Length|dns.extraneous.length|FT_INT32|dns|BASE_DEC|0x0|
 *|F|Buffer too short to compute a key id|dns.key_id_buffer_too_short|FT_NONE|dns||0x0|
+*|F|DNS query retransmission|dns.retransmit_request|FT_NONE|dns||0x0|
+*|F|DNS response retransmission|dns.retransmit_response|FT_NONE|dns||0x0|
 *|F|Extraneous data|dns.extraneous|FT_NONE|dns||0x0|
 *|P|Ethernet|eth
 *|F|Destination|eth.dst|FT_ETHER|eth||0x0|Destination Hardware Address

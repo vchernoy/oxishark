@@ -1,0 +1,160 @@
+//! DNS requests and responses across frames: tshark pairs a response with the request of the same
+//! transaction id in the same conversation (`dns.response_to`, `dns.time`), and flags a request
+//! repeated before its response, a response repeated after the first one, and a response nobody
+//! asked for. The dissector notes each message ([`Tx`]); the conversation table calls
+//! [`Pairs::observe`] with the frames in file order.
+
+use std::collections::HashMap;
+
+use crate::capture::Frame;
+use crate::flow::Addr;
+use crate::{Compat, Fields};
+
+/// One DNS message of a frame, as the dissector saw it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Tx {
+    pub(crate) id: u16,
+    /// The query/response bit of the flags.
+    pub(crate) response: bool,
+    /// The dissection reached the end of the message: only then are the fields shown, while the
+    /// state is kept for a message that was cut or malformed as well.
+    pub(crate) shown: bool,
+}
+
+/// A request repeated sooner than this after the first one is a retransmission.
+const RETRANSMIT_NS: i64 = 5_000_000_000;
+
+/// The two ends of a conversation and whether it is TCP.
+pub(crate) type Conv = (Ends, bool);
+
+pub(crate) type Ends = ((Addr, u16), (Addr, u16));
+
+/// What is known of one transaction.
+#[derive(Debug, Clone, Copy)]
+struct Entry {
+    request: u32,
+    nanos: i64,
+    /// The first response, once there is one.
+    response: Option<u32>,
+}
+
+/// The transactions seen, by conversation and id.
+#[derive(Debug, Default)]
+pub(crate) struct Pairs {
+    map: HashMap<(Ends, bool, u16), Entry>,
+    max: usize,
+}
+
+/// A flag the way `-T fields` prints it: 4.0 writes 1.
+fn truth(compat: Compat) -> &'static str {
+    if compat == Compat::V40 { "1" } else { "True" }
+}
+
+impl Pairs {
+    pub(crate) fn new(max: usize) -> Self {
+        Self {
+            map: HashMap::new(),
+            max: max.max(1),
+        }
+    }
+
+    /// The fields the messages of a frame get from the ones before it, in message order.
+    pub(crate) fn observe(
+        &mut self,
+        fr: &Frame<'_>,
+        (txs, f): (&[Tx], &Fields),
+        (ends, tcp): Conv,
+    ) -> Vec<(&'static str, String)> {
+        let mut out = Vec::new();
+        let frame = u32::try_from(fr.number).unwrap_or(u32::MAX);
+        let nanos = i64::try_from(fr.ts_sec)
+            .unwrap_or(i64::MAX / 2_000_000_000)
+            .saturating_mul(1_000_000_000)
+            .saturating_add(i64::from(fr.ts_nsec));
+        let on = truth(f.compat());
+        let llmnr = f.compat().is_46() && f.chain().contains(&"llmnr");
+        for tx in txs {
+            if self.map.len() >= self.max {
+                self.map.clear();
+            }
+            // Both directions share a conversation, except in LLMNR, where a response has to
+            // travel the other way than its request.
+            let ends = if llmnr && tx.response {
+                (ends.1, ends.0)
+            } else if llmnr || ends.0 <= ends.1 {
+                ends
+            } else {
+                (ends.1, ends.0)
+            };
+            let key = (ends, tcp, tx.id);
+            let shown = tx.shown;
+            let entry = self.map.get_mut(&key);
+            if tx.response {
+                match entry {
+                    Some(e) if e.response.is_none() => {
+                        e.response = Some(frame);
+                        if shown {
+                            out.push(("dns.response_to", e.request.to_string()));
+                            out.push(("dns.time", time(nanos - e.nanos)));
+                        }
+                    }
+                    Some(e) => {
+                        if shown {
+                            out.push(("dns.retransmission", on.into()));
+                            let first = e.response.unwrap_or(0);
+                            out.push(("dns.retransmit_response_in", first.to_string()));
+                            out.push(("dns.retransmit_response", "1".into()));
+                        }
+                    }
+                    None => {
+                        if shown {
+                            out.push(("dns.unsolicited", on.into()));
+                        }
+                    }
+                }
+            } else {
+                // A request repeated within five seconds of the first one is a retransmission; a
+                // later one starts a new transaction.
+                match entry {
+                    Some(e) if e.response.is_none() && nanos - e.nanos < RETRANSMIT_NS => {
+                        if shown {
+                            out.push(("dns.retransmission", on.into()));
+                            out.push(("dns.retransmit_request_in", e.request.to_string()));
+                            out.push(("dns.retransmit_request", "1".into()));
+                        }
+                    }
+                    _ => {
+                        self.map.insert(
+                            key,
+                            Entry {
+                                request: frame,
+                                nanos,
+                                response: None,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// `secs.nanos` as tshark prints a time difference.
+fn time(ns: i64) -> String {
+    let sign = if ns < 0 { "-" } else { "" };
+    let a = ns.unsigned_abs();
+    format!("{sign}{}.{:09}", a / 1_000_000_000, a % 1_000_000_000)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::time;
+
+    #[test]
+    fn time_has_nine_digits() {
+        assert_eq!(time(250_000_000), "0.250000000");
+        assert_eq!(time(-1), "-0.000000001");
+        assert_eq!(time(3_600_123_457_000), "3600.123457000");
+    }
+}

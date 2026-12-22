@@ -284,8 +284,8 @@ fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool, f: &m
             }
             single_at(d, at + 6, f, "dns.srv.target")
         }
-        256 => uri(d, at, rdlen, f),
-        16 => txt_fits(d, at, rdlen, f),
+        256 if f.compat() != crate::Compat::V40 => uri(d, at, rdlen, f),
+        16 | 99 => txt_fits(d, at, rdlen, f, rtype == 99),
         28 => {
             let ok = f.check((d.len(), f.12), at + 16);
             if let Some(a) = slice(d, at, 16).and_then(|b| <[u8; 16]>::try_from(b).ok()) {
@@ -299,6 +299,7 @@ fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool, f: &m
 }
 
 /// `URI` data: priority, weight and the target, which shows only when it is plain printable ASCII.
+/// tshark needs six bytes of the message after the weight, whatever the target is.
 fn uri(d: &[u8], at: usize, rdlen: usize, f: &mut Fields) -> bool {
     for (i, field) in ["dns.srv.priority", "dns.srv.weight"]
         .into_iter()
@@ -309,8 +310,16 @@ fn uri(d: &[u8], at: usize, rdlen: usize, f: &mut Fields) -> bool {
         };
         f.set(field, v);
     }
-    if let Some(len) = rdlen.checked_sub(4).filter(|n| *n > 0) {
-        let Some(target) = slice(d, at + 4, len) else {
+    if !f.check((d.len(), f.12), at + 10) {
+        return false;
+    }
+    // The target takes what is left of the data after the four bytes: a negative size is an error.
+    let Some(left) = rdlen.checked_sub(4) else {
+        f.exception(false);
+        return false;
+    };
+    if left > 0 {
+        let Some(target) = slice(d, at + 4, left) else {
             return f.check((d.len(), f.12), at + rdlen);
         };
         if target.iter().all(|b| (0x20..0x7f).contains(b)) {
@@ -392,20 +401,22 @@ fn txt_text(raw: &[u8]) -> String {
 
 /// `TXT` data is a list of length-prefixed strings. tshark counts the data length down to
 /// exactly zero, so strings that do not add up to it run on until they leave the message.
-fn txt_fits(d: &[u8], at: usize, rdlen: usize, f: &mut Fields) -> bool {
+fn txt_fits(d: &[u8], at: usize, rdlen: usize, f: &mut Fields, spf: bool) -> bool {
+    let (text, length) = if spf {
+        ("dns.spf", "dns.spf.length")
+    } else {
+        ("dns.txt", "dns.txt.length")
+    };
     let (mut pos, mut left) = (at, rdlen);
     while left != 0 {
         let Some(n) = byte(d, pos).map(usize::from) else {
             return false;
         };
-        f.set("dns.txt.length", n);
+        f.set(length, n);
         if !f.check((d.len(), f.12), pos + 1 + n) {
             return false;
         }
-        f.set(
-            "dns.txt",
-            txt_text(d.get(pos + 1..pos + 1 + n).unwrap_or(&[])),
-        );
+        f.set(text, txt_text(d.get(pos + 1..pos + 1 + n).unwrap_or(&[])));
         pos += 1 + n;
         left = left.wrapping_sub(1 + n);
     }
@@ -568,46 +579,52 @@ fn record_fields(
     f.set("dns.resp.len", rdlen);
 }
 
+/// `dns.length` (over TCP), `dns.id` and `dns.flags`, and the note for the request matching.
+fn header_fields(d: &[u8], tcp: bool, f: &mut Fields) {
+    if let (Some(id), Some(flags)) = (be16(d, 0), be16(d, 2)) {
+        if tcp {
+            f.set("dns.length", f.12);
+        }
+        f.set("dns.id", format!("0x{id:04x}"));
+        f.set("dns.flags", format!("0x{flags:04x}"));
+        f.5.dns.push(crate::dns_match::Tx {
+            id,
+            response: flags & 0x8000 != 0,
+            shown: false,
+        });
+    }
+}
+
+/// The four counts of the header, under the names of a dynamic update (opcode 5) when it is one.
+fn count_fields(d: &[u8], update: bool, f: &mut Fields) -> [Option<u16>; 4] {
+    let counts = [be16(d, 4), be16(d, 6), be16(d, 8), be16(d, 10)];
+    let names = if update {
+        [
+            "dns.count.zones",
+            "dns.count.prerequisites",
+            "dns.count.updates",
+            "dns.count.add_rr",
+        ]
+    } else {
+        [
+            "dns.count.queries",
+            "dns.count.answers",
+            "dns.count.auth_rr",
+            "dns.count.add_rr",
+        ]
+    };
+    for (name, count) in names.into_iter().zip(counts) {
+        set_opt(f, name, count);
+    }
+    counts
+}
+
 /// Adds the fields; false when the message ends before its records do.
 fn parse(d: &[u8], (mdns, tcp): (bool, bool), f: &mut Fields) -> bool {
     // id and flags are added together, and only once both are present.
-    if let (Some(id), Some(flags)) = (be16(d, 0), be16(d, 2)) {
-        f.set("dns.id", format!("0x{id:04x}"));
-        f.set("dns.flags", format!("0x{flags:04x}"));
-    }
-    // A dynamic update (opcode 5) calls the counts zones/prerequisites/updates instead.
+    header_fields(d, tcp, f);
     let opcode = be16(d, 2).map(|flags| (flags >> 11) & 0xf);
-    let update = opcode == Some(5);
-    let qd = be16(d, 4);
-    set_opt(
-        f,
-        if update {
-            "dns.count.zones"
-        } else {
-            "dns.count.queries"
-        },
-        qd,
-    );
-    let (an, ns, ar) = (be16(d, 6), be16(d, 8), be16(d, 10));
-    set_opt(
-        f,
-        if update {
-            "dns.count.prerequisites"
-        } else {
-            "dns.count.answers"
-        },
-        an,
-    );
-    set_opt(
-        f,
-        if update {
-            "dns.count.updates"
-        } else {
-            "dns.count.auth_rr"
-        },
-        ns,
-    );
-    set_opt(f, "dns.count.add_rr", ar);
+    let [qd, an, ns, ar] = count_fields(d, opcode == Some(5), f);
     let (Some(qd), Some(an), Some(ns), Some(ar)) = (qd, an, ns, ar) else {
         return false;
     };
@@ -644,7 +661,8 @@ fn parse(d: &[u8], (mdns, tcp): (bool, bool), f: &mut Fields) -> bool {
             return false;
         };
         // mDNS keeps the cache-flush flag in the top bit of the class; plain DNS does not.
-        let class = class_bit("dns.resp.cache_flush", class, mdns && !tcp, f);
+        let cache_flush = class & 0x8000 != 0;
+        let class = if mdns && !tcp { class & 0x7fff } else { class };
         let rdata = after + 10;
         let rdlen = usize::from(rdlen);
         // 4.2 builds the record's subtree over name + 10 + rdlen bytes, which throws when they
@@ -656,6 +674,9 @@ fn parse(d: &[u8], (mdns, tcp): (bool, bool), f: &mut Fields) -> bool {
             return false;
         }
         record_fields(d, after, (owner_name, t, class, rdlen), (mdns, tcp), f);
+        if mdns && !tcp {
+            f.set("dns.resp.cache_flush", flag(cache_flush, f.compat()));
+        }
         // A record without data has nothing more to read.
         if rdlen > 0 {
             // tshark reads the address from the first four bytes whatever the data length says.
@@ -678,6 +699,11 @@ fn parse(d: &[u8], (mdns, tcp): (bool, bool), f: &mut Fields) -> bool {
             }
         }
         pos = rdata + rdlen;
+    }
+    // The fields of the pairing are shown for a message whose records were all read: a length
+    // over TCP that is more than the segment holds ends the message, but only after them.
+    if let Some(tx) = f.5.dns.last_mut() {
+        tx.shown = true;
     }
     crate::dns_rr::extraneous(d, pos, f);
     pos >= f.12 || d.len() >= f.12

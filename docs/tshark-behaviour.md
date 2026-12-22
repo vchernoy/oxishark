@@ -3289,6 +3289,25 @@ preferences (reassembly and sequence analysis on).
   shown and the class keeps its top bit. `dns.flags.conflict` (flags & 0x400) and `dns.flags.tentative` (flags & 0x100) are shown for every `llmnr` message,
   queries and responses, with any flag value, and for no other. They are bit fields of `dns.flags` like `dns.flags.z`, so the
   registry gets them as header bits that exist for LLMNR only.
+- Request and response matching (#677, `corpus/synthetic/dns_match.pcap`, `tools/corpus/gen_dns_match.py`; fields and `io,phs` the same on
+  4.0.17, 4.2.6, 4.4.19, 4.6.4 and 4.6.10; 4.0 prints 1 where the others print `True`). One pass, in file order, no `dns.response_in`
+  (that one needs a second pass). The key is the conversation (the two address and port pairs, unordered, UDP and TCP apart) and the
+  transaction id; LLMNR (4.6 only) is the exception, a response has to travel the other way than its request. A request without an open
+  entry opens one (it replaces a finished one silently). A request that finds an entry with no response yet and comes less than five
+  seconds after the first one is a retransmission: `dns.retransmission`, `dns.retransmit_request_in` (the first frame) and
+  `dns.retransmit_request` (=1); five seconds or more later it starts a new transaction (observed from 4.999999 to 5.0 s). The
+  content, flags and names do not matter. The first response gives `dns.response_to` (the request frame) and `dns.time` (nine digits,
+  `secs.nanos`). A later response of the same entry, at any time, gives `dns.retransmission`, `dns.retransmit_response_in` (the first
+  response) and `dns.retransmit_response` (=1). A response with no entry gives `dns.unsolicited` (a message with QR=1 counts as a
+  response); it opens no entry. The state is updated for every message whose id and flags are readable, but the fields show only when
+  every record of the message was read, so a message that is malformed or cut inside its records shows none of them (over TCP a
+  length prefix larger than the segment still shows them: the bound error comes after the records). Over TCP `dns.length` (the length
+  prefix) comes first, whenever id and flags are readable. A segment that shows no DNS (an unfinished message) takes no part.
+- A `URI` record needs six bytes of the message after the weight (`dns.srv.weight`) whatever its target is (#680): with fewer the
+  message is malformed after `dns.srv.weight`; a data length under four is malformed too (4.0 has no `URI` code). The target shows
+  when it is printable ASCII.
+- An `SPF` record (99) is read like `TXT`, with `dns.spf.length` and `dns.spf` in place of `dns.txt.length` and `dns.txt`; a string
+  that runs past the data is malformed after its length (observed on all five versions).
 - `dns.rr.udp_payload_size` of an OPT record is the class, decimal, except on UDP port 5353 where it is `0x`-prefixed hex of
   class & 0x7fff. An OPT record has no `dns.resp.class` and `dns.resp.ttl`; the TTL shows as `dns.resp.ext_rcode` (hex, two digits),
   `dns.resp.edns0_version`, `dns.resp.z` (hex, four digits), `dns.resp.z.do` and `dns.resp.z.reserved` (hex, z & 0x7fff).

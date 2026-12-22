@@ -115,7 +115,10 @@ def main():
         if len(sys.argv) > 1
         else os.path.join(ROOT, "corpus", "synthetic", "dns_mdns.pcap")
     )
-    wrpcap(path, build())
+    packets = build()
+    for i, packet in enumerate(packets):
+        packet.time = 1700000000 + i
+    wrpcap(path, packets)
 
 
 if __name__ == "__main__":

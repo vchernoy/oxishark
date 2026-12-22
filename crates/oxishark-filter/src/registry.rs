@@ -3137,6 +3137,61 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("dns.opt.zoneversion.soa"),
     },
     FieldDef {
+        name: "dns.length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.length"),
+    },
+    FieldDef {
+        name: "dns.unsolicited",
+        ty: FieldType::Bool,
+        source: Source::Direct("dns.unsolicited"),
+    },
+    FieldDef {
+        name: "dns.response_to",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.response_to"),
+    },
+    FieldDef {
+        name: "dns.time",
+        ty: FieldType::Time,
+        source: Source::Direct("dns.time"),
+    },
+    FieldDef {
+        name: "dns.retransmission",
+        ty: FieldType::Bool,
+        source: Source::Present("dns.retransmission"),
+    },
+    FieldDef {
+        name: "dns.retransmit_request_in",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.retransmit_request_in"),
+    },
+    FieldDef {
+        name: "dns.retransmit_response_in",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.retransmit_response_in"),
+    },
+    FieldDef {
+        name: "dns.retransmit_request",
+        ty: FieldType::Bool,
+        source: Source::Present("dns.retransmit_request"),
+    },
+    FieldDef {
+        name: "dns.retransmit_response",
+        ty: FieldType::Bool,
+        source: Source::Present("dns.retransmit_response"),
+    },
+    FieldDef {
+        name: "dns.spf",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.spf"),
+    },
+    FieldDef {
+        name: "dns.spf.length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.spf.length"),
+    },
+    FieldDef {
         name: "http.request.method",
         ty: FieldType::Str,
         source: Source::Direct("http.request.method"),

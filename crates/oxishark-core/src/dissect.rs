@@ -583,6 +583,8 @@ pub(crate) struct Taps {
     /// Source, destination, ports of every UDP header that reached its tap.
     pub(crate) udp: Vec<TapUdp>,
     pub(crate) echo: Option<crate::stats::icmp::Echo>,
+    /// The DNS messages of the frame, for the pairing of requests and responses.
+    pub(crate) dns: Vec<crate::dns_match::Tx>,
     pub(crate) fragment: Option<crate::stats::fragments::Fragment>,
     pub(crate) pending_extension: Option<usize>,
     /// Source and destination of every Ethernet header whose 14 bytes were captured.
@@ -973,6 +975,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     next.5.ip.clear();
     next.5.udp.clear();
     next.5.echo = None;
+    next.5.dns.clear();
     next.5.fragment = None;
     next.5.pending_extension = None;
     next.5.eth.clear();
