@@ -356,6 +356,12 @@ observed, not necessarily its intent.
   exactly; the length is then exact and bytes after it start a new message. A response without length runs to the
   FIN: the frame with the FIN completes it (a FIN that arrives when the headers were completed by a later segment and
   nothing followed does not).
+- Observed on 4.2.2 (`corpus/tcp_cases`, #87): a request whose body is still missing (a `PUT` with `Content-Length: 400` and 100 bytes
+  sent) is not yet the newest request: a `HEAD` before it still makes the next response bodyless. The request counts once its
+  message is complete (the segments that finish its body).
+- Observed on 4.2.2 (`corpus/tcp_cases`, #87): header lines with no request or status line (`User-Agent: ...` with a `Content-Length`
+  bigger than the data, in the first segment seen of a stream) do not start a reassembly, with or without a blank line in front;
+  the following segments show no reassembly fields.
 - A response to `HEAD` has no body whatever its `Content-Length`; the request a response belongs to is the newest
   one seen in the conversation (not the oldest), ignoring `NOTIFY`, `SUBSCRIBE` and `UNSUBSCRIBE`. The HEAD state lasts for **two** responses
   (`corpus/tcp_cases`, #86, #87; identical on 4.2.2, 4.4.19 and 4.6.10): after one `HEAD` request a response whose headers promise a
@@ -2705,6 +2711,12 @@ For `-z follow,udp,hex,0`, each direction has its own uppercase hex offset
 starting at zero. A new datagram starts a fresh line. Lines hold up to 16
 bytes in two groups of eight, with lowercase hex digits and a printable
 column (bytes 32 through 126). Every reverse line starts with a tab.
+On 4.2.2 a line whose last byte is a space prints one space less in the
+printable column, except a line of exactly eight bytes: `ab␠␠` prints `ab␠`,
+`aaaaaaa␠` stays `aaaaaaa␠` and fifteen `a` and a space print
+`aaaaaaaa aaaaaaa`. This fits a column with a separator after the eighth byte
+and one trailing space dropped (the last case of `cases()` in
+`tools/oracle/follow_udp.py`; TCP follow does the same).
 
 In all four modes a final `,2` selects the second payload and `,2-4`
 includes the fourth. Empty packets and other streams consume no chunk
@@ -2722,6 +2734,80 @@ output. The second DNS packet in `corpus/synthetic/dns_basic.pcap`
 prints `1700000000.009999990`, consistent with a floating-point epoch
 printed to nine decimal places. The binary scalar wraps at 76 Base64
 characters, including a single line for exactly 57 bytes.
+
+### Following TCP streams (#46)
+
+Observed with TShark 4.2.2 (the other releases could not be downloaded in the
+sandbox) through `python3 tools/oracle/follow_tcp.py`, which builds each case
+from client 10.0.0.1:40000 (initial sequence number 1000) and server
+10.0.0.2:80 (5000) and runs `tshark -n -q -r - -z follow,tcp,<mode>,0`. The
+header, the hex offsets, ascii lengths, raw lines, YAML and chunk ranges look
+as for UDP above, with `Follow: tcp,...` and `tcp.stream eq N` or
+`tcp.srcport`/`tcp.dstport` in the filter. Below, `@n` is a segment's
+offset in its direction's data (one past the SYN) and "ack n" a server ACK
+acknowledging `@n`.
+
+- **Node 0** is the sender of the stream's first packet, with or without
+  payload: with a handshake the client; without one, the side whose packet
+  comes first ("no handshake, server first", "empty first packet"). A stream
+  that exists but carries no payload (handshake only) still prints both nodes;
+  a stream number or endpoint pair that matches nothing prints `:0`.
+- **Where a direction starts.** Its first packet fixes the expected sequence
+  number: one past a SYN, otherwise the packet's own number, even for an empty
+  ACK. A server ACK at 1001 before the client sent anything does not do it for
+  the client: client data at 1005 then prints at once. Data of a SYN is
+  printed (`syndata` from a SYN at 1000, then data at 1008).
+- **In order.** Data at the expected number is one chunk. Bytes before it are
+  dropped: a retransmission of `AAAA@0` prints nothing, `AABBBB@2` after
+  `AAAA@0` prints `BBBB` (also when the overlapping bytes differ: `xxBBBB@2`
+  prints `BBBB`), a keep-alive (one byte one below the expected number) prints
+  nothing. RST and FIN segments' data is printed.
+- **Snapshot cuts.** `AAAAAAAA@0` cut to five bytes prints `AAAAA` and the
+  next segment `BBBB@8` follows with no note: the expected number moves past
+  the whole segment. A segment that has to wait keeps only its captured bytes:
+  `CCCCCC@8` cut to four, then `BBBB@4` prints `BBBB`, `CCCC`, and `DDDD@14`
+  then waits for the two bytes that were never captured.
+- **Out of order.** `BBBB@4` before `AAAA@0` prints `AAAA`, `BBBB`. Waiting
+  segments are printed in sequence order once the hole closes; a fill that
+  overlaps a waiting segment prints its own bytes, then the rest of the waiting
+  one (`bbbbCC@4` with `CCCC@8` waiting: `bbbbCC`, `CC`); a waiting segment
+  that a fill covers is dropped; a waiting segment received twice prints once.
+- **Holes.** With `AAAA@0`, `CCCC@8`, `EEEE@16`, nothing more prints until the
+  other side acknowledges past the start of a waiting segment: ack 5 and ack 8
+  print nothing, ack 9 to ack 16 print the 34-byte chunk
+  `[4 bytes missing in capture file]` plus a NUL (ascii shows the NUL as a
+  dot), then `CCCC`; ack 17 or more does the same for `EEEE`. Data that
+  continues at the new expected number then prints normally (`ZZ@12` after
+  ack 12). In YAML the note carries the acknowledging frame's number and
+  timestamp `0.000000000`, the data its own frame's. Hex offsets count the
+  note's 34 bytes. The acknowledgment number compared is `tcp.ack`: relative
+  with the ACK flag, the raw field without it, compared with wraparound against
+  the relative sequence number (a packet with no ACK flag and a raw
+  acknowledgment of 10 releases `CCCC`, whose relative `tcp.seq` is 9; 9 does
+  not; `0x80000005` releases both, `0xFFFFFFF0` neither). A packet with data
+  of the other side releases first, then prints its own data. Data still
+  waiting at the end of the capture is never printed.
+- Sequence numbers that wrap (client ISN `0xFFFFFFFA`) and IPv6 behave the
+  same; the IPv6 filter uses `ipv6.src`/`ipv6.dst`.
+- **IPv4 fragments** (`fragment_cases()`). With `ip.defragment` on (the
+  default) a frame with the first piece of a fragmented datagram carries no
+  TCP: a lone first piece of a new connection takes no stream number (the next
+  connection is stream 0), and when the second piece arrives the completing
+  frame prints the whole 40-byte segment. A first piece that the frame does not
+  hold whole (cut 4 bytes short by the snapshot length, or a frame 4 bytes
+  shorter than its IP total length) is not reassembled: it is a TCP segment of
+  unknown length, as below, and takes stream 0. With `-o ip.defragment:FALSE` the
+  first piece is a TCP segment of unknown length: it takes a stream number but
+  prints nothing and does not set Node 0 (a stream made of it alone prints
+  `:0`), so the data after it waits for a hole. oxishark does not reassemble
+  fragmented TCP yet: with the default it leaves such frames out, which is
+  right until a datagram completes (#715).
+
+Every TCP stream (up to twelve per file) of `corpus/` and `web/examples/`
+matches byte for byte in all four modes, among them
+`web/examples/retransmission.pcap` (fast and timeout retransmissions),
+`corpus/synthetic/tcp_back_ooo.pcap`, `tcp_retransmission.pcap`,
+`web/examples/reassembly.pcap`, `httppipe.pcap`, `varied.pcap` and `bad.pcap`.
 
 ### Temporary directory validation (#59)
 
