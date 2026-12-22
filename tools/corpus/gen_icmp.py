@@ -222,7 +222,7 @@ def neighbor_discovery():
 def v6_errors():
     """ICMPv6 errors with a word after the checksum (reserved, path MTU, pointer)."""
     quote = bytes(
-        IPv6(src="2001:db8::2", dst="2001:db8::1", hlim=7)
+        IPv6(src="2001:db8:5::2", dst="2001:db8:5::1", hlim=7)
         / UDP(sport=33434, dport=53)
         / Raw(b"hello")
     )
