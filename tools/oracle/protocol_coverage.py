@@ -163,7 +163,8 @@ def render(version, files, rows, totals, unregistered, absent):
         "checked on generated captures by the per-protocol scripts in `make oracle` instead.",
         "Protocols with zero tshark fields reuse another protocol's fields (mDNS and LLMNR use "
         "`dns.*`, SSDP uses `http.*`).",
-        "Results on captures from outside the repository are in [blind checks](blind-checks.md).",
+        "Results on captures from outside the repository are in [blind checks](blind-checks.md), "
+        "speed over time in [speed history](speed-history.md).",
     ]
     if absent:
         lines.append(f"Not in the tracked captures: {', '.join(absent)}.")

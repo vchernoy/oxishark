@@ -43,8 +43,8 @@ How much of each protocol oxishark dissects, measured against tshark 4.2.2 with 
 
 Protocols with no field seen above do not occur in the tracked captures. Their fields are checked on generated captures by the per-protocol scripts in `make oracle` instead.
 Protocols with zero tshark fields reuse another protocol's fields (mDNS and LLMNR use `dns.*`, SSDP uses `http.*`).
-Results on captures from outside the repository are in [blind checks](blind-checks.md).
+Results on captures from outside the repository are in [blind checks](blind-checks.md), speed over time in [speed history](speed-history.md).
 Not in the tracked captures: AH, DCCP, DHCP/BOOTP, DHCPv6, ESP, IGMP, LLDP, MPLS, OSPF, SCTP, VRRP.
 Emitted by oxishark but not registered in tshark 4.2.2 (left out of the counts): `tcp.analysis.ambiguous_ack`, `tcp.analysis.partial_ack`.
 
-Measured on 2026-12-22 at commit `1a8d9ea`.
+Measured on 2026-12-22 at commit `9cab553`.
