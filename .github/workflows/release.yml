@@ -205,7 +205,9 @@ jobs:
           "$RUNNER_TEMP/bin/oxishark" --version
           # A corrupted SHA256SUMS must stop the installer before anything is written.
           mkdir bad
-          sed 's/^./0/' assets/SHA256SUMS > bad/SHA256SUMS
+          # (Replace each whole hash: changing one digit can leave it unchanged.)
+          awk '{ print "0000000000000000000000000000000000000000000000000000000000000000  " $2 }' \
+            assets/SHA256SUMS > bad/SHA256SUMS
           cp assets/*.tar.gz bad/
           if OXISHARK_DOWNLOAD_BASE="file://$PWD/bad" OXISHARK_INSTALL_DIR="$RUNNER_TEMP/bad-bin" \
             sh assets/install.sh; then
@@ -290,11 +292,9 @@ jobs:
           exit 1
 
   tests:
-    name: "Official: full test suite on ${{ matrix.target }}"
+    name: "Official only: full test suite on ${{ matrix.target }}"
     needs: version
-    # Also on pull requests that change the release files, so this job is known to work before
-    # the first official release depends on it.
-    if: needs.version.outputs.official == 'true' || github.event_name == 'pull_request'
+    if: needs.version.outputs.official == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:

@@ -63,7 +63,8 @@ them pass:
   clippy, tests, MSRV, the tshark comparison, the wasm build and browser check).
 - **The full test suite on every release target**: `cargo test --workspace --release` natively on
   Linux musl x86_64 and arm64, macOS Apple Silicon and Intel (Rosetta 2), Windows x64 and ARM64,
-  with the same static settings as the shipped binaries.
+  with the same static settings as the shipped binaries. (On a test run on Dec 22 the two macOS
+  targets failed in the bash completion test, #603; fix it before the first official release.)
 - **The held-out comparison** (`heldout.yml`): fresh captures that are not in the corpus,
   compared with tshark.
 Not included yet: the comparison against several tshark versions (`tshark-versions.yml`) fails
