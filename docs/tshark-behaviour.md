@@ -2791,6 +2791,43 @@ with hardware type 1 or 6. Other lengths expose the bytes through
 yet. `tools/oracle/dhcp.py` covers all 256 hardware type bytes, body lengths 0
 through 13 and snapshot cuts through the address.
 
+### DHCPv4 options and fixed fields (#554)
+
+`tools/oracle/dhcp.py` compares 94 fields (`dhcp.secs`, `dhcp.flags`,
+`dhcp.server`, `dhcp.file`, `dhcp.cookie`, `dhcp.option.type`, `.length`,
+`.end`, nine `dhcp.fqdn.*` fields and 77 option fields) on 4.0.17, 4.2.2, 4.4.19 and 4.6.10.
+Observed on all of them unless noted:
+
+- Every option with a length byte gives `dhcp.option.type` and `.length`
+  even when its body is cut. A run of padding bytes gives one type 0, and the
+  end option gives type 0 and `dhcp.option.end` 255 (not 255 as type).
+  Nothing follows the end option as a field except padding.
+- Addresses in list options (router, name servers and others) give one value
+  per whole four bytes, so length 9 gives two values. Single address options
+  (subnet mask, swap server, broadcast address, router solicitation, requested
+  address, server identifier) need length 4 exactly; the same holds for 16-bit
+  and 32-bit numbers (length 2 and 4) and for single-byte numbers and booleans
+  (length 1). Option 52 takes the first byte of any non-empty body; 55 gives
+  one value per byte; 25 and 93 one per two bytes.
+- Text options stop at the first NUL. Control characters `\a` through `\r` show
+  as backslash escapes, bytes of 0x80 and above as U+FFFD. Text with a NUL
+  only gives an empty value for an empty body. `dhcp.server` and `dhcp.file`
+  behave the same way and give an empty value when all bytes are zero.
+- Booleans print `True` and `False` (1 and 0 on 4.0).
+- `dhcp.cookie` appears only for 99.130.83.99, and options are read only then.
+- 4.6.10 joins the bodies of an option repeated in one message and decodes the
+  result once (two hostname options `A` and `B` give `AB`, two option 61 give
+  nothing because 14 bytes is not a client identifier). The type and
+  length entries stay per occurrence. 4.0.17 through 4.4.19 decode each
+  occurrence.
+- Option 81 needs three bytes: flags (`dhcp.fqdn.flags`, the high four bits as
+  `dhcp.fqdn.mbz`, then the N, E, O and S bits), two response codes and a name. The
+  name is plain text unless the E bit is set; then it is DNS labels joined with dots,
+  and `<Root>` for a lone zero label. A label running past the option stops the
+  option walk (no later option gives fields, not even type and length).
+- Options 43, 63, 77, 82 (and others with sub-options) add sub-option fields and, if
+  malformed, stop the option walk; they are not modelled (#631 for option overload).
+
 ### Mandatory LLDP fields (#523)
 
 In `tools/oracle/lldp.py`, the Ethernet payload
@@ -3045,3 +3082,20 @@ preferences (reassembly and sequence analysis on).
 - UTF-8 in names: a lead byte takes the continuation bytes it needs as one unit and is never checked for overlong forms
   (`c0 af` is `/`, `c0 80` is `\u0000`); a cut-short unit, a surrogate and a value above U+10FFFF give one U+FFFD for the whole unit.
   Code points 0x40000 to 0xdffff are not printable.
+
+## Display filter `matches`: limits of the regex engine (issue #640)
+
+oxishark runs `matches` patterns with its own engine (`crates/oxishark-filter/src/regex.rs`), which compiles
+the pattern to an NFA and simulates all threads in lock step. Evaluating one value therefore costs at most
+`value length x program size` operations, whatever the pattern, so a hostile filter such as
+`http.request.uri matches "(a*)*b"` cannot run away (it used to cost about 55 ms per value, 46 s for a
+frame with 1000 values). There is no step budget and no silent "no match" on hard patterns; the answer is exact.
+
+Limits:
+
+- The compiled program may have at most 8192 instructions. Counted repeats are expanded, so
+  `(a{1000}){1000}` is rejected when the filter is parsed ("pattern too large"); `[0-9]{1,1000}` is fine.
+- Single repeat counts are at most 1000, groups nest at most 100 deep.
+- Unsupported syntax (back-references, look-around, possessive quantifiers, Unicode classes) is rejected when
+  the filter is parsed. The worst case for one frame is bounded by the program size times the bytes of all
+  values of the field.

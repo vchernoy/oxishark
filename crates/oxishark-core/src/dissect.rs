@@ -815,7 +815,7 @@ impl Fields {
             self.0.push((name, value.to_string()));
         }
     }
-    fn set_text(&mut self, name: &'static str, render: impl FnOnce() -> String) {
+    pub(crate) fn set_text(&mut self, name: &'static str, render: impl FnOnce() -> String) {
         if self.8.wants(name) {
             self.0.push((name, render()));
         }
@@ -852,7 +852,7 @@ pub(crate) fn slice(d: &[u8], o: usize, n: usize) -> Option<&[u8]> {
     d.get(o..o.checked_add(n)?)
 }
 
-fn mac(bytes: &[u8]) -> String {
+pub(crate) fn mac(bytes: &[u8]) -> String {
     fn hex(nibble: u8) -> char {
         char::from(if nibble < 10 {
             b'0' + nibble
@@ -871,7 +871,7 @@ fn mac(bytes: &[u8]) -> String {
     out
 }
 
-fn ipv4_addr(bytes: &[u8]) -> String {
+pub(crate) fn ipv4_addr(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(15);
     for &byte in bytes {
         if !out.is_empty() {
@@ -2853,6 +2853,7 @@ fn dhcp_header(data: &[u8], reported: usize, f: &mut Fields) {
             f.set_text(name, || ipv4_addr(ip));
         }
     }
+    crate::dhcp::header(data, f);
     // The hardware address shows as a MAC only for Ethernet-like six-byte addresses.
     if hw_len == 6 && matches!(byte(data, 1), Some(1 | 6)) {
         if let Some(address) = slice(data, 28, 6) {
@@ -2860,61 +2861,7 @@ fn dhcp_header(data: &[u8], reported: usize, f: &mut Fields) {
         }
     }
     if data.get(236..240) == Some(&[99, 130, 83, 99]) {
-        dhcp_options(data, f);
-    }
-}
-
-// RFC 2132 section 9.14: option 61 starts with a hardware type byte. A seven-byte
-// body with a known type repeats `dhcp.hw.type`, and Ethernet-like types add the
-// MAC address (#554). Stop at the end option or at a body that is not fully present.
-fn option_count(data: &[u8], wanted: u8) -> usize {
-    let mut pos = 240;
-    let mut count = 0;
-    while let Some(code) = byte(data, pos) {
-        match code {
-            0 => pos += 1,
-            255 => break,
-            _ => {
-                let Some(len) = byte(data, pos + 1).map(usize::from) else {
-                    break;
-                };
-                if slice(data, pos + 2, len).is_none() {
-                    break;
-                }
-                count += usize::from(code == wanted);
-                pos += 2 + len;
-            }
-        }
-    }
-    count
-}
-
-fn dhcp_options(data: &[u8], f: &mut Fields) {
-    // From 4.6 on, a repeated option 61 contributes nothing.
-    if matches!(f.compat(), Compat::V46 | Compat::V46Early) && option_count(data, 61) > 1 {
-        return;
-    }
-    let mut pos = 240;
-    while let Some(code) = byte(data, pos) {
-        match code {
-            0 => pos += 1,
-            255 => return,
-            _ => {
-                let Some(len) = byte(data, pos + 1).map(usize::from) else {
-                    return;
-                };
-                let Some(body) = slice(data, pos + 2, len) else {
-                    return;
-                };
-                if let (61, [kind @ 1..=47, address @ ..], 7) = (code, body, len) {
-                    f.set_text("dhcp.hw.type", || format!("0x{kind:02x}"));
-                    if matches!(kind, 1 | 6) {
-                        f.set_text("dhcp.hw.mac_addr", || mac(address));
-                    }
-                }
-                pos += 2 + len;
-            }
-        }
+        crate::dhcp::options(data, f);
     }
 }
 
