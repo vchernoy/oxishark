@@ -372,19 +372,11 @@ fn soa(d: &[u8], at: usize, f: &mut Fields) -> bool {
 }
 
 /// A `TXT` string as tshark shows it: it ends at a NUL, every byte from 0x80 up is U+FFFD of its
-/// own, and the controls from BEL to CR are written as C escapes.
-fn txt_text(raw: &[u8], escapes: bool) -> String {
+/// own, and controls stay as they are.
+fn txt_text(raw: &[u8]) -> String {
     let mut out = String::new();
     for &b in raw.iter().take_while(|&&b| b != 0) {
         match b {
-            7..=13 if !escapes => out.push(char::from(b)),
-            7 => out.push_str("\\a"),
-            8 => out.push_str("\\b"),
-            9 => out.push_str("\\t"),
-            10 => out.push_str("\\n"),
-            11 => out.push_str("\\v"),
-            12 => out.push_str("\\f"),
-            13 => out.push_str("\\r"),
             0x80.. => out.push('\u{fffd}'),
             _ => out.push(char::from(b)),
         }
@@ -406,10 +398,7 @@ fn txt_fits(d: &[u8], at: usize, rdlen: usize, f: &mut Fields) -> bool {
         }
         f.set(
             "dns.txt",
-            txt_text(
-                d.get(pos + 1..pos + 1 + n).unwrap_or(&[]),
-                f.compat().is_40_or_42(),
-            ),
+            txt_text(d.get(pos + 1..pos + 1 + n).unwrap_or(&[])),
         );
         pos += 1 + n;
         left = left.wrapping_sub(1 + n);
@@ -754,8 +743,7 @@ mod tests {
 
     #[test]
     fn txt_text_stops_at_nul() {
-        assert_eq!(txt_text(b"a\0b", true), "a");
-        assert_eq!(txt_text(b"\x08\xc3", true), "\\b\u{fffd}");
-        assert_eq!(txt_text(b"\x08", false), "\u{8}");
+        assert_eq!(txt_text(b"a\0b"), "a");
+        assert_eq!(txt_text(b"\x08\xc3"), "\u{8}\u{fffd}");
     }
 }

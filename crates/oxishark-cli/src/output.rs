@@ -117,12 +117,9 @@ pub(crate) fn push_row(
 
 /// 4.6 escapes the joined cell, including the aggregator itself.
 fn append(out: &mut Vec<u8>, body: &[u8], o: &Options, compat: Compat) {
-    if compat.legacy_cli() {
-        out.extend_from_slice(body);
-        return;
-    }
+    let legacy = compat.legacy_cli();
     for &c in body {
-        // The controls from BEL to CR are written as C escapes.
+        // The controls from BEL to CR are written as C escapes (by every release).
         if let Some(letter) = b"abtnvfr"
             .get(usize::from(c.wrapping_sub(7)))
             .filter(|_| (7..=13).contains(&c))
@@ -130,12 +127,14 @@ fn append(out: &mut Vec<u8>, body: &[u8], o: &Options, compat: Compat) {
             out.extend_from_slice(&[b'\\', *letter]);
             continue;
         }
-        match c {
-            b'\\' => out.push(b'\\'),
-            b'"' if o.quote == Quote::Double => out.push(c),
-            b'\'' if o.quote == Quote::Single => out.push(c),
-            _ if o.quote == Quote::None && c == o.separator => out.push(b'\\'),
-            _ => {}
+        if !legacy {
+            match c {
+                b'\\' => out.push(b'\\'),
+                b'"' if o.quote == Quote::Double => out.push(c),
+                b'\'' if o.quote == Quote::Single => out.push(c),
+                _ if o.quote == Quote::None && c == o.separator => out.push(b'\\'),
+                _ => {}
+            }
         }
         out.push(c);
     }

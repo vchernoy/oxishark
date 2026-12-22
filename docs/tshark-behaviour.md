@@ -3075,8 +3075,8 @@ preferences (reassembly and sequence analysis on).
   when it holds a byte outside 0x20 to 0x7e (observed for `a\x01`, `\xff`, `\xc3\xa9`, a tab and NUL).
 - `TXT` shows `dns.txt.length` and `dns.txt` for every string. The data length counts down to exactly zero, so strings that do not
   add up to it run on until they leave the message (the length is added before the string; a string that leaves the message adds
-  only its length). A string ends at a NUL byte, each byte from 0x80 up is one U+FFFD, controls stay raw (4.0 and 4.2 write BEL to
-  CR as `\a` ... `\r`; from 4.4 the `-T fields` output does).
+  only its length). A string ends at a NUL byte, each byte from 0x80 up is one U+FFFD, controls stay raw (`-T json` shows them as is;
+  every release's `-T fields` writes BEL to CR as `\a` ... `\r`, 4.4 and 4.6 also double the other backslashes).
 - Where the record's data runs past the capture, 4.0 and 4.2 add none of the record's fields (the subtree throws first); 4.4 and 4.6
   add them up to the point where the dissection stops. `SOA` shows `mname`, `rname` and then each number that is there.
 - Flags: `dns.flags.z` and `dns.flags.checkdisable` exist in queries and responses (not on LLMNR). `dns.flags.authenticated` exists in
@@ -3101,3 +3101,8 @@ Limits:
 - Unsupported syntax (back-references, look-around, possessive quantifiers, Unicode classes) is rejected when
   the filter is parsed. The worst case for one frame is bounded by the program size times the bytes of all
   values of the field.
+
+### JSON: a slash after `<`
+
+Observed on 4.0.17, 4.2.6, 4.4.19 and 4.6.10: `-T json` and `-T ek` write a `/` that follows a `<` as `\/` (`a</b/c<<//z`
+becomes `a<\/b/c<<\//z`); other slashes stay. It showed up for `dns.resp.name` (a name label `<` followed by `/`).
