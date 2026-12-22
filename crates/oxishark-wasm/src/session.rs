@@ -22,6 +22,7 @@ use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
 
 mod columns;
+mod follow_run;
 mod legend;
 mod packet;
 pub(crate) mod rules;
@@ -385,6 +386,8 @@ pub struct Session {
     save: Option<save::Job>,
     /// A statistics pass in progress (see [`stats_run`]).
     stats: Option<Box<stats_run::StatRun>>,
+    /// A follow pass, or the stream it found (see [`follow_run`]).
+    follow: Option<Box<follow_run::FollowRun>>,
     /// The user's coloring rules and the count pass in progress (see [`rules`]).
     rules: rules::RuleSet,
     /// The columns and the time format of the rows (see [`columns`]).
@@ -457,6 +460,7 @@ impl Session {
             src_header: None,
             save: None,
             stats: None,
+            follow: None,
             rules: rules::RuleSet::default(),
             cols: columns::ColumnSet::default(),
             digits_seen: None,

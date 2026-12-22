@@ -44,6 +44,7 @@ import { forgetAny, listAll, openDir, openSaveDir, purgeSaves, purgeStale } from
 
 import { setupCompletion } from "./complete.js";
 import { setupStats } from "./stats.js";
+import { setupFollow } from "./follow.mjs";
 
 const $ = (id) => document.getElementById(id);
 // Store the preference only. System mode follows changes without restarting the worker.
@@ -75,6 +76,12 @@ const status = (msg, err = false) => {
 // Statistics tabs (stats.js): the worker counts, the module draws; a click on a row sets the filter.
 const stats = setupStats({
   $, firstEpoch: () => firstEpoch, send: (m) => worker?.postMessage(m), filterText: () => $("filter").value,
+  select: (expression) => { insertFilter(expression); stats.show("packets"); },
+  decorate: (tr, selector) => followUi.decorateRow(tr, selector),
+});
+// Follow stream (follow.mjs): from the inspector and from statistics rows.
+const followUi = setupFollow({
+  send: (m) => worker?.postMessage(m),
   select: (expression) => { insertFilter(expression); stats.show("packets"); },
 });
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
@@ -313,6 +320,7 @@ function clearDetails(keepRow = false) {
   $("details").hidden = true;
   dismissActions();
   clearBytes();
+  followUi.clear();
   $("fields").replaceChildren();
   if (!keepRow) $("rows").querySelector(".selected")?.classList.remove("selected");
 }
@@ -323,6 +331,7 @@ function selectRow(index) {
   $("details").hidden = false;
   dismissActions();
   clearBytes();
+  followUi.clear();
   $("fields").replaceChildren();
   $("details-title").textContent = "Frame " + (frameAt(index) + 1);
   const viewport = $("viewport");
@@ -384,7 +393,9 @@ function renderDetails(data) {
   if (data.id !== detailsId) return;
   const groups = new Map();
   const lines = new Map();
-  for (const [layer, name, values] of JSON.parse(data.json)) {
+  const fieldList = JSON.parse(data.json);
+  followUi.offer(fieldList);
+  for (const [layer, name, values] of fieldList) {
     if (!groups.has(layer)) {
       const group = document.createElement("details");
       group.open = true;
@@ -860,6 +871,8 @@ function onMessage({ data }) {
     gotSize(data);
   } else if (data.type.startsWith("stats-")) {
     stats.message(data);
+  } else if (data.type.startsWith("follow-")) {
+    followUi.message(data);
   } else if (data.type === "details") {
     renderDetails(data);
   } else if (data.type === "scan") {

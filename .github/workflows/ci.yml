@@ -198,6 +198,12 @@ jobs:
           export NODE_PATH=/tmp/pw/node_modules
           node tools/wasm/connections.mjs chromium
           node tools/wasm/connections.mjs webkit
+      - name: Follow stream vs `oxishark -z follow` (Chromium and WebKit, desktop and phone)
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          export NODE_PATH=/tmp/pw/node_modules
+          node tools/wasm/follow.mjs chromium
+          node tools/wasm/follow.mjs webkit
       - name: Verify the standalone download independently of the site tree
         if: needs.changes.outputs.code == 'true'
         run: |

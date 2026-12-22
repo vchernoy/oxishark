@@ -520,3 +520,33 @@ main { flex-direction:column; }
   #filter-help { position:fixed; left:8px; right:8px; bottom:max(8px, env(safe-area-inset-bottom)); top:auto; width:auto;
     max-height:50vh; max-height:50dvh; z-index:20; overscroll-behavior:contain; }
 }
+
+/* Follow stream (follow.mjs): one stream's payload, the two directions in two colors. */
+:root { --peer0:#a3112e; --peer0-bg:#fbeaee; --peer1:#0b4f9c; --peer1-bg:#e8f0fb; }
+:root.dark { --peer0:#ff9fb2; --peer0-bg:#3a1d25; --peer1:#9cc7ff; --peer1-bg:#17283d; }
+#follow-stream { cursor:pointer; }
+#follow { width:min(96vw, 60rem); max-width:none; height:min(90vh, 48rem); height:min(90dvh, 48rem); box-sizing:border-box;
+  padding:10px; background:var(--page); color:inherit; border:1px solid var(--edge); flex-direction:column; gap:6px; }
+#follow[open] { display:flex; }
+#follow::backdrop { background:#0007; }
+.follow-head { display:flex; align-items:center; gap:8px; }
+.follow-head h3 { margin:0; font-size:16px; flex:1; min-width:0; overflow-wrap:anywhere; }
+.follow-controls { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; }
+.follow-controls select, .follow-controls button { max-width:100%; min-height:var(--ctl); }
+.follow-controls label { display:flex; gap:4px; align-items:center; min-width:0; }
+#follow-status:empty { display:none; }
+#follow-status, .follow-nodes { margin:0; font-size:13px; }
+.follow-nodes span { padding:1px 4px; border-radius:3px; overflow-wrap:anywhere; }
+#follow-text { flex:1; min-height:0; margin:0; overflow:auto; padding:6px; border:1px solid var(--edge); background:var(--surface);
+  font:12px/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; white-space:pre; tab-size:8; }
+.peer0 { color:var(--peer0); background:var(--peer0-bg); }
+.peer1 { color:var(--peer1); background:var(--peer1-bg); }
+.follow-row { cursor:pointer; margin:0 6px 0 0; padding:0 6px; font-size:12px; line-height:1.4; min-height:0; }
+.follow-row::before { content:"Follow"; }
+@media (max-width:740px) {
+  #follow { width:100vw; height:100vh; height:100dvh; max-height:none; margin:0; border:0; padding:8px; }
+  .follow-controls select, .follow-controls button { font-size:16px; } /* 16px keeps iOS from zooming in */
+  .follow-controls label { flex:1 1 100%; }
+  .follow-controls select { flex:1; }
+  #follow-text { font-size:11px; }
+}

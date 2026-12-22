@@ -132,7 +132,7 @@ export function niceMax(v) {
  * `setup({ $, send, select })`: `$` is getElementById, `send(message)` posts to the worker (or does
  * nothing without one), `select(filter)` puts a display filter in the page and shows the packets.
  */
-export function setupStats({ $, send, select, filterText, firstEpoch }) {
+export function setupStats({ $, send, select, filterText, firstEpoch, decorate }) {
   const tabs = [...document.querySelectorAll("#tabs [role=tab]")];
   let tab = "packets";
   let seq = 0; // id of the last pass asked for
@@ -387,6 +387,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
         if (data.keys[i][c] !== null) td.className = "num";
         tr.append(td);
       });
+      decorate?.(tr, data.selectors[i]); // Follow stream (follow.mjs)
       tbody.append(tr);
     }
     tbody.addEventListener("click", (e) => { const r = e.target.closest("tr"); if (r) select(r.dataset.filter); });
@@ -416,6 +417,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
         if (view.keys[i][c] !== null) td.className = "num";
         tr.append(td);
       });
+      decorate?.(tr, data.selectors[i]); // Follow stream (follow.mjs)
       tbody.append(tr);
     }
     tbody.addEventListener("click", (e) => { const r = e.target.closest("tr"); if (r) select(r.dataset.filter); });

@@ -15,7 +15,8 @@
 //
 // Messages in:  {type:"layout", id, columns, time} | {type:"rules", id, text, enabled} | {type:"rules-check", id, text} | {type:"save", id, format, filter, expected} | {type:"save-cancel"} | {type:"save-size", id, format, indices, all} |
 //               {type:"open", blob, name, lastModified, keep, summary} | {type:"open-stored", id, summary} | {type:"filter", id, text} |
-//               {type:"rows", id, indices, colors, ver} | {type:"close", forget} | {type:"stats", ...} | {type:"stats-cancel"}
+//               {type:"rows", id, indices, colors, ver} | {type:"close", forget} | {type:"stats", ...} | {type:"stats-cancel"} |
+//               {type:"follow", ...} | {type:"follow-text", ...} | {type:"follow-download", ...} | {type:"follow-cancel"} (worker-follow.js)
 // Messages out: progress, opened, scan, filter-error, rows, closed, error, save-progress, saved, save-error, save-size,
 //               layout-set, rules-set, rules-checked, rule-counts (see handlers below).
 import wasm from "./pkg/oxishark_wasm_bg.wasm";
@@ -23,6 +24,7 @@ import { initSync, Session, check_filters, filter_fields } from "./pkg/oxishark_
 import { FORMAT, readableFormat, evict, forgetCapture, idbDelete, idbGet, idbList, idbPut, listCaptures, manifestName, openDir, openSaveDir, purgeSaves, purgeStale, readManifest, saveName, spoolName, writeManifest } from "./store.js";
 import { inflate, compression } from "./compression.mjs";
 import { createStats } from "./worker-stats.js";
+import { createFollow } from "./worker-follow.js";
 import { CHIPS } from "./legend.mjs";
 
 const SLICE = 4 * 1024 * 1024;
@@ -136,11 +138,18 @@ async function closeCurrent(forget = false) {
   ruleGen += 1;
   ruleOn = [];
   stats.cancel();
+  follow.cancel();
   await release(forget);
 }
 
 // Statistics tabs (see worker-stats.js).
 const stats = createStats({
+  session: () => session, mode: () => mode, readSpool: (at, len) => readSpool(at, len), buffer: () => readBuf,
+  yieldToMessages, post: (m) => self.postMessage(m), stepBytes: STEP_BYTES,
+});
+
+// Follow stream (see worker-follow.js).
+const follow = createFollow({
   session: () => session, mode: () => mode, readSpool: (at, len) => readSpool(at, len), buffer: () => readBuf,
   yieldToMessages, post: (m) => self.postMessage(m), stepBytes: STEP_BYTES,
 });
@@ -684,6 +693,10 @@ self.onmessage = async ({ data }) => {
     }
     else if (data.type === "stats") await stats.run(data.id, data.spec, data.filter);
     else if (data.type === "stats-cancel") stats.cancel();
+    else if (data.type === "follow") await follow.run(data.id, data.spec);
+    else if (data.type === "follow-text") follow.text(data.id, data.mode, data.peer, data.max);
+    else if (data.type === "follow-download") follow.download(data.id, data.mode);
+    else if (data.type === "follow-cancel") follow.cancel();
     else if (data.type === "details" && session) {
       let bytes = new Uint8Array();
       if (mode === "opfs") {
