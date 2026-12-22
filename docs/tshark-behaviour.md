@@ -2776,6 +2776,38 @@ with hardware type 1 or 6. Other lengths expose the bytes through
 yet. `tools/oracle/dhcp.py` covers all 256 hardware type bytes, body lengths 0
 through 13 and snapshot cuts through the address.
 
+### DHCPv4 options and fixed fields (#554)
+
+`tools/oracle/dhcp.py` compares 85 fields (`dhcp.secs`, `dhcp.flags`,
+`dhcp.server`, `dhcp.file`, `dhcp.cookie`, `dhcp.option.type`, `.length`,
+`.end` and 77 option fields) on 4.0.17, 4.2.2, 4.4.19 and 4.6.10.
+Observed on all of them unless noted:
+
+- Every option with a length byte gives `dhcp.option.type` and `.length`
+  even when its body is cut. A run of padding bytes gives one type 0, and the
+  end option gives type 0 and `dhcp.option.end` 255 (not 255 as type).
+  Nothing follows the end option as a field except padding.
+- Addresses in list options (router, name servers and others) give one value
+  per whole four bytes, so length 9 gives two values. Single address options
+  (subnet mask, swap server, broadcast address, router solicitation, requested
+  address, server identifier) need length 4 exactly; the same holds for 16-bit
+  and 32-bit numbers (length 2 and 4) and for single-byte numbers and booleans
+  (length 1). Option 52 takes the first byte of any non-empty body; 55 gives
+  one value per byte; 25 and 93 one per two bytes.
+- Text options stop at the first NUL. Control characters `\a` through `\r` show
+  as backslash escapes, bytes of 0x80 and above as U+FFFD. Text with a NUL
+  only gives an empty value for an empty body. `dhcp.server` and `dhcp.file`
+  behave the same way and give an empty value when all bytes are zero.
+- Booleans print `True` and `False` (1 and 0 on 4.0).
+- `dhcp.cookie` appears only for 99.130.83.99, and options are read only then.
+- 4.6.10 joins the bodies of an option repeated in one message and decodes the
+  result once (two hostname options `A` and `B` give `AB`, two option 61 give
+  nothing because 14 bytes is not a client identifier). The type and
+  length entries stay per occurrence. 4.0.17 through 4.4.19 decode each
+  occurrence.
+- Options 43, 63, 77, 82 (and others with sub-options) add sub-option fields and, if
+  malformed, stop the option walk; they are not modelled (#631 for option overload).
+
 ### Mandatory LLDP fields (#523)
 
 In `tools/oracle/lldp.py`, the Ethernet payload

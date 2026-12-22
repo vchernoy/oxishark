@@ -658,6 +658,386 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("dhcp.hw.mac_addr"),
     },
     FieldDef {
+        name: "dhcp.option.subnet_mask",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.subnet_mask"),
+    },
+    FieldDef {
+        name: "dhcp.option.router",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.router"),
+    },
+    FieldDef {
+        name: "dhcp.option.time_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.time_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.name_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.name_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.domain_name_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.domain_name_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.log_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.log_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.quotes_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.quotes_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.lpr_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.lpr_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.impress_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.impress_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.resource_location_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.resource_location_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.hostname",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.hostname"),
+    },
+    FieldDef {
+        name: "dhcp.option.boot_file_size",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dhcp.option.boot_file_size"),
+    },
+    FieldDef {
+        name: "dhcp.option.merit_dump_file",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.merit_dump_file"),
+    },
+    FieldDef {
+        name: "dhcp.option.domain_name",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.domain_name"),
+    },
+    FieldDef {
+        name: "dhcp.option.swap_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.swap_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.root_path",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.root_path"),
+    },
+    FieldDef {
+        name: "dhcp.option.extension_path",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.extension_path"),
+    },
+    FieldDef {
+        name: "dhcp.option.policy_filter.ip",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.policy_filter.ip"),
+    },
+    FieldDef {
+        name: "dhcp.option.policy_filter.subnet_mask",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.policy_filter.subnet_mask"),
+    },
+    FieldDef {
+        name: "dhcp.option.max_datagram_reassembly_size",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dhcp.option.max_datagram_reassembly_size"),
+    },
+    FieldDef {
+        name: "dhcp.option.default_ip_ttl",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.option.default_ip_ttl"),
+    },
+    FieldDef {
+        name: "dhcp.option.path_mtu_aging_timeout",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dhcp.option.path_mtu_aging_timeout"),
+    },
+    FieldDef {
+        name: "dhcp.option.path_mtu_plateau_table_item",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dhcp.option.path_mtu_plateau_table_item"),
+    },
+    FieldDef {
+        name: "dhcp.option.interface_mtu",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dhcp.option.interface_mtu"),
+    },
+    FieldDef {
+        name: "dhcp.option.broadcast_address",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.broadcast_address"),
+    },
+    FieldDef {
+        name: "dhcp.option.router_solicitation_address",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.router_solicitation_address"),
+    },
+    FieldDef {
+        name: "dhcp.option.static_route.ip",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.static_route.ip"),
+    },
+    FieldDef {
+        name: "dhcp.option.static_route.router",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.static_route.router"),
+    },
+    FieldDef {
+        name: "dhcp.option.arp_cache_timeout",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dhcp.option.arp_cache_timeout"),
+    },
+    FieldDef {
+        name: "dhcp.option.tcp_default_ttl",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.option.tcp_default_ttl"),
+    },
+    FieldDef {
+        name: "dhcp.option.tcp_keepalive_interval",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dhcp.option.tcp_keepalive_interval"),
+    },
+    FieldDef {
+        name: "dhcp.option.nis_domain",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.nis_domain"),
+    },
+    FieldDef {
+        name: "dhcp.option.nis_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.nis_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.ntp_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.ntp_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.netbios_over_tcpip_name_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.netbios_over_tcpip_name_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.netbios_over_tcpip_dd_name_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.netbios_over_tcpip_dd_name_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.netbios_over_tcpip_node_type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.option.netbios_over_tcpip_node_type"),
+    },
+    FieldDef {
+        name: "dhcp.option.netbios_over_tcpip_scope",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.netbios_over_tcpip_scope"),
+    },
+    FieldDef {
+        name: "dhcp.option.xwindows_system_font_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.xwindows_system_font_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.xwindows_system_display_manager",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.xwindows_system_display_manager"),
+    },
+    FieldDef {
+        name: "dhcp.option.requested_ip_address",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.requested_ip_address"),
+    },
+    FieldDef {
+        name: "dhcp.option.ip_address_lease_time",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dhcp.option.ip_address_lease_time"),
+    },
+    FieldDef {
+        name: "dhcp.option.option_overload",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.option.option_overload"),
+    },
+    FieldDef {
+        name: "dhcp.option.dhcp",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.option.dhcp"),
+    },
+    FieldDef {
+        name: "dhcp.option.dhcp_server_id",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.dhcp_server_id"),
+    },
+    FieldDef {
+        name: "dhcp.option.request_list_item",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.option.request_list_item"),
+    },
+    FieldDef {
+        name: "dhcp.option.message",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.message"),
+    },
+    FieldDef {
+        name: "dhcp.option.dhcp_max_message_size",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dhcp.option.dhcp_max_message_size"),
+    },
+    FieldDef {
+        name: "dhcp.option.renewal_time_value",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dhcp.option.renewal_time_value"),
+    },
+    FieldDef {
+        name: "dhcp.option.rebinding_time_value",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dhcp.option.rebinding_time_value"),
+    },
+    FieldDef {
+        name: "dhcp.option.vendor_class_id",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.vendor_class_id"),
+    },
+    FieldDef {
+        name: "dhcp.option.nis_plus_domain",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.nis_plus_domain"),
+    },
+    FieldDef {
+        name: "dhcp.option.nis_plus_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.nis_plus_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.tftp_server_name",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.tftp_server_name"),
+    },
+    FieldDef {
+        name: "dhcp.option.bootfile_name",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.bootfile_name"),
+    },
+    FieldDef {
+        name: "dhcp.option.mobile_ip_home_agent",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.mobile_ip_home_agent"),
+    },
+    FieldDef {
+        name: "dhcp.option.smtp_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.smtp_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.pop3_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.pop3_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.nntp_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.nntp_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.default_www_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.default_www_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.default_finger_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.default_finger_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.default_irc_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.default_irc_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.streettalk_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.streettalk_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.streettalk_da_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.streettalk_da_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.client_system_architecture",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dhcp.option.client_system_architecture"),
+    },
+    FieldDef {
+        name: "dhcp.option.private_proxy_autodiscovery",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.private_proxy_autodiscovery"),
+    },
+    FieldDef {
+        name: "dhcp.secs",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dhcp.secs"),
+    },
+    FieldDef {
+        name: "dhcp.flags",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dhcp.flags"),
+    },
+    FieldDef {
+        name: "dhcp.server",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.server"),
+    },
+    FieldDef {
+        name: "dhcp.file",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.file"),
+    },
+    FieldDef {
+        name: "dhcp.cookie",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.cookie"),
+    },
+    FieldDef {
+        name: "dhcp.option.type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.option.type"),
+    },
+    FieldDef {
+        name: "dhcp.option.end",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.option.end"),
+    },
+    FieldDef {
+        name: "dhcp.option.length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.option.length"),
+    },
+    FieldDef {
+        name: "dhcp.flags.bc",
+        ty: FieldType::Bool,
+        source: Source::Bits("dhcp.flags", 0x8000, 15),
+    },
+    FieldDef {
+        name: "dhcp.flags.reserved",
+        ty: FieldType::Uint(16),
+        source: Source::Bits("dhcp.flags", 0x7fff, 0),
+    },
+    FieldDef {
         name: "lldp.chassis.subtype",
         ty: FieldType::Uint(8),
         source: Source::Direct("lldp.chassis.subtype"),
