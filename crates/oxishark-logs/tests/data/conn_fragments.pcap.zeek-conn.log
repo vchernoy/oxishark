@@ -1,0 +1,16 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	conn
+#open	2026-12-22-05-55-53
+#fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	proto	service	duration	orig_bytes	resp_bytes	conn_state	local_orig	local_resp	missed_bytes	history	orig_pkts	orig_ip_bytes	resp_pkts	resp_ip_bytes	tunnel_parents	ip_proto
+#types	time	string	addr	port	addr	port	enum	string	interval	count	count	string	bool	bool	count	string	count	count	count	count	set[string]	count
+1700000050.010000	CrQtjr3YytjzT0KXve	10.3.0.1	40001	10.3.0.2	80	tcp	-	0.070000	2000	0	SF	T	T	0	ShADaFf	5	2200	3	120	-	6
+1700000010.020000	CnIwX91R3sxqGvYIQ8	10.3.0.1	5000	10.3.0.2	6000	udp	-	-	-	-	S0	T	T	0	D	1	3100	0	0	-	17
+1700000020.020000	Cp2wfp11pyc2BoD30i	10.3.0.1	5001	10.3.0.2	6000	udp	-	-	-	-	S0	T	T	0	D	1	3028	0	0	-	17
+1700000070.010000	Ck3UX21leA1G71sEH9	2001:db8::1	5004	2001:db8::2	6000	udp	-	-	-	-	S0	T	T	0	D	1	2548	0	0	-	17
+1700000080.010000	Cft8i94qdrzrchduO6	10.3.0.1	5005	10.3.0.2	6000	udp	-	1.000000	3300	0	S0	T	T	0	D	2	3356	0	0	-	17
+1700000060.010000	CkDSUJ10NGDMA9Uc35	10.3.0.1	8	10.3.0.2	0	icmp	-	0.020000	1600	1600	OTH	T	T	0	-	1	1628	1	1628	-	1
+1700000030.010000	CNLv7ehF6oph0w196	10.3.0.1	5002	10.3.0.2	6000	udp	-	-	-	-	S0	T	T	0	D	1	2028	0	0	-	17
+#close	2026-12-22-05-55-53

@@ -87,6 +87,11 @@ def main() -> int:
     ap.add_argument("--log", default="conn", help="which log to compare (conn, dns, http, ...)")
     ap.add_argument("--key", help="comma-separated key columns, instead of the log's default")
     ap.add_argument("--oxilog", default="target/release/oxilog")
+    ap.add_argument(
+        "--checksums",
+        action="store_true",
+        help="run oxilog with --checksums (for Zeek logs made without -C)",
+    )
     ap.add_argument("--zeek", help="command that writes Zeek's logs in {dir}; run before comparing")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
@@ -99,7 +104,8 @@ def main() -> int:
         ref = case / f"{args.log}.log"
         theirs = parse(ref.read_text()) if ref.exists() else []
         out = subprocess.run(
-            [args.oxilog, "-r", str(case / "in.pcap"), "--stdout", "--log", args.log],
+            [args.oxilog, "-r", str(case / "in.pcap"), "--stdout", "--log", args.log]
+            + (["--checksums"] if args.checksums else []),
             capture_output=True,
             text=True,
             check=False,
