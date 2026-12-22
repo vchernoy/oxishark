@@ -323,3 +323,102 @@ equal. The four sweeps (71424 synthetic handshakes) agree in every cell of `ssl.
 - Not verified against Zeek: TLS 1.3 early data, record types other than 20 to 24 (oxilog stops
   reading the connection), and a `HelloRetryRequest` that ends the connection (oxilog reports its
   group as `curve`).
+
+## http.log
+
+`crates/oxishark-logs/src/analyzers/http/`: one row per HTTP/1.x request and its reply, in Zeek 9's
+default columns and order (`ts` … `resp_mime_types`, 30 columns).
+
+How it works:
+
+- Each direction of a TCP connection is put back in sequence order (retransmitted and overlapping
+  bytes once, out-of-order segments held until the hole is filled; holes still open at the end of
+  the capture are skipped). Every segment's data is handed on as one delivery, as Zeek does, because
+  some of Zeek's line handling depends on where segments end.
+- A connection is followed only from the originator's SYN (Zeek ignores partial connections). It is
+  HTTP on Zeek's HTTP ports (80, 81, 631, 1080, 3128, 8000, 8080, 8888) or, on any other port, when
+  the client's first line is a request line with an upper-case method and an `HTTP/` version.
+- Requests and status lines, headers (continuation lines joined), bodies by `Content-Length`,
+  chunked coding or to the end of the connection, keep-alive and pipelining: replies are matched to
+  the oldest request still waiting; a reply without a request gets a row of its own. 1xx replies
+  fill `info_code`/`info_msg`; `101` and a `200` to `CONNECT` end the parsing (a tunnel follows).
+  HEAD, 204 and 304 replies have no body.
+- `ts` is the time of the packet that completed the request line (or the status line of a reply
+  without a request). `version` is the reply's (a request without a reply has `-`).
+- Body lengths are counted after transfer and content decoding (gzip, deflate), and gaps inside a
+  body of known length count toward it. MIME types come from the first bytes of each body (and of
+  each part of a `multipart/*` body); file names from `Content-Disposition`.
+- Strings are escaped as Zeek's ASCII writer does: valid UTF-8 as is, otherwise bytes above 0x7f as
+  `\xNN`; control characters as `\xNN`; a backslash doubled; `,` inside sets and vectors as `\x2c`;
+  an empty string as `(empty)`; a value that would read as `-` or `(empty)` with its first character
+  escaped.
+
+Behaviour taken from Zeek (found in its output first, then confirmed where needed in the sources
+listed below):
+
+- A line ends with CR LF, a bare LF or a bare CR; a line still open at the end of a direction is
+  ended by a line break.
+- Zeek's "delivery size": after headers with `Content-Length: N` (also when no body follows, as for
+  HEAD/204/304), the lengths of later segments are subtracted while it is above zero; when it
+  reaches exactly zero at the end of a segment, a line still open there ends. So after
+  `Content-Length: 0`, a request or status line cut by the end of the segment is taken as it is.
+- A reply body that runs to the end of the connection is taken line by line, each line counted with
+  two bytes for its line break (a bare LF counts as two bytes, a last line without a break gets two
+  more at a FIN and is dropped at a RST), unless the server sent `Connection: close` or the body is
+  compressed: then the bytes are counted as they are.
+- After a request without a version (HTTP/0.9) the replies have no status line: the rest of the
+  connection is the body of the oldest waiting request, with status `0`, `<empty>` and version
+  `0.9`. When the client then closes after that reply ended, Zeek logs one more row with only its
+  time.
+- A missing reason phrase is `<empty>`; the status code is the three characters after the version
+  (`0` when they are not digits); a version that is not `D.D` is `0.0`.
+- `username` comes from `Authorization: Basic` (the part before `:`, or
+  `<problem-decoding> (<value>)`); the password is never logged. `proxied` lists Zeek's default
+  proxy headers as `NAME -> value`.
+- A line that is neither a request nor a status line where one is expected is a protocol violation:
+  within the first 10 KiB of the connection (`DPD::ignore_violations_after`) the analysis stops
+  (rows already started are logged, and `service` is not reported); later only that direction
+  stops.
+- `service`: `http` for a connection with at least one row (used by `conn.log` only when the
+  dissection found no service, so `conn.log` keeps its results; a connection with the SYN but no
+  SYN-ACK now gets `http`, as in Zeek).
+
+Zeek source read (BSD, behaviour only, nothing copied): where the documentation and the output did
+not settle a case, `src/analyzer/protocol/tcp/ContentLine.cc` (delivery size, CR handling, end of
+stream), `src/analyzer/protocol/http/HTTP.cc` (request and status line parsing, when a body is
+expected, plain or line-by-line bodies, gaps), the script `base/frameworks/analyzer/dpd.zeek`
+(violations) and the file signatures in `base/frameworks/files/magic/*.sig` for the MIME types
+below.
+
+### Agreement with Zeek
+
+Reference Zeek 9.0.2 (`zeek -C -r`), `tools/zeek/compare.py <dir> --log http` (rows matched on
+`ts`, endpoints and `trans_depth`; file ids not compared; sets compared as sets), on 2026-12-22:
+
+- the 7 captures in the repository with HTTP (39 rows): all rows found, all cells equal;
+- `crates/oxishark-logs/tests/data/http_cases.pcap` (85 rows, written by
+  `tools/corpus/gen_http_zeek.py`: bodies of each kind, gzip/deflate, multipart, pipelining, split,
+  reordered and retransmitted segments, 1xx, HEAD/204/304, HTTP/0.9, CONNECT, upgrade, escapes, odd
+  lines and lengths): all rows found, all cells equal;
+- seeded random conversations (`gen_http_zeek.py --random SEED`, seeds 1–9, 7952 rows): 3 rows
+  missing, 214618 of 214623 cells of matched rows equal; one capture of 20000 random conversations
+  (48311 rows): 38 rows missing, 4 extra, 99.99% of cells equal.
+
+`tests/zeek_http.rs` keeps Zeek's logs for all of these captures but the random ones and fails on
+any difference; it also runs every capture in the repository through the analyzer.
+
+### Known differences (http.log)
+
+- `orig_fuids`/`resp_fuids` are always `-`: oxilog writes no `files.log` yet, and Zeek's file ids
+  are random anyway. `orig_filenames`, `*_mime_types` are filled.
+- MIME types: only the signatures for `text/html`, `text/plain`, `text/json`, `text/ini`,
+  `application/xml`, PNG, GIF, JPEG, WebP, PDF, ZIP, gzip and `MZ` executables are implemented;
+  Zeek knows hundreds more and may name a more specific type.
+- After a protocol violation, Zeek's DPD can attach a new HTTP analyzer later in the connection
+  (when a reply matches its signature) and replay the start of the stream: it then logs some
+  requests a second time. oxilog does not (the missing rows in the random runs).
+- Holes that are never filled are only skipped at the end of the capture (Zeek resolves them
+  earlier, from acknowledgements), so a row after a hole can get a later `ts`.
+- Partial-content (206) bodies, `multipart/byteranges` and the `tags` added by optional scripts are
+  not handled; `tags` is always `(empty)`.
+- Policy scripts (`password` logging, `HTTP::default_capture_password`) are not modelled.
