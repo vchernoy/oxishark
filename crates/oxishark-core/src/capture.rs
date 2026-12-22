@@ -1120,7 +1120,7 @@ pub struct RecordInfo<'a> {
 
 impl RecordInfo<'_> {
     /// Numeric pcapng packet option columns.
-    pub const PACKET_COLUMNS: [&str; 16] = [
+    pub const PACKET_COLUMNS: [&'static str; 16] = [
         "frame.interface_queue",
         "frame.packet_id",
         "frame.drop_count",
