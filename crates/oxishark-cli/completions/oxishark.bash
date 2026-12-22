@@ -1,3 +1,5 @@
+# Works in bash 3.2 (macOS /bin/bash) and newer: no mapfile, and compopt (bash 4) only where
+# its absence is harmless.
 _oxishark() {
     local cur=${COMP_WORDS[COMP_CWORD]} prev=${COMP_WORDS[COMP_CWORD-1]} choices prefix name
     COMPREPLY=()
@@ -47,9 +49,17 @@ _oxishark() {
         --compress) choices='gzip lz4 none' ;;
         --log-level) choices='error critical warning message info debug noisy' ;;
         --log-domains) choices='Capture' ;;
-        --temp-dir) compopt -o filenames; mapfile -t COMPREPLY < <(compgen -d -- "$cur"); return ;;
-        -r|-w|-H|--log-file|table|summary) compopt -o filenames; mapfile -t COMPREPLY < <(compgen -f -- "$cur"); return ;;
-        -e) mapfile -t COMPREPLY < <(oxishark --list-output-fields "$cur"); return ;;
+        --temp-dir)
+            compopt -o filenames 2>/dev/null
+            while IFS= read -r name; do COMPREPLY+=("$name"); done < <(compgen -d -- "$cur")
+            return ;;
+        -r|-w|-H|--log-file|table|summary)
+            compopt -o filenames 2>/dev/null
+            while IFS= read -r name; do COMPREPLY+=("$name"); done < <(compgen -f -- "$cur")
+            return ;;
+        -e)
+            while IFS= read -r name; do COMPREPLY+=("$name"); done < <(oxishark --list-output-fields "$cur")
+            return ;;
         -Y)
             prefix=${cur%"${cur##*[!a-zA-Z0-9_.]}"}
             while IFS= read -r name; do COMPREPLY+=("$prefix$name"); done < <(oxishark --list-fields --cli "${cur#"$prefix"}")
