@@ -8,6 +8,8 @@
 use crate::capture::Frame;
 use crate::flow::{Addr, TcpSeg};
 
+mod icmp;
+
 /// Whether a packet sits inside an ICMP error, and in which IP version.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Quote {
@@ -2260,7 +2262,7 @@ fn ipv4_layer<'a>(
             }
             ipv4_extension(proto, payload, reported?, more_fragments, f);
         }
-        1 => icmp(payload, reported, quoted, f, false),
+        1 => icmp(payload, reported, (quoted, more_fragments), f, false),
         2 if total > hl => {
             if !quoted {
                 f.proto("igmp");
@@ -2572,7 +2574,7 @@ fn ipv6_layer<'a>(
                     f.9.mark(HeaderPresence::ICMPV6);
                 }
             }
-            icmp(payload, reported, quoted, f, true);
+            icmp(payload, reported, (quoted, false), f, true);
         }
         33 => dccp_header(payload, quoted, f),
         89 => ospf_header(payload, quoted, f),
@@ -2614,7 +2616,9 @@ fn neighbor_options(d: &[u8], reported: usize, f: &mut Fields) {
     }
 }
 
-fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: bool) {
+/// `context`: the message is quoted in an error, and it is the first piece of a fragmented packet.
+fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields, v6: bool) {
+    let (quoted, fragmented) = context;
     // tshark: ICMP shorter than 6 bytes is Malformed with no fields at all; ICMPv6 starts
     // yielding the type with the first byte (verified by truncating every length).
     if !quoted {
@@ -2640,6 +2644,11 @@ fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: boo
     }
     if let Some(v) = byte(d, 1) {
         f.set(cn, v);
+    }
+    if v6 {
+        icmp::message_v6(d, reported.unwrap_or(d.len()), (quoted, fragmented), f);
+    } else {
+        icmp::message(d, reported.unwrap_or(d.len()), (quoted, fragmented), f);
     }
     if !quoted
         && !f.5.disabled
