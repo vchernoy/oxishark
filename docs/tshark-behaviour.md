@@ -2757,6 +2757,8 @@ lengths add neither field. Each option counts only when its whole body
 is captured, in either order of repeated options, and the end option stops
 the walk; a message that ends inside an option keeps the fields found so far.
 
+On 4.6.10 a message with option 61 twice gives neither occurrence (4.0.17 through 4.4.19 count both).
+
 The fixed header gives `dhcp.hw.mac_addr` only for a six-byte hardware address
 with hardware type 1 or 6. Other lengths expose the bytes through
 `dhcp.hw.addr` and `dhcp.hw.addr_padding`, which oxishark does not support
