@@ -80,3 +80,82 @@ pkts = [Ether(bytes(p)) for p in pkts]
 for i, p in enumerate(pkts):
     p.time = 1700000000.0 + i * 0.01
 wrpcap(os.path.join(OUT, "link_fields.pcap"), pkts)
+
+
+# Trailer corpus: every payload kind followed by 0 to 24 extra bytes, so that the frame size
+# crosses the 60 byte minimum and the 64 byte frame check sequence boundary. Raw bytes are
+# built by hand so that the length fields stay exactly as written. The contents (zeros, a
+# fill, zeros with a last non-zero byte) stay clear of trailer heuristics of other protocols.
+def ip4(n):
+    body = struct.pack(">HHHH", 1000, 2000, 8 + n, 0) + b"x" * n
+    head = struct.pack(
+        ">BBHHHBBH4s4s", 0x45, 0, 20 + len(body), 1, 0, 64, 17, 0, b"\n\0\0\5", b"\n\0\0\1"
+    )
+    return head + body
+
+
+def ip6(n):
+    body = struct.pack(">HHHH", 1000, 2000, 8 + n, 0) + b"x" * n
+    return (
+        struct.pack(
+            ">IHBB16s16s",
+            0x60000000,
+            len(body),
+            17,
+            64,
+            b"\x20\1" + bytes(13) + b"\1",
+            b"\x20\1" + bytes(13) + b"\2",
+        )
+        + body
+    )
+
+
+def arp4():
+    return struct.pack(
+        ">HHBBH6s4s6s4s", 1, 0x0800, 6, 4, 1, bytes(6), bytes(4), bytes(6), b"\1\2\3\4"
+    )
+
+
+def tail(kind, size):
+    if kind == 0:
+        return bytes(size)
+    if kind == 1:
+        return b"\x07" * size
+    return bytes(max(size - 1, 0)) + b"\x07"[: min(size, 1)]
+
+
+def frame(kind, payload, tags=()):
+    out = bytes.fromhex(M2.replace(":", "") + M1.replace(":", ""))
+    for typ in tags:
+        out += struct.pack(">HH", typ, 100)
+    return out + struct.pack(">H", kind) + payload
+
+
+SIZES = [*range(8), 10, 11, 14, 16, 24]
+cases = []
+for n in (0, 8, 14, 16, 20, 40):
+    cases.append((0x0800, ip4(n), ()))
+for n in (0, 8, 20):
+    cases.append((0x86DD, ip6(n), ()))
+cases.append((0x0806, arp4(), ()))
+for n in (8, 16, 30):
+    cases.append((0x0800, ip4(n), (0x8100,)))
+cases.append((0x0800, ip4(8), (0x88A8,)))
+cases.append((0x0800, ip4(8), (0x88A8, 0x8100)))
+cases.append((0x0800, ip4(8), (0x8100, 0x8100)))
+frames = []
+for kind, payload, tags in cases:
+    for size in SIZES:
+        for content in (0, 1, 2):
+            frames.append(frame(kind, payload + tail(content, size), tags))
+# 802.3 length frames: LLC with a Spanning Tree DSAP, the length covering 3 + n bytes.
+for n in (0, 4, 20, 40):
+    for size in SIZES:
+        for content in (0, 1):
+            body = b"\x42\x42\x03" + bytes(n)
+            out = bytes.fromhex(M2.replace(":", "") + M1.replace(":", ""))
+            frames.append(out + struct.pack(">H", len(body)) + body + tail(content, size))
+trailers = [Ether(f) for f in frames]
+for i, p in enumerate(trailers):
+    p.time = 1700000000.0 + i * 0.01
+wrpcap(os.path.join(OUT, "link_trailers.pcap"), trailers)
