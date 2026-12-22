@@ -364,6 +364,13 @@ Open **View → Columns** to switch layouts. **Summary** shows the frame number,
 frame (even after filtering), source, destination, protocol, wire length and a short description. Hover over a length
 to see captured bytes. A dash marks unavailable data. Summary exports the complete raw table with epoch time.
 
+On a screen up to 620 px wide (a phone), Summary draws each frame on two lines: number, time, protocol and
+source → destination on the first, the description on the second, so the table needs no sideways scroll. Length
+stays in the details and the export. All fields and Custom keep the wide table, which scrolls sideways inside the
+packet list. At that width **Clear filter**, **Apply filter**, **Highlight**, **View**, **Export** and the row colors
+fold behind **More** next to the filter box, so the list gets most of the screen; typing still filters and Enter
+applies. `tools/wasm/mobile.mjs` checks this in Chromium and WebKit at 390, 360 and 320 px (#698).
+
 **All fields** shows the columns of `oxishark table`. **Custom** recalls your last column selection, or starts
 with a short list. Choosing a different time format in Summary opens All fields.
 

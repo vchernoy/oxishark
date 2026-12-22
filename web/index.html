@@ -239,13 +239,15 @@
   </details>
     </div>
   </details>
-  <div class="bar">
+  <div class="bar" id="filter-bar">
     <div class="filter-box">
       <input id="filter" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="choices" aria-describedby="filter-msg" placeholder="display filter, e.g. tcp.port == 80 and ip.addr == 10.0.0.0/8" aria-label="display filter" spellcheck="false" autocomplete="off" disabled>
       <div id="error-position" aria-hidden="true" hidden></div>
       <div id="choices" role="listbox" aria-label="Filter suggestions" hidden></div>
     </div>
     <button id="help-toggle" title="Filter syntax and keyboard shortcuts" aria-label="Filter help" aria-controls="filter-help" aria-expanded="false">?</button>
+    <!-- Phone width only (#698): Clear, Apply, Highlight, View, Export and the row colors fold behind this button. -->
+    <button id="tools-toggle" type="button" aria-expanded="false" title="Clear, apply, highlight, view and export">More</button>
     <button id="reset-range" hidden>Reset time range</button>
     <button id="clear-filter">Clear filter</button>
     <button id="apply-filter" title="Run this expression again. Typing also filters as you edit.">Apply filter</button>
@@ -282,7 +284,7 @@
       <li><button>udp and not dns</button> UDP without DNS</li>
     </ul>
   </section>
-  <div class="bar">
+  <div class="bar" id="legend-bar">
     <progress id="scanbar" max="1" value="0" hidden></progress>
 
 
