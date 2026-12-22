@@ -370,19 +370,19 @@ mod tests {
         assert!(s.objects_list().contains("no object pass"));
         assert!(s.objects_begin().starts_with("{\"ok\":true,\"total\":"));
         assert!(s.objects_list().contains("not finished"));
-        assert!(s.objects_data(0).is_empty());
+        assert_eq!(s.objects_data(0), Vec::<u8>::new());
         while state(&s) == 0 {
             s.objects_step(1);
         }
         let list = s.objects_list();
         assert!(list.starts_with("{\"ok\":true,\"objects\":[["), "{list}");
         assert!(list.ends_with(",\"cut\":0,\"dropped\":0}"), "{list}");
-        assert!(!s.objects_data(0).is_empty());
-        assert!(s.objects_data(u32::MAX).is_empty());
-        assert!(s.objects_name(u32::MAX).is_empty());
+        assert_ne!(s.objects_data(0), Vec::<u8>::new());
+        assert_eq!(s.objects_data(u32::MAX), Vec::<u8>::new());
+        assert_eq!(s.objects_name(u32::MAX), Vec::<u8>::new());
         s.objects_cancel();
         assert_eq!(state(&s), 3);
-        assert!(s.objects_data(0).is_empty());
+        assert_eq!(s.objects_data(0), Vec::<u8>::new());
     }
 
     #[test]
@@ -394,6 +394,6 @@ mod tests {
             list,
             "{\"ok\":true,\"objects\":[],\"bytes\":0,\"cut\":0,\"dropped\":0}"
         );
-        assert!(got.is_empty());
+        assert_eq!(got, Files::new());
     }
 }
