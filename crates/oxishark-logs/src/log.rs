@@ -214,9 +214,9 @@ pub fn footer(out: &mut impl Write, closed: &str) -> io::Result<()> {
 /// The cells of one `conn.log` row, in the order of the `#fields` line.
 #[must_use]
 pub fn cells(c: &Conn) -> Vec<String> {
-    let total = c.pkts[0] + c.pkts[1];
-    // Zeek leaves duration and byte counts unset for a connection of a single packet.
-    let (duration, ob, rb) = if total <= 1 {
+    // Zeek leaves duration and byte counts unset when the duration is zero (a single packet,
+    // or packets all with the same time).
+    let (duration, ob, rb) = if c.last <= c.first {
         ("-".to_string(), "-".to_string(), "-".to_string())
     } else {
         (
@@ -249,7 +249,7 @@ pub fn cells(c: &Conn) -> Vec<String> {
         c.state.to_string(),
         flag(is_local(c.orig.0)).to_string(),
         flag(is_local(c.resp.0)).to_string(),
-        "0".to_string(),
+        c.missed.to_string(),
         history,
         c.pkts[0].to_string(),
         c.ip_bytes[0].to_string(),

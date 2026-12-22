@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: oxilog -r <capture|-> [-d <directory>] [--stdout [--log <name>]]
+const USAGE: &str =
+    "usage: oxilog -r <capture|-> [-d <directory>] [--stdout [--log <name>]] [--checksums]
 
 Reads a pcap or pcapng capture (also gzip, LZ4 or zstd compressed; '-' is the standard input)
 and writes Zeek-style logs in Zeek's tab-separated format: conn.log, and each protocol log
@@ -18,6 +19,10 @@ and writes Zeek-style logs in Zeek's tab-separated format: conn.log, and each pr
   -d <directory>     where to write the logs (default: the current directory)
   --stdout           write one log to the standard output instead of files
   --log <name>       the log --stdout writes (default: conn)
+  --checksums        check TCP and UDP checksums, as Zeek does without -C: a packet with a
+                     bad checksum is only recorded as C/c in conn.log's history (by default
+                     checksums are ignored, like zeek -C, since captures taken on the sending
+                     host often carry checksums the network card fills in later)
   -h, --help         show this help";
 
 struct Options {
@@ -25,12 +30,14 @@ struct Options {
     dir: PathBuf,
     stdout: bool,
     log: String,
+    checksums: bool,
 }
 
 fn parse(args: &[String]) -> Result<Option<Options>, String> {
     let mut input = None;
     let mut dir = PathBuf::from(".");
     let mut stdout = false;
+    let mut checksums = false;
     let mut log = "conn".to_string();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -39,6 +46,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "-r" => input = Some(it.next().ok_or("-r needs a capture file")?.clone()),
             "-d" => dir = PathBuf::from(it.next().ok_or("-d needs a directory")?),
             "--stdout" => stdout = true,
+            "--checksums" => checksums = true,
             "--log" => log.clone_from(it.next().ok_or("--log needs a log name")?),
             other => return Err(format!("unknown argument: {other}")),
         }
@@ -49,6 +57,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         dir,
         stdout,
         log,
+        checksums,
     }))
 }
 
@@ -92,7 +101,11 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let mut logs = Logs::default();
+    let mut logs = if o.checksums {
+        Logs::checking_checksums()
+    } else {
+        Logs::default()
+    };
     loop {
         match reader.next_frame() {
             Ok(Some(frame)) => logs.frame(&frame),
