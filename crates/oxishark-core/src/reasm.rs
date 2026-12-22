@@ -25,6 +25,10 @@ const MAX_HELD: usize = 256 * 1024;
 /// The most segments listed for one message (`tcp.segment`); the count keeps going.
 const MAX_FRAMES: usize = 1 << 16;
 /// The most messages left waiting per direction behind the one in the making.
+/// The messages of one direction that wait behind a hole.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Stash(pub(crate) Vec<Pending>);
+
 const MAX_STASH: usize = 8;
 
 /// A message that is not complete yet.

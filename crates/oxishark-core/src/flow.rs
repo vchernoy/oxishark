@@ -345,7 +345,8 @@ struct Dir {
     /// The HTTP message being reassembled in this direction.
     reasm: Option<Box<crate::reasm::Pending>>,
     /// Messages left waiting behind it (a segment past a hole began another one).
-    reasm_stash: Vec<crate::reasm::Pending>,
+    /// Messages waiting behind a hole (boxed: most conversations have none).
+    reasm_stash: Option<Box<crate::reasm::Stash>>,
     /// The sequence range of the last message the reassembly put together from several segments.
     reasm_done: Option<(u32, u32)>,
     /// Reassembly on: `AllJoyn` took a segment of this direction (port 9955), and keeps it.
@@ -384,7 +385,7 @@ impl Dir {
             since_push: 0,
             prev_push: false,
             reasm: None,
-            reasm_stash: Vec::new(),
+            reasm_stash: None,
             reasm_done: None,
             alljoyn: false,
             dns: None,
@@ -1122,7 +1123,7 @@ impl Conv {
             let (fwd, _) = self.pair(dir);
             let o = crate::reasm::feed(
                 &mut fwd.reasm,
-                &mut fwd.reasm_stash,
+                &mut fwd.reasm_stash.get_or_insert_with(Default::default).0,
                 &mut fwd.reasm_done,
                 &input,
                 seg.compat,
@@ -1418,10 +1419,9 @@ impl Conv {
             .iter()
             .map(|d| {
                 d.reasm.as_deref().map_or(0, crate::reasm::Pending::size)
-                    + d.reasm_stash
-                        .iter()
-                        .map(crate::reasm::Pending::size)
-                        .sum::<usize>()
+                    + d.reasm_stash.as_deref().map_or(0, |s| {
+                        s.0.iter().map(crate::reasm::Pending::size).sum::<usize>()
+                    })
             })
             .sum()
     }
