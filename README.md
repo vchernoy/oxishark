@@ -63,9 +63,11 @@ and [SHA-256 checksums](https://oxishark.org/pkg/SHA256SUMS).
 ## Install the CLI
 
 Prebuilt binaries for Linux (x86_64 and arm64, static), macOS (Apple Silicon and Intel) and
-Windows (x64 and ARM64) are attached to every tagged
-[GitHub release](https://github.com/vchernoy/oxishark/releases) with a `SHA256SUMS` file; the
-first tagged release is not published yet. No Rust is needed. On Linux or macOS, this installs
+Windows (x64 and ARM64) are attached to every
+[GitHub release](https://github.com/vchernoy/oxishark/releases) with a `SHA256SUMS` file. The
+first official release is not published yet: until then, set `OXISHARK_VERSION` to a
+pre-release (for example `0.0.1-rc.1`) for the install scripts below; the direct download links
+start working with the first official release. No Rust is needed. On Linux or macOS, this installs
 `oxishark` into `~/.local/bin` after checking the SHA-256:
 
 ```sh
