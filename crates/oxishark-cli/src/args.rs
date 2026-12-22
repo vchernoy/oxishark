@@ -605,7 +605,10 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         'Y' => opts.display_filter = Some(arg.to_string()),
         'z' => {
             if let Some(rest) = arg.strip_prefix("follow,udp,") {
-                return follow_udp(opts, rest);
+                return follow(opts, crate::follow::Proto::Udp, rest);
+            }
+            if let Some(rest) = arg.strip_prefix("follow,tcp,") {
+                return follow(opts, crate::follow::Proto::Tcp, rest);
             }
             let (name, rest) = arg.split_once(',').unwrap_or((arg, ""));
             let (kind, filter) = rest.split_once(',').unwrap_or((rest, ""));
@@ -675,7 +678,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
             }
             let Some(spec) = oxishark_core::stats::Spec::parse(arg) else {
                 return Err(unsupported(format!(
-                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, io,phs, icmp,srt, icmpv6,srt, plen,tree, ptype,tree, ipv6_ptype,tree, ip_hosts,tree, ipv6_hosts,tree, ip_srcdst,tree, ipv6_srcdst,tree, ip_ttl,tree, ipv6_hop,tree, dests,tree, ipv6_dests,tree, dns,tree, hosts and follow,udp are supported yet"
+                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, io,phs, icmp,srt, icmpv6,srt, plen,tree, ptype,tree, ipv6_ptype,tree, ip_hosts,tree, ipv6_hosts,tree, ip_srcdst,tree, ipv6_srcdst,tree, ip_ttl,tree, ipv6_hop,tree, dests,tree, ipv6_dests,tree, dns,tree, hosts, follow,tcp and follow,udp are supported yet"
                 )));
             };
             opts.stats.push(StatArg::Table(spec));
@@ -730,27 +733,35 @@ fn parse_time(arg: &str) -> Result<crate::hex::Time, CliError> {
     })
 }
 
-fn follow_udp(opts: &mut Options, rest: &str) -> Result<(), CliError> {
+fn follow(opts: &mut Options, proto: crate::follow::Proto, rest: &str) -> Result<(), CliError> {
     if opts.follow.is_some() {
-        return Err(unsupported("only one UDP follow stream is supported"));
+        return Err(unsupported("only one follow stream is supported"));
     }
     let mut parts = rest.split(',');
     let mode = parts.next().unwrap_or_default();
     let stream = parts.next().unwrap_or_default();
     let usage = || {
         unsupported(
-            "expected follow,udp,raw|ascii|hex|yaml,<number or endpoint pair>[,<chunk range>]",
+            "expected follow,tcp|udp,raw|ascii|hex|yaml,<number or endpoint pair>[,<chunk range>]",
         )
     };
+    if oxishark_core::follow::Mode::parse(mode).is_none() && !matches!(mode, "ebcdic" | "utf-8") {
+        return Err(bad("follow - Invalid display mode."));
+    }
     let target = if stream.contains(':') {
         crate::follow::Target::pair(stream, parts.next().ok_or_else(usage)?).map_err(bad)?
     } else {
+        if !stream.starts_with('-') && !stream.bytes().all(|b| b.is_ascii_digit())
+            || stream.is_empty()
+        {
+            return Err(bad("follow - Invalid address."));
+        }
         if !stream.bytes().all(|b| b.is_ascii_digit()) {
             return Err(usage());
         }
         crate::follow::Target::Number(stream.parse().map_err(|_| usage())?)
     };
-    let mut spec = crate::follow::Spec::parse(mode, target).ok_or_else(usage)?;
+    let mut spec = crate::follow::Spec::parse(proto, mode, target).ok_or_else(usage)?;
     if let Some(text) = parts.next() {
         spec = spec
             .with_chunks(text)
@@ -1541,7 +1552,7 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
             || o.destination.is_some()
             || o.display_filter.is_some())
     {
-        return Err(unsupported("UDP follow requires standalone -q output"));
+        return Err(unsupported("follow requires standalone -q output"));
     }
     if o.defrag.v6.is_some() && o.follow.is_none() {
         return Err(unsupported("ipv6.defragment requires UDP follow"));
