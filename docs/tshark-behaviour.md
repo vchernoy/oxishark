@@ -2075,6 +2075,17 @@ address remains absent through byte 11. A type 0x22 report with no
 group records has no multicast address. The named dissector list in
 4.2 and later also contains igmp_v0, igmp_v1 and igmp_v2.
 
+### IGMPv3 group records (#555)
+
+On 4.2.2 a type 0x22 report with a record count at bytes 6 and 7 gives one
+`igmp.maddr` per group record, in order, so a report with two records prints
+`224.1.1.1|224.1.1.2` with `-E occurrence=a -E aggregator='|'`. Each record
+has an 8-byte header (type, auxiliary length in words, source count, group
+address) followed by the sources and the auxiliary data. A record counts
+once its four address bytes are captured, and a count larger than the
+records present stops at the last captured one. `tools/oracle/igmp.py`
+covers every capture cut of five synthetic reports.
+
 ## UDP DNS hierarchy (#275)
 
 With 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, run
@@ -2778,8 +2789,17 @@ and triggers one. At 60 wire bytes, 4.0 and 4.2 include padding in
 the span and show a short marker for cut padding with zero TTL.
 With 4.4 and 4.6 the span ends at the end TLV. Partially captured
 padding gives a short marker on untagged frames with 46 bytes of
-reported payload, absent with a VLAN tag and 42 bytes. See #530
-for extra trailer bytes.
+reported payload, absent with a VLAN tag and 42 bytes.
+
+A single-tag frame with 64 wire bytes (four trailer bytes after the
+minimum frame, #530) and zero padding after the end TLV, captured
+at 58 through 64 bytes: on 4.0.17, 4.2.2 and 4.2.6 `lldp_raw` holds all
+captured payload bytes (40 through 46) and the short marker stops at 60
+captured bytes. On 4.4.19 and 4.6.10 `lldp_raw` is 16 bytes and the
+marker stays until the last frame. Other wire lengths above 60 behave
+irregularly (for example, untagged 64-byte frames and single-tag frames of
+65 through 71 bytes end the marker at different captured lengths) and are not
+modelled; oxishark reports an unsupported layout for them.
 
 ### Raw MPLS spans (#77)
 

@@ -12,6 +12,7 @@
 mod bytes;
 mod lz4;
 mod session;
+pub use session::Session;
 mod summary;
 mod zstd;
 

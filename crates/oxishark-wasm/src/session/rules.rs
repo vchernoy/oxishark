@@ -126,7 +126,7 @@ impl Session {
 impl Session {
     /// Sets the rules, one display filter per line of `text`; `enabled[k]` is 1 when rule `k` is on.
     /// Replaces the earlier rules and drops a count pass in progress. Returns what
-    /// [`check_filters`] returns for `text` (a rule that does not parse never matches).
+    /// [`crate::check_filters`] returns for `text` (a rule that does not parse never matches).
     pub fn set_rules(&mut self, text: &str, enabled: &[u8]) -> String {
         let (filters, out) = parse_rules(text);
         let rules = filters

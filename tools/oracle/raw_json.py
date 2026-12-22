@@ -148,7 +148,11 @@ def lldp_cuts(env):
                 bytes.fromhex("02030761620403076364060200000000"),
                 bytes.fromhex("02030761620403076364060200010000"),
             ):
-                for payload in (body, body.ljust(60 - len(prefix), b"\x00")):
+                padded = [body, body.ljust(60 - len(prefix), b"\x00")]
+                if tag:
+                    # A single tag with four trailer bytes after the minimum frame (#530).
+                    padded.append(body.ljust(64 - len(prefix), b"\x00"))
+                for payload in padded:
                     full = prefix + payload
                     for cut in range(len(prefix), len(full) + 1):
                         data.extend(struct.pack("<4I", 1, 0, cut, len(full)) + full[:cut])
