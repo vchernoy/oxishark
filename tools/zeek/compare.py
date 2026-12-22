@@ -5,6 +5,11 @@ with `zeek -C -r <capture>` (one subdirectory per capture, holding the capture a
 Zeek's `conn.log`), or let the script run Zeek itself with `--zeek "<command>"`, for example
 `--zeek "docker run --rm -v {dir}:/w -w /w zeek/zeek:latest zeek -C -r in.pcap"`.
 
+With `--json`, the reference logs are Zeek's JSON logs (`zeek -C -r in.pcap LogAscii::use_json=T`)
+and oxiwatch runs with `--json`: numbers are compared as written (the same digits), strings by
+their text, and a column that one side leaves out (unset) and the other writes counts as a
+difference.
+
 Rows are matched on the key columns of the log (KEYS below; `--key` overrides them). `uid` and
 any column that holds uids or file ids (`conn_uids`, `orig_fuids`, `resp_fuids`) are never compared
 (Zeek's are random), and neither are the `#open`/`#close` stamps. Add a log's key here when you
@@ -15,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import json
 import pathlib
 import shlex
 import subprocess
@@ -44,6 +50,31 @@ def parse(text: str) -> list[dict[str, str]]:
     return rows
 
 
+class Num(str):
+    """A JSON number kept as the text it was written with."""
+
+
+def canon(v: object, sort: bool = False) -> str:
+    """A JSON value as comparable text: numbers as written, strings by their decoded text."""
+    if isinstance(v, Num):
+        return str(v)
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, list):
+        items = [canon(x) for x in v]
+        return "[" + ",".join(sorted(items) if sort else items) + "]"
+    return json.dumps(v, ensure_ascii=False)
+
+
+def parse_json(text: str) -> list[dict[str, str]]:
+    rows = []
+    for line in text.splitlines():
+        if line.strip():
+            obj = json.loads(line, parse_float=Num, parse_int=Num)
+            rows.append({k: canon(v, k in SETS) for k, v in obj.items()})
+    return rows
+
+
 def key(row: dict[str, str]) -> tuple[str, ...]:
     return tuple(row.get(k, "") for k in KEY)
 
@@ -59,7 +90,12 @@ def set_key(log: str, override: str | None) -> None:
 
 
 def compare(
-    ours: list[dict[str, str]], theirs: list[dict[str, str]], name: str, stats, verbose: bool
+    ours: list[dict[str, str]],
+    theirs: list[dict[str, str]],
+    name: str,
+    stats,
+    verbose: bool,
+    json_mode: bool = False,
 ) -> None:
     mine = {key(r): r for r in ours}
     ref = {key(r): r for r in theirs}
@@ -73,12 +109,15 @@ def compare(
             print(f"{name}: extra {' '.join(k)}")
     for k in ref.keys() & mine.keys():
         a, b = mine[k], ref[k]
-        for f, v in b.items():
+        # A JSON row leaves unset columns out: compare the columns of either side.
+        fields = list(b) + [f for f in a if f not in b] if json_mode else list(b)
+        for f in fields:
+            v = b.get(f)
             if f in IGNORED:
                 continue
             stats["cells"] += 1
             mine_v, ref_v = a.get(f), v
-            if f in SETS and mine_v is not None:
+            if f in SETS and mine_v is not None and ref_v is not None and not json_mode:
                 mine_v = ",".join(sorted(mine_v.split(",")))
                 ref_v = ",".join(sorted(v.split(",")))
             if mine_v == ref_v:
@@ -102,6 +141,11 @@ def main() -> int:
         action="store_true",
         help="run oxiwatch with --checksums (for Zeek logs made without -C)",
     )
+    ap.add_argument(
+        "--json",
+        action="store_true",
+        help="compare JSON logs: Zeek's made with LogAscii::use_json=T, oxiwatch run with --json",
+    )
     ap.add_argument("--zeek", help="command that writes Zeek's logs in {dir}; run before comparing")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
@@ -112,15 +156,17 @@ def main() -> int:
             cmd = args.zeek.replace("{dir}", str(case.resolve()))
             subprocess.run(shlex.split(cmd), cwd=case, check=True, capture_output=True)
         ref = case / f"{args.log}.log"
-        theirs = parse(ref.read_text()) if ref.exists() else []
+        read = parse_json if args.json else parse
+        theirs = read(ref.read_text()) if ref.exists() else []
         out = subprocess.run(
             [args.oxiwatch, "-r", str(case / "in.pcap"), "--stdout", "--log", args.log]
-            + (["--checksums"] if args.checksums else []),
+            + (["--checksums"] if args.checksums else [])
+            + (["--json"] if args.json else []),
             capture_output=True,
             text=True,
             check=False,
         )
-        compare(parse(out.stdout), theirs, case.name, stats, args.verbose)
+        compare(read(out.stdout), theirs, case.name, stats, args.verbose, args.json)
         stats["rows (zeek)"] += len(theirs)
     for k in sorted(stats):
         print(f"{k}: {stats[k]}")

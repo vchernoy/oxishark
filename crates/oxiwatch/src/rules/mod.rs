@@ -401,7 +401,14 @@ impl Rules {
         let mut all: Vec<(i64, Vec<String>)> = Vec::new();
         for r in &self.rules {
             if let Some(log) = logs.iter().find(|o| o.spec.path == r.log.path) {
-                all.extend(r.run(&log.rows));
+                // Rules see the cells as the tab-separated log shows them (times and intervals
+                // with six decimals; see `crate::writer`).
+                let rows: Vec<Vec<String>> = log
+                    .rows
+                    .iter()
+                    .map(|row| crate::writer::ascii(log.spec, row))
+                    .collect();
+                all.extend(r.run(&rows));
             }
         }
         all.sort_by_key(|(t, _)| *t);
@@ -563,7 +570,7 @@ mod tests {
         let sup = "rule A { above 1; window 1h; suppress 10s }";
         let n = run(sup, rows(&["0.0", "1.0", "2.0", "3.0", "11.0", "12.0"]));
         let ts: Vec<_> = n.iter().map(|r| r[0].as_str()).collect();
-        assert_eq!(ts, ["1.0", "11.0"]);
+        assert_eq!(ts, ["1.000000", "11.000000"]);
     }
 
     #[test]

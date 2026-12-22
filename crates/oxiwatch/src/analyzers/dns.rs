@@ -13,7 +13,7 @@
 //! give a row) and only on its DNS ports.
 use crate::analyzer::{Analyzer, Ctx};
 use crate::conn::Proto;
-use crate::log::seconds;
+use crate::log::{seconds, signed_interval};
 use crate::packet::{TCP_SYN, Transport};
 use crate::writer::{EMPTY, LogSpec, UNSET};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -1176,14 +1176,6 @@ fn escape_part(bytes: &[u8]) -> String {
     out
 }
 
-/// The time from `from` to `to` as Zeek prints an interval (it can be negative when capture
-/// times step back).
-#[allow(clippy::cast_precision_loss)]
-fn rtt(from: u64, to: u64) -> String {
-    let micros = (i128::from(to) - i128::from(from)) / 1000;
-    format!("{:.6}", micros as f64 / 1e6)
-}
-
 fn opt<T: ToString>(v: Option<T>) -> String {
     v.map_or_else(|| UNSET.to_string(), |v| v.to_string())
 }
@@ -1210,7 +1202,8 @@ fn cells(uid: &str, c: &Conn, r: &Info) -> Vec<String> {
         c.resp.1.to_string(),
         c.proto.name().to_string(),
         r.trans_id.to_string(),
-        r.rtt.map_or_else(|| UNSET.to_string(), |t| rtt(r.ts, t)),
+        r.rtt
+            .map_or_else(|| UNSET.to_string(), |t| signed_interval(r.ts, t)),
         match &r.query {
             None => UNSET.to_string(),
             Some(q) if q.is_empty() => EMPTY.to_string(),
