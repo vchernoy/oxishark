@@ -1,7 +1,19 @@
 *|P|Address Resolution Protocol|arp
+*|F|Hardware type|arp.hw.type|FT_UINT16|arp|BASE_DEC|0x0|
+*|F|Protocol type|arp.proto.type|FT_UINT16|arp|BASE_HEX|0x0|
+*|F|Hardware size|arp.hw.size|FT_UINT8|arp|BASE_DEC|0x0|
+*|F|Protocol size|arp.proto.size|FT_UINT8|arp|BASE_DEC|0x0|
 *|F|Opcode|arp.opcode|FT_UINT16|arp|BASE_DEC|0x0|
+*|F|Is gratuitous|arp.isgratuitous|FT_BOOLEAN|arp|0|0x0|
+*|F|Is probe|arp.isprobe|FT_BOOLEAN|arp|0|0x0|
+*|F|Is announcement|arp.isannouncement|FT_BOOLEAN|arp|0|0x0|
+*|F|Sender hardware address|arp.src.hw|FT_BYTES|arp||0x0|
 *|F|Sender MAC address|arp.src.hw_mac|FT_ETHER|arp||0x0|
+*|F|Sender protocol address|arp.src.proto|FT_BYTES|arp||0x0|
 *|F|Sender IP address|arp.src.proto_ipv4|FT_IPv4|arp||0x0|
+*|F|Target hardware address|arp.dst.hw|FT_BYTES|arp||0x0|
+*|F|Target MAC address|arp.dst.hw_mac|FT_ETHER|arp||0x0|
+*|F|Target protocol address|arp.dst.proto|FT_BYTES|arp||0x0|
 *|F|Target IP address|arp.dst.proto_ipv4|FT_IPv4|arp||0x0|
 *|P|Datagram Congestion Control Protocol|dccp
 *|F|Source Port|dccp.srcport|FT_UINT16|dccp|BASE_PT_DCCP|0x0|
@@ -198,11 +210,22 @@
 *|P|Ethernet|eth
 *|F|Destination|eth.dst|FT_ETHER|eth||0x0|Destination Hardware Address
 *|F|Destination (resolved)|eth.dst_resolved|FT_STRING|eth||0x0|Destination Hardware Address (resolved)
+*|F|Destination OUI|eth.dst.oui|FT_UINT24|eth|BASE_OUI|0x0|Destination Organizationally Unique Identifier
 *|F|Source|eth.src|FT_ETHER|eth||0x0|Source Hardware Address
 *|F|Source (resolved)|eth.src_resolved|FT_STRING|eth||0x0|Source Hardware Address (resolved)
+*|F|Source OUI|eth.src.oui|FT_UINT24|eth|BASE_OUI|0x0|Source Organizationally Unique Identifier
+*|F|Length|eth.len|FT_UINT16|eth|BASE_DEC|0x0|
 *|F|Type|eth.type|FT_UINT16|eth|BASE_HEX|0x0|
+*|F|Invalid length/type|eth.invalid_lentype|FT_UINT16|eth|BASE_HEX_DEC|0x0|
 *|F|Address|eth.addr|FT_ETHER|eth||0x0|Source or Destination Hardware Address
 *|F|Address (resolved)|eth.addr_resolved|FT_STRING|eth||0x0|Source or Destination Hardware Address (resolved)
+*|F|Address OUI|eth.addr.oui|FT_UINT24|eth|BASE_OUI|0x0|Address Organizationally Unique Identifier
+*|F|LG bit|eth.dst.lg|FT_BOOLEAN|eth|24|0x20000|Specifies if this is a locally administered or globally unique (IEEE assigned) address
+*|F|IG bit|eth.dst.ig|FT_BOOLEAN|eth|24|0x10000|Specifies if this is an individual (unicast) or group (broadcast/multicast) address
+*|F|LG bit|eth.src.lg|FT_BOOLEAN|eth|24|0x20000|Specifies if this is a locally administered or globally unique (IEEE assigned) address
+*|F|IG bit|eth.src.ig|FT_BOOLEAN|eth|24|0x10000|Specifies if this is an individual (unicast) or group (broadcast/multicast) address
+*|F|LG bit|eth.lg|FT_BOOLEAN|eth|24|0x20000|Specifies if this is a locally administered or globally unique (IEEE assigned) address
+*|F|IG bit|eth.ig|FT_BOOLEAN|eth|24|0x10000|Specifies if this is an individual (unicast) or group (broadcast/multicast) address
 *|P|Frame|frame
 4.0|F|Epoch Time|frame.time_epoch|FT_RELATIVE_TIME|frame||0x0|Epoch time when this frame was captured
 4.2,4.4,4.6|F|Epoch Arrival Time|frame.time_epoch|FT_ABSOLUTE_TIME|frame||0x0|Absolute time when this frame was captured, in Epoch time (also known as Unix time)
@@ -281,6 +304,10 @@
 4.2,4.4,4.6|F|Stack bit|icmp.mpls.s|FT_BOOLEAN|icmp|8|0x1|
 *|F|Time to live|icmp.mpls.ttl|FT_UINT8|icmp|BASE_DEC|0x0|
 *|F|Data|icmp.mpls.data|FT_BYTES|icmp||0x0|
+*|F|Response frame|icmp.resp_in|FT_FRAMENUM|icmp||0x0|The frame number of the corresponding response
+*|F|No response seen|icmp.no_resp|FT_NONE|icmp||0x0|No corresponding response frame was seen
+*|F|Request frame|icmp.resp_to|FT_FRAMENUM|icmp||0x0|The frame number of the corresponding request
+*|F|Response time|icmp.resptime|FT_DOUBLE|icmp||0x0|The time between the request and the response, in ms.
 *|F|Length|icmp.length|FT_UINT8|icmp|BASE_DEC|0x0|The length of the original datagram
 *|F|Length of original datagram|icmp.length.original_datagram|FT_UINT8|icmp|BASE_DEC|0x0|The length of the original datagram (length * 4)
 *|F|Interface Role|icmp.int_info.role|FT_UINT8|icmp|BASE_DEC|0xc0|
@@ -314,6 +341,10 @@
 *|F|Checksum Status|icmpv6.checksum.status|FT_UINT8|icmpv6|BASE_NONE|0x0|
 *|F|Identifier|icmpv6.echo.identifier|FT_UINT16|icmpv6|BASE_HEX|0x0|An identifier to aid in matching with Request and Reply
 *|F|Sequence|icmpv6.echo.sequence_number|FT_UINT16|icmpv6|BASE_DEC|0x0|A sequence number to aid in matching Echo Replies to this Echo Request
+*|F|Response In|icmpv6.resp_in|FT_FRAMENUM|icmpv6||0x0|The response to this request is in this frame
+*|F|No response seen|icmpv6.no_resp|FT_NONE|icmpv6||0x0|No corresponding response frame was seen
+*|F|Response To|icmpv6.resp_to|FT_FRAMENUM|icmpv6||0x0|This is the response to the request in this frame
+*|F|Response Time|icmpv6.resptime|FT_DOUBLE|icmpv6||0x0|The time between the request and the response, in ms.
 *|F|Bad checksum|icmpv6.checksum_bad.expert|FT_NONE|icmpv6||0x0|
 *|P|IEEE 802.11 wireless LAN|wlan
 *|F|Type|wlan.fc.type|FT_UINT8|wlan|BASE_DEC|0xc|Frame type
@@ -323,6 +354,10 @@
 *|F|Receiver address|wlan.ra|FT_ETHER|wlan||0x0|Receiving Station Hardware Address
 *|F|Transmitter address|wlan.ta|FT_ETHER|wlan||0x0|Transmitting Station Hardware Address
 *|F|BSS Id|wlan.bssid|FT_ETHER|wlan||0x0|Basic Service Set ID
+*|P|IEEE 802.1ad|ieee8021ad
+*|F|Priority|ieee8021ad.priority|FT_UINT16|ieee8021ad|BASE_DEC|0xe000|
+*|F|DEI|ieee8021ad.dei|FT_UINT16|ieee8021ad|BASE_DEC|0x1000|Drop Eligibility
+*|F|ID|ieee8021ad.id|FT_UINT16|ieee8021ad|BASE_DEC|0xfff|Vlan ID
 *|P|Internet Group Management Protocol|igmp
 *|F|Type|igmp.type|FT_UINT8|igmp|BASE_HEX|0x0|IGMP Packet Type
 *|F|IGMP Version|igmp.version|FT_UINT8|igmp|BASE_DEC|0x0|
@@ -562,6 +597,12 @@
 *|F|Time since first frame|udp.time_relative|FT_RELATIVE_TIME|udp||0x0|Time relative to first frame in this UDP stream
 *|F|Time since previous frame|udp.time_delta|FT_RELATIVE_TIME|udp||0x0|Time delta from previous frame in this UDP stream
 *|F|Payload|udp.payload|FT_BYTES|udp||0x0|
+*|P|802.1Q Virtual LAN|vlan
+*|F|Priority|vlan.priority|FT_UINT16|vlan|BASE_DEC|0xe000|Descriptions are recommendations from IEEE standard 802.1D-2004
+*|F|DEI|vlan.dei|FT_BOOLEAN|vlan|16|0x1000|Drop Eligible Indicator
+*|F|ID|vlan.id|FT_UINT16|vlan|BASE_DEC|0xfff|VLAN ID
+*|F|Type|vlan.etype|FT_UINT16|vlan|BASE_HEX|0x0|Ethertype
+*|F|Length|vlan.len|FT_UINT16|vlan|BASE_DEC|0x0|
 *|P|Virtual Router Redundancy Protocol|vrrp
 4.0,4.2|F|VRRP message version and type|vrrp.typever|FT_UINT8|vrrp|BASE_DEC|0x0|VRRP version and type
 4.4,4.6|F|VRRP message version and type|vrrp.typever|FT_UINT8|vrrp|BASE_DEC|0x0|

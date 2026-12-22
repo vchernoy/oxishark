@@ -26,6 +26,7 @@
 
 use crate::capture::Frame;
 use crate::dissect::{Compat, Fields, dissect_as};
+use crate::stats::icmp::Reply;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -534,6 +535,9 @@ pub struct Annotation {
     /// The conversation was taken for HTTP by an earlier segment (no reassembly): the HTTP fields
     /// of a segment that does not look like HTTP by itself.
     bound_http: Vec<(&'static str, String)>,
+    /// An ICMP or `ICMPv6` echo reply (see [`crate::stats::icmp::Reply`]): the request it answers
+    /// is `stream` and its response time `initial_rtt`, which nothing else uses in such a frame.
+    echo: u8,
     /// The TLS fields of the segment, read with the conversation's state.
     #[allow(clippy::box_collection)] // keeps the annotation small
     tls: Option<Box<Vec<(&'static str, String)>>>,
@@ -609,6 +613,10 @@ impl Annotation {
             if let Some(note) = &d.udp {
                 note.apply(f);
             }
+            return;
+        }
+        if let Some(reply) = Reply::from_parts(self.echo, self.stream, self.initial_rtt) {
+            reply.apply(f);
             return;
         }
         let mut out: Vec<(&'static str, String)> = Vec::with_capacity(6);
@@ -810,6 +818,17 @@ pub fn depends_on_flows(name: &str) -> bool {
         || name.starts_with("tcp.segment")
         || name.starts_with("http.")
         || name.starts_with("dns.")
+        || matches!(
+            name,
+            "icmp.resp_to"
+                | "icmp.resptime"
+                | "icmp.resp_in"
+                | "icmp.no_resp"
+                | "icmpv6.resp_to"
+                | "icmpv6.resptime"
+                | "icmpv6.resp_in"
+                | "icmpv6.no_resp"
+        )
         || name.starts_with("tls.")
 }
 
@@ -821,6 +840,8 @@ pub struct Flows {
     // Boxed: a `Conv` is large (two `Dir`s), and growing the table moves every entry, so the
     // peak of a rehash is old table plus new table of whole entries.
     map: HashMap<Key, Box<Conv>, BuildHasherDefault<Fx>>,
+    /// Echo requests waiting for their replies.
+    echoes: crate::stats::icmp::Pairs,
     /// Streams numbered so far (also those since dropped).
     streams: u32,
     /// Unacknowledged segments held over all conversations.
@@ -842,6 +863,7 @@ impl Flows {
         Self {
             prefs,
             limits,
+            echoes: crate::stats::icmp::Pairs::new(limits.max_flows),
             map: HashMap::default(),
             streams: 0,
             segments: 0,
@@ -965,6 +987,17 @@ impl Flows {
     pub fn annotate(&mut self, fr: &Frame<'_>, f: &Fields) -> Option<Annotation> {
         if let Some(note) = self.defrag(fr, f) {
             return Some(note);
+        }
+        if let Some(echo) = &f.5.echo {
+            return self
+                .echoes
+                .observe(fr, echo, f.compat().is_46())
+                .map(|reply| Annotation {
+                    echo: reply.flags(),
+                    stream: reply.request(),
+                    initial_rtt: reply.nanos(),
+                    ..Annotation::default()
+                });
         }
         // HTTP/2 on SSDP allocates TCP conversation data once per UDP conversation,
         // without displaying tcp.stream. Share the table's eviction and numbering.
@@ -1619,6 +1652,7 @@ impl Conv {
             strip_http: false,
             reasm: None,
             bound_http: Vec::new(),
+            echo: 0,
             tls: None,
             tls_chain: false,
         };

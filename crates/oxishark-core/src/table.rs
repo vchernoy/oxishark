@@ -107,6 +107,10 @@ pub const COLUMNS: &[&str] = &[
     "icmp.checksum",
     "icmp.checksum.status",
     "icmp.checksum_bad",
+    "icmp.resp_in",
+    "icmp.no_resp",
+    "icmp.resp_to",
+    "icmp.resptime",
     "icmp.ident",
     "icmp.ident_le",
     "icmp.seq",
@@ -167,6 +171,10 @@ pub const COLUMNS: &[&str] = &[
     "icmpv6.checksum",
     "icmpv6.checksum.status",
     "icmpv6.checksum_bad.expert",
+    "icmpv6.resp_in",
+    "icmpv6.no_resp",
+    "icmpv6.resp_to",
+    "icmpv6.resptime",
     "icmpv6.echo.identifier",
     "icmpv6.echo.sequence_number",
     "tcp.srcport",
@@ -459,6 +467,34 @@ pub const COLUMNS: &[&str] = &[
     "tls.handshake.extensions.supported_version",
 ];
 
+/// Fields `-e` can print and filters can test but the default table has no column for: link-layer
+/// detail (address bits and OUIs, 802.3 lengths, VLAN tags, ARP sizes and kinds).
+pub const EXTRA: &[&str] = &[
+    "eth.len",
+    "eth.invalid_lentype",
+    "eth.dst.oui",
+    "eth.src.oui",
+    "eth.addr.oui",
+    "vlan.len",
+    "vlan.etype",
+    "arp.hw.type",
+    "arp.proto.type",
+    "arp.hw.size",
+    "arp.proto.size",
+    "arp.dst.hw_mac",
+    "arp.src.hw",
+    "arp.dst.hw",
+    "arp.src.proto",
+    "arp.dst.proto",
+    "arp.isgratuitous",
+    "arp.isprobe",
+    "arp.isannouncement",
+];
+
+/// Values the dissector records only for filter fields derived from them (`vlan.id` reads
+/// `vlan.tci`). Not fields of tshark, so `-e` does not accept them.
+pub const HIDDEN: &[&str] = &["vlan.tci", "ieee8021ad.tci"];
+
 /// Endpoint selectors available to -e in addition to the fixed TSV schema.
 pub const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("eth.addr", "eth.dst", "eth.src"),
@@ -505,7 +541,7 @@ pub fn output_values<'a>(fields: &'a Fields, name: &'a str) -> impl Iterator<Ite
 /// True if `name` is a field this analyzer can emit (the oracle's "supported" set).
 #[must_use]
 pub fn is_supported_field(name: &str) -> bool {
-    COLUMNS.contains(&name) || is_endpoint(name)
+    COLUMNS.contains(&name) || EXTRA.contains(&name) || is_endpoint(name)
 }
 
 /// All values of field `name` in a dissected frame, in dissection order (empty if absent).
