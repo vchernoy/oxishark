@@ -3067,6 +3067,16 @@ at the start of the stack. A payload starting with 0xff gives a
 `data_raw` span for the captured portion. See `mpls_cuts` in
 `tools/oracle/raw_json.py` for both EtherTypes, with and without VLAN.
 
+### Raw VRRP spans (#77)
+
+For IP protocol 112 in `vrrp_cuts` (`tools/oracle/raw_json.py`), all
+five releases emit `vrrp_raw` from the first captured byte, and
+`vrrp` from the fourth. The span starts at offset 34 over IPv4 or 54
+over IPv6 and covers every captured advertisement byte. With one
+IPv4 address and authentication type zero, a 20-byte version 2
+advertisement loses `_ws.short_raw` at byte 12. The remaining eight
+bytes still contribute to the raw length. Version 3 has no such tail.
+
 ### Raw IGMP spans (#77)
 
 For IPv4 with eight reported membership bytes, `-T jsonraw -j frame`
@@ -3423,3 +3433,47 @@ scapy (`tools/corpus/gen_tls_dissect.py`); command `-r f -o tcp.desegment_tcp_st
 - Without reassembly, a segment that begins in the middle of a record is shown as "Ignored Unknown Record" and later
   segments of the conversation can be misread; this is not modelled (see the issue for split records without reassembly).
 - The Elasticsearch mapping of `tls.handshake.session_id_length` is `short` although its glossary type is FT_UINT16.
+
+### TLS hello extensions, alerts, application data and key exchange messages (#618)
+
+Observed with tshark 4.2.2 (and 4.4.19, 4.6.10 where said) on `corpus/synthetic/tls*.pcap` and `tlsf_*.pcap`
+(`tools/corpus/gen_tls_dissect.py`, `gen_tls_fields.py`: real `openssl s_server` / `s_client` runs: ECDHE, DHE and RSA
+key exchange, resumption with a ticket in TLS 1.2 and 1.3, a HelloRetryRequest, a client certificate, two alerts);
+`-T fields` output.
+
+- `tls.handshake.random` is the 32 bytes as plain hex. `random_time` (the first four bytes as a UTC time,
+  `Jul 21, 2054 12:52:00.000000000 UTC`; 4.6.10 prints `2054-07-21T12:52:00.000000000+0000`) and `random_bytes` (the
+  other 28) are only given for a ClientHello and a ServerHello below TLS 1.3. A ServerHello with the
+  supported_versions extension 0x0304 (a HelloRetryRequest included) and the ClientHello that follows a
+  HelloRetryRequest show `random` alone.
+- Extensions with fields of their own: supported_groups (length, then each group as `0x%04x`), ec_point_formats (length,
+  formats in decimal), signature_algorithms (length, each scheme as `0x%04x` in `sig_hash_alg`, with its two bytes in
+  decimal in `sig_hash_hash` and `sig_hash_sig`), session_ticket (`<MISSING>` when empty on 4.2 and later), psk_key_exchange_modes,
+  renegotiation_info (`extensions_reneg_info_len`), key_share (client: `client_length`, then per entry the group in
+  decimal, `key_exchange_length`, `key_exchange`; server: the same for the one entry; a HelloRetryRequest has only
+  `extensions_key_share_selected_group`) and pre_shared_key (identities length, identity length, identity, obfuscated
+  ticket age, binders length and `binders`; a ServerHello has `psk.identity.selected`). Other extensions show the type and length.
+- A ChangeCipherSpec record has `tls.change_cipher_spec` (shown as `1`). In TLS 1.3 it changes nothing: the
+  ClientHello that follows a HelloRetryRequest and a compatibility ChangeCipherSpec is still read, so a
+  ChangeCipherSpec only marks the direction as encrypted below TLS 1.3.
+- An alert record has `tls.alert_message` (`1`); `level` and `desc` (decimal) only when the record is two bytes and not
+  encrypted (20 bytes of 0x17 or an alert after a ChangeCipherSpec shows no level).
+- A type 23 record has `tls.app_data` (hex) and `tls.app_data_proto` when a protocol is known: from the ALPN extension
+  that a TLS 1.2 ServerHello answers (`h2`: `HyperText Transfer Protocol 2`, `http/1.1`: `Hypertext Transfer Protocol`),
+  else from the port TLS runs on when it is one of the ports TLS owns (443: `Hypertext Transfer Protocol`, 465: `Simple Mail
+  Transfer Protocol`, 993: `Internet Message Access Protocol`, ...; see `tls::port_app`). A ClientHello's ALPN list is not
+  used and TLS 1.3 hides the server's choice; on ports found by the heuristic there is no label.
+- ServerKeyExchange: the format follows the cipher suite of the ServerHello. ECDHE: `server_curve_type` (`0x03`),
+  `server_named_curve`, `server_point_len`, `server_point`; DHE: `p_len`, `p`, `g_len`, `g`, `ys_len`, `ys`; both then (TLS 1.2
+  only) `sig_hash_alg` with its halves, `sig_len`, `sig`. ClientKeyExchange: `client_point_len` and `client_point`
+  (ECDHE), `yc_len` and `yc` (DHE) or `epms_len` and `epms` (RSA). CertificateRequest: `cert_types_count`, `cert_type`
+  per type, (TLS 1.2) the signature scheme list, `dnames_len`, and per name `dname_len` and `dname`. CertificateVerify:
+  `sig_hash_alg` (TLS 1.2), `client_cert_vrfy.sig_len` and `.sig`. NewSessionTicket (TLS 1.2): `session_ticket_lifetime_hint`,
+  `session_ticket_length`, `session_ticket`.
+- `tls.resumed` appears in the frame of the ServerHello of a TLS 1.2 session that repeats the ClientHello's session id.
+
+## TLS Certificate message (#567)
+
+Input: `corpus/synthetic/tlsf_12_clientcert.pcap` (real openssl handshake, TLS 1.2, a certificate in each direction).
+Command: `tshark -r tlsf_12_clientcert.pcap -Y tls.handshake.type==11 -T fields -e tls.handshake.certificates_length -e tls.handshake.certificates -e tls.handshake.certificate_length -e tls.handshake.certificate -E occurrence=a`
+Output: `394`, `1`, `391` and the 391 DER bytes as hex, in that order. The list length is the sum of the 3-byte length fields and the certificates (394 = 3 + 391). With several certificates the pair `certificate_length`, `certificate` repeats once per certificate. `tls.handshake.certificates` is a field without a value (prints `1`). The X.509 subtree under each certificate (`x509af.*`, `x509sat.*`, `x509ce.*`, `pkcs1.*`) and the extra protocol names in `frame.protocols` are not implemented yet.
