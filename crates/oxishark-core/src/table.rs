@@ -544,6 +544,10 @@ pub const COLUMNS: &[&str] = &[
     "tls.handshake.session_ticket_length",
     "tls.handshake.session_ticket",
     "tls.resumed",
+    "tls.handshake.certificates_length",
+    "tls.handshake.certificates",
+    "tls.handshake.certificate",
+    "tls.handshake.certificate_length",
 ];
 
 /// Fields `-e` can print and filters can test but the default table has no column for: link-layer

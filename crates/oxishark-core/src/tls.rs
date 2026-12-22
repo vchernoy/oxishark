@@ -236,6 +236,7 @@ fn handshake(b: &[u8], st: &mut State, out: &mut Sink<'_>) {
             1 => hello(body, false, st, out),
             2 => hello(body, true, st, out),
             4 => new_session_ticket(body, out),
+            11 if !st.v13 => certificates(body, out),
             12 => server_key_exchange(body, st, out),
             13 => certificate_request(body, st, out),
             15 => certificate_verify(body, st, out),
@@ -474,6 +475,26 @@ fn new_session_ticket(b: &[u8], out: &mut Sink<'_>) {
         ),
         out,
     );
+}
+
+/// The Certificate message of TLS 1.2 and older: the length of the list, the list, then the
+/// length and the DER bytes of every certificate.
+fn certificates(b: &[u8], out: &mut Sink<'_>) {
+    let Some(total) = be24(b, 0) else { return };
+    out.put("tls.handshake.certificates_length", || total.to_string());
+    out.put("tls.handshake.certificates", || "1".to_string());
+    let Some(list) = b.get(3..3 + total) else {
+        return;
+    };
+    let mut at = 0;
+    while let Some(len) = be24(list, at) {
+        out.put("tls.handshake.certificate_length", || len.to_string());
+        let Some(der) = list.get(at + 3..at + 3 + len) else {
+            return;
+        };
+        out.put("tls.handshake.certificate", || hex(der));
+        at += 3 + len;
+    }
 }
 
 fn certificate_request(b: &[u8], st: &State, out: &mut Sink<'_>) {
@@ -1046,5 +1067,18 @@ mod tests {
     fn civil_time() {
         assert_eq!(utc(0, false), "Jan  1, 1970 00:00:00.000000000 UTC");
         assert_eq!(utc(951_782_400, true), "2000-02-29T00:00:00.000000000+0000");
+    }
+
+    #[test]
+    fn certificate_list_has_a_length_and_bytes_per_certificate() {
+        // Two certificates of 2 and 1 bytes: list length (3 + 2) + (3 + 1) = 9.
+        let msg = [11, 0, 0, 12, 0, 0, 9, 0, 0, 2, 0xaa, 0xbb, 0, 0, 1, 0xcc];
+        let mut rec = vec![22, 3, 3, 0, 16];
+        rec.extend_from_slice(&msg);
+        let v = run(&rec, true, &mut State::default(), 0);
+        assert_eq!(get(&v, "tls.handshake.certificates_length"), ["9"]);
+        assert_eq!(get(&v, "tls.handshake.certificates"), ["1"]);
+        assert_eq!(get(&v, "tls.handshake.certificate_length"), ["2", "1"]);
+        assert_eq!(get(&v, "tls.handshake.certificate"), ["aabb", "cc"]);
     }
 }

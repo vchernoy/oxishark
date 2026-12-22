@@ -3355,3 +3355,9 @@ key exchange, resumption with a ticket in TLS 1.2 and 1.3, a HelloRetryRequest, 
   `sig_hash_alg` (TLS 1.2), `client_cert_vrfy.sig_len` and `.sig`. NewSessionTicket (TLS 1.2): `session_ticket_lifetime_hint`,
   `session_ticket_length`, `session_ticket`.
 - `tls.resumed` appears in the frame of the ServerHello of a TLS 1.2 session that repeats the ClientHello's session id.
+
+## TLS Certificate message (#567)
+
+Input: `corpus/synthetic/tlsf_12_clientcert.pcap` (real openssl handshake, TLS 1.2, a certificate in each direction).
+Command: `tshark -r tlsf_12_clientcert.pcap -Y tls.handshake.type==11 -T fields -e tls.handshake.certificates_length -e tls.handshake.certificates -e tls.handshake.certificate_length -e tls.handshake.certificate -E occurrence=a`
+Output: `394`, `1`, `391` and the 391 DER bytes as hex, in that order. The list length is the sum of the 3-byte length fields and the certificates (394 = 3 + 391). With several certificates the pair `certificate_length`, `certificate` repeats once per certificate. `tls.handshake.certificates` is a field without a value (prints `1`). The X.509 subtree under each certificate (`x509af.*`, `x509sat.*`, `x509ce.*`, `pkcs1.*`) and the extra protocol names in `frame.protocols` are not implemented yet.

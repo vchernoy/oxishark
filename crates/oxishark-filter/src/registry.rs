@@ -1532,6 +1532,21 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Present("tls.resumed"),
     },
     FieldDef {
+        name: "tls.handshake.certificates_length",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tls.handshake.certificates_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.certificates",
+        ty: FieldType::Bool,
+        source: Source::Present("tls.handshake.certificates"),
+    },
+    FieldDef {
+        name: "tls.handshake.certificate_length",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tls.handshake.certificate_length"),
+    },
+    FieldDef {
         name: "dccp.type",
         ty: FieldType::Uint(8),
         source: Source::Direct("dccp.type"),

@@ -648,6 +648,10 @@
 *|F|Pubkey|tls.handshake.server_point|FT_BYTES|tls||0x0|EC Diffie-Hellman server pubkey
 *|F|Pubkey|tls.handshake.client_point|FT_BYTES|tls||0x0|EC Diffie-Hellman client pubkey
 *|F|Signature|tls.handshake.sig|FT_BYTES|tls||0x0|Diffie-Hellman server signature
+*|F|Certificates Length|tls.handshake.certificates_length|FT_UINT24|tls|BASE_DEC|0x0|Length of certificates field
+*|F|Certificates|tls.handshake.certificates|FT_NONE|tls||0x0|List of certificates
+*|F|Certificate|tls.handshake.certificate|FT_BYTES|tls||0x0|
+*|F|Certificate Length|tls.handshake.certificate_length|FT_UINT24|tls|BASE_DEC|0x0|Length of certificate
 *|F|Certificate types count|tls.handshake.cert_types_count|FT_UINT8|tls|BASE_DEC|0x0|Count of certificate types
 4.2,4.4,4.6|F|Certificate type|tls.handshake.cert_type|FT_UINT8|tls|BASE_DEC|0x0|
 *|F|Distinguished Names Length|tls.handshake.dnames_len|FT_UINT16|tls|BASE_DEC|0x0|Length of list of CAs that server trusts
@@ -657,8 +661,8 @@
 *|F|GMT Unix Time|tls.handshake.random_time|FT_ABSOLUTE_TIME|tls||0x0|Unix time field of random structure
 *|F|Random Bytes|tls.handshake.random_bytes|FT_BYTES|tls||0x0|Random values used for deriving keys
 *|F|Session ID|tls.handshake.session_id|FT_BYTES|tls||0x0|Identifies the SSL session, allowing later resumption
-4.4,4.6|F|Version|tls.handshake.version|FT_UINT16|tls|BASE_HEX|0x0|Maximum version supported by client [legacy_version if supported_versions ext is present]
 4.0,4.2|F|Version|tls.handshake.version|FT_UINT16|tls|BASE_HEX|0x0|Maximum version supported by client
+4.4,4.6|F|Version|tls.handshake.version|FT_UINT16|tls|BASE_HEX|0x0|Maximum version supported by client [legacy_version if supported_versions ext is present]
 *|F|Cipher Suites Length|tls.handshake.cipher_suites_length|FT_UINT16|tls|BASE_DEC|0x0|Length of cipher suites field
 *|F|Cipher Suite|tls.handshake.ciphersuite|FT_UINT16|tls|BASE_HEX|0x0|
 *|F|Compression Methods Length|tls.handshake.comp_methods_length|FT_UINT8|tls|BASE_DEC|0x0|Length of compression methods field
