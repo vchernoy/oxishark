@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [read_capture, dissect_frame, cli_table, filter_parse, ethernet, vlan, arp, ipv4, ipv6, icmp, icmpv6, mpls]
+        target: [read_capture, dissect_frame, cli_table, filter_parse, ethernet, vlan, arp, ipv4, ipv6, icmp, icmpv6, mpls, pcap_struct, pcapng_struct, compressed, chunk_parser, filter_struct, wasm_session, writer_roundtrip]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
@@ -37,6 +37,7 @@ jobs:
           mkdir -p fuzz/corpus/${{ matrix.target }}
           case "${{ matrix.target }}" in
             ethernet|vlan|arp|ipv4|ipv6|icmp|icmpv6|mpls) python3 fuzz/make_seeds.py corpus fuzz/corpus ;;
+            pcap_struct|pcapng_struct|compressed|chunk_parser|filter_struct|wasm_session|writer_roundtrip) python3 fuzz/make_seeds.py --captures corpus fuzz/corpus ;;
             *) find corpus -type f \( -name '*.pcap' -o -name '*.pcapng' \) -exec cp {} fuzz/corpus/${{ matrix.target }}/ \; ;;
           esac
       - name: Restore evolved corpus

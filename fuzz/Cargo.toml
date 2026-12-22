@@ -9,7 +9,8 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-oxishark-core = { path = "../crates/oxishark-core" }
+oxishark-core = { path = "../crates/oxishark-core", features = ["compression"] }
+oxishark-wasm = { path = "../crates/oxishark-wasm" }
 oxishark-filter = { path = "../crates/oxishark-filter" }
 
 # Not part of the main workspace: needs nightly and is excluded from `make ci`.
@@ -95,6 +96,55 @@ bench = false
 [[bin]]
 name = "mpls"
 path = "fuzz_targets/mpls.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pcap_struct"
+path = "fuzz_targets/pcap_struct.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pcapng_struct"
+path = "fuzz_targets/pcapng_struct.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "compressed"
+path = "fuzz_targets/compressed.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "chunk_parser"
+path = "fuzz_targets/chunk_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "filter_struct"
+path = "fuzz_targets/filter_struct.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wasm_session"
+path = "fuzz_targets/wasm_session.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "writer_roundtrip"
+path = "fuzz_targets/writer_roundtrip.rs"
 test = false
 doc = false
 bench = false
