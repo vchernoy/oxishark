@@ -174,6 +174,41 @@ def cases():
     yield "trailing spaces", c
 
 
+def fragments(src, dst, ports, seq, ack, data, split, ident, only=None):
+    """A TCP segment carried in two IPv4 fragments (only one of them with `only`)."""
+    tcp = struct.pack(">HHIIBBHHH", *ports, seq, ack, 0x50, 0x18, 8192, 0, 0) + data
+    out = []
+    for i, (offset, body, more) in enumerate(
+        [(0, tcp[:split], True), (split // 8, tcp[split:], False)]
+    ):
+        if only not in (None, i):
+            continue
+        word = (0x2000 if more else 0) | offset
+        ip = bytes.fromhex("08004500") + struct.pack(">HHHBB2x", 20 + len(body), ident, word, 64, 6)
+        frame = bytes(12) + ip + bytes([10, 0, 0, src, 10, 0, 0, dst]) + body
+        out.append(struct.pack("<IIII", 1, 500000 + i, len(frame), len(frame)) + frame)
+    return out
+
+
+def fragment_cases():
+    """(name, capture, tshark preferences): fragmented TCP, which tshark reassembles by default."""
+    c = Conv().handshake().send(True, b"AAAA")
+    c.frames += fragments(1, 2, (40000, 80), 1005, 5001, b"B" * 40, 24, 77)
+    complete = c.send(True, b"CCCC", at=44).pcap()
+    c = Conv().handshake().send(True, b"AAAA")
+    c.frames += fragments(1, 2, (40000, 80), 1005, 5001, b"B" * 40, 24, 77, only=0)
+    first = c.send(True, b"CCCC", at=44).pcap()
+    lone = fragments(5, 6, (1234, 4321), 100, 0, b"X" * 40, 24, 9, only=0)
+    second = Conv(c=7, s=8).handshake().send(True, b"second")
+    new_stream = HEADER + b"".join(lone + second.frames)
+    off = ("-o", "ip.defragment:FALSE")
+    # A complete datagram with ip.defragment on is not reassembled yet (#715).
+    yield "fragments, complete, defragment off", complete, off
+    for prefs in ((), off):
+        yield f"fragments, first piece only {prefs}", first, prefs
+        yield f"fragments, lone first piece {prefs}", new_stream, prefs
+
+
 def two_streams():
     a = Conv().handshake().send(True, b"one")
     b = Conv(c=3, s=4, cp=40001).handshake().send(True, b"two").send(False, b"back")
@@ -183,8 +218,8 @@ def two_streams():
     return HEADER + b"".join(frames)
 
 
-def compare(data, spec, env):
-    args = ["-n", "-q", "-r", "-", "-z", f"follow,tcp,{spec}"]
+def compare(data, spec, env, prefs=()):
+    args = ["-n", "-q", "-r", "-", *prefs, "-z", f"follow,tcp,{spec}"]
     ref = subprocess.run(["tshark", *args], input=data, capture_output=True, check=False)
     got = subprocess.run([CLI, *args], input=data, capture_output=True, check=False, env=env)
     return (ref.returncode, ref.stdout) == (got.returncode, got.stdout), ref, got
@@ -209,6 +244,8 @@ def main():
     for name, conv in cases():
         data = conv.pcap()
         jobs += [(name, data, f"{mode},0") for mode in MODES]
+    for name, data, prefs in fragment_cases():
+        jobs += [(name, data, f"{mode},0", prefs) for mode in ("ascii", "yaml")]
     data = two_streams()
     for spec in (
         "ascii,1",
@@ -240,14 +277,15 @@ def main():
             jobs.append((label, data, f"ascii,{found[-1] + 1}"))
     failures = []
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 4) as pool:
-        results = pool.map(lambda job: (job, compare(job[1], job[2], env)), jobs)
-        for (label, _, spec), (same, ref, got) in results:
+        results = pool.map(lambda job: (job, compare(job[1], job[2], env, *job[3:])), jobs)
+        for (label, _, spec, *prefs), (same, ref, got) in results:
             if not same:
-                failures.append(
-                    f"{label}: {spec}\n  tshark {ref.stdout[:300]!r}\n  ours   {got.stdout[:300]!r}"
-                )
+                shown = " ".join(p for group in prefs for p in group)
+                failures.append((f"{label}: {spec} {shown}", ref.stdout, got.stdout))
     if failures:
-        print("\n".join(failures[:20]))
+        for label, ref, got in failures[:5]:
+            print(f"{label}\n  tshark {ref[:300]!r}\n  ours   {got[:300]!r}")
+        print("\n".join(label for label, _, _ in failures))
         raise SystemExit(f"TCP follow: {len(failures)} of {len(jobs)} outputs differ")
     print(f"TCP follow: {len(jobs)} exact outputs")
 

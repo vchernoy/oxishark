@@ -904,7 +904,10 @@ Each filter applies only to its own table.
   not printed. Node 0 is the sender of the stream's first packet. Endpoint
   pairs (`-q -z follow,tcp,hex,10.0.0.1:40000,10.0.0.2:80`) and chunk ranges
   work as for UDP below. Out-of-order bytes are bounded by
-  `OXISHARK_MAX_REASM_BYTES` (64 MiB by default).
+  `OXISHARK_MAX_REASM_BYTES` (64 MiB by default). TCP carried in IPv4
+  fragments is not reassembled yet: by default the first piece is left out
+  (as tshark does until the datagram completes), with
+  `-o ip.defragment:FALSE` it counts as a segment of unknown length.
 - `-q -z follow,udp,raw,0`, `-q -z follow,udp,ascii,0`,
   `-q -z follow,udp,hex,0` or `-q -z follow,udp,yaml,0` prints a single
   UDP stream on its own. By default IPv4 fragments produce one chunk

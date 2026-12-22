@@ -2755,6 +2755,16 @@ acknowledging `@n`.
   waiting at the end of the capture is never printed.
 - Sequence numbers that wrap (client ISN `0xFFFFFFFA`) and IPv6 behave the
   same; the IPv6 filter uses `ipv6.src`/`ipv6.dst`.
+- **IPv4 fragments** (`fragment_cases()`). With `ip.defragment` on (the
+  default) a frame with the first piece of a fragmented datagram carries no
+  TCP: a lone first piece of a new connection takes no stream number (the next
+  connection is stream 0), and when the second piece arrives the completing
+  frame prints the whole 40-byte segment. With `-o ip.defragment:FALSE` the
+  first piece is a TCP segment of unknown length: it takes a stream number but
+  prints nothing and does not set Node 0 (a stream made of it alone prints
+  `:0`), so the data after it waits for a hole. oxishark does not reassemble
+  fragmented TCP yet: with the default it leaves such frames out, which is
+  right until a datagram completes (#715).
 
 Every TCP stream (up to twelve per file) of `corpus/` and `web/examples/`
 matches byte for byte in all four modes, among them

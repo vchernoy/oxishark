@@ -1,7 +1,8 @@
 //! `-z follow`: the payload of one TCP or UDP stream as one text, the way tshark prints it.
 //!
 //! [`TcpFollow`] puts the segments of one TCP stream back in sequence order and hands out the
-//! chunks tshark prints; [`Writer`] prints chunks in the `ascii`, `hex`, `raw` or `yaml` form.
+//! chunks tshark prints, [`UdpFollow`] picks the datagrams of one UDP stream; both report
+//! [`Event`]s. [`Writer`] prints chunks in the `ascii`, `hex`, `raw` or `yaml` form.
 //! The command line and the browser both use these two, so the web view shows the same text as
 //! `oxishark -q -z follow,...`.
 //!
@@ -24,6 +25,7 @@ use crate::capture::Frame;
 use crate::dissect::Fields;
 use crate::flow::Annotation;
 use crate::stats::Endpoint;
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::io::{self, Write};
 
@@ -79,6 +81,93 @@ pub struct Chunk<'a> {
     pub ts: (u64, u32),
     /// The bytes.
     pub data: &'a [u8],
+}
+
+/// What a follower reports, in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event<'a> {
+    /// The stream showed up: node 0 and node 1. Comes once, before any chunk.
+    Nodes(Endpoint, Endpoint),
+    /// The next chunk.
+    Chunk(Chunk<'a>),
+}
+
+/// The transport followed.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum Proto {
+    /// `follow,tcp`.
+    Tcp,
+    /// `follow,udp`.
+    Udp,
+}
+
+impl Proto {
+    /// `tcp` or `udp`.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Tcp => "tcp",
+            Self::Udp => "udp",
+        }
+    }
+}
+
+/// Which stream: its number (`tcp.stream`, or UDP streams numbered in order of appearance) or
+/// its two endpoints, in either order.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// The stream number.
+    Number(u32),
+    /// Two endpoints.
+    Pair(Endpoint, Endpoint),
+}
+
+fn endpoint(text: &str) -> Result<Endpoint, &'static str> {
+    use crate::flow::Addr;
+    use std::net::{IpAddr, SocketAddr};
+    let socket = text
+        .parse::<SocketAddr>()
+        .map_err(|_| "follow - Invalid address or port.")?;
+    if socket.port() == 0 {
+        return Err("follow - Invalid port.");
+    }
+    let ip = match socket.ip() {
+        IpAddr::V4(ip) => Addr::new(&ip.octets()),
+        IpAddr::V6(ip) if !text.contains('%') => Addr::new(&ip.octets()),
+        IpAddr::V6(_) => None,
+    };
+    Ok((ip.ok_or("follow - Invalid address.")?, socket.port()))
+}
+
+impl Target {
+    /// Two endpoints written `host:port` (`[host]:port` for IPv6), with tshark's messages for bad
+    /// ones.
+    ///
+    /// # Errors
+    /// The message tshark prints.
+    pub fn pair(first: &str, last: &str) -> Result<Self, &'static str> {
+        let a = endpoint(first)?;
+        let b = endpoint(last)?;
+        if a.0.is_v4() != b.0.is_v4() {
+            return Err("follow - Mismatched IP address types.");
+        }
+        Ok(Self::Pair(a, b))
+    }
+
+    /// The `Filter:` line of the header.
+    #[must_use]
+    pub fn filter(self, proto: Proto) -> String {
+        match self {
+            Self::Number(n) => format!("{}.stream eq {n}", proto.name()),
+            Self::Pair(a, b) => pair_filter(proto.name(), a, b),
+        }
+    }
+
+    /// The pair target covers a packet from `src` to `dst`.
+    #[must_use]
+    pub fn matches(self, src: Endpoint, dst: Endpoint) -> bool {
+        self == Self::Pair(src, dst) || self == Self::Pair(dst, src)
+    }
 }
 
 /// `host:port`, IPv6 in brackets, as the header names a node.
@@ -330,7 +419,10 @@ impl<'a> Segment<'a> {
     #[must_use]
     pub fn of(frame: &Frame<'a>, fields: &Fields, annotation: &Annotation) -> Option<Self> {
         let seg = fields.segment()?;
-        if !seg.follow || seg.in_error || seg.bogus_header || seg.late_throw {
+        // A segment of unknown length (the first piece of a fragmented datagram) does not reach
+        // the follow tap either.
+        if !seg.follow || seg.in_error || seg.bogus_header || seg.late_throw || seg.seglen.is_none()
+        {
             return None;
         }
         let end = seg.data_at.checked_add(seg.data_len)?;
@@ -349,6 +441,16 @@ impl<'a> Segment<'a> {
             data,
         })
     }
+}
+
+/// The frame's TCP segment is the first piece of a fragmented IPv4 datagram. With
+/// `ip.defragment` on (tshark's default) such a frame carries no TCP at all until the datagram is
+/// complete, so it takes no stream number: the caller leaves it out of the conversation table.
+#[must_use]
+pub fn in_ipv4_fragment(fields: &Fields) -> bool {
+    fields
+        .segment()
+        .is_some_and(|s| s.first_fragment && !s.in_error)
 }
 
 /// Sequence numbers wrap: `a` is before `b` when `b - a` is below 2^31.
@@ -448,9 +550,20 @@ impl TcpFollow {
         self.held
     }
 
-    /// Takes the next segment of the stream, in file order, and hands out the chunks it completes.
-    pub fn push(&mut self, seg: &Segment<'_>, frame: &Frame<'_>, mut emit: impl FnMut(&Chunk<'_>)) {
-        let (node0, _) = *self.nodes.get_or_insert((seg.src, seg.dst));
+    /// Takes the next segment of the stream, in file order, and reports the chunks it completes
+    /// (after [`Event::Nodes`] for the stream's first packet).
+    pub fn push(
+        &mut self,
+        seg: &Segment<'_>,
+        frame: &Frame<'_>,
+        mut report: impl FnMut(Event<'_>),
+    ) {
+        if self.nodes.is_none() {
+            self.nodes = Some((seg.src, seg.dst));
+            report(Event::Nodes(seg.src, seg.dst));
+        }
+        let mut emit = |chunk: &Chunk<'_>| report(Event::Chunk(*chunk));
+        let (node0, _) = self.nodes.unwrap_or((seg.src, seg.dst));
         let peer = u8::from(seg.src != node0);
         let (mine, other) = if peer == 0 {
             let [a, b] = &mut self.dirs;
@@ -496,6 +609,97 @@ impl TcpFollow {
         }
         mine.expected = Some(end);
         mine.drain(peer, &mut self.held, &mut emit);
+    }
+}
+
+/// Picks the datagrams of one UDP stream. Streams are numbered in order of their first datagram
+/// (an empty one included); node 0 sends the first non-empty datagram of the stream.
+pub struct UdpFollow {
+    pick: Pick,
+    fragments: crate::stats::UdpPayloads,
+}
+
+/// Which datagrams belong to the followed UDP stream.
+struct Pick {
+    target: Target,
+    limit: usize,
+    seen: HashSet<(Endpoint, Endpoint)>,
+    chosen: Option<(Endpoint, Endpoint)>,
+    first: Option<Endpoint>,
+}
+
+impl Pick {
+    fn select(&mut self, (a, b): (Endpoint, Endpoint)) -> Result<bool, &'static str> {
+        let Target::Number(target) = self.target else {
+            return Ok(self.target.matches(a, b));
+        };
+        let key = (a.min(b), a.max(b));
+        if let Some(chosen) = self.chosen {
+            return Ok(chosen == key);
+        }
+        if !self.seen.insert(key) {
+            return Ok(false);
+        }
+        if self.seen.len() - 1 == target as usize {
+            self.chosen = Some(key);
+            self.seen = HashSet::new();
+            return Ok(true);
+        }
+        if self.seen.len() > self.limit {
+            return Err("too many UDP streams to follow");
+        }
+        Ok(false)
+    }
+}
+
+impl UdpFollow {
+    /// Follows `target`, remembering at most `limit` earlier endpoint pairs while it looks for a
+    /// numbered stream; `fragments` reassembles fragmented datagrams (as `ip.defragment` and
+    /// `ipv6.defragment` say).
+    #[must_use]
+    pub fn new(target: Target, limit: usize, fragments: crate::stats::UdpPayloads) -> Self {
+        Self {
+            pick: Pick {
+                target,
+                limit,
+                seen: HashSet::new(),
+                chosen: None,
+                first: None,
+            },
+            fragments,
+        }
+    }
+
+    /// Takes the next frame, dissected into `fields` with the statistics taps on, and reports the
+    /// stream's datagrams in it.
+    ///
+    /// # Errors
+    /// Conflicting fragments, too many pending fragmented datagrams or too many streams.
+    pub fn push(
+        &mut self,
+        frame: &Frame<'_>,
+        fields: &mut Fields,
+        mut report: impl FnMut(Event<'_>),
+    ) -> Result<(), &'static str> {
+        let Self { pick, fragments } = self;
+        let completed = fragments.observe(frame, fields)?;
+        for (src, dst, bytes) in crate::stats::udp_datagrams(frame, fields).chain(completed) {
+            // Empty packets count for numbering but do not set the direction.
+            if !pick.select((src, dst))? || bytes.is_empty() {
+                continue;
+            }
+            if pick.first.is_none() {
+                pick.first = Some(src);
+                report(Event::Nodes(src, dst));
+            }
+            report(Event::Chunk(Chunk {
+                peer: u8::from(pick.first != Some(src)),
+                frame: frame.number,
+                ts: (frame.ts_sec, frame.ts_nsec),
+                data: bytes,
+            }));
+        }
+        Ok(())
     }
 }
 
