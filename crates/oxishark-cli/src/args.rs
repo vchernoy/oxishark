@@ -71,6 +71,8 @@ pub(crate) struct Options {
     pub(crate) log_file: Option<String>,
     pub(crate) log_info: bool,
     pub(crate) services: bool,
+    /// MAC address names (`-N m`, on by default as in tshark).
+    pub(crate) mac_names: bool,
     pub(crate) log_capture: bool,
     pub(crate) hosts: crate::hosts::Hosts,
     pub(crate) capture_names: bool,
@@ -146,6 +148,7 @@ impl Default for Options {
             log_file: None,
             log_info: false,
             services: false,
+            mac_names: true,
             log_capture: true,
             hosts: crate::hosts::Hosts::default(),
             capture_names: false,
@@ -1145,6 +1148,31 @@ impl<'a> Switches<'a> {
     }
 }
 
+/// Applies `-N`: the last occurrence replaces earlier ones and `-n`. `N` (external resolvers),
+/// `g` (geolocation) and `v` (VLAN names) are accepted and change nothing: no resolver,
+/// database or names file is ever read. Returns whether `n` asks for addresses without `d`.
+fn name_flags(opts: &mut Options, arg: &str) -> Result<bool, CliError> {
+    if let Some(c) = arg.chars().find(|c| !"dgmnNtv".contains(*c)) {
+        return Err(bad(format!(
+            "-N specifies unknown resolving option '{c}'; valid options are:
+\t'd' to enable address resolution from captured DNS packets
+\t'g' to enable address geolocation information from MaxMind databases
+\t'm' to enable MAC address resolution
+\t'n' to enable network address resolution
+\t'N' to enable using external resolvers (e.g., DNS)
+\t    for network address resolution
+\t't' to enable transport-layer port number resolution
+\t'v' to enable VLAN IDs to names resolution"
+        )));
+    }
+    let network = arg.contains('n');
+    opts.mac_names = arg.contains('m');
+    opts.services = arg.contains('t');
+    opts.capture_dns = arg.contains('d');
+    opts.hosts.numeric_only = opts.capture_dns && !network;
+    Ok(network && !opts.capture_dns)
+}
+
 /// Parses everything after the program name.
 ///
 /// # Errors
@@ -1195,12 +1223,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                 match c {
                     'O' => verbose = true,
                     'H' => hosts.push(arg),
-                    'N' if matches!(arg, "n" | "d" | "nd" | "dn" | "t") => {
-                        opts.services = arg == "t";
-                        opts.capture_dns = arg.contains('d');
-                        opts.hosts.numeric_only = arg == "d";
-                        resolve = arg == "n";
-                    }
+                    'N' => resolve = name_flags(&mut opts, arg)?,
                     'j' | 'J' => layers.push((c, arg)),
                     _ => apply(&mut opts, c, arg, compat)?,
                 }
@@ -1213,6 +1236,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                 'n' => {
                     resolve = false;
                     opts.services = false;
+                    opts.mac_names = false;
                     opts.capture_dns = false;
                     opts.hosts.numeric_only = true;
                 }
@@ -1252,14 +1276,16 @@ fn load_hosts(
     resolve: bool,
     compat: Compat,
 ) -> Result<(), CliError> {
+    // Port names appear in protocol labels and conversation tables. Text summaries keep
+    // numeric ports in Info, so -N t changes nothing there.
     if opts.services
-        && (!hosts.is_empty()
-            || (opts.fields.is_empty() && opts.stats.is_empty())
-            || (!opts.fields.is_empty() && opts.format.as_deref() != Some("fields"))
-            || opts.stats.iter().any(|s| !matches!(s, StatArg::Table(_))))
+        && opts
+            .stats
+            .iter()
+            .any(|s| !matches!(s, StatArg::Table(_) | StatArg::HostList))
     {
         return Err(unsupported(
-            "-N t requires -T fields or conversation or endpoint tables without -H",
+            "-N t currently supports only conversation, endpoint and host statistics",
         ));
     }
     let report = opts.hosts.requested();

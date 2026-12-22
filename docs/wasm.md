@@ -436,6 +436,29 @@ with a short list. Choosing a different time format in Summary opens All fields.
   the time column equals the time line of `oxishark -x --hexdump time -t <format>` for every offered format; colors are
   unchanged; the choice survives a reload; the details action; the limit of 32; reset; no request other than local GETs.
 
+## Resolve names (#705)
+
+Open **View → Resolve names** to choose which names the table shows, as `oxishark -N` does
+(see [name resolution](name-resolution.md)):
+
+- **MAC vendors** (on by default, like the CLI and tshark): Source and Destination of frames
+  without IP addresses, and the `eth.src_resolved`, `eth.dst_resolved` and `eth.addr_resolved`
+  columns, show `Broadcast`, `IPv4mcast_fb` or a vendor label such as `VMware_ab:cd:ef`.
+- **Port names**: Info shows `http (80)` instead of `80` (IANA registry), as in the CLI's `-N t`
+  protocol labels. Port columns keep the numbers, as `-e tcp.srcport` does.
+- **DNS names**: IP addresses that a DNS answer in the capture names (A and AAAA records from UDP
+  port 53) show that name in Source, Destination and the `ip.*_host` columns. The page reads every
+  answer first, in one pass like a statistics pass, so a name also labels packets before its
+  answer; the CLI's `-N nd` labels only the packets after it.
+
+The names come from tables built into the Wasm module and from the capture itself; nothing is
+looked up on the network. Filters, coloring, the details panel, the statistics tabs and the CSV
+and JSON exports keep the numeric values. The vendor and port tables add about 560 kB to the Wasm
+module (320 kB gzipped; 1.72 MB to 2.28 MB when it was added). The choice is kept in local storage
+(`oxishark.names`). Checks: `tools/wasm/names.mjs` (Chromium and WebKit, desktop and a 390 px
+phone screen) compares Source, Destination and Info with `oxishark -T fields -e eth.*_resolved`,
+`-N t` and `-N nd`, toggles each option, reloads and checks the touch targets.
+
 ## Large files and browser storage (OPFS)
 
 The worker detects compressed pcap and pcapng by content, regardless of

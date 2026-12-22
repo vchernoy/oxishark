@@ -129,7 +129,7 @@ pub(crate) fn packet(
         return Ok(());
     }
     let mut any = false;
-    for (name, values) in selected(fr, fields, selectors, &opts.hosts).flatten() {
+    for (name, values) in selected(fr, fields, selectors, opts).flatten() {
         if values.is_empty() {
             continue;
         }

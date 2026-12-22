@@ -31,7 +31,7 @@ use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: oxishark -r <file|-> [-X read_format:<reader>] [--temp-dir <dir>] [--log-level <level>] [--log-domains <list>] [--log-file <new-file>] [--disable-protocol vxlan|ntp|ssdp|mdns|llmnr|dhcp] [--enable-protocol vxlan|ntp|ssdp|mdns|llmnr|dhcp] -T fields|json|ek|pdml -e <field>... [-E header=y|n] [-E separator=<c>]\n\
-       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|llmnr|dhcp|ntp|ssdp|vxlan|data]... [-n | -N n -H <hosts> | -N t] [-q|-Q] [-l] [--flush-lines N] [--flush-interval T] [--stats-interval T] [--stats-file <file>] [-2 [-R <read filter>] | -M <packets>] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
+       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|llmnr|dhcp|ntp|ssdp|vxlan|data]... [-n | -N <mntdNgv> [-H <hosts>]] [-q|-Q] [-l] [--flush-lines N] [--flush-interval T] [--stats-interval T] [--stats-file <file>] [-2 [-R <read filter>] | -M <packets>] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        [--disable-heuristic dns_udp] [--enable-heuristic dns_udp]\n\
        oxishark -G help|fields|protocols|ftypes|defaultprefs|currentprefs\n\
        oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|modpcap|rh6_1pcap|snoop] [-g] [--compress gzip|lz4|none] -w <new-file|-> [ -P -T fields -e <field> ]\n\
@@ -807,13 +807,7 @@ fn stream(
     let filter_times = display_filter.is_some_and(time_fields::needed);
     let mut times = time_fields::Times::selected(&selectors, compat, filter_times);
     let split_lines = comments && reports::family(compat) != "4.0";
-    let services = o.services.then(|| {
-        if compat == oxishark_core::Compat::V40 {
-            reports::Services::new()
-        } else {
-            reports::service_names()
-        }
-    });
+    let services = o.services.then(|| reports::Services::for_profile(compat));
     let summary = o.text_summary();
     let mut arp = summary.then(text::ArpHistory::default);
     let mut history = json::History::default();
@@ -967,7 +961,8 @@ fn stream(
                             &mut dissected,
                             compat,
                             &protocols,
-                            services.as_ref(),
+                            services,
+                            o.mac_names,
                         );
                     }
                     if packet_columns && !dissection.metadata.packet {
@@ -989,6 +984,7 @@ fn stream(
                             &stamp,
                             format.unwrap_or_default(),
                             conflict,
+                            o.mac_names,
                         )
                         .is_none()
                         {
@@ -1075,8 +1071,8 @@ fn finish(
             return code;
         }
     }
-    let services =
-        (o.services && compat != oxishark_core::Compat::V40).then(reports::service_names);
+    let services = (o.services && compat != oxishark_core::Compat::V40)
+        .then(|| reports::Services::for_profile(compat));
     // Statistics are printed when the capture is done, last registered first (as tshark does).
     for (stat, _) in tables.iter_mut().rev() {
         let text = match stat {
@@ -1097,13 +1093,18 @@ fn finish(
                 compat,
                 |address| {
                     let numeric = address.text();
+                    if o.mac_names && address.is_mac() {
+                        return oxishark_core::names::resolve_mac_text(&numeric);
+                    }
                     o.hosts.lookup(&numeric).map_or(numeric, str::to_owned)
                 },
                 |proto, port| {
-                    services
-                        .as_ref()?
-                        .get(&(proto == oxishark_core::stats::Proto::Tcp, port))
-                        .copied()
+                    let transport = match proto {
+                        oxishark_core::stats::Proto::Tcp => oxishark_core::names::Transport::Tcp,
+                        oxishark_core::stats::Proto::Udp => oxishark_core::names::Transport::Udp,
+                        _ => return None,
+                    };
+                    services?.get(transport, port)
                 },
             ),
             Stat::Io(t, _) => t.render(compat),
