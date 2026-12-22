@@ -2762,6 +2762,15 @@ at the start of the stack. A payload starting with 0xff gives a
 `data_raw` span for the captured portion. See `mpls_cuts` in
 `tools/oracle/raw_json.py` for both EtherTypes, with and without VLAN.
 
+### Raw IGMP spans (#77)
+
+For IPv4 with eight reported membership bytes, `-T jsonraw -j frame`
+shows `igmp_raw` from the second captured byte for a query (0x11)
+and the first for 0x12, 0x16 and 0x17. A shorter capture shows only
+the short marker after IP. With one to seven bytes captured and the
+span present, it includes all captured IGMP bytes followed by a
+separate short marker. See `igmp_cuts` in `tools/oracle/raw_json.py`.
+
 ### Raw DCCP spans (#77)
 
 For a DCCP Data packet with no options or payload, `-T jsonraw -j frame`

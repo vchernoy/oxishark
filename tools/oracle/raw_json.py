@@ -193,6 +193,19 @@ def ipsec_cuts(env):
     return len(cases)
 
 
+def igmp_cuts(env):
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    for kind, delay in ((0x11, 0), (0x11, 100), (0x12, 0), (0x16, 0), (0x17, 0)):
+        for group in (0, 0xE9010203):
+            header = struct.pack(">BBHI", kind, delay, 0x1234, group)
+            for cut in range(9):
+                data.extend(ah.record(False, 2, header, cut))
+    cases = ([], ["-Y", "igmp"], ["-Y", "igmp.version == 2"], ["--no-duplicate-keys"])
+    for args in cases:
+        compare(env, data, "IGMP membership cuts", args)
+    return len(cases)
+
+
 def dccp_cuts(env):
     data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
     for v6 in (False, True):
@@ -354,6 +367,7 @@ def check():
     ]:
         compare(env, mixed, "mixed timestamps", ["-Y", expr] if expr else [])
     extra = packet_options(env) + link_cases(env) + echo_cases(env) + udp_cuts(env) + arp_cuts(env)
+    extra += igmp_cuts(env)
     extra += sctp_cuts(env) + dccp_cuts(env) + ipsec_cuts(env) + mpls_cuts(env) + lldp_cuts(env)
     # Link type 101 now works for bare IP. Mislabeled Ethernet must still fail.
     invalid_raw = subprocess.run(
