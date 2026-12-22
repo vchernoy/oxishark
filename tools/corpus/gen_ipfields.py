@@ -37,7 +37,7 @@ def synthetic(out):
     packets.append(eth / v6 / IPv6ExtHdrHopByHop(options=[Jumbo(jumboplen=70000)]) / body)
     packets.append(eth / v6 / IPv6ExtHdrDestOpt(options=[PadN(optdata=b"")]) / body)
     packets.append(
-        eth / v6 / IPv6ExtHdrRouting(addresses=["2001:db8::3"], type=2, segleft=1) / body
+        eth / v6 / IPv6ExtHdrRouting(addresses=["2001:db8::3"], type=2, segleft=0) / body
     )
     packets.append(eth / v6 / IPv6ExtHdrFragment(offset=0, m=1, id=0x1234, nh=17) / bytes(body))
     packets.append(eth / v6 / IPv6ExtHdrFragment(offset=5, m=0, id=0x1234, nh=17) / Raw(b"tail"))

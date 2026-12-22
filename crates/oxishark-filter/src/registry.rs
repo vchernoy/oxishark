@@ -255,10 +255,17 @@ fn udp_port_is(fields: &Fields, port: &str) -> bool {
 }
 
 fn has_prefix(fields: &Fields, name: &str) -> bool {
-    fields
-        .0
-        .iter()
-        .any(|(n, _)| n.strip_prefix(name).is_some_and(|r| r.starts_with('.')))
+    fields.0.iter().any(|(n, _)| {
+        n.strip_prefix(name).is_some_and(|r| {
+            // The extension headers carried by IPv4 (protocols 0, 43, 44, 60) record
+            // `ipv6.*` fields without an IPv6 layer: they do not make `ipv6` present.
+            r.starts_with('.')
+                && !(name == "ipv6"
+                    && ["opt", "hopopts", "routing", "fraghdr", "dstopts"]
+                        .iter()
+                        .any(|x| r[1..].split('.').next() == Some(*x)))
+        })
+    })
 }
 
 /// Does the protocol match a bare display filter, including known
