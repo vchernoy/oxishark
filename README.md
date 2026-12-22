@@ -749,8 +749,12 @@ defects (drafts, nothing sent): [`docs/upstream/`](docs/upstream/).
 
 For example, `-q -z "io,stat,0,SUM(ip.len)ip.len > 20,AVG(udp.length)udp.length"`
 sums IPv4 lengths on matching frames and averages UDP lengths over
-the whole capture. The filter must mention the measured field as an operand,
-as in `-z 'io,stat,0,SUM(ip.len)udp && (ip.len > 0)'`.
+the whole capture. For reliable results, mention the measured field
+in the column filter, as in `-z 'io,stat,0,SUM(ip.len)udp && (ip.len > 0)'`.
+For `ip.len`, any display or statistics filter can request the field.
+On 4.4 and later, `-e ip.len` also requests it. Without a request,
+`SUM(ip.len)udp` reports zero. Other measured fields still require
+an explicit operand in the same column.
 All occurrences in a selected frame contribute, including quoted packets.
 `SUM`, `MIN`, `MAX` and integer `AVG` accept `frame.number`, `frame.len`,
 `frame.cap_len`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`,

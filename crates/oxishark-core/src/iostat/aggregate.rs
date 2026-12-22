@@ -1,4 +1,4 @@
-//! Field aggregates for the filters referencing the measured field.
+//! Field aggregates for io,stat columns.
 use crate::{Fields, Frame};
 
 #[derive(Clone, Copy, Debug)]
@@ -17,9 +17,11 @@ impl Aggregate {
         let filter = filter.trim();
         // The CLI checks the compiled filter dependencies as well. Avoid
         // accepting partial names or aliases for the measured field here.
-        if !filter
-            .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '.'))
-            .any(|part| part == field)
+        // IPv4 lengths can also be requested by another filter or by packet output.
+        if field != "ip.len"
+            && !filter
+                .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '.'))
+                .any(|part| part == field)
         {
             return None;
         }
@@ -175,7 +177,7 @@ mod tests {
             "ip.len == 28"
         );
         assert!(Aggregate::parse("SUM(ip.len)udp && (ip.len > 0)").is_some());
-        assert!(Aggregate::parse("SUM(ip.len)udp").is_none());
-        assert!(Aggregate::parse("SUM(ip.len)ip.length").is_none());
+        assert!(Aggregate::parse("SUM(ip.len)udp").is_some());
+        assert!(Aggregate::parse("SUM(ip.ttl)ip.ttlx").is_none());
     }
 }

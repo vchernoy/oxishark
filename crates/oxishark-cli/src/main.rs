@@ -594,7 +594,7 @@ enum Stat {
     Types(Box<oxishark_core::lengths::Types>),
     Lengths(Box<oxishark_core::lengths::Lengths>),
     Table(oxishark_core::stats::Table),
-    Io(oxishark_core::iostat::IoStat),
+    Io(oxishark_core::iostat::IoStat, Vec<bool>),
     Phs(oxishark_core::hierarchy::Hierarchy),
 }
 
@@ -664,12 +664,37 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
                     .map(|c| filter::compile_io(c))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok((
-                    Stat::Io(oxishark_core::iostat::IoStat::new(spec.clone())),
+                    Stat::Io(oxishark_core::iostat::IoStat::new(spec.clone()), Vec::new()),
                     fs,
                 ))
             }
         })
         .collect()
+}
+
+// The aggregate operand alone does not request ip.len from the dissection.
+// Any filter can request it, even in another tap or a column matching no packets.
+fn select_io_columns(
+    tables: &mut [StatTable],
+    o: &Options,
+    display: Option<&oxishark_filter::Filter>,
+    compat: oxishark_core::Compat,
+) {
+    let lengths = display
+        .into_iter()
+        .chain(tables.iter().flat_map(|(_, fs)| fs.iter().flatten()))
+        .any(|f| f.references_field("ip.len"))
+        || (!compat.legacy_cli() && o.fields.iter().any(|field| field == "ip.len"));
+    for (stat, _) in tables {
+        if let Stat::Io(io, active) = stat {
+            active.extend(
+                io.spec()
+                    .columns
+                    .iter()
+                    .map(|c| lengths || oxishark_core::iostat::measured_field(c) != Some("ip.len")),
+            );
+        }
+    }
 }
 
 /// Hands one frame to every statistic.
@@ -703,11 +728,12 @@ fn feed(
                     h.add_frame(dissected, fr.orig_len, compat());
                 }
             }
-            Stat::Io(io) => {
+            Stat::Io(io, active) => {
                 matched.clear();
                 matched.extend(
-                    fs.iter()
-                        .map(|f| filter::passes(fr, f.as_ref(), dissected, o)),
+                    fs.iter().zip(active.iter()).map(|(f, enabled)| {
+                        *enabled && filter::passes(fr, f.as_ref(), dissected, o)
+                    }),
                 );
                 io.add_fields(fr, dissected, matched, !dissected.io_tap_skipped());
             }
@@ -848,6 +874,7 @@ fn stream(
         Err(code) => return code,
     };
     let compat = compat();
+    select_io_columns(&mut tables, o, display_filter, compat);
     let limits = limits();
     let mut flows = oxishark_core::Flows::new(o.prefs, limits);
     let (selectors, record_fields) = output::resolve(o, compat);
@@ -1150,7 +1177,7 @@ fn finish(
                         .copied()
                 },
             ),
-            Stat::Io(t) => t.render(compat),
+            Stat::Io(t, _) => t.render(compat),
             Stat::Phs(t) => t.render(
                 compat,
                 oxishark_core::hierarchy::shows_frame(compat, mentions_frame),

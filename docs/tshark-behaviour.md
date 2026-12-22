@@ -724,16 +724,20 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   `-qn -z io,stat,0,COUNT(tcp.srcport)tcp.srcport`, the count is 24. On 4.6.10
   changing just the filter to `tcp` gives zero. Likewise `SUM(frame.len)` alone
   gives zero, while `SUM(frame.len)frame.len` gives 2172. For that explicit
-  filter MIN/MAX/AVG give 66, 252 and 90 (integer division). The filter must reference
-  the measured field. With `-n -q -o ip.defragment:FALSE -r web/examples/varied.pcap`
+  filter MIN/MAX/AVG give 66, 252 and 90 (integer division). A filter referencing the measured field enables it. With `-n -q -o ip.defragment:FALSE -r web/examples/varied.pcap`
   and `-z 'io,stat,0,SUM(ip.len)udp && (ip.len > 0)'` all five profiles
   give 28048. With the same file,
   `-z 'io,stat,0,SUM(ip.id)ip.id,MIN(ip.id)ip.id,MAX(ip.id)ip.id,AVG(ip.id)ip.id'`
   gives 13855014, 0, 64744 and 25897 on all five releases. The hexadecimal
   ID, flags and checksum displays contribute their unsigned numeric values.
-  On 4.6.10 `SUM(ip.len)udp` alone gives zero but the same column
-  alongside `SUM(ip.len)ip.len` gives 28048. This cross-column dependency
-  remains unsupported. In an ICMP error with an outer IPv4 length
+  In the #227 example on `web/examples/varied.pcap`, all five versions
+  give zero for `SUM(ip.len)udp` alone and 28048 alongside
+  `SUM(ip.len)ip.len` or even `ip.len == 0`. A neighboring `ip.ttl`
+  filter leaves the sum at zero. On `docs/samples/dns_basic.pcap`,
+  adding `-Yip.len`, `-zio,stat,0,ip.len`, `-zio,phs,ip.len` or
+  `-zconv,ip,ip.len` gives 96. With only `-Tfields -eip.len`, the sum
+  stays at zero through 4.2 and becomes 96 on 4.4 and 4.6 with or
+  without `-q`. See `tools/oracle/link_aggregates.py`. In an ICMP error with an outer IPv4 length
   of 56 and an inner IPv4 length of 28, `SUM(ip.len)ip.len == 28` counts
   both values. Add a second frame with length 28 and the sum is 112
   with integer average 37. The filter selects frames, then each value
