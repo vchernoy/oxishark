@@ -356,6 +356,8 @@ with one four-byte SHUTDOWN ACK, COOKIE ACK or SHUTDOWN COMPLETE chunk
 with zero flags. DCCP Data headers can use either sequence number
 length, without options or payload. Eight-byte IPv4 IGMPv1 and IGMPv2
 membership queries, reports and leave messages support capture cuts.
+Raw VRRP supports version 2 advertisements over IPv4 without authentication
+and version 3 over IPv4 or IPv6, including capture cuts.
 Raw LLDP covers the two ID TLVs,
 lifetime and end marker, without padding or with zero padding to
 60 bytes on Ethernet with at most one VLAN tag. Extra trailers are
@@ -710,7 +712,7 @@ With the compact glossary, `-G fields,frame.nu` completes to
 
 Press Tab after `-r`, `summary` or `table` for files, after `-T` for formats
 or after `-z` for statistics such as `io,phs`, `plen,tree` and `io,stat,1`.
-Type `-z follow,udp,` and press Tab to choose a format. The suggested stream
+Type `-z follow,tcp,` or `-z follow,udp,` and press Tab to choose a format. The suggested stream
 number is 0. Replace it with the stream you want to follow. Inside a quoted
 `-Y` filter, completion uses `--list-fields --cli [prefix]`, including the three
 CLI time fields and the numeric pcapng packet options. Without `--cli`, `--list-fields` lists the browser vocabulary.
@@ -898,7 +900,20 @@ Each filter applies only to its own table.
   per stream, we do not; header line continuation (`\t` at the start of a line), an empty `Host:`, and a body with
   `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of
   `gen_random` this affects a handful of cells.
-- Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z ipv6_ptype,tree`, `-z hosts`, `-z icmp,srt`, `-z icmpv6,srt`, `-z ip_hosts,tree`, `-z ipv6_hosts,tree`, `-z ip_srcdst,tree`, `-z ipv6_srcdst,tree`, `-z ip_ttl,tree`, `-z ipv6_hop,tree`, `-z dests,tree`, `-z ipv6_dests,tree` and `-z plen,tree`, `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TCP and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
+- Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z ipv6_ptype,tree`, `-z hosts`, `-z icmp,srt`, `-z icmpv6,srt`, `-z ip_hosts,tree`, `-z ipv6_hosts,tree`, `-z ip_srcdst,tree`, `-z ipv6_srcdst,tree`, `-z ip_ttl,tree`, `-z ipv6_hop,tree`, `-z dests,tree`, `-z ipv6_dests,tree` and `-z plen,tree`, `-z follow,tcp` and `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TLS, HTTP, HTTP/2 and QUIC and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
+- `-q -z follow,tcp,ascii,0` (or `raw`, `hex`, `yaml`) prints the payload of
+  TCP stream 0 (`tcp.stream`) in sequence order, as tshark does: bytes
+  already printed (retransmissions, overlaps) are left out, segments that
+  arrive early wait for the hole before them, and a hole that the other side
+  acknowledges is printed as `[N bytes missing in capture file]` before the
+  data after it. Data still waiting for a hole at the end of the capture is
+  not printed. Node 0 is the sender of the stream's first packet. Endpoint
+  pairs (`-q -z follow,tcp,hex,10.0.0.1:40000,10.0.0.2:80`) and chunk ranges
+  work as for UDP below. Out-of-order bytes are bounded by
+  `OXISHARK_MAX_REASM_BYTES` (64 MiB by default). TCP carried in IPv4
+  fragments is not reassembled yet: by default the first piece is left out
+  (as tshark does until the datagram completes), with
+  `-o ip.defragment:FALSE` it counts as a segment of unknown length.
 - `-q -z follow,udp,raw,0`, `-q -z follow,udp,ascii,0`,
   `-q -z follow,udp,hex,0` or `-q -z follow,udp,yaml,0` prints a single
   UDP stream on its own. By default IPv4 fragments produce one chunk
