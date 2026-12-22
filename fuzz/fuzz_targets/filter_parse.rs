@@ -4,8 +4,26 @@ use oxishark_core::Fields;
 use oxishark_filter::{Filter, registry};
 
 const TEXTS: &[&str] = &[
-    "0", "1", "64", "80", "443", "0x0012", "0x8180", "10.1.2.3", "10.0.0.1", "::1", "fe80::1",
-    "00:11:22:33:44:55", "1.000000001", "a.example", "ABC", "", "5353", "5355", "53", "1900",
+    "0",
+    "1",
+    "64",
+    "80",
+    "443",
+    "0x0012",
+    "0x8180",
+    "10.1.2.3",
+    "10.0.0.1",
+    "::1",
+    "fe80::1",
+    "00:11:22:33:44:55",
+    "1.000000001",
+    "a.example",
+    "ABC",
+    "",
+    "5353",
+    "5355",
+    "53",
+    "1900",
 ];
 
 // Any text may be a display filter: parsing must not panic or hang, and a filter that parses must
@@ -40,7 +58,9 @@ fuzz_target!(|data: &[u8]| {
             let mut deps = Vec::new();
             d.each_dependency(|n| deps.push(n));
             if let Some(&n) = deps.get(usize::from(b) % deps.len().max(1)) {
-                extra.0.push((n, TEXTS[usize::from(b) % TEXTS.len()].to_string()));
+                extra
+                    .0
+                    .push((n, TEXTS[usize::from(b) % TEXTS.len()].to_string()));
             }
         }
         frames.push(extra);

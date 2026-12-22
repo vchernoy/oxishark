@@ -2778,8 +2778,17 @@ and triggers one. At 60 wire bytes, 4.0 and 4.2 include padding in
 the span and show a short marker for cut padding with zero TTL.
 With 4.4 and 4.6 the span ends at the end TLV. Partially captured
 padding gives a short marker on untagged frames with 46 bytes of
-reported payload, absent with a VLAN tag and 42 bytes. See #530
-for extra trailer bytes.
+reported payload, absent with a VLAN tag and 42 bytes.
+
+A single-tag frame with 64 wire bytes (four trailer bytes after the
+minimum frame, #530) and zero padding after the end TLV, captured
+at 58 through 64 bytes: on 4.0.17, 4.2.2 and 4.2.6 `lldp_raw` holds all
+captured payload bytes (40 through 46) and the short marker stops at 60
+captured bytes. On 4.4.19 and 4.6.10 `lldp_raw` is 16 bytes and the
+marker stays until the last frame. Other wire lengths above 60 behave
+irregularly (for example, untagged 64-byte frames and single-tag frames of
+65 through 71 bytes end the marker at different captured lengths) and are not
+modelled; oxishark reports an unsupported layout for them.
 
 ### Raw MPLS spans (#77)
 
@@ -2951,3 +2960,16 @@ the second retained packet has no previous displayed packet, so
 its displayed delta is empty in 4.6.10 and zero on the other releases.
 With `-R 'ipv6 || frame.time_delta > 3'`, relative times are 2, 4,
 5 and 8. Rejected candidates do not move the delta reference.
+
+## DNS over TCP: flagged segments (#245)
+
+Observed with `corpus/synthetic/dns_tcp_retrans.pcap` (`tools/corpus/gen_dns_tcp.py`), tshark 4.2.6, 4.4.19 and 4.6.10, default TCP
+preferences (reassembly and sequence analysis on).
+
+- A segment flagged as retransmission shows no `dns.*` fields. A retransmission that starts at the first byte of an unfinished
+  message and runs at least one byte past the end of it completes the message: every version shows `tcp.reassembled.length` and
+  `tcp.segment.*`. A retransmission that ends exactly at the end of the message shows no reassembly at all.
+- **[4.6.10]** such a completing retransmission also shows the `dns.*` fields of the message (the bytes held first win where they
+  overlap). **[4.2, 4.4]** do not. 4.6.0 to 4.6.9 are assumed to behave like 4.4 (not verified).
+- **[4.6.10]** a flagged segment cut short by the snapshot length (captured payload shorter than `tcp.len`) is dissected on its own
+  captured bytes: `dns.id` and `dns.flags` appear when at least six payload bytes were captured. **[4.2, 4.4]** show nothing.

@@ -27,7 +27,10 @@ fuzz_target!(|data: &[u8]| {
             let mut k = 0;
             while let Ok(Some(f)) = r.next_frame() {
                 let w = &cap.frames[k];
-                assert_eq!((w.number, w.ts_sec, w.ts_nsec, w.orig_len, w.linktype), (f.number, f.ts_sec, f.ts_nsec, f.orig_len, f.linktype));
+                assert_eq!(
+                    (w.number, w.ts_sec, w.ts_nsec, w.orig_len, w.linktype),
+                    (f.number, f.ts_sec, f.ts_nsec, f.orig_len, f.linktype)
+                );
                 assert_eq!(w.data, f.data);
                 k += 1;
             }
