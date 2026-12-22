@@ -6,7 +6,7 @@ Zeek's `conn.log`), or let the script run Zeek itself with `--zeek "<command>"`,
 `--zeek "docker run --rm -v {dir}:/w -w /w zeek/zeek:latest zeek -C -r in.pcap"`.
 
 Rows are matched on the key columns of the log (KEYS below; `--key` overrides them). `uid` and
-any column that holds uids or file ids (`conn_uids`, `orig_fuids`, `resp_fuids`) are never compared
+any column that holds uids or file ids (`uids`, `conn_uids`, `orig_fuids`, `resp_fuids`) are never compared
 (Zeek's are random), and neither are the `#open`/`#close` stamps. Add a log's key here when you
 add the log.
 """
@@ -20,7 +20,7 @@ import shlex
 import subprocess
 import sys
 
-IGNORED = {"uid", "conn_uids", "orig_fuids", "resp_fuids"}
+IGNORED = {"uid", "uids", "conn_uids", "orig_fuids", "resp_fuids"}
 # Set-valued columns: Zeek writes a set's elements in no fixed order, so they are compared as sets.
 SETS = {"proxied", "tags", "tunnel_parents"}
 ID = ("id.orig_h", "id.orig_p", "id.resp_h", "id.resp_p")
@@ -29,6 +29,10 @@ KEYS = {
     "dns": ("ts", *ID, "trans_id"),
     "ssl": (*ID, "ts"),
     "http": ("ts", *ID, "trans_depth"),
+    "dhcp": ("ts", "msg_types"),
+    "ntp": ("ts", *ID, "mode"),
+    "ntp_control": ("ts", *ID, "sequence"),
+    "ntp_private": ("ts", *ID, "req_code"),
 }
 KEY = KEYS["conn"]
 
