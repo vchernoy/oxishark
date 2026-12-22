@@ -83,6 +83,61 @@ async function checkOpening(page) {
   assert.ok(await page.isHidden("#stored"));
 }
 
+// Every button looks the same (#390): one height and radius, text centered in the box.
+async function checkButtons(page) {
+  const ids = ["open-more", "close", "forget", "downloads > summary", "view > summary", "help-toggle", "clear-filter", "apply-filter", "highlight"];
+  const boxes = await page.evaluate(ids => ids.map(id => {
+    const el = document.querySelector("#" + id);
+    if (!el || !el.offsetWidth) return null;
+    const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const t = range.getBoundingClientRect();
+    return { id, height: r.height, radius: s.borderTopLeftRadius, font: s.fontSize, off: Math.abs((t.top + t.bottom) / 2 - (r.top + r.bottom) / 2) };
+  }).filter(Boolean), ids);
+  assert.ok(boxes.length >= 7, "toolbar buttons found: " + boxes.map(b => b.id));
+  for (const b of boxes) {
+    assert.equal(b.height, 44, `${b.id} is ${b.height}px high`);
+    assert.equal(b.radius, "8px", `${b.id} radius`);
+    assert.equal(b.font, "16px", `${b.id} font`);
+    assert.ok(b.off <= 1.5, `${b.id} text is ${b.off}px off the center`);
+  }
+}
+
+// The filter reference closes by tapping "?" again, its Close button or anywhere outside (#390). It stays clear of
+// the "new version" line and leaves the toolbar usable.
+async function checkHelp(page) {
+  const open = () => page.$eval("#filter-help", e => !e.hidden);
+  await page.evaluate(() => {
+    const note = Object.assign(document.createElement("div"), { id: "update", textContent: "A new version is available. " });
+    document.getElementById("reopen").after(note);
+    scrollTo(0, 0);
+  });
+  await page.tap("#help-toggle");
+  assert.equal(await open(), true, "first tap opens");
+  const covered = await page.evaluate(() => {
+    const a = document.getElementById("update").getBoundingClientRect(), b = document.getElementById("filter-help").getBoundingClientRect();
+    return a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right;
+  });
+  assert.equal(covered, false, "the reference covers the new-version line");
+  assert.equal(await page.$eval("#help-toggle", e => e.getAttribute("aria-expanded")), "true");
+  await page.tap("#help-toggle");
+  assert.equal(await open(), false, "second tap closes");
+  await page.tap("#help-toggle");
+  await page.tap("#capture-name");
+  assert.equal(await open(), false, "a tap outside closes");
+  await page.tap("#help-toggle");
+  await page.tap("#help-close");
+  assert.equal(await open(), false, "Close closes");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "help-toggle");
+  await page.tap("#help-toggle");
+  await page.tap("#filter-help p");
+  assert.equal(await open(), true, "a tap inside keeps it open");
+  await page.tap("#help-toggle");
+  assert.equal(await page.$eval("#filter", e => e.value), "", "Close or text must not edit the filter");
+  await page.evaluate(() => document.getElementById("update").remove());
+}
+
 export async function checkMobile(browser, base) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
@@ -128,6 +183,8 @@ export async function checkMobile(browser, base) {
       assert.deepEqual(c.probes, [true, true, true, true], `chip ${c.name}: the corners of its hit area do not reach it`);
     }
     await fits(page, "legend");
+    await checkButtons(page);
+    await checkHelp(page);
     await checkScheme(page, "390px");
     await page.tap('#legend [data-chip="ICMP"]');
     await page.waitForFunction(() => /done:/.test(document.getElementById("progress").textContent) && document.getElementById("range").textContent.endsWith(" of 2"));

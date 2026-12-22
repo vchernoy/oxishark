@@ -960,12 +960,23 @@ function showHelp(open) {
   if (open) $("view").open = $("downloads").open = false;
   $("help-toggle").setAttribute("aria-expanded", String(open));
 }
-try { showHelp(localStorage.getItem("oxishark.filterHelp") === "true"); } catch { /* storage unavailable */ }
-$("help-toggle").addEventListener("click", () => {
-  showHelp(help.hidden);
+// On a phone the reference is a sheet over the page: it never opens by itself and a tap outside closes it.
+const phone = () => matchMedia("(max-width: 740px)").matches;
+try { showHelp(localStorage.getItem("oxishark.filterHelp") === "true" && !phone()); } catch { /* storage unavailable */ }
+function setHelp(open) {
+  showHelp(open);
   try { localStorage.setItem("oxishark.filterHelp", String(!help.hidden)); } catch { /* session only */ }
+}
+$("help-toggle").addEventListener("click", () => setHelp(help.hidden));
+$("help-close").addEventListener("click", () => {
+  setHelp(false);
+  $("help-toggle").focus();
 });
-for (const button of help.querySelectorAll("button")) {
+document.addEventListener("pointerdown", (ev) => {
+  if (help.hidden || !phone() || help.contains(ev.target) || $("help-toggle").contains(ev.target)) return;
+  showHelp(false);
+});
+for (const button of help.querySelectorAll("button:not(#help-close)")) {
   button.addEventListener("click", () => insertFilter(button.textContent));
 }
 

@@ -60,7 +60,7 @@ export async function checkCompletion(page, tsv, matches) {
   await box.evaluate(e => { e.value = "frame.number == 1"; });
   await box.press("Enter");
   await page.waitForFunction(() => document.querySelector("#range").textContent === "rows 1-1 of 1");
-  const examples = await panel.locator("button").all();
+  const examples = await panel.locator("button:not(#help-close)").all();
   assert.equal(examples.length, 8);
   for (const example of examples) {
     const expr = await example.textContent();
