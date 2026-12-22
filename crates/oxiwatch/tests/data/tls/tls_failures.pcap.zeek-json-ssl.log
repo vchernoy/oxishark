@@ -1,0 +1,3 @@
+{"ts":1797919566.383774,"uid":"CNWl491TD4AkTI3CXj","id.orig_h":"127.0.0.1","id.orig_p":44470,"id.resp_h":"127.0.0.1","id.resp_p":44305,"server_name":"example.com","resumed":false,"last_alert":"decode_error","established":false,"ssl_history":"CL"}
+{"ts":1797919566.155484,"uid":"CBJ7sE4T8ImwHK6fR6","id.orig_h":"127.0.0.1","id.orig_p":44456,"id.resp_h":"127.0.0.1","id.resp_p":44305,"resumed":false,"last_alert":"handshake_failure","established":false,"ssl_history":"Cl"}
+{"ts":1797919565.121658,"uid":"Cd44QiZVDs8cxWiR9","id.orig_h":"127.0.0.1","id.orig_p":44448,"id.resp_h":"127.0.0.1","id.resp_p":44305,"server_name":"example.com","resumed":false,"last_alert":"protocol_version","established":false,"ssl_history":"Cl"}

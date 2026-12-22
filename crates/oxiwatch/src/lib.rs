@@ -7,9 +7,11 @@
 pub mod analyzer;
 pub mod analyzers;
 mod conn;
+mod dtoa;
 mod frag;
 pub mod log;
 mod packet;
+pub mod rules;
 mod tcp;
 pub mod writer;
 
@@ -109,7 +111,7 @@ impl Logs {
         services(&self.analyzers, &mut conns);
         out.push(Output {
             spec: &log::SPEC,
-            rows: conns.iter().map(log::cells).collect(),
+            rows: conns.iter().map(log::values).collect(),
         });
         out.extend(logs.into_iter().filter(|o| !o.rows.is_empty()));
         out

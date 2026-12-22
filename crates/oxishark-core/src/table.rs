@@ -170,6 +170,7 @@ pub const COLUMNS: &[&str] = &[
     "dhcp.ip.your",
     "dhcp.ip.server",
     "dhcp.ip.relay",
+    "dhcp.hw.mac_addr",
     "lldp.chassis.subtype",
     "lldp.port.subtype",
     "lldp.time_to_live",

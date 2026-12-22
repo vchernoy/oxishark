@@ -437,3 +437,285 @@ cargo publish -p oxishark-core -p oxishark-input -p oxiwatch
 `oxishark-core` is at 0.0.2 because 0.0.1 on crates.io predates the API that `oxishark-input` and
 `oxiwatch` use; the workspace version, which drives CLI releases, is unchanged. Release binaries
 for `oxiwatch` come through the shared release process.
+
+## Rules and notice.log
+
+Most small Zeek scripts count something per host and raise a notice past a threshold: scan
+detection, floods, error storms, brute force. `oxiwatch --rules <file>` does that without a
+scripting language: a rule is a **filter**, a **grouping**, an **aggregate with a threshold** and a
+**time window**, evaluated on the rows of a log, and every rule that fires writes a row of Zeek's
+`notice.log`.
+
+```
+oxiwatch -r capture.pcap --rules crates/oxiwatch/rules/examples.rules   # conn.log, ..., notice.log
+oxiwatch -r capture.pcap --rules my.rules --stdout --log notice
+```
+
+`--rules` may be given more than once (the files are read in order). A mistake in a file stops
+oxiwatch before it reads the capture, with the file, line and what is wrong
+(`my.rules: line 4: unknown column 'state' in conn.log`), exit status 1.
+
+### Rule file format
+
+```
+# A host that gets failed TCP connections on more than 50 ports within a minute.
+rule Scan::Port_Scan {
+    log      conn                                  # which log's rows (default: conn)
+    where    proto == tcp and conn_state in {REJ, S0, RSTOS0}
+    group    id.orig_h                             # one counter per value (or tuple)
+    count    distinct id.resp_p                    # or: count / sum <column>
+    above    50                                    # fires when the value is more than 50
+    window   60s                                   # sliding; "60s fixed" for epochs
+    suppress 1h                                    # default 1h, as Zeek's notices
+    msg      "{id.orig_h} scanned at least {n} ports in {window}"
+    sub      "last target {id.resp_h}:{id.resp_p}"
+}
+```
+
+- A file is a list of `rule <Name> { ... }` blocks. The name becomes the notice's `note`
+  (`Module::Name`, letters, digits, `_`). Inside, one `key value` statement per line (or several
+  separated by `;`: `rule A { group id.orig_h; above 5 }`). `#` starts a comment outside quotes.
+- `log`: `conn`, `dns`, `http` or `ssl` (any log oxiwatch writes). Columns are named as in that
+  log's `#fields` line, and every name is checked when the file is read.
+- `where` (optional, may be repeated: all must hold): a condition over the row's columns, in the
+  style of oxishark's display filters: `==`, `!=`, `<`, `<=`, `>`, `>=`, `contains`, `startswith`,
+  `endswith`, `in {a, b, ...}`, `and`/`&&`, `or`/`||`, `not`/`!`, parentheses, and a bare column
+  name for "is set" (neither `-` nor `(empty)`). Values are bare words or `"strings"`. Cells are
+  compared as numbers when both sides read as numbers (`id.resp_p < 1024`, `duration >= 0.5`; an
+  unset `-` is never a number), as address ranges when the value is a CIDR block
+  (`id.orig_h in 10.0.0.0/8`, `id.resp_h == 192.168.0.0/16`), as addresses when both are
+  addresses, and otherwise as text (`conn_state == REJ`, `local_orig == T`).
+- `group` (optional): columns separated by commas or spaces; without it the whole log is one
+  group.
+- `count` (the default) counts matching rows; `count distinct <column>` counts the distinct set
+  values of a column in the window (unset cells are skipped); `sum <column>` adds a numeric
+  column (unset cells count as 0).
+- `above <number>` (required): the notice is raised when the value goes **above** the number
+  ("more than 20 failed logins": `above 20`).
+- `window <duration> [sliding|fixed]` (optional): durations are a number with `us`, `ms`, `s`,
+  `m`, `h` or `d` (plain seconds without a unit). Without a window, rows count for the whole
+  capture.
+- `suppress <duration>` (default `1h`, Zeek's `Notice::default_suppression_interval`; `0`
+  turns suppression off).
+- `msg`, `sub` (optional): text with placeholders: `{n}` (the value), `{threshold}`, `{window}`
+  (as written; `the capture` without a window), `{group}` (`col=value ...`), `{rule}`, and any column of the log, taken from the
+  row that crossed the threshold (`{{`/`}}` for literal braces). The default `msg` says
+  what was counted, the value, the threshold, the group and the window. `sub` is `-` when not
+  given.
+
+### Semantics
+
+- Rows: each rule reads the finished rows of its log (the same cells oxiwatch writes, so the
+  same rules also work on Zeek's own logs: the tests check that they raise the same notices on
+  Zeek's conn.log and dns.log as on oxiwatch's), sorted by `ts`, which for conn.log is the start
+  of the connection, not the time Zeek writes the row. Rules run at the end of the capture; a
+  streaming mode for live input would run them as rows are written.
+- Sliding window `w`: a row at time `t` counts the group's matching rows with `ts` in
+  `(t - w, t]`.
+- Fixed window `w`: time is cut into epochs of `w` starting at the first row of the log (as
+  Zeek's SumStats epochs start when it starts), and a group counts only rows of the current
+  epoch.
+- Firing: when a matching row makes its group's value go above the threshold, a notice is
+  written with that row's `ts`, and the group's counter starts again from zero (so with
+  `suppress 0` a steady scan of 1,000 ports with `above 50` fires every 51 ports).
+- Suppression is per rule and group, like Zeek's notice identifiers: for `suppress` after a
+  notice, the group raises no new notice; rows keep counting meanwhile, so the first row after
+  the interval that still has the group above the threshold fires again.
+- Several notices at the same time are written in the order of the rules in the file.
+
+### notice.log columns
+
+The 26 columns of Zeek 9.0.2's default `notice.log`, with its header (checked against Zeek's
+own notice.log, `crates/oxiwatch/tests/data/notice_zeek.log`). oxiwatch writes it only when a
+rule fired, as Zeek does.
+
+| column | value |
+|---|---|
+| `ts` | the `ts` of the row that crossed the threshold |
+| `uid`, `id.*` | that row's connection when the rule groups by `uid` (one notice per connection); otherwise `-` |
+| `fuid`, `file_mime_type`, `file_desc`, `peer_descr`, `remote_location.*` | `-` |
+| `proto` | the row's `proto` when the notice names a connection or a port `p`, as Zeek derives it; otherwise `-` |
+| `note` | the rule name |
+| `msg`, `sub` | the expanded texts (`sub` `-` when not given) |
+| `src`, `dst`, `p` | the row's `id.orig_h`, `id.resp_h`, `id.resp_p` when the rule groups by that column (it is then the same for every row counted) or by `uid`; otherwise `-` |
+| `n` | the value that went above the threshold (a sum cut to a whole number) |
+| `actions`, `email_dest` | `Notice::ACTION_LOG`, `(empty)` |
+| `suppress_for` | the rule's `suppress` in seconds |
+
+### Example rules
+
+`crates/oxiwatch/rules/examples.rules` (each is a starting point; tune the numbers):
+
+| rule | log | what it counts |
+|---|---|---|
+| `Scan::Port_Scan` | conn | distinct ports with REJ/S0/RSTOS0 per originator, above 50 in 60 s |
+| `Scan::Address_Scan` | conn | distinct hosts per originator and port without an answer, above 25 in 5 min |
+| `Flood::S0_Storm` | conn | unanswered attempts (S0) per responder, above 100 in 10 s |
+| `Conn::Many_Rejected` | conn | REJ per originator, above 20 in 60 s |
+| `DNS::NXDOMAIN_Storm` | dns | distinct names answered NXDOMAIN per client, above 20 in 60 s |
+| `SSH::Many_Connections` | conn | connections to port 22 per client and server, above 20 in 60 s (an approximation of Zeek's `SSH::Password_Guessing`, which needs ssh.log) |
+| `HTTP::Many_Not_Found` | http | 404 answers per client, above 30 in 60 s |
+| `Exfil::Large_Upload` | conn | `sum orig_bytes` from a local to a non-local host, above 1 GB in 1 h |
+
+`tools/corpus/gen_rules.py` writes `tests/data/rules_events.pcap`: a fast and a slow port scan, a
+SYN flood, an address scan, NXDOMAIN storms with many names and with one name, repeated SSH
+sessions and normal traffic. The first six rules fire exactly once each on the scenarios meant
+for them and not on the ones kept under the thresholds (`tests/rules.rs`); conn.log and dns.log
+of that capture match Zeek 9.0.2's.
+
+### Why a small language of its own
+
+oxishark's display filter crate (`oxishark-filter`) checks every field against the tshark field
+registry and evaluates dissected packets, so log columns (`conn_state`, `id.orig_h`, `query`)
+would need a second registry and value model inside it. Rule conditions are a few dozen lines
+over text cells instead (`crates/oxiwatch/src/rules/expr.rs`), with the same look (`==`, `in
+{...}`, `and`, CIDR blocks) so that a display filter user can read them.
+
+### Zeek behaviour used
+
+From Zeek's documentation (the Notice framework, `Notice::Info`) and Zeek 9.0.2's output of a
+tiny script (`crates/oxiwatch/tests/data/notice_zeek.zeek`), no Zeek source: the column list and
+types, `Notice::ACTION_LOG` and `(empty)` defaults, a default `suppress_for` of `3600.000000`,
+`proto` taken from the port `p` when there is no connection, `src`/`dst`/`p` filled from an
+attached connection, and duplicates with the same identifier dropped while suppressed.
+
+### Not done yet
+
+- Rules run at the end of the capture, not while reading (streaming, for `-l` live input).
+- A rule reads one log; joins across logs (an `http.log` row with its `conn.log` row) and
+  sequences ("a scan followed by a successful connection") are not expressed.
+- Zeek's other notice actions (e-mail, `ACTION_ALARM` to `notice_alarm.log`, dropping) and
+  `remote_location` (GeoIP) are not modelled.
+
+## JSON output (`--json`)
+
+`oxiwatch --json` writes every log (conn, dns, http, ssl, and any log added later, through the
+shared writer in `src/writer.rs`) as JSON lines, one object per row, the way Zeek writes them with
+`LogAscii::use_json=T`:
+
+```
+oxiwatch -r web/examples/varied.pcap --json            # conn.log, dns.log, ... as JSON lines
+oxiwatch -r web/examples/varied.pcap --json --stdout --log dns
+```
+
+What Zeek 9.0.2 does (observed on our captures and on a probe script that writes the same records
+in both formats; `zeek -C -r in.pcap LogAscii::use_json=T`), and oxiwatch does the same:
+
+- no header or `#close` line; the file name stays `conn.log`; fields in the log's column order;
+- an unset field is left out; an empty set or vector is `[]`, an empty string `""`;
+- `count`, `int` and `port` are numbers (a port is the number alone, without its protocol); `bool` is
+  `true`/`false`; `addr`, `subnet` and `enum` are strings; sets and vectors are arrays (Zeek writes a
+  set's elements in no fixed order);
+- `time` and `interval` are numbers with all the digits of the double, not six decimals:
+  `"ts":1797748113.37546`, `"duration":0.08577513694763184`, `"TTLs":[300.0]`,
+  `9.5367431640625e-7`. The digits are those of the Grisu2 algorithm, which are usually the shortest
+  that read back as the same double but in about 1 value in 100 are one digit longer or end in
+  another last digit (`1797844008.1398349` where the shortest is `1797844008.139835`); a number below
+  10^-5 or of 10^21 and above has an exponent (`1e-7`, `1e21`), and a whole number keeps `.0`.
+  `src/dtoa.rs` does the same and is checked against 1,409 values Zeek printed
+  (`tests/data/zeek_doubles.txt`, chosen from 24,000 to hold every case where the digits are not the
+  shortest);
+- strings: the same text as the tab-separated cell, except for what that format escapes for
+  itself: a backslash is one backslash (`\\` in the tab-separated log), tab, newline, carriage return,
+  backspace and form feed are written as JSON's `\t`, `\n`, `\r`, `\b`, `\f`, and `,` in a set
+  element, a lone `-` and `(empty)` are plain. Other bytes outside printable ASCII stay `\xNN` (as
+  the JSON text `\\xNN`); valid UTF-8 without control characters is written as it is. The
+  tab-separated writer judges each part of a set element between commas on its own and the JSON
+  writer the whole element, so `TXT 10 naïve, ok \xff` is `TXT 10 na\xc3\xafve, ok \xff` in JSON.
+  (Where `dns.log` and `http.log` escape a string differently from Zeek's tab-separated writer, the
+  JSON string differs the same way: issue
+  [#637](https://github.com/vchernoy/oxishark/issues/637).)
+
+So that `time` and `interval` keep all their digits, an analyzer puts the whole double in such a
+cell (`log::seconds`, `log::interval`, `log::signed_interval`); the tab-separated writer rounds it
+to six decimals (`writer::ascii_cell`), so `conn.log` and the other text logs are unchanged.
+
+### Agreement
+
+`tests/zeek_json.rs` keeps Zeek's JSON logs for 34 captures (55 logs: conn, dns, http, ssl;
+`tests/data/*.zeek-json-*.log`) and checks that wherever oxiwatch's tab-separated cell equals
+Zeek's, the JSON value is exactly Zeek's (19,463 values), and that no field is written that Zeek
+leaves out. `tools/zeek/compare.py --json` compares JSON logs directly (numbers by their text,
+strings by their decoded text, a field present on one side only counts as a difference):
+
+```
+python3 tools/zeek/compare.py <dir> --log dns --json \
+  --zeek "docker run --rm -v {dir}:/w -w /w zeek/zeek:latest zeek -C -r in.pcap LogAscii::use_json=T"
+```
+
+On 2026-12-22, over the 36 captures that have Zeek reference logs, JSON agrees exactly as much as
+the tab-separated logs: conn 99.94% (the same 10 cells: 8 `service`, 2 packet counts), dns, http and
+ssl 100%, every row found (808, 478, 125 and 289 rows).
+
+## Speed and memory against Zeek
+
+`tools/bench/zeek.py` runs oxiwatch and Zeek 9.0.2 (Docker image `zeek/zeek:latest`) on the same
+captures. Both are timed the same way: a tiny Python helper starts the program and reads its wall
+time and peak RSS from `wait4()`; for Zeek the helper runs inside the container, so container
+start-up is not counted (the whole `docker run` time is in the last column). Each program writes its
+logs to a fresh directory (Zeek to a tmpfs in the container). Median of 5 runs (3 for the largest
+capture) after one warm-up run, min-max in brackets.
+
+```
+cargo build --release -p oxiwatch
+python3 tools/bench/zeek.py --captures varied,gen100,bigflows,file:bench-data/bigflows-dl/bigFlows.pcap
+```
+
+What is compared, honestly:
+
+- `zeek` is plain `zeek -C -r <capture>`: Zeek's default scripts, which do much more than oxiwatch
+  (file analysis and `files.log`, `x509.log`, `weird.log`, and on real traffic about 30 more logs:
+  SNMP, syslog, SMB, Kerberos, ...).
+- `zeek-minimal` is `zeek -b -C -r <capture> base/protocols/{conn,dns,http,ssl}`: bare mode with
+  only the script packages of the four logs oxiwatch writes (they still pull in Zeek's file
+  analysis framework).
+- oxiwatch writes conn, dns, http and ssl only; `oxiwatch-json` is the same with `--json`.
+- oxiwatch is single-threaded; Zeek's log writers run in threads of their own.
+- The RSS figures include the measuring helper (about 10 MiB for oxiwatch, the floor of its column;
+  the same helper runs inside Zeek's container).
+- On the generated capture every row and cell of conn, dns and http agree with Zeek; on the full
+  bigFlows.pcap conn.log agrees on 99.73% of cells and dns, http and ssl on 99.9% or more, so both
+  do comparable work for those logs.
+
+Captures: `varied` is `web/examples/varied.pcap`; `gen100` is `tools/bench/gen_proto.py`'s seeded
+100 MB HTTP/DNS/ICMP/ARP capture; `bigflows` is the public `bigFlows.pcap` sample cut to whole
+HTTP/DNS/ICMP/ARP conversations (`tools/bench/bigflows.py`); `bigFlows.pcap` is the whole sample
+(real traffic of a network with many protocols).
+
+Machine: Intel Xeon @ 2.10GHz, 4 logical CPUs shared with other jobs (there is noise), Linux;
+Zeek 9.0.2; oxiwatch release build from this branch, 2026-12-22.
+
+| capture | size | frames | program | time, s | peak RSS, MiB | `docker run`, s |
+|---|---|---|---|---|---|---|
+| varied | 1.1 MB | 531 | oxiwatch | 0.007 (0.007-0.009) | 10.5 (10.5-10.5) | |
+| | | | oxiwatch-json | 0.008 (0.007-0.009) | 10.5 (10.4-10.5) | |
+| | | | zeek | 0.600 (0.534-0.611) | 138.9 (138.4-139.4) | 1.00 (0.92-1.01) |
+| | | | zeek-minimal | 0.352 (0.322-0.362) | 109.7 (109.6-110.6) | 0.74 (0.66-0.78) |
+| gen100 | 100.5 MB | 128,799 | oxiwatch | 0.888 (0.848-0.912) | 35.2 (35.2-35.3) | |
+| | | | oxiwatch-json | 0.887 (0.853-0.915) | 35.2 (35.1-35.3) | |
+| | | | zeek | 2.808 (2.698-3.142) | 145.7 (144.5-145.9) | 3.28 (3.20-3.73) |
+| | | | zeek-minimal | 2.832 (2.083-2.933) | 119.7 (119.2-120.6) | 3.41 (2.45-3.56) |
+| bigflows | 107.4 MB | 152,957 | oxiwatch | 1.538 (1.463-1.581) | 55.1 (55.0-55.2) | |
+| | | | oxiwatch-json | 1.562 (1.532-1.638) | 55.1 (55.1-55.2) | |
+| | | | zeek | 5.199 (4.794-5.464) | 166.3 (165.9-166.6) | 5.61 (5.22-5.89) |
+| | | | zeek-minimal | 4.857 (4.562-4.916) | 138.8 (138.6-139.1) | 5.27 (4.96-5.37) |
+| bigFlows.pcap | 368.1 MB | 791,615 | oxiwatch | 5.797 (5.480-6.066) | 179.2 (179.1-179.2) | |
+| | | | oxiwatch-json | 5.680 (5.395-6.224) | 179.1 (179.1-179.3) | |
+| | | | zeek | 12.846 (12.561-13.574) | 207.5 (206.8-207.6) | 13.26 (12.97-14.21) |
+| | | | zeek-minimal | 11.924 (11.678-12.846) | 171.1 (171.0-171.8) | 12.39 (12.10-13.26) |
+
+Reading the table:
+
+- Start-up: Zeek needs 0.35 s (bare) to 0.6 s (default scripts) and 110-140 MiB before the first
+  packet, plus about 0.4 s of container start-up; oxiwatch finishes the small capture in 8 ms.
+- Throughput: oxiwatch is about 3 times faster than Zeek on the generated and the cut real
+  capture (3.2x and 3.2x against `zeek-minimal`), and about 2 times on the whole bigFlows.pcap
+  (2.1x against `zeek-minimal`, 2.2x against `zeek`). oxiwatch dissects every frame with all
+  of oxishark's dissectors, so traffic of many protocols costs it more than it costs Zeek's
+  analyzers, which only look at what their scripts load.
+- `--json` costs nothing measurable.
+- Memory: oxiwatch uses far less on small and medium captures, but its peak grows with the number
+  of connections because it keeps every row until the end of the capture (Zeek writes a row when
+  the connection is removed): on the whole bigFlows.pcap it is 179 MiB, between `zeek-minimal`
+  (171 MiB) and `zeek` (208 MiB). Writing rows as connections end is issue
+  [#636](https://github.com/vchernoy/oxishark/issues/636).

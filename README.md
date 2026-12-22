@@ -388,8 +388,8 @@ at AH. OxiShark does not verify authentication or decode its payload.
 For DHCPv4 and BOOTP over UDP ports 67 and 68, use `-Y dhcp -T fields
 -e dhcp.type -e dhcp.id -e dhcp.ip.your`. The type is the BOOTP opcode
 (request or reply). Other fixed fields include `dhcp.hw.type`,
-`dhcp.hw.len`, `dhcp.hops`, `dhcp.ip.client`, `dhcp.ip.server` and
-`dhcp.ip.relay`. DHCP options and the `-e dhcp` message label
+`dhcp.hw.len`, `dhcp.hops`, `dhcp.hw.mac_addr`, `dhcp.ip.client`,
+`dhcp.ip.server` and `dhcp.ip.relay`. DHCP options and the `-e dhcp` message label
 are outside this subset.
 
 For DHCPv6 on UDP ports 546 and 547, use `-Y dhcpv6 -T fields
@@ -688,7 +688,7 @@ With `oxishark` on your PATH, add the matching line to your shell startup file.
 
 | Shell | Startup file | Line |
 | --- | --- | --- |
-| Bash 4+ | `~/.bashrc` | `source <(oxishark --completions bash)` |
+| Bash (3.2+, including macOS `/bin/bash`) | `~/.bashrc` (macOS: `~/.bash_profile`) | `eval "$(oxishark --completions bash)"` |
 | Zsh | `~/.zshrc`, after `autoload -Uz compinit && compinit` | `source <(oxishark --completions zsh)` |
 | Fish | `~/.config/fish/config.fish` | `oxishark --completions fish | source` |
 
