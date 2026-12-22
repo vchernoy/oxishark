@@ -216,6 +216,8 @@ pub const COLUMNS: &[&str] = &[
     "icmpv6.opt.rdnss",
     "icmpv6.unknown_data.expert",
     "icmpv6.undecoded.option",
+    "icmpv6.mtu",
+    "icmpv6.pointer",
     "tcp.srcport",
     "tcp.dstport",
     "tcp.seq_raw",

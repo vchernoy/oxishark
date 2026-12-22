@@ -216,6 +216,8 @@ PROTOCOLS = {
         "icmpv6.opt.rdnss",
         "icmpv6.unknown_data.expert",
         "icmpv6.undecoded.option",
+        "icmpv6.mtu",
+        "icmpv6.pointer",
     ],
     "tcp": [
         "tcp.srcport",

@@ -340,6 +340,8 @@
 *|F|Checksum|icmpv6.checksum|FT_UINT16|icmpv6|BASE_HEX|0x0|Used to detect data corruption in the ICMPv6 message and parts of the IPv6 header
 *|F|Checksum Status|icmpv6.checksum.status|FT_UINT8|icmpv6|BASE_NONE|0x0|
 *|F|Reserved|icmpv6.reserved|FT_BYTES|icmpv6||0x0|Must be Zero
+*|F|MTU|icmpv6.mtu|FT_UINT32|icmpv6|BASE_DEC|0x0|The Maximum Transmission Unit of the next-hop link
+*|F|Pointer|icmpv6.pointer|FT_UINT32|icmpv6|BASE_DEC|0x0|Identifies the octet offset within the invoking packet where the error was detected
 *|F|Identifier|icmpv6.echo.identifier|FT_UINT16|icmpv6|BASE_HEX|0x0|An identifier to aid in matching with Request and Reply
 *|F|Sequence|icmpv6.echo.sequence_number|FT_UINT16|icmpv6|BASE_DEC|0x0|A sequence number to aid in matching Echo Replies to this Echo Request
 *|F|Cur hop limit|icmpv6.nd.ra.cur_hop_limit|FT_UINT8|icmpv6|BASE_DEC|0x0|The default value that should be placed in the Hop Count field of the IP header for outgoing IP packets

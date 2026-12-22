@@ -411,6 +411,29 @@ pub(super) fn message_v6(d: &[u8], reported: usize, context: (bool, bool), f: &m
         }
     }
     neighbor_message(kind, d, f);
+    error_word(kind, d, f);
+}
+
+/// The word after the checksum of an `ICMPv6` error: the path MTU, the pointer, or reserved bytes.
+fn error_word(kind: u8, d: &[u8], f: &mut Fields) {
+    match kind {
+        1 | 3 => {
+            if let Some(r) = slice(d, 4, 4) {
+                f.set_text("icmpv6.reserved", || hex(r));
+            }
+        }
+        2 => {
+            if let Some(v) = be32(d, 4) {
+                f.set("icmpv6.mtu", v);
+            }
+        }
+        4 => {
+            if let Some(v) = be32(d, 4) {
+                f.set("icmpv6.pointer", v);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn ipv6_at(d: &[u8], at: usize) -> Option<String> {

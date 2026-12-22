@@ -219,6 +219,21 @@ def neighbor_discovery():
     ]
 
 
+def v6_errors():
+    """ICMPv6 errors with a word after the checksum (reserved, path MTU, pointer)."""
+    quote = bytes(
+        IPv6(src="2001:db8::2", dst="2001:db8::1", hlim=7)
+        / UDP(sport=33434, dport=53)
+        / Raw(b"hello")
+    )
+    return [
+        v6_message(2, struct.pack(">I", 1280) + quote),
+        v6_message(4, struct.pack(">I", 6) + quote, code=1),
+        v6_message(1, bytes(4) + quote, code=4),
+        v6_message(3, bytes(4) + quote),
+    ]
+
+
 def v6():
     """ICMPv6 echo messages, one with a wrong checksum, and neighbor discovery."""
     a, b = "2001:db8::1", "2001:db8::2"
@@ -235,7 +250,7 @@ def v6():
     bad = bytearray(out[0])
     bad[56:58] = b"\xbe\xef"
     out.append(bytes(bad))
-    return out + neighbor_discovery()
+    return out + neighbor_discovery() + v6_errors()
 
 
 if __name__ == "__main__":
