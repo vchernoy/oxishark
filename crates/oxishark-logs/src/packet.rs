@@ -38,6 +38,8 @@ pub(crate) enum Transport {
         kind: u8,
         code: u8,
         payload: u64,
+        /// The whole message was captured (Zeek counts the packet only then).
+        captured: bool,
     },
     /// An IP protocol without its own connection logic (`unknown_transport`).
     Other,
@@ -57,10 +59,8 @@ pub(crate) struct Frag {
     /// Length of the IP header part that is not fragmented (IPv4 header, IPv6 header and the
     /// extension headers before the fragment header).
     pub(crate) header: u64,
-    /// The fragment's data as captured.
+    /// The fragment's data.
     pub(crate) data: Vec<u8>,
-    /// The fragment's data was captured in full.
-    pub(crate) complete: bool,
     pub(crate) v6: bool,
 }
 
@@ -82,8 +82,11 @@ pub(crate) struct Packet {
     pub(crate) payload: std::ops::Range<usize>,
     /// The TCP or UDP checksum is wrong (only judged when the whole segment was captured).
     pub(crate) bad_checksum: bool,
-    /// The flags word of a DNS header at the start of the UDP payload (12 bytes captured).
-    pub(crate) dns_flags: Option<u16>,
+    /// The IPv4 header checksum is wrong.
+    pub(crate) bad_ip_checksum: bool,
+    /// The flags word and the question count of a DNS header at the start of the UDP payload
+    /// (when 12 bytes were captured).
+    pub(crate) dns_head: Option<(u16, u16)>,
     /// The packet is a fragment of a larger datagram.
     pub(crate) frag: Option<Frag>,
     /// The transport segment of a reassembled datagram.
@@ -149,11 +152,13 @@ struct Layout {
     frag: Option<(u32, usize, bool)>,
     /// Length of the part of the IP header that is not fragmented.
     unfrag: usize,
+    /// The IP length field (header included; for IPv6 the payload length plus 40), which is
+    /// what Zeek counts in `orig_ip_bytes` even when it is zero.
+    counted: u64,
 }
 
-/// Finds the IP header in the frame by its addresses (the first one, the outermost) and walks to
-/// the transport header.
-fn layout(data: &[u8], src: IpAddr, dst: IpAddr, v6: bool) -> Option<Layout> {
+/// Finds the IP header in the frame by its addresses (the first one, the outermost).
+fn find_ip(data: &[u8], src: IpAddr, dst: IpAddr, v6: bool) -> Option<usize> {
     let mut addrs = Vec::with_capacity(32);
     for a in [src, dst] {
         match a {
@@ -163,14 +168,36 @@ fn layout(data: &[u8], src: IpAddr, dst: IpAddr, v6: bool) -> Option<Layout> {
     }
     let at = if v6 { 8 } else { 12 };
     let version = if v6 { 6 } else { 4 };
-    let ip = data.windows(addrs.len()).enumerate().find_map(|(i, w)| {
-        let header = i.checked_sub(at)?;
-        (w == addrs.as_slice() && data.get(header).is_some_and(|b| b >> 4 == version))
-            .then_some(header)
-    })?;
+    let found = |needle: &[u8]| {
+        data.windows(needle.len()).enumerate().find_map(|(i, w)| {
+            let header = i.checked_sub(at)?;
+            (w == needle && data.get(header).is_some_and(|b| b >> 4 == version)).then_some(header)
+        })
+    };
+    // The dissection reports the last hop of a source route as the destination: fall back to
+    // the source address alone.
+    found(&addrs).or_else(|| found(addrs.get(..addrs.len() / 2)?))
+}
+
+/// Walks from the IP header at `ip` to the transport header. `None` for a header that Zeek
+/// rejects (and then ignores the packet): cut short, lengths that contradict each other or the
+/// frame's original length.
+fn layout(data: &[u8], ip: usize, v6: bool, orig_len: usize) -> Option<Layout> {
+    let captured = data.len().checked_sub(ip)?;
     if !v6 {
+        if captured < 20 {
+            return None;
+        }
         let ihl = usize::from(data.get(ip)? & 0x0f) * 4;
-        let total = usize::from(be16(data, ip + 2)?);
+        let field = be16(data, ip + 2)?;
+        let mut total = usize::from(field);
+        if total == 0 {
+            // Segmentation offload zeroes the length; Zeek (with -C) then uses the capture.
+            total = captured;
+        }
+        if orig_len < total + ip || ihl > total || ihl > captured || ihl < 20 {
+            return None;
+        }
         let word = be16(data, ip + 6)?;
         let offset = usize::from(word & 0x1fff) * 8;
         let more = word & 0x2000 != 0;
@@ -179,71 +206,105 @@ fn layout(data: &[u8], src: IpAddr, dst: IpAddr, v6: bool) -> Option<Layout> {
             ip,
             l4: ip + ihl,
             proto: *data.get(ip + 9)?,
-            l4_len: total.saturating_sub(ihl),
+            l4_len: total - ihl,
             frag: (offset > 0 || more).then_some((id, offset, more)),
             unfrag: ihl,
+            counted: u64::from(field),
         });
     }
+    if captured < 40 {
+        return None;
+    }
     let plen = usize::from(be16(data, ip + 4)?);
+    let total = plen + 40;
+    if orig_len < total + ip {
+        return None;
+    }
     let mut next = *data.get(ip + 6)?;
     let mut off = ip + 40;
     let mut frag = None;
     let mut unfrag = 40;
-    // Extension headers: hop-by-hop, routing, fragment, destination options.
+    // Extension headers: hop-by-hop, routing, fragment, destination options. A header that is
+    // not all there ends the walk; the packet then goes on as that protocol (Zeek logs it as an
+    // unknown transport). Any fragment header, even one of a datagram that was never split,
+    // sends the packet through reassembly.
     while matches!(next, 0 | 43 | 44 | 60) && frag.is_none() {
+        let size = if next == 44 {
+            8
+        } else {
+            match data.get(off + 1) {
+                Some(&n) => (usize::from(n) + 1) * 8,
+                None => break,
+            }
+        };
+        if off + size > data.len() || off + size > ip + total {
+            break;
+        }
         let nh = *data.get(off)?;
         if next == 44 {
             let word = be16(data, off + 2)?;
-            let offset = usize::from(word & 0xfff8);
-            let more = word & 1 != 0;
-            if offset > 0 || more {
-                frag = Some((be32(data, off + 4)?, offset, more));
-                unfrag = off - ip;
-            }
-            off += 8;
-        } else {
-            off += (usize::from(*data.get(off + 1)?) + 1) * 8;
+            frag = Some((
+                be32(data, off + 4)?,
+                usize::from(word & 0xfff8),
+                word & 1 != 0,
+            ));
+            unfrag = off - ip;
         }
+        off += size;
         next = nh;
+    }
+    if off - ip > total || off > data.len() || next == 59 {
+        return None;
     }
     Some(Layout {
         ip,
         l4: off,
         proto: next,
-        l4_len: (ip + 40 + plen).saturating_sub(off),
+        l4_len: ip + total - off,
         frag,
         unfrag,
+        counted: u64::try_from(total).unwrap_or(u64::MAX),
     })
 }
 
-/// The Internet checksum of the pseudo-header and `segment` is right.
-fn checksum_ok(src: IpAddr, dst: IpAddr, proto: u8, segment: &[u8]) -> bool {
-    let mut sum: u64 = 0;
-    let mut add = |bytes: &[u8]| {
-        for pair in bytes.chunks(2) {
-            let hi = u64::from(pair.first().copied().unwrap_or(0));
-            let lo = u64::from(pair.get(1).copied().unwrap_or(0));
-            sum += (hi << 8) | lo;
-        }
-    };
-    for a in [src, dst] {
-        match a {
-            IpAddr::V4(v) => add(&v.octets()),
-            IpAddr::V6(v) => add(&v.octets()),
-        }
+/// Adds `bytes` to a one's complement sum as 16-bit words; true when `start` plus the words
+/// folds to `0xffff` (a right checksum).
+fn sum16(bytes: &[u8], start: u64) -> bool {
+    let mut sum = start;
+    for pair in bytes.chunks(2) {
+        let hi = u64::from(pair.first().copied().unwrap_or(0));
+        let lo = u64::from(pair.get(1).copied().unwrap_or(0));
+        sum += (hi << 8) | lo;
     }
-    let len = u32::try_from(segment.len()).unwrap_or(u32::MAX);
-    add(&len.to_be_bytes());
-    add(&[0, proto]);
-    add(segment);
     while sum >> 16 != 0 {
         sum = (sum & 0xffff) + (sum >> 16);
     }
     sum == 0xffff
 }
 
+/// The Internet checksum of the pseudo-header and `segment` is right.
+fn checksum_ok(src: IpAddr, dst: IpAddr, proto: u8, segment: &[u8]) -> bool {
+    let mut pseudo = Vec::with_capacity(40);
+    for a in [src, dst] {
+        match a {
+            IpAddr::V4(v) => pseudo.extend_from_slice(&v.octets()),
+            IpAddr::V6(v) => pseudo.extend_from_slice(&v.octets()),
+        }
+    }
+    let len = u32::try_from(segment.len()).unwrap_or(u32::MAX);
+    pseudo.extend_from_slice(&len.to_be_bytes());
+    pseudo.extend_from_slice(&[0, 0, 0, proto]);
+    let mut start = 0;
+    for pair in pseudo.chunks(2) {
+        start += (u64::from(pair.first().copied().unwrap_or(0)) << 8)
+            | u64::from(pair.get(1).copied().unwrap_or(0));
+    }
+    sum16(segment, start)
+}
+
 /// Reduces a dissected frame to a [`Packet`], or `None` for a frame without a usable IP header
 /// (ARP, a frame cut before the addresses, a transport header too short for Zeek to key).
+#[allow(clippy::too_many_lines)]
 pub(crate) fn extract(frame: &Frame<'_>, f: &Fields) -> Option<Packet> {
     // Zeek reads captures with microsecond precision: nanoseconds are cut, not rounded.
     let ts = frame
@@ -270,7 +331,16 @@ pub(crate) fn extract(frame: &Frame<'_>, f: &Fields) -> Option<Packet> {
         let header = number::<u64>(f, "ip.hdr_len").unwrap_or(20);
         (src, dst, len, header, number::<u8>(f, "ip.proto"))
     };
-    let lay = layout(frame.data, src, dst, use_v6);
+    let orig_len = usize::try_from(frame.orig_len).unwrap_or(usize::MAX);
+    let lay = match find_ip(frame.data, src, dst, use_v6) {
+        Some(ip) => Some(layout(
+            frame.data,
+            ip,
+            use_v6,
+            orig_len.max(frame.data.len()),
+        )?),
+        None => None,
+    };
     let mut packet = Packet {
         ts,
         src,
@@ -281,123 +351,60 @@ pub(crate) fn extract(frame: &Frame<'_>, f: &Fields) -> Option<Packet> {
         service: None,
         payload: 0..0,
         bad_checksum: false,
-        dns_flags: None,
+        bad_ip_checksum: false,
+        dns_head: None,
         frag: None,
         data: None,
     };
     if let Some(l) = lay.as_ref() {
+        packet.ip_bytes = l.counted;
+        if !use_v6 {
+            // Zeek keys the connection on the addresses in the header.
+            if let Some(d) = frame
+                .data
+                .get(l.ip + 16..l.ip + 20)
+                .and_then(|d| <[u8; 4]>::try_from(d).ok())
+            {
+                packet.dst = IpAddr::from(d);
+            }
+            let header = frame.data.get(l.ip..l.l4).unwrap_or_default();
+            packet.bad_ip_checksum = !sum16(header, 0);
+        }
         if let Some((id, offset, more)) = l.frag {
             let end = l.l4.saturating_add(l.l4_len);
-            let data = frame.data.get(l.l4..end.min(frame.data.len()));
-            packet.frag = Some(Frag {
-                id,
-                offset,
-                more,
-                proto: l.proto,
-                header: u64::try_from(l.unfrag).unwrap_or(0),
-                complete: end <= frame.data.len(),
-                data: data.unwrap_or_default().to_vec(),
-                v6: use_v6,
-            });
-            packet.ip_proto = l.proto;
-            return Some(packet);
+            if end <= frame.data.len() {
+                packet.frag = Some(Frag {
+                    id,
+                    offset,
+                    more,
+                    proto: l.proto,
+                    header: u64::try_from(l.unfrag).unwrap_or(0),
+                    data: frame.data.get(l.l4..end).unwrap_or_default().to_vec(),
+                    v6: use_v6,
+                });
+                packet.ip_proto = l.proto;
+                return Some(packet);
+            }
+            // A fragment cut by the snap length cannot be reassembled: Zeek drops it, except a
+            // first fragment, which it reads as it is.
+            if offset != 0 {
+                return None;
+            }
         }
     }
-    // The outermost transport header is the one that appears first; an ICMP error quotes
-    // another header after its own.
-    let candidates = [
-        ("tcp.srcport", 6),
-        ("udp.srcport", 17),
-        ("icmp.type", 1),
-        ("icmpv6.type", 58),
-    ];
-    let outer = candidates
-        .iter()
-        .filter_map(|(name, proto)| position(f, name).map(|at| (at, *proto)))
-        .min();
-    let payload_after = |n: u64| ip_bytes.saturating_sub(header).saturating_sub(n);
-    let segment = lay.as_ref().map_or(&[][..], |l| {
+    if let Some(l) = lay.as_ref() {
+        // The transport header as Zeek reads it: the protocol the IP header names, at the
+        // place the IP header says, as far as the capture goes.
         let end = l.l4.saturating_add(l.l4_len).min(frame.data.len());
-        frame.data.get(l.l4..end).unwrap_or_default()
-    });
-    let l4_len = lay.as_ref().map_or(0, |l| l.l4_len);
-    let whole = lay
-        .as_ref()
-        .is_some_and(|l| l.l4.saturating_add(l.l4_len) <= frame.data.len());
-    let (ip_proto, transport) = match outer.map(|(_, p)| p) {
-        Some(6) => {
-            // Zeek keys a TCP connection only when 20 header bytes are there.
-            if lay.is_some() && (segment.len() < 20 || l4_len < 20) {
-                return None;
-            }
-            let th = segment.get(12).map_or(20, |b| usize::from(b >> 4) * 4);
-            let len: u32 = number(f, "tcp.len").unwrap_or(0);
-            let bad_header = lay.is_some() && (th < 20 || th > l4_len || th > segment.len());
-            let captured = !lay.is_some()
-                || segment.len() >= th.saturating_add(usize::try_from(len).unwrap_or(0));
-            packet.bad_checksum = whole && !checksum_ok(src, dst, 6, segment);
-            (
-                6,
-                Transport::Tcp {
-                    sport: number(f, "tcp.srcport")?,
-                    dport: number(f, "tcp.dstport")?,
-                    flags: number(f, "tcp.flags").unwrap_or(0),
-                    seq: number(f, "tcp.seq_raw").unwrap_or(0),
-                    ack: number(f, "tcp.ack_raw").unwrap_or(0),
-                    window: number(f, "tcp.window_size_value").unwrap_or(0),
-                    len,
-                    captured,
-                    bad_header,
-                },
-            )
-        }
-        Some(17) => {
-            if lay.is_some() && (segment.len() < 8 || l4_len < 8) {
-                return None;
-            }
-            let length = number::<u64>(f, "udp.length");
-            let sum = be16(segment, 6).unwrap_or(0);
-            // IPv4 may leave the checksum out (zero); IPv6 may not.
-            packet.bad_checksum =
-                whole && (use_v6 || sum != 0) && !checksum_ok(src, dst, 17, segment);
-            (
-                17,
-                Transport::Udp {
-                    sport: number(f, "udp.srcport")?,
-                    dport: number(f, "udp.dstport")?,
-                    payload: length.map_or_else(|| payload_after(8), |l| l.saturating_sub(8)),
-                    ulen: length.and_then(|l| u16::try_from(l).ok()),
-                    bad: length.is_some_and(|l| l < 8),
-                },
-            )
-        }
-        Some(p @ (1 | 58)) => {
-            let v6 = p == 58;
-            let (kind, code) = if v6 {
-                (number(f, "icmpv6.type")?, number(f, "icmpv6.code")?)
-            } else {
-                (number(f, "icmp.type")?, number(f, "icmp.code")?)
-            };
-            (
-                p,
-                Transport::Icmp {
-                    v6,
-                    kind,
-                    code,
-                    payload: payload_after(8),
-                },
-            )
-        }
-        _ => (declared.unwrap_or(0), Transport::Other),
-    };
-    packet.ip_proto = ip_proto;
-    packet.transport = transport;
-    packet.payload = payload_range(frame.data, lay.as_ref(), ip_bytes, &packet.transport);
-    if matches!(packet.transport, Transport::Udp { .. }) {
-        let p = packet.payload_bytes(frame.data);
-        if p.len() >= 12 {
-            packet.dns_flags = be16(p, 2);
-        }
+        let segment = frame.data.get(l.l4..end).unwrap_or_default();
+        let t = transport(segment, l.l4_len, l.proto, src, packet.dst, use_v6)?;
+        packet.ip_proto = l.proto;
+        packet.transport = t.transport;
+        packet.payload = l.l4 + t.payload.start..l.l4 + t.payload.end;
+        packet.bad_checksum = t.bad_checksum;
+        packet.dns_head = t.dns_head;
+    } else {
+        fields_transport(f, &mut packet, ip_bytes.saturating_sub(header))?;
     }
     packet.service = if position(f, "http.request.method").is_some()
         || position(f, "http.response.code").is_some()
@@ -411,31 +418,6 @@ pub(crate) fn extract(frame: &Frame<'_>, f: &Fields) -> Option<Packet> {
     Some(packet)
 }
 
-/// The range of the transport payload: it ends where the IP packet ends (as its length field
-/// says) and is as long as the transport header says, so link-layer padding and trailers are
-/// left out.
-fn payload_range(
-    data: &[u8],
-    lay: Option<&Layout>,
-    ip_bytes: u64,
-    transport: &Transport,
-) -> std::ops::Range<usize> {
-    let len = match *transport {
-        Transport::Tcp { len, .. } => u64::from(len),
-        Transport::Udp { payload, .. } | Transport::Icmp { payload, .. } => payload,
-        Transport::Other => return 0..0,
-    };
-    let Some(header) = lay.map(|l| l.ip) else {
-        return 0..0;
-    };
-    let (Ok(ip_len), Ok(len)) = (usize::try_from(ip_bytes), usize::try_from(len)) else {
-        return 0..0;
-    };
-    let end = header.saturating_add(ip_len);
-    let begin = end.saturating_sub(len).max(header);
-    begin.min(data.len())..end.min(data.len())
-}
-
 /// The transport facts of a reassembled datagram, read from its bytes: `segment` is the whole
 /// transport segment (header and payload).
 pub(crate) fn reassembled(
@@ -444,16 +426,57 @@ pub(crate) fn reassembled(
     v6: bool,
     segment: Vec<u8>,
 ) -> Option<Packet> {
-    let (src, dst) = (packet.src, packet.dst);
-    let seg = segment.as_slice();
-    let transport = match proto {
+    let t = transport(&segment, segment.len(), proto, packet.src, packet.dst, v6)?;
+    packet.ip_proto = proto;
+    packet.transport = t.transport;
+    packet.payload = t.payload;
+    packet.bad_checksum = t.bad_checksum;
+    packet.dns_head = t.dns_head;
+    packet.frag = None;
+    packet.service = None;
+    packet.data = Some(segment);
+    Some(packet)
+}
+
+/// A transport header read from bytes.
+struct L4 {
+    transport: Transport,
+    /// The payload, relative to the start of the segment.
+    payload: std::ops::Range<usize>,
+    bad_checksum: bool,
+    dns_head: Option<(u16, u16)>,
+}
+
+/// Reads the transport header of protocol `proto` from `seg` (the captured bytes of a segment
+/// that the IP header says is `declared` bytes long). `None` when the header is too short for
+/// Zeek to key a connection (20 bytes for TCP, 8 for UDP and ICMP): Zeek then ignores the packet.
+fn transport(
+    seg: &[u8],
+    declared: usize,
+    proto: u8,
+    src: IpAddr,
+    dst: IpAddr,
+    v6: bool,
+) -> Option<L4> {
+    let avail = seg.len().min(declared);
+    let whole = seg.get(..declared).filter(|_| seg.len() >= declared);
+    let mut out = L4 {
+        transport: Transport::Other,
+        payload: 0..0,
+        bad_checksum: false,
+        dns_head: None,
+    };
+    match proto {
         6 => {
+            if avail < 20 {
+                return None;
+            }
             let th = usize::from(*seg.get(12)? >> 4) * 4;
             let flags = u16::from(*seg.get(13)?) | (u16::from(*seg.get(12)? & 1) << 8);
-            let len = seg.len().saturating_sub(th);
-            packet.payload = th.min(seg.len())..seg.len();
-            packet.bad_checksum = !checksum_ok(src, dst, 6, seg);
-            Transport::Tcp {
+            let len = declared.saturating_sub(th);
+            out.payload = th.min(avail)..avail;
+            out.bad_checksum = whole.is_some_and(|w| !checksum_ok(src, dst, 6, w));
+            out.transport = Transport::Tcp {
                 sport: be16(seg, 0)?,
                 dport: be16(seg, 2)?,
                 flags,
@@ -461,41 +484,115 @@ pub(crate) fn reassembled(
                 ack: be32(seg, 8)?,
                 window: be16(seg, 14)?,
                 len: u32::try_from(len).unwrap_or(u32::MAX),
-                captured: true,
-                bad_header: th < 20 || th > seg.len(),
-            }
+                captured: seg.len() >= declared,
+                bad_header: th < 20 || th > declared || th > seg.len(),
+            };
         }
         17 => {
+            if avail < 8 {
+                return None;
+            }
             let ulen = be16(seg, 4)?;
             let sum = be16(seg, 6)?;
-            packet.bad_checksum = (v6 || sum != 0) && !checksum_ok(src, dst, 17, seg);
-            let payload = usize::from(ulen).saturating_sub(8).min(seg.len().saturating_sub(8));
-            packet.payload = 8.min(seg.len())..8 + payload;
-            if payload >= 12 {
-                packet.dns_flags = be16(seg, 10);
+            // IPv4 may leave the checksum out (zero); IPv6 may not.
+            out.bad_checksum =
+                whole.is_some_and(|w| (v6 || sum != 0) && !checksum_ok(src, dst, 17, w));
+            out.payload = 8..avail;
+            let p = seg.get(8..avail).unwrap_or_default();
+            if p.len() >= 12 {
+                out.dns_head = be16(p, 2).zip(be16(p, 4));
             }
-            Transport::Udp {
+            out.transport = Transport::Udp {
                 sport: be16(seg, 0)?,
                 dport: be16(seg, 2)?,
                 payload: u64::from(ulen.saturating_sub(8)),
                 ulen: Some(ulen),
                 bad: ulen < 8,
-            }
+            };
         }
         1 | 58 => {
-            packet.payload = 8.min(seg.len())..seg.len();
-            Transport::Icmp {
+            if avail < 8 {
+                return None;
+            }
+            out.payload = 8..avail;
+            out.bad_checksum = whole.is_some_and(|w| {
+                if proto == 58 {
+                    !checksum_ok(src, dst, 58, w)
+                } else {
+                    !sum16(w, 0)
+                }
+            });
+            out.transport = Transport::Icmp {
                 v6: proto == 58,
                 kind: *seg.first()?,
                 code: *seg.get(1)?,
-                payload: u64::try_from(seg.len().saturating_sub(8)).unwrap_or(0),
+                payload: u64::try_from(declared.saturating_sub(8)).unwrap_or(0),
+                captured: seg.len() >= declared,
+            };
+        }
+        _ => {}
+    }
+    Some(out)
+}
+
+/// The transport facts from oxishark's dissected fields, for a frame whose IP header could not
+/// be found in its bytes. The outermost transport header is the one that appears first; an ICMP
+/// error quotes another header after its own.
+fn fields_transport(f: &Fields, packet: &mut Packet, ip_payload: u64) -> Option<()> {
+    let candidates = [
+        ("tcp.srcport", 6),
+        ("udp.srcport", 17),
+        ("icmp.type", 1),
+        ("icmpv6.type", 58),
+    ];
+    let outer = candidates
+        .iter()
+        .filter_map(|(name, proto)| position(f, name).map(|at| (at, *proto)))
+        .min();
+    let transport = match outer.map(|(_, p)| p) {
+        Some(6) => Transport::Tcp {
+            sport: number(f, "tcp.srcport")?,
+            dport: number(f, "tcp.dstport")?,
+            flags: number(f, "tcp.flags").unwrap_or(0),
+            seq: number(f, "tcp.seq_raw").unwrap_or(0),
+            ack: number(f, "tcp.ack_raw").unwrap_or(0),
+            window: number(f, "tcp.window_size_value").unwrap_or(0),
+            len: number(f, "tcp.len").unwrap_or(0),
+            captured: true,
+            bad_header: false,
+        },
+        Some(17) => {
+            let length = number::<u16>(f, "udp.length");
+            Transport::Udp {
+                sport: number(f, "udp.srcport")?,
+                dport: number(f, "udp.dstport")?,
+                payload: length.map_or(ip_payload.saturating_sub(8), |l| {
+                    u64::from(l.saturating_sub(8))
+                }),
+                ulen: length,
+                bad: length.is_some_and(|l| l < 8),
+            }
+        }
+        Some(p @ (1 | 58)) => {
+            let v6 = p == 58;
+            let (kind, code) = if v6 {
+                (number(f, "icmpv6.type")?, number(f, "icmpv6.code")?)
+            } else {
+                (number(f, "icmp.type")?, number(f, "icmp.code")?)
+            };
+            Transport::Icmp {
+                v6,
+                kind,
+                code,
+                payload: ip_payload.saturating_sub(8),
+                captured: true,
             }
         }
         _ => Transport::Other,
     };
-    packet.ip_proto = proto;
+    if let Some((_, p)) = outer {
+        packet.ip_proto = p;
+    }
     packet.transport = transport;
-    packet.frag = None;
-    packet.data = Some(segment);
-    Some(packet)
+    Some(())
 }

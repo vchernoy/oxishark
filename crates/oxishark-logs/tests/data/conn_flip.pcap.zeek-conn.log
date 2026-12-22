@@ -1,0 +1,32 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	conn
+#open	2026-12-22-05-55-51
+#fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	proto	service	duration	orig_bytes	resp_bytes	conn_state	local_orig	local_resp	missed_bytes	history	orig_pkts	orig_ip_bytes	resp_pkts	resp_ip_bytes	tunnel_parents	ip_proto
+#types	time	string	addr	port	addr	port	enum	string	interval	count	count	string	bool	bool	count	string	count	count	count	count	set[string]	count
+1700000020.010000	CbUKs03hTTNbezRiph	10.2.0.2	40003	10.2.0.1	40002	tcp	-	-	-	-	OTH	T	T	0	H	1	40	0	0	-	6
+1700000070.010000	CweK52uxPjQUe4gt5	10.2.0.2	8080	10.2.0.1	443	tcp	-	-	-	-	OTH	T	T	0	^d	0	0	1	50	-	6
+1700000080.010000	CBLYAY3uAzkZ23O6ri	10.2.0.2	8080	10.2.0.1	443	tcp	-	-	-	-	OTH	T	T	0	H	1	40	0	0	-	6
+1700000090.010000	CZUtyx2XXfPUf9yNac	10.2.0.1	40009	10.2.0.2	80	tcp	-	-	-	-	RSTRH	T	T	0	^r	0	0	1	40	-	6
+1700000040.010000	CDuSvxMpRd1MrFge5	10.2.0.1	40006	10.2.0.2	40007	tcp	-	0.010000	0	5	OTH	T	T	0	^hd	0	0	2	85	-	6
+1700000110.000000	CBXbkyqwMbZMBBQbh	10.2.0.2	40020	10.2.0.1	53	udp	-	-	-	-	SHR	T	T	0	^d	0	0	1	42	-	17
+1700000130.000000	CtAfXM3LwNNFD0it28	10.2.0.1	123	10.2.0.2	53	udp	dns	-	-	-	S0	T	T	0	D	1	61	0	0	-	17
+1700000140.000000	Ciafo615IRXMBLHE48	10.2.0.2	53	10.2.0.1	40022	udp	dns	-	-	-	S0	T	T	0	D^	1	77	0	0	-	17
+1700000150.000000	Ctxgyj1VKHcCbdvzvl	10.2.0.2	53	10.2.0.1	40023	udp	dns	0.030000	115	49	SF	T	T	0	D^d	3	199	1	77	-	17
+1700000160.000000	Csdo9f3rxLqUYCPmU9	10.2.0.1	40024	10.2.0.2	53	udp	dns	0.010000	33	49	SF	T	T	0	Dd	1	61	1	77	-	17
+1700000170.000000	CumJ1B1UfnOToSDcqh	10.2.0.1	40025	224.0.0.251	5353	udp	dns	-	-	-	S0	T	T	0	D	1	77	0	0	-	17
+1700000120.000000	CShzWlMJBFtpKpXTh	10.2.0.2	40021	10.2.0.1	123	udp	ntp	0.010000	48	48	SF	T	T	0	^dD	1	76	1	76	-	17
+1700000180.000000	CNzJWr1wkilPTmsVdj	10.2.0.2	53	10.2.0.1	40026	udp	-	-	-	-	S0	T	T	0	D^	1	40	0	0	-	17
+1700000190.000000	CvVymsQvliKhb1AFj	10.2.0.1	40027	10.2.0.2	53	udp	-	-	-	-	S0	T	T	0	D	1	39	0	0	-	17
+1700000200.000000	CMTUFj2tB5JFBuOWd8	10.2.0.2	5353	10.2.0.1	40028	udp	dns	-	-	-	S0	T	T	0	D^	1	77	0	0	-	17
+1700000210.000000	C1pb5U2JnnkmDT4DA9	10.2.0.2	5355	10.2.0.1	40029	udp	dns	-	-	-	S0	T	T	0	D^	1	77	0	0	-	17
+1700000230.000000	Cdre8IlnAxAtLd9Rc	2001:db8::2	53	2001:db8::1	40031	udp	dns	-	-	-	S0	T	T	0	D^	1	97	0	0	-	17
+1700000100.010000	C7z09dWK79GiR7mI6	10.2.0.1	40010	10.2.0.2	22	tcp	-	-	-	-	OTH	T	T	0	^a	0	0	1	40	-	6
+1700000220.000000	CqgVunD8DXEv5eaA6	10.2.0.1	40030	10.2.0.2	9999	udp	-	-	-	-	S0	T	T	0	D	1	77	0	0	-	17
+1700000060.010000	CvPa0U3KWO4ZcWkwKf	10.2.0.1	8080	10.2.0.2	443	tcp	-	-	-	-	OTH	T	T	0	D	1	50	0	0	-	6
+1700000050.010000	CYOchI3DEp50xNOvH4	10.2.0.1	40008	10.2.0.2	80	tcp	-	0.010000	0	8	OTH	T	T	0	^dA	1	40	1	48	-	6
+1700000030.010000	Cw9jG14mzfA8Elfa45	10.2.0.1	40004	10.2.0.2	40005	tcp	-	0.020000	5	0	OTH	T	T	0	^hAD	2	85	1	40	-	6
+1700000010.010000	CBnQxM3oftYNjBbqyc	10.2.0.1	40001	10.2.0.2	80	tcp	-	-	-	-	OTH	T	T	0	^h	0	0	1	40	-	6
+#close	2026-12-22-05-55-51

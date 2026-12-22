@@ -1,7 +1,13 @@
-//! IP fragment reassembly. Zeek counts a fragmented datagram once, when its last missing
-//! fragment arrives (observed with Zeek 9.0.2 on `corpus/synthetic/ipv4_fragments.pcap` and
-//! `tools/corpus/gen_conn_gaps.py`): the time is that fragment's, the IP size is the size of
-//! the whole datagram, and a datagram that never completes is not counted at all.
+//! IP fragment reassembly. Zeek counts a fragmented datagram once, when the fragment that
+//! completes it arrives (observed with Zeek 9.0.2 on `corpus/synthetic/ipv4_fragments.pcap` and
+//! the captures of `tools/corpus/gen_conn_gaps.py`): the time is that fragment's, the IP size is
+//! the size of the whole datagram, and a datagram that never completes is not counted at all.
+//!
+//! How overlapping, repeated or inconsistent fragments are combined (the first data received
+//! wins; the datagram's size comes from the last fragment and grows when data goes past it; an
+//! IPv6 fragment header with offset 0 and no "more fragments" still goes through reassembly) was
+//! taken from reading Zeek's `src/Frag.cc` where its documentation is silent, and checked against
+//! its output on `corpus/synthetic/edge_seed100.pcap`.
 use crate::packet::{Packet, reassembled};
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -10,50 +16,96 @@ use std::net::IpAddr;
 const MAX_PIECES: usize = 1024;
 /// Datagrams being reassembled at once; the oldest is dropped beyond this.
 const MAX_DATAGRAMS: usize = 4096;
+/// Zeek's `frag_timeout`: a datagram not completed within 5 minutes is forgotten.
+const FRAG_TIMEOUT: u64 = 300_000_000_000;
 
+/// Zeek keys fragments on the addresses and the identification only.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Key {
     src: IpAddr,
     dst: IpAddr,
-    proto: u8,
     id: u32,
 }
 
 #[derive(Debug, Clone, Default)]
 struct Datagram {
-    /// Fragment data by offset.
+    /// Data received, as non-overlapping pieces sorted by offset.
     pieces: Vec<(usize, Vec<u8>)>,
-    /// End of the datagram, once the last fragment is seen.
-    total: Option<usize>,
-    /// Unfragmented header length, from the first fragment.
-    header: Option<u64>,
+    /// Size of the payload, once a last fragment has been seen (0: not known yet).
+    size: usize,
+    /// The protocol of the payload (from the latest fragment at offset 0).
+    proto: u8,
+    /// Unfragmented header length, from the first fragment received.
+    header: u64,
+    /// Time of the first fragment, for the timeout.
+    created: u64,
     /// Order of arrival, to drop the oldest when there are too many.
     order: u64,
-    /// A fragment was cut by the snap length: the datagram can be counted but not read.
-    cut: bool,
 }
 
 impl Datagram {
-    /// The payload, if every byte from 0 to the end has arrived.
-    fn whole(&self) -> Option<Vec<u8>> {
-        let total = self.total?;
-        let mut sorted: Vec<&(usize, Vec<u8>)> = self.pieces.iter().collect();
-        sorted.sort_by_key(|(o, _)| *o);
-        let mut out = vec![0u8; total];
-        let mut covered = 0;
-        for (offset, data) in sorted {
-            if *offset > covered {
-                return None;
+    /// Adds `data` at `offset`, keeping the bytes already received where they overlap.
+    fn insert(&mut self, offset: usize, data: &[u8]) {
+        let end = offset + data.len();
+        let mut at = offset;
+        let mut new = Vec::new();
+        for (s, d) in &self.pieces {
+            let e = s + d.len();
+            if e <= at || *s >= end {
+                continue;
             }
-            let end = (offset + data.len()).min(total);
-            if end > covered {
-                let from = covered - offset;
-                let part = data.get(from..end - offset)?;
-                out.get_mut(covered..end)?.copy_from_slice(part);
-                covered = end;
+            if *s > at {
+                new.push((at, *s));
+            }
+            at = at.max(e);
+        }
+        if at < end {
+            new.push((at, end));
+        }
+        for (s, e) in new {
+            if let Some(part) = data.get(s - offset..e - offset) {
+                self.pieces.push((s, part.to_vec()));
             }
         }
-        (covered >= total).then_some(out)
+        self.pieces.sort_by_key(|(s, _)| *s);
+    }
+
+    /// The payload, if the datagram is complete.
+    fn whole(&mut self) -> Option<Vec<u8>> {
+        let first = self.pieces.first()?;
+        if first.0 > 0 || self.size == 0 {
+            return None;
+        }
+        // The end of the run of pieces that starts at 0.
+        let mut reach = 0;
+        let mut gap = false;
+        for (s, d) in &self.pieces {
+            if *s > reach {
+                gap = true;
+                break;
+            }
+            reach = reach.max(s + d.len());
+        }
+        let last = self.pieces.last().map_or(0, |(s, d)| s + d.len());
+        if gap {
+            if reach < self.size {
+                return None;
+            }
+            self.size = reach;
+        } else if last > self.size {
+            self.size = last;
+        } else if last < self.size {
+            return None;
+        }
+        let mut out = vec![0u8; self.size];
+        for (s, d) in &self.pieces {
+            if *s >= self.size {
+                break;
+            }
+            let end = (s + d.len()).min(self.size);
+            out.get_mut(*s..end)?.copy_from_slice(d.get(..end - s)?);
+        }
+        Some(out)
     }
 }
 
@@ -74,9 +126,15 @@ impl Defrag {
         let key = Key {
             src: p.src,
             dst: p.dst,
-            proto: frag.proto,
             id: frag.id,
         };
+        if self
+            .open
+            .get(&key)
+            .is_some_and(|d| p.ts.saturating_sub(d.created) > FRAG_TIMEOUT)
+        {
+            self.open.remove(&key);
+        }
         if !self.open.contains_key(&key) && self.open.len() >= MAX_DATAGRAMS {
             let oldest = self
                 .open
@@ -90,31 +148,31 @@ impl Defrag {
         self.count += 1;
         let order = self.count;
         let d = self.open.entry(key.clone()).or_insert_with(|| Datagram {
+            proto: frag.proto,
+            header: frag.header,
+            created: p.ts,
             order,
             ..Datagram::default()
         });
-        // The declared length of this fragment's data counts even when it was not captured.
-        let declared = if frag.complete {
-            frag.data.len()
-        } else {
-            d.cut = true;
-            frag.data.len()
-        };
-        if !frag.more {
-            d.total = Some(frag.offset + declared);
-        }
+        let upper = frag.offset + frag.data.len();
         if frag.offset == 0 {
-            d.header = Some(frag.header);
+            d.proto = frag.proto;
         }
-        d.pieces.push((frag.offset, frag.data));
+        if !frag.more && d.size == 0 {
+            d.size = upper;
+        }
+        if d.size != 0 && upper > d.size {
+            d.size = upper;
+        }
+        d.insert(frag.offset, &frag.data);
         if d.pieces.len() > MAX_PIECES {
             self.open.remove(&key);
             return None;
         }
         let payload = d.whole()?;
-        let header = d.header.unwrap_or(if frag.v6 { 40 } else { 20 });
+        let (header, proto) = (d.header, d.proto);
         self.open.remove(&key);
         p.ip_bytes = header + u64::try_from(payload.len()).unwrap_or(0);
-        reassembled(p, frag.proto, frag.v6, payload)
+        reassembled(p, proto, frag.v6, payload)
     }
 }

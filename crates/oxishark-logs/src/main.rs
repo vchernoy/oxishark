@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: oxilog -r <capture|-> [-d <directory>] [--stdout [--log <name>]] [--checksums]
+const USAGE: &str =
+    "usage: oxilog -r <capture|-> [-d <directory>] [--stdout [--log <name>]] [--checksums]
 
 Reads a pcap or pcapng capture (also gzip, LZ4 or zstd compressed; '-' is the standard input)
 and writes Zeek-style logs in Zeek's tab-separated format: conn.log, and each protocol log

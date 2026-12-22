@@ -13,6 +13,40 @@ use std::net::IpAddr;
 /// Zeek's default inactivity timeouts, in nanoseconds.
 const TCP_TIMEOUT: u64 = 300_000_000_000;
 const OTHER_TIMEOUT: u64 = 60_000_000_000;
+/// Zeek's TCP timers (`zeek -e 'print tcp_SYN_timeout, ...'`), in nanoseconds:
+/// `tcp_SYN_timeout`, `tcp_attempt_delay`, `tcp_close_delay` and `tcp_connection_linger` are
+/// 5 s, `tcp_session_timer` is 6 s.
+const SECONDS_5: u64 = 5_000_000_000;
+const SESSION_TIMER: u64 = 6_000_000_000;
+
+/// A pending TCP timer: when Zeek's packet time reaches it, the connection may be removed, and a
+/// later packet on the same endpoints then starts a new connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Timer {
+    /// Periodic check: removes a connection that has been quiet for 5 s and is closed on one
+    /// side (with the other closed, reset or silent), or silent on both.
+    Expire,
+    /// Removes an attempt (a SYN) that got no answer.
+    Attempt,
+    /// Removes a connection whose close is complete.
+    Delete,
+    /// The DNS analyzer's check (UDP): removes a connection quiet for 9 s or more.
+    Dns,
+}
+
+/// Zeek's `dns_session_timeout` (10 s), in nanoseconds.
+const DNS_SESSION: u64 = 10_000_000_000;
+
+/// A timer in the table's queue, for the connection created as number `index`. `generation`
+/// tells timers cancelled since (TCP cancels its timers when its close is complete).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Due {
+    at: u64,
+    order: u64,
+    index: u64,
+    generation: u32,
+    timer: Timer,
+}
 
 /// Zeek 9.0.2's default `likely_server_ports` (`zeek -e 'event zeek_init() { print
 /// likely_server_ports; }'`): a connection whose first packet comes from one of these ports, to
@@ -26,8 +60,10 @@ const LIKELY_UDP: [u16; 24] = [
     53, 67, 88, 123, 137, 161, 162, 389, 443, 514, 1812, 2123, 2152, 3389, 3544, 4011, 4754, 4789,
     5060, 5072, 5353, 5355, 6081, 20000,
 ];
-/// UDP ports Zeek's DNS analyzer is attached to (137 is NetBIOS name service).
+/// UDP ports Zeek's DNS analyzer is attached to (137 is the `NetBIOS` name service).
 const DNS_PORTS: [u16; 4] = [53, 137, 5353, 5355];
+/// Zeek's `dns_max_queries`.
+const DNS_MAX_QUERIES: u16 = 25;
 
 /// Transport protocol of a connection, as the `proto` column names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -199,6 +235,14 @@ struct Live {
     udp_chk: [Scaled; 2],
     /// The DNS analyzer has parsed its first message.
     dns_seen: bool,
+    /// The DNS analyzer gave up on the connection.
+    dns_done: bool,
+    /// Timers started by the latest packet, for the table's queue.
+    pending: Vec<(u64, Timer)>,
+    /// Bumped when the connection's TCP timers are cancelled.
+    generation: u32,
+    /// The TCP connection has not finished or been reset (its periodic check goes on).
+    active: bool,
 }
 
 /// Map of ICMP request types to their reply types (`ICMPv4`, then `ICMPv6`).
@@ -260,6 +304,12 @@ pub struct Table {
     defrag: Defrag,
     /// Check TCP and UDP checksums (as Zeek does without `-C`).
     checksums: bool,
+    /// Timers of the live connections, earliest first.
+    queue: std::collections::BinaryHeap<std::cmp::Reverse<Due>>,
+    /// Timers queued so far (ties keep their order).
+    order: u64,
+    /// The key of each live connection, by creation number.
+    keys: HashMap<u64, Key>,
 }
 
 impl Table {
@@ -277,6 +327,10 @@ impl Table {
     /// Reassembles IP fragments: returns the packet unchanged when it is not a fragment, the
     /// whole datagram when this fragment completes one, and `None` otherwise.
     pub(crate) fn defrag(&mut self, p: Packet) -> Option<Packet> {
+        // Zeek drops a packet whose IPv4 header checksum is wrong before anything else.
+        if self.checksums && p.bad_ip_checksum {
+            return None;
+        }
         self.defrag.add(p)
     }
 
@@ -296,15 +350,17 @@ impl Table {
             Transport::Other => (Proto::Unknown, (p.src, 0), (p.dst, 0), false),
         };
         let key = Key::new(proto, p.ip_proto, sender, receiver);
+        self.advance(p.ts);
         if let Some(live) = self.live.get(&key) {
             if starts_anew(live, p) {
                 if let Some(old) = self.live.remove(&key) {
+                    self.keys.remove(&old.conn.index);
                     self.done.push(finish(old));
                 }
             }
         }
         let created = &mut self.created;
-        let live = self.live.entry(key).or_insert_with(|| {
+        let live = self.live.entry(key.clone()).or_insert_with(|| {
             *created += 1;
             let flipped = reply || flipped_at_start(p, sender.1, receiver.1);
             let (orig, resp) = if flipped {
@@ -339,6 +395,16 @@ impl Table {
                 udp_len: [None; 2],
                 udp_chk: [Scaled::default(); 2],
                 dns_seen: false,
+                dns_done: false,
+                pending: match proto {
+                    Proto::Tcp => vec![(p.ts.saturating_add(SECONDS_5), Timer::Expire)],
+                    Proto::Udp if DNS_PORTS.contains(&resp.1) => {
+                        vec![(p.ts.saturating_add(DNS_SESSION), Timer::Dns)]
+                    }
+                    _ => Vec::new(),
+                },
+                generation: 0,
+                active: true,
             }
         });
         if live.conn.uid.is_empty() {
@@ -346,7 +412,18 @@ impl Table {
         }
         let side = usize::from(sender != live.conn.orig);
         let side = update(live, side, p, self.checksums);
+        for (at, timer) in live.pending.drain(..) {
+            self.order += 1;
+            self.queue.push(std::cmp::Reverse(Due {
+                at,
+                order: self.order,
+                index: live.conn.index,
+                generation: live.generation,
+                timer,
+            }));
+        }
         let c = &live.conn;
+        self.keys.insert(c.index, key);
         Seen {
             uid: c.uid.clone(),
             orig: c.orig,
@@ -387,6 +464,115 @@ impl Table {
     }
 }
 
+/// Adds the TCP timers the latest segment started.
+fn schedule(live: &mut Live, now: u64) {
+    let sig = live.tcp.signals;
+    let last = live.conn.last;
+    if sig.attempt {
+        live.pending
+            .push((now.saturating_add(SECONDS_5), Timer::Attempt));
+    }
+    if sig.half {
+        live.pending
+            .push((last.saturating_add(SESSION_TIMER), Timer::Expire));
+    }
+    if sig.complete {
+        // The TCP timers are cancelled; only the removal is left.
+        live.generation = live.generation.wrapping_add(1);
+        live.pending.retain(|(_, t)| *t == Timer::Dns);
+        live.pending
+            .push((last.saturating_add(SECONDS_5), Timer::Delete));
+    }
+    if sig.done {
+        live.active = false;
+    }
+}
+
+/// What a timer does when Zeek's packet time reaches `now` (timers run with the time of the
+/// packet that moved the clock, not the time they were set for): `None` removes the
+/// connection, `Some` gives the next time of a timer that repeats.
+fn fire(live: &Live, timer: Timer, now: u64) -> Result<Option<u64>, ()> {
+    let [o, r] = &live.tcp.ends;
+    match timer {
+        Timer::Delete => Err(()),
+        Timer::Attempt => {
+            if live.active
+                && matches!(o.state, State::SynSent | State::SynAckSent)
+                && r.state == State::Inactive
+            {
+                Err(())
+            } else {
+                Ok(None)
+            }
+        }
+        Timer::Expire => {
+            if !live.active {
+                return Ok(None);
+            }
+            if live.conn.last.saturating_add(SECONDS_5) < now {
+                let closed = o.did_close || r.did_close;
+                let over = (o.did_close && r.did_close)
+                    || o.state == State::Reset
+                    || r.state == State::Reset
+                    || o.state == State::Inactive
+                    || r.state == State::Inactive;
+                if (closed && over) || (o.state == State::Inactive && r.state == State::Inactive) {
+                    return Err(());
+                }
+            }
+            Ok(Some(now.saturating_add(SESSION_TIMER)))
+        }
+        Timer::Dns => {
+            if live.dns_done {
+                Ok(None)
+            } else if now.saturating_sub(live.conn.last) >= DNS_SESSION - 1_000_000_000 {
+                Err(())
+            } else {
+                Ok(Some(now.saturating_add(DNS_SESSION)))
+            }
+        }
+    }
+}
+
+impl Table {
+    /// Runs every timer due by `now`.
+    fn advance(&mut self, now: u64) {
+        while let Some(std::cmp::Reverse(due)) = self.queue.peek().copied() {
+            if due.at > now {
+                return;
+            }
+            self.queue.pop();
+            let Some(key) = self.keys.get(&due.index).cloned() else {
+                continue;
+            };
+            let Some(live) = self.live.get(&key).filter(|l| l.conn.index == due.index) else {
+                continue;
+            };
+            let tcp_timer = matches!(due.timer, Timer::Expire | Timer::Attempt);
+            if tcp_timer && due.generation != live.generation {
+                continue;
+            }
+            match fire(live, due.timer, now) {
+                Err(()) => {
+                    self.keys.remove(&due.index);
+                    if let Some(old) = self.live.remove(&key) {
+                        self.done.push(finish(old));
+                    }
+                }
+                Ok(Some(at)) => {
+                    self.order += 1;
+                    self.queue.push(std::cmp::Reverse(Due {
+                        at,
+                        order: self.order,
+                        ..due
+                    }));
+                }
+                Ok(None) => {}
+            }
+        }
+    }
+}
+
 /// Whether `p` begins a new connection on the same endpoints instead of continuing `live`.
 fn starts_anew(live: &Live, p: &Packet) -> bool {
     let timeout = if live.conn.proto == Proto::Tcp {
@@ -394,7 +580,7 @@ fn starts_anew(live: &Live, p: &Packet) -> bool {
     } else {
         OTHER_TIMEOUT
     };
-    if p.ts.saturating_sub(live.conn.last) > timeout {
+    if p.ts.saturating_sub(live.conn.last) >= timeout {
         return true;
     }
     if let Transport::Tcp {
@@ -475,11 +661,10 @@ fn update(live: &mut Live, mut side: usize, p: &Packet, checksums: bool) -> usiz
             if live.book.touched {
                 live.conn.last = p.ts;
             }
+            schedule(live, p.ts);
             count(&mut live.conn, side, p);
         }
-        Transport::Udp {
-            payload, ulen, ..
-        } => {
+        Transport::Udp { payload, ulen, .. } => {
             if checksums && p.bad_checksum {
                 bad_checksum(live, side);
                 return side;
@@ -496,9 +681,17 @@ fn update(live: &mut Live, mut side: usize, p: &Packet, checksums: bool) -> usiz
             live.book.once(side, b'D');
             dns_flip(live, side, p);
         }
-        Transport::Icmp { payload, .. } => {
+        Transport::Icmp {
+            payload, captured, ..
+        } => {
+            if checksums && p.bad_checksum {
+                return side;
+            }
             live.conn.last = p.ts;
-            count(&mut live.conn, side, p);
+            // Zeek counts an ICMP packet only when the whole message was captured.
+            if captured {
+                count(&mut live.conn, side, p);
+            }
             if let Some(b) = live.conn.bytes.get_mut(side) {
                 *b += payload;
             }
@@ -511,24 +704,31 @@ fn update(live: &mut Live, mut side: usize, p: &Packet, checksums: bool) -> usiz
     side
 }
 
-/// Zeek's DNS analyzer flips a connection whose first message, sent by the originator, is a
-/// response (unless the responder is a multicast address). Only the addresses move: the
-/// counters and the letters already recorded stay with the roles.
+/// Zeek's DNS analyzer (on the DNS ports) flips a connection whose first message, sent by the
+/// originator, is a response (unless the responder is a multicast address). Only the addresses
+/// move: the counters and the letters already recorded stay with the roles. A message with more
+/// than 25 questions (`dns_max_queries`) is a reassembly-style limit (`X`) and ends the analysis.
 fn dns_flip(live: &mut Live, side: usize, p: &Packet) {
-    if live.dns_seen || !DNS_PORTS.contains(&live.conn.resp.1) {
+    if live.dns_done || !DNS_PORTS.contains(&live.conn.resp.1) {
         return;
     }
-    let Some(flags) = p.dns_flags else {
+    let Some((flags, questions)) = p.dns_head else {
         return;
     };
     let opcode = (flags >> 11) & 0xf;
     if live.conn.resp.1 != 137 && !matches!(opcode, 0 | 4 | 5) {
         return;
     }
-    live.dns_seen = true;
-    if side == 0 && flags & 0x8000 != 0 && !live.conn.resp.0.is_multicast() {
-        std::mem::swap(&mut live.conn.orig, &mut live.conn.resp);
-        live.book.history.push('^');
+    if !live.dns_seen {
+        live.dns_seen = true;
+        if side == 0 && flags & 0x8000 != 0 && !live.conn.resp.0.is_multicast() {
+            std::mem::swap(&mut live.conn.orig, &mut live.conn.resp);
+            live.book.history.push('^');
+        }
+    }
+    if questions > DNS_MAX_QUERIES {
+        live.book.limit();
+        live.dns_done = true;
     }
 }
 

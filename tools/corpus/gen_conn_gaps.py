@@ -8,6 +8,8 @@
                          a DNS response seen first
   conn_fragments.pcap    IPv4 and IPv6 fragments: in order, out of order, duplicated, incomplete
   conn_checksums.pcap    bad TCP and UDP checksums (letter C when checksums are checked)
+  conn_timers.pcap       when Zeek's TCP timers end a connection, so that a later packet on the
+                         same endpoints starts a new one; DNS sessions; a gap on an unusual port
 
 Usage: gen_conn_gaps.py <outdir>
 Every capture is Ethernet; checksums are correct unless the case is about them.
@@ -43,7 +45,9 @@ def pseudo(src: str, dst: str, proto: int, length: int) -> bytes:
 
 
 def tcp(src, dst, sport, dport, seq, ack, flags, win=8192, data=b"", bad=False) -> bytes:
-    h = struct.pack(">HHIIBBHHH", sport, dport, seq & 0xFFFFFFFF, ack & 0xFFFFFFFF, 5 << 4, flags, win, 0, 0)
+    h = struct.pack(
+        ">HHIIBBHHH", sport, dport, seq & 0xFFFFFFFF, ack & 0xFFFFFFFF, 5 << 4, flags, win, 0, 0
+    )
     seg = h + data
     c = csum(pseudo(src, dst, 6, len(seg)) + seg) ^ (0x5555 if bad else 0)
     return seg[:16] + struct.pack(">H", c) + seg[18:]
@@ -60,7 +64,9 @@ def udp(src, dst, sport, dport, data, bad=False, zero=False) -> bytes:
 def ip4(src, dst, proto, payload, ident=1, offset=0, more=False, total=None) -> bytes:
     total = 20 + len(payload) if total is None else total
     word = (offset // 8) | (0x2000 if more else 0)
-    h = struct.pack(">BBHHHBBH4s4s", 0x45, 0, total, ident, word, 64, proto, 0, addr(src), addr(dst))
+    h = struct.pack(
+        ">BBHHHBBH4s4s", 0x45, 0, total, ident, word, 64, proto, 0, addr(src), addr(dst)
+    )
     return h[:10] + struct.pack(">H", csum(h)) + h[12:] + payload
 
 
@@ -305,8 +311,10 @@ def flip(path):
         out.append((t_, eth(ip6(a, b, 17, seg) if ":" in a else ip4(a, b, 17, seg))))
 
     query = bytes.fromhex("12340100000100000000000003777777076578616d706c6503636f6d0000010001")
-    answer = bytes.fromhex("1234818000010001000000000377777707") + query[17:] + bytes.fromhex(
-        "c00c000100010000003c00045db8d822"
+    answer = (
+        bytes.fromhex("1234818000010001000000000377777707")
+        + query[17:]
+        + bytes.fromhex("c00c000100010000003c00045db8d822")
     )
     t += 10
     # UDP from a likely server port to an unlikely one (flipped when it starts).
@@ -444,12 +452,79 @@ def checksums(path):
     write(path, out)
 
 
+def timers(path):
+    out: list[tuple[float, bytes]] = []
+    c, s = "10.5.0.1", "10.5.0.2"
+    t = T0
+
+    def conn(port, sport=80):
+        nonlocal t
+        t += 100
+        return Tcp(out, t, c, s, port, sport)
+
+    # Data 4 s and 6 s after a complete close (removed 5 s after the last packet).
+    k = conn(40001)
+    k.handshake()
+    k.send("c", PSH | ACK, b"a" * 10)
+    k.close()
+    k.send("c", PSH | ACK, b"late", dt=4)
+    k.send("c", PSH | ACK, b"later", dt=6)
+    # A SYN repeated with the same sequence number 4 s and then 7 s later (attempt timer).
+    k = conn(40002)
+    k.send("c", SYN)
+    k.send("c", SYN, seq=k.seq["c"] - 1, dt=4)
+    k.send("c", SYN, seq=k.seq["c"] - 1, dt=7)
+    # A FIN with no answer, then data 20 s later (expire timer, half closed, peer silent).
+    k = conn(40003)
+    k.send("c", SYN)
+    k.send("c", FIN, seq=k.seq["c"])
+    k.send("c", PSH | ACK, b"x", dt=20)
+    # Established, the originator closes, then silence for 20 s, then the responder's data.
+    k = conn(40004)
+    k.handshake()
+    k.send("c", FIN | ACK)
+    k.send("s", PSH | ACK, b"y" * 5, dt=20)
+    # A RST then data 3 s and 9 s later.
+    k = conn(40005)
+    k.handshake()
+    k.send("s", RST | ACK)
+    k.send("c", PSH | ACK, b"z", dt=3)
+    k.send("c", PSH | ACK, b"z", dt=6)
+    # Data only, one way, with gaps of 30 s (no timer ends it).
+    k = conn(40006)
+    for _ in range(4):
+        k.send("c", PSH | ACK, b"w" * 3, dt=30)
+    # A gap on a port with no analyzer.
+    k = conn(40007, 7777)
+    k.handshake()
+    k.send("c", PSH | ACK, b"a" * 10)
+    k.seq["c"] += 10
+    k.send("c", PSH | ACK, b"b" * 10)
+    k.send("s", ACK)
+    k.close()
+
+    def u(t_, a, b, sp, dp, data):
+        out.append((t_, eth(ip4(a, b, 17, udp(a, b, sp, dp, data)))))
+
+    query = bytes.fromhex("12340100000100000000000003777777076578616d706c6503636f6d0000010001")
+    # DNS on port 53: queries 5 s, 12 s and 25 s apart.
+    t += 100
+    for dt in (0, 5, 17, 42):
+        u(t + dt, c, s, 40008, 53, query)
+    # The same on a port without the DNS analyzer.
+    t += 100
+    for dt in (0, 5, 17, 42):
+        u(t + dt, c, s, 40009, 9999, query)
+    write(path, out)
+
+
 def main() -> None:
     d = sys.argv[1]
     tcp_history(os.path.join(d, "conn_tcp_history.pcap"))
     flip(os.path.join(d, "conn_flip.pcap"))
     fragments(os.path.join(d, "conn_fragments.pcap"))
     checksums(os.path.join(d, "conn_checksums.pcap"))
+    timers(os.path.join(d, "conn_timers.pcap"))
 
 
 if __name__ == "__main__":

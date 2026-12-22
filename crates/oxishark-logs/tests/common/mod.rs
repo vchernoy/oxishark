@@ -45,12 +45,22 @@ pub(crate) fn root() -> PathBuf {
 /// Every log oxilog writes for `capture` (a path from the repository root), by name.
 #[must_use]
 pub(crate) fn oxilog(capture: &str) -> BTreeMap<String, String> {
+    oxilog_with(capture, false)
+}
+
+/// [`oxilog`], checking TCP and UDP checksums when `checksums` is set (`oxilog --checksums`).
+#[must_use]
+pub(crate) fn oxilog_with(capture: &str, checksums: bool) -> BTreeMap<String, String> {
     let path = root().join(capture);
     let path = path.to_str().unwrap_or_default().to_string();
     let Ok(mut reader) = oxishark_input::open_capture(&path, true, Compat::default()) else {
         panic!("cannot open {path}");
     };
-    let mut logs = Logs::default();
+    let mut logs = if checksums {
+        Logs::checking_checksums()
+    } else {
+        Logs::default()
+    };
     while let Ok(Some(frame)) = reader.next_frame() {
         logs.frame(&frame);
     }
@@ -61,21 +71,39 @@ pub(crate) fn oxilog(capture: &str) -> BTreeMap<String, String> {
 }
 
 /// Compares oxilog's `log` for each (reference name, capture) with Zeek's, matching rows on
-/// `key`; `known` lists (reference name, row key, field) cells that differ on purpose. Returns
-/// the number of cells compared.
+/// `key`; `known` lists (reference name, row key, field) cells that differ on purpose (a row key
+/// of `*` stands for every row). Returns the number of cells compared.
 pub(crate) fn compare(
     log: &str,
     cases: &[(&str, &str)],
     key: &[&str],
     known: &[(&str, &str, &str)],
 ) -> usize {
+    compare_with(log, cases, key, known, false)
+}
+
+/// [`compare`] for `oxilog --checksums` when `checksums` is set, against Zeek's log made
+/// without `-C` (kept as `<name>.zeek-checksums-<log>.log`).
+pub(crate) fn compare_with(
+    log: &str,
+    cases: &[(&str, &str)],
+    key: &[&str],
+    known: &[(&str, &str, &str)],
+    checksums: bool,
+) -> usize {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let kind = if checksums { "checksums-" } else { "" };
     let mut checked = 0;
     for (name, capture) in cases {
-        let reference = std::fs::read_to_string(data.join(format!("{name}.zeek-{log}.log")))
+        let reference = std::fs::read_to_string(data.join(format!("{name}.zeek-{kind}{log}.log")))
             .unwrap_or_else(|e| panic!("{name}: no Zeek {log}.log: {e}"));
         let zeek = rows(&reference, key);
-        let ours = rows(oxilog(capture).get(log).map_or("", String::as_str), key);
+        let ours = rows(
+            oxilog_with(capture, checksums)
+                .get(log)
+                .map_or("", String::as_str),
+            key,
+        );
         assert!(!zeek.is_empty(), "{name}: no reference rows");
         assert_eq!(
             ours.keys().collect::<Vec<_>>(),
@@ -85,7 +113,9 @@ pub(crate) fn compare(
         for (k, z) in &zeek {
             let o = &ours[k];
             for (field, value) in z {
-                if known.contains(&(*name, k.as_str(), field.as_str())) {
+                if known.contains(&(*name, k.as_str(), field.as_str()))
+                    || known.contains(&(*name, "*", field.as_str()))
+                {
                     continue;
                 }
                 assert_eq!(o.get(field), Some(value), "{name}: {log}.log {k}: {field}");

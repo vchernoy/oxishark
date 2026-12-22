@@ -57,12 +57,11 @@ impl Scaled {
             self.threshold = threshold;
             return false;
         }
-        match threshold.checked_mul(10) {
-            Some(next) => self.threshold = next,
-            None => {
-                self.threshold = threshold;
-                self.count = 0;
-            }
+        if let Some(next) = threshold.checked_mul(10) {
+            self.threshold = next;
+        } else {
+            self.threshold = threshold;
+            self.count = 0;
         }
         true
     }
@@ -140,7 +139,10 @@ impl Reasm {
     /// Moves `next` over the blocks that are now in order.
     fn deliver(&mut self) {
         loop {
-            let Some((_, &e)) = self.blocks.range(..=self.next).find(|&(_, &e)| e > self.next)
+            let Some((_, &e)) = self
+                .blocks
+                .range(..=self.next)
+                .find(|&(_, &e)| e > self.next)
             else {
                 return;
             };
@@ -223,7 +225,10 @@ impl End {
             let d = seq_delta(cur, self.start);
             return (i64::from(d) as u64, d < 0);
         }
-        (Self::full(cur, wraps).wrapping_sub(u64::from(self.start)), false)
+        (
+            Self::full(cur, wraps).wrapping_sub(u64::from(self.start)),
+            false,
+        )
     }
 
     fn no_data_acked(&self) -> bool {
@@ -244,9 +249,7 @@ impl End {
         let last = Self::full(self.last, self.seq_wraps);
         let ack = Self::full(self.ack, self.ack_wraps);
         let mut size = last.max(ack).wrapping_sub(u64::from(self.start));
-        if size != 0 {
-            size -= 1;
-        }
+        size = size.saturating_sub(1);
         if self.fin_cnt > 0 && size != 0 {
             size -= 1;
         }
@@ -269,10 +272,27 @@ impl End {
     }
 }
 
+/// What the latest segment means for Zeek's connection timers.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Signals {
+    /// The originator's SYN started an attempt (given up 5 s later without an answer).
+    pub(crate) attempt: bool,
+    /// The close is complete (both sides closed, or one reset, or one never spoke): the
+    /// connection is removed 5 s after its last packet.
+    pub(crate) complete: bool,
+    /// One side closed: the connection is checked again 6 s after its last packet.
+    pub(crate) half: bool,
+    /// The connection finished or was reset: its periodic check stops.
+    pub(crate) done: bool,
+}
+
 /// Both endpoints of a TCP connection, indexed by role (0: originator).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Tcp {
     pub(crate) ends: [End; 2],
+    /// Set by [`Tcp::segment`] for the segment it processed.
+    pub(crate) signals: Signals,
     /// Neither side has sent a SYN without ACK as its first packet.
     partial: bool,
     first_seen: [bool; 2],
@@ -363,6 +383,7 @@ impl Tcp {
     /// Processes one segment sent by `side`. Returns the side that sent it after any flip.
     #[allow(clippy::too_many_lines)]
     pub(crate) fn segment(&mut self, mut side: usize, s: Segment, h: &mut impl History) -> usize {
+        self.signals = Signals::default();
         let syn = s.flags & TCP_SYN != 0;
         let fin = s.flags & TCP_FIN != 0;
         let rst = s.flags & TCP_RST != 0;
@@ -426,10 +447,13 @@ impl Tcp {
             h.once(side, b'A');
         }
         // Zero window: not with a RST, after a RST, or once the peer has closed.
-        if s.window == 0 && !rst && peer.state != State::Closed && end.state != State::Reset {
-            if end.win0.hit() {
-                h.add(side, b'W');
-            }
+        if s.window == 0
+            && !rst
+            && peer.state != State::Closed
+            && end.state != State::Reset
+            && end.win0.hit()
+        {
+            h.add(side, b'W');
         }
         let both_closed = end.did_close && peer.did_close;
         if !both_closed {
@@ -461,9 +485,12 @@ impl Tcp {
         // The furthest sequence number; a data segment that does not pass it is a retransmission.
         let delta_last = seq_delta(one_past, end.last);
         if (syn || rst) && !(-TOO_LARGE_SEQ_DELTA..=TOO_LARGE_SEQ_DELTA).contains(&delta_last) {
+            // A SYN or RST far away from the stream is not trusted.
         } else if fin && end.last == end.start.wrapping_add(1) {
+            // Only a SYN and this FIN seen: trust the FIN (a connection of more than 2 GB).
             end.update_last(one_past);
         } else if end.state == State::Reset {
+            // Nothing after a RST is trusted.
         } else if delta_last > 0 {
             end.update_last(one_past);
         } else if s.len > 0 && end.rxmt.hit() {
@@ -474,25 +501,32 @@ impl Tcp {
             side ^= 1;
         }
         let partial = self.partial;
+        let mut sig = self.signals;
         let Some((end, peer)) = self.end_pair(side) else {
             return side;
         };
         if ack {
-            ack_received(peer, end, rel_ack, side ^ 1, partial, h);
+            ack_received(peer, end, rel_ack, side ^ 1, partial, h, &mut sig);
         }
-        let rel_data = if syn { rel_seq.wrapping_add(1) } else { rel_seq };
+        let rel_data = if syn {
+            rel_seq.wrapping_add(1)
+        } else {
+            rel_seq
+        };
         if s.len > 0 && !rst && !underflow && s.captured {
             data_sent(end, peer, rel_data, u64::from(s.len), h);
         }
-        check_eof(end, peer);
+        check_eof(end, peer, &mut sig);
         if do_close {
-            connection_closed(end, peer);
+            connection_closed(end, peer, &mut sig);
         }
+        self.signals = sig;
         side
     }
 
     /// Zeek's endpoint state machine. Returns whether the sender closed its side, and whether
     /// the roles were swapped (a SYN answering a SYN-ACK seen first).
+    #[allow(clippy::too_many_lines)]
     fn update_state(&mut self, side: usize, s: Segment, h: &mut impl History) -> (bool, bool) {
         let syn = s.flags & TCP_SYN != 0;
         let fin = s.flags & TCP_FIN != 0;
@@ -501,6 +535,8 @@ impl Tcp {
         let is_orig = side == 0;
         let mut do_close = false;
         let mut flipped = false;
+        let mut attempt = false;
+        let mut reset = false;
         let Some((end, peer)) = self.end_pair(side) else {
             return (false, false);
         };
@@ -508,6 +544,7 @@ impl Tcp {
             State::Inactive => {
                 if syn {
                     if is_orig {
+                        attempt = true;
                         end.set_state(if ack {
                             State::SynAckSent
                         } else {
@@ -555,6 +592,7 @@ impl Tcp {
                 }
                 if rst {
                     end.set_state(State::Reset);
+                    reset = true;
                     do_close = true;
                 }
             }
@@ -570,6 +608,9 @@ impl Tcp {
                     do_close = true;
                 }
                 if rst {
+                    if peer.state != State::Reset || peer.prev != State::Established {
+                        reset = true;
+                    }
                     end.set_state(State::Reset);
                     do_close = true;
                 }
@@ -584,11 +625,16 @@ impl Tcp {
             }
             State::Reset => {}
         }
+        self.signals.attempt |= attempt;
+        self.signals.done |= reset;
         if flipped {
             self.flip();
             h.add(0, b'^');
         }
-        if let Some(f) = self.first_seen.get_mut(if flipped { side ^ 1 } else { side }) {
+        if let Some(f) = self
+            .first_seen
+            .get_mut(if flipped { side ^ 1 } else { side })
+        {
             *f = true;
         }
         (do_close, flipped)
@@ -648,7 +694,15 @@ fn gap(end: &mut End, peer: &End, side: usize, len: u64, h: &mut impl History) {
 }
 
 /// The peer acknowledged `end`'s data up to `seq`; data never seen below it is a gap.
-fn ack_received(end: &mut End, peer: &End, mut seq: u64, side: usize, partial: bool, h: &mut impl History) {
+fn ack_received(
+    end: &mut End,
+    peer: &End,
+    mut seq: u64,
+    side: usize,
+    partial: bool,
+    h: &mut impl History,
+    sig: &mut Signals,
+) {
     if end.fin_cnt > 0 && seq >= end.fin_seq {
         seq = end.fin_seq.wrapping_sub(1);
     }
@@ -669,10 +723,17 @@ fn ack_received(end: &mut End, peer: &End, mut seq: u64, side: usize, partial: b
     }
     end.reasm.trim = seq;
     end.reasm.deliver();
-    check_eof(end, peer);
+    check_eof(end, peer, sig);
 }
 
-fn undelivered(end: &mut End, peer: &End, up_to: u64, side: usize, partial: bool, h: &mut impl History) {
+fn undelivered(
+    end: &mut End,
+    peer: &End,
+    up_to: u64,
+    side: usize,
+    partial: bool,
+    h: &mut impl History,
+) {
     if up_to <= 2 && partial {
         return;
     }
@@ -737,24 +798,33 @@ fn data_sent(end: &mut End, peer: &End, mut seq: u64, len: u64, h: &mut impl His
     }
 }
 
-fn check_eof(end: &mut End, peer: &End) {
+fn check_eof(end: &mut End, peer: &End, sig: &mut Signals) {
     if !end.did_eof
         && (end.fin_cnt > 0 || end.state == State::Closed || end.state == State::Reset)
         && !end.data_pending(peer)
     {
         end.did_eof = true;
         if end.close_deferred {
-            end.close_deferred = false;
-            end.did_close = true;
+            connection_closed(end, peer, sig);
         }
     }
 }
 
-fn connection_closed(end: &mut End, peer: &End) {
+/// `end` closed its side (FIN or RST); held back while its data is still pending.
+fn connection_closed(end: &mut End, peer: &End, sig: &mut Signals) {
     if end.data_pending(peer) {
         end.close_deferred = true;
         return;
     }
     end.close_deferred = false;
+    if end.did_close {
+        return;
+    }
     end.did_close = true;
+    if end.state == State::Reset || peer.did_close || peer.state == State::Inactive {
+        sig.complete = true;
+        sig.done = true;
+    } else if end.prev != State::Inactive {
+        sig.half = true;
+    }
 }
