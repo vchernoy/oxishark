@@ -1207,10 +1207,11 @@ mod tests {
 
     #[test]
     fn stream_order() {
+        const NONE: [Vec<u8>; 0] = [];
         let mut s = Stream::default();
-        assert!(s.segment(TCP_SYN, 99, b"").is_empty());
+        assert_eq!(s.segment(TCP_SYN, 99, b""), NONE);
         assert_eq!(s.segment(0, 100, b"ab"), [b"ab"]);
-        assert!(s.segment(0, 104, b"ef").is_empty());
+        assert_eq!(s.segment(0, 104, b"ef"), NONE);
         assert_eq!(s.segment(0, 102, b"cd"), [b"cd".to_vec(), b"ef".to_vec()]);
         assert_eq!(s.segment(0, 105, b"fgh"), [b"gh"]);
     }
