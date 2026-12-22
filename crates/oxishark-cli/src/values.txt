@@ -1005,9 +1005,13 @@
 *|V|dns.wks.protocol|142|ROHC
 *|V|dns.wks.protocol|143|Ethernet
 4.0,4.2|V|dns.wks.protocol|144|Unassigned
+4.4,4.6|V|dns.wks.protocol|144|AGGFRAG
 4.0,4.2|V|dns.wks.protocol|145|Unassigned
+4.4,4.6|V|dns.wks.protocol|145|NSH
 4.0,4.2|V|dns.wks.protocol|146|Unassigned
+4.4,4.6|V|dns.wks.protocol|146|Homa
 4.0,4.2|V|dns.wks.protocol|147|Unassigned
+4.4,4.6|V|dns.wks.protocol|147|Bit-stream Emulation
 *|V|dns.wks.protocol|148|Unassigned
 *|V|dns.wks.protocol|149|Unassigned
 *|V|dns.wks.protocol|150|Unassigned
@@ -1086,10 +1090,6 @@
 *|V|dns.wks.protocol|223|Unassigned
 *|V|dns.wks.protocol|224|Novell NCS Heartbeat
 *|T|dns.caa.flags.issuer_critical|Critical|Not critical
-4.4,4.6|V|dns.wks.protocol|144|AGGFRAG
-4.4,4.6|V|dns.wks.protocol|145|NSH
-4.4,4.6|V|dns.wks.protocol|146|Homa
-4.4,4.6|V|dns.wks.protocol|147|Bit-stream Emulation
 *|V|eth.type|0x800|IPv4
 *|V|eth.type|0x86dd|IPv6
 *|V|eth.type|0x8100|802.1Q Virtual LAN
