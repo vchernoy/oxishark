@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""ICMP and ICMPv6 message types with complete, well-formed headers (`icmp_types.pcap`).
+
+Usage: gen_icmp.py [out_dir]  (default corpus/synthetic). Deterministic: fixed addresses,
+identifiers, payloads and timestamps. A few frames carry a deliberately wrong checksum.
+"""
+
+import os
+import struct
+import sys
+from pathlib import Path
+
+from gen_rawip import pcap_bytes
+from scapy.all import ICMP, IP, TCP, UDP, Ether, ICMPv6EchoReply, ICMPv6EchoRequest, IPv6, Raw
+
+ROOT = Path(__file__).resolve().parents[2]
+M1, M2 = "aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"
+A, B, G = "192.0.2.1", "192.0.2.2", "192.0.2.254"
+
+
+def ping_payload(seconds, micros):
+    """The payload of Linux ping: a timestamp, then an incrementing pattern."""
+    return struct.pack("<II", seconds, micros) + bytes(range(0x10, 0x10 + 48))
+
+
+def quoted_udp():
+    return bytes(IP(src=B, dst=A, id=7, ttl=64) / UDP(sport=33434, dport=53) / Raw(b"hello"))
+
+
+def quoted_tcp():
+    return bytes(IP(src=B, dst=A, id=9, ttl=1) / TCP(sport=40000, dport=80, seq=1000, flags="S"))
+
+
+def csum(data):
+    """The Internet checksum of `data`."""
+    if len(data) % 2:
+        data += b"\0"
+    total = sum(struct.unpack(f">{len(data) // 2}H", data))
+    while total >> 16:
+        total = (total & 0xFFFF) + (total >> 16)
+    return ~total & 0xFFFF
+
+
+def extension(objects, good=True):
+    """An RFC 4884 extension structure; `objects` is a list of (class, ctype, data)."""
+    body = b"".join(struct.pack(">HBB", 4 + len(d), c, t) + d for c, t, d in objects)
+    head = struct.pack(">BBH", 0x20, 0, 0)
+    sum_ = csum(head + body) if good else 0x1234
+    return struct.pack(">BBH", 0x20, 0, sum_) + body
+
+
+def with_extension(kind, code, ext, quote=None):
+    """An error whose original datagram is padded to 128 bytes, followed by `ext`."""
+    quote = (quote or quoted_udp()).ljust(128, b"\0")
+    body = struct.pack(">BBHBBH", kind, code, 0, 0, len(quote) // 4, 0) + quote + ext
+    return Raw(body[:2] + struct.pack(">H", csum(body)) + body[4:])
+
+
+def frame(src, dst, icmp, ttl=64, ip_id=1):
+    return bytes(
+        Ether(src=src, dst=dst)
+        / IP(src=A if src == M1 else B, dst=B if src == M1 else A, id=ip_id, ttl=ttl, proto=1)
+        / icmp
+    )
+
+
+def v4():
+    out = []
+    n = [0]
+
+    def add(src, icmp, **kw):
+        n[0] += 1
+        dst = M2 if src == M1 else M1
+        out.append(frame(src, dst, icmp, ip_id=n[0], **kw))
+
+    # Echo exchanges: the second request has no reply, the third reply is a duplicate.
+    for seq, (a, b) in enumerate([(1, 100), (2, 200), (3, 300)], 1):
+        add(M1, ICMP(type=8, id=0x1234, seq=seq) / Raw(ping_payload(1700000000 + a, b)))
+        if seq != 2:
+            add(M2, ICMP(type=0, id=0x1234, seq=seq) / Raw(ping_payload(1700000000 + a, b)))
+    add(M2, ICMP(type=0, id=0x1234, seq=3) / Raw(ping_payload(1700000003, 300)))
+    add(M1, ICMP(type=8, id=0x0102, seq=0x0304) / Raw(b"plain data"))
+    add(M2, ICMP(type=0, id=0x0102, seq=0x0304) / Raw(b"plain data"))
+    add(M1, ICMP(type=8, id=1, seq=1))
+    add(M1, ICMP(type=8, id=2, seq=2, chksum=0xBEEF) / Raw(b"bad checksum"))
+    # Destination unreachable: every code, the quote is a UDP datagram.
+    for code in range(16):
+        extra = {"nexthopmtu": 1400} if code == 4 else {}
+        add(M2, ICMP(type=3, code=code, **extra) / Raw(quoted_udp()))
+    add(M2, ICMP(type=3, code=1) / Raw(quoted_tcp()))
+    add(M2, ICMP(type=11, code=0) / Raw(quoted_tcp()))
+    add(M2, ICMP(type=11, code=1) / Raw(quoted_udp()))
+    add(M2, ICMP(type=4, code=0) / Raw(quoted_udp()))
+    for code in range(4):
+        add(M2, ICMP(type=5, code=code, gw=G) / Raw(quoted_udp()[:28]))
+    add(M2, ICMP(type=12, code=0, ptr=1) / Raw(quoted_udp()))
+    add(M2, ICMP(type=12, code=1, ptr=20) / Raw(quoted_udp()))
+    add(M2, ICMP(type=12, code=2, ptr=0) / Raw(quoted_udp()))
+    # Timestamp and address mask.
+    add(M1, ICMP(type=13, id=5, seq=6, ts_ori=1000, ts_rx=0, ts_tx=0))
+    add(M2, ICMP(type=14, id=5, seq=6, ts_ori=1000, ts_rx=1100, ts_tx=1200))
+    add(M1, ICMP(type=17, id=7, seq=8, addr_mask="0.0.0.0"))
+    add(M2, ICMP(type=18, id=7, seq=8, addr_mask="255.255.255.0"))
+    # Router discovery: two entries, then a solicitation.
+    entries = b""
+    for addr, pref in ((G, 0), ("192.0.2.253", -1)):
+        entries += bytes(map(int, addr.split("."))) + struct.pack(">i", pref)
+    add(M2, ICMP(type=9, code=0, unused=(2 << 24) | (2 << 16) | 1800) / Raw(entries))
+    add(M1, ICMP(type=10, code=0))
+    # RFC 4884 extensions: an MPLS label stack, interface information and a bad checksum.
+    mpls = struct.pack(">I", (0x12345 << 12) | (5 << 9) | (1 << 8) | 1) + struct.pack(
+        ">I", (0x00010 << 12) | (0 << 9) | 0x40
+    )
+    add(M2, with_extension(11, 0, extension([(1, 1, mpls)])))
+    ifidx, mtu = struct.pack(">I", 7), struct.pack(">I", 1500)
+    ip4 = struct.pack(">HH4s", 1, 0, bytes([10, 1, 2, 3]))
+    ip6 = struct.pack(">HH16s", 2, 0, bytes(range(1, 17)))
+
+    def name(text):
+        size = (1 + len(text) + 3) // 4 * 4
+        return bytes([size]) + text.ljust(size - 1, b"\0")
+
+    ifinfo = [
+        (2, 0x0F, ifidx + ip4 + name(b"eth0") + mtu),
+        (2, 0x44, ip6),
+        (2, 0x82, name(b"lo")),
+        (2, 0xC9, ifidx + mtu),
+        (3, 1, b"eth0"),
+        (3, 2, ifidx),
+        (3, 3, struct.pack(">HBB4s", 1, 4, 0, bytes([198, 51, 100, 1]))),
+        (3, 3, struct.pack(">HBB16s", 2, 16, 0, bytes(range(16)))),
+        (4, 1, b"opaque"),
+    ]
+    add(M2, with_extension(3, 1, extension(ifinfo)))
+    add(M2, with_extension(3, 1, extension(ifinfo, good=False)))
+    add(M2, with_extension(12, 0, extension([(1, 1, mpls)])))
+    # An unassigned type, with data after the header word.
+    add(M1, ICMP(type=200, code=7) / Raw(b"\x01\x02\x03\x04rest"))
+    return out
+
+
+def v6():
+    """ICMPv6 echo messages, one with a wrong checksum."""
+    a, b = "2001:db8::1", "2001:db8::2"
+    out = []
+    for seq, kind in enumerate([ICMPv6EchoRequest, ICMPv6EchoReply, ICMPv6EchoRequest], 1):
+        src, dst = (a, b) if kind is ICMPv6EchoRequest else (b, a)
+        out.append(
+            bytes(
+                Ether(src=M1, dst=M2, type=0x86DD)
+                / IPv6(src=src, dst=dst)
+                / kind(id=0x1234, seq=seq, data=b"ping")
+            )
+        )
+    bad = bytearray(out[0])
+    bad[56:58] = b"\xbe\xef"
+    out.append(bytes(bad))
+    return out
+
+
+if __name__ == "__main__":
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "corpus" / "synthetic"
+    os.makedirs(out, exist_ok=True)
+    (out / "icmp_types.pcap").write_bytes(pcap_bytes(1, v4(), t0=1700000000))
+    (out / "icmpv6_types.pcap").write_bytes(pcap_bytes(1, v6(), t0=1700000000))
