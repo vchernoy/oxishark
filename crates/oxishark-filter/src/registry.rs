@@ -1887,6 +1887,16 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Present("icmp.checksum_bad"),
     },
     FieldDef {
+        name: "icmp.resp_in",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmp.resp_in"),
+    },
+    FieldDef {
+        name: "icmp.resp_to",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmp.resp_to"),
+    },
+    FieldDef {
         name: "icmp.ident",
         ty: FieldType::Uint(16),
         source: Source::Direct("icmp.ident"),
@@ -2130,6 +2140,16 @@ static FIELDS: &[FieldDef] = &[
         name: "icmpv6.checksum_bad.expert",
         ty: FieldType::Bool,
         source: Source::Present("icmpv6.checksum_bad.expert"),
+    },
+    FieldDef {
+        name: "icmpv6.resp_in",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmpv6.resp_in"),
+    },
+    FieldDef {
+        name: "icmpv6.resp_to",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmpv6.resp_to"),
     },
     FieldDef {
         name: "icmpv6.echo.identifier",
