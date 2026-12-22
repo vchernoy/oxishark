@@ -338,23 +338,14 @@ jobs:
       issues: write
     uses: ./.github/workflows/heldout.yml
 
-  tshark-versions:
-    name: "Official only: tshark versions"
-    needs: version
-    if: needs.version.outputs.official == 'true'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/tshark-versions.yml
-
   publish:
     name: Publish the GitHub Release
-    needs: [version, assemble, installers, ci-green, tests, heldout, tshark-versions]
+    needs: [version, assemble, installers, ci-green, tests, heldout]
     # The official-only jobs are skipped for pre-releases; for an official release each must pass.
     if: >-
       !cancelled() && needs.version.outputs.publish == 'true' && needs.installers.result == 'success' &&
       (needs.version.outputs.official != 'true' || (needs.ci-green.result == 'success' &&
-      needs.tests.result == 'success' && needs.heldout.result == 'success' &&
-      needs.tshark-versions.result == 'success'))
+      needs.tests.result == 'success' && needs.heldout.result == 'success'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write

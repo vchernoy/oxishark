@@ -66,11 +66,10 @@ them pass:
   with the same static settings as the shipped binaries.
 - **The held-out comparison** (`heldout.yml`): fresh captures that are not in the corpus,
   compared with tshark.
-- **The tshark versions comparison** (`tshark-versions.yml`): the corpus against tshark 4.0,
-  4.2, 4.4 and 4.6.
-
-Not included: the nightly fuzz run (it is long and tracked separately in #560) and the
-performance comparison (its numbers vary between runners, so it would block releases on noise).
+Not included yet: the comparison against several tshark versions (`tshark-versions.yml`) fails
+before comparing anything on current runners (#601) and joins these checks once
+it works; the nightly fuzz run (long, tracked in #560); and the performance comparison (its
+numbers vary between runners, so it would block releases on noise).
 
 The release is then marked "latest", and the Homebrew step runs (see below).
 

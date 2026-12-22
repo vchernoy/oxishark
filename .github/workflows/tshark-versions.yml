@@ -4,8 +4,6 @@ name: tshark versions (manual)
 # versions (issue #37); the report goes to the job summary and to an artifact.
 on:
   workflow_dispatch:
-  # Also run before every official release (release.yml).
-  workflow_call:
 
 permissions:
   contents: read
