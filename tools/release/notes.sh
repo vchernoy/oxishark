@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Print the install block that opens the notes of a GitHub release.
+# Usage: notes.sh TAG PRERELEASE   (PRERELEASE is true or false)
+# The official commands are the same as in the README; a pre-release pins its own version,
+# because the "latest" links and the installers' default point at the last official release.
+set -euo pipefail
+tag=$1
+prerelease=$2
+version=${tag#v}
+repo=https://github.com/vchernoy/oxishark
+
+if [ "$prerelease" = true ]; then
+  cat <<NOTES
+## Install
+
+This is a pre-release for testing. To install exactly this version:
+
+Linux and macOS (installs \`oxishark\` into \`~/.local/bin\` after checking the SHA-256):
+
+\`\`\`sh
+curl -fsSL $repo/releases/download/$tag/install.sh | OXISHARK_VERSION=$version sh
+\`\`\`
+
+Windows (PowerShell, no admin rights; installs into \`%LOCALAPPDATA%\\oxishark\\bin\` and adds it to your user \`PATH\`):
+
+\`\`\`powershell
+\$env:OXISHARK_VERSION = '$version'; irm $repo/releases/download/$tag/install.ps1 | iex
+\`\`\`
+
+Homebrew (\`brew install vchernoy/oxishark/oxishark\`) is updated with official releases only.
+
+Archives for each platform and \`SHA256SUMS\` are under **Assets** at the bottom of this page.
+NOTES
+else
+  cat <<NOTES
+## Install
+
+Linux and macOS (installs \`oxishark\` into \`~/.local/bin\` after checking the SHA-256):
+
+\`\`\`sh
+curl -fsSL $repo/releases/latest/download/install.sh | sh
+\`\`\`
+
+Windows (PowerShell, no admin rights; installs into \`%LOCALAPPDATA%\\oxishark\\bin\` and adds it to your user \`PATH\`):
+
+\`\`\`powershell
+irm $repo/releases/latest/download/install.ps1 | iex
+\`\`\`
+
+Homebrew on macOS or Linux:
+
+\`\`\`sh
+brew install vchernoy/oxishark/oxishark
+\`\`\`
+
+Archives for each platform and \`SHA256SUMS\` are under **Assets** at the bottom of this page.
+NOTES
+fi
+echo
+echo "---"
+echo
