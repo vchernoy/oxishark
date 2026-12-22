@@ -64,8 +64,8 @@ def main():
         f.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
         for i, (packet, cap) in enumerate(build()):
             raw = bytes(packet)
-            cap = len(raw) if cap is None else cap
-            f.write(struct.pack("<IIII", 1700000000 + i, 0, cap, len(raw)) + raw[:cap])
+            keep = len(raw) if cap is None else cap
+            f.write(struct.pack("<IIII", 1700000000 + i, 0, keep, len(raw)) + raw[:keep])
 
 
 if __name__ == "__main__":
