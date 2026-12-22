@@ -446,8 +446,8 @@ Open **View → Resolve names** to choose which names the table shows, as `oxish
 
 The names come from tables built into the Wasm module and from the capture itself; nothing is
 looked up on the network. Filters, coloring, the details panel, the statistics tabs and the CSV
-and JSON exports keep the numeric values. The vendor and port tables add about 566 kB to the Wasm
-module (1.49 MB to 2.06 MB; 524 kB to 843 kB gzipped). The choice is kept in local storage
+and JSON exports keep the numeric values. The vendor and port tables add about 560 kB to the Wasm
+module (320 kB gzipped; 1.72 MB to 2.28 MB when it was added). The choice is kept in local storage
 (`oxishark.names`). Checks: `tools/wasm/names.mjs` (Chromium and WebKit, desktop and a 390 px
 phone screen) compares Source, Destination and Info with `oxishark -T fields -e eth.*_resolved`,
 `-N t` and `-N nd`, toggles each option, reloads and checks the touch targets.

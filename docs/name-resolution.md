@@ -140,4 +140,4 @@ service-names-port-numbers is distributed under the MIT license (author: kapetan
 The vendor table adds about 460 kB to the binaries (150 kB of prefixes and 310 kB of
 labels) and the port table about 85 kB, both stored as compact byte strings and decoded on
 first use. They are not decoded while resolution is off. In the Wasm module of the web page
-they add 566 kB (1.49 MB to 2.06 MB), 319 kB gzipped (524 kB to 843 kB).
+they add about 560 kB (1.72 MB to 2.28 MB when it was added), 320 kB gzipped (596 kB to 913 kB).
