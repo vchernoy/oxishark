@@ -777,6 +777,8 @@ try {
     const requests = [];
     page.on("request", (r) => requests.push(`${r.method()} ${r.url()}`));
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    // iOS greys out files whose type an `accept` list does not cover (a .pcap in iCloud Drive): the format comes from the content.
+    assert.equal(await page.getAttribute("#file", "accept"), null, "the file input must not restrict types with accept");
     if (c.button) await page.click(c.button);
     else await page.setInputFiles("#file", c.file);
     await page.waitForFunction(() => /frames parsed|error/.test(document.getElementById("status").textContent), null, { timeout: 30000 });
