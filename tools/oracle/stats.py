@@ -184,11 +184,40 @@ def transport_types():
             sys.exit(f"{name} differs for SCTP and DCCP capture cuts")
 
 
+def dns_tree():
+    """Check question types, label depths, empty selections and tap-local filters."""
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    for i, n in enumerate([1, 2, 3, 4, 5, 1, 1]):
+        q = (
+            struct.pack(">6H", i, 256, 1, 0, 0, 0)
+            + b"\x01x" * n
+            + struct.pack(">BHH", 0, 1 if i % 2 else 28, 1)
+        )
+        udp = struct.pack(">4H", 45001, 53, len(q) + 8, 0) + q
+        data += struct.pack("<II", i + 1, 0) + ah.record(i % 2, 17, udp, len(udp))[8:]
+    sample = (Path(ROOT) / "docs/samples/dns_basic.pcap").read_bytes()
+    pair = (Path(ROOT) / "corpus/synthetic/dns_basic.pcap").read_bytes()
+    for capture, filters in [
+        (sample, ["", ",ipv6", ",frame.number == 99"]),
+        (pair, [",frame.number == 1"]),
+        (data, ["", ",ip", ",ipv6", ",frame.number > 2"]),
+    ]:
+        for suffix in filters:
+            args = ["-nr", "-", "-q", "-z", "dns,tree" + suffix]
+            rc, want = run(["tshark", *args], capture)
+            status, got = run([OURS, *args], capture)
+            if rc or status or want != got or b"DNS:" not in want:
+                sys.exit(f"dns,tree{suffix}: {rc}/{status} {first_diff(want, got)}")
+    if run([OURS, "-nr", "-", "-q", "-z", "dns,tree"], pair) != (2, b""):
+        sys.exit("unexpected partial DNS tree on response")
+
+
 def main(subdir, minimum):
     if not os.path.exists(OURS):
         sys.exit("no binary: cargo build --release")
     ver = tshark_table.version()
     if subdir == "synthetic":
+        dns_tree()
         ipv4_versions()
         ipv6_versions()
     files = sorted(

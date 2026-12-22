@@ -3,26 +3,7 @@ use oxishark_core::{Fields, Frame};
 use std::io::Write as _;
 
 fn query(fields: &Fields, data: &[u8]) -> Option<String> {
-    // One uncompressed Internet question, no resource records or extensions.
-    if !matches!(fields.get("dns.flags")?, "0x0100" | "0x0000")
-        || data.get(4..12)? != [0, 1, 0, 0, 0, 0, 0, 0]
-        || !data.ends_with(&[0, 1])
-    {
-        return None;
-    }
-    let name = fields.get("dns.qry.name")?;
-    if !name
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
-        || data.len() != name.len() + 18
-    {
-        return None;
-    }
-    let kind = match fields.get("dns.qry.type")? {
-        "1" => "A",
-        "28" => "AAAA",
-        _ => return None,
-    };
+    let (kind, name) = fields.simple_dns_question(data)?;
     Some(format!(
         "Standard query {} {kind} {name}",
         fields.get("dns.id")?

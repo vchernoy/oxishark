@@ -592,6 +592,7 @@ enum Stat {
     Icmp(oxishark_core::stats::IcmpSrt),
     HostList,
     Types(Box<oxishark_core::lengths::Types>),
+    Dns(Box<oxishark_core::lengths::DnsTree>),
     Lengths(Box<oxishark_core::lengths::Lengths>),
     Table(oxishark_core::stats::Table),
     Io(oxishark_core::iostat::IoStat),
@@ -642,6 +643,10 @@ fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
                 Stat::Types(Box::new(oxishark_core::lengths::Types::protocols(*v6))),
                 Vec::new(),
             )),
+            args::StatArg::DnsTree(src) => Ok((
+                Stat::Dns(Box::default()),
+                vec![filter::compile_stat_text(src)?],
+            )),
             args::StatArg::Lengths(src) => Ok((
                 Stat::Lengths(Box::default()),
                 vec![filter::compile_stat_text(src)?],
@@ -691,6 +696,7 @@ fn feed(
             }
             Stat::HostList => {}
             Stat::Types(t) => t.add_filtered(fr, dissected, passes()),
+            Stat::Dns(t) => t.add(fr, dissected, passes()),
             Stat::Lengths(t) => t.add(fr, !dissected.io_tap_skipped() && passes()),
             Stat::Table(table) => {
                 table.frame(fr);
@@ -733,7 +739,8 @@ fn mentions_frame(o: &Options) -> bool {
             args::StatArg::Phs(f) | args::StatArg::Icmp(f, _) => f.as_deref().is_some_and(has),
             args::StatArg::Io(spec) => spec.columns.iter().any(|c| has(c)),
             args::StatArg::Table(t) => t.filter.as_deref().is_some_and(has),
-            args::StatArg::Lengths(_)
+            args::StatArg::DnsTree(_)
+            | args::StatArg::Lengths(_)
             | args::StatArg::Types(_)
             | args::StatArg::DestinationPorts(..)
             | args::StatArg::HopLimits(..)
@@ -1119,6 +1126,15 @@ fn finish(
             Stat::Icmp(s) => s.render(),
             Stat::HostList => o.hosts.report(o.input.as_deref().unwrap_or("-")),
             Stat::Types(t) => t.render(compat),
+            Stat::Dns(t) => {
+                let Some(text) = t.render(compat) else {
+                    eprintln!(
+                        "oxishark: dns,tree supports only single plain UDP IN A or AAAA queries"
+                    );
+                    return ExitCode::from(2);
+                };
+                text
+            }
             Stat::Lengths(t) => t.render(),
             Stat::Table(t) => t.render_with_labels(
                 compat,

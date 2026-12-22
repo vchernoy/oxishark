@@ -4,6 +4,34 @@ use std::fmt::Write;
 
 use crate::dissect::{Fields, be16, byte, slice};
 
+impl Fields {
+    /// Return type and name for a single plain UDP Internet A or AAAA question.
+    #[must_use]
+    pub fn simple_dns_question(&self, data: &[u8]) -> Option<(&'static str, &str)> {
+        // One uncompressed Internet question, no resource records or extensions.
+        if !matches!(self.get("dns.flags")?, "0x0100" | "0x0000")
+            || data.get(4..12)? != [0, 1, 0, 0, 0, 0, 0, 0]
+            || !data.ends_with(&[0, 1])
+        {
+            return None;
+        }
+        let name = self.get("dns.qry.name")?;
+        if !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+            || data.len() != name.len() + 18
+        {
+            return None;
+        }
+        let kind = match self.get("dns.qry.type")? {
+            "1" => "A",
+            "28" => "AAAA",
+            _ => return None,
+        };
+        Some((kind, name))
+    }
+}
+
 /// Appends `text` to a name under construction: a piece that does not fit in the remaining room
 /// switches all further output off (as tshark's output shows).
 fn put(out: &mut Vec<u8>, room: &mut usize, text: &[u8]) {

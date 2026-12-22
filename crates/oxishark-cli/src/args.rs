@@ -219,6 +219,7 @@ pub(crate) enum StatArg {
     /// ICMP echo statistics with optional filter and IPv6 selection.
     Icmp(Option<String>, bool),
     /// `plen,tree`.
+    DnsTree(String),
     Lengths(String),
     /// Protocol type tree and its IPv6 selector.
     Types(bool),
@@ -532,6 +533,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
                     "ptype" | "ipv6_ptype" if filter.is_empty() => {
                         Some(StatArg::Types(name == "ipv6_ptype"))
                     }
+                    "dns" => Some(StatArg::DnsTree(filter.into())),
                     "plen" => Some(StatArg::Lengths(filter.into())),
                     _ => None,
                 };
@@ -571,7 +573,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
             }
             let Some(spec) = oxishark_core::stats::Spec::parse(arg) else {
                 return Err(unsupported(format!(
-                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, io,phs, icmp,srt, icmpv6,srt, plen,tree, ptype,tree, ipv6_ptype,tree, ip_hosts,tree, ipv6_hosts,tree, ip_srcdst,tree, ipv6_srcdst,tree, ip_ttl,tree, ipv6_hop,tree, dests,tree, ipv6_dests,tree, hosts and follow,udp are supported yet"
+                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, io,phs, icmp,srt, icmpv6,srt, plen,tree, ptype,tree, ipv6_ptype,tree, ip_hosts,tree, ipv6_hosts,tree, ip_srcdst,tree, ipv6_srcdst,tree, ip_ttl,tree, ipv6_hop,tree, dests,tree, ipv6_dests,tree, dns,tree, hosts and follow,udp are supported yet"
                 )));
             };
             opts.stats.push(StatArg::Table(spec));
