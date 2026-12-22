@@ -195,7 +195,7 @@ pub(crate) fn compile_io(column: &str) -> Result<Option<Filter>, ExitCode> {
     use oxishark_core::iostat::{column_filter, measured_field};
     let filter = compile_stat_text(column_filter(column))?;
     if let Some(name) = measured_field(column) {
-        if !filter.as_ref().is_some_and(|f| f.references_field(name)) {
+        if name != "ip.len" && !filter.as_ref().is_some_and(|f| f.references_field(name)) {
             eprintln!("oxishark: io,stat filter must reference {name}");
             return Err(ExitCode::from(2));
         }
@@ -215,6 +215,10 @@ mod tests {
     #[test]
     fn aggregate_requires_a_field_operand() {
         assert!(compile_io("MIN(frame.number)ip && frame.number").is_ok());
-        assert!(compile_io(r#"COUNT(ip.len)dns.qry.name == "ip.len""#).is_err());
+        assert!(compile_io(r#"COUNT(ip.ttl)dns.qry.name == "ip.ttl""#).is_err());
+        let quoted = compile_io(r#"COUNT(ip.len)dns.qry.name == "ip.len""#)
+            .expect("valid filter")
+            .expect("nonempty");
+        assert!(!quoted.references_field("ip.len"));
     }
 }

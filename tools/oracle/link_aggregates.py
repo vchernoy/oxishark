@@ -20,8 +20,53 @@ CASES = {
 }
 
 
+def shared_lengths(env):
+    """#227: ip.len can come from any filter or an output field."""
+    varied = (ROOT / "web/examples/varied.pcap").read_bytes()
+    sample = (ROOT / "docs/samples/dns_basic.pcap").read_bytes()
+    base = "io,stat,0,SUM(ip.len)udp"
+    cases = [
+        (varied, ["-q", "-z", base + suffix])
+        for suffix in (
+            "",
+            ",ip.len",
+            ",SUM(ip.len)ip.len",
+            ",ip.len == 0",
+            ",ip",
+            ",ip.ttl",
+            ",AVG(ip.len)udp,MIN(ip.len)udp,MAX(ip.len)udp,COUNT(ip.len)udp",
+            ",AVG(ip.len)udp,MIN(ip.len)udp,MAX(ip.len)udp,COUNT(ip.len)ip.len",
+        )
+    ]
+    cases.extend(
+        (sample, ["-q", "-z", base, *extra])
+        for extra in (
+            ["-z", "io,stat,0,ip.len"],
+            ["-z", "io,phs,ip.len"],
+            ["-z", "conv,ip,ip.len"],
+            ["-Yip.len"],
+            ["-zio,stat,0,ip.ttl"],
+            ["-zio,stat,0,ip"],
+            ["-Tfields", "-eip.len"],
+            ["-Tfields", "-eip.ttl"],
+            ["-Tjson", "-eip.len"],
+            ["-Tek", "-eip.len"],
+        )
+    )
+    cases.append((sample, ["-z", base, "-Tfields", "-eip.len"]))
+    for data, flags in cases:
+        args = ["-nr-", *flags]
+        ref = subprocess.check_output(["tshark", *args], input=data, env=env)
+        for extra in ([], ["--reference"]):
+            got = subprocess.check_output([CLI, *args, *extra], input=data, env=env)
+            if ref != got:
+                raise SystemExit(f"Shared length {args} {extra}: {ref[-150:]!r} vs {got[-150:]!r}")
+    print(f"Shared length: {len(cases)} exact comparisons on {env['OXISHARK_COMPAT']}")
+
+
 def check():
     env = tshark_table.our_env()
+    shared_lengths(env)
     count = 0
     for sample, names in CASES.items():
         data = (ROOT / f"corpus/synthetic/{sample}.pcap").read_bytes()
