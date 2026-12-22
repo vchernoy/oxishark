@@ -233,10 +233,10 @@ fn is_response(d: &[u8]) -> bool {
 fn scan(
     slot: &mut Option<Box<Pending>>,
     data: &[u8],
-    seq: u32,
-    frame: u32,
+    (seq, frame): (u32, u32),
     compat: crate::dissect::Compat,
     heads: &mut Heads,
+    fin: bool,
     out: &mut Outcome,
 ) {
     let mut off = 0usize;
@@ -262,6 +262,13 @@ fn scan(
                         heads.pop();
                     }
                     note_methods(&tmp.0, heads);
+                }
+                if fin && matches!(need, Need::Fin(_)) {
+                    // A body that runs to the FIN, and the FIN is on this very segment: the
+                    // message is whole (tshark shows its fields here, no reassembly).
+                    out.chain.extend(tmp.11.iter().copied());
+                    out.http.extend(tmp.0);
+                    break;
                 }
                 let tail = rest.get(start..).unwrap_or(&[]);
                 let keep = matches!(need, Need::OneMore | Need::Chunks);
@@ -408,6 +415,9 @@ pub(crate) fn feed(
                                 if p.contig >= total {
                                     end = Some(total);
                                 }
+                            } else if i.fin && matches!(n, Need::Fin(_)) {
+                                // The segment that completes the headers carries the FIN too.
+                                end = Some(p.contig);
                             }
                         }
                     }
@@ -444,7 +454,15 @@ pub(crate) fn feed(
         if again {
             // The whole segment joined the message: what follows the first message in it is read
             // from the bytes held.
-            scan(slot, &p.held, p.start, i.frame, compat, heads, &mut out);
+            scan(
+                slot,
+                &p.held,
+                (p.start, i.frame),
+                compat,
+                heads,
+                i.fin,
+                &mut out,
+            );
             return out;
         }
         out.http = p.fields;
@@ -454,7 +472,15 @@ pub(crate) fn feed(
         seq = i.seq.wrapping_add(u32::try_from(cut).unwrap_or(0));
     }
     if bound {
-        scan(slot, payload, seq, i.frame, compat, heads, &mut out);
+        scan(
+            slot,
+            payload,
+            (seq, i.frame),
+            compat,
+            heads,
+            i.fin,
+            &mut out,
+        );
     }
     out
 }

@@ -237,6 +237,10 @@ analysis created a result for the segment; `initial_rtt` only then.
 
 **Subdissectors.** With the analysis on, a segment flagged retransmission (any kind, including fast and spurious),
 out-of-order or keep-alive is not handed to HTTP or DNS (preference `tcp.no_subdissector_on_error`, on by default): their fields are absent.
+A *spurious* retransmission (a segment entirely below the peer's last ACK) is different between releases
+(`corpus/tcp_cases`, `tools/corpus/gen_tcp_cases.py`, issue #349): with reassembly on (`tcp.desegment_tcp_streams:TRUE`) its
+`http.*` fields are absent on 4.2.2, 4.4.19 and 4.6.10; with reassembly off they are present on 4.2.2 and 4.4.19 and absent on
+4.6.10. Seen on `bigFlows.pcap`: 208 of the 432 differing cells were such retransmissions of complete one-segment responses.
 
 **The analysis** checks, in this order of precedence: zero-window probe (1 byte at the next
 expected number into a zero window); zero window; lost segment (sequence number above the next expected one, not RST;
@@ -271,7 +275,8 @@ zero-window probe's byte was taken); retransmission family; the unacknowledged-s
   the second (4.6.10: frame 10 carries both `retransmission` and `fast_retransmission`).
 - **[4.6]** a partial ACK (inside a segment) creates the analysis result: `acks_frame`, `ack_rtt` and the new
   `tcp.analysis.partial_ack`; an ACK for a retransmitted segment adds `tcp.analysis.ambiguous_ack`. 4.2 has neither field
-  (the oracle asks tshark only for fields its release knows).
+  (the oracle asks tshark only for fields its release knows). 4.4.19 has `partial_ack` but no `tcp.analysis.ambiguous_ack`
+  field at all (`tshark -G fields`; no capture of `corpus/` shows it, #584): it never prints it.
 - **[4.6]** a window update on a segment that carries a SACK option is turned into a duplicate ACK by the SACK option
   dissector (the count goes up, `window_update` disappears). 4.2 keeps the window update.
 - **[4.6]** the bytes-in-flight figure starts disabled and is enabled by the first ACK from the other side; **[4.2]**
@@ -332,6 +337,12 @@ observed, not necessarily its intent.
 - A segment that is flagged by the analysis as retransmission, out of order or keep-alive shows no `http.*`, but a
   flagged segment that completes a message keeps its `tcp.reassembled.*` fields. A retransmission of the first segment
   does not join the message; one in the middle is listed in `tcp.segment` and counted.
+- **A response without a length and the FIN on the segment that holds its headers** (#349; 4.2.2 and 4.6.10): the message
+  is whole at that frame. A segment with the headers (and any body) and the FIN is a message of one segment, so it shows
+  `http.*` and no `tcp.reassembled.*`; when the headers are cut over two segments and the second carries the rest and the
+  FIN, the second shows `http.*` with `tcp.reassembled.length` and `tcp.segment` of both. (A FIN in a separate empty segment
+  after the headers is the rule above.) 66 cells of the 432 on `bigFlows.pcap` were such responses (`302` with
+  `Connection: close`).
 - Segments with holes are kept as ranges; a message completes when the ranges cover it.
 - **A segment that overlaps the end of a finished message by one byte** (issue #202; identical on 4.2.2, 4.4.19 and 4.6.10; probe
   captures: a message of two or three segments, then a segment whose first byte is the last byte of the message). A message
