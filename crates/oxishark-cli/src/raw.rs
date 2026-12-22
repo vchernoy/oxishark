@@ -321,6 +321,26 @@ fn short_marker(out: &mut Vec<u8>, legacy: bool) {
     raw_value(out, &[], 0, legacy, "        ");
 }
 
+fn igmp(
+    out: &mut Vec<u8>,
+    bytes: &[u8],
+    offset: usize,
+    missing: usize,
+    legacy: bool,
+) -> Option<()> {
+    if bytes.len().checked_add(missing)? != 8 {
+        return None;
+    }
+    // A membership query needs the response time to determine its version.
+    let minimum = match bytes.first() {
+        Some(0x11) => 2,
+        None | Some(0x12 | 0x16 | 0x17) => 1,
+        _ => return None,
+    };
+    transport_span(out, bytes, offset, missing, legacy, "igmp", minimum);
+    Some(())
+}
+
 // RFC 4340 Data with a short or extended sequence number, no options or payload.
 fn dccp(out: &mut Vec<u8>, bytes: &[u8], start: usize, missing: usize, legacy: bool) -> Option<()> {
     let (offset, bits) = match bytes.len().checked_add(missing)? {
@@ -612,6 +632,7 @@ pub(crate) fn layers(
     match protocol {
         "1" if kind == 0x0800 => echo(out, fr, ip_start, offset, false, legacy),
         "58" if kind == 0x86dd => echo(out, fr, ip_start, offset, true, legacy),
+        "2" if kind == 0x0800 => igmp(out, data.get(offset..)?, offset, missing, legacy),
         "50" if size.checked_add(missing)? == 8 => {
             esp_header(out, data.get(offset..)?, offset, missing, legacy);
             Some(())
