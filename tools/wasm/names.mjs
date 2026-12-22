@@ -147,6 +147,8 @@ async function checkPhone(browser) {
   try {
     await page.goto(base);
     await open(page, join(root, "web/examples/arp.pcap"));
+    // On a phone the View button sits behind the More toggle of the filter tools.
+    if (await page.isVisible("#tools-toggle") && !(await page.isVisible("#view > summary"))) await page.tap("#tools-toggle");
     await page.tap("#view > summary");
     await page.tap("#names > summary");
     const m = await page.evaluate(() => {
