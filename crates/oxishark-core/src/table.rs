@@ -272,6 +272,37 @@ pub const COLUMNS: &[&str] = &[
     "dns.soa.retry_interval",
     "dns.soa.expire_limit",
     "dns.soa.minimum_ttl",
+    "dns.naptr.order",
+    "dns.naptr.preference",
+    "dns.naptr.flags_length",
+    "dns.naptr.flags",
+    "dns.naptr.service_length",
+    "dns.naptr.service",
+    "dns.naptr.regex_length",
+    "dns.naptr.regex",
+    "dns.naptr.replacement_length",
+    "dns.naptr.replacement",
+    "dns.hinfo.cpu_length",
+    "dns.hinfo.cpu",
+    "dns.hinfo.os_length",
+    "dns.hinfo.os",
+    "dns.wks.address",
+    "dns.wks.protocol",
+    "dns.wks.bits",
+    "dns.minfo.r",
+    "dns.minfo.e",
+    "dns.null",
+    "dns.caa.flags",
+    "dns.caa.issue",
+    "dns.caa.issuewild",
+    "dns.caa.iodef",
+    "dns.caa.unknown",
+    "dns.caa.tag_length",
+    "dns.caa.tag",
+    "dns.caa.value",
+    "dns.extraneous.data",
+    "dns.extraneous.length",
+    "dns.extraneous",
     "http.request.method",
     "http.request.uri",
     "http.request.version",
@@ -649,6 +680,35 @@ pub fn write_tsv_header(out: &mut impl std::io::Write) -> std::io::Result<()> {
     out.write_all(b"\n")
 }
 
+/// A table cell with the controls from BEL to CR written as C escapes, as tshark does.
+#[must_use]
+pub fn escape_controls(v: &str) -> std::borrow::Cow<'_, str> {
+    if !v.bytes().any(|b| (7..=13).contains(&b)) {
+        return std::borrow::Cow::Borrowed(v);
+    }
+    let mut out = String::with_capacity(v.len() + 2);
+    for c in v.chars() {
+        let letter = match c {
+            '\x07' => Some('a'),
+            '\x08' => Some('b'),
+            '\t' => Some('t'),
+            '\n' => Some('n'),
+            '\x0b' => Some('v'),
+            '\x0c' => Some('f'),
+            '\r' => Some('r'),
+            _ => None,
+        };
+        match letter {
+            Some(l) => {
+                out.push('\\');
+                out.push(l);
+            }
+            None => out.push(c),
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 /// Writes the TSV row of a frame already dissected into `fields`.
 ///
 /// # Errors
@@ -670,7 +730,7 @@ pub fn write_tsv_row(
                 if k > 0 {
                     out.write_all(b"|")?;
                 }
-                out.write_all(v.as_bytes())?;
+                out.write_all(escape_controls(v).as_bytes())?;
             }
         }
     }

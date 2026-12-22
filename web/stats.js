@@ -1,12 +1,14 @@
 // Statistics tabs of the page: Connections (Zeek-style conn.log and the protocol logs dns.log,
-// http.log, ..., see docs/oxiwatch.md), Conversations,
-// Endpoints, Protocols and I/O (packets and bytes over time).
+// http.log, ..., see docs/oxiwatch.md), Alerts (notice.log of oxiwatch rules on those logs), Conversations,
+// Endpoints, Protocols, I/O (packets and bytes over time) and More statistics (more-stats.mjs).
 // The worker counts (the CLI's `-z conv,*`, `-z endpoints,*`, `-z io,stat`, see worker-stats.js); this
 // file draws the result: sortable tables, a click on a row sets the display filter, and an inline SVG
 // chart (no library, no external request, nothing inline that the CSP forbids).
 //
 // The display filter of the page applies to every tab, like `-z conv,tcp,<filter>`: changing it
 // (or the tab, the type, the interval) cancels a running pass and starts the next one.
+
+import { MORE_STATS, drawMore, moreSpec } from "./more-stats.mjs";
 
 const SVG = "http://www.w3.org/2000/svg";
 const SHOW = 500; // rows drawn at first, and added by each "show more"
@@ -71,6 +73,18 @@ export function logView(log) {
   const numeric = log.types.map((t) => NUMERIC.has(t));
   const keys = log.rows.map((r) => r.map((v, c) => (numeric[c] ? (v === "-" ? -Infinity : Number(v)) : null)));
   return { columns: log.fields, rows: log.rows, keys };
+}
+
+/** Columns of the Alerts table: [title, notice.log column, numeric]. */
+const NOTICE_COLUMNS = [["Time", "ts", true], ["Alert", "note", false], ["Message", "msg", false], ["Detail", "sub", false],
+  ["Source", "src", false], ["Destination", "dst", false], ["Port", "p", true], ["Count", "n", true]];
+
+/** The table shown for an Alerts result: the chosen notice.log columns and the rows counted. */
+export function noticeView(data) {
+  const at = NOTICE_COLUMNS.map(([, name]) => data.fields.indexOf(name));
+  const rows = data.rows.map((r, i) => [...at.map((c) => r[c]), String(data.triggers[i])]);
+  const keys = rows.map((r) => r.map((v, c) => (c === at.length || NOTICE_COLUMNS[c]?.[2] ? (v === "-" ? -Infinity : Number(v)) : null)));
+  return { columns: [...NOTICE_COLUMNS.map(([t]) => t), "Rows"], rows, keys };
 }
 
 /** The table shown for a conn result: columns, display rows and sort keys (null: sort as text). */
@@ -143,6 +157,12 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
   let limit = SHOW;
   let metric = "frames";
   let logName = "conn"; // the log the Connections tab shows
+  // Alerts: built-in rules turned off (names) and the user's own rules, kept in the browser.
+  const stored = (k) => { try { return localStorage.getItem(k) ?? ""; } catch { return ""; } };
+  const store = (k, v) => { try { localStorage.setItem(k, v); } catch { /* this visit only */ } };
+  let rulesOff = stored("oxishark.alerts.off").split("\n").filter(Boolean);
+  let customRules = stored("oxishark.alerts.custom");
+  let noticeSeq = 0; // id of the last notices request
   let timer = 0;
 
   const panel = $("stats");
@@ -161,10 +181,14 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
   const interval = $("stats-interval");
   for (const [v, label] of INTERVALS) interval.append(el("option", { value: v, textContent: label }));
   interval.value = "1";
+  const moreKind = $("stats-more-kind");
+  for (const [v, label] of MORE_STATS) moreKind.append(el("option", { value: v, textContent: label }));
+  const captureName = () => $("capture-name")?.textContent ?? "";
 
   const spec = () => {
-    if (tab === "connections") return "conn";
+    if (tab === "connections" || tab === "alerts") return "conn";
     if (tab === "protocols") return "io,phs";
+    if (tab === "more") return moreKind.value;
     if (tab === "io") return `io,stat,${interval.value}`;
     return `${tab === "conversations" ? "conv" : "endpoints"},${type.value}`;
   };
@@ -183,11 +207,13 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     panel.hidden = !stats;
     $("stats-type-label").hidden = !(name === "conversations" || name === "endpoints");
     $("stats-interval-label").hidden = name !== "io";
-    // The Connections tab says what it does next to its own button.
-    $("stats-hint").hidden = name === "connections";
+    $("stats-more-label").hidden = name !== "more";
+    // The Connections and Alerts tabs say what they do next to their own buttons.
+    $("stats-hint").hidden = name === "connections" || name === "alerts" || name === "more";
     $("stats-metric-label").hidden = name !== "io";
     if (stats) {
       if (stale || shown?.key !== key()) start();
+      else if (shown && !shown.pending) draw(); // Connections and Alerts share a pass
     } else {
       send({ type: "stats-cancel" });
       setBusy(false);
@@ -214,7 +240,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     note.className = "";
     setBusy(true);
     // The connection log carries the page's clock in its #open/#close lines, as Zeek's does.
-    const sent = spec() === "conn" ? `conn,${Math.floor(Date.now() / 1000)}` : spec();
+    const sent = spec() === "conn" ? `conn,${Math.floor(Date.now() / 1000)}` : tab === "more" ? moreSpec(spec(), captureName()) : spec();
     send({ type: "stats", id, spec: sent, filter: filterText().trim() });
     pendingKey = { id, key: key(), filter: filterText() };
   }
@@ -249,6 +275,15 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
   }
 
   function message(m) {
+    if (m.type === "stats-notices") {
+      if (m.id !== noticeSeq || !shown) return;
+      const result = JSON.parse(m.json);
+      // The worker dropped the pass (another tab ran, or the packet list was shown): count again.
+      if (!result.ok && /no finished/.test(result.message)) { start(); return; }
+      shown.notices = result;
+      if (tab === "alerts") draw();
+      return;
+    }
     if (m.id !== seq) return; // a cancelled pass's leftover
     if (m.type === "stats-progress") {
       setBusy(true, m.done, m.total);
@@ -278,9 +313,25 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     body.dataset.key = shown.key ?? ""; // for tests: which pass the table on screen is for
     note.className = "";
     const time = `${ms.toFixed(0)} ms`;
+    if (data.ok === false) {
+      note.textContent = data.message;
+      note.className = "err";
+      return;
+    }
+    if (data.kind === "text") {
+      const filter = shown.filter.trim();
+      note.textContent = `${data.stat} counted in ${time}` + (filter && !data.filtered ? "; the display filter does not apply to this statistic" : "");
+      if (!data.filtered) $("stats-scope").textContent = "Table filter: All frames";
+      body.append(...drawMore(data, { el, captureName: captureName(), filter, select }));
+      return;
+    }
     if (data.kind === "phs") {
       note.textContent = data.rows.length ? `Protocol hierarchy counted in ${time}` : "No matching protocols.";
       drawHierarchy(data);
+      return;
+    }
+    if (data.kind === "conn" && tab === "alerts") {
+      drawAlerts(time);
       return;
     }
     if (data.kind === "conn") {
@@ -495,6 +546,92 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     body.replaceChildren(logBar(data, log.name, log.log, log.rows.length, `One row per ${log.name} event, as Zeek's ${log.name}.log (docs/oxiwatch.md). Click a row to show its connection's packets.`), wrap, more(idx.length, upto, draw) ?? "");
   }
 
+  /** Asks the worker for the notices of the rules that are on (the pass is finished). */
+  function askNotices() {
+    shown.notices = null;
+    send({ type: "stats-notices", id: ++noticeSeq, off: rulesOff.join("\n"), custom: customRules });
+  }
+
+  /**
+   * The Alerts tab: a switch per built-in rule, the user's own rules, and notice.log of those rules
+   * on the logs of the pass (what `oxiwatch --rules` writes), a click on an alert showing the
+   * packets of the connections it counted.
+   */
+  function drawAlerts(time) {
+    if (shown.notices === undefined) askNotices();
+    const result = shown.notices;
+    if (!result) {
+      note.textContent = "evaluating the rules...";
+      return;
+    }
+    const rules = el("fieldset", { className: "metric rules", id: "alert-rules" }, el("legend", { textContent: "Rules" }));
+    for (const r of result.builtin ?? []) {
+      const box = el("input", { type: "checkbox", checked: r.on, value: r.name });
+      box.addEventListener("change", () => {
+        rulesOff = rulesOff.filter((n) => n !== r.name);
+        if (!box.checked) rulesOff.push(r.name);
+        store("oxishark.alerts.off", rulesOff.join("\n"));
+        askNotices();
+      });
+      rules.append(el("label", { title: r.about }, box, ` ${r.name}`));
+    }
+    const text = el("textarea", { id: "alert-custom", rows: 6, spellcheck: false, value: customRules, placeholder: "rule My::Many_Rejected {\n    where conn_state == REJ\n    group id.orig_h\n    above 3\n}", "aria-label": "Your rules" });
+    const apply = el("button", { type: "button", id: "alert-apply", textContent: "Apply" });
+    apply.addEventListener("click", () => {
+      customRules = text.value;
+      store("oxishark.alerts.custom", customRules);
+      askNotices();
+    });
+    const own = el("details", { id: "alert-own", open: Boolean(customRules.trim()) || !result.ok },
+      el("summary", { textContent: "Your rules (the oxiwatch --rules format, docs/oxiwatch.md)" }), text, el("p", { className: "bar" }, apply));
+    const about = el("ul", { className: "hint", id: "alert-about" }, ...(result.builtin ?? []).map((r) => el("li", {}, el("strong", { textContent: r.name }), `: ${r.about}`)));
+    const head = el("div", {}, rules, own);
+    if (!result.ok) {
+      note.textContent = result.message;
+      note.className = "err";
+      body.replaceChildren(head, about);
+      return;
+    }
+    const view = noticeView(result);
+    note.textContent = result.rows.length ? `${result.rows.length.toLocaleString("en-US")} alerts from ${shown.data.rows.length.toLocaleString("en-US")} connections in ${time}` : "No alerts.";
+    const idx = order(view);
+    const tbody = el("tbody");
+    const upto = Math.min(idx.length, limit);
+    for (let k = 0; k < upto; k++) {
+      const i = idx[k];
+      const tr = el("tr");
+      const filter = result.selectors[i];
+      if (filter) {
+        tr.tabIndex = 0;
+        tr.title = `Show the packets of the ${result.triggers[i]} rows it counted`;
+        tr.dataset.filter = filter;
+      }
+      view.rows[i].forEach((v, c) => tr.append(el("td", { textContent: v, className: view.keys[i][c] !== null ? "num" : "" })));
+      tbody.append(tr);
+    }
+    tbody.addEventListener("click", (e) => { const r = e.target.closest("tr"); if (r?.dataset.filter) select(r.dataset.filter); });
+    tbody.addEventListener("keydown", (e) => {
+      const r = e.target.closest("tr");
+      if (r?.dataset.filter && e.key === "Enter") { select(r.dataset.filter); e.preventDefault(); }
+    });
+    const title = "Alerts (Zeek notice.log)";
+    const caption = el("caption", { textContent: `${title}${shown.filter.trim() ? ` (filter: ${shown.filter.trim()})` : ""}` });
+    const table = el("table", { className: "stats zeek", id: "stats-table" }, caption, header(view.columns, true, view.keys[0]?.map((k) => k === null) ?? []), tbody);
+    const download = el("button", { type: "button", id: "notice-download", textContent: "Download notice.log", title: "The same text as oxiwatch --rules writes" });
+    download.disabled = !result.rows.length;
+    download.addEventListener("click", () => {
+      const url = URL.createObjectURL(new Blob([result.log], { type: "text/plain" }));
+      const a = el("a", { href: url, download: "notice.log" });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    const bar = el("p", { className: "bar" }, download, " ", el("span", { className: "hint", textContent: "Rules run on the logs of the Connections tab (crates/oxiwatch/rules/builtin.rules, the same file oxiwatch --rules reads). Click an alert to show the packets it counted." }));
+    const wrap = el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": title }, table);
+    body.replaceChildren(head, bar, wrap, more(idx.length, upto, draw) ?? "", about);
+  }
+
   function drawIo(data) {
     const rows = data.rows;
     const upto = Math.min(rows.length, limit);
@@ -602,6 +739,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
   }
   type.addEventListener("change", () => start());
   interval.addEventListener("change", () => start());
+  moreKind.addEventListener("change", () => start());
   for (const r of document.querySelectorAll("input[name=stats-metric]")) {
     r.addEventListener("change", () => { metric = r.value; if (shown?.data.kind === "io") draw(); });
   }

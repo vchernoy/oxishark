@@ -9,6 +9,7 @@ pub mod compress;
 mod dhcp;
 pub mod dissect;
 mod dns;
+mod dns_rr;
 pub mod flow;
 mod hart;
 pub mod hierarchy;
