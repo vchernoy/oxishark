@@ -152,24 +152,43 @@ pub(crate) fn psml_start(out: &mut Vec<u8>) {
     );
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct PacketOptions {
+    pub(crate) conflict: Option<std::net::Ipv4Addr>,
+    pub(crate) request: Option<u64>,
+    pub(crate) mac_names: bool,
+}
+
 pub(crate) fn packet(
     out: &mut Vec<u8>,
     frame: &Frame<'_>,
     fields: &Fields,
     time: &str,
     format: &str,
-    conflict: Option<std::net::Ipv4Addr>,
-    request: Option<u64>,
+    options: PacketOptions,
 ) -> Option<()> {
     if frame.linktype != 1 || frame.data.len() != usize::try_from(frame.orig_len).ok()? {
         return None;
     }
     let (src, dst, protocol, mut info) = summary(frame, fields)?;
-    if let Some(number) = request {
+    if let Some(number) = options.request {
         use std::fmt::Write as _;
         let _ = write!(info, " (request in {number})");
     }
-    if let Some(ip) = conflict {
+    // Only ARP rows show link-layer addresses; with MAC names on they show the names.
+    let (src, dst) = if options.mac_names && protocol == "ARP" {
+        (
+            oxishark_core::names::resolve_mac_text(src).into(),
+            oxishark_core::names::resolve_mac_text(dst).into(),
+        )
+    } else {
+        (
+            std::borrow::Cow::Borrowed(src),
+            std::borrow::Cow::Borrowed(dst),
+        )
+    };
+    let (src, dst) = (src.as_ref(), dst.as_ref());
+    if let Some(ip) = options.conflict {
         use std::fmt::Write as _;
         let _ = write!(info, " (duplicate use of {ip} detected!)");
     }

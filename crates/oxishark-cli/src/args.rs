@@ -71,6 +71,8 @@ pub(crate) struct Options {
     pub(crate) log_file: Option<String>,
     pub(crate) log_info: bool,
     pub(crate) services: bool,
+    /// MAC address names (`-N m`, on by default as in tshark).
+    pub(crate) mac_names: bool,
     pub(crate) log_capture: bool,
     pub(crate) hosts: crate::hosts::Hosts,
     pub(crate) capture_names: bool,
@@ -146,6 +148,7 @@ impl Default for Options {
             log_file: None,
             log_info: false,
             services: false,
+            mac_names: true,
             log_capture: true,
             hosts: crate::hosts::Hosts::default(),
             capture_names: false,
@@ -605,7 +608,10 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         'Y' => opts.display_filter = Some(arg.to_string()),
         'z' => {
             if let Some(rest) = arg.strip_prefix("follow,udp,") {
-                return follow_udp(opts, rest);
+                return follow(opts, crate::follow::Proto::Udp, rest);
+            }
+            if let Some(rest) = arg.strip_prefix("follow,tcp,") {
+                return follow(opts, crate::follow::Proto::Tcp, rest);
             }
             let (name, rest) = arg.split_once(',').unwrap_or((arg, ""));
             let (kind, filter) = rest.split_once(',').unwrap_or((rest, ""));
@@ -675,7 +681,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
             }
             let Some(spec) = oxishark_core::stats::Spec::parse(arg) else {
                 return Err(unsupported(format!(
-                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, io,phs, icmp,srt, icmpv6,srt, plen,tree, ptype,tree, ipv6_ptype,tree, ip_hosts,tree, ipv6_hosts,tree, ip_srcdst,tree, ipv6_srcdst,tree, ip_ttl,tree, ipv6_hop,tree, dests,tree, ipv6_dests,tree, dns,tree, hosts and follow,udp are supported yet"
+                    "-z {arg}: only conv,eth|ip|ipv6|tcp|udp, endpoints,eth|ip|ipv6|tcp|udp, io,stat, io,phs, icmp,srt, icmpv6,srt, plen,tree, ptype,tree, ipv6_ptype,tree, ip_hosts,tree, ipv6_hosts,tree, ip_srcdst,tree, ipv6_srcdst,tree, ip_ttl,tree, ipv6_hop,tree, dests,tree, ipv6_dests,tree, dns,tree, hosts, follow,tcp and follow,udp are supported yet"
                 )));
             };
             opts.stats.push(StatArg::Table(spec));
@@ -730,27 +736,35 @@ fn parse_time(arg: &str) -> Result<crate::hex::Time, CliError> {
     })
 }
 
-fn follow_udp(opts: &mut Options, rest: &str) -> Result<(), CliError> {
+fn follow(opts: &mut Options, proto: crate::follow::Proto, rest: &str) -> Result<(), CliError> {
     if opts.follow.is_some() {
-        return Err(unsupported("only one UDP follow stream is supported"));
+        return Err(unsupported("only one follow stream is supported"));
     }
     let mut parts = rest.split(',');
     let mode = parts.next().unwrap_or_default();
     let stream = parts.next().unwrap_or_default();
     let usage = || {
         unsupported(
-            "expected follow,udp,raw|ascii|hex|yaml,<number or endpoint pair>[,<chunk range>]",
+            "expected follow,tcp|udp,raw|ascii|hex|yaml,<number or endpoint pair>[,<chunk range>]",
         )
     };
+    if oxishark_core::follow::Mode::parse(mode).is_none() && !matches!(mode, "ebcdic" | "utf-8") {
+        return Err(bad("follow - Invalid display mode."));
+    }
     let target = if stream.contains(':') {
         crate::follow::Target::pair(stream, parts.next().ok_or_else(usage)?).map_err(bad)?
     } else {
+        if !stream.starts_with('-') && !stream.bytes().all(|b| b.is_ascii_digit())
+            || stream.is_empty()
+        {
+            return Err(bad("follow - Invalid address."));
+        }
         if !stream.bytes().all(|b| b.is_ascii_digit()) {
             return Err(usage());
         }
         crate::follow::Target::Number(stream.parse().map_err(|_| usage())?)
     };
-    let mut spec = crate::follow::Spec::parse(mode, target).ok_or_else(usage)?;
+    let mut spec = crate::follow::Spec::parse(proto, mode, target).ok_or_else(usage)?;
     if let Some(text) = parts.next() {
         spec = spec
             .with_chunks(text)
@@ -764,12 +778,13 @@ fn follow_udp(opts: &mut Options, rest: &str) -> Result<(), CliError> {
 }
 
 // DCCP labels use relative sequence numbers. MPLS labels can include special-purpose names.
-// DHCP labels depend on the message type option.
+// DHCP labels depend on the message type option. The exception protocols (`_ws.malformed`,
+// `_ws.short`) are display-filter tests only.
 pub(crate) fn output_protocols() -> impl Iterator<Item = &'static str> {
     oxishark_filter::registry::PROTOCOLS
         .iter()
         .copied()
-        .filter(|p| !matches!(*p, "dccp" | "mpls" | "dhcp" | "dhcpv6"))
+        .filter(|p| !matches!(*p, "dccp" | "mpls" | "dhcp" | "dhcpv6") && !p.starts_with("_ws."))
 }
 
 pub(crate) fn is_output_protocol(name: &str) -> bool {
@@ -1134,6 +1149,31 @@ impl<'a> Switches<'a> {
     }
 }
 
+/// Applies `-N`: the last occurrence replaces earlier ones and `-n`. `N` (external resolvers),
+/// `g` (geolocation) and `v` (VLAN names) are accepted and change nothing: no resolver,
+/// database or names file is ever read. Returns whether `n` asks for addresses without `d`.
+fn name_flags(opts: &mut Options, arg: &str) -> Result<bool, CliError> {
+    if let Some(c) = arg.chars().find(|c| !"dgmnNtv".contains(*c)) {
+        return Err(bad(format!(
+            "-N specifies unknown resolving option '{c}'; valid options are:
+\t'd' to enable address resolution from captured DNS packets
+\t'g' to enable address geolocation information from MaxMind databases
+\t'm' to enable MAC address resolution
+\t'n' to enable network address resolution
+\t'N' to enable using external resolvers (e.g., DNS)
+\t    for network address resolution
+\t't' to enable transport-layer port number resolution
+\t'v' to enable VLAN IDs to names resolution"
+        )));
+    }
+    let network = arg.contains('n');
+    opts.mac_names = arg.contains('m');
+    opts.services = arg.contains('t');
+    opts.capture_dns = arg.contains('d');
+    opts.hosts.numeric_only = opts.capture_dns && !network;
+    Ok(network && !opts.capture_dns)
+}
+
 /// Parses everything after the program name.
 ///
 /// # Errors
@@ -1184,12 +1224,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                 match c {
                     'O' => verbose = true,
                     'H' => hosts.push(arg),
-                    'N' if matches!(arg, "n" | "d" | "nd" | "dn" | "t") => {
-                        opts.services = arg == "t";
-                        opts.capture_dns = arg.contains('d');
-                        opts.hosts.numeric_only = arg == "d";
-                        resolve = arg == "n";
-                    }
+                    'N' => resolve = name_flags(&mut opts, arg)?,
                     'j' | 'J' => layers.push((c, arg)),
                     _ => apply(&mut opts, c, arg, compat)?,
                 }
@@ -1202,6 +1237,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                 'n' => {
                     resolve = false;
                     opts.services = false;
+                    opts.mac_names = false;
                     opts.capture_dns = false;
                     opts.hosts.numeric_only = true;
                 }
@@ -1241,14 +1277,16 @@ fn load_hosts(
     resolve: bool,
     compat: Compat,
 ) -> Result<(), CliError> {
+    // Port names appear in protocol labels and conversation tables. Text summaries keep
+    // numeric ports in Info, so -N t changes nothing there.
     if opts.services
-        && (!hosts.is_empty()
-            || (opts.fields.is_empty() && opts.stats.is_empty())
-            || (!opts.fields.is_empty() && opts.format.as_deref() != Some("fields"))
-            || opts.stats.iter().any(|s| !matches!(s, StatArg::Table(_))))
+        && opts
+            .stats
+            .iter()
+            .any(|s| !matches!(s, StatArg::Table(_) | StatArg::HostList))
     {
         return Err(unsupported(
-            "-N t requires -T fields or conversation or endpoint tables without -H",
+            "-N t currently supports only conversation, endpoint and host statistics",
         ));
     }
     let report = opts.hosts.requested();
@@ -1541,14 +1579,15 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
             || o.destination.is_some()
             || o.display_filter.is_some())
     {
-        return Err(unsupported("UDP follow requires standalone -q output"));
+        return Err(unsupported("follow requires standalone -q output"));
     }
     if o.defrag.v6.is_some() && o.follow.is_none() {
         return Err(unsupported("ipv6.defragment requires UDP follow"));
     }
-    if o.defrag.v4 == Some(true) && o.follow.is_none() && !o.udp_fragments() {
+    if o.defrag.v4 == Some(true) && !o.stats.is_empty() && o.follow.is_none() && !o.udp_fragments()
+    {
         return Err(unsupported(
-            "ip.defragment:TRUE requires UDP follow or UDP statistics with at most header filters",
+            "ip.defragment:TRUE with statistics requires UDP statistics with at most header filters",
         ));
     }
     let fmt = o.format.as_deref();
@@ -1827,7 +1866,7 @@ mod tests {
         assert!(p(&["-r", "x", "-q", "-o", "ip.defragment:FALSE"]).is_ok());
         assert!(p(&["-r", "x", "-q", "-o", "ipv6.defragment:FALSE"]).is_err());
         assert_eq!(
-            p(&["-r", "x", "-q", "-o", "ip.defragment:TRUE"])
+            p(&["-r", "x", "-q", "-z", "io,phs", "-o", "ip.defragment:TRUE"])
                 .unwrap_err()
                 .code,
             2

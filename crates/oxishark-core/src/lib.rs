@@ -11,11 +11,14 @@ pub mod dissect;
 mod dns;
 mod dns_rr;
 pub mod flow;
+pub mod follow;
 mod hart;
 pub mod hierarchy;
 mod http;
 pub mod iostat;
+mod ipdefrag;
 pub mod lengths;
+pub mod names;
 mod ports;
 mod protoports;
 mod reasm;
@@ -23,6 +26,7 @@ pub mod save;
 pub mod stats;
 pub mod table;
 mod tls;
+mod udpconv;
 
 pub use capture::{
     Capture, CaptureError, CaptureReader, ChunkParser, Frame, OpenError, Poll, read_capture,
