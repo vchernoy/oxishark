@@ -205,6 +205,50 @@ def repeat_of_old_segment_before_ack(c):
     _segments(c, _big_response(7), 1, (3, False))
 
 
+HEAD_REQ = b"HEAD /a HTTP/1.1\r\nHost: x\r\n\r\n"
+BODYLESS = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n"
+
+
+def _requests_then_responses(c, steps):
+    """`steps`: "H" a HEAD request, "G" a GET request, "r" a response whose headers promise a
+    body of ten bytes that never comes, "a" an ACK from the client."""
+    c.handshake()
+    for step in steps:
+        if step == "H":
+            c.request(HEAD_REQ)
+        elif step == "G":
+            c.request()
+        elif step == "r":
+            c.response(BODYLESS)
+        else:
+            c.ack()
+
+
+def head_answers_two_responses(c):
+    """After one HEAD request the next two responses have no body, a third is read with one."""
+    _requests_then_responses(c, "Hrrrrr")
+
+
+def head_then_get(c):
+    """A newer GET request ends the HEAD state."""
+    _requests_then_responses(c, "HrGrrr")
+
+
+def head_twice(c):
+    """Two HEAD requests in a row still make two bodyless responses, not four."""
+    _requests_then_responses(c, "HHrrrr")
+
+
+def head_again_after_two(c):
+    """A second HEAD request after the two responses starts the count again."""
+    _requests_then_responses(c, "HrrHrrr")
+
+
+def head_with_acks(c):
+    """ACKs between the responses do not count."""
+    _requests_then_responses(c, "Hrararr")
+
+
 CASES = [
     spurious_one_segment,
     retransmitted_then_spurious,
@@ -215,6 +259,11 @@ CASES = [
     fin_on_second_segment,
     fin_in_empty_segment,
     fin_after_headers_only,
+    head_answers_two_responses,
+    head_then_get,
+    head_twice,
+    head_again_after_two,
+    head_with_acks,
     repeat_of_first_after_ack,
     repeat_before_ack,
     repeat_of_old_segment_after_ack,

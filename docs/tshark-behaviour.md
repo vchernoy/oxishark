@@ -329,7 +329,11 @@ observed, not necessarily its intent.
   FIN: the frame with the FIN completes it (a FIN that arrives when the headers were completed by a later segment and
   nothing followed does not).
 - A response to `HEAD` has no body whatever its `Content-Length`; the request a response belongs to is the newest
-  one seen in the conversation (not the oldest), ignoring `NOTIFY`, `SUBSCRIBE` and `UNSUBSCRIBE`. A
+  one seen in the conversation (not the oldest), ignoring `NOTIFY`, `SUBSCRIBE` and `UNSUBSCRIBE`. The HEAD state lasts for **two** responses
+  (`corpus/tcp_cases`, #86, #87; identical on 4.2.2, 4.4.19 and 4.6.10): after one `HEAD` request a response whose headers promise a
+  body is complete at its headers twice; the third response is read with its body. A newer request (HEAD or not) restarts the
+  count (a GET ends the state, a second HEAD sets two again, not four); ACKs in between do not count. Seen on
+  `reasm_edge`-style pipelines: a response after two answered requests was read as another HEAD answer. A
   `Content-Length` on a 1xx, 204 or 304 response is honoured by the stage 0 scanner too, but never waited for.
 - Port 80 and the heuristic: on port 80 any unterminated first line is waited for. Elsewhere tshark's heuristic must
   recognise the first segment; once it did the conversation is bound to HTTP and every later segment of it goes to
