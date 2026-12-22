@@ -219,8 +219,11 @@ or statistics. Discard partial XML if the command exits with an error.
 `oxishark -nr corpus/synthetic/arp_icmp.pcap -Y arp -T tabs` shows
 Ethernet MAC addresses, the IPv4 address being queried and the reply.
 ARP requests, replies, probes and announcements can be 42 bytes or
-60 bytes with zero padding. Conflict warnings across packets are
-[still missing](../../issues/521).
+60 bytes with zero padding. Duplicate IPv4 warnings use the first
+unicast hardware address seen in Ethernet ARP, including packets
+hidden by a display filter. This table keeps up to `OXISHARK_MAX_FLOWS`
+distinct addresses per capture. Exceeding the limit stops the summary
+with status 2.
 
 `oxishark -nr docs/samples/dns_basic.pcap -T text` prints one line
 per packet. Use `-T tabs` for tab separators or add `-P -x` for a
