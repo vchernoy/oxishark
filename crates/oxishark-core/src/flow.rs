@@ -1041,6 +1041,11 @@ impl Conv {
                 return;
             }
         }
+        // tshark 4.6 hands a spurious retransmission to no application protocol even without
+        // reassembly (4.2 and 4.4 do, observed).
+        if !desegment && ann.drop_chain && matches!(seg.compat, Compat::V46 | Compat::V46Early) {
+            ann.strip_http = true;
+        }
         let upgraded = self.http_upgraded;
         if upgraded {
             ann.strip_http = true;

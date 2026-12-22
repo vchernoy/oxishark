@@ -348,7 +348,7 @@ observed, not necessarily its intent.
 - **Spurious retransmissions and reassembly** (issue #556, same capture, frames 1301, 5124, ...): a segment the analysis
   calls a spurious retransmission (data that was acknowledged and is sent again) shows no `http.*` fields when TCP reassembly
   is on, also when it holds a whole message (`http.response.code`, `http.content_length` empty). With reassembly off the
-  same frame shows them. Seen for responses and requests, in one segment or several, and in the middle of a message in the
+  same frame shows them on 4.2.2 and 4.4.19; **[4.6]** (4.6.4 and 4.6.10) shows none there either. Seen for responses and requests, in one segment or several, and in the middle of a message in the
   making.
 - **A segment that overlaps the end of a finished message by one byte** (issue #202; identical on 4.2.2, 4.4.19 and 4.6.10; probe
   captures: a message of two or three segments, then a segment whose first byte is the last byte of the message). A message
