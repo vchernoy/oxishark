@@ -1307,6 +1307,246 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("tls.handshake.extensions.supported_version"),
     },
     FieldDef {
+        name: "tls.handshake.extensions_supported_groups_length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_supported_groups_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_supported_group",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_supported_group"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_ec_point_formats_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.extensions_ec_point_formats_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_ec_point_format",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.extensions_ec_point_format"),
+    },
+    FieldDef {
+        name: "tls.handshake.sig_hash_alg_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.sig_hash_alg_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.sig_hash_alg",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.sig_hash_alg"),
+    },
+    FieldDef {
+        name: "tls.handshake.sig_hash_hash",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.sig_hash_hash"),
+    },
+    FieldDef {
+        name: "tls.handshake.sig_hash_sig",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.sig_hash_sig"),
+    },
+    FieldDef {
+        name: "tls.extension.psk_ke_modes_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.extension.psk_ke_modes_length"),
+    },
+    FieldDef {
+        name: "tls.extension.psk_ke_mode",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.extension.psk_ke_mode"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_key_share_client_length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_key_share_client_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_key_share_group",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_key_share_group"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_key_share_key_exchange_length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_key_share_key_exchange_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_key_share_selected_group",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_key_share_selected_group"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_reneg_info_len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.extensions_reneg_info_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions.psk.identities.length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions.psk.identities.length"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions.psk.identity.identity_length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions.psk.identity.identity_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions.psk.identity.obfuscated_ticket_age",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tls.handshake.extensions.psk.identity.obfuscated_ticket_age"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions.psk.binders_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions.psk.binders_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions.psk.binders",
+        ty: FieldType::Bool,
+        source: Source::Present("tls.handshake.extensions.psk.binders"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions.psk.identity.selected",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions.psk.identity.selected"),
+    },
+    FieldDef {
+        name: "tls.alert_message",
+        ty: FieldType::Bool,
+        source: Source::Present("tls.alert_message"),
+    },
+    FieldDef {
+        name: "tls.alert_message.level",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.alert_message.level"),
+    },
+    FieldDef {
+        name: "tls.alert_message.desc",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.alert_message.desc"),
+    },
+    FieldDef {
+        name: "tls.change_cipher_spec",
+        ty: FieldType::Bool,
+        source: Source::Present("tls.change_cipher_spec"),
+    },
+    FieldDef {
+        name: "tls.app_data_proto",
+        ty: FieldType::Str,
+        source: Source::Direct("tls.app_data_proto"),
+    },
+    FieldDef {
+        name: "tls.handshake.server_curve_type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.server_curve_type"),
+    },
+    FieldDef {
+        name: "tls.handshake.server_named_curve",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.server_named_curve"),
+    },
+    FieldDef {
+        name: "tls.handshake.server_point_len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.server_point_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.sig_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.sig_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.p_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.p_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.g_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.g_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.ys_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.ys_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.yc_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.yc_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.client_point_len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.client_point_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.epms_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.epms_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.cert_types_count",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.cert_types_count"),
+    },
+    FieldDef {
+        name: "tls.handshake.cert_type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.cert_type"),
+    },
+    FieldDef {
+        name: "tls.handshake.dnames_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.dnames_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.dname_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.dname_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.dname",
+        ty: FieldType::Bool,
+        source: Source::Present("tls.handshake.dname"),
+    },
+    FieldDef {
+        name: "tls.handshake.client_cert_vrfy.sig_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.client_cert_vrfy.sig_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.session_ticket_lifetime_hint",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tls.handshake.session_ticket_lifetime_hint"),
+    },
+    FieldDef {
+        name: "tls.handshake.session_ticket_length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.session_ticket_length"),
+    },
+    FieldDef {
+        name: "tls.resumed",
+        ty: FieldType::Bool,
+        source: Source::Present("tls.resumed"),
+    },
+    FieldDef {
+        name: "tls.handshake.certificates_length",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tls.handshake.certificates_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.certificates",
+        ty: FieldType::Bool,
+        source: Source::Present("tls.handshake.certificates"),
+    },
+    FieldDef {
+        name: "tls.handshake.certificate_length",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tls.handshake.certificate_length"),
+    },
+    FieldDef {
         name: "dccp.type",
         ty: FieldType::Uint(8),
         source: Source::Direct("dccp.type"),
@@ -1455,6 +1695,31 @@ static FIELDS: &[FieldDef] = &[
         name: "arp.dst.proto_ipv4",
         ty: FieldType::Ipv4,
         source: Source::Direct("arp.dst.proto_ipv4"),
+    },
+    FieldDef {
+        name: "eth.fcs",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("eth.fcs"),
+    },
+    FieldDef {
+        name: "eth.fcs.status",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("eth.fcs.status"),
+    },
+    FieldDef {
+        name: "eth.padding",
+        ty: FieldType::Str,
+        source: Source::Direct("eth.padding"),
+    },
+    FieldDef {
+        name: "eth.trailer",
+        ty: FieldType::Str,
+        source: Source::Direct("eth.trailer"),
+    },
+    FieldDef {
+        name: "vlan.trailer",
+        ty: FieldType::Str,
+        source: Source::Direct("vlan.trailer"),
     },
     FieldDef {
         name: "eth.len",
