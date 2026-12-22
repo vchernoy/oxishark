@@ -237,9 +237,10 @@ export async function checkColumns(page, file, tag) {
   // The details panel adds a column.
   await page.click("#view > summary");
   await page.click("#rows .r");
-  // (the first row of an ARP-only capture has no IP header)
-  const added = defaults[1][defaults[0].indexOf("ip.ttl")] ? "ip.ttl" : "arp.opcode";
-  await page.waitForSelector(`#fields .addcol[aria-label="Add ${added} as a column"]`);
+  // ip.ttl when the first frame has it (captures without IP, such as ARP or neighbor discovery, offer another field)
+  await page.waitForSelector("#fields .addcol");
+  const offered = await page.$$eval("#fields .addcol", (bs) => bs.map((b) => b.getAttribute("aria-label").replace(/^Add | as a column$/g, "")));
+  const added = offered.includes("ip.ttl") ? "ip.ttl" : offered.find((n) => !COMPACT.includes(n));
   await page.click(`#fields .addcol[aria-label="Add ${added} as a column"]`);
   names = [...COMPACT, added];
   await headerIs(page, names);
