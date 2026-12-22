@@ -2951,3 +2951,32 @@ the second retained packet has no previous displayed packet, so
 its displayed delta is empty in 4.6.10 and zero on the other releases.
 With `-R 'ipv6 || frame.time_delta > 3'`, relative times are 2, 4,
 5 and 8. Rejected candidates do not move the delta reference.
+
+## Ethernet, VLAN and ARP fields (tshark 4.2.2)
+
+Observed with `tools/corpus/gen_link.py` (`corpus/synthetic/link_fields.pcap`) and
+`tools/oracle/link_fields.py`, which compares `-T fields` output byte for byte, also at every
+capture cut through the headers.
+
+- Type/length at bytes 12-13: 0 shows `eth.type` 0x0000 at any frame size (both a 60 byte and
+  a 1600 byte frame, also with all-zero addresses; #571). 1-1500 shows `eth.len`, 1501-1535
+  shows `eth.invalid_lentype` (e.g. `0x05dd`) and no type, 1536 and above shows `eth.type`.
+- `eth.dst.oui`, `eth.src.oui` and `eth.addr.oui` print the first three address bytes as a
+  decimal number (`aa:bb:cc` is 11189196). `eth.ig` and `eth.lg` print two booleans (destination
+  first); bit 0x010000 of that number is the group bit and 0x020000 the local bit.
+- `-Y vlan` matches once the two TCI bytes are captured. `-Y ieee8021ad` matches once two bytes
+  of the tag are captured, but its `id`, `priority` and `dei` only appear with the whole four
+  byte tag. 0x88a8 starts an `ieee8021ad` tag, 0x8100 and 0x9100 a `vlan` tag. `vlan.dei` is a
+  boolean, `ieee8021ad.dei` the number 0 or 1. After a tag `vlan.etype` shows the next type;
+  a value up to 1500 is shown as `vlan.len` instead.
+- ARP: `arp.hw.type`, `arp.proto.type`, `arp.hw.size` and `arp.proto.size` appear as soon as
+  their bytes are captured. Sender and target addresses are `arp.*.hw_mac` for hardware type 1
+  or 6 with size 6, otherwise `arp.*.hw` (plain hex); `arp.*.proto_ipv4` for protocol type
+  0x0800 with size 4, otherwise `arp.*.proto`. A packet that ends inside the addresses, cut by the capture or short as sent, shows no address for
+  opcodes 1, 2, 4 and 6 before the whole packet; for 3, 5 and 8 from the third address on; for
+  9 and 11-23 from the sender protocol address on; other opcodes show each address when its
+  bytes are present.
+- `arp.isprobe`, `arp.isgratuitous` and `arp.isannouncement` print `True` when they apply
+  (an announcement is also gratuitous). They follow the same classification as the info column.
+- LLC with SNAP (DSAP/SSAP 0xaa, control 3, OUI 0) behind an 802.3 length hands the packet to
+  the EtherType dissector (`-Y udp` matches an IPv4 datagram carried this way).

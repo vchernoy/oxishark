@@ -516,18 +516,19 @@ impl UdpPorts {
 
 /// Protocols which can match a bare filter without any output fields.
 #[derive(Debug, Clone, Default)]
-struct HeaderPresence(u8);
+struct HeaderPresence(u16);
 
 impl HeaderPresence {
-    const ARP: u8 = 1;
-    const ESP: u8 = 1 << 1;
-    const IPV6: u8 = 1 << 2;
-    const ICMPV6: u8 = 1 << 3;
-    const VRRP: u8 = 1 << 4;
-    const LLDP: u8 = 1 << 5;
-    const DHCP: u8 = 1 << 6;
+    const ARP: u16 = 1;
+    const ESP: u16 = 1 << 1;
+    const IPV6: u16 = 1 << 2;
+    const ICMPV6: u16 = 1 << 3;
+    const VRRP: u16 = 1 << 4;
+    const LLDP: u16 = 1 << 5;
+    const DHCP: u16 = 1 << 6;
+    const AD: u16 = 1 << 7;
 
-    fn mark(&mut self, flag: u8) {
+    fn mark(&mut self, flag: u16) {
         self.0 |= flag;
     }
 
@@ -540,6 +541,7 @@ impl HeaderPresence {
             "vrrp" => Self::VRRP,
             "lldp" => Self::LLDP,
             "dhcp" => Self::DHCP,
+            "ieee8021ad" => Self::AD,
             _ => return false,
         };
         self.0 & flag != 0
@@ -1067,6 +1069,13 @@ fn ethernet(d: &[u8], rem: usize, fcs: usize, f: &mut Fields) {
         if fcs == 4 && d.len() > end && d.len() < rem {
             f.11.push("_ws.short");
         }
+    } else if be16(d, 12).is_some_and(|t| (1..=1500).contains(&t)) {
+        // 802.3 with LLC. Only the SNAP encapsulation of an EtherType (OUI 0) is followed.
+        let snap = d.get(14..20) == Some(&[0xaa, 0xaa, 3, 0, 0, 0][..]);
+        if let Some(kind) = be16(d, 20).filter(|_| snap) {
+            let end = if rem >= 14 + fcs { rem - fcs } else { rem };
+            eth_payload(d.get(..end).unwrap_or(d), end, kind, 22, f);
+        }
     }
 }
 
@@ -1084,11 +1093,34 @@ fn ethernet_header(d: &[u8], f: &mut Fields) -> Option<u16> {
     }
     f.set_text("eth.dst", || mac(dst));
     f.set_text("eth.src", || mac(src));
-    if t < 1536 {
-        return None; // 802.3 length field: LLC, not handled
+    // The first three bytes of an address, with the group (0x010000) and local (0x020000)
+    // bits in place: `eth.ig` and `eth.lg` are derived from them.
+    let oui = |a: &[u8]| be32(a, 0).unwrap_or(0) >> 8;
+    f.set("eth.dst.oui", oui(dst));
+    f.set("eth.src.oui", oui(src));
+    f.set("eth.addr.oui", oui(dst));
+    f.set("eth.addr.oui", oui(src));
+    match t {
+        // tshark shows a zero type/length as an Ethernet II type, whatever the frame size.
+        0 => {
+            f.set_text("eth.type", || "0x0000".to_owned());
+            None
+        }
+        // 802.3 length field: LLC follows, which is not handled.
+        1..=1500 => {
+            f.set("eth.len", t);
+            None
+        }
+        // Neither a valid length nor a type.
+        1501..=1535 => {
+            f.set_text("eth.invalid_lentype", || format!("0x{t:04x}"));
+            None
+        }
+        _ => {
+            f.set_text("eth.type", || format!("0x{t:04x}")); // outer type, as tshark reports it
+            Some(t)
+        }
     }
-    f.set_text("eth.type", || format!("0x{t:04x}")); // outer type, as tshark reports it
-    Some(t)
 }
 
 /// Radiotap integers are little endian. Skip all presence words before the
@@ -1417,16 +1449,36 @@ fn cooked_protocol(kind: u16, f: &mut Fields) {
 
 fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields) {
     while matches!(t, 0x8100 | 0x88a8 | 0x9100) {
-        let name = if t == 0x88a8 { "ieee8021ad" } else { "vlan" };
+        let (name, tci) = if t == 0x88a8 {
+            ("ieee8021ad", "ieee8021ad.tci")
+        } else {
+            ("vlan", "vlan.tci")
+        };
+        // An 802.1ad tag matches a bare filter once two bytes of it are captured.
+        if name == "ieee8021ad" && d.len() >= off + 2 {
+            f.9.mark(HeaderPresence::AD);
+        }
         let _ = f.layer(
             name,
             (d.len().saturating_sub(off), rem.saturating_sub(off)),
             2,
             4,
         );
-        let Some(inner) = be16(d, off + 2) else {
+        // The tag control information: priority, drop eligible and VLAN ID. A VLAN tag shows
+        // them once these two bytes are captured; an 802.1ad tag only with its whole header.
+        let inner = be16(d, off + 2);
+        if let Some(control) = be16(d, off).filter(|_| name == "vlan" || inner.is_some()) {
+            f.set(tci, control);
+        }
+        let Some(inner) = inner else {
             return;
         };
+        if name == "vlan" {
+            match inner {
+                0..=1500 => f.set("vlan.len", inner),
+                _ => f.set_text("vlan.etype", || format!("0x{inner:04x}")),
+            }
+        }
         t = inner;
         off += 4;
     }
@@ -1521,31 +1573,97 @@ fn arp(d: &[u8], rem: usize, f: &mut Fields) {
     if (2..8).contains(&d.len()) {
         f.9.mark(HeaderPresence::ARP);
     }
+    // Each fixed field appears as soon as its bytes are captured.
+    if let Some(v) = be16(d, 0) {
+        f.set("arp.hw.type", v);
+    }
+    if let Some(v) = be16(d, 2) {
+        f.set_text("arp.proto.type", || format!("0x{v:04x}"));
+    }
+    if let Some(v) = byte(d, 4) {
+        f.set("arp.hw.size", v);
+    }
+    if let Some(v) = byte(d, 5) {
+        f.set("arp.proto.size", v);
+    }
     if let Some(v) = be16(d, 6) {
         f.set("arp.opcode", v);
     }
     // tshark emits addresses only once the *whole* ARP packet is present.
     let (hln, pln) = (byte(d, 4), byte(d, 5));
     if let (Some(hln), Some(pln)) = (hln, pln) {
-        if d.len() < 8 + 2 * (hln as usize + pln as usize) {
+        let (hln, pln) = (usize::from(hln), usize::from(pln));
+        let whole = d.len() >= 8 + 2 * (hln + pln);
+        // Observed with tshark 4.2.2 (see docs/tshark-behaviour.md): a packet that ends inside
+        // the addresses shows the first one only from a length that depends on the opcode.
+        let need = match be16(d, 6) {
+            Some(1 | 2 | 4 | 6) => 8 + 2 * (hln + pln),
+            Some(3 | 5 | 8) => 8 + 2 * hln + pln,
+            Some(9 | 11..=23) => 8 + hln + pln,
+            _ => 8 + hln,
+        };
+        if d.len() < need {
             return;
         }
-        f.14 = arp_operation(d, usize::from(hln), usize::from(pln), f.compat());
-        if be16(d, 0) == Some(1) && hln == 6 {
-            if let Some(m) = slice(d, 8, 6) {
-                f.set_text("arp.src.hw_mac", || mac(m));
+        if whole {
+            f.14 = arp_operation(d, hln, pln, f.compat());
+        }
+        // 4.0 prints a set flag as 1.
+        let on = if f.compat() == Compat::V40 {
+            "1"
+        } else {
+            "True"
+        };
+        match f.14 {
+            Some(ArpOperation::Probe) => f.set("arp.isprobe", on),
+            Some(ArpOperation::Announcement) => {
+                f.set("arp.isannouncement", on);
+                f.set("arp.isgratuitous", on);
+            }
+            Some(ArpOperation::GratuitousRequest | ArpOperation::GratuitousReply) => {
+                f.set("arp.isgratuitous", on);
+            }
+            _ => {}
+        }
+        // Ethernet and IEEE 802 hardware addresses are shown as MACs, others as bytes.
+        let mac_hw = matches!(be16(d, 0), Some(1 | 6)) && hln == 6;
+        let ipv4 = be16(d, 2) == Some(0x0800) && pln == 4;
+        let (src_hw, src_p) = (8, 8 + hln);
+        let (dst_hw, dst_p) = (8 + hln + pln, 8 + 2 * hln + pln);
+        for (hw, name_mac, name_raw) in [
+            (src_hw, "arp.src.hw_mac", "arp.src.hw"),
+            (dst_hw, "arp.dst.hw_mac", "arp.dst.hw"),
+        ] {
+            if let Some(a) = slice(d, hw, hln).filter(|a| !a.is_empty()) {
+                if mac_hw {
+                    f.set_text(name_mac, || mac(a));
+                } else {
+                    f.set_text(name_raw, || hex_bytes(a));
+                }
             }
         }
-        if be16(d, 2) == Some(0x0800) && pln == 4 {
-            let base = 8 + 2 * hln as usize - hln as usize; // after sender hw address
-            if let Some(a) = slice(d, base, 4) {
-                f.set_text("arp.src.proto_ipv4", || ipv4_addr(a));
-            }
-            if let Some(a) = slice(d, base + 4 + hln as usize, 4) {
-                f.set_text("arp.dst.proto_ipv4", || ipv4_addr(a));
+        for (p, name_ip, name_raw) in [
+            (src_p, "arp.src.proto_ipv4", "arp.src.proto"),
+            (dst_p, "arp.dst.proto_ipv4", "arp.dst.proto"),
+        ] {
+            if let Some(a) = slice(d, p, pln).filter(|a| !a.is_empty()) {
+                if ipv4 {
+                    f.set_text(name_ip, || ipv4_addr(a));
+                } else {
+                    f.set_text(name_raw, || hex_bytes(a));
+                }
             }
         }
     }
+}
+
+/// Bytes as plain lowercase hex, the way `-T fields` prints a byte-string field.
+fn hex_bytes(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
