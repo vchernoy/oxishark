@@ -146,6 +146,29 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     mDNS the high bit of the class is ignored). Records with names in the data (NS, CNAME, SOA, PTR, MX, SRV, ...) and OPT
     are dissected: a name or option past the end of the message ends the parsing (tshark: "Malformed Packet"), and the other records
     after it give no fields.
+  - **Rarer record types** (#674, `tools/corpus/gen_dns_types.py`, `corpus/synthetic/dns_types.pcap`; byte for byte on 4.0.17, 4.2.6,
+    4.4.19 and 4.6.10; observed with `-T fields` and `-q -z io,phs` on captures that vary the record data and the data length). The
+    readers go through the message, not through the data length of the record: a field is shown when it is read, and a read that
+    runs off the message ends the dissection (a data length that is too short or too long changes only the fields that are
+    computed from it).
+    - NAPTR (35): `dns.naptr.order`, `preference`, then three strings with their length bytes (`flags`, `service`, `regex`) and a
+      name; the name's length field (`replacement_length`, the number of characters shown, 6 for `<Root>`) comes after the
+      name was read. The data length is not used at all.
+    - HINFO (13): two strings; nothing is shown (and the message is malformed) unless both are in the message.
+    - WKS (11): address, protocol and one `dns.wks.bits` per non-zero byte of the port bit map, which is the data after the first
+      five bytes. A data length under five takes the rest of the message as the bit map and then ends the dissection.
+    - MINFO (14): two names (`dns.minfo.r`, `dns.minfo.e`). NULL (10): the data as hex, `dns.null`.
+    - CAA (257): flags (hex byte, `issuer_critical` is bit 0x80), a tag and a value. The value runs to the end of the data, so a data
+      length under `2 + tag length` is malformed and shows only `dns.caa.flags`. `issue`, `issuewild`, `iodef` are chosen by
+      comparing the tag with the word for as many characters as the tag has (`strncmp`): the empty tag and `iss` are `issue`,
+      `issuew` is `issuewild`, `ISSUE` and `issuex` are `dns.caa.unknown`. The tag stops at a NUL, the value does not (it shows
+      `\000`) and is cut after as many bytes as it has once each byte from 0x80 up is the three bytes of U+FFFD, so `a\xc3\xa9b`
+      shows as `a` and one U+FFFD. Control characters in the value are escaped as in names.
+    - String fields of NAPTR and HINFO and the CAA tag: a NUL ends the text, each byte from 0x80 up is one U+FFFD, controls stay as
+      they are.
+  - **Extraneous data**: bytes after the last record of a complete message give `dns.extraneous` (shows as `1`),
+    `dns.extraneous.length` and `dns.extraneous.data` (hex without separators). A message cut by the snapshot or still
+    waiting for its end in TCP shows the exception instead, not extraneous data.
 - **HTTP/1.x** (`http.*`), TCP reassembly off, each segment dissected on its own. Versions 4.2 and 4.6 are the same here,
   except for `http.request.uri` on responses (see below).
   - Where it is dissected: TCP on ports 80, 3128, 3132, 5985, 8080, 8088, 11371, 1900, 2869, 2710, UDP on 1900 (SSDP,
@@ -2759,8 +2782,9 @@ acknowledging `@n`.
   default) a frame with the first piece of a fragmented datagram carries no
   TCP: a lone first piece of a new connection takes no stream number (the next
   connection is stream 0), and when the second piece arrives the completing
-  frame prints the whole 40-byte segment. A first piece cut short by the
-  snapshot length (4 bytes missing) is not reassembled: it is a TCP segment of
+  frame prints the whole 40-byte segment. A first piece that the frame does not
+  hold whole (cut 4 bytes short by the snapshot length, or a frame 4 bytes
+  shorter than its IP total length) is not reassembled: it is a TCP segment of
   unknown length, as below, and takes stream 0. With `-o ip.defragment:FALSE` the
   first piece is a TCP segment of unknown length: it takes a stream number but
   prints nothing and does not set Node 0 (a stream made of it alone prints
