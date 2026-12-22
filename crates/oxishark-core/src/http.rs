@@ -339,38 +339,66 @@ fn headers(
 /// Offset just after a chunked body that starts at `pos`, and whether the body is complete (the
 /// last chunk and its trailers are all there); if it is cut short the offset is the end of the
 /// data. The chunk size is the leading hex digits of the line (none: zero, which ends the body).
-pub(crate) fn chunked_end(d: &[u8], mut pos: usize) -> (usize, bool) {
+pub(crate) fn chunked_end(d: &[u8], start: usize) -> (usize, bool) {
+    let mut pos = start;
     loop {
         let Some((size_line, next)) = line(d, pos) else {
             return (d.len(), false);
         };
-        if size_line.is_empty() {
+        // A size line that is not finished yet is waited for.
+        if !terminated(d, pos, size_line, next) && !size_line.is_empty() {
             return (d.len(), false);
         }
+        if size_line.is_empty() && next == d.len() && d.last() == Some(&b'\r') {
+            return (d.len(), false);
+        }
+        let digits = size_line
+            .iter()
+            .take_while(|c| c.is_ascii_hexdigit())
+            .count();
         let size = size_line
+            .get(..digits)
+            .unwrap_or_default()
             .iter()
             .map_while(|&c| char::from(c).to_digit(16))
             .try_fold(0usize, |acc, v| {
                 acc.checked_mul(16)?.checked_add(v as usize)
             });
-        let Some(size) = size else {
-            return (d.len(), false);
+        // Observed on 4.2.2 (#88): a finished size line that is no number (no digits, or too many)
+        // ends the body, and the rest of the data belongs to it; after a chunk, an empty line ends
+        // the body there.
+        let Some(size) = size.filter(|&n| digits > 0 && n < 0xffff_ffff) else {
+            if size_line.is_empty() && pos > start {
+                return (next, true);
+            }
+            return (d.len(), true);
         };
         if size == 0 {
-            // trailers up to a blank line
+            // Trailer lines up to a blank line, which ends the body there. A finished trailer line
+            // with no blank line after it ends the body with the rest of the data; no finished
+            // line at all is waited for.
             let mut at = next;
+            let mut seen = false;
             while let Some((t, after)) = line(d, at) {
-                at = after;
-                if t.is_empty() {
-                    return (at, true);
+                if !terminated(d, at, t, after) {
+                    break;
                 }
+                if t.is_empty() {
+                    return (after, true);
+                }
+                seen = true;
+                at = after;
             }
-            return (at, false);
+            return (d.len(), seen);
         }
         pos = next.saturating_add(size);
-        // the line end after the chunk data
-        pos = match line(d, pos) {
-            Some((_, after)) => after,
+        // The line end after the chunk data: anything else there ends the body (observed on
+        // 4.2.2: `5\r\nhelloXX0\r\n` is complete), a missing end is waited for.
+        pos = match d.get(pos..) {
+            Some(r) if r.starts_with(b"\r\n") => pos + 2,
+            Some(r) if r.starts_with(b"\n") => pos + 1,
+            Some(r) if r.is_empty() || r == b"\r" => return (d.len(), false),
+            Some(_) => return (d.len(), true),
             None => return (d.len(), false),
         };
     }

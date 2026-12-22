@@ -350,6 +350,54 @@ def header_lines_with_a_length_start_nothing(c):
     c.response(b"c" * 300, at=at + len(head) + 300)
 
 
+CHUNK_HEAD = b"POST /a HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"
+
+
+def _chunked_body(c, body):
+    c.handshake()
+    c.request(CHUNK_HEAD + body)
+
+
+def chunk_size_line_is_no_number(c):
+    """A finished chunk size line that is no number ends the body (and takes the rest of the data)."""
+    _chunked_body(c, b"zz\r\nGET /b HTTP/1.1\r\n\r\n")
+
+
+def chunk_size_line_unfinished(c):
+    """The same line without its line end is waited for: the request shows nothing."""
+    _chunked_body(c, b"payload")
+
+
+def chunk_size_too_big(c):
+    """A size of 0xffffffff or more is no size: the body ends there."""
+    _chunked_body(c, b"ffffffff\r\nab")
+
+
+def chunk_size_big_but_valid(c):
+    """A size just under that is waited for."""
+    _chunked_body(c, b"80000000\r\nab")
+
+
+def chunk_trailer_line_without_blank(c):
+    """After the last chunk one finished trailer line ends the body, with no blank line."""
+    _chunked_body(c, b"5\r\nhello\r\n0\r\nfoo: bar\r\n")
+
+
+def chunk_last_chunk_alone(c):
+    """The last chunk with nothing after it is waited for."""
+    _chunked_body(c, b"5\r\nhello\r\n0\r\n")
+
+
+def chunk_data_followed_by_junk(c):
+    """Anything but a line end after the chunk data ends the body."""
+    _chunked_body(c, b"5\r\nhelloXX0\r\n\r\n")
+
+
+def chunk_empty_size_line_after_a_chunk(c):
+    """An empty size line after a chunk ends the body there: the next request is read."""
+    _chunked_body(c, b"5\r\nhello\r\n\r\nGET /b HTTP/1.1\r\n\r\n")
+
+
 CASES = [
     spurious_one_segment,
     retransmitted_then_spurious,
@@ -369,6 +417,14 @@ CASES = [
     head_reply_without_length_takes_the_rest,
     head_then_put_with_missing_body,
     header_lines_with_a_length_start_nothing,
+    chunk_size_line_is_no_number,
+    chunk_size_line_unfinished,
+    chunk_size_too_big,
+    chunk_size_big_but_valid,
+    chunk_trailer_line_without_blank,
+    chunk_last_chunk_alone,
+    chunk_data_followed_by_junk,
+    chunk_empty_size_line_after_a_chunk,
     retransmit_then_more_pieces,
     retransmit_then_last_piece,
     retransmit_then_one_byte,
