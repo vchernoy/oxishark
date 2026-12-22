@@ -42,3 +42,59 @@ path = "fuzz_targets/filter_parse.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ethernet"
+path = "fuzz_targets/ethernet.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vlan"
+path = "fuzz_targets/vlan.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "arp"
+path = "fuzz_targets/arp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ipv4"
+path = "fuzz_targets/ipv4.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ipv6"
+path = "fuzz_targets/ipv6.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "icmp"
+path = "fuzz_targets/icmp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "icmpv6"
+path = "fuzz_targets/icmpv6.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mpls"
+path = "fuzz_targets/mpls.rs"
+test = false
+doc = false
+bench = false
