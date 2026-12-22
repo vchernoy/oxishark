@@ -345,6 +345,9 @@ struct Dir {
     prev_push: bool,
     /// The HTTP message being reassembled in this direction.
     reasm: Option<Box<crate::reasm::Pending>>,
+    /// Messages left waiting behind it (a segment past a hole began another one).
+    /// Messages waiting behind a hole (boxed: most conversations have none).
+    reasm_stash: Option<Box<crate::reasm::Stash>>,
     /// The sequence range of the last message the reassembly put together from several segments.
     reasm_done: Option<(u32, u32)>,
     /// Reassembly on: `AllJoyn` took a segment of this direction (port 9955), and keeps it.
@@ -383,6 +386,7 @@ impl Dir {
             since_push: 0,
             prev_push: false,
             reasm: None,
+            reasm_stash: None,
             reasm_done: None,
             alljoyn: false,
             dns: None,
@@ -517,6 +521,8 @@ pub struct Annotation {
     /// The protocols above TCP are not in the chain: `drop_payload`, or a retransmission seen as
     /// spurious or a zero window probe, which tshark does not hand to the application either.
     drop_chain: bool,
+    /// The analysis flags of the segment (`flag::*`), 0 when the analysis is off.
+    ta_flags: u16,
     /// The conversation is HTTP's by the heuristic and this segment has a payload that no message
     /// of the reassembly covers: tshark still shows it as `http`.
     bound_chain: bool,
@@ -1144,11 +1150,13 @@ impl Conv {
                 // A spurious retransmission is no subdissector's either with reassembly on
                 // (observed; without it the application fields stay).
                 flagged: ann.drop_chain,
+                ta: ann.ta_flags,
             };
             let mut heads = self.heads;
             let (fwd, _) = self.pair(dir);
             let o = crate::reasm::feed(
                 &mut fwd.reasm,
+                &mut fwd.reasm_stash.get_or_insert_with(Default::default).0,
                 &mut fwd.reasm_done,
                 &input,
                 seg.compat,
@@ -1442,8 +1450,12 @@ impl Conv {
     fn reasm_size(&self) -> usize {
         self.dirs
             .iter()
-            .filter_map(|d| d.reasm.as_deref())
-            .map(crate::reasm::Pending::size)
+            .map(|d| {
+                d.reasm.as_deref().map_or(0, crate::reasm::Pending::size)
+                    + d.reasm_stash.as_deref().map_or(0, |s| {
+                        s.0.iter().map(crate::reasm::Pending::size).sum::<usize>()
+                    })
+            })
             .sum()
     }
 
@@ -1531,6 +1543,7 @@ impl Conv {
             show_analysis: false,
             drop_payload: false,
             drop_chain: false,
+            ta_flags: 0,
             bound_chain: false,
             ta: TaOut::default(),
             initial_rtt: 0,
@@ -1568,6 +1581,11 @@ impl Conv {
             dropped |= flag::SPURIOUS_RETRANSMISSION;
         }
         out.drop_payload = prefs.analyze && ta.is_some_and(|t| t.flags & dropped != 0);
+        out.ta_flags = if prefs.analyze {
+            ta.map_or(0, |t| t.flags)
+        } else {
+            0
+        };
         out.drop_chain = out.drop_payload
             || prefs.analyze
                 && ta.is_some_and(|t| {

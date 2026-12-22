@@ -54,7 +54,7 @@ def captures():
         for p in sorted((ROOT / "corpus" / name).glob("*.pcap*")):
             yield p.name, p.read_bytes()
     http = (ROOT / "corpus/synthetic/tcp_http.pcap").read_bytes()
-    for i, host in enumerate([b'a"b\\c', b"a\tb", b"x\xffy", b""]):
+    for i, host in enumerate([b'a"b\\c', b"a\tb", b"x\xffy", b"", b"a</b/c<<//z"]):
         yield f"host-{i}", http.replace(b"example.com", host.ljust(11))
     yield "truncated", http[:-3]
     yield "no packets", http[:24]

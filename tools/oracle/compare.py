@@ -21,11 +21,16 @@ from fields import KEY, PROTOCOLS
 HEX = re.compile(r"^0x[0-9a-fA-F]+$")
 
 
+CONTROLS = {7: "\\a", 8: "\\b", 9: "\\t", 10: "\\n", 11: "\\v", 12: "\\f", 13: "\\r"}
+
+
 def norm(v):
     # Text is compared as is: letter case, spaces and escapes are part of the value. Only hex
     # numbers are read as numbers (tshark and we may pad or case them differently).
     if not v:
         return ""
+    # tshark writes the controls BEL to CR as C escapes in every release: so do we, in `-T fields`.
+    v = v.translate(CONTROLS)
     return "|".join(str(int(p, 16)) if HEX.match(p) else p for p in v.split("|"))
 
 
