@@ -73,6 +73,18 @@ impl Compat {
         matches!(self, Self::V40 | Self::V42 | Self::V44)
     }
 
+    /// How the JA3/JA4 fingerprints behave: 0 for 4.0 (no JA4), 1 for 4.2, 2 for 4.4 (an empty
+    /// list hashes to zeros), 3 from 4.6 (GREASE is dropped from the signature algorithms).
+    #[must_use]
+    pub(crate) fn ja_level(self) -> u8 {
+        match self {
+            Self::V40 => 0,
+            Self::V42 => 1,
+            Self::V44 => 2,
+            Self::V46 | Self::V46Early => 3,
+        }
+    }
+
     /// Shared behavior before 4.4.
     #[must_use]
     pub fn is_40_or_42(self) -> bool {
@@ -3514,6 +3526,7 @@ fn tls_payload(payload: &[u8], registered: bool, ports: (u16, u16), f: &mut Fiel
         &mut crate::tls::State::on_port(
             app_port,
             !f.compat().is_40_or_42() && f.compat() != Compat::V44,
+            f.compat().ja_level(),
         ),
         0,
         &mut crate::tls::Sink::Frame(f),

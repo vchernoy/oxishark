@@ -23,6 +23,8 @@ pub mod save;
 pub mod stats;
 pub mod table;
 mod tls;
+mod tls_hash;
+mod tls_ja;
 
 pub use capture::{
     Capture, CaptureError, CaptureReader, ChunkParser, Frame, OpenError, Poll, read_capture,

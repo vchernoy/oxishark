@@ -42,14 +42,17 @@ pub(crate) struct State {
     pub(crate) app_port: u16,
     /// Absolute times are shown in the ISO 8601 form of tshark 4.6.
     pub(crate) iso_time: bool,
+    /// The behaviour of the JA3/JA4 fingerprints (`Compat::ja_level`).
+    ja: u8,
 }
 
 impl State {
     /// A fresh state for a segment seen alone, on a port that names the application protocol.
-    pub(crate) fn on_port(app_port: u16, iso_time: bool) -> Self {
+    pub(crate) fn on_port(app_port: u16, iso_time: bool, ja: u8) -> Self {
         Self {
             app_port,
             iso_time,
+            ja,
             ..Self::default()
         }
     }
@@ -605,10 +608,18 @@ fn hello(b: &[u8], server: bool, st: &mut State, out: &mut Sink<'_>) {
         }
         p += usize::from(n);
     }
-    let Some(n) = be16(b, p) else { return };
+    let Some(n) = be16(b, p) else {
+        for (name, value) in crate::tls_ja::fingerprints(b, server, st.ja) {
+            out.put(name, || value);
+        }
+        return;
+    };
     out.put("tls.handshake.extensions_length", || n.to_string());
     let list = b.get(p + 2..).unwrap_or_default();
     extensions(list.get(..usize::from(n)).unwrap_or(list), server, st, out);
+    for (name, value) in crate::tls_ja::fingerprints(b, server, st.ja) {
+        out.put(name, || value);
+    }
 }
 
 /// The random of a hello: the whole value, and (as tshark does) its time and the rest, except in
@@ -808,7 +819,12 @@ fn key_share(d: &[u8], server: bool, len: u16, out: &mut Sink<'_>) {
             return;
         };
         out.put("tls.handshake.extensions_key_share_key_exchange", || {
-            hex(key)
+            // an empty byte string shows as <MISSING> in `-T fields`
+            if key.is_empty() {
+                "<MISSING>".to_string()
+            } else {
+                hex(key)
+            }
         });
         p += 4 + usize::from(n);
     }
@@ -1046,7 +1062,7 @@ mod tests {
 
     #[test]
     fn alerts_change_cipher_spec_and_app_data() {
-        let mut st = State::on_port(443, false);
+        let mut st = State::on_port(443, false, 1);
         let mut d = vec![21, 3, 3, 0, 2, 2, 48];
         d.extend([20, 3, 3, 0, 1, 1]);
         d.extend([21, 3, 3, 0, 2, 1, 0]);
