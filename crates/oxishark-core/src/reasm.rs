@@ -238,6 +238,7 @@ fn is_response(d: &[u8]) -> bool {
 
 /// Reads the messages in `data`, whose first byte has sequence number `seq`: the complete ones
 /// give their fields to `out`, and one that is cut short becomes the pending message of `slot`.
+#[allow(clippy::too_many_arguments)]
 fn scan(
     slot: &mut Option<Box<Pending>>,
     data: &[u8],
@@ -399,20 +400,17 @@ pub(crate) fn feed(
             Need::OneMore | Need::Chunks => {
                 if p.chunked && p.contig > before {
                     // The headers are read: walk the chunks, and let go of the ones passed.
-                    match http::chunked_end(&p.held, 0) {
-                        (e, true) => {
-                            whole = Some(p.contig);
-                            again = true;
-                            walked = e;
-                        }
-                        _ => {
-                            let cp = http::chunk_checkpoint(&p.held, 0);
-                            p.held.drain(..cp);
-                            p.base += cp;
-                            if p.held.len() > MAX_HELD {
-                                *slot = None;
-                                return out;
-                            }
+                    if let (e, true) = http::chunked_end(&p.held, 0) {
+                        whole = Some(p.contig);
+                        again = true;
+                        walked = e;
+                    } else {
+                        let cp = http::chunk_checkpoint(&p.held, 0);
+                        p.held.drain(..cp);
+                        p.base += cp;
+                        if p.held.len() > MAX_HELD {
+                            *slot = None;
+                            return out;
                         }
                     }
                 } else if p.contig > before {
@@ -432,7 +430,7 @@ pub(crate) fn feed(
                             p.ctype = tmp.7.ctype;
                             p.chain = tmp.11;
                             p.fields = tmp.0;
-                            let cp = tmp.7.body + http::chunk_checkpoint(&p.held[tmp.7.body..], 0);
+                            let cp = http::chunk_checkpoint(&p.held, tmp.7.body);
                             p.held.drain(..cp);
                             p.base = cp;
                             if p.held.len() > MAX_HELD {

@@ -25,7 +25,8 @@ BODY = b" \r\n<!-- hi -->\r\n\t"
 LEN40 = b"HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n"
 CHUNK_HEAD = (
     b"HTTP/1.1 200 OK\r\nServer: Apache/1.3.41 (Unix)\r\nContent-Encoding: gzip\r\n"
-    b"Transfer-Encoding:  chunked\r\nConnection: keep-alive\r\nConnection: Transfer-Encoding\r\n\r\n"
+    b"Transfer-Encoding:  chunked\r\nConnection: keep-alive\r\n"
+    b"Connection: Transfer-Encoding\r\n\r\n"
 )
 
 
@@ -105,10 +106,7 @@ def chunked(rnd):
             ("_trailer", None),
         ):
             data = CHUNK_HEAD + body
-            if tail is None:
-                data = data[:-2] + b"X-T: 1\r\n\r\n"
-                tail = b""
-            data += tail
+            data = data[:-2] + b"X-T: 1\r\n\r\n" if tail is None else data + tail
             segs, i = [], 0
             while i < len(data):
                 n = mss or rnd.randrange(1, 200)
