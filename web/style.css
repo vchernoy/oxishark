@@ -323,13 +323,14 @@ body:not(.viewer) #files, .choosing #welcome { max-width:820px; margin:auto; }
 .keep input { margin:0; accent-color:var(--sea); width:17px; height:17px; }
 #samples { text-align:left; margin:24px 0; }
 #samples h3 { margin:0 0 10px; font-size:16px; }
-.examples { display:grid; gap:14px; grid-template-columns:repeat(3,minmax(0,1fr)); }
+.examples { display:grid; gap:14px; grid-template-columns:repeat(2,minmax(0,1fr)); }
 .examples button { background:var(--surface); border:1px solid var(--edge); border-radius:12px; padding:16px; color:var(--ink);
   display:grid; grid-template-columns:32px 1fr; align-items:center; gap:6px 8px; text-align:left; font:inherit; }
 .examples button:hover { border-color:var(--sea); box-shadow:0 3px 10px #0e434813; }
 .examples svg { width:23px; height:23px; stroke:var(--sea); fill:none; stroke-width:1.9; stroke-linejoin:round; stroke-linecap:round; }
-.examples button:nth-child(2) svg { stroke:light-dark(#455bc8,#9caafb); }
-.examples button:last-child svg { stroke:light-dark(#ae5611,#ffb268); }
+.examples [data-example="reassembly.pcap"] svg { stroke:light-dark(#8a3fb5,#d4a0f2); }
+.examples [data-example="varied.pcap"] svg { stroke:light-dark(#455bc8,#9caafb); }
+.examples [data-example="bad.pcap"] svg { stroke:light-dark(#ae5611,#ffb268); }
 .examples strong { font-size:15px; }
 .examples span { grid-column:1/-1; font-size:13px; color:var(--muted); align-self:start; }
 .resources { gap:10px; justify-content:center; color:var(--muted); flex-wrap:wrap; font-size:13px; }
