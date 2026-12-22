@@ -38,7 +38,7 @@ pub(super) fn write(out: &mut impl Write, version: &str, filter: Option<&str>) -
         }
         if let Some(mapped) = kind(version, name, ty) {
             // Keys come exclusively from the embedded glossary.
-            let key = format!("{protocol}_{}", name.replace('.', "_"));
+            let key = format!("{}_{}", protocol.replace('.', "_"), name.replace('.', "_"));
             groups.entry(protocol).or_default().insert(key, mapped);
         }
     }
