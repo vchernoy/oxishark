@@ -38,7 +38,7 @@ const cli = join(root, "target/release/oxishark");
 const ROW_H = 20; // web/app.js
 
 const cases = examples
-  ? ["small", "varied", "bad"].map((n) => ({ name: n, file: join(root, `web/examples/${n}.pcap`), button: `button[data-example="${n}.pcap"]`, shot: shotDir && join(shotDir, `${n}.png`) }))
+  ? ["small", "reassembly", "varied", "bad"].map((n) => ({ name: n, file: join(root, `web/examples/${n}.pcap`), button: `button[data-example="${n}.pcap"]`, shot: shotDir && join(shotDir, `${n}.png`) }))
   : [{ name: "picked", file: resolve(process.argv[2] ?? join(root, "corpus/synthetic/tcp_http.pcap")), shot: process.argv[3] }];
 
 // Display filters compared with `oxishark -Y` on every case file (those the CLI rejects must be rejected by the page).
@@ -89,6 +89,21 @@ const totalRows = async (page) => {
   return t.includes(" of ") ? Number(t.split(" of ")[1]) : 0;
 };
 /** Sets the filter text and waits until the scan is done and the table has `want` rows. */
+/**
+ * The reassembly example: every HTTP request and response is cut into several TCP segments, so the page can only show
+ * them on the last segment of each message (frames 7, 16, 21 and 24), the way tshark does.
+ */
+async function checkReassembly(page, file, setFilter, total) {
+  const want = cliMatches(file, "http").map(Number);
+  assert.deepEqual(want, [7, 16, 21, 24], "the CLI shows each message once, on its last segment");
+  await setFilter(page, "http", want.length);
+  const rows = (await rendered(page)).map((r) => Number(r.cells[0]));
+  assert.deepEqual(rows, want, "the page shows the same frames");
+  await setFilter(page, "tcp.segment", cliMatches(file, "tcp.segment").length);
+  await setFilter(page, "http.request.method == POST", 1);
+  await setFilter(page, "", total);
+}
+
 async function setFilter(page, text, want, timeout = 30000, first = null) {
   await page.fill("#filter", text);
   await page.waitForFunction(([w, blank, num]) => {
@@ -798,6 +813,7 @@ try {
       await page.waitForSelector("#rows .TCP");
     }
     if (examples) await checkDetails(page, cli, c.file, tsv, setFilter);
+    if (c.name === "reassembly") await checkReassembly(page, c.file, setFilter, tsv.length - 1);
     await checkTable(page, c, tsv);
     await checkFilters(page, c, tsv);
     await checkLegend(page, c.file, c.name);

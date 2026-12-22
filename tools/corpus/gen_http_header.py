@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Seeded captures for HTTP responses read with TCP reassembly (#556, #557):
+
+- a response with no length whose FIN is in the segment that completes the headers, that holds the
+  last bytes, or that is the only one; header lines ending in a bare LF next to CRLF ones;
+- spurious retransmissions (a segment sent again after it was acknowledged) of messages in one or
+  several segments, requests and responses, also in the middle of a message in the making;
+- chunked bodies far bigger than anything the dissector holds (`Transfer-Encoding:  chunked` with
+  two spaces, repeated `Connection` headers), cut into segments anywhere, followed by a second
+  message in the last segment.
+Every stream has its own port pair.
+Usage: gen_http_header.py <outdir> <seed>
+"""
+
+import os
+import random
+import sys
+
+from scapy.all import IP, TCP, Ether, Raw
+from scapy.utils import PcapWriter
+
+REQ = b"GET / HTTP/1.1\r\nHost: a\r\n\r\n"
+H1 = b"HTTP/1.1 200 OK\r\nServer: x\r\nConnection: close\r\n"
+BODY = b" \r\n<!-- hi -->\r\n\t"
+LEN40 = b"HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n"
+CHUNK_HEAD = (
+    b"HTTP/1.1 200 OK\r\nServer: Apache/1.3.41 (Unix)\r\nContent-Encoding: gzip\r\n"
+    b"Transfer-Encoding:  chunked\r\nConnection: keep-alive\r\n"
+    b"Connection: Transfer-Encoding\r\n\r\n"
+)
+
+
+def fin_cases():
+    """Responses without a length: where the FIN is."""
+    out = {}
+    for name, rest in (
+        ("lf", b"Content-type: text/html\nSet-Cookie: a=b\n\n"),
+        ("crlf", b"Content-type: text/html\r\nSet-Cookie: a=b\r\n\r\n"),
+    ):
+        s = lambda d, f="PA": ("s", "d", d, f)  # noqa: E731
+        out[f"{name}_fin_with_body"] = [s(H1), s(rest + BODY, "FPA")]
+        out[f"{name}_fin_after"] = [s(H1), s(rest + BODY), ("s", "fin")]
+        out[f"{name}_fin_no_body"] = [s(H1), s(rest, "FPA")]
+        out[f"{name}_one_segment_fin"] = [s(H1 + rest + BODY, "FPA")]
+        out[f"{name}_one_segment_then_fin"] = [s(H1 + rest + BODY), ("s", "fin")]
+        out[f"{name}_three_segments"] = [s(H1), s(rest), s(BODY, "FPA")]
+        out[f"{name}_three_fin_after"] = [s(H1), s(rest), s(BODY), ("s", "fin")]
+        out[f"{name}_head_cut_in_line"] = [s(H1[:30]), s(H1[30:] + rest + BODY, "FPA")]
+    return out
+
+
+def retransmissions():
+    """A segment sent again after the other side acknowledged it."""
+    c = ("c", "d", REQ)
+    resp = b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n01234567890123456789"
+    d = lambda b: ("s", "d", b)  # noqa: E731
+    ack, rt = ("c", "ack"), lambda k: ("s", "rt", k)  # noqa: E731
+    z = b"0" * 10
+    return {
+        "single": [c, d(resp), ack, rt(0)],
+        "single_not_acked": [c, d(resp), rt(0)],
+        "single_acked_again": [c, d(resp), ack, rt(0), ack],
+        "multi_last": [c, d(LEN40), d(z * 2), d(z * 2), ack, rt(2)],
+        "multi_middle": [c, d(LEN40), d(z * 2), d(z * 2), ack, rt(1)],
+        "multi_first": [c, d(LEN40), d(z * 2), d(z * 2), ack, rt(0)],
+        "pending_first": [c, d(LEN40), ack, rt(0), d(z * 4)],
+        "pending_middle": [c, d(LEN40), d(z), ack, rt(1), d(z * 3)],
+        "pending_both": [c, d(LEN40), d(z), ack, rt(1), rt(0), d(z * 3)],
+        "request": [c, ("s", "ack"), ("c", "rt", 0), d(resp)],
+        "request_body": [
+            ("c", "d", b"POST / HTTP/1.1\r\nContent-Length: 10\r\n\r\n"),
+            ("c", "d", z),
+            ("s", "ack"),
+            ("c", "rt", 1),
+            ("c", "rt", 0),
+        ],
+        "until_fin": [c, d(b"HTTP/1.1 200 OK\r\n\r\nxx"), d(b"yy"), ack, rt(1), ("s", "fin")],
+        "chunked": [
+            c,
+            d(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n"),
+            d(b"0\r\n\r\n"),
+            ack,
+            rt(1),
+        ],
+    }
+
+
+def chunked(rnd):
+    """Chunked responses, some of them bigger than 256 KiB, cut in all kinds of places."""
+    out = {}
+    for name, size, mss in (
+        ("big", 300_000, 1380),
+        ("big_odd", 270_000, 999),
+        ("small_cut_anywhere", 3000, 37),
+        ("small_cut_random", 3000, 0),
+    ):
+        parts, left = [], size
+        while left > 0:
+            n = min(left, rnd.choice([1, 5, 16, 1000, 16384, 20000]))
+            parts.append(rnd.randbytes(n))
+            left -= n
+        body = b"".join(b"%08x\r\n%s\r\n" % (len(p), p) for p in parts) + b"0\r\n\r\n"
+        for tail_name, tail in (
+            ("", b""),
+            ("_pipelined", b"HTTP/1.1 304 Not Modified\r\n\r\n"),
+            ("_trailer", None),
+        ):
+            data = CHUNK_HEAD + body
+            data = data[:-2] + b"X-T: 1\r\n\r\n" if tail is None else data + tail
+            segs, i = [], 0
+            while i < len(data):
+                n = mss or rnd.randrange(1, 200)
+                segs.append(("s", "d", data[i : i + n]))
+                i += n
+            out[f"chunked_{name}{tail_name}"] = [("c", "d", REQ), *segs, ("c", "ack")]
+    return out
+
+
+def flow(w, n, steps, t, rnd):
+    c, s = f"10.0.{n // 200}.{n % 200 + 1}", "192.0.2.80"
+    cp, sp = 20000 + n, 80
+    isn = {"c": rnd.randrange(1, 2**31), "s": rnd.randrange(1, 2**31)}
+    nxt = {"c": isn["c"] + 1, "s": isn["s"] + 1}
+    sent = {"c": [], "s": []}
+    mac = {"c": "02:00:00:00:00:01", "s": "02:00:00:00:00:02"}
+
+    def emit(side, seq, ack, flags, data=b""):
+        nonlocal t
+        t += 0.001
+        a, b, ap, bp = (c, s, cp, sp) if side == "c" else (s, c, sp, cp)
+        p = (
+            Ether(src=mac[side], dst=mac["s" if side == "c" else "c"])
+            / IP(src=a, dst=b)
+            / TCP(sport=ap, dport=bp, seq=seq, ack=ack, flags=flags, window=65535)
+            / Raw(data)
+        )
+        p.time = t
+        w.write(p)
+
+    emit("c", isn["c"], 0, "S")
+    emit("s", isn["s"], nxt["c"], "SA")
+    emit("c", nxt["c"], nxt["s"], "A")
+    for st in steps:
+        side, kind = st[0], st[1]
+        other = "s" if side == "c" else "c"
+        if kind == "d":
+            fl = st[3] if len(st) > 3 else "PA"
+            sent[side].append((nxt[side], st[2], fl))
+            emit(side, nxt[side], nxt[other], fl, st[2])
+            nxt[side] += len(st[2]) + ("F" in fl)
+        elif kind == "rt":
+            seq, data, fl = sent[side][st[2]]
+            emit(side, seq, nxt[other], fl, data)
+        elif kind == "ack":
+            emit(side, nxt[side], nxt[other], "A")
+        elif kind == "fin":
+            emit(side, nxt[side], nxt[other], "FA")
+            nxt[side] += 1
+    return t
+
+
+def generate(outdir, seed):
+    os.makedirs(outdir, exist_ok=True)
+    rnd = random.Random(seed * 7919 + 556)
+    cases = {**fin_cases(), **retransmissions(), **chunked(rnd)}
+    w = PcapWriter(f"{outdir}/http_header_seed{seed}.pcap", linktype=1)
+    t = 1_700_000_000.0
+    for n, steps in enumerate(cases.values()):
+        t = flow(w, n, steps, t, rnd)
+    w.close()
+
+
+if __name__ == "__main__":
+    generate(sys.argv[1], int(sys.argv[2]))

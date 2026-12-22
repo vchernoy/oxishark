@@ -19,5 +19,6 @@ web/pkg/
 /web/sw.js
 /web/docs/
 /corpus/payload_ports/
+/corpus/http_header/
 /corpus/hart/
 /corpus/overlap/

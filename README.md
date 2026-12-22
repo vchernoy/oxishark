@@ -62,6 +62,40 @@ and [SHA-256 checksums](https://oxishark.org/pkg/SHA256SUMS).
 
 ## Install the CLI
 
+Prebuilt binaries for Linux (x86_64 and arm64, static), macOS (Apple Silicon and Intel) and
+Windows (x64 and ARM64) are attached to every tagged
+[GitHub release](https://github.com/vchernoy/oxishark/releases) with a `SHA256SUMS` file; the
+first tagged release is not published yet. No Rust is needed. On Linux or macOS, this installs
+`oxishark` into `~/.local/bin` after checking the SHA-256:
+
+```sh
+curl -fsSL https://github.com/vchernoy/oxishark/releases/latest/download/install.sh | sh
+```
+
+On Windows (PowerShell, no admin rights; installs into `%LOCALAPPDATA%\oxishark\bin` and adds it
+to your user `PATH`):
+
+```powershell
+irm https://github.com/vchernoy/oxishark/releases/latest/download/install.ps1 | iex
+```
+
+With Homebrew on macOS or Linux:
+
+```sh
+brew install vchernoy/oxishark/oxishark
+```
+
+Or download an archive directly:
+[Linux x86_64](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-x86_64-unknown-linux-musl.tar.gz),
+[Linux arm64](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-aarch64-unknown-linux-musl.tar.gz),
+[macOS Apple Silicon](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-aarch64-apple-darwin.tar.gz),
+[macOS Intel](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-x86_64-apple-darwin.tar.gz),
+[Windows x64](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-x86_64-pc-windows-msvc.zip),
+[Windows ARM64](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-aarch64-pc-windows-msvc.zip).
+The macOS binaries are not notarized yet, so a copy downloaded with a browser has to be allowed
+once in System Settings → Privacy & Security (the installer and Homebrew are not affected).
+See [releasing](docs/releasing.md) for how releases are built and checked.
+
 With Rust 1.85 or newer and Cargo installed, install the released CLI (0.0.1) from crates.io:
 
 ```bash
