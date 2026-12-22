@@ -3072,6 +3072,16 @@ capture cut through the headers.
 - LLC with SNAP (DSAP/SSAP 0xaa, control 3, OUI 0) behind an 802.3 length hands the packet to
   the EtherType dissector (`-Y udp` matches an IPv4 datagram carried this way).
 
+### IP, IPv6 and UDP header fields (observations on 4.0.17 to 4.6.10)
+
+Compared with `-T fields` on `corpus/synthetic/ip_fields.pcap` and the generated corpora.
+
+- `ip.dsfield` prints as `0x%02x` and `ip.dsfield.dscp` and `.ecn` as decimal numbers. `ipv6.tclass` prints as eight hex digits (`0x000000b9`), `ipv6.flow` as six (`0x012345`), `ipv6.tclass.dscp` and `.ecn` as decimal.
+- `ip.checksum.status` and `udp.checksum.status` are `2` (Unverified) while checksum verification is off, which is the default.
+- IPv4 protocols 0, 43, 44 and 60 (extension headers carried directly in IPv4) produce the same `ipv6.hopopts.*`, `ipv6.routing.*`, `ipv6.dstopts.*` and `ipv6.fraghdr.*` fields as IPv6, including inside an ICMP-quoted packet.
+- The extension header's `nxt`, `len` and `len_oct` appear together and only when both the first and second byte are captured. The option fields (`ipv6.opt.type` and, except for Pad1, `.action`, `.change`, `.rest`, `.length`) appear as long as the option's type and length bytes are captured, even if the option data is cut. `ipv6.opt.router_alert` and `ipv6.opt.jumbo` read two and four bytes at the option start whatever the declared option length is.
+- Booleans (`ipv6.fraghdr.more`, `ipv6.opt.type.change`) print as `1` and `0` on 4.0.17 and as `True` and `False` on later releases.
+
 ## ICMP and ICMPv6 fields
 
 Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message of
