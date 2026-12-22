@@ -139,7 +139,7 @@ dependencies = [
 
 [[package]]
 name = "oxishark"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "base64",
  "flate2",
@@ -163,14 +163,14 @@ dependencies = [
 
 [[package]]
 name = "oxishark-filter"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "oxishark-core",
 ]
 
 [[package]]
 name = "oxishark-input"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "oxishark-core",
  "rustix",
@@ -179,7 +179,7 @@ dependencies = [
 
 [[package]]
 name = "oxishark-wasm"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "oxishark-core",
  "oxishark-filter",
@@ -189,7 +189,7 @@ dependencies = [
 
 [[package]]
 name = "oxiwatch"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "flate2",
  "oxishark-core",

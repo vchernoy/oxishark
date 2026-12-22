@@ -1,0 +1,15 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	notice
+#open	2026-12-22-08-51-35
+#fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	fuid	file_mime_type	file_desc	proto	note	msg	sub	src	dst	p	n	peer_descr	actions	email_dest	suppress_for	remote_location.country_code	remote_location.region	remote_location.city	remote_location.latitude	remote_location.longitude
+#types	time	string	addr	port	addr	port	string	string	string	enum	enum	string	string	addr	addr	port	count	string	set[enum]	set[string]	interval	string	string	string	double	double
+1700200010.000000	-	-	-	-	-	-	-	-	-	Conn::Many_Rejected	10.9.0.66 had 21 rejected connections in 60s	-	10.9.0.66	-	-	21	-	Notice::ACTION_LOG	(empty)	3600.000000	-	-	-	-	-
+1700200025.000000	-	-	-	-	-	-	-	-	-	Scan::Port_Scan	10.9.0.66 scanned at least 51 ports in 60s	last target 10.9.0.10:51	10.9.0.66	-	-	51	-	Notice::ACTION_LOG	(empty)	3600.000000	-	-	-	-	-
+1700200030.000000	-	-	-	-	-	-	-	-	-	DNS::NXDOMAIN_Storm	10.9.0.80 got NXDOMAIN for 21 names in 60s	last name nx20.example	10.9.0.80	-	-	21	-	Notice::ACTION_LOG	(empty)	3600.000000	-	-	-	-	-
+1700200045.000000	-	-	-	-	-	-	-	-	-	Flood::S0_Storm	101 unanswered connection attempts to 10.9.0.11 in 10s	-	-	10.9.0.11	-	101	-	Notice::ACTION_LOG	(empty)	3600.000000	-	-	-	-	-
+1700200045.000000	-	-	-	-	-	-	-	-	-	SSH::Many_Connections	10.9.0.90 opened 21 SSH connections to 10.9.0.22 in 60s	-	10.9.0.90	10.9.0.22	-	21	-	Notice::ACTION_LOG	(empty)	3600.000000	-	-	-	-	-
+1700200075.000000	-	-	-	-	-	-	-	-	tcp	Scan::Address_Scan	10.9.0.68 scanned at least 26 hosts on port 445 in 5m	-	10.9.0.68	-	445	26	-	Notice::ACTION_LOG	(empty)	3600.000000	-	-	-	-	-
+#close	2026-12-22-08-51-35

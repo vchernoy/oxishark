@@ -2,7 +2,7 @@
 
 use oxishark_core::Compat;
 use oxishark_input::{OpenFailure, open_capture, read_error};
-use oxiwatch::{Logs, Output, log, writer};
+use oxiwatch::{Logs, Output, log, rules::Rules, writer};
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const USAGE: &str =
     "usage: oxiwatch -r <capture|-> [-d <directory>] [--stdout [--log <name>]] [--checksums]
+                [--rules <file>]
 
 Reads a pcap or pcapng capture (also gzip, LZ4 or zstd compressed; '-' is the standard input)
 and writes Zeek-style logs in Zeek's tab-separated format: conn.log, and each protocol log
@@ -23,6 +24,8 @@ and writes Zeek-style logs in Zeek's tab-separated format: conn.log, and each pr
                      bad checksum is only recorded as C/c in conn.log's history (by default
                      checksums are ignored, like zeek -C, since captures taken on the sending
                      host often carry checksums the network card fills in later)
+  --rules <file>     evaluate the threshold rules in <file> on the logs and write the
+                     notices to notice.log (format: docs/oxiwatch.md; may be repeated)
   -h, --help         show this help";
 
 struct Options {
@@ -31,6 +34,7 @@ struct Options {
     stdout: bool,
     log: String,
     checksums: bool,
+    rules: Vec<PathBuf>,
 }
 
 fn parse(args: &[String]) -> Result<Option<Options>, String> {
@@ -39,6 +43,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
     let mut stdout = false;
     let mut checksums = false;
     let mut log = "conn".to_string();
+    let mut rules = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -48,6 +53,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--stdout" => stdout = true,
             "--checksums" => checksums = true,
             "--log" => log.clone_from(it.next().ok_or("--log needs a log name")?),
+            "--rules" => rules.push(PathBuf::from(it.next().ok_or("--rules needs a file")?)),
             other => return Err(format!("unknown argument: {other}")),
         }
     }
@@ -58,6 +64,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         stdout,
         log,
         checksums,
+        rules,
     }))
 }
 
@@ -86,6 +93,19 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    let mut rules = Rules::default();
+    for path in &o.rules {
+        match std::fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| Rules::parse(&text).map_err(|e| e.to_string()))
+        {
+            Ok(r) => rules.extend(r),
+            Err(e) => {
+                eprintln!("oxiwatch: {}: {e}", path.display());
+                return ExitCode::from(1);
+            }
+        }
+    }
     let opened = now();
     let mut reader = match open_capture(&o.input, true, Compat::default()) {
         Ok(r) => r,
@@ -119,11 +139,17 @@ fn main() -> ExitCode {
     if let Some(r) = reader.report() {
         eprintln!("oxiwatch: warning: {}", r.message);
     }
-    let outputs = logs.finish();
+    let mut outputs = logs.finish();
+    if !rules.is_empty() {
+        let notices = rules.notices(&outputs);
+        if !notices.rows.is_empty() {
+            outputs.push(notices);
+        }
+    }
     let result = if o.stdout {
         match outputs.iter().find(|out| out.spec.path == o.log) {
             Some(out) => write(&mut BufWriter::new(std::io::stdout().lock()), out, &opened),
-            None if o.log == log::SPEC.path => Ok(()),
+            None if o.log == log::SPEC.path || o.log == oxiwatch::rules::SPEC.path => Ok(()),
             // A known log with no rows prints nothing; an unknown name is an error.
             None => {
                 if oxiwatch::analyzers::all()

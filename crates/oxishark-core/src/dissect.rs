@@ -1923,6 +1923,28 @@ fn igmp_membership(data: &[u8], reported: usize, f: &mut Fields) {
             f.set_text("igmp.maddr", || ipv4_addr(group));
         }
     }
+    if kind == 0x22 {
+        igmp_group_records(data, f);
+    }
+}
+
+// RFC 3376 section 4.2: a v3 report holds a record count at offset 6 and then
+// one record per group (type, auxiliary data length in words, source count,
+// group address, sources, auxiliary data). Each group address repeats
+// `igmp.maddr`, and a record only counts once its address is captured.
+fn igmp_group_records(data: &[u8], f: &mut Fields) {
+    let Some(count) = be16(data, 6) else { return };
+    let mut pos = 8;
+    for _ in 0..count {
+        let Some(group) = slice(data, pos + 4, 4) else {
+            return;
+        };
+        f.set_text("igmp.maddr", || ipv4_addr(group));
+        let (Some(aux), Some(sources)) = (byte(data, pos + 1), be16(data, pos + 2)) else {
+            return;
+        };
+        pos += 8 + 4 * usize::from(sources) + 4 * usize::from(aux);
+    }
 }
 
 // RFC 4303 section 2. Read only the fixed eight-byte public header.
