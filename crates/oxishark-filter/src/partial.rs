@@ -117,6 +117,10 @@ fn collect_needs(e: &Expr, out: &mut Needs) {
                 out.fields.extend(["udp.srcport", "udp.dstport"]);
                 out.flows = true;
             }
+            "tls" => {
+                out.protocols.push("tls");
+                out.flows = true;
+            }
             other => out.protocols.push(other),
         },
         Expr::Test(t) => {

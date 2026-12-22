@@ -32,6 +32,7 @@ Stream Control Transmission Protocol	SCTP	sctp	T	T	T
 Linux cooked-mode capture	SLL	sll	T	T	T
 Simple Service Discovery Protocol	SSDP	ssdp	T	T	T
 Transmission Control Protocol	TCP	tcp	T	T	T
+Transport Layer Security	TLS	tls	T	T	T
 User Datagram Protocol	UDP	udp	T	T	T
 802.1Q Virtual LAN	VLAN	vlan	T	T	T
 Virtual Router Redundancy Protocol	VRRP	vrrp	T	T	T

@@ -42,6 +42,9 @@
 *|sll_v1|SLL
 *|sll_v2|SLL
 *|tcp|TCP
+*|tls|TLS
+*|tls-echconfig|TLS
+*|tls13-handshake|TLS
 *|udp|UDP
 *|vlan|VLAN
 *|vrrp|VRRP
