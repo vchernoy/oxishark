@@ -63,7 +63,7 @@ from the files in this directory.
 crates/oxishark-wasm   cdylib: `Session` (push a capture in chunks, set a display filter, scan, fetch rows) and
                        parse_capture(bytes) -> JSON (whole table at once; used by check.mjs)
 web/                   index.html, app.js (virtual table, filter box, list of stored captures), legend.mjs and legend-ui.mjs (row-color legend chips), rules.mjs and rules-ui.mjs (user coloring rules), worker.js (reads the file, spools it to OPFS, scans with the filter, serves rows), store.js (stored captures in OPFS: manifest, forget, purge, eviction)
-web/examples/          fourteen built-in examples: small.pcap, reassembly.pcap, retransmission.pcap, nxdomain.pcap, arp.pcap, icmp.pcap, ndp.pcap, dhcp.pcap, fragments.pcap, portscan.pcap, teardown.pcap, vlan.pcap, varied.pcap, bad.pcap (in git)
+web/examples/          fifteen built-in examples: small.pcap, reassembly.pcap, retransmission.pcap, nxdomain.pcap, arp.pcap, icmp.pcap, ndp.pcap, dhcp.pcap, fragments.pcap, portscan.pcap, teardown.pcap, vlan.pcap, httppipe.pcap, varied.pcap, bad.pcap (in git)
 tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), measure.mjs (sizes and timings), serve.mjs (static server), stamp.py (deploy)
 ```
 
@@ -127,7 +127,7 @@ different bytes. For an independent check, use a trusted source revision.
 
 ## Examples ("try it with an example")
 
-The fourteen buttons above the table (grouped under the headings TCP, DNS, Network, and Applications and mixed) use the bytes embedded at build time from `web/examples/`
+The fifteen buttons above the table (grouped under the headings TCP, DNS, Network, and Applications and mixed) use the bytes embedded at build time from `web/examples/`
 and pass them to the same Worker as a file the user picks. The files are in git and are part of the build as part of
 `web/` (`pages.yml` publishes the whole directory; `tools/wasm/build.sh` checks that they are present).
 
@@ -145,12 +145,13 @@ and pass them to the same Worker as a file the user picks. The files are in git 
 | `portscan.pcap` | 1.8 KB, 25 frames | a SYN scan of twelve ports from one source port: three open (SYN/ACK, then a reset), five closed (RST/ACK) and three filtered (no answer, the SYN is repeated after a second and flagged as a retransmission); filter with `tcp.flags.syn == 1 && tcp.flags.ack == 1` | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/tcp_port_scan.pcap` |
 | `teardown.pcap` | 7.6 KB, 45 frames | four connections that end in different ways: an orderly FIN close after an HTTP exchange, a half-close (the client sends FIN, the server keeps sending), a reset in the middle of a transfer, and a receiver that advertises a zero window and later sends a window update (`tcp.analysis.zero_window`, `tcp.analysis.window_update`). The one-byte window probe is left out, see #658 | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/tcp_teardown.pcap` |
 | `vlan.pcap` | 1.3 KB, 11 frames | frames in VLAN 10 and VLAN 20 (priority 5), an untagged frame, two double-tagged QinQ frames (provider tag 0x88a8 around 0x8100) and a priority tag (VLAN 0); the layers behind the tags are dissected, filter with `eth.type == 0x8100`. The `vlan.*` fields are not implemented yet (#657) | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/vlan_qinq.pcap` |
+| `httppipe.pcap` | 2.7 KB, 25 frames | one HTTP connection: three GET requests pipelined in a single segment (one frame, three `http.request.uri` values), their three answers (the last one in two segments), a chunked response (`Transfer-Encoding: chunked`, chunks cut across segments) and a POST with a chunked body; filter with `http.request.method` or `http.response.code == 201` | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/http_pipelining_chunked.pcap` |
 | `varied.pcap` | about 1.1 MB, 531 frames | real loopback traffic: HTTP (keep-alive, 404, POST, JSON, large responses), DNS (A, AAAA, NXDOMAIN), UDP (echo, ICMP port unreachable), TCP: connection refused and RST, ICMP ping, TLS 1.2/1.3 (`openssl s_server` with a self-signed certificate, curl and `openssl s_client`) | recaptured by `tools/corpus/gen_examples.py` (root, dumpcap, openssl, curl, scapy); only the container's local traffic and the names example.com / localhost |
 | `bad.pcap` | about 22 KB, 182 frames | TCP retransmissions, duplicates and reordering of segments, frames truncated at various offsets, corrupted headers (IHL, lengths, TCP data offset, IP version, ethertype, a circular reference in DNS), random garbage | `gen_examples.py bad`, deterministic (scapy, seed 38) |
 
-Regenerating: `python3 tools/corpus/gen_examples.py` (or with one of the names `small`, `reassembly`, `retransmission`, `nxdomain`, `arp`, `icmp`, `ndp`, `dhcp`, `fragments`, `portscan`, `teardown`, `vlan`, `varied`, `bad` after
+Regenerating: `python3 tools/corpus/gen_examples.py` (or with one of the names `small`, `reassembly`, `retransmission`, `nxdomain`, `arp`, `icmp`, `ndp`, `dhcp`, `fragments`, `portscan`, `teardown`, `vlan`, `httppipe`, `varied`, `bad` after
 the output directory). `varied.pcap` is rewritten from scratch each time, so its bytes differ; after
-recapturing, run `node tools/wasm/browser.mjs --examples`. `reassembly.pcap`, `retransmission.pcap`, `nxdomain.pcap`, `arp.pcap`, `icmp.pcap`, `ndp.pcap`, `dhcp.pcap`, `fragments.pcap`, `portscan.pcap`, `teardown.pcap` and `vlan.pcap` are also in `corpus/synthetic/` (`http_reassembly.pcap`, `tcp_retransmission.pcap`, `dns_nxdomain.pcap`, `arp_resolution.pcap`, `icmp_ping_traceroute.pcap`, `ipv6_neighbor_discovery.pcap`, `dhcp_lease.pcap`, `ip_fragments.pcap`, `tcp_port_scan.pcap`, `tcp_teardown.pcap`, `vlan_qinq.pcap`), so the oracle (`make oracle`)
+recapturing, run `node tools/wasm/browser.mjs --examples`. `reassembly.pcap`, `retransmission.pcap`, `nxdomain.pcap`, `arp.pcap`, `icmp.pcap`, `ndp.pcap`, `dhcp.pcap`, `fragments.pcap`, `portscan.pcap`, `teardown.pcap`, `vlan.pcap` and `httppipe.pcap` are also in `corpus/synthetic/` (`http_reassembly.pcap`, `tcp_retransmission.pcap`, `dns_nxdomain.pcap`, `arp_resolution.pcap`, `icmp_ping_traceroute.pcap`, `ipv6_neighbor_discovery.pcap`, `dhcp_lease.pcap`, `ip_fragments.pcap`, `tcp_port_scan.pcap`, `tcp_teardown.pcap`, `vlan_qinq.pcap`, `http_pipelining_chunked.pcap`), so the oracle (`make oracle`)
 compares them with tshark; the other examples are not in `corpus/` and the oracle does not compare them; `browser.mjs` checks the page's table against `oxishark table`.
 
 ## Display filters, virtual table, incremental scan

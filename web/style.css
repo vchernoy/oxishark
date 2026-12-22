@@ -343,6 +343,7 @@ body:not(.viewer) #files, .choosing #welcome { max-width:820px; margin:auto; }
 .examples [data-example="portscan.pcap"] svg { stroke:light-dark(#c2410c,#fdba74); }
 .examples [data-example="teardown.pcap"] svg { stroke:light-dark(#4f46a5,#a5a0f0); }
 .examples [data-example="vlan.pcap"] svg { stroke:light-dark(#0f766e,#7dd3c7); }
+.examples [data-example="httppipe.pcap"] svg { stroke:light-dark(#8a3fb5,#d4a0f2); }
 .examples [data-example="varied.pcap"] svg { stroke:light-dark(#455bc8,#9caafb); }
 .examples [data-example="bad.pcap"] svg { stroke:light-dark(#ae5611,#ffb268); }
 .examples strong { font-size:15px; }

@@ -38,7 +38,7 @@ const cli = join(root, "target/release/oxishark");
 const ROW_H = 20; // web/app.js
 
 const cases = examples
-  ? ["small", "reassembly", "retransmission", "nxdomain", "arp", "icmp", "ndp", "dhcp", "fragments", "portscan", "teardown", "vlan", "varied", "bad"].map((n) => ({ name: n, file: join(root, `web/examples/${n}.pcap`), button: `button[data-example="${n}.pcap"]`, shot: shotDir && join(shotDir, `${n}.png`) }))
+  ? ["small", "reassembly", "retransmission", "nxdomain", "arp", "icmp", "ndp", "dhcp", "fragments", "portscan", "teardown", "vlan", "httppipe", "varied", "bad"].map((n) => ({ name: n, file: join(root, `web/examples/${n}.pcap`), button: `button[data-example="${n}.pcap"]`, shot: shotDir && join(shotDir, `${n}.png`) }))
   : [{ name: "picked", file: resolve(process.argv[2] ?? join(root, "corpus/synthetic/tcp_http.pcap")), shot: process.argv[3] }];
 
 // Display filters compared with `oxishark -Y` on every case file (those the CLI rejects must be rejected by the page).
@@ -931,6 +931,15 @@ try {
         "tcp.analysis.zero_window": [38],
         "tcp.analysis.window_update": [39],
         "tcp.analysis.flags": [37, 38, 39],
+      });
+    }
+    if (c.name === "httppipe") {
+      // 3 pipelined requests share frame 4; five responses end on frames 6, 8, 11, 16 (chunked) and 21
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "http.request.method": [4, 13, 20],
+        "http.response.code == 200": [6, 8, 11, 16],
+        "http.response.code == 201": [21],
+        'http.request.uri contains "/static/"': [4],
       });
     }
     if (c.name === "vlan") {
