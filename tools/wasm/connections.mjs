@@ -1,10 +1,10 @@
-// Connections tab of the page (docs/oxilog.md) against the `oxilog` command: for each capture the
-// "Download conn.log" text must equal `oxilog -r <capture> --stdout` line by line (except the
+// Connections tab of the page (docs/oxiwatch.md) against the `oxiwatch` command: for each capture the
+// "Download conn.log" text must equal `oxiwatch -r <capture> --stdout` line by line (except the
 // #open/#close clock lines), the table must have one row per connection, a click on a row must set
 // its display filter and show exactly the packets `oxishark -Y <filter>` selects, and on a 390 px
 // phone screen the tab strip and the page must fit while the table scrolls in its own container.
 // Usage: node tools/wasm/connections.mjs [chromium|webkit] [file.pcap ...]
-// Needs `playwright` with the browser, target/release/oxishark and target/release/oxilog.
+// Needs `playwright` with the browser, target/release/oxishark and target/release/oxiwatch.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -21,7 +21,7 @@ const files = given.length ? given.map((f) => resolve(f)) : [
   "corpus/synthetic/tcp_http.pcap", "corpus/synthetic/arp_icmp.pcap", "corpus/loopback/dns_loopback.pcap",
 ].map((f) => join(root, f));
 const oxishark = join(root, "target/release/oxishark");
-const oxilog = join(root, "target/release/oxilog");
+const oxiwatch = join(root, "target/release/oxiwatch");
 
 const body = (text) => text.split("\n").filter((l) => l && !l.startsWith("#open") && !l.startsWith("#close"));
 
@@ -51,7 +51,7 @@ async function checkFile(page, file) {
   const name = file.split("/").pop();
   await open(page, file);
   await connections(page, "");
-  const want = execFileSync(oxilog, ["-r", file, "--stdout"], { encoding: "utf8" });
+  const want = execFileSync(oxiwatch, ["-r", file, "--stdout"], { encoding: "utf8" });
   const rows = await page.$$eval("#stats-table tbody tr", (r) => r.length);
   const wantRows = body(want).filter((l) => !l.startsWith("#")).length;
   assert.equal(rows, wantRows, `${name}: rows in the table`);
@@ -61,13 +61,13 @@ async function checkFile(page, file) {
     return;
   }
   const got = await downloaded(page);
-  assert.deepEqual(body(got), body(want), `${name}: conn.log differs from oxilog`);
+  assert.deepEqual(body(got), body(want), `${name}: conn.log differs from oxiwatch`);
   assert.match(got, /^#open\t\d{4}-\d\d-\d\d-\d\d-\d\d-\d\d$/m, `${name}: #open stamp`);
   // Every row has a state badge with its meaning and history chips matching the log.
   const states = await page.$$eval("#stats-table tbody .state", (b) => b.map((x) => [x.textContent, x.title !== "", x.className]));
   assert.equal(states.length, rows);
   assert.ok(states.every(([, titled]) => titled), `${name}: a state without a meaning`);
-  console.log(`[${browserName}] ${name}: ${rows} connections, download equals oxilog`);
+  console.log(`[${browserName}] ${name}: ${rows} connections, download equals oxiwatch`);
   // A display filter restricts the connections to its frames.
   await connections(page, "tcp");
   const tcpRows = await page.$$eval("#stats-table tbody tr", (r) => r.map((x) => x.children[3].textContent));

@@ -6,7 +6,7 @@
 #![allow(clippy::panic, clippy::indexing_slicing, dead_code)]
 
 use oxishark_core::Compat;
-use oxishark_logs::{Logs, Output, writer};
+use oxiwatch::{Logs, Output, writer};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -42,15 +42,15 @@ pub(crate) fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Every log oxilog writes for `capture` (a path from the repository root), by name.
+/// Every log oxiwatch writes for `capture` (a path from the repository root), by name.
 #[must_use]
-pub(crate) fn oxilog(capture: &str) -> BTreeMap<String, String> {
-    oxilog_with(capture, false)
+pub(crate) fn oxiwatch(capture: &str) -> BTreeMap<String, String> {
+    oxiwatch_with(capture, false)
 }
 
-/// [`oxilog`], checking TCP and UDP checksums when `checksums` is set (`oxilog --checksums`).
+/// [`oxiwatch`], checking TCP and UDP checksums when `checksums` is set (`oxiwatch --checksums`).
 #[must_use]
-pub(crate) fn oxilog_with(capture: &str, checksums: bool) -> BTreeMap<String, String> {
+pub(crate) fn oxiwatch_with(capture: &str, checksums: bool) -> BTreeMap<String, String> {
     let path = root().join(capture);
     let path = path.to_str().unwrap_or_default().to_string();
     let Ok(mut reader) = oxishark_input::open_capture(&path, true, Compat::default()) else {
@@ -70,7 +70,7 @@ pub(crate) fn oxilog_with(capture: &str, checksums: bool) -> BTreeMap<String, St
         .collect()
 }
 
-/// Compares oxilog's `log` for each (reference name, capture) with Zeek's, matching rows on
+/// Compares oxiwatch's `log` for each (reference name, capture) with Zeek's, matching rows on
 /// `key`; `known` lists (reference name, row key, field) cells that differ on purpose (a row key
 /// of `*` stands for every row). Returns the number of cells compared.
 pub(crate) fn compare(
@@ -82,7 +82,7 @@ pub(crate) fn compare(
     compare_with(log, cases, key, known, false)
 }
 
-/// [`compare`] for `oxilog --checksums` when `checksums` is set, against Zeek's log made
+/// [`compare`] for `oxiwatch --checksums` when `checksums` is set, against Zeek's log made
 /// without `-C` (kept as `<name>.zeek-checksums-<log>.log`).
 pub(crate) fn compare_with(
     log: &str,
@@ -99,7 +99,7 @@ pub(crate) fn compare_with(
             .unwrap_or_else(|e| panic!("{name}: no Zeek {log}.log: {e}"));
         let zeek = rows(&reference, key);
         let ours = rows(
-            oxilog_with(capture, checksums)
+            oxiwatch_with(capture, checksums)
                 .get(log)
                 .map_or("", String::as_str),
             key,

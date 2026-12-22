@@ -1,6 +1,6 @@
-"""Compare one of oxilog's logs (conn.log by default) with Zeek's log for the same captures.
+"""Compare one of oxiwatch's logs (conn.log by default) with Zeek's log for the same captures.
 
-Zeek is the reference (it is not shipped or called by oxilog). Pass a directory of Zeek logs made
+Zeek is the reference (it is not shipped or called by oxiwatch). Pass a directory of Zeek logs made
 with `zeek -C -r <capture>` (one subdirectory per capture, holding the capture as `in.pcap` and
 Zeek's `conn.log`), or let the script run Zeek itself with `--zeek "<command>"`, for example
 `--zeek "docker run --rm -v {dir}:/w -w /w zeek/zeek:latest zeek -C -r in.pcap"`.
@@ -96,11 +96,11 @@ def main() -> int:
     )
     ap.add_argument("--log", default="conn", help="which log to compare (conn, dns, http, ...)")
     ap.add_argument("--key", help="comma-separated key columns, instead of the log's default")
-    ap.add_argument("--oxilog", default="target/release/oxilog")
+    ap.add_argument("--oxiwatch", default="target/release/oxiwatch")
     ap.add_argument(
         "--checksums",
         action="store_true",
-        help="run oxilog with --checksums (for Zeek logs made without -C)",
+        help="run oxiwatch with --checksums (for Zeek logs made without -C)",
     )
     ap.add_argument("--zeek", help="command that writes Zeek's logs in {dir}; run before comparing")
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -114,7 +114,7 @@ def main() -> int:
         ref = case / f"{args.log}.log"
         theirs = parse(ref.read_text()) if ref.exists() else []
         out = subprocess.run(
-            [args.oxilog, "-r", str(case / "in.pcap"), "--stdout", "--log", args.log]
+            [args.oxiwatch, "-r", str(case / "in.pcap"), "--stdout", "--log", args.log]
             + (["--checksums"] if args.checksums else []),
             capture_output=True,
             text=True,

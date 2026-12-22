@@ -1,15 +1,15 @@
-//! `oxilog -r <capture|->`: writes Zeek-style logs (`conn.log` and the protocol logs) for a capture.
+//! `oxiwatch -r <capture|->`: writes Zeek-style logs (`conn.log` and the protocol logs) for a capture.
 
 use oxishark_core::Compat;
 use oxishark_input::{OpenFailure, open_capture, read_error};
-use oxishark_logs::{Logs, Output, log, writer};
+use oxiwatch::{Logs, Output, log, writer};
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const USAGE: &str =
-    "usage: oxilog -r <capture|-> [-d <directory>] [--stdout [--log <name>]] [--checksums]
+    "usage: oxiwatch -r <capture|-> [-d <directory>] [--stdout [--log <name>]] [--checksums]
 
 Reads a pcap or pcapng capture (also gzip, LZ4 or zstd compressed; '-' is the standard input)
 and writes Zeek-style logs in Zeek's tab-separated format: conn.log, and each protocol log
@@ -82,7 +82,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Err(e) => {
-            eprintln!("oxilog: {e}\n{USAGE}");
+            eprintln!("oxiwatch: {e}\n{USAGE}");
             return ExitCode::from(1);
         }
     };
@@ -91,13 +91,13 @@ fn main() -> ExitCode {
         Ok(r) => r,
         Err((e, OpenFailure::Format)) => {
             eprintln!(
-                "oxilog: {}: not a capture file oxilog understands ({e})",
+                "oxiwatch: {}: not a capture file oxiwatch understands ({e})",
                 o.input
             );
             return ExitCode::from(2);
         }
         Err((e, _)) => {
-            eprintln!("oxilog: {e}");
+            eprintln!("oxiwatch: {e}");
             return ExitCode::from(2);
         }
     };
@@ -111,13 +111,13 @@ fn main() -> ExitCode {
             Ok(Some(frame)) => logs.frame(&frame),
             Ok(None) => break,
             Err(e) => {
-                eprintln!("oxilog: {}", read_error(&o.input, &e));
+                eprintln!("oxiwatch: {}", read_error(&o.input, &e));
                 return ExitCode::from(2);
             }
         }
     }
     if let Some(r) = reader.report() {
-        eprintln!("oxilog: warning: {}", r.message);
+        eprintln!("oxiwatch: warning: {}", r.message);
     }
     let outputs = logs.finish();
     let result = if o.stdout {
@@ -126,13 +126,13 @@ fn main() -> ExitCode {
             None if o.log == log::SPEC.path => Ok(()),
             // A known log with no rows prints nothing; an unknown name is an error.
             None => {
-                if oxishark_logs::analyzers::all()
+                if oxiwatch::analyzers::all()
                     .iter()
                     .any(|a| a.spec().path == o.log)
                 {
                     Ok(())
                 } else {
-                    eprintln!("oxilog: unknown log: {}", o.log);
+                    eprintln!("oxiwatch: unknown log: {}", o.log);
                     return ExitCode::from(1);
                 }
             }
@@ -149,7 +149,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("oxilog: write error: {e}");
+            eprintln!("oxiwatch: write error: {e}");
             ExitCode::from(2)
         }
     }

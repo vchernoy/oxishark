@@ -1,7 +1,9 @@
 [package]
 name = "oxishark-core"
 description = "Capture readers and packet dissectors for oxishark (pcap/pcapng, Ethernet, ARP, IPv4/IPv6, ICMP, TCP, UDP)"
-version.workspace = true
+# Ahead of the workspace: 0.0.1 is on crates.io and oxishark-input/oxiwatch need the current API.
+# The workspace version (which drives CLI releases) is unchanged.
+version = "0.0.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
