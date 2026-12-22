@@ -75,7 +75,10 @@ impl UdpConvs {
             };
         }
         let times = (ts.saturating_sub(conv.first), ts.saturating_sub(conv.last));
-        conv.last = ts;
+        // A datagram whose times are not shown does not move the clock either.
+        if h.timed {
+            conv.last = ts;
+        }
         Note {
             stream: conv.index,
             times: h.timed.then_some(times),
