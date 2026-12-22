@@ -185,6 +185,10 @@ main [hidden] { display: none !important; }
 #stats tbody tr:hover, #stats tbody tr:focus { background: #eef2fa; }
 #stats .more { margin: 6px 0; }
 #stats .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0; }
+#stats table.problems { white-space: normal; }
+#stats .problems td { vertical-align: top; }
+#stats .problems small { color: #555; }
+:where(.dark) #stats .problems small { color: #cbd5e1; }
 #stats-more-kind { max-width: calc(100vw - 7em); }
 #stats pre.cli { margin: 0; padding: 6px 8px; font: 12px ui-monospace, monospace; white-space: pre; }
 #stats details { margin: 6px 0; }
@@ -597,3 +601,14 @@ main { flex-direction:column; }
 #stats .rules { flex-wrap: wrap; }
 #alert-custom { width: 100%; box-sizing: border-box; font: 12px ui-monospace, monospace; }
 #alert-about { margin: 6px 0; padding-left: 18px; }
+
+/* Resolve names (names-ui.mjs). */
+#names { font-size: 13px; margin: 6px 0; max-width: 100%; }
+#names summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+#names p { margin: 4px 0; }
+#names .names-option { display: block; padding: 2px 0; }
+#names-status { display: block; min-height: 1.4em; }
+@media (max-width: 740px) {
+  #names summary, #names .names-option { min-height: 44px; display: flex; align-items: center; gap: 6px; }
+  #names input[type=checkbox] { width: 24px; height: 24px; }
+}

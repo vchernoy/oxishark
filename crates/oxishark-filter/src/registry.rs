@@ -252,6 +252,10 @@ pub const PROTOCOLS: &[&str] = &[
     "dhcp",
     "dhcpv6",
     "tls",
+    // The exceptions tshark adds to the tree: the frame ended before a dissector's data
+    // (`_ws.malformed`) or the capture did (`_ws.short`).
+    "_ws.malformed",
+    "_ws.short",
 ];
 
 /// Which protocol name tshark gives a frame carrying `dns.*` fields: UDP port 53 is `dns`, 5353
@@ -321,6 +325,7 @@ pub fn protocol_present(name: &str, fields: &Fields) -> bool {
                 && !fields.chain().contains(&"ssdp")
         }
         "tls" => fields.chain().contains(&"tls") || has_prefix(fields, "tls"),
+        "_ws.malformed" | "_ws.short" => fields.chain().contains(&name),
         _ => fields.fieldless_protocol(name) || has_prefix(fields, name),
     }
 }
@@ -1962,6 +1967,46 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("ip.checksum.status"),
     },
     FieldDef {
+        name: "ip.fragment.overlap",
+        ty: FieldType::Bool,
+        source: Source::Direct("ip.fragment.overlap"),
+    },
+    FieldDef {
+        name: "ip.fragment.overlap.conflict",
+        ty: FieldType::Bool,
+        source: Source::Direct("ip.fragment.overlap.conflict"),
+    },
+    FieldDef {
+        name: "ip.fragment.multipletails",
+        ty: FieldType::Bool,
+        source: Source::Direct("ip.fragment.multipletails"),
+    },
+    FieldDef {
+        name: "ip.fragment.toolongfragment",
+        ty: FieldType::Bool,
+        source: Source::Direct("ip.fragment.toolongfragment"),
+    },
+    FieldDef {
+        name: "ip.fragment.error",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ip.fragment.error"),
+    },
+    FieldDef {
+        name: "ip.fragment.count",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ip.fragment.count"),
+    },
+    FieldDef {
+        name: "ip.fragment",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ip.fragment"),
+    },
+    FieldDef {
+        name: "ip.reassembled.length",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ip.reassembled.length"),
+    },
+    FieldDef {
         name: "ipv6.tclass",
         ty: FieldType::Uint(32),
         source: Source::Direct("ipv6.tclass"),
@@ -2690,6 +2735,11 @@ static FIELDS: &[FieldDef] = &[
         name: "udp.checksum.status",
         ty: FieldType::Uint(8),
         source: Source::Direct("udp.checksum.status"),
+    },
+    FieldDef {
+        name: "udp.stream",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("udp.stream"),
     },
     FieldDef {
         name: "udp.checksum",

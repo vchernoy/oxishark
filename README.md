@@ -712,7 +712,7 @@ With the compact glossary, `-G fields,frame.nu` completes to
 
 Press Tab after `-r`, `summary` or `table` for files, after `-T` for formats
 or after `-z` for statistics such as `io,phs`, `plen,tree` and `io,stat,1`.
-Type `-z follow,udp,` and press Tab to choose a format. The suggested stream
+Type `-z follow,tcp,` or `-z follow,udp,` and press Tab to choose a format. The suggested stream
 number is 0. Replace it with the stream you want to follow. Inside a quoted
 `-Y` filter, completion uses `--list-fields --cli [prefix]`, including the three
 CLI time fields and the numeric pcapng packet options. Without `--cli`, `--list-fields` lists the browser vocabulary.
@@ -736,22 +736,27 @@ and, for pcapng, the interface name and ID. Both lists include
 both endpoints in dissection order. Use `tcp.srcport` or `tcp.dstport` to
 select just one side. The fixed `table` schema is unchanged.
 
-Name resolution is off by default. As with TShark `-n`, the output fields
-`ip.src_host`, `ip.dst_host`, `ip.host` and their IPv6 equivalents display
-numeric IP addresses. The fields `eth.src_resolved`, `eth.dst_resolved` and
-`eth.addr_resolved` display numeric MAC addresses. OxiShark never queries
-external DNS, system hosts files or vendor databases.
+As in TShark, MAC names are on by default and network and port names are off.
+`eth.src_resolved`, `eth.dst_resolved` and `eth.addr_resolved`, the `eth`
+label, ARP summary columns and `-z conv,eth`/`endpoints,eth` show `Broadcast`,
+`IPv4mcast_fb`, `IPv6mcast_02` or a vendor label with the last three bytes
+(`VMware_ab:cd:ef`). Vendor labels come from the IEEE MA-L, MA-M, MA-S and IAB
+listings built into the binary, so some differ from TShark's own data; see
+[docs/name-resolution.md](docs/name-resolution.md). `-n` turns them off, and
+`-N` enables exactly the letters given (`m` MAC, `t` ports, `n` addresses from
+offline sources, `d` captured DNS; `N`, `g` and `v` are accepted and change
+nothing). The IP host fields `ip.src_host`, `ip.dst_host`, `ip.host` and their
+IPv6 equivalents stay numeric unless `-N n` has an offline source. OxiShark never
+queries external DNS or reads system hosts files.
 
 Use `oxishark -r docs/samples/dns_basic.pcap -q -N t -z conv,udp -z endpoints,udp`
-for offline service names in TCP and UDP tables. On 4.2 and later,
-the built-in list covers TCP 53, 80, 123, 1900, 5353, 8080 and 40000 and UDP
-53, 67, 68, 123, 1900, 4789, 5353, 5355 and 8472. Other ports and the 4.0
-profile keep numeric labels. Filters still use numeric ports.
-With `-N t -T fields -e udp -e udp.dstport` or `-e tcp -e tcp.dstport`,
+for service names in TCP and UDP tables. Names come from the IANA port registry
+built into the binary; the 4.0 profile keeps numeric labels. Filters still use
+numeric ports. With `-N t -T fields -e udp -e udp.dstport` (or `tcp`, `sctp`),
 the protocol label includes the service and port, such as `domain (53)`.
 Unknown services appear as the number twice, such as `55555 (55555)`.
-The port columns remain numeric. A later `-n` turns resolution off.
-Combining transport lookup with a hosts file is unsupported.
+The port columns and the Info column remain numeric, as in TShark. A later `-n`
+turns resolution off. The tables are regenerated with `tools/names/generate.py`.
 
 To use names embedded in pcapng, run
 `oxishark -r file.pcapng -N n -T fields -e ip.host -e ipv6.host`.
@@ -787,8 +792,7 @@ maps an address to the first name. Unlisted addresses remain numeric.
 The 4.2 profile keeps all addresses numeric. Supported for selected fields
 in fields, JSON and EK and for conversation and endpoint tables. For example,
 `oxishark -r file.pcap -q -N n -H hosts.txt -z conv,udp -z endpoints,ip`
-labels addresses after grouping. Filters still use numeric addresses. Ports
-and Ethernet addresses stay numeric.
+labels addresses after grouping. Filters still use numeric addresses.
 
 ## Comparison results against tshark
 
@@ -896,7 +900,20 @@ Each filter applies only to its own table.
   per stream, we do not; header line continuation (`\t` at the start of a line), an empty `Host:`, and a body with
   `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of
   `gen_random` this affects a handful of cells.
-- Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z ipv6_ptype,tree`, `-z hosts`, `-z icmp,srt`, `-z icmpv6,srt`, `-z ip_hosts,tree`, `-z ipv6_hosts,tree`, `-z ip_srcdst,tree`, `-z ipv6_srcdst,tree`, `-z ip_ttl,tree`, `-z ipv6_hop,tree`, `-z dests,tree`, `-z ipv6_dests,tree` and `-z plen,tree`, `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TCP and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
+- Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z ipv6_ptype,tree`, `-z hosts`, `-z icmp,srt`, `-z icmpv6,srt`, `-z ip_hosts,tree`, `-z ipv6_hosts,tree`, `-z ip_srcdst,tree`, `-z ipv6_srcdst,tree`, `-z ip_ttl,tree`, `-z ipv6_hop,tree`, `-z dests,tree`, `-z ipv6_dests,tree` and `-z plen,tree`, `-z follow,tcp` and `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TLS, HTTP, HTTP/2 and QUIC and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
+- `-q -z follow,tcp,ascii,0` (or `raw`, `hex`, `yaml`) prints the payload of
+  TCP stream 0 (`tcp.stream`) in sequence order, as tshark does: bytes
+  already printed (retransmissions, overlaps) are left out, segments that
+  arrive early wait for the hole before them, and a hole that the other side
+  acknowledges is printed as `[N bytes missing in capture file]` before the
+  data after it. Data still waiting for a hole at the end of the capture is
+  not printed. Node 0 is the sender of the stream's first packet. Endpoint
+  pairs (`-q -z follow,tcp,hex,10.0.0.1:40000,10.0.0.2:80`) and chunk ranges
+  work as for UDP below. Out-of-order bytes are bounded by
+  `OXISHARK_MAX_REASM_BYTES` (64 MiB by default). TCP carried in IPv4
+  fragments is not reassembled yet: by default the first piece is left out
+  (as tshark does until the datagram completes), with
+  `-o ip.defragment:FALSE` it counts as a segment of unknown length.
 - `-q -z follow,udp,raw,0`, `-q -z follow,udp,ascii,0`,
   `-q -z follow,udp,hex,0` or `-q -z follow,udp,yaml,0` prints a single
   UDP stream on its own. By default IPv4 fragments produce one chunk

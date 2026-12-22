@@ -511,8 +511,19 @@ fn shell_completion() {
             filter_only.push(name);
         }
     }
-    // A DCCP protocol label needs relative sequence numbers.
-    assert_eq!(filter_only, ["dccp", "mpls", "dhcp", "dhcpv6"]);
+    // A DCCP protocol label needs relative sequence numbers. The exception protocols are filter
+    // tests only.
+    assert_eq!(
+        filter_only,
+        [
+            "dccp",
+            "mpls",
+            "dhcp",
+            "dhcpv6",
+            "_ws.malformed",
+            "_ws.short"
+        ]
+    );
     let (code, _, err) = run(&args, &sample_pcap());
     assert_eq!(code, Some(0), "{err}");
     let (_, output, _) = run(&["--list-output-fields", "tcp."], &[]);
@@ -577,6 +588,8 @@ const BASH_PROBE: &str = r#"
             _oxishark && [[ ${COMPREPLY[*]} == io,phs ]] || exit 1
             COMP_WORDS=(oxishark -z follow,udp,)
             _oxishark && [[ ${COMPREPLY[*]} == "follow,udp,raw,0 follow,udp,ascii,0 follow,udp,hex,0 follow,udp,yaml,0" ]] || exit 1
+            COMP_WORDS=(oxishark -z follow,tcp,)
+            _oxishark && [[ ${COMPREPLY[*]} == "follow,tcp,raw,0 follow,tcp,ascii,0 follow,tcp,hex,0 follow,tcp,yaml,0" ]] || exit 1
             COMP_WORDS=(oxishark -z endpoints,eth)
             _oxishark && [[ ${COMPREPLY[*]} == endpoints,eth ]] || exit 1
             COMP_WORDS=(oxishark -E header =); COMP_CWORD=3
@@ -1373,7 +1386,12 @@ fn offline_hosts_only_change_selected_host_fields() {
         run_as("4.6", &[base.as_slice(), &["-N", "n"]].concat(), &pcap).1,
         numeric
     );
-    for bad in [["-N", "N"], ["-H", "tests/missing-hosts"]] {
+    // N without n changes nothing: no external resolver is ever used.
+    assert_eq!(
+        run_as("4.6", &[base.as_slice(), &["-N", "N"]].concat(), &pcap).1,
+        numeric
+    );
+    for bad in [["-N", "x"], ["-H", "tests/missing-hosts"]] {
         assert_ne!(
             run_as("4.6", &[base.as_slice(), &bad].concat(), &pcap).0,
             Some(0)
@@ -1444,6 +1462,111 @@ fn follow_udp_standalone() {
     );
 }
 
+/// One IPv4 TCP segment between 10.0.0.1:40000 and 10.0.0.2:80 as a pcap record.
+fn tcp_record(client: bool, seq: u32, ack: u32, flags: u8, data: &[u8], usec: u32) -> Vec<u8> {
+    let (a, b, pa, pb) = if client {
+        (1, 2, 40000u16, 80u16)
+    } else {
+        (2, 1, 80, 40000)
+    };
+    let mut frame = vec![0u8; 12];
+    frame.extend_from_slice(&[0x08, 0x00, 0x45, 0x00]);
+    frame.extend_from_slice(&u16::try_from(40 + data.len()).unwrap().to_be_bytes());
+    frame.extend_from_slice(&[0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 0, a, 10, 0, 0, b]);
+    frame.extend_from_slice(&pa.to_be_bytes());
+    frame.extend_from_slice(&pb.to_be_bytes());
+    frame.extend_from_slice(&seq.to_be_bytes());
+    frame.extend_from_slice(&ack.to_be_bytes());
+    frame.extend_from_slice(&[0x50, flags, 0x20, 0, 0, 0, 0, 0]);
+    frame.extend_from_slice(data);
+    let len = u32::try_from(frame.len()).unwrap();
+    let mut record = Vec::new();
+    for v in [1, usec, len, len] {
+        record.extend_from_slice(&v.to_le_bytes());
+    }
+    record.extend_from_slice(&frame);
+    record
+}
+
+/// A handshake, `AAAA`, `CCCC` after a four-byte hole, then a server ACK past the hole: the
+/// expected text is tshark 4.2.2's (`tools/oracle/follow_tcp.py`, "hole, ack 12").
+fn tcp_hole() -> Vec<u8> {
+    let mut data = sample_pcap();
+    data.truncate(24);
+    for (client, seq, ack, flags, payload) in [
+        (true, 1000, 0, 0x02, &b""[..]),
+        (false, 5000, 1001, 0x12, b""),
+        (true, 1001, 5001, 0x10, b""),
+        (true, 1001, 5001, 0x18, b"AAAA"),
+        (true, 1009, 5001, 0x18, b"CCCC"),
+        (false, 5001, 1013, 0x10, b""),
+        (false, 5001, 1013, 0x18, b"back"),
+    ] {
+        let usec = u32::try_from(data.len()).unwrap();
+        data.extend(tcp_record(client, seq, ack, flags, payload, usec));
+    }
+    data
+}
+
+#[test]
+fn follow_tcp_standalone() {
+    let data = tcp_hole();
+    let (code, out, err) = run(&["-nqr", "-", "-z", "follow,tcp,ascii,0"], &data);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(
+        out,
+        "\n===================================================================\n\
+         Follow: tcp,ascii\nFilter: tcp.stream eq 0\n\
+         Node 0: 10.0.0.1:40000\nNode 1: 10.0.0.2:80\n\
+         4\nAAAA\n34\n[4 bytes missing in capture file].\n4\nCCCC\n\t4\nback\n\
+         ===================================================================\n"
+    );
+    let (code, out, err) = run(&["-nqr", "-", "-z", "follow,tcp,yaml,0,2"], &data);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.ends_with(
+        "packets:\n  - packet: 6\n    peer: 0\n    timestamp: 0.000000000\n    data: !!binary |\n      WzQgYnl0ZXMgbWlzc2luZyBpbiBjYXB0dXJlIGZpbGVdAA==\n"
+    ));
+    let (code, out, err) = run(&["-nqr", "-", "-z", "follow,tcp,hex,0,3-"], &data);
+    assert_ne!(code, Some(0), "{out}{err}");
+    let (code, out, err) = run(&["-nqr", "-", "-z", "follow,tcp,hex,0,3-9"], &data);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Node 1: 10.0.0.2:80\n00000026  43 43 43 43"));
+    assert!(out.contains("\n\t00000000  62 61 63 6b"));
+    let pair = "follow,tcp,raw,10.0.0.2:80,10.0.0.1:40000";
+    let (code, out, err) = run(&["-nqr", "-", "-z", pair], &data);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Filter: ((ip.src eq 10.0.0.2 and tcp.srcport eq 80)"));
+    assert!(out.contains("\n41414141\n"));
+    let (_, out, _) = run(&["-nqr", "-", "-z", "follow,tcp,ascii,1"], &data);
+    assert!(out.contains("Node 0: :0\nNode 1: :0\n==="));
+    for spec in [
+        "follow,tcp,utf8,0",
+        "follow,tcp,raw,x",
+        "follow,tcp,raw,1x",
+        "follow,tcp,raw,",
+        "follow,tcp,raw,0,0",
+        "follow,udp,utf8,0",
+    ] {
+        assert_eq!(run(&["-nqr", "-", "-z", spec], &data).0, Some(1), "{spec}");
+    }
+}
+
+#[test]
+fn follow_tcp_retransmissions_print_once() {
+    let data = include_bytes!("../../../web/examples/retransmission.pcap");
+    let (code, out, err) = run(&["-nqr", "-", "-z", "follow,tcp,raw,0"], data);
+    assert_eq!(code, Some(0), "{err}");
+    // One request and seven 1000-byte segments: the fast and the timeout retransmission repeat
+    // bytes already printed.
+    let lines: Vec<&str> = out
+        .lines()
+        .filter(|l| !l.contains(':') && !l.starts_with('='))
+        .collect();
+    assert_eq!(lines.len(), 9, "{out}");
+    assert_eq!(lines.iter().filter(|l| l.starts_with('\t')).count(), 7);
+    assert!(lines.iter().skip(2).all(|l| l.len() == 2001));
+}
+
 #[test]
 fn selected_time_fields_track_filtered_frames() {
     for (version, displayed) in [("4.6.10", ""), ("4.4.19", "0.000000000")] {
@@ -1465,4 +1588,27 @@ fn selected_time_fields_track_filtered_frames() {
         assert_eq!(code, Some(0), "{err}");
         assert_eq!(out, format!("1.000000000\t1.000000000\t{displayed}\n"));
     }
+}
+
+#[test]
+fn udp_conversation_fields_survive_a_display_filter() {
+    // The conversation of a frame counts the frames the filter rejects (#622).
+    let data = include_bytes!("../../../corpus/synthetic/dns_basic.pcap");
+    let args = [
+        "-r",
+        "-",
+        "-T",
+        "fields",
+        "-e",
+        "frame.number",
+        "-e",
+        "udp.stream",
+        "-e",
+        "udp.time_delta",
+        "-Y",
+        "frame.number == 2",
+    ];
+    let (code, out, err) = run(&args, data);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(out, "2\t0\t0.010000000\n");
 }

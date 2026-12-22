@@ -211,7 +211,7 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
   (20 bytes of frame with `ip.len`=40) still gives `ip.version`, `ip.len`. With an invalid header
   length (`ip.hdr_len`=8) the `ip.len` field is empty. With `ip.len`=65535, larger than the frame, TCP is still
   dissected. The analyzer will have to replicate this "partial" logic.
-- **IPv4 fragments** without defragmentation: UDP fields are present only in the first fragment.
+- **IPv4 fragments** without defragmentation (`-o ip.defragment:FALSE`): UDP fields are present only in the first fragment.
 - **HTTP** with reassembly disabled: `http.response.code` and `http.content_length` only on the frame
   with the headers, not on the following body segments.
 - **loopback** on Linux comes as Ethernet with zero MAC addresses, so `eth.*` is present but empty.
@@ -351,6 +351,12 @@ observed, not necessarily its intent.
   exactly; the length is then exact and bytes after it start a new message. A response without length runs to the
   FIN: the frame with the FIN completes it (a FIN that arrives when the headers were completed by a later segment and
   nothing followed does not).
+- Observed on 4.2.2 (`corpus/tcp_cases`, #87): a request whose body is still missing (a `PUT` with `Content-Length: 400` and 100 bytes
+  sent) is not yet the newest request: a `HEAD` before it still makes the next response bodyless. The request counts once its
+  message is complete (the segments that finish its body).
+- Observed on 4.2.2 (`corpus/tcp_cases`, #87): header lines with no request or status line (`User-Agent: ...` with a `Content-Length`
+  bigger than the data, in the first segment seen of a stream) do not start a reassembly, with or without a blank line in front;
+  the following segments show no reassembly fields.
 - A response to `HEAD` has no body whatever its `Content-Length`; the request a response belongs to is the newest
   one seen in the conversation (not the oldest), ignoring `NOTIFY`, `SUBSCRIBE` and `UNSUBSCRIBE`. The HEAD state lasts for **two** responses
   (`corpus/tcp_cases`, #86, #87; identical on 4.2.2, 4.4.19 and 4.6.10): after one `HEAD` request a response whose headers promise a
@@ -558,6 +564,36 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
   HTTP request and status line) is modelled: the direction is held for good. A short binary message, after which HTTP shows again, is not.
 - **Differences, each with an issue**: port 443 (TLS) is not owned in our table: DNS on 53/5353 against 443 is
   read as DNS where tshark gives it to TLS (#90).
+
+## IPv4 defragmentation (`ip.defragment`, #624)
+
+Observed with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 on `tools/oracle/ip_defrag.py` (seeded random
+fragmentation compared field by field through `-T fields`). With the default preference:
+
+- A fragment is plain data (`frame.protocols` ends in `ip:data`) with no upper-layer fields, the first
+  one included. The frame that completes the datagram carries `ip.fragments`, one `ip.fragment` per fragment
+  (frame numbers, ordered by fragment offset, equal offsets in arrival order), `ip.fragment.count`,
+  `ip.reassembled.length`, `ip.reassembled.data` and the fields of the protocols above IP, dissected from the
+  reassembled bytes. Earlier frames do not show `ip.reassembled_in` without `-2` (not implemented yet).
+- Datagrams are told apart by source, destination, identification and protocol. After a datagram completes, the
+  next fragment with the same four values starts a new one (a duplicate of a completed fragment never completes).
+- The first fragment seen with `MF` clear (the tail) fixes the length. A later tail that ends elsewhere is flagged
+  `ip.fragment.multipletails`; a fragment that extends past the end is flagged `ip.fragment.toolongfragment`.
+  Flagged ones are listed under `ip.fragment.error` instead of `ip.fragment`, and still count in
+  `ip.fragment.count`. The reassembled length is the one of the first tail.
+- Overlap: walking the fragments by offset, a fragment that starts before the furthest end seen so far gets
+  `ip.fragment.overlap`; fragments that start at or past the datagram end are not checked. Where the bytes of an
+  overlapping part differ from the ones that came first in that order, `ip.fragment.overlap.conflict` is set (and
+  the fragment goes under `ip.fragment.error`). In the reassembled data the earlier bytes win.
+- A fragment whose capture is cut short, or whose `ip.len` exceeds the frame, takes no part: the frame is
+  dissected as it stands (a cut first fragment still shows its UDP fields). `ip.len` 0 reads as the frame length.
+- A datagram whose upper layer disagrees with its length (`udp.length` beyond the reassembled data) is shown
+  with the fields that could be read and a malformed note, as for an unfragmented datagram.
+- Booleans print `True` and `False` (`1` and `0` in 4.0).
+
+`-o ip.defragment:FALSE` keeps the stage 0 dissection (fragments one by one, UDP in the first one). Not done yet:
+`ip.reassembled_in` on the earlier fragments (`-2`), IPv6 (`ipv6.fragment*`), TCP over fragmented datagrams
+(no conversation analysis for them), and the statistics tables still use their own UDP fragment tracking.
 
 ## IPv6 extension protocols directly inside IPv4 (#270)
 
@@ -2054,6 +2090,42 @@ print `src.test:49153` and leave the unmapped destination numeric.
 to the same name keep separate endpoint rows. Compared with network
 calls blocked, on IPv4 and IPv6, including TCP and UDP tables.
 
+## Default MAC and port names (#52)
+
+Observed with TShark 4.2.2 and outbound DNS blocked (`unshare -rn`):
+
+- `tshark -r corpus/synthetic/link_fields.pcap -c3 -T fields -e eth -e eth.dst_resolved`
+  prints `Ethernet II, Src: aa:bb:cc:00:00:01 (aa:bb:cc:00:00:01), Dst: IPv4mcast_fb
+  (01:00:5e:00:00:fb)` and `IPv4mcast_fb` on the second frame and `Broadcast` for
+  `ff:ff:ff:ff:ff:ff` on the third: MAC names are on by default. Unresolved addresses repeat
+  in parentheses. With `-n` the label is `Src: aa:bb:cc:00:00:01, Dst: 01:00:5e:00:00:fb`
+  and the resolved fields are numeric. `-N m` gives the default output, `-N t` the numeric
+  MAC output.
+- On `corpus/synthetic/arp_icmp.pcap` the default text summary shows
+  `aa:bb:cc:00:00:01 → Broadcast` for the ARP request; `-n` shows `ff:ff:ff:ff:ff:ff`. The
+  ARP reply Info `10.0.0.1 is at aa:bb:cc:00:00:02` stays numeric with a vendor MAC too.
+- `-q -z conv,eth -z endpoints,eth` on the same capture shows `Broadcast`,
+  `IPv4mcast_fb` and `00:00:00_00:00:00` by default.
+- `33:33:00:00:00:02` is `IPv6mcast_02`, `33:33:ff:00:00:0a` is `IPv6mcast_ff:00:00:0a`,
+  `33:33:00:01:00:03` is `IPv6mcast_01:00:03`, `01:00:5e:00:01:02` is `IPv4mcast_01:02` and
+  `01:00:5e:7f:ff:fa` is `IPv4mcast_7f:ff:fa`: the group bytes without leading zero bytes.
+- A vendor block prints a label and the last three bytes for MA-L, MA-M, MA-S and IAB
+  blocks alike (`VMware_ab:cd:ef`, `IOGProducts_b1:23:45`, `Teleplatform_f2:f1:23`). The
+  group bit is ignored (`01:50:56:00:00:01` is `VMware_00:00:01`); a locally administered
+  address (`02:50:56:00:00:01`) and a private MA-M block (`74:1a:e0:91:23:45`) stay numeric.
+  `eth.src.oui_resolved` gives the full organization name even with `-n`.
+- Port names are off by default: `42230 → 8080` in a TCP summary and
+  `Src Port: 1000, Dst Port: 2000` in the UDP label. With `-N t` the label shows
+  `cadlock2 (1000)` and `cisco-sccp (2000)`, an SCTP label `m3ua (2905)` and
+  `diameter (3868)` (without `-N t` SCTP prints `2905 (2905)`), and the Info column of TCP
+  and UDP summaries stays numeric.
+- `-N x` exits with status 1 and lists the letters `d g m n N t v`; `-N N`, `-N v` and
+  `-N g` alone change nothing in these outputs.
+
+The vendor labels and port names themselves come from tshark's data files, which
+OxiShark does not use; see [name-resolution.md](name-resolution.md) for the IEEE and IANA
+tables and the measured differences. Reproduce with `tools/oracle/name_resolution.py`.
+
 ## Radiotap hierarchy (#277)
 
 Run `tshark -n -r corpus/synthetic/radiotap.pcap -q -z io,phs,frame.number==47`.
@@ -2700,6 +2772,12 @@ For `-z follow,udp,hex,0`, each direction has its own uppercase hex offset
 starting at zero. A new datagram starts a fresh line. Lines hold up to 16
 bytes in two groups of eight, with lowercase hex digits and a printable
 column (bytes 32 through 126). Every reverse line starts with a tab.
+On 4.2.2 a line whose last byte is a space prints one space less in the
+printable column, except a line of exactly eight bytes: `ab␠␠` prints `ab␠`,
+`aaaaaaa␠` stays `aaaaaaa␠` and fifteen `a` and a space print
+`aaaaaaaa aaaaaaa`. This fits a column with a separator after the eighth byte
+and one trailing space dropped (the last case of `cases()` in
+`tools/oracle/follow_udp.py`; TCP follow does the same).
 
 In all four modes a final `,2` selects the second payload and `,2-4`
 includes the fourth. Empty packets and other streams consume no chunk
@@ -2717,6 +2795,80 @@ output. The second DNS packet in `corpus/synthetic/dns_basic.pcap`
 prints `1700000000.009999990`, consistent with a floating-point epoch
 printed to nine decimal places. The binary scalar wraps at 76 Base64
 characters, including a single line for exactly 57 bytes.
+
+### Following TCP streams (#46)
+
+Observed with TShark 4.2.2 (the other releases could not be downloaded in the
+sandbox) through `python3 tools/oracle/follow_tcp.py`, which builds each case
+from client 10.0.0.1:40000 (initial sequence number 1000) and server
+10.0.0.2:80 (5000) and runs `tshark -n -q -r - -z follow,tcp,<mode>,0`. The
+header, the hex offsets, ascii lengths, raw lines, YAML and chunk ranges look
+as for UDP above, with `Follow: tcp,...` and `tcp.stream eq N` or
+`tcp.srcport`/`tcp.dstport` in the filter. Below, `@n` is a segment's
+offset in its direction's data (one past the SYN) and "ack n" a server ACK
+acknowledging `@n`.
+
+- **Node 0** is the sender of the stream's first packet, with or without
+  payload: with a handshake the client; without one, the side whose packet
+  comes first ("no handshake, server first", "empty first packet"). A stream
+  that exists but carries no payload (handshake only) still prints both nodes;
+  a stream number or endpoint pair that matches nothing prints `:0`.
+- **Where a direction starts.** Its first packet fixes the expected sequence
+  number: one past a SYN, otherwise the packet's own number, even for an empty
+  ACK. A server ACK at 1001 before the client sent anything does not do it for
+  the client: client data at 1005 then prints at once. Data of a SYN is
+  printed (`syndata` from a SYN at 1000, then data at 1008).
+- **In order.** Data at the expected number is one chunk. Bytes before it are
+  dropped: a retransmission of `AAAA@0` prints nothing, `AABBBB@2` after
+  `AAAA@0` prints `BBBB` (also when the overlapping bytes differ: `xxBBBB@2`
+  prints `BBBB`), a keep-alive (one byte one below the expected number) prints
+  nothing. RST and FIN segments' data is printed.
+- **Snapshot cuts.** `AAAAAAAA@0` cut to five bytes prints `AAAAA` and the
+  next segment `BBBB@8` follows with no note: the expected number moves past
+  the whole segment. A segment that has to wait keeps only its captured bytes:
+  `CCCCCC@8` cut to four, then `BBBB@4` prints `BBBB`, `CCCC`, and `DDDD@14`
+  then waits for the two bytes that were never captured.
+- **Out of order.** `BBBB@4` before `AAAA@0` prints `AAAA`, `BBBB`. Waiting
+  segments are printed in sequence order once the hole closes; a fill that
+  overlaps a waiting segment prints its own bytes, then the rest of the waiting
+  one (`bbbbCC@4` with `CCCC@8` waiting: `bbbbCC`, `CC`); a waiting segment
+  that a fill covers is dropped; a waiting segment received twice prints once.
+- **Holes.** With `AAAA@0`, `CCCC@8`, `EEEE@16`, nothing more prints until the
+  other side acknowledges past the start of a waiting segment: ack 5 and ack 8
+  print nothing, ack 9 to ack 16 print the 34-byte chunk
+  `[4 bytes missing in capture file]` plus a NUL (ascii shows the NUL as a
+  dot), then `CCCC`; ack 17 or more does the same for `EEEE`. Data that
+  continues at the new expected number then prints normally (`ZZ@12` after
+  ack 12). In YAML the note carries the acknowledging frame's number and
+  timestamp `0.000000000`, the data its own frame's. Hex offsets count the
+  note's 34 bytes. The acknowledgment number compared is `tcp.ack`: relative
+  with the ACK flag, the raw field without it, compared with wraparound against
+  the relative sequence number (a packet with no ACK flag and a raw
+  acknowledgment of 10 releases `CCCC`, whose relative `tcp.seq` is 9; 9 does
+  not; `0x80000005` releases both, `0xFFFFFFF0` neither). A packet with data
+  of the other side releases first, then prints its own data. Data still
+  waiting at the end of the capture is never printed.
+- Sequence numbers that wrap (client ISN `0xFFFFFFFA`) and IPv6 behave the
+  same; the IPv6 filter uses `ipv6.src`/`ipv6.dst`.
+- **IPv4 fragments** (`fragment_cases()`). With `ip.defragment` on (the
+  default) a frame with the first piece of a fragmented datagram carries no
+  TCP: a lone first piece of a new connection takes no stream number (the next
+  connection is stream 0), and when the second piece arrives the completing
+  frame prints the whole 40-byte segment. A first piece that the frame does not
+  hold whole (cut 4 bytes short by the snapshot length, or a frame 4 bytes
+  shorter than its IP total length) is not reassembled: it is a TCP segment of
+  unknown length, as below, and takes stream 0. With `-o ip.defragment:FALSE` the
+  first piece is a TCP segment of unknown length: it takes a stream number but
+  prints nothing and does not set Node 0 (a stream made of it alone prints
+  `:0`), so the data after it waits for a hole. oxishark does not reassemble
+  fragmented TCP yet: with the default it leaves such frames out, which is
+  right until a datagram completes (#715).
+
+Every TCP stream (up to twelve per file) of `corpus/` and `web/examples/`
+matches byte for byte in all four modes, among them
+`web/examples/retransmission.pcap` (fast and timeout retransmissions),
+`corpus/synthetic/tcp_back_ooo.pcap`, `tcp_retransmission.pcap`,
+`web/examples/reassembly.pcap`, `httppipe.pcap`, `varied.pcap` and `bad.pcap`.
 
 ### Temporary directory validation (#59)
 
@@ -3309,6 +3461,33 @@ Limits:
 - Unsupported syntax (back-references, look-around, possessive quantifiers, Unicode classes) is rejected when
   the filter is parsed. The worst case for one frame is bounded by the program size times the bytes of all
   values of the field.
+
+## UDP conversation fields (#622)
+
+Observed with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 on the synthetic and generated corpus
+(`-T fields -e udp.stream -e udp.time_relative -e udp.time_delta -e udp.payload`).
+
+- `udp.stream` numbers the UDP conversations from 0 in the order they appear, apart from the TCP
+  numbering. A conversation is an address pair and a port pair; either direction is the same one.
+- `udp.time_relative` is the time since the first datagram of the conversation, `udp.time_delta` the
+  time since the previous one, both with nine decimals (`0.000000000` for the first).
+- A UDP header quoted in an ICMP error looks the conversation up and creates it when it is new, and
+  shows `udp.stream`, but shows neither time and does not move the conversation's clock.
+- A datagram reassembled from IPv4 fragments is counted once, on the frame that completes it.
+- `udp.payload` is every byte after the 8-byte header that the packet holds (not only the
+  `udp.length` part). It is absent when there are none.
+- The two times are absent when `udp.length` is 8 in 4.0 and 4.2 (a datagram without data); 4.4 and 4.6
+  show them anyway. A zero length in IPv6 (a jumbogram) shows them.
+
+## `-z dests,tree` and a quoted TCP header (#659)
+
+Input: `corpus/generated/edge_seed1.pcap` and `-q -z dests,tree` with 4.0.17 and 4.2.x. An ICMPv4 error
+quotes an IPv4 packet whose TCP header is shorter than 8 bytes (no sequence number). `-z ptype,tree`
+counts the quote as TCP in every case. `-z dests,tree` counts it as `NONE` when the run has a filter
+anywhere (a filter on that table or another one, or `-Y`), and as TCP when there is none: the TCP
+row is 737 without a filter and 727 with `frame.number>1`. An IPv6 packet quoted in an ICMPv6 error
+or in an ICMPv4 error is always TCP. 4.4 and 4.6 give the same `dests` and `ptype` rows with and
+without a filter.
 
 ### JSON: a slash after `<`
 

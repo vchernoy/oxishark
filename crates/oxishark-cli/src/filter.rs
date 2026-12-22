@@ -101,7 +101,7 @@ impl<'f> Lazy<'f> {
         let note = if self.flows {
             flows.annotate(fr, dissected)
         } else {
-            None
+            flows.defrag(fr, dissected)
         };
         if let Some(note) = &note {
             note.apply(dissected);

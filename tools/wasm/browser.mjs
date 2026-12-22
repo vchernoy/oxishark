@@ -49,7 +49,7 @@ const FILTERS = [
 ];
 const INVALID = ["nosuch.field == 1", "ip.addr ==", "frame matches \"a\""];
 
-const tableTsv = (file) => execFileSync(cli, ["table", file], { encoding: "utf8", maxBuffer: 1 << 28 })
+const tableTsv = (file) => execFileSync(cli, ["table", file, "-o", "ip.defragment:TRUE"], { encoding: "utf8", maxBuffer: 1 << 28 })
   .split("\n").filter(Boolean).map((l) => l.split("\t"));
 /** Frame numbers passing `-Y filter`, or null when the CLI rejects the filter. */
 function cliMatches(file, filter) {
@@ -914,6 +914,12 @@ try {
         "ip.flags.mf == 1": [1, 2, 4, 5, 8, 9, 10, 11, 13, 14, 16],
         "ip.frag_offset > 0": [2, 3, 5, 6, 7, 9, 11, 12, 14, 15, 17],
         "ip.frag_offset == 0 && ip.flags.mf == 1": [1, 4, 8, 10, 13, 16],
+        // The fragments are reassembled (ip.defragment): the datagram shows on the last fragment.
+        udp: [3, 6, 9],
+        icmp: [12, 15],
+        "ip.fragment.count == 3": [3, 6, 9, 12, 15],
+        "ip.fragment == 7": [9],
+        "udp.length == 3008": [3, 6, 9],
       });
     }
     if (c.name === "portscan") {

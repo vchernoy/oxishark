@@ -40,6 +40,8 @@ def cases():
     yield HEADER + packet(b"hi", v6=True) + packet(b"ok", 2, 1, v6=True), 0
     yield HEADER + reply, 42
     yield HEADER + b"".join(packet(bytes(n)) for n in (56, 57, 58, 114, 115)), 0
+    # A hex line that ends in a space prints one space less, except after the eighth byte.
+    yield HEADER + b"".join(packet(b"a" * n + b" ") for n in range(17)) + packet(b"x  ", 2, 1), 0
     yield (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes(), 0
     yield (ROOT / "web/examples/varied.pcap").read_bytes(), 0
 

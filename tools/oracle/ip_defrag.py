@@ -1,0 +1,201 @@
+"""IPv4 defragmentation fields (#624): ip.fragment*, ip.reassembled.* and the upper layers.
+
+Seeded random fragmentation of UDP, ICMP, TCP-like and raw datagrams (out of order, duplicated,
+overlapping, interleaved under one identification, cut short, with wrong lengths), compared with
+tshark field by field through `-T fields` with the default `ip.defragment`.
+"""
+
+import os
+import random
+import struct
+import subprocess
+import sys
+
+import tshark_table
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+CLI = os.getenv("OXISHARK", os.path.join(ROOT, "target/release/oxishark"))
+
+FIELDS = [
+    "frame.number",
+    "ip.fragments",
+    "ip.fragment",
+    "ip.fragment.overlap",
+    "ip.fragment.overlap.conflict",
+    "ip.fragment.multipletails",
+    "ip.fragment.toolongfragment",
+    "ip.fragment.error",
+    "ip.fragment.count",
+    "ip.reassembled.length",
+    "ip.reassembled.data",
+    "ip.proto",
+    "ip.len",
+    "ip.flags.mf",
+    "ip.frag_offset",
+    "udp.length",
+    "udp.srcport",
+    "udp.dstport",
+    "udp.checksum",
+    "icmp.type",
+    "icmp.checksum",
+    "tcp.srcport",
+]
+
+
+def checksum(data):
+    if len(data) % 2:
+        data += b"\0"
+    total = sum(struct.unpack(f">{len(data) // 2}H", data))
+    while total >> 16:
+        total = (total & 0xFFFF) + (total >> 16)
+    return ~total & 0xFFFF
+
+
+def fragment(payload, offset=0, more=False, ident=0x309, proto=17, total=None, cut=None):
+    """One Ethernet frame with an IPv4 fragment: (captured bytes, original length)."""
+    flags = (0x2000 if more else 0) | offset // 8
+    length = 20 + len(payload) if total is None else total
+    head = struct.pack(
+        ">BBHHHBBH4s4s",
+        0x45,
+        0,
+        length,
+        ident,
+        flags,
+        64,
+        proto,
+        0,
+        bytes([10, 0, 0, 5]),
+        bytes([10, 0, 0, 1]),
+    )
+    head = head[:10] + struct.pack(">H", checksum(head)) + head[12:]
+    frame = bytes.fromhex("aabbcc000002aabbcc0000010800") + head + payload
+    return (frame if cut is None else frame[:cut]), len(frame)
+
+
+def body(kind, size):
+    data = bytes((i * 7 + 3) & 0xFF for i in range(size))
+    if kind == 17:
+        return struct.pack(">HHHH", 5000, 6000, 8 + size, 0) + data
+    if kind == 1:
+        head = struct.pack(">BBHHH", 8, 0, 0, 0x77, 1) + data
+        return head[:2] + struct.pack(">H", checksum(head)) + head[4:]
+    if kind == 6:
+        return struct.pack(">HHIIBBHHH", 1000, 80, 1, 0, 0x50, 0x18, 1000, 0, 0) + data
+    return data
+
+
+def scenario(rnd, simple):
+    frames = []
+    for number in range(rnd.randint(1, 3)):
+        kind = rnd.choice([17, 17, 1, 6, 253])
+        payload = body(kind, rnd.choice([20, 100, 500, 1000, 2900]))
+        ident = 0x309 + number if simple else rnd.choice([0x309, 0x309, 0x30A])
+        blocks = len(payload) // 8
+        cuts = sorted(rnd.sample(range(1, blocks), min(rnd.randint(1, 4), blocks - 1)))
+        bounds = [0] + [c * 8 for c in cuts] + [len(payload)]
+        pieces = [(bounds[i], bounds[i + 1], i < len(bounds) - 2) for i in range(len(bounds) - 1)]
+        if not simple:
+            if rnd.random() < 0.3:
+                pieces.append(rnd.choice(pieces))
+            if rnd.random() < 0.3 and len(payload) > 64:
+                a = rnd.randrange(0, len(payload) - 16) // 8 * 8
+                b = min(len(payload), a + rnd.randint(1, 200))
+                pieces.append((a, b, b < len(payload) and b % 8 == 0 and rnd.random() < 0.5))
+            if rnd.random() < 0.1:
+                pieces = [p for p in pieces if rnd.random() > 0.2]
+        if rnd.random() < 0.6:
+            rnd.shuffle(pieces)
+        frames += [fragment(payload[a:b], a, more, ident, kind) for a, b, more in pieces]
+    if rnd.random() < 0.5:
+        rnd.shuffle(frames)
+    if simple:
+        return frames
+    mutated = []
+    for frame, original in frames:
+        data = bytearray(frame)
+        roll = rnd.random()
+        if roll < 0.06:
+            mutated.append((bytes(data[: rnd.randint(34, len(data))]), original))
+        elif roll < 0.1:
+            data += bytes(rnd.randint(1, 10))
+            mutated.append((bytes(data), len(data)))
+        elif roll < 0.15:
+            total = struct.unpack(">H", data[16:18])[0]
+            data[16:18] = struct.pack(">H", max(20, total + rnd.choice([-8, -1, 5, 40])) & 0xFFFF)
+            mutated.append((bytes(data), original))
+        elif roll < 0.18:
+            data[16:18] = b"\0\0"
+            mutated.append((bytes(data), original))
+        elif roll < 0.21:
+            data[20] |= 0x40
+            mutated.append((bytes(data), original))
+        elif roll < 0.24:
+            data[29] ^= 1
+            mutated.append((bytes(data), original))
+        elif roll < 0.27:
+            mutated.append(fragment(b"", rnd.randint(0, 10) * 8, rnd.random() < 0.5))
+        elif roll < 0.3:
+            mutated.append(
+                fragment(
+                    bytes(rnd.randint(8, 64)),
+                    0x1FFF * 8 - rnd.randint(0, 3) * 8,
+                    rnd.random() < 0.5,
+                )
+            )
+        else:
+            mutated.append((bytes(data), original))
+    return mutated
+
+
+def pcap(frames):
+    out = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
+    for i, (data, original) in enumerate(frames):
+        out += struct.pack("<IIII", 1700000000 + i, 1000 * i, len(data), original) + data
+    return out
+
+
+def run(program, data, args, env=None):
+    result = subprocess.run(
+        [program, "-n", "-r", "-", "-T", "fields", *args],
+        input=data,
+        capture_output=True,
+        env=env,
+        check=False,
+    )
+    return result.stdout, result.returncode
+
+
+def check(count=300):
+    env = tshark_table.our_env()
+    known = tshark_table.known_fields()
+    names = [name for name in FIELDS if name in known]
+    args = [arg for name in names for arg in ("-e", name)]
+    bad = 0
+    total = 0
+    for seed in range(count):
+        for simple in (True, False):
+            rnd = random.Random(seed * 2 + simple)
+            data = pcap(scenario(rnd, simple))
+            for flags in ([], ["-o", "ip.defragment:TRUE"]):
+                total += 1
+                expected = run("tshark", data, [*flags, *args])
+                actual = run(CLI, data, [*flags, *args], env)
+                if expected != actual:
+                    bad += 1
+                    print(f"IPv4 defragmentation differs: seed {seed} simple={simple} {flags}")
+    corpus = os.path.join(ROOT, "corpus/synthetic")
+    for name in ("ipv4_fragments.pcap", "ip_fragments.pcap"):
+        with open(os.path.join(corpus, name), "rb") as handle:
+            data = handle.read()
+        total += 1
+        if run("tshark", data, args) != run(CLI, data, args, env):
+            bad += 1
+            print(f"IPv4 defragmentation differs on {name}")
+    if bad:
+        raise SystemExit(f"{bad} of {total} IPv4 defragmentation comparisons differ")
+    print(f"IPv4 defragmentation: {total} exact comparisons on {env['OXISHARK_COMPAT']}")
+
+
+if __name__ == "__main__":
+    check(int(sys.argv[1]) if len(sys.argv) > 1 else 100)
