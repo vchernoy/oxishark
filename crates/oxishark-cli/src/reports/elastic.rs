@@ -16,7 +16,8 @@ fn kind(version: &str, name: &str, ty: &str) -> Option<&'static str> {
         // Both WLAN subfields map to integer despite their byte-wide glossary type.
         "FT_UINT8" if matches!(name, "wlan.fc.type" | "wlan.fc.subtype") => "integer",
         "FT_INT8" | "FT_UINT8" => "short",
-        "FT_UINT16" | "FT_UINT24" => "integer",
+        "FT_BYTES" if version != "4.6" => "byte",
+        "FT_UINT16" | "FT_UINT24" | "FT_INT32" => "integer",
         "FT_UINT32" | "FT_UINT64" | "FT_FRAMENUM" => "long",
         _ => return None,
     })
@@ -37,7 +38,7 @@ pub(super) fn write(out: &mut impl Write, version: &str, filter: Option<&str>) -
         }
         if let Some(mapped) = kind(version, name, ty) {
             // Keys come exclusively from the embedded glossary.
-            let key = format!("{protocol}_{}", name.replace('.', "_"));
+            let key = format!("{}_{}", protocol.replace('.', "_"), name.replace('.', "_"));
             groups.entry(protocol).or_default().insert(key, mapped);
         }
     }

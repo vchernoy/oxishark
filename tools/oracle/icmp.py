@@ -1,0 +1,163 @@
+"""Compare ICMP and ICMPv6 fields on the generated message types, cut at every length.
+
+Each frame of `tools/corpus/gen_icmp.py` is sent three ways: whole, cut by the snapshot length
+at every byte of the message (the frame stays long on the wire), and cut on the wire (the IP
+length shrinks with it, so the message itself is short). tshark and oxishark must print the same
+`-T fields` row for every one of them, and select the same frames with a few display filters.
+"""
+
+import os
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+import tshark_table
+
+ROOT = Path(__file__).resolve().parents[2]
+CLI = os.getenv("OXISHARK", ROOT / "target/release/oxishark")
+sys.path.insert(0, str(ROOT / "tools/corpus"))
+
+import gen_icmp  # noqa: E402
+
+V4 = [
+    "icmp.type",
+    "icmp.code",
+    "icmp.checksum",
+    "icmp.checksum.status",
+    "icmp.checksum_bad",
+    "icmp.ident",
+    "icmp.ident_le",
+    "icmp.seq",
+    "icmp.seq_le",
+    "icmp.unused",
+    "icmp.mtu",
+    "icmp.pointer",
+    "icmp.redir_gw",
+    "icmp.originate_timestamp",
+    "icmp.receive_timestamp",
+    "icmp.transmit_timestamp",
+    "icmp.address_mask",
+    "icmp.num_addrs",
+    "icmp.addr_entry_size",
+    "icmp.lifetime",
+    "icmp.router_address",
+    "icmp.pref_level",
+    "icmp.length",
+    "icmp.length.original_datagram",
+    "icmp.ext",
+    "icmp.ext.version",
+    "icmp.ext.res",
+    "icmp.ext.checksum",
+    "icmp.ext.checksum.status",
+    "icmp.ext.checksum_bad",
+    "icmp.ext.length",
+    "icmp.ext.class",
+    "icmp.ext.ctype",
+    "icmp.ext.data",
+    "icmp.mpls.label",
+    "icmp.mpls.exp",
+    "icmp.mpls.s",
+    "icmp.mpls.ttl",
+    "icmp.mpls.data",
+    "icmp.int_info.role",
+    "icmp.int_info.reserved",
+    "icmp.int_info.ifindex",
+    "icmp.int_info.ipaddr",
+    "icmp.int_info.name_present",
+    "icmp.int_info.mtu_present",
+    "icmp.int_info.index",
+    "icmp.int_info.afi",
+    "icmp.int_info.ipv4",
+    "icmp.int_info.ipv6",
+    "icmp.int_info.name_length",
+    "icmp.int_info.name",
+    "icmp.int_info.mtu",
+    "icmp.int_ident.name",
+    "icmp.int_ident.index",
+    "icmp.int_ident.afi",
+    "icmp.int_ident.addr_length",
+    "icmp.int_ident.reserved",
+    "icmp.int_ident.ipv4",
+    "icmp.int_ident.ipv6",
+    "icmp.int_ident.address",
+]
+V6 = [
+    "icmpv6.type",
+    "icmpv6.code",
+    "icmpv6.checksum",
+    "icmpv6.checksum.status",
+    "icmpv6.checksum_bad.expert",
+    "icmpv6.echo.identifier",
+    "icmpv6.echo.sequence_number",
+]
+
+FILTERS = ["icmp", "icmpv6", "icmp.type == 8", "icmp.ext", "icmp.checksum_bad"]
+
+
+def known(names):
+    have = tshark_table.known_fields()
+    return [n for n in names if n in have]
+
+
+def records(frames, v6):
+    """Whole, snapshot-cut and wire-cut copies of every frame, as pcap records."""
+    out = bytearray(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    start = 14 + (40 if v6 else 20)
+    count = 0
+
+    def add(data, orig):
+        nonlocal count
+        count += 1
+        out.extend(struct.pack("<IIII", 1700000000 + count, 0, len(data), orig))
+        out.extend(data)
+
+    for frame in frames:
+        add(frame, len(frame))
+        for cut in range(14, len(frame)):
+            add(frame[:cut], len(frame))
+        # A message cut on the wire inside an extension object is not compared: tshark reads
+        # past the object there (#TBD).
+        for cut in range(start, len(frame) if len(frame) - start <= 136 else 0):
+            wire = bytearray(frame[:cut])
+            if v6:
+                wire[18:20] = struct.pack(">H", cut - start)
+            else:
+                wire[16:18] = struct.pack(">H", cut - 14)
+            add(bytes(wire), cut)
+    return bytes(out)
+
+
+def check(label, frames, v6, fields):
+    data = records(frames, v6)
+    env = tshark_table.our_env()
+    columns = ["frame.number", "frame.cap_len", "frame.len", *known(fields)]
+    for expr in ["", *FILTERS]:
+        args = ["-nr", "-", "-Tfields", "-Eaggregator=|", "-Eoccurrence=a"]
+        args += [f"-e{name}" for name in columns]
+        if expr:
+            args += ["-Y", expr]
+        ref, got = [
+            subprocess.run([tool, *args], input=data, env=env, capture_output=True, check=False)
+            for tool in ("tshark", CLI)
+        ]
+        if ref.stdout != got.stdout:
+            a, b = ref.stdout.split(b"\n"), got.stdout.split(b"\n")
+            for x, y in zip(a, b, strict=False):
+                if x != y:
+                    cells = x.split(b"\t")
+                    names = [
+                        f"{n}: tshark {p.decode()!r} oxishark {q.decode()!r}"
+                        for n, p, q in zip(columns, cells, y.split(b"\t"), strict=False)
+                        if p != q
+                    ]
+                    where = f"frame {cells[0].decode()} (captured {cells[1].decode()})"
+                    sys.exit(f"{label} differs for {expr!r} in {where}:\n" + "\n".join(names))
+            sys.exit(f"{label} differs for {expr!r}: {len(a)} against {len(b)} rows")
+    print(f"{label}: {len(frames)} messages, {len(FILTERS) + 1} selections, identical rows")
+
+
+if __name__ == "__main__":
+    check("ICMP", gen_icmp.v4(), False, V4)
+    if hasattr(gen_icmp, "v6"):
+        check("ICMPv6", gen_icmp.v6(), True, V6)
