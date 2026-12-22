@@ -3293,7 +3293,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
                     5355 => "llmnr",
                     _ => "dns",
                 };
-                return dns_udp(payload, name, [src, dst].contains(&5353), f);
+                return dns_udp(payload, name, port == 5353, f);
             }
             _ if crate::ports::claimed(port, is_dst, response, reported, f.compat()) => {
                 return match crate::protoports::name(

@@ -3281,6 +3281,14 @@ preferences (reassembly and sequence analysis on).
   of the name text plus one, so a dot inside a label counts) and `dns.qry.class`. A name of one character shows length 0 and 0 labels
   (observed for `a`, `b`, `1`, `_`, `A`; `ab` shows 2 and 1). The root shows `<Root>` with length 6 and 1 label, and the other
   placeholder names (`<Unknown extended label>`, ...) show their own text length and 1.
+- mDNS bits (#676, `corpus/synthetic/dns_mdns.pcap`, `tools/corpus/gen_dns_mdns.py`; the same on 4.0.17, 4.2.6, 4.4.19, 4.6.4 and 4.6.10,
+  fields and `io,phs`; 4.0 prints 1 and 0 where the others print `True` and `False`). On a datagram dissected as `mdns` (the lower of
+  the two registered ports is 5353; a datagram between ports 53 and 5353 is plain `dns`) every question adds `dns.qry.qu`
+  (the top bit of the class) and every record, an OPT record too, adds `dns.resp.cache_flush` (the top bit of the class, which for
+  an OPT record is the top bit of the payload size). Both are shown for `False` as well, and the class is shown without that bit. Over TCP (plain `dns` even on port 5353) neither is
+  shown and the class keeps its top bit. `dns.flags.conflict` (flags & 0x400) and `dns.flags.tentative` (flags & 0x100) are shown for every `llmnr` message,
+  queries and responses, with any flag value, and for no other. They are bit fields of `dns.flags` like `dns.flags.z`, so the
+  registry gets them as header bits that exist for LLMNR only.
 - `dns.rr.udp_payload_size` of an OPT record is the class, decimal, except on UDP port 5353 where it is `0x`-prefixed hex of
   class & 0x7fff. An OPT record has no `dns.resp.class` and `dns.resp.ttl`; the TTL shows as `dns.resp.ext_rcode` (hex, two digits),
   `dns.resp.edns0_version`, `dns.resp.z` (hex, four digits), `dns.resp.z.do` and `dns.resp.z.reserved` (hex, z & 0x7fff).

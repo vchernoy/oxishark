@@ -377,6 +377,8 @@ PROTOCOLS = {
         "dns.opt.zoneversion.type",
         "dns.opt.zoneversion.soa",
         "dns.opt.zoneversion.version",
+        "dns.qry.qu",
+        "dns.resp.cache_flush",
     ],
     "http": [
         "http.request.method",

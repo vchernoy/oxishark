@@ -512,6 +512,27 @@ fn set_opt(f: &mut Fields, name: &'static str, value: Option<u16>) {
     }
 }
 
+/// A flag as `-T fields` prints it: 4.0 writes 1 and 0.
+fn flag(on: bool, compat: crate::Compat) -> &'static str {
+    match (compat == crate::Compat::V40, on) {
+        (true, true) => "1",
+        (true, false) => "0",
+        (false, true) => "True",
+        (false, false) => "False",
+    }
+}
+
+/// mDNS keeps a flag in the top bit of the class (`field`: the unicast-response bit of a question
+/// or the cache-flush bit of a record): the flag is set as a field and the class without it
+/// returned. Plain DNS keeps the whole class.
+fn class_bit(field: &'static str, class: u16, mdns: bool, f: &mut Fields) -> u16 {
+    if !mdns {
+        return class;
+    }
+    f.set(field, flag(class & 0x8000 != 0, f.compat()));
+    class & 0x7fff
+}
+
 /// The fields every resource record has; an `OPT` record shows its class and TTL as EDNS fields.
 fn record_fields(
     d: &[u8],
@@ -609,7 +630,7 @@ fn parse(d: &[u8], (mdns, tcp): (bool, bool), f: &mut Fields) -> bool {
         f.set("dns.qry.name.len", len);
         f.set("dns.count.labels", labels);
         f.set("dns.qry.type", t);
-        let class = if mdns && !tcp { class & 0x7fff } else { class };
+        let class = class_bit("dns.qry.qu", class, mdns && !tcp, f);
         f.set("dns.qry.class", format!("0x{class:04x}"));
         pos = after + 4;
     }
@@ -623,7 +644,7 @@ fn parse(d: &[u8], (mdns, tcp): (bool, bool), f: &mut Fields) -> bool {
             return false;
         };
         // mDNS keeps the cache-flush flag in the top bit of the class; plain DNS does not.
-        let class = if mdns { class & 0x7fff } else { class };
+        let class = class_bit("dns.resp.cache_flush", class, mdns && !tcp, f);
         let rdata = after + 10;
         let rdlen = usize::from(rdlen);
         // 4.2 builds the record's subtree over name + 10 + rdlen bytes, which throws when they

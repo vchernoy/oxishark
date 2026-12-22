@@ -483,8 +483,11 @@
 *|V|dns.flags.opcode|5|Dynamic update
 *|V|dns.flags.opcode|6|DNS Stateful operations (DSO)
 *|T|dns.flags.authoritative|Server is an authority for domain|Server is not an authority for domain
+*|T|dns.flags.conflict|The sender received multiple responses|None
+*|T|dns.flags.conflict|The name is not considered unique|The name is considered unique
 *|T|dns.flags.truncated|Message is truncated|Message is not truncated
 *|T|dns.flags.recdesired|Do query recursively|Don't do query recursively
+*|T|dns.flags.tentative|Tentative|Not tentative
 *|T|dns.flags.recavail|Server can do recursive queries|Server can't do recursive queries
 *|T|dns.flags.z|reserved - incorrect!|reserved (0)
 *|T|dns.flags.authenticated|Answer/authority portion was authenticated by the server|Answer/authority portion was not authenticated by the server

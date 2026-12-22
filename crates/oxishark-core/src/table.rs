@@ -370,6 +370,8 @@ pub const COLUMNS: &[&str] = &[
     "dns.opt.zoneversion.type",
     "dns.opt.zoneversion.soa",
     "dns.opt.zoneversion.version",
+    "dns.qry.qu",
+    "dns.resp.cache_flush",
     "http.request.method",
     "http.request.uri",
     "http.request.version",

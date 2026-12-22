@@ -133,6 +133,10 @@ impl FieldDef {
     }
 }
 
+/// A `show_if` that also asks for LLMNR: `dns.flags.conflict` and `dns.flags.tentative` are flags of
+/// that protocol alone.
+const LLMNR_ONLY: u64 = 1 << 32;
+
 /// `0x8020` is the rule of `dns.flags.authenticated`: queries have it only when the bit is set up to
 /// tshark 4.2; from 4.4 on it exists in responses alone.
 fn effective_show_if(show_if: u64, fields: &Fields) -> u64 {
@@ -156,7 +160,10 @@ fn bits(
     if not_llmnr && dns_kind(fields) == "llmnr" {
         return Vec::new();
     }
-    let show_if = effective_show_if(show_if, fields);
+    if show_if & LLMNR_ONLY != 0 && dns_kind(fields) != "llmnr" {
+        return Vec::new();
+    }
+    let show_if = effective_show_if(show_if & !LLMNR_ONLY, fields);
     fields
         .get_all(base)
         .filter_map(|t| match parse_field_text(FieldType::Uint(64), t) {
@@ -190,7 +197,10 @@ fn any_bits<'a>(
     if not_llmnr && dns_kind(fields) == "llmnr" {
         return false;
     }
-    let show_if = effective_show_if(show_if, fields);
+    if show_if & LLMNR_ONLY != 0 && dns_kind(fields) != "llmnr" {
+        return false;
+    }
+    let show_if = effective_show_if(show_if & !LLMNR_ONLY, fields);
     fields
         .get_all(base)
         .filter_map(|t| match parse_field_val(FieldType::Uint(64), t) {
@@ -2495,6 +2505,36 @@ static FIELDS: &[FieldDef] = &[
             show_if: 0x8020,
             not_llmnr: true,
         },
+    },
+    FieldDef {
+        name: "dns.flags.conflict",
+        ty: FieldType::Bool,
+        source: Source::DnsBits {
+            mask: 0x400,
+            shift: 0,
+            show_if: LLMNR_ONLY,
+            not_llmnr: false,
+        },
+    },
+    FieldDef {
+        name: "dns.flags.tentative",
+        ty: FieldType::Bool,
+        source: Source::DnsBits {
+            mask: 0x100,
+            shift: 0,
+            show_if: LLMNR_ONLY,
+            not_llmnr: false,
+        },
+    },
+    FieldDef {
+        name: "dns.qry.qu",
+        ty: FieldType::Bool,
+        source: Source::Direct("dns.qry.qu"),
+    },
+    FieldDef {
+        name: "dns.resp.cache_flush",
+        ty: FieldType::Bool,
+        source: Source::Direct("dns.resp.cache_flush"),
     },
     FieldDef {
         name: "dns.flags.checkdisable",
