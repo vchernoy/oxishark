@@ -239,5 +239,6 @@ jobs:
         run: |
           python3 tools/corpus/gen_random.py corpus/generated 1
           python3 tools/corpus/gen_random.py corpus/generated 2
+          python3 tools/corpus/gen_tcp_cases.py corpus/tcp_cases
       - run: make oracle
         if: needs.changes.outputs.code == 'true'
