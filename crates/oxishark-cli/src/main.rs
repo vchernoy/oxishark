@@ -8,6 +8,7 @@ mod args;
 mod calendar;
 mod completion;
 mod filter;
+mod flush;
 mod follow;
 mod hex;
 mod hosts;
@@ -30,7 +31,7 @@ use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: oxishark -r <file|-> [-X read_format:<reader>] [--temp-dir <dir>] [--log-level <level>] [--log-domains <list>] [--log-file <new-file>] [--disable-protocol vxlan|ntp|ssdp|mdns|llmnr|dhcp] [--enable-protocol vxlan|ntp|ssdp|mdns|llmnr|dhcp] -T fields|json|ek|pdml -e <field>... [-E header=y|n] [-E separator=<c>]\n\
-       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|llmnr|dhcp|ntp|ssdp|vxlan|data]... [-n | -N n -H <hosts> | -N t] [-q|-Q] [-l] [-2 [-R <read filter>] | -M <packets>] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
+       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|llmnr|dhcp|ntp|ssdp|vxlan|data]... [-n | -N n -H <hosts> | -N t] [-q|-Q] [-l] [--flush-lines N] [--flush-interval T] [-2 [-R <read filter>] | -M <packets>] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        [--disable-heuristic dns_udp] [--enable-heuristic dns_udp]\n\
        oxishark -G help|fields|protocols|ftypes|defaultprefs|currentprefs\n\
        oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|modpcap|rh6_1pcap|snoop] [-g] [--compress gzip|lz4|none] -w <new-file|-> [ -P -T fields -e <field> ]\n\
@@ -772,7 +773,7 @@ fn stream(
     let track_udp = o.udp_fragments();
     let mut fragments = oxishark_core::stats::UdpFragments::default();
     let limit = o.count.map_or(u64::MAX, u64::from);
-    let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
+    let mut out = flush::Out::new(OUT_BUF, o.flush_policy(path));
     let mut row = Vec::new();
     let mut matched: Vec<bool> = Vec::new();
     let mut result = preamble(&mut out, &mut row, o);

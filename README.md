@@ -904,6 +904,28 @@ Each filter applies only to its own table.
 object with capture totals, UDP conversations, TCP streams and analysis flags linked to frame
 numbers. See the [v1 contract and limits](docs/summary.md).
 
+## Live input and flush policy
+
+For a capture that never ends (`tcpdump -U -w - | oxishark -r - ...`, a FIFO), the output
+is written out in small batches instead of waiting for the input to close:
+
+```sh
+tcpdump -U -w - -i eth0 | oxishark -r - -T fields -e frame.number -e ip.src   # flush every 200 ms
+tcpdump -U -w - -i eth0 | oxishark -r - -l ...                  # flush after every packet, as tshark
+tcpdump -U -w - -i eth0 | oxishark -r - --flush-lines 10 --flush-interval 200ms ...
+```
+
+- `-l` flushes stdout after every printed packet, exactly as `tshark -l`.
+- `--flush-lines N` flushes when N output lines are buffered; `--flush-interval T` flushes when the
+  oldest unflushed output is T old (seconds such as `0.2` or `1`, or milliseconds such as `200ms`).
+  Give both to flush on whichever comes first. The time limit also fires when the input goes quiet,
+  so a lone packet still appears within T.
+- Without any of these options, input that is not a regular file (pipe, FIFO, socket) is flushed
+  every 200 ms, and a regular file stays block-buffered. tshark without `-l` waits for the end of
+  the input; the output content is the same.
+
+See [docs/live-input.md](docs/live-input.md) for the design and the comparison with other tools.
+
 ## Streaming JSON and Elasticsearch bulk output
 
 ```sh

@@ -799,6 +799,83 @@ fn line_buffered_output_arrives_before_stdin_closes() {
     assert_eq!(lines, [Ok("1".to_owned()), Ok("2".to_owned())]);
 }
 
+/// Sends the capture to a child that keeps stdin open, and waits for `expected` frame numbers to
+/// arrive on stdout before closing it. The bound is generous: it is only there to end a hang.
+fn live_frames(flags: &[&str], pcap: &[u8], expected: usize) -> Vec<String> {
+    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+        .args(["-nQ", "-r", "-", "-T", "fields", "-e", "frame.number"])
+        .args(flags)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let output = child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(output).lines() {
+            if tx.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    input.write_all(pcap).unwrap();
+    input.flush().unwrap();
+    let lines: Vec<String> = (0..expected)
+        .filter_map(|_| rx.recv_timeout(Duration::from_secs(10)).ok())
+        .collect();
+    drop(input);
+    let status = child.wait().unwrap();
+    reader.join().unwrap();
+    assert!(status.success());
+    lines
+}
+
+#[test]
+fn a_lone_packet_is_flushed_after_the_interval() {
+    // Only the capture header and the first packet: the input then goes quiet.
+    let pcap = sample_pcap();
+    let first = &pcap[..24 + 16 + 42];
+    for flags in [
+        &["--flush-interval", "0.05"][..],
+        &["--flush-interval=50ms"],
+        &[],
+    ] {
+        assert_eq!(live_frames(flags, first, 1), ["1"], "{flags:?}");
+    }
+}
+
+#[test]
+fn flush_lines_writes_out_a_full_window_while_the_input_stays_open() {
+    // The interval is an hour: only the line count can flush the first two packets.
+    let flags = ["--flush-lines", "2", "--flush-interval", "3600"];
+    assert_eq!(live_frames(&flags, &sample_pcap(), 2), ["1", "2"]);
+}
+
+#[test]
+fn flush_options_reject_bad_values() {
+    for args in [
+        &["--flush-lines", "0"][..],
+        &["--flush-lines=x"],
+        &["--flush-lines"],
+        &["--flush-interval", "0"],
+        &["--flush-interval=-1"],
+        &["--flush-interval", "fast"],
+        &["--flush-interval"],
+    ] {
+        let mut all = vec!["-r", "-"];
+        all.extend(args);
+        let (code, out, err) = run(&all, &sample_pcap());
+        assert_eq!(code, Some(1), "{args:?}: {err}");
+        assert_eq!(out, "");
+        assert!(err.contains("flush-"), "{args:?}: {err}");
+    }
+}
+
 #[test]
 fn raw_frame_json_rejects_unknown_spans_and_full_trees() {
     let pcap = sample_pcap();

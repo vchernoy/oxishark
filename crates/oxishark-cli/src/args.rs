@@ -115,6 +115,10 @@ pub(crate) struct Options {
     pub(crate) print_packets: bool,
     /// Flush each printed packet with `-l`.
     pub(crate) line_buffered: bool,
+    /// `--flush-lines`: flush stdout when this many lines are buffered.
+    pub(crate) flush_lines: Option<u64>,
+    /// `--flush-interval`: flush stdout when the oldest buffered output is this old.
+    pub(crate) flush_interval: Option<std::time::Duration>,
     pub(crate) two_pass: bool,
     pub(crate) read_filter: Option<String>,
     /// `-Y`: display filter expression.
@@ -169,6 +173,8 @@ impl Default for Options {
             quiet: false,
             print_packets: false,
             line_buffered: false,
+            flush_lines: None,
+            flush_interval: None,
             two_pass: false,
             read_filter: None,
             display_filter: None,
@@ -256,6 +262,68 @@ const FORMATS: &[&str] = &[
 /// sign are accepted).
 fn parse_count(s: &str) -> Result<u32, CliError> {
     positive_count(s, "packet count")
+}
+
+/// `--flush-lines N` and `--flush-interval T`, with the value inline or as the next argument.
+fn flush_option<'a>(
+    long: &str,
+    it: &mut impl Iterator<Item = &'a String>,
+    opts: &mut Options,
+) -> Result<Option<Command>, CliError> {
+    let (name, inline) = long
+        .split_once('=')
+        .map_or((long, None), |(n, v)| (n, Some(v)));
+    if name != "flush-lines" && name != "flush-interval" {
+        return Err(bad(format!("unrecognized option: {long}")));
+    }
+    let value = inline
+        .or_else(|| it.next().map(String::as_str))
+        .ok_or_else(|| bad(format!("option requires an argument: {name}")))?;
+    if name == "flush-lines" {
+        opts.flush_lines = Some(flush_lines(value)?);
+    } else {
+        opts.flush_interval = Some(flush_interval(value)?);
+    }
+    Ok(None)
+}
+
+/// `--flush-lines N`: a positive number of lines.
+fn flush_lines(s: &str) -> Result<u64, CliError> {
+    s.parse::<u64>().ok().filter(|&n| n > 0).ok_or_else(|| {
+        bad(format!(
+            "--flush-lines requires a positive number, not \"{s}\""
+        ))
+    })
+}
+
+/// `--flush-interval T`: seconds (`0.2`, `1`) or milliseconds (`200ms`), greater than zero.
+fn flush_interval(s: &str) -> Result<std::time::Duration, CliError> {
+    let (number, scale) = s
+        .strip_suffix("ms")
+        .map_or_else(|| (s.strip_suffix('s').unwrap_or(s), 1.0), |n| (n, 0.001));
+    number
+        .parse::<f64>()
+        .ok()
+        .map(|v| v * scale)
+        .filter(|v| v.is_finite() && *v > 0.0 && *v <= 86_400.0)
+        .map(std::time::Duration::from_secs_f64)
+        .ok_or_else(|| {
+            bad(format!(
+                "--flush-interval requires a time such as 0.2, 1s or 200ms, not \"{s}\""
+            ))
+        })
+}
+
+impl Options {
+    /// Flush rules for stdout: the options, or a short time window for a pipe or FIFO.
+    pub(crate) fn flush_policy(&self, input: &str) -> crate::flush::Policy {
+        crate::flush::Policy::resolve(
+            self.flush_lines,
+            self.flush_interval,
+            self.line_buffered,
+            input,
+        )
+    }
 }
 
 fn positive_count(s: &str, label: &str) -> Result<u32, CliError> {
@@ -959,6 +1027,7 @@ fn long_option<'a>(
             opts.unique_keys = true;
             Ok(None)
         }
+        _ if long.starts_with("flush-") => flush_option(long, it, opts),
         "help" => Ok(Some(Command::Help)),
         "version" => Ok(Some(Command::Version)),
         "reference" | "no-optimize" => {
