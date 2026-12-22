@@ -1,13 +1,16 @@
 // Connections tab of the page (docs/oxiwatch.md) against the `oxiwatch` command: for each capture the
 // "Download conn.log" text must equal `oxiwatch -r <capture> --stdout` line by line (except the
-// #open/#close clock lines), the table must have one row per connection, a click on a row must set
-// its display filter and show exactly the packets `oxishark -Y <filter>` selects, and on a 390 px
-// phone screen the tab strip and the page must fit while the table scrolls in its own container.
+// #open/#close clock lines), the table must have one row per connection, and every protocol log in
+// the tab's log picker (dns.log, http.log, ssl.log, ssh.log, dhcp.log, ntp*.log) must have one row
+// per line of `oxiwatch -r <capture> --stdout --log <name>` and download exactly that text. A click
+// on a row (of conn.log or of a protocol log) must set its connection's display filter and show
+// exactly the packets `oxishark -Y <filter>` selects, and on a 390 px phone screen the tab strip and
+// the page must fit while the table scrolls in its own container.
 // Usage: node tools/wasm/connections.mjs [chromium|webkit] [file.pcap ...]
 // Needs `playwright` with the browser, target/release/oxishark and target/release/oxiwatch.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,9 +19,13 @@ import { serve } from "./serve.mjs";
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const playwright = createRequire(import.meta.url)("playwright");
 const [browserName = "chromium", ...given] = process.argv.slice(2);
+// Every capture of web/examples and captures that give the other logs (ssl, ssh, dhcp, ntp).
+const examples = readdirSync(join(root, "web/examples")).filter((f) => f.endsWith(".pcap")).sort().map((f) => `web/examples/${f}`);
 const files = given.length ? given.map((f) => resolve(f)) : [
-  "web/examples/small.pcap", "web/examples/varied.pcap", "web/examples/bad.pcap",
+  ...examples,
   "corpus/synthetic/tcp_http.pcap", "corpus/synthetic/arp_icmp.pcap", "corpus/loopback/dns_loopback.pcap",
+  "corpus/synthetic/tls12_443.pcap", "corpus/synthetic/dhcp_lease.pcap", "corpus/synthetic/edge_seed100.pcap",
+  "crates/oxiwatch/tests/data/zeek_ssh.pcap", "crates/oxiwatch/tests/data/zeek_ntp.pcap",
 ].map((f) => join(root, f));
 const oxishark = join(root, "target/release/oxishark");
 const oxiwatch = join(root, "target/release/oxiwatch");
@@ -41,10 +48,44 @@ async function connections(page, filter) {
   while (await page.$("#stats-all")) await page.click("#stats-all");
 }
 
-async function downloaded(page) {
+async function downloaded(page, name = "conn") {
   const [download] = await Promise.all([page.waitForEvent("download"), page.click("#conn-download")]);
-  assert.equal(download.suggestedFilename(), "conn.log");
+  assert.equal(download.suggestedFilename(), `${name}.log`);
   return readFileSync(await download.path(), "utf8");
+}
+
+/** Shows one log of the Connections tab (the tab must be open with its result). */
+async function pickLog(page, name) {
+  await page.selectOption("#conn-log", name);
+  await page.waitForFunction((n) => document.getElementById("conn-download")?.textContent === `Download ${n}.log`, name, { timeout: 5000 });
+  while (await page.$("#stats-all")) await page.click("#stats-all");
+}
+
+/** Each protocol log of the picker against `oxiwatch --stdout --log <name>`; returns the logs with rows. */
+async function checkLogs(page, file, name) {
+  const logs = await page.$$eval("#conn-log option", (o) => o.map((x) => [x.value, x.disabled]));
+  assert.ok(logs.length >= 7, `${name}: the log picker lists ${logs.length} logs`);
+  const shown = [];
+  for (const [log, disabled] of logs) {
+    if (log === "conn") continue;
+    const want = execFileSync(oxiwatch, ["-r", file, "--stdout", "--log", log], { encoding: "utf8" });
+    const wantRows = body(want).filter((l) => !l.startsWith("#")).length;
+    if (disabled) {
+      assert.equal(want, "", `${name}: ${log}.log is empty in the page but not in oxiwatch`);
+      continue;
+    }
+    await pickLog(page, log);
+    const rows = await page.$$eval("#stats-table tbody tr", (r) => r.length);
+    assert.equal(rows, wantRows, `${name}: rows of ${log}.log`);
+    const cols = await page.$$eval("#stats-table thead th", (t) => t.map((x) => x.textContent).join("\t"));
+    assert.equal(cols, want.split("\n").find((l) => l.startsWith("#fields\t")).slice(8), `${name}: columns of ${log}.log`);
+    assert.deepEqual(body(await downloaded(page, log)), body(want), `${name}: ${log}.log differs from oxiwatch`);
+    const unfiltered = await page.$$eval("#stats-table tbody tr", (r) => r.filter((x) => !x.dataset.filter).length);
+    assert.equal(unfiltered, 0, `${name}: ${log}.log rows without a display filter`);
+    shown.push(`${log} ${rows}`);
+  }
+  await pickLog(page, "conn");
+  return shown;
 }
 
 async function checkFile(page, file) {
@@ -67,11 +108,13 @@ async function checkFile(page, file) {
   const states = await page.$$eval("#stats-table tbody .state", (b) => b.map((x) => [x.textContent, x.title !== "", x.className]));
   assert.equal(states.length, rows);
   assert.ok(states.every(([, titled]) => titled), `${name}: a state without a meaning`);
-  console.log(`[${browserName}] ${name}: ${rows} connections, download equals oxiwatch`);
+  const logs = await checkLogs(page, file, name);
+  console.log(`[${browserName}] ${name}: ${rows} connections${logs.length ? `, ${logs.join(", ")}` : ""}; downloads equal oxiwatch`);
   // A display filter restricts the connections to its frames.
   await connections(page, "tcp");
   const tcpRows = await page.$$eval("#stats-table tbody tr", (r) => r.map((x) => x.children[3].textContent));
-  assert.ok(tcpRows.every((p) => p === "tcp"), `${name}: non-TCP rows with filter tcp`);
+  // An ICMP error that quotes a TCP header matches `tcp` too (its connection is the ICMP one).
+  assert.ok(tcpRows.every((p) => p === "tcp" || p.startsWith("icmp ")), `${name}: non-TCP rows with filter tcp`);
   await connections(page, "");
 }
 
@@ -90,6 +133,25 @@ async function checkClick(page, file) {
   await page.click("#stats-table thead th:nth-child(7) button");
   const bytes = await page.$$eval("#stats-table tbody tr", (r) => r.map((x) => Number(x.children[6].textContent) || 0));
   assert.deepEqual([...bytes].sort((a, b) => b - a), bytes, "sorted by bytes, largest first");
+  // A click on a dns.log row shows the packets of its connection; sorting by trans_id orders it.
+  await page.fill("#filter", "");
+  await connections(page, "");
+  await pickLog(page, "dns");
+  const transId = (await page.$$eval("#stats-table thead th", (t) => t.map((x) => x.textContent))).indexOf("trans_id") + 1;
+  await page.click(`#stats-table thead th:nth-child(${transId}) button`);
+  const ids = await page.$$eval(`#stats-table tbody td:nth-child(${transId})`, (t) => t.map((x) => Number(x.textContent)));
+  assert.deepEqual([...ids].sort((a, b) => b - a), ids, "dns.log sorted by trans_id, largest first");
+  const dnsFilter = await page.$eval("#stats-table tbody tr", (r) => r.dataset.filter);
+  await page.click("#stats-table tbody tr");
+  await page.waitForFunction(() => !document.getElementById("grid").hidden, null, { timeout: 5000 });
+  assert.equal(await page.inputValue("#filter"), dnsFilter);
+  const dnsWant = execFileSync(oxishark, ["-r", file, "-T", "fields", "-e", "frame.number", "-Y", dnsFilter], { encoding: "utf8" }).split("\n").filter(Boolean).length;
+  await page.waitForFunction((w) => Number(document.getElementById("range").textContent.split(" of ")[1]) === w, dnsWant, { timeout: 30000 });
+  console.log(`[${browserName}] dns.log row click: filter "${dnsFilter}" shows ${dnsWant} packets`);
+  await page.fill("#filter", "");
+  // Back to conn.log for the next checks.
+  await connections(page, "");
+  await pickLog(page, "conn");
   await page.fill("#filter", "");
 }
 
@@ -110,9 +172,13 @@ async function checkPhone(browser, file) {
     assert.ok(m.tabs <= m.width + 1, "the tab strip is wider than the screen");
     assert.ok(m.scroll, "the table should scroll inside its own container");
     assert.ok(m.button <= m.width, "the download button is off screen");
+    await pickLog(page, "http");
+    const w = await page.evaluate(() => ({ width: document.documentElement.clientWidth, content: document.documentElement.scrollWidth, picker: document.getElementById("conn-log").getBoundingClientRect().right }));
+    assert.equal(w.content, w.width, "the page scrolls sideways with http.log");
+    assert.ok(w.picker <= w.width, "the log picker is off screen");
     await page.tap("#stats-table tbody tr");
     await page.waitForFunction(() => !document.getElementById("grid").hidden, null, { timeout: 5000 });
-    console.log(`[${browserName}] phone: 390 px fits, table scrolls in its container, tap shows packets`);
+    console.log(`[${browserName}] phone: 390 px fits (conn.log and http.log), table scrolls in its container, tap shows packets`);
   } finally {
     await page.close();
   }
