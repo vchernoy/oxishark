@@ -437,7 +437,7 @@ def make_reassembly():
         seq[mine] += len(payload) + ("S" in flags or "F" in flags)
 
     def message(who, data, cuts):
-        """Send `data` as segments cut at the given offsets (and every `mss` bytes), the peer acks every second one."""
+        """Send `data` cut at given offsets and every `mss` bytes; every second segment is acked."""
         points = sorted(set(cuts) | set(range(mss, len(data), mss)))
         parts = [data[a:b] for a, b in zip([0, *points], [*points, len(data)], strict=True)]
         other = "s" if who == "c" else "c"
@@ -455,13 +455,20 @@ def make_reassembly():
     )
     # cut inside the header names: no segment alone is a complete request
     message("c", request, [request.index(b"Host") + 2, request.index(b"Agent") + 2])
-    body = b"<html><body>\n" + b"".join(
-        b"<p>Row %02d of the summary: reassembled from several TCP segments.</p>\n" % i for i in range(40)
-    ) + b"</body></html>\n"
+    body = (
+        b"<html><body>\n"
+        + b"".join(
+            b"<p>Row %02d of the summary: reassembled from several TCP segments.</p>\n" % i
+            for i in range(40)
+        )
+        + b"</body></html>\n"
+    )
     head = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %d\r\n\r\n" % len(body)
     # the first cut is inside "Content-Length", the second inside the body
     message("s", head + body, [head.index(b"Length") + 3])
-    post_body = b'{"report": "summary", "rows": [' + b", ".join(b"%d" % i for i in range(90)) + b"]}"
+    post_body = (
+        b'{"report": "summary", "rows": [' + b", ".join(b"%d" % i for i in range(90)) + b"]}"
+    )
     post = (
         b"POST /reports/archive HTTP/1.1\r\nHost: example.com\r\nContent-Type: application/json\r\n"
         b"Content-Length: %d\r\n\r\n" % len(post_body)
@@ -470,7 +477,9 @@ def make_reassembly():
     reply = b'{"status": "archived"}'
     message(
         "s",
-        b"HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(reply) + reply,
+        b"HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n"
+        % len(reply)
+        + reply,
         [20],
     )
     send("c", flags="FA")
@@ -481,9 +490,12 @@ def make_reassembly():
         f.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
         for i, frame in enumerate(frames):
             raw = bytes(frame)
-            f.write(struct.pack("<IIII", 1700000000 + i // 100, (i % 100) * 10000, len(raw), len(raw)) + raw)
+            f.write(
+                struct.pack("<IIII", 1700000000 + i // 100, (i % 100) * 10000, len(raw), len(raw))
+                + raw
+            )
     corpus = os.path.join(ROOT, "corpus", "synthetic", "http_reassembly.pcap")
-    if OUT == os.path.join(ROOT, "web", "examples"):
+    if os.path.join(ROOT, "web", "examples") == OUT:
         shutil.copy(path, corpus)
     print(f"reassembly.pcap {os.path.getsize(path)} bytes, {len(frames)} frames")
 
