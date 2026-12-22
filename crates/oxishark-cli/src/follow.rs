@@ -2,7 +2,7 @@
 use super::{Options, Reader, Sink, sink};
 use oxishark_core::stats::{Endpoint, udp_datagrams};
 use std::collections::HashSet;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, Write};
 use std::process::ExitCode;
 
 const BAR: &str = "===================================================================";
@@ -279,7 +279,7 @@ impl Streams {
 
 pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> ExitCode {
     let compat = super::compat();
-    let mut out = BufWriter::with_capacity(super::OUT_BUF, io::stdout().lock());
+    let mut out = super::flush::Out::new(super::OUT_BUF, o.flush_policy(path));
     let mut fragments = if o.defrag.v4 == Some(false) {
         oxishark_core::stats::UdpPayloads::ipv6_only()
     } else {

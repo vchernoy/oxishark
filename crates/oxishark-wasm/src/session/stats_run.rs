@@ -34,6 +34,8 @@ enum Stat {
     Table(Table),
     Phs(Hierarchy),
     Io(IoStat),
+    /// Zeek-style connections (`oxilog`'s `conn.log`); the string is the `#open`/`#close` stamp.
+    Conn(Box<oxishark_logs::Table>, String),
 }
 
 /// A statistics pass in progress.
@@ -120,6 +122,36 @@ fn push_hierarchy(out: &mut String, tree: &Hierarchy) {
         },
     );
     out.push(']');
+}
+
+/// `"kind":"conn","rows":[[22 conn.log cells],..],"selectors":[..],"log":".."`: the cells
+/// exactly as `oxilog` writes them, a display filter per connection and the whole file.
+fn push_connections(out: &mut String, table: &oxishark_logs::Table, stamp: &str) {
+    use oxishark_logs::log;
+    let rows = table.snapshot();
+    out.push_str("\"kind\":\"conn\",\"rows\":[");
+    for (k, c) in rows.iter().enumerate() {
+        if k > 0 {
+            out.push(',');
+        }
+        out.push('[');
+        for (j, cell) in log::cells(c).iter().enumerate() {
+            if j > 0 {
+                out.push(',');
+            }
+            push_json_str(out, cell);
+        }
+        out.push(']');
+    }
+    out.push_str("],\"selectors\":[");
+    for (k, c) in rows.iter().enumerate() {
+        if k > 0 {
+            out.push(',');
+        }
+        push_json_str(out, &log::selector(c));
+    }
+    out.push_str("],\"log\":");
+    push_json_str(out, &log::text(&rows, stamp, stamp));
 }
 
 impl StatRun {
@@ -213,6 +245,16 @@ impl StatRun {
                 io.add_fields(fr, &fields, &[pass], !fields.io_tap_skipped());
                 self.check_intervals();
             }
+            Stat::Conn(table, _) => {
+                if pass {
+                    table.frame_fields(fr, &fields);
+                    if table.len() > MAX_ROWS {
+                        self.error = Some(format!(
+                            "more than {MAX_ROWS} connections, narrow the filter"
+                        ));
+                    }
+                }
+            }
         }
     }
 
@@ -220,6 +262,7 @@ impl StatRun {
         let mut out = String::from("{\"ok\":true,");
         match &self.stat {
             Stat::Phs(tree) => push_hierarchy(&mut out, tree),
+            Stat::Conn(table, stamp) => push_connections(&mut out, table, stamp),
             Stat::Table(t) => {
                 let spec = t.spec();
                 let (kind, proto) = kind_name(spec);
@@ -338,6 +381,7 @@ impl Session {
 #[wasm_bindgen]
 impl Session {
     /// Starts a statistics pass, dropping the one in progress. `spec` is `conv,<type>`,
+    /// `conn,<unix seconds>` (Zeek-style connections, the page's clock for the log header),
     /// `io,phs`, `endpoints,<type>` (`eth`, `ip`, `ipv6`, `tcp`, `udp`) or `io,stat,<interval>` (seconds,
     /// 0 for the whole capture), the arguments of the CLI's `-z`; `filter` is a display filter
     /// (blank for none) that restricts the counted frames like `-z conv,tcp,<filter>` does.
@@ -355,7 +399,14 @@ impl Session {
             }
         };
         let text = (!filter.is_empty()).then(|| filter.to_owned());
-        let (stat, fragments) = if spec == "io,phs" {
+        let (stat, fragments) = if let Some(rest) = spec.strip_prefix("conn") {
+            // `conn,<unix seconds>`: the page's clock for the `#open`/`#close` lines.
+            let secs = rest.trim_start_matches(',').parse::<u64>().unwrap_or(0);
+            (
+                Stat::Conn(Box::default(), oxishark_logs::log::stamp(secs)),
+                None,
+            )
+        } else if spec == "io,phs" {
             (Stat::Phs(Hierarchy::new(text)), None)
         } else if let Some(io) = IoSpec::parse(spec, Compat::default()) {
             let mut io = match io {

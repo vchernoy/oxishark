@@ -68,6 +68,10 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17l-4-4m5 14H4l4 4"/></svg>
             <strong>HTTP exchange</strong><span>Follow a handshake and one HTTP request.</span>
           </button>
+          <button data-example="reassembly.pcap">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h5v4H3zM3 15h5v4H3zM16 10h5v4h-5zM8 7h4v10H8m4-5h4"/></svg>
+            <strong>Split HTTP messages</strong><span>See requests and responses that arrive in several TCP segments.</span>
+          </button>
           <button data-example="varied.pcap">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>
             <strong>Mixed traffic</strong><span>Filter DNS, TCP and ping traffic on a loopback interface.</span>
@@ -233,6 +237,7 @@
 </header>
 <nav id="tabs" role="tablist" aria-label="Views">
   <button role="tab" id="tab-packets" data-tab="packets" aria-selected="true" aria-controls="grid">Packets</button>
+  <button role="tab" id="tab-connections" data-tab="connections" aria-selected="false" aria-controls="stats" tabindex="-1" disabled title="One row per connection, like Zeek's conn.log">Connections</button>
   <button role="tab" id="tab-conversations" data-tab="conversations" aria-selected="false" aria-controls="stats" tabindex="-1" disabled>Conversations</button>
   <button role="tab" id="tab-endpoints" data-tab="endpoints" aria-selected="false" aria-controls="stats" tabindex="-1" disabled>Endpoints</button>
   <button role="tab" id="tab-protocols" data-tab="protocols" aria-selected="false" aria-controls="stats" tabindex="-1" disabled>Protocols</button>
@@ -256,7 +261,7 @@
       <span id="stats-scope"></span>
       <span id="stats-note" role="status"></span>
     </div>
-    <p class="hint">Counts the frames that pass the display filter above, like <code>-z conv,tcp,&lt;filter&gt;</code> in the CLI. Click a conversation or endpoint to show its packets.</p>
+    <p class="hint" id="stats-hint">Counts the frames that pass the display filter above, like <code>-z conv,tcp,&lt;filter&gt;</code> in the CLI. Click a conversation or endpoint to show its packets.</p>
     <div id="stats-body"></div>
   </section>
   <aside id="details" aria-labelledby="details-title" hidden>
