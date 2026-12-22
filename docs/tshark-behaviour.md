@@ -1600,7 +1600,7 @@ have no column padding. An empty selection keeps the structure
 and closing tag. In `tools/oracle/text_summary.py` only the creator
 attribute is normalized, since it identifies the producing tool.
 
-## Echo request summaries (#61)
+## Echo summaries (#61)
 
 With `-nr corpus/synthetic/arp_icmp.pcap -T text`, the last two rows
 show ICMP and ICMPv6 echo requests. The IPv4 information column has
@@ -1608,6 +1608,13 @@ two spaces before `id=` and ends with `seq=0/0, ttl=64`. The IPv6 row
 has one space there and ends with `seq=0, hop limit=64`. With identifier
 0xabcd and sequence bytes 12 35 in `tools/oracle/text_summary.py`,
 4.0.17 through 4.6.10 show 4661/13586 on IPv4 and 4661 on IPv6.
+
+On the same releases a reply has four spaces before `id=` for IPv4
+and one for IPv6. With a request checksum of 0x1234 and the addresses
+reversed, replies with 0x1a34 (IPv4) or 0x1134 (IPv6) append
+` (request in N)`. Two identical requests select the second frame.
+Repeating the reply gives no suffix. Neither does a pair with both
+checksums set to zero. See `echo_replies` in `tools/oracle/text_summary.py`.
 
 ## ARP text and tab summaries (#61)
 

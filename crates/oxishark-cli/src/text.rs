@@ -1,4 +1,4 @@
-//! Numeric text, PSML and tab-separated packet summaries for Ethernet UDP, ARP and echo requests.
+//! Numeric text, PSML and tab-separated packet summaries for Ethernet UDP, ARP and echo packets.
 use oxishark_core::{Fields, Frame};
 use std::io::Write as _;
 
@@ -38,16 +38,19 @@ fn echo(data: &[u8], v6: bool, limit: &str) -> Option<String> {
     };
     let id = u16::from_be_bytes([a, b]);
     let seq = u16::from_be_bytes([c, d]);
-    match (v6, kind) {
-        (false, 8) => Some(format!(
-            "Echo (ping) request  id=0x{id:04x}, seq={seq}/{}, ttl={limit}",
+    let action = match (v6, kind) {
+        (false, 8) | (true, 128) => "request",
+        (false, 0) | (true, 129) => "reply",
+        _ => return None,
+    };
+    Some(if v6 {
+        format!("Echo (ping) {action} id=0x{id:04x}, seq={seq}, hop limit={limit}")
+    } else {
+        format!(
+            "Echo (ping) {action:<7}  id=0x{id:04x}, seq={seq}/{}, ttl={limit}",
             seq.swap_bytes()
-        )),
-        (true, 128) => Some(format!(
-            "Echo (ping) request id=0x{id:04x}, seq={seq}, hop limit={limit}"
-        )),
-        _ => None,
-    }
+        )
+    })
 }
 
 fn summary<'a>(
@@ -63,7 +66,10 @@ fn summary<'a>(
                 arp(fields, frame.data)?,
             ));
         }
-        [8, 0] if frame.data.get(14) == Some(&0x45) && fields.get("icmp.type") == Some("8") => {
+        [8, 0]
+            if frame.data.get(14) == Some(&0x45)
+                && matches!(fields.get("icmp.type"), Some("8" | "0")) =>
+        {
             let len = fields.get("ip.len")?.parse::<u16>().ok()?;
             let packet = frame.data.get(14..)?.get(..usize::from(len))?;
             if !matches!(packet.get(6..8)?, [0 | 0x40, 0]) || fields.get("ip.proto") != Some("1") {
@@ -153,11 +159,16 @@ pub(crate) fn packet(
     time: &str,
     format: &str,
     conflict: Option<std::net::Ipv4Addr>,
+    request: Option<u64>,
 ) -> Option<()> {
     if frame.linktype != 1 || frame.data.len() != usize::try_from(frame.orig_len).ok()? {
         return None;
     }
     let (src, dst, protocol, mut info) = summary(frame, fields)?;
+    if let Some(number) = request {
+        use std::fmt::Write as _;
+        let _ = write!(info, " (request in {number})");
+    }
     if let Some(ip) = conflict {
         use std::fmt::Write as _;
         let _ = write!(info, " (duplicate use of {ip} detected!)");

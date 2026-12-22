@@ -15,7 +15,7 @@
 
 mod data;
 pub(crate) mod icmp;
-pub use icmp::IcmpSrt;
+pub use icmp::{EchoHistory, IcmpSrt};
 pub(crate) mod fragments;
 use crate::capture::Frame;
 use crate::dissect::{Compat, Fields, TapIp};
