@@ -23,6 +23,7 @@ use wasm_bindgen::prelude::wasm_bindgen;
 
 mod columns;
 mod legend;
+mod more_stats;
 mod packet;
 pub(crate) mod rules;
 mod stats_run;
