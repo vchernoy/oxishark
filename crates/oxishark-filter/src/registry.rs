@@ -963,6 +963,241 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("icmp.code"),
     },
     FieldDef {
+        name: "icmp.checksum",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.checksum"),
+    },
+    FieldDef {
+        name: "icmp.checksum.status",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.checksum.status"),
+    },
+    FieldDef {
+        name: "icmp.checksum_bad",
+        ty: FieldType::Bool,
+        source: Source::Present("icmp.checksum_bad"),
+    },
+    FieldDef {
+        name: "icmp.ident",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.ident"),
+    },
+    FieldDef {
+        name: "icmp.ident_le",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.ident_le"),
+    },
+    FieldDef {
+        name: "icmp.seq",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.seq"),
+    },
+    FieldDef {
+        name: "icmp.seq_le",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.seq_le"),
+    },
+    FieldDef {
+        name: "icmp.mtu",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.mtu"),
+    },
+    FieldDef {
+        name: "icmp.pointer",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmp.pointer"),
+    },
+    FieldDef {
+        name: "icmp.redir_gw",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("icmp.redir_gw"),
+    },
+    FieldDef {
+        name: "icmp.originate_timestamp",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmp.originate_timestamp"),
+    },
+    FieldDef {
+        name: "icmp.receive_timestamp",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmp.receive_timestamp"),
+    },
+    FieldDef {
+        name: "icmp.transmit_timestamp",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmp.transmit_timestamp"),
+    },
+    FieldDef {
+        name: "icmp.address_mask",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("icmp.address_mask"),
+    },
+    FieldDef {
+        name: "icmp.num_addrs",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.num_addrs"),
+    },
+    FieldDef {
+        name: "icmp.addr_entry_size",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.addr_entry_size"),
+    },
+    FieldDef {
+        name: "icmp.lifetime",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.lifetime"),
+    },
+    FieldDef {
+        name: "icmp.router_address",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("icmp.router_address"),
+    },
+    FieldDef {
+        name: "icmp.length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.length"),
+    },
+    FieldDef {
+        name: "icmp.length.original_datagram",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.length.original_datagram"),
+    },
+    FieldDef {
+        name: "icmp.ext",
+        ty: FieldType::Bool,
+        source: Source::Present("icmp.ext"),
+    },
+    FieldDef {
+        name: "icmp.ext.version",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.ext.version"),
+    },
+    FieldDef {
+        name: "icmp.ext.res",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.ext.res"),
+    },
+    FieldDef {
+        name: "icmp.ext.checksum",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.ext.checksum"),
+    },
+    FieldDef {
+        name: "icmp.ext.checksum.status",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.ext.checksum.status"),
+    },
+    FieldDef {
+        name: "icmp.ext.checksum_bad",
+        ty: FieldType::Bool,
+        source: Source::Present("icmp.ext.checksum_bad"),
+    },
+    FieldDef {
+        name: "icmp.ext.length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.ext.length"),
+    },
+    FieldDef {
+        name: "icmp.ext.class",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.ext.class"),
+    },
+    FieldDef {
+        name: "icmp.ext.ctype",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.ext.ctype"),
+    },
+    FieldDef {
+        name: "icmp.mpls.label",
+        ty: FieldType::Uint(24),
+        source: Source::Direct("icmp.mpls.label"),
+    },
+    FieldDef {
+        name: "icmp.mpls.exp",
+        ty: FieldType::Uint(24),
+        source: Source::Direct("icmp.mpls.exp"),
+    },
+    FieldDef {
+        name: "icmp.mpls.ttl",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.mpls.ttl"),
+    },
+    FieldDef {
+        name: "icmp.int_info.role",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.int_info.role"),
+    },
+    FieldDef {
+        name: "icmp.int_info.reserved",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.int_info.reserved"),
+    },
+    FieldDef {
+        name: "icmp.int_info.index",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmp.int_info.index"),
+    },
+    FieldDef {
+        name: "icmp.int_info.afi",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.int_info.afi"),
+    },
+    FieldDef {
+        name: "icmp.int_info.ipv4",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("icmp.int_info.ipv4"),
+    },
+    FieldDef {
+        name: "icmp.int_info.ipv6",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("icmp.int_info.ipv6"),
+    },
+    FieldDef {
+        name: "icmp.int_info.name_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.int_info.name_length"),
+    },
+    FieldDef {
+        name: "icmp.int_info.name",
+        ty: FieldType::Str,
+        source: Source::Direct("icmp.int_info.name"),
+    },
+    FieldDef {
+        name: "icmp.int_info.mtu",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmp.int_info.mtu"),
+    },
+    FieldDef {
+        name: "icmp.int_ident.name",
+        ty: FieldType::Str,
+        source: Source::Direct("icmp.int_ident.name"),
+    },
+    FieldDef {
+        name: "icmp.int_ident.index",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmp.int_ident.index"),
+    },
+    FieldDef {
+        name: "icmp.int_ident.afi",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.int_ident.afi"),
+    },
+    FieldDef {
+        name: "icmp.int_ident.addr_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.int_ident.addr_length"),
+    },
+    FieldDef {
+        name: "icmp.int_ident.ipv4",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("icmp.int_ident.ipv4"),
+    },
+    FieldDef {
+        name: "icmp.int_ident.ipv6",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("icmp.int_ident.ipv6"),
+    },
+    FieldDef {
         name: "icmpv6.type",
         ty: FieldType::Uint(8),
         source: Source::Direct("icmpv6.type"),
@@ -971,6 +1206,31 @@ static FIELDS: &[FieldDef] = &[
         name: "icmpv6.code",
         ty: FieldType::Uint(8),
         source: Source::Direct("icmpv6.code"),
+    },
+    FieldDef {
+        name: "icmpv6.checksum",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmpv6.checksum"),
+    },
+    FieldDef {
+        name: "icmpv6.checksum.status",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.checksum.status"),
+    },
+    FieldDef {
+        name: "icmpv6.checksum_bad.expert",
+        ty: FieldType::Bool,
+        source: Source::Present("icmpv6.checksum_bad.expert"),
+    },
+    FieldDef {
+        name: "icmpv6.echo.identifier",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmpv6.echo.identifier"),
+    },
+    FieldDef {
+        name: "icmpv6.echo.sequence_number",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmpv6.echo.sequence_number"),
     },
     FieldDef {
         name: "tcp.srcport",
