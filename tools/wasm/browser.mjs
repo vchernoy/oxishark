@@ -38,7 +38,7 @@ const cli = join(root, "target/release/oxishark");
 const ROW_H = 20; // web/app.js
 
 const cases = examples
-  ? ["small", "reassembly", "retransmission", "nxdomain", "arp", "icmp", "varied", "bad"].map((n) => ({ name: n, file: join(root, `web/examples/${n}.pcap`), button: `button[data-example="${n}.pcap"]`, shot: shotDir && join(shotDir, `${n}.png`) }))
+  ? ["small", "reassembly", "retransmission", "nxdomain", "arp", "icmp", "ndp", "dhcp", "fragments", "portscan", "teardown", "vlan", "varied", "bad"].map((n) => ({ name: n, file: join(root, `web/examples/${n}.pcap`), button: `button[data-example="${n}.pcap"]`, shot: shotDir && join(shotDir, `${n}.png`) }))
   : [{ name: "picked", file: resolve(process.argv[2] ?? join(root, "corpus/synthetic/tcp_http.pcap")), shot: process.argv[3] }];
 
 // Display filters compared with `oxishark -Y` on every case file (those the CLI rejects must be rejected by the page).
@@ -150,7 +150,14 @@ async function checkFrames(page, file, setFilter, total, expect) {
   for (const [filter, want] of Object.entries(expect)) {
     assert.deepEqual(cliMatches(file, filter).map(Number), want, `the CLI selects ${filter}`);
     await setFilter(page, filter, want.length, 30000, String(want[0]));
-    assert.deepEqual((await rendered(page)).map((r) => Number(r.cells[0])), want, `the page agrees for ${filter}`);
+    // the cells are drawn a frame after the rows appear: wait until they settle
+    let got = [];
+    for (let i = 0; i < 50; i++) {
+      got = (await rendered(page)).map((r) => Number(r.cells[0]));
+      if (JSON.stringify(got) === JSON.stringify(want)) break;
+      await page.waitForTimeout(100);
+    }
+    assert.deepEqual(got, want, `the page agrees for ${filter}`);
   }
   await setFilter(page, "", total);
 }
@@ -883,6 +890,55 @@ try {
         "icmp.type == 11": [7, 8, 9, 10, 11, 12, 13, 14, 15],
         "icmp.type == 3 && icmp.code == 3": [16, 17, 18],
         "icmp.type == 3 && icmp.code == 1": [19],
+      });
+    }
+    if (c.name === "ndp") {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "icmpv6.type == 133": [2],
+        "icmpv6.type == 134": [3, 12],
+        "icmpv6.type == 135": [1, 4, 5, 7, 9],
+        "icmpv6.type == 136": [6, 8, 10, 11],
+        "ipv6.src == ::": [1, 4],
+      });
+    }
+    if (c.name === "dhcp") {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "dhcp.type == 1": [1, 3, 5, 7, 9, 11],
+        "dhcp.type == 2": [2, 4, 6, 8, 10],
+        "dhcp.id == 0x3903f326": [1, 2, 3, 4],
+        "dhcp.ip.your != 0.0.0.0": [2, 4, 6, 10],
+      });
+    }
+    if (c.name === "fragments") {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "ip.flags.mf == 1": [1, 2, 4, 5, 8, 9, 10, 11, 13, 14, 16],
+        "ip.frag_offset > 0": [2, 3, 5, 6, 7, 9, 11, 12, 14, 15, 17],
+        "ip.frag_offset == 0 && ip.flags.mf == 1": [1, 4, 8, 10, 13, 16],
+      });
+    }
+    if (c.name === "portscan") {
+      // twelve ports: 3 open (SYN/ACK), 5 closed (RST/ACK), 3 filtered (the SYN is sent twice)
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "tcp.flags.syn == 1 && tcp.flags.ack == 1": [4, 11, 18],
+        "tcp.flags.reset == 1 && tcp.flags.ack == 1": [2, 7, 9, 14, 23],
+        "tcp.analysis.retransmission": [16, 21, 25],
+      });
+    }
+    if (c.name === "teardown") {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "tcp.flags.fin == 1": [7, 9, 15, 21, 42, 44],
+        "tcp.flags.reset == 1": [29, 31],
+        "tcp.analysis.zero_window": [38],
+        "tcp.analysis.window_update": [39],
+        "tcp.analysis.flags": [37, 38, 39],
+      });
+    }
+    if (c.name === "vlan") {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "eth.type == 0x8100": [1, 2, 3, 4, 5, 6, 11],
+        "eth.type == 0x88a8": [8, 9, 10],
+        "icmp.type == 8": [3, 7, 8, 10, 11],
+        "udp": [5, 6],
       });
     }
     await checkTable(page, c, tsv);
