@@ -26,6 +26,26 @@ const CASES: &[(&str, &str)] = &[
     ),
 ];
 
+const CASES: &[(&str, &str)] = &[
+    ("web_examples_varied.pcap", "web/examples/varied.pcap"),
+    (
+        "corpus_loopback_http_404.pcap",
+        "corpus/loopback/http_404.pcap",
+    ),
+    (
+        "corpus_loopback_dns_loopback.pcap",
+        "corpus/loopback/dns_loopback.pcap",
+    ),
+    (
+        "corpus_loopback_http_keepalive.pcap",
+        "corpus/loopback/http_keepalive.pcap",
+    ),
+    (
+        "corpus_synthetic_tcp_http.pcap",
+        "corpus/synthetic/tcp_http.pcap",
+    ),
+];
+
 #[test]
 fn conn_log_matches_zeek() {
     let key = [
