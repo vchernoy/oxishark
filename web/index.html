@@ -70,6 +70,14 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3"/></svg>
             <strong>Lost and resent</strong><span>Spot a lost segment, duplicate ACKs and two kinds of retransmission.</span>
           </button>
+          <button data-example="portscan.pcap">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4m3 0h11M17 8l4 4-4 4M12 4v3m0 10v3"/></svg>
+            <strong>Port scan</strong><span>Tell open, closed and filtered ports apart: SYN/ACK, RST and silence.</span>
+          </button>
+          <button data-example="teardown.pcap">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16M20 4v16M4 8h12l-3-3m3 3-3 3M20 16H8l3-3m-3 3 3 3"/></svg>
+            <strong>Closing a connection</strong><span>Compare a FIN close, a half-close, a reset and a zero window.</span>
+          </button>
         </div>
         <h4>DNS</h4>
         <div class="examples">
@@ -88,9 +96,25 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h4m4 0h4m4 0h2M5 6l3 3m11-3-3 3M5 18l3-3m11 3-3-3"/></svg>
             <strong>Ping and traceroute</strong><span>Read echo replies, TTL exceeded and unreachable errors that quote the probe.</span>
           </button>
+          <button data-example="ndp.pcap">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v4m0 10v4M3 12h4m10 0h4M7 7l2.5 2.5M14.5 14.5 17 17M17 7l-2.5 2.5M9.5 14.5 7 17"/></svg>
+            <strong>IPv6 neighbors</strong><span>Follow router and neighbor discovery and duplicate address detection.</span>
+          </button>
+          <button data-example="fragments.pcap">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6v4H3zM9 14h6v4H9zM15 6h6v4h-6zM9 8h6M12 10v4"/></svg>
+            <strong>Fragmented packets</strong><span>See a large datagram cut into IP fragments, one set out of order.</span>
+          </button>
+          <button data-example="vlan.pcap">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18M3 12h18M3 17h18M7 4v16"/></svg>
+            <strong>VLAN tags</strong><span>Read 802.1Q and double-tagged (QinQ) frames next to an untagged one.</span>
+          </button>
         </div>
         <h4>Applications and mixed</h4>
         <div class="examples">
+          <button data-example="dhcp.pcap">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v5H4zM4 14h16v5H4zM7.5 7.5h.1M7.5 16.5h.1M12 10v4"/></svg>
+            <strong>Getting an address</strong><span>Follow a DHCP lease, a renewal, a refusal and a release.</span>
+          </button>
           <button id="first-example" data-example="small.pcap">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17l-4-4m5 14H4l4 4"/></svg>
             <strong>HTTP exchange</strong><span>Follow a handshake and one HTTP request.</span>
@@ -98,6 +122,10 @@
           <button data-example="reassembly.pcap">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h5v4H3zM3 15h5v4H3zM16 10h5v4h-5zM8 7h4v10H8m4-5h4"/></svg>
             <strong>Split HTTP messages</strong><span>See requests and responses that arrive in several TCP segments.</span>
+          </button>
+          <button data-example="httppipe.pcap">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h12M3 18h18M18 9l3 3-3 3"/></svg>
+            <strong>Pipelining and chunks</strong><span>Read three requests in one segment and chunked bodies in both directions.</span>
           </button>
           <button data-example="varied.pcap">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>
