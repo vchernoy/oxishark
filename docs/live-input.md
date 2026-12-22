@@ -1,6 +1,6 @@
 # Live and never-ending input: design note
 
-Status: design (issues #315 and #316). Implemented so far: the flush policy (point 5 of the proposal: `-l`, `--flush-lines`, `--flush-interval`); the statistics snapshots (points 2 to 4) wait for the signal handling of #558.
+Status: design (issues #315 and #316). Implemented so far: the flush policy (point 5 of the proposal: `-l`, `--flush-lines`, `--flush-interval`); the statistics snapshots (points 2 to 4: SIGUSR1/SIGINFO, `--stats-interval`, `--stats-file`), in `oxishark-input` (`snapshot.rs`) on top of the signal handling of #558.
 
 ## Use cases
 
@@ -44,6 +44,7 @@ The common pattern: data on stdout, human or periodic status on stderr, an on-de
    | Statistics: final, on SIGUSR1/SIGINFO, periodic | a separate destination: `--stats-file PATH` (JSON lines, one object per snapshot); default stderr, like `dd` |
 
    With `--stats-file` a background run has no terminal dependency and a collector can tail the file; stdout stays a clean stream of frames. Open question: whether errors and statistics should also be separable from each other when both go to stderr (a human reading a terminal is fine; a log pipeline is not). Option: statistics always carry a fixed prefix on stderr and `--stats-file -` sends them to stdout as JSON lines; a `--messages-file` for errors could follow if someone needs it. Periodic outputs oxishark has today: none (everything is per frame or printed once at the end); the snapshots proposed here would be the first.
+   Implemented: the line is `oxishark: statistics: N frames read (B bytes), S shown, T s, R frames/s` (rate since the previous snapshot). Signals are received by a watcher thread (`signal-hook` iterator, no handler code of ours); with `--stats-file` snapshots and a final record go to the JSON file only (keys `time`, `reason`, `elapsed`, `frames_read`, `bytes_read`, `frames_shown`, `rate`), without it to stderr; the final record is written only when a file is set, so a plain run prints nothing extra, as tshark. Counters are atomics updated per frame, so a snapshot may be a frame apart between two counters. `--stats-file -` for stdout and a `--messages-file` remain open. Tests: `sigusr1_prints_a_snapshot_and_the_run_continues`, `stats_file_gets_a_final_json_line`, `stats_interval_writes_snapshots_while_the_input_stays_open`.
 5. Flush policy (owner's design). Flush when either N output lines are buffered or the oldest unflushed line is T old, whichever comes first.
    - Count printed lines, not input packets, so a selective filter does not flush empty buffers.
    - The time trigger must fire on its own, even if no more packets arrive (a timer thread, or a read with a timeout): two matching packets followed by 30 minutes of silence still appear after T.

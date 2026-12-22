@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Examples for the web page (web/examples/): small.pcap, varied.pcap, bad.pcap, reassembly.pcap.
+"""Examples for the web page (web/examples/): small.pcap, reassembly.pcap, retransmission.pcap,
+nxdomain.pcap, varied.pcap, bad.pcap.
 
 small.pcap  copy of corpus/synthetic/tcp_http.pcap (5 hand-built frames: handshake, GET, 200).
 varied.pcap real kernel traffic on the loopback interface of this machine (needs root,
@@ -14,7 +15,16 @@ reassembly.pcap
             split into several TCP segments, so the messages can only be read after reassembly.
             Also written to corpus/synthetic/http_reassembly.pcap for the tshark comparison.
 
-Usage: tools/corpus/gen_examples.py [out_dir] [small|varied|bad|reassembly ...]
+retransmission.pcap
+            built with scapy, deterministic: a download in which one segment is lost, the receiver
+            answers with duplicate ACKs, the sender retransmits it (fast retransmission) and later
+            retransmits a segment after a timeout. Also in corpus/synthetic.
+
+nxdomain.pcap
+            built with scapy, deterministic: DNS queries answered with NXDOMAIN, SERVFAIL, REFUSED
+            and "no data", between normal answers. Also in corpus/synthetic.
+
+Usage: tools/corpus/gen_examples.py [out_dir] [small|reassembly|retransmission|nxdomain|varied|bad]
 """
 
 import contextlib
@@ -32,16 +42,13 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from scapy.all import DNS, DNSQR, DNSRR, ICMP, IP, TCP, UDP, Ether, Raw, rdpcap
+from scapy.all import DNS, DNSQR, DNSRR, DNSRRSOA, ICMP, IP, TCP, UDP, Ether, Raw, rdpcap
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+NAMES = ("small", "reassembly", "retransmission", "nxdomain", "varied", "bad")
 args = sys.argv[1:]
-OUT = (
-    args[0]
-    if args and args[0] not in ("small", "varied", "bad", "reassembly")
-    else os.path.join(ROOT, "web", "examples")
-)
-ONLY = {a for a in args if a in ("small", "varied", "bad", "reassembly")}
+OUT = args[0] if args and args[0] not in NAMES else os.path.join(ROOT, "web", "examples")
+ONLY = {a for a in args if a in NAMES}
 os.makedirs(OUT, exist_ok=True)
 LO = "127.0.0.1"
 HTTP_PORT, TLS_PORT, DNS_PORT, UDP_PORT, CLOSED = 8080, 4433, 53, 9999, 9
@@ -485,19 +492,135 @@ def make_reassembly():
     send("c", flags="FA")
     send("s", flags="FA")
     send("c")
-    path = os.path.join(OUT, "reassembly.pcap")
-    with open(path, "wb") as f:  # classic pcap, Ethernet, 10 ms between frames
+    save("reassembly", "http_reassembly", frames)
+
+
+def save(name, corpus_name, frames, times=None):
+    """Writes a classic pcap (Ethernet); `times` are seconds per frame, default 10 ms apart."""
+    path = os.path.join(OUT, f"{name}.pcap")
+    with open(path, "wb") as f:
         f.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
         for i, frame in enumerate(frames):
             raw = bytes(frame)
+            t = round((times[i] if times else i * 0.01) * 1e6)
             f.write(
-                struct.pack("<IIII", 1700000000 + i // 100, (i % 100) * 10000, len(raw), len(raw))
-                + raw
+                struct.pack("<IIII", 1700000000 + t // 10**6, t % 10**6, len(raw), len(raw)) + raw
             )
-    corpus = os.path.join(ROOT, "corpus", "synthetic", "http_reassembly.pcap")
     if os.path.join(ROOT, "web", "examples") == OUT:
-        shutil.copy(path, corpus)
-    print(f"reassembly.pcap {os.path.getsize(path)} bytes, {len(frames)} frames")
+        shutil.copy(path, os.path.join(ROOT, "corpus", "synthetic", f"{corpus_name}.pcap"))
+    print(f"{name}.pcap {os.path.getsize(path)} bytes, {len(frames)} frames")
+
+
+# ---------------------------------------------------------------- retransmission
+def make_retransmission():
+    m1, m2 = "aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"
+    c, s = "10.0.0.5", "93.184.216.34"
+    sp, dp, mss, n = 41300, 80, 1000, 7
+    fwd, rev = Ether(src=m1, dst=m2) / IP(src=c, dst=s), Ether(src=m2, dst=m1) / IP(src=s, dst=c)
+    seq = {"c": 2000, "s": 9000}
+    frames, times = [], []
+    clock = [0.0]
+
+    def send(who, payload=b"", flags="A", dt=0.001, ack=None, seqno=None):
+        """One frame after `dt` s; `seqno` resends old data, `ack` overrides the ACK number."""
+        mine, other = ("c", "s") if who == "c" else ("s", "c")
+        base, ports = (fwd, (sp, dp)) if who == "c" else (rev, (dp, sp))
+        tcp = TCP(
+            sport=ports[0],
+            dport=ports[1],
+            flags=flags,
+            seq=seq[mine] if seqno is None else seqno,
+            ack=seq[other] if ack is None else ack,
+        )
+        frames.append(base / tcp / Raw(payload) if payload else base / tcp)
+        clock[0] += dt
+        times.append(clock[0])
+        if seqno is None:
+            seq[mine] += len(payload) + ("S" in flags or "F" in flags)
+
+    send("c", flags="S", dt=0)
+    send("s", flags="SA", dt=0.020)
+    send("c", dt=0.020)
+    send("c", b"GET /files/archive.bin HTTP/1.1\r\nHost: example.com\r\n\r\n", "PA", dt=0.001)
+    template = (
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %d\r\n\r\n"
+    )
+    size = next(k for k in range(n * mss) if len(template % k) + k == n * mss)
+    head = template % size
+    data = head + bytes(i % 251 for i in range(n * mss - len(head)))
+    chunks = [data[i : i + mss] for i in range(0, n * mss, mss)]
+    first = seq["s"]
+    # seven segments go out back to back; the capture is near the server, so all of them show
+    # up, but the second one is lost on the way to the client
+    for i, chunk in enumerate(chunks[:5]):
+        send("s", chunk, "A", dt=0.015 if i == 0 else 0.0005)
+    send("c", ack=first + mss, dt=0.020)  # the client has segment 1 only
+    for _ in range(3):  # segments 3, 4 and 5 arrive: the same ACK again (duplicate ACKs)
+        send("c", ack=first + mss, dt=0.0006)
+    send("s", chunks[1], "A", dt=0.001, seqno=first + mss)  # fast retransmission
+    send("c", ack=first + 5 * mss, dt=0.020)
+    # segments 6 and 7: the sixth is lost and nothing follows it, so the timer has to fire
+    send("s", chunks[5], "A", dt=0.002)
+    send("s", chunks[6], "PA", dt=0.0005)
+    send("c", ack=first + 5 * mss, dt=0.020)  # the client still waits for segment 6
+    send("s", chunks[5], "A", dt=0.250, seqno=first + 5 * mss)  # retransmission after a timeout
+    send("c", ack=first + n * mss, dt=0.020)
+    send("c", flags="FA", dt=0.100)
+    send("s", flags="FA", dt=0.020)
+    send("c", dt=0.020)
+    save("retransmission", "tcp_retransmission", frames, times)
+
+
+# ---------------------------------------------------------------- nxdomain
+def make_nxdomain():
+    m1, m2 = "aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"
+    c, r = "10.0.0.5", "10.0.0.1"
+    soa = DNSRRSOA(
+        rrname="example.com",
+        ttl=900,
+        mname="ns1.example.com",
+        rname="hostmaster.example.com",
+        serial=2026122201,
+        refresh=7200,
+        retry=900,
+        expire=1209600,
+        minimum=300,
+    )
+    answer = {"A": "93.184.216.34", "TXT": "v=spf1 -all"}
+    # (name, type, outcome): "ok" is a normal answer, "nodata" a successful answer without records
+    queries = [
+        ("www.example.com", "A", "ok"),
+        ("wwww.example.com", "A", "nxdomain"),
+        ("www.example.com", "AAAA", "nodata"),
+        ("nosuchhost.example.org", "A", "nxdomain"),
+        ("lame.broken-zone.example", "A", "servfail"),
+        ("intranet.corp.example", "A", "refused"),
+        ("example.com", "TXT", "ok"),
+        ("_ldap._tcp.example.invalid", "SRV", "nxdomain"),
+    ]
+    frames, times, clock = [], [], 0.0
+    for i, (name, kind, outcome) in enumerate(queries):
+        sport, ident = 50000 + i * 7, 0x1A00 + i * 0x11
+        qd = DNSQR(qname=name, qtype=kind)
+        up = Ether(src=m1, dst=m2) / IP(src=c, dst=r) / UDP(sport=sport, dport=53)
+        down = Ether(src=m2, dst=m1) / IP(src=r, dst=c) / UDP(sport=53, dport=sport)
+        frames.append(up / DNS(id=ident, rd=1, qd=qd))
+        clock += 1.0 if i else 0.0
+        times.append(clock)
+        common = {"id": ident, "qr": 1, "rd": 1, "ra": 1, "qd": qd}
+        if outcome == "ok":
+            records = DNSRR(rrname=name, type=kind, ttl=300, rdata=answer[kind])
+            reply = DNS(an=records, **common)
+        elif outcome == "nodata":
+            reply = DNS(ns=soa, **common)
+        elif outcome == "nxdomain":
+            reply = DNS(rcode=3, ns=soa, **common)
+        else:
+            reply = DNS(rcode={"servfail": 2, "refused": 5}[outcome], **common)
+        frames.append(down / reply)
+        clock += 0.012 + 0.003 * (i % 3)
+        times.append(clock)
+    save("nxdomain", "dns_nxdomain", frames, times)
 
 
 if want("small"):
@@ -508,3 +631,7 @@ if want("varied"):
     make_varied()
 if want("reassembly"):
     make_reassembly()
+if want("retransmission"):
+    make_retransmission()
+if want("nxdomain"):
+    make_nxdomain()

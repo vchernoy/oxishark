@@ -181,6 +181,7 @@ dependencies = [
 name = "oxishark-logs"
 version = "0.0.1"
 dependencies = [
+ "flate2",
  "oxishark-core",
  "oxishark-input",
 ]

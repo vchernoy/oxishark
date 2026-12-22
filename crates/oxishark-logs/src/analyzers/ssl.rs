@@ -1,0 +1,878 @@
+//! `ssl.log`: the TLS handshake of each connection, read without decryption.
+//!
+//! Columns and `ssl_history` letters follow Zeek's `ssl.log` documentation; where it is silent the
+//! behaviour was matched against Zeek 9.0.2's output (see `docs/oxilog.md`, section `ssl.log`).
+//! Each direction of a TCP connection is put back in sequence order, cut into TLS records, and the
+//! handshake messages are read until both sides encrypt: then the session counts as established
+//! and, like Zeek, nothing later is looked at.
+mod names;
+mod sha256;
+mod x509;
+
+use crate::analyzer::{Analyzer, Ctx};
+use crate::conn::Proto;
+use crate::log::seconds;
+use crate::packet::{TCP_ACK, TCP_SYN};
+use crate::writer::{EMPTY, LogSpec, UNSET, escape};
+use std::collections::{BTreeMap, HashMap};
+use std::net::IpAddr;
+
+/// The columns of Zeek 9's default `ssl.log`.
+pub(crate) static SPEC: LogSpec = LogSpec {
+    path: "ssl",
+    fields: &[
+        ("ts", "time"),
+        ("uid", "string"),
+        ("id.orig_h", "addr"),
+        ("id.orig_p", "port"),
+        ("id.resp_h", "addr"),
+        ("id.resp_p", "port"),
+        ("version", "string"),
+        ("cipher", "string"),
+        ("curve", "string"),
+        ("server_name", "string"),
+        ("resumed", "bool"),
+        ("last_alert", "string"),
+        ("next_protocol", "string"),
+        ("established", "bool"),
+        ("ssl_history", "string"),
+        ("cert_chain_fps", "vector[string]"),
+        ("client_cert_chain_fps", "vector[string]"),
+        ("sni_matches_cert", "bool"),
+    ],
+};
+
+/// Zeek's default `SSL::ssl_ports`: TLS is looked for on these even without a recognised hello.
+const SSL_PORTS: [u16; 12] = [443, 465, 563, 585, 614, 636, 989, 990, 992, 993, 995, 5223];
+/// Zeek's default `SSL::max_ssl_history_length`.
+const MAX_HISTORY: usize = 100;
+/// Bytes kept per direction while waiting for missing segments or a complete record.
+const MAX_BUFFER: usize = 1 << 20;
+/// Bytes of a direction looked at for a hello before giving up on the connection.
+const PROBE_BYTES: usize = 4096;
+/// The `random` of a `ServerHello` that is a `HelloRetryRequest` (RFC 8446, section 4.1.3).
+const HRR_RANDOM: [u8; 32] = [
+    0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91,
+    0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
+];
+
+fn lookup(table: &[(u16, &str)], value: u16) -> String {
+    table
+        .binary_search_by_key(&value, |(v, _)| *v)
+        .ok()
+        .and_then(|i| table.get(i))
+        .map_or_else(|| format!("unknown-{value}"), |(_, n)| (*n).to_string())
+}
+
+fn version_name(v: u16) -> String {
+    if v / 255 == 127 {
+        format!("TLSv13-draft{}", v % 127)
+    } else {
+        lookup(names::VERSIONS, v)
+    }
+}
+
+/// TLS 1.3 or one of its drafts: `change_cipher_spec` no longer starts encryption.
+fn is_tls13(v: u16) -> bool {
+    v == 0x0304 || v / 255 == 127
+}
+
+/// A bounds-checked reader of TLS's length-prefixed structures.
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn bytes(&mut self, n: usize) -> Option<&'a [u8]> {
+        let out = self.0.get(..n)?;
+        self.0 = self.0.get(n..)?;
+        Some(out)
+    }
+    fn u8(&mut self) -> Option<u8> {
+        self.bytes(1)?.first().copied()
+    }
+    fn u16(&mut self) -> Option<u16> {
+        let b = self.bytes(2)?;
+        Some(u16::from_be_bytes([*b.first()?, *b.get(1)?]))
+    }
+    fn u24(&mut self) -> Option<usize> {
+        let b = self.bytes(3)?;
+        Some(
+            usize::from(*b.first()?) << 16 | usize::from(*b.get(1)?) << 8 | usize::from(*b.get(2)?),
+        )
+    }
+    /// A vector with a length prefix of `width` bytes.
+    fn vec(&mut self, width: usize) -> Option<&'a [u8]> {
+        let n = match width {
+            1 => usize::from(self.u8()?),
+            2 => usize::from(self.u16()?),
+            _ => self.u24()?,
+        };
+        self.bytes(n)
+    }
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// The extensions of a hello as (type, body); `None` when their lengths do not add up.
+fn extensions(r: &mut Reader<'_>) -> Option<Vec<(u16, Vec<u8>)>> {
+    let mut out = Vec::new();
+    if r.is_empty() {
+        return Some(out);
+    }
+    let mut list = Reader(r.vec(2)?);
+    while !list.is_empty() {
+        let code = list.u16()?;
+        out.push((code, list.vec(2)?.to_vec()));
+    }
+    Some(out)
+}
+
+/// One direction of a TCP connection put back in sequence order.
+#[derive(Debug, Default)]
+struct Stream {
+    /// Sequence number of the first data byte.
+    base: Option<u32>,
+    /// Offset of the next byte expected, from `base`.
+    next: i64,
+    /// Segments that arrived ahead of `next`, by offset.
+    ahead: BTreeMap<i64, Vec<u8>>,
+    ahead_bytes: usize,
+    /// Bytes delivered in order and not yet consumed.
+    data: Vec<u8>,
+    /// A hole that will not be filled (data cut by the snap length, too much out of order).
+    broken: bool,
+}
+
+impl Stream {
+    fn segment(&mut self, seq: u32, syn: bool, payload: &[u8], announced: usize) {
+        let data_seq = if syn { seq.wrapping_add(1) } else { seq };
+        let base = *self.base.get_or_insert(data_seq);
+        if self.broken || payload.is_empty() {
+            return;
+        }
+        // Offsets are signed: a segment from before the first one seen lies behind the base.
+        let start = i64::from(i32::from_ne_bytes(
+            data_seq.wrapping_sub(base).to_ne_bytes(),
+        ));
+        let end = start + i64::try_from(payload.len()).unwrap_or(i64::MAX);
+        if end <= self.next {
+            return;
+        }
+        if start > self.next {
+            if self.ahead_bytes + payload.len() > MAX_BUFFER {
+                self.broken = true;
+            } else {
+                self.ahead_bytes += payload.len();
+                self.ahead.insert(start, payload.to_vec());
+            }
+            return;
+        }
+        self.append(start, payload);
+        if announced > payload.len() {
+            // The rest of the segment was not captured.
+            self.broken = true;
+            return;
+        }
+        while let Some(entry) = self.ahead.first_entry() {
+            if *entry.key() > self.next {
+                break;
+            }
+            let (at, bytes) = entry.remove_entry();
+            self.ahead_bytes -= bytes.len();
+            self.append(at, &bytes);
+        }
+    }
+
+    fn append(&mut self, start: i64, payload: &[u8]) {
+        let skip = usize::try_from(self.next - start).unwrap_or(0);
+        if let Some(fresh) = payload.get(skip..) {
+            self.data.extend_from_slice(fresh);
+            self.next = start + i64::try_from(payload.len()).unwrap_or(0);
+        }
+        if self.data.len() > MAX_BUFFER {
+            self.broken = true;
+        }
+    }
+
+    fn release(&mut self) {
+        self.data = Vec::new();
+        self.ahead = BTreeMap::new();
+        self.ahead_bytes = 0;
+    }
+}
+
+/// Whether the start of a direction looks like a TLS hello (Zeek's `dpd_tls_client` and
+/// `dpd_tls_server` signatures); `None` while too few bytes have arrived to tell.
+fn hello_signature(data: &[u8]) -> Option<bool> {
+    let tls_record = |d: &[u8]| -> Option<bool> {
+        Some(*d.first()? == 0x16 && *d.get(1)? == 3 && *d.get(2)? <= 3)
+    };
+    let client = (|| -> Option<bool> {
+        Some(tls_record(data)? && *data.get(5)? == 1 && *data.get(9)? == 3 && *data.get(10)? <= 3)
+    })();
+    if client == Some(true) {
+        return Some(true);
+    }
+    // A server hello, possibly after one alert record.
+    let server_at = |d: &[u8]| -> Option<bool> {
+        let hello = tls_record(d)? && *d.get(5)? == 2;
+        let (major, minor) = (*d.get(9)?, *d.get(10)?);
+        Some(hello && ((major == 3 && minor <= 4) || (major == 0x7f && minor <= 0x50)))
+    };
+    let server = match (data.first(), data.get(1), data.get(2)) {
+        (Some(0x15), Some(3), Some(m)) if *m <= 3 => data.get(7..).and_then(server_at),
+        (Some(0x15), Some(3) | None, None) => None,
+        _ => server_at(data),
+    };
+    match (client, server) {
+        (_, Some(true)) => Some(true),
+        (Some(false), Some(false)) => Some(false),
+        _ if data.len() >= 16 => Some(false),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Waiting for a hello at the start of either direction.
+    Probe,
+    /// Reading records.
+    Active,
+    /// Done: established, not TLS, or a parse error.
+    Stopped,
+}
+
+/// A certificate seen in a `Certificate` message.
+#[derive(Debug)]
+struct Cert {
+    fingerprint: String,
+    names: x509::Names,
+}
+
+/// What `ssl.log` reports for a connection (Zeek's `SSL::Info`).
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Default)]
+struct Session {
+    ts: u64,
+    version: Option<u16>,
+    cipher: Option<u16>,
+    curve: Option<u16>,
+    server_name: Option<String>,
+    /// The session id the client offered (Zeek's `session_id`).
+    offered_id: Option<Vec<u8>>,
+    resumed: bool,
+    client_ticket_empty_session_seen: bool,
+    client_key_exchange_seen: bool,
+    client_psk_seen: bool,
+    last_alert: Option<u8>,
+    next_protocol: Option<String>,
+    established: bool,
+    hrr_seen: bool,
+    history: String,
+    /// Certificates of the server and of the client, once any certificate was seen.
+    chains: Option<[Vec<Cert>; 2]>,
+    /// A `ClientHello` or `ServerHello` was read (Zeek confirms the protocol).
+    confirmed: bool,
+}
+
+impl Session {
+    fn add(&mut self, is_client: bool, letter: char) {
+        if self.history.len() >= MAX_HISTORY {
+            return;
+        }
+        self.history.push(if is_client {
+            letter.to_ascii_uppercase()
+        } else {
+            letter
+        });
+    }
+}
+
+#[derive(Debug)]
+struct Conn {
+    index: u64,
+    uid: String,
+    /// The originator and responder as the connection table names them now (it may swap them
+    /// after the first packets).
+    orig: (IpAddr, u16),
+    resp: (IpAddr, u16),
+    /// The two endpoints; the arrays below are indexed by sender: 0 for the sender of the
+    /// connection's first packet, 1 for the other.
+    ends: [(IpAddr, u16); 2],
+    /// A SYN without ACK, and a SYN-ACK, sent by each endpoint.
+    syn: [bool; 2],
+    synack: [bool; 2],
+    streams: [Stream; 2],
+    /// Handshake bytes of each direction not yet forming a whole message.
+    pending: [Vec<u8>; 2],
+    /// Each direction has started encrypting.
+    encrypted: [bool; 2],
+    mode: Mode,
+    session: Option<Session>,
+}
+
+impl Conn {
+    fn session(&mut self, ts: u64) -> &mut Session {
+        self.session.get_or_insert_with(|| Session {
+            ts,
+            ..Session::default()
+        })
+    }
+
+    fn tls13(&self) -> bool {
+        self.session
+            .as_ref()
+            .and_then(|s| s.version)
+            .is_some_and(is_tls13)
+    }
+
+    fn saw_syn(&mut self, side: usize, ack: bool) {
+        let flag = if ack {
+            self.synack.get_mut(side)
+        } else {
+            self.syn.get_mut(side)
+        };
+        if let Some(f) = flag {
+            *f = true;
+        }
+    }
+
+    /// Starts reading records when either direction begins with a hello, or gives up.
+    fn probe(&mut self, ts: u64) {
+        let looks: Vec<Option<bool>> = self
+            .streams
+            .iter()
+            .map(|s| {
+                if s.data.is_empty() {
+                    None
+                } else {
+                    hello_signature(&s.data)
+                }
+            })
+            .collect();
+        if looks.contains(&Some(true)) {
+            self.mode = Mode::Active;
+            self.records(0, ts);
+            self.records(1, ts);
+            return;
+        }
+        let given_up = |i: usize| {
+            looks.get(i) == Some(&Some(false))
+                || self
+                    .streams
+                    .get(i)
+                    .is_some_and(|s| s.data.len() > PROBE_BYTES)
+        };
+        if given_up(0) && given_up(1) {
+            self.stop();
+        }
+    }
+
+    /// The index of the originator's endpoint.
+    fn orig_index(&self) -> usize {
+        usize::from(self.ends[0] != self.orig)
+    }
+
+    /// Whether the responder's SYN-ACK was seen.
+    fn saw_synack(&self) -> bool {
+        self.synack
+            .get(1 - self.orig_index())
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Observed with Zeek 9.0.2: when the responder's SYN-ACK was not seen, the originator's
+    /// data is analyzed only up to its `ClientHello` (and the responder's not at all).
+    fn hello_only(&self) -> bool {
+        !self.saw_synack() && self.session.as_ref().is_some_and(|s| s.confirmed)
+    }
+
+    fn stop(&mut self) {
+        self.mode = Mode::Stopped;
+        for s in &mut self.streams {
+            s.release();
+        }
+        self.pending = [Vec::new(), Vec::new()];
+    }
+
+    /// Reads every whole record of direction `side`.
+    fn records(&mut self, side: usize, ts: u64) {
+        loop {
+            if self.mode != Mode::Active || self.hello_only() {
+                return;
+            }
+            let Some(stream) = self.streams.get_mut(side) else {
+                return;
+            };
+            let data = &stream.data;
+            let (Some(&ctype), Some(&major), Some(len)) = (
+                data.first(),
+                data.get(1),
+                Reader(data.get(3..5).unwrap_or_default()).u16(),
+            ) else {
+                return;
+            };
+            let total = 5 + usize::from(len);
+            if data.len() < total {
+                return;
+            }
+            let body = data.get(5..total).unwrap_or_default().to_vec();
+            stream.data.drain(..total);
+            if !(20..=24).contains(&ctype) || major != 3 {
+                // Not a TLS record: Zeek reports a protocol violation and stops.
+                self.stop();
+                return;
+            }
+            self.record(side, ctype, &body, ts);
+        }
+    }
+
+    fn record(&mut self, side: usize, ctype: u8, body: &[u8], ts: u64) {
+        let is_client = side == self.orig_index();
+        let encrypted = self.encrypted.get(side).copied().unwrap_or(false);
+        let tls13 = self.tls13();
+        if encrypted || (tls13 && ctype == 23) {
+            // Ciphertext. TLS 1.3 encrypts everything after the ServerHello as application data.
+            if let Some(e) = self.encrypted.get_mut(side) {
+                *e = true;
+            }
+            if self.encrypted == [true, true] {
+                if let Some(s) = self.session.as_mut() {
+                    s.established = true;
+                }
+                // Zeek logs the session now and detaches its analyzer.
+                self.stop();
+            }
+            return;
+        }
+        match ctype {
+            20 => {
+                let s = self.session(ts);
+                s.add(is_client, 'i');
+                if is_client && s.client_ticket_empty_session_seen && !s.client_key_exchange_seen {
+                    s.resumed = true;
+                }
+                if !tls13 {
+                    if let Some(e) = self.encrypted.get_mut(side) {
+                        *e = true;
+                    }
+                }
+            }
+            21 => {
+                let s = self.session(ts);
+                for alert in body.chunks_exact(2) {
+                    s.add(is_client, 'l');
+                    s.last_alert = alert.get(1).copied();
+                }
+            }
+            22 => {
+                self.session(ts);
+                let Some(pending) = self.pending.get_mut(side) else {
+                    return;
+                };
+                pending.extend_from_slice(body);
+                loop {
+                    let Some(pending) = self.pending.get_mut(side) else {
+                        return;
+                    };
+                    let mut r = Reader(pending);
+                    let (Some(kind), Some(len)) = (r.u8(), r.u24()) else {
+                        return;
+                    };
+                    let Some(msg) = r.bytes(len).map(<[u8]>::to_vec) else {
+                        return;
+                    };
+                    pending.drain(..4 + len);
+                    if self.handshake_message(is_client, kind, &msg).is_none() {
+                        self.stop();
+                        return;
+                    }
+                    if self.mode != Mode::Active {
+                        return;
+                    }
+                }
+            }
+            24 => self.session(ts).add(is_client, 'b'),
+            // Application data before encryption: Zeek only notes a weird.
+            _ => {
+                self.session(ts);
+            }
+        }
+    }
+
+    /// One handshake message; `None` when it does not decode.
+    fn handshake_message(&mut self, is_client: bool, kind: u8, msg: &[u8]) -> Option<()> {
+        let tls13 = self.tls13();
+        let s = self.session.as_mut()?;
+        let letter = match kind {
+            0 => 'h',
+            1 => {
+                client_hello(s, msg)?;
+                'c'
+            }
+            2 => {
+                server_hello(s, msg)?;
+                if std::mem::take(&mut s.hrr_seen) {
+                    'j'
+                } else {
+                    's'
+                }
+            }
+            3 => 'v',
+            4 => 't',
+            5 => 'e',
+            6 => 'j',
+            8 => 'o',
+            11 => {
+                certificates(s, is_client, tls13, msg);
+                'x'
+            }
+            12 => {
+                server_key_exchange(s, msg);
+                'k'
+            }
+            13 => 'r',
+            14 => 'n',
+            15 => 'y',
+            16 => {
+                if is_client {
+                    s.client_key_exchange_seen = true;
+                }
+                'g'
+            }
+            20 => 'f',
+            21 => 'w',
+            22 => 'u',
+            23 => 'a',
+            24 => 'p',
+            254 => 'm',
+            _ => 'z',
+        };
+        s.add(is_client, letter);
+        Some(())
+    }
+}
+
+fn client_hello(s: &mut Session, msg: &[u8]) -> Option<()> {
+    let mut r = Reader(msg);
+    let _version = r.u16()?;
+    r.bytes(32)?;
+    let session_id = r.vec(1)?;
+    r.vec(2)?;
+    r.vec(1)?;
+    let exts = extensions(&mut r)?;
+    // Extensions are handled before the hello itself, as Zeek raises their events first.
+    for (code, body) in &exts {
+        match code {
+            0 => {
+                let mut list = Reader(body);
+                let mut names = Reader(list.vec(2).unwrap_or_default());
+                while let (Some(kind), Some(name)) = (names.u8(), names.vec(2)) {
+                    if kind == 0 {
+                        s.server_name = Some(String::from_utf8_lossy(name).into_owned());
+                        break;
+                    }
+                }
+            }
+            35 if !body.is_empty() => s.client_ticket_empty_session_seen = true,
+            41 => s.client_psk_seen = true,
+            _ => {}
+        }
+    }
+    if !session_id.is_empty() && session_id != [0u8; 32] {
+        s.offered_id = Some(session_id.to_vec());
+        s.client_ticket_empty_session_seen = false;
+    }
+    s.confirmed = true;
+    Some(())
+}
+
+fn server_hello(s: &mut Session, msg: &[u8]) -> Option<()> {
+    let mut r = Reader(msg);
+    let legacy = r.u16()?;
+    let random = r.bytes(32)?;
+    let session_id = r.vec(1)?;
+    let cipher = r.u16()?;
+    r.u8()?;
+    let exts = extensions(&mut r)?;
+    for (code, body) in &exts {
+        let mut b = Reader(body);
+        match code {
+            16 => {
+                let mut list = Reader(b.vec(2).unwrap_or_default());
+                if let Some(first) = list.vec(1) {
+                    s.next_protocol = Some(String::from_utf8_lossy(first).into_owned());
+                }
+            }
+            41 if s.client_psk_seen => s.resumed = true,
+            43 => {
+                if let (Some(v), true) = (b.u16(), body.len() == 2) {
+                    s.version = Some(v);
+                }
+            }
+            51 => {
+                if let Some(group) = b.u16() {
+                    s.curve = Some(group);
+                }
+            }
+            _ => {}
+        }
+    }
+    let version = *s.version.get_or_insert(legacy);
+    s.cipher = Some(cipher);
+    if random == HRR_RANDOM {
+        s.hrr_seen = true;
+    }
+    if s.offered_id.as_deref() == Some(session_id) && version / 255 != 127 && version != 0x0304 {
+        s.resumed = true;
+    }
+    s.confirmed = true;
+    Some(())
+}
+
+fn certificates(s: &mut Session, is_client: bool, tls13: bool, msg: &[u8]) {
+    let mut r = Reader(msg);
+    if tls13 && r.vec(1).is_none() {
+        return;
+    }
+    let mut list = Reader(r.vec(3).unwrap_or_default());
+    let mut certs = Vec::new();
+    while let Some(der) = list.vec(3) {
+        if tls13 && list.vec(2).is_none() {
+            break;
+        }
+        certs.push(der);
+    }
+    if certs.is_empty() {
+        return;
+    }
+    let chains = s.chains.get_or_insert_with(|| [Vec::new(), Vec::new()]);
+    let Some(chain) = chains.get_mut(usize::from(is_client)) else {
+        return;
+    };
+    for der in certs {
+        if let Some(names) = x509::names(der) {
+            chain.push(Cert {
+                fingerprint: sha256::hex(der),
+                names,
+            });
+        }
+    }
+}
+
+fn server_key_exchange(s: &mut Session, msg: &[u8]) {
+    let ecdh = s
+        .cipher
+        .map(|c| lookup(names::CIPHERS, c))
+        .is_some_and(|n| n.contains("_ECDHE_") || n.contains("_ECDH_anon_"));
+    let mut r = Reader(msg);
+    if ecdh && r.u8() == Some(3) {
+        if let Some(curve) = r.u16() {
+            s.curve = Some(curve);
+        }
+    }
+}
+
+/// The `ssl.log` analyzer.
+#[derive(Debug, Default)]
+pub(crate) struct Ssl {
+    conns: HashMap<String, Conn>,
+    created: u64,
+}
+
+impl Analyzer for Ssl {
+    fn spec(&self) -> &'static LogSpec {
+        &SPEC
+    }
+
+    fn packet(&mut self, ctx: &Ctx<'_>) {
+        if ctx.conn.proto != Proto::Tcp {
+            return;
+        }
+        let Some((flags, seq)) = ctx.tcp() else {
+            return;
+        };
+        let created = &mut self.created;
+        let conn = self.conns.entry(ctx.conn.uid.clone()).or_insert_with(|| {
+            *created += 1;
+            let ssl_port = SSL_PORTS.contains(&ctx.conn.resp.1);
+            let (sender, receiver) = if ctx.conn.from_orig {
+                (ctx.conn.orig, ctx.conn.resp)
+            } else {
+                (ctx.conn.resp, ctx.conn.orig)
+            };
+            Conn {
+                index: *created,
+                uid: ctx.conn.uid.clone(),
+                orig: ctx.conn.orig,
+                resp: ctx.conn.resp,
+                ends: [sender, receiver],
+                syn: [false; 2],
+                synack: [false; 2],
+                streams: [Stream::default(), Stream::default()],
+                pending: [Vec::new(), Vec::new()],
+                encrypted: [false; 2],
+                mode: if ssl_port { Mode::Active } else { Mode::Probe },
+                session: None,
+            }
+        });
+        conn.orig = ctx.conn.orig;
+        conn.resp = ctx.conn.resp;
+        let sender = if ctx.conn.from_orig {
+            ctx.conn.orig
+        } else {
+            ctx.conn.resp
+        };
+        let side = usize::from(sender != conn.ends[0]);
+        let syn = flags & TCP_SYN != 0;
+        if syn {
+            conn.saw_syn(side, flags & TCP_ACK != 0);
+        }
+        // Observed with Zeek 9.0.2: without the responder's SYN-ACK its data is not analyzed,
+        // and without any handshake packet nothing is (see also `hello_only`).
+        let from_orig = side == conn.orig_index();
+        let saw_syn = conn.syn.get(conn.orig_index()).copied().unwrap_or(false);
+        if conn.mode == Mode::Stopped
+            || !(conn.saw_synack() || (from_orig && saw_syn))
+            || conn.hello_only()
+        {
+            return;
+        }
+        let payload = ctx.payload();
+        let announced = ctx
+            .field("tcp.len")
+            .and_then(|l| l.parse::<usize>().ok())
+            .unwrap_or(payload.len());
+        let Some(stream) = conn.streams.get_mut(side) else {
+            return;
+        };
+        stream.segment(seq, syn, payload, announced);
+        if conn.mode == Mode::Probe {
+            conn.probe(ctx.ts());
+            return;
+        }
+        conn.records(side, ctx.ts());
+        if let Some(stream) = conn.streams.get_mut(side) {
+            if stream.broken {
+                stream.release();
+            }
+        }
+    }
+
+    fn finish(&mut self) -> Vec<Vec<String>> {
+        let mut list: Vec<&Conn> = self
+            .conns
+            .values()
+            .filter(|c| c.session.is_some())
+            .collect();
+        list.sort_by_key(|c| (c.session.as_ref().map_or(0, |s| s.ts), c.index));
+        list.into_iter()
+            .filter_map(|c| Some(row(c, c.session.as_ref()?)))
+            .collect()
+    }
+
+    fn service(&self, uid: &str) -> Option<&'static str> {
+        let c = self.conns.get(uid)?;
+        c.session.as_ref()?.confirmed.then_some("ssl")
+    }
+}
+
+fn opt(value: Option<String>) -> String {
+    value.map_or_else(|| UNSET.to_string(), |v| escape(&v))
+}
+
+fn flag(b: bool) -> String {
+    (if b { "T" } else { "F" }).to_string()
+}
+
+fn row(c: &Conn, s: &Session) -> Vec<String> {
+    let chain = |i: usize| -> String {
+        match &s.chains {
+            None => UNSET.to_string(),
+            Some(chains) => {
+                let fps: Vec<&str> = chains
+                    .get(i)
+                    .map(|v| v.iter().map(|c| c.fingerprint.as_str()).collect())
+                    .unwrap_or_default();
+                if fps.is_empty() {
+                    EMPTY.to_string()
+                } else {
+                    fps.join(",")
+                }
+            }
+        }
+    };
+    let sni_matches = s
+        .chains
+        .as_ref()
+        .and_then(|chains| chains.first()?.first())
+        .and_then(|cert| Some(x509::matches(&cert.names, s.server_name.as_deref()?)));
+    vec![
+        seconds(s.ts),
+        c.uid.clone(),
+        c.orig.0.to_string(),
+        c.orig.1.to_string(),
+        c.resp.0.to_string(),
+        c.resp.1.to_string(),
+        opt(s.version.map(version_name)),
+        opt(s.cipher.map(|v| lookup(names::CIPHERS, v))),
+        opt(s.curve.map(|v| lookup(names::CURVES, v))),
+        opt(s.server_name.clone()),
+        flag(s.resumed),
+        opt(s.last_alert.map(|v| lookup(names::ALERTS, u16::from(v)))),
+        opt(s.next_protocol.clone()),
+        flag(s.established),
+        if s.history.is_empty() {
+            EMPTY.to_string()
+        } else {
+            s.history.clone()
+        },
+        chain(0),
+        chain(1),
+        sni_matches.map_or_else(|| UNSET.to_string(), flag),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Stream, hello_signature, lookup, names, version_name};
+
+    #[test]
+    fn names_as_zeek_writes_them() {
+        assert_eq!(version_name(0x0303), "TLSv12");
+        assert_eq!(version_name(0x7f1c), "TLSv13-draft28");
+        assert_eq!(version_name(0x7e81), "TLSv13-draft0");
+        assert_eq!(version_name(0x0305), "unknown-773");
+        assert_eq!(
+            lookup(names::CIPHERS, 0x1302),
+            "TLS_AES_256_GCM_SHA384".to_string()
+        );
+        assert_eq!(lookup(names::CURVES, 29), "x25519");
+        assert_eq!(lookup(names::ALERTS, 48), "unknown_ca");
+    }
+
+    #[test]
+    fn hello_signatures() {
+        let client = [0x16, 3, 1, 0, 0x50, 1, 0, 0, 0x4c, 3, 3];
+        assert_eq!(hello_signature(&client), Some(true));
+        assert_eq!(hello_signature(&client[..6]), None);
+        let server = [0x16, 3, 3, 0, 0x50, 2, 0, 0, 0x4c, 3, 3];
+        assert_eq!(hello_signature(&server), Some(true));
+        assert_eq!(
+            hello_signature(b"GET / HTTP/1.1\r\nHost: x\r\n"),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn stream_reorders_and_drops_repeats() {
+        let mut s = Stream::default();
+        s.segment(99, true, b"", 0);
+        s.segment(104, false, b"world", 5);
+        s.segment(100, false, b"hell", 4);
+        s.segment(100, false, b"hell", 4);
+        s.segment(103, false, b"lo w", 4);
+        assert_eq!(s.data, b"hellworld");
+        assert!(!s.broken);
+    }
+}
