@@ -243,7 +243,7 @@ system tshark and downloaded binaries under `target/tshark-versions` or `TSHARK_
 Run `make oracle-versions` for the full report. CI verifies the tracked captures and
 report digest and reruns both tracked sets for the installed release when available.
 
-<!-- inputs and results: b2e9efa1d8f57110db274f88f3817b0ab9deb3ba6da5f7e86ef47b1a8ac8f151 -->
+<!-- inputs and results: 511560fa4c6f0ade5b8243d31240587ade73d2b95c96b67a3744d86d00df1af6 -->
 <!-- end compatibility counts -->
 
 ## Versions
