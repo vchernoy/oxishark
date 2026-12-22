@@ -193,6 +193,32 @@ def ipsec_cuts(env):
     return len(cases)
 
 
+def vrrp_cuts(env):
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+
+    for v6, version in ((False, 2), (False, 3), (True, 3)):
+        for count in (1, 2):
+            address = bytes.fromhex("20010db8" + "00" * 11 + "03" if v6 else "c0000203")
+            header = (
+                struct.pack(">4BHH", version * 16 + 1, 7, 111, count, 1 if version == 2 else 100, 0)
+                + address * count
+                + bytes(8 if version == 2 else 0)
+            )
+            for cut in range(len(header) + 1):
+                data.extend(ah.record(v6, 112, header, cut))
+
+    cases = (
+        [],
+        ["-Y", "vrrp"],
+        ["-Y", "vrrp.version == 2"],
+        ["-Y", "ipv6 && vrrp.version == 3"],
+        ["--no-duplicate-keys"],
+    )
+    for args in cases:
+        compare(env, data, "VRRP advertisement cuts", args)
+    return len(cases)
+
+
 def igmp_cuts(env):
     data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
     for kind, delay in ((0x11, 0), (0x11, 100), (0x12, 0), (0x16, 0), (0x17, 0)):
@@ -368,6 +394,7 @@ def check():
         compare(env, mixed, "mixed timestamps", ["-Y", expr] if expr else [])
     extra = packet_options(env) + link_cases(env) + echo_cases(env) + udp_cuts(env) + arp_cuts(env)
     extra += igmp_cuts(env)
+    extra += vrrp_cuts(env)
     extra += sctp_cuts(env) + dccp_cuts(env) + ipsec_cuts(env) + mpls_cuts(env) + lldp_cuts(env)
     # Link type 101 now works for bare IP. Mislabeled Ethernet must still fail.
     invalid_raw = subprocess.run(

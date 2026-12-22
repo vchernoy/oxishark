@@ -2762,6 +2762,16 @@ at the start of the stack. A payload starting with 0xff gives a
 `data_raw` span for the captured portion. See `mpls_cuts` in
 `tools/oracle/raw_json.py` for both EtherTypes, with and without VLAN.
 
+### Raw VRRP spans (#77)
+
+For IP protocol 112 in `vrrp_cuts` (`tools/oracle/raw_json.py`), all
+five releases emit `vrrp_raw` from the first captured byte, and
+`vrrp` from the fourth. The span starts at offset 34 over IPv4 or 54
+over IPv6 and covers every captured advertisement byte. With one
+IPv4 address and authentication type zero, a 20-byte version 2
+advertisement loses `_ws.short_raw` at byte 12. The remaining eight
+bytes still contribute to the raw length. Version 3 has no such tail.
+
 ### Raw IGMP spans (#77)
 
 For IPv4 with eight reported membership bytes, `-T jsonraw -j frame`

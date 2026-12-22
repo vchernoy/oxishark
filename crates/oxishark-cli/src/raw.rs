@@ -321,6 +321,49 @@ fn short_marker(out: &mut Vec<u8>, legacy: bool) {
     raw_value(out, &[], 0, legacy, "        ");
 }
 
+// Advertisements with no authentication. VRRPv2 carries eight unused
+// bytes after its addresses. Missing only those bytes gives no short marker.
+fn vrrp(
+    out: &mut Vec<u8>,
+    bytes: &[u8],
+    offset: usize,
+    missing: usize,
+    legacy: bool,
+    kind: u16,
+) -> Option<()> {
+    let wire = bytes.len().checked_add(missing)?;
+    let width = if kind == 0x86dd { 16 } else { 4 };
+    let tail = match bytes.first() {
+        None | Some(0x31) => 0,
+        Some(0x21) if kind == 0x0800 && bytes.get(4).is_none_or(|&auth| auth == 0) => 8,
+        _ => return None,
+    };
+    let addresses = wire.checked_sub(8 + tail)?;
+    if addresses == 0
+        || addresses % width != 0
+        || addresses / width > 255
+        || bytes
+            .get(3)
+            .is_some_and(|&count| usize::from(count) != addresses / width)
+    {
+        return None;
+    }
+    if (1..4).contains(&bytes.len()) {
+        out.extend(b",\n        \"vrrp_raw\": ");
+        raw_value(out, bytes, offset, legacy, "        ");
+    }
+    transport_span(
+        out,
+        bytes,
+        offset,
+        missing.saturating_sub(tail),
+        legacy,
+        "vrrp",
+        4,
+    );
+    Some(())
+}
+
 fn igmp(
     out: &mut Vec<u8>,
     bytes: &[u8],
@@ -632,6 +675,7 @@ pub(crate) fn layers(
     match protocol {
         "1" if kind == 0x0800 => echo(out, fr, ip_start, offset, false, legacy),
         "58" if kind == 0x86dd => echo(out, fr, ip_start, offset, true, legacy),
+        "112" => vrrp(out, data.get(offset..)?, offset, missing, legacy, kind),
         "2" if kind == 0x0800 => igmp(out, data.get(offset..)?, offset, missing, legacy),
         "50" if size.checked_add(missing)? == 8 => {
             esp_header(out, data.get(offset..)?, offset, missing, legacy);
