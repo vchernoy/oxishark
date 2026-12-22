@@ -24,3 +24,30 @@ fn ssh_log_matches_zeek() {
 fn conn_service_matches_zeek() {
     assert!(small::same_services("zeek_ssh.pcap") > 40);
 }
+
+/// Real OpenSSH 9.6 sessions on loopback, recorded by `tools/corpus/record_ssh_live.sh`: logins
+/// by password and key that succeed or fail, every key exchange, cipher, MAC and host key the
+/// server offers, compression, negotiation failures, a key scan, a client that only sends its
+/// version, HTTP sent to port 22, scp, sftp, an interactive session and a multiplexed one.
+/// `ssh.log`, `conn.log` and `http.log` are compared whole, row for row.
+const LIVE: &str = "crates/oxiwatch/tests/data/zeek_ssh_live.pcap.gz";
+
+#[test]
+fn live_openssh_ssh_log_matches_zeek() {
+    assert_eq!(
+        small::same_rows_of("zeek_ssh_live.pcap", LIVE, "ssh", &[]),
+        52
+    );
+}
+
+#[test]
+fn live_openssh_conn_and_http_logs_match_zeek() {
+    assert_eq!(
+        small::same_rows_of("zeek_ssh_live.pcap", LIVE, "conn", &[]),
+        53
+    );
+    assert_eq!(
+        small::same_rows_of("zeek_ssh_live.pcap", LIVE, "http", &[]),
+        1
+    );
+}
