@@ -880,9 +880,9 @@ try {
     if (c.name === "icmp") {
       await checkFrames(page, c.file, setFilter, tsv.length - 1, {
         "icmp.type == 0": [2, 4, 6],
-        "icmp.type == 11": [8, 10, 12, 14, 16, 18, 20, 22, 24],
-        "icmp.type == 3 && icmp.code == 3": [26, 28, 30],
-        "icmp.type == 3 && icmp.code == 1": [32],
+        "icmp.type == 11": [7, 8, 9, 10, 11, 12, 13, 14, 15],
+        "icmp.type == 3 && icmp.code == 3": [16, 17, 18],
+        "icmp.type == 3 && icmp.code == 1": [19],
       });
     }
     await checkTable(page, c, tsv);

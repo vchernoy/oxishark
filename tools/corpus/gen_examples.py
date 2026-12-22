@@ -27,9 +27,10 @@ nxdomain.pcap
 arp.pcap    built with scapy, deterministic: ARP who-has / is-at, a probe, a gratuitous ARP, a
             request that nobody answers. Also in corpus/synthetic.
 
-icmp.pcap   built with scapy, deterministic: ping (echo request and reply), a UDP traceroute
-            (TTL exceeded from two routers, port unreachable from the target) and an error for a
-            host that cannot be reached. Also in corpus/synthetic.
+icmp.pcap   built with scapy, deterministic: ping (echo request and reply) and a UDP traceroute
+            seen through the capture filter "icmp": TTL exceeded from three routers and port
+            unreachable from the target, each quoting the probe, and an error for a host that
+            cannot be reached. Also in corpus/synthetic.
 
 Usage: tools/corpus/gen_examples.py [out_dir] [name ...]
 names: small reassembly retransmission nxdomain arp icmp varied bad
@@ -687,7 +688,7 @@ def make_arp():
 
 # ---------------------------------------------------------------- icmp
 def make_icmp():
-    m1, m2, m3, m4 = (f"aa:bb:cc:00:00:{i:02x}" for i in (1, 2, 3, 4))
+    m1, m2 = "aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"
     c, t = "10.0.0.5", "93.184.216.34"
     hops = ["10.0.0.1", "172.16.4.1", "198.51.100.9"]
     frames, times = [], []
@@ -698,16 +699,11 @@ def make_icmp():
         frames.append(frame)
         times.append(clock[0])
 
-    def out(**kw):
-        return Ether(src=m1, dst=m2) / IP(src=c, **kw)
-
     # ping: three echo requests, one second apart
     for i in range(3):
         payload = bytes(range(32))
-        add(
-            out(dst=t, id=0x2000 + i) / ICMP(type=8, id=0x4D2, seq=i + 1) / Raw(payload),
-            1.0 if i else 0,
-        )
+        request = Ether(src=m1, dst=m2) / IP(src=c, dst=t, id=0x2000 + i)
+        add(request / ICMP(type=8, id=0x4D2, seq=i + 1) / Raw(payload), 1.0 if i else 0)
         add(
             Ether(src=m2, dst=m1)
             / IP(src=t, dst=c, id=0x7000 + i)
@@ -715,43 +711,53 @@ def make_icmp():
             / Raw(payload),
             0.021 + 0.002 * i,
         )
-    # traceroute: UDP probes to a high port with TTL 1, 2, 3 (three per hop), then the target
-    # answers with port unreachable; the error messages quote the probe that caused them
+    # traceroute: UDP probes to a high port with TTL 1, 2, 3 (three per hop) and finally to the
+    # target. The capture was taken with the filter "icmp", so the probes are not in the file;
+    # what is left are the error messages, each quoting the probe that caused it
     ident = 0x3000
     for ttl in (1, 2, 3, 4):
         for k in range(3):
             sport, dport = 40100 + (ttl - 1) * 3 + k, 33434 + (ttl - 1) * 3 + k
-            probe = out(dst=t, ttl=ttl, id=ident) / UDP(sport=sport, dport=dport) / Raw(bytes(32))
-            add(probe, 1.5 if (ttl, k) == (1, 0) else 0.002)
-            quoted = IPerror(src=c, dst=t, ttl=1 if ttl < 4 else 64, id=ident) / UDPerror(
-                sport=sport, dport=dport, len=40
+            quoted = (
+                IPerror(src=c, dst=t, ttl=1 if ttl < 4 else 64, id=ident)
+                / UDPerror(sport=sport, dport=dport, len=40)
+                / Raw(bytes(32))
             )
             if ttl < 4:
-                err = ICMP(type=11, code=0)
-                src = hops[ttl - 1]
+                err, src = ICMP(type=11, code=0), hops[ttl - 1]  # TTL exceeded in transit
             else:
-                err = ICMP(type=3, code=3)
-                src = t
+                err, src = ICMP(type=3, code=3), t  # port unreachable: the probe arrived
             add(
                 Ether(src=m2, dst=m1)
                 / IP(src=src, dst=c, id=0x7100 + ident - 0x3000, ttl=64 - ttl)
                 / err
                 / quoted,
-                0.004 * ttl + 0.001 * k,
+                1.5 if ident == 0x3000 else 0.004 * ttl + 0.001 * k,
             )
             ident += 1
-    # a router that has no route to the network says so (type 3, code 0) and a ping to a host
-    # on a local network that does not answer ARP gets "host unreachable" (code 1)
-    add(out(dst="203.0.113.7", id=0x3100) / ICMP(type=8, id=0x4D3, seq=1) / Raw(bytes(32)), 3.0)
+    # a ping to a host on a remote network that the first router cannot reach: host unreachable
     add(
         Ether(src=m2, dst=m1)
         / IP(src=hops[0], dst=c, id=0x7200)
         / ICMP(type=3, code=1)
         / IPerror(src=c, dst="203.0.113.7", id=0x3100, proto=1)
-        / ICMP(type=8, id=0x4D3, seq=1),
-        0.003,
+        / ICMP(type=8, id=0x4D3, seq=1)
+        / Raw(bytes(32)),
+        3.0,
     )
     save("icmp", "icmp_ping_traceroute", frames, times)
+
+
+def timeline():
+    """Returns (frames, times, add); `add(frame, dt)` appends a frame `dt` s after the last."""
+    frames, times, clock = [], [], [0.0]
+
+    def add(frame, dt):
+        clock[0] += dt
+        frames.append(frame)
+        times.append(clock[0])
+
+    return frames, times, add
 
 
 if want("small"):
