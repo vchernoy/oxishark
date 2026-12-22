@@ -33,6 +33,8 @@ pub(crate) struct Switch {
     pub(crate) ctype: u8,
     /// Offset of the body of the last chunked message whose headers were read.
     pub(crate) body: usize,
+    /// A UDP datagram was handed to HTTP (SSDP), for the HTTP object export.
+    pub(crate) udp: bool,
 }
 
 /// Request methods tshark recognises (identical on 4.2 and 4.6).
@@ -116,7 +118,7 @@ pub(crate) fn ascii(f: &mut Fields, name: &'static str, b: &[u8]) {
 
 /// One line without its terminator, and the offset after it. The line ends at the first CR or LF
 /// (CRLF counts as one terminator) or at the end of the data.
-fn line(d: &[u8], at: usize) -> Option<(&[u8], usize)> {
+pub(crate) fn line(d: &[u8], at: usize) -> Option<(&[u8], usize)> {
     let rest = d.get(at..).filter(|r| !r.is_empty())?;
     let end = memchr::memchr2(b'\r', b'\n', rest);
     let text = rest.get(..end.unwrap_or(rest.len()))?;
@@ -129,7 +131,7 @@ fn line(d: &[u8], at: usize) -> Option<(&[u8], usize)> {
 }
 
 /// Request method of a request line: the token before the first space (or the whole line).
-fn method(l: &[u8]) -> Option<&[u8]> {
+pub(crate) fn method(l: &[u8]) -> Option<&[u8]> {
     let m = l.split(|&c| c == b' ').next().unwrap_or(&[]);
     METHODS.iter().any(|k| k.as_bytes() == m).then_some(m)
 }
@@ -159,7 +161,7 @@ fn request_line(l: &[u8], truncated: bool, f: &mut Fields) -> bool {
 /// Status line `HTTP/x.y SP code ...` (or shoutcast `ICY code`). Any such line starts a response
 /// and its headers are read (the result says whether the code means no body: 1xx, 204, 304); the code is `strtoul` of the three characters after the first space
 /// (spaces skipped), and a space among them (a code shorter than three digits) means no code field.
-fn status_line(l: &[u8], f: &mut Fields) -> Option<bool> {
+pub(crate) fn status_line(l: &[u8], f: &mut Fields) -> Option<bool> {
     let prefix = if l.starts_with(b"HTTP/") {
         5
     } else if l.starts_with(b"ICY") {
@@ -501,16 +503,19 @@ fn message(
     };
     if head_reply {
         // Nothing is waited for, but what is there is taken: the bytes a length promises, or with
-        // no length the rest of the data (observed: a message after them is not read).
+        // no length the rest of the data (observed: a message after them is not read). A code
+        // with no body (1xx, 204, 304) takes the bytes a length promises too, but no others.
         Step::Done(match length {
-            _ if no_body => body,
+            None if no_body => body,
             Some(n) if !chunked => body
                 .saturating_add(usize::try_from(n).unwrap_or(usize::MAX))
                 .min(d.len().max(body)),
             None if !chunked => d.len().max(body),
             _ => body,
         })
-    } else if chunked {
+    } else if chunked && !no_body {
+        // A 1xx, 204 or 304 response has no body even when it says it is chunked (observed: the
+        // next message starts right after its headers).
         if cut {
             return Step::NotMessage; // the chunks cannot be walked to their end
         }

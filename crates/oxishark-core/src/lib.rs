@@ -15,6 +15,7 @@ pub mod hierarchy;
 mod http;
 pub mod iostat;
 pub mod lengths;
+pub mod objects;
 mod ports;
 mod protoports;
 mod reasm;
