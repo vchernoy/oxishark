@@ -41,6 +41,95 @@
 *|V|dccp.type|13|Reserved
 *|V|dccp.type|14|Reserved
 *|V|dccp.type|15|Reserved
+*|V|dhcp.type|1|Boot Request
+*|V|dhcp.type|2|Boot Reply
+*|V|dhcp.hw.type|0x0|NET/ROM pseudo
+*|V|dhcp.hw.type|0x1|Ethernet
+*|V|dhcp.hw.type|0x2|Experimental Ethernet
+*|V|dhcp.hw.type|0x3|AX.25
+*|V|dhcp.hw.type|0x4|ProNET
+*|V|dhcp.hw.type|0x5|Chaos
+*|V|dhcp.hw.type|0x6|IEEE 802
+*|V|dhcp.hw.type|0x7|ARCNET
+*|V|dhcp.hw.type|0x8|Hyperchannel
+*|V|dhcp.hw.type|0x9|Lanstar
+*|V|dhcp.hw.type|0xa|Autonet Short Address
+*|V|dhcp.hw.type|0xb|Localtalk
+*|V|dhcp.hw.type|0xc|LocalNet
+*|V|dhcp.hw.type|0xd|Ultra link
+*|V|dhcp.hw.type|0xe|SMDS
+*|V|dhcp.hw.type|0xf|Frame Relay DLCI
+*|V|dhcp.hw.type|0x10|ATM
+*|V|dhcp.hw.type|0x11|HDLC
+*|V|dhcp.hw.type|0x12|Fibre Channel
+*|V|dhcp.hw.type|0x13|ATM (RFC 2225)
+*|V|dhcp.hw.type|0x14|Serial Line
+*|V|dhcp.hw.type|0x15|ATM
+*|V|dhcp.hw.type|0x16|MIL-STD-188-220
+*|V|dhcp.hw.type|0x17|Metricom STRIP
+*|V|dhcp.hw.type|0x18|IEEE 1394.1995
+*|V|dhcp.hw.type|0x19|MAPOS
+*|V|dhcp.hw.type|0x1a|Twinaxial
+*|V|dhcp.hw.type|0x1b|EUI-64
+*|V|dhcp.hw.type|0x1c|HIPARP
+*|V|dhcp.hw.type|0x1d|IP and ARP over ISO 7816-3
+*|V|dhcp.hw.type|0x1e|ARPSec
+*|V|dhcp.hw.type|0x1f|IPsec tunnel
+*|V|dhcp.hw.type|0x20|InfiniBand
+*|V|dhcp.hw.type|0x21|TIA-102 Project 25 CAI
+*|V|dhcp.hw.type|0x22|Wiegand Interface
+*|V|dhcp.hw.type|0x23|Pure IP
+*|V|dhcp.hw.type|0x24|Experimental 1
+*|V|dhcp.hw.type|0x25|HFI
+4.4,4.6|V|dhcp.hw.type|0x26|Unified Bus
+*|V|dhcp.hw.type|0x100|Experimental 2
+*|V|dhcp.hw.type|0x101|AEthernet
+*|V|dhcp.hw.type|0x104|Notional KISS type
+*|V|dhcp.hw.type|0x108|ADAPT
+*|V|dhcp.hw.type|0x10e|ROSE
+*|V|dhcp.hw.type|0x10f|CCITT X.25
+*|V|dhcp.hw.type|0x110|Boards with X.25 in firmware
+*|V|dhcp.hw.type|0x118|Controller Area Network
+*|V|dhcp.hw.type|0x200|PPP
+*|V|dhcp.hw.type|0x201|Cisco HDLC
+*|V|dhcp.hw.type|0x204|LAPB
+*|V|dhcp.hw.type|0x205|Digital's DDCMP protocol
+*|V|dhcp.hw.type|0x206|Raw HDLC
+*|V|dhcp.hw.type|0x207|Raw IP
+*|V|dhcp.hw.type|0x300|IPIP tunnel
+*|V|dhcp.hw.type|0x301|IP6IP6 tunnel
+*|V|dhcp.hw.type|0x302|Frame Relay Access Device
+*|V|dhcp.hw.type|0x303|SKIP vif
+*|V|dhcp.hw.type|0x304|Loopback
+*|V|dhcp.hw.type|0x306|Fiber Distributed Data Interface
+*|V|dhcp.hw.type|0x307|AP1000 BIF
+*|V|dhcp.hw.type|0x308|sit0 device - IPv6-in-IPv4
+*|V|dhcp.hw.type|0x309|IP over DDP tunneller
+*|V|dhcp.hw.type|0x30a|GRE over IP
+*|V|dhcp.hw.type|0x30b|PIMSM register interface
+*|V|dhcp.hw.type|0x30c|High Performance Parallel Interface
+*|V|dhcp.hw.type|0x30d|Nexus 64Mbps Ash
+*|V|dhcp.hw.type|0x30e|Acorn Econet
+*|V|dhcp.hw.type|0x30f|Linux-IrDA
+*|V|dhcp.hw.type|0x310|Point to point fibrechannel
+*|V|dhcp.hw.type|0x311|Fibrechannel arbitrated loop
+*|V|dhcp.hw.type|0x312|Fibrechannel public loop
+*|V|dhcp.hw.type|0x313|Fibrechannel fabric
+*|V|dhcp.hw.type|0x320|Magic type ident for TR
+*|V|dhcp.hw.type|0x321|IEEE 802.11
+*|V|dhcp.hw.type|0x322|IEEE 802.11 + Prism2 header
+*|V|dhcp.hw.type|0x323|IEEE 802.11 + radiotap header
+*|V|dhcp.hw.type|0x324|IEEE 802.15.4
+*|V|dhcp.hw.type|0x325|IEEE 802.15.4 network monitor
+*|V|dhcp.hw.type|0x334|PhoNet media type
+*|V|dhcp.hw.type|0x335|PhoNet pipe header
+*|V|dhcp.hw.type|0x336|CAIF media type
+*|V|dhcp.hw.type|0x337|GRE over IPv6
+*|V|dhcp.hw.type|0x338|Netlink
+*|V|dhcp.hw.type|0x339|IPv6 over LoWPAN
+*|V|dhcp.hw.type|0x33a|Vsock monitor header
+*|V|dhcp.hw.type|0xffff|Void type, nothing is known
+*|V|dhcp.hw.type|0xfffe|zero header length
 *|T|dns.flags.response|Message is a response|Message is a query
 *|V|dns.flags.opcode|0|Standard query
 *|V|dns.flags.opcode|1|Inverse query

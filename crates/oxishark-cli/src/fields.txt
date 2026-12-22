@@ -12,6 +12,16 @@
 *|F|Checksum Coverage|dccp.cscov|FT_UINT8|dccp|BASE_DEC|0x0|
 *|F|Checksum|dccp.checksum|FT_UINT16|dccp|BASE_HEX|0x0|
 *|F|Type|dccp.type|FT_UINT8|dccp|BASE_DEC|0x0|
+*|P|Dynamic Host Configuration Protocol|dhcp
+*|F|Message type|dhcp.type|FT_UINT8|dhcp|BASE_DEC|0x0|
+*|F|Hardware type|dhcp.hw.type|FT_UINT8|dhcp|BASE_HEX|0x0|
+*|F|Hardware address length|dhcp.hw.len|FT_UINT8|dhcp|BASE_DEC|0x0|
+*|F|Hops|dhcp.hops|FT_UINT8|dhcp|BASE_DEC|0x0|
+*|F|Transaction ID|dhcp.id|FT_UINT32|dhcp|BASE_HEX|0x0|
+*|F|Client IP address|dhcp.ip.client|FT_IPv4|dhcp||0x0|
+*|F|Your (client) IP address|dhcp.ip.your|FT_IPv4|dhcp||0x0|
+*|F|Next server IP address|dhcp.ip.server|FT_IPv4|dhcp||0x0|
+*|F|Relay agent IP address|dhcp.ip.relay|FT_IPv4|dhcp||0x0|
 *|P|Domain Name System|dns
 *|P|Multicast Domain Name System|mdns
 *|P|Link-local Multicast Name Resolution|llmnr

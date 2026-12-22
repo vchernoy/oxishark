@@ -1,5 +1,7 @@
 *|domain|53|tcp|Domain Name Server
 *|domain|53|udp|Domain Name Server
+*|bootps|67|udp|Bootstrap Protocol Server
+*|bootpc|68|udp|Bootstrap Protocol Client
 *|http|80|tcp|World Wide Web HTTP
 *|ntp|123|tcp|Network Time Protocol
 *|ntp|123|udp|Network Time Protocol

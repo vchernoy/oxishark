@@ -517,6 +517,7 @@ impl HeaderPresence {
     const ICMPV6: u8 = 1 << 3;
     const VRRP: u8 = 1 << 4;
     const LLDP: u8 = 1 << 5;
+    const DHCP: u8 = 1 << 6;
 
     fn mark(&mut self, flag: u8) {
         self.0 |= flag;
@@ -530,6 +531,7 @@ impl HeaderPresence {
             "icmpv6" => Self::ICMPV6,
             "vrrp" => Self::VRRP,
             "lldp" => Self::LLDP,
+            "dhcp" => Self::DHCP,
             _ => return false,
         };
         self.0 & flag != 0
@@ -2745,6 +2747,68 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
     }
 }
 
+// RFC 2131 section 2 and RFC 2132. With the cookie present, a cut
+// while locating the message type can leave just protocol presence.
+// Skip option bodies by length, stopping at the end marker.
+fn dhcp_options_cut(data: &[u8], reported: usize) -> bool {
+    if data.len() >= reported || data.get(236..240) != Some(&[99, 130, 83, 99]) {
+        return false;
+    }
+    let mut pos = 240;
+    while pos < reported {
+        match byte(data, pos) {
+            None => return true,
+            Some(255) => return false,
+            Some(0) => pos += 1,
+            Some(code) => {
+                let Some(len) = byte(data, pos + 1) else {
+                    return true;
+                };
+                if code == 53 && byte(data, pos + 2).is_none() {
+                    return true;
+                }
+                pos += 2 + usize::from(len);
+            }
+        }
+    }
+    false
+}
+
+fn dhcp_header(data: &[u8], reported: usize, f: &mut Fields) {
+    f.proto("dhcp");
+    let Some(hw_len) = byte(data, 2) else { return };
+    if byte(data, 0) == Some(1) && hw_len != 0 && data.len() < 28 + usize::from(hw_len) {
+        return;
+    }
+    if dhcp_options_cut(data, reported) {
+        f.9.mark(HeaderPresence::DHCP);
+        return;
+    }
+    if let Some(op) = byte(data, 0) {
+        f.set("dhcp.type", op);
+    }
+    if let Some(hw) = byte(data, 1) {
+        f.set_text("dhcp.hw.type", || format!("0x{hw:02x}"));
+    }
+    f.set("dhcp.hw.len", hw_len);
+    if let Some(hops) = byte(data, 3) {
+        f.set("dhcp.hops", hops);
+    }
+    if let Some(id) = be32(data, 4) {
+        f.set_text("dhcp.id", || format!("0x{id:08x}"));
+    }
+    for (offset, name) in [
+        (12, "dhcp.ip.client"),
+        (16, "dhcp.ip.your"),
+        (20, "dhcp.ip.server"),
+        (24, "dhcp.ip.relay"),
+    ] {
+        if let Some(ip) = slice(data, offset, 4) {
+            f.set_text(name, || ipv4_addr(ip));
+        }
+    }
+}
+
 // A single payload byte suffices, even on a short message (#292).
 fn ntp_header(payload: &[u8], f: &mut Fields) {
     if let Some(&flags) = payload.first() {
@@ -2893,6 +2957,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
             4789 | 8472 if crate::ports::claimed(port, is_dst, response, reported, f.compat()) => {
                 return vxlan_udp(payload, f);
             }
+            67 | 68 => return dhcp_header(payload, reported, f),
             123 => return ntp_udp(payload, reported, f),
             1900 => return ssdp_udp(payload, cut, (src, dst), f),
             53 | 5353 | 5355 => {

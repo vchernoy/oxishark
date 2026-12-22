@@ -220,7 +220,7 @@ fn direct(ty: FieldType, name: &str, fields: &Fields) -> Vec<Value> {
 pub const PROTOCOLS: &[&str] = &[
     "frame", "eth", "sll", "null", "ppp", "radiotap", "wlan", "arp", "ip", "ipv6", "icmp",
     "icmpv6", "tcp", "udp", "dns", "mdns", "llmnr", "http", "ssdp", "ah", "esp", "ntp", "igmp",
-    "vrrp", "sctp", "ospf", "dccp", "mpls", "lldp",
+    "vrrp", "sctp", "ospf", "dccp", "mpls", "lldp", "dhcp",
 ];
 
 /// Which protocol name tshark gives a frame carrying `dns.*` fields: UDP port 53 is `dns`, 5353
@@ -596,6 +596,51 @@ static FIELDS: &[FieldDef] = &[
         name: "ntp.precision",
         ty: FieldType::Int8,
         source: Source::Direct("ntp.precision"),
+    },
+    FieldDef {
+        name: "dhcp.type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.type"),
+    },
+    FieldDef {
+        name: "dhcp.hw.type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.hw.type"),
+    },
+    FieldDef {
+        name: "dhcp.hw.len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.hw.len"),
+    },
+    FieldDef {
+        name: "dhcp.hops",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.hops"),
+    },
+    FieldDef {
+        name: "dhcp.id",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dhcp.id"),
+    },
+    FieldDef {
+        name: "dhcp.ip.client",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.ip.client"),
+    },
+    FieldDef {
+        name: "dhcp.ip.your",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.ip.your"),
+    },
+    FieldDef {
+        name: "dhcp.ip.server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.ip.server"),
+    },
+    FieldDef {
+        name: "dhcp.ip.relay",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.ip.relay"),
     },
     FieldDef {
         name: "lldp.chassis.subtype",

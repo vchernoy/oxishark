@@ -98,8 +98,10 @@ fn heuristic_registrations_follow_protocol_profiles() {
         let rows = report(version, &["-G", "heuristic-decodes"]);
         assert_eq!(
             rows.lines().count(),
-            if version == "4.6.10" { 9 } else { 6 }
+            if version == "4.6.10" { 20 } else { 17 }
         );
+        assert_eq!(rows.matches("dhcp.vendor_id\tdhcp\tT").count(), 3);
+        assert_eq!(rows.matches("dhcp.vendor_info\tdhcp\tT").count(), 8);
         assert!(rows.contains("udp\tdns\tT"));
         assert!(rows.contains("usb.bulk\tppp\tF"));
         assert_eq!(rows.contains("gtp.tpdu\teth"), version == "4.6.10");

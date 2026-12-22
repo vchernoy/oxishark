@@ -129,6 +129,17 @@ PROTOCOLS = {
     ],
     "ah": ["ah.next_header", "ah.length", "ah.spi", "ah.sequence"],
     "esp": ["esp.spi", "esp.sequence"],
+    "dhcp": [
+        "dhcp.type",
+        "dhcp.hw.type",
+        "dhcp.hw.len",
+        "dhcp.hops",
+        "dhcp.id",
+        "dhcp.ip.client",
+        "dhcp.ip.your",
+        "dhcp.ip.server",
+        "dhcp.ip.relay",
+    ],
     "lldp": ["lldp.chassis.subtype", "lldp.port.subtype", "lldp.time_to_live"],
     "mpls": ["mpls.label", "mpls.exp", "mpls.bottom", "mpls.ttl"],
     "dccp": [
