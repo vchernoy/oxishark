@@ -192,6 +192,12 @@ jobs:
           export NODE_PATH=/tmp/pw/node_modules
           node tools/wasm/stats.mjs chromium
           node tools/wasm/stats.mjs webkit
+      - name: More statistics tab vs `oxishark -q -z plen,tree`, `icmp,srt`, `hosts`, ... (Chromium and WebKit)
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          export NODE_PATH=/tmp/pw/node_modules
+          node tools/wasm/more-stats.mjs chromium
+          node tools/wasm/more-stats.mjs webkit
       - name: Connections tab vs `oxiwatch` (Chromium and WebKit, desktop and phone)
         if: needs.changes.outputs.code == 'true'
         run: |
