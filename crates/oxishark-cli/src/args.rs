@@ -901,7 +901,7 @@ fn long_option<'a>(
                 }
             })?;
         if name == "log-file" {
-            if value.is_empty() && compat != Compat::V46 {
+            if value.is_empty() && crate::reports::family(compat) != "4.6" {
                 return Err(bad("Option \"--log-file\" requires a value.\n"));
             }
             if opts.log_file.replace(value.to_owned()).is_some() {

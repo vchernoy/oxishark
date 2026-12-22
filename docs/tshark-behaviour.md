@@ -1695,7 +1695,7 @@ an empty file at the default threshold on the five test installations.
 With `--log-file=run.log --log-level=debug`, startup messages appear in
 both the file and stderr. The packet rows stay unchanged. A missing
 parent directory gives status 1. An empty path is a missing argument
-through 4.4 and a file open error on 4.6. OxiShark supports a single new
+through 4.4 and a file open error on 4.6.4 and 4.6.10. OxiShark supports a single new
 log file and logs its own Capture message.
 
 ### Hex timestamps (#59)
