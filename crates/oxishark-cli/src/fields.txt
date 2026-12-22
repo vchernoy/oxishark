@@ -18,11 +18,29 @@
 *|F|Hardware address length|dhcp.hw.len|FT_UINT8|dhcp|BASE_DEC|0x0|
 *|F|Hops|dhcp.hops|FT_UINT8|dhcp|BASE_DEC|0x0|
 *|F|Transaction ID|dhcp.id|FT_UINT32|dhcp|BASE_HEX|0x0|
+*|F|Seconds elapsed|dhcp.secs|FT_UINT16|dhcp|BASE_DEC|0x0|
+*|F|Bootp flags|dhcp.flags|FT_UINT16|dhcp|BASE_HEX|0x0|
+*|F|Broadcast flag|dhcp.flags.bc|FT_BOOLEAN|dhcp|16|0x8000|
+*|F|Reserved flags|dhcp.flags.reserved|FT_UINT16|dhcp|BASE_HEX|0x7fff|
 *|F|Client IP address|dhcp.ip.client|FT_IPv4|dhcp||0x0|
 *|F|Your (client) IP address|dhcp.ip.your|FT_IPv4|dhcp||0x0|
 *|F|Next server IP address|dhcp.ip.server|FT_IPv4|dhcp||0x0|
 *|F|Relay agent IP address|dhcp.ip.relay|FT_IPv4|dhcp||0x0|
 *|F|Client MAC address|dhcp.hw.mac_addr|FT_ETHER|dhcp||0x0|
+*|F|Server host name|dhcp.server|FT_STRING|dhcp||0x0|
+*|F|Boot file name|dhcp.file|FT_STRING|dhcp||0x0|
+*|F|Magic cookie|dhcp.cookie|FT_IPv4|dhcp||0x0|
+*|F|Server|dhcp.fqdn.s|FT_BOOLEAN|dhcp|8|0x1|If true, server should do DDNS update
+*|F|Server overrides|dhcp.fqdn.o|FT_BOOLEAN|dhcp|8|0x2|If true, server insists on doing DDNS update
+*|F|Encoding|dhcp.fqdn.e|FT_BOOLEAN|dhcp|8|0x4|If true, name is binary encoded
+*|F|Server DDNS|dhcp.fqdn.n|FT_BOOLEAN|dhcp|8|0x8|If true, server should not do any DDNS updates
+*|F|Flags|dhcp.fqdn.flags|FT_UINT8|dhcp|BASE_HEX|0x0|
+*|F|Reserved flags|dhcp.fqdn.mbz|FT_UINT8|dhcp|BASE_HEX|0xf0|
+*|F|A-RR result|dhcp.fqdn.rcode1|FT_UINT8|dhcp|BASE_DEC|0x0|Result code of A-RR update
+*|F|PTR-RR result|dhcp.fqdn.rcode2|FT_UINT8|dhcp|BASE_DEC|0x0|Result code of PTR-RR update
+*|F|Client name|dhcp.fqdn.name|FT_STRING|dhcp||0x0|Name to register via DDNS
+*|F|Option|dhcp.option.type|FT_UINT8|dhcp|BASE_DEC|0x0|DHCP/BOOTP option type
+*|F|Length|dhcp.option.length|FT_UINT8|dhcp|BASE_DEC|0x0|DHCP/BOOTP option length
 *|F|Subnet Mask|dhcp.option.subnet_mask|FT_IPv4|dhcp||0x0|Option 1: Subnet Mask
 *|F|Router|dhcp.option.router|FT_IPv4|dhcp||0x0|Option 3: Router
 *|F|Time Server|dhcp.option.time_server|FT_IPv4|dhcp||0x0|Option 4: Time Server
@@ -41,9 +59,9 @@
 *|F|Root Path|dhcp.option.root_path|FT_STRINGZ|dhcp||0x0|Option 17: Root Path
 *|F|Extensions Path|dhcp.option.extension_path|FT_STRINGZ|dhcp||0x0|Option 18: Extensions Path
 *|F|IP Forwarding|dhcp.option.ip_forwarding|FT_BOOLEAN|dhcp|0|0x0|Option 19: IP Forwarding
-*|F|Non-Local Source Routing|dhcp.option.non_local_source_routing|FT_BOOLEAN|dhcp|0|0x0|Option 20: Non-Local Source Routing
 *|F|IP Address|dhcp.option.policy_filter.ip|FT_IPv4|dhcp||0x0|Option 21: IP address
 *|F|Subnet Mask|dhcp.option.policy_filter.subnet_mask|FT_IPv4|dhcp||0x0|Option 21: Subnet Mask
+*|F|Non-Local Source Routing|dhcp.option.non_local_source_routing|FT_BOOLEAN|dhcp|0|0x0|Option 20: Non-Local Source Routing
 *|F|Maximum Datagram Reassembly Size|dhcp.option.max_datagram_reassembly_size|FT_UINT16|dhcp|BASE_DEC|0x0|Option 22: Maximum Datagram Reassembly Size
 *|F|Default IP Time-to-Live|dhcp.option.default_ip_ttl|FT_UINT8|dhcp|BASE_DEC|0x0|Option 23: Default IP Time-to-Live
 4.0|F|Path MTU Aging Timeout|dhcp.option.path_mtu_aging_timeout|FT_UINT32|dhcp|BASE_DEC|0x0|Option 24: Path MTU Aging Timeout
@@ -104,25 +122,7 @@
 *|F|StreetTalk Directory Assistance Server|dhcp.option.streettalk_da_server|FT_IPv4|dhcp||0x0|Option 76: StreetTalk Directory Assistance Server
 *|F|Client System Architecture|dhcp.option.client_system_architecture|FT_UINT16|dhcp|BASE_DEC|0x0|Option 93: Client System Architecture
 *|F|Private/Proxy autodiscovery|dhcp.option.private_proxy_autodiscovery|FT_STRINGZ|dhcp||0x0|Option 252: Private/Proxy autodiscovery
-*|F|Seconds elapsed|dhcp.secs|FT_UINT16|dhcp|BASE_DEC|0x0|
-*|F|Bootp flags|dhcp.flags|FT_UINT16|dhcp|BASE_HEX|0x0|
-*|F|Server host name|dhcp.server|FT_STRING|dhcp||0x0|
-*|F|Boot file name|dhcp.file|FT_STRING|dhcp||0x0|
-*|F|Magic cookie|dhcp.cookie|FT_IPv4|dhcp||0x0|
-*|F|Option|dhcp.option.type|FT_UINT8|dhcp|BASE_DEC|0x0|DHCP/BOOTP option type
 *|F|Option End|dhcp.option.end|FT_UINT8|dhcp|BASE_DEC|0x0|Option 255: End
-*|F|Length|dhcp.option.length|FT_UINT8|dhcp|BASE_DEC|0x0|DHCP/BOOTP option length
-*|F|Broadcast flag|dhcp.flags.bc|FT_BOOLEAN|dhcp|16|0x8000|
-*|F|Reserved flags|dhcp.flags.reserved|FT_UINT16|dhcp|BASE_HEX|0x7fff|
-*|F|Flags|dhcp.fqdn.flags|FT_UINT8|dhcp|BASE_HEX|0x0|
-*|F|Reserved flags|dhcp.fqdn.mbz|FT_UINT8|dhcp|BASE_HEX|0xf0|
-*|F|Server DDNS|dhcp.fqdn.n|FT_BOOLEAN|dhcp|8|0x8|If true, server should not do any DDNS updates
-*|F|Encoding|dhcp.fqdn.e|FT_BOOLEAN|dhcp|8|0x4|If true, name is binary encoded
-*|F|Server overrides|dhcp.fqdn.o|FT_BOOLEAN|dhcp|8|0x2|If true, server insists on doing DDNS update
-*|F|Server|dhcp.fqdn.s|FT_BOOLEAN|dhcp|8|0x1|If true, server should do DDNS update
-*|F|A-RR result|dhcp.fqdn.rcode1|FT_UINT8|dhcp|BASE_DEC|0x0|Result code of A-RR update
-*|F|PTR-RR result|dhcp.fqdn.rcode2|FT_UINT8|dhcp|BASE_DEC|0x0|Result code of PTR-RR update
-*|F|Client name|dhcp.fqdn.name|FT_STRING|dhcp||0x0|Name to register via DDNS
 *|P|DHCPv6|dhcpv6
 *|F|Message type|dhcpv6.msgtype|FT_UINT8|dhcpv6|BASE_DEC|0x0|
 *|F|Transaction ID|dhcpv6.xid|FT_UINT24|dhcpv6|BASE_HEX|0x0|
