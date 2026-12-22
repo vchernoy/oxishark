@@ -220,7 +220,7 @@ fn direct(ty: FieldType, name: &str, fields: &Fields) -> Vec<Value> {
 pub const PROTOCOLS: &[&str] = &[
     "frame", "eth", "sll", "null", "ppp", "radiotap", "wlan", "arp", "ip", "ipv6", "icmp",
     "icmpv6", "tcp", "udp", "dns", "mdns", "llmnr", "http", "ssdp", "ah", "esp", "ntp", "igmp",
-    "vrrp", "sctp", "ospf", "dccp", "mpls", "lldp", "dhcp", "dhcpv6",
+    "vrrp", "sctp", "ospf", "dccp", "mpls", "lldp", "dhcp", "dhcpv6", "tls",
 ];
 
 /// Which protocol name tshark gives a frame carrying `dns.*` fields: UDP port 53 is `dns`, 5353
@@ -282,6 +282,7 @@ pub fn protocol_present(name: &str, fields: &Fields) -> bool {
                 && !udp_port_is(fields, "1900")
                 && !fields.chain().contains(&"ssdp")
         }
+        "tls" => fields.chain().contains(&"tls") || has_prefix(fields, "tls"),
         _ => fields.fieldless_protocol(name) || has_prefix(fields, name),
     }
 }
@@ -716,6 +717,126 @@ static FIELDS: &[FieldDef] = &[
         name: "dccp.checksum",
         ty: FieldType::Uint(16),
         source: Source::Direct("dccp.checksum"),
+    },
+    FieldDef {
+        name: "tls.record.content_type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.record.content_type"),
+    },
+    FieldDef {
+        name: "tls.record.opaque_type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.record.opaque_type"),
+    },
+    FieldDef {
+        name: "tls.record.version",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.record.version"),
+    },
+    FieldDef {
+        name: "tls.record.length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.record.length"),
+    },
+    FieldDef {
+        name: "tls.handshake.type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.type"),
+    },
+    FieldDef {
+        name: "tls.handshake.length",
+        ty: FieldType::Uint(24),
+        source: Source::Direct("tls.handshake.length"),
+    },
+    FieldDef {
+        name: "tls.handshake.version",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.version"),
+    },
+    FieldDef {
+        name: "tls.handshake.session_id_length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.session_id_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.cipher_suites_length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.cipher_suites_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.ciphersuite",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.ciphersuite"),
+    },
+    FieldDef {
+        name: "tls.handshake.comp_methods_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.comp_methods_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.comp_method",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.comp_method"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.extension.type",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extension.type"),
+    },
+    FieldDef {
+        name: "tls.handshake.extension.len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extension.len"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_server_name_list_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_server_name_list_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_server_name_type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.extensions_server_name_type"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_server_name_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_server_name_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_server_name",
+        ty: FieldType::Str,
+        source: Source::Direct("tls.handshake.extensions_server_name"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_alpn_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_alpn_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_alpn_str_len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.extensions_alpn_str_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_alpn_str",
+        ty: FieldType::Str,
+        source: Source::Direct("tls.handshake.extensions_alpn_str"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions.supported_versions_len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.extensions.supported_versions_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions.supported_version",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions.supported_version"),
     },
     FieldDef {
         name: "dccp.type",

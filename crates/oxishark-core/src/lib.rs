@@ -20,6 +20,7 @@ mod reasm;
 pub mod save;
 pub mod stats;
 pub mod table;
+mod tls;
 
 pub use capture::{
     Capture, CaptureError, CaptureReader, ChunkParser, Frame, OpenError, Poll, read_capture,

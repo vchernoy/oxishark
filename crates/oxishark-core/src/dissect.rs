@@ -814,7 +814,10 @@ impl Fields {
             self.0.push((name, value.to_string()));
         }
     }
-    fn set_text(&mut self, name: &'static str, render: impl FnOnce() -> String) {
+    pub(crate) fn wants(&self, name: &str) -> bool {
+        self.8.wants(name)
+    }
+    pub(crate) fn set_text(&mut self, name: &'static str, render: impl FnOnce() -> String) {
         if self.8.wants(name) {
             self.0.push((name, render()));
         }
@@ -3040,6 +3043,20 @@ fn dns_udp(payload: &[u8], name: &'static str, mdns: bool, f: &mut Fields) {
 
 /// The protocol the first port of a segment that has one selects, if a port selects any: a port
 /// that another dissector owns without a known name ends the search.
+/// Hands a TCP payload to TLS; the flow table redoes this with the conversation's state.
+fn tls_payload(payload: &[u8], registered: bool, f: &mut Fields) {
+    if let Some(sg) = f.2.as_deref_mut() {
+        sg.tls = Some(registered);
+    }
+    crate::tls::dissect(
+        payload,
+        registered,
+        &mut crate::tls::State::default(),
+        0,
+        &mut crate::tls::Sink::Frame(f),
+    );
+}
+
 fn tcp_name(src: u16, dst: u16, compat: Compat, ntp: bool) -> Option<&'static str> {
     let order = if src < dst {
         [(src, false), (dst, true)]
@@ -3421,6 +3438,9 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
                 _ => match tcp_name(src, dst, f.compat(), ntp) {
                     Some(name) => {
                         f.proto(name);
+                        if name == "tls" {
+                            tls_payload(payload, true, f);
+                        }
                         // Observed: the SSH dissector wants more than four bytes.
                         if name == "ssh" && rep <= 4 {
                             f.exception(false);
@@ -3429,7 +3449,20 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
                     None if payload.len() < rep.min(4) => f.exception(true),
                     // An unclaimed payload inside an ICMP quote is not a hierarchy node.
                     None if quote != Quote::No => {}
-                    None => f.proto("data"),
+                    None if owner == crate::http::Owner::Other
+                        && crate::tls::heuristic(payload) =>
+                    {
+                        f.proto("tls");
+                        tls_payload(payload, false, f);
+                    }
+                    None => {
+                        if owner == crate::http::Owner::Other {
+                            if let Some(sg) = f.2.as_deref_mut() {
+                                sg.tls_data = true;
+                            }
+                        }
+                        f.proto("data");
+                    }
                 },
             }
         }
