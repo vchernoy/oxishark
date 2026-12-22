@@ -173,7 +173,12 @@ handling):
   connection columns such as `conn_state == "REJ"` would come later);
 - clicking a connection sets a display filter for its packets (both addresses and both ports;
   connections split by timeouts on the same ports are not told apart yet);
-- a "Download conn.log" button that saves the exact text `oxiwatch` writes, for Zeek tooling.
+- a "Download conn.log" button that saves the exact text `oxiwatch` writes, for Zeek tooling;
+- a **Log** picker for the protocol logs of the same pass (`dns.log`, `http.log`, `ssl.log`,
+  `ssh.log`, `dhcp.log`, the NTP logs): Zeek's columns, sorting, a download of the same text as
+  `oxiwatch --stdout --log <name>`, and a click on a row filters the packets of its connection
+  (by `uid`, or every connection of a `dhcp.log` row's `uids`). The rows come from
+  `Logs::finish_with_conns`, so they are the ones `oxiwatch` writes at the end of the capture.
 
 ## dns.log
 
@@ -564,6 +569,41 @@ sessions and normal traffic. The first six rules fire exactly once each on the s
 for them and not on the ones kept under the thresholds (`tests/rules.rs`); conn.log and dns.log
 of that capture match Zeek 9.0.2's.
 
+### Built-in rules (the web page's Alerts tab)
+
+`crates/oxiwatch/rules/builtin.rules` holds the rules of the web page's **Alerts** tab; the CLI
+reads the same file:
+
+```
+oxiwatch -r capture.pcap --rules crates/oxiwatch/rules/builtin.rules --stdout --log notice
+```
+
+Their thresholds are low on purpose, for the short captures people open in the page (for a busy
+network start from `examples.rules`):
+
+| rule | log | what it counts |
+|---|---|---|
+| `Scan::Port_Scan` | conn | distinct ports with REJ/S0/RSTOS0 per originator, above 5 in 60 s |
+| `DNS::NXDOMAIN_Storm` | dns | distinct names answered NXDOMAIN per client, above 2 in 60 s |
+| `Conn::Repeated_Failures` | conn | failed TCP connections (REJ/S0/RSTOS0) per originator and responder, above 5 in 60 s |
+
+On `web/examples/portscan.pcap` the first and the third fire once each, on `nxdomain.pcap` the
+second. The Alerts tab evaluates the rules in the browser on the logs of the Connections tab's
+pass (so the page's display filter applies), with the same code (`Rules::notices_with_triggers`):
+
+- a switch per built-in rule (kept in the browser's local storage); the comment lines above a
+  rule in the file are its description in the page;
+- "Your rules": rule text in this format, added after the built-in ones; a mistake is shown
+  with its line (`your rules: line 2: ...`);
+- one row per notice (time, rule, message, detail, source, destination, port, the value `n`,
+  and how many log rows it counted); a click shows the packets of the connections of the rows
+  that the group had in its window when the rule fired (for a `count distinct`, every counted
+  row, repeated values too);
+- "Download notice.log": the same text as `oxiwatch --rules` with the same rules (only the
+  `#open`/`#close` times differ). `tools/wasm/alerts.mjs` checks this in Chromium and WebKit on
+  `portscan.pcap`, `nxdomain.pcap`, `varied.pcap`, `small.pcap` and `tests/data/rules_events.pcap`,
+  with a rule turned off and with rules of the user's.
+
 ### Why a small language of its own
 
 oxishark's display filter crate (`oxishark-filter`) checks every field against the tshark field
@@ -769,9 +809,17 @@ the endpoints and `ts`. On 2026-12-22:
 |---|---|---|---|
 | `gen_zeek_ssh.py` (41 scenarios: logins that succeed, fail or use `none`, banners, compression, line endings, split lines, versions 1.5/1.99/2.0, negotiation failures, DH, group exchange and ECDH, unknown key exchanges, other ports, lower-case versions, missed handshakes, local and remote addresses, IPv6, SSH 1) | 41 | 41 | 697 of 697 |
 | `gen_zeek_ssh.py --random 1` to `7` (2100 random conversations, some damaged) | 1938 | 1938 | 32946 of 32946 |
+| `record_ssh_live.sh` (51 recordings of real OpenSSH 9.6 sessions on loopback: password and key logins that succeed or fail, 12 key exchanges including `sntrup761x25519-sha512`, 7 ciphers, 7 MACs, 5 host key types, compression, negotiation failures, `ssh-keyscan`, a bare version line, HTTP sent to port 22, scp, sftp, an interactive session, a multiplexed one, port 2222) | 52 | 52 | 884 of 884 |
 
-`conn.log`'s `service` agrees on all of these connections. `tests/zeek_ssh.rs` keeps the first
-capture with Zeek's `ssh.log` and `conn.log` and fails on any difference.
+`conn.log`'s `service` agrees on all of these connections; on the live recordings all of `conn.log`
+(53 rows, 1113 cells) and the one `http.log` row agree too, also as JSON. `tests/zeek_ssh.rs` keeps
+the first generated capture and the live recordings (`tests/data/zeek_ssh_live.pcap.gz`) with Zeek's
+logs and fails on any difference.
+
+The live recordings use one client and server, OpenSSH 9.6p1 on Ubuntu 24.04, over IPv4 only (the
+sandbox where they were made has no IPv6); other implementations and IPv6 are covered by the
+generated captures. `tools/corpus/record_ssh_live.sh` makes them again; it creates local users and
+starts its own `sshd`, so it is meant for a throwaway container.
 
 ### Known differences
 

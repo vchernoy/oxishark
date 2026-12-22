@@ -34,8 +34,8 @@ enum Stat {
     Table(Table),
     Phs(Hierarchy),
     Io(IoStat),
-    /// Zeek-style connections (`oxiwatch`'s `conn.log`); the string is the `#open`/`#close` stamp.
-    Conn(Box<oxiwatch::Logs>, String),
+    /// Zeek-style logs (`oxiwatch`'s `conn.log`, `dns.log`, ...), see [`super::watch`].
+    Conn(Box<super::watch::Watch>),
 }
 
 /// A statistics pass in progress.
@@ -124,37 +124,15 @@ fn push_hierarchy(out: &mut String, tree: &Hierarchy) {
     out.push(']');
 }
 
-/// `"kind":"conn","rows":[[22 conn.log cells],..],"selectors":[..],"log":".."`: the cells
-/// exactly as `oxiwatch` writes them, a display filter per connection and the whole file.
-fn push_connections(out: &mut String, logs: &oxiwatch::Logs, stamp: &str) {
-    use oxiwatch::log;
-    let rows = logs.conns();
-    out.push_str("\"kind\":\"conn\",\"rows\":[");
-    for (k, c) in rows.iter().enumerate() {
-        if k > 0 {
-            out.push(',');
-        }
-        out.push('[');
-        for (j, cell) in log::cells(c).iter().enumerate() {
-            if j > 0 {
-                out.push(',');
-            }
-            push_json_str(out, cell);
-        }
-        out.push(']');
-    }
-    out.push_str("],\"selectors\":[");
-    for (k, c) in rows.iter().enumerate() {
-        if k > 0 {
-            out.push(',');
-        }
-        push_json_str(out, &log::selector(c));
-    }
-    out.push_str("],\"log\":");
-    push_json_str(out, &log::text(&rows, stamp, stamp));
-}
-
 impl StatRun {
+    /// The logs of a finished Connections pass.
+    pub(super) fn watch(&self) -> Option<&super::watch::Watch> {
+        match &self.stat {
+            Stat::Conn(w) if self.error.is_none() && self.next >= self.total => Some(w),
+            _ => None,
+        }
+    }
+
     // Count one frame without reading its bytes when the index is sufficient.
     fn count_indexed(&mut self, session: &Session) -> bool {
         if !session.use_summary {
@@ -245,7 +223,7 @@ impl StatRun {
                 io.add_fields(fr, &fields, &[pass], !fields.io_tap_skipped());
                 self.check_intervals();
             }
-            Stat::Conn(table, _) => {
+            Stat::Conn(table) => {
                 if pass {
                     table.frame_fields(fr, &fields);
                     if table.len() > MAX_ROWS {
@@ -262,7 +240,7 @@ impl StatRun {
         let mut out = String::from("{\"ok\":true,");
         match &self.stat {
             Stat::Phs(tree) => push_hierarchy(&mut out, tree),
-            Stat::Conn(table, stamp) => push_connections(&mut out, table, stamp),
+            Stat::Conn(watch) => watch.push_result(&mut out),
             Stat::Table(t) => {
                 let spec = t.spec();
                 let (kind, proto) = kind_name(spec);
@@ -402,7 +380,8 @@ impl Session {
         let (stat, fragments) = if let Some(rest) = spec.strip_prefix("conn") {
             // `conn,<unix seconds>`: the page's clock for the `#open`/`#close` lines.
             let secs = rest.trim_start_matches(',').parse::<u64>().unwrap_or(0);
-            (Stat::Conn(Box::default(), oxiwatch::log::stamp(secs)), None)
+            let stamp = oxiwatch::log::stamp(secs);
+            (Stat::Conn(Box::new(super::watch::Watch::new(stamp))), None)
         } else if spec == "io,phs" {
             (Stat::Phs(Hierarchy::new(text)), None)
         } else if let Some(io) = IoSpec::parse(spec, Compat::default()) {
@@ -688,6 +667,8 @@ mod tests {
             ("io,stat,0.001", "frame.number == 4"),
             ("io,stat,0.001", "frame.number == 0"),
             ("io,stat,0.1", "http.request.uri contains \"example\""),
+            ("conn,0", ""),
+            ("conn,0", "tcp.port == 80"),
         ] {
             whole.set_summary(false);
             let want = memory(&mut whole, spec, filter, u32::MAX);
