@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Compatibility results against tshark
+    url: https://github.com/vchernoy/oxishark/blob/main/docs/tshark-versions.md
+    about: Check the published comparison before reporting a difference.

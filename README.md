@@ -29,7 +29,7 @@ Expected output in both formats, with one tab between columns:
 
 To verify, repeat the command with `tshark` in place of `oxishark`.
 [Compare the results on five TShark versions](docs/dns-compatibility.md).
-[Report a difference](https://github.com/vchernoy/oxishark/issues/new?template=mismatch.md)
+Found a difference from tshark? [Open an issue](https://github.com/vchernoy/oxishark/issues/new?template=mismatch.yml)
 using synthetic data. Keep private captures on your device.
 
 ## Overview

@@ -1,0 +1,77 @@
+name: Difference from tshark
+description: oxishark prints something different from tshark for the same capture and command
+title: "Mismatch: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for checking oxishark against tshark. Please fill in every required field so the difference can be reproduced without follow-up questions.
+
+        **Privacy:** do not upload private captures. A display filter can leave original payloads, identifiers and comments intact. If you can, recreate the smallest failing sequence with synthetic data (reserved example addresses and names, for example starting from `tools/oracle/first_dns.py`) and check that both commands still show the difference. If the difference only appears with private data, share the commands and redacted output without the capture.
+  - type: input
+    id: oxishark-version
+    attributes:
+      label: oxishark version
+      description: Output of `oxishark --version`, or the build revision shown on the web page.
+      placeholder: "oxishark 0.0.1"
+    validations:
+      required: true
+  - type: input
+    id: tshark-version
+    attributes:
+      label: tshark version
+      description: First line of `tshark --version`.
+      placeholder: "TShark (Wireshark) 4.2.2"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: OS and version; for the web page also the browser. Mention the time zone or locale if times differ.
+      placeholder: "Ubuntu 24.04 / macOS 15 / Windows 11; Safari 18"
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Exact command
+      description: The same command for both tools, including filters, `-e` fields, `OXISHARK_COMPAT`, preferences and name resolution options.
+      render: shell
+      placeholder: "oxishark -r sample.pcap -Y dns -T fields -e frame.number -e dns.qry.name"
+    validations:
+      required: true
+  - type: textarea
+    id: tshark-output
+    attributes:
+      label: What tshark printed
+      description: The relevant rows, starting at the first differing frame. Include warnings and the exit code if relevant.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: oxishark-output
+    attributes:
+      label: What oxishark printed
+      description: The same rows from oxishark, plus warnings and the exit code if relevant.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: capture
+    attributes:
+      label: Capture
+      description: Attach a small capture that reproduces the difference (drag a .pcap or .pcapng into this box; zip it if GitHub refuses the extension), or a script that generates it.
+  - type: checkboxes
+    id: capture-sharing
+    attributes:
+      label: Sharing
+      options:
+        - label: The capture is synthetic or safe to publish.
+        - label: The capture cannot be shared; I described it and redacted the output instead.
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: Does it repeat? Does it depend on the tshark version or on an option?
