@@ -43,6 +43,154 @@ impl Echo {
     }
 }
 
+/// What an echo reply shows about its request: `icmp.resp_to` and `icmp.resptime` (the
+/// `icmpv6` pair for `ICMPv6`). Only the reply carries it; with one pass `tshark` never shows
+/// `resp_in` or `no_resp` on the request.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Reply {
+    request: u32,
+    /// Reply time minus request time (negative when the reply came first in the file).
+    nanos: i64,
+    v6: bool,
+    /// Print the time with the fewest digits that read back (tshark 4.6).
+    shortest: bool,
+}
+
+impl Reply {
+    /// Adds the fields right after the echo identifier and sequence number.
+    pub(crate) fn apply(&self, f: &mut Fields) {
+        let (anchor, to, time) = if self.v6 {
+            (
+                "icmpv6.echo.sequence_number",
+                "icmpv6.resp_to",
+                "icmpv6.resptime",
+            )
+        } else {
+            ("icmp.seq_le", "icmp.resp_to", "icmp.resptime")
+        };
+        let at =
+            f.0.iter()
+                .rposition(|(name, _)| *name == anchor)
+                .map_or(f.0.len(), |i| i + 1);
+        f.0.splice(
+            at..at,
+            [
+                (to, self.request.to_string()),
+                (time, milliseconds(self.nanos, self.shortest)),
+            ],
+        );
+    }
+}
+
+/// `nanos` as milliseconds the way `tshark` prints a double. Up to 4.4 that is fifteen significant
+/// digits without trailing zeros; 4.6 takes the fewest digits, at least six, that read back as the
+/// same double. Both use an exponent below `1e-4` and once the digits run out (`1e+06`).
+#[allow(clippy::cast_precision_loss)] // The value is a double on tshark's side too.
+fn milliseconds(nanos: i64, shortest: bool) -> String {
+    // Whole seconds and the rest, both truncated toward zero, then summed as doubles.
+    let seconds = nanos / 1_000_000_000;
+    let rest = nanos % 1_000_000_000;
+    let value = seconds as f64 * 1000.0 + rest as f64 / 1e6;
+    if value == 0.0 {
+        return "0".into();
+    }
+    if !shortest {
+        return general(value, 15);
+    }
+    (6..17)
+        .map(|digits| general(value, digits))
+        .find(|text| {
+            text.parse::<f64>()
+                .is_ok_and(|back| back.to_bits() == value.to_bits())
+        })
+        .unwrap_or_else(|| general(value, 17))
+}
+
+/// `value` as C's `%.{digits}g` prints it.
+fn general(value: f64, digits: usize) -> String {
+    let text = format!("{:.*e}", digits - 1, value.abs());
+    let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    let mantissa: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let digits_kept = mantissa.trim_end_matches('0');
+    let digits_kept = if digits_kept.is_empty() {
+        "0"
+    } else {
+        digits_kept
+    };
+    let sign = if value < 0.0 { "-" } else { "" };
+    let limit = i32::try_from(digits).unwrap_or(i32::MAX);
+    if exponent < -4 || exponent >= limit {
+        let (first, rest) = digits_kept.split_at(1);
+        let point = if rest.is_empty() { "" } else { "." };
+        let exponent_sign = if exponent < 0 { '-' } else { '+' };
+        return format!(
+            "{sign}{first}{point}{rest}e{exponent_sign}{:02}",
+            exponent.abs()
+        );
+    }
+    if exponent < 0 {
+        let zeros = "0".repeat(usize::try_from(-exponent - 1).unwrap_or(0));
+        return format!("{sign}0.{zeros}{digits_kept}");
+    }
+    let whole = usize::try_from(exponent).unwrap_or(0) + 1;
+    if digits_kept.len() <= whole {
+        format!(
+            "{sign}{digits_kept}{}",
+            "0".repeat(whole - digits_kept.len())
+        )
+    } else {
+        format!("{sign}{}.{}", &digits_kept[..whole], &digits_kept[whole..])
+    }
+}
+
+/// Echo requests waiting for their reply, over every frame of a capture.
+#[derive(Debug, Default)]
+pub(crate) struct Pairs {
+    pending: HashMap<Key, (u32, i64)>,
+    /// The most requests kept; the oldest tenth goes when it is passed.
+    limit: usize,
+}
+
+impl Pairs {
+    pub(crate) fn new(limit: usize) -> Self {
+        Self {
+            pending: HashMap::new(),
+            limit: limit.max(1),
+        }
+    }
+
+    /// Takes the next echo frame in file order: a request waits for its reply (a later request
+    /// with the same key replaces it), a reply takes its request away.
+    pub(crate) fn observe(
+        &mut self,
+        frame: &Frame<'_>,
+        echo: &Echo,
+        shortest: bool,
+    ) -> Option<Reply> {
+        let number = u32::try_from(frame.number).unwrap_or(u32::MAX);
+        let time = Table::time(frame);
+        if echo.request {
+            self.pending.insert(echo.key, (number, time));
+            if self.pending.len() > self.limit {
+                let mut seen: Vec<u32> = self.pending.values().map(|v| v.0).collect();
+                let drop = (seen.len() / 10).max(1);
+                let (_, cut, _) = seen.select_nth_unstable(drop - 1);
+                let cut = *cut;
+                self.pending.retain(|_, v| v.0 > cut);
+            }
+            return None;
+        }
+        let (request, start) = self.pending.remove(&echo.key)?;
+        Some(Reply {
+            request,
+            nanos: time.saturating_sub(start),
+            v6: echo.v6,
+            shortest,
+        })
+    }
+}
+
 /// Echo response times for one ICMP address family.
 #[derive(Default)]
 pub struct IcmpSrt {
@@ -175,6 +323,64 @@ Minimum   Maximum   Mean      Median    SDeviation     Min Frame Max Frame
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn response_time_prints_like_a_double() {
+        for (nanos, text) in [
+            (0, "0"),
+            (1, "1e-06"),
+            (-1, "-1e-06"),
+            (15, "1.5e-05"),
+            (100, "0.0001"),
+            (15_000, "0.015"),
+            (1_000_000, "1"),
+            (123_456_789_012, "123456.789012"),
+            (100_000_000_000, "100000"),
+            (123_456_789_012_345, "123456789.012345"),
+            (100_000_000_000_000_005, "100000000000"),
+            (4_000_000_000_000_000, "4000000000"),
+            (-1_000_000, "-1"),
+        ] {
+            assert_eq!(milliseconds(nanos, false), text, "{nanos} ns");
+        }
+    }
+
+    #[test]
+    fn response_time_of_4_6_has_the_shortest_digits() {
+        for (nanos, text) in [
+            (1_841_830_143, "1841.8301430000001"),
+            (100_000_000_000, "100000"),
+            (1_000_000_000_000, "1e+06"),
+            (1_500_000_000, "1500"),
+            (123_456_789_012, "123456.789012"),
+            (2_000_000_000_000_000, "2e+09"),
+            (-1, "-1e-06"),
+        ] {
+            assert_eq!(milliseconds(nanos, true), text, "{nanos} ns");
+        }
+    }
+
+    #[test]
+    fn reply_takes_its_request_and_a_duplicate_gets_nothing() {
+        let mut pairs = Pairs::new(2);
+        let ends = (Addr::default(), Addr::default());
+        let request = Echo::new(ends, 8, 0xff00, 42, 1);
+        let reply = Echo::new(ends, 0, 0x0701, 42, 1);
+        let mut frame = Frame {
+            number: 1,
+            ts_sec: 1,
+            ts_nsec: 0,
+            orig_len: 0,
+            linktype: 1,
+            data: &[],
+        };
+        assert_eq!(pairs.observe(&frame, &request, false), None);
+        frame.number = 2;
+        frame.ts_nsec = 1500;
+        let got = pairs.observe(&frame, &reply, false).unwrap();
+        assert_eq!((got.request, got.nanos), (1, 1500));
+        assert_eq!(pairs.observe(&frame, &reply, false), None);
+    }
 
     #[test]
     fn replacement_at_capacity_and_one_reply_per_key() {

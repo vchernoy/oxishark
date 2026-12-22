@@ -255,6 +255,10 @@
 *|F|Address|icmp.int_ident.ipv6|FT_IPv6|icmp||0x0|
 *|F|Address|icmp.int_ident.address|FT_BYTES|icmp||0x0|
 *|F|Bad checksum|icmp.checksum_bad|FT_NONE|icmp||0x0|
+*|F|Response frame|icmp.resp_in|FT_FRAMENUM|icmp||0x0|The frame number of the corresponding response
+*|F|No response seen|icmp.no_resp|FT_NONE|icmp||0x0|No corresponding response frame was seen
+*|F|Request frame|icmp.resp_to|FT_FRAMENUM|icmp||0x0|The frame number of the corresponding request
+*|F|Response time|icmp.resptime|FT_DOUBLE|icmp||0x0|The time between the request and the response, in ms.
 *|F|Bad checksum|icmp.ext.checksum_bad|FT_NONE|icmp||0x0|
 *|P|Internet Control Message Protocol v6|icmpv6
 *|F|Type|icmpv6.type|FT_UINT8|icmpv6|BASE_DEC|0x0|Indicates the type of the message
@@ -264,6 +268,10 @@
 *|F|Identifier|icmpv6.echo.identifier|FT_UINT16|icmpv6|BASE_HEX|0x0|An identifier to aid in matching with Request and Reply
 *|F|Sequence|icmpv6.echo.sequence_number|FT_UINT16|icmpv6|BASE_DEC|0x0|A sequence number to aid in matching Echo Replies to this Echo Request
 *|F|Bad checksum|icmpv6.checksum_bad.expert|FT_NONE|icmpv6||0x0|
+*|F|Response In|icmpv6.resp_in|FT_FRAMENUM|icmpv6||0x0|The response to this request is in this frame
+*|F|No response seen|icmpv6.no_resp|FT_NONE|icmpv6||0x0|No corresponding response frame was seen
+*|F|Response To|icmpv6.resp_to|FT_FRAMENUM|icmpv6||0x0|This is the response to the request in this frame
+*|F|Response Time|icmpv6.resptime|FT_DOUBLE|icmpv6||0x0|The time between the request and the response, in ms.
 *|P|IEEE 802.11 wireless LAN|wlan
 *|F|Type|wlan.fc.type|FT_UINT8|wlan|BASE_DEC|0xc|Frame type
 *|F|Subtype|wlan.fc.subtype|FT_UINT8|wlan|BASE_DEC|0xf0|Frame subtype

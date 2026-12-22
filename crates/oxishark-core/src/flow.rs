@@ -518,6 +518,8 @@ pub struct Annotation {
     /// The conversation was taken for HTTP by an earlier segment (no reassembly): the HTTP fields
     /// of a segment that does not look like HTTP by itself.
     bound_http: Vec<(&'static str, String)>,
+    /// An ICMP or `ICMPv6` echo reply: the request it answers.
+    echo: Option<Box<crate::stats::icmp::Reply>>,
 }
 
 /// What the reassembly adds to the frame that ends a message.
@@ -563,6 +565,10 @@ fn rel_time(ns: Ns) -> String {
 impl Annotation {
     /// Adds the fields to a frame's list, right after its TCP fields.
     pub fn apply(&self, f: &mut Fields) {
+        if let Some(reply) = &self.echo {
+            reply.apply(f);
+            return;
+        }
         let mut out: Vec<(&'static str, String)> = Vec::with_capacity(6);
         out.push(("tcp.stream", self.stream.to_string()));
         if self.show_seq {
@@ -740,6 +746,17 @@ pub fn depends_on_flows(name: &str) -> bool {
         || name.starts_with("tcp.segment")
         || name.starts_with("http.")
         || name.starts_with("dns.")
+        || matches!(
+            name,
+            "icmp.resp_to"
+                | "icmp.resptime"
+                | "icmp.resp_in"
+                | "icmp.no_resp"
+                | "icmpv6.resp_to"
+                | "icmpv6.resptime"
+                | "icmpv6.resp_in"
+                | "icmpv6.no_resp"
+        )
 }
 
 /// The conversation table.
@@ -750,6 +767,8 @@ pub struct Flows {
     // Boxed: a `Conv` is large (two `Dir`s), and growing the table moves every entry, so the
     // peak of a rehash is old table plus new table of whole entries.
     map: HashMap<Key, Box<Conv>, BuildHasherDefault<Fx>>,
+    /// Echo requests waiting for their replies.
+    echoes: crate::stats::icmp::Pairs,
     /// Streams numbered so far (also those since dropped).
     streams: u32,
     /// Unacknowledged segments held over all conversations.
@@ -767,6 +786,7 @@ impl Flows {
         Self {
             prefs,
             limits,
+            echoes: crate::stats::icmp::Pairs::new(limits.max_flows),
             map: HashMap::default(),
             streams: 0,
             segments: 0,
@@ -847,6 +867,15 @@ impl Flows {
     /// Takes the next frame (in file order), already dissected into `f`, and returns what its
     /// conversation adds to it; `None` when the frame has no TCP segment with a conversation.
     pub fn annotate(&mut self, fr: &Frame<'_>, f: &Fields) -> Option<Annotation> {
+        if let Some(echo) = &f.5.echo {
+            return self
+                .echoes
+                .observe(fr, echo, f.compat().is_46())
+                .map(|reply| Annotation {
+                    echo: Some(Box::new(reply)),
+                    ..Annotation::default()
+                });
+        }
         // HTTP/2 on SSDP allocates TCP conversation data once per UDP conversation,
         // without displaying tcp.stream. Share the table's eviction and numbering.
         if let (Some((sport, dport)), Some((src, dst))) = (f.4, f.3) {
@@ -1376,6 +1405,7 @@ impl Conv {
             strip_http: false,
             reasm: None,
             bound_http: Vec::new(),
+            echo: None,
         };
         if s.bogus_header {
             return out;

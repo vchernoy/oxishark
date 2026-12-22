@@ -3071,7 +3071,15 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   `.res` 2, and `.checksum`, `.checksum.status` the whole structure (status 3 when the checksum is zero). Objects: length, class and
   type (an unknown type of class 0 or 1 shows the type twice), MPLS label stack entries (class 1, type 1), interface information
   (class 2) and identification (class 3).
-- Not done: `icmp.resp_to`/`resptime`/`data_time*`, Mobile IP advertisements (`icmp.mip.*`), extended echo (types 42 and 43),
+- Echo pairing (#626; `tools/oracle/icmp_pairs.py`, 4.0.17 to 4.6.10 alike): an echo reply (`icmp` types 8 and 0, `icmpv6` 128 and 129)
+  shows `resp_to` (the number of its request) and `resptime` (milliseconds) right after the sequence number, for both families
+  (`icmpv6.resp_to`, `icmpv6.resptime`). The pairing is the one of `-z icmp,srt`: the endpoints (either direction), identifier, sequence
+  number and the checksum adjusted for the type change must match, the code and the payload do not; a later request with the same key
+  replaces the earlier one, a reply uses its request up (a second reply gets nothing), and a reply captured before its request
+  gets a negative time. Frames are paired in file order whatever the display filter says. The time is printed as a double with fifteen
+  significant digits and no trailing zeros, with an exponent below `1e-4`: `1e-06`, `1.5e-05`, `0.0001`, `123456.789012`, `-1e-06`.
+  `resp_in` and `no_resp` (on the request) appear only with `-2`; they are not produced.
+- Not done: `icmp.data_time*`, Mobile IP advertisements (`icmp.mip.*`), extended echo (types 42 and 43),
   unknown address families in interface objects, messages cut on the wire inside an interface object, and the ICMPv6 options.
 
 ## DNS over TCP: flagged segments (#245)
