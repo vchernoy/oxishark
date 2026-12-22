@@ -569,6 +569,41 @@ sessions and normal traffic. The first six rules fire exactly once each on the s
 for them and not on the ones kept under the thresholds (`tests/rules.rs`); conn.log and dns.log
 of that capture match Zeek 9.0.2's.
 
+### Built-in rules (the web page's Alerts tab)
+
+`crates/oxiwatch/rules/builtin.rules` holds the rules of the web page's **Alerts** tab; the CLI
+reads the same file:
+
+```
+oxiwatch -r capture.pcap --rules crates/oxiwatch/rules/builtin.rules --stdout --log notice
+```
+
+Their thresholds are low on purpose, for the short captures people open in the page (for a busy
+network start from `examples.rules`):
+
+| rule | log | what it counts |
+|---|---|---|
+| `Scan::Port_Scan` | conn | distinct ports with REJ/S0/RSTOS0 per originator, above 5 in 60 s |
+| `DNS::NXDOMAIN_Storm` | dns | distinct names answered NXDOMAIN per client, above 2 in 60 s |
+| `Conn::Repeated_Failures` | conn | failed TCP connections (REJ/S0/RSTOS0) per originator and responder, above 5 in 60 s |
+
+On `web/examples/portscan.pcap` the first and the third fire once each, on `nxdomain.pcap` the
+second. The Alerts tab evaluates the rules in the browser on the logs of the Connections tab's
+pass (so the page's display filter applies), with the same code (`Rules::notices_with_triggers`):
+
+- a switch per built-in rule (kept in the browser's local storage); the comment lines above a
+  rule in the file are its description in the page;
+- "Your rules": rule text in this format, added after the built-in ones; a mistake is shown
+  with its line (`your rules: line 2: ...`);
+- one row per notice (time, rule, message, detail, source, destination, port, the value `n`,
+  and how many log rows it counted); a click shows the packets of the connections of the rows
+  that the group had in its window when the rule fired (for a `count distinct`, every counted
+  row, repeated values too);
+- "Download notice.log": the same text as `oxiwatch --rules` with the same rules (only the
+  `#open`/`#close` times differ). `tools/wasm/alerts.mjs` checks this in Chromium and WebKit on
+  `portscan.pcap`, `nxdomain.pcap`, `varied.pcap`, `small.pcap` and `tests/data/rules_events.pcap`,
+  with a rule turned off and with rules of the user's.
+
 ### Why a small language of its own
 
 oxishark's display filter crate (`oxishark-filter`) checks every field against the tshark field

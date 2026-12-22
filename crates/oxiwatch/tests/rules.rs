@@ -252,3 +252,36 @@ fn command_line() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// The built-in rules of the web page's Alerts tab, through the command line: one notice per
+/// scenario of the two example captures (the browser check compares the page with this output).
+#[test]
+fn builtin_rules_on_web_examples() {
+    let exe = env!("CARGO_BIN_EXE_oxiwatch");
+    let rules = common::root().join("crates/oxiwatch/rules/builtin.rules");
+    for (capture, want) in [
+        (
+            "portscan.pcap",
+            vec!["Scan::Port_Scan", "Conn::Repeated_Failures"],
+        ),
+        ("nxdomain.pcap", vec!["DNS::NXDOMAIN_Storm"]),
+        ("small.pcap", vec![]),
+    ] {
+        let out = Command::new(exe)
+            .arg("-r")
+            .arg(common::root().join("web/examples").join(capture))
+            .arg("--rules")
+            .arg(&rules)
+            .args(["--stdout", "--log", "notice"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{capture}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        let notes: Vec<&str> = text
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .map(|l| l.split('\t').nth(10).unwrap_or(""))
+            .collect();
+        assert_eq!(notes, want, "{capture}");
+    }
+}
