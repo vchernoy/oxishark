@@ -296,6 +296,7 @@ impl Store {
             .metas
             .get(i)
             .and_then(|m| self.notes.get(m.note as usize))
+            .filter(|a| !(taps && a.is_datagram()))
         {
             a.apply(&mut f);
         }

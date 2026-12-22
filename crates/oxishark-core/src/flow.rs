@@ -597,6 +597,23 @@ fn rel_time(ns: Ns) -> String {
 }
 
 impl Annotation {
+    /// The note holds IPv4 defragmentation or UDP conversation fields (no TCP ones). The
+    /// statistics taps leave it out: they keep their own handling of fragments.
+    #[must_use]
+    pub fn is_datagram(&self) -> bool {
+        self.reasm.as_ref().is_some_and(|r| r.datagram.is_some())
+    }
+
+    /// The frame carries an IPv4 fragment that took part in the defragmentation: what the index
+    /// holds about it is not what the statistics taps see.
+    #[must_use]
+    pub fn is_fragment(&self) -> bool {
+        self.reasm
+            .as_ref()
+            .and_then(|r| r.datagram.as_ref())
+            .is_some_and(|d| d.defrag.is_some())
+    }
+
     /// Adds the fields to a frame's list, right after its TCP fields.
     pub fn apply(&self, f: &mut Fields) {
         if let Some(d) = self.reasm.as_ref().and_then(|r| r.datagram.as_ref()) {
