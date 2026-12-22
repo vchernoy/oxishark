@@ -3345,14 +3345,23 @@ fn dns_udp(payload: &[u8], name: &'static str, mdns: bool, f: &mut Fields) {
 /// The protocol the first port of a segment that has one selects, if a port selects any: a port
 /// that another dissector owns without a known name ends the search.
 /// Hands a TCP payload to TLS; the flow table redoes this with the conversation's state.
-fn tls_payload(payload: &[u8], registered: bool, f: &mut Fields) {
+fn tls_payload(payload: &[u8], registered: bool, ports: (u16, u16), f: &mut Fields) {
+    let port_app = if registered {
+        crate::tls::port_app(ports.0).or_else(|| crate::tls::port_app(ports.1))
+    } else {
+        None
+    };
     if let Some(sg) = f.2.as_deref_mut() {
         sg.tls = Some(registered);
+        sg.tls_app = port_app;
     }
     crate::tls::dissect(
         payload,
         registered,
-        &mut crate::tls::State::default(),
+        &mut crate::tls::State::on_port(
+            port_app,
+            !f.compat().is_40_or_42() && f.compat() != Compat::V44,
+        ),
         0,
         &mut crate::tls::Sink::Frame(f),
     );
@@ -3740,7 +3749,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
                     Some(name) => {
                         f.proto(name);
                         if name == "tls" {
-                            tls_payload(payload, true, f);
+                            tls_payload(payload, true, (src, dst), f);
                         }
                         // Observed: the SSH dissector wants more than four bytes.
                         if name == "ssh" && rep <= 4 {
@@ -3754,7 +3763,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
                         && crate::tls::heuristic(payload) =>
                     {
                         f.proto("tls");
-                        tls_payload(payload, false, f);
+                        tls_payload(payload, false, (src, dst), f);
                     }
                     None => {
                         if owner == crate::http::Owner::Other {
