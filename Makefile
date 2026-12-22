@@ -35,6 +35,7 @@ corpus:
 	python3 tools/corpus/gen_random.py corpus/generated 1
 	python3 tools/corpus/gen_random.py corpus/generated 2
 	python3 tools/corpus/capture_loopback.py corpus/loopback http_big
+	python3 tools/corpus/gen_tcp_cases.py corpus/tcp_cases
 
 # Compare against tshark. Thresholds only ratchet up: raise them when agreement improves.
 oracle:

@@ -7,6 +7,7 @@ __pycache__/
 /corpus/reasm/
 /corpus/reasm_edge/
 /corpus/detect/
+/corpus/tcp_cases/
 /corpus/loopback/http_big.pcap
 /bench-data/
 # cargo-fuzz (nightly, separate from the main workspace): see CONTRIBUTING.md

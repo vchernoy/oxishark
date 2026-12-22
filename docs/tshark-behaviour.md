@@ -2772,6 +2772,25 @@ snapshots of 240 through 243 bytes still match `-Y dhcp` but have
 empty fixed fields. A datagram ending at the same offset exposes
 the fixed fields. The tests cover both UDP port directions.
 
+### DHCPv4 client identifier and hardware address (#554)
+
+On 4.2.2 an option 61 (client identifier) with a seven-byte body repeats
+`dhcp.hw.type` once for its first byte when that byte is 1 through 47, so
+`-E occurrence=a -E aggregator='|'` prints `0x01|0x01`. Bytes 0 and 48
+through 255 add nothing (byte 255 starts a DUID layout instead). Types 1 and
+6 also add `dhcp.hw.mac_addr` for the six bytes that follow. Other body
+lengths add neither field. Each option counts only when its whole body
+is captured, in either order of repeated options, and the end option stops
+the walk; a message that ends inside an option keeps the fields found so far.
+
+On 4.6.10 a message with option 61 twice gives neither occurrence (4.0.17 through 4.4.19 count both).
+
+The fixed header gives `dhcp.hw.mac_addr` only for a six-byte hardware address
+with hardware type 1 or 6. Other lengths expose the bytes through
+`dhcp.hw.addr` and `dhcp.hw.addr_padding`, which oxishark does not support
+yet. `tools/oracle/dhcp.py` covers all 256 hardware type bytes, body lengths 0
+through 13 and snapshot cuts through the address.
+
 ### Mandatory LLDP fields (#523)
 
 In `tools/oracle/lldp.py`, the Ethernet payload
