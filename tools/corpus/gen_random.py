@@ -197,3 +197,9 @@ import gen_payload_ports  # noqa: E402
 
 # Ports that take a segment by its payload (`corpus/payload_ports/`, #210).
 gen_payload_ports.generate(os.path.join(CORPUS, "payload_ports"), SEED)
+
+import gen_http_header  # noqa: E402
+
+# HTTP header ends, FIN placement, spurious retransmissions and long chunked bodies
+# (`corpus/http_header/`, #556, #557).
+gen_http_header.generate(os.path.join(CORPUS, "http_header"), SEED)
