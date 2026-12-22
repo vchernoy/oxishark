@@ -2,7 +2,7 @@
 //!
 //! [`HttpObjects`] takes every frame in file order and puts the HTTP messages of each TCP
 //! conversation together the way tshark's reassembly does (the message boundaries come from the
-//! same code as the HTTP fields, [`crate::http::extent`]); each finished message whose body is not
+//! same code as the HTTP fields, `http::extent`); each finished message whose body is not
 //! empty becomes an [`HttpObject`]: the body with its chunked transfer coding and its content
 //! coding undone, the frame where the message ended, the host and content type, and the file name
 //! tshark proposes for it. [`names::Names`] then numbers the names that repeat.
@@ -256,7 +256,7 @@ impl HttpObjects {
         self.add(fr, &f);
     }
 
-    /// Takes the TCP segment of `fr`, dissected (by [`crate::dissect`]) into `f`.
+    /// Takes the TCP segment of `fr`, dissected (by [`crate::dissect()`]) into `f`.
     pub fn add(&mut self, fr: &Frame<'_>, f: &Fields) {
         if f.7.udp {
             self.datagram(fr, f);
