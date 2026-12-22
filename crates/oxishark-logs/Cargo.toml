@@ -1,0 +1,23 @@
+[package]
+name = "oxishark-logs"
+description = "oxilog: Zeek-style connection logs (conn.log) from pcap/pcapng captures, built on oxishark-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+readme = "../../README.md"
+keywords = ["pcap", "network", "zeek", "conn-log"]
+categories = ["command-line-utilities", "network-programming"]
+
+[[bin]]
+name = "oxilog"
+path = "src/main.rs"
+
+[dependencies]
+oxishark-core.workspace = true
+oxishark-input.workspace = true
+
+[lints]
+workspace = true
