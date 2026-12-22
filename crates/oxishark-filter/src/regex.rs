@@ -1,4 +1,4 @@
-//! A small backtracking regular expression matcher for `matches`.
+//! A small linear-time regular expression matcher for `matches`.
 //!
 //! Wireshark uses PCRE2; we support the subset that shows up in display filters: literals,
 //! `.`, classes `[a-z]` / `[^x]`, the escapes `\d \D \w \W \s \S \b \B \xHH \n \r \t`, anchors
@@ -7,8 +7,10 @@
 //! switched off, which is what tshark 4.2 does for `matches`. Back-references, look-around and
 //! Unicode classes are rejected when the pattern is compiled.
 //!
-//! Matching works on bytes; `.` and negated classes consume one whole UTF-8 sequence. A step
-//! budget keeps pathological patterns from running away (the match then simply fails).
+//! Matching works on bytes; `.` and negated classes consume one whole UTF-8 sequence. The
+//! pattern is compiled to an NFA that is simulated in lock step (Thompson/Pike style), so a
+//! match costs at most `text length * program size` and a crafted pattern cannot blow up.
+//! Only a yes/no answer is needed, so greedy and lazy quantifiers behave the same.
 
 /// Why a pattern was rejected.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,13 +48,26 @@ enum ClassItem {
 /// A compiled pattern.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Regex {
-    root: Node,
+    prog: Vec<Inst>,
+}
+
+/// One NFA instruction. The bool on `Byte` / `Class` is case-insensitive matching.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Inst {
+    Byte(u8, bool),
+    Any,
+    Class(Vec<ClassItem>, bool, bool),
+    Start,
+    End,
+    WordB(bool),
+    Jmp(usize),
+    Split(usize, usize),
+    Match,
 }
 
 const MAX_REPEAT: u32 = 1000;
-const STEP_BUDGET: usize = 2_000_000;
-/// Nesting of match calls (group repetitions recurse once per iteration) before a match gives up.
-const MAX_DEPTH: usize = 1200;
+/// Largest compiled program (counted repeats are expanded); bigger patterns are rejected.
+pub const MAX_PROGRAM: usize = 8192;
 
 struct Parser<'a> {
     s: &'a [u8],
@@ -330,7 +345,8 @@ impl Regex {
     ///
     /// # Errors
     ///
-    /// [`RegexError`] for a malformed pattern or syntax outside the supported subset.
+    /// [`RegexError`] for a malformed pattern, syntax outside the supported subset, or a pattern
+    /// that expands to more than [`MAX_PROGRAM`] instructions (large counted repeats).
     pub fn new(pattern: &str) -> Result<Self, RegexError> {
         let mut p = Parser {
             s: pattern.as_bytes(),
@@ -341,250 +357,301 @@ impl Regex {
         if p.pos < p.s.len() {
             return err("unmatched )");
         }
-        Ok(Self { root })
+        let mut c = Compiler { prog: Vec::new() };
+        c.emit(&root, true)?;
+        c.push(Inst::Match)?;
+        Ok(Self { prog: c.prog })
     }
 
     /// True if the pattern matches anywhere in `text` (unanchored search, like `pcre2_match`
     /// as Wireshark uses it).
+    ///
+    /// The pattern is run as an NFA simulation (all threads advance together), so the cost is
+    /// at most `text.len() * program size` whatever the pattern: there is no backtracking and
+    /// no step budget, and the answer is exact.
     #[must_use]
     pub fn is_match(&self, text: &[u8]) -> bool {
-        let mut m = Matcher {
-            text,
-            steps: 0,
-            depth: 0,
-            fold: true,
+        let n = self.prog.len();
+        // A thread moves forward by 1 to 4 bytes, so five position slots are enough.
+        let mut slots = Ring {
+            sets: (0..5).map(|_| Sparse::new(n)).collect(),
+            spare: Sparse::new(n),
         };
-        (0..=text.len()).any(|start| {
-            m.fold = true;
-            m.node(&self.root, start, &mut |_, _| true)
-        })
+        let mut stack = Vec::new();
+        for pos in 0..=text.len() {
+            let cur = pos % 5;
+            if self.add(slots.at(cur), &mut stack, 0, pos, text) {
+                return true;
+            }
+            let threads = std::mem::take(&mut slots.at(cur).dense);
+            for &pc in &threads {
+                let Some(inst) = self.prog.get(pc) else {
+                    continue;
+                };
+                if let Some(len) = step(inst, text, pos) {
+                    let to = (pos + len) % 5;
+                    if self.add(slots.at(to), &mut stack, pc + 1, pos + len, text) {
+                        return true;
+                    }
+                }
+            }
+            let done = slots.at(cur);
+            done.dense = threads;
+            done.clear();
+        }
+        false
+    }
+
+    /// Adds the thread at `pc` (following jumps, splits and assertions at `pos`) to `set`.
+    /// True if it reaches the end of the program, i.e. a match.
+    fn add(
+        &self,
+        set: &mut Sparse,
+        stack: &mut Vec<usize>,
+        pc: usize,
+        pos: usize,
+        text: &[u8],
+    ) -> bool {
+        stack.push(pc);
+        while let Some(pc) = stack.pop() {
+            if !set.insert(pc) {
+                continue;
+            }
+            match self.prog.get(pc) {
+                Some(Inst::Match) => {
+                    stack.clear();
+                    return true;
+                }
+                Some(Inst::Jmp(t)) => stack.push(*t),
+                Some(Inst::Split(a, b)) => {
+                    stack.push(*b);
+                    stack.push(*a);
+                }
+                Some(Inst::Start) if pos == 0 => stack.push(pc + 1),
+                Some(Inst::End)
+                    if pos == text.len()
+                        || (pos + 1 == text.len() && text.get(pos) == Some(&b'\n')) =>
+                {
+                    stack.push(pc + 1);
+                }
+                Some(Inst::WordB(want)) => {
+                    let before = pos > 0 && text.get(pos - 1).is_some_and(|&b| is_word(b));
+                    let after = text.get(pos).is_some_and(|&b| is_word(b));
+                    if (before != after) == *want {
+                        stack.push(pc + 1);
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
     }
 }
 
-struct Matcher<'a> {
-    text: &'a [u8],
-    steps: usize,
-    depth: usize,
-    /// Case-insensitive matching (changed by `(?i)` / `(?-i)` while walking a sequence).
-    fold: bool,
+/// The position slots, indexed modulo their number.
+struct Ring {
+    sets: Vec<Sparse>,
+    spare: Sparse,
 }
 
-type Cont<'c> = &'c mut dyn FnMut(&mut Matcher<'_>, usize) -> bool;
+impl Ring {
+    fn at(&mut self, i: usize) -> &mut Sparse {
+        let n = self.sets.len().max(1);
+        self.sets.get_mut(i % n).unwrap_or(&mut self.spare)
+    }
+}
+
+/// Sparse set of program counters: O(1) insert, membership and clear.
+struct Sparse {
+    dense: Vec<usize>,
+    index: Vec<usize>,
+}
+
+impl Sparse {
+    fn new(n: usize) -> Self {
+        Self {
+            dense: Vec::with_capacity(n),
+            index: vec![0; n],
+        }
+    }
+
+    /// Inserts `pc`; false if it was already there.
+    fn insert(&mut self, pc: usize) -> bool {
+        if self
+            .index
+            .get(pc)
+            .is_some_and(|&i| self.dense.get(i) == Some(&pc))
+        {
+            return false;
+        }
+        if let Some(slot) = self.index.get_mut(pc) {
+            *slot = self.dense.len();
+        }
+        self.dense.push(pc);
+        true
+    }
+
+    fn clear(&mut self) {
+        self.dense.clear();
+    }
+}
 
 fn is_word(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-impl Matcher<'_> {
-    /// Length of the UTF-8 sequence starting at `pos` (1 for stray bytes), `None` at the end.
-    fn char_len(&self, pos: usize) -> Option<usize> {
-        let b = *self.text.get(pos)?;
-        let want = match b {
-            0xc0..=0xdf => 2,
-            0xe0..=0xef => 3,
-            0xf0..=0xf7 => 4,
-            _ => 1,
-        };
-        match self.text.get(pos..pos + want) {
-            Some(s) if std::str::from_utf8(s).is_ok() => Some(want),
-            _ => Some(1),
-        }
-    }
-
-    fn class_hit(&self, items: &[ClassItem], b: u8) -> bool {
-        items.iter().any(|it| match *it {
-            ClassItem::Range(lo, hi) => {
-                (lo..=hi).contains(&b)
-                    || (self.fold
-                        && ((lo..=hi).contains(&b.to_ascii_lowercase())
-                            || (lo..=hi).contains(&b.to_ascii_uppercase())))
-            }
-            ClassItem::Digit => b.is_ascii_digit(),
-            ClassItem::Word => is_word(b),
-            ClassItem::Space => matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c),
-        })
-    }
-
-    /// Matches `node` at `pos`, then calls `k` with the position after it.
-    fn node(&mut self, node: &Node, pos: usize, k: Cont<'_>) -> bool {
-        self.steps += 1;
-        if self.steps > STEP_BUDGET || self.depth >= MAX_DEPTH {
-            return false;
-        }
-        self.depth += 1;
-        let r = self.node_inner(node, pos, k);
-        self.depth -= 1;
-        r
-    }
-
-    /// Length of the text one match of a single-character node at `pos` consumes.
-    fn single(&self, node: &Node, pos: usize) -> Option<usize> {
-        let (b, n) = (*self.text.get(pos)?, self.char_len(pos)?);
-        match node {
-            Node::Byte(c) if b == *c || (self.fold && b.eq_ignore_ascii_case(c)) => Some(1),
-            Node::Any if b != b'\n' => Some(n),
-            Node::Class(items, negate) if (n == 1 && self.class_hit(items, b)) != *negate => {
-                Some(n)
-            }
-            _ => None,
-        }
-    }
-
-    fn node_inner(&mut self, node: &Node, pos: usize, k: Cont<'_>) -> bool {
-        match node {
-            Node::Byte(c) => match self.text.get(pos) {
-                Some(&b) if b == *c || (self.fold && b.eq_ignore_ascii_case(c)) => k(self, pos + 1),
-                _ => false,
-            },
-            Node::Any => match (self.text.get(pos), self.char_len(pos)) {
-                (Some(&b), Some(n)) if b != b'\n' => k(self, pos + n),
-                _ => false,
-            },
-            Node::Class(items, negate) => match (self.text.get(pos), self.char_len(pos)) {
-                (Some(&b), Some(n)) => {
-                    // A multi-byte character is never a member of a byte class.
-                    let hit = n == 1 && self.class_hit(items, b);
-                    hit != *negate && k(self, pos + n)
-                }
-                _ => false,
-            },
-            Node::Start => pos == 0 && k(self, pos),
-            Node::End => {
-                (pos == self.text.len()
-                    || (pos + 1 == self.text.len() && self.text.get(pos) == Some(&b'\n')))
-                    && k(self, pos)
-            }
-            Node::WordB(want) => {
-                let before = pos > 0 && self.text.get(pos - 1).is_some_and(|&b| is_word(b));
-                let after = self.text.get(pos).is_some_and(|&b| is_word(b));
-                ((before != after) == *want) && k(self, pos)
-            }
-            Node::Group(inner) => {
-                let saved = self.fold;
-                let r = self.node(inner, pos, &mut |m, p| {
-                    // Flags set inside a group end with it.
-                    let inner_fold = m.fold;
-                    m.fold = saved;
-                    let r = k(m, p);
-                    m.fold = inner_fold;
-                    r
-                });
-                self.fold = saved;
-                r
-            }
-            Node::Alt(branches) => {
-                let saved = self.fold;
-                for b in branches {
-                    self.fold = saved;
-                    if self.node(b, pos, k) {
-                        return true;
-                    }
-                }
-                self.fold = saved;
-                false
-            }
-            Node::Seq(items) => self.seq(items, pos, k),
-            Node::Case(on) => {
-                let saved = self.fold;
-                self.fold = *on;
-                let r = k(self, pos);
-                self.fold = saved;
-                r
-            }
-            Node::Repeat {
-                node,
-                min,
-                max,
-                lazy,
-            } => self.repeat(node, (*min, *max, *lazy), pos, 0, k),
-        }
-    }
-
-    fn seq(&mut self, items: &[Node], pos: usize, k: Cont<'_>) -> bool {
-        match items.split_first() {
-            None => k(self, pos),
-            Some((first, rest)) => self.node(first, pos, &mut |m, p| m.seq(rest, p, &mut *k)),
-        }
-    }
-
-    /// `bounds` is (min, max, lazy); `count` the iterations done so far.
-    fn repeat(
-        &mut self,
-        node: &Node,
-        bounds: (u32, Option<u32>, bool),
-        pos: usize,
-        count: u32,
-        k: Cont<'_>,
-    ) -> bool {
-        self.steps += 1;
-        if self.steps > STEP_BUDGET {
-            return false;
-        }
-        let (min, max, lazy) = bounds;
-        if matches!(node, Node::Byte(_) | Node::Any | Node::Class(..)) {
-            return self.repeat_single(node, bounds, pos, k);
-        }
-        let can_more = max.is_none_or(|m| count < m);
-        let more = |m: &mut Matcher<'_>, k: Cont<'_>| {
-            can_more
-                && m.node(node, pos, &mut |m2, p| {
-                    // An empty iteration cannot make progress: stop looping on it.
-                    if p == pos && count >= min {
-                        return false;
-                    }
-                    m2.repeat(node, bounds, p, count + 1, &mut *k)
-                })
-        };
-        if count < min {
-            return more(self, k);
-        }
-        if lazy {
-            k(self, pos) || more(self, k)
-        } else {
-            more(self, &mut *k) || k(self, pos)
-        }
+/// Length of the UTF-8 sequence starting at `pos` (1 for stray bytes).
+fn char_len(text: &[u8], pos: usize) -> usize {
+    let want = match text.get(pos) {
+        Some(0xc0..=0xdf) => 2,
+        Some(0xe0..=0xef) => 3,
+        Some(0xf0..=0xf7) => 4,
+        _ => 1,
+    };
+    match text.get(pos..pos + want) {
+        Some(s) if std::str::from_utf8(s).is_ok() => want,
+        _ => 1,
     }
 }
 
-impl Matcher<'_> {
-    /// `x*`, `x+`, `x{n,m}` on a single-character `x`: walked in a loop (no recursion per
-    /// character), then the continuation is tried from the longest (greedy) or shortest (lazy).
-    fn repeat_single(
-        &mut self,
-        node: &Node,
-        (min, max, lazy): (u32, Option<u32>, bool),
-        pos: usize,
-        k: Cont<'_>,
-    ) -> bool {
-        let mut ends = vec![pos];
-        let mut at = pos;
-        while max.is_none_or(|m| (ends.len() as u32) <= m) {
-            self.steps += 1;
-            if self.steps > STEP_BUDGET {
-                return false;
+fn class_hit(items: &[ClassItem], fold: bool, b: u8) -> bool {
+    items.iter().any(|it| match *it {
+        ClassItem::Range(lo, hi) => {
+            (lo..=hi).contains(&b)
+                || (fold
+                    && ((lo..=hi).contains(&b.to_ascii_lowercase())
+                        || (lo..=hi).contains(&b.to_ascii_uppercase())))
+        }
+        ClassItem::Digit => b.is_ascii_digit(),
+        ClassItem::Word => is_word(b),
+        ClassItem::Space => matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c),
+    })
+}
+
+/// How many bytes a consuming instruction takes at `pos`, `None` if it does not match there.
+fn step(inst: &Inst, text: &[u8], pos: usize) -> Option<usize> {
+    let b = *text.get(pos)?;
+    match inst {
+        Inst::Byte(c, fold) if b == *c || (*fold && b.eq_ignore_ascii_case(c)) => Some(1),
+        Inst::Any if b != b'\n' => Some(char_len(text, pos)),
+        Inst::Class(items, negate, fold) => {
+            let n = char_len(text, pos);
+            // A multi-byte character is never a member of a byte class.
+            ((n == 1 && class_hit(items, *fold, b)) != *negate).then_some(n)
+        }
+        _ => None,
+    }
+}
+
+/// Translates the syntax tree into the NFA program.
+struct Compiler {
+    prog: Vec<Inst>,
+}
+
+impl Compiler {
+    fn push(&mut self, i: Inst) -> Result<usize, RegexError> {
+        if self.prog.len() >= MAX_PROGRAM {
+            return err("pattern too large");
+        }
+        self.prog.push(i);
+        Ok(self.prog.len() - 1)
+    }
+
+    fn set(&mut self, at: usize, i: Inst) {
+        if let Some(slot) = self.prog.get_mut(at) {
+            *slot = i;
+        }
+    }
+
+    fn here(&self) -> usize {
+        self.prog.len()
+    }
+
+    /// Emits `node` with case folding `fold`; returns the folding in effect after it (`(?i)`
+    /// changes it for the rest of the enclosing sequence).
+    fn emit(&mut self, node: &Node, fold: bool) -> Result<bool, RegexError> {
+        match node {
+            Node::Byte(c) => {
+                self.push(Inst::Byte(*c, fold))?;
             }
-            let Some(n) = self.single(node, at) else {
-                break;
-            };
-            at += n;
-            ends.push(at);
+            Node::Any => {
+                self.push(Inst::Any)?;
+            }
+            Node::Class(items, negate) => {
+                self.push(Inst::Class(items.clone(), *negate, fold))?;
+            }
+            Node::Start => {
+                self.push(Inst::Start)?;
+            }
+            Node::End => {
+                self.push(Inst::End)?;
+            }
+            Node::WordB(want) => {
+                self.push(Inst::WordB(*want))?;
+            }
+            Node::Group(inner) => {
+                self.emit(inner, fold)?;
+            }
+            Node::Alt(branches) => {
+                let mut jumps = Vec::new();
+                for (i, b) in branches.iter().enumerate() {
+                    if i + 1 < branches.len() {
+                        let split = self.push(Inst::Split(0, 0))?;
+                        self.emit(b, fold)?;
+                        jumps.push(self.push(Inst::Jmp(0))?);
+                        let next = self.here();
+                        self.set(split, Inst::Split(split + 1, next));
+                    } else {
+                        self.emit(b, fold)?;
+                    }
+                }
+                let end = self.here();
+                for j in jumps {
+                    self.set(j, Inst::Jmp(end));
+                }
+            }
+            Node::Seq(items) => {
+                let mut f = fold;
+                for it in items {
+                    f = self.emit(it, f)?;
+                }
+                return Ok(f);
+            }
+            Node::Case(on) => return Ok(*on),
+            Node::Repeat { node, min, max, .. } => {
+                for _ in 0..*min {
+                    self.emit(node, fold)?;
+                }
+                match max {
+                    None => {
+                        let split = self.push(Inst::Split(0, 0))?;
+                        self.emit(node, fold)?;
+                        self.push(Inst::Jmp(split))?;
+                        let out = self.here();
+                        self.set(split, Inst::Split(split + 1, out));
+                    }
+                    Some(m) => {
+                        let mut splits = Vec::new();
+                        for _ in *min..*m {
+                            splits.push(self.push(Inst::Split(0, 0))?);
+                            self.emit(node, fold)?;
+                        }
+                        let out = self.here();
+                        for s in splits {
+                            self.set(s, Inst::Split(s + 1, out));
+                        }
+                    }
+                }
+            }
         }
-        let first = min as usize;
-        if ends.len() <= first {
-            return false;
-        }
-        let candidates = ends.get(first..).unwrap_or(&[]);
-        if lazy {
-            candidates.iter().any(|&e| k(self, e))
-        } else {
-            candidates.iter().rev().any(|&e| k(self, e))
-        }
+        Ok(fold)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     fn m(p: &str, t: &str) -> bool {
         Regex::new(p).unwrap().is_match(t.as_bytes())
@@ -634,8 +701,8 @@ mod tests {
         assert!(m("^a*$", &text));
         assert!(m("^(a|b)*$", &"ab".repeat(100)));
         assert!(
-            !m("^(a|b)*$", &"ab".repeat(100_000)),
-            "group loops give up past MAX_DEPTH"
+            m("^(a|b)*$", &"ab".repeat(100_000)),
+            "group loops run in a loop"
         );
         assert!(m("a.*?z$", &format!("a{}z", "b".repeat(100_000))));
     }
@@ -645,5 +712,17 @@ mod tests {
         let text = "a".repeat(40);
         assert!(!Regex::new("(a*)*b").unwrap().is_match(text.as_bytes()));
         assert!(!Regex::new("^(a+)+$b").unwrap().is_match(text.as_bytes()));
+        for p in ["(a|aa)+c", "(a?){30}a{30}b", "(.*a){12}x", "(a*)*b"] {
+            let re = Regex::new(p).unwrap();
+            let t = Instant::now();
+            assert!(!re.is_match("a".repeat(3000).as_bytes()), "{p}");
+            assert!(t.elapsed().as_millis() < 2000, "{p} is linear");
+        }
+    }
+
+    #[test]
+    fn oversized_program_is_rejected() {
+        assert!(Regex::new("(a{1000}){1000}").is_err());
+        assert!(Regex::new("[0-9]{1,1000}").is_ok());
     }
 }

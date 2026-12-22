@@ -237,9 +237,11 @@ export async function checkColumns(page, file, tag) {
   // The details panel adds a column.
   await page.click("#view > summary");
   await page.click("#rows .r");
-  await page.waitForSelector('#fields .addcol[aria-label="Add ip.ttl as a column"]');
-  await page.click('#fields .addcol[aria-label="Add ip.ttl as a column"]');
-  names = [...COMPACT, "ip.ttl"];
+  // (the first row of an ARP-only capture has no IP header)
+  const added = defaults[1][defaults[0].indexOf("ip.ttl")] ? "ip.ttl" : "arp.opcode";
+  await page.waitForSelector(`#fields .addcol[aria-label="Add ${added} as a column"]`);
+  await page.click(`#fields .addcol[aria-label="Add ${added} as a column"]`);
+  names = [...COMPACT, added];
   await headerIs(page, names);
   assert.equal(await page.textContent("#columns-count"), String(names.length));
   await page.click("#hide-details");
