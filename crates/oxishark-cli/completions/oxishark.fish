@@ -37,6 +37,7 @@ complete -c oxishark -f -s c -s M -s 2 -s R -s n -s q -s Q -s l -s h -s v -l hel
 complete -c oxishark -s u -x -a 's hms'
 complete -c oxishark -s t -x -a 'e r d dd a ad adoy u ud udoy'
 complete -c oxishark -l log-level -x -a 'error critical warning message info debug noisy'
+complete -c oxishark -l log-file -r -F
 complete -c oxishark -l log-domains -x -a 'Capture'
 complete -c oxishark -l temp-dir -x -a '(__fish_complete_directories)'
 complete -c oxishark -s d -x -a '(oxishark --complete-decode-as (commandline -ct))'

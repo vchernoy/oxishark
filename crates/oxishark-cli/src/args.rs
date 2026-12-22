@@ -68,6 +68,7 @@ pub(crate) struct Options {
     pub(crate) unique_keys: bool,
     /// Request packet coloring. Raw trees can include extra metadata.
     pub(crate) color: bool,
+    pub(crate) log_file: Option<String>,
     pub(crate) log_info: bool,
     pub(crate) services: bool,
     pub(crate) log_capture: bool,
@@ -134,6 +135,7 @@ impl Default for Options {
         Self {
             unique_keys: false,
             color: false,
+            log_file: None,
             log_info: false,
             services: false,
             log_capture: true,
@@ -888,7 +890,7 @@ fn long_option<'a>(
     let (name, inline) = long
         .split_once('=')
         .map_or((long, None), |(n, v)| (n, Some(v)));
-    if matches!(name, "log-level" | "log-domains") {
+    if matches!(name, "log-level" | "log-domains" | "log-file") {
         let value = inline
             .or_else(|| it.next().map(String::as_str))
             .ok_or_else(|| {
@@ -898,7 +900,14 @@ fn long_option<'a>(
                     bad(format!("Option \"--{name}\" requires a value.\n"))
                 }
             })?;
-        if name == "log-level" {
+        if name == "log-file" {
+            if value.is_empty() && crate::reports::family(compat) != "4.6" {
+                return Err(bad("Option \"--log-file\" requires a value.\n"));
+            }
+            if opts.log_file.replace(value.to_owned()).is_some() {
+                return Err(unsupported("use only one --log-file"));
+            }
+        } else if name == "log-level" {
             opts.log_info = log_info(value)?;
         } else {
             opts.log_capture = capture_domain(value, compat);

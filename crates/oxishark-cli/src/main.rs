@@ -32,7 +32,7 @@ use oxishark_core::{CaptureReader, OpenError};
 use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: oxishark -r <file|-> [-X read_format:<reader>] [--temp-dir <dir>] [--log-level <level>] [--log-domains <list>] [--disable-protocol vxlan|ntp|ssdp|mdns|llmnr|dhcp] [--enable-protocol vxlan|ntp|ssdp|mdns|llmnr|dhcp] -T fields|json|ek|pdml -e <field>... [-E header=y|n] [-E separator=<c>]\n\
+const USAGE: &str = "usage: oxishark -r <file|-> [-X read_format:<reader>] [--temp-dir <dir>] [--log-level <level>] [--log-domains <list>] [--log-file <new-file>] [--disable-protocol vxlan|ntp|ssdp|mdns|llmnr|dhcp] [--enable-protocol vxlan|ntp|ssdp|mdns|llmnr|dhcp] -T fields|json|ek|pdml -e <field>... [-E header=y|n] [-E separator=<c>]\n\
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|llmnr|dhcp|ntp|ssdp|vxlan|data]... [-n | -N n -H <hosts> | -N t] [-q|-Q] [-l] [-2 [-R <read filter>] | -M <packets>] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        [--disable-heuristic dns_udp] [--enable-heuristic dns_udp]\n\
        oxishark -G help|fields|protocols|ftypes|defaultprefs|currentprefs\n\
@@ -776,6 +776,37 @@ fn mentions_frame(o: &Options) -> bool {
         })
 }
 
+fn capture_log(o: &Options) -> Result<(), ExitCode> {
+    const MESSAGE: &str = "oxishark: [Capture INFO] Opened offline input";
+    let enabled = o.log_info && o.log_capture;
+    if let Some(path) = o.log_file.as_deref() {
+        if o.destination.as_deref() == Some(path) {
+            eprintln!("oxishark: capture and log file paths must differ");
+            return Err(ExitCode::from(1));
+        }
+        let mut file = std::fs::File::create_new(path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                eprintln!(
+                    "oxishark: Error opening file '{path}' for writing: No such file or directory.\n"
+                );
+            } else {
+                eprintln!("oxishark: cannot create log file '{path}': {error}");
+            }
+            ExitCode::from(1)
+        })?;
+        if enabled {
+            writeln!(file, "{MESSAGE}").map_err(|error| {
+                eprintln!("oxishark: cannot write log file '{path}': {error}");
+                ExitCode::from(1)
+            })?;
+        }
+    }
+    if enabled {
+        eprintln!("{MESSAGE}");
+    }
+    Ok(())
+}
+
 /// Streams the capture and prints what `o` asks for, frame by frame. Exit codes follow tshark: 3 if
 /// the file cannot be opened or is not a capture, 2 if it ends in the middle of a record (the
 /// frames before it are still printed; 14 with the 4.6 profile).
@@ -823,8 +854,8 @@ fn run(o: &Options) -> ExitCode {
                     3
                 });
             }
-            if o.log_info && o.log_capture {
-                eprintln!("oxishark: [Capture INFO] Opened offline input");
+            if let Err(code) = capture_log(o) {
+                return code;
             }
             if o.fields.iter().any(|f| {
                 args::field_spec(f, compat()).is_some_and(|s| {
