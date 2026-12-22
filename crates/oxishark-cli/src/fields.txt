@@ -252,6 +252,10 @@
 *|F|Address|eth.addr|FT_ETHER|eth||0x0|Source or Destination Hardware Address
 *|F|Address (resolved)|eth.addr_resolved|FT_STRING|eth||0x0|Source or Destination Hardware Address (resolved)
 *|F|Address OUI|eth.addr.oui|FT_UINT24|eth|BASE_OUI|0x0|Address Organizationally Unique Identifier
+*|F|Padding|eth.padding|FT_BYTES|eth||0x0|Ethernet Padding
+*|F|Trailer|eth.trailer|FT_BYTES|eth||0x0|Ethernet Trailer or Checksum
+*|F|Frame check sequence|eth.fcs|FT_UINT32|eth|BASE_HEX|0x0|Ethernet checksum
+*|F|FCS Status|eth.fcs.status|FT_UINT8|eth|BASE_NONE|0x0|
 *|F|LG bit|eth.dst.lg|FT_BOOLEAN|eth|24|0x20000|Specifies if this is a locally administered or globally unique (IEEE assigned) address
 *|F|IG bit|eth.dst.ig|FT_BOOLEAN|eth|24|0x10000|Specifies if this is an individual (unicast) or group (broadcast/multicast) address
 *|F|LG bit|eth.src.lg|FT_BOOLEAN|eth|24|0x20000|Specifies if this is a locally administered or globally unique (IEEE assigned) address
@@ -688,6 +692,7 @@
 *|F|ID|vlan.id|FT_UINT16|vlan|BASE_DEC|0xfff|VLAN ID
 *|F|Type|vlan.etype|FT_UINT16|vlan|BASE_HEX|0x0|Ethertype
 *|F|Length|vlan.len|FT_UINT16|vlan|BASE_DEC|0x0|
+*|F|Trailer|vlan.trailer|FT_BYTES|vlan||0x0|VLAN Trailer
 *|P|Virtual Router Redundancy Protocol|vrrp
 4.0,4.2|F|VRRP message version and type|vrrp.typever|FT_UINT8|vrrp|BASE_DEC|0x0|VRRP version and type
 4.4,4.6|F|VRRP message version and type|vrrp.typever|FT_UINT8|vrrp|BASE_DEC|0x0|

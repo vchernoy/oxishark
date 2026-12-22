@@ -1238,6 +1238,11 @@
 4.4,4.6|V|eth.type|0xfbac|Allied Telesis Resiliency Link
 *|V|eth.type|0xfff2|Cisco ACI ARP gleaning
 *|V|eth.type|0xf1c1|802.1CB Frame Replication and Elimination for Reliability
+*|V|eth.fcs.status|0|Bad
+*|V|eth.fcs.status|1|Good
+*|V|eth.fcs.status|2|Unverified
+*|V|eth.fcs.status|3|Not present
+*|V|eth.fcs.status|4|Illegal
 *|T|eth.dst.lg|Locally administered address (this is NOT the factory default)|Globally unique address (factory default)
 *|T|eth.dst.ig|Group address (multicast/broadcast)|Individual address (unicast)
 *|T|eth.src.lg|Locally administered address (this is NOT the factory default)|Globally unique address (factory default)

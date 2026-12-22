@@ -1697,6 +1697,31 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("arp.dst.proto_ipv4"),
     },
     FieldDef {
+        name: "eth.fcs",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("eth.fcs"),
+    },
+    FieldDef {
+        name: "eth.fcs.status",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("eth.fcs.status"),
+    },
+    FieldDef {
+        name: "eth.padding",
+        ty: FieldType::Str,
+        source: Source::Direct("eth.padding"),
+    },
+    FieldDef {
+        name: "eth.trailer",
+        ty: FieldType::Str,
+        source: Source::Direct("eth.trailer"),
+    },
+    FieldDef {
+        name: "vlan.trailer",
+        ty: FieldType::Str,
+        source: Source::Direct("vlan.trailer"),
+    },
+    FieldDef {
         name: "eth.len",
         ty: FieldType::Uint(16),
         source: Source::Direct("eth.len"),
