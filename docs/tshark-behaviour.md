@@ -2260,7 +2260,12 @@ The comparison also covers empty selections and nanosecond inputs.
 ## Reading modified pcap and Red Hat 6.1 pcap (#629)
 
 Observed with `tshark -r`, `capinfos -t` and `-T fields -e frame.len`
-on 4.2.2, with files built byte by byte.
+on 4.2.2 and 4.6.10, with files built byte by byte. Only the cases
+that agree on both versions are compared by the oracle; on 4.2.2 a Red
+Hat file with version 2.1 is read like version 2.4, and a single record
+with a captured length above the original one is read as plain pcap,
+which 4.6.10 does not do (it reads Red Hat 6.1 there, and reads the
+version 2.1 file as plain pcap).
 
 - Magic `a1b2cd34` (either byte order) is "Modified tcpdump - pcap":
   the 24-byte global header of classic pcap, then records with eight

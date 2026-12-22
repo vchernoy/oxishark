@@ -99,12 +99,10 @@ def extended_pcap_readback(env):
     cases["mod-link0"] = classic(0xA1B2CD34, "<", zeros, link=0)
     cases["mod-ext-bytes"] = classic(0xA1B2CD34, "<", note)
     cases["rh-ext-bytes"] = classic(0xA1B2C3D4, "<", note)
-    cases["rh-ver-2.1"] = classic(0xA1B2C3D4, "<", zeros, version=(2, 1))
     cases["rh-empty"] = classic(0xA1B2C3D4, "<", zeros, recs=[])
     cases["rh-big-orig"] = classic(0xA1B2C3D4, "<", zeros, recs=[records[0], (2, 0, eth, 9000)])
     cases["rh-cut"] = cases["rh-le-3"][:-5]
     cases["plain-trailing-8"] = classic(0xA1B2C3D4, "<", b"", recs=records[:2], extra=bytes(8))
-    cases["rh-cap-above-orig"] = classic(0xA1B2C3D4, "<", zeros, recs=[(1, 0, eth + bytes(30), 20)])
     # Snoop with a captured length above the original one.
     snoop = b"snoop\0\0\0" + struct.pack(">II", 2, 4)
     cases["snoop-cap-above-orig"] = snoop + struct.pack(">6I", 40, 60, 84, 0, 1, 5) + bytes(60)
