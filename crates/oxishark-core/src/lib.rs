@@ -12,6 +12,7 @@ mod dns;
 mod dns_rr;
 mod dns_sec;
 pub mod flow;
+pub mod follow;
 mod hart;
 pub mod hierarchy;
 mod http;

@@ -1055,6 +1055,10 @@ fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize) {
     if let Some(sg) = f.2.as_deref_mut() {
         let base = frame.data.as_ptr() as usize;
         sg.payload_at = sg.payload_at.wrapping_sub(base);
+        sg.data_at = sg.data_at.wrapping_sub(base);
+        if sg.follow && sg.data_at.saturating_add(sg.data_len) > frame.data.len() {
+            sg.follow = false;
+        }
         if !sg.app || sg.payload_at.saturating_add(sg.payload_len) > frame.data.len() {
             sg.app = false;
         }
@@ -1065,23 +1069,179 @@ fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize) {
 /// when the capture was truncated, may be less than `d.len()` never).
 fn ethernet(d: &[u8], rem: usize, fcs: usize, f: &mut Fields) {
     let _ = f.layer("eth", (d.len(), rem), 14, 14);
+    // The FCS is at the reported end, possibly beyond the snapshot.
+    // Keep the Ethernet header intact on very short frames.
+    let end = if rem >= 14 + fcs { rem - fcs } else { rem };
     if let Some(kind) = ethernet_header(d, f) {
-        // The FCS is at the reported end, possibly beyond the snapshot.
-        // Keep the Ethernet header intact on very short frames.
-        let end = if rem >= 14 + fcs { rem - fcs } else { rem };
         eth_payload(d.get(..end).unwrap_or(d), end, kind, 14, f);
+        if matches!(fcs, 0 | 4) {
+            eth_trailer(d, rem, end, payload_end(d, kind, 14), f);
+        }
         // The four-byte Ethernet FCS is read after the payload. A partial
         // trailer can therefore follow a payload exception in io,phs.
         if fcs == 4 && d.len() > end && d.len() < rem {
             f.11.push("_ws.short");
         }
-    } else if be16(d, 12).is_some_and(|t| (1..=1500).contains(&t)) {
+    } else if let Some(len) = be16(d, 12).filter(|t| (1..=1500).contains(t)) {
         // 802.3 with LLC. Only the SNAP encapsulation of an EtherType (OUI 0) is followed.
         let snap = d.get(14..20) == Some(&[0xaa, 0xaa, 3, 0, 0, 0][..]);
         if let Some(kind) = be16(d, 20).filter(|_| snap) {
-            let end = if rem >= 14 + fcs { rem - fcs } else { rem };
             eth_payload(d.get(..end).unwrap_or(d), end, kind, 22, f);
         }
+        let stop = 14 + usize::from(len);
+        if matches!(fcs, 0 | 4) {
+            eth_trailer(d, rem, end, Some((stop, Tag::None, 0)), f);
+        }
+    }
+}
+
+/// The last VLAN tag in front of a payload decides where tshark puts the bytes after it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tag {
+    None,
+    /// 802.1Q (and 0x9100): the bytes after the payload are `vlan.trailer`.
+    Vlan,
+    /// 802.1ad: the bytes after the payload are not shown.
+    Ad,
+}
+
+/// Where the payload of an Ethernet frame ends, from the length the IPv4, IPv6 or ARP header
+/// (or an 802.3 length behind a VLAN tag) states, and the last tag in front of it. `None` when
+/// the length is missing, inconsistent or beyond the frame: tshark then shows no trailer.
+fn payload_end(d: &[u8], mut t: u16, mut off: usize) -> Option<(usize, Tag, usize)> {
+    let mut tag = Tag::None;
+    let mut tags = 0;
+    while matches!(t, 0x8100 | 0x88a8 | 0x9100) {
+        tags += 1;
+        tag = if t == 0x88a8 { Tag::Ad } else { Tag::Vlan };
+        t = be16(d, off + 2)?;
+        off += 4;
+    }
+    let end = match t {
+        1..=1500 if tag != Tag::None => off + usize::from(t),
+        0x0800 => {
+            let first = byte(d, off)?;
+            let header = usize::from(first & 15) * 4;
+            let total = usize::from(be16(d, off + 2)?);
+            if first >> 4 != 4 || header < 20 || total < header {
+                return None;
+            }
+            off + total
+        }
+        0x86dd => off + 40 + usize::from(be16(d, off + 4)?),
+        0x0806 => off + 8 + 2 * (usize::from(byte(d, off + 4)?) + usize::from(byte(d, off + 5)?)),
+        _ => return None,
+    };
+    Some((end, tag, tags))
+}
+
+/// Bytes between the end of the payload and the end of the frame: zero padding up to the
+/// 60 byte minimum, a trailer and a frame check sequence that is never verified (observed with
+/// tshark 4.2.2, see docs/tshark-behaviour.md). `rem` is the reported frame length, `limit` the
+/// length without a declared FCS and `end` where the payload stops.
+fn eth_trailer(
+    d: &[u8],
+    rem: usize,
+    limit: usize,
+    end: Option<(usize, Tag, usize)>,
+    f: &mut Fields,
+) {
+    // A declared FCS (pcapng packet flags) is the last four bytes, shown once all are captured.
+    let declared = rem - limit == 4;
+    let fcs = |f: &mut Fields| {
+        if let Some(sum) = be32(d, rem - 4).filter(|_| d.len() >= rem) {
+            f.set_text("eth.fcs", || format!("0x{sum:08x}"));
+            f.set("eth.fcs.status", 2);
+        }
+    };
+    let Some((end, tag, tags)) = end else {
+        if declared {
+            fcs(f);
+        }
+        return;
+    };
+    let legacy = f.compat().is_40_or_42();
+    // A payload that claims more than the frame holds ends where the frame does; from 4.4 on
+    // that still leaves a declared FCS and what is in front of it to be shown.
+    let end = if end > limit && declared && !legacy {
+        limit
+    } else if end > limit {
+        if declared {
+            fcs(f);
+        }
+        return;
+    } else {
+        end
+    };
+    let total = rem.saturating_sub(end);
+    if total == 0 {
+        return;
+    }
+    let seen = d.get(end..rem.min(d.len())).unwrap_or(&[]);
+    // The minimum frame: 60 bytes, and from 4.4 on four more for every VLAN tag.
+    let minimum = 60 + if legacy { 0 } else { 4 * tags };
+    let need = minimum.saturating_sub(end);
+    // Zero padding behind a tag with a declared FCS follows a rule not worked out yet.
+    if declared
+        && legacy
+        && tag != Tag::None
+        && need > 0
+        && rem >= minimum
+        && !seen.iter().take(need).any(|&b| b != 0)
+    {
+        fcs(f);
+        return;
+    }
+    // A frame of 60 bytes or more that stops short of that minimum carries zero padding up
+    // to it; the capture must reach the end of the padding to tell, and any other byte means
+    // the tail is a trailer. With a declared FCS there must be four bytes after the payload.
+    let mut padding = 0;
+    if need > 0 && rem >= minimum && (!declared || total >= 4) {
+        let first = seen.get(..need).unwrap_or(seen);
+        let zeros = first.iter().take_while(|&&b| b == 0).count();
+        if zeros < first.len() {
+            // From 4.4 on the leading zeros are padding even when another byte follows.
+            if !legacy {
+                padding = zeros;
+            }
+        } else if first.len() < need {
+            return;
+        } else {
+            padding = need;
+        }
+    }
+    let left = total - padding;
+    if padding > 0 {
+        f.set_text("eth.padding", || {
+            hex_bytes(seen.get(..padding).unwrap_or(seen))
+        });
+    }
+    // The last four bytes are an FCS when declared, or on a plain frame of 64 bytes or more;
+    // a VLAN tag moves everything after the payload to its trailer.
+    let carve = declared || (tag == Tag::None && rem >= 64 && left >= 4);
+    // Padding leaving less than four bytes for the declared FCS shows nothing after it, except
+    // for three bytes (a 63 byte frame) cut by the capture: those are shown as captured.
+    let short = declared && padding > 0 && left < 4;
+    if short && (d.len() >= rem || left != 3) {
+        return;
+    }
+    if carve && !short {
+        fcs(f);
+    }
+    let shown = if carve && !short {
+        left.saturating_sub(4)
+    } else {
+        left
+    };
+    let rest = seen.get(padding..).unwrap_or(&[]);
+    let rest = rest.get(..shown).unwrap_or(rest);
+    if rest.is_empty() {
+        return;
+    }
+    match tag {
+        Tag::None => f.set_text("eth.trailer", || hex_bytes(rest)),
+        Tag::Vlan => f.set_text("vlan.trailer", || hex_bytes(rest)),
+        Tag::Ad => {}
     }
 }
 
@@ -2254,6 +2414,9 @@ fn ipv4_layer<'a>(
     let (Some(proto), Some(total)) = (proto, total) else {
         return None;
     };
+    // tshark reassembles a first fragment only when the frame holds all of it (captured and on the
+    // wire, like the UDP fragment tap); otherwise the upper layer gets the piece as it is.
+    let whole_fragment = more_fragments && (total as usize) <= d.len().min(rem);
     // tshark trusts ip.len only as far as the frame really extends.
     let total = (total as usize).min(rem);
     let end = if total >= hl {
@@ -2308,13 +2471,18 @@ fn ipv4_layer<'a>(
             }
             esp_header(payload, f);
         }
-        6 => tcp(
-            payload,
-            reported,
-            more_fragments,
-            if quoted { Quote::InV4 } else { Quote::No },
-            f,
-        ),
+        6 => {
+            tcp(
+                payload,
+                reported,
+                more_fragments,
+                if quoted { Quote::InV4 } else { Quote::No },
+                f,
+            );
+            if let Some(sg) = f.2.as_deref_mut().filter(|_| whole_fragment && !quoted) {
+                sg.first_fragment = true;
+            }
+        }
         17 => udp(payload, reported, (false, quoted), f),
         33 => dccp_header(payload, quoted, f),
         89 => ospf_header(payload, quoted, f),
@@ -3343,14 +3511,22 @@ fn dns_udp(payload: &[u8], name: &'static str, mdns: bool, f: &mut Fields) {
 /// The protocol the first port of a segment that has one selects, if a port selects any: a port
 /// that another dissector owns without a known name ends the search.
 /// Hands a TCP payload to TLS; the flow table redoes this with the conversation's state.
-fn tls_payload(payload: &[u8], registered: bool, f: &mut Fields) {
+fn tls_payload(payload: &[u8], registered: bool, ports: (u16, u16), f: &mut Fields) {
+    let app_port = [ports.0, ports.1]
+        .into_iter()
+        .find(|&p| registered && crate::tls::port_app(p).is_some())
+        .unwrap_or(0);
     if let Some(sg) = f.2.as_deref_mut() {
         sg.tls = Some(registered);
+        sg.tls_app = app_port;
     }
     crate::tls::dissect(
         payload,
         registered,
-        &mut crate::tls::State::default(),
+        &mut crate::tls::State::on_port(
+            app_port,
+            !f.compat().is_40_or_42() && f.compat() != Compat::V44,
+        ),
         0,
         &mut crate::tls::Sink::Frame(f),
     );
@@ -3678,6 +3854,12 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
     if f.segment().is_some_and(|sg| sg.late_throw) {
         return;
     }
+    if let (Some(data), Some(sg)) = (d.get(hl..), f.2.as_deref_mut()) {
+        // What the follow tap sees: every captured byte after the header, RST included.
+        sg.follow = true;
+        sg.data_at = data.as_ptr() as usize;
+        sg.data_len = data.len();
+    }
     // A segment with RST set is not handed to the application protocols.
     let reset = byte(d, 13).is_some_and(|b| b & 0x04 != 0);
     if let (Some(src), Some(dst), Some(payload), false) =
@@ -3738,7 +3920,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
                     Some(name) => {
                         f.proto(name);
                         if name == "tls" {
-                            tls_payload(payload, true, f);
+                            tls_payload(payload, true, (src, dst), f);
                         }
                         // Observed: the SSH dissector wants more than four bytes.
                         if name == "ssh" && rep <= 4 {
@@ -3752,7 +3934,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
                         && crate::tls::heuristic(payload) =>
                     {
                         f.proto("tls");
-                        tls_payload(payload, false, f);
+                        tls_payload(payload, false, (src, dst), f);
                     }
                     None => {
                         if owner == crate::http::Owner::Other {
