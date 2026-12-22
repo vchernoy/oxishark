@@ -2058,6 +2058,17 @@ address remains absent through byte 11. A type 0x22 report with no
 group records has no multicast address. The named dissector list in
 4.2 and later also contains igmp_v0, igmp_v1 and igmp_v2.
 
+### IGMPv3 group records (#555)
+
+On 4.2.2 a type 0x22 report with a record count at bytes 6 and 7 gives one
+`igmp.maddr` per group record, in order, so a report with two records prints
+`224.1.1.1|224.1.1.2` with `-E occurrence=a -E aggregator='|'`. Each record
+has an 8-byte header (type, auxiliary length in words, source count, group
+address) followed by the sources and the auxiliary data. A record counts
+once its four address bytes are captured, and a count larger than the
+records present stops at the last captured one. `tools/oracle/igmp.py`
+covers every capture cut of five synthetic reports.
+
 ## UDP DNS hierarchy (#275)
 
 With 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, run
