@@ -356,6 +356,8 @@ with one four-byte SHUTDOWN ACK, COOKIE ACK or SHUTDOWN COMPLETE chunk
 with zero flags. DCCP Data headers can use either sequence number
 length, without options or payload. Eight-byte IPv4 IGMPv1 and IGMPv2
 membership queries, reports and leave messages support capture cuts.
+Raw VRRP supports version 2 advertisements over IPv4 without authentication
+and version 3 over IPv4 or IPv6, including capture cuts.
 Raw LLDP covers the two ID TLVs,
 lifetime and end marker, without padding or with zero padding to
 60 bytes on Ethernet with at most one VLAN tag. Extra trailers are
