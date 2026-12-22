@@ -17,11 +17,18 @@ import retransmission from "./examples/retransmission.pcap";
 import nxdomain from "./examples/nxdomain.pcap";
 import arp from "./examples/arp.pcap";
 import icmp from "./examples/icmp.pcap";
+import ndp from "./examples/ndp.pcap";
+import fragments from "./examples/fragments.pcap";
+import dhcp from "./examples/dhcp.pcap";
+import portscan from "./examples/portscan.pcap";
+import teardown from "./examples/teardown.pcap";
+import vlan from "./examples/vlan.pcap";
+import httppipe from "./examples/httppipe.pcap";
 import varied from "./examples/varied.pcap";
 import bad from "./examples/bad.pcap";
 import reassembly from "./examples/reassembly.pcap";
 
-const samples = { "small.pcap": small, "reassembly.pcap": reassembly, "retransmission.pcap": retransmission, "nxdomain.pcap": nxdomain, "arp.pcap": arp, "icmp.pcap": icmp, "varied.pcap": varied, "bad.pcap": bad };
+const samples = { "small.pcap": small, "reassembly.pcap": reassembly, "retransmission.pcap": retransmission, "nxdomain.pcap": nxdomain, "arp.pcap": arp, "icmp.pcap": icmp, "ndp.pcap": ndp, "fragments.pcap": fragments, "dhcp.pcap": dhcp, "portscan.pcap": portscan, "teardown.pcap": teardown, "vlan.pcap": vlan, "httppipe.pcap": httppipe, "varied.pcap": varied, "bad.pcap": bad };
 // A blob worker inherits the document CSP, including connect-src 'none'.
 // The URL is shared by successive workers and released when the page unloads.
 const workerURL = URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }));
