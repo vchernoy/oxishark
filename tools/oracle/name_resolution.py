@@ -12,6 +12,7 @@ import shutil
 import struct
 import subprocess
 import sys
+from itertools import zip_longest
 from pathlib import Path
 
 import tshark_table
@@ -31,8 +32,7 @@ FIELDS = ["eth", "eth.src_resolved", "eth.dst_resolved", "eth.addr_resolved", "u
 # Labels that differ only because tshark's data differs from the IEEE and IANA tables
 # (docs/name-resolution.md lists them).
 DATA = {"00:00:00_": "Xerox_", "compressnet (2)": "2 (2)", "compressnet (3)": "3 (3)"}
-# Addresses whose labels agree with tshark 4.2.2: broadcast, multicast, local and private
-# blocks, the group bit, and MA-L, MA-M, MA-S and IAB vendor blocks.
+# Broadcast, multicast and locally administered addresses: compared exactly.
 MACS = [
     "ff:ff:ff:ff:ff:ff",
     "01:00:5e:00:00:fb",
@@ -45,6 +45,10 @@ MACS = [
     "33:33:ff:00:00:0a",
     "02:50:56:00:00:01",
     "aa:bb:cc:00:00:01",
+]
+# Vendor blocks (the group bit, MA-L, MA-M, MA-S, IAB and a private MA-M block): the labels are
+# data, which changes between tshark releases, so only the number of equal labels is reported.
+VENDORS = [
     "74:1a:e0:91:23:45",
     "01:50:56:00:00:01",
     "00:50:56:ab:cd:ef",
@@ -63,7 +67,8 @@ PORTS = [7, 22, 53, 80, 123, 443, 1000, 2000, 2905, 3868, 5060, 8080, 40000, 650
 
 def tshark_cmd():
     blocked = shutil.which("unshare")
-    if blocked and subprocess.run([blocked, "-rn", "true"], check=False).returncode == 0:
+    probe = subprocess.run([blocked or "true", "-rn", "true"], capture_output=True, check=False)
+    if blocked and probe.returncode == 0:
         return [blocked, "-rn", "tshark"]
     return ["tshark"]
 
@@ -83,7 +88,7 @@ def squeezed(text):
     return re.sub(r" +", " ", text)
 
 
-def synthetic():
+def synthetic(macs, ports):
     """One Ethernet/IPv4 frame per address and per port: UDP, TCP and SCTP."""
     data = bytearray(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
 
@@ -94,12 +99,12 @@ def synthetic():
         return dst + src + b"\x08\x00" + header + body
 
     frames = []
-    for i, mac in enumerate(MACS):
+    for i, mac in enumerate(macs):
         src = bytes.fromhex(mac.replace(":", ""))
         dst = src if i % 2 else bytes.fromhex("ffffffffffff")
         frames.append(frame(src, dst, 17, struct.pack(">HHHH", 1000, 2000, 8, 0)))
     local = bytes.fromhex("020000000001")
-    for port in PORTS:
+    for port in ports:
         frames.append(frame(local, local, 17, struct.pack(">HHHH", port, 9, 8, 0)))
         tcp = struct.pack(">HHIIHHHH", port, 9, 0, 0, 0x5002, 1024, 0, 0)
         frames.append(frame(local, local, 6, tcp))
@@ -119,8 +124,15 @@ def check():
         want = run(tshark, args, stdin)[1]
         code, got = run([str(CLI)], args, stdin, env)
         count += 1
-        if code != 0 or normalize(mapped(want)) != normalize(got):
-            failures.append(f"{label}: {' '.join(args)}")
+        want = normalize(mapped(want)).splitlines()
+        got = normalize(got).splitlines()
+        if code != 0 or want != got:
+            first = next(
+                ((w, g) for w, g in zip_longest(want, got, fillvalue="") if w != g), ("", "")
+            )
+            failures.append(
+                f"{label}: {' '.join(args)}\n  tshark: {first[0]}\n  ours:   {first[1]}"
+            )
 
     fields = [arg for name in FIELDS for arg in ("-e", name)]
     for path in CAPTURES:
@@ -140,7 +152,7 @@ def check():
         for flags in FLAGS[:3]:
             args = [*flags, "-q", "-r", "-", "-z", "conv,eth", "-z", "endpoints,eth"]
             compare(f"{name} tables", args, stdin, squeezed)
-    data = synthetic()
+    data = synthetic(MACS, PORTS)
     for flags in FLAGS:
         compare("synthetic fields", [*flags, "-r", "-", "-T", "fields", *fields], data)
         compare(
@@ -149,7 +161,17 @@ def check():
             data,
             squeezed,
         )
+    vendors = synthetic(VENDORS, [])
+    args = ["-r", "-", "-T", "fields", "-e", "eth.src_resolved"]
+    want = mapped(run(tshark, args, vendors)[1]).splitlines()
+    got = run([str(CLI)], args, vendors, env)[1].splitlines()
+    pairs = list(zip_longest(want, got, fillvalue=""))
+    same = sum(w == g for w, g in pairs)
     version = env["OXISHARK_COMPAT"]
+    print(f"Vendor labels: {same}/{len(VENDORS)} equal on {version} (informational)")
+    for w, g in pairs:
+        if w != g:
+            print(f"  tshark {w}, ours {g}")
     print(
         f"Name resolution: {count - len(failures)}/{count} comparisons on {version}"
         f" ({skipped} captures skipped for numeric differences)"

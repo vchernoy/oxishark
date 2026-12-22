@@ -59,8 +59,10 @@ tshark's data assigns to another organization. These are not copied. Notable cas
   add about 650 kB.
 
 `tools/oracle/name_resolution.py` compares the repository captures and a synthetic set of
-addresses and ports under the default, `-n`, `-Nm`, `-Nt`, `-Nmt`, `-N mtd` and both orders
-of `-Nm` and `-n`, mapping only the labels listed in its `DATA` table.
+broadcast, multicast and local addresses and ports under the default, `-n`, `-Nm`, `-Nt`,
+`-Nmt`, `-N mtd` and both orders of `-Nm` and `-n`, mapping only the labels listed in its
+`DATA` table. It matches tshark 4.2.2 and 4.6.4. For a dozen vendor blocks it only reports how
+many labels are equal, because tshark's vendor data changes between releases.
 
 ## Port names
 
