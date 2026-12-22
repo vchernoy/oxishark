@@ -688,7 +688,7 @@ With `oxishark` on your PATH, add the matching line to your shell startup file.
 
 | Shell | Startup file | Line |
 | --- | --- | --- |
-| Bash 4+ | `~/.bashrc` | `source <(oxishark --completions bash)` |
+| Bash (3.2+, including macOS `/bin/bash`) | `~/.bashrc` (macOS: `~/.bash_profile`) | `eval "$(oxishark --completions bash)"` |
 | Zsh | `~/.zshrc`, after `autoload -Uz compinit && compinit` | `source <(oxishark --completions zsh)` |
 | Fish | `~/.config/fish/config.fish` | `oxishark --completions fish | source` |
 
