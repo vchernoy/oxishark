@@ -224,6 +224,34 @@ enum End {
     Next(usize),
     /// A line that is no header, or the end of the data.
     Stop,
+    /// A line with no colon: the body starts at this offset (dissection stops reading headers).
+    /// A reassembling dissector reads on to the blank line, and the second number is where the
+    /// message ends for it (the blank line plus the last `Content-Length` after the bad line).
+    Bogus(usize, usize),
+}
+
+/// Reads header lines from `pos` to the blank line: the offset where the message ends for a
+/// reassembling dissector (after the blank line and the `Content-Length` bytes that follow it),
+/// or `None` while the blank line is missing.
+fn blank_line(d: &[u8], mut pos: usize) -> Option<usize> {
+    let mut length = 0u64;
+    loop {
+        let (t, n) = line(d, pos).filter(|(t, n)| terminated(d, pos, t, *n))?;
+        pos = n;
+        if t.is_empty() {
+            return Some(pos.saturating_add(usize::try_from(length).unwrap_or(usize::MAX)));
+        }
+        if let Some(colon) = t.iter().position(|&c| c == b':')
+            && t.get(..colon)?.eq_ignore_ascii_case(b"content-length")
+        {
+            let digits = t.get(colon + 1..)?.trim_ascii();
+            length = std::str::from_utf8(digits)
+                .ok()
+                .filter(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
+        }
+    }
 }
 
 /// Headers of one message. Returns the content length (the first valid one), whether the body is
@@ -257,7 +285,14 @@ fn headers(
             folded = true; // tshark stops looking at headers after a folded line
         }
         let Some(colon) = text.iter().position(|&c| c == b':') else {
-            // not a header: the headers end here and the body starts at this very line
+            // Not a header: the headers end here and the body starts at this very line. With
+            // reassembly the message is not complete before a blank line (observed).
+            if desegment {
+                return match blank_line(d, pos) {
+                    Some(end) => (length, chunked, End::Bogus(start, end)),
+                    None => (length, chunked, End::Stop),
+                };
+            }
             return (length, chunked, End::Blank(start));
         };
         if folded {
@@ -460,10 +495,21 @@ fn message(
         End::Stop if desegment && !(kind_request || kind_response) => return Step::Done(d.len()),
         End::Stop => return Step::Incomplete(Need::OneMore),
         End::Next(at) => return Step::Next(at),
-        End::Blank(body) => body,
+        // The message is not complete before the bytes the length after the bad line promises.
+        End::Bogus(_, end) if end > d.len() => return Step::Done(end),
+        End::Blank(body) | End::Bogus(body, _) => body,
     };
     if head_reply {
-        Step::Done(body)
+        // Nothing is waited for, but what is there is taken: the bytes a length promises, or with
+        // no length the rest of the data (observed: a message after them is not read).
+        Step::Done(match length {
+            _ if no_body => body,
+            Some(n) if !chunked => body
+                .saturating_add(usize::try_from(n).unwrap_or(usize::MAX))
+                .min(d.len().max(body)),
+            None if !chunked => d.len().max(body),
+            _ => body,
+        })
     } else if chunked {
         if cut {
             return Step::NotMessage; // the chunks cannot be walked to their end

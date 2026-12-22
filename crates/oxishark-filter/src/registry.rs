@@ -23,12 +23,13 @@ pub(crate) enum Source {
     /// field yields whether the masked bits are non-zero; it exists whenever `base` does.
     Bits(&'static str, u64, u32),
     /// A bit group of `dns.flags` that tshark does not show for every DNS-like packet:
-    /// `response_only` fields are left out of queries (0x8000 clear), `not_llmnr` fields do not
+    /// `show_if` is the set of flag bits one of which must be set for the field to exist (0 for any
+    /// packet; 0x8000 leaves it out of queries), `not_llmnr` fields do not
     /// exist for LLMNR (UDP port 5355), which has its own flags.
     DnsBits {
         mask: u64,
         shift: u32,
-        response_only: bool,
+        show_if: u64,
         not_llmnr: bool,
     },
 }
@@ -88,24 +89,13 @@ impl FieldDef {
             Source::Direct(n) => direct(n, f),
             Source::Present(n) => fields.get_all(n).next().is_some() && f(Val::Bool(true)),
             Source::Union(names) => names.iter().any(|n| direct(n, f)),
-            Source::Bits(base, mask, shift) => {
-                any_bits(ty, fields, base, mask, shift, false, false, f)
-            }
+            Source::Bits(base, mask, shift) => any_bits(ty, fields, base, mask, shift, 0, false, f),
             Source::DnsBits {
                 mask,
                 shift,
-                response_only,
+                show_if,
                 not_llmnr,
-            } => any_bits(
-                ty,
-                fields,
-                "dns.flags",
-                mask,
-                shift,
-                response_only,
-                not_llmnr,
-                f,
-            ),
+            } => any_bits(ty, fields, "dns.flags", mask, shift, show_if, not_llmnr, f),
         }
     }
 
@@ -124,13 +114,11 @@ impl FieldDef {
                 .iter()
                 .flat_map(|n| direct(self.ty, n, fields))
                 .collect(),
-            Source::Bits(base, mask, shift) => {
-                bits(self.ty, fields, base, mask, shift, false, false)
-            }
+            Source::Bits(base, mask, shift) => bits(self.ty, fields, base, mask, shift, 0, false),
             Source::DnsBits {
                 mask,
                 shift,
-                response_only,
+                show_if,
                 not_llmnr,
             } => bits(
                 self.ty,
@@ -138,10 +126,20 @@ impl FieldDef {
                 "dns.flags",
                 mask,
                 shift,
-                response_only,
+                show_if,
                 not_llmnr,
             ),
         }
+    }
+}
+
+/// `0x8020` is the rule of `dns.flags.authenticated`: queries have it only when the bit is set up to
+/// tshark 4.2; from 4.4 on it exists in responses alone.
+fn effective_show_if(show_if: u64, fields: &Fields) -> u64 {
+    if show_if == 0x8020 && !fields.compat().is_40_or_42() {
+        0x8000
+    } else {
+        show_if
     }
 }
 
@@ -152,19 +150,20 @@ fn bits(
     base: &str,
     mask: u64,
     shift: u32,
-    response_only: bool,
+    show_if: u64,
     not_llmnr: bool,
 ) -> Vec<Value> {
     if not_llmnr && dns_kind(fields) == "llmnr" {
         return Vec::new();
     }
+    let show_if = effective_show_if(show_if, fields);
     fields
         .get_all(base)
         .filter_map(|t| match parse_field_text(FieldType::Uint(64), t) {
             Some(Value::Uint(v)) => Some(v),
             _ => None,
         })
-        .filter(|v| !response_only || v & 0x8000 != 0)
+        .filter(|v| show_if == 0 || v & show_if != 0)
         .map(|v| v & mask)
         .map(|v| {
             if ty == FieldType::Bool {
@@ -184,20 +183,21 @@ fn any_bits<'a>(
     base: &'static str,
     mask: u64,
     shift: u32,
-    response_only: bool,
+    show_if: u64,
     not_llmnr: bool,
     f: &mut impl FnMut(Val<'a>) -> bool,
 ) -> bool {
     if not_llmnr && dns_kind(fields) == "llmnr" {
         return false;
     }
+    let show_if = effective_show_if(show_if, fields);
     fields
         .get_all(base)
         .filter_map(|t| match parse_field_val(FieldType::Uint(64), t) {
             Some(Val::Uint(v)) => Some(v),
             _ => None,
         })
-        .filter(|v| !response_only || v & 0x8000 != 0)
+        .filter(|v| show_if == 0 || v & show_if != 0)
         .map(|v| v & mask)
         .any(|v| {
             f(if ty == FieldType::Bool {
@@ -218,9 +218,40 @@ fn direct(ty: FieldType, name: &str, fields: &Fields) -> Vec<Value> {
 
 /// Protocol names usable on their own (`tcp`, `dns`).
 pub const PROTOCOLS: &[&str] = &[
-    "frame", "eth", "sll", "null", "ppp", "radiotap", "wlan", "arp", "ip", "ipv6", "icmp",
-    "icmpv6", "tcp", "udp", "dns", "mdns", "llmnr", "http", "ssdp", "ah", "esp", "ntp", "igmp",
-    "vrrp", "sctp", "ospf", "dccp", "mpls", "lldp", "dhcp", "dhcpv6", "tls",
+    "frame",
+    "eth",
+    "vlan",
+    "ieee8021ad",
+    "sll",
+    "null",
+    "ppp",
+    "radiotap",
+    "wlan",
+    "arp",
+    "ip",
+    "ipv6",
+    "icmp",
+    "icmpv6",
+    "tcp",
+    "udp",
+    "dns",
+    "mdns",
+    "llmnr",
+    "http",
+    "ssdp",
+    "ah",
+    "esp",
+    "ntp",
+    "igmp",
+    "vrrp",
+    "sctp",
+    "ospf",
+    "dccp",
+    "mpls",
+    "lldp",
+    "dhcp",
+    "dhcpv6",
+    "tls",
 ];
 
 /// Which protocol name tshark gives a frame carrying `dns.*` fields: UDP port 53 is `dns`, 5353
@@ -1426,6 +1457,141 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("arp.dst.proto_ipv4"),
     },
     FieldDef {
+        name: "eth.len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("eth.len"),
+    },
+    FieldDef {
+        name: "eth.invalid_lentype",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("eth.invalid_lentype"),
+    },
+    FieldDef {
+        name: "eth.dst.oui",
+        ty: FieldType::Uint(24),
+        source: Source::Direct("eth.dst.oui"),
+    },
+    FieldDef {
+        name: "eth.src.oui",
+        ty: FieldType::Uint(24),
+        source: Source::Direct("eth.src.oui"),
+    },
+    FieldDef {
+        name: "eth.addr.oui",
+        ty: FieldType::Uint(24),
+        source: Source::Direct("eth.addr.oui"),
+    },
+    FieldDef {
+        name: "eth.dst.ig",
+        ty: FieldType::Bool,
+        source: Source::Bits("eth.dst.oui", 0x1_0000, 16),
+    },
+    FieldDef {
+        name: "eth.dst.lg",
+        ty: FieldType::Bool,
+        source: Source::Bits("eth.dst.oui", 0x2_0000, 17),
+    },
+    FieldDef {
+        name: "eth.src.ig",
+        ty: FieldType::Bool,
+        source: Source::Bits("eth.src.oui", 0x1_0000, 16),
+    },
+    FieldDef {
+        name: "eth.src.lg",
+        ty: FieldType::Bool,
+        source: Source::Bits("eth.src.oui", 0x2_0000, 17),
+    },
+    FieldDef {
+        name: "eth.ig",
+        ty: FieldType::Bool,
+        source: Source::Bits("eth.addr.oui", 0x1_0000, 16),
+    },
+    FieldDef {
+        name: "eth.lg",
+        ty: FieldType::Bool,
+        source: Source::Bits("eth.addr.oui", 0x2_0000, 17),
+    },
+    FieldDef {
+        name: "vlan.priority",
+        ty: FieldType::Uint(16),
+        source: Source::Bits("vlan.tci", 0xe000, 13),
+    },
+    FieldDef {
+        name: "vlan.dei",
+        ty: FieldType::Bool,
+        source: Source::Bits("vlan.tci", 0x1000, 12),
+    },
+    FieldDef {
+        name: "vlan.id",
+        ty: FieldType::Uint(16),
+        source: Source::Bits("vlan.tci", 0xfff, 0),
+    },
+    FieldDef {
+        name: "vlan.etype",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("vlan.etype"),
+    },
+    FieldDef {
+        name: "vlan.len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("vlan.len"),
+    },
+    FieldDef {
+        name: "ieee8021ad.priority",
+        ty: FieldType::Uint(16),
+        source: Source::Bits("ieee8021ad.tci", 0xe000, 13),
+    },
+    FieldDef {
+        name: "ieee8021ad.dei",
+        ty: FieldType::Uint(16),
+        source: Source::Bits("ieee8021ad.tci", 0x1000, 12),
+    },
+    FieldDef {
+        name: "ieee8021ad.id",
+        ty: FieldType::Uint(16),
+        source: Source::Bits("ieee8021ad.tci", 0xfff, 0),
+    },
+    FieldDef {
+        name: "arp.hw.type",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("arp.hw.type"),
+    },
+    FieldDef {
+        name: "arp.proto.type",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("arp.proto.type"),
+    },
+    FieldDef {
+        name: "arp.hw.size",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("arp.hw.size"),
+    },
+    FieldDef {
+        name: "arp.proto.size",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("arp.proto.size"),
+    },
+    FieldDef {
+        name: "arp.dst.hw_mac",
+        ty: FieldType::Mac,
+        source: Source::Direct("arp.dst.hw_mac"),
+    },
+    FieldDef {
+        name: "arp.isgratuitous",
+        ty: FieldType::Bool,
+        source: Source::Present("arp.isgratuitous"),
+    },
+    FieldDef {
+        name: "arp.isprobe",
+        ty: FieldType::Bool,
+        source: Source::Present("arp.isprobe"),
+    },
+    FieldDef {
+        name: "arp.isannouncement",
+        ty: FieldType::Bool,
+        source: Source::Present("arp.isannouncement"),
+    },
+    FieldDef {
         name: "ip.version",
         ty: FieldType::Uint(8),
         source: Source::Direct("ip.version"),
@@ -2251,6 +2417,266 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("dns.a"),
     },
     FieldDef {
+        name: "dns.srv.instance",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.srv.instance"),
+    },
+    FieldDef {
+        name: "dns.srv.service",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.srv.service"),
+    },
+    FieldDef {
+        name: "dns.srv.proto",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.srv.proto"),
+    },
+    FieldDef {
+        name: "dns.srv.name",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.srv.name"),
+    },
+    FieldDef {
+        name: "dns.srv.priority",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.srv.priority"),
+    },
+    FieldDef {
+        name: "dns.srv.weight",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.srv.weight"),
+    },
+    FieldDef {
+        name: "dns.srv.port",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.srv.port"),
+    },
+    FieldDef {
+        name: "dns.srv.target",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.srv.target"),
+    },
+    FieldDef {
+        name: "dns.flags.z",
+        ty: FieldType::Bool,
+        source: Source::DnsBits {
+            mask: 0x40,
+            shift: 0,
+            show_if: 0,
+            not_llmnr: true,
+        },
+    },
+    FieldDef {
+        name: "dns.flags.authenticated",
+        ty: FieldType::Bool,
+        source: Source::DnsBits {
+            mask: 0x20,
+            shift: 0,
+            show_if: 0x8020,
+            not_llmnr: true,
+        },
+    },
+    FieldDef {
+        name: "dns.flags.checkdisable",
+        ty: FieldType::Bool,
+        source: Source::DnsBits {
+            mask: 0x10,
+            shift: 0,
+            show_if: 0,
+            not_llmnr: true,
+        },
+    },
+    FieldDef {
+        name: "dns.qry.class",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.qry.class"),
+    },
+    FieldDef {
+        name: "dns.qry.name.len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.qry.name.len"),
+    },
+    FieldDef {
+        name: "dns.count.labels",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.count.labels"),
+    },
+    FieldDef {
+        name: "dns.count.auth_rr",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.count.auth_rr"),
+    },
+    FieldDef {
+        name: "dns.count.add_rr",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.count.add_rr"),
+    },
+    FieldDef {
+        name: "dns.count.zones",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.count.zones"),
+    },
+    FieldDef {
+        name: "dns.count.prerequisites",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.count.prerequisites"),
+    },
+    FieldDef {
+        name: "dns.count.updates",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.count.updates"),
+    },
+    FieldDef {
+        name: "dns.resp.name",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.resp.name"),
+    },
+    FieldDef {
+        name: "dns.resp.type",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.resp.type"),
+    },
+    FieldDef {
+        name: "dns.resp.class",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.resp.class"),
+    },
+    FieldDef {
+        name: "dns.resp.ttl",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.resp.ttl"),
+    },
+    FieldDef {
+        name: "dns.resp.len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.resp.len"),
+    },
+    FieldDef {
+        name: "dns.resp.ext_rcode",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.resp.ext_rcode"),
+    },
+    FieldDef {
+        name: "dns.resp.edns0_version",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.resp.edns0_version"),
+    },
+    FieldDef {
+        name: "dns.resp.z",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.resp.z"),
+    },
+    FieldDef {
+        name: "dns.resp.z.do",
+        ty: FieldType::Bool,
+        source: Source::Bits("dns.resp.z", 0x8000, 0),
+    },
+    FieldDef {
+        name: "dns.resp.z.reserved",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.resp.z.reserved"),
+    },
+    FieldDef {
+        name: "dns.rr.udp_payload_size",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.rr.udp_payload_size"),
+    },
+    FieldDef {
+        name: "dns.aaaa",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("dns.aaaa"),
+    },
+    FieldDef {
+        name: "dns.cname",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.cname"),
+    },
+    FieldDef {
+        name: "dns.ns",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.ns"),
+    },
+    FieldDef {
+        name: "dns.mb",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.mb"),
+    },
+    FieldDef {
+        name: "dns.mg",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.mg"),
+    },
+    FieldDef {
+        name: "dns.mr",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.mr"),
+    },
+    FieldDef {
+        name: "dns.dname",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.dname"),
+    },
+    FieldDef {
+        name: "dns.ptr.domain_name",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.ptr.domain_name"),
+    },
+    FieldDef {
+        name: "dns.mx.preference",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.mx.preference"),
+    },
+    FieldDef {
+        name: "dns.mx.mail_exchange",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.mx.mail_exchange"),
+    },
+    FieldDef {
+        name: "dns.txt",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.txt"),
+    },
+    FieldDef {
+        name: "dns.txt.length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.txt.length"),
+    },
+    FieldDef {
+        name: "dns.soa.mname",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.soa.mname"),
+    },
+    FieldDef {
+        name: "dns.soa.rname",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.soa.rname"),
+    },
+    FieldDef {
+        name: "dns.soa.serial_number",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.soa.serial_number"),
+    },
+    FieldDef {
+        name: "dns.soa.refresh_interval",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.soa.refresh_interval"),
+    },
+    FieldDef {
+        name: "dns.soa.retry_interval",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.soa.retry_interval"),
+    },
+    FieldDef {
+        name: "dns.soa.expire_limit",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.soa.expire_limit"),
+    },
+    FieldDef {
+        name: "dns.soa.minimum_ttl",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.soa.minimum_ttl"),
+    },
+    FieldDef {
         name: "http.request.method",
         ty: FieldType::Str,
         source: Source::Direct("http.request.method"),
@@ -2366,7 +2792,7 @@ static FIELDS: &[FieldDef] = &[
         source: Source::DnsBits {
             mask: 0x8000,
             shift: 0,
-            response_only: false,
+            show_if: 0,
             not_llmnr: false,
         },
     },
@@ -2376,7 +2802,7 @@ static FIELDS: &[FieldDef] = &[
         source: Source::DnsBits {
             mask: 0x400,
             shift: 0,
-            response_only: true,
+            show_if: 0x8000,
             not_llmnr: true,
         },
     },
@@ -2386,7 +2812,7 @@ static FIELDS: &[FieldDef] = &[
         source: Source::DnsBits {
             mask: 0x200,
             shift: 0,
-            response_only: false,
+            show_if: 0,
             not_llmnr: false,
         },
     },
@@ -2396,7 +2822,7 @@ static FIELDS: &[FieldDef] = &[
         source: Source::DnsBits {
             mask: 0x100,
             shift: 0,
-            response_only: false,
+            show_if: 0,
             not_llmnr: true,
         },
     },
@@ -2406,7 +2832,7 @@ static FIELDS: &[FieldDef] = &[
         source: Source::DnsBits {
             mask: 0x80,
             shift: 0,
-            response_only: true,
+            show_if: 0x8000,
             not_llmnr: true,
         },
     },
@@ -2416,7 +2842,7 @@ static FIELDS: &[FieldDef] = &[
         source: Source::DnsBits {
             mask: 0x7800,
             shift: 11,
-            response_only: false,
+            show_if: 0,
             not_llmnr: false,
         },
     },
@@ -2426,7 +2852,7 @@ static FIELDS: &[FieldDef] = &[
         source: Source::DnsBits {
             mask: 0xf,
             shift: 0,
-            response_only: true,
+            show_if: 0x8000,
             not_llmnr: false,
         },
     },
@@ -2485,7 +2911,8 @@ mod tests {
             };
             for n in names {
                 assert!(
-                    oxishark_core::table::is_supported_field(n),
+                    oxishark_core::table::is_supported_field(n)
+                        || oxishark_core::table::HIDDEN.contains(&n),
                     "{} reads {n}, which the dissector does not emit",
                     f.name
                 );
@@ -2535,7 +2962,8 @@ mod presence_tests {
             };
             dissect_into(&frame, Compat::V46, &mut fields, false);
             assert_eq!(protocol_present(proto, &fields), expected);
-            assert!(!super::has_prefix(&fields, proto));
+            // ARP shows its hardware type as soon as two bytes are there.
+            assert!(proto == "arp" || !super::has_prefix(&fields, proto));
         }
     }
 

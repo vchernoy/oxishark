@@ -205,6 +205,63 @@ def repeat_of_old_segment_before_ack(c):
     _segments(c, _big_response(7), 1, (3, False))
 
 
+LONG_REQ = (
+    b"GET /a HTTP/1.1\r\nHost: x\r\n"
+    b"X-A: aaaaaaaa\r\nX-B: bbbbbbbb\r\nX-C: cccccccc\r\nX-D: dddd\r\n\r\n"
+)
+
+
+def _pieces(c, sizes, events):
+    """A request with cut headers. `sizes` cut `LONG_REQ` (the rest is the last piece); `events`
+    lists what is sent: an int sends that piece (in sequence order or not), ("r", i) sends
+    piece i again as it was, "a" is an ACK from the server, "g" a pause."""
+    c.handshake()
+    pieces, pos = [], 0
+    for size in [*sizes, len(LONG_REQ) - sum(sizes)]:
+        pieces.append(LONG_REQ[pos : pos + size])
+        pos += size
+    offs = [sum(len(x) for x in pieces[:i]) for i in range(len(pieces))]
+    base = c.cseq
+    for ev in events:
+        if ev == "a":
+            c.send(False, c.sseq, c.cseq, "A")
+            continue
+        if ev == "g":  # a pause, so that a late piece is no "out of order" on any release
+            c.t += 0.02
+            continue
+        i = ev[1] if isinstance(ev, tuple) else ev
+        c.send(True, base + offs[i], c.sseq, "PA", pieces[i])
+        if not isinstance(ev, tuple):
+            c.cseq = max(c.cseq, base + offs[i] + len(pieces[i]))
+
+
+def retransmit_then_more_pieces(c):
+    """Headers in five pieces, the second sent again: the segment after the repeat is counted
+    and listed twice, the last one completes the message."""
+    _pieces(c, [12, 12, 12, 12], [0, 1, ("r", 1), 2, 3, 4])
+
+
+def retransmit_then_last_piece(c):
+    """The repeat is of the piece before the last: the last one does not complete the message."""
+    _pieces(c, [12, 12, 12], [0, 1, 2, ("r", 2), 3])
+
+
+def retransmit_then_one_byte(c):
+    """The same, the last piece is one byte long: it completes the message, listed once."""
+    _pieces(c, [12, 12, len(LONG_REQ) - 25], [0, 1, 2, ("r", 2), 3])
+
+
+def retransmit_first_piece(c):
+    """The repeat of the first piece is not listed and changes nothing."""
+    _pieces(c, [12, 12, 12], [0, ("r", 0), 1, 2, 3])
+
+
+def late_piece_completes(c):
+    """A piece comes after a later one (that one has a lost-segment mark) and is flagged as a
+    retransmission: it completes the message the earlier pieces began, without any HTTP field."""
+    _pieces(c, [12, 12, 12], [0, 1, 3, "g", 2])
+
+
 HEAD_REQ = b"HEAD /a HTTP/1.1\r\nHost: x\r\n\r\n"
 BODYLESS = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n"
 
@@ -249,6 +306,29 @@ def head_with_acks(c):
     _requests_then_responses(c, "Hrararr")
 
 
+R_COUNTED = b"HTTP/1.1 404 Not Found\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello"
+R_NO_LENGTH = b"HTTP/1.1 404 Not Found\r\nHost: a\r\nX-A: aaa\r\n\r\n"
+R_NEXT = b"HTTP/1.1 301 Moved\r\nHost: b\r\nContent-Length: 10\r\nX-C: cc\r\n\r\n0123456789"
+
+
+def head_reply_takes_its_length(c):
+    """A response to HEAD holds the bytes its Content-Length promises when they are there: the
+    next response, cut by the segment end, starts after them and is completed by the next one."""
+    c.handshake()
+    c.request(HEAD_REQ)
+    c.response(R_COUNTED + R_NEXT[:40])
+    c.response(R_NEXT[40:])
+
+
+def head_reply_without_length_takes_the_rest(c):
+    """A response to HEAD with no length: what follows it in the segment is not read as another
+    message, so the cut second response is never completed."""
+    c.handshake()
+    c.request(HEAD_REQ)
+    c.response(R_NO_LENGTH + R_NEXT[:40])
+    c.response(R_NEXT[40:])
+
+
 CASES = [
     spurious_one_segment,
     retransmitted_then_spurious,
@@ -264,6 +344,13 @@ CASES = [
     head_twice,
     head_again_after_two,
     head_with_acks,
+    head_reply_takes_its_length,
+    head_reply_without_length_takes_the_rest,
+    retransmit_then_more_pieces,
+    retransmit_then_last_piece,
+    retransmit_then_one_byte,
+    retransmit_first_piece,
+    late_piece_completes,
     repeat_of_first_after_ack,
     repeat_before_ack,
     repeat_of_old_segment_after_ack,

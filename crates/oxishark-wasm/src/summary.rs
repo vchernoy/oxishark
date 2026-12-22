@@ -95,7 +95,7 @@ const FRAME_TIME: &str = "frame.time_epoch";
 /// The summary is usable (it reproduced the frame's fields exactly).
 const VALID: u32 = 1 << 31;
 // One bit per protocol except frame. Fail at build time if the registry outgrows it.
-const _: () = assert!(PROTOCOLS.len() <= 33);
+const _: () = assert!(PROTOCOLS.len() <= 65);
 
 /// What the index knows about a frame outside the summary: the `frame.*` fields come from here.
 #[derive(Clone, Copy)]
@@ -107,7 +107,7 @@ pub(crate) struct FrameInfo {
     pub(crate) ts_nsec: u32,
 }
 
-/// The summary of one frame: 36 bytes.
+/// The summary of one frame: 40 bytes.
 #[derive(Clone, Copy, Default, Debug)]
 pub(crate) struct Summary {
     /// Bit `i` of `COLS`: the frame has that field.
@@ -120,7 +120,7 @@ pub(crate) struct Summary {
     ip_dst: u32,
     stream: u32,
     /// Bit `i` of `PROTOCOLS` without `frame`: [`protocol_present`].
-    protos: u32,
+    protos: u64,
     tcp_flags: u16,
     tcp_len: u16,
     sport: u16,
@@ -161,14 +161,14 @@ fn col_of(name: &str) -> Option<usize> {
 /// The bit of each protocol of `PROTOCOLS` (without `frame`) for `fields`: what
 /// [`protocol_present`] answers. The protocols that the registry decides by "some field starts
 /// with `name.`" are found in one pass over the field names; the others ask the registry.
-fn protocol_bits(fields: &Fields) -> u32 {
+fn protocol_bits(fields: &Fields) -> u64 {
     let bit = |p: &str| {
         PROTOCOLS
             .iter()
             .filter(|p| **p != "frame")
             .position(|q| *q == p)
     };
-    let mut seen = 0u32;
+    let mut seen = 0u64;
     for (n, _) in &fields.0 {
         let Some((head, _)) = n.split_once('.') else {
             continue;
@@ -177,7 +177,7 @@ fn protocol_bits(fields: &Fields) -> u32 {
             seen |= 1 << i;
         }
     }
-    let mut bits = 0u32;
+    let mut bits = 0u64;
     for (i, p) in PROTOCOLS.iter().filter(|p| **p != "frame").enumerate() {
         // `mdns`, `llmnr` and `ssdp` share the fields of `dns` and `http`; the registry tells which.
         let gate = match *p {
@@ -553,7 +553,7 @@ fn time_text(info: FrameInfo) -> String {
 /// What a [`Summary`] lets the filter evaluator know.
 pub(crate) struct SummaryView<'a> {
     valid: bool,
-    protos: u32,
+    protos: u64,
     /// The names the filter reads that the summary covers (see [`resolve`]).
     known: &'a [&'static str],
 }
@@ -578,6 +578,6 @@ impl View for SummaryView<'_> {
 }
 
 #[test]
-fn summary_still_fits_in_36_bytes() {
-    assert_eq!(std::mem::size_of::<Summary>(), 36);
+fn summary_still_fits_in_40_bytes() {
+    assert_eq!(std::mem::size_of::<Summary>(), 40);
 }
