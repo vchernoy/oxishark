@@ -3056,6 +3056,23 @@ preferences (reassembly and sequence analysis on).
 - **[4.6.10]** a flagged segment cut short by the snapshot length (captured payload shorter than `tcp.len`) is dissected on its own
   captured bytes: `dns.id` and `dns.flags` appear when at least six payload bytes were captured. **[4.2, 4.4]** show nothing.
 
+## Display filter `matches`: limits of the regex engine (issue #640)
+
+oxishark runs `matches` patterns with its own engine (`crates/oxishark-filter/src/regex.rs`), which compiles
+the pattern to an NFA and simulates all threads in lock step. Evaluating one value therefore costs at most
+`value length x program size` operations, whatever the pattern, so a hostile filter such as
+`http.request.uri matches "(a*)*b"` cannot run away (it used to cost about 55 ms per value, 46 s for a
+frame with 1000 values). There is no step budget and no silent "no match" on hard patterns; the answer is exact.
+
+Limits:
+
+- The compiled program may have at most 8192 instructions. Counted repeats are expanded, so
+  `(a{1000}){1000}` is rejected when the filter is parsed ("pattern too large"); `[0-9]{1,1000}` is fine.
+- Single repeat counts are at most 1000, groups nest at most 100 deep.
+- Unsupported syntax (back-references, look-around, possessive quantifiers, Unicode classes) is rejected when
+  the filter is parsed. The worst case for one frame is bounded by the program size times the bytes of all
+  values of the field.
+
 ### TLS records and hello messages (#566)
 
 Observed with tshark 4.2.2 and 4.6.10 (identical on both) on the captures in `corpus/synthetic/tls*.pcap`
