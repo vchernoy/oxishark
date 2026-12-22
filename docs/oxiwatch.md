@@ -586,3 +586,136 @@ attached connection, and duplicates with the same identifier dropped while suppr
   sequences ("a scan followed by a successful connection") are not expressed.
 - Zeek's other notice actions (e-mail, `ACTION_ALARM` to `notice_alarm.log`, dropping) and
   `remote_location` (GeoIP) are not modelled.
+
+## JSON output (`--json`)
+
+`oxiwatch --json` writes every log (conn, dns, http, ssl, and any log added later, through the
+shared writer in `src/writer.rs`) as JSON lines, one object per row, the way Zeek writes them with
+`LogAscii::use_json=T`:
+
+```
+oxiwatch -r web/examples/varied.pcap --json            # conn.log, dns.log, ... as JSON lines
+oxiwatch -r web/examples/varied.pcap --json --stdout --log dns
+```
+
+What Zeek 9.0.2 does (observed on our captures and on a probe script that writes the same records
+in both formats; `zeek -C -r in.pcap LogAscii::use_json=T`), and oxiwatch does the same:
+
+- no header or `#close` line; the file name stays `conn.log`; fields in the log's column order;
+- an unset field is left out; an empty set or vector is `[]`, an empty string `""`;
+- `count`, `int` and `port` are numbers (a port is the number alone, without its protocol); `bool` is
+  `true`/`false`; `addr`, `subnet` and `enum` are strings; sets and vectors are arrays (Zeek writes a
+  set's elements in no fixed order);
+- `time` and `interval` are numbers with all the digits of the double, not six decimals:
+  `"ts":1797748113.37546`, `"duration":0.08577513694763184`, `"TTLs":[300.0]`,
+  `9.5367431640625e-7`. The digits are those of the Grisu2 algorithm, which are usually the shortest
+  that read back as the same double but in about 1 value in 100 are one digit longer or end in
+  another last digit (`1797844008.1398349` where the shortest is `1797844008.139835`); a number below
+  10^-5 or of 10^21 and above has an exponent (`1e-7`, `1e21`), and a whole number keeps `.0`.
+  `src/dtoa.rs` does the same and is checked against 1,409 values Zeek printed
+  (`tests/data/zeek_doubles.txt`, chosen from 24,000 to hold every case where the digits are not the
+  shortest);
+- strings: the same text as the tab-separated cell, except for what that format escapes for
+  itself: a backslash is one backslash (`\\` in the tab-separated log), tab, newline, carriage return,
+  backspace and form feed are written as JSON's `\t`, `\n`, `\r`, `\b`, `\f`, and `,` in a set
+  element, a lone `-` and `(empty)` are plain. Other bytes outside printable ASCII stay `\xNN` (as
+  the JSON text `\\xNN`); valid UTF-8 without control characters is written as it is. The
+  tab-separated writer judges each part of a set element between commas on its own and the JSON
+  writer the whole element, so `TXT 10 naïve, ok \xff` is `TXT 10 na\xc3\xafve, ok \xff` in JSON.
+  (Where `dns.log` and `http.log` escape a string differently from Zeek's tab-separated writer, the
+  JSON string differs the same way: issue
+  [#637](https://github.com/vchernoy/oxishark/issues/637).)
+
+So that `time` and `interval` keep all their digits, an analyzer puts the whole double in such a
+cell (`log::seconds`, `log::interval`, `log::signed_interval`); the tab-separated writer rounds it
+to six decimals (`writer::ascii_cell`), so `conn.log` and the other text logs are unchanged.
+
+### Agreement
+
+`tests/zeek_json.rs` keeps Zeek's JSON logs for 34 captures (55 logs: conn, dns, http, ssl;
+`tests/data/*.zeek-json-*.log`) and checks that wherever oxiwatch's tab-separated cell equals
+Zeek's, the JSON value is exactly Zeek's (19,463 values), and that no field is written that Zeek
+leaves out. `tools/zeek/compare.py --json` compares JSON logs directly (numbers by their text,
+strings by their decoded text, a field present on one side only counts as a difference):
+
+```
+python3 tools/zeek/compare.py <dir> --log dns --json \
+  --zeek "docker run --rm -v {dir}:/w -w /w zeek/zeek:latest zeek -C -r in.pcap LogAscii::use_json=T"
+```
+
+On 2026-12-22, over the 36 captures that have Zeek reference logs, JSON agrees exactly as much as
+the tab-separated logs: conn 99.94% (the same 10 cells: 8 `service`, 2 packet counts), dns, http and
+ssl 100%, every row found (808, 478, 125 and 289 rows).
+
+## Speed and memory against Zeek
+
+`tools/bench/zeek.py` runs oxiwatch and Zeek 9.0.2 (Docker image `zeek/zeek:latest`) on the same
+captures. Both are timed the same way: a tiny Python helper starts the program and reads its wall
+time and peak RSS from `wait4()`; for Zeek the helper runs inside the container, so container
+start-up is not counted (the whole `docker run` time is in the last column). Each program writes its
+logs to a fresh directory (Zeek to a tmpfs in the container). Median of 5 runs (3 for the largest
+capture) after one warm-up run, min-max in brackets.
+
+```
+cargo build --release -p oxiwatch
+python3 tools/bench/zeek.py --captures varied,gen100,bigflows,file:bench-data/bigflows-dl/bigFlows.pcap
+```
+
+What is compared, honestly:
+
+- `zeek` is plain `zeek -C -r <capture>`: Zeek's default scripts, which do much more than oxiwatch
+  (file analysis and `files.log`, `x509.log`, `weird.log`, and on real traffic about 30 more logs:
+  SNMP, syslog, SMB, Kerberos, ...).
+- `zeek-minimal` is `zeek -b -C -r <capture> base/protocols/{conn,dns,http,ssl}`: bare mode with
+  only the script packages of the four logs oxiwatch writes (they still pull in Zeek's file
+  analysis framework).
+- oxiwatch writes conn, dns, http and ssl only; `oxiwatch-json` is the same with `--json`.
+- oxiwatch is single-threaded; Zeek's log writers run in threads of their own.
+- The RSS figures include the measuring helper (about 10 MiB for oxiwatch, the floor of its column;
+  the same helper runs inside Zeek's container).
+- On the generated capture every row and cell of conn, dns and http agree with Zeek; on the full
+  bigFlows.pcap conn.log agrees on 99.73% of cells and dns, http and ssl on 99.9% or more, so both
+  do comparable work for those logs.
+
+Captures: `varied` is `web/examples/varied.pcap`; `gen100` is `tools/bench/gen_proto.py`'s seeded
+100 MB HTTP/DNS/ICMP/ARP capture; `bigflows` is the public `bigFlows.pcap` sample cut to whole
+HTTP/DNS/ICMP/ARP conversations (`tools/bench/bigflows.py`); `bigFlows.pcap` is the whole sample
+(real traffic of a network with many protocols).
+
+Machine: Intel Xeon @ 2.10GHz, 4 logical CPUs shared with other jobs (there is noise), Linux;
+Zeek 9.0.2; oxiwatch release build from this branch, 2026-12-22.
+
+| capture | size | frames | program | time, s | peak RSS, MiB | `docker run`, s |
+|---|---|---|---|---|---|---|
+| varied | 1.1 MB | 531 | oxiwatch | 0.007 (0.007-0.009) | 10.5 (10.5-10.5) | |
+| | | | oxiwatch-json | 0.008 (0.007-0.009) | 10.5 (10.4-10.5) | |
+| | | | zeek | 0.600 (0.534-0.611) | 138.9 (138.4-139.4) | 1.00 (0.92-1.01) |
+| | | | zeek-minimal | 0.352 (0.322-0.362) | 109.7 (109.6-110.6) | 0.74 (0.66-0.78) |
+| gen100 | 100.5 MB | 128,799 | oxiwatch | 0.888 (0.848-0.912) | 35.2 (35.2-35.3) | |
+| | | | oxiwatch-json | 0.887 (0.853-0.915) | 35.2 (35.1-35.3) | |
+| | | | zeek | 2.808 (2.698-3.142) | 145.7 (144.5-145.9) | 3.28 (3.20-3.73) |
+| | | | zeek-minimal | 2.832 (2.083-2.933) | 119.7 (119.2-120.6) | 3.41 (2.45-3.56) |
+| bigflows | 107.4 MB | 152,957 | oxiwatch | 1.538 (1.463-1.581) | 55.1 (55.0-55.2) | |
+| | | | oxiwatch-json | 1.562 (1.532-1.638) | 55.1 (55.1-55.2) | |
+| | | | zeek | 5.199 (4.794-5.464) | 166.3 (165.9-166.6) | 5.61 (5.22-5.89) |
+| | | | zeek-minimal | 4.857 (4.562-4.916) | 138.8 (138.6-139.1) | 5.27 (4.96-5.37) |
+| bigFlows.pcap | 368.1 MB | 791,615 | oxiwatch | 5.797 (5.480-6.066) | 179.2 (179.1-179.2) | |
+| | | | oxiwatch-json | 5.680 (5.395-6.224) | 179.1 (179.1-179.3) | |
+| | | | zeek | 12.846 (12.561-13.574) | 207.5 (206.8-207.6) | 13.26 (12.97-14.21) |
+| | | | zeek-minimal | 11.924 (11.678-12.846) | 171.1 (171.0-171.8) | 12.39 (12.10-13.26) |
+
+Reading the table:
+
+- Start-up: Zeek needs 0.35 s (bare) to 0.6 s (default scripts) and 110-140 MiB before the first
+  packet, plus about 0.4 s of container start-up; oxiwatch finishes the small capture in 8 ms.
+- Throughput: oxiwatch is about 3 times faster than Zeek on the generated and the cut real
+  capture (3.2x and 3.2x against `zeek-minimal`), and about 2 times on the whole bigFlows.pcap
+  (2.1x against `zeek-minimal`, 2.2x against `zeek`). oxiwatch dissects every frame with all
+  of oxishark's dissectors, so traffic of many protocols costs it more than it costs Zeek's
+  analyzers, which only look at what their scripts load.
+- `--json` costs nothing measurable.
+- Memory: oxiwatch uses far less on small and medium captures, but its peak grows with the number
+  of connections because it keeps every row until the end of the capture (Zeek writes a row when
+  the connection is removed): on the whole bigFlows.pcap it is 179 MiB, between `zeek-minimal`
+  (171 MiB) and `zeek` (208 MiB). Writing rows as connections end is issue
+  [#636](https://github.com/vchernoy/oxishark/issues/636).
