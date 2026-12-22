@@ -23,6 +23,7 @@ import { initSync, Session, check_filters, filter_fields } from "./pkg/oxishark_
 import { FORMAT, readableFormat, evict, forgetCapture, idbDelete, idbGet, idbList, idbPut, listCaptures, manifestName, openDir, openSaveDir, purgeSaves, purgeStale, readManifest, saveName, spoolName, writeManifest } from "./store.js";
 import { inflate, compression } from "./compression.mjs";
 import { createStats } from "./worker-stats.js";
+import { createNames } from "./names-worker.js";
 import { CHIPS } from "./legend.mjs";
 
 const SLICE = 4 * 1024 * 1024;
@@ -136,11 +137,17 @@ async function closeCurrent(forget = false) {
   ruleGen += 1;
   ruleOn = [];
   stats.cancel();
+  names.cancel();
   await release(forget);
 }
 
 // Statistics tabs (see worker-stats.js).
 const stats = createStats({
+  session: () => session, mode: () => mode, readSpool: (at, len) => readSpool(at, len), buffer: () => readBuf,
+  yieldToMessages, post: (m) => self.postMessage(m), stepBytes: STEP_BYTES,
+});
+// The "Resolve names" View setting (see names-worker.js).
+const names = createNames({
   session: () => session, mode: () => mode, readSpool: (at, len) => readSpool(at, len), buffer: () => readBuf,
   yieldToMessages, post: (m) => self.postMessage(m), stepBytes: STEP_BYTES,
 });
@@ -684,6 +691,7 @@ self.onmessage = async ({ data }) => {
     }
     else if (data.type === "stats") await stats.run(data.id, data.spec, data.filter);
     else if (data.type === "stats-cancel") stats.cancel();
+    else if (data.type.startsWith("names-")) names.handle(data);
     else if (data.type === "details" && session) {
       let bytes = new Uint8Array();
       if (mode === "opfs") {

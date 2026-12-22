@@ -13,6 +13,7 @@ mod bytes;
 mod lz4;
 mod session;
 pub use session::Session;
+pub use session::names::{resolve_mac, resolve_port};
 mod summary;
 mod zstd;
 

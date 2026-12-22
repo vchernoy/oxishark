@@ -8,6 +8,7 @@ import { headings, sizes, summary } from "./summary.mjs";
 import { classify } from "./legend.mjs";
 import { setupLegend } from "./legend-ui.mjs";
 import { setupRules } from "./rules-ui.mjs";
+import { setupNames } from "./names-ui.mjs";
 import { setupLayouts } from "./layouts.mjs";
 import { setupColumns } from "./columns-ui.mjs";
 import { TIME_FIELD, TIME_FORMATS } from "./columns.mjs";
@@ -254,7 +255,8 @@ function draw() {
     tr.dataset.row = String(i);
     if (i === selected) tr.classList.add("selected");
     const label = cells && classify(cells, field);
-    const values = cells && compact ? summary(cells, field, firstEpoch, precision, label) : cells;
+    const values = cells && compact ? summary(cells, field, firstEpoch, precision, { ...label, names: namesUi })
+      : namesUi.cells(cells, displayed);
     for (let c = 0; c < displayed.length; c++) {
       const td = document.createElement("div");
       td.className = "c";
@@ -813,6 +815,7 @@ function onMessage({ data }) {
     refreshStored();
   } else if (data.type === "opened") {
     opening = false;
+    namesUi.opened(true);
     workspace(true);
     showStorage(data.storage);
     refreshStored();
@@ -877,6 +880,8 @@ function onMessage({ data }) {
       updateScope();
     }
     filterTexts.delete(data.id);
+  } else if (data.type.startsWith("names-")) {
+    namesUi.message(data);
   } else if (data.type === "rows") {
     if (data.id >= 0) gotRows(data);
     else if (exporting?.id === data.id) advanceExport(JSON.parse(data.json));
@@ -900,6 +905,12 @@ const rulesUi = setupRules({
   changed() { cache.clear(); inflight.clear(); lastKey = ""; scheduleDraw(); },
   redraw() { lastKey = ""; scheduleDraw(); },
   fix: (name, start, end) => insertFilter(name, start, end),
+});
+
+// The "Resolve names" View setting (names-ui.mjs): what the table shows, never the raw cells.
+const namesUi = setupNames({
+  $, storage: storage ?? { getItem: () => null, setItem() {} }, send: (m) => worker?.postMessage(m),
+  changed() { lastKey = ""; scheduleDraw(); },
 });
 
 // The table's columns and the time format (columns.mjs, columns-ui.mjs): a preference of this browser only.

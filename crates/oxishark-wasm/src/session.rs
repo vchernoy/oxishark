@@ -23,6 +23,7 @@ use wasm_bindgen::prelude::wasm_bindgen;
 
 mod columns;
 mod legend;
+pub(crate) mod names;
 mod packet;
 pub(crate) mod rules;
 mod stats_run;
@@ -388,6 +389,8 @@ pub struct Session {
     rules: rules::RuleSet,
     /// The columns and the time format of the rows (see [`columns`]).
     cols: columns::ColumnSet,
+    /// IP names from the capture's DNS answers (see [`names`]).
+    names: names::Names,
     /// The finest timestamp precision seen while parsing, then the digits the time formats use.
     digits_seen: Option<u32>,
     time_digits: Option<u32>,
@@ -458,6 +461,7 @@ impl Session {
             stats: None,
             rules: rules::RuleSet::default(),
             cols: columns::ColumnSet::default(),
+            names: names::Names::default(),
             digits_seen: None,
             time_digits: None,
         }

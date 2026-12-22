@@ -14,6 +14,9 @@ queries DNS, reads system hosts files or downloads anything at run time.
 `-n` turns everything off; `-N` turns on exactly the letters it lists, and the last `-n` or
 `-N` wins, as in tshark.
 
+In the web page, **View → Resolve names** offers the same three sources (MAC vendors on by
+default, port names, DNS names from the capture); see [the browser guide](wasm.md#resolve-names-705).
+
 ## MAC names
 
 A resolved MAC address is printed the way tshark prints it:
@@ -136,4 +139,5 @@ service-names-port-numbers is distributed under the MIT license (author: kapetan
 
 The vendor table adds about 460 kB to the binaries (150 kB of prefixes and 310 kB of
 labels) and the port table about 85 kB, both stored as compact byte strings and decoded on
-first use. They are not decoded while resolution is off.
+first use. They are not decoded while resolution is off. In the Wasm module of the web page
+they add 566 kB (1.49 MB to 2.06 MB), 319 kB gzipped (524 kB to 843 kB).
