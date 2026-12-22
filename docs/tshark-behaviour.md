@@ -172,6 +172,8 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     map; a size of -1 takes the rest of the message, a smaller one is malformed, and 0 gives an empty field.
     - RRSIG (46): type covered, algorithm, labels, original TTL, expiration and inception (UTC, whole seconds: `May 18, 2033
       03:33:20.000000000 UTC` up to 4.4, `2033-05-18T03:33:20.000000000+0000` on 4.6), key tag, signer's name, signature (hex).
+    - CDS (59) and CDNSKEY (60) are read like DS and DNSKEY and fill the same `dns.ds.*` and `dns.dnskey.*` fields (observed on
+      `corpus/detect/detect_seed1.pcap` frame 56, a CDNSKEY record on 4.6.4; the generated DNSSEC capture has both).
     - DNSKEY (48): flags as `0x%04x` with `zone_key` (0x100), `key_revoked` (0x80), `secure_entry_point` (0x1) and `reserved`
       (`(flags & 0xfe7e) >> 1`, `0x%04x`; these two are not registered here, see #729), protocol, algorithm, `key_id` (the key tag of RFC 4034 appendix B over the data, the
       algorithm 1 variant included) and the key as hex. A data length under 4 shows `dns.key_id_buffer_too_short` instead of the

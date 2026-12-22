@@ -185,12 +185,15 @@ def cases_all():
         bytes([0]),
         b"",
     ]
+    # The child copies of DS and DNSKEY have the same layout.
+    cases[59] = cases[43]
+    cases[60] = cases[48]
     return cases
 
 
 GROUPS = {
     "types": (35, 13, 11, 14, 10, 257),
-    "dnssec": (46, 48, 43, 47, 50),
+    "dnssec": (46, 48, 43, 47, 50, 59, 60),
     "svcb": (64, 65),
 }
 

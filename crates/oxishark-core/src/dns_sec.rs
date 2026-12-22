@@ -27,8 +27,8 @@ pub(crate) fn rdata(
 ) -> Option<bool> {
     Some(match rtype {
         46 => rrsig(d, (at, rdlen), f),
-        48 => dnskey(d, (at, rdlen), f),
-        43 => ds(d, (at, rdlen), f),
+        48 | 60 => dnskey(d, (at, rdlen), f),
+        43 | 59 => ds(d, (at, rdlen), f),
         47 => nsec(d, (at, rdlen), f),
         50 => nsec3(d, (at, rdlen), f),
         _ => return None,
