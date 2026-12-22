@@ -11,6 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "corpus", "synthetic")
 os.makedirs(OUT, exist_ok=True)
 M1, M2 = "aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"
+M3, M4 = "aa:bb:cc:00:00:03", "aa:bb:cc:00:00:04"
 BC = "ff:ff:ff:ff:ff:ff"
 A, B = "10.0.0.5", "10.0.0.1"
 
@@ -38,7 +39,7 @@ pkts = [
     Ether(src=M1, dst=M2) / udp() / Raw(b"\xde\xad\xbe\xef"),
     # 802.3 with LLC, then LLC+SNAP
     Dot3(src=M1, dst=M2) / LLC(dsap=0x42, ssap=0x42, ctrl=3) / Raw(b"\x00" * 10),
-    Dot3(src=M1, dst=M2) / LLC(dsap=0xAA, ssap=0xAA, ctrl=3) / SNAP(OUI=0, code=0x0800) / udp(),
+    Dot3(src=M3, dst=M4) / LLC(dsap=0xAA, ssap=0xAA, ctrl=3) / SNAP(OUI=0, code=0x0800) / udp(),
     Dot3(src=M1, dst=M2)
     / LLC(dsap=0xAA, ssap=0xAA, ctrl=3)
     / SNAP(OUI=0x00000C, code=0x2000)
