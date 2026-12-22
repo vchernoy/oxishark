@@ -71,6 +71,7 @@
     "crates_oxiwatch_tests_data_zeek_dns_udp.pcap": {"conn": {"cells": 100.0, "rows": 100.0}, "dns": {"cells": 100.0, "rows": 100.0}},
     "crates_oxiwatch_tests_data_zeek_ntp.pcap": {"conn": {"cells": 100.0, "rows": 91.48}, "ntp": {"cells": 100.0, "rows": 100.0}, "ntp_control": {"cells": 100.0, "rows": 100.0}, "ntp_private": {"cells": 100.0, "rows": 100.0}},
     "crates_oxiwatch_tests_data_zeek_ssh.pcap": {"conn": {"cells": 99.67, "rows": 100.0}, "http": {"cells": 100.0, "rows": 100.0}, "ssh": {"cells": 100.0, "rows": 100.0}},
+    "crates_oxiwatch_tests_data_zeek_ssh_live.pcap.gz": {"conn": {"cells": 100.0, "rows": 100.0}, "http": {"cells": 100.0, "rows": 100.0}, "ssh": {"cells": 100.0, "rows": 100.0}},
     "docs_samples_dns_basic.pcap": {"conn": {"cells": 100.0, "rows": 100.0}, "dns": {"cells": 100.0, "rows": 100.0}},
     "docs_samples_dns_basic.pcapng": {"conn": {"cells": 100.0, "rows": 100.0}, "dns": {"cells": 100.0, "rows": 100.0}},
     "docs_upstream_001-tcp-mptcp-short-option.pcap": {"conn": {"cells": 100.0, "rows": 100.0}},
