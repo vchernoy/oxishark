@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Examples for the web page (web/examples/): small.pcap, reassembly.pcap, retransmission.pcap,
-nxdomain.pcap, varied.pcap, bad.pcap.
+nxdomain.pcap, arp.pcap, icmp.pcap, varied.pcap, bad.pcap.
 
 small.pcap  copy of corpus/synthetic/tcp_http.pcap (5 hand-built frames: handshake, GET, 200).
 varied.pcap real kernel traffic on the loopback interface of this machine (needs root,
@@ -24,7 +24,15 @@ nxdomain.pcap
             built with scapy, deterministic: DNS queries answered with NXDOMAIN, SERVFAIL, REFUSED
             and "no data", between normal answers. Also in corpus/synthetic.
 
-Usage: tools/corpus/gen_examples.py [out_dir] [small|reassembly|retransmission|nxdomain|varied|bad]
+arp.pcap    built with scapy, deterministic: ARP who-has / is-at, a probe, a gratuitous ARP, a
+            request that nobody answers. Also in corpus/synthetic.
+
+icmp.pcap   built with scapy, deterministic: ping (echo request and reply), a UDP traceroute
+            (TTL exceeded from two routers, port unreachable from the target) and an error for a
+            host that cannot be reached. Also in corpus/synthetic.
+
+Usage: tools/corpus/gen_examples.py [out_dir] [name ...]
+names: small reassembly retransmission nxdomain arp icmp varied bad
 """
 
 import contextlib
@@ -42,10 +50,25 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from scapy.all import DNS, DNSQR, DNSRR, DNSRRSOA, ICMP, IP, TCP, UDP, Ether, Raw, rdpcap
+from scapy.all import (
+    ARP,
+    DNS,
+    DNSQR,
+    DNSRR,
+    DNSRRSOA,
+    ICMP,
+    IP,
+    TCP,
+    UDP,
+    Ether,
+    IPerror,
+    Raw,
+    UDPerror,
+    rdpcap,
+)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-NAMES = ("small", "reassembly", "retransmission", "nxdomain", "varied", "bad")
+NAMES = ("small", "reassembly", "retransmission", "nxdomain", "arp", "icmp", "varied", "bad")
 args = sys.argv[1:]
 OUT = args[0] if args and args[0] not in NAMES else os.path.join(ROOT, "web", "examples")
 ONLY = {a for a in args if a in NAMES}
@@ -623,6 +646,114 @@ def make_nxdomain():
     save("nxdomain", "dns_nxdomain", frames, times)
 
 
+# ---------------------------------------------------------------- arp
+def make_arp():
+    a, b, r = "aa:bb:cc:00:00:0a", "aa:bb:cc:00:00:0b", "aa:bb:cc:00:00:01"
+    bc, zero = "ff:ff:ff:ff:ff:ff", "00:00:00:00:00:00"
+    ia, ib, ir, ic = "192.168.1.10", "192.168.1.20", "192.168.1.1", "192.168.1.77"
+    frames, times = [], []
+    clock = [0.0]
+
+    def add(frame, dt):
+        clock[0] += dt
+        frames.append(frame)
+        times.append(clock[0])
+
+    def who_has(src, hwsrc, psrc, pdst):
+        return Ether(src=hwsrc, dst=bc) / ARP(op=1, hwsrc=hwsrc, psrc=psrc, hwdst=zero, pdst=pdst)
+
+    def is_at(src, dst, psrc, pdst):
+        return Ether(src=src, dst=dst) / ARP(op=2, hwsrc=src, psrc=psrc, hwdst=dst, pdst=pdst)
+
+    # A resolves the router and B, each answered in a few milliseconds
+    add(who_has(a, a, ia, ir), 0)
+    add(is_at(r, a, ir, ia), 0.0008)
+    add(who_has(a, a, ia, ib), 0.4)
+    add(is_at(b, a, ib, ia), 0.0011)
+    # B refreshes its entry for A with a request that is sent straight to A (unicast)
+    add(Ether(src=b, dst=a) / ARP(op=1, hwsrc=b, psrc=ib, hwdst=a, pdst=ia), 2.0)
+    add(is_at(a, b, ia, ib), 0.0007)
+    # a probe (sender address 0.0.0.0) for an address that is free, then an announcement of it
+    add(Ether(src=a, dst=bc) / ARP(op=1, hwsrc=a, psrc="0.0.0.0", hwdst=zero, pdst=ic), 3.0)
+    add(Ether(src=a, dst=bc) / ARP(op=1, hwsrc=a, psrc="0.0.0.0", hwdst=zero, pdst=ic), 1.0)
+    add(Ether(src=a, dst=bc) / ARP(op=1, hwsrc=a, psrc=ic, hwdst=zero, pdst=ic), 2.0)
+    # a gratuitous reply: the router tells everybody its address again
+    add(Ether(src=r, dst=bc) / ARP(op=2, hwsrc=r, psrc=ir, hwdst=bc, pdst=ir), 5.0)
+    # a request for a host that is not there: asked three times, never answered
+    for dt in (4.0, 1.0, 2.0):
+        add(who_has(a, a, ia, "192.168.1.99"), dt)
+    save("arp", "arp_resolution", frames, times)
+
+
+# ---------------------------------------------------------------- icmp
+def make_icmp():
+    m1, m2, m3, m4 = (f"aa:bb:cc:00:00:{i:02x}" for i in (1, 2, 3, 4))
+    c, t = "10.0.0.5", "93.184.216.34"
+    hops = ["10.0.0.1", "172.16.4.1", "198.51.100.9"]
+    frames, times = [], []
+    clock = [0.0]
+
+    def add(frame, dt):
+        clock[0] += dt
+        frames.append(frame)
+        times.append(clock[0])
+
+    def out(**kw):
+        return Ether(src=m1, dst=m2) / IP(src=c, **kw)
+
+    # ping: three echo requests, one second apart
+    for i in range(3):
+        payload = bytes(range(32))
+        add(
+            out(dst=t, id=0x2000 + i) / ICMP(type=8, id=0x4D2, seq=i + 1) / Raw(payload),
+            1.0 if i else 0,
+        )
+        add(
+            Ether(src=m2, dst=m1)
+            / IP(src=t, dst=c, id=0x7000 + i)
+            / ICMP(type=0, id=0x4D2, seq=i + 1)
+            / Raw(payload),
+            0.021 + 0.002 * i,
+        )
+    # traceroute: UDP probes to a high port with TTL 1, 2, 3 (three per hop), then the target
+    # answers with port unreachable; the error messages quote the probe that caused them
+    ident = 0x3000
+    for ttl in (1, 2, 3, 4):
+        for k in range(3):
+            sport, dport = 40100 + (ttl - 1) * 3 + k, 33434 + (ttl - 1) * 3 + k
+            probe = out(dst=t, ttl=ttl, id=ident) / UDP(sport=sport, dport=dport) / Raw(bytes(32))
+            add(probe, 1.5 if (ttl, k) == (1, 0) else 0.002)
+            quoted = IPerror(src=c, dst=t, ttl=1 if ttl < 4 else 64, id=ident) / UDPerror(
+                sport=sport, dport=dport, len=40
+            )
+            if ttl < 4:
+                err = ICMP(type=11, code=0)
+                src = hops[ttl - 1]
+            else:
+                err = ICMP(type=3, code=3)
+                src = t
+            add(
+                Ether(src=m2, dst=m1)
+                / IP(src=src, dst=c, id=0x7100 + ident - 0x3000, ttl=64 - ttl)
+                / err
+                / quoted,
+                0.004 * ttl + 0.001 * k,
+            )
+            ident += 1
+    # a router that has no route to the network says so (type 3, code 0) and a ping to a host
+    # on a local network that does not answer ARP gets "host unreachable" (code 1)
+    add(out(dst="203.0.113.7", id=0x3100) / ICMP(type=8, id=0x4D3, seq=1) / Raw(bytes(32)), 3.0)
+    add(
+        Ether(src=m2, dst=m1)
+        / IP(src=hops[0], dst=c, id=0x7200)
+        / ICMP(type=3, code=1)
+        / IPerror(src=c, dst="203.0.113.7", id=0x3100, proto=1)
+        / ICMP(type=8, id=0x4D3, seq=1),
+        0.003,
+    )
+    save("icmp", "icmp_ping_traceroute", frames, times)
+
+
 if want("small"):
     make_small()
 if want("bad"):
@@ -635,3 +766,7 @@ if want("retransmission"):
     make_retransmission()
 if want("nxdomain"):
     make_nxdomain()
+if want("arp"):
+    make_arp()
+if want("icmp"):
+    make_icmp()

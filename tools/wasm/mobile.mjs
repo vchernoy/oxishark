@@ -197,6 +197,25 @@ async function checkHelp(page) {
   await page.evaluate(() => document.getElementById("update").remove());
 }
 
+// The sample list is grouped under small headings; a group has the given number of columns (2 on desktop, 1 on a
+// phone), every example file has exactly one button, and nothing sticks out of the page.
+export async function checkExampleGroups(page, columns) {
+  const groups = await page.evaluate(() => [...document.querySelectorAll("#samples h4")].map(h => {
+    const list = h.nextElementSibling;
+    const buttons = [...list.querySelectorAll("button[data-example]")];
+    const lefts = new Set(buttons.map(b => Math.round(b.getBoundingClientRect().left)));
+    return { title: h.textContent, files: buttons.map(b => b.dataset.example), columns: lefts.size, below: h.getBoundingClientRect().bottom <= buttons[0].getBoundingClientRect().top };
+  }));
+  assert.deepEqual(groups.map(g => g.title), ["TCP", "DNS", "Network", "Applications and mixed"]);
+  const shown = groups.flatMap(g => g.files).sort();
+  const files = readdirSync(join(root, "web/examples")).filter(f => f.endsWith(".pcap")).sort();
+  assert.deepEqual(shown, files, "one button per example file");
+  for (const g of groups) {
+    assert.ok(g.below, g.title);
+    assert.equal(g.columns, Math.min(columns, g.files.length), g.title + " columns");
+  }
+}
+
 export async function checkMobile(browser, base) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
@@ -205,6 +224,7 @@ export async function checkMobile(browser, base) {
       .split("\n").filter(Boolean).slice(1).map(line => line.split("\t"));
     await page.goto(base);
     await fits(page, "empty");
+    await checkExampleGroups(page, 1);
     await checkOpening(page);
     for (const id of ["first-example", "file", "keep", "status", "storage", "close", "forget", "stored", "reopen"]) {
       assert.ok(await page.locator("#files #" + id).evaluate(el =>

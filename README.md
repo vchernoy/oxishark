@@ -1024,7 +1024,7 @@ crates/oxishark-input  capture input shared by the tools: files, standard input,
 crates/oxishark-cli    the `oxishark` binary
 crates/oxishark-logs   the `oxilog` binary: Zeek-style conn.log from a capture (docs/oxilog.md)
 crates/oxishark-wasm   browser wrapper (wasm-bindgen): file bytes -> table JSON
-web/                   static page: parse pcap in the browser, filter it with display filters (same engine as `-Y`) in a virtual-scrolling table, the file never leaves the machine (docs/wasm.md); `web/examples/` - six examples for the buttons on the page (`tools/corpus/gen_examples.py`)
+web/                   static page: parse pcap in the browser, filter it with display filters (same engine as `-Y`) in a virtual-scrolling table, the file never leaves the machine (docs/wasm.md); `web/examples/` - eight examples for the buttons on the page (`tools/corpus/gen_examples.py`)
 tools/oracle           comparison with tshark (Python): fields.py, tshark_table.py, compare.py, run_all.py, flags.py (CLI flags), filters.py (`-Y`), stats.py (`-z`), and the other checks listed in `make oracle`
 tools/corpus           test data generators (scapy, loopback captures)
 tools/bench            speed and memory benchmarks against tshark, profiling and the performance regression check
