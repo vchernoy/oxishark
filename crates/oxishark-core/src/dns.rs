@@ -278,6 +278,7 @@ fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool, f: &m
             }
             single_at(d, at + 6, f, "dns.srv.target")
         }
+        256 => uri(d, at, rdlen, f),
         16 => txt_fits(d, at, rdlen, f),
         28 => {
             let ok = f.check((d.len(), f.12), at + 16);
@@ -289,6 +290,28 @@ fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool, f: &m
         41 => opt_options_fit(d, at, rdlen),
         _ => fits || known_type(rtype) || f.check((d.len(), f.12), at + rdlen),
     }
+}
+
+/// `URI` data: priority, weight and the target, which shows only when it is plain printable ASCII.
+fn uri(d: &[u8], at: usize, rdlen: usize, f: &mut Fields) -> bool {
+    for (i, field) in ["dns.srv.priority", "dns.srv.weight"]
+        .into_iter()
+        .enumerate()
+    {
+        let Some(v) = be16(d, at + 2 * i) else {
+            return false;
+        };
+        f.set(field, v);
+    }
+    if let Some(len) = rdlen.checked_sub(4).filter(|n| *n > 0) {
+        let Some(target) = slice(d, at + 4, len) else {
+            return f.check((d.len(), f.12), at + rdlen);
+        };
+        if target.iter().all(|b| (0x20..0x7f).contains(b)) {
+            f.set("dns.srv.target", String::from_utf8_lossy(target));
+        }
+    }
+    true
 }
 
 /// One domain name at `at`, shown under `field`.

@@ -3071,6 +3071,8 @@ preferences (reassembly and sequence analysis on).
 - `SRV` replaces `dns.resp.name` by `dns.srv.service`, `proto` and `name` (the owner split at its first two dots); when the third
   label starts with an underscore the first one is `dns.srv.instance` and the rest shifts by one. `dns.srv.priority`, `weight`,
   `port` and `target` follow.
+- `URI` (type 256) shows `dns.srv.priority`, `dns.srv.weight` and `dns.srv.target` (the rest of the data); the target is left out
+  when it holds a byte outside 0x20 to 0x7e (observed for `a\x01`, `\xff`, `\xc3\xa9`, a tab and NUL).
 - `TXT` shows `dns.txt.length` and `dns.txt` for every string. The data length counts down to exactly zero, so strings that do not
   add up to it run on until they leave the message (the length is added before the string; a string that leaves the message adds
   only its length). A string ends at a NUL byte, each byte from 0x80 up is one U+FFFD, controls stay raw (4.0 and 4.2 write BEL to

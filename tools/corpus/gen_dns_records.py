@@ -77,6 +77,13 @@ def build():
             + srv_data
         )
         out.append(datagram(msg))
+    # URI records: a target, none, a cut priority, empty data, and targets that are not plain ASCII.
+    uri_data = [struct.pack(">HH", 1, 2) + b"https://example.com/", struct.pack(">HH", 1, 2)]
+    uri_data += [struct.pack(">H", 7), b"", struct.pack(">HH", 3, 4) + b"a\x01\xff"]
+    uri_data += [struct.pack(">HH", 3, 4) + b"a\tb", struct.pack(">HH", 3, 4) + b"x" * 300]
+    for data in uri_data:
+        msg = header(1, 0x8100, 0, 1, 0, 0) + name("a.b")
+        out.append(datagram(msg + struct.pack(">HHIH", 256, 1, 5, len(data)) + data))
     # TXT strings with odd bytes.
     for text in (
         b'\x01\x08\\"',
