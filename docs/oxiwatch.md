@@ -719,3 +719,185 @@ Reading the table:
   the connection is removed): on the whole bigFlows.pcap it is 179 MiB, between `zeek-minimal`
   (171 MiB) and `zeek` (208 MiB). Writing rows as connections end is issue
   [#636](https://github.com/vchernoy/oxishark/issues/636).
+
+## ssh.log
+
+`src/analyzers/ssh.rs` writes Zeek 9's `ssh.log`: one row per SSH connection, with its 18 default
+columns (`ts`, `uid`, `id.*`, `version`, `auth_success`, `auth_attempts`, `direction`, `client`,
+`server`, `cipher_alg`, `mac_alg`, `compression_alg`, `kex_alg`, `host_key_alg`,
+`host_key_fingerprint`). Nothing is decrypted: everything comes from what SSH sends in clear (the
+version lines and the key exchange, RFC 4253, 4419, 5656), and the login result is guessed from the
+sizes of the server's encrypted segments, as Zeek does. A connection whose key exchange finished
+(both `NEWKEYS`, or the SSH 1 session key) gets `service` `ssh` in `conn.log`.
+
+How it works:
+
+- Each direction of the TCP connection is put back in order; every segment's new bytes are one
+  delivery. A connection is followed only from the originator's SYN. The analyzer is attached on
+  port 22, or by Zeek's two signatures (`^[sS][sS][hH]-[12]\.` at the start of both directions)
+  while protocol detection still buffers (1024 bytes, 100 deliveries); the buffered data is then
+  replayed to it. A signature match also attaches a new analyzer when a protocol violation stopped
+  the first one.
+- Lines end with LF, CR or CR LF. The server may send lines before its version line; the client's
+  first line must start with `SSH-`, else the analysis stops (a violation). Then binary packets are
+  read as Zeek's parser reads them: the KEXINIT of each side (the negotiated algorithms are the
+  client's first one that the server also lists, `Algorithm negotiation failed` when there is none,
+  `To server: …, to client: …` when the two directions differ), the key exchange chosen by name
+  (Diffie-Hellman, group exchange, elliptic curve and its post-quantum variants, GSS, RSA), the host
+  key of the server's reply, and `NEWKEYS`. A packet that cannot be sized because one side's version
+  is not known yet, or that does not fit its message, is a violation.
+- `host_key_fingerprint` is `SHA256:` and the Base64 SHA-256 of the host key, cut to 32 characters
+  as Zeek writes it (its buffer holds 32 of the 44 characters).
+- The login guess (Zeek's `ProcessEncrypted`), SSH 2 only, once the client has sent encrypted data:
+  the server's first encrypted segment is the service accept; a segment 16 bytes shorter is a
+  successful login (also right after the service accept: the `none` method); the next other size
+  is a failure, and each later segment of that size another failed attempt; one segment more than
+  256 bytes larger than the service accept is skipped once (a pre-login banner). Nothing is guessed
+  when `zlib` compression was negotiated. A successful login writes the row at once (and stops the
+  analysis); other rows are written when the connection ends.
+- `version` follows the script's rules on the two version strings (`1.99` agrees with `1` and `2`);
+  `direction` is `OUTBOUND` or `INBOUND` only when exactly one side is in Zeek's local networks
+  (by default its private address space, documentation ranges included).
+
+### Agreement with Zeek
+
+Reference: Zeek 9.0.2 (`zeek -C -r in.pcap`); `tools/zeek/compare.py <dir> --log ssh` matches rows on
+the endpoints and `ts`. On 2026-12-22:
+
+| captures | Zeek rows | rows matched | cells equal |
+|---|---|---|---|
+| `gen_zeek_ssh.py` (41 scenarios: logins that succeed, fail or use `none`, banners, compression, line endings, split lines, versions 1.5/1.99/2.0, negotiation failures, DH, group exchange and ECDH, unknown key exchanges, other ports, lower-case versions, missed handshakes, local and remote addresses, IPv6, SSH 1) | 41 | 41 | 697 of 697 |
+| `gen_zeek_ssh.py --random 1` to `7` (2100 random conversations, some damaged) | 1938 | 1938 | 32946 of 32946 |
+
+`conn.log`'s `service` agrees on all of these connections. `tests/zeek_ssh.rs` keeps the first
+capture with Zeek's `ssh.log` and `conn.log` and fails on any difference.
+
+### Known differences
+
+- `conn.log` lacks Zeek's `X` history letter when the SSH parser hits one of its limits (#645).
+- Not compared with Zeek: GSS and RSA key exchanges, connections with content gaps (the analysis
+  stops at a gap, as Zeek's does), protocol detection that sees packets before reassembly.
+- Zeek's base scripts give no fingerprint for SSH 1 host keys; neither does oxiwatch.
+
+### Zeek source read
+
+Zeek's documentation says only that the login result comes from "packet size analysis". These
+parts of Zeek 9.0.2 were read and the behaviour reimplemented, not copied: the script
+`base/protocols/ssh/main.zeek` and `dpd.sig` (how events fill the row, the signatures),
+`src/analyzer/protocol/ssh/SSH.cc` (`ProcessEncrypted`), `ssh-protocol.pac` and `ssh-analyzer.pac`
+(how packets are sized and read, the key exchange names, the fingerprint), and
+`src/analyzer/protocol/pia/PIA.cc` (the protocol detection buffer and its replay).
+
+## dhcp.log
+
+`src/analyzers/dhcp.rs` writes Zeek 9's `dhcp.log`: one row per DHCP transaction, the messages with
+one transaction id close together in time, from any connection, with its 15 default columns (`ts`,
+`uids`, `client_addr`, `server_addr`, `mac`, `host_name`, `client_fqdn`, `domain`,
+`requested_addr`, `assigned_addr`, `lease_time`, `client_message`, `server_message`, `msg_types`,
+`duration`). Connections with a decoded message get `service` `dhcp`.
+
+How it works:
+
+- The analyzer is attached to UDP connections whose responder port is 67, 68 or 4011, or by Zeek's
+  `dhcp_cookie` signature (the magic cookie at offset 236) on any connection while protocol
+  detection buffers its first packets (1024 bytes, 100 packets). Matching it attaches a new
+  analyzer where a violation stopped the first one, and the buffered packets are replayed to it.
+- Messages are read as Zeek's parser reads them: the fixed header is always read whole (the
+  hardware address as 16 bytes, written as Zeek's `fmt_mac` does: 6 bytes, or 8 when the 7th or
+  8th is not zero, regardless of `hlen`), options until the end option or the end of the data, each
+  option with the size of its type whatever its length byte says (an address is always 4 bytes, an
+  address list a multiple of 4). An option cut by the end of the data, an empty client identifier,
+  a message shorter than the header or with a wrong cookie is a violation and gives nothing; a
+  message without a message type is a violation and is still logged
+  (`unknown-message-type-0`). Relay agent information sub-options are counted against a running
+  sum that is never reset in a direction, so a second relayed message on one connection fails, as
+  in Zeek.
+- Rows are filled as Zeek's script does (client or server message by ports and direction; the
+  client identifier's address as `mac`, else the server's `chaddr`, else the client's `chaddr`;
+  `domain` cut after its last non-zero byte, empty when only the first byte is). A transaction is
+  written when Zeek's table expiry finds it quiet for more than 5 s or older than 30 s; the table is
+  looked at every 10 s, counted from the packet that last moved the clock past that time, a
+  transaction for the first time 10 s after it started and then every 5 s. A transaction with 10
+  connections or 50 messages is written at once (without the `chaddr` fallback for `mac`).
+- `uids` lists oxiwatch's uids of the connections (sorted); Zeek's are random and the comparison
+  leaves them out.
+
+### Agreement with Zeek
+
+Reference: Zeek 9.0.2; `tools/zeek/compare.py <dir> --log dhcp` matches rows on `ts` and
+`msg_types`. On 2026-12-22:
+
+| captures | Zeek rows | rows matched | cells equal |
+|---|---|---|---|
+| `gen_zeek_dhcp.py` (74 transactions: the four-message exchange broadcast and unicast, renewal, INFORM, NAK, DECLINE, RELEASE, client identifiers, FQDN, relay agents, two servers, odd hardware addresses, host names and options, BOOTP, unknown types, port 4011, other ports, violations and replays, reused ids, 10 connections, 50 messages, irregular timing) | 74 | 74 | all, `uids` aside |
+| `gen_zeek_dhcp.py --random 1` to `8` (3200 random transactions) | 2287 | 2287 | all, `uids` aside |
+
+`conn.log`'s `service` agrees on all of these connections. `tests/zeek_dhcp.rs` keeps the first
+capture with Zeek's `dhcp.log` and `conn.log`.
+
+### Known differences
+
+- `conn.log` turns a server's broadcast to `255.255.255.255` around; Zeek keeps the server as the
+  originator (#643). `dhcp.log` is not affected.
+- After a message that fails in the middle of its options Zeek keeps the options read so far for
+  the next message of that direction; this is not reproduced, but Zeek stops the analyzer after
+  such a message unless the connection carried more than 10 KiB.
+- Zeek's network clock also moves on packets that are not IP (ARP), which can move the table
+  expiry; oxiwatch's clock moves on IP packets only.
+
+### Zeek source read
+
+Besides the script `base/protocols/dhcp/main.zeek` (the documented record and its aggregation)
+and `dpd.sig`, these parts of Zeek 9.0.2 were read where its documentation is silent, and the
+behaviour reimplemented, not copied: `src/analyzer/protocol/dhcp/*.pac` (message and option
+parsing), `fmt_mac` in `src/net_util.cc`, the table expiry settings (`table_expire_interval`, printed
+by Zeek) and `src/analyzer/protocol/pia/PIA.cc` (the detection buffer and its replay).
+
+## ntp.log
+
+`src/analyzers/ntp.rs` writes Zeek 9's `ntp.log` (modes 1 to 5, 19 columns: `ts`, `uid`, `id.*`,
+`version`, `mode`, `stratum`, `poll`, `precision`, `root_delay`, `root_disp`, `ref_id`,
+`ref_time`, `org_time`, `rec_time`, `xmt_time`, `num_exts`) and, from the same analyzer,
+`ntp_control.log` (mode 6) and `ntp_private.log` (mode 7), one row per message. Connections with a
+decoded message get `service` `ntp`.
+
+How it works:
+
+- The analyzer is attached to UDP connections to port 123. A datagram is read as Zeek's parser
+  reads it: the 48-byte header for modes 1 to 5 (`poll` and `precision` as powers of two, root
+  delay and dispersion as signed 16.16 numbers with a signed fraction, timestamps from 1900 with
+  the all-zero timestamp as 0), the reference id as text for stratum 0 and 1 and as an IPv4
+  address above; mode 6 and 7 headers with their data. A datagram too short for its mode is a
+  violation that stops the analyzer.
+- Extension fields are looked for when more than 24 bytes follow the header; fields are then read
+  while data is left and the last is the one that started with 24 bytes or fewer left; a field
+  shorter than 22 bytes or whose value does not fit rejects the datagram. A MAC after the fields is
+  read as another field (and rejects the datagram), as in Zeek.
+- Zeek keeps the last message of each kind on the connection and writes it again for every later
+  message of the connection, whatever its kind (with its first time; with the connection's roles
+  at the time it is written again). A server message from the originator or a client message from
+  the responder turns the connection around, once per direction.
+
+### Agreement with Zeek
+
+Reference: Zeek 9.0.2; `tools/zeek/compare.py <dir> --log ntp` (keys `ts`, endpoints, `mode`), and
+`ntp_control` and `ntp_private`. On 2026-12-22, comparing every row including the repeated ones:
+
+| captures | ntp rows | ntp_control rows | ntp_private rows | equal |
+|---|---|---|---|---|
+| `gen_zeek_ntp.py` (versions 0 to 7, all modes, strata, odd reference ids, extreme poll, precision and delays, era edges, MACs, extension fields, trailing bytes, short datagrams, repeated rows, role flips, broadcast, IPv6) | 74 | 11 | 5 | all |
+| `gen_zeek_ntp.py --random 1` to `3` (1800 random connections) | 2484 | 488 | 517 | all |
+| `corpus/synthetic/edge_seed100.pcap` | 0 | 0 | 1 | all |
+
+`conn.log`'s `service` agrees on all of these connections. `tests/zeek_ntp.rs` keeps the generated
+capture and the repository capture with Zeek's logs.
+
+### Known differences
+
+- `conn.log` does not follow the analyzer's role flip (#644); `ntp.log` does.
+
+### Zeek source read
+
+Besides the script `base/protocols/ntp/main.zeek` (the documented records and when rows are
+written), Zeek 9.0.2's `src/analyzer/protocol/ntp/*.pac` was read where its documentation is silent
+(extension fields, value conversion, the role flip), and the behaviour reimplemented, not copied.
