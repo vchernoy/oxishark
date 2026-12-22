@@ -6,8 +6,9 @@ Zeek's `conn.log`), or let the script run Zeek itself with `--zeek "<command>"`,
 `--zeek "docker run --rm -v {dir}:/w -w /w zeek/zeek:latest zeek -C -r in.pcap"`.
 
 Rows are matched on the key columns of the log (KEYS below; `--key` overrides them). `uid` and
-any column that holds uids (`conn_uids`) are never compared (Zeek's are random), and neither are
-the `#open`/`#close` stamps. Add a log's key here when you add the log.
+any column that holds uids or file ids (`conn_uids`, `orig_fuids`, `resp_fuids`) are never compared
+(Zeek's are random), and neither are the `#open`/`#close` stamps. Add a log's key here when you
+add the log.
 """
 
 from __future__ import annotations
@@ -19,10 +20,15 @@ import shlex
 import subprocess
 import sys
 
-IGNORED = {"uid", "conn_uids"}
+IGNORED = {"uid", "conn_uids", "orig_fuids", "resp_fuids"}
+# Set-valued columns: Zeek writes a set's elements in no fixed order, so they are compared as sets.
+SETS = {"proxied", "tags", "tunnel_parents"}
 ID = ("id.orig_h", "id.orig_p", "id.resp_h", "id.resp_p")
 KEYS = {
     "conn": ("proto", *ID, "ts"),
+    "dns": ("ts", *ID, "trans_id"),
+    "ssl": (*ID, "ts"),
+    "http": ("ts", *ID, "trans_depth"),
 }
 KEY = KEYS["conn"]
 
@@ -71,7 +77,11 @@ def compare(
             if f in IGNORED:
                 continue
             stats["cells"] += 1
-            if a.get(f) == v:
+            mine_v, ref_v = a.get(f), v
+            if f in SETS and mine_v is not None:
+                mine_v = ",".join(sorted(mine_v.split(",")))
+                ref_v = ",".join(sorted(v.split(",")))
+            if mine_v == ref_v:
                 stats["equal"] += 1
             else:
                 stats[f"diff {f}"] += 1
@@ -87,6 +97,11 @@ def main() -> int:
     ap.add_argument("--log", default="conn", help="which log to compare (conn, dns, http, ...)")
     ap.add_argument("--key", help="comma-separated key columns, instead of the log's default")
     ap.add_argument("--oxilog", default="target/release/oxilog")
+    ap.add_argument(
+        "--checksums",
+        action="store_true",
+        help="run oxilog with --checksums (for Zeek logs made without -C)",
+    )
     ap.add_argument("--zeek", help="command that writes Zeek's logs in {dir}; run before comparing")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
@@ -99,7 +114,8 @@ def main() -> int:
         ref = case / f"{args.log}.log"
         theirs = parse(ref.read_text()) if ref.exists() else []
         out = subprocess.run(
-            [args.oxilog, "-r", str(case / "in.pcap"), "--stdout", "--log", args.log],
+            [args.oxilog, "-r", str(case / "in.pcap"), "--stdout", "--log", args.log]
+            + (["--checksums"] if args.checksums else []),
             capture_output=True,
             text=True,
             check=False,

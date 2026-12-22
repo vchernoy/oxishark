@@ -1,0 +1,69 @@
+name: Protocol coverage
+
+# Weekly per-protocol coverage against a pinned tshark (docs/protocol-coverage.md). When the
+# numbers change, the page is updated through a pull request that is merged at once, so the
+# history of the page shows the trend. The page keeps its date when nothing changed.
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: protocol-coverage
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # Ubuntu 24.04 ships tshark 4.2.2, the oracle's reference version. Bump both together.
+  TSHARK_VERSION: "4.2.2"
+
+jobs:
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install tshark
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y tshark
+          got=$(tshark --version | head -1)
+          echo "$got"
+          case "$got" in
+            *" $TSHARK_VERSION "*) ;;
+            *) echo "::error::expected tshark $TSHARK_VERSION, got: $got"; exit 1 ;;
+          esac
+      - run: cargo build --locked --release -p oxishark
+      - run: python3 tools/oracle/protocol_coverage.py
+      - run: cat docs/protocol-coverage.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Update the page if the numbers changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- docs/protocol-coverage.md; then
+            echo "Numbers unchanged."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          branch="bot/protocol-coverage-$(date -u +%Y%m%d)-${GITHUB_RUN_ID}"
+          git switch -c "$branch"
+          git commit -m "docs: protocol coverage against tshark $TSHARK_VERSION ($(date -u +%Y-%m-%d))" -- docs/protocol-coverage.md
+          git push origin "$branch"
+          # Needs "Allow GitHub Actions to create and approve pull requests" in the repository
+          # settings. Without it, push the commit to main directly so the weekly record is kept.
+          if gh pr create --base main --head "$branch" \
+              --title "docs: protocol coverage against tshark $TSHARK_VERSION" \
+              --body "Weekly rerun of \`tools/oracle/protocol_coverage.py\` (workflow run $GITHUB_RUN_ID). Generated page only."; then
+            gh pr merge "$branch" --squash --delete-branch
+          else
+            echo "::warning::could not open a pull request; pushing the page to main directly"
+            git push origin "HEAD:main"
+            git push origin --delete "$branch"
+          fi
