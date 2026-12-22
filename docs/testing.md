@@ -12,6 +12,7 @@ Contents: [Check your own capture](#check-your-own-capture) |
 [The open corpus](#the-open-corpus-checked-against-tshark-in-ci) |
 [Reproduce the CI comparison](#reproduce-the-ci-comparison-locally) |
 [tshark versions](#tshark-versions-and-compatibility-profiles) |
+[oxiwatch and Zeek](#oxiwatch-against-zeek) |
 [Held-out comparison](#public-held-out-comparison-generated-captures) |
 [Blind checks](#blind-checks-on-random-public-captures) |
 [Private holdout (planned)](#private-holdout-planned-not-live) |
@@ -153,6 +154,13 @@ threshold applies to every release.
 - To check your own capture against another version, point the script at the binary:
   `LD_LIBRARY_PATH=<libdir> tools/compare.sh your.pcap --tshark <path-to-tshark>`
   (`fetch_tshark.py` prints the path and libdir).
+
+## oxiwatch against Zeek
+
+`oxiwatch` (Zeek-style logs) is checked the same way against Zeek 9.0.2: the `Zeek comparison`
+workflow (`.github/workflows/zeek.yml`) runs the official Zeek image on every capture in the
+repository and fails when agreement drops below thresholds that only go up
+(`tools/zeek/thresholds.json`). Details and the local command: [oxiwatch.md](oxiwatch.md#comparison-in-ci).
 
 ## Public held-out comparison (generated captures)
 

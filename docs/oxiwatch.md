@@ -37,7 +37,8 @@ A new log is one file under `crates/oxiwatch/src/analyzers/` that implements
 `analyzer::Analyzer`, plus one line in `analyzers::all()`, so work on different logs does not touch
 the same code. `oxiwatch` writes every log that has rows (`<name>.log`); `--stdout --log <name>`
 prints one. Compare with Zeek: `tools/zeek/compare.py <dir> --log <name>` (add the log's key
-columns to `KEYS` there), and keep a test with Zeek's reference log in `tests/data/` using
+columns to `KEYS` there, and the log to `tools/zeek/thresholds.json` so CI compares it, see
+[Comparison in CI](#comparison-in-ci)), and keep a test with Zeek's reference log in `tests/data/` using
 `tests/common`.
 
 ## Clean-room rule for Zeek
@@ -437,3 +438,32 @@ cargo publish -p oxishark-core -p oxishark-input -p oxiwatch
 `oxishark-core` is at 0.0.2 because 0.0.1 on crates.io predates the API that `oxishark-input` and
 `oxiwatch` use; the workspace version, which drives CLI releases, is unchanged. Release binaries
 for `oxiwatch` come through the shared release process.
+
+## Comparison in CI
+
+The `Zeek comparison` workflow (`.github/workflows/zeek.yml`, #564) runs on every pull request and
+push to `main` that touches `crates/oxiwatch`, `crates/oxishark-core`, `crates/oxishark-input`,
+`tools/zeek`, the captures or the workflow. It builds `oxiwatch`, runs Zeek 9.0.2 from the official
+image (pinned by digest) with `zeek -C -r` on every capture in `corpus/`, `web/examples/`,
+`docs/samples/`, `docs/upstream/` and `crates/oxiwatch/tests/data/` (66 captures, about 15 seconds
+for Zeek), and compares each log listed in `tools/zeek/thresholds.json` with
+`tools/zeek/compare.py`. Captures Zeek cannot read (DLT 14) are skipped.
+
+Two numbers per log: `cells`, the share of equal cells in rows found on both sides, and `rows`, the
+share of rows found on both sides among all rows (matched, missing, extra). The job fails when one
+is below its threshold in `tools/zeek/thresholds.json`, or when a pull request lowers or removes a
+threshold of the base branch. A log that oxiwatch writes but that has no threshold gives a warning.
+The job summary shows the table; the `zeek-comparison` artifact holds the counts per capture (JSON)
+and every differing row and cell.
+
+When agreement improves, the job says so; raise the thresholds in the same pull request:
+
+```
+cargo build --release -p oxiwatch
+python3 tools/zeek/compare.py /tmp/zeek \
+  --captures corpus web/examples docs/samples docs/upstream crates/oxiwatch/tests/data \
+  --zeek-image zeek/zeek:9.0.2 --thresholds tools/zeek/thresholds.json --update
+```
+
+Without `--update` this is the CI check; `-v` lists the differences. Thresholds on 2026-12-22:
+conn 99.90% of cells and 98.86% of rows, dns 100% and 99.80%, http and ssl 100% and 100%.

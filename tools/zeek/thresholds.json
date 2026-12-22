@@ -1,0 +1,22 @@
+{
+  "about": "Minimum agreement of oxiwatch's logs with Zeek's on the repository captures, in percent (tools/zeek/compare.py, workflow zeek.yml). cells: equal cells in rows found on both sides; rows: rows found on both sides among all rows. Only raise these (compare.py --update); CI fails when a pull request lowers one.",
+  "zeek": "9.0.2",
+  "logs": {
+    "conn": {
+      "cells": 99.9,
+      "rows": 98.86
+    },
+    "dns": {
+      "cells": 100.0,
+      "rows": 99.8
+    },
+    "http": {
+      "cells": 100.0,
+      "rows": 100.0
+    },
+    "ssl": {
+      "cells": 100.0,
+      "rows": 100.0
+    }
+  }
+}
