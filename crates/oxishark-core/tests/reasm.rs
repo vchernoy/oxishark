@@ -25,6 +25,17 @@ fn segment_on(
     flags: u8,
     payload: &[u8],
 ) -> Vec<u8> {
+    segment_ack(ports, from_client, (seq, 1), flags, payload)
+}
+
+/// The same with the acknowledgment number: `(seq, ack)`.
+fn segment_ack(
+    ports: (u16, u16),
+    from_client: bool,
+    (seq, ack): (u32, u32),
+    flags: u8,
+    payload: &[u8],
+) -> Vec<u8> {
     let (sp, dp, a, b) = if from_client {
         (ports.0, ports.1, 1, 2)
     } else {
@@ -34,7 +45,7 @@ fn segment_on(
     tcp.extend(sp.to_be_bytes());
     tcp.extend(dp.to_be_bytes());
     tcp.extend(seq.to_be_bytes());
-    tcp.extend(1u32.to_be_bytes());
+    tcp.extend(ack.to_be_bytes());
     tcp.extend([5 << 4, flags]);
     tcp.extend(1000u16.to_be_bytes());
     tcp.extend([0, 0, 0, 0]);
@@ -281,4 +292,136 @@ fn one_byte_overlap_after_a_reassembled_message() {
     ];
     let got = run(Prefs::default(), &one, &["http.request.method"]);
     assert_eq!(got[1], ["POST"]);
+}
+
+/// Packets `(from_client, seq, ack, flags, payload)` -> the values of `names` per frame.
+fn run_acked(packets: &[(bool, u32, u32, u8, &[u8])], names: &[&str]) -> Vec<Vec<String>> {
+    let mut flows = Flows::new(Prefs::default(), Limits::default());
+    packets
+        .iter()
+        .enumerate()
+        .map(|(i, &(c, seq, ack, flags, payload))| {
+            let data = segment_ack((C, S), c, (1000 + seq, 1000 + ack), flags, payload);
+            let fr = Frame {
+                number: i as u64 + 1,
+                ts_sec: 1000,
+                ts_nsec: u32::try_from(i).unwrap() * 1_000_000,
+                orig_len: u32::try_from(data.len()).unwrap(),
+                linktype: 1,
+                data: &data,
+            };
+            let f = flows.dissect(&fr, Compat::V46);
+            names
+                .iter()
+                .map(|n| f.get_all(n).collect::<Vec<_>>().join("|"))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_fin_in_the_segment_that_completes_the_headers_ends_the_message() {
+    // Headers whose later lines end in a bare LF, no length: the body runs to the FIN.
+    let a: &[u8] = b"HTTP/1.1 200 OK\r\nServer: x\r\nConnection: close\r\n";
+    let b: &[u8] = b"Content-type: text/html\nSet-Cookie: a=b\n\n \r\n<!-- hi -->";
+    let segs = [(false, 0, ACK | PSH, a), (false, 47, ACK | PSH | FIN, b)];
+    let r = run(Prefs::default(), &segs, NAMES);
+    assert_eq!(row(&r[0]), ",,,,,");
+    assert_eq!(row(&r[1]), ",200,102,2,1|2,1");
+    // The FIN comes with the last bytes of a message of three segments.
+    let (b1, b2) = b.split_at(41);
+    let segs = [
+        (false, 0, ACK | PSH, a),
+        (false, 47, ACK | PSH, b1),
+        (false, 88, ACK | PSH | FIN, b2),
+    ];
+    let r = run(Prefs::default(), &segs, NAMES);
+    assert_eq!(row(&r[2]), ",200,102,3,1|2|3,1");
+    // The whole message and the FIN in one segment: the fields, but no reassembly.
+    let whole = [a, b].concat();
+    let segs = [(false, 0, ACK | PSH | FIN, whole.as_slice())];
+    let r = run(Prefs::default(), &segs, NAMES);
+    assert_eq!(row(&r[0]), ",200,,,,");
+}
+
+#[test]
+fn a_fin_alone_after_the_headers_do_not_end_the_message() {
+    let a: &[u8] = b"HTTP/1.1 200 OK\r\nConnection: close\r\n";
+    let b: &[u8] = b"\r\nbody";
+    let segs = [
+        (false, 0, ACK | PSH, a),
+        (false, 36, ACK | PSH, b),
+        (false, 42, ACK | FIN, b""),
+    ];
+    let r = run(Prefs::default(), &segs, NAMES);
+    assert_eq!(row(&r[2]), ",,,,,");
+}
+
+#[test]
+fn a_chunked_body_bigger_than_what_is_held_is_still_one_message() {
+    let head: &[u8] = b"HTTP/1.1 200 OK\r\nTransfer-Encoding:  chunked\r\n\
+                        Connection: keep-alive\r\nConnection: Transfer-Encoding\r\n\r\n";
+    let chunk = [b"4000\r\n".as_slice(), &[b'x'; 0x4000], b"\r\n"].concat();
+    let mut data = head.to_vec();
+    for _ in 0..30 {
+        data.extend(&chunk);
+    }
+    data.extend(b"0\r\n\r\n");
+    let mut segs = Vec::new();
+    for (i, piece) in data.chunks(1380).enumerate() {
+        segs.push((false, u32::try_from(i * 1380).unwrap(), ACK | PSH, piece));
+    }
+    let n = segs.len();
+    let r = run(Prefs::default(), &segs, NAMES);
+    for row in &r[..n - 1] {
+        assert_eq!(row.join(","), ",,,,,");
+    }
+    let last = r[n - 1].clone();
+    assert_eq!(last[1], "200");
+    assert_eq!(last[2], data.len().to_string());
+    assert_eq!(last[3], n.to_string());
+}
+
+#[test]
+fn a_chunked_body_walked_in_pieces_keeps_what_follows_it() {
+    let head: &[u8] = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+    let body: &[u8] = b"3\r\nabc\r\n4\r\nabcd\r\n0\r\n\r\nHTTP/1.1 304 Not Modified\r\n\r\n";
+    let data = [head, body].concat();
+    // Cut at every offset: the second segment completes the first message and holds the next.
+    // (a cut at the CR of the last blank line or later leaves the first message whole)
+    for cut in head.len()..head.len() + 21 {
+        let (a, b) = data.split_at(cut);
+        let segs = [
+            (false, 0, ACK | PSH, a),
+            (false, u32::try_from(cut).unwrap(), ACK | PSH, b),
+        ];
+        let r = run(
+            Prefs::default(),
+            &segs,
+            &["http.response.code", "tcp.reassembled.length"],
+        );
+        let end = data.len();
+        let first = r[1][0].split('|').next().unwrap();
+        assert_eq!(first, "200", "cut at {cut}");
+        assert_eq!(r[1][1], end.to_string(), "cut at {cut}");
+    }
+}
+
+#[test]
+fn a_spurious_retransmission_shows_no_http_fields() {
+    let resp: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabcd";
+    let names = &[
+        "tcp.analysis.spurious_retransmission",
+        "http.response.code",
+        "http.content_length",
+    ];
+    let end = u32::try_from(resp.len()).unwrap();
+    let pk = [
+        (false, 0, 0, ACK | PSH, resp),
+        (true, 0, end, ACK, b"" as &[u8]),
+        (false, 0, 0, ACK | PSH, resp),
+    ];
+    let r = run_acked(&pk, names);
+    assert_eq!(row(&r[0]), ",200,4");
+    assert_eq!(row(&r[2]), "1,,");
 }
