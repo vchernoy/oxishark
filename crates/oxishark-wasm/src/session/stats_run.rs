@@ -35,7 +35,7 @@ enum Stat {
     Phs(Hierarchy),
     Io(IoStat),
     /// Zeek-style connections (`oxilog`'s `conn.log`); the string is the `#open`/`#close` stamp.
-    Conn(Box<oxishark_logs::Table>, String),
+    Conn(Box<oxishark_logs::Logs>, String),
 }
 
 /// A statistics pass in progress.
@@ -126,9 +126,9 @@ fn push_hierarchy(out: &mut String, tree: &Hierarchy) {
 
 /// `"kind":"conn","rows":[[22 conn.log cells],..],"selectors":[..],"log":".."`: the cells
 /// exactly as `oxilog` writes them, a display filter per connection and the whole file.
-fn push_connections(out: &mut String, table: &oxishark_logs::Table, stamp: &str) {
+fn push_connections(out: &mut String, logs: &oxishark_logs::Logs, stamp: &str) {
     use oxishark_logs::log;
-    let rows = table.snapshot();
+    let rows = logs.conn_snapshot();
     out.push_str("\"kind\":\"conn\",\"rows\":[");
     for (k, c) in rows.iter().enumerate() {
         if k > 0 {
@@ -245,10 +245,10 @@ impl StatRun {
                 io.add_fields(fr, &fields, &[pass], !fields.io_tap_skipped());
                 self.check_intervals();
             }
-            Stat::Conn(table, _) => {
+            Stat::Conn(logs, _) => {
                 if pass {
-                    table.frame_fields(fr, &fields);
-                    if table.len() > MAX_ROWS {
+                    logs.frame_fields(fr, &fields);
+                    if logs.conn.len() > MAX_ROWS {
                         self.error = Some(format!(
                             "more than {MAX_ROWS} connections, narrow the filter"
                         ));
@@ -262,7 +262,7 @@ impl StatRun {
         let mut out = String::from("{\"ok\":true,");
         match &self.stat {
             Stat::Phs(tree) => push_hierarchy(&mut out, tree),
-            Stat::Conn(table, stamp) => push_connections(&mut out, table, stamp),
+            Stat::Conn(logs, stamp) => push_connections(&mut out, logs, stamp),
             Stat::Table(t) => {
                 let spec = t.spec();
                 let (kind, proto) = kind_name(spec);

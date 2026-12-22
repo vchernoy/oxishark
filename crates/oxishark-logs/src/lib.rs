@@ -62,6 +62,19 @@ impl Logs {
         }
     }
 
+    /// The `conn.log` rows [`Logs::finish`] would give now, with the services the protocol
+    /// analyzers name, leaving everything as it is (the browser's Connections tab).
+    #[must_use]
+    pub fn conn_snapshot(&self) -> Vec<Conn> {
+        let mut conns = self.conn.snapshot();
+        for c in &mut conns {
+            if c.service.is_none() {
+                c.service = self.analyzers.iter().find_map(|a| a.service(&c.uid));
+            }
+        }
+        conns
+    }
+
     /// Ends the capture: `conn.log` first, then every protocol log that has rows.
     #[must_use]
     pub fn finish(mut self) -> Vec<Output> {
