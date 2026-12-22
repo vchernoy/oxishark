@@ -33,7 +33,7 @@ fn cases() -> Vec<(String, String)> {
     for name in TLS {
         out.push((
             format!("tls/{name}"),
-            format!("crates/oxishark-logs/tests/data/tls/{name}"),
+            format!("crates/oxiwatch/tests/data/tls/{name}"),
         ));
     }
     out
@@ -53,7 +53,7 @@ fn ssl_log_matches_zeek() {
 
 #[test]
 fn conn_service_matches_zeek() {
-    let data = common::root().join("crates/oxishark-logs/tests/data");
+    let data = common::root().join("crates/oxiwatch/tests/data");
     let key = [
         "proto",
         "id.orig_h",
@@ -67,7 +67,7 @@ fn conn_service_matches_zeek() {
         let reference = std::fs::read_to_string(data.join(format!("{name}.zeek-conn.log")))
             .unwrap_or_else(|e| panic!("{name}: no Zeek conn.log: {e}"));
         let zeek = common::rows(&reference, &key);
-        let logs = common::oxilog(&capture);
+        let logs = common::oxiwatch(&capture);
         let ours = common::rows(logs.get("conn").map_or("", String::as_str), &key);
         for (k, z) in &zeek {
             let o = ours

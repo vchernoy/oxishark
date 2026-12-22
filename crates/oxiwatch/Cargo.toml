@@ -1,23 +1,25 @@
 [package]
-name = "oxishark-logs"
-description = "oxilog: Zeek-style connection logs (conn.log) from pcap/pcapng captures, built on oxishark-core"
+name = "oxiwatch"
+description = "Zeek-compatible network logs (conn, dns, http, ssl) from pcap/pcapng captures, in safe Rust on the oxishark core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish = false
+publish = true
+# Test captures and Zeek reference logs stay in the repository, out of the published package.
+exclude = ["tests/data"]
 readme = "../../README.md"
-keywords = ["pcap", "network", "zeek", "conn-log"]
+keywords = ["pcap", "network", "zeek", "conn-log", "security"]
 categories = ["command-line-utilities", "network-programming"]
 
 [[bin]]
-name = "oxilog"
+name = "oxiwatch"
 path = "src/main.rs"
 required-features = ["cli"]
 
 [features]
-# The `oxilog` binary: file, standard input and signal handling. The browser build leaves it out.
+# The `oxiwatch` binary: file, standard input and signal handling. The browser build leaves it out.
 default = ["cli"]
 cli = ["dep:oxishark-input"]
 

@@ -3,7 +3,7 @@
 //! The meaning of each column, `conn_state` value and `history` letter follows Zeek's public
 //! `conn.log` documentation and the `conn_state` function of its `base/protocols/conn` script.
 //! Where the documentation is silent, the behaviour was matched against the output of Zeek 9.0.2
-//! (see `docs/oxilog.md`); the TCP details are in [`crate::tcp`].
+//! (see `docs/oxiwatch.md`); the TCP details are in [`crate::tcp`].
 use crate::frag::Defrag;
 use crate::packet::{Packet, TCP_ACK, TCP_SYN, Transport};
 use crate::tcp::{History, Scaled, Segment, State, Tcp};
