@@ -396,7 +396,7 @@ mod tests {
         let mut d = vec![20, 3, 3, 0, 1, 1];
         d.extend([22, 3, 3, 0, 4, 14, 0, 0, 0]);
         let v = run(&d, true, &mut State::default(), 0);
-        assert!(get(&v, "tls.handshake.type").is_empty());
+        assert_eq!(get(&v, "tls.handshake.type"), [] as [&str; 0]);
         let mut st = State::default();
         let _ = run(&d[..6], true, &mut st, 0);
         // the other direction is not affected
