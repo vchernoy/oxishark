@@ -65,7 +65,7 @@ fn reports_follow_the_profile_and_registry() {
                 | "icmpv6.nd.ra.flag.s"
                 | "icmpv6.opt.prefix.flag.p" => version == "4.6",
                 "tcp.analysis.partial_ack" => matches!(version, "4.4" | "4.6"),
-                "dns.srv.instance" => version != "4.0",
+                "dns.srv.instance" | "tls.handshake.extensions.session_ticket" => version != "4.0",
                 _ => true,
             };
             assert_eq!(names.contains(name), present, "{version} {name}");
