@@ -546,6 +546,74 @@
 4.6|V|icmp.type|41|Experimental mobility protocols
 4.6|V|icmp.type|42|Extended Echo request
 4.6|V|icmp.type|43|Extended Echo reply
+*|V|icmp.checksum.status|0|Bad
+*|V|icmp.checksum.status|1|Good
+*|V|icmp.checksum.status|2|Unverified
+*|V|icmp.checksum.status|3|Not present
+*|V|icmp.checksum.status|4|Illegal
+*|V|icmp.ext.checksum.status|0|Bad
+*|V|icmp.ext.checksum.status|1|Good
+*|V|icmp.ext.checksum.status|2|Unverified
+*|V|icmp.ext.checksum.status|3|Not present
+*|V|icmp.ext.checksum.status|4|Illegal
+*|V|icmp.ext.class|1|MPLS Label Stack Class
+*|V|icmp.ext.class|2|Interface Information Object
+*|V|icmp.ext.class|3|Interface Identification Object
+*|T|icmp.mpls.s|Set|Not set
+*|V|icmp.int_info.role|0|IP interface upon which datagram arrived
+4.0|V|icmp.int_info.role|1|sub-IP component of an IP interface upon which datagram arrived
+4.2,4.4,4.6|V|icmp.int_info.role|1|Sub-IP component of an IP interface upon which datagram arrived
+*|V|icmp.int_info.role|2|IP interface through which datagram would be forwarded
+*|V|icmp.int_info.role|3|IP next-hop to which datagram would be forwarded
+*|T|icmp.int_info.ipaddr|Present|Not Present
+*|T|icmp.int_info.name_present|Present|Not Present
+*|T|icmp.int_info.mtu_present|Present|Not Present
+*|V|icmp.int_ident.afi|0|Reserved
+*|V|icmp.int_ident.afi|1|IPv4
+*|V|icmp.int_ident.afi|2|IPv6
+*|V|icmp.int_ident.afi|3|NSAP
+*|V|icmp.int_ident.afi|4|HDLC (8-bit multidrop)
+*|V|icmp.int_ident.afi|5|BBN 1822
+*|V|icmp.int_ident.afi|6|802 (includes all 802 media plus Ethernet)
+*|V|icmp.int_ident.afi|7|E.163
+*|V|icmp.int_ident.afi|8|E.164 (SMDS, Frame Relay, ATM)
+*|V|icmp.int_ident.afi|9|F.69 (Telex)
+*|V|icmp.int_ident.afi|10|X.121 (X.25, Frame Relay)
+*|V|icmp.int_ident.afi|11|IPX
+*|V|icmp.int_ident.afi|12|Appletalk
+*|V|icmp.int_ident.afi|13|Decnet IV
+*|V|icmp.int_ident.afi|14|Banyan Vines
+*|V|icmp.int_ident.afi|15|E.164 with NSAP subaddress
+*|V|icmp.int_ident.afi|16|DNS (Domain Name System)
+*|V|icmp.int_ident.afi|17|Distinguished Name
+*|V|icmp.int_ident.afi|18|AS Number
+*|V|icmp.int_ident.afi|19|XTP over IP version 4
+*|V|icmp.int_ident.afi|20|XTP over IP version 6
+*|V|icmp.int_ident.afi|21|XTP native mode XTP
+*|V|icmp.int_ident.afi|22|Fibre Channel World-Wide Port Name
+*|V|icmp.int_ident.afi|23|Fibre Channel World-Wide Node Name
+*|V|icmp.int_ident.afi|24|GWID
+*|V|icmp.int_ident.afi|25|Layer-2 VPN
+*|V|icmp.int_ident.afi|196|Layer-2 VPN (old)
+*|V|icmp.int_ident.afi|26|MPLS-TP Section Endpoint Identifier
+*|V|icmp.int_ident.afi|27|MPLS-TP LSP Endpoint Identifier
+*|V|icmp.int_ident.afi|28|MPLS-TP Pseudowire Endpoint Identifier
+*|V|icmp.int_ident.afi|29|MT IP: Multi-Topology IP version 4
+*|V|icmp.int_ident.afi|30|MT IPv6: Multi-Topology IP version 6
+*|V|icmp.int_ident.afi|16384|EIGRP Common Service Family
+*|V|icmp.int_ident.afi|16385|EIGRP IPv4 Service Family
+*|V|icmp.int_ident.afi|16386|EIGRP IPv6 Service Family
+*|V|icmp.int_ident.afi|16387|LISP Canonical Address Format (LCAF)
+*|V|icmp.int_ident.afi|16388|BGP-LS
+*|V|icmp.int_ident.afi|16389|48-bit MAC Address
+*|V|icmp.int_ident.afi|16390|64-bit MAC Address
+*|V|icmp.int_ident.afi|16391|OUI
+*|V|icmp.int_ident.afi|16392|MAC/24
+*|V|icmp.int_ident.afi|16393|MAC/40
+*|V|icmp.int_ident.afi|16394|IPv6/64
+*|V|icmp.int_ident.afi|16395|RBridge Port ID
+*|V|icmp.int_ident.afi|16396|TRILL Nickname
+*|V|icmp.int_ident.afi|65535|Reserved
 *|V|icmpv6.type|1|Destination Unreachable
 *|V|icmpv6.type|2|Packet Too Big
 *|V|icmpv6.type|3|Time Exceeded
@@ -590,6 +658,11 @@
 *|V|icmpv6.type|200|Private experimentation
 *|V|icmpv6.type|201|Private experimentation
 *|V|icmpv6.type|255|Reserved for expansion of ICMPv6 informational messages
+*|V|icmpv6.checksum.status|0|Bad
+*|V|icmpv6.checksum.status|1|Good
+*|V|icmpv6.checksum.status|2|Unverified
+*|V|icmpv6.checksum.status|3|Not present
+*|V|icmpv6.checksum.status|4|Illegal
 *|V|wlan.fc.type|0|Management frame
 *|V|wlan.fc.type|1|Control frame
 *|V|wlan.fc.type|2|Data frame

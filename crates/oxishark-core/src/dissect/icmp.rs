@@ -17,7 +17,8 @@ fn hex(bytes: &[u8]) -> String {
 /// Whether the Internet checksum over `data` (its own checksum field included) verifies.
 fn checksum_holds(data: &[u8]) -> bool {
     let mut sum = data.chunks(2).fold(0u32, |sum, pair| {
-        sum + (u32::from(pair[0]) << 8 | u32::from(pair.get(1).copied().unwrap_or(0)))
+        let high = u32::from(pair.first().copied().unwrap_or(0));
+        sum + (high << 8 | u32::from(pair.get(1).copied().unwrap_or(0)))
     });
     while sum > 0xffff {
         sum = (sum & 0xffff) + (sum >> 16);
@@ -27,10 +28,10 @@ fn checksum_holds(data: &[u8]) -> bool {
 
 /// A checksum status: 0 bad, 1 good, 2 unverified (some of the covered bytes are not captured).
 fn checksum_status(data: &[u8], reported: usize) -> u8 {
-    if data.len() != reported {
-        2
-    } else {
+    if data.len() == reported {
         u8::from(checksum_holds(data))
+    } else {
+        2
     }
 }
 
@@ -122,7 +123,7 @@ fn router_advertisement(d: &[u8], f: &mut Fields) {
             f.set_text("icmp.router_address", || ipv4_addr(a));
         }
         if let Some(v) = be32(d, at + 4) {
-            f.set("icmp.pref_level", v as i32);
+            f.set("icmp.pref_level", i32::from_be_bytes(v.to_be_bytes()));
         }
         if d.len() < at + 8 {
             break;
@@ -210,7 +211,7 @@ fn extension(d: &[u8], reported: usize, f: &mut Fields) {
     let status = if sum == 0 {
         3
     } else {
-        checksum_status(&d[start..], reported - start)
+        checksum_status(d.get(start..).unwrap_or_default(), reported - start)
     };
     f.set("icmp.ext.checksum.status", status);
     if status == 0 {
@@ -218,8 +219,10 @@ fn extension(d: &[u8], reported: usize, f: &mut Fields) {
     }
     let mut at = start + 4;
     while let Some(object) = slice(d, at, 4) {
-        let length = usize::from(u16::from_be_bytes([object[0], object[1]]));
-        let (class, ctype) = (object[2], object[3]);
+        let &[l1, l2, class, ctype] = object else {
+            break;
+        };
+        let length = usize::from(u16::from_be_bytes([l1, l2]));
         f.set("icmp.ext.length", length);
         f.set("icmp.ext.class", class);
         if length < 4 {
@@ -248,7 +251,10 @@ fn extension(d: &[u8], reported: usize, f: &mut Fields) {
 /// RFC 4950: label stack entries of four bytes, and a rest shorter than that as data.
 fn mpls_stack(data: &[u8], f: &mut Fields) {
     for entry in data.chunks_exact(4) {
-        let word = u32::from_be_bytes([entry[0], entry[1], entry[2], entry[3]]);
+        let Ok(entry) = <[u8; 4]>::try_from(entry) else {
+            continue;
+        };
+        let word = u32::from_be_bytes(entry);
         f.set("icmp.mpls.label", word >> 12);
         f.set("icmp.mpls.exp", (word >> 9) & 7);
         f.set_text("icmp.mpls.s", || {
@@ -265,7 +271,7 @@ fn mpls_stack(data: &[u8], f: &mut Fields) {
 /// A name as `-T fields` prints it: the bytes up to the first NUL (nothing at all if they are not ASCII).
 fn text(bytes: &[u8]) -> Option<String> {
     let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-    let bytes = &bytes[..end];
+    let bytes = bytes.get(..end).unwrap_or_default();
     (bytes.is_ascii() && !bytes.is_empty())
         .then(|| bytes.iter().map(|&b| char::from(b)).collect::<String>())
 }
@@ -317,7 +323,7 @@ fn interface_information(ctype: u8, data: &[u8], f: &mut Fields) {
         let name = if length == 0 {
             data.get(at + 1..).unwrap_or_default()
         } else {
-            &name[..length - 1]
+            name.get(..length - 1).unwrap_or_default()
         };
         if let Some(name) = text(name) {
             f.set("icmp.int_info.name", name);
@@ -378,7 +384,7 @@ fn interface_identification(ctype: u8, data: &[u8], f: &mut Fields) {
     }
 }
 
-/// ICMPv6 (RFC 4443): the checksum, which covers a pseudo-header of the addresses, and the
+/// `ICMPv6` (RFC 4443): the checksum, which covers a pseudo-header of the addresses, and the
 /// identifier and sequence number of echo messages.
 pub(super) fn message_v6(d: &[u8], reported: usize, context: (bool, bool), f: &mut Fields) {
     let (quoted, fragmented) = context;
