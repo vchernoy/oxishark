@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""DNS conversations for comparing oxilog's dns.log with Zeek's, built byte by byte (stdlib only).
+"""DNS conversations for comparing oxiwatch's dns.log with Zeek's, built byte by byte (stdlib only).
 
 Each scenario uses its own client port, so it is its own connection: answers of many record types,
 NXDOMAIN with and without an authority record, replies without records, queries without replies,
@@ -937,7 +937,7 @@ def record_scenarios(p: Pcap) -> None:
 def random_scenarios(p: Pcap, seed: int) -> None:
     """Random messages (seeded): names with pointers and odd labels, every record type with good
     or random data, counts that lie, cut messages. Not kept in the repository; used to measure
-    agreement with Zeek (docs/oxilog.md)."""
+    agreement with Zeek (docs/oxiwatch.md)."""
     rnd = random.Random(seed)
     words = [b"www", b"example", b"com", b"Mail", b"a", b"x-y", b"_tcp", b"org", b"UP"]
     odd = [b"\x01\xff", b"a.b", b"comma,", b"back\\s"]

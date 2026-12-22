@@ -5,7 +5,7 @@
 //! hooks that fill it). How Zeek's parser decodes a message (names, record types, damaged
 //! messages) was observed by running Zeek 9.0.2 on the captures of this repository and of
 //! `tools/corpus/gen_zeek_dns.py`; where that left a question, Zeek's parser source was read and
-//! its behaviour reimplemented (listed in `docs/oxilog.md`). The tables of names were printed by
+//! its behaviour reimplemented (listed in `docs/oxiwatch.md`). The tables of names were printed by
 //! Zeek (`zeek -e 'print DNS::query_types'` and so on).
 //!
 //! The DNS messages are parsed here from the transport payload, not taken from oxishark's DNS

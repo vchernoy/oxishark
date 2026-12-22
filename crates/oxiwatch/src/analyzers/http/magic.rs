@@ -3,7 +3,7 @@
 //! Zeek finds a file's type with its own signature set (`base/frameworks/files/magic/*.sig`, the
 //! highest strength wins). The documentation does not list the signatures, so these checks were
 //! written after reading the rules for the types below in Zeek 9.0.2's signature files (see
-//! `docs/oxilog.md`); Zeek has hundreds more (fonts, archives, office files, ...), which are not
+//! `docs/oxiwatch.md`); Zeek has hundreds more (fonts, archives, office files, ...), which are not
 //! recognised here.
 
 /// How many bytes of a body are kept for [`mime`].
