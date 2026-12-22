@@ -4,6 +4,7 @@ import re
 import struct
 import subprocess
 
+import ah
 import tshark_table
 from raw_json import CLI, ROOT
 
@@ -41,6 +42,7 @@ def psml(env):
         for extra in ([], ["-q"], ["-Yipv6", "-td"], ["-Yarp"], ["-P", "-c1"], ["-te"])
     ]
     cases.append(("corpus/synthetic/arp_icmp.pcap", ["-Yarp"]))
+    cases.append(("corpus/synthetic/arp_icmp.pcap", []))
     for name, flags in cases:
         data = (ROOT / name).read_bytes()
         args = ["-nr-", "-Tpsml", *flags]
@@ -83,6 +85,7 @@ def check():
                     raise SystemExit(f"summary {ext} {args}: {ref[:110]!r} != {got[:110]!r}")
                 count += 1
     count += arp(env)
+    count += echo(env)
     tcp = (ROOT / "corpus/synthetic/tcp_http.pcap").read_bytes()
     result = subprocess.run(
         [CLI, "-nr-", "-Ttabs"], input=tcp, env=env, check=False, capture_output=True
@@ -90,6 +93,28 @@ def check():
     if result.returncode != 2 or result.stdout or b"frame 1" not in result.stderr:
         raise SystemExit("unsupported summary must identify its frame")
     print(f"Text summaries: {count} exact outputs on {env['OXISHARK_COMPAT']}")
+
+
+def echo(env):
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    for v6 in [False, True]:
+        for i, size in enumerate((0, 1, 8, 48), 1):
+            request = (
+                struct.pack(">BBHHH", 128 if v6 else 8, 0, 0, 0xABCD, 0x1234 + i) + b"A" * size
+            )
+            data += ah.record(v6, 58 if v6 else 1, request, len(request))
+    count = 0
+    for fmt in ("-Ttext", "-Ttabs"):
+        for flags in ([], ["-Yicmp"], ["-Yicmpv6"], ["-P", "-x"]):
+            args = ["-nr-", fmt, *flags]
+            want, got = [
+                subprocess.check_output([exe, *args], input=data, env=env)
+                for exe in ("tshark", CLI)
+            ]
+            if want != got:
+                raise SystemExit(f"echo {args}: {want[:150]!r} != {got[:150]!r}")
+            count += 1
+    return count
 
 
 def arp(env):
