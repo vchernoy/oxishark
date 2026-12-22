@@ -26,6 +26,7 @@ mod legend;
 mod more_stats;
 pub(crate) mod names;
 mod packet;
+mod problems;
 pub(crate) mod rules;
 mod stats_run;
 mod time;

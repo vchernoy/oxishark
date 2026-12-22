@@ -778,12 +778,13 @@ fn follow(opts: &mut Options, proto: crate::follow::Proto, rest: &str) -> Result
 }
 
 // DCCP labels use relative sequence numbers. MPLS labels can include special-purpose names.
-// DHCP labels depend on the message type option.
+// DHCP labels depend on the message type option. The exception protocols (`_ws.malformed`,
+// `_ws.short`) are display-filter tests only.
 pub(crate) fn output_protocols() -> impl Iterator<Item = &'static str> {
     oxishark_filter::registry::PROTOCOLS
         .iter()
         .copied()
-        .filter(|p| !matches!(*p, "dccp" | "mpls" | "dhcp" | "dhcpv6"))
+        .filter(|p| !matches!(*p, "dccp" | "mpls" | "dhcp" | "dhcpv6") && !p.starts_with("_ws."))
 }
 
 pub(crate) fn is_output_protocol(name: &str) -> bool {

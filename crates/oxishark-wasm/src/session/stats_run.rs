@@ -16,6 +16,7 @@
 //! exceed [`MAX_ROWS`] rows including the frame root.
 
 use super::more_stats::More;
+use super::problems::Problems;
 use super::{Session, Store, from_js, js_num};
 use crate::push_json_str;
 use crate::summary::{Need, resolve};
@@ -39,6 +40,8 @@ enum Stat {
     Conn(Box<super::watch::Watch>),
     /// One of the "More statistics" (`dns,tree`, `icmp,srt`, `plen,tree`, ..).
     More(Box<More>),
+    /// The Problems tab: frames per expert-style group.
+    Problems(Box<Problems>),
 }
 
 /// A statistics pass in progress.
@@ -199,7 +202,13 @@ impl StatRun {
 
     /// Counts frame `i` (all its bytes in `fr`).
     fn count(&mut self, session: &Session, i: usize, fr: &Frame<'_>) {
-        let mut fields = taps_fields(&session.store, i, fr);
+        // The Problems tab counts what each group's filter shows in the packet list, so it
+        // dissects like the packet filter does (without the statistics taps).
+        let mut fields = if matches!(self.stat, Stat::Problems(_)) {
+            session.store.fields(i, fr)
+        } else {
+            taps_fields(&session.store, i, fr)
+        };
         if let Some(frag) = self.fragments.as_mut() {
             if !frag.observe(&mut fields) {
                 self.error = Some("too many pending IPv4 UDP datagrams".to_owned());
@@ -235,6 +244,7 @@ impl StatRun {
                 io.add_fields(fr, &fields, &[pass], !fields.io_tap_skipped());
                 self.check_intervals();
             }
+            Stat::Problems(p) => p.count(fr, &fields, pass),
             Stat::More(more) => {
                 if let Err(e) = more.count(fr, &fields, pass) {
                     self.error = Some(e);
@@ -258,6 +268,7 @@ impl StatRun {
         match &self.stat {
             Stat::Phs(tree) => push_hierarchy(&mut out, tree),
             Stat::Conn(watch) => watch.push_result(&mut out),
+            Stat::Problems(p) => p.push_result(&mut out),
             Stat::More(more) => {
                 if let Err(e) = more.push_result(&mut out) {
                     return failure(&e);
@@ -384,7 +395,8 @@ impl Session {
     /// `conn,<unix seconds>` (Zeek-style connections, the page's clock for the log header),
     /// `io,phs`, `endpoints,<type>` (`eth`, `ip`, `ipv6`, `tcp`, `udp`), `io,stat,<interval>` (seconds,
     /// 0 for the whole capture) or one of the "More statistics" (see `more_stats::SPECS`;
-    /// `hosts;<capture name>`), the arguments of the CLI's `-z`; `filter` is a display filter
+    /// `hosts;<capture name>`), the arguments of the CLI's `-z`, or `problems` (the Problems tab,
+    /// see `problems::GROUPS`); `filter` is a display filter
     /// (blank for none) that restricts the counted frames like `-z conv,tcp,<filter>` does.
     /// Returns `{"ok":true,"total":N}` or `{"ok":false,"message":".."}` (the shape of
     /// [`Session::set_filter`] when the filter is wrong).
@@ -414,6 +426,11 @@ impl Session {
             };
             io.columns = vec![filter.to_owned()];
             (Stat::Io(IoStat::new(io)), None)
+        } else if spec == "problems" {
+            match Problems::new() {
+                Ok(p) => (Stat::Problems(Box::new(p)), None),
+                Err(e) => return failure(&e),
+            }
         } else if let Some(more) = More::parse(spec, filter) {
             (Stat::More(Box::new(more)), None)
         } else if let Some(mut t) = Spec::parse(spec) {
