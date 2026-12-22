@@ -76,7 +76,8 @@ before comparing anything on current runners (#601) and joins these checks once
 it works; the nightly fuzz run (long, tracked in #560); and the performance comparison (its
 numbers vary between runners, so it would block releases on noise).
 
-The release is then marked "latest", and the Homebrew step runs (see below).
+The release is then marked "latest", the Homebrew step runs (see below), and the crates are
+published to crates.io (see below).
 
 ### A pushed tag still works
 
@@ -126,6 +127,21 @@ still published. Pre-releases never update the tap. To enable it:
    Permissions: **Contents: Read and write** (nothing else). Pick an expiry and note it.
 3. In `vchernoy/oxishark` → Settings → Secrets and variables → Actions → New repository secret,
    name it `HOMEBREW_TAP_TOKEN` and paste the token.
+
+## crates.io
+
+An official release publishes `oxishark-core`, `oxishark-filter`, `oxishark-input`, `oxishark`
+and `oxiwatch` at the workspace version, in that order, and skips any crate whose version is
+already on crates.io. Pre-releases do not publish crates: crates.io versions cannot be deleted.
+
+The job uses crates.io Trusted Publishing, so the repository stores no crates.io token. Once per
+crate, on crates.io → the crate → Settings → Trusted Publishing, add GitHub with owner
+`vchernoy`, repository `oxishark`, workflow `release.yml` and no environment. A crate must exist
+before it can be configured, so its first version is published by hand:
+
+```sh
+git pull && cargo publish --locked -p oxishark-core -p oxishark-filter -p oxishark-input -p oxishark -p oxiwatch
+```
 
 ## Not done yet
 

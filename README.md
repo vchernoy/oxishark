@@ -98,7 +98,7 @@ The macOS binaries are not notarized yet, so a copy downloaded with a browser ha
 once in System Settings → Privacy & Security (the installer and Homebrew are not affected).
 See [releasing](docs/releasing.md) for how releases are built and checked.
 
-With Rust 1.85 or newer and Cargo installed, install the released CLI (0.0.1) from crates.io:
+With Rust 1.85 or newer and Cargo installed, install the released CLI from crates.io:
 
 ```bash
 cargo install oxishark
@@ -688,7 +688,7 @@ With `oxishark` on your PATH, add the matching line to your shell startup file.
 
 | Shell | Startup file | Line |
 | --- | --- | --- |
-| Bash 4+ | `~/.bashrc` | `source <(oxishark --completions bash)` |
+| Bash (3.2+, including macOS `/bin/bash`) | `~/.bashrc` (macOS: `~/.bash_profile`) | `eval "$(oxishark --completions bash)"` |
 | Zsh | `~/.zshrc`, after `autoload -Uz compinit && compinit` | `source <(oxishark --completions zsh)` |
 | Fish | `~/.config/fish/config.fish` | `oxishark --completions fish | source` |
 

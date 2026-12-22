@@ -528,7 +528,7 @@ fn shell_completion() {
 
 #[cfg(unix)]
 const BASH_PROBE: &str = r#"
-            source <(oxishark --completions bash)
+            eval "$(oxishark --completions bash)" || exit 1
             COMP_WORDS=(oxishark --compress gz); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[*]} == gzip ]] || exit 1
             COMP_WORDS=(oxishark --log-level deb); COMP_CWORD=2
