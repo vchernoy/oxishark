@@ -1053,7 +1053,9 @@ impl Conv {
                 fin: seg.flags & FIN != 0,
                 payload,
                 candidate: candidate || self.http_bound,
-                flagged: ann.drop_payload,
+                // A spurious retransmission is no subdissector's either with reassembly on
+                // (observed; without it the application fields stay).
+                flagged: ann.drop_chain,
             };
             let mut heads = self.heads;
             let (fwd, _) = self.pair(dir);
@@ -1065,6 +1067,9 @@ impl Conv {
                 &mut heads,
             );
             self.heads = heads;
+            if ann.drop_chain && !o.touched {
+                ann.strip_http = true;
+            }
             // A segment that does not look like HTTP by itself, in a conversation the heuristic
             // bound to HTTP: the plain dissection saw no message in it, the reassembly did.
             let found_in_bound = (!candidate || rest_at.is_some()) && !o.http.is_empty();
