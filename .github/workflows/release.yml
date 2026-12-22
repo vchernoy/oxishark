@@ -13,6 +13,9 @@ name: Release
 #    next free vX.Y.Z-rc.N instead.
 # 3. A pushed version tag (v0.1.0 or v0.1.0-rc.1) is published as before.
 #
+# An official release also publishes the crates to crates.io (Trusted Publishing, no stored
+# token); pre-releases never do.
+#
 # Pull requests that touch the release files, and manual runs with kind = dry-run, build,
 # package and smoke-test all targets, fill and audit the formula, and run both installers and
 # `brew install` against the new archives, without publishing.
@@ -418,6 +421,41 @@ jobs:
             -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -m "oxishark ${TAG#v}"
           git push origin HEAD:main
+
+  crates-io:
+    name: Publish the crates to crates.io (official releases only)
+    needs: [version, publish]
+    # Pre-releases stay on GitHub only: crates.io versions cannot be deleted, and an rc of the
+    # crates would need a different version in Cargo.toml (0.1.0-rc.1) than the release tag.
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.version.outputs.official == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # Trusted Publishing: crates.io trusts this workflow (vchernoy/oxishark, release.yml) by its
+      # GitHub OIDC token, so no crates.io token is stored in the repository.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - name: cargo publish, in dependency order, skipping versions already on crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          for crate in oxishark-core oxishark-filter oxishark-input oxishark oxiwatch; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' -A 'oxishark-release (github.com/vchernoy/oxishark)' \
+              "https://crates.io/api/v1/crates/$crate/$VERSION")
+            if [ "$status" = 200 ]; then
+              echo "$crate $VERSION is already on crates.io"
+              continue
+            fi
+            cargo publish --locked -p "$crate"
+          done
 
   verify:
     name: Install from the published release (${{ matrix.os }})

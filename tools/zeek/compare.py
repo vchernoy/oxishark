@@ -12,6 +12,11 @@ beside it, and oxiwatch's logs in `oxiwatch/`. There are three ways to fill it:
   `--zeek "<command>"` runs a command in every subdirectory, for example
   `--zeek "docker run --rm -v {dir}:/w -w /w zeek/zeek:9.0.2 zeek -C -r in.pcap"`.
 
+With `--json`, the reference logs are Zeek's JSON logs (`zeek -C -r in.pcap LogAscii::use_json=T`,
+which `--zeek-image` then runs) and oxiwatch runs with `--json`: numbers are compared as written
+(the same digits), strings by their text, and a column that one side leaves out (unset) and the
+other writes counts as a difference.
+
 Rows are matched on the key columns of the log (KEYS below; `--key` overrides them). `uid` and
 any column that holds uids or file ids (`conn_uids`, `orig_fuids`, `resp_fuids`) are never compared
 (Zeek's are random), and neither are the `#open`/`#close` stamps. Add a log's key here when you
@@ -73,6 +78,31 @@ def parse(text: str) -> list[dict[str, str]]:
     return rows
 
 
+class Num(str):
+    """A JSON number kept as the text it was written with."""
+
+
+def canon(v: object, sort: bool = False) -> str:
+    """A JSON value as comparable text: numbers as written, strings by their decoded text."""
+    if isinstance(v, Num):
+        return str(v)
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, list):
+        items = [canon(x) for x in v]
+        return "[" + ",".join(sorted(items) if sort else items) + "]"
+    return json.dumps(v, ensure_ascii=False)
+
+
+def parse_json(text: str) -> list[dict[str, str]]:
+    rows = []
+    for line in text.splitlines():
+        if line.strip():
+            obj = json.loads(line, parse_float=Num, parse_int=Num)
+            rows.append({k: canon(v, k in SETS) for k, v in obj.items()})
+    return rows
+
+
 def key(row: dict[str, str]) -> tuple[str, ...]:
     return tuple(row.get(k, "") for k in KEY)
 
@@ -88,7 +118,12 @@ def set_key(log: str, override: str | None) -> None:
 
 
 def compare(
-    ours: list[dict[str, str]], theirs: list[dict[str, str]], name: str, stats, verbose: bool
+    ours: list[dict[str, str]],
+    theirs: list[dict[str, str]],
+    name: str,
+    stats,
+    verbose: bool,
+    json_mode: bool = False,
 ) -> None:
     mine = {key(r): r for r in ours}
     ref = {key(r): r for r in theirs}
@@ -103,12 +138,15 @@ def compare(
     for k in ref.keys() & mine.keys():
         stats["matched rows"] += 1
         a, b = mine[k], ref[k]
-        for f, v in b.items():
+        # A JSON row leaves unset columns out: compare the columns of either side.
+        fields = list(b) + [f for f in a if f not in b] if json_mode else list(b)
+        for f in fields:
+            v = b.get(f)
             if f in IGNORED:
                 continue
             stats["cells"] += 1
             mine_v, ref_v = a.get(f), v
-            if f in SETS and mine_v is not None:
+            if f in SETS and mine_v is not None and ref_v is not None and not json_mode:
                 mine_v = ",".join(sorted(mine_v.split(",")))
                 ref_v = ",".join(sorted(v.split(",")))
             if mine_v == ref_v:
@@ -166,11 +204,12 @@ def prepare(work: pathlib.Path, captures: list[pathlib.Path]) -> None:
             shutil.copyfile(capture, case / "in.pcap")
 
 
-def run_zeek_image(work: pathlib.Path, image: str, jobs: int) -> None:
+def run_zeek_image(work: pathlib.Path, image: str, jobs: int, json_mode: bool = False) -> None:
     """Runs Zeek in one container for every capture, `jobs` at a time."""
+    zeek = "zeek -C -r in.pcap" + (" LogAscii::use_json=T" if json_mode else "")
     script = (
         f"ls -d */ | xargs -P {jobs} -I{{}} sh -c "
-        "'cd {} && zeek -C -r in.pcap > zeek.out 2>&1 || echo \"zeek exited non-zero in {}\"'"
+        f"'cd {{}} && {zeek} > zeek.out 2>&1 || echo \"zeek exited non-zero in {{}}\"'"
     )
     user = [] if os.name != "posix" else ["--user", f"{os.getuid()}:{os.getgid()}"]
     cmd = ["docker", "run", "--rm", *user, "-v", f"{work.resolve()}:/w", "-w", "/w"]
@@ -192,7 +231,9 @@ def zeek_failed(case: pathlib.Path) -> str | None:
     return None
 
 
-def run_oxiwatch(case: pathlib.Path, oxiwatch: str, checksums: bool) -> str | None:
+def run_oxiwatch(
+    case: pathlib.Path, oxiwatch: str, checksums: bool, json_mode: bool = False
+) -> str | None:
     """Writes oxiwatch's logs for one capture into `case/oxiwatch`; returns an error, if any."""
     out = case / OURS
     if out.exists():
@@ -200,29 +241,38 @@ def run_oxiwatch(case: pathlib.Path, oxiwatch: str, checksums: bool) -> str | No
     out.mkdir()
     cmd = [oxiwatch, "-r", str(case / "in.pcap"), "-d", str(out)]
     done = subprocess.run(
-        cmd + (["--checksums"] if checksums else []), capture_output=True, text=True, check=False
+        cmd + (["--checksums"] if checksums else []) + (["--json"] if json_mode else []),
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if done.returncode:
         return f"exit {done.returncode}: {done.stderr.strip()[:200]}"
     return None
 
 
-def read(path: pathlib.Path) -> list[dict[str, str]]:
-    return parse(path.read_text()) if path.exists() else []
+def read(path: pathlib.Path, json_mode: bool = False) -> list[dict[str, str]]:
+    if not path.exists():
+        return []
+    return (parse_json if json_mode else parse)(path.read_text())
 
 
 def compare_log(
-    log: str, work: list[pathlib.Path], key_override: str | None, verbose: bool
+    log: str,
+    work: list[pathlib.Path],
+    key_override: str | None,
+    verbose: bool,
+    json_mode: bool = False,
 ) -> tuple[collections.Counter[str], dict[str, collections.Counter[str]]]:
     """Totals of one log over all captures, and the counts of each capture that has rows."""
     set_key(log, key_override)
     stats: collections.Counter[str] = collections.Counter()
     per_case = {}
     for case in work:
-        theirs = read(case / f"{log}.log")
-        ours = read(case / OURS / f"{log}.log")
+        theirs = read(case / f"{log}.log", json_mode)
+        ours = read(case / OURS / f"{log}.log", json_mode)
         one: collections.Counter[str] = collections.Counter()
-        compare(ours, theirs, case.name, one, verbose)
+        compare(ours, theirs, case.name, one, verbose, json_mode)
         one["rows (zeek)"] += len(theirs)
         one["rows (oxiwatch)"] += len(ours)
         stats.update(one)
@@ -370,7 +420,12 @@ def main() -> int:
         type=pathlib.Path,
         help="fail when --thresholds lowers or drops a threshold of this file",
     )
-    ap.add_argument("--json", type=pathlib.Path, help="write the measurements as JSON here")
+    ap.add_argument(
+        "--json",
+        action="store_true",
+        help="compare JSON logs: Zeek's made with LogAscii::use_json=T, oxiwatch run with --json",
+    )
+    ap.add_argument("--report", type=pathlib.Path, help="write the measurements as JSON here")
     ap.add_argument("--markdown", type=pathlib.Path, help="append a Markdown table here")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
@@ -383,7 +438,7 @@ def main() -> int:
         prepare(args.work, captures)
         print(f"{len(captures)} captures in {args.work}")
     if args.zeek_image:
-        run_zeek_image(args.work, args.zeek_image, args.jobs)
+        run_zeek_image(args.work, args.zeek_image, args.jobs, args.json)
     work = []
     skipped = []
     errors = 0
@@ -397,7 +452,7 @@ def main() -> int:
             skipped.append(case.name)
             continue
         work.append(case)
-        error = run_oxiwatch(case, args.oxiwatch, args.checksums)
+        error = run_oxiwatch(case, args.oxiwatch, args.checksums, args.json)
         if error:
             errors += 1
             print(f"{case.name}: oxiwatch {error}")
@@ -417,7 +472,7 @@ def main() -> int:
         "logs": {},
     }
     for log in logs:
-        stats, per_case = compare_log(log, work, args.key, args.verbose)
+        stats, per_case = compare_log(log, work, args.key, args.verbose, args.json)
         totals[log] = stats
         for name, one in per_case.items():
             results[name][log] = numbers(one)
@@ -449,8 +504,8 @@ def main() -> int:
                 print("numbers above their thresholds or without one: record them with --update")
         if args.not_below and args.not_below.exists():
             failures += lowered(thresholds, load_thresholds(args.not_below), present)
-    if args.json:
-        args.json.write_text(json.dumps(report, indent=2) + "\n")
+    if args.report:
+        args.report.write_text(json.dumps(report, indent=2) + "\n")
     if args.markdown:
         with args.markdown.open("a") as f:
             f.write(markdown(totals, failures))

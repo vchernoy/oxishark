@@ -94,4 +94,72 @@ def main(src, out):
             (out / t / f"{stem}-all").write_bytes(b"\0" + b"".join(recs))
 
 
-main(*sys.argv[1:3])
+def xxh32(data, seed=0):
+    P1, P2, P3, P4, P5 = 2654435761, 2246822519, 3266489917, 668265263, 374761393
+    M = 0xFFFFFFFF
+    rotl = lambda x, r: ((x << r) | (x >> (32 - r))) & M
+    n, i = len(data), 0
+    if n >= 16:
+        v = [(seed + P1 + P2) & M, (seed + P2) & M, seed, (seed - P1) & M]
+        while i + 16 <= n:
+            for k in range(4):
+                v[k] = (rotl((v[k] + struct.unpack_from("<I", data, i)[0] * P2) & M, 13) * P1) & M
+                i += 4
+        h = (rotl(v[0], 1) + rotl(v[1], 7) + rotl(v[2], 12) + rotl(v[3], 18)) & M
+    else:
+        h = (seed + P5) & M
+    h = (h + n) & M
+    while i + 4 <= n:
+        h = (rotl((h + struct.unpack_from("<I", data, i)[0] * P3) & M, 17) * P4) & M
+        i += 4
+    while i < n:
+        h = (rotl((h + data[i] * P5) & M, 11) * P1) & M
+        i += 1
+    h ^= h >> 15
+    h = (h * P2) & M
+    h ^= h >> 13
+    h = (h * P3) & M
+    return h ^ (h >> 16)
+
+
+def lz4_frame(data):
+    """An LZ4 frame of stored (uncompressed) blocks, with content and block checksums."""
+    flg, bd = 0x70 | 0x04, 0x40  # version 01, block independence, block checksum, content checksum
+    desc = bytes([flg, bd])
+    out = b"\x04\x22\x4d\x18" + desc + bytes([(xxh32(desc) >> 8) & 0xFF])
+    for i in range(0, len(data), 4096):
+        blk = data[i : i + 4096]
+        out += struct.pack("<I", len(blk) | 0x80000000) + blk + struct.pack("<I", xxh32(blk))
+    return out + b"\0\0\0\0" + struct.pack("<I", xxh32(data))
+
+
+def capture_seeds(src, out):
+    """Seeds for the capture, compression, session and generator based targets."""
+    import gzip
+    import random
+    import subprocess
+
+    out = Path(out)
+    for t in "compressed wasm_session pcap_struct pcapng_struct chunk_parser filter_struct writer_roundtrip".split():
+        (out / t).mkdir(parents=True, exist_ok=True)
+    rnd = random.Random(1)
+    for p in sorted(Path(src).rglob("*.pcap*")):
+        d = p.read_bytes()
+        if len(d) > 200000:
+            continue
+        (out / "wasm_session" / p.stem).write_bytes(b"\0\2" + d)  # raw capture, 64-byte chunks
+        (out / "chunk_parser" / p.stem).write_bytes(bytes([5, 130, 40]) + b"\xff" + d)
+        (out / "compressed" / (p.stem + ".gz")).write_bytes(b"\x21" + gzip.compress(d)[4:])
+        (out / "compressed" / (p.stem + ".lz4")).write_bytes(b"\x22" + lz4_frame(d)[4:])
+        z = subprocess.run(["zstd", "-c", "-q"], input=d, capture_output=True)
+        if z.returncode == 0:
+            (out / "compressed" / (p.stem + ".zst")).write_bytes(b"\x23" + z.stdout[4:])
+    for t in "wasm_session pcap_struct pcapng_struct chunk_parser filter_struct writer_roundtrip".split():
+        for i in range(24):
+            (out / t / f"rnd{i}").write_bytes(bytes(rnd.randrange(256) for _ in range(rnd.randrange(8, 400))))
+
+
+if sys.argv[1] == "--captures":
+    capture_seeds(*sys.argv[2:4])
+else:
+    main(*sys.argv[1:3])

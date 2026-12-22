@@ -77,7 +77,7 @@ jobs:
             --zeek-image "$ZEEK_IMAGE" \
             --thresholds tools/zeek/thresholds.json \
             --not-below "$RUNNER_TEMP/base-thresholds.json" \
-            --json zeek-comparison.json \
+            --report zeek-comparison.json \
             --markdown "$GITHUB_STEP_SUMMARY"
       - name: Differences, row by row
         if: always()
