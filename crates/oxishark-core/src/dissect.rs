@@ -3611,7 +3611,9 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         seg.compat = f.compat();
         seg.has_window = d.len() >= 16;
         seg.in_error = quote != Quote::No;
-        seg.first_fragment = fragmented;
+        // tshark reassembles a first fragment only when all of it was captured; a cut one goes to
+        // TCP as it is (like the UDP fragment tap above).
+        seg.first_fragment = fragmented && reported.is_some_and(|r| d.len() >= r);
         f.2 = Some(Box::new(seg));
     }
     // tshark leaves the raw sequence number out of a TCP segment quoted inside an IPv4 packet.

@@ -264,7 +264,8 @@ pub struct TcpSeg {
     pub(crate) data_at: usize,
     pub(crate) data_len: usize,
     pub(crate) follow: bool,
-    /// The segment starts an IPv4 datagram with more fragments to come (its length is unknown).
+    /// The segment starts an IPv4 datagram with more fragments to come, and the whole fragment was
+    /// captured (what tshark's reassembly needs).
     pub(crate) first_fragment: bool,
 }
 
