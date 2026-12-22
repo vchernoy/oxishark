@@ -194,12 +194,17 @@ The browser handles gzip, Zstandard and standard LZ4 frames locally, including i
 ### PSML summary XML
 
 `oxishark -nr docs/samples/dns_basic.pcap -T psml -Y dns` prints the
-seven default summary columns as XML. It uses the ARP and UDP subset
+seven default summary columns as XML. It uses the ARP, ICMP and UDP subset
 below. A filter matching nothing still produces the column structure.
 The creator identifies OxiShark. Use PSML without `-e`, `-x`, `--color`
 or statistics. Discard partial XML if the command exits with an error.
 
-### ARP and UDP packet summaries
+### ARP, ICMP and UDP packet summaries
+
+`oxishark -nr corpus/synthetic/arp_icmp.pcap -T text` shows the ARP
+exchange and both ping requests. Echo requests require complete
+Ethernet packets with ordinary IPv4 or IPv6 headers and code zero.
+Replies and fragmented packets are unsupported in these summaries.
 
 `oxishark -nr corpus/synthetic/arp_icmp.pcap -Y arp -T tabs` shows
 Ethernet MAC addresses, the IPv4 address being queried and the reply.

@@ -1574,6 +1574,15 @@ have no column padding. An empty selection keeps the structure
 and closing tag. In `tools/oracle/text_summary.py` only the creator
 attribute is normalized, since it identifies the producing tool.
 
+## Echo request summaries (#61)
+
+With `-nr corpus/synthetic/arp_icmp.pcap -T text`, the last two rows
+show ICMP and ICMPv6 echo requests. The IPv4 information column has
+two spaces before `id=` and ends with `seq=0/0, ttl=64`. The IPv6 row
+has one space there and ends with `seq=0, hop limit=64`. With identifier
+0xabcd and sequence bytes 12 35 in `tools/oracle/text_summary.py`,
+4.0.17 through 4.6.10 show 4661/13586 on IPv4 and 4661 on IPv6.
+
 ## ARP text and tab summaries (#61)
 
 With `-nr corpus/synthetic/arp_icmp.pcap -Y arp -T tabs` the two MAC

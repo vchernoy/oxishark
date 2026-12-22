@@ -1,4 +1,4 @@
-//! Numeric text, PSML and tab-separated packet summaries for Ethernet UDP and ARP.
+//! Numeric text, PSML and tab-separated packet summaries for Ethernet UDP, ARP and echo requests.
 use oxishark_core::{Fields, Frame};
 use std::io::Write as _;
 
@@ -51,6 +51,24 @@ fn arp(fields: &Fields, data: &[u8]) -> Option<String> {
     })
 }
 
+fn echo(data: &[u8], v6: bool, limit: &str) -> Option<String> {
+    let [kind, 0, _, _, a, b, c, d] = *data.get(..8)? else {
+        return None;
+    };
+    let id = u16::from_be_bytes([a, b]);
+    let seq = u16::from_be_bytes([c, d]);
+    match (v6, kind) {
+        (false, 8) => Some(format!(
+            "Echo (ping) request  id=0x{id:04x}, seq={seq}/{}, ttl={limit}",
+            seq.swap_bytes()
+        )),
+        (true, 128) => Some(format!(
+            "Echo (ping) request id=0x{id:04x}, seq={seq}, hop limit={limit}"
+        )),
+        _ => None,
+    }
+}
+
 fn summary<'a>(
     frame: &Frame<'_>,
     fields: &'a Fields,
@@ -62,6 +80,29 @@ fn summary<'a>(
                 fields.get("eth.dst")?,
                 "ARP",
                 arp(fields, frame.data)?,
+            ));
+        }
+        [8, 0] if frame.data.get(14) == Some(&0x45) && fields.get("icmp.type") == Some("8") => {
+            let len = fields.get("ip.len")?.parse::<u16>().ok()?;
+            let packet = frame.data.get(14..)?.get(..usize::from(len))?;
+            if !matches!(packet.get(6..8)?, [0 | 0x40, 0]) || fields.get("ip.proto") != Some("1") {
+                return None;
+            }
+            return Some((
+                fields.get("ip.src")?,
+                fields.get("ip.dst")?,
+                "ICMP",
+                echo(packet.get(20..)?, false, fields.get("ip.ttl")?)?,
+            ));
+        }
+        [0x86, 0xdd] if fields.get("ipv6.nxt") == Some("58") => {
+            let len = fields.get("ipv6.plen")?.parse::<u16>().ok()?;
+            let packet = frame.data.get(54..)?.get(..usize::from(len))?;
+            return Some((
+                fields.get("ipv6.src")?,
+                fields.get("ipv6.dst")?,
+                "ICMPv6",
+                echo(packet, true, fields.get("ipv6.hlim")?)?,
             ));
         }
         [8, 0] if frame.data.get(14) == Some(&0x45) && fields.get("ip.proto") == Some("17") => {
