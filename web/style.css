@@ -442,3 +442,36 @@ main { flex-direction:column; }
 #layouts { min-width:0; margin:6px 0; border:1px solid var(--edge); }
 #layouts select, #layouts input { max-width:100%; box-sizing:border-box; }
 #layout-status { overflow-wrap:anywhere; }
+
+/* One look for every button (#390): the same height, radius and font, text centered. Primary buttons start an action
+   (open, export, apply); the rest are secondary. Disclosure arrows are drawn here so a summary can center its text. */
+#pick, #open-more, #recover, #apply-filter, #downloads > summary,
+#close, #forget, #reset-range, #clear-filter, #highlight, #help-toggle, #help-close, #view > summary {
+  box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  min-height:40px; min-width:40px; margin:0; padding:0 14px; border-radius:8px;
+  font:600 14px/1.2 system-ui,sans-serif; text-align:center; cursor:pointer; list-style:none;
+}
+#pick, #open-more, #recover, #apply-filter, #downloads > summary { background:#006d68; color:#fff; border:1px solid #006d68; }
+#pick:hover, #open-more:hover, #recover:hover, #apply-filter:hover, #downloads > summary:hover { background:#005750; }
+#close, #forget, #reset-range, #clear-filter, #highlight, #help-toggle, #help-close, #view > summary {
+  background:var(--surface); color:var(--ink); border:1px solid var(--edge);
+}
+#close:hover, #forget:hover, #reset-range:hover, #clear-filter:hover, #highlight:not(:disabled):hover, #help-toggle:hover, #help-close:hover,
+#view > summary:hover, #view[open] > summary { background:var(--wash); border-radius:8px; }
+#recover[hidden], #close[hidden], #forget[hidden], #reset-range[hidden] { display:none; }
+#highlight:disabled { opacity:.55; cursor:default; }
+#pick { margin-top:18px; }
+#downloads > summary::-webkit-details-marker, #view > summary::-webkit-details-marker { display:none; }
+#downloads > summary::before, #view > summary::before { content:"\25B8"; font-size:12px; transition:transform .12s; }
+#downloads[open] > summary::before, #view[open] > summary::before { transform:rotate(90deg); }
+#highlight-color { box-sizing:border-box; min-height:40px; }
+#highlight { white-space:nowrap; }
+#filter-help #help-close { float:right; margin:0 0 6px 8px; font-family:system-ui,sans-serif; }
+@media (max-width:740px) {
+  #pick, #open-more, #recover, #apply-filter, #downloads > summary,
+  #close, #forget, #reset-range, #clear-filter, #highlight, #help-toggle, #help-close, #view > summary,
+  #highlight-color { min-height:44px; min-width:44px; font-size:16px; }
+  /* On a phone the reference is a sheet at the bottom of the screen that a tap outside closes, not a panel far
+     below the "?" button. */
+  #filter-help { position:fixed; left:8px; right:8px; bottom:8px; top:auto; width:auto; max-height:50vh; z-index:20; }
+}
