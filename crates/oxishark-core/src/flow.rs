@@ -259,6 +259,11 @@ pub struct TcpSeg {
     /// Where the payload lies: while dissecting its address, afterwards its offset in the frame.
     pub(crate) payload_at: usize,
     pub(crate) payload_len: usize,
+    /// The captured bytes after the header, RST or not (what `-z follow,tcp` reads), located like
+    /// `payload_at`; `follow` is set once the options were read without an exception.
+    pub(crate) data_at: usize,
+    pub(crate) data_len: usize,
+    pub(crate) follow: bool,
 }
 
 impl TcpSeg {
@@ -586,6 +591,24 @@ fn rel_time(ns: Ns) -> String {
 }
 
 impl Annotation {
+    /// `tcp.stream`.
+    #[must_use]
+    pub fn stream_number(&self) -> u32 {
+        self.stream
+    }
+
+    /// `tcp.seq` (relative while that preference is on).
+    #[must_use]
+    pub fn seq_number(&self) -> u32 {
+        self.seq
+    }
+
+    /// `tcp.ack`: relative when the ACK flag is set, the raw field otherwise.
+    #[must_use]
+    pub fn ack_number(&self) -> u32 {
+        self.ack
+    }
+
     /// Adds the fields to a frame's list, right after its TCP fields.
     pub fn apply(&self, f: &mut Fields) {
         if let Some(reply) = Reply::from_parts(self.echo, self.stream, self.initial_rtt) {

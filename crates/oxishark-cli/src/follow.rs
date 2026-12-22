@@ -1,18 +1,28 @@
-//! Standalone UDP follow output. Keep only endpoint pairs until we find the stream.
+//! Standalone `-z follow,tcp` and `-z follow,udp` output. UDP keeps only endpoint pairs until it
+//! finds the stream; TCP runs the conversation table for `tcp.stream` and reassembles one stream
+//! (`oxishark_core::follow`).
 use super::{Options, Reader, Sink, sink};
 use oxishark_core::stats::{Endpoint, udp_datagrams};
 use std::collections::HashSet;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-const BAR: &str = "===================================================================";
+use oxishark_core::follow::{Chunk, Mode, Writer};
 
+/// Which transport is followed.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
-enum Mode {
-    Raw,
-    Ascii,
-    Hex,
-    Yaml,
+pub(crate) enum Proto {
+    Tcp,
+    Udp,
+}
+
+impl Proto {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Tcp => "tcp",
+            Self::Udp => "udp",
+        }
+    }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -48,37 +58,24 @@ impl Target {
         Ok(Self::Pair(a, b))
     }
 
-    fn filter(self) -> String {
+    fn filter(self, proto: Proto) -> String {
         match self {
-            Self::Number(n) => format!("udp.stream eq {n}"),
-            Self::Pair((a, p), (b, q)) => {
-                let ip = if a.is_v4() { "ip" } else { "ipv6" };
-                let (a, b) = (a.text(), b.text());
-                let side = |src: &str, sport: u16, dst: &str, dport: u16| {
-                    format!(
-                        "(({ip}.src eq {src} and udp.srcport eq {sport}) and ({ip}.dst eq {dst} and udp.dstport eq {dport}))"
-                    )
-                };
-                format!("{} or {}", side(&a, p, &b, q), side(&b, q, &a, p))
-            }
+            Self::Number(n) => format!("{}.stream eq {n}", proto.name()),
+            Self::Pair(a, b) => oxishark_core::follow::pair_filter(proto.name(), a, b),
         }
+    }
+
+    fn matches(self, src: Endpoint, dst: Endpoint) -> bool {
+        self == Self::Pair(src, dst) || self == Self::Pair(dst, src)
     }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub(crate) struct Spec {
+    proto: Proto,
     mode: Mode,
     target: Target,
     chunks: (u32, u32),
-}
-
-fn node((addr, port): Endpoint) -> String {
-    let host = addr.text();
-    if host.contains(':') {
-        format!("[{host}]:{port}")
-    } else {
-        format!("{host}:{port}")
-    }
 }
 
 // The five reference binaries interpret signed chunk bounds modulo 2^32.
@@ -88,15 +85,10 @@ fn chunk_number(text: &str) -> Option<u32> {
 }
 
 impl Spec {
-    pub(crate) fn parse(mode: &str, target: Target) -> Option<Self> {
+    pub(crate) fn parse(proto: Proto, mode: &str, target: Target) -> Option<Self> {
         Some(Self {
-            mode: match mode {
-                "ascii" => Mode::Ascii,
-                "raw" => Mode::Raw,
-                "hex" => Mode::Hex,
-                "yaml" => Mode::Yaml,
-                _ => return None,
-            },
+            proto,
+            mode: Mode::parse(mode)?,
             target,
             chunks: (1, u32::MAX),
         })
@@ -115,125 +107,38 @@ impl Spec {
         (self.chunks.0 > 0 && self.chunks.0 <= self.chunks.1).then_some(self)
     }
 
-    fn header(self, out: &mut impl Write, pair: Option<(Endpoint, Endpoint)>) -> io::Result<()> {
-        let mode = match self.mode {
-            Mode::Ascii => "ascii",
-            Mode::Raw => "raw",
-            Mode::Hex => "hex",
-            Mode::Yaml => {
-                writeln!(out, "peers:")?;
-                for (peer, endpoint) in [pair.map(|p| p.0), pair.map(|p| p.1)]
-                    .into_iter()
-                    .enumerate()
-                {
-                    let (host, port) = endpoint
-                        .map_or_else(|| (String::new(), 0), |(addr, port)| (addr.text(), port));
-                    writeln!(out, "  - peer: {peer}\n    host: {host}\n    port: {port}")?;
-                }
-                return writeln!(out, "packets:");
-            }
-        };
-        let (a, b) = pair.map_or_else(
-            || (":0".to_owned(), ":0".to_owned()),
-            |(a, b)| (node(a), node(b)),
-        );
-        writeln!(
-            out,
-            "\n{BAR}\nFollow: udp,{mode}\nFilter: {}\nNode 0: {a}\nNode 1: {b}",
-            self.target.filter()
-        )
+    fn writer(self) -> Writer {
+        Writer::new(self.proto.name(), self.mode)
     }
 
-    fn packet(
+    fn header(
         self,
+        writer: &Writer,
         out: &mut impl Write,
-        reverse: bool,
-        bytes: &[u8],
-        offsets: &mut [u64; 2],
-        frame: &oxishark_core::Frame<'_>,
+        pair: Option<(Endpoint, Endpoint)>,
     ) -> io::Result<()> {
-        if self.mode == Mode::Yaml {
-            return yaml_packet(out, reverse, bytes, frame);
-        }
-        if self.mode == Mode::Hex {
-            let [forward, reply] = offsets;
-            return hex_packet(out, reverse, bytes, if reverse { reply } else { forward });
-        }
-        if reverse {
-            out.write_all(b"\t")?;
-        }
-        if self.mode == Mode::Ascii {
-            writeln!(out, "{}", bytes.len())?;
-            for &b in bytes {
-                out.write_all(&[match b {
-                    b' '..=b'~' | b'\r' | b'\n' => b,
-                    _ => b'.',
-                }])?;
-            }
+        writer.header(out, &self.target.filter(self.proto), pair)
+    }
+}
+
+/// Prints the chunks inside the chunk range, counting every chunk.
+struct Printer {
+    writer: Writer,
+    range: (u32, u32),
+    count: u32,
+}
+
+impl Printer {
+    fn chunk(&mut self, out: &mut impl Write, chunk: &Chunk<'_>) -> io::Result<()> {
+        self.count = self.count.saturating_add(1);
+        if (self.range.0..=self.range.1).contains(&self.count) {
+            self.writer.chunk(out, chunk)
         } else {
-            for b in bytes {
-                write!(out, "{b:02x}")?;
-            }
+            // Hidden payloads still advance their direction's hex offset.
+            self.writer.skip(chunk);
+            Ok(())
         }
-        writeln!(out)
     }
-}
-
-fn yaml_packet(
-    out: &mut impl Write,
-    reverse: bool,
-    bytes: &[u8],
-    frame: &oxishark_core::Frame<'_>,
-) -> io::Result<()> {
-    use base64::{display::Base64Display, engine::general_purpose::STANDARD};
-
-    // The reference converts the epoch to floating point before printing it.
-    let timestamp = std::time::Duration::new(frame.ts_sec, frame.ts_nsec).as_secs_f64();
-    writeln!(
-        out,
-        "  - packet: {}\n    peer: {}\n    timestamp: {timestamp:.9}\n    data: !!binary |",
-        frame.number,
-        u8::from(reverse)
-    )?;
-    // 57 input bytes give 76 Base64 characters, padded only on the last line.
-    for line in bytes.chunks(57) {
-        writeln!(out, "      {}", Base64Display::new(line, &STANDARD))?;
-    }
-    Ok(())
-}
-
-fn hex_packet(
-    out: &mut impl Write,
-    reverse: bool,
-    bytes: &[u8],
-    offset: &mut u64,
-) -> io::Result<()> {
-    for line in bytes.chunks(16) {
-        if reverse {
-            out.write_all(b"\t")?;
-        }
-        write!(out, "{offset:08X}  ")?;
-        for i in 0..16 {
-            if i == 8 {
-                out.write_all(b" ")?;
-            }
-            if let Some(b) = line.get(i) {
-                write!(out, "{b:02x} ")?;
-            } else {
-                out.write_all(b"   ")?;
-            }
-        }
-        out.write_all(b" ")?;
-        for (i, &b) in line.iter().enumerate() {
-            if i == 8 {
-                out.write_all(b" ")?;
-            }
-            out.write_all(&[if (32..=126).contains(&b) { b } else { b'.' }])?;
-        }
-        writeln!(out)?;
-        *offset += line.len() as u64;
-    }
-    Ok(())
 }
 
 #[derive(Default)]
@@ -241,8 +146,6 @@ struct Streams {
     seen: HashSet<(Endpoint, Endpoint)>,
     chosen: Option<(Endpoint, Endpoint)>,
     first: Option<Endpoint>,
-    offsets: [u64; 2],
-    chunks: u32,
 }
 
 impl Streams {
@@ -253,9 +156,7 @@ impl Streams {
         limit: usize,
     ) -> io::Result<bool> {
         let Target::Number(target) = target else {
-            return Ok(
-                target == Target::Pair(pair.0, pair.1) || target == Target::Pair(pair.1, pair.0)
-            );
+            return Ok(target.matches(pair.0, pair.1));
         };
         let (a, b) = pair;
         let key = (a.min(b), a.max(b));
@@ -277,7 +178,106 @@ impl Streams {
     }
 }
 
-pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> ExitCode {
+pub(crate) fn run(spec: Spec, o: &Options, path: &str, reader: Reader) -> ExitCode {
+    match spec.proto {
+        Proto::Tcp => run_tcp(spec, o, path, reader),
+        Proto::Udp => run_udp(spec, o, path, reader),
+    }
+}
+
+fn printer(spec: Spec) -> Printer {
+    Printer {
+        writer: spec.writer(),
+        range: spec.chunks,
+        count: 0,
+    }
+}
+
+/// The closing part: the header of a stream that never showed up, then the bar.
+fn finish(
+    spec: Spec,
+    printer: &Printer,
+    out: &mut super::flush::Out,
+    started: bool,
+) -> Option<ExitCode> {
+    let start = if started {
+        Ok(())
+    } else {
+        spec.header(&printer.writer, out, None)
+    };
+    match sink(
+        start
+            .and_then(|()| printer.writer.footer(out))
+            .and_then(|()| out.flush()),
+    ) {
+        Sink::Failed(code) => Some(code),
+        _ => None,
+    }
+}
+
+fn run_tcp(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> ExitCode {
+    let compat = super::compat();
+    let mut out = super::flush::Out::new(super::OUT_BUF, o.flush_policy(path));
+    let stats = match super::start_stats(o, &mut reader) {
+        Ok(stats) => stats,
+        Err(code) => return code,
+    };
+    let limits = super::limits();
+    let mut flows = oxishark_core::Flows::new(o.prefs, limits);
+    let mut follow = oxishark_core::follow::TcpFollow::default();
+    let mut printer = printer(spec);
+    let mut started = false;
+    for _ in 0..o.count.map_or(u64::MAX, u64::from) {
+        let fr = match reader.next_record() {
+            Ok(Some((fr, _))) => fr,
+            Ok(None) => break,
+            Err(e) => {
+                eprintln!("oxishark: {}", super::read_error(path, &e));
+                return ExitCode::from(2);
+            }
+        };
+        let fields = oxishark_core::dissect_as(&fr, compat);
+        let Some(annotation) = flows.annotate(&fr, &fields) else {
+            continue;
+        };
+        let Some(seg) = oxishark_core::follow::Segment::of(&fr, &fields, &annotation) else {
+            continue;
+        };
+        let wanted = match spec.target {
+            Target::Number(n) => seg.stream == n,
+            target @ Target::Pair(..) => target.matches(seg.src, seg.dst),
+        };
+        if !wanted {
+            continue;
+        }
+        let mut result = Ok(());
+        if !started {
+            started = true;
+            result = spec.header(&printer.writer, &mut out, Some((seg.src, seg.dst)));
+        }
+        follow.push(&seg, &fr, |chunk| {
+            if result.is_ok() {
+                result = printer.chunk(&mut out, chunk);
+            }
+        });
+        if result.is_ok() && follow.held() > limits.max_reasm_bytes {
+            eprintln!("oxishark: too many out-of-order bytes in the followed TCP stream");
+            return ExitCode::from(2);
+        }
+        match sink(result) {
+            Sink::Ok => {}
+            Sink::Closed => return ExitCode::SUCCESS,
+            Sink::Failed(code) => return code,
+        }
+    }
+    if let Some(code) = finish(spec, &printer, &mut out, started) {
+        return code;
+    }
+    stats.finish();
+    super::capture_status(compat, reader.report())
+}
+
+fn run_udp(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> ExitCode {
     let compat = super::compat();
     let mut out = super::flush::Out::new(super::OUT_BUF, o.flush_policy(path));
     let stats = match super::start_stats(o, &mut reader) {
@@ -293,6 +293,7 @@ pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> Ex
         fragments = fragments.first_ipv6_fragments();
     }
     let mut streams = Streams::default();
+    let mut printer = printer(spec);
     let limit = super::limits().max_flows;
     let mut fields = oxishark_core::Fields::default();
     for _ in 0..o.count.map_or(u64::MAX, u64::from) {
@@ -332,21 +333,18 @@ pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> Ex
             }
             let start = if streams.first.is_none() {
                 streams.first = Some(src);
-                spec.header(&mut out, Some((src, dst)))
+                spec.header(&printer.writer, &mut out, Some((src, dst)))
             } else {
                 Ok(())
             };
             match sink(start.and_then(|()| {
-                let reverse = streams.first != Some(src);
-                streams.chunks = streams.chunks.saturating_add(1);
-                if !(spec.chunks.0..=spec.chunks.1).contains(&streams.chunks) {
-                    // Hidden payloads still advance their direction's hex offset.
-                    let [forward, reply] = &mut streams.offsets;
-                    let offset = if reverse { reply } else { forward };
-                    *offset += bytes.len() as u64;
-                    return Ok(());
-                }
-                spec.packet(&mut out, reverse, bytes, &mut streams.offsets, &fr)
+                let chunk = Chunk {
+                    peer: u8::from(streams.first != Some(src)),
+                    frame: fr.number,
+                    ts: (fr.ts_sec, fr.ts_nsec),
+                    data: bytes,
+                };
+                printer.chunk(&mut out, &chunk)
             })) {
                 Sink::Ok => {}
                 Sink::Closed => return ExitCode::SUCCESS,
@@ -354,22 +352,7 @@ pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> Ex
             }
         }
     }
-    let start = if streams.first.is_none() {
-        spec.header(&mut out, None)
-    } else {
-        Ok(())
-    };
-    if let Sink::Failed(code) = sink(
-        start
-            .and_then(|()| {
-                if spec.mode == Mode::Yaml {
-                    Ok(())
-                } else {
-                    writeln!(out, "{BAR}")
-                }
-            })
-            .and_then(|()| out.flush()),
-    ) {
+    if let Some(code) = finish(spec, &printer, &mut out, streams.first.is_some()) {
         return code;
     }
     stats.finish();

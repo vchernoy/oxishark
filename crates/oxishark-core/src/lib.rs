@@ -10,6 +10,7 @@ mod dhcp;
 pub mod dissect;
 mod dns;
 pub mod flow;
+pub mod follow;
 mod hart;
 pub mod hierarchy;
 mod http;

@@ -1055,6 +1055,10 @@ fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize) {
     if let Some(sg) = f.2.as_deref_mut() {
         let base = frame.data.as_ptr() as usize;
         sg.payload_at = sg.payload_at.wrapping_sub(base);
+        sg.data_at = sg.data_at.wrapping_sub(base);
+        if sg.follow && sg.data_at.saturating_add(sg.data_len) > frame.data.len() {
+            sg.follow = false;
+        }
         if !sg.app || sg.payload_at.saturating_add(sg.payload_len) > frame.data.len() {
             sg.app = false;
         }
@@ -3677,6 +3681,12 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
     mark_end(f);
     if f.segment().is_some_and(|sg| sg.late_throw) {
         return;
+    }
+    if let (Some(data), Some(sg)) = (d.get(hl..), f.2.as_deref_mut()) {
+        // What the follow tap sees: every captured byte after the header, RST included.
+        sg.follow = true;
+        sg.data_at = data.as_ptr() as usize;
+        sg.data_len = data.len();
     }
     // A segment with RST set is not handed to the application protocols.
     let reset = byte(d, 13).is_some_and(|b| b & 0x04 != 0);
