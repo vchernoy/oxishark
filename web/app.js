@@ -15,8 +15,9 @@ import workerSource from "./pkg/worker.txt";
 import small from "./examples/small.pcap";
 import varied from "./examples/varied.pcap";
 import bad from "./examples/bad.pcap";
+import reassembly from "./examples/reassembly.pcap";
 
-const samples = { "small.pcap": small, "varied.pcap": varied, "bad.pcap": bad };
+const samples = { "small.pcap": small, "reassembly.pcap": reassembly, "varied.pcap": varied, "bad.pcap": bad };
 // A blob worker inherits the document CSP, including connect-src 'none'.
 // The URL is shared by successive workers and released when the page unloads.
 const workerURL = URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }));
