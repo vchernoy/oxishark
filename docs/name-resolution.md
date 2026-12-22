@@ -70,7 +70,7 @@ many labels are equal, because tshark's vendor data changes between releases.
 ## Port names
 
 `-N t` names a port with the first service name the IANA registry lists for that single port
-and transport; ranges (such as x11 on 6000-6063) are skipped. Across all 65 535 TCP and UDP
+and transport; ranges are skipped except that the two end ports of x11 (6000-6063, TCP and UDP) and ircu (6665-6669, TCP) are named, as tshark does. Across all 65 535 TCP and UDP
 ports, 65 493 TCP and 65 502 UDP labels match tshark 4.2.2. The rest are registry changes
 and tshark's own data: tshark knows x11 on 6000 and 6063, ircu on 6665 and 6669, netconf on
 831-833 and compressnet on 2 and 3, prints `nfs` for 2049 where the table has `shilp`, and
