@@ -2747,6 +2747,21 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
     }
 }
 
+// RFC 8415 sections 8 and 9. Relay envelopes have a hop count and
+// two addresses instead of the three-byte transaction identifier.
+fn dhcpv6_header(data: &[u8], f: &mut Fields) {
+    f.proto("dhcpv6");
+    let Some(kind) = byte(data, 0) else {
+        return;
+    };
+    f.set("dhcpv6.msgtype", kind);
+    if !matches!(kind, 12 | 13) {
+        if let Some([a, b, c]) = data.get(1..4) {
+            f.set_text("dhcpv6.xid", || format!("0x{a:02x}{b:02x}{c:02x}"));
+        }
+    }
+}
+
 // RFC 2131 section 2 and RFC 2132. With the cookie present, a cut
 // while locating the message type can leave just protocol presence.
 // Skip option bodies by length, stopping at the end marker.
@@ -2958,6 +2973,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
                 return vxlan_udp(payload, f);
             }
             67 | 68 => return dhcp_header(payload, reported, f),
+            546 | 547 => return dhcpv6_header(payload, f),
             123 => return ntp_udp(payload, reported, f),
             1900 => return ssdp_udp(payload, cut, (src, dst), f),
             53 | 5353 | 5355 => {

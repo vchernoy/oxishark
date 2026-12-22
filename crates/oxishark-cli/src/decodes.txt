@@ -50,6 +50,8 @@
 *|udp.port|67|dhcp
 *|udp.port|68|dhcp
 *|udp.port|123|ntp
+*|udp.port|546|dhcpv6
+*|udp.port|547|dhcpv6
 *|udp.port|1900|ssdp
 *|udp.port|4789|vxlan
 *|udp.port|5353|mdns

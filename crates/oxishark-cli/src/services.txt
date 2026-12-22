@@ -5,6 +5,8 @@
 *|http|80|tcp|World Wide Web HTTP
 *|ntp|123|tcp|Network Time Protocol
 *|ntp|123|udp|Network Time Protocol
+*|dhcpv6-client|546|udp|DHCPv6 Client
+*|dhcpv6-server|547|udp|DHCPv6 Server
 *|ssdp|1900|tcp|SSDP
 *|ssdp|1900|udp|SSDP
 *|vxlan|4789|udp|Virtual eXtensible Local Area Network (VXLAN)

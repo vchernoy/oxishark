@@ -345,8 +345,14 @@ For DHCPv4 and BOOTP over UDP ports 67 and 68, use `-Y dhcp -T fields
 -e dhcp.type -e dhcp.id -e dhcp.ip.your`. The type is the BOOTP opcode
 (request or reply). Other fixed fields include `dhcp.hw.type`,
 `dhcp.hw.len`, `dhcp.hops`, `dhcp.ip.client`, `dhcp.ip.server` and
-`dhcp.ip.relay`. DHCP options, the `-e dhcp` message label and DHCPv6
+`dhcp.ip.relay`. DHCP options and the `-e dhcp` message label
 are outside this subset.
+
+For DHCPv6 on UDP ports 546 and 547, use `-Y dhcpv6 -T fields
+-e dhcpv6.msgtype -e dhcpv6.xid`. The transaction ID is a 24-bit
+hexadecimal value. Relay-forward and relay-reply carry a hop count
+instead. Only the outer message header is decoded. Options and
+messages encapsulated by a relay are unsupported.
 
 For the first byte of NTP on port 123 (UDP or an individual TCP segment), use `-Y ntp -T fields
 -e ntp.flags -e ntp.flags.li -e ntp.flags.vn -e ntp.flags.mode`.
