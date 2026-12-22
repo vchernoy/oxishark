@@ -1,0 +1,98 @@
+# Example threshold rules for `oxiwatch --rules` (format: docs/oxiwatch.md, "Rules and notice.log").
+#
+# Each rule reads the rows of one log in time order, keeps those that match `where`, groups them
+# by the `group` columns and raises a notice in notice.log when the group's count (or distinct
+# count, or sum) goes above the threshold within the window. Copy the ones you need and tune the
+# numbers to your network.
+
+# A host that gets failed TCP connections (rejected or unanswered) on more than 50 ports within
+# a minute: a vertical port scan.
+rule Scan::Port_Scan {
+    log      conn
+    where    proto == tcp and conn_state in {REJ, S0, RSTOS0}
+    group    id.orig_h
+    count    distinct id.resp_p
+    above    50
+    window   60s
+    msg      "{id.orig_h} scanned at least {n} ports in {window}"
+    sub      "last target {id.resp_h}:{id.resp_p}"
+}
+
+# A host that tries the same port on more than 25 hosts within 5 minutes without an answer: a
+# horizontal (address) scan, such as a worm looking for one service.
+rule Scan::Address_Scan {
+    log      conn
+    where    proto == tcp and conn_state in {REJ, S0, RSTOS0}
+    group    id.orig_h, id.resp_p
+    count    distinct id.resp_h
+    above    25
+    window   5m
+    msg      "{id.orig_h} scanned at least {n} hosts on port {id.resp_p} in {window}"
+}
+
+# More than 100 unanswered connection attempts (S0) to one host in 10 seconds, from any number
+# of sources: a SYN flood, or a service that went down under load.
+rule Flood::S0_Storm {
+    log      conn
+    where    proto == tcp and conn_state == S0
+    group    id.resp_h
+    above    100
+    window   10s
+    msg      "{n} unanswered connection attempts to {id.resp_h} in {window}"
+}
+
+# A host whose connection attempts are rejected (REJ) more than 20 times in a minute.
+rule Conn::Many_Rejected {
+    log      conn
+    where    conn_state == REJ
+    group    id.orig_h
+    above    20
+    window   60s
+    msg      "{id.orig_h} had {n} rejected connections in {window}"
+}
+
+# A host that gets more than 20 NXDOMAIN answers in a minute: a misconfigured resolver list, a
+# domain generation algorithm (malware), or DNS tunnelling.
+rule DNS::NXDOMAIN_Storm {
+    log      dns
+    where    rcode_name == NXDOMAIN
+    group    id.orig_h
+    count    distinct query
+    above    20
+    window   60s
+    msg      "{id.orig_h} got NXDOMAIN for {n} names in {window}"
+    sub      "last name {query}"
+}
+
+# More than 20 SSH connections from one host to one server in a minute. Without an ssh.log
+# this only approximates Zeek's SSH::Password_Guessing (which looks at authentication results).
+rule SSH::Many_Connections {
+    log      conn
+    where    proto == tcp and id.resp_p == 22
+    group    id.orig_h, id.resp_h
+    above    20
+    window   60s
+    msg      "{id.orig_h} opened {n} SSH connections to {id.resp_h} in {window}"
+}
+
+# A client that gets more than 30 "404 Not Found" answers in a minute: a web scanner.
+rule HTTP::Many_Not_Found {
+    log      http
+    where    status_code == 404
+    group    id.orig_h
+    above    30
+    window   60s
+    msg      "{id.orig_h} got {n} 404 answers in {window}"
+    sub      "last {host}{uri}"
+}
+
+# A local host that sends more than 1 GB to one outside host within an hour.
+rule Exfil::Large_Upload {
+    log      conn
+    where    local_orig == T and local_resp == F
+    group    id.orig_h, id.resp_h
+    sum      orig_bytes
+    above    1000000000
+    window   1h
+    msg      "{id.orig_h} sent {n} bytes to {id.resp_h} in {window}"
+}

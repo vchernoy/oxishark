@@ -11,6 +11,7 @@ mod dtoa;
 mod frag;
 pub mod log;
 mod packet;
+pub mod rules;
 mod tcp;
 pub mod writer;
 
