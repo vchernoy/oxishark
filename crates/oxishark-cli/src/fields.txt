@@ -470,6 +470,34 @@
 *|F|ACK to a TCP Zero Window Probe|tcp.analysis.zero_window_probe_ack|FT_NONE|tcp||0x0|
 4.4,4.6|F|Partial Acknowledgement of a segment|tcp.analysis.partial_ack|FT_NONE|tcp||0x0|
 4.6|F|Ambiguous ACK following Karn's definition|tcp.analysis.ambiguous_ack|FT_NONE|tcp||0x0|
+*|P|Transport Layer Security|tls
+*|F|Content Type|tls.record.content_type|FT_UINT8|tls|BASE_DEC|0x0|
+*|F|Opaque Type|tls.record.opaque_type|FT_UINT8|tls|BASE_DEC|0x0|Always set to value 23, actual content type is known after decryption
+*|F|Version|tls.record.version|FT_UINT16|tls|BASE_HEX|0x0|Record layer version
+*|F|Length|tls.record.length|FT_UINT16|tls|BASE_DEC|0x0|Length of TLS record data
+4.0|F|Handshake Message Type|tls.handshake.type|FT_UINT8|tls|BASE_DEC|0x0|SSLv2 handshake message type
+4.2,4.4,4.6|F|Handshake Type|tls.handshake.type|FT_UINT8|tls|BASE_DEC|0x0|Type of handshake message
+*|F|Length|tls.handshake.length|FT_UINT24|tls|BASE_DEC|0x0|Length of handshake message
+*|F|Session ID Length|tls.handshake.session_id_length|FT_UINT16|tls|BASE_DEC|0x0|Length of session ID field
+*|F|Extensions Length|tls.handshake.extensions_length|FT_UINT16|tls|BASE_DEC|0x0|Length of hello extensions
+*|F|Type|tls.handshake.extension.type|FT_UINT16|tls|BASE_DEC|0x0|Hello extension type
+*|F|Length|tls.handshake.extension.len|FT_UINT16|tls|BASE_DEC|0x0|Length of a hello extension
+*|F|ALPN Extension Length|tls.handshake.extensions_alpn_len|FT_UINT16|tls|BASE_DEC|0x0|Length of the ALPN Extension
+*|F|ALPN string length|tls.handshake.extensions_alpn_str_len|FT_UINT8|tls|BASE_DEC|0x0|Length of ALPN string
+*|F|ALPN Next Protocol|tls.handshake.extensions_alpn_str|FT_STRING|tls||0x0|
+*|F|Supported Versions length|tls.handshake.extensions.supported_versions_len|FT_UINT8|tls|BASE_DEC|0x0|
+*|F|Supported Version|tls.handshake.extensions.supported_version|FT_UINT16|tls|BASE_HEX|0x0|
+*|F|Server Name list length|tls.handshake.extensions_server_name_list_len|FT_UINT16|tls|BASE_DEC|0x0|Length of server name list
+*|F|Server Name length|tls.handshake.extensions_server_name_len|FT_UINT16|tls|BASE_DEC|0x0|Length of server name string
+*|F|Server Name Type|tls.handshake.extensions_server_name_type|FT_UINT8|tls|BASE_DEC|0x0|
+*|F|Server Name|tls.handshake.extensions_server_name|FT_STRING|tls||0x0|
+*|F|Session ID|tls.handshake.session_id|FT_BYTES|tls||0x0|Identifies the SSL session, allowing later resumption
+4.0,4.2|F|Version|tls.handshake.version|FT_UINT16|tls|BASE_HEX|0x0|Maximum version supported by client
+4.4,4.6|F|Version|tls.handshake.version|FT_UINT16|tls|BASE_HEX|0x0|Maximum version supported by client [legacy_version if supported_versions ext is present]
+*|F|Cipher Suites Length|tls.handshake.cipher_suites_length|FT_UINT16|tls|BASE_DEC|0x0|Length of cipher suites field
+*|F|Cipher Suite|tls.handshake.ciphersuite|FT_UINT16|tls|BASE_HEX|0x0|
+*|F|Compression Methods Length|tls.handshake.comp_methods_length|FT_UINT8|tls|BASE_DEC|0x0|Length of compression methods field
+*|F|Compression Method|tls.handshake.comp_method|FT_UINT8|tls|BASE_DEC|0x0|
 *|P|User Datagram Protocol|udp
 *|F|Source Port|udp.srcport|FT_UINT16|udp|BASE_PT_UDP|0x0|
 *|F|Destination Port|udp.dstport|FT_UINT16|udp|BASE_PT_UDP|0x0|

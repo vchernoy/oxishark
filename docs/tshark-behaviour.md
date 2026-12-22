@@ -2257,6 +2257,51 @@ The first packet starts at offset 48 after eight extra zero bytes.
 With `-Yipv6`, the file has 140 bytes.
 The comparison also covers empty selections and nanosecond inputs.
 
+## Reading modified pcap and Red Hat 6.1 pcap (#629)
+
+Observed with `tshark -r`, `capinfos -t` and `-T fields -e frame.len`
+on 4.2.2 and 4.6.10, with files built byte by byte. Only the cases
+that agree on both versions are compared by the oracle; on 4.2.2 a Red
+Hat file with version 2.1 is read like version 2.4, and a single record
+with a captured length above the original one is read as plain pcap,
+which 4.6.10 does not do (it reads Red Hat 6.1 there, and reads the
+version 2.1 file as plain pcap).
+
+- Magic `a1b2cd34` (either byte order) is "Modified tcpdump - pcap":
+  the 24-byte global header of classic pcap, then records with eight
+  extra bytes after the 16-byte record header. The version field (2.4 or
+  2.1), the link type (0, 1, 101) and the content of the eight bytes do
+  not change the result.
+- Red Hat 6.1 files carry the plain magic `a1b2c3d4` and the same global
+  header as plain pcap (`-F rh6_1pcap` writes version 2.4); capinfos
+  reports "RedHat 6.1 tcpdump - pcap". There is no field to tell it
+  apart, so the records decide. Files with one, two or three such records
+  are read as Red Hat 6.1. The same
+  records without the extra bytes stay "Wireshark/tcpdump/... - pcap",
+  as do plain files with 8 or 20 trailing bytes after two records, and a
+  file with a header only. A record whose captured length is above its
+  original length (with eight extra bytes) is read as plain pcap and
+  ends with "cut short in the middle of a packet".
+- A cut file keeps the earlier frames and ends with the same message.
+- Snoop records with a captured length above the original length are read
+  as they are (`frame.len` is the original length, `frame.cap_len` the
+  captured one).
+
+Known differences: a file with a single record plus eight extra bytes
+is Red Hat 6.1 for tshark but looks like a truncated plain capture
+(and is read as one) in oxishark, whose result must not depend on how
+the bytes arrive. With eight extra bytes, a first record of captured
+length 0 (1 s, 0 us, original 0) followed by the record (2 s, 0 us,
+44 bytes, original 44) is also read as Red Hat 6.1 by tshark, while
+the plain reading of those bytes chains too; oxishark reads it as
+plain pcap.
+
+oxishark reads the three formats the same way (see
+`extended_pcap_readback` in `tools/oracle/save.py`): a plain-magic file
+uses the plain layout when its first two records chain, else the Red Hat
+layout when they chain with the eight extra bytes (fraction below a
+million, captured length not above the original one).
+
 ## Ethernet snoop output (#47)
 
 With `-F snoop -w -`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10
@@ -3111,3 +3156,42 @@ Limits:
 - Unsupported syntax (back-references, look-around, possessive quantifiers, Unicode classes) is rejected when
   the filter is parsed. The worst case for one frame is bounded by the program size times the bytes of all
   values of the field.
+
+### TLS records and hello messages (#566)
+
+Observed with tshark 4.2.2 and 4.6.10 (identical on both) on the captures in `corpus/synthetic/tls*.pcap`
+(real `openssl s_server` / `s_client` handshakes on loopback) and on one-segment conversations built with
+scapy (`tools/corpus/gen_tls_dissect.py`); command `-r f -o tcp.desegment_tcp_streams:FALSE -Y 'tcp.len>0' -T fields -e _ws.col.Protocol -e frame.protocols`.
+
+- Ports TLS owns (443 and the others in the protocol table): the segment is `tls` whatever it holds. A first
+  record with a content type 20 to 25 and a version 0x0300 to 0x0304 gives `tls.record.*` fields; any other
+  payload (types 0 to 19, 26 to 255, versions such as 0x0305 or 0x0200) gives `tls` and no fields.
+- Other ports: a segment is `tls` when its first record has content type 22 or 23, a version 0x0300 to 0x0303
+  and a length of 1 to 0x47ff (18431; 0x4800 and 0 are refused; version 0x0304 is refused). A type 20 or 21 first
+  record, or a version 0x0304, is `data`. The rule is the same for each segment (a garbage segment after a
+  ClientHello is not `tls`), except that once the conversation has had one such segment, a later segment that
+  starts with a record of the port rule above (an alert, say) is `tls` too. Source port 40000 hits another
+  heuristic (SAP) in the test setup, so the captures avoid it.
+- Records follow each other in a segment until one is not valid or does not end inside the segment (the rest
+  is `tls.segment.data` only).
+- `tls.record.opaque_type` replaces `tls.record.content_type` for type 23 records once a ServerHello with the
+  supported_versions extension 0x0304 was seen in the conversation, in the same segment too. Types 20, 21, 22 keep
+  `content_type`. Type 24 in a TLS 1.3 conversation adds an expert info (not modelled).
+- Handshake messages: `tls.handshake.type` and `.length` appear for the types 0 to 6, 8, 11 to 16, 20 to 25 and 67 that
+  fit in the record; an unknown type, a message cut by the end of the record, or any handshake record after a
+  ChangeCipherSpec of the same direction (encrypted Finished) shows an empty `tls.handshake`.
+- ClientHello: version, session id length (id only when not empty), cipher suites length, one
+  `tls.handshake.ciphersuite` per suite, compression methods length and methods, extensions length, then per extension
+  `extension.type` and `extension.len` and for server_name / ALPN / supported_versions their own fields. ServerHello: version,
+  session id, one cipher suite and one compression method, extensions. In a ServerHello supported_versions has only
+  `supported_version`. `-T fields` prints session ids as plain hex and versions and suites as `0x%04x`.
+- Reassembly (`-o tcp.desegment_tcp_streams:TRUE`, `corpus/tls_reasm`): a record that runs past the end of a segment is
+  held. The segment that starts it shows the complete records before it and `tls` in `frame.protocols`; the middle
+  segments show only `tcp` (the `tls` layer stays while fewer than 5 bytes of the record header are known); the segment that
+  completes it carries `tcp.reassembled.length` (the record size with its 5 byte header), `tcp.segment.count`,
+  `tcp.segment` for every frame and `tcp.segments`, the fields of the record and of the records after it. Its
+  hierarchy is `tls`, `tcp.segments`, and a second `tls` when bytes follow the reassembled record (4.6 has no
+  `tcp.segments` row). Observed identical on 4.2.2 and 4.6.10 for segment sizes of 50 bytes and more.
+- Without reassembly, a segment that begins in the middle of a record is shown as "Ignored Unknown Record" and later
+  segments of the conversation can be misread; this is not modelled (see the issue for split records without reassembly).
+- The Elasticsearch mapping of `tls.handshake.session_id_length` is `short` although its glossary type is FT_UINT16.
