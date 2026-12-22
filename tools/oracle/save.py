@@ -41,6 +41,11 @@ def comments(data):
 
 
 def modified_pcap(env):
+    for fmt in ("modpcap", "rh6_1pcap"):
+        check_variant(env, fmt)
+
+
+def check_variant(env, fmt):
     classic = (ROOT / "docs/samples/dns_basic.pcap").read_bytes()
     ng = (ROOT / "docs/samples/dns_basic.pcapng").read_bytes()
     nanos = bytearray(classic)
@@ -52,13 +57,13 @@ def modified_pcap(env):
         path = Path(tmp) / "out.pcap"
         for data in (classic, ng, nanos):
             for flags in ([], ["-Yipv6"], ["-Y", "frame.number > 9"]):
-                args = ["-nr-", *flags, "-Fmodpcap", "-w-"]
+                args = ["-nr-", *flags, f"-F{fmt}", "-w-"]
                 want, got = [
                     subprocess.check_output([exe, *args], input=data, env=env)
                     for exe in ("tshark", CLI)
                 ]
                 if want != got:
-                    raise SystemExit(f"modified pcap differs: {flags}, {data[:4]!r}")
+                    raise SystemExit(f"{fmt} differs: {flags}, {data[:4]!r}")
                 if len(got) > 24:
                     path.write_bytes(got)
                     rows = subprocess.check_output(["tshark", "-nr", path, *read], env=env)
@@ -69,7 +74,7 @@ def modified_pcap(env):
                         ["tshark", "-nr-", *read], input=base, env=env
                     )
                     if rows != expected:
-                        raise SystemExit(f"modified pcap readback: {rows!r} != {expected!r}")
+                        raise SystemExit(f"{fmt} readback: {rows!r} != {expected!r}")
 
 
 def snoop_round_trip(env):

@@ -23,7 +23,7 @@ complete -c oxishark -l compress -x -a 'gzip lz4 none'
 complete -c oxishark -l capture-comment -x
 complete -c oxishark -s w -r -F
 complete -c oxishark -s W -x -a n
-complete -c oxishark -s F -x -a 'pcapng pcap nsecpcap modpcap snoop'
+complete -c oxishark -s F -x -a 'pcapng pcap nsecpcap modpcap rh6_1pcap snoop'
 complete -c oxishark -l color -f
 complete -c oxishark -s x -f
 complete -c oxishark -s S -x

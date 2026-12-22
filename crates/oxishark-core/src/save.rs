@@ -18,18 +18,29 @@ pub enum Format {
     NsecPcap,
     /// Modified Ethernet pcap, microsecond timestamps and eight extra bytes per record.
     ModPcap,
+    /// Red Hat 6.1 Ethernet pcap, eight additional bytes per record.
+    RedHatPcap,
     /// RFC 1761 Ethernet snoop, microsecond timestamps.
     Snoop,
 }
 
 impl Format {
-    /// The format named as in `-F` (`pcapng`, `pcap`, `nsecpcap`, `modpcap`, `snoop`).
+    // Classic captures have no metadata for the extra record fields.
+    fn extension(self) -> &'static [u8] {
+        match self {
+            Self::RedHatPcap | Self::ModPcap => &[0; 8],
+            _ => &[],
+        }
+    }
+
+    /// The format named by the CLI `-F` argument.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "pcapng" => Some(Self::Pcapng),
             "pcap" => Some(Self::Pcap),
             "modpcap" => Some(Self::ModPcap),
+            "rh6_1pcap" => Some(Self::RedHatPcap),
             "snoop" => Some(Self::Snoop),
             "nsecpcap" => Some(Self::NsecPcap),
             _ => None,
@@ -95,12 +106,12 @@ impl CaptureWriter {
             }
             words(out, &[len])
         } else {
+            if !self.format.extension().is_empty() && (link != 1 || !comments.is_empty()) {
+                return Err(io::Error::other(
+                    "extended pcap requires Ethernet and no capture comments",
+                ));
+            }
             let magic: u32 = match self.format {
-                Format::ModPcap if link != 1 || !comments.is_empty() => {
-                    return Err(io::Error::other(
-                        "modpcap requires Ethernet and no capture comments",
-                    ));
-                }
                 Format::ModPcap => 0xa1b2_cd34,
                 Format::NsecPcap => 0xa1b2_3c4d,
                 _ => 0xa1b2_c3d4,
@@ -161,14 +172,11 @@ impl CaptureWriter {
             }
             return words(out, &[length]);
         }
-        if self.format == Format::ModPcap && frame.linktype != 1 {
-            return Err(io::Error::other("modpcap requires Ethernet frames"));
+        if !self.format.extension().is_empty() && frame.linktype != 1 {
+            return Err(io::Error::other("extended pcap requires Ethernet frames"));
         }
         words(out, &[seconds, fraction, size, frame.orig_len])?;
-        if self.format == Format::ModPcap {
-            // No modified-pcap interface, protocol or packet-type metadata on input.
-            out.write_all(&[0; 8])?;
-        }
+        out.write_all(self.format.extension())?;
         out.write_all(frame.data)
     }
 
@@ -179,7 +187,7 @@ impl CaptureWriter {
             Format::Snoop => 16,
             Format::Pcapng if self.nanos => 28 + 32,
             Format::Pcapng => 28 + 20,
-            Format::Pcap | Format::NsecPcap | Format::ModPcap => 24,
+            _ => 24,
         }
     }
 
@@ -188,10 +196,9 @@ impl CaptureWriter {
     pub fn packet_len(&self, captured: u32) -> u64 {
         let n = u64::from(captured);
         match self.format {
-            Format::ModPcap => 24 + n,
             Format::Snoop => 24 + n.div_ceil(4) * 4,
             Format::Pcapng => 32 + n.div_ceil(4) * 4,
-            Format::Pcap | Format::NsecPcap => 16 + n,
+            format => 16 + format.extension().len() as u64 + n,
         }
     }
 }
@@ -258,6 +265,7 @@ mod tests {
             (Format::Pcap, false),
             (Format::NsecPcap, false),
             (Format::ModPcap, true),
+            (Format::RedHatPcap, true),
             (Format::Snoop, true),
         ] {
             let w = CaptureWriter::new(format, precise);
@@ -275,13 +283,15 @@ mod tests {
 
     #[test]
     fn modified_pcap_rejects_non_ethernet_before_writing() {
-        let w = CaptureWriter::new(Format::ModPcap, false);
-        let mut out = Vec::new();
-        assert!(w.header(&mut out, 101, 65535, &[]).is_err());
-        let mut record = frame(&[1, 2, 3]);
-        record.linktype = 101;
-        assert!(w.packet(&mut out, &record).is_err());
-        assert_eq!(out, Vec::<u8>::new());
+        for format in [Format::ModPcap, Format::RedHatPcap] {
+            let w = CaptureWriter::new(format, false);
+            let mut out = Vec::new();
+            assert!(w.header(&mut out, 101, 65535, &[]).is_err());
+            let mut record = frame(&[1, 2, 3]);
+            record.linktype = 101;
+            assert!(w.packet(&mut out, &record).is_err());
+            assert_eq!(out, Vec::<u8>::new());
+        }
     }
 
     #[test]

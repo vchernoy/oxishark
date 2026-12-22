@@ -2201,6 +2201,11 @@ before the Ethernet bytes. A fraction of 123456789 ns becomes 123456
 microseconds. See `modified_pcap` in `tools/oracle/save.py` for exact
 output and readback from a seekable file.
 
+On the same Ethernet capture, `-F rh6_1pcap` starts with `d4 c3 b2 a1`.
+The first packet starts at offset 48 after eight extra zero bytes.
+With `-Yipv6`, the file has 140 bytes.
+The comparison also covers empty selections and nanosecond inputs.
+
 ## Ethernet snoop output (#47)
 
 With `-F snoop -w -`, TShark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10

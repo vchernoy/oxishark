@@ -46,7 +46,7 @@ impl Session {
 
     fn writer_for(&self, format: &str) -> Result<CaptureWriter, String> {
         let format = Format::from_name(format).ok_or_else(|| {
-            format!("unknown capture format {format:?} (pcapng, pcap, nsecpcap, modpcap or snoop)")
+            format!("unknown capture format {format:?} (pcapng, pcap, nsecpcap, modpcap, rh6_1pcap or snoop)")
         })?;
         Ok(CaptureWriter::new(
             format,
@@ -323,6 +323,7 @@ mod tests {
             ("pcap", Format::Pcap),
             ("nsecpcap", Format::NsecPcap),
             ("modpcap", Format::ModPcap),
+            ("rh6_1pcap", Format::RedHatPcap),
             ("snoop", Format::Snoop),
         ] {
             for budget in [1, 100, 1 << 20] {
