@@ -584,6 +584,10 @@ pub(crate) struct Taps {
     pub(crate) udp: Vec<TapUdp>,
     pub(crate) echo: Option<crate::stats::icmp::Echo>,
     pub(crate) fragment: Option<crate::stats::fragments::Fragment>,
+    /// The IPv4 fragment this frame carries, for the defragmentation.
+    pub(crate) defrag: Option<crate::ipdefrag::Header>,
+    /// The UDP header of this frame, for the UDP conversation table.
+    pub(crate) udp_hdr: Option<crate::udpconv::Header>,
     pub(crate) pending_extension: Option<usize>,
     /// Source and destination of every Ethernet header whose 14 bytes were captured.
     pub(crate) eth: Vec<(Addr, Addr)>,
@@ -767,6 +771,25 @@ impl Fields {
         }
     }
 
+    /// Whether the field plan keeps field `name`.
+    pub(crate) fn wants_field(&self, name: &str) -> bool {
+        self.8.wants(name)
+    }
+
+    pub(crate) fn truncate_chain(&mut self, len: usize) {
+        self.11.truncate(len);
+    }
+    pub(crate) fn extend_chain(&mut self, names: &[&'static str]) {
+        self.11.extend_from_slice(names);
+    }
+    /// Forgets what the layers above IP left besides the fields and the chain.
+    pub(crate) fn clear_upper_layers(&mut self) {
+        self.2 = None;
+        self.5.udp.clear();
+        self.5.echo = None;
+        self.5.pending_extension = None;
+        self.5.fragment = None;
+    }
     /// The release whose quirks this dissection follows.
     #[must_use]
     pub fn compat(&self) -> Compat {
@@ -974,6 +997,8 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     next.5.udp.clear();
     next.5.echo = None;
     next.5.fragment = None;
+    next.5.defrag = None;
+    next.5.udp_hdr = None;
     next.5.pending_extension = None;
     next.5.eth.clear();
     next.5.io_skipped = false;
@@ -1047,6 +1072,9 @@ fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize) {
     }
     if let Some(fragment) = &mut f.5.fragment {
         fragment.at = fragment.at.wrapping_sub(frame.data.as_ptr() as usize);
+    }
+    if let Some(h) = &mut f.5.defrag {
+        h.data_at = h.data_at.wrapping_sub(frame.data.as_ptr() as usize);
     }
     for udp in &mut f.5.udp {
         udp.payload_at = udp.payload_at.wrapping_sub(frame.data.as_ptr() as usize);
@@ -2401,6 +2429,35 @@ fn ipv4_layer<'a>(
     if cut {
         return None;
     }
+    if !quoted && (frag != Some(0) || more_fragments) && f.5.defrag.is_none() {
+        if let (Some(total), Some(id), Some(proto), Some(src), Some(dst)) = (
+            total,
+            be16(d, 4),
+            byte(d, 9),
+            slice(d, 12, 4).and_then(|s| <[u8; 4]>::try_from(s).ok()),
+            slice(d, 16, 4).and_then(|s| <[u8; 4]>::try_from(s).ok()),
+        ) {
+            let end = (total as usize).min(rem).min(d.len());
+            f.5.defrag = Some(crate::ipdefrag::Header {
+                src,
+                dst,
+                id,
+                proto,
+                offset: usize::from(frag.unwrap_or(0)) * 8,
+                more: more_fragments,
+                data_at: d.get(hl..).map_or(0, |p| p.as_ptr() as usize),
+                cap: end.saturating_sub(hl),
+                // An ip.len beyond the frame makes the fragment unfit for reassembly.
+                rep: if total as usize > rem {
+                    usize::MAX
+                } else {
+                    (total as usize).saturating_sub(hl)
+                },
+                fields_len: f.0.len(),
+                chain_len: f.11.len(),
+            });
+        }
+    }
     if frag != Some(0) {
         // Non-first fragment: no upper layer without reassembly, the rest is plain data.
         if !quoted {
@@ -2429,9 +2486,61 @@ fn ipv4_layer<'a>(
     if !quoted && reported == Some(0) && matches!(proto, 1 | 6 | 17) {
         return None;
     }
+    let whole = d.len() >= usize::from(raw_total?);
+    ipv4_upper(
+        proto,
+        payload,
+        reported,
+        (whole, more_fragments, d.len() >= hl, whole_fragment),
+        quoted,
+        f,
+    )
+}
+
+/// The protocol an IPv4 packet carries, given its payload (`reported` bytes long on the wire).
+/// `whole`: the packet was captured completely; `header`: so was its header. Returns the packet inside a tunnel.
+/// Dissects the payload of a reassembled IPv4 datagram: its fields and its protocol chain.
+pub(crate) fn dissect_reassembled(
+    like: &Fields,
+    proto: u8,
+    data: &[u8],
+) -> (
+    Vec<(&'static str, String)>,
+    Vec<&'static str>,
+    Option<crate::udpconv::Header>,
+) {
+    let mut f = Fields::scratch(like.1);
+    f.10.clone_from(&like.10);
+    f.3 = like.3;
+    f.5.disabled = true;
+    if let Some((d, rem, v6)) = ipv4_upper(
+        proto,
+        data,
+        Some(data.len()),
+        (true, false, true, false),
+        false,
+        &mut f,
+    ) {
+        ip_layers(d, rem, v6, false, &mut f);
+    }
+    (
+        std::mem::take(&mut f.0),
+        std::mem::take(&mut f.11),
+        f.5.udp_hdr,
+    )
+}
+
+fn ipv4_upper<'a>(
+    proto: u8,
+    payload: &'a [u8],
+    reported: Option<usize>,
+    (whole, more_fragments, header, whole_fragment): (bool, bool, bool, bool),
+    quoted: bool,
+    f: &mut Fields,
+) -> Option<(&'a [u8], usize, bool)> {
     match proto {
         0 | 43 | 44 | 60 if !quoted && reported.is_some_and(|n| n > 0) => {
-            if more_fragments && d.len() >= usize::from(raw_total?) {
+            if more_fragments && whole {
                 f.5.pending_extension = Some(f.11.len());
             }
             ipv4_extension(proto, payload, reported?, more_fragments, f);
@@ -2446,11 +2555,11 @@ fn ipv4_layer<'a>(
             }
         }
         1 => icmp(payload, reported, (quoted, more_fragments), f, false),
-        2 if total > hl => {
+        2 if reported.is_some_and(|n| n > 0) => {
             if !quoted {
                 f.proto("igmp");
             }
-            igmp_membership(payload, total - hl, f);
+            igmp_membership(payload, reported.unwrap_or(0), f);
         }
         4 | 41 => return Some((payload, reported?, proto == 41)),
         47 => {
@@ -2465,7 +2574,7 @@ fn ipv4_layer<'a>(
             }
             authentication_header(payload, f);
         }
-        50 if d.len() >= hl && total > hl => {
+        50 if header && reported.is_some_and(|n| n > 0) => {
             if !quoted {
                 f.proto("esp");
             }
@@ -3134,6 +3243,15 @@ fn transport_min(proto: u8) -> usize {
 
 /// `v6`: the enclosing packet is IPv6, where a length of 0 means "up to the end of the packet"
 /// (jumbogram).
+fn hex_text(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
 fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fields) {
     let length = be16(d, 4);
     let jumbo = v6 && length == Some(0);
@@ -3187,6 +3305,21 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
                 error: quoted,
             });
         }
+    }
+    // Everything the packet carries after the header, whatever udp.length says, unless the
+    // datagram claims to have no data.
+    let shown = d.get(8..).filter(|p| !p.is_empty() && length != Some(8));
+    if let (Some((a, b)), Some(_)) = (f.3, be16(d, 6)) {
+        f.5.udp_hdr = Some(crate::udpconv::Header {
+            src: (a, src),
+            dst: (b, dst),
+            quoted,
+            // 4.0 to 4.2 leave the times off a datagram that says it has no data.
+            timed: length != Some(8) || !f.compat().is_40_or_42(),
+        });
+    }
+    if let Some(p) = shown {
+        f.set_text("udp.payload", || hex_text(p));
     }
     // The application protocol sees only what udp.length covers.
     if let Some(payload) = payload {

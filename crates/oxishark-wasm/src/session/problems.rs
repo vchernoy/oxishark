@@ -1,0 +1,303 @@
+//! The Problems tab: an expert-info style summary. Each group is a display filter (TCP analysis
+//! flags, malformed and cut frames, bad ICMP checksums, DNS error codes, HTTP 4xx/5xx); one pass
+//! counts the frames that match it, among those that pass the page's display filter, so a group's
+//! count is the number of frames its filter shows. A click on a group applies its filter.
+//!
+//! Severities follow tshark's expert levels (Error, Warning, Note) where `tshark -z expert` reports
+//! the condition (observed output); the summaries are the texts it prints. DNS and HTTP errors are
+//! not expert items in tshark: their groups are oxishark's own.
+
+use crate::push_json_str;
+use oxishark_core::Frame;
+use oxishark_core::dissect::Fields;
+use oxishark_filter::Filter;
+use std::fmt::Write as _;
+
+/// One group: id, label, severity, summary, display filter.
+pub(super) struct Group {
+    pub(super) id: &'static str,
+    pub(super) label: &'static str,
+    pub(super) severity: &'static str,
+    pub(super) summary: &'static str,
+    pub(super) filter: &'static str,
+}
+
+const fn group(
+    id: &'static str,
+    label: &'static str,
+    severity: &'static str,
+    summary: &'static str,
+    filter: &'static str,
+) -> Group {
+    Group {
+        id,
+        label,
+        severity,
+        summary,
+        filter,
+    }
+}
+
+/// The groups, most severe first.
+pub(super) const GROUPS: &[Group] = &[
+    group(
+        "malformed",
+        "Malformed frames",
+        "Error",
+        "Malformed Packet (Exception occurred)",
+        "_ws.malformed",
+    ),
+    group(
+        "short",
+        "Frames cut by the capture length",
+        "Warning",
+        "The capture ended before the packet did (snapshot length)",
+        "_ws.short",
+    ),
+    group(
+        "checksum",
+        "Bad ICMP checksums",
+        "Warning",
+        "Bad checksum",
+        "icmp.checksum.status == 0 || icmpv6.checksum.status == 0",
+    ),
+    group(
+        "lost",
+        "Lost segments",
+        "Warning",
+        "Previous segment(s) not captured (common at capture start)",
+        "tcp.analysis.lost_segment",
+    ),
+    group(
+        "ack-lost",
+        "ACKed segments not captured",
+        "Warning",
+        "ACKed segment that wasn't captured (common at capture start)",
+        "tcp.analysis.ack_lost_segment",
+    ),
+    group(
+        "out-of-order",
+        "Out-of-order segments",
+        "Warning",
+        "This frame is a (suspected) out-of-order segment",
+        "tcp.analysis.out_of_order",
+    ),
+    group(
+        "zero-window",
+        "Zero window",
+        "Warning",
+        "TCP Zero Window segment",
+        "tcp.analysis.zero_window",
+    ),
+    group(
+        "window-full",
+        "Window full",
+        "Warning",
+        "TCP window specified by the receiver is now completely full",
+        "tcp.analysis.window_full",
+    ),
+    group(
+        "rst",
+        "Connection resets (RST)",
+        "Warning",
+        "Connection reset (RST)",
+        "tcp.flags.reset == 1",
+    ),
+    group(
+        "servfail",
+        "DNS server failures (SERVFAIL)",
+        "Warning",
+        "DNS response code 2: server failure",
+        "dns.flags.rcode == 2",
+    ),
+    group(
+        "http-5xx",
+        "HTTP server errors (5xx)",
+        "Warning",
+        "HTTP response with a 5xx status code",
+        "http.response.code >= 500 && http.response.code <= 599",
+    ),
+    group(
+        "retransmission",
+        "Retransmissions",
+        "Note",
+        "This frame is a (suspected) retransmission",
+        "tcp.analysis.retransmission",
+    ),
+    group(
+        "fast-retransmission",
+        "Fast retransmissions",
+        "Note",
+        "This frame is a (suspected) fast retransmission",
+        "tcp.analysis.fast_retransmission",
+    ),
+    group(
+        "spurious-retransmission",
+        "Spurious retransmissions",
+        "Note",
+        "This frame is a (suspected) spurious retransmission",
+        "tcp.analysis.spurious_retransmission",
+    ),
+    group(
+        "duplicate-ack",
+        "Duplicate ACKs",
+        "Note",
+        "Duplicate ACK",
+        "tcp.analysis.duplicate_ack",
+    ),
+    group(
+        "keep-alive",
+        "Keep-alives",
+        "Note",
+        "This frame is a (suspected) keep-alive",
+        "tcp.analysis.keep_alive",
+    ),
+    group(
+        "nxdomain",
+        "DNS names not found (NXDOMAIN)",
+        "Note",
+        "DNS response code 3: no such name",
+        "dns.flags.rcode == 3",
+    ),
+    group(
+        "dns-error",
+        "Other DNS errors",
+        "Note",
+        "DNS response code other than 0, 2 and 3 (format error, refused, ...)",
+        "dns.flags.rcode != 0 && dns.flags.rcode != 2 && dns.flags.rcode != 3",
+    ),
+    group(
+        "http-4xx",
+        "HTTP client errors (4xx)",
+        "Note",
+        "HTTP response with a 4xx status code",
+        "http.response.code >= 400 && http.response.code <= 499",
+    ),
+];
+
+/// A Problems pass: the compiled filter of every group and its count.
+pub(super) struct Problems {
+    filters: Vec<Filter>,
+    counts: Vec<u64>,
+}
+
+impl Problems {
+    /// Compiles the groups' filters (they are fixed and known to parse).
+    pub(super) fn new() -> Result<Self, String> {
+        let filters = GROUPS
+            .iter()
+            .map(|g| {
+                super::parse_filter(g.filter).map_err(|e| format!("{}: {}", g.filter, e.message))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            counts: vec![0; filters.len()],
+            filters,
+        })
+    }
+
+    /// Counts frame `fr` (`pass`: it matches the page's display filter).
+    pub(super) fn count(&mut self, fr: &Frame<'_>, fields: &Fields, pass: bool) {
+        if !pass {
+            return;
+        }
+        for (f, n) in self.filters.iter().zip(self.counts.iter_mut()) {
+            if f.matches(fr.number, fields) {
+                *n += 1;
+            }
+        }
+    }
+
+    /// `"kind":"problems","groups":[{id,label,severity,summary,filter,count},..]`.
+    pub(super) fn push_result(&self, out: &mut String) {
+        out.push_str("\"kind\":\"problems\",\"groups\":[");
+        for (k, (g, n)) in GROUPS.iter().zip(&self.counts).enumerate() {
+            if k > 0 {
+                out.push(',');
+            }
+            for (key, value) in [
+                ("{\"id\":", g.id),
+                (",\"label\":", g.label),
+                (",\"severity\":", g.severity),
+                (",\"summary\":", g.summary),
+                (",\"filter\":", g.filter),
+            ] {
+                out.push_str(key);
+                push_json_str(out, value);
+            }
+            let _ = write!(out, ",\"count\":{n}}}");
+        }
+        out.push(']');
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Session;
+    use super::GROUPS;
+
+    /// Frames that `filter` shows in the packet list.
+    fn shown(s: &mut Session, filter: &str) -> u64 {
+        let r = s.set_filter(filter);
+        assert!(r.starts_with("{\"ok\":true"), "{filter}: {r}");
+        s.scan(0, s.frames()).len() as u64
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn problems(s: &mut Session, filter: &str) -> String {
+        assert!(
+            s.stats_begin("problems", filter)
+                .starts_with("{\"ok\":true")
+        );
+        while s.stats_progress()[2] as u8 == 0 {
+            assert!(s.stats_step(50) > 0);
+        }
+        s.stats_result()
+    }
+
+    #[test]
+    fn malformed_frames_are_found() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/examples/bad.pcap");
+        let bytes = std::fs::read(path).unwrap_or_default();
+        let mut s = Session::from_bytes(&bytes).unwrap_or_else(|_| unreachable!());
+        assert!(problems(&mut s, "").contains("\"filter\":\"_ws.malformed\",\"count\":70}"));
+        assert_eq!(shown(&mut s, "_ws.malformed && tcp"), 11);
+    }
+
+    #[test]
+    fn counts_equal_the_frames_each_filter_shows() {
+        for name in [
+            "retransmission.pcap",
+            "teardown.pcap",
+            "bad.pcap",
+            "nxdomain.pcap",
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../web/examples")
+                .join(name);
+            let bytes = std::fs::read(path).unwrap_or_default();
+            let mut s = Session::from_bytes(&bytes).unwrap_or_else(|_| unreachable!());
+            for page in ["", "tcp"] {
+                let got = problems(&mut s, page);
+                assert!(
+                    got.starts_with("{\"ok\":true,\"kind\":\"problems\""),
+                    "{got}"
+                );
+                for g in GROUPS {
+                    let filter = if page.is_empty() {
+                        g.filter.to_owned()
+                    } else {
+                        format!("({page}) && ({})", g.filter)
+                    };
+                    let want = shown(&mut s, &filter);
+                    let needle = format!("\"filter\":\"{}\",\"count\":{want}}}", g.filter);
+                    assert!(
+                        got.contains(&needle),
+                        "{name} {filter}: want {want} in {got}"
+                    );
+                }
+            }
+        }
+    }
+}

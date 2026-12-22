@@ -778,12 +778,13 @@ fn follow(opts: &mut Options, proto: crate::follow::Proto, rest: &str) -> Result
 }
 
 // DCCP labels use relative sequence numbers. MPLS labels can include special-purpose names.
-// DHCP labels depend on the message type option.
+// DHCP labels depend on the message type option. The exception protocols (`_ws.malformed`,
+// `_ws.short`) are display-filter tests only.
 pub(crate) fn output_protocols() -> impl Iterator<Item = &'static str> {
     oxishark_filter::registry::PROTOCOLS
         .iter()
         .copied()
-        .filter(|p| !matches!(*p, "dccp" | "mpls" | "dhcp" | "dhcpv6"))
+        .filter(|p| !matches!(*p, "dccp" | "mpls" | "dhcp" | "dhcpv6") && !p.starts_with("_ws."))
 }
 
 pub(crate) fn is_output_protocol(name: &str) -> bool {
@@ -1583,9 +1584,10 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     if o.defrag.v6.is_some() && o.follow.is_none() {
         return Err(unsupported("ipv6.defragment requires UDP follow"));
     }
-    if o.defrag.v4 == Some(true) && o.follow.is_none() && !o.udp_fragments() {
+    if o.defrag.v4 == Some(true) && !o.stats.is_empty() && o.follow.is_none() && !o.udp_fragments()
+    {
         return Err(unsupported(
-            "ip.defragment:TRUE requires UDP follow or UDP statistics with at most header filters",
+            "ip.defragment:TRUE with statistics requires UDP statistics with at most header filters",
         ));
     }
     let fmt = o.format.as_deref();
@@ -1864,7 +1866,7 @@ mod tests {
         assert!(p(&["-r", "x", "-q", "-o", "ip.defragment:FALSE"]).is_ok());
         assert!(p(&["-r", "x", "-q", "-o", "ipv6.defragment:FALSE"]).is_err());
         assert_eq!(
-            p(&["-r", "x", "-q", "-o", "ip.defragment:TRUE"])
+            p(&["-r", "x", "-q", "-z", "io,phs", "-o", "ip.defragment:TRUE"])
                 .unwrap_err()
                 .code,
             2
