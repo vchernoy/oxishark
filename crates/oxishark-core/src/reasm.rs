@@ -169,28 +169,32 @@ impl Pending {
     }
 }
 
-/// What the dissector remembers of the requests of a connection: whether the newest one was a
-/// HEAD (the response to it has no body). NOTIFY and its kin do not count: they are not tracked.
+/// What the dissector remembers of the requests of a connection: a HEAD request makes the next
+/// two responses bodyless (observed on 4.2.2 and 4.6.10: a third response after one HEAD is read
+/// with a body; a newer request, HEAD or not, starts the count again). NOTIFY and its kin do not
+/// count: they are not tracked.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Heads {
-    head: bool,
+    /// Responses still to be read as answers to a HEAD request.
+    left: u8,
 }
 
 impl Heads {
     fn push(&mut self, method: &str) {
         if !matches!(method, "NOTIFY" | "SUBSCRIBE" | "UNSUBSCRIBE") {
-            self.head = method == "HEAD";
+            self.left = if method == "HEAD" { 2 } else { 0 };
         }
     }
 
     /// Whether a response now has no body.
     fn front(self) -> bool {
-        self.head
+        self.left > 0
     }
 
-    /// A response was matched with its request: nothing to do, the newest request is what counts.
-    #[allow(clippy::unused_self)]
-    fn pop(&mut self) {}
+    /// A response was matched with the newest request.
+    fn pop(&mut self) {
+        self.left = self.left.saturating_sub(1);
+    }
 }
 
 /// One TCP segment as the reassembly sees it.
