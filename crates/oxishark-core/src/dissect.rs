@@ -2258,6 +2258,9 @@ fn ipv4_layer<'a>(
     let (Some(proto), Some(total)) = (proto, total) else {
         return None;
     };
+    // tshark reassembles a first fragment only when the frame holds all of it (captured and on the
+    // wire, like the UDP fragment tap); otherwise the upper layer gets the piece as it is.
+    let whole_fragment = more_fragments && (total as usize) <= d.len().min(rem);
     // tshark trusts ip.len only as far as the frame really extends.
     let total = (total as usize).min(rem);
     let end = if total >= hl {
@@ -2312,13 +2315,18 @@ fn ipv4_layer<'a>(
             }
             esp_header(payload, f);
         }
-        6 => tcp(
-            payload,
-            reported,
-            more_fragments,
-            if quoted { Quote::InV4 } else { Quote::No },
-            f,
-        ),
+        6 => {
+            tcp(
+                payload,
+                reported,
+                more_fragments,
+                if quoted { Quote::InV4 } else { Quote::No },
+                f,
+            );
+            if let Some(sg) = f.2.as_deref_mut().filter(|_| whole_fragment && !quoted) {
+                sg.first_fragment = true;
+            }
+        }
         17 => udp(payload, reported, (false, quoted), f),
         33 => dccp_header(payload, quoted, f),
         89 => ospf_header(payload, quoted, f),
@@ -3611,9 +3619,6 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         seg.compat = f.compat();
         seg.has_window = d.len() >= 16;
         seg.in_error = quote != Quote::No;
-        // tshark reassembles a first fragment only when all of it was captured; a cut one goes to
-        // TCP as it is (like the UDP fragment tap above).
-        seg.first_fragment = fragmented && reported.is_some_and(|r| d.len() >= r);
         f.2 = Some(Box::new(seg));
     }
     // tshark leaves the raw sequence number out of a TCP segment quoted inside an IPv4 packet.

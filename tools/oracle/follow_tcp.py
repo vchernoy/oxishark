@@ -174,9 +174,9 @@ def cases():
     yield "trailing spaces", c
 
 
-def fragments(src, dst, ports, seq, ack, data, split, ident, only=None, cut=0):
+def fragments(src, dst, ports, seq, ack, data, split, ident, only=None, cut=0, wire=False):
     """A TCP segment carried in two IPv4 fragments (only one of them with `only`), each frame cut
-    by `cut` bytes."""
+    by `cut` bytes (also on the wire with `wire`: the frame is shorter than its IP header says)."""
     tcp = struct.pack(">HHIIBBHHH", *ports, seq, ack, 0x50, 0x18, 8192, 0, 0) + data
     out = []
     for i, (offset, body, more) in enumerate(
@@ -188,7 +188,8 @@ def fragments(src, dst, ports, seq, ack, data, split, ident, only=None, cut=0):
         ip = bytes.fromhex("08004500") + struct.pack(">HHHBB2x", 20 + len(body), ident, word, 64, 6)
         frame = bytes(12) + ip + bytes([10, 0, 0, src, 10, 0, 0, dst]) + body
         size = len(frame) - cut
-        out.append(struct.pack("<IIII", 1, 500000 + i, size, len(frame)) + frame[:size])
+        orig = size if wire else len(frame)
+        out.append(struct.pack("<IIII", 1, 500000 + i, size, orig) + frame[:size])
     return out
 
 
@@ -206,6 +207,8 @@ def fragment_cases():
     # A first piece cut by the snapshot length is not reassembled: TCP takes it as it is.
     cut = fragments(5, 6, (1234, 4321), 100, 0, b"X" * 40, 24, 9, only=0, cut=4)
     cut_stream = HEADER + b"".join(cut + second.frames)
+    short = fragments(5, 6, (1234, 4321), 100, 0, b"X" * 40, 24, 9, only=0, cut=4, wire=True)
+    short_stream = HEADER + b"".join(short + second.frames)
     off = ("-o", "ip.defragment:FALSE")
     # A complete datagram with ip.defragment on is not reassembled yet (#715).
     yield "fragments, complete, defragment off", complete, off
@@ -213,6 +216,11 @@ def fragment_cases():
         yield f"fragments, first piece only {prefs}", first, prefs
         yield f"fragments, lone first piece {prefs}", new_stream, prefs
         yield f"fragments, lone first piece cut short {prefs}", cut_stream, prefs
+        yield (
+            f"fragments, lone first piece shorter than its header says {prefs}",
+            short_stream,
+            prefs,
+        )
 
 
 def two_streams():

@@ -2759,8 +2759,9 @@ acknowledging `@n`.
   default) a frame with the first piece of a fragmented datagram carries no
   TCP: a lone first piece of a new connection takes no stream number (the next
   connection is stream 0), and when the second piece arrives the completing
-  frame prints the whole 40-byte segment. A first piece cut short by the
-  snapshot length (4 bytes missing) is not reassembled: it is a TCP segment of
+  frame prints the whole 40-byte segment. A first piece that the frame does not
+  hold whole (cut 4 bytes short by the snapshot length, or a frame 4 bytes
+  shorter than its IP total length) is not reassembled: it is a TCP segment of
   unknown length, as below, and takes stream 0. With `-o ip.defragment:FALSE` the
   first piece is a TCP segment of unknown length: it takes a stream number but
   prints nothing and does not set Node 0 (a stream made of it alone prints
