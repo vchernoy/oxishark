@@ -93,7 +93,11 @@ pub(crate) fn row_cells(fr: &Frame<'_>, fields: &Fields) -> Vec<String> {
             if *c == "frame.number" {
                 fr.number.to_string()
             } else {
-                fields.get_all(c).collect::<Vec<_>>().join("|")
+                fields
+                    .get_all(c)
+                    .map(oxishark_core::table::escape_controls)
+                    .collect::<Vec<_>>()
+                    .join("|")
             }
         })
         .collect()
