@@ -173,7 +173,12 @@ handling):
   connection columns such as `conn_state == "REJ"` would come later);
 - clicking a connection sets a display filter for its packets (both addresses and both ports;
   connections split by timeouts on the same ports are not told apart yet);
-- a "Download conn.log" button that saves the exact text `oxiwatch` writes, for Zeek tooling.
+- a "Download conn.log" button that saves the exact text `oxiwatch` writes, for Zeek tooling;
+- a **Log** picker for the protocol logs of the same pass (`dns.log`, `http.log`, `ssl.log`,
+  `ssh.log`, `dhcp.log`, the NTP logs): Zeek's columns, sorting, a download of the same text as
+  `oxiwatch --stdout --log <name>`, and a click on a row filters the packets of its connection
+  (by `uid`, or every connection of a `dhcp.log` row's `uids`). The rows come from
+  `Logs::finish_with_conns`, so they are the ones `oxiwatch` writes at the end of the capture.
 
 ## dns.log
 
