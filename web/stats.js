@@ -1,6 +1,7 @@
 // Statistics tabs of the page: Connections (Zeek-style conn.log and the protocol logs dns.log,
 // http.log, ..., see docs/oxiwatch.md), Alerts (notice.log of oxiwatch rules on those logs), Conversations,
-// Endpoints, Protocols, I/O (packets and bytes over time) and More statistics (more-stats.mjs).
+// Endpoints, Protocols, I/O (packets and bytes over time), Problems (problems.mjs) and More statistics
+// (more-stats.mjs).
 // The worker counts (the CLI's `-z conv,*`, `-z endpoints,*`, `-z io,stat`, see worker-stats.js); this
 // file draws the result: sortable tables, a click on a row sets the display filter, and an inline SVG
 // chart (no library, no external request, nothing inline that the CSP forbids).
@@ -9,6 +10,7 @@
 // (or the tab, the type, the interval) cancels a running pass and starts the next one.
 
 import { MORE_STATS, drawMore, moreSpec } from "./more-stats.mjs";
+import { drawProblems } from "./problems.mjs";
 
 const SVG = "http://www.w3.org/2000/svg";
 const SHOW = 500; // rows drawn at first, and added by each "show more"
@@ -189,6 +191,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     if (tab === "connections" || tab === "alerts") return "conn";
     if (tab === "protocols") return "io,phs";
     if (tab === "more") return moreKind.value;
+    if (tab === "problems") return "problems";
     if (tab === "io") return `io,stat,${interval.value}`;
     return `${tab === "conversations" ? "conv" : "endpoints"},${type.value}`;
   };
@@ -209,7 +212,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     $("stats-interval-label").hidden = name !== "io";
     $("stats-more-label").hidden = name !== "more";
     // The Connections and Alerts tabs say what they do next to their own buttons.
-    $("stats-hint").hidden = name === "connections" || name === "alerts" || name === "more";
+    $("stats-hint").hidden = name === "connections" || name === "alerts" || name === "more" || name === "problems";
     $("stats-metric-label").hidden = name !== "io";
     if (stats) {
       if (stale || shown?.key !== key()) start();
@@ -316,6 +319,12 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     if (data.ok === false) {
       note.textContent = data.message;
       note.className = "err";
+      return;
+    }
+    if (data.kind === "problems") {
+      const found = data.groups.filter((g) => g.count > 0).length;
+      note.textContent = `${found} of ${data.groups.length} checks found frames, counted in ${time}`;
+      body.append(...drawProblems(data, { el, filter: shown.filter, select }));
       return;
     }
     if (data.kind === "text") {

@@ -16,7 +16,10 @@ export function relative(value, first, digits) {
   return (delta < 0n ? "-" : "") + String(abs / 1000000000n) + (frac ? "." + frac : "");
 }
 
-function info(get) {
+// Without the "Resolve names" setting (names-ui.mjs) every value is shown as it is.
+const NUMERIC = { mac: () => undefined, host: () => undefined, port: (_, value) => value };
+
+function info(get, names) {
   if (get("http.response.code")) return "HTTP " + get("http.response.code");
   if (get("http.request.method")) return [get("http.request.method"), get("http.request.uri")].join(" ").trim();
   if (get("dns.qry.name")) {
@@ -29,18 +32,23 @@ function info(get) {
     if (!get(p + ".srcport")) continue;
     const bits = Number(get("tcp.flags"));
     const set = flags.filter((_, i) => bits & (1 << i));
-    return get(p + ".srcport") + " → " + (get(p + ".dstport") || dash) + (set.length ? " [" + set.join(", ") + "]" : "");
+    const port = (value) => names.port(p, value);
+    return port(get(p + ".srcport")) + " → " + (port(get(p + ".dstport")) || dash) + (set.length ? " [" + set.join(", ") + "]" : "");
   }
   return dash;
 }
 
-export function summary(cells, field, first, digits, { proto, warning }) {
+export function summary(cells, field, first, digits, { proto, warning, names = NUMERIC }) {
   const get = name => cells[field[name]];
+  // A repeated field (a tunnel, a quoted packet) is joined with "|": name each value.
+  const each = (v, find) => (v ? v.split("|").map((x) => find(x) || x).join("|") : v);
+  const host = (name) => each(get(name), names.host);
+  const mac = (name) => each(get(name), names.mac);
   const protocol = get("ntp.flags") ? "NTP" : proto || (get("ipv6.src") ? "IPv6" : get("ip.src") ? "IPv4" : dash);
   return [
     get("frame.number"), relative(get("frame.time_epoch"), first, digits),
-    get("ip.src") || get("ipv6.src") || get("eth.src") || get("wlan.sa") || get("wlan.ta") || get("sll.src.eth") || dash,
-    get("ip.dst") || get("ipv6.dst") || get("eth.dst") || get("wlan.da") || get("wlan.ra") || dash,
-    (warning ? "! " : "") + protocol, get("frame.len") || dash, info(get) || dash,
+    host("ip.src") || host("ipv6.src") || mac("eth.src") || mac("wlan.sa") || mac("wlan.ta") || mac("sll.src.eth") || dash,
+    host("ip.dst") || host("ipv6.dst") || mac("eth.dst") || mac("wlan.da") || mac("wlan.ra") || dash,
+    (warning ? "! " : "") + protocol, get("frame.len") || dash, info(get, names) || dash,
   ];
 }
