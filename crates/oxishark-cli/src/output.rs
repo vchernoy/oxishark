@@ -1,6 +1,7 @@
 //! `-T fields` rendering, byte-compatible with tshark 4.2.2 (and 4.6.x with `Compat::V46`).
 
 use crate::args::{FieldSpec, Occurrence, Options, Quote, field_spec};
+use oxishark_core::names::Transport;
 use oxishark_core::table::{field_layer_iter, field_layer_values, field_values};
 use oxishark_core::{Compat, Fields, Frame};
 
@@ -96,8 +97,8 @@ pub(crate) fn push_row(
             if let Some(values) = flag_values(spec, fr, dissected) {
                 cell(out, values.iter().map(String::as_str), o, compat);
             }
-        } else if o.hosts.applies(spec.name) {
-            let values = selected_values(fr, dissected, spec, &o.hosts);
+        } else if o.hosts.applies(spec.name) || mac_resolved(o, spec.name) {
+            let values = selected_values(fr, dissected, spec, o);
             cell(out, values.iter().map(String::as_str), o, compat);
         } else if let Some(n) = spec.nth {
             cell(out, field_layer_iter(dissected, spec.name, n), o, compat);
@@ -240,29 +241,39 @@ fn dns_labels(name: &'static str, fields: &mut Fields) {
 }
 
 // Display the existing values, including the short prefix of a quoted header.
-fn port_label<'a>(
-    port: &'a str,
-    tcp: bool,
-    services: Option<&crate::reports::Services>,
-) -> std::borrow::Cow<'a, str> {
+fn port_label(
+    port: &str,
+    transport: Transport,
+    services: Option<crate::reports::Services>,
+) -> std::borrow::Cow<'_, str> {
     let Some(names) = services else {
         return port.into();
     };
     let name = port
         .parse()
         .ok()
-        .and_then(|n| names.get(&(tcp, n)))
-        .copied()
+        .and_then(|n| names.get(transport, n))
         .unwrap_or(port);
     format!("{name} ({port})").into()
 }
 
-fn tcp_label(fields: &Fields, services: Option<&crate::reports::Services>) -> Option<String> {
+/// A MAC address with its resolved name in front (`Broadcast (ff:ff:ff:ff:ff:ff)`), as the
+/// Ethernet label shows it while MAC names are on; unresolved addresses repeat themselves.
+fn mac_label(address: &str, names: bool) -> std::borrow::Cow<'_, str> {
+    if names {
+        let name = oxishark_core::names::resolve_mac_text(address);
+        format!("{name} ({address})").into()
+    } else {
+        address.into()
+    }
+}
+
+fn tcp_label(fields: &Fields, services: Option<crate::reports::Services>) -> Option<String> {
     use std::fmt::Write as _;
     let src = fields.get("tcp.srcport")?;
     let dst = fields.get("tcp.dstport")?;
-    let src = port_label(src, true, services);
-    let dst = port_label(dst, true, services);
+    let src = port_label(src, Transport::Tcp, services);
+    let dst = port_label(dst, Transport::Tcp, services);
     let mut label = format!("Transmission Control Protocol, Src Port: {src}, Dst Port: {dst}");
     if let Some(seq) = fields.get("tcp.seq") {
         let _ = write!(label, ", Seq: {seq}");
@@ -286,23 +297,31 @@ fn tcp_label(fields: &Fields, services: Option<&crate::reports::Services>) -> Op
 fn add_port_labels(
     fields: &mut Fields,
     name: &'static str,
-    services: Option<&crate::reports::Services>,
+    services: Option<crate::reports::Services>,
 ) {
     let (source, destination) = match name {
         "sctp" => ("sctp.srcport", "sctp.dstport"),
         _ => ("udp.srcport", "udp.dstport"),
     };
     // Include a quoted header even when absent from the hierarchy chain.
-    let labels = fields.get_all(source).zip(fields.get_all(destination)).map(|(src,dst)| {
-        let text = if name == "sctp" {
-            format!("Stream Control Transmission Protocol, Src Port: {src} ({src}), Dst Port: {dst} ({dst})")
-        } else {
-            let src = port_label(src, false, services);
-            let dst = port_label(dst, false, services);
-            format!("User Datagram Protocol, Src Port: {src}, Dst Port: {dst}")
-        };
-        (name, text)
-    }).collect::<Vec<_>>();
+    let labels = fields
+        .get_all(source)
+        .zip(fields.get_all(destination))
+        .map(|(src, dst)| {
+            let text = if name == "sctp" {
+                // SCTP labels always carry the parenthesized number, named or not.
+                let services = Some(services.unwrap_or(crate::reports::Services::NONE));
+                let src = port_label(src, Transport::Sctp, services);
+                let dst = port_label(dst, Transport::Sctp, services);
+                format!("Stream Control Transmission Protocol, Src Port: {src}, Dst Port: {dst}")
+            } else {
+                let src = port_label(src, Transport::Udp, services);
+                let dst = port_label(dst, Transport::Udp, services);
+                format!("User Datagram Protocol, Src Port: {src}, Dst Port: {dst}")
+            };
+            (name, text)
+        })
+        .collect::<Vec<_>>();
     fields.0.extend(labels);
 }
 
@@ -314,7 +333,8 @@ pub(crate) fn add_protocols(
     fields: &mut Fields,
     compat: Compat,
     protocols: &[&'static str],
-    services: Option<&crate::reports::Services>,
+    services: Option<crate::reports::Services>,
+    mac_names: bool,
 ) {
     for &name in protocols {
         // Count the first field in each header, including ICMP quotes.
@@ -365,6 +385,8 @@ pub(crate) fn add_protocols(
                     .zip(fields.get_all("eth.dst"))
                     .enumerate()
                     .map(|(i, (src, dst))| {
+                        let src = mac_label(src, mac_names);
+                        let dst = mac_label(dst, mac_names);
                         let text = match (i, outer) {
                             (0, Some(1..=1500)) => "IEEE 802.3 Ethernet ".to_owned(),
                             (0, Some(1501..=1535)) => {
@@ -549,12 +571,22 @@ pub(crate) fn resolve(o: &Options, compat: Compat) -> (Vec<Selector<'_>>, bool) 
     (plan, metadata)
 }
 
+/// The `eth.*_resolved` fields show MAC names while `-N m` is on (the default).
+fn mac_resolved(o: &Options, name: &str) -> bool {
+    o.mac_names
+        && matches!(
+            name,
+            "eth.src_resolved" | "eth.dst_resolved" | "eth.addr_resolved"
+        )
+}
+
 fn selected_values(
     fr: &Frame<'_>,
     dissected: &Fields,
     spec: &FieldSpec<'_>,
-    hosts: &crate::hosts::Hosts,
+    o: &Options,
 ) -> Vec<String> {
+    let hosts = &o.hosts;
     let mut values = match spec.nth {
         _ if spec.name.is_empty() => Vec::new(),
         Some(_) if crate::args::is_output_protocol(spec.name) => Vec::new(),
@@ -565,6 +597,14 @@ fn selected_values(
         for value in &mut values {
             if let Some(name) = hosts.lookup(value) {
                 name.clone_into(value);
+            }
+        }
+    } else if mac_resolved(o, spec.name) {
+        for value in &mut values {
+            if let Some(name) =
+                oxishark_core::names::parse_mac(value).and_then(oxishark_core::names::mac_name)
+            {
+                *value = name;
             }
         }
     }
@@ -584,14 +624,14 @@ pub(crate) fn selected<'a>(
     fr: &'a Frame<'_>,
     dissected: &'a Fields,
     selectors: &'a [Selector<'a>],
-    hosts: &'a crate::hosts::Hosts,
+    o: &'a Options,
 ) -> impl Iterator<Item = Option<(&'a str, Vec<String>)>> + 'a {
     selectors.iter().map(move |entry| {
         let (name, spec) = entry.as_ref()?;
         if let Some(values) = flag_values(spec, fr, dissected) {
             return Some((*name, values));
         }
-        let values = selected_values(fr, dissected, spec, hosts);
+        let values = selected_values(fr, dissected, spec, o);
         Some((*name, values))
     })
 }
