@@ -3255,6 +3255,32 @@ capture cut through the headers.
   (an announcement is also gratuitous). They follow the same classification as the info column.
 - LLC with SNAP (DSAP/SSAP 0xaa, control 3, OUI 0) behind an 802.3 length hands the packet to
   the EtherType dissector (`-Y udp` matches an IPv4 datagram carried this way).
+- Padding, trailer and FCS (`eth.padding`, `eth.trailer`, `eth.fcs`, `eth.fcs.status`; #651).
+  Observed with `corpus/synthetic/link_trailers.pcap` (IPv4, IPv6, ARP, 802.3 with LLC, one and
+  two VLAN tags, each followed by 0 to 24 extra bytes of zeros, a fill and zeros ending in a
+  non-zero byte) whole, cut at every byte, and as a pcapng capture whose packet flags declare a
+  four byte FCS (`tools/oracle/link_fields.py`, tshark 4.0.17 to 4.6.10). Let `E` be where the
+  payload ends (14 + IPv4 total length, 54 + IPv6 payload length, 22 + 2 * (hardware + protocol
+  size) for ARP, 14 + the length of an 802.3 frame, or the length behind a VLAN tag; a length
+  that is missing, inconsistent or beyond the frame leaves the bytes unexplained and shows
+  nothing) and `L` the frame length. Frame bytes after `E` are shown like this:
+  - Padding: when `L` is 60 or more and `E` is below 60, the bytes from `E` to 60 are
+    `eth.padding` if they are all zero (4.0 to 4.2) or, from 4.4 on, the leading zeros among them.
+    A capture that ends before the decision can be made shows nothing for those bytes. Behind
+    VLAN tags 4.4 and later take 60 + 4 per tag as the minimum.
+  - FCS: for a plain (untagged) frame of 64 bytes or more, after the padding, the last four
+    bytes are `eth.fcs` (big endian value, never verified: `eth.fcs.status` is 2) and are
+    left out of `eth.trailer`. It needs all four bytes captured. A pcapng packet flag declaring
+    a four byte FCS makes the last four bytes the FCS in any frame, whatever its size; with
+    padding found and fewer than four bytes left after it nothing more is shown.
+  - Trailer: the rest is `eth.trailer`, or `vlan.trailer` behind a 802.1Q tag. Behind an 802.1ad
+    tag nothing but the padding is shown. A tagged frame has no `eth.fcs` unless declared.
+  - Other protocols claim some trailers first (`vssmonitoring`, `f5ethtrailer`, `prp`): then
+    these fields are empty. The oracle skips those rows.
+  - `-o eth.check_fcs:TRUE` (the last four bytes of a plain or declared frame checked against
+    a CRC-32 of the rest) makes `eth.fcs.status` 1 or 0 and adds an expert message; not done.
+  - Not worked out: padding and trailers of 802.3 and VLAN-tagged frames with a declared FCS,
+    an IPv4 header with version 6, and trailers behind MPLS, LLDP and other payloads.
 
 ### IP, IPv6 and UDP header fields (observations on 4.0.17 to 4.6.10)
 
