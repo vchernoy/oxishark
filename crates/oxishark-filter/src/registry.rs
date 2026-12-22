@@ -923,6 +923,166 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("ip.dst"),
     },
     FieldDef {
+        name: "ip.dsfield",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ip.dsfield"),
+    },
+    FieldDef {
+        name: "ip.dsfield.dscp",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ip.dsfield.dscp"),
+    },
+    FieldDef {
+        name: "ip.dsfield.ecn",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ip.dsfield.ecn"),
+    },
+    FieldDef {
+        name: "ip.checksum.status",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ip.checksum.status"),
+    },
+    FieldDef {
+        name: "ipv6.tclass",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ipv6.tclass"),
+    },
+    FieldDef {
+        name: "ipv6.tclass.dscp",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ipv6.tclass.dscp"),
+    },
+    FieldDef {
+        name: "ipv6.tclass.ecn",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ipv6.tclass.ecn"),
+    },
+    FieldDef {
+        name: "ipv6.flow",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ipv6.flow"),
+    },
+    FieldDef {
+        name: "ipv6.fraghdr.nxt",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.fraghdr.nxt"),
+    },
+    FieldDef {
+        name: "ipv6.fraghdr.reserved_octet",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.fraghdr.reserved_octet"),
+    },
+    FieldDef {
+        name: "ipv6.fraghdr.offset",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ipv6.fraghdr.offset"),
+    },
+    FieldDef {
+        name: "ipv6.fraghdr.reserved_bits",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ipv6.fraghdr.reserved_bits"),
+    },
+    FieldDef {
+        name: "ipv6.fraghdr.more",
+        ty: FieldType::Bool,
+        source: Source::Direct("ipv6.fraghdr.more"),
+    },
+    FieldDef {
+        name: "ipv6.fraghdr.ident",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ipv6.fraghdr.ident"),
+    },
+    FieldDef {
+        name: "ipv6.hopopts.nxt",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.hopopts.nxt"),
+    },
+    FieldDef {
+        name: "ipv6.hopopts.len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.hopopts.len"),
+    },
+    FieldDef {
+        name: "ipv6.hopopts.len_oct",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ipv6.hopopts.len_oct"),
+    },
+    FieldDef {
+        name: "ipv6.dstopts.nxt",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.dstopts.nxt"),
+    },
+    FieldDef {
+        name: "ipv6.dstopts.len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.dstopts.len"),
+    },
+    FieldDef {
+        name: "ipv6.dstopts.len_oct",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ipv6.dstopts.len_oct"),
+    },
+    FieldDef {
+        name: "ipv6.routing.nxt",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.routing.nxt"),
+    },
+    FieldDef {
+        name: "ipv6.routing.len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.routing.len"),
+    },
+    FieldDef {
+        name: "ipv6.routing.len_oct",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ipv6.routing.len_oct"),
+    },
+    FieldDef {
+        name: "ipv6.routing.type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.routing.type"),
+    },
+    FieldDef {
+        name: "ipv6.routing.segleft",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.routing.segleft"),
+    },
+    FieldDef {
+        name: "ipv6.opt.type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.opt.type"),
+    },
+    FieldDef {
+        name: "ipv6.opt.type.action",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.opt.type.action"),
+    },
+    FieldDef {
+        name: "ipv6.opt.type.change",
+        ty: FieldType::Bool,
+        source: Source::Direct("ipv6.opt.type.change"),
+    },
+    FieldDef {
+        name: "ipv6.opt.type.rest",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.opt.type.rest"),
+    },
+    FieldDef {
+        name: "ipv6.opt.length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.opt.length"),
+    },
+    FieldDef {
+        name: "ipv6.opt.router_alert",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ipv6.opt.router_alert"),
+    },
+    FieldDef {
+        name: "ipv6.opt.jumbo",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ipv6.opt.jumbo"),
+    },
+    FieldDef {
         name: "ipv6.version",
         ty: FieldType::Uint(8),
         source: Source::Direct("ipv6.version"),
@@ -1226,6 +1386,11 @@ static FIELDS: &[FieldDef] = &[
         name: "udp.length",
         ty: FieldType::Uint(16),
         source: Source::Direct("udp.length"),
+    },
+    FieldDef {
+        name: "udp.checksum.status",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("udp.checksum.status"),
     },
     FieldDef {
         name: "udp.checksum",

@@ -149,6 +149,9 @@ gen_cooked.synthetic(OUT)
 import gen_loop  # noqa: E402
 
 gen_loop.synthetic(OUT)
+import gen_ipfields  # noqa: E402
+
+gen_ipfields.synthetic(OUT)
 import gen_radio  # noqa: E402
 
 gen_radio.synthetic(OUT)
