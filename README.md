@@ -787,6 +787,13 @@ and destinations separately. Each group keeps its own address rows.
 For example, `-z 'ip_srcdst,tree,udp'` counts only matching packets
 and prints both groups even when no packets match.
 
+Use `-nr docs/samples/dns_basic.pcap -q -z dns,tree` for DNS query
+statistics. An optional filter such as `-z 'dns,tree,ipv6'` limits
+the table. Each selected DNS datagram must contain a single standard
+UDP A or AAAA question in class IN with a plain uncompressed ASCII
+name, only the optional RD bit, and no resource records. A selected
+response or other unsupported DNS message stops the table with status 2.
+
 Use `-z dests,tree` or `-z ipv6_dests,tree` to group packets by
 destination address, transport type and destination port. For example,
 `-z 'dests,tree,udp'` counts IPv4 UDP traffic. These trees use the

@@ -1,6 +1,8 @@
 //! IPv4 transport types, packet length distribution and burst rates for `-z plen,tree`.
 
+mod dns;
 use crate::Frame;
+pub use dns::DnsTree;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -60,7 +62,6 @@ impl Row {
         }
     }
 
-    #[allow(clippy::cast_precision_loss)] // Display values are rounded to two to four decimals.
     fn write(
         &self,
         out: &mut String,
@@ -69,7 +70,26 @@ impl Row {
         elapsed: i128,
         type_width: Option<usize>,
     ) {
-        let width = type_width.unwrap_or(19);
+        self.write_columns(
+            out,
+            name,
+            total,
+            elapsed,
+            type_width.unwrap_or(19),
+            type_width.is_none(),
+        );
+    }
+
+    #[allow(clippy::cast_precision_loss)] // Display values are rounded to two to four decimals.
+    fn write_columns(
+        &self,
+        out: &mut String,
+        name: &str,
+        total: Option<u64>,
+        elapsed: i128,
+        width: usize,
+        measure: bool,
+    ) {
         let count = self.count as f64;
         let absent = if total.is_none() { "" } else { "-" };
         let (avg, min, max, burst, start) = if self.count == 0 {
@@ -89,7 +109,7 @@ impl Row {
                 format!("{:.3}", self.start as f64 / 1e9),
             )
         };
-        let (avg, min, max) = if type_width.is_none() {
+        let (avg, min, max) = if measure {
             (avg, min, max)
         } else {
             Default::default()

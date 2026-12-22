@@ -516,6 +516,21 @@ start of 2.000. As with IPv4, 4.2 uses the shorter heading and the
 4.0.17 package lacks this tree. The stats checks compare both an
 unfiltered tree and a separate filter in a multi-table command.
 
+## DNS query statistics (#57)
+
+With `-nr docs/samples/dns_basic.pcap -q -z dns,tree`, releases 4.0.17
+through 4.6.10 show two queries with a mean payload of 30.50 and a
+mean name length of 12.50. The IPv6 query bursts at 2.000 seconds.
+4.0 and 4.2 nest the type and class under Total Packets. 4.0 spells
+out AAAA (IPv6 Address) and A (Host Address). 4.4 and 4.6 put those
+groups at the top level and add Answer Type and Query Name.
+In the generated queries in `tools/oracle/stats.py`, the name `x`
+contributes to 4th Level or more on all five versions. The two and
+three label names have their own buckets. Repeating the same UDP
+query with transaction ID 7 two seconds later leaves the retransmission
+counter at zero. Changing the destination port to 5353 or 5355 leaves
+the tree empty.
+
 ## Destinations and ports (#57)
 
 With `-nr docs/samples/dns_basic.pcap -q -z dests,tree -z ipv6_dests,tree`,
