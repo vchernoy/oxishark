@@ -1,12 +1,13 @@
-"""Compare oxilog's conn.log with Zeek's conn.log for the same captures.
+"""Compare one of oxilog's logs (conn.log by default) with Zeek's log for the same captures.
 
 Zeek is the reference (it is not shipped or called by oxilog). Pass a directory of Zeek logs made
 with `zeek -C -r <capture>` (one subdirectory per capture, holding the capture as `in.pcap` and
 Zeek's `conn.log`), or let the script run Zeek itself with `--zeek "<command>"`, for example
 `--zeek "docker run --rm -v {dir}:/w -w /w zeek/zeek:latest zeek -C -r in.pcap"`.
 
-Rows are matched on (proto, orig_h, orig_p, resp_h, resp_p, ts). `uid` is never compared (Zeek's
-are random) and neither are the `#open`/`#close` stamps.
+Rows are matched on the key columns of the log (KEYS below; `--key` overrides them). `uid` and
+any column that holds uids (`conn_uids`) are never compared (Zeek's are random), and neither are
+the `#open`/`#close` stamps. Add a log's key here when you add the log.
 """
 
 from __future__ import annotations
@@ -18,8 +19,12 @@ import shlex
 import subprocess
 import sys
 
-IGNORED = {"uid"}
-KEY = ("proto", "id.orig_h", "id.orig_p", "id.resp_h", "id.resp_p", "ts")
+IGNORED = {"uid", "conn_uids"}
+ID = ("id.orig_h", "id.orig_p", "id.resp_h", "id.resp_p")
+KEYS = {
+    "conn": ("proto", *ID, "ts"),
+}
+KEY = KEYS["conn"]
 
 
 def parse(text: str) -> list[dict[str, str]]:
@@ -35,6 +40,16 @@ def parse(text: str) -> list[dict[str, str]]:
 
 def key(row: dict[str, str]) -> tuple[str, ...]:
     return tuple(row.get(k, "") for k in KEY)
+
+
+def set_key(log: str, override: str | None) -> None:
+    global KEY
+    if override:
+        KEY = tuple(override.split(","))
+    elif log in KEYS:
+        KEY = KEYS[log]
+    else:
+        KEY = ("ts", *ID)
 
 
 def compare(
@@ -69,19 +84,22 @@ def main() -> int:
     ap.add_argument(
         "refdir", type=pathlib.Path, help="one subdirectory per capture: in.pcap and conn.log"
     )
+    ap.add_argument("--log", default="conn", help="which log to compare (conn, dns, http, ...)")
+    ap.add_argument("--key", help="comma-separated key columns, instead of the log's default")
     ap.add_argument("--oxilog", default="target/release/oxilog")
-    ap.add_argument("--zeek", help="command that writes conn.log in {dir}; run before comparing")
+    ap.add_argument("--zeek", help="command that writes Zeek's logs in {dir}; run before comparing")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
+    set_key(args.log, args.key)
     stats: collections.Counter[str] = collections.Counter()
     for case in sorted(p for p in args.refdir.iterdir() if (p / "in.pcap").exists()):
         if args.zeek:
             cmd = args.zeek.replace("{dir}", str(case.resolve()))
             subprocess.run(shlex.split(cmd), cwd=case, check=True, capture_output=True)
-        ref = case / "conn.log"
+        ref = case / f"{args.log}.log"
         theirs = parse(ref.read_text()) if ref.exists() else []
         out = subprocess.run(
-            [args.oxilog, "-r", str(case / "in.pcap"), "--stdout"],
+            [args.oxilog, "-r", str(case / "in.pcap"), "--stdout", "--log", args.log],
             capture_output=True,
             text=True,
             check=False,
