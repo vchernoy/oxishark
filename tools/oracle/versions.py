@@ -126,7 +126,7 @@ def table(version, pcap_data, cols):
         cols = [c for c in cols if c not in bad]
     text = out.decode(errors="replace")
     if version.doubles_backslashes():
-        text = text.replace("\\\\", "\\")
+        text = tshark_table.unescape(text)
     rows = []
     for ln in text.split("\n")[1:-1]:
         vals = ln.split("\t")
