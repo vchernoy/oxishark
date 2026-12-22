@@ -2664,6 +2664,19 @@ the experimental bits are 6,0, the bottom flags are 0,1 and the
 TTLs are 64,3. Both Ethernet types work behind a VLAN tag.
 An incomplete next word leaves the preceding values intact.
 
+### Raw LLDP spans (#77)
+
+In `tools/oracle/raw_json.py`, `lldp_raw` starts immediately after
+the EtherType even before the first subtype is available. The
+filtered object appears with that subtype. A capture ending after
+the TTL has no short marker, but the next byte starts the end TLV
+and triggers one. At 60 wire bytes, 4.0 and 4.2 include padding in
+the span and show a short marker for cut padding with zero TTL.
+With 4.4 and 4.6 the span ends at the end TLV. Partially captured
+padding gives a short marker on untagged frames with 46 bytes of
+reported payload, absent with a VLAN tag and 42 bytes. See #530
+for extra trailer bytes.
+
 ### Raw MPLS spans (#77)
 
 In `-Tjsonraw -j frame`, each complete Ethernet MPLS entry contributes

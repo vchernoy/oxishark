@@ -292,7 +292,10 @@ DNS and NTP over UDP, empty UDP datagrams, UDP payloads classified as
 `data`, ICMP echo, header-only TCP and the SCTP common header alone or
 with one four-byte SHUTDOWN ACK, COOKIE ACK or SHUTDOWN COMPLETE chunk
 with zero flags. DCCP Data headers can use either sequence number
-length, without options or payload. Raw Ethernet MPLS output
+length, without options or payload. Raw LLDP covers the two ID TLVs,
+lifetime and end marker, without padding or with zero padding to
+60 bytes on Ethernet with at most one VLAN tag. Extra trailers are
+tracked in [#530](../../issues/530). Raw Ethernet MPLS output
 covers ordinary stacks, including capture cuts, ending without data or
 with opaque data beginning with a high nibble of 0xf. Other MPLS
 payloads are unsupported. Raw output also handles eight-byte
