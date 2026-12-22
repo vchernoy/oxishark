@@ -589,3 +589,7 @@ main { flex-direction:column; }
   body:not(.tools-open) #legend-bar:not(:has(#scanbar:not([hidden]))) { display:none; }
   #tools-toggle::after { content:""; position:absolute; inset:calc((var(--ctl) - 44px) / 2 - 1px) 0; }
 }
+/* Alerts tab: rule switches and the user's own rules. */
+#stats .rules { flex-wrap: wrap; }
+#alert-custom { width: 100%; box-sizing: border-box; font: 12px ui-monospace, monospace; }
+#alert-about { margin: 6px 0; padding-left: 18px; }
