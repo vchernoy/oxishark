@@ -144,6 +144,15 @@ impl StatRun {
         let Some(meta) = session.store.metas.get(self.next) else {
             return false;
         };
+        // The index shows a fragment as the defragmentation does; the taps keep the frame as is.
+        if session
+            .store
+            .notes
+            .get(meta.note as usize)
+            .is_some_and(oxishark_core::Annotation::is_fragment)
+        {
+            return false;
+        }
         let fr = Store::with_data(self.next, meta, &[]);
         let verdict = || match &self.filter {
             None => Some(true),

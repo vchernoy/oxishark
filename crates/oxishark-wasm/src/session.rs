@@ -298,6 +298,7 @@ impl Store {
             .metas
             .get(i)
             .and_then(|m| self.notes.get(m.note as usize))
+            .filter(|a| !(taps && a.is_datagram()))
         {
             a.apply(&mut f);
         }
@@ -447,7 +448,11 @@ impl Session {
             parser: Some(ChunkParser::new()),
             warning: None,
             filter: None,
-            flows: Flows::new(Prefs::default(), Limits::default()),
+            flows: {
+                let mut flows = Flows::new(Prefs::default(), Limits::default());
+                flows.set_ip_defrag(true);
+                flows
+            },
             restore_buf: Vec::new(),
             restore_pos: 0,
             needed: Vec::new(),

@@ -28,7 +28,7 @@ const { webkit } = createRequire(import.meta.url)("playwright");
 const cli = join(root, "target/release/oxishark");
 const file = resolve(process.argv[2] ?? join(root, "web/examples/varied.pcap"));
 const fileName = file.split("/").pop();
-const tsv = execFileSync(cli, ["table", file], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\n").filter(Boolean).map((l) => l.split("\t"));
+const tsv = execFileSync(cli, ["table", file, "-o", "ip.defragment:TRUE"], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\n").filter(Boolean).map((l) => l.split("\t"));
 const frames = tsv.length - 1;
 
 let failed = false;

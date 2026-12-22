@@ -107,7 +107,7 @@ fn sink(r: std::io::Result<()>) -> Sink {
     }
 }
 
-fn table(path: &str, prefs: oxishark_core::Prefs) -> ExitCode {
+fn table(path: &str, prefs: oxishark_core::Prefs, defrag: bool) -> ExitCode {
     let mut reader = match open_capture(path, false) {
         Ok(r) => r,
         Err((e, OpenFailure::Format)) => {
@@ -126,6 +126,7 @@ fn table(path: &str, prefs: oxishark_core::Prefs) -> ExitCode {
     }
     let compat = compat();
     let mut flows = oxishark_core::Flows::new(prefs, oxishark_core::Limits::default());
+    flows.set_ip_defrag(defrag);
     let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
     // The header is written even for a capture with no frames.
     let mut result = sink(oxishark_core::table::write_tsv_header(&mut out));
@@ -184,6 +185,14 @@ fn opened(path: &str, input: Result<Reader, (String, OpenFailure)>) -> Result<Re
             Err(ExitCode::from(3))
         }
     }
+}
+
+/// The conversation table, with IPv4 defragmentation unless the run asked for statistics or UDP
+/// follow, which do their own.
+fn new_flows(o: &Options, limits: oxishark_core::Limits) -> oxishark_core::Flows {
+    let mut flows = oxishark_core::Flows::new(o.prefs, limits);
+    flows.set_ip_defrag(o.defrag.v4 != Some(false) && o.stats.is_empty() && o.follow.is_none());
+    flows
 }
 
 fn needs_flows(o: &Options) -> bool {
@@ -315,6 +324,8 @@ impl<'f> Dissection<'f> {
             if let Some(note) = flows.annotate(fr, dissected) {
                 note.apply(dissected);
             }
+        } else if let Some(note) = flows.defrag(fr, dissected) {
+            note.apply(dissected);
         }
         true
     }
@@ -444,6 +455,21 @@ enum Stat {
 type StatTable = (Stat, Vec<Option<oxishark_filter::Filter>>);
 
 fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
+    let mut tables = stat_tables_unmarked(o)?;
+    // Some tables count differently when the run has a filter anywhere.
+    let filtered = o.display_filter.is_some()
+        || tables
+            .iter()
+            .any(|(_, filters)| filters.iter().any(Option::is_some));
+    for (stat, _) in &mut tables {
+        if let Stat::Types(t) = stat {
+            t.set_filtered(filtered);
+        }
+    }
+    Ok(tables)
+}
+
+fn stat_tables_unmarked(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
     o.stats
         .iter()
         .map(|spec| match spec {
@@ -759,7 +785,7 @@ fn stream(
     let compat = compat();
     select_io_columns(&mut tables, o, display_filter, compat);
     let limits = limits();
-    let mut flows = oxishark_core::Flows::new(o.prefs, limits);
+    let mut flows = new_flows(o, limits);
     let (selectors, record_fields) = output::resolve(o, compat);
     let format = o.format.as_deref();
     let protocols: Vec<_> = args::output_protocols()
@@ -832,7 +858,7 @@ fn stream(
                     fr.number = seen % u64::from(interval) + 1;
                     if seen != 0 && fr.number == 1 {
                         eprintln!("resetting session.");
-                        flows = oxishark_core::Flows::new(o.prefs, limits);
+                        flows = new_flows(o, limits);
                         if let Some(ssdp) = &mut dissection.ssdp {
                             *ssdp = oxishark_core::hierarchy::SsdpConversations::default();
                         }
@@ -1124,20 +1150,23 @@ fn main() -> ExitCode {
             // `oxishark table <file> [-o pref:value]...`
             let mut prefs = oxishark_core::Prefs::default();
             let mut it = rest.iter();
+            let mut ip_defrag = false;
             while let Some(a) = it.next() {
                 let ok = a == "-o"
                     && it.next().is_some_and(|v| {
                         let mut defrag = args::Defrag::default();
-                        args::apply_pref(&mut prefs, &mut defrag, v).is_ok()
-                            && defrag.v4 != Some(true)
-                            && defrag.v6.is_none()
+                        let ok = args::apply_pref(&mut prefs, &mut defrag, v).is_ok()
+                            && defrag.v6.is_none();
+                        // Only IPv4 defragmentation can be asked for (the default is off).
+                        ip_defrag |= defrag.v4 == Some(true);
+                        ok
                     });
                 if !ok {
                     eprintln!("{USAGE}");
                     return ExitCode::from(2);
                 }
             }
-            return table(path, prefs);
+            return table(path, prefs, ip_defrag);
         }
     }
     match args::parse(&argv, compat()) {

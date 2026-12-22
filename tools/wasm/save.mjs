@@ -115,7 +115,7 @@ export async function checkSave(page, { cli, file, tag, picker = "none", formats
       // The saved file reads back as a capture of the same frames.
       const saved = join(dir, `got-${n}.${EXT[format]}`);
       writeFileSync(saved, got);
-      const rows = execFileSync(cli, ["table", saved], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\n").filter(Boolean);
+      const rows = execFileSync(cli, ["table", saved, "-o", "ip.defragment:TRUE"], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\n").filter(Boolean);
       assert.equal(rows.length - 1, want.frames, `[${tag}] oxishark table reads ${rows.length - 1} frames back`);
       console.log(`[${tag}] save ${format} "${filter || "all frames"}": ${want.frames} frames, ${got.length} bytes, same as -w`);
     }
