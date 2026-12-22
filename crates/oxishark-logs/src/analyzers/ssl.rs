@@ -292,11 +292,16 @@ impl Session {
 struct Conn {
     index: u64,
     uid: String,
+    /// The originator and responder as the connection table names them now (it may swap them
+    /// after the first packets).
     orig: (IpAddr, u16),
     resp: (IpAddr, u16),
-    /// SYN from the originator and SYN-ACK from the responder were seen.
-    handshake: [bool; 2],
-    /// By direction: 0 from the originator (the client), 1 from the responder.
+    /// The two endpoints; the arrays below are indexed by sender: 0 for the sender of the
+    /// connection's first packet, 1 for the other.
+    ends: [(IpAddr, u16); 2],
+    /// A SYN without ACK, and a SYN-ACK, sent by each endpoint.
+    syn: [bool; 2],
+    synack: [bool; 2],
     streams: [Stream; 2],
     /// Handshake bytes of each direction not yet forming a whole message.
     pending: [Vec<u8>; 2],
@@ -321,10 +326,65 @@ impl Conn {
             .is_some_and(is_tls13)
     }
 
+    fn saw_syn(&mut self, side: usize, ack: bool) {
+        let flag = if ack {
+            self.synack.get_mut(side)
+        } else {
+            self.syn.get_mut(side)
+        };
+        if let Some(f) = flag {
+            *f = true;
+        }
+    }
+
+    /// Starts reading records when either direction begins with a hello, or gives up.
+    fn probe(&mut self, ts: u64) {
+        let looks: Vec<Option<bool>> = self
+            .streams
+            .iter()
+            .map(|s| {
+                if s.data.is_empty() {
+                    None
+                } else {
+                    hello_signature(&s.data)
+                }
+            })
+            .collect();
+        if looks.contains(&Some(true)) {
+            self.mode = Mode::Active;
+            self.records(0, ts);
+            self.records(1, ts);
+            return;
+        }
+        let given_up = |i: usize| {
+            looks.get(i) == Some(&Some(false))
+                || self
+                    .streams
+                    .get(i)
+                    .is_some_and(|s| s.data.len() > PROBE_BYTES)
+        };
+        if given_up(0) && given_up(1) {
+            self.stop();
+        }
+    }
+
+    /// The index of the originator's endpoint.
+    fn orig_index(&self) -> usize {
+        usize::from(self.ends[0] != self.orig)
+    }
+
+    /// Whether the responder's SYN-ACK was seen.
+    fn saw_synack(&self) -> bool {
+        self.synack
+            .get(1 - self.orig_index())
+            .copied()
+            .unwrap_or(false)
+    }
+
     /// Observed with Zeek 9.0.2: when the responder's SYN-ACK was not seen, the originator's
     /// data is analyzed only up to its `ClientHello` (and the responder's not at all).
     fn hello_only(&self) -> bool {
-        !self.handshake[1] && self.session.as_ref().is_some_and(|s| s.confirmed)
+        !self.saw_synack() && self.session.as_ref().is_some_and(|s| s.confirmed)
     }
 
     fn stop(&mut self) {
@@ -368,7 +428,7 @@ impl Conn {
     }
 
     fn record(&mut self, side: usize, ctype: u8, body: &[u8], ts: u64) {
-        let is_client = side == 0;
+        let is_client = side == self.orig_index();
         let encrypted = self.encrypted.get(side).copied().unwrap_or(false);
         let tls13 = self.tls13();
         if encrypted || (tls13 && ctype == 23) {
@@ -636,12 +696,19 @@ impl Analyzer for Ssl {
         let conn = self.conns.entry(ctx.conn.uid.clone()).or_insert_with(|| {
             *created += 1;
             let ssl_port = SSL_PORTS.contains(&ctx.conn.resp.1);
+            let (sender, receiver) = if ctx.conn.from_orig {
+                (ctx.conn.orig, ctx.conn.resp)
+            } else {
+                (ctx.conn.resp, ctx.conn.orig)
+            };
             Conn {
                 index: *created,
                 uid: ctx.conn.uid.clone(),
                 orig: ctx.conn.orig,
                 resp: ctx.conn.resp,
-                handshake: [false; 2],
+                ends: [sender, receiver],
+                syn: [false; 2],
+                synack: [false; 2],
                 streams: [Stream::default(), Stream::default()],
                 pending: [Vec::new(), Vec::new()],
                 encrypted: [false; 2],
@@ -649,19 +716,24 @@ impl Analyzer for Ssl {
                 session: None,
             }
         });
-        let side = usize::from(!ctx.conn.from_orig);
+        conn.orig = ctx.conn.orig;
+        conn.resp = ctx.conn.resp;
+        let sender = if ctx.conn.from_orig {
+            ctx.conn.orig
+        } else {
+            ctx.conn.resp
+        };
+        let side = usize::from(sender != conn.ends[0]);
         let syn = flags & TCP_SYN != 0;
         if syn {
-            let synack = flags & TCP_ACK != 0;
-            if let Some(h) = conn.handshake.get_mut(side) {
-                *h |= synack == (side == 1);
-            }
+            conn.saw_syn(side, flags & TCP_ACK != 0);
         }
         // Observed with Zeek 9.0.2: without the responder's SYN-ACK its data is not analyzed,
         // and without any handshake packet nothing is (see also `hello_only`).
-        let [saw_syn, saw_synack] = conn.handshake;
+        let from_orig = side == conn.orig_index();
+        let saw_syn = conn.syn.get(conn.orig_index()).copied().unwrap_or(false);
         if conn.mode == Mode::Stopped
-            || !(saw_synack || (side == 0 && saw_syn))
+            || !(conn.saw_synack() || (from_orig && saw_syn))
             || conn.hello_only()
         {
             return;
@@ -676,34 +748,7 @@ impl Analyzer for Ssl {
         };
         stream.segment(seq, syn, payload, announced);
         if conn.mode == Mode::Probe {
-            let looks: Vec<Option<bool>> = conn
-                .streams
-                .iter()
-                .map(|s| {
-                    if s.data.is_empty() {
-                        None
-                    } else {
-                        hello_signature(&s.data)
-                    }
-                })
-                .collect();
-            if looks.contains(&Some(true)) {
-                conn.mode = Mode::Active;
-                let ts = ctx.ts();
-                conn.records(0, ts);
-                conn.records(1, ts);
-                return;
-            }
-            let given_up = |i: usize| {
-                looks.get(i) == Some(&Some(false))
-                    || conn
-                        .streams
-                        .get(i)
-                        .is_some_and(|s| s.data.len() > PROBE_BYTES)
-            };
-            if given_up(0) && given_up(1) {
-                conn.stop();
-            }
+            conn.probe(ctx.ts());
             return;
         }
         conn.records(side, ctx.ts());
