@@ -55,7 +55,8 @@
         <svg width="44" height="44" viewBox="0 0 48 48" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"><path d="M5 35V11a3 3 0 0 1 3-3h11l5 6h15a3 3 0 0 1 3 3v3M5 37l5-14h35l-5 14a4 4 0 0 1-4 3H8a3 3 0 0 1-3-3Z"/></g></svg>
         <strong>Drop a capture file here</strong>
         <span>PCAP, PCAPNG, gzip, LZ4 or Zstandard</span>
-        <input id="file" type="file" accept=".pcap,.pcapng,.cap,.gz,.gzip,.zst,.zstd,.lz4" hidden>
+        <!-- No accept attribute: iOS turns it into system file types and greys out captures (.pcap) it has no type for. The format is detected from the content. -->
+        <input id="file" type="file" hidden>
         <button id="pick">Open capture</button>
       </div>
       <label class="keep"><input id="keep" type="checkbox" autocomplete="off"> Keep a local copy for my next visit</label>
