@@ -1448,14 +1448,15 @@ mod tests {
 
     #[test]
     fn tcp_framing() {
+        const NONE: Vec<Vec<u8>> = Vec::new();
         let mut s = Stream::default();
-        assert!(s.add(TCP_SYN, 99, b"").is_empty());
-        assert!(s.add(0x18, 100, b"\x00\x02a").is_empty());
+        assert_eq!(s.add(TCP_SYN, 99, b""), NONE);
+        assert_eq!(s.add(0x18, 100, b"\x00\x02a"), NONE);
         assert_eq!(
             s.add(0x18, 103, b"b\x00\x01c"),
             vec![b"ab".to_vec(), b"c".to_vec()]
         );
         // A retransmission adds nothing.
-        assert!(s.add(0x18, 100, b"\x00\x02ab").is_empty());
+        assert_eq!(s.add(0x18, 100, b"\x00\x02ab"), NONE);
     }
 }
