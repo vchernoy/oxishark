@@ -196,9 +196,74 @@
 *|P|Internet Control Message Protocol|icmp
 *|F|Type|icmp.type|FT_UINT8|icmp|BASE_DEC|0x0|
 *|F|Code|icmp.code|FT_UINT8|icmp|BASE_DEC|0x0|
+*|F|Checksum|icmp.checksum|FT_UINT16|icmp|BASE_HEX|0x0|
+*|F|Checksum Status|icmp.checksum.status|FT_UINT8|icmp|BASE_NONE|0x0|
+*|F|Unused|icmp.unused|FT_BYTES|icmp||0x0|
+*|F|Identifier (BE)|icmp.ident|FT_UINT16|icmp|BASE_DEC_HEX|0x0|Identifier (big endian representation)
+*|F|Identifier (LE)|icmp.ident_le|FT_UINT16|icmp|BASE_DEC_HEX|0x0|Identifier (little endian representation)
+*|F|Sequence Number (BE)|icmp.seq|FT_UINT16|icmp|BASE_DEC_HEX|0x0|Sequence Number (big endian representation)
+*|F|Sequence Number (LE)|icmp.seq_le|FT_UINT16|icmp|BASE_DEC_HEX|0x0|Sequence Number (little endian representation)
+*|F|MTU of next hop|icmp.mtu|FT_UINT16|icmp|BASE_DEC|0x0|
+*|F|Number of addresses|icmp.num_addrs|FT_UINT8|icmp|BASE_DEC|0x0|
+*|F|Address entry size|icmp.addr_entry_size|FT_UINT8|icmp|BASE_DEC|0x0|
+*|F|Lifetime|icmp.lifetime|FT_UINT16|icmp|BASE_DEC|0x0|
+*|F|Pointer|icmp.pointer|FT_UINT32|icmp|BASE_DEC|0x0|
+*|F|Router address|icmp.router_address|FT_IPv4|icmp||0x0|
+*|F|Preference level|icmp.pref_level|FT_INT32|icmp|BASE_DEC|0x0|
+*|F|Originate Timestamp|icmp.originate_timestamp|FT_UINT32|icmp|BASE_DEC|0x0|
+*|F|Receive Timestamp|icmp.receive_timestamp|FT_UINT32|icmp|BASE_DEC|0x0|
+*|F|Transmit Timestamp|icmp.transmit_timestamp|FT_UINT32|icmp|BASE_DEC|0x0|
+*|F|Address Mask|icmp.address_mask|FT_IPv4|icmp||0x0|
+*|F|Gateway Address|icmp.redir_gw|FT_IPv4|icmp||0x0|
+*|F|ICMP Extensions|icmp.ext|FT_NONE|icmp||0x0|
+*|F|Version|icmp.ext.version|FT_UINT8|icmp|BASE_DEC|0x0|
+*|F|Reserved|icmp.ext.res|FT_UINT16|icmp|BASE_HEX|0xfff|
+*|F|Checksum|icmp.ext.checksum|FT_UINT16|icmp|BASE_HEX|0x0|
+*|F|Checksum Status|icmp.ext.checksum.status|FT_UINT8|icmp|BASE_NONE|0x0|
+*|F|Length|icmp.ext.length|FT_UINT16|icmp|BASE_DEC|0x0|
+*|F|Class|icmp.ext.class|FT_UINT8|icmp|BASE_DEC|0x0|
+*|F|C-Type|icmp.ext.ctype|FT_UINT8|icmp|BASE_DEC|0x0|
+*|F|Data|icmp.ext.data|FT_BYTES|icmp||0x0|
+*|F|Label|icmp.mpls.label|FT_UINT24|icmp|BASE_DEC|0xfffff0|
+*|F|Experimental|icmp.mpls.exp|FT_UINT24|icmp|BASE_DEC|0xe|
+4.0|F|Stack bit|icmp.mpls.s|FT_BOOLEAN|icmp|24|0x1|
+4.2,4.4,4.6|F|Stack bit|icmp.mpls.s|FT_BOOLEAN|icmp|8|0x1|
+*|F|Time to live|icmp.mpls.ttl|FT_UINT8|icmp|BASE_DEC|0x0|
+*|F|Data|icmp.mpls.data|FT_BYTES|icmp||0x0|
+*|F|Length|icmp.length|FT_UINT8|icmp|BASE_DEC|0x0|The length of the original datagram
+*|F|Length of original datagram|icmp.length.original_datagram|FT_UINT8|icmp|BASE_DEC|0x0|The length of the original datagram (length * 4)
+*|F|Interface Role|icmp.int_info.role|FT_UINT8|icmp|BASE_DEC|0xc0|
+*|F|Reserved|icmp.int_info.reserved|FT_UINT8|icmp|BASE_DEC|0x30|
+4.0|F|ifIndex|icmp.int_info.ifindex|FT_BOOLEAN|icmp|8|0x8|True: ifIndex of the interface included; False: ifIndex of the interface not included 
+4.2,4.4,4.6|F|ifIndex|icmp.int_info.ifindex|FT_BOOLEAN|icmp|8|0x8|True: ifIndex of the interface included; False: ifIndex of the interface not included
+*|F|IP Address|icmp.int_info.ipaddr|FT_BOOLEAN|icmp|8|0x4|
+*|F|Interface Name|icmp.int_info.name_present|FT_BOOLEAN|icmp|8|0x2|
+*|F|MTU|icmp.int_info.mtu_present|FT_BOOLEAN|icmp|8|0x1|
+*|F|Interface Index|icmp.int_info.index|FT_UINT32|icmp|BASE_DEC|0x0|
+*|F|Address Family Identifier|icmp.int_info.afi|FT_UINT16|icmp|BASE_DEC|0x0|Address Family of the interface address
+*|F|Source|icmp.int_info.ipv4|FT_IPv4|icmp||0x0|
+*|F|Source|icmp.int_info.ipv6|FT_IPv6|icmp||0x0|
+*|F|Name Length|icmp.int_info.name_length|FT_UINT8|icmp|BASE_DEC|0x0|
+*|F|Name|icmp.int_info.name|FT_STRING|icmp||0x0|
+*|F|Maximum Transmission Unit|icmp.int_info.mtu|FT_UINT32|icmp|BASE_DEC|0x0|
+*|F|Name|icmp.int_ident.name|FT_STRING|icmp||0x0|
+*|F|Interface Index|icmp.int_ident.index|FT_UINT32|icmp|BASE_DEC|0x0|
+*|F|Address Family Identifier|icmp.int_ident.afi|FT_UINT16|icmp|BASE_DEC|0x0|Address Family of the interface address
+*|F|Address Length|icmp.int_ident.addr_length|FT_UINT8|icmp|BASE_DEC|0x0|
+*|F|Reserved|icmp.int_ident.reserved|FT_BYTES|icmp||0x0|
+*|F|Address|icmp.int_ident.ipv4|FT_IPv4|icmp||0x0|
+*|F|Address|icmp.int_ident.ipv6|FT_IPv6|icmp||0x0|
+*|F|Address|icmp.int_ident.address|FT_BYTES|icmp||0x0|
+*|F|Bad checksum|icmp.checksum_bad|FT_NONE|icmp||0x0|
+*|F|Bad checksum|icmp.ext.checksum_bad|FT_NONE|icmp||0x0|
 *|P|Internet Control Message Protocol v6|icmpv6
 *|F|Type|icmpv6.type|FT_UINT8|icmpv6|BASE_DEC|0x0|Indicates the type of the message
 *|F|Code|icmpv6.code|FT_UINT8|icmpv6|BASE_DEC|0x0|Depends on the message type.  It is used to create an additional level of message granularity
+*|F|Checksum|icmpv6.checksum|FT_UINT16|icmpv6|BASE_HEX|0x0|Used to detect data corruption in the ICMPv6 message and parts of the IPv6 header
+*|F|Checksum Status|icmpv6.checksum.status|FT_UINT8|icmpv6|BASE_NONE|0x0|
+*|F|Identifier|icmpv6.echo.identifier|FT_UINT16|icmpv6|BASE_HEX|0x0|An identifier to aid in matching with Request and Reply
+*|F|Sequence|icmpv6.echo.sequence_number|FT_UINT16|icmpv6|BASE_DEC|0x0|A sequence number to aid in matching Echo Replies to this Echo Request
+*|F|Bad checksum|icmpv6.checksum_bad.expert|FT_NONE|icmpv6||0x0|
 *|P|IEEE 802.11 wireless LAN|wlan
 *|F|Type|wlan.fc.type|FT_UINT8|wlan|BASE_DEC|0xc|Frame type
 *|F|Subtype|wlan.fc.subtype|FT_UINT8|wlan|BASE_DEC|0xf0|Frame subtype
