@@ -127,7 +127,7 @@ dependencies = [
 
 [[package]]
 name = "oxishark-core"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "flate2",
  "lz4_flex",
@@ -137,7 +137,7 @@ dependencies = [
 
 [[package]]
 name = "oxishark-filter"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "oxishark-core",
 ]
@@ -153,20 +153,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "oxishark-logs"
-version = "0.0.1"
-dependencies = [
- "oxishark-core",
-]
-
-[[package]]
 name = "oxishark-wasm"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "oxishark-core",
  "oxishark-filter",
- "oxishark-logs",
+ "oxiwatch",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "oxiwatch"
+version = "0.0.2"
+dependencies = [
+ "flate2",
+ "oxishark-core",
 ]
 
 [[package]]

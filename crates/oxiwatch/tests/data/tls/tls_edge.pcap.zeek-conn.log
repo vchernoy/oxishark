@@ -1,0 +1,16 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	conn
+#open	2026-12-22-06-06-34
+#fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	proto	service	duration	orig_bytes	resp_bytes	conn_state	local_orig	local_resp	missed_bytes	history	orig_pkts	orig_ip_bytes	resp_pkts	resp_ip_bytes	tunnel_parents	ip_proto
+#types	time	string	addr	port	addr	port	enum	string	interval	count	count	string	bool	bool	count	string	count	count	count	count	set[string]	count
+1797919575.703339	CwsBA415iVQzgNgN0j	127.0.0.1	42438	127.0.0.1	44308	tcp	ssl	0.002714	252	1359	SF	T	T	0	ShADadFf	7	624	4	1575	-	6
+1797919575.246872	CO6cv3rFcV3oqhSOf	127.0.0.1	42410	127.0.0.1	44308	tcp	ssl	0.003122	311	1861	SF	T	T	0	ShADadFf	9	787	7	2233	-	6
+1797919575.003747	C2fdzj4Sw9rkeQuY4b	127.0.0.1	42404	127.0.0.1	44308	tcp	ssl	0.004370	332	1481	SF	T	T	0	ShADadFf	8	756	6	1801	-	6
+1797919575.475251	CfssRatNeOBHO1GW	127.0.0.1	42426	127.0.0.1	44308	tcp	ssl	0.002093	215	1208	SF	T	T	0	ShADadFf	7	587	4	1424	-	6
+1797919574.761374	CEn11n1jlR8oR6u0p1	127.0.0.1	42394	127.0.0.1	44308	tcp	ssl	0.004302	351	6263	SF	T	T	0	ShADadFf	10	879	8	6687	-	6
+1797919573.162248	CneWL72OeA2mHeIQM	127.0.0.1	42386	127.0.0.1	44308	tcp	ssl	0.252852	389	6305	SF	T	T	0	ShADadFf	73	4193	110	12033	-	6
+1797919572.676700	CaAgGt2tLUGfeRHEW6	127.0.0.1	42382	127.0.0.1	44308	tcp	ssl	0.257760	388	6506	SF	T	T	0	ShADadFf	73	4192	114	12442	-	6
+#close	2026-12-22-06-06-34

@@ -63,9 +63,11 @@ and [SHA-256 checksums](https://oxishark.org/pkg/SHA256SUMS).
 ## Install the CLI
 
 Prebuilt binaries for Linux (x86_64 and arm64, static), macOS (Apple Silicon and Intel) and
-Windows (x64 and ARM64) are attached to every tagged
-[GitHub release](https://github.com/vchernoy/oxishark/releases) with a `SHA256SUMS` file; the
-first tagged release is not published yet. No Rust is needed. On Linux or macOS, this installs
+Windows (x64 and ARM64) are attached to every
+[GitHub release](https://github.com/vchernoy/oxishark/releases) with a `SHA256SUMS` file. The
+first official release is not published yet: until then, set `OXISHARK_VERSION` to a
+pre-release (for example `0.0.1-rc.1`) for the install scripts below; the direct download links
+start working with the first official release. No Rust is needed. On Linux or macOS, this installs
 `oxishark` into `~/.local/bin` after checking the SHA-256:
 
 ```sh
@@ -96,7 +98,7 @@ The macOS binaries are not notarized yet, so a copy downloaded with a browser ha
 once in System Settings → Privacy & Security (the installer and Homebrew are not affected).
 See [releasing](docs/releasing.md) for how releases are built and checked.
 
-With Rust 1.85 or newer and Cargo installed, install the released CLI (0.0.1) from crates.io:
+With Rust 1.85 or newer and Cargo installed, install the released CLI from crates.io:
 
 ```bash
 cargo install oxishark
@@ -788,6 +790,10 @@ and Ethernet addresses stay numeric.
 [Field coverage, non-empty cells and exact rows by corpus and tshark release](docs/tshark-versions.md#compatibility-counts)
 show the counts behind each percentage. The raw CLI comparisons retain generated values
 and escaping differences that the normalized table comparison below omits.
+[Protocol coverage](docs/protocol-coverage.md) gives, per protocol, the share of tshark's fields
+that oxishark emits and the agreement on populated cells, rerun weekly against tshark 4.2.2.
+[Blind checks](docs/blind-checks.md) record results on captures from outside the repository, and
+[speed history](docs/speed-history.md) the benchmark ratio over time.
 
 oxishark imitates the chosen tshark version (the `Compat` profile, the variable `OXISHARK_COMPAT=4.2|4.4.19|4.6.4|4.6.10`, which the oracle sets
 from `tshark -v`), so the agreement is the same on both versions:
@@ -1016,9 +1022,9 @@ crates/oxishark-core   library: pcap/pcapng reading, dissectors, TSV output
 crates/oxishark-filter display filter language (`-Y`): parser, field registry, reference and optimized evaluators; no dependencies
 crates/oxishark-input  capture input shared by the tools: files, standard input, FIFOs, compressed captures, stop on signal
 crates/oxishark-cli    the `oxishark` binary
-crates/oxishark-logs   the `oxilog` binary: Zeek-style conn.log from a capture (docs/oxilog.md)
+crates/oxiwatch   the `oxiwatch` binary: Zeek-style conn.log from a capture (docs/oxiwatch.md)
 crates/oxishark-wasm   browser wrapper (wasm-bindgen): file bytes -> table JSON
-web/                   static page: parse pcap in the browser, filter it with display filters (same engine as `-Y`) in a virtual-scrolling table, the file never leaves the machine (docs/wasm.md); `web/examples/` - three examples for the buttons on the page (`tools/corpus/gen_examples.py`)
+web/                   static page: parse pcap in the browser, filter it with display filters (same engine as `-Y`) in a virtual-scrolling table, the file never leaves the machine (docs/wasm.md); `web/examples/` - six examples for the buttons on the page (`tools/corpus/gen_examples.py`)
 tools/oracle           comparison with tshark (Python): fields.py, tshark_table.py, compare.py, run_all.py, flags.py (CLI flags), filters.py (`-Y`), stats.py (`-z`), and the other checks listed in `make oracle`
 tools/corpus           test data generators (scapy, loopback captures)
 tools/bench            speed and memory benchmarks against tshark, profiling and the performance regression check

@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [read_capture, dissect_frame, cli_table, filter_parse, ethernet, vlan, arp, ipv4, ipv6, icmp, icmpv6, mpls, pcap_struct, pcapng_struct, compressed, chunk_parser, filter_struct, wasm_session, writer_roundtrip]
+        target: [read_capture, dissect_frame, cli_table, filter_parse, ethernet, vlan, arp, ipv4, ipv6, icmp, icmpv6, mpls, tcp, tcp_stream, http, dns, dhcp, dhcpv6, ntp, ssdp, vxlan, udp, sctp, dccp, gre, esp, ah, ipip, ip6in4, ospf, igmp, vrrp, lldp, pcap_struct, pcapng_struct, compressed, chunk_parser, filter_struct, wasm_session, writer_roundtrip]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
@@ -36,7 +36,7 @@ jobs:
         run: |
           mkdir -p fuzz/corpus/${{ matrix.target }}
           case "${{ matrix.target }}" in
-            ethernet|vlan|arp|ipv4|ipv6|icmp|icmpv6|mpls) python3 fuzz/make_seeds.py corpus fuzz/corpus ;;
+            ethernet|vlan|arp|ipv4|ipv6|icmp|icmpv6|mpls|tcp|tcp_stream|http|dns|dhcp|dhcpv6|ntp|ssdp|vxlan|udp|sctp|dccp|gre|esp|ah|ipip|ip6in4|ospf|igmp|vrrp|lldp) python3 fuzz/make_seeds.py corpus fuzz/corpus ;;
             pcap_struct|pcapng_struct|compressed|chunk_parser|filter_struct|wasm_session|writer_roundtrip) python3 fuzz/make_seeds.py --captures corpus fuzz/corpus ;;
             *) find corpus -type f \( -name '*.pcap' -o -name '*.pcapng' \) -exec cp {} fuzz/corpus/${{ matrix.target }}/ \; ;;
           esac
@@ -50,7 +50,7 @@ jobs:
         run: |
           cargo fuzz run ${{ matrix.target }} -- \
             -max_total_time=${{ github.event.inputs.seconds || '1800' }} \
-            -dict=fuzz/dictionary.dict -rss_limit_mb=2048 -timeout=10
+            -dict=fuzz/dictionary.dict -rss_limit_mb=2048 -malloc_limit_mb=1024 -timeout=10
       - name: Upload crash artifacts
         if: failure()
         uses: actions/upload-artifact@v7

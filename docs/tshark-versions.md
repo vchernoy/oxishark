@@ -18,19 +18,19 @@ Stage 0, with reassembly and sequence analysis off. Each run uses the matching
 
 | Corpus | tshark | Files | Field coverage | Non-empty cells | Exact rows | Cell diffs | Row diffs |
 |---|---|---:|---:|---:|---:|---:|---:|
-| synthetic | 4.0.17 | 29 | 98/497 (19.72%) | 26172/26175 (99.99%) | 1595/1596 (99.94%) | 3 | 1 |
+| synthetic | 4.0.17 | 32 | 98/508 (19.29%) | 29285/29288 (99.99%) | 1687/1688 (99.94%) | 3 | 1 |
 | loopback | 4.0.17 | 4 | 54/175 (30.86%) | 1740/1740 (100.00%) | 51/51 (100.00%) | 0 | 0 |
 | generated | 4.0.17 | 25 | 75/604 (12.42%) | 778202/778554 (99.95%) | 32007/32133 (99.61%) | 352 | 126 |
-| synthetic | 4.2.2 | 29 | 98/511 (19.18%) | 26172/26172 (100.00%) | 1596/1596 (100.00%) | 0 | 0 |
+| synthetic | 4.2.2 | 32 | 98/522 (18.77%) | 29285/29285 (100.00%) | 1688/1688 (100.00%) | 0 | 0 |
 | loopback | 4.2.2 | 4 | 54/186 (29.03%) | 1740/1740 (100.00%) | 51/51 (100.00%) | 0 | 0 |
 | generated | 4.2.2 | 25 | 75/628 (11.94%) | 778201/778201 (100.00%) | 32133/32133 (100.00%) | 0 | 0 |
-| synthetic | 4.2.6 | 29 | 98/511 (19.18%) | 26172/26172 (100.00%) | 1596/1596 (100.00%) | 0 | 0 |
+| synthetic | 4.2.6 | 32 | 98/522 (18.77%) | 29285/29285 (100.00%) | 1688/1688 (100.00%) | 0 | 0 |
 | loopback | 4.2.6 | 4 | 54/186 (29.03%) | 1740/1740 (100.00%) | 51/51 (100.00%) | 0 | 0 |
 | generated | 4.2.6 | 25 | 75/628 (11.94%) | 778201/778201 (100.00%) | 32133/32133 (100.00%) | 0 | 0 |
-| synthetic | 4.4.19 | 29 | 98/576 (17.01%) | 26173/26175 (99.99%) | 1594/1596 (99.87%) | 2 | 2 |
+| synthetic | 4.4.19 | 32 | 98/587 (16.70%) | 29286/29289 (99.99%) | 1685/1688 (99.82%) | 3 | 3 |
 | loopback | 4.4.19 | 4 | 54/186 (29.03%) | 1740/1744 (99.77%) | 47/51 (92.16%) | 4 | 4 |
 | generated | 4.4.19 | 25 | 75/731 (10.26%) | 778213/778213 (100.00%) | 32133/32133 (100.00%) | 0 | 0 |
-| synthetic | 4.6.10 | 29 | 98/582 (16.84%) | 26215/26217 (99.99%) | 1594/1596 (99.87%) | 2 | 2 |
+| synthetic | 4.6.10 | 32 | 98/594 (16.50%) | 29328/29331 (99.99%) | 1685/1688 (99.82%) | 3 | 3 |
 | loopback | 4.6.10 | 4 | 54/187 (28.88%) | 1740/1744 (99.77%) | 47/51 (92.16%) | 4 | 4 |
 | generated | 4.6.10 | 25 | 75/778 (9.64%) | 779072/779072 (100.00%) | 32133/32133 (100.00%) | 0 | 0 |
 
@@ -160,7 +160,7 @@ display filters and other output modes are untested here.
 <details>
 <summary>synthetic · tshark 4.4.19 · 98 populated fields</summary>
 
-**Mismatched cells by field** `http.request.uri` (2)
+**Mismatched cells by field** `http.request.uri` (3)
 
 **Populated by tshark** `frame.number`, `frame.len`, `frame.cap_len`, `frame.time_epoch`, `frame.section_number`, `frame.interface_id`, `eth.dst`, `eth.src`, `eth.type`, `sll.pkttype`, `sll.hatype`, `sll.halen`, `sll.ifindex`, `sll.src.eth`, `sll.src.ipv4`, `sll.etype`, `sll.ltype`, `null.family`, `null.type`, `ppp.address`, `ppp.control`, `ppp.protocol`, `radiotap.version`, `radiotap.length`, `radiotap.flags`, `wlan.fc.type`, `wlan.fc.subtype`, `wlan.ra`, `wlan.ta`, `wlan.da`, `wlan.sa`, `wlan.bssid`, `arp.opcode`, `arp.src.hw_mac`, `arp.src.proto_ipv4`, `arp.dst.proto_ipv4`, `ip.version`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`, `ip.ttl`, `ip.proto`, `ip.checksum`, `ip.src`, `ip.dst`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`, `ipv6.src`, `ipv6.dst`, `icmp.type`, `icmp.code`, `icmpv6.type`, `icmpv6.code`, `tcp.srcport`, `tcp.dstport`, `tcp.seq_raw`, `tcp.ack_raw`, `tcp.hdr_len`, `tcp.flags`, `tcp.window_size_value`, `tcp.checksum`, `tcp.urgent_pointer`, `tcp.len`, `tcp.options.mss_val`, `tcp.options.wscale.shift`, `tcp.options.timestamp.tsval`, `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `udp.srcport`, `udp.dstport`, `udp.length`, `udp.checksum`, `dns.id`, `dns.flags`, `dns.count.queries`, `dns.count.answers`, `dns.qry.name`, `dns.qry.type`, `dns.a`, `http.request.method`, `http.request.uri`, `http.request.version`, `http.response.code`, `http.host`, `http.content_length`, `ntp.flags`, `ntp.flags.li`, `ntp.flags.vn`, `ntp.flags.mode`, `ntp.stratum`, `ntp.ppoll`, `ntp.precision`
 
@@ -199,7 +199,7 @@ display filters and other output modes are untested here.
 <details>
 <summary>synthetic · tshark 4.6.10 · 98 populated fields</summary>
 
-**Mismatched cells by field** `http.request.uri` (2)
+**Mismatched cells by field** `http.request.uri` (3)
 
 **Populated by tshark** `frame.number`, `frame.len`, `frame.cap_len`, `frame.time_epoch`, `frame.section_number`, `frame.interface_id`, `eth.dst`, `eth.src`, `eth.type`, `sll.pkttype`, `sll.hatype`, `sll.halen`, `sll.ifindex`, `sll.src.eth`, `sll.src.ipv4`, `sll.etype`, `sll.ltype`, `null.family`, `null.type`, `ppp.address`, `ppp.control`, `ppp.protocol`, `radiotap.version`, `radiotap.length`, `radiotap.flags`, `wlan.fc.type`, `wlan.fc.subtype`, `wlan.ra`, `wlan.ta`, `wlan.da`, `wlan.sa`, `wlan.bssid`, `arp.opcode`, `arp.src.hw_mac`, `arp.src.proto_ipv4`, `arp.dst.proto_ipv4`, `ip.version`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`, `ip.ttl`, `ip.proto`, `ip.checksum`, `ip.src`, `ip.dst`, `ipv6.version`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`, `ipv6.src`, `ipv6.dst`, `icmp.type`, `icmp.code`, `icmpv6.type`, `icmpv6.code`, `tcp.srcport`, `tcp.dstport`, `tcp.seq_raw`, `tcp.ack_raw`, `tcp.hdr_len`, `tcp.flags`, `tcp.window_size_value`, `tcp.checksum`, `tcp.urgent_pointer`, `tcp.len`, `tcp.options.mss_val`, `tcp.options.wscale.shift`, `tcp.options.timestamp.tsval`, `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `udp.srcport`, `udp.dstport`, `udp.length`, `udp.checksum`, `dns.id`, `dns.flags`, `dns.count.queries`, `dns.count.answers`, `dns.qry.name`, `dns.qry.type`, `dns.a`, `http.request.method`, `http.request.uri`, `http.request.version`, `http.response.code`, `http.host`, `http.content_length`, `ntp.flags`, `ntp.flags.li`, `ntp.flags.vn`, `ntp.flags.mode`, `ntp.stratum`, `ntp.ppoll`, `ntp.precision`
 
@@ -243,7 +243,7 @@ system tshark and downloaded binaries under `target/tshark-versions` or `TSHARK_
 Run `make oracle-versions` for the full report. CI verifies the tracked captures and
 report digest and reruns both tracked sets for the installed release when available.
 
-<!-- inputs and results: 47b931e301b1fe1dfb469a88a5a9036d72c9d40ec452bb3dd156c23d22f1773d -->
+<!-- inputs and results: b9d9896d90462897956a23f515b5124b7d8f0e8162ae38ae7f43176ec47cc2b6 -->
 <!-- end compatibility counts -->
 
 ## Versions
