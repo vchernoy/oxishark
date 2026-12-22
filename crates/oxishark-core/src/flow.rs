@@ -369,7 +369,7 @@ impl Dir {
             scale: -1,
             window: u32::MAX,
             // 4.2 starts out trusting the bytes-in-flight figure, 4.6 waits for an ACK.
-            flight_ok: compat.is_40_or_42(),
+            flight_ok: compat.is_40_or_42() || compat == Compat::V44,
             awaiting_first_ack: false,
             prev_flags: 0,
             next_seq: 0,
@@ -1705,6 +1705,8 @@ impl Conv {
         }
 
         let v42 = s.compat.is_40_or_42();
+        // 4.4 classifies retransmissions and out-of-order segments like 4.2 (observed on 4.4.19, #662).
+        let class42 = v42 || s.compat == Compat::V44;
         let flags = s.flags;
         let (seq, ack) = (s.seq, s.ack);
         let window = u32::from(s.window);
@@ -1851,7 +1853,7 @@ impl Conv {
             };
             if seglen > 0 && peer.last_ack != 0 && le(end, peer.last_ack) {
                 mark(ta, SPURIOUS_RETRANSMISSION);
-            } else if v42 {
+            } else if class42 {
                 let since_peer = ts - peer.last_ts;
                 let covered = me
                     .unacked

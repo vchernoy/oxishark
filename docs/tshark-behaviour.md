@@ -287,6 +287,11 @@ zero-window probe's byte was taken); retransmission family; the unacknowledged-s
   highest sequence number seen); **[4.6]** one: the time since the last segment seen from the other side, and fast
   retransmission is also recognised when SACK blocks show the segment was not received (at least two duplicate ACKs, within 20 ms).
   A segment already in the unacknowledged list is never out-of-order in 4.6 and is marked for Karn's rule.
+- **[4.2, 4.4]** two more rules 4.4.19 shares with 4.2 (#662; `tools/corpus/gen_flows.py` seeds 1 and 2, `corpus/synthetic/edge_seed100.pcap`, compared with
+  `tcp.analyze_sequence_numbers:TRUE`): the first data segments of a stream captured without its handshake already carry
+  `tcp.analysis.bytes_in_flight` and `push_bytes_sent` (**[4.6]** prints them only after an ACK from the peer), and a segment that
+  fills a gap left by a lost one is `out_of_order` (**[4.6]**: `retransmission` with `rto`). The ACK of a segment never seen
+  still follows the **[4.6]** rule on 4.4.19.
 - **[4.2, 4.4]** a time base that is negative (the capture's timestamps go backwards) never satisfies the time-window tests.
   Observed with `corpus/synthetic/tcp_back_ooo.pcap` (generator `tools/corpus/gen_backts.py`; handshake, then seq 201 stamped
   +100 ms and seq 101 stamped +90 ms): 4.2.2 and 4.4.19 report frame 5 as plain retransmission, `rto` -0.010000000,
