@@ -35,7 +35,7 @@ enum Stat {
     Phs(Hierarchy),
     Io(IoStat),
     /// Zeek-style connections (`oxilog`'s `conn.log`); the string is the `#open`/`#close` stamp.
-    Conn(Box<oxishark_logs::Table>, String),
+    Conn(Box<oxishark_logs::Logs>, String),
 }
 
 /// A statistics pass in progress.
@@ -126,9 +126,9 @@ fn push_hierarchy(out: &mut String, tree: &Hierarchy) {
 
 /// `"kind":"conn","rows":[[22 conn.log cells],..],"selectors":[..],"log":".."`: the cells
 /// exactly as `oxilog` writes them, a display filter per connection and the whole file.
-fn push_connections(out: &mut String, table: &oxishark_logs::Table, stamp: &str) {
+fn push_connections(out: &mut String, logs: &oxishark_logs::Logs, stamp: &str) {
     use oxishark_logs::log;
-    let rows = table.snapshot();
+    let rows = logs.conns();
     out.push_str("\"kind\":\"conn\",\"rows\":[");
     for (k, c) in rows.iter().enumerate() {
         if k > 0 {

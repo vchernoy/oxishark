@@ -1,0 +1,10 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	ssl
+#open	2026-12-22-06-06-30
+#fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	version	cipher	curve	server_name	resumed	last_alert	next_protocol	established	ssl_history	cert_chain_fps	client_cert_chain_fps	sni_matches_cert
+#types	time	string	addr	port	addr	port	string	string	string	string	bool	string	string	bool	string	vector[string]	vector[string]	bool
+1797919568.264113	CKx80g4CoXfNTWB5hg	127.0.0.1	46518	127.0.0.1	44306	TLSv12	TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384	x25519	example.com	F	-	-	T	CsxkrnXGYIti	6b2970864c622d57cb738ee7c3c0d3a04bc5cbc92bbdf383b12ad73a10f6cfc8	9bfb3bd186510178f46abb25f468498f6e199f4b22a192591b69ca744fee47a3	T
+#close	2026-12-22-06-06-30
