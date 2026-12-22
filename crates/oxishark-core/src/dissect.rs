@@ -362,6 +362,8 @@ pub enum UdpProtocol {
     Mdns,
     /// Link-local multicast name resolution.
     Llmnr,
+    /// `DHCPv4` and BOOTP.
+    Dhcp,
     /// Network Time Protocol.
     Ntp,
     /// Simple Service Discovery Protocol.
@@ -421,6 +423,11 @@ impl UdpPorts {
         self.set_enabled(UdpProtocol::Vxlan, enabled);
     }
 
+    /// Enable or disable `DHCPv4` and BOOTP on UDP 67, 68 and explicit bindings.
+    pub fn set_dhcp(&mut self, enabled: bool) {
+        self.set_enabled(UdpProtocol::Dhcp, enabled);
+    }
+
     /// Enable or disable NTP for port dispatch and explicit UDP bindings.
     pub fn set_ntp(&mut self, enabled: bool) {
         self.set_enabled(UdpProtocol::Ntp, enabled);
@@ -464,6 +471,7 @@ impl UdpPorts {
             return self.disabled(protocol);
         }
         match port {
+            67 | 68 => self.disabled(UdpProtocol::Dhcp),
             123 => self.disabled(UdpProtocol::Ntp),
             5353 => self.disabled(UdpProtocol::Mdns),
             5355 => self.disabled(UdpProtocol::Llmnr),
@@ -2935,6 +2943,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
                 binding.matched = Some(name);
                 return dns_udp(payload, name, mdns, f);
             }
+            Some(UdpProtocol::Dhcp) => return dhcp_header(payload, reported, f),
             Some(UdpProtocol::Ntp) => return ntp_udp(payload, reported, f),
             None => {}
         }

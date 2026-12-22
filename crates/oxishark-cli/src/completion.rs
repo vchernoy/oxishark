@@ -19,21 +19,7 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
             }
         }
         "--complete-decode-as" => {
-            let prefix = rest.first().map_or("", String::as_str);
-            if "udp.port==".starts_with(prefix) {
-                let _ = writeln!(out, "udp.port==");
-            } else {
-                let selector = prefix.split(',').next().unwrap_or_default();
-                for protocol in ["dns", "mdns", "llmnr", "ntp", "data", "ssdp", "vxlan"] {
-                    let rule = format!("{selector},{protocol}");
-                    if rule.starts_with(prefix)
-                        && crate::args::decode_udp(&mut crate::args::Options::default(), &rule)
-                            .is_ok()
-                    {
-                        let _ = writeln!(out, "{rule}");
-                    }
-                }
-            }
+            complete_decode_as(&mut out, rest.first().map_or("", String::as_str));
         }
         "--completions" => {
             let script = match rest {
@@ -109,5 +95,23 @@ fn complete_reports(out: &mut impl Write) {
     let _ = writeln!(out, "help");
     for (name, _) in crate::reports::reports(version) {
         let _ = writeln!(out, "{name}");
+    }
+}
+
+fn complete_decode_as(out: &mut impl Write, prefix: &str) {
+    if "udp.port==".starts_with(prefix) {
+        let _ = writeln!(out, "udp.port==");
+    } else {
+        let selector = prefix.split(',').next().unwrap_or_default();
+        for protocol in [
+            "dns", "mdns", "llmnr", "dhcp", "ntp", "data", "ssdp", "vxlan",
+        ] {
+            let rule = format!("{selector},{protocol}");
+            if rule.starts_with(prefix)
+                && crate::args::decode_udp(&mut crate::args::Options::default(), &rule).is_ok()
+            {
+                let _ = writeln!(out, "{rule}");
+            }
+        }
     }
 }

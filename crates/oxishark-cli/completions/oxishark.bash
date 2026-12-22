@@ -43,7 +43,7 @@ _oxishark() {
     case $prev in
         -N) choices='n d nd dn t' ;;
         --disable-heuristic|--enable-heuristic) choices='dns_udp' ;;
-        --disable-protocol|--enable-protocol) choices='vxlan ntp ssdp mdns llmnr' ;;
+        --disable-protocol|--enable-protocol) choices='vxlan ntp ssdp mdns llmnr dhcp' ;;
         --compress) choices='gzip lz4 none' ;;
         --log-level) choices='error critical warning message info debug noisy' ;;
         --log-domains) choices='Capture' ;;

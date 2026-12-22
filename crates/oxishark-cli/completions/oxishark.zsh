@@ -13,7 +13,7 @@ _oxishark() {
             if [[ $names[1] == udp.port== ]]; then compadd -S '' -a names; else compadd -a names; fi ;;
         -N) compadd -- n d nd dn t ;;
         --disable-heuristic|--enable-heuristic) compadd dns_udp ;;
-        --disable-protocol|--enable-protocol) compadd vxlan ntp ssdp mdns llmnr ;;
+        --disable-protocol|--enable-protocol) compadd vxlan ntp ssdp mdns llmnr dhcp ;;
         --compress) compadd gzip lz4 none ;;
         --log-level) compadd error critical warning message info debug noisy ;;
         --log-domains) compadd Capture ;;

@@ -8,11 +8,54 @@ from ah import CLI
 from ntp import packet
 
 
+def controls(env, request):
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    for v6 in (False, True):
+        for src, dst in [
+            (68, 67),
+            (67, 68),
+            (60000, 61000),
+            (61000, 60000),
+            (67, 60000),
+            (60000, 68),
+            (60001, 61000),
+        ]:
+            for cut in (6, None):
+                data.extend(packet(v6, src, dst, request, cut))
+    disable = ["--disable-protocol", "dhcp"]
+    enable = ["--enable-protocol=dhcp"]
+    bind = ["-d", "udp.port==60000-60001,dhcp"]
+    rules = [
+        bind,
+        disable,
+        [*disable, *bind],
+        [*disable, *enable],
+        [*enable, *disable],
+        ["-d", "udp.port==67,data"],
+        [*bind, "-d", "udp.port==60000,data"],
+        ["--disable-protocol=dhcp,ntp"],
+    ]
+    for options in rules:
+        for expr in ("", "dhcp", "not dhcp", "dhcp.id == 0x01223344"):
+            args = ["-nr", "-", *options, "-Tfields", "-eframe.number", "-edhcp.id", "-edhcp.type"]
+            if expr:
+                args += ["-Y", expr]
+            want = subprocess.check_output(["tshark", *args], input=data, env=env)
+            for extra in ([], ["--reference"]):
+                got = subprocess.check_output([CLI, *args, *extra], input=data, env=env)
+                if want != got:
+                    raise SystemExit(
+                        f"DHCP control mismatch on {env['OXISHARK_COMPAT']} "
+                        f"{options} {expr!r} {extra}: {want[:100]!r} vs {got[:100]!r}"
+                    )
+
+
 def check():
     env = tshark_table.our_env()
     data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
     fixed = bytes.fromhex("0101060101223344000000000a0000010a0000020a0000030a000004") + bytes(208)
     request = fixed + bytes.fromhex("63825363350101ff")
+    controls(env, request)
     for v6 in (False, True):
         for src, dst in [
             (68, 67),
