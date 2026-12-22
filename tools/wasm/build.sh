@@ -14,7 +14,7 @@ if [ "$want" != "$have" ]; then
   echo "  cargo install wasm-bindgen-cli --version =$want --locked" >&2
   exit 1
 fi
-for f in small varied bad; do
+for f in small reassembly retransmission nxdomain arp icmp varied bad; do
   [ -s "web/examples/$f.pcap" ] || { echo "missing web/examples/$f.pcap (tools/corpus/gen_examples.py)" >&2; exit 1; }
 done
 # Rust panic locations in dependencies can embed the builder's absolute

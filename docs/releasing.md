@@ -17,6 +17,10 @@ Pushing a version tag publishes ready-to-run CLI binaries on a GitHub Release. T
 | `install.sh`, `install.ps1` | the installers from [`packaging/`](../packaging/) |
 | `oxishark.rb` | the Homebrew formula, filled in for this release |
 
+The release notes open with an **Install** block (`tools/release/notes.sh`): the same
+`install.sh`, `install.ps1` and Homebrew commands as the README for an official release, and for a
+pre-release commands pinned to that version. GitHub's list of changes follows it.
+
 Each archive holds the `oxishark` executable, both licence files and the README. libzstd is
 compiled from the bundled sources and linked statically on every target, and no build needs a
 runtime that is not part of the OS: before packaging, CI checks `file` (static on Linux),
@@ -29,26 +33,64 @@ smoke-tested there under Rosetta 2.
 Archive names carry no version, so `https://github.com/vchernoy/oxishark/releases/latest/download/<file>`
 always points at the newest full release.
 
-## Cutting a release
+## How releases are made
 
-1. Set `version` under `[workspace.package]` in `Cargo.toml` to the new version, update
-   `Cargo.lock` (`cargo check`), and merge that change to `main`.
-2. Tag the merge commit and push the tag:
+Nobody has to push a tag: the workflow creates the tag itself, in the same run that publishes
+(a tag created with `GITHUB_TOKEN` would not start another workflow).
 
-   ```sh
-   git tag v0.1.0
-   git push origin v0.1.0
-   ```
+### Pre-releases: automatic
 
-   A tag with a suffix, such as `v0.1.0-rc.1`, makes a pre-release. The part before the suffix
-   must still equal the version in `Cargo.toml`, otherwise the workflow stops before building.
-3. The workflow builds and tests all six targets, runs both installers and `brew install` against
-   the new archives, and only then creates the release (or replaces its assets if it already
-   exists). After publishing, it installs once more from the release itself on Linux, macOS and
-   Windows.
+On every push to `main` the workflow reads `version` under `[workspace.package]` in `Cargo.toml`.
+If that version has no tag yet (neither `vX.Y.Z` nor any `vX.Y.Z-rc.N`), the run builds and
+tests all six targets, creates `vX.Y.Z-rc.1` on that commit and publishes it as a GitHub
+pre-release. If a tag exists, the run stops after reading the version. So:
 
-Pull requests that change the workflow, `tools/release/` or `packaging/` run every step except
-publishing, and so does a manual run (Actions → Release → Run workflow).
+- raising the version in `Cargo.toml` and merging produces `vX.Y.Z-rc.1` for the new version;
+- later pre-releases of the same version are made by hand: Actions → Release → Run workflow on
+  `main` with kind **prerelease**, which publishes the next free number (`rc.2`, `rc.3`, ...).
+
+Pre-releases are not marked "latest", so `releases/latest/download/...` and the installers'
+default keep pointing at the last full release, and they never update the Homebrew tap. To try
+one, pass its version: `curl -fsSL .../install.sh | OXISHARK_VERSION=0.1.0-rc.1 sh`.
+
+### Official releases: only on the maintainer's request
+
+Run Actions → Release → Run workflow on `main` with kind **official** and version equal to the
+version in `Cargo.toml` (for example `0.1.0`; the run stops if they differ, or if `v0.1.0`
+already exists). Agents start this run only when the maintainer asks for an official release in
+their own words.
+
+An official release first runs extra checks that pre-releases skip, and publishes only if all of
+them pass:
+
+- **CI is green on that commit**: the run waits for the `CI` workflow of the push to `main` (fmt,
+  clippy, tests, MSRV, the tshark comparison, the wasm build and browser check).
+- **The full test suite on every release target**: `cargo test --workspace --release` natively on
+  Linux musl x86_64 and arm64, macOS Apple Silicon and Intel (Rosetta 2), Windows x64 and ARM64,
+  with the same static settings as the shipped binaries. (On a test run on Dec 22 the two macOS
+  targets failed in the bash completion test, #603; fix it before the first official release.)
+- **The held-out comparison** (`heldout.yml`): fresh captures that are not in the corpus,
+  compared with tshark.
+Not included yet: the comparison against several tshark versions (`tshark-versions.yml`) fails
+before comparing anything on current runners (#601) and joins these checks once
+it works; the nightly fuzz run (long, tracked in #560); and the performance comparison (its
+numbers vary between runners, so it would block releases on noise).
+
+The release is then marked "latest", the Homebrew step runs (see below), and the crates are
+published to crates.io (see below).
+
+### A pushed tag still works
+
+Pushing `vX.Y.Z` or `vX.Y.Z-rc.N` by hand publishes that tag. The part before the suffix must
+equal the version in `Cargo.toml`; a tag without a suffix counts as official and runs the extra
+checks.
+
+### Checks on every publish
+
+Before anything is published the run builds and tests all six targets, runs both installers and
+`brew install` against the new archives; after publishing it installs once more from the release
+itself on Linux, macOS and Windows. Pull requests that change the workflow, `tools/release/` or
+`packaging/` run every step except publishing, and so does a manual run with kind **dry-run**.
 
 ## Homebrew
 
@@ -66,7 +108,7 @@ Users then install with:
 brew install vchernoy/oxishark/oxishark
 ```
 
-Until the tap token exists, the copy is done by hand (or by an agent) after each full release:
+Until the tap token exists, the copy is done by hand (or by an agent) after each official release:
 
 ```sh
 gh release download v0.1.0 --repo vchernoy/oxishark --pattern oxishark.rb
@@ -75,7 +117,7 @@ cp oxishark.rb ../homebrew-oxishark/Formula/oxishark.rb   # a clone of the tap
 
 ### Optional: let the workflow update the tap
 
-The publish job pushes the formula to the tap itself once the repository has the secret
+For an official release, the publish job pushes the formula to the tap itself once the repository has the secret
 `HOMEBREW_TAP_TOKEN`; without it the step prints a notice and is skipped, and the release is
 still published. Pre-releases never update the tap. To enable it:
 
@@ -85,6 +127,21 @@ still published. Pre-releases never update the tap. To enable it:
    Permissions: **Contents: Read and write** (nothing else). Pick an expiry and note it.
 3. In `vchernoy/oxishark` → Settings → Secrets and variables → Actions → New repository secret,
    name it `HOMEBREW_TAP_TOKEN` and paste the token.
+
+## crates.io
+
+An official release publishes `oxishark-core`, `oxishark-filter`, `oxishark-input`, `oxishark`
+and `oxiwatch` at the workspace version, in that order, and skips any crate whose version is
+already on crates.io. Pre-releases do not publish crates: crates.io versions cannot be deleted.
+
+The job uses crates.io Trusted Publishing, so the repository stores no crates.io token. Once per
+crate, on crates.io → the crate → Settings → Trusted Publishing, add GitHub with owner
+`vchernoy`, repository `oxishark`, workflow `release.yml` and no environment. A crate must exist
+before it can be configured, so its first version is published by hand:
+
+```sh
+git pull && cargo publish --locked -p oxishark-core -p oxishark-filter -p oxishark-input -p oxishark -p oxiwatch
+```
 
 ## Not done yet
 

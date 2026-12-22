@@ -18,10 +18,111 @@
 *|F|Hardware address length|dhcp.hw.len|FT_UINT8|dhcp|BASE_DEC|0x0|
 *|F|Hops|dhcp.hops|FT_UINT8|dhcp|BASE_DEC|0x0|
 *|F|Transaction ID|dhcp.id|FT_UINT32|dhcp|BASE_HEX|0x0|
+*|F|Seconds elapsed|dhcp.secs|FT_UINT16|dhcp|BASE_DEC|0x0|
+*|F|Bootp flags|dhcp.flags|FT_UINT16|dhcp|BASE_HEX|0x0|
+*|F|Broadcast flag|dhcp.flags.bc|FT_BOOLEAN|dhcp|16|0x8000|
+*|F|Reserved flags|dhcp.flags.reserved|FT_UINT16|dhcp|BASE_HEX|0x7fff|
 *|F|Client IP address|dhcp.ip.client|FT_IPv4|dhcp||0x0|
 *|F|Your (client) IP address|dhcp.ip.your|FT_IPv4|dhcp||0x0|
 *|F|Next server IP address|dhcp.ip.server|FT_IPv4|dhcp||0x0|
 *|F|Relay agent IP address|dhcp.ip.relay|FT_IPv4|dhcp||0x0|
+*|F|Client MAC address|dhcp.hw.mac_addr|FT_ETHER|dhcp||0x0|
+*|F|Server host name|dhcp.server|FT_STRING|dhcp||0x0|
+*|F|Boot file name|dhcp.file|FT_STRING|dhcp||0x0|
+*|F|Magic cookie|dhcp.cookie|FT_IPv4|dhcp||0x0|
+*|F|Server|dhcp.fqdn.s|FT_BOOLEAN|dhcp|8|0x1|If true, server should do DDNS update
+*|F|Server overrides|dhcp.fqdn.o|FT_BOOLEAN|dhcp|8|0x2|If true, server insists on doing DDNS update
+*|F|Encoding|dhcp.fqdn.e|FT_BOOLEAN|dhcp|8|0x4|If true, name is binary encoded
+*|F|Server DDNS|dhcp.fqdn.n|FT_BOOLEAN|dhcp|8|0x8|If true, server should not do any DDNS updates
+*|F|Flags|dhcp.fqdn.flags|FT_UINT8|dhcp|BASE_HEX|0x0|
+*|F|Reserved flags|dhcp.fqdn.mbz|FT_UINT8|dhcp|BASE_HEX|0xf0|
+*|F|A-RR result|dhcp.fqdn.rcode1|FT_UINT8|dhcp|BASE_DEC|0x0|Result code of A-RR update
+*|F|PTR-RR result|dhcp.fqdn.rcode2|FT_UINT8|dhcp|BASE_DEC|0x0|Result code of PTR-RR update
+*|F|Client name|dhcp.fqdn.name|FT_STRING|dhcp||0x0|Name to register via DDNS
+*|F|Option|dhcp.option.type|FT_UINT8|dhcp|BASE_DEC|0x0|DHCP/BOOTP option type
+*|F|Length|dhcp.option.length|FT_UINT8|dhcp|BASE_DEC|0x0|DHCP/BOOTP option length
+*|F|Subnet Mask|dhcp.option.subnet_mask|FT_IPv4|dhcp||0x0|Option 1: Subnet Mask
+*|F|Router|dhcp.option.router|FT_IPv4|dhcp||0x0|Option 3: Router
+*|F|Time Server|dhcp.option.time_server|FT_IPv4|dhcp||0x0|Option 4: Time Server
+*|F|Name Server|dhcp.option.name_server|FT_IPv4|dhcp||0x0|Option 5: Name Server
+*|F|Domain Name Server|dhcp.option.domain_name_server|FT_IPv4|dhcp||0x0|Option 6: Domain Name Server
+*|F|Log Server|dhcp.option.log_server|FT_IPv4|dhcp||0x0|Option 7: Log Server
+*|F|Quotes Server|dhcp.option.quotes_server|FT_IPv4|dhcp||0x0|Option 8: Quotes Server
+*|F|LPR Server|dhcp.option.lpr_server|FT_IPv4|dhcp||0x0|Option 9: LPR Server
+*|F|Impress Server|dhcp.option.impress_server|FT_IPv4|dhcp||0x0|Option 10: Impress Server
+*|F|Resource Location Server|dhcp.option.resource_location_server|FT_IPv4|dhcp||0x0|Option 11: Resource Location Server
+*|F|Host Name|dhcp.option.hostname|FT_STRINGZ|dhcp||0x0|Option 12: Host Name
+*|F|Boot File Size|dhcp.option.boot_file_size|FT_UINT16|dhcp|BASE_DEC|0x0|Option 13: Boot File Size
+*|F|Merit Dump File|dhcp.option.merit_dump_file|FT_STRINGZ|dhcp||0x0|Option 14: Merit Dump File
+*|F|Domain Name|dhcp.option.domain_name|FT_STRINGZ|dhcp||0x0|Option 15: Domain Name
+*|F|Swap Server|dhcp.option.swap_server|FT_IPv4|dhcp||0x0|Option 16: Swap Server
+*|F|Root Path|dhcp.option.root_path|FT_STRINGZ|dhcp||0x0|Option 17: Root Path
+*|F|Extensions Path|dhcp.option.extension_path|FT_STRINGZ|dhcp||0x0|Option 18: Extensions Path
+*|F|IP Forwarding|dhcp.option.ip_forwarding|FT_BOOLEAN|dhcp|0|0x0|Option 19: IP Forwarding
+*|F|IP Address|dhcp.option.policy_filter.ip|FT_IPv4|dhcp||0x0|Option 21: IP address
+*|F|Subnet Mask|dhcp.option.policy_filter.subnet_mask|FT_IPv4|dhcp||0x0|Option 21: Subnet Mask
+*|F|Non-Local Source Routing|dhcp.option.non_local_source_routing|FT_BOOLEAN|dhcp|0|0x0|Option 20: Non-Local Source Routing
+*|F|Maximum Datagram Reassembly Size|dhcp.option.max_datagram_reassembly_size|FT_UINT16|dhcp|BASE_DEC|0x0|Option 22: Maximum Datagram Reassembly Size
+*|F|Default IP Time-to-Live|dhcp.option.default_ip_ttl|FT_UINT8|dhcp|BASE_DEC|0x0|Option 23: Default IP Time-to-Live
+4.0|F|Path MTU Aging Timeout|dhcp.option.path_mtu_aging_timeout|FT_UINT32|dhcp|BASE_DEC|0x0|Option 24: Path MTU Aging Timeout
+4.2,4.4,4.6|F|Path MTU Aging Timeout|dhcp.option.path_mtu_aging_timeout|FT_UINT32|dhcp|BASE_CUSTOM|0x0|Option 24: Path MTU Aging Timeout
+*|F|Path MTU Plateau Table Item|dhcp.option.path_mtu_plateau_table_item|FT_UINT16|dhcp|BASE_DEC|0x0|Option 25: Path MTU Plateau Table Item
+*|F|Interface MTU|dhcp.option.interface_mtu|FT_UINT16|dhcp|BASE_DEC|0x0|Option 26: Interface MTU
+*|F|All Subnets are Local|dhcp.option.all_subnets_are_local|FT_BOOLEAN|dhcp|0|0x0|Option 27: All Subnets are Local
+*|F|Broadcast Address|dhcp.option.broadcast_address|FT_IPv4|dhcp||0x0|Option 28: Broadcast Address
+*|F|Perform Mask Discovery|dhcp.option.perform_mask_discovery|FT_BOOLEAN|dhcp|0|0x0|Option 29: Perform Mask Discovery
+*|F|Mask Supplier|dhcp.option.mask_supplier|FT_BOOLEAN|dhcp|0|0x0|Option 30: Mask Supplier
+*|F|Perform Router Discover|dhcp.option.perform_router_discover|FT_BOOLEAN|dhcp|0|0x0|Option 31: Perform Router Discover
+*|F|Router Solicitation Address|dhcp.option.router_solicitation_address|FT_IPv4|dhcp||0x0|Option 32: Router Solicitation Address
+*|F|Destination IP Address|dhcp.option.static_route.ip|FT_IPv4|dhcp||0x0|Option 33: Destination IP address
+*|F|Destination Router|dhcp.option.static_route.router|FT_IPv4|dhcp||0x0|Option 33: Destination Router
+*|F|Trailer Encapsulation|dhcp.option.trailer_encapsulation|FT_BOOLEAN|dhcp|0|0x0|Option 34: Trailer Encapsulation
+4.0|F|ARP Cache Timeout|dhcp.option.arp_cache_timeout|FT_UINT32|dhcp|BASE_DEC|0x0|Option 35: ARP Cache Timeout
+4.2,4.4,4.6|F|ARP Cache Timeout|dhcp.option.arp_cache_timeout|FT_UINT32|dhcp|BASE_CUSTOM|0x0|Option 35: ARP Cache Timeout
+*|F|Ethernet Encapsulation|dhcp.option.ethernet_encapsulation|FT_BOOLEAN|dhcp|0|0x0|Option 36: Ethernet Encapsulation
+*|F|TCP Default TTL|dhcp.option.tcp_default_ttl|FT_UINT8|dhcp|BASE_DEC|0x0|Option 37: TCP Default TTL
+4.0|F|TCP Keepalive Interval|dhcp.option.tcp_keepalive_interval|FT_UINT32|dhcp|BASE_DEC|0x0|Option 38: TCP Keepalive Interval
+4.2,4.4,4.6|F|TCP Keepalive Interval|dhcp.option.tcp_keepalive_interval|FT_UINT32|dhcp|BASE_CUSTOM|0x0|Option 38: TCP Keepalive Interval
+*|F|TCP Keepalive Garbage|dhcp.option.tcp_keepalive_garbage|FT_BOOLEAN|dhcp|0|0x0|Option 39: TCP Keepalive Garbage
+*|F|Network Information Service Domain|dhcp.option.nis_domain|FT_STRINGZ|dhcp||0x0|Option 40: Network Information Service Domain
+*|F|Network Information Service Server|dhcp.option.nis_server|FT_IPv4|dhcp||0x0|Option 41: Network Information Service Server
+*|F|Network Time Protocol Server|dhcp.option.ntp_server|FT_IPv4|dhcp||0x0|Option 42: Network Time Protocol Server
+*|F|NetBIOS over TCP/IP Name Server|dhcp.option.netbios_over_tcpip_name_server|FT_IPv4|dhcp||0x0|Option 44: NetBIOS over TCP/IP Name Server
+*|F|NetBIOS over TCP/IP Datagram Distribution Name Server|dhcp.option.netbios_over_tcpip_dd_name_server|FT_IPv4|dhcp||0x0|Option 45: NetBIOS over TCP/IP Datagram Distribution Name Server
+*|F|NetBIOS over TCP/IP Node Type|dhcp.option.netbios_over_tcpip_node_type|FT_UINT8|dhcp|BASE_DEC|0x0|Option 46: NetBIOS over TCP/IP Node Type
+*|F|NetBIOS over TCP/IP Scope|dhcp.option.netbios_over_tcpip_scope|FT_STRINGZ|dhcp||0x0|Option 47: NetBIOS over TCP/IP Scope
+*|F|X Window System Font Server|dhcp.option.xwindows_system_font_server|FT_IPv4|dhcp||0x0|Option 48: X Window System Font Server
+*|F|X Window System Display Manager|dhcp.option.xwindows_system_display_manager|FT_IPv4|dhcp||0x0|Option 49: X Window System Display Manager
+*|F|Requested IP Address|dhcp.option.requested_ip_address|FT_IPv4|dhcp||0x0|Option 50: Requested IP Address
+4.0|F|IP Address Lease Time|dhcp.option.ip_address_lease_time|FT_UINT32|dhcp|BASE_DEC|0x0|Option 51: IP Address Lease Time
+4.2,4.4,4.6|F|IP Address Lease Time|dhcp.option.ip_address_lease_time|FT_UINT32|dhcp|BASE_CUSTOM|0x0|Option 51: IP Address Lease Time
+*|F|Option Overload|dhcp.option.option_overload|FT_UINT8|dhcp|BASE_DEC|0x0|Option 52: Option Overload
+*|F|DHCP|dhcp.option.dhcp|FT_UINT8|dhcp|BASE_DEC|0x0|Option 53: DHCP option
+*|F|DHCP Server Identifier|dhcp.option.dhcp_server_id|FT_IPv4|dhcp||0x0|Option 54: DHCP Server Identifier
+*|F|Parameter Request List Item|dhcp.option.request_list_item|FT_UINT8|dhcp|BASE_DEC|0x0|Option 55: Parameter Request List Item
+*|F|Message|dhcp.option.message|FT_STRINGZ|dhcp||0x0|Option 56: Option message
+*|F|Maximum DHCP Message Size|dhcp.option.dhcp_max_message_size|FT_UINT16|dhcp|BASE_DEC|0x0|Option 57: Maximum DHCP Message Size
+4.0|F|Renewal Time Value|dhcp.option.renewal_time_value|FT_UINT32|dhcp|BASE_DEC|0x0|Option 58: Renewal Time Value
+4.2,4.4,4.6|F|Renewal Time Value|dhcp.option.renewal_time_value|FT_UINT32|dhcp|BASE_CUSTOM|0x0|Option 58: Renewal Time Value
+4.0|F|Rebinding Time Value|dhcp.option.rebinding_time_value|FT_UINT32|dhcp|BASE_DEC|0x0|Option 59: Rebinding Time Value
+4.2,4.4,4.6|F|Rebinding Time Value|dhcp.option.rebinding_time_value|FT_UINT32|dhcp|BASE_CUSTOM|0x0|Option 59: Rebinding Time Value
+*|F|Vendor class identifier|dhcp.option.vendor_class_id|FT_STRINGZ|dhcp||0x0|Option 60: Vendor class identifier
+*|F|Network Information Service+ Domain|dhcp.option.nis_plus_domain|FT_STRINGZ|dhcp||0x0|Option 64: Network Information Service+ Domain
+*|F|Network Information Service+ Server|dhcp.option.nis_plus_server|FT_IPv4|dhcp||0x0|Option 65: Network Information Service+ Server
+*|F|TFTP Server Name|dhcp.option.tftp_server_name|FT_STRINGZ|dhcp||0x0|Option 66: TFTP Server Name
+*|F|Bootfile name|dhcp.option.bootfile_name|FT_STRINGZ|dhcp||0x0|Option 67: Bootfile name
+*|F|Mobile IP Home Agent|dhcp.option.mobile_ip_home_agent|FT_IPv4|dhcp||0x0|Option 68: Mobile IP Home Agent
+*|F|SMTP Server|dhcp.option.smtp_server|FT_IPv4|dhcp||0x0|Option 69: SMTP Server
+*|F|POP3 Server|dhcp.option.pop3_server|FT_IPv4|dhcp||0x0|Option 70: POP3 Server
+*|F|NNTP Server|dhcp.option.nntp_server|FT_IPv4|dhcp||0x0|Option 71: NNTP Server
+*|F|Default WWW Server|dhcp.option.default_www_server|FT_IPv4|dhcp||0x0|Option 72: Default WWW Server
+*|F|Default Finger Server|dhcp.option.default_finger_server|FT_IPv4|dhcp||0x0|Option 73: Default Finger Server
+*|F|Default IRC Server|dhcp.option.default_irc_server|FT_IPv4|dhcp||0x0|Option 74: Default IRC Server
+*|F|StreetTalk Server|dhcp.option.streettalk_server|FT_IPv4|dhcp||0x0|Option 75: StreetTalk Server
+*|F|StreetTalk Directory Assistance Server|dhcp.option.streettalk_da_server|FT_IPv4|dhcp||0x0|Option 76: StreetTalk Directory Assistance Server
+*|F|Client System Architecture|dhcp.option.client_system_architecture|FT_UINT16|dhcp|BASE_DEC|0x0|Option 93: Client System Architecture
+*|F|Private/Proxy autodiscovery|dhcp.option.private_proxy_autodiscovery|FT_STRINGZ|dhcp||0x0|Option 252: Private/Proxy autodiscovery
+*|F|Option End|dhcp.option.end|FT_UINT8|dhcp|BASE_DEC|0x0|Option 255: End
 *|P|DHCPv6|dhcpv6
 *|F|Message type|dhcpv6.msgtype|FT_UINT8|dhcpv6|BASE_DEC|0x0|
 *|F|Transaction ID|dhcpv6.xid|FT_UINT24|dhcpv6|BASE_HEX|0x0|

@@ -34,11 +34,39 @@ def check(path, writer, sig, expected, partial=False):
                 rows += row
             proc.send_signal(sig)
             code = proc.wait(timeout=5)
-            if sig == signal.SIGUSR1:
-                if code != -sig:
-                    raise SystemExit(f"SIGUSR1 returned {code}")
-            elif code or rows + proc.stdout.read() != expected or proc.stderr.read():
+            if code or rows + proc.stdout.read() != expected or proc.stderr.read():
                 raise SystemExit(f"unexpected result on {path}, {sig}, exit {code}")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def snapshot():
+    """SIGUSR1 prints one statistics line on stderr and the run goes on (tshark dies instead)."""
+    with subprocess.Popen(
+        [CLI, "-r", "-", *OPTIONS],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        bufsize=0,
+    ) as proc:
+        try:
+            proc.stdin.write(DATA)
+            for number in range(1, 6):
+                if not select.select([proc.stdout], [], [], 10)[0]:
+                    raise SystemExit(f"timeout waiting for frame {number}")
+                proc.stdout.readline()
+            proc.send_signal(signal.SIGUSR1)
+            if not select.select([proc.stderr], [], [], 10)[0]:
+                raise SystemExit("timeout waiting for the SIGUSR1 snapshot")
+            line = proc.stderr.readline()
+            if not line.startswith(b"oxishark: statistics: 5 frames read"):
+                raise SystemExit(f"unexpected snapshot {line!r}")
+            if proc.poll() is not None:
+                raise SystemExit("the run stopped on SIGUSR1")
+            proc.send_signal(signal.SIGTERM)
+            if proc.wait(timeout=5) != 0:
+                raise SystemExit("SIGTERM after a snapshot did not end cleanly")
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -58,7 +86,7 @@ def main():
                 check("-", None, sig, expected)
                 check(path, writer, sig, expected)
             check("-", None, signal.SIGTERM, expected, partial=True)
-            check("-", None, signal.SIGUSR1, expected)
+        snapshot()
     print("Pipe stop: 8 cases passed")
 
 

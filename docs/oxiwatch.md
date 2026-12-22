@@ -1,0 +1,943 @@
+# oxiwatch: Zeek-style logs on the oxishark core
+
+`oxiwatch` is a second, thin binary in this workspace (crate `crates/oxiwatch`). It reads the
+same captures as `oxishark` and writes connection logs in the format of
+[Zeek](https://zeek.org)'s `conn.log`: one row per connection instead of one row per packet.
+This is the first thing Zeek gives that oxishark does not: a per-connection summary with a
+connection state and a compact history of what each side did.
+
+```
+oxiwatch -r capture.pcap              # writes ./conn.log
+oxiwatch -r capture.pcapng.gz -d out  # writes out/conn.log
+cat capture.pcap | oxiwatch -r - --stdout
+```
+
+## Why a separate binary
+
+`oxishark` imitates tshark flag for flag; Zeek's command line and output have nothing in common
+with it, and mixing the two would make flags collide. Both binaries share the libraries instead:
+
+- `oxishark-core`: capture reading and dissection (every packet is dissected with
+  `dissect_as`, exactly as for `oxishark`).
+- `oxishark-input`: opening files and standard input, gzip/LZ4/zstd, stopping a FIFO read on
+  SIGINT/SIGTERM/SIGHUP, reporting a cut-short capture (moved out of the CLI for this, #558).
+
+`oxiwatch` itself is only the connection table (`src/conn.rs`), the reduction of a dissected frame
+to what the table needs (`src/packet.rs`) and Zeek's log format (`src/log.rs`).
+
+## Adding a log
+
+Every frame is dissected once; the connection table counts it and returns its connection (`Seen`:
+uid, endpoints, direction). Then each protocol analyzer sees the packet (`analyzer::Ctx`: the
+frame, oxishark's dissected fields, the connection, the transport payload bytes). At the end each
+analyzer gives its rows; `writer::text` writes them in Zeek's format and an analyzer can name the
+connection's `service` for conn.log.
+
+A new log is one file under `crates/oxiwatch/src/analyzers/` that implements
+`analyzer::Analyzer`, plus one line in `analyzers::all()`, so work on different logs does not touch
+the same code. `oxiwatch` writes every log that has rows (`<name>.log`); `--stdout --log <name>`
+prints one. Compare with Zeek: `tools/zeek/compare.py <dir> --log <name>` (add the log's key
+columns to `KEYS` there, and the log to `tools/zeek/thresholds.json` so CI compares it, see
+[Comparison in CI](#comparison-in-ci)), and keep a test with Zeek's reference log in `tests/data/` using
+`tests/common`.
+
+## Clean-room rule for Zeek
+
+Zeek is BSD-licensed, so the rule is lighter than for Wireshark/tshark, but it is still a
+behaviour-compatible reimplementation, not a port:
+
+- Work from Zeek's public documentation (the `conn.log` reference: columns, `conn_state` values,
+  `history` letters) and from Zeek's output on our captures.
+- Values Zeek prints on request count as observed behaviour, for example
+  `zeek -e 'print Site::private_address_space;'` (the list of local networks in `src/log.rs`)
+  and the inactivity timeouts.
+- Reading Zeek's source is allowed only where the documentation is silent, never to copy code
+  line by line, and a PR that does it says what was read and where. The first version used none.
+  The TCP details of `conn.log` (#565) were taken from Zeek 9.0.2's sources where the
+  documentation says nothing: what counts as a retransmission, a content gap or a zero window,
+  the TCP endpoint states and payload sizes, the role flips (likely server ports, a SYN-ACK
+  seen first, a DNS response seen first), the connection timers, fragment reassembly and which
+  malformed IP headers are dropped. The files read are listed in `src/tcp.rs`, `src/frag.rs`
+  and `src/conn.rs`; every rule was checked against Zeek's output on generated captures
+  (`tools/corpus/gen_conn_gaps.py`).
+- The Wireshark/tshark rule in `CLAUDE.md` is unchanged: never read its source.
+
+## What the first version does
+
+Columns: all 22 columns of Zeek 9's default `conn.log`, in Zeek's order, with Zeek's header
+lines (`#open`/`#close` are the current UTC time, as Zeek writes the local time).
+
+| column | how it is filled |
+|---|---|
+| `ts`, `duration` | first packet; time of the latest packet minus the first, as doubles. TCP packets after both sides have closed (FIN or RST) do not extend it. Times are cut to microseconds (Zeek reads captures with microsecond precision). A zero duration (one packet) leaves `duration` and the byte counts unset (`-`). |
+| `uid` | `C` + 17 base-62 characters, derived from the connection, so the same capture always gives the same ids. Zeek's are random; they are never compared. |
+| `id.*`, `proto` | the outermost IP and transport headers, read as Zeek reads them: the protocol the IP header names, at the place its header length says (IPv4 addresses from the header, not the last hop of a source route). ICMP uses the type and the reply type as ports (8/0, 13/14, 15/16, 17/18; ICMPv6 128/129, 133/134, 135/136), otherwise type and code. Other IP protocols, and an IPv6 extension header cut short, are `unknown_transport` with ports 0. |
+| originator | the sender of the first packet, unless: it comes from one of Zeek's `likely_server_ports` and goes to one that is not (TCP: not a plain SYN; both likely: towards the lower port), which flips it at once (`^` first in `history`); a TCP connection that starts with a SYN-ACK is flipped when an ACK or data follows (`^h`); an ICMP reply seen first; a UDP connection on a DNS port whose first message, from the originator, is a DNS response (`^` after the first letter; the counters stay). |
+| `service` | `http` or `dns` when oxishark dissects that protocol in the connection; for TCP only when the handshake was seen. |
+| `orig_bytes`, `resp_bytes` | TCP: the sequence space each side used, from its first sequence number to the highest one sent or acknowledged (SYN and FIN not counted); UDP: the sum of the UDP length fields minus 8; ICMP: bytes after the 8-byte header. |
+| `conn_state` | TCP: Zeek's endpoint states (inactive, SYN sent, SYN-ACK sent, partial, established, closed, reset) moved by every segment, then mapped to `S0`, `S1`, `SF`, `REJ`, `S2`, `S3`, `RSTO`, `RSTR`, `RSTOS0`, `RSTRH`, `SH`, `SHR`, `OTH` as Zeek's `conn_state` script function does. UDP: `SF` when both sides sent, `S0` (originator only), `SHR` (responder only), `OTH` (neither: a UDP length below 8 does not count). ICMP and others: `OTH`. |
+| `history` | every letter of the documentation: `S`, `H`, `A`, `D`, `F`, `R`, `I` (FIN+RST), `Q` (SYN with FIN or RST), `T` (retransmission: a data segment that does not pass the highest sequence number), `W` (zero window, not with or after a RST or once the peer closed), `G` (content gap, reported when the peer acknowledges data that was never seen, while both sides are established), `C` (bad checksum, with `--checksums`), `X` (a reassembly limit, or a DNS message with more than 25 questions), `^` (flip). Upper case for the originator. `A`, `D`, `I`, `Q` once per side; `S`, `H`, `F`, `R` again when the sequence number differs; `T`, `W`, `G`, `C` at the 1st, 10th, 100th... time. |
+| `local_orig`, `local_resp` | membership in Zeek's default `Site::private_address_space`. |
+| `missed_bytes` | bytes of the content gaps. `tunnel_parents` is always `-`. |
+| `ip_proto` | the IP protocol number. |
+
+Connections on the same endpoints are split as Zeek removes them:
+
+- after the inactivity timeouts (TCP 5 min, UDP/ICMP/other 1 min);
+- by Zeek's TCP timers, which run at the time of the packet that moves the clock past them: a
+  completed close removes the connection 5 s after its last packet; an unanswered SYN after 5 s;
+  a periodic check (5 s after the start, then every 6 s) removes a connection quiet for 5 s that
+  is closed on one side while the other closed, reset or never spoke, or where neither spoke;
+- by the DNS analyzer's check on UDP DNS ports (every 10 s: quiet for 9 s or more);
+- when a SYN starts a new connection: any SYN once a side has closed, otherwise a SYN with
+  another initial sequence number.
+
+IP fragments are reassembled (keyed on the addresses and the identification, the first data
+received winning where fragments overlap, given up after 5 min); the datagram counts once, at the
+time of the fragment that completes it, with its whole size. A fragment cut by the snap length is
+dropped, unless it is the first one, which is read as it is. Packets Zeek drops are dropped too:
+an IP header that is cut short, shorter than 20 bytes, longer than the packet, or announcing more
+bytes than the frame had on the wire; a TCP header cut before 20 bytes, UDP or ICMP before 8. A TCP
+header whose length field is too small or too large keeps the connection but is not counted; an
+ICMP message cut by the snap length counts its bytes but not the packet.
+
+`oxiwatch --checksums` checks IPv4 header, TCP, UDP and ICMP checksums as Zeek does without `-C`:
+a bad IPv4 header is dropped, a bad TCP or UDP segment is recorded as `C`/`c` and otherwise
+ignored (so its data later shows as a gap). By default checksums are ignored, like `zeek -C`,
+because captures taken on the sending host often carry checksums the network card fills in later.
+
+Rows are written sorted by start time. Zeek writes a row when the connection is removed, so its
+order differs; the comparison sorts both.
+
+## Agreement with Zeek
+
+Reference: Zeek 9.0.2, `zeek -C -r <capture>`, official `zeek/zeek` container image.
+`tools/zeek/compare.py` matches rows on (proto, endpoints, ts) and compares every other
+column except `uid`:
+
+```
+python3 tools/zeek/compare.py <dir> --zeek "docker run --rm -v {dir}:/w -w /w zeek/zeek:latest zeek -C -r in.pcap"
+```
+
+On 2026-12-22, on the 39 captures in this repository:
+
+- the 11 ordinary captures (loopback HTTP and DNS, `web/examples/varied.pcap`, the DNS samples,
+  `tcp_http`, VLAN, SLL): all 62 connections found, all 1302 cells equal (the TLS `service`
+  difference is gone with `ssl.log`);
+- all captures, including the synthetic edge and malformed ones: 235 of Zeek's 241 rows found
+  (before #565: 200), 99.0% of the cells of matched rows equal (before: 98.4%), 11 extra rows of
+  ours (before: 107). Of the 48 cells that differ, 38 are `service` and the other 10 are in
+  captures whose link layer Zeek decodes differently (see below);
+- the five captures of `tools/corpus/gen_conn_gaps.py` (retransmissions, zero windows, gaps,
+  odd flags, flips, fragments, timers, checksums): all 69 rows found, every cell equal except 6
+  `service` cells.
+
+`tests/zeek.rs` keeps Zeek's logs for 15 captures (`tests/data/*.zeek-conn.log`, the generated
+captures next to them) and fails on any new difference.
+
+## Known differences (not done yet)
+
+- No service is detected besides HTTP, DNS and TLS (`ssl`, see [ssl.log](#ssllog)); which UDP
+  traffic counts as DNS, NTP or HTTP also differs from Zeek's analyzers (`service` is set when
+  oxishark dissects the protocol, Zeek sets it when its analyzer confirms it).
+- Tunnels (VXLAN, GRE, IP-in-IP) are logged as the outer connection only; Zeek also logs the
+  inner one with `tunnel_parents`.
+- `X` is produced for TCP reassembly limits and DNS question counts only (not for other
+  analyzer limits).
+- The link layer is decoded by oxishark's dissection, which follows tshark: Zeek does not decode
+  some link types (DLT 14 raw IP, some BSD loopback and PPP variants, radiotap details), reads
+  IPv4 in a DLT 229 (IPv6) capture, and reads an IPv4 packet behind an Ethernet type that says
+  IPv6; those rows differ (`corpus/synthetic/{loop,null,ppp,radiotap,rawip_229,rawip_dlt14}`,
+  `web/examples/bad.pcap`).
+
+## Next
+
+1. Comparison in CI (a job with the `zeek/zeek` image, like the tshark comparison).
+2. Close the gaps above, most used first: tunnels.
+3. More logs on the same table: `dns.log`, `http.log`.
+4. ~~A connections view in the web page~~: done, the **Connections** tab (`docs/wasm.md`).
+
+## Connections in the web page
+
+The **Connections** tab next to the packet list shows the `conn.log` view of the same file, computed
+in the browser by the same code (`oxiwatch` without its `cli` feature, so without file and signal
+handling):
+
+- one row per connection: start, endpoints, protocol, service, duration, bytes each way, packets,
+  state and history;
+- the state as a short label with colour (for example green `SF` "completed normally", amber
+  `S0` "no answer", red `REJ`/`RSTO`/`RSTR` "rejected or reset"), the full meaning on hover;
+- `history` drawn as a row of small letter chips, upper case on one side and lower case on the
+  other, so a handshake, data and close read at a glance;
+- sorting by any column; the page's display filter restricts the frames counted (filters on
+  connection columns such as `conn_state == "REJ"` would come later);
+- clicking a connection sets a display filter for its packets (both addresses and both ports;
+  connections split by timeouts on the same ports are not told apart yet);
+- a "Download conn.log" button that saves the exact text `oxiwatch` writes, for Zeek tooling.
+
+## dns.log
+
+`src/analyzers/dns.rs` writes Zeek's `dns.log`: one row per DNS query and its reply, with Zeek 9's
+26 default columns in Zeek's order (`ts`, `uid`, `id.*`, `proto`, `trans_id`, `rtt`, `query`,
+`qclass`/`qclass_name`, `qtype`/`qtype_name`, `rcode`/`rcode_name`, `AA`, `TC`, `RD`, `RA`, `Z`,
+`answers`, `TTLs`, `rejected`, `opcode`/`opcode_name`).
+
+```
+oxiwatch -r capture.pcap                       # writes conn.log and dns.log
+oxiwatch -r capture.pcap --stdout --log dns
+```
+
+How it works:
+
+- The DNS messages are parsed from the transport payload by the analyzer itself, not taken from
+  oxishark's DNS dissection, because Zeek decodes them its own way. Zeek's DNS analyzer is attached by
+  port: UDP 53, 137, 5353, 5355 and TCP 53 on the responder side (`DNS::ports`). DNS over TCP is
+  reassembled per direction and split on the 2-byte message lengths.
+- Queries and replies are paired the way Zeek's DNS script does it (`base/protocols/dns/main.zeek`):
+  per connection, by transaction id, first in first out, with Zeek's limits of 50 waiting ids and
+  50 waiting messages per id; a reply seen first waits for its query; rows still waiting when the
+  capture ends are written as they are. Messages to a multicast address are each a row of their own.
+- Which fields a message fills follows that script: `RD`, `TC`, `Z`, `qclass` and `qtype` come from
+  the query; `rcode` from the reply; `AA`, `RA`, `rtt` and `query` (when the query was not seen)
+  only from an answer record; `rejected` for a reply without any record, or with an error code and
+  no question. A zero round trip leaves `rtt` unset.
+- The roles of a connection are those of the connection table, which turns connections around as
+  Zeek does (by likely server ports, and for DNS when the first message is a reply sent by the
+  originator); the analyzer is attached by the responder's port before that DNS flip.
+- `answers` holds the text Zeek gives each record type (addresses, names, `TXT <len> <text>`,
+  `HINFO`, `CAA`, `NAPTR`, `RRSIG <type> <signer>`, `DNSKEY`, `DS`, `NSEC`, `NSEC3`, `SSHFP`, `LOC`,
+  `SVCB`/`HTTPS`, `<unknown type=N>`, and `pre:`/`add:`/`del:` for dynamic updates); names are in
+  lower case. Text is escaped like Zeek's ASCII writer: valid UTF-8 without control characters is
+  written as it is, any other text byte by byte as `\xNN`.
+- Damaged messages give what Zeek gives: the fields decoded before the damage. Zeek reads each
+  record type field by field, so a record whose stated length is wrong moves the next record; this
+  and the other details (records cut short, empty records, more than 25 questions, NetBIOS opcodes,
+  update zones that are not SOA) were observed on `tools/corpus/gen_zeek_dns.py`'s captures.
+- `conn.log` gets `service` `dns` exactly where the analyzer decoded a message through its answers
+  (Zeek's protocol confirmation); a protocol violation (more than 25 questions, a NAPTR record too
+  short) removes it and stops the analyzer for the connection, unless the connection has carried
+  more than 10 KiB (`DPD::ignore_violations_after`). An analyzer can claim a service this way
+  (`Analyzer::decides_service`); oxishark's own dissection no longer decides `dns` in `oxiwatch`.
+- The browser's **Connections** tab uses the same analyzers (`Logs::conns`), so its `service`
+  column and its "Download conn.log" stay equal to `oxiwatch`'s `conn.log`.
+
+### Agreement with Zeek
+
+Reference: Zeek 9.0.2 (`zeek -C -r in.pcap`, official container image); `tools/zeek/compare.py
+<dir> --log dns` matches rows on `ts`, `id.*` and `trans_id`. On 2026-12-22:
+
+| captures | Zeek rows | rows matched | cells equal |
+|---|---|---|---|
+| the 13 captures of the repository with DNS in Zeek's output | 138 | 137 (+2 extra) | 3425 of 3425 |
+| `gen_zeek_dns.py`: `zeek_dns_udp`, `zeek_dns_records`, `zeek_dns_tcp` | 339 | 339 | 8450 of 8450 |
+| `gen_zeek_dns.py --random 1`, `2`, `3` (1,800 connections of random messages) | 4064 | 4064 | 101003 of 101025 (99.98%) |
+
+`tests/zeek_dns.rs` keeps Zeek's `dns.log` for eight captures (five from the repository and the
+three generated ones, in `tests/data/`) and fails on any difference, and checks `conn.log`'s
+`service` against Zeek's for the generated ones.
+
+### Known differences
+
+- The 3 unmatched rows of the repository captures come from link types 229 and 14
+  (`corpus/synthetic/rawip_*`), which oxiwatch and Zeek decode differently, as in `conn.log`.
+- In random, heavily damaged messages a few records are still decoded differently (22 cells in
+  4064 rows): records whose length is wrong for their type and are followed by more damage.
+- NetBIOS name service replies (types NB and NBSTAT) are decoded for their length only, as Zeek
+  reports nothing for them; `decode_netbios_name` is emulated for query names of 32 letters.
+
+### Zeek source read
+
+Zeek's documentation does not describe how its DNS parser handles damaged messages. Besides its
+documentation and output, these parts of Zeek were read, and the behaviour reimplemented, not
+copied: the DNS script `base/protocols/dns/main.zeek` (pairing, which field comes from which event),
+`base/frameworks/analyzer/dpd.zeek` (protocol violations and `service`), the defaults in
+`init-bare.zeek` (`dns_max_queries`, `dns_skip_all_auth`/`addl`), and in `src/analyzer/protocol/dns/DNS.cc`
+`ParseMessage` (confirmation and violations), `ParseAnswer` (dynamic update records, empty records),
+`ParseRR_AAAA`, `ParseRR_NSEC3`, `ParseRR_NAPTR`, `ParseRR_TXT`, `ParseRR_HINFO` and the `Extract*`
+and `extract_char_string` helpers (how a field past the end of the record or message is read).
+
+## ssl.log
+
+`ssl.log` has one row per TCP connection that carries a TLS (or SSL 3.0) handshake, with Zeek 9's
+18 default columns. Nothing is decrypted: everything comes from the records and handshake messages
+sent in clear (`src/analyzers/ssl.rs`). A connection with a TLS hello also gets `service` `ssl`
+in `conn.log`.
+
+How it works: each direction of the TCP connection is put back in sequence order (out-of-order
+and repeated segments are handled), cut into TLS records, and handshake messages are reassembled
+across records. A connection is looked at when the start of either direction matches Zeek's
+`dpd_tls_client` or `dpd_tls_server` signature, or when the responder port is one of Zeek's
+`SSL::ssl_ports` (443, 465, 563, 585, 614, 636, 989, 990, 992, 993, 995, 5223). As in Zeek, reading
+stops once both sides encrypt (the session is established); the row then holds what the handshake
+showed.
+
+| column | how it is filled |
+|---|---|
+| `ts` | the packet that completed the first TLS record |
+| `version` | the server's `supported_versions` extension, else the `ServerHello` version |
+| `cipher` | the `ServerHello` cipher suite |
+| `curve` | the server's `key_share` group (TLS 1.3) or the named curve of an ECDHE `ServerKeyExchange` |
+| `server_name` | the first host name of the client's SNI extension |
+| `resumed` | TLS 1.2 and older: the server echoes the session id the client offered, or a client that sent a session ticket with an empty session id sends `ChangeCipherSpec` without a `ClientKeyExchange`; TLS 1.3: the server accepts the client's `pre_shared_key` |
+| `last_alert` | the last alert sent in clear by either side |
+| `next_protocol` | the server's ALPN choice (TLS 1.2 and older; TLS 1.3 encrypts it) |
+| `established` | both sides started encrypting: after their `ChangeCipherSpec` (TLS 1.2 and older), or their first application-data record (TLS 1.3) |
+| `ssl_history` | one letter per handshake message, `ChangeCipherSpec` (`i`), alert (`l`) and heartbeat (`b`), upper case for the client; a `ServerHello` that is a `HelloRetryRequest` is `j`; at most 100 letters |
+| `cert_chain_fps`, `client_cert_chain_fps` | SHA-256 of each certificate of the server's and the client's `Certificate` message, once any was seen (`(empty)` for a side that sent none) |
+| `sni_matches_cert` | whether the SNI name is one of the server certificate's DNS names (its common names when it has none), with a `*` left-most label for one label; case-sensitive, as Zeek |
+
+The names of versions, cipher suites, groups and alerts are Zeek's own, read from its output:
+`tools/corpus/gen_tls_sweep.py` writes one handshake per value (all 65536 cipher suites, 256
+alerts, ranges of groups and versions), and `tools/zeek/ssl_names.py` turns Zeek's `ssl.log` into
+`src/analyzers/ssl/names.rs`. Values Zeek does not name are `unknown-N`, as in Zeek.
+
+Observed with Zeek 9.0.2 and reproduced: without the responder's SYN-ACK only the client's data up
+to its `ClientHello` is analyzed, and without any handshake packet the connection is not analyzed
+(`tls_partial.pcap`).
+
+Zeek's scripts `base/protocols/ssl/main.zeek`, `files.zeek` and `dpd.sig` (BSD) were read where the
+documentation is silent: how events fill `resumed`, `ssl_history`, `established`,
+`cert_chain_fps` and `sni_matches_cert`, and the detection signatures. Zeek's C++/binpac TLS parser
+was not read; record and message formats come from the RFCs (5246, 8446, 6066, 7301, 5280).
+
+### Agreement
+
+On 2026-12-22: `web/examples/varied.pcap` and 11 captures of real handshakes recorded on loopback
+with OpenSSL 3.0 by `tools/corpus/gen_tls.py` (TLS 1.0 to 1.3, SNI, ALPN, session id, ticket
+and PSK resumption, HelloRetryRequest, client certificates, version and cipher mismatches, a
+rejected certificate, a server closing without an answer, handshakes split into 60-byte segments,
+reordered and repeated segments, TLS 1.3 without middlebox compatibility, plain HTTP on port 443,
+missed SYN or SYN-ACK): all 33 rows found, all 561 cells equal, and every `conn.log` `service`
+equal. The four sweeps (71424 synthetic handshakes) agree in every cell of `ssl.log` and
+`conn.log`. `tests/zeek_ssl.rs` keeps these captures (and the alert sweep) with Zeek's logs.
+
+### Known differences
+
+- STARTTLS (SMTP, IMAP, POP3, XMPP, ...) is not followed: TLS is only found at the start of a TCP
+  connection. DTLS (UDP) is not analyzed.
+- SSL 2.0 `ClientHello` records are not read.
+- The client is always the originator. Zeek has a `^` letter for a `ClientHello` sent by the
+  responder (seen with DTLS); this was not reproduced over TCP.
+- `x509.log` and `files.log` are not written. A certificate gets a fingerprint when a small DER
+  reader accepts it (Zeek uses OpenSSL's parser); `sni_matches_cert` does not consider IP
+  addresses or partial wildcards (`w*.example.com`).
+- Not verified against Zeek: TLS 1.3 early data, record types other than 20 to 24 (oxiwatch stops
+  reading the connection), and a `HelloRetryRequest` that ends the connection (oxiwatch reports its
+  group as `curve`).
+
+## http.log
+
+`crates/oxiwatch/src/analyzers/http/`: one row per HTTP/1.x request and its reply, in Zeek 9's
+default columns and order (`ts` … `resp_mime_types`, 30 columns).
+
+How it works:
+
+- Each direction of a TCP connection is put back in sequence order (retransmitted and overlapping
+  bytes once, out-of-order segments held until the hole is filled; holes still open at the end of
+  the capture are skipped). Every segment's data is handed on as one delivery, as Zeek does, because
+  some of Zeek's line handling depends on where segments end.
+- A connection is followed only from the originator's SYN (Zeek ignores partial connections). It is
+  HTTP on Zeek's HTTP ports (80, 81, 631, 1080, 3128, 8000, 8080, 8888) or, on any other port, when
+  the client's first line is a request line with an upper-case method and an `HTTP/` version.
+- Requests and status lines, headers (continuation lines joined), bodies by `Content-Length`,
+  chunked coding or to the end of the connection, keep-alive and pipelining: replies are matched to
+  the oldest request still waiting; a reply without a request gets a row of its own. 1xx replies
+  fill `info_code`/`info_msg`; `101` and a `200` to `CONNECT` end the parsing (a tunnel follows).
+  HEAD, 204 and 304 replies have no body.
+- `ts` is the time of the packet that completed the request line (or the status line of a reply
+  without a request). `version` is the reply's (a request without a reply has `-`).
+- Body lengths are counted after transfer and content decoding (gzip, deflate), and gaps inside a
+  body of known length count toward it. MIME types come from the first bytes of each body (and of
+  each part of a `multipart/*` body); file names from `Content-Disposition`.
+- Strings are escaped as Zeek's ASCII writer does: valid UTF-8 as is, otherwise bytes above 0x7f as
+  `\xNN`; control characters as `\xNN`; a backslash doubled; `,` inside sets and vectors as `\x2c`;
+  an empty string as `(empty)`; a value that would read as `-` or `(empty)` with its first character
+  escaped.
+
+Behaviour taken from Zeek (found in its output first, then confirmed where needed in the sources
+listed below):
+
+- A line ends with CR LF, a bare LF or a bare CR; a line still open at the end of a direction is
+  ended by a line break.
+- Zeek's "delivery size": after headers with `Content-Length: N` (also when no body follows, as for
+  HEAD/204/304), the lengths of later segments are subtracted while it is above zero; when it
+  reaches exactly zero at the end of a segment, a line still open there ends. So after
+  `Content-Length: 0`, a request or status line cut by the end of the segment is taken as it is.
+- A reply body that runs to the end of the connection is taken line by line, each line counted with
+  two bytes for its line break (a bare LF counts as two bytes, a last line without a break gets two
+  more at a FIN and is dropped at a RST), unless the server sent `Connection: close` or the body is
+  compressed: then the bytes are counted as they are.
+- After a request without a version (HTTP/0.9) the replies have no status line: the rest of the
+  connection is the body of the oldest waiting request, with status `0`, `<empty>` and version
+  `0.9`. When the client then closes after that reply ended, Zeek logs one more row with only its
+  time.
+- A missing reason phrase is `<empty>`; the status code is the three characters after the version
+  (`0` when they are not digits); a version that is not `D.D` is `0.0`.
+- `username` comes from `Authorization: Basic` (the part before `:`, or
+  `<problem-decoding> (<value>)`); the password is never logged. `proxied` lists Zeek's default
+  proxy headers as `NAME -> value`.
+- A line that is neither a request nor a status line where one is expected is a protocol violation:
+  within the first 10 KiB of the connection (`DPD::ignore_violations_after`) the analysis stops
+  (rows already started are logged, and `service` is not reported); later only that direction
+  stops.
+- `service`: `http` for a connection with at least one row (used by `conn.log` only when the
+  dissection found no service, so `conn.log` keeps its results; a connection with the SYN but no
+  SYN-ACK now gets `http`, as in Zeek).
+
+Zeek source read (BSD, behaviour only, nothing copied): where the documentation and the output did
+not settle a case, `src/analyzer/protocol/tcp/ContentLine.cc` (delivery size, CR handling, end of
+stream), `src/analyzer/protocol/http/HTTP.cc` (request and status line parsing, when a body is
+expected, plain or line-by-line bodies, gaps), the script `base/frameworks/analyzer/dpd.zeek`
+(violations) and the file signatures in `base/frameworks/files/magic/*.sig` for the MIME types
+below.
+
+### Agreement with Zeek
+
+Reference Zeek 9.0.2 (`zeek -C -r`), `tools/zeek/compare.py <dir> --log http` (rows matched on
+`ts`, endpoints and `trans_depth`; file ids not compared; sets compared as sets), on 2026-12-22:
+
+- the 7 captures in the repository with HTTP (39 rows): all rows found, all cells equal;
+- `crates/oxiwatch/tests/data/http_cases.pcap` (85 rows, written by
+  `tools/corpus/gen_http_zeek.py`: bodies of each kind, gzip/deflate, multipart, pipelining, split,
+  reordered and retransmitted segments, 1xx, HEAD/204/304, HTTP/0.9, CONNECT, upgrade, escapes, odd
+  lines and lengths): all rows found, all cells equal;
+- seeded random conversations (`gen_http_zeek.py --random SEED`, seeds 1–9, 7952 rows): 3 rows
+  missing, 214618 of 214623 cells of matched rows equal; one capture of 20000 random conversations
+  (48311 rows): 38 rows missing, 4 extra, 99.99% of cells equal.
+
+`tests/zeek_http.rs` keeps Zeek's logs for all of these captures but the random ones and fails on
+any difference; it also runs every capture in the repository through the analyzer.
+
+### Known differences (http.log)
+
+- `orig_fuids`/`resp_fuids` are always `-`: oxiwatch writes no `files.log` yet, and Zeek's file ids
+  are random anyway. `orig_filenames`, `*_mime_types` are filled.
+- MIME types: only the signatures for `text/html`, `text/plain`, `text/json`, `text/ini`,
+  `application/xml`, PNG, GIF, JPEG, WebP, PDF, ZIP, gzip and `MZ` executables are implemented;
+  Zeek knows hundreds more and may name a more specific type.
+- After a protocol violation, Zeek's DPD can attach a new HTTP analyzer later in the connection
+  (when a reply matches its signature) and replay the start of the stream: it then logs some
+  requests a second time. oxiwatch does not (the missing rows in the random runs).
+- Holes that are never filled are only skipped at the end of the capture (Zeek resolves them
+  earlier, from acknowledgements), so a row after a hole can get a later `ts`.
+- Partial-content (206) bodies, `multipart/byteranges` and the `tags` added by optional scripts are
+  not handled; `tags` is always `(empty)`.
+- Policy scripts (`password` logging, `HTTP::default_capture_password`) are not modelled.
+
+## Name and publishing
+
+The tool was first called `oxilog`; it was renamed to `oxiwatch` (it watches connections, parses
+protocols and raises alerts, and "log" read like a generic logger). The crate `oxiwatch` is
+publishable on crates.io together with what it needs, in this order (cargo orders them itself
+when given all three):
+
+```
+cargo publish -p oxishark-core -p oxishark-input -p oxiwatch
+```
+
+`oxishark-core` is at 0.0.2 because 0.0.1 on crates.io predates the API that `oxishark-input` and
+`oxiwatch` use; the workspace version, which drives CLI releases, is unchanged. Release binaries
+for `oxiwatch` come through the shared release process.
+
+## Rules and notice.log
+
+Most small Zeek scripts count something per host and raise a notice past a threshold: scan
+detection, floods, error storms, brute force. `oxiwatch --rules <file>` does that without a
+scripting language: a rule is a **filter**, a **grouping**, an **aggregate with a threshold** and a
+**time window**, evaluated on the rows of a log, and every rule that fires writes a row of Zeek's
+`notice.log`.
+
+```
+oxiwatch -r capture.pcap --rules crates/oxiwatch/rules/examples.rules   # conn.log, ..., notice.log
+oxiwatch -r capture.pcap --rules my.rules --stdout --log notice
+```
+
+`--rules` may be given more than once (the files are read in order). A mistake in a file stops
+oxiwatch before it reads the capture, with the file, line and what is wrong
+(`my.rules: line 4: unknown column 'state' in conn.log`), exit status 1.
+
+### Rule file format
+
+```
+# A host that gets failed TCP connections on more than 50 ports within a minute.
+rule Scan::Port_Scan {
+    log      conn                                  # which log's rows (default: conn)
+    where    proto == tcp and conn_state in {REJ, S0, RSTOS0}
+    group    id.orig_h                             # one counter per value (or tuple)
+    count    distinct id.resp_p                    # or: count / sum <column>
+    above    50                                    # fires when the value is more than 50
+    window   60s                                   # sliding; "60s fixed" for epochs
+    suppress 1h                                    # default 1h, as Zeek's notices
+    msg      "{id.orig_h} scanned at least {n} ports in {window}"
+    sub      "last target {id.resp_h}:{id.resp_p}"
+}
+```
+
+- A file is a list of `rule <Name> { ... }` blocks. The name becomes the notice's `note`
+  (`Module::Name`, letters, digits, `_`). Inside, one `key value` statement per line (or several
+  separated by `;`: `rule A { group id.orig_h; above 5 }`). `#` starts a comment outside quotes.
+- `log`: `conn`, `dns`, `http` or `ssl` (any log oxiwatch writes). Columns are named as in that
+  log's `#fields` line, and every name is checked when the file is read.
+- `where` (optional, may be repeated: all must hold): a condition over the row's columns, in the
+  style of oxishark's display filters: `==`, `!=`, `<`, `<=`, `>`, `>=`, `contains`, `startswith`,
+  `endswith`, `in {a, b, ...}`, `and`/`&&`, `or`/`||`, `not`/`!`, parentheses, and a bare column
+  name for "is set" (neither `-` nor `(empty)`). Values are bare words or `"strings"`. Cells are
+  compared as numbers when both sides read as numbers (`id.resp_p < 1024`, `duration >= 0.5`; an
+  unset `-` is never a number), as address ranges when the value is a CIDR block
+  (`id.orig_h in 10.0.0.0/8`, `id.resp_h == 192.168.0.0/16`), as addresses when both are
+  addresses, and otherwise as text (`conn_state == REJ`, `local_orig == T`).
+- `group` (optional): columns separated by commas or spaces; without it the whole log is one
+  group.
+- `count` (the default) counts matching rows; `count distinct <column>` counts the distinct set
+  values of a column in the window (unset cells are skipped); `sum <column>` adds a numeric
+  column (unset cells count as 0).
+- `above <number>` (required): the notice is raised when the value goes **above** the number
+  ("more than 20 failed logins": `above 20`).
+- `window <duration> [sliding|fixed]` (optional): durations are a number with `us`, `ms`, `s`,
+  `m`, `h` or `d` (plain seconds without a unit). Without a window, rows count for the whole
+  capture.
+- `suppress <duration>` (default `1h`, Zeek's `Notice::default_suppression_interval`; `0`
+  turns suppression off).
+- `msg`, `sub` (optional): text with placeholders: `{n}` (the value), `{threshold}`, `{window}`
+  (as written; `the capture` without a window), `{group}` (`col=value ...`), `{rule}`, and any column of the log, taken from the
+  row that crossed the threshold (`{{`/`}}` for literal braces). The default `msg` says
+  what was counted, the value, the threshold, the group and the window. `sub` is `-` when not
+  given.
+
+### Semantics
+
+- Rows: each rule reads the finished rows of its log (the same cells oxiwatch writes, so the
+  same rules also work on Zeek's own logs: the tests check that they raise the same notices on
+  Zeek's conn.log and dns.log as on oxiwatch's), sorted by `ts`, which for conn.log is the start
+  of the connection, not the time Zeek writes the row. Rules run at the end of the capture; a
+  streaming mode for live input would run them as rows are written.
+- Sliding window `w`: a row at time `t` counts the group's matching rows with `ts` in
+  `(t - w, t]`.
+- Fixed window `w`: time is cut into epochs of `w` starting at the first row of the log (as
+  Zeek's SumStats epochs start when it starts), and a group counts only rows of the current
+  epoch.
+- Firing: when a matching row makes its group's value go above the threshold, a notice is
+  written with that row's `ts`, and the group's counter starts again from zero (so with
+  `suppress 0` a steady scan of 1,000 ports with `above 50` fires every 51 ports).
+- Suppression is per rule and group, like Zeek's notice identifiers: for `suppress` after a
+  notice, the group raises no new notice; rows keep counting meanwhile, so the first row after
+  the interval that still has the group above the threshold fires again.
+- Several notices at the same time are written in the order of the rules in the file.
+
+### notice.log columns
+
+The 26 columns of Zeek 9.0.2's default `notice.log`, with its header (checked against Zeek's
+own notice.log, `crates/oxiwatch/tests/data/notice_zeek.log`). oxiwatch writes it only when a
+rule fired, as Zeek does.
+
+| column | value |
+|---|---|
+| `ts` | the `ts` of the row that crossed the threshold |
+| `uid`, `id.*` | that row's connection when the rule groups by `uid` (one notice per connection); otherwise `-` |
+| `fuid`, `file_mime_type`, `file_desc`, `peer_descr`, `remote_location.*` | `-` |
+| `proto` | the row's `proto` when the notice names a connection or a port `p`, as Zeek derives it; otherwise `-` |
+| `note` | the rule name |
+| `msg`, `sub` | the expanded texts (`sub` `-` when not given) |
+| `src`, `dst`, `p` | the row's `id.orig_h`, `id.resp_h`, `id.resp_p` when the rule groups by that column (it is then the same for every row counted) or by `uid`; otherwise `-` |
+| `n` | the value that went above the threshold (a sum cut to a whole number) |
+| `actions`, `email_dest` | `Notice::ACTION_LOG`, `(empty)` |
+| `suppress_for` | the rule's `suppress` in seconds |
+
+### Example rules
+
+`crates/oxiwatch/rules/examples.rules` (each is a starting point; tune the numbers):
+
+| rule | log | what it counts |
+|---|---|---|
+| `Scan::Port_Scan` | conn | distinct ports with REJ/S0/RSTOS0 per originator, above 50 in 60 s |
+| `Scan::Address_Scan` | conn | distinct hosts per originator and port without an answer, above 25 in 5 min |
+| `Flood::S0_Storm` | conn | unanswered attempts (S0) per responder, above 100 in 10 s |
+| `Conn::Many_Rejected` | conn | REJ per originator, above 20 in 60 s |
+| `DNS::NXDOMAIN_Storm` | dns | distinct names answered NXDOMAIN per client, above 20 in 60 s |
+| `SSH::Many_Connections` | conn | connections to port 22 per client and server, above 20 in 60 s (an approximation of Zeek's `SSH::Password_Guessing`, which needs ssh.log) |
+| `HTTP::Many_Not_Found` | http | 404 answers per client, above 30 in 60 s |
+| `Exfil::Large_Upload` | conn | `sum orig_bytes` from a local to a non-local host, above 1 GB in 1 h |
+
+`tools/corpus/gen_rules.py` writes `tests/data/rules_events.pcap`: a fast and a slow port scan, a
+SYN flood, an address scan, NXDOMAIN storms with many names and with one name, repeated SSH
+sessions and normal traffic. The first six rules fire exactly once each on the scenarios meant
+for them and not on the ones kept under the thresholds (`tests/rules.rs`); conn.log and dns.log
+of that capture match Zeek 9.0.2's.
+
+### Why a small language of its own
+
+oxishark's display filter crate (`oxishark-filter`) checks every field against the tshark field
+registry and evaluates dissected packets, so log columns (`conn_state`, `id.orig_h`, `query`)
+would need a second registry and value model inside it. Rule conditions are a few dozen lines
+over text cells instead (`crates/oxiwatch/src/rules/expr.rs`), with the same look (`==`, `in
+{...}`, `and`, CIDR blocks) so that a display filter user can read them.
+
+### Zeek behaviour used
+
+From Zeek's documentation (the Notice framework, `Notice::Info`) and Zeek 9.0.2's output of a
+tiny script (`crates/oxiwatch/tests/data/notice_zeek.zeek`), no Zeek source: the column list and
+types, `Notice::ACTION_LOG` and `(empty)` defaults, a default `suppress_for` of `3600.000000`,
+`proto` taken from the port `p` when there is no connection, `src`/`dst`/`p` filled from an
+attached connection, and duplicates with the same identifier dropped while suppressed.
+
+### Not done yet
+
+- Rules run at the end of the capture, not while reading (streaming, for `-l` live input).
+- A rule reads one log; joins across logs (an `http.log` row with its `conn.log` row) and
+  sequences ("a scan followed by a successful connection") are not expressed.
+- Zeek's other notice actions (e-mail, `ACTION_ALARM` to `notice_alarm.log`, dropping) and
+  `remote_location` (GeoIP) are not modelled.
+
+## JSON output (`--json`)
+
+`oxiwatch --json` writes every log (conn, dns, http, ssl, and any log added later, through the
+shared writer in `src/writer.rs`) as JSON lines, one object per row, the way Zeek writes them with
+`LogAscii::use_json=T`:
+
+```
+oxiwatch -r web/examples/varied.pcap --json            # conn.log, dns.log, ... as JSON lines
+oxiwatch -r web/examples/varied.pcap --json --stdout --log dns
+```
+
+What Zeek 9.0.2 does (observed on our captures and on a probe script that writes the same records
+in both formats; `zeek -C -r in.pcap LogAscii::use_json=T`), and oxiwatch does the same:
+
+- no header or `#close` line; the file name stays `conn.log`; fields in the log's column order;
+- an unset field is left out; an empty set or vector is `[]`, an empty string `""`;
+- `count`, `int` and `port` are numbers (a port is the number alone, without its protocol); `bool` is
+  `true`/`false`; `addr`, `subnet` and `enum` are strings; sets and vectors are arrays (Zeek writes a
+  set's elements in no fixed order);
+- `time` and `interval` are numbers with all the digits of the double, not six decimals:
+  `"ts":1797748113.37546`, `"duration":0.08577513694763184`, `"TTLs":[300.0]`,
+  `9.5367431640625e-7`. The digits are those of the Grisu2 algorithm, which are usually the shortest
+  that read back as the same double but in about 1 value in 100 are one digit longer or end in
+  another last digit (`1797844008.1398349` where the shortest is `1797844008.139835`); a number below
+  10^-5 or of 10^21 and above has an exponent (`1e-7`, `1e21`), and a whole number keeps `.0`.
+  `src/dtoa.rs` does the same and is checked against 1,409 values Zeek printed
+  (`tests/data/zeek_doubles.txt`, chosen from 24,000 to hold every case where the digits are not the
+  shortest);
+- strings: the same text as the tab-separated cell, except for what that format escapes for
+  itself: a backslash is one backslash (`\\` in the tab-separated log), tab, newline, carriage return,
+  backspace and form feed are written as JSON's `\t`, `\n`, `\r`, `\b`, `\f`, and `,` in a set
+  element, a lone `-` and `(empty)` are plain. Other bytes outside printable ASCII stay `\xNN` (as
+  the JSON text `\\xNN`); valid UTF-8 without control characters is written as it is. The
+  tab-separated writer judges each part of a set element between commas on its own and the JSON
+  writer the whole element, so `TXT 10 naïve, ok \xff` is `TXT 10 na\xc3\xafve, ok \xff` in JSON.
+  (Where `dns.log` and `http.log` escape a string differently from Zeek's tab-separated writer, the
+  JSON string differs the same way: issue
+  [#637](https://github.com/vchernoy/oxishark/issues/637).)
+
+So that `time` and `interval` keep all their digits, an analyzer puts the whole double in such a
+cell (`log::seconds`, `log::interval`, `log::signed_interval`); the tab-separated writer rounds it
+to six decimals (`writer::ascii_cell`), so `conn.log` and the other text logs are unchanged.
+
+### Agreement
+
+`tests/zeek_json.rs` keeps Zeek's JSON logs for 34 captures (55 logs: conn, dns, http, ssl;
+`tests/data/*.zeek-json-*.log`) and checks that wherever oxiwatch's tab-separated cell equals
+Zeek's, the JSON value is exactly Zeek's (19,463 values), and that no field is written that Zeek
+leaves out. `tools/zeek/compare.py --json` compares JSON logs directly (numbers by their text,
+strings by their decoded text, a field present on one side only counts as a difference):
+
+```
+python3 tools/zeek/compare.py <dir> --log dns --json \
+  --zeek "docker run --rm -v {dir}:/w -w /w zeek/zeek:latest zeek -C -r in.pcap LogAscii::use_json=T"
+```
+
+On 2026-12-22, over the 36 captures that have Zeek reference logs, JSON agrees exactly as much as
+the tab-separated logs: conn 99.94% (the same 10 cells: 8 `service`, 2 packet counts), dns, http and
+ssl 100%, every row found (808, 478, 125 and 289 rows).
+
+## Speed and memory against Zeek
+
+`tools/bench/zeek.py` runs oxiwatch and Zeek 9.0.2 (Docker image `zeek/zeek:latest`) on the same
+captures. Both are timed the same way: a tiny Python helper starts the program and reads its wall
+time and peak RSS from `wait4()`; for Zeek the helper runs inside the container, so container
+start-up is not counted (the whole `docker run` time is in the last column). Each program writes its
+logs to a fresh directory (Zeek to a tmpfs in the container). Median of 5 runs (3 for the largest
+capture) after one warm-up run, min-max in brackets.
+
+```
+cargo build --release -p oxiwatch
+python3 tools/bench/zeek.py --captures varied,gen100,bigflows,file:bench-data/bigflows-dl/bigFlows.pcap
+```
+
+What is compared, honestly:
+
+- `zeek` is plain `zeek -C -r <capture>`: Zeek's default scripts, which do much more than oxiwatch
+  (file analysis and `files.log`, `x509.log`, `weird.log`, and on real traffic about 30 more logs:
+  SNMP, syslog, SMB, Kerberos, ...).
+- `zeek-minimal` is `zeek -b -C -r <capture> base/protocols/{conn,dns,http,ssl}`: bare mode with
+  only the script packages of the four logs oxiwatch writes (they still pull in Zeek's file
+  analysis framework).
+- oxiwatch writes conn, dns, http and ssl only; `oxiwatch-json` is the same with `--json`.
+- oxiwatch is single-threaded; Zeek's log writers run in threads of their own.
+- The RSS figures include the measuring helper (about 10 MiB for oxiwatch, the floor of its column;
+  the same helper runs inside Zeek's container).
+- On the generated capture every row and cell of conn, dns and http agree with Zeek; on the full
+  bigFlows.pcap conn.log agrees on 99.73% of cells and dns, http and ssl on 99.9% or more, so both
+  do comparable work for those logs.
+
+Captures: `varied` is `web/examples/varied.pcap`; `gen100` is `tools/bench/gen_proto.py`'s seeded
+100 MB HTTP/DNS/ICMP/ARP capture; `bigflows` is the public `bigFlows.pcap` sample cut to whole
+HTTP/DNS/ICMP/ARP conversations (`tools/bench/bigflows.py`); `bigFlows.pcap` is the whole sample
+(real traffic of a network with many protocols).
+
+Machine: Intel Xeon @ 2.10GHz, 4 logical CPUs shared with other jobs (there is noise), Linux;
+Zeek 9.0.2; oxiwatch release build from this branch, 2026-12-22.
+
+| capture | size | frames | program | time, s | peak RSS, MiB | `docker run`, s |
+|---|---|---|---|---|---|---|
+| varied | 1.1 MB | 531 | oxiwatch | 0.007 (0.007-0.009) | 10.5 (10.5-10.5) | |
+| | | | oxiwatch-json | 0.008 (0.007-0.009) | 10.5 (10.4-10.5) | |
+| | | | zeek | 0.600 (0.534-0.611) | 138.9 (138.4-139.4) | 1.00 (0.92-1.01) |
+| | | | zeek-minimal | 0.352 (0.322-0.362) | 109.7 (109.6-110.6) | 0.74 (0.66-0.78) |
+| gen100 | 100.5 MB | 128,799 | oxiwatch | 0.888 (0.848-0.912) | 35.2 (35.2-35.3) | |
+| | | | oxiwatch-json | 0.887 (0.853-0.915) | 35.2 (35.1-35.3) | |
+| | | | zeek | 2.808 (2.698-3.142) | 145.7 (144.5-145.9) | 3.28 (3.20-3.73) |
+| | | | zeek-minimal | 2.832 (2.083-2.933) | 119.7 (119.2-120.6) | 3.41 (2.45-3.56) |
+| bigflows | 107.4 MB | 152,957 | oxiwatch | 1.538 (1.463-1.581) | 55.1 (55.0-55.2) | |
+| | | | oxiwatch-json | 1.562 (1.532-1.638) | 55.1 (55.1-55.2) | |
+| | | | zeek | 5.199 (4.794-5.464) | 166.3 (165.9-166.6) | 5.61 (5.22-5.89) |
+| | | | zeek-minimal | 4.857 (4.562-4.916) | 138.8 (138.6-139.1) | 5.27 (4.96-5.37) |
+| bigFlows.pcap | 368.1 MB | 791,615 | oxiwatch | 5.797 (5.480-6.066) | 179.2 (179.1-179.2) | |
+| | | | oxiwatch-json | 5.680 (5.395-6.224) | 179.1 (179.1-179.3) | |
+| | | | zeek | 12.846 (12.561-13.574) | 207.5 (206.8-207.6) | 13.26 (12.97-14.21) |
+| | | | zeek-minimal | 11.924 (11.678-12.846) | 171.1 (171.0-171.8) | 12.39 (12.10-13.26) |
+
+Reading the table:
+
+- Start-up: Zeek needs 0.35 s (bare) to 0.6 s (default scripts) and 110-140 MiB before the first
+  packet, plus about 0.4 s of container start-up; oxiwatch finishes the small capture in 8 ms.
+- Throughput: oxiwatch is about 3 times faster than Zeek on the generated and the cut real
+  capture (3.2x and 3.2x against `zeek-minimal`), and about 2 times on the whole bigFlows.pcap
+  (2.1x against `zeek-minimal`, 2.2x against `zeek`). oxiwatch dissects every frame with all
+  of oxishark's dissectors, so traffic of many protocols costs it more than it costs Zeek's
+  analyzers, which only look at what their scripts load.
+- `--json` costs nothing measurable.
+- Memory: oxiwatch uses far less on small and medium captures, but its peak grows with the number
+  of connections because it keeps every row until the end of the capture (Zeek writes a row when
+  the connection is removed): on the whole bigFlows.pcap it is 179 MiB, between `zeek-minimal`
+  (171 MiB) and `zeek` (208 MiB). Writing rows as connections end is issue
+  [#636](https://github.com/vchernoy/oxishark/issues/636).
+
+## ssh.log
+
+`src/analyzers/ssh.rs` writes Zeek 9's `ssh.log`: one row per SSH connection, with its 18 default
+columns (`ts`, `uid`, `id.*`, `version`, `auth_success`, `auth_attempts`, `direction`, `client`,
+`server`, `cipher_alg`, `mac_alg`, `compression_alg`, `kex_alg`, `host_key_alg`,
+`host_key_fingerprint`). Nothing is decrypted: everything comes from what SSH sends in clear (the
+version lines and the key exchange, RFC 4253, 4419, 5656), and the login result is guessed from the
+sizes of the server's encrypted segments, as Zeek does. A connection whose key exchange finished
+(both `NEWKEYS`, or the SSH 1 session key) gets `service` `ssh` in `conn.log`.
+
+How it works:
+
+- Each direction of the TCP connection is put back in order; every segment's new bytes are one
+  delivery. A connection is followed only from the originator's SYN. The analyzer is attached on
+  port 22, or by Zeek's two signatures (`^[sS][sS][hH]-[12]\.` at the start of both directions)
+  while protocol detection still buffers (1024 bytes, 100 deliveries); the buffered data is then
+  replayed to it. A signature match also attaches a new analyzer when a protocol violation stopped
+  the first one.
+- Lines end with LF, CR or CR LF. The server may send lines before its version line; the client's
+  first line must start with `SSH-`, else the analysis stops (a violation). Then binary packets are
+  read as Zeek's parser reads them: the KEXINIT of each side (the negotiated algorithms are the
+  client's first one that the server also lists, `Algorithm negotiation failed` when there is none,
+  `To server: …, to client: …` when the two directions differ), the key exchange chosen by name
+  (Diffie-Hellman, group exchange, elliptic curve and its post-quantum variants, GSS, RSA), the host
+  key of the server's reply, and `NEWKEYS`. A packet that cannot be sized because one side's version
+  is not known yet, or that does not fit its message, is a violation.
+- `host_key_fingerprint` is `SHA256:` and the Base64 SHA-256 of the host key, cut to 32 characters
+  as Zeek writes it (its buffer holds 32 of the 44 characters).
+- The login guess (Zeek's `ProcessEncrypted`), SSH 2 only, once the client has sent encrypted data:
+  the server's first encrypted segment is the service accept; a segment 16 bytes shorter is a
+  successful login (also right after the service accept: the `none` method); the next other size
+  is a failure, and each later segment of that size another failed attempt; one segment more than
+  256 bytes larger than the service accept is skipped once (a pre-login banner). Nothing is guessed
+  when `zlib` compression was negotiated. A successful login writes the row at once (and stops the
+  analysis); other rows are written when the connection ends.
+- `version` follows the script's rules on the two version strings (`1.99` agrees with `1` and `2`);
+  `direction` is `OUTBOUND` or `INBOUND` only when exactly one side is in Zeek's local networks
+  (by default its private address space, documentation ranges included).
+
+### Agreement with Zeek
+
+Reference: Zeek 9.0.2 (`zeek -C -r in.pcap`); `tools/zeek/compare.py <dir> --log ssh` matches rows on
+the endpoints and `ts`. On 2026-12-22:
+
+| captures | Zeek rows | rows matched | cells equal |
+|---|---|---|---|
+| `gen_zeek_ssh.py` (41 scenarios: logins that succeed, fail or use `none`, banners, compression, line endings, split lines, versions 1.5/1.99/2.0, negotiation failures, DH, group exchange and ECDH, unknown key exchanges, other ports, lower-case versions, missed handshakes, local and remote addresses, IPv6, SSH 1) | 41 | 41 | 697 of 697 |
+| `gen_zeek_ssh.py --random 1` to `7` (2100 random conversations, some damaged) | 1938 | 1938 | 32946 of 32946 |
+
+`conn.log`'s `service` agrees on all of these connections. `tests/zeek_ssh.rs` keeps the first
+capture with Zeek's `ssh.log` and `conn.log` and fails on any difference.
+
+### Known differences
+
+- `conn.log` lacks Zeek's `X` history letter when the SSH parser hits one of its limits (#645).
+- Not compared with Zeek: GSS and RSA key exchanges, connections with content gaps (the analysis
+  stops at a gap, as Zeek's does), protocol detection that sees packets before reassembly.
+- Zeek's base scripts give no fingerprint for SSH 1 host keys; neither does oxiwatch.
+
+### Zeek source read
+
+Zeek's documentation says only that the login result comes from "packet size analysis". These
+parts of Zeek 9.0.2 were read and the behaviour reimplemented, not copied: the script
+`base/protocols/ssh/main.zeek` and `dpd.sig` (how events fill the row, the signatures),
+`src/analyzer/protocol/ssh/SSH.cc` (`ProcessEncrypted`), `ssh-protocol.pac` and `ssh-analyzer.pac`
+(how packets are sized and read, the key exchange names, the fingerprint), and
+`src/analyzer/protocol/pia/PIA.cc` (the protocol detection buffer and its replay).
+
+## dhcp.log
+
+`src/analyzers/dhcp.rs` writes Zeek 9's `dhcp.log`: one row per DHCP transaction, the messages with
+one transaction id close together in time, from any connection, with its 15 default columns (`ts`,
+`uids`, `client_addr`, `server_addr`, `mac`, `host_name`, `client_fqdn`, `domain`,
+`requested_addr`, `assigned_addr`, `lease_time`, `client_message`, `server_message`, `msg_types`,
+`duration`). Connections with a decoded message get `service` `dhcp`.
+
+How it works:
+
+- The analyzer is attached to UDP connections whose responder port is 67, 68 or 4011, or by Zeek's
+  `dhcp_cookie` signature (the magic cookie at offset 236) on any connection while protocol
+  detection buffers its first packets (1024 bytes, 100 packets). Matching it attaches a new
+  analyzer where a violation stopped the first one, and the buffered packets are replayed to it.
+- Messages are read as Zeek's parser reads them: the fixed header is always read whole (the
+  hardware address as 16 bytes, written as Zeek's `fmt_mac` does: 6 bytes, or 8 when the 7th or
+  8th is not zero, regardless of `hlen`), options until the end option or the end of the data, each
+  option with the size of its type whatever its length byte says (an address is always 4 bytes, an
+  address list a multiple of 4). An option cut by the end of the data, an empty client identifier,
+  a message shorter than the header or with a wrong cookie is a violation and gives nothing; a
+  message without a message type is a violation and is still logged
+  (`unknown-message-type-0`). Relay agent information sub-options are counted against a running
+  sum that is never reset in a direction, so a second relayed message on one connection fails, as
+  in Zeek.
+- Rows are filled as Zeek's script does (client or server message by ports and direction; the
+  client identifier's address as `mac`, else the server's `chaddr`, else the client's `chaddr`;
+  `domain` cut after its last non-zero byte, empty when only the first byte is). A transaction is
+  written when Zeek's table expiry finds it quiet for more than 5 s or older than 30 s; the table is
+  looked at every 10 s, counted from the packet that last moved the clock past that time, a
+  transaction for the first time 10 s after it started and then every 5 s. A transaction with 10
+  connections or 50 messages is written at once (without the `chaddr` fallback for `mac`).
+- `uids` lists oxiwatch's uids of the connections (sorted); Zeek's are random and the comparison
+  leaves them out.
+
+### Agreement with Zeek
+
+Reference: Zeek 9.0.2; `tools/zeek/compare.py <dir> --log dhcp` matches rows on `ts` and
+`msg_types`. On 2026-12-22:
+
+| captures | Zeek rows | rows matched | cells equal |
+|---|---|---|---|
+| `gen_zeek_dhcp.py` (74 transactions: the four-message exchange broadcast and unicast, renewal, INFORM, NAK, DECLINE, RELEASE, client identifiers, FQDN, relay agents, two servers, odd hardware addresses, host names and options, BOOTP, unknown types, port 4011, other ports, violations and replays, reused ids, 10 connections, 50 messages, irregular timing) | 74 | 74 | all, `uids` aside |
+| `gen_zeek_dhcp.py --random 1` to `8` (3200 random transactions) | 2287 | 2287 | all, `uids` aside |
+
+`conn.log`'s `service` agrees on all of these connections. `tests/zeek_dhcp.rs` keeps the first
+capture with Zeek's `dhcp.log` and `conn.log`.
+
+### Known differences
+
+- `conn.log` turns a server's broadcast to `255.255.255.255` around; Zeek keeps the server as the
+  originator (#643). `dhcp.log` is not affected.
+- After a message that fails in the middle of its options Zeek keeps the options read so far for
+  the next message of that direction; this is not reproduced, but Zeek stops the analyzer after
+  such a message unless the connection carried more than 10 KiB.
+- Zeek's network clock also moves on packets that are not IP (ARP), which can move the table
+  expiry; oxiwatch's clock moves on IP packets only.
+
+### Zeek source read
+
+Besides the script `base/protocols/dhcp/main.zeek` (the documented record and its aggregation)
+and `dpd.sig`, these parts of Zeek 9.0.2 were read where its documentation is silent, and the
+behaviour reimplemented, not copied: `src/analyzer/protocol/dhcp/*.pac` (message and option
+parsing), `fmt_mac` in `src/net_util.cc`, the table expiry settings (`table_expire_interval`, printed
+by Zeek) and `src/analyzer/protocol/pia/PIA.cc` (the detection buffer and its replay).
+
+## ntp.log
+
+`src/analyzers/ntp.rs` writes Zeek 9's `ntp.log` (modes 1 to 5, 19 columns: `ts`, `uid`, `id.*`,
+`version`, `mode`, `stratum`, `poll`, `precision`, `root_delay`, `root_disp`, `ref_id`,
+`ref_time`, `org_time`, `rec_time`, `xmt_time`, `num_exts`) and, from the same analyzer,
+`ntp_control.log` (mode 6) and `ntp_private.log` (mode 7), one row per message. Connections with a
+decoded message get `service` `ntp`.
+
+How it works:
+
+- The analyzer is attached to UDP connections to port 123. A datagram is read as Zeek's parser
+  reads it: the 48-byte header for modes 1 to 5 (`poll` and `precision` as powers of two, root
+  delay and dispersion as signed 16.16 numbers with a signed fraction, timestamps from 1900 with
+  the all-zero timestamp as 0), the reference id as text for stratum 0 and 1 and as an IPv4
+  address above; mode 6 and 7 headers with their data. A datagram too short for its mode is a
+  violation that stops the analyzer.
+- Extension fields are looked for when more than 24 bytes follow the header; fields are then read
+  while data is left and the last is the one that started with 24 bytes or fewer left; a field
+  shorter than 22 bytes or whose value does not fit rejects the datagram. A MAC after the fields is
+  read as another field (and rejects the datagram), as in Zeek.
+- Zeek keeps the last message of each kind on the connection and writes it again for every later
+  message of the connection, whatever its kind (with its first time; with the connection's roles
+  at the time it is written again). A server message from the originator or a client message from
+  the responder turns the connection around, once per direction.
+
+### Agreement with Zeek
+
+Reference: Zeek 9.0.2; `tools/zeek/compare.py <dir> --log ntp` (keys `ts`, endpoints, `mode`), and
+`ntp_control` and `ntp_private`. On 2026-12-22, comparing every row including the repeated ones:
+
+| captures | ntp rows | ntp_control rows | ntp_private rows | equal |
+|---|---|---|---|---|
+| `gen_zeek_ntp.py` (versions 0 to 7, all modes, strata, odd reference ids, extreme poll, precision and delays, era edges, MACs, extension fields, trailing bytes, short datagrams, repeated rows, role flips, broadcast, IPv6) | 74 | 11 | 5 | all |
+| `gen_zeek_ntp.py --random 1` to `3` (1800 random connections) | 2484 | 488 | 517 | all |
+| `corpus/synthetic/edge_seed100.pcap` | 0 | 0 | 1 | all |
+
+`conn.log`'s `service` agrees on all of these connections. `tests/zeek_ntp.rs` keeps the generated
+capture and the repository capture with Zeek's logs.
+
+### Known differences
+
+- `conn.log` does not follow the analyzer's role flip (#644); `ntp.log` does.
+
+### Zeek source read
+
+Besides the script `base/protocols/ntp/main.zeek` (the documented records and when rows are
+written), Zeek 9.0.2's `src/analyzer/protocol/ntp/*.pac` was read where its documentation is silent
+(extension fields, value conversion, the role flip), and the behaviour reimplemented, not copied.
+
+## Comparison in CI
+
+The `Zeek comparison` workflow (`.github/workflows/zeek.yml`, #564) runs on every pull request and
+push to `main` that touches `crates/oxiwatch`, `crates/oxishark-core`, `crates/oxishark-input`,
+`tools/zeek`, the captures or the workflow. It builds `oxiwatch`, runs Zeek 9.0.2 from the official
+image (pinned by digest) with `zeek -C -r` on every capture in `corpus/`, `web/examples/`,
+`docs/samples/`, `docs/upstream/` and `crates/oxiwatch/tests/data/` (71 captures today; Zeek
+takes about 10 seconds), and compares each log listed in `tools/zeek/thresholds.json` (conn, dns,
+http, ssl, ssh, dhcp, ntp, ntp_control, ntp_private) with `tools/zeek/compare.py`. Captures Zeek
+cannot read (DLT 14) are skipped.
+
+Two numbers per log and capture: `cells`, the share of equal cells in rows found on both sides,
+and `rows`, the share of rows found on both sides among all rows (matched, missing, extra).
+`tools/zeek/thresholds.json` keeps both, per capture, for every log it lists (one line per
+capture). The job fails when a capture's number is below its threshold, or when a pull request
+lowers or removes a threshold of the base branch for a capture that is still compared. Keeping
+them per capture names the capture that got worse, and a capture added to the repository (by any
+pull request) is only reported until its numbers are recorded, so adding a capture never fails the
+job. A log that oxiwatch writes but `thresholds.json` does not list gives a warning. The job
+summary shows the totals; the `zeek-comparison` artifact holds the counts per capture (JSON) and
+every differing row and cell.
+
+When agreement improves, or a capture is new, the job says so; record the numbers in the same pull
+request:
+
+```
+cargo build --release -p oxiwatch
+python3 tools/zeek/compare.py /tmp/zeek \
+  --captures corpus web/examples docs/samples docs/upstream crates/oxiwatch/tests/data \
+  --zeek-image zeek/zeek:9.0.2 --thresholds tools/zeek/thresholds.json --update
+```
+
+Without `--update` this is the CI check; `-v` lists the differences. Totals on 2026-12-22 (71
+captures, 69 read by Zeek): conn.log 1383/1497 rows (92.38%) and 99.93% of cells, dns.log 560/611
+rows (91.65%) and 100% of cells; http, ssl, ssh, dhcp, ntp, ntp_control and ntp_private 100% of
+rows and cells. Most missing rows are in two captures with known differences:
+`corpus/synthetic/dns_tcp_retrans.pcap` (#642) and the DHCP server broadcasts in
+`zeek_dhcp.pcap` (see dhcp.log above).

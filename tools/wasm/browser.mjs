@@ -18,7 +18,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { patchWorker } from "./patch-worker.mjs";
 import { serve } from "./serve.mjs";
-import { checkMobile } from "./mobile.mjs";
+import { checkExampleGroups, checkMobile } from "./mobile.mjs";
 import { cliHierarchy, cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
 import { checkExports, checkScope, download } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
@@ -38,7 +38,7 @@ const cli = join(root, "target/release/oxishark");
 const ROW_H = 20; // web/app.js
 
 const cases = examples
-  ? ["small", "reassembly", "varied", "bad"].map((n) => ({ name: n, file: join(root, `web/examples/${n}.pcap`), button: `button[data-example="${n}.pcap"]`, shot: shotDir && join(shotDir, `${n}.png`) }))
+  ? ["small", "reassembly", "retransmission", "nxdomain", "arp", "icmp", "varied", "bad"].map((n) => ({ name: n, file: join(root, `web/examples/${n}.pcap`), button: `button[data-example="${n}.pcap"]`, shot: shotDir && join(shotDir, `${n}.png`) }))
   : [{ name: "picked", file: resolve(process.argv[2] ?? join(root, "corpus/synthetic/tcp_http.pcap")), shot: process.argv[3] }];
 
 // Display filters compared with `oxishark -Y` on every case file (those the CLI rejects must be rejected by the page).
@@ -101,6 +101,57 @@ async function checkReassembly(page, file, setFilter, total) {
   assert.deepEqual(rows, want, "the page shows the same frames");
   await setFilter(page, "tcp.segment", cliMatches(file, "tcp.segment").length);
   await setFilter(page, "http.request.method == POST", 1);
+  await setFilter(page, "", total);
+}
+
+/**
+ * The retransmission example: a lost segment (frame 8 of the flow is never acknowledged), three duplicate ACKs, a fast
+ * retransmission and later a retransmission after a timeout. The page must flag the same frames as the CLI and color
+ * them as warnings.
+ */
+async function checkRetransmission(page, file, setFilter, total) {
+  const expect = {
+    "tcp.analysis.flags": [11, 12, 13, 14, 18, 19],
+    "tcp.analysis.duplicate_ack": [11, 12, 13, 18],
+    "tcp.analysis.fast_retransmission": [14],
+    "tcp.analysis.retransmission": [14, 19],
+  };
+  for (const [filter, want] of Object.entries(expect)) {
+    assert.deepEqual(cliMatches(file, filter).map(Number), want, `the CLI flags ${filter}`);
+    await setFilter(page, filter, want.length, 30000, String(want[0]));
+    const rows = await rendered(page);
+    assert.deepEqual(rows.map((r) => Number(r.cells[0])), want, `the page shows the same frames for ${filter}`);
+    if (filter === "tcp.analysis.flags") {
+      const classes = await page.$$eval("#rows .r", (rs) => rs.map((r) => r.className));
+      for (const cls of classes) assert.match(cls, /\bWarning\b/, "flagged frames are colored as warnings");
+    }
+  }
+  await setFilter(page, "", total);
+}
+
+/** The DNS error example: the response codes of the eight answers (3 x NXDOMAIN, SERVFAIL, REFUSED, 3 without error). */
+async function checkNxdomain(page, file, setFilter, total) {
+  const expect = {
+    "dns.flags.rcode == 3": [4, 8, 16],
+    "dns.flags.rcode == 2": [10],
+    "dns.flags.rcode == 5": [12],
+    "dns.flags.rcode == 0 && dns.flags.response == 1": [2, 6, 14],
+  };
+  for (const [filter, want] of Object.entries(expect)) {
+    assert.deepEqual(cliMatches(file, filter).map(Number), want, `the CLI selects ${filter}`);
+    await setFilter(page, filter, want.length, 30000, String(want[0]));
+    assert.deepEqual((await rendered(page)).map((r) => Number(r.cells[0])), want, `the page agrees for ${filter}`);
+  }
+  await setFilter(page, "", total);
+}
+
+/** Filters whose matching frames the CLI and the page must agree on; `expect` maps a filter to the frame numbers. */
+async function checkFrames(page, file, setFilter, total, expect) {
+  for (const [filter, want] of Object.entries(expect)) {
+    assert.deepEqual(cliMatches(file, filter).map(Number), want, `the CLI selects ${filter}`);
+    await setFilter(page, filter, want.length, 30000, String(want[0]));
+    assert.deepEqual((await rendered(page)).map((r) => Number(r.cells[0])), want, `the page agrees for ${filter}`);
+  }
   await setFilter(page, "", total);
 }
 
@@ -794,6 +845,7 @@ try {
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     // iOS greys out files whose type an `accept` list does not cover (a .pcap in iCloud Drive): the format comes from the content.
     assert.equal(await page.getAttribute("#file", "accept"), null, "the file input must not restrict types with accept");
+    if (examples && c === cases[0]) await checkExampleGroups(page, 2);
     if (c.button) await page.click(c.button);
     else await page.setInputFiles("#file", c.file);
     await page.waitForFunction(() => /frames parsed|error/.test(document.getElementById("status").textContent), null, { timeout: 30000 });
@@ -814,6 +866,25 @@ try {
     }
     if (examples) await checkDetails(page, cli, c.file, tsv, setFilter);
     if (c.name === "reassembly") await checkReassembly(page, c.file, setFilter, tsv.length - 1);
+    if (c.name === "retransmission") await checkRetransmission(page, c.file, setFilter, tsv.length - 1);
+    if (c.name === "nxdomain") await checkNxdomain(page, c.file, setFilter, tsv.length - 1);
+    if (c.name === "arp") {
+      // 4 resolutions in 2 request/reply pairs plus a unicast one; probes, announcement, gratuitous reply, 3 unanswered
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "arp.opcode == 1": [1, 3, 5, 7, 8, 9, 11, 12, 13],
+        "arp.opcode == 2": [2, 4, 6, 10],
+        "arp.src.proto_ipv4 == 0.0.0.0": [7, 8],
+        'arp.dst.proto_ipv4 == 192.168.1.99': [11, 12, 13],
+      });
+    }
+    if (c.name === "icmp") {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "icmp.type == 0": [2, 4, 6],
+        "icmp.type == 11": [7, 8, 9, 10, 11, 12, 13, 14, 15],
+        "icmp.type == 3 && icmp.code == 3": [16, 17, 18],
+        "icmp.type == 3 && icmp.code == 1": [19],
+      });
+    }
     await checkTable(page, c, tsv);
     await checkFilters(page, c, tsv);
     await checkLegend(page, c.file, c.name);

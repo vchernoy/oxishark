@@ -1,0 +1,97 @@
+name: Zeek comparison
+
+# oxiwatch's logs against Zeek's on every capture in the repository (issue #564), like the
+# tshark comparison does for oxishark. Zeek runs from the official image, pinned by digest so
+# the reference does not drift; tools/zeek/compare.py compares each log that oxiwatch writes
+# and fails when agreement drops below tools/zeek/thresholds.json, whose numbers only go up.
+on:
+  push:
+    branches: [main]
+    paths:
+      - crates/oxiwatch/**
+      - crates/oxishark-core/**
+      - crates/oxishark-input/**
+      - tools/zeek/**
+      - corpus/**
+      - web/examples/**
+      - docs/samples/**
+      - docs/upstream/**
+      - Cargo.lock
+      - .github/workflows/zeek.yml
+  pull_request:
+    paths:
+      - crates/oxiwatch/**
+      - crates/oxishark-core/**
+      - crates/oxishark-input/**
+      - tools/zeek/**
+      - corpus/**
+      - web/examples/**
+      - docs/samples/**
+      - docs/upstream/**
+      - Cargo.lock
+      - .github/workflows/zeek.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zeek-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Zeek 9.0.2. Bump the tag, the digest and "zeek" in tools/zeek/thresholds.json together.
+  ZEEK_IMAGE: zeek/zeek:9.0.2@sha256:3e411089767bdcb3c5e6c07c1326d8bbad95a7a5515c7fc345ca48373ca66366
+  CAPTURES: corpus web/examples docs/samples docs/upstream crates/oxiwatch/tests/data
+
+jobs:
+  zeek:
+    name: Zeek comparison (oxiwatch logs)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull Zeek
+        run: docker pull --quiet "$ZEEK_IMAGE"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p oxiwatch
+      - name: Unit tests of compare.py
+        run: python3 -m unittest discover -s tools/zeek -p 'test_*.py'
+      - name: Thresholds of the base branch (they may only go up)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          echo '{"logs": [], "captures": {}}' > "$RUNNER_TEMP/base-thresholds.json"
+          if [ -n "$BASE" ] && git fetch --quiet --depth=1 origin "$BASE" \
+              && git cat-file -e "$BASE:tools/zeek/thresholds.json" 2>/dev/null; then
+            git show "$BASE:tools/zeek/thresholds.json" > "$RUNNER_TEMP/base-thresholds.json"
+          fi
+      - name: Zeek and oxiwatch on every capture, compared
+        run: |
+          echo "## oxiwatch vs Zeek 9.0.2" >> "$GITHUB_STEP_SUMMARY"
+          # shellcheck disable=SC2086
+          python3 tools/zeek/compare.py "$RUNNER_TEMP/zeek" \
+            --captures $CAPTURES \
+            --zeek-image "$ZEEK_IMAGE" \
+            --thresholds tools/zeek/thresholds.json \
+            --not-below "$RUNNER_TEMP/base-thresholds.json" \
+            --report zeek-comparison.json \
+            --markdown "$GITHUB_STEP_SUMMARY"
+      - name: Differences, row by row
+        if: always()
+        run: |
+          for log in $(python3 -c 'import json; print(*json.load(open("tools/zeek/thresholds.json"))["logs"])'); do
+            python3 tools/zeek/compare.py "$RUNNER_TEMP/zeek" --log "$log" -v \
+              | grep -E ': (missing|extra) |: ours ' || true
+          done > zeek-differences.txt
+          cat zeek-differences.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: zeek-comparison
+          path: |
+            zeek-comparison.json
+            zeek-differences.txt
+          if-no-files-found: ignore

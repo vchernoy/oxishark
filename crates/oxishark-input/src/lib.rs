@@ -7,6 +7,9 @@
 mod lz4_input;
 #[cfg(unix)]
 mod pipe;
+mod snapshot;
+
+pub use snapshot::{SnapshotConfig, Stats};
 
 use oxishark_core::{CaptureReader, Compat, OpenError};
 use std::io::Read;
@@ -67,6 +70,7 @@ pub struct Reader {
     /// The capture reader underneath, for what this wrapper does not forward.
     pub inner: CaptureReader<Box<dyn Read>>,
     end: Option<End>,
+    stats: Option<Stats>,
 }
 
 /// Why a capture stopped early, as a message for the user.
@@ -78,6 +82,11 @@ pub struct ReadReport {
 }
 
 impl Reader {
+    /// Counts every frame read into `stats` (frames and bytes), for snapshots.
+    pub fn set_stats(&mut self, stats: Stats) {
+        self.stats = Some(stats);
+    }
+
     /// The next frame, or `None` at the end (or where reading stopped early).
     ///
     /// # Errors
@@ -99,6 +108,12 @@ impl Reader {
         )>,
     > {
         match self.inner.next_record() {
+            Ok(Some((frame, info))) => {
+                if let Some(stats) = &self.stats {
+                    stats.add_frame(frame.data.len());
+                }
+                Ok(Some((frame, info)))
+            }
             #[cfg(unix)]
             Err(e) if matches!(e.get_ref(), Some(cause) if cause.is::<pipe::Stopped>()) => Ok(None),
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
@@ -236,5 +251,9 @@ pub fn decode_capture(
         OpenError::Io(e) => (read_error(path, &e), OpenFailure::Io),
         OpenError::Format(e) => (e.to_string(), OpenFailure::Format),
     })?;
-    Ok(Reader { inner, end: None })
+    Ok(Reader {
+        inner,
+        end: None,
+        stats: None,
+    })
 }

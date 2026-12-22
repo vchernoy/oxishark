@@ -6,6 +6,9 @@ import argparse
 import re
 from pathlib import Path
 
+# A template line ending with this comment is kept only when the version is a pre-release.
+MARKER = "# PRERELEASE-ONLY"
+
 PLACEHOLDERS = {
     "SHA256_MACOS_ARM64": "oxishark-aarch64-apple-darwin.tar.gz",
     "SHA256_MACOS_X86_64": "oxishark-x86_64-apple-darwin.tar.gz",
@@ -32,6 +35,15 @@ def fill(template: str, version: str, sums: dict[str, str]) -> str:
         if archive not in sums:
             raise SystemExit(f"error: SHA256SUMS has no entry for {archive}")
         values[key] = sums[archive]
+    lines = []
+    for line in template.splitlines(keepends=True):
+        kept = line
+        if line.rstrip().endswith(MARKER):
+            if "-" not in version:
+                continue
+            kept = line.rstrip()[: -len(MARKER)].rstrip() + "\n"
+        lines.append(kept)
+    template = "".join(lines)
     result = re.sub(r"\{\{(\w+)\}\}", lambda m: values.get(m.group(1), m.group(0)), template)
     left = sorted(set(re.findall(r"\{\{\w*\}\}", result)))
     if left:

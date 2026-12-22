@@ -13,11 +13,15 @@ import { setupColumns } from "./columns-ui.mjs";
 import { TIME_FIELD, TIME_FORMATS } from "./columns.mjs";
 import workerSource from "./pkg/worker.txt";
 import small from "./examples/small.pcap";
+import retransmission from "./examples/retransmission.pcap";
+import nxdomain from "./examples/nxdomain.pcap";
+import arp from "./examples/arp.pcap";
+import icmp from "./examples/icmp.pcap";
 import varied from "./examples/varied.pcap";
 import bad from "./examples/bad.pcap";
 import reassembly from "./examples/reassembly.pcap";
 
-const samples = { "small.pcap": small, "reassembly.pcap": reassembly, "varied.pcap": varied, "bad.pcap": bad };
+const samples = { "small.pcap": small, "reassembly.pcap": reassembly, "retransmission.pcap": retransmission, "nxdomain.pcap": nxdomain, "arp.pcap": arp, "icmp.pcap": icmp, "varied.pcap": varied, "bad.pcap": bad };
 // A blob worker inherits the document CSP, including connect-src 'none'.
 // The URL is shared by successive workers and released when the page unloads.
 const workerURL = URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }));
