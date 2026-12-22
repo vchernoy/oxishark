@@ -34,19 +34,8 @@ impl Hosts {
     }
 
     pub(crate) fn report(&self, path: &str) -> String {
-        use std::fmt::Write as _;
         let (v4, v6) = self.families.unwrap_or_default();
-        let mut out = format!("# TShark hosts output\n#\n# Host data gathered from {path}\n\n");
-        let mut rows: Vec<_> = self
-            .names
-            .iter()
-            .filter(|(ip, _)| if ip.is_ipv4() { v4 } else { v6 })
-            .collect();
-        rows.sort_unstable_by_key(|(ip, _)| **ip);
-        for (ip, name) in rows {
-            let _ = writeln!(out, "{ip}\t{name}");
-        }
-        out
+        oxishark_core::stats::hosts_report(path, &self.names, v4, v6)
     }
 
     pub(crate) fn load(&mut self, path: &str) -> io::Result<()> {
@@ -81,18 +70,7 @@ impl Hosts {
         fields: &oxishark_core::Fields,
         limit: usize,
     ) -> bool {
-        for ((_, port), _, data) in oxishark_core::stats::udp_datagrams(frame, fields) {
-            if port != 53 {
-                continue;
-            }
-            for (addr, owner) in oxishark_core::dns_addresses(data) {
-                if self.names.len() >= limit && !self.names.contains_key(&addr) {
-                    return false;
-                }
-                self.names.insert(addr, owner);
-            }
-        }
-        true
+        oxishark_core::stats::learn_dns_names(&mut self.names, frame, fields, limit)
     }
 
     pub(crate) fn applies(&self, name: &str) -> bool {
