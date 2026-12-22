@@ -10,6 +10,8 @@ fn kind(version: &str, name: &str, ty: &str) -> Option<&'static str> {
         "FT_UINT64" if version == "4.6" => "unsigned long",
         "FT_ABSOLUTE_TIME" if version == "4.6" => "date_nanos",
         "FT_RELATIVE_TIME" if version == "4.6" => "double",
+        "FT_DOUBLE" if version == "4.6" => "double",
+        "FT_DOUBLE" => "float",
         "FT_BOOLEAN" => "boolean",
         "FT_IPv4" | "FT_IPv6" => "ip",
         "FT_ABSOLUTE_TIME" | "FT_RELATIVE_TIME" => "date",
