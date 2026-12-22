@@ -523,7 +523,10 @@ fn message(
         // A length is honoured also for the codes that carry no body (1xx, 204, 304): it takes
         // the bytes that follow, but nothing is waited for.
         let end = body.saturating_add(usize::try_from(n).unwrap_or(usize::MAX));
-        Step::Done(if no_body {
+        // Header lines with no request or status line before them take what is there, whatever
+        // length they promise (observed on 4.2.2: no reassembly starts at such a segment).
+        let bare = !(kind_request || kind_response);
+        Step::Done(if no_body || bare {
             end.min(d.len().max(body))
         } else {
             end
