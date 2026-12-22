@@ -36,6 +36,7 @@
 *|V|arp.hw.type|35|Pure IP
 *|V|arp.hw.type|36|Experimental 1
 *|V|arp.hw.type|37|HFI
+4.4,4.6|V|arp.hw.type|38|Unified Bus
 *|V|arp.hw.type|256|Experimental 2
 *|V|arp.hw.type|257|AEthernet
 *|V|arp.hw.type|260|Notional KISS type
@@ -128,11 +129,12 @@
 *|V|arp.proto.type|0x88e3|MRP
 *|V|arp.proto.type|0x88a8|802.1ad Provider Bridge (Q-in-Q)
 *|V|arp.proto.type|0x88e5|802.1AE (MACsec)
-*|V|arp.proto.type|0x893a|1905.1a Convergent Digital Home Network for Heterogenous Technologies
+4.4,4.6|V|arp.proto.type|0x893a|1905.1a Convergent Digital Home Network for Heterogeneous Technologies
+4.0,4.2|V|arp.proto.type|0x893a|1905.1a Convergent Digital Home Network for Heterogenous Technologies
 *|V|arp.proto.type|0x88e7|802.1ah Provider Backbone Bridge (mac-in-mac)
 *|V|arp.proto.type|0x893f|802.1br Bridge Port Extension E-Tag
 *|V|arp.proto.type|0x888e|802.1X Authentication
-*|V|arp.proto.type|0x8890|Fortinet FGCP (FortiGate Cluster Protocol) HB (HeartBeat)
+4.2,4.4,4.6|V|arp.proto.type|0x8890|Fortinet FGCP (FortiGate Cluster Protocol) HB (HeartBeat)
 *|V|arp.proto.type|0x88c7|802.11i Pre-Authentication
 *|V|arp.proto.type|0x8847|MPLS label switched packet
 *|V|arp.proto.type|0x8848|MPLS multicast label switched packet
@@ -193,7 +195,8 @@
 *|V|arp.proto.type|0xc023|PPP Password Authentication Protocol
 *|V|arp.proto.type|0x80fd|PPP Compression Control Protocol
 *|V|arp.proto.type|0xcafe|Veritas Low Latency Transport (not officially registered)
-*|V|arp.proto.type|0x8902|IEEE 802.1Q Connectivity Fault Management (CFM) protocol
+4.0|V|arp.proto.type|0x8902|IEEE 802.1ag Connectivity Fault Management (CFM) protocol
+4.2,4.4,4.6|V|arp.proto.type|0x8902|IEEE 802.1Q Connectivity Fault Management (CFM) protocol
 *|V|arp.proto.type|0x8903|Data Center Ethernet (DCE) protocol(Cisco)
 *|V|arp.proto.type|0x8906|Fibre Channel over Ethernet
 *|V|arp.proto.type|0x890d|IEEE 802.11 data encapsulation
@@ -218,12 +221,16 @@
 *|V|arp.proto.type|0xc0df|Neighborhood Watch Protocol
 *|V|arp.proto.type|0x892d|bluecom Protocol
 *|V|arp.proto.type|0x9100|QinQ: old non-standard 802.1ad
-*|V|arp.proto.type|0x99fe|Technically Enhanced Capture Module Protocol (TECMP) or ASAM Capture Module Protocol (CMP)
+4.0|V|arp.proto.type|0x99fe|Technically Enhanced Capture Module Protocol (TECMP)
+4.2,4.4,4.6|V|arp.proto.type|0x99fe|Technically Enhanced Capture Module Protocol (TECMP) or ASAM Capture Module Protocol (CMP)
 *|V|arp.proto.type|0xa0ed|6LoWPAN
-*|V|arp.proto.type|0xd28b|Arista Vendor Specific Protocol
+4.0|V|arp.proto.type|0xd28b|Arista Timestamp
+4.2,4.4,4.6|V|arp.proto.type|0xd28b|Arista Vendor Specific Protocol
 *|V|arp.proto.type|0xaefe|eCPRI
 *|V|arp.proto.type|0xb4e3|CableLabs Layer-3 Protocol
 *|V|arp.proto.type|0xe555|EXos internal Extra Header
+4.4,4.6|V|arp.proto.type|0xfbae|Allied Telesis Autonomous Management Framework
+4.4,4.6|V|arp.proto.type|0xfbac|Allied Telesis Resiliency Link
 *|V|arp.proto.type|0xfff2|Cisco ACI ARP gleaning
 *|V|arp.proto.type|0xf1c1|802.1CB Frame Replication and Elimination for Reliability
 *|V|arp.opcode|1|request
@@ -253,6 +260,9 @@
 *|V|arp.opcode|25|experimental 2
 *|V|arp.opcode|0|reserved
 *|V|arp.opcode|65535|reserved
+4.0|T|arp.isgratuitous|True|False
+4.0|T|arp.isprobe|True|False
+4.0|T|arp.isannouncement|True|False
 *|V|dccp.type|0|Request
 *|V|dccp.type|1|Response
 *|V|dccp.type|2|Data
@@ -2328,11 +2338,12 @@
 *|V|vlan.etype|0x88e3|MRP
 *|V|vlan.etype|0x88a8|802.1ad Provider Bridge (Q-in-Q)
 *|V|vlan.etype|0x88e5|802.1AE (MACsec)
-*|V|vlan.etype|0x893a|1905.1a Convergent Digital Home Network for Heterogenous Technologies
+4.4,4.6|V|vlan.etype|0x893a|1905.1a Convergent Digital Home Network for Heterogeneous Technologies
+4.0,4.2|V|vlan.etype|0x893a|1905.1a Convergent Digital Home Network for Heterogenous Technologies
 *|V|vlan.etype|0x88e7|802.1ah Provider Backbone Bridge (mac-in-mac)
 *|V|vlan.etype|0x893f|802.1br Bridge Port Extension E-Tag
 *|V|vlan.etype|0x888e|802.1X Authentication
-*|V|vlan.etype|0x8890|Fortinet FGCP (FortiGate Cluster Protocol) HB (HeartBeat)
+4.2,4.4,4.6|V|vlan.etype|0x8890|Fortinet FGCP (FortiGate Cluster Protocol) HB (HeartBeat)
 *|V|vlan.etype|0x88c7|802.11i Pre-Authentication
 *|V|vlan.etype|0x8847|MPLS label switched packet
 *|V|vlan.etype|0x8848|MPLS multicast label switched packet
@@ -2393,7 +2404,8 @@
 *|V|vlan.etype|0xc023|PPP Password Authentication Protocol
 *|V|vlan.etype|0x80fd|PPP Compression Control Protocol
 *|V|vlan.etype|0xcafe|Veritas Low Latency Transport (not officially registered)
-*|V|vlan.etype|0x8902|IEEE 802.1Q Connectivity Fault Management (CFM) protocol
+4.0|V|vlan.etype|0x8902|IEEE 802.1ag Connectivity Fault Management (CFM) protocol
+4.2,4.4,4.6|V|vlan.etype|0x8902|IEEE 802.1Q Connectivity Fault Management (CFM) protocol
 *|V|vlan.etype|0x8903|Data Center Ethernet (DCE) protocol(Cisco)
 *|V|vlan.etype|0x8906|Fibre Channel over Ethernet
 *|V|vlan.etype|0x890d|IEEE 802.11 data encapsulation
@@ -2418,12 +2430,16 @@
 *|V|vlan.etype|0xc0df|Neighborhood Watch Protocol
 *|V|vlan.etype|0x892d|bluecom Protocol
 *|V|vlan.etype|0x9100|QinQ: old non-standard 802.1ad
-*|V|vlan.etype|0x99fe|Technically Enhanced Capture Module Protocol (TECMP) or ASAM Capture Module Protocol (CMP)
+4.0|V|vlan.etype|0x99fe|Technically Enhanced Capture Module Protocol (TECMP)
+4.2,4.4,4.6|V|vlan.etype|0x99fe|Technically Enhanced Capture Module Protocol (TECMP) or ASAM Capture Module Protocol (CMP)
 *|V|vlan.etype|0xa0ed|6LoWPAN
-*|V|vlan.etype|0xd28b|Arista Vendor Specific Protocol
+4.0|V|vlan.etype|0xd28b|Arista Timestamp
+4.2,4.4,4.6|V|vlan.etype|0xd28b|Arista Vendor Specific Protocol
 *|V|vlan.etype|0xaefe|eCPRI
 *|V|vlan.etype|0xb4e3|CableLabs Layer-3 Protocol
 *|V|vlan.etype|0xe555|EXos internal Extra Header
+4.4,4.6|V|vlan.etype|0xfbae|Allied Telesis Autonomous Management Framework
+4.4,4.6|V|vlan.etype|0xfbac|Allied Telesis Resiliency Link
 *|V|vlan.etype|0xfff2|Cisco ACI ARP gleaning
 *|V|vlan.etype|0xf1c1|802.1CB Frame Replication and Elimination for Reliability
 *|V|vrrp.type|1|Advertisement
