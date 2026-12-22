@@ -31,6 +31,8 @@ pub(crate) struct Switch {
     pub(crate) switched: bool,
     /// The `Content-Type` of the message read last: 0 none, 1 `text/...`, 2 anything else.
     pub(crate) ctype: u8,
+    /// Offset of the body of the last chunked message whose headers were read.
+    pub(crate) body: usize,
 }
 
 /// Request methods tshark recognises (identical on 4.2 and 4.6).
@@ -302,7 +304,7 @@ fn headers(
 /// Offset just after a chunked body that starts at `pos`, and whether the body is complete (the
 /// last chunk and its trailers are all there); if it is cut short the offset is the end of the
 /// data. The chunk size is the leading hex digits of the line (none: zero, which ends the body).
-fn chunked_end(d: &[u8], mut pos: usize) -> (usize, bool) {
+pub(crate) fn chunked_end(d: &[u8], mut pos: usize) -> (usize, bool) {
     loop {
         let Some((size_line, next)) = line(d, pos) else {
             return (d.len(), false);
@@ -337,6 +339,35 @@ fn chunked_end(d: &[u8], mut pos: usize) -> (usize, bool) {
             None => return (d.len(), false),
         };
     }
+}
+
+/// Offset in `d` up to which `chunked_end` from `from` has surely passed whole chunks: after each
+/// chunk (size line, data, line end) that no later byte can change. Bytes before it need not be
+/// kept to find the end of the body.
+pub(crate) fn chunk_checkpoint(d: &[u8], from: usize) -> usize {
+    let mut pos = from;
+    let mut sure = from;
+    while let Some((size_line, next)) = line(d, pos) {
+        let size = size_line
+            .iter()
+            .map_while(|&c| char::from(c).to_digit(16))
+            .try_fold(0usize, |acc, v| {
+                acc.checked_mul(16)?.checked_add(v as usize)
+            });
+        let size = match size {
+            Some(n) if n > 0 && !size_line.is_empty() => n,
+            _ => break,
+        };
+        let at = next.saturating_add(size);
+        match line(d, at) {
+            Some((text, after)) if terminated(d, at, text, after) => {
+                pos = after;
+                sure = after;
+            }
+            _ => break,
+        }
+    }
+    sure
 }
 
 /// What one step over a message found.
@@ -437,6 +468,7 @@ fn message(
         if cut {
             return Step::NotMessage; // the chunks cannot be walked to their end
         }
+        f.7.body = body;
         match chunked_end(d, body) {
             (end, true) => Step::Done(end),
             _ => Step::Incomplete(Need::Chunks),
