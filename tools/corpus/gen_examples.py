@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Examples for the web page (web/examples/): small.pcap, varied.pcap, bad.pcap.
+"""Examples for the web page (web/examples/): small.pcap, varied.pcap, bad.pcap, reassembly.pcap.
 
 small.pcap  copy of corpus/synthetic/tcp_http.pcap (5 hand-built frames: handshake, GET, 200).
 varied.pcap real kernel traffic on the loopback interface of this machine (needs root,
@@ -9,7 +9,12 @@ varied.pcap real kernel traffic on the loopback interface of this machine (needs
 bad.pcap    built with scapy, deterministic: truncated and corrupted frames,
             retransmits, duplicates.
 
-Usage: tools/corpus/gen_examples.py [out_dir] [small|varied|bad ...]
+reassembly.pcap
+            built with scapy, deterministic: one HTTP connection whose requests and responses are
+            split into several TCP segments, so the messages can only be read after reassembly.
+            Also written to corpus/synthetic/http_reassembly.pcap for the tshark comparison.
+
+Usage: tools/corpus/gen_examples.py [out_dir] [small|varied|bad|reassembly ...]
 """
 
 import contextlib
@@ -33,10 +38,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 args = sys.argv[1:]
 OUT = (
     args[0]
-    if args and args[0] not in ("small", "varied", "bad")
+    if args and args[0] not in ("small", "varied", "bad", "reassembly")
     else os.path.join(ROOT, "web", "examples")
 )
-ONLY = {a for a in args if a in ("small", "varied", "bad")}
+ONLY = {a for a in args if a in ("small", "varied", "bad", "reassembly")}
 os.makedirs(OUT, exist_ok=True)
 LO = "127.0.0.1"
 HTTP_PORT, TLS_PORT, DNS_PORT, UDP_PORT, CLOSED = 8080, 4433, 53, 9999, 9
@@ -414,9 +419,92 @@ def make_bad():
     print(f"bad.pcap {os.path.getsize(path)} bytes, {len(pkts)} frames")
 
 
+# ---------------------------------------------------------------- reassembly
+def make_reassembly():
+    m1, m2 = "aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"
+    c, s = "10.0.0.5", "93.184.216.34"
+    sp, dp, mss = 41234, 80, 600
+    fwd, rev = Ether(src=m1, dst=m2) / IP(src=c, dst=s), Ether(src=m2, dst=m1) / IP(src=s, dst=c)
+    seq = {"c": 1000, "s": 5000}
+    frames = []
+
+    def send(who, payload=b"", flags="A"):
+        """One frame from the client ("c") or the server ("s"); advances its sequence number."""
+        mine, other = ("c", "s") if who == "c" else ("s", "c")
+        base, ports = (fwd, (sp, dp)) if who == "c" else (rev, (dp, sp))
+        tcp = TCP(sport=ports[0], dport=ports[1], flags=flags, seq=seq[mine], ack=seq[other])
+        frames.append(base / tcp / Raw(payload) if payload else base / tcp)
+        seq[mine] += len(payload) + ("S" in flags or "F" in flags)
+
+    def message(who, data, cuts):
+        """Send `data` cut at given offsets and every `mss` bytes; every second segment is acked."""
+        points = sorted(set(cuts) | set(range(mss, len(data), mss)))
+        parts = [data[a:b] for a, b in zip([0, *points], [*points, len(data)], strict=True)]
+        other = "s" if who == "c" else "c"
+        for i, part in enumerate(parts):
+            send(who, part, "PA" if i == len(parts) - 1 else "A")
+            if i % 2 == 1 or i == len(parts) - 1:
+                send(other)
+
+    send("c", flags="S")
+    send("s", flags="SA")
+    send("c")
+    request = (
+        b"GET /reports/summary.html HTTP/1.1\r\nHost: example.com\r\n"
+        b"User-Agent: oxishark-demo\r\nAccept: text/html\r\n\r\n"
+    )
+    # cut inside the header names: no segment alone is a complete request
+    message("c", request, [request.index(b"Host") + 2, request.index(b"Agent") + 2])
+    body = (
+        b"<html><body>\n"
+        + b"".join(
+            b"<p>Row %02d of the summary: reassembled from several TCP segments.</p>\n" % i
+            for i in range(40)
+        )
+        + b"</body></html>\n"
+    )
+    head = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %d\r\n\r\n" % len(body)
+    # the first cut is inside "Content-Length", the second inside the body
+    message("s", head + body, [head.index(b"Length") + 3])
+    post_body = (
+        b'{"report": "summary", "rows": [' + b", ".join(b"%d" % i for i in range(90)) + b"]}"
+    )
+    post = (
+        b"POST /reports/archive HTTP/1.1\r\nHost: example.com\r\nContent-Type: application/json\r\n"
+        b"Content-Length: %d\r\n\r\n" % len(post_body)
+    ) + post_body
+    message("c", post, [post.index(b"Content-Type") + 4, post.index(b"\r\n\r\n") + 4])
+    reply = b'{"status": "archived"}'
+    message(
+        "s",
+        b"HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n"
+        % len(reply)
+        + reply,
+        [20],
+    )
+    send("c", flags="FA")
+    send("s", flags="FA")
+    send("c")
+    path = os.path.join(OUT, "reassembly.pcap")
+    with open(path, "wb") as f:  # classic pcap, Ethernet, 10 ms between frames
+        f.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+        for i, frame in enumerate(frames):
+            raw = bytes(frame)
+            f.write(
+                struct.pack("<IIII", 1700000000 + i // 100, (i % 100) * 10000, len(raw), len(raw))
+                + raw
+            )
+    corpus = os.path.join(ROOT, "corpus", "synthetic", "http_reassembly.pcap")
+    if os.path.join(ROOT, "web", "examples") == OUT:
+        shutil.copy(path, corpus)
+    print(f"reassembly.pcap {os.path.getsize(path)} bytes, {len(frames)} frames")
+
+
 if want("small"):
     make_small()
 if want("bad"):
     make_bad()
 if want("varied"):
     make_varied()
+if want("reassembly"):
+    make_reassembly()
