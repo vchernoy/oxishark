@@ -238,11 +238,14 @@ jobs:
           & (Join-Path $env:OXISHARK_INSTALL_DIR 'oxishark.exe') --version
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Homebrew formula (audit, then install from the local archives)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' || matrix.os == 'ubuntu-24.04'
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
           TAG: ${{ needs.version.outputs.tag }}
         run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          fi
           brew tap-new --no-git local/oxishark-check
           # Newer Homebrew refuses formulae from a tap nobody has trusted; this one is CI's own.
           brew trust local/oxishark-check
@@ -251,6 +254,7 @@ jobs:
           brew audit --strict --formula local/oxishark-check/oxishark
           # The release URLs do not exist yet: point the same formula at the local archives.
           # Local URLs carry no version, so state the one Homebrew read from the release URL.
+          # (The Linux blocks already state it; a second version line there is harmless.)
           ASSETS="$PWD/assets" VERSION="${TAG#v}" perl -pi -e '
             s{https://github\.com/vchernoy/oxishark/releases/download/v[^/]*/}{file://$ENV{ASSETS}/};
             s{^(  homepage .*\n)}{$1  version "$ENV{VERSION}"\n};
@@ -258,7 +262,7 @@ jobs:
           cat "$tap/Formula/oxishark.rb"
           brew install --formula local/oxishark-check/oxishark
           brew test local/oxishark-check/oxishark
-          oxishark --version
+          "$(brew --prefix)/bin/oxishark" --version
 
   # ---- Extra checks for an official release only (pre-releases stay fast) ------------------------
 
@@ -352,6 +356,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           name: release-assets
@@ -369,7 +376,9 @@ jobs:
             gh release upload "$TAG" assets/* --clobber
             exit 0
           fi
-          args=(--title "oxishark $TAG" --generate-notes)
+          tools/release/notes.sh "$TAG" "$PRERELEASE" > "$RUNNER_TEMP/notes.md"
+          # The install block comes first; GitHub's list of changes is appended after it.
+          args=(--title "oxishark $TAG" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes)
           if [ "$REF_TYPE" = tag ]; then
             args+=(--verify-tag)
           else
@@ -413,6 +422,9 @@ jobs:
   verify:
     name: Install from the published release (${{ matrix.os }})
     needs: [version, publish]
+    # publish depends on official-only jobs that a pre-release skips; without this condition a
+    # skipped ancestor would skip this job too.
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
