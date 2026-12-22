@@ -248,6 +248,7 @@ fn command_line() {
         ])
         .output()
         .unwrap();
-    assert!(out.status.success() && out.stdout.is_empty());
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
     std::fs::remove_dir_all(&dir).ok();
 }

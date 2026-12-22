@@ -514,7 +514,7 @@ mod tests {
                 )
             })
             .collect();
-        assert!(run(SCAN, slow).is_empty());
+        assert_eq!(run(SCAN, slow).len(), 0);
         // The same port again is not a new distinct value.
         let same: Vec<_> = (1..=6)
             .map(|p| {
@@ -527,7 +527,7 @@ mod tests {
                 )
             })
             .collect();
-        assert!(run(SCAN, same).is_empty());
+        assert_eq!(run(SCAN, same).len(), 0);
     }
 
     #[test]
@@ -539,7 +539,7 @@ mod tests {
                 .map(|t| conn_row(t, "1.1.1.1", "2.2.2.2", "80", "SF"))
                 .collect::<Vec<_>>()
         };
-        assert!(run(rules, rows(&["10.0", "12.0", "14.0"])).is_empty());
+        assert_eq!(run(rules, rows(&["10.0", "12.0", "14.0"])).len(), 0);
         // Suppress 0: every second row fires, as the group starts again after a notice.
         assert_eq!(
             run(rules, rows(&["10.0", "10.5", "11.0", "11.5", "12.0"])).len(),
@@ -548,7 +548,7 @@ mod tests {
         // Fixed 2 s epochs from the first row (10 s): 13.5 and 14.5 are in different epochs,
         // though a sliding window would hold both.
         let fixed = "rule A { above 1; window 2s fixed }";
-        assert!(run(fixed, rows(&["10.0", "13.5", "14.5"])).is_empty());
+        assert_eq!(run(fixed, rows(&["10.0", "13.5", "14.5"])).len(), 0);
         assert_eq!(
             run(
                 "rule A { above 1; window 2s }",
