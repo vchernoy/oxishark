@@ -6,7 +6,18 @@ import subprocess
 import tshark_table
 from raw_json import CLI
 
-NAMES = ["response", "opcode", "authoritative", "truncated", "recdesired", "recavail", "rcode"]
+NAMES = [
+    "response",
+    "opcode",
+    "authoritative",
+    "truncated",
+    "recdesired",
+    "recavail",
+    "rcode",
+    "z",
+    "authenticated",
+    "checkdisable",
+]
 
 
 def capture():

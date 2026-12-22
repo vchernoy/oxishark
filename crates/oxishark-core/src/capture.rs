@@ -200,6 +200,9 @@ enum State {
         nanos: bool,
         network: u32,
         snaplen: u32,
+        /// Bytes between each 16-byte record header and the packet data: 8 in the modified
+        /// (magic `a1b2cd34`) and Red Hat 6.1 variants, 0 in plain pcap.
+        ext: Option<usize>,
     },
     Pcapng {
         r: Rd,
@@ -211,6 +214,90 @@ enum State {
         opening: bool,
     },
     Done,
+}
+
+/// How the first records of a classic pcap body chain under one record layout.
+enum Chain {
+    /// The records (at most two are checked) are plausible and end the file or continue.
+    Ok,
+    /// They are not.
+    Bad,
+    /// The answer needs the body to hold at least this many bytes.
+    Need(usize),
+}
+
+/// Checks the first two records of `body` with `ext` extra bytes after each record header.
+fn chain(r: Rd, body: &[u8], ext: usize, eof: bool) -> Chain {
+    let mut at = 0usize;
+    let mut first = None;
+    for _ in 0..2 {
+        let rest = body.get(at..).unwrap_or_default();
+        if rest.is_empty() {
+            // A plain record that ends the data so far is not held back waiting for a successor
+            // (live capture). With the extra bytes a single record is not enough: it is the same
+            // bytes as a truncated plain capture.
+            return match (ext, at) {
+                (0, 1..) => Chain::Ok,
+                (_, 1..) => Chain::Bad,
+                _ if eof => Chain::Ok,
+                _ => Chain::Need(16),
+            };
+        }
+        let (Some(sec), Some(usec), Some(incl), Some(orig)) = (
+            r.u32(rest, 0),
+            r.u32(rest, 4),
+            r.u32(rest, 8),
+            r.u32(rest, 12),
+        ) else {
+            return if eof {
+                Chain::Bad
+            } else {
+                Chain::Need(at + 16)
+            };
+        };
+        // The extension layout also needs captured <= original, a timestamp after the epoch
+        // and a second record at most a year after the first.
+        let close = first.is_none_or(|f: u32| sec >= f && sec - f < 365 * 86_400);
+        if usec >= 1_000_000
+            || incl > 1 << 20
+            || (ext > 0 && (incl > orig || sec == 0 && usec == 0 || !close))
+        {
+            return Chain::Bad;
+        }
+        first = Some(sec);
+        let end = 16 + ext + incl as usize;
+        if rest.len() < end {
+            // A plain capture cut inside its second record stays plain: its header is valid.
+            return match (eof, ext, at) {
+                (false, ..) => Chain::Need(at + end),
+                (true, 0, 1..) => Chain::Ok,
+                (true, ..) => Chain::Bad,
+            };
+        }
+        at += end;
+    }
+    Chain::Ok
+}
+
+/// Whether a classic pcap file with the plain magic uses the Red Hat 6.1 record layout (eight
+/// extra bytes after each record header, same global header). `Err(n)` asks for a body of `n`
+/// bytes. tshark tells the layouts apart by the records, since no field does (observed:
+/// capinfos reports Red Hat 6.1 for files with eight extra bytes after each record header and
+/// plain pcap for the same records without them). Here the plain layout wins when the first
+/// two records chain; the Red Hat one is taken when only it chains over two records. A file
+/// with a single such record cannot be told from a truncated plain file (tshark reads it as
+/// Red Hat 6.1, this reader as plain pcap, which keeps the result independent of how the
+/// bytes arrive).
+fn red_hat_layout(r: Rd, body: &[u8], eof: bool) -> Result<bool, usize> {
+    match chain(r, body, 0, eof) {
+        Chain::Ok => Ok(false),
+        Chain::Need(n) => Err(n),
+        Chain::Bad => match chain(r, body, 8, eof) {
+            Chain::Ok => Ok(true),
+            Chain::Need(n) => Err(n),
+            Chain::Bad => Ok(false),
+        },
+    }
 }
 
 /// The format parser, a state machine over a window of bytes: the whole file at once
@@ -267,6 +354,7 @@ impl Decoder {
                 Ok(Step::More(4))
             };
         };
+        let mut modified = false;
         let (le, nanos) = match magic {
             b"snoo" => {
                 if input.len() < 16 {
@@ -292,6 +380,15 @@ impl Decoder {
             [0xa1, 0xb2, 0xc3, 0xd4] => (false, false),
             [0x4d, 0x3c, 0xb2, 0xa1] => (true, true),
             [0xa1, 0xb2, 0x3c, 0x4d] => (false, true),
+            // Modified pcap: the same layout with 8 extra bytes per record.
+            [0x34, 0xcd, 0xb2, 0xa1] => {
+                modified = true;
+                (true, false)
+            }
+            [0xa1, 0xb2, 0xcd, 0x34] => {
+                modified = true;
+                (false, false)
+            }
             [0x0a, 0x0d, 0x0d, 0x0a] => {
                 self.state = State::Pcapng {
                     r: Rd { le: true },
@@ -315,11 +412,20 @@ impl Decoder {
                 Ok(Step::More(24))
             };
         };
+        // Only the plain magic can also be Red Hat 6.1: the first record decides.
+        let ext = if modified {
+            Some(8)
+        } else if nanos {
+            Some(0)
+        } else {
+            None
+        };
         self.state = State::Pcap {
             r,
             nanos,
             network: linktype,
             snaplen: r.u32(input, 16).unwrap_or_default(),
+            ext,
         };
         Ok(Step::Skip(self.eat(24)))
     }
@@ -345,11 +451,8 @@ impl Decoder {
                 Step::More(24)
             };
         };
-        if cap > orig_len
-            || cap.checked_add(24).is_none_or(|n| n > size)
-            || size % 4 != 0
-            || micros >= 1_000_000
-        {
+        // A captured length above the original one is accepted, as tshark does (observed).
+        if cap.checked_add(24).is_none_or(|n| n > size) || size % 4 != 0 || micros >= 1_000_000 {
             return self.warn(format!("bad snoop record at byte {}", self.offset));
         }
         if input.len() < size as usize {
@@ -376,7 +479,11 @@ impl Decoder {
 
     fn pcap_record(&mut self, input: &[u8], eof: bool) -> Step {
         let State::Pcap {
-            r, nanos, network, ..
+            r,
+            nanos,
+            network,
+            ext,
+            ..
         } = self.state
         else {
             return Step::End;
@@ -388,6 +495,19 @@ impl Decoder {
             }
             return Step::More(16);
         }
+        let ext = if let Some(ext) = ext {
+            ext
+        } else {
+            let ext = match red_hat_layout(r, input, eof) {
+                Ok(true) => 8,
+                Ok(false) => 0,
+                Err(n) => return Step::More(n),
+            };
+            if let State::Pcap { ext: slot, .. } = &mut self.state {
+                *slot = Some(ext);
+            }
+            ext
+        };
         let (Some(sec), Some(frac), Some(incl), Some(orig)) = (
             r.u32(input, 0),
             r.u32(input, 4),
@@ -401,7 +521,7 @@ impl Decoder {
             };
         };
         let incl = incl as usize;
-        let Some(end) = 16usize.checked_add(incl) else {
+        let Some(end) = (16 + ext).checked_add(incl) else {
             return self.truncated_record();
         };
         if input.len() < end {
@@ -427,7 +547,7 @@ impl Decoder {
         Step::Frame {
             consumed: self.eat(end),
             head,
-            data: 16..end,
+            data: 16 + ext..end,
         }
     }
 
@@ -925,6 +1045,8 @@ pub struct CaptureReader<R> {
     copy_base: u32,
     p: ChunkParser,
     done: bool,
+    /// A source error held back until the frames the data before it decides have been returned.
+    deferred: Option<io::Error>,
 }
 
 /// Options affecting the raw JSON layout of an Enhanced Packet Block.
@@ -1218,6 +1340,7 @@ impl<R: Read> CaptureReader<R> {
             copy_base: 0,
             p: ChunkParser::new(),
             done: false,
+            deferred: None,
         };
         // Read until the header decides: pcap consumes it, pcapng starts at block 0.
         while matches!(r.p.dec.state, State::Start) {
@@ -1477,7 +1600,10 @@ impl<R: Read> CaptureReader<R> {
     #[must_use]
     pub fn record_format(&self) -> RecordFormat {
         match self.p.dec.state {
-            State::Pcap { .. } => RecordFormat::Pcap,
+            State::Pcap {
+                ext: None | Some(0),
+                ..
+            } => RecordFormat::Pcap,
             State::Snoop => RecordFormat::Snoop,
             State::Pcapng { packet_options, .. } => RecordFormat::Pcapng {
                 packet_options: packet_options != Some(PacketOptions::default()),
@@ -1674,7 +1800,19 @@ impl<R: Read> CaptureReader<R> {
                     };
                     return Ok(self.p.frame().map(|frame| (frame, info)));
                 }
-                Ok(Poll::NeedInput) => self.fill()?,
+                Ok(Poll::NeedInput) => {
+                    if let Err(e) = self.fill() {
+                        // The first record of a classic file waits for lookahead to tell the
+                        // layouts apart. A damaged source ends that wait like end of input,
+                        // so the frame before the damage is still returned.
+                        if self.p.eof || !matches!(self.p.dec.state, State::Pcap { ext: None, .. })
+                        {
+                            return Err(e);
+                        }
+                        self.deferred = Some(e);
+                        self.p.finish();
+                    }
+                }
                 Ok(Poll::End) | Err(_)
                     if self.copy_packets
                         && (self.p.pos != self.p.end || self.p.warning().is_some()) =>
@@ -1686,7 +1824,10 @@ impl<R: Read> CaptureReader<R> {
                 Ok(Poll::End) | Err(_) => self.done = true,
             }
         }
-        Ok(None)
+        match self.deferred.take() {
+            Some(e) => Err(e),
+            None => Ok(None),
+        }
     }
 }
 
@@ -1961,5 +2102,118 @@ mod option_tests {
         let comment = [0, 1, 0, 1, b'X', 0, 0, 0];
         assert!(packet_layout(r, 6, &comment.repeat(2)).is_some_and(|o| o.comment));
         assert!(packet_layout(r, 6, comment.get(..7).unwrap_or_default()).is_none());
+    }
+}
+
+#[cfg(test)]
+mod extended_pcap_tests {
+    use super::read_capture;
+
+    fn eth(n: u8) -> Vec<u8> {
+        let mut d = vec![0xff; 6];
+        d.extend([0xaa; 6]);
+        d.extend([8, 0]);
+        d.extend(0..n);
+        d
+    }
+
+    /// A little- or big-endian classic file; `ext` bytes follow each 16-byte record header.
+    fn build(magic: u32, le: bool, ext: usize, records: &[(u32, u32, &[u8], u32)]) -> Vec<u8> {
+        let w = |v: u32| if le { v.to_le_bytes() } else { v.to_be_bytes() };
+        let h = |v: u16| if le { v.to_le_bytes() } else { v.to_be_bytes() };
+        let mut b = Vec::new();
+        b.extend(w(magic));
+        b.extend(h(2));
+        b.extend(h(4));
+        for v in [0, 0, 65535, 1] {
+            b.extend(w(v));
+        }
+        for (sec, usec, data, orig) in records {
+            for v in [*sec, *usec, data.len() as u32, *orig] {
+                b.extend(w(v));
+            }
+            b.extend(vec![0u8; ext]);
+            b.extend(*data);
+        }
+        b
+    }
+
+    fn lens(bytes: &[u8]) -> (Vec<(usize, u64, u32)>, Option<String>) {
+        let cap = read_capture(bytes).unwrap();
+        let frames = cap
+            .frames
+            .iter()
+            .map(|f| (f.data.len(), f.ts_sec, f.ts_nsec))
+            .collect();
+        (frames, cap.warning)
+    }
+
+    #[test]
+    fn modified_pcap_in_both_byte_orders() {
+        let (a, b, c) = (eth(30), eth(40), eth(20));
+        let recs = [(1, 5, &a[..], 44), (2, 0, &b[..], 54), (3, 9, &c[..], 34)];
+        for le in [true, false] {
+            let (frames, warning) = lens(&build(0xa1b2_cd34, le, 8, &recs));
+            assert_eq!(warning, None);
+            assert_eq!(frames, [(44, 1, 5000), (54, 2, 0), (34, 3, 9000)]);
+        }
+    }
+
+    #[test]
+    fn red_hat_layout_is_detected_from_the_records() {
+        let (a, b, c) = (eth(30), eth(40), eth(20));
+        let recs = [(1, 5, &a[..], 44), (2, 0, &b[..], 54), (3, 9, &c[..], 34)];
+        let want = [(44, 1, 5000), (54, 2, 0), (34, 3, 9000)];
+        for le in [true, false] {
+            // Two and three records: a single one cannot be told from a truncated plain capture.
+            for n in 2..=3 {
+                let (frames, warning) = lens(&build(0xa1b2_c3d4, le, 8, &recs[..n]));
+                assert_eq!(warning, None, "{n} records");
+                assert_eq!(frames, want[..n], "{n} records");
+            }
+            // The same records without the extra bytes stay plain pcap.
+            let (frames, warning) = lens(&build(0xa1b2_c3d4, le, 0, &recs));
+            assert_eq!((frames, warning), (want.to_vec(), None));
+        }
+        assert_eq!(lens(&build(0xa1b2_c3d4, true, 8, &[])).0, []);
+    }
+
+    #[test]
+    fn plain_pcap_with_trailing_bytes_stays_plain() {
+        let (a, b) = (eth(30), eth(40));
+        let mut bytes = build(
+            0xa1b2_c3d4,
+            true,
+            0,
+            &[(1, 0, &a[..], 44), (2, 0, &b[..], 54)],
+        );
+        bytes.extend([0; 8]);
+        let (frames, warning) = lens(&bytes);
+        assert_eq!(frames.len(), 2);
+        assert!(warning.is_some_and(|w| w.starts_with("truncated record")));
+    }
+
+    #[test]
+    fn extended_layout_needs_captured_not_above_original() {
+        // Plain pcap whose only record claims a shorter original length plus 8 trailing bytes.
+        let a = eth(30);
+        let (frames, warning) = lens(&build(0xa1b2_c3d4, true, 8, &[(1, 0, &a[..], 20)]));
+        assert_eq!(frames.len(), 1);
+        assert!(warning.is_some());
+    }
+
+    #[test]
+    fn truncated_red_hat_file_keeps_earlier_frames() {
+        let (a, b, c) = (eth(30), eth(40), eth(20));
+        let mut bytes = build(
+            0xa1b2_c3d4,
+            true,
+            8,
+            &[(1, 0, &a[..], 44), (2, 0, &b[..], 54), (3, 0, &c[..], 34)],
+        );
+        bytes.truncate(bytes.len() - 5);
+        let (frames, warning) = lens(&bytes);
+        assert_eq!(frames.len(), 2);
+        assert!(warning.is_some_and(|w| w.starts_with("truncated record")));
     }
 }

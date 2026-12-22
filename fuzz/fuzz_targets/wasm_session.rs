@@ -14,7 +14,7 @@ const STATS: &[&str] = &[
     "io,stat,0,COUNT(frame)frame", "io,phs", "conn,1700000000", "bogus", "conv,tcp,", "io,stat,0.001,tcp",
 ];
 const COLUMNS: &[&str] = &["", "frame.number\nip.src\nip.dst", "frame.number\nframe.number", "nonexistent.field", "tcp.srcport\nudp.srcport\ndns.qry.name\nhttp.host"];
-const FORMATS: &[&str] = &["pcapng", "pcap", "nsecpcap", "snoop", "modpcap", "bogus"];
+const FORMATS: &[&str] = &["pcapng", "pcap", "nsecpcap", "snoop", "modpcap", "rh6_1pcap", "bogus"];
 
 fn text(s: &mut Src<'_>) -> String {
     match s.u8() % 3 {
@@ -149,7 +149,9 @@ fuzz_target!(|data: &[u8]| {
                 }
             }
             let written = session.write_end();
-            if !fail && matches!(format, "pcapng" | "pcap" | "nsecpcap") {
+            // snoop is left out: a pcap record with a fraction of a million or more is written to snoop
+            // as is and not read back (#668); rh6_1pcap has no magic of its own.
+            if !fail && matches!(format, "pcapng" | "pcap" | "nsecpcap" | "modpcap") {
                 let size = session.save_size(format, &[], true);
                 let _ = size;
                 match oxishark_core::read_capture(&out) {

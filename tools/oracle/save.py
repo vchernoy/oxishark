@@ -77,6 +77,55 @@ def check_variant(env, fmt):
                         raise SystemExit(f"{fmt} readback: {rows!r} != {expected!r}")
 
 
+def extended_pcap_readback(env):
+    """Read modified pcap, Red Hat 6.1 pcap and snoop files with both tools."""
+    eth = bytes([0xFF] * 6 + [0xAA] * 6 + [8, 0])
+    sizes = ((1, 5, 30, 44), (2, 0, 40, 54), (3, 9, 20, 34))
+    records = [(sec, usec, eth + bytes(range(n)), orig) for sec, usec, n, orig in sizes]
+
+    def classic(magic, order, ext, version=(2, 4), link=1, recs=records, extra=b""):
+        out = struct.pack(order + "IHHiIII", magic, *version, 0, 0, 65535, link)
+        for sec, usec, data, orig in recs:
+            out += struct.pack(order + "IIII", sec, usec, len(data), orig) + ext + data
+        return out + extra
+
+    zeros, note = bytes(8), struct.pack("<IHBB", 3, 0x0800, 4, 0)
+    cases = {}
+    for name, order in (("le", "<"), ("be", ">")):
+        for magic, label in ((0xA1B2CD34, "mod"), (0xA1B2C3D4, "rh")):
+            for n in (2, 3):
+                cases[f"{label}-{name}-{n}"] = classic(magic, order, zeros, recs=records[:n])
+        cases[f"plain-{name}"] = classic(0xA1B2C3D4, order, b"")
+    cases["mod-link0"] = classic(0xA1B2CD34, "<", zeros, link=0)
+    cases["mod-ext-bytes"] = classic(0xA1B2CD34, "<", note)
+    cases["rh-ext-bytes"] = classic(0xA1B2C3D4, "<", note)
+    cases["rh-empty"] = classic(0xA1B2C3D4, "<", zeros, recs=[])
+    cases["rh-big-orig"] = classic(0xA1B2C3D4, "<", zeros, recs=[records[0], (2, 0, eth, 9000)])
+    cases["rh-cut"] = cases["rh-le-3"][:-5]
+    cases["plain-trailing-8"] = classic(0xA1B2C3D4, "<", b"", recs=records[:2], extra=bytes(8))
+    # Snoop with a captured length above the original one.
+    snoop = b"snoop\0\0\0" + struct.pack(">II", 2, 4)
+    cases["snoop-cap-above-orig"] = snoop + struct.pack(">6I", 40, 60, 84, 0, 1, 5) + bytes(60)
+    fields = ["-Tfields", "-eframe.len", "-eframe.cap_len", "-eframe.time_epoch", "-eeth.src"]
+    with tempfile.TemporaryDirectory() as tmp:
+        # Files, not pipes: the reference tells the modified variants apart by seeking.
+        for name, data in cases.items():
+            path = Path(tmp) / f"{name}.pcap"
+            path.write_bytes(data)
+            # Compare rows only: a damaged file makes both tools report the error after them.
+            want, got = [
+                subprocess.run(
+                    [exe, "-nr", path, *fields], env=env, capture_output=True, check=False
+                )
+                for exe in ("tshark", CLI)
+            ]
+            if want.stdout != got.stdout:
+                raise SystemExit(f"{name}: rows {got.stdout!r} != {want.stdout!r}")
+            if bool(want.returncode) != bool(got.returncode):
+                raise SystemExit(f"{name}: exit {got.returncode} != {want.returncode}")
+    print(f"extended pcap and snoop readback: {len(cases)} files match tshark")
+
+
 def snoop_round_trip(env):
     source = (ROOT / "corpus/synthetic/dns_basic.pcap").read_bytes()
     # Nanosecond input, four padding widths and a record with no bytes.
@@ -563,6 +612,7 @@ def check():
     compressed_output(env)
     names(env)
     modified_pcap(env)
+    extended_pcap_readback(env)
     snoop_round_trip(env)
     multi_section(env)
     copy_comments(env)

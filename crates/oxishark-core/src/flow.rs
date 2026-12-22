@@ -237,6 +237,10 @@ pub struct TcpSeg {
     pub(crate) app: bool,
     /// The payload looks like HTTP to tshark (a port it owns, or its heuristic).
     pub(crate) http_candidate: bool,
+    /// The payload went to TLS (`Some(true)` on a port TLS owns, `Some(false)` by its heuristic).
+    pub(crate) tls: Option<bool>,
+    /// The payload was shown as plain `data`: TLS takes it if the conversation is TLS's.
+    pub(crate) tls_data: bool,
     /// Port 9955 and a payload that `AllJoyn` takes (see `http::alljoyn_takes`).
     pub(crate) alljoyn: bool,
     /// The port is one DNS owns over TCP (53, 5353), so the payload is read as length-prefixed
@@ -340,12 +344,18 @@ struct Dir {
     prev_push: bool,
     /// The HTTP message being reassembled in this direction.
     reasm: Option<Box<crate::reasm::Pending>>,
+    /// Messages left waiting behind it (a segment past a hole began another one).
+    /// Messages waiting behind a hole (boxed: most conversations have none).
+    reasm_stash: Option<Box<crate::reasm::Stash>>,
     /// The sequence range of the last message the reassembly put together from several segments.
     reasm_done: Option<(u32, u32)>,
     /// Reassembly on: `AllJoyn` took a segment of this direction (port 9955), and keeps it.
     alljoyn: bool,
     /// DNS over TCP in this direction (see [`DnsTcp`]).
     dns: Option<Box<DnsTcp>>,
+    /// A TLS record that continues in the next segment (with reassembly): its bytes so far and
+    /// the frames they came in.
+    tls: Option<Box<(Vec<u8>, Vec<u32>)>>,
     /// What HART-IP is reading in this direction (see `hart::feed`).
     hart: Option<Box<crate::hart::State>>,
 }
@@ -375,9 +385,11 @@ impl Dir {
             since_push: 0,
             prev_push: false,
             reasm: None,
+            reasm_stash: None,
             reasm_done: None,
             alljoyn: false,
             dns: None,
+            tls: None,
             hart: None,
         }
     }
@@ -398,6 +410,8 @@ struct Conv {
     completeness: u8,
     /// The HTTP requests not answered yet (which were HEAD ones).
     heads: crate::reasm::Heads,
+    /// What TLS has learned from the records so far.
+    tls: crate::tls::State,
     /// tshark's heuristic took the conversation for HTTP: every segment of it goes to HTTP.
     http_bound: bool,
     /// The HTTP dissector handed the conversation to HTTP/2 or an upgraded protocol: no more
@@ -506,6 +520,8 @@ pub struct Annotation {
     /// The protocols above TCP are not in the chain: `drop_payload`, or a retransmission seen as
     /// spurious or a zero window probe, which tshark does not hand to the application either.
     drop_chain: bool,
+    /// The analysis flags of the segment (`flag::*`), 0 when the analysis is off.
+    ta_flags: u16,
     /// The conversation is HTTP's by the heuristic and this segment has a payload that no message
     /// of the reassembly covers: tshark still shows it as `http`.
     bound_chain: bool,
@@ -518,12 +534,16 @@ pub struct Annotation {
     /// The conversation was taken for HTTP by an earlier segment (no reassembly): the HTTP fields
     /// of a segment that does not look like HTTP by itself.
     bound_http: Vec<(&'static str, String)>,
-    /// Notes of the layers below TCP: set instead of the TCP fields.
-    datagram: Option<Box<Datagram>>,
+    /// The TLS fields of the segment, read with the conversation's state.
+    #[allow(clippy::box_collection)] // keeps the annotation small
+    tls: Option<Box<Vec<(&'static str, String)>>>,
+    /// The payload shown as `data` is TLS's, as the conversation is.
+    tls_chain: bool,
 }
 
-/// What a frame without TCP fields gets: the IPv4 fragment it carries, which replaces everything
-/// above IP, and the UDP conversation of its datagram.
+/// What a frame without TCP fields gets, kept in the `reasm` box of the annotation (a frame never
+/// has both): the IPv4 fragment it carries, which replaces everything above IP, and the UDP
+/// conversation of its datagram.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Datagram {
     defrag: Option<crate::ipdefrag::Note>,
@@ -533,6 +553,8 @@ struct Datagram {
 /// What the reassembly adds to the frame that ends a message.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct ReasmNote {
+    /// Set for a frame that is not TCP: nothing else of the note is used then.
+    datagram: Option<Datagram>,
     /// `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments`.
     tcp: Vec<(&'static str, String)>,
     /// The HTTP fields of the finished messages.
@@ -580,7 +602,7 @@ fn rel_time(ns: Ns) -> String {
 impl Annotation {
     /// Adds the fields to a frame's list, right after its TCP fields.
     pub fn apply(&self, f: &mut Fields) {
-        if let Some(d) = &self.datagram {
+        if let Some(d) = self.reasm.as_ref().and_then(|r| r.datagram.as_ref()) {
             if let Some(note) = &d.defrag {
                 note.apply(f);
             }
@@ -625,6 +647,11 @@ impl Annotation {
                 f.11.extend(r.chain.iter().copied());
             }
         }
+        if self.tls_chain && !self.drop_payload {
+            if let Some(last) = f.11.iter_mut().skip(chain_at).rfind(|p| **p == "data") {
+                *last = "tls";
+            }
+        }
         let show_dns = self.reasm.as_ref().is_some_and(|r| r.show_dns);
         if self.drop_payload {
             f.0.truncate(at);
@@ -642,6 +669,15 @@ impl Annotation {
             });
         }
         f.0.splice(at..at, out);
+        if let Some(t) = self.tls.as_ref().filter(|_| !self.drop_payload) {
+            let mut i = 0;
+            f.0.retain(|(name, _)| {
+                i += 1;
+                i <= at || !name.starts_with("tls.")
+            });
+            let keep: Vec<_> = t.iter().filter(|(n, _)| f.wants(n)).cloned().collect();
+            f.0.extend(keep);
+        }
         if let Some(r) = self.reasm.as_ref().filter(|_| !self.drop_payload) {
             f.0.extend(r.http.iter().cloned());
         }
@@ -774,6 +810,7 @@ pub fn depends_on_flows(name: &str) -> bool {
         || name.starts_with("tcp.segment")
         || name.starts_with("http.")
         || name.starts_with("dns.")
+        || name.starts_with("tls.")
 }
 
 /// The conversation table.
@@ -836,9 +873,12 @@ impl Flows {
             .filter(|_| note.is_done())
             .map(|h| self.udp.observe(&h, Self::nanos(fr)));
         Some(Annotation {
-            datagram: Some(Box::new(Datagram {
-                defrag: Some(note),
-                udp,
+            reasm: Some(Box::new(ReasmNote {
+                datagram: Some(Datagram {
+                    defrag: Some(note),
+                    udp,
+                }),
+                ..ReasmNote::default()
             })),
             ..Annotation::default()
         })
@@ -940,9 +980,12 @@ impl Flows {
         }
         if let Some(h) = f.5.udp_hdr.filter(|_| udp_wanted(f)) {
             return Some(Annotation {
-                datagram: Some(Box::new(Datagram {
-                    defrag: None,
-                    udp: Some(self.udp.observe(&h, Self::nanos(fr))),
+                reasm: Some(Box::new(ReasmNote {
+                    datagram: Some(Datagram {
+                        defrag: None,
+                        udp: Some(self.udp.observe(&h, Self::nanos(fr))),
+                    }),
+                    ..ReasmNote::default()
                 })),
                 ..Annotation::default()
             });
@@ -1054,6 +1097,7 @@ impl Flows {
         let mut ann = conv.segment(seg, dir, frame, ts, prefs, ta, fresh);
         conv.http(seg, dir, (frame, payload), prefs.desegment, &mut ann);
         conv.dns(seg, dir, (frame, payload, whole), prefs, &mut ann);
+        conv.tls(seg, dir, (frame, payload), prefs.desegment, &mut ann);
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let after_reasm = conv.reasm_size();
         self.segments = (self.segments + after).saturating_sub(before);
@@ -1113,6 +1157,7 @@ impl Conv {
                     ann.strip_http |= seg.http_candidate;
                     if !hart_tcp.is_empty() {
                         ann.reasm = Some(Box::new(ReasmNote {
+                            datagram: None,
                             tcp: hart_tcp,
                             ..ReasmNote::default()
                         }));
@@ -1170,11 +1215,13 @@ impl Conv {
                 // A spurious retransmission is no subdissector's either with reassembly on
                 // (observed; without it the application fields stay).
                 flagged: ann.drop_chain,
+                ta: ann.ta_flags,
             };
             let mut heads = self.heads;
             let (fwd, _) = self.pair(dir);
             let o = crate::reasm::feed(
                 &mut fwd.reasm,
+                &mut fwd.reasm_stash.get_or_insert_with(Default::default).0,
                 &mut fwd.reasm_done,
                 &input,
                 seg.compat,
@@ -1199,6 +1246,7 @@ impl Conv {
                 ann.strip_http = true;
                 if !o.tcp.is_empty() || !o.http.is_empty() {
                     ann.reasm = Some(Box::new(ReasmNote {
+                        datagram: None,
                         tcp: o.tcp,
                         http: o.http,
                         dns: None,
@@ -1218,6 +1266,7 @@ impl Conv {
                     .collect();
             } else {
                 ann.reasm = Some(Box::new(ReasmNote {
+                    datagram: None,
                     tcp: hart_tcp,
                     ..ReasmNote::default()
                 }));
@@ -1236,6 +1285,104 @@ impl Conv {
             }
             self.http_bound |= candidate && crate::http::by_heuristic(seg.sport, seg.dport);
         }
+    }
+
+    /// TLS: the records of the segment, read with the conversation's state. With reassembly a
+    /// record that runs past the end of a segment is held until its last byte, and the frame that
+    /// completes it shows it.
+    fn tls(
+        &mut self,
+        seg: &TcpSeg,
+        dir: usize,
+        (frame, payload): (u32, Option<&[u8]>),
+        desegment: bool,
+        ann: &mut Annotation,
+    ) {
+        /// A record that needs more than this is not held.
+        const MAX_RECORD: usize = 70_000;
+        let Some(payload) = payload.filter(|p| !ann.drop_payload && !p.is_empty()) else {
+            return;
+        };
+        let pend = if desegment {
+            self.pair(dir).0.tls.take()
+        } else {
+            None
+        };
+        if seg.tls == Some(false) && self.http_bound && !self.tls.bound {
+            // The heuristic already bound the conversation to HTTP: TLS is not tried again.
+            ann.tls = Some(Box::default());
+            return;
+        }
+        let late = pend.is_none()
+            && seg.tls_data
+            && self.tls.bound
+            && !ann.drop_chain
+            && crate::tls::starts_record(payload);
+        ann.tls_chain = late;
+        let Some(registered) = seg.tls.or((late || pend.is_some()).then_some(true)) else {
+            return;
+        };
+        let mut list = Vec::new();
+        let mut sink = crate::tls::Sink::List(&mut list);
+        let mut held = None;
+        let mut frames = Vec::new();
+        let mut joined: Vec<u8>;
+        let (data, done): (&[u8], Option<usize>) = if let Some(p) = pend {
+            let (buf, mut fr) = *p;
+            joined = buf;
+            joined.extend_from_slice(payload);
+            fr.push(frame);
+            let need = crate::tls::record_size(&joined);
+            if need.is_none_or(|n| joined.len() < n) && joined.len() < MAX_RECORD {
+                // Still not complete: this segment shows nothing of TLS.
+                self.pair(dir).0.tls = Some(Box::new((joined, fr)));
+                ann.tls = Some(Box::default());
+                // While the header is not complete the frame still shows TLS.
+                ann.reasm = Some(Box::new(ReasmNote {
+                    datagram: None,
+                    chain: if need.is_none() {
+                        vec!["tls"]
+                    } else {
+                        Vec::new()
+                    },
+                    ..ReasmNote::default()
+                }));
+                return;
+            }
+            frames = fr;
+            (&joined, need)
+        } else {
+            (payload, None)
+        };
+        crate::tls::dissect(data, registered, &mut self.tls, dir, &mut sink);
+        let start = done.unwrap_or(0);
+        let (end, cut) = crate::tls::complete_end(data.get(start..).unwrap_or_default());
+        if cut && data.len() - start - end < MAX_RECORD {
+            held = Some(data.get(start + end..).unwrap_or_default().to_vec());
+        }
+        if let Some(n) = done {
+            let mut tcp = vec![
+                ("tcp.reassembled.length", n.to_string()),
+                ("tcp.segment.count", frames.len().to_string()),
+            ];
+            tcp.extend(frames.iter().map(|n| ("tcp.segment", n.to_string())));
+            tcp.push(("tcp.segments", "1".to_string()));
+            let rest = data.len() > n;
+            ann.reasm = Some(Box::new(ReasmNote {
+                datagram: None,
+                tcp,
+                chain: if rest {
+                    vec!["tls", "tcp.segments", "tls"]
+                } else {
+                    vec!["tls", "tcp.segments"]
+                },
+                ..ReasmNote::default()
+            }));
+        }
+        if let Some(buf) = held {
+            self.pair(dir).0.tls = Some(Box::new((buf, vec![frame])));
+        }
+        ann.tls = Some(Box::new(list));
     }
 
     /// DNS over TCP. Without reassembly a message whose length runs past the end of a segment
@@ -1359,6 +1506,7 @@ impl Conv {
             dirs: [Dir::new(compat), Dir::new(compat)],
             completeness: 0,
             heads: crate::reasm::Heads::default(),
+            tls: crate::tls::State::default(),
             http_bound: false,
             http_upgraded: false,
             handshake_rtt: 0,
@@ -1371,8 +1519,12 @@ impl Conv {
     fn reasm_size(&self) -> usize {
         self.dirs
             .iter()
-            .filter_map(|d| d.reasm.as_deref())
-            .map(crate::reasm::Pending::size)
+            .map(|d| {
+                d.reasm.as_deref().map_or(0, crate::reasm::Pending::size)
+                    + d.reasm_stash.as_deref().map_or(0, |s| {
+                        s.0.iter().map(crate::reasm::Pending::size).sum::<usize>()
+                    })
+            })
             .sum()
     }
 
@@ -1460,13 +1612,15 @@ impl Conv {
             show_analysis: false,
             drop_payload: false,
             drop_chain: false,
+            ta_flags: 0,
             bound_chain: false,
             ta: TaOut::default(),
             initial_rtt: 0,
             strip_http: false,
             reasm: None,
             bound_http: Vec::new(),
-            datagram: None,
+            tls: None,
+            tls_chain: false,
         };
         if s.bogus_header {
             return out;
@@ -1495,6 +1649,11 @@ impl Conv {
             dropped |= flag::SPURIOUS_RETRANSMISSION;
         }
         out.drop_payload = prefs.analyze && ta.is_some_and(|t| t.flags & dropped != 0);
+        out.ta_flags = if prefs.analyze {
+            ta.map_or(0, |t| t.flags)
+        } else {
+            0
+        };
         out.drop_chain = out.drop_payload
             || prefs.analyze
                 && ta.is_some_and(|t| {

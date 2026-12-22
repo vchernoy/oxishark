@@ -22,6 +22,7 @@ mod reasm;
 pub mod save;
 pub mod stats;
 pub mod table;
+mod tls;
 mod udpconv;
 
 pub use capture::{
