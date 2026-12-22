@@ -166,6 +166,23 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
       shows as `a` and one U+FFFD. Control characters in the value are escaped as in names.
     - String fields of NAPTR and HINFO and the CAA tag: a NUL ends the text, each byte from 0x80 up is one U+FFFD, controls stay as
       they are.
+  - **DNSSEC records** (#674, `corpus/synthetic/dns_dnssec.pcap`, `tools/corpus/gen_dns_types.py dnssec`; byte for byte on 4.0.17,
+    4.2.6, 4.4.19 and 4.6.10, fields and `io,phs`). Like the other record readers they follow the message, and a field is shown when it
+    has been read. What is left of the data (`rdlen` minus what was read) is the size of a signature, key, digest or type bit
+    map; a size of -1 takes the rest of the message, a smaller one is malformed, and 0 gives an empty field.
+    - RRSIG (46): type covered, algorithm, labels, original TTL, expiration and inception (UTC, whole seconds: `May 18, 2033
+      03:33:20.000000000 UTC` up to 4.4, `2033-05-18T03:33:20.000000000+0000` on 4.6), key tag, signer's name, signature (hex).
+    - DNSKEY (48): flags as `0x%04x` with `zone_key` (0x100), `key_revoked` (0x80), `secure_entry_point` (0x1) and `reserved`
+      (`(flags & 0xfe7e) >> 1`, `0x%04x`), protocol, algorithm, `key_id` (the key tag of RFC 4034 appendix B over the data, the
+      algorithm 1 variant included) and the key as hex. A data length under 4 shows `dns.key_id_buffer_too_short` instead of the
+      key tag. An empty key reads `<MISSING>`, as do an empty DS digest and an empty NSEC3 salt (an empty signature reads empty).
+    - DS (43): key tag `0x%04x`, algorithm, digest type, digest. NSEC (47): next name, then the type bit map.
+    - NSEC3 (50): algorithm, flags (decimal, `opt_out` is 0x01), iterations, salt length and salt, hash length and the hash in base 32
+      with the extended hex alphabet in lower case without padding (a last group that is not full needs one more byte in the message,
+      or the record is malformed and the hash is not shown), then the type bit map.
+    - Type bit maps: each type is one more `dns.resp.type`, so the column of an NSEC record reads `47,1,15,46,47`. A block is read
+      to its end, and only after that found to be longer than the data, which makes the record malformed with its types shown.
+      When the data is shorter than what was read before the bit map, blocks are read until the message ends.
   - **Extraneous data**: bytes after the last record of a complete message give `dns.extraneous` (shows as `1`),
     `dns.extraneous.length` and `dns.extraneous.data` (hex without separators). A message cut by the snapshot or still
     waiting for its end in TCP shows the exception instead, not extraneous data.

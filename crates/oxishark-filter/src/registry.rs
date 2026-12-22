@@ -2837,6 +2837,131 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("dns.caa.value"),
     },
     FieldDef {
+        name: "dns.rrsig.type_covered",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.rrsig.type_covered"),
+    },
+    FieldDef {
+        name: "dns.rrsig.algorithm",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.rrsig.algorithm"),
+    },
+    FieldDef {
+        name: "dns.rrsig.labels",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.rrsig.labels"),
+    },
+    FieldDef {
+        name: "dns.rrsig.original_ttl",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.rrsig.original_ttl"),
+    },
+    FieldDef {
+        name: "dns.rrsig.key_tag",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.rrsig.key_tag"),
+    },
+    FieldDef {
+        name: "dns.rrsig.signers_name",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.rrsig.signers_name"),
+    },
+    FieldDef {
+        name: "dns.dnskey.flags",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.dnskey.flags"),
+    },
+    FieldDef {
+        name: "dns.dnskey.flags.zone_key",
+        ty: FieldType::Bool,
+        source: Source::Bits("dns.dnskey.flags", 0x100, 0),
+    },
+    FieldDef {
+        name: "dns.dnskey.flags.key_revoked",
+        ty: FieldType::Bool,
+        source: Source::Bits("dns.dnskey.flags", 0x80, 0),
+    },
+    FieldDef {
+        name: "dns.dnskey.flags.secure_entry_point",
+        ty: FieldType::Bool,
+        source: Source::Bits("dns.dnskey.flags", 0x1, 0),
+    },
+    FieldDef {
+        name: "dns.dnskey.flags.reserved",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.dnskey.flags.reserved"),
+    },
+    FieldDef {
+        name: "dns.dnskey.protocol",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.dnskey.protocol"),
+    },
+    FieldDef {
+        name: "dns.dnskey.algorithm",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.dnskey.algorithm"),
+    },
+    FieldDef {
+        name: "dns.dnskey.key_id",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.dnskey.key_id"),
+    },
+    FieldDef {
+        name: "dns.ds.key_id",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.ds.key_id"),
+    },
+    FieldDef {
+        name: "dns.ds.algorithm",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.ds.algorithm"),
+    },
+    FieldDef {
+        name: "dns.ds.digest_type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.ds.digest_type"),
+    },
+    FieldDef {
+        name: "dns.nsec.next_domain_name",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.nsec.next_domain_name"),
+    },
+    FieldDef {
+        name: "dns.nsec3.algo",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.nsec3.algo"),
+    },
+    FieldDef {
+        name: "dns.nsec3.flags",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.nsec3.flags"),
+    },
+    FieldDef {
+        name: "dns.nsec3.flags.opt_out",
+        ty: FieldType::Bool,
+        source: Source::Bits("dns.nsec3.flags", 0x1, 0),
+    },
+    FieldDef {
+        name: "dns.nsec3.iterations",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.nsec3.iterations"),
+    },
+    FieldDef {
+        name: "dns.nsec3.salt_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.nsec3.salt_length"),
+    },
+    FieldDef {
+        name: "dns.nsec3.hash_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.nsec3.hash_length"),
+    },
+    FieldDef {
+        name: "dns.nsec3.hash_value",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.nsec3.hash_value"),
+    },
+    FieldDef {
         name: "http.request.method",
         ty: FieldType::Str,
         source: Source::Direct("http.request.method"),

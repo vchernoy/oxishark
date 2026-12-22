@@ -1089,6 +1089,236 @@
 *|V|dns.wks.protocol|222|Unassigned
 *|V|dns.wks.protocol|223|Unassigned
 *|V|dns.wks.protocol|224|Novell NCS Heartbeat
+4.6|E|dns.rrsig.type_covered|94|dns_types_vals|[Binary Search]
+4.4|E|dns.rrsig.type_covered|93|dns_types_vals|[Binary Search]
+4.2|E|dns.rrsig.type_covered|91|dns_types_vals|[Binary Search]
+4.0|E|dns.rrsig.type_covered|88|dns_types_description_vals|[Binary Search]
+*|V|dns.rrsig.type_covered|0|Unused
+4.2,4.4,4.6|V|dns.rrsig.type_covered|1|A
+4.0|V|dns.rrsig.type_covered|1|A (Host Address)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|2|NS
+4.0|V|dns.rrsig.type_covered|2|NS (authoritative Name Server)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|3|MD
+4.0|V|dns.rrsig.type_covered|3|MD (Mail Destination)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|4|MF
+4.0|V|dns.rrsig.type_covered|4|MF (Mail Forwarder)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|5|CNAME
+4.0|V|dns.rrsig.type_covered|5|CNAME (Canonical NAME for an alias)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|6|SOA
+4.0|V|dns.rrsig.type_covered|6|SOA (Start Of a zone of Authority)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|7|MB
+4.0|V|dns.rrsig.type_covered|7|MB (MailBox domain name)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|8|MG
+4.0|V|dns.rrsig.type_covered|8|MG (Mail Group member)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|9|MR
+4.0|V|dns.rrsig.type_covered|9|MR (Mail Rename domain)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|10|NULL
+4.0|V|dns.rrsig.type_covered|10|NULL RR
+4.2,4.4,4.6|V|dns.rrsig.type_covered|11|WKS
+4.0|V|dns.rrsig.type_covered|11|WKS (Well Known Service)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|12|PTR
+4.0|V|dns.rrsig.type_covered|12|PTR (domain name PoinTeR)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|13|HINFO
+4.0|V|dns.rrsig.type_covered|13|HINFO (host information)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|14|MINFO
+4.0|V|dns.rrsig.type_covered|14|MINFO (Mailbox or mail list information)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|15|MX
+4.0|V|dns.rrsig.type_covered|15|MX (Mail eXchange)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|16|TXT
+4.0|V|dns.rrsig.type_covered|16|TXT (Text strings)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|17|RP
+4.0|V|dns.rrsig.type_covered|17|RP (Responsible Person)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|18|AFSDB
+4.0|V|dns.rrsig.type_covered|18|AFSDB (AFS Data Base location)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|19|X25
+4.0|V|dns.rrsig.type_covered|19|X25 (XX.25 PSDN address)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|20|ISDN
+4.0|V|dns.rrsig.type_covered|20|ISDN (ISDN address)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|21|RT
+4.0|V|dns.rrsig.type_covered|21|RT (Route Through)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|22|NSAP
+4.0|V|dns.rrsig.type_covered|22|NSAP (NSAP address)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|23|NSAP-PTR
+4.0|V|dns.rrsig.type_covered|23|NSAP-PTR (NSAP domain name pointer)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|24|SIG
+4.0|V|dns.rrsig.type_covered|24|SIG (security signature)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|25|KEY
+4.0|V|dns.rrsig.type_covered|25|KEY (security key)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|26|PX
+4.0|V|dns.rrsig.type_covered|26|PX (X.400 mail mapping information)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|27|GPOS
+4.0|V|dns.rrsig.type_covered|27|GPOS (Geographical Position)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|28|AAAA
+4.0|V|dns.rrsig.type_covered|28|AAAA (IPv6 Address)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|29|LOC
+4.0|V|dns.rrsig.type_covered|29|LOC (Location Information)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|30|NXT
+4.0|V|dns.rrsig.type_covered|30|NXT (Next Domain)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|31|EID
+4.0|V|dns.rrsig.type_covered|31|EID (Endpoint Identifier)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|32|NIMLOC
+4.0|V|dns.rrsig.type_covered|32|NIMLOC (Nimrod Locator)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|33|SRV
+4.0|V|dns.rrsig.type_covered|33|SRV (Server Selection)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|34|ATMA
+4.0|V|dns.rrsig.type_covered|34|ATMA (ATM Address)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|35|NAPTR
+4.0|V|dns.rrsig.type_covered|35|NAPTR (Naming Authority Pointer)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|36|KX
+4.0|V|dns.rrsig.type_covered|36|KX (Key Exchanger)
+*|V|dns.rrsig.type_covered|37|CERT
+4.2,4.4,4.6|V|dns.rrsig.type_covered|38|A6
+4.0|V|dns.rrsig.type_covered|38|A6 (OBSOLETE - use AAAA)
+*|V|dns.rrsig.type_covered|39|DNAME
+*|V|dns.rrsig.type_covered|40|SINK
+*|V|dns.rrsig.type_covered|41|OPT
+*|V|dns.rrsig.type_covered|42|APL
+4.2,4.4,4.6|V|dns.rrsig.type_covered|43|DS
+4.0|V|dns.rrsig.type_covered|43|DS (Delegation Signer)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|44|SSHFP
+4.0|V|dns.rrsig.type_covered|44|SSHFP (SSH Key Fingerprint)
+*|V|dns.rrsig.type_covered|45|IPSECKEY
+4.2,4.4,4.6|V|dns.rrsig.type_covered|46|RRSIG
+4.0|V|dns.rrsig.type_covered|46|RRSIG (Resource Record Signature)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|47|NSEC
+4.0|V|dns.rrsig.type_covered|47|NSEC (Next Secure)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|48|DNSKEY
+4.0|V|dns.rrsig.type_covered|48|DNSKEY (DNS Public Key)
+*|V|dns.rrsig.type_covered|49|DHCID
+*|V|dns.rrsig.type_covered|50|NSEC3
+*|V|dns.rrsig.type_covered|51|NSEC3PARAM
+*|V|dns.rrsig.type_covered|52|TLSA
+4.2,4.4,4.6|V|dns.rrsig.type_covered|55|HIP
+4.0|V|dns.rrsig.type_covered|55|HIP (Host Identity Protocol)
+*|V|dns.rrsig.type_covered|57|RKEY
+4.2,4.4,4.6|V|dns.rrsig.type_covered|58|TALINK
+4.0|V|dns.rrsig.type_covered|58|TALINK (Trust Anchor LINK)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|59|CDS
+4.0|V|dns.rrsig.type_covered|59|CDS (Child DS)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|60|CDNSKEY
+4.0|V|dns.rrsig.type_covered|60|CDNSKEY (DNSKEY(s) the Child wants reflected in DS)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|61|OPENPGPKEY
+4.0|V|dns.rrsig.type_covered|61|OPENPGPKEY (OpenPGP Key)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|62|CSYNC
+4.0|V|dns.rrsig.type_covered|62|CSYNC (Child-to-Parent Synchronization)
+*|V|dns.rrsig.type_covered|63|ZONEMD
+4.2,4.4,4.6|V|dns.rrsig.type_covered|64|SVCB
+4.0|V|dns.rrsig.type_covered|64|SVCB (General Purpose Service Endpoints)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|65|HTTPS
+4.0|V|dns.rrsig.type_covered|65|HTTPS (HTTPS Specific Service Endpoints)
+4.6|V|dns.rrsig.type_covered|66|DSYNC
+*|V|dns.rrsig.type_covered|99|SPF
+*|V|dns.rrsig.type_covered|100|UINFO
+*|V|dns.rrsig.type_covered|101|UID
+*|V|dns.rrsig.type_covered|102|GID
+*|V|dns.rrsig.type_covered|103|UNSPEC
+4.2,4.4,4.6|V|dns.rrsig.type_covered|104|NID
+4.0|V|dns.rrsig.type_covered|104|NID (NodeID)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|105|L32
+4.0|V|dns.rrsig.type_covered|105|L32 (Locator32)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|106|L64
+4.0|V|dns.rrsig.type_covered|106|L64 (Locator64)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|107|LP
+4.0|V|dns.rrsig.type_covered|107|LP (Locator FQDN)
+*|V|dns.rrsig.type_covered|108|EUI48
+*|V|dns.rrsig.type_covered|109|EUI64
+4.2,4.4,4.6|V|dns.rrsig.type_covered|249|TKEY
+4.0|V|dns.rrsig.type_covered|249|TKEY (Transaction Key)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|250|TSIG
+4.0|V|dns.rrsig.type_covered|250|TSIG (Transaction Signature)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|251|IXFR
+4.0|V|dns.rrsig.type_covered|251|IXFR (incremental transfer)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|252|AXFR
+4.0|V|dns.rrsig.type_covered|252|AXFR (transfer of an entire zone)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|253|MAILB
+4.0|V|dns.rrsig.type_covered|253|MAILB (mailbox-related RRs)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|254|MAILA
+4.0|V|dns.rrsig.type_covered|254|MAILA (mail agent RRs)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|255|ANY
+4.0|V|dns.rrsig.type_covered|255|* (A request for all records the server/cache has available)
+*|V|dns.rrsig.type_covered|256|URI
+4.2,4.4,4.6|V|dns.rrsig.type_covered|257|CAA
+4.0|V|dns.rrsig.type_covered|257|CAA (Certification Authority Restriction)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|258|AVC
+4.2,4.4,4.6|V|dns.rrsig.type_covered|259|DOA
+4.2,4.4,4.6|V|dns.rrsig.type_covered|260|AMTRELAY
+4.4,4.6|V|dns.rrsig.type_covered|261|RESINFO
+4.4,4.6|V|dns.rrsig.type_covered|262|WALLET
+4.2,4.4,4.6|V|dns.rrsig.type_covered|32768|TA
+4.0|V|dns.rrsig.type_covered|32768|TA (DNSSEC Trust Authorities)
+4.2,4.4,4.6|V|dns.rrsig.type_covered|32769|DLV
+4.0|V|dns.rrsig.type_covered|32769|DLV (DNSSEC Lookaside Validation)
+*|V|dns.rrsig.type_covered|65281|WINS
+*|V|dns.rrsig.type_covered|65282|WINS-R
+*|V|dns.rrsig.type_covered|65422|XPF
+*|V|dns.rrsig.algorithm|1|RSA/MD5
+*|V|dns.rrsig.algorithm|2|Diffie-Hellman
+*|V|dns.rrsig.algorithm|3|DSA
+*|V|dns.rrsig.algorithm|4|Elliptic curve crypto
+*|V|dns.rrsig.algorithm|5|RSA/SHA1
+*|V|dns.rrsig.algorithm|6|DSA + NSEC3/SHA1
+*|V|dns.rrsig.algorithm|7|RSA/SHA1 + NSEC3/SHA1
+*|V|dns.rrsig.algorithm|8|RSA/SHA-256
+*|V|dns.rrsig.algorithm|10|RSA/SHA-512
+*|V|dns.rrsig.algorithm|12|GOST R 34.10-2001
+*|V|dns.rrsig.algorithm|13|ECDSA Curve P-256 with SHA-256
+4.4,4.6|V|dns.rrsig.algorithm|14|ECDSA Curve P-384 with SHA-384
+4.0,4.2|V|dns.rrsig.algorithm|14|ECDSA Curve P-386 with SHA-386
+*|V|dns.rrsig.algorithm|15|Ed25519
+*|V|dns.rrsig.algorithm|16|Ed448
+*|V|dns.rrsig.algorithm|157|HMAC/MD5
+*|V|dns.rrsig.algorithm|252|Indirect key
+*|V|dns.rrsig.algorithm|253|Private, domain name
+*|V|dns.rrsig.algorithm|254|Private, OID
+*|T|dns.dnskey.flags.zone_key|This is the zone key for specified zone|This it not a zone key
+*|T|dns.dnskey.flags.key_revoked|Yes|No
+*|T|dns.dnskey.flags.secure_entry_point|Yes|No
+*|V|dns.dnskey.algorithm|1|RSA/MD5
+*|V|dns.dnskey.algorithm|2|Diffie-Hellman
+*|V|dns.dnskey.algorithm|3|DSA
+*|V|dns.dnskey.algorithm|4|Elliptic curve crypto
+*|V|dns.dnskey.algorithm|5|RSA/SHA1
+*|V|dns.dnskey.algorithm|6|DSA + NSEC3/SHA1
+*|V|dns.dnskey.algorithm|7|RSA/SHA1 + NSEC3/SHA1
+*|V|dns.dnskey.algorithm|8|RSA/SHA-256
+*|V|dns.dnskey.algorithm|10|RSA/SHA-512
+*|V|dns.dnskey.algorithm|12|GOST R 34.10-2001
+*|V|dns.dnskey.algorithm|13|ECDSA Curve P-256 with SHA-256
+4.4,4.6|V|dns.dnskey.algorithm|14|ECDSA Curve P-384 with SHA-384
+4.0,4.2|V|dns.dnskey.algorithm|14|ECDSA Curve P-386 with SHA-386
+*|V|dns.dnskey.algorithm|15|Ed25519
+*|V|dns.dnskey.algorithm|16|Ed448
+*|V|dns.dnskey.algorithm|157|HMAC/MD5
+*|V|dns.dnskey.algorithm|252|Indirect key
+*|V|dns.dnskey.algorithm|253|Private, domain name
+*|V|dns.dnskey.algorithm|254|Private, OID
+*|V|dns.nsec3.algo|0|Reserved
+*|V|dns.nsec3.algo|1|SHA-1
+*|T|dns.nsec3.flags.opt_out|Additional insecure delegations allowed|Additional insecure delegations forbidden
+*|V|dns.ds.algorithm|1|RSA/MD5
+*|V|dns.ds.algorithm|2|Diffie-Hellman
+*|V|dns.ds.algorithm|3|DSA
+*|V|dns.ds.algorithm|4|Elliptic curve crypto
+*|V|dns.ds.algorithm|5|RSA/SHA1
+*|V|dns.ds.algorithm|6|DSA + NSEC3/SHA1
+*|V|dns.ds.algorithm|7|RSA/SHA1 + NSEC3/SHA1
+*|V|dns.ds.algorithm|8|RSA/SHA-256
+*|V|dns.ds.algorithm|10|RSA/SHA-512
+*|V|dns.ds.algorithm|12|GOST R 34.10-2001
+*|V|dns.ds.algorithm|13|ECDSA Curve P-256 with SHA-256
+4.4,4.6|V|dns.ds.algorithm|14|ECDSA Curve P-384 with SHA-384
+4.0,4.2|V|dns.ds.algorithm|14|ECDSA Curve P-386 with SHA-386
+*|V|dns.ds.algorithm|15|Ed25519
+*|V|dns.ds.algorithm|16|Ed448
+*|V|dns.ds.algorithm|157|HMAC/MD5
+*|V|dns.ds.algorithm|252|Indirect key
+*|V|dns.ds.algorithm|253|Private, domain name
+*|V|dns.ds.algorithm|254|Private, OID
+*|V|dns.ds.digest_type|0|Reserved digest
+*|V|dns.ds.digest_type|1|SHA-1
+*|V|dns.ds.digest_type|2|SHA-256
+*|V|dns.ds.digest_type|3|GOST R 34.11-94
+*|V|dns.ds.digest_type|4|SHA-384
 *|T|dns.caa.flags.issuer_critical|Critical|Not critical
 *|V|eth.type|0x800|IPv4
 *|V|eth.type|0x86dd|IPv6

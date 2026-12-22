@@ -249,7 +249,9 @@ pub(crate) fn push_char(c: char, out: &mut String) {
 fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool, f: &mut Fields) -> bool {
     // One domain name that fills the data: shown under `field`.
     let single = |f: &mut Fields, field: &'static str| single_at(d, at, f, field);
-    if let Some(ok) = crate::dns_rr::rdata(d, rtype, (at, rdlen), f) {
+    if let Some(ok) = crate::dns_rr::rdata(d, rtype, (at, rdlen), f)
+        .or_else(|| crate::dns_sec::rdata(d, rtype, (at, rdlen), f))
+    {
         return ok;
     }
     match rtype {
