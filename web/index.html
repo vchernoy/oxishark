@@ -298,6 +298,7 @@
   <button role="tab" id="tab-endpoints" data-tab="endpoints" aria-selected="false" aria-controls="stats" tabindex="-1" disabled>Endpoints</button>
   <button role="tab" id="tab-protocols" data-tab="protocols" aria-selected="false" aria-controls="stats" tabindex="-1" disabled>Protocols</button>
   <button role="tab" id="tab-io" data-tab="io" aria-selected="false" aria-controls="stats" tabindex="-1" disabled>I/O</button>
+  <button role="tab" id="tab-more" data-tab="more" aria-selected="false" aria-controls="stats" tabindex="-1" disabled title="The CLI's other -z statistics: packet lengths, addresses, ports, TTLs, ICMP response times, DNS, host names">More statistics</button>
 </nav>
 <main>
   <div id="grid">
@@ -308,6 +309,7 @@
     <div class="bar">
       <label id="stats-type-label">Type <select id="stats-type"></select></label>
       <label id="stats-interval-label">Interval <select id="stats-interval"></select></label>
+      <label id="stats-more-label" hidden>Statistic <select id="stats-more-kind"></select></label>
       <fieldset id="stats-metric-label" class="metric"><legend>Chart shows</legend>
         <label><input type="radio" name="stats-metric" value="frames" checked> packets</label>
         <label><input type="radio" name="stats-metric" value="bytes"> bytes</label>
