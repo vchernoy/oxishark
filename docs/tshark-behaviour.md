@@ -2778,9 +2778,9 @@ through 13 and snapshot cuts through the address.
 
 ### DHCPv4 options and fixed fields (#554)
 
-`tools/oracle/dhcp.py` compares 85 fields (`dhcp.secs`, `dhcp.flags`,
+`tools/oracle/dhcp.py` compares 94 fields (`dhcp.secs`, `dhcp.flags`,
 `dhcp.server`, `dhcp.file`, `dhcp.cookie`, `dhcp.option.type`, `.length`,
-`.end` and 77 option fields) on 4.0.17, 4.2.2, 4.4.19 and 4.6.10.
+`.end`, nine `dhcp.fqdn.*` fields and 77 option fields) on 4.0.17, 4.2.2, 4.4.19 and 4.6.10.
 Observed on all of them unless noted:
 
 - Every option with a length byte gives `dhcp.option.type` and `.length`
@@ -2805,6 +2805,11 @@ Observed on all of them unless noted:
   nothing because 14 bytes is not a client identifier). The type and
   length entries stay per occurrence. 4.0.17 through 4.4.19 decode each
   occurrence.
+- Option 81 needs three bytes: flags (`dhcp.fqdn.flags`, the high four bits as
+  `dhcp.fqdn.mbz`, then the N, E, O and S bits), two response codes and a name. The
+  name is plain text unless the E bit is set; then it is DNS labels joined with dots,
+  and `<Root>` for a lone zero label. A label running past the option stops the
+  option walk (no later option gives fields, not even type and length).
 - Options 43, 63, 77, 82 (and others with sub-options) add sub-option fields and, if
   malformed, stop the option walk; they are not modelled (#631 for option overload).
 

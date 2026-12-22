@@ -390,9 +390,9 @@ For DHCPv4 and BOOTP over UDP ports 67 and 68, use `-Y dhcp -T fields
 (request or reply). Other fixed fields include `dhcp.hw.type`,
 `dhcp.hw.len`, `dhcp.hops`, `dhcp.hw.mac_addr`, `dhcp.ip.client`,
 `dhcp.ip.server` and `dhcp.ip.relay`, `dhcp.secs`, `dhcp.flags`, `dhcp.server` and `dhcp.file`. Options 1
-through 76 with a plain address, number, flag or text body, 93 and 252 give their
+through 76 and 81 (client FQDN) with a plain address, number, flag or text body, 93 and 252 give their
 `dhcp.option.*` fields together with `dhcp.option.type`, `.length` and `.end`. Sub-option
-layouts (43, 77, 81, 82 and others), byte-valued fields such as `dhcp.option.value`, and the
+layouts (43, 77, 82 and others), byte-valued fields such as `dhcp.option.value`, and the
 `-e dhcp` message label are outside this subset.
 
 For DHCPv6 on UDP ports 546 and 547, use `-Y dhcpv6 -T fields

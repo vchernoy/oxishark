@@ -188,12 +188,65 @@ fn client_identifier(body: &[u8], f: &mut Fields) {
     }
 }
 
-fn option_body(code: u8, body: &[u8], f: &mut Fields) {
+/// RFC 4702: flags, two obsolete response codes, then the name (DNS labels when the E flag is set).
+/// Returns false when the name is malformed, which ends the option walk.
+fn fqdn(body: &[u8], f: &mut Fields) -> bool {
+    let compat = f.compat();
+    let [flags, rcode1, rcode2, name @ ..] = body else {
+        return true;
+    };
+    let flags = *flags;
+    f.set_text("dhcp.fqdn.flags", || format!("0x{flags:02x}"));
+    let mbz = flags >> 4;
+    f.set_text("dhcp.fqdn.mbz", || format!("0x{mbz:02x}"));
+    for (bit, name) in [
+        (8, "dhcp.fqdn.n"),
+        (4, "dhcp.fqdn.e"),
+        (2, "dhcp.fqdn.o"),
+        (1, "dhcp.fqdn.s"),
+    ] {
+        f.set(name, text(flags & bit != 0, compat));
+    }
+    f.set("dhcp.fqdn.rcode1", *rcode1);
+    f.set("dhcp.fqdn.rcode2", *rcode2);
+    if name.is_empty() {
+        return true;
+    }
+    if flags & 4 == 0 {
+        crate::http::ascii(f, "dhcp.fqdn.name", name);
+        return true;
+    }
+    let mut labels: Vec<&[u8]> = Vec::new();
+    let mut rest = name;
+    while let [len, tail @ ..] = rest {
+        let len = usize::from(*len);
+        if len == 0 {
+            break;
+        }
+        let Some(label) = tail.get(..len) else {
+            return false;
+        };
+        labels.push(label);
+        rest = tail.get(len..).unwrap_or_default();
+    }
+    let joined = labels.join(&b'.');
+    if joined.is_empty() {
+        crate::http::ascii(f, "dhcp.fqdn.name", b"<Root>");
+    } else {
+        crate::http::ascii(f, "dhcp.fqdn.name", &joined);
+    }
+    true
+}
+
+fn option_body(code: u8, body: &[u8], f: &mut Fields) -> bool {
     if code == 61 {
         client_identifier(body, f);
+    } else if code == 81 {
+        return fqdn(body, f);
     } else if let Some(kind) = kind(code) {
         decode(kind, body, f);
     }
+    true
 }
 
 /// Walks the options after the magic cookie. An option counts once its whole body is captured; the
@@ -228,13 +281,18 @@ pub(crate) fn options(data: &[u8], f: &mut Fields) {
                 let Some(body) = slice(data, pos + 2, len) else {
                     return;
                 };
-                if let Some((_, all)) = joined.iter().find(|(c, _)| *c == code) {
-                    if !done.contains(&code) {
+                let whole = match joined.iter().find(|(c, _)| *c == code) {
+                    Some((_, all)) if done.contains(&code) => None,
+                    Some((_, all)) => {
                         done.push(code);
-                        option_body(code, all, f);
+                        Some(all.as_slice())
                     }
-                } else {
-                    option_body(code, body, f);
+                    None => Some(body),
+                };
+                if let Some(whole) = whole {
+                    if !option_body(code, whole, f) {
+                        return;
+                    }
                 }
                 pos += 2 + len;
             }

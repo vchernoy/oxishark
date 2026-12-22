@@ -134,6 +134,37 @@ OPTION_FIELDS = [
     "dhcp.option.type",
     "dhcp.option.end",
     "dhcp.option.length",
+    "dhcp.fqdn.flags",
+    "dhcp.fqdn.mbz",
+    "dhcp.fqdn.n",
+    "dhcp.fqdn.e",
+    "dhcp.fqdn.o",
+    "dhcp.fqdn.s",
+    "dhcp.fqdn.rcode1",
+    "dhcp.fqdn.rcode2",
+    "dhcp.fqdn.name",
+]
+
+
+FQDN_BODIES = [
+    b"",
+    b"\x00",
+    b"\x00\x00",
+    b"\x00\x00\x00",
+    b"\x01\x00\x00a.b",
+    b"\x05\x00\x00host.example.com",
+    b"\x0f\xff\x00x",
+    b"\x04\x00\x00\x03abc\x00",
+    b"\x00\x00\x00h\x00x",
+    b"\x0a\x01\x02AB",
+    b"\x0c\x00\x00\x04host\x07example\x03com\x00",
+    b"\xf0\x00\x00z",
+    b"\xa5\x00\x00\x01a\x01b",
+    b"\x04\x00\x00\x01a\x01b",
+    b"\x04\x00\x00\x00",
+    b"\x04\x00\x00\x05ab",
+    b"\x04\x00\x00\x03abc",
+    b"\x04\x00\x00\x01a\x00\x01b",
 ]
 
 
@@ -182,6 +213,7 @@ def option_messages(version):
         bytes([1, 4, 255, 255, 255, 0]),
         bytes([0, 12, 1, 65, 0, 255]),
         bytes([12, 1, 65, 1, 4, 1, 2, 3, 4, 12, 1, 66, 12, 1, 67, 255]),
+        *[bytes([81, len(b)]) + b + bytes([255]) for b in FQDN_BODIES],
         bytes([3, 6, 1, 1, 1, 1, 65, 66, 3, 6, 67, 68, 2, 2, 2, 2, 255]),
         bytes([55, 2, 1, 2, 55, 1, 3, 255]),
         bytes([51, 2, 0, 0, 51, 2, 0, 5, 255]),

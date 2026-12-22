@@ -114,6 +114,15 @@
 *|F|Length|dhcp.option.length|FT_UINT8|dhcp|BASE_DEC|0x0|DHCP/BOOTP option length
 *|F|Broadcast flag|dhcp.flags.bc|FT_BOOLEAN|dhcp|16|0x8000|
 *|F|Reserved flags|dhcp.flags.reserved|FT_UINT16|dhcp|BASE_HEX|0x7fff|
+*|F|Flags|dhcp.fqdn.flags|FT_UINT8|dhcp|BASE_HEX|0x0|
+*|F|Reserved flags|dhcp.fqdn.mbz|FT_UINT8|dhcp|BASE_HEX|0xf0|
+*|F|Server DDNS|dhcp.fqdn.n|FT_BOOLEAN|dhcp|8|0x8|If true, server should not do any DDNS updates
+*|F|Encoding|dhcp.fqdn.e|FT_BOOLEAN|dhcp|8|0x4|If true, name is binary encoded
+*|F|Server overrides|dhcp.fqdn.o|FT_BOOLEAN|dhcp|8|0x2|If true, server insists on doing DDNS update
+*|F|Server|dhcp.fqdn.s|FT_BOOLEAN|dhcp|8|0x1|If true, server should do DDNS update
+*|F|A-RR result|dhcp.fqdn.rcode1|FT_UINT8|dhcp|BASE_DEC|0x0|Result code of A-RR update
+*|F|PTR-RR result|dhcp.fqdn.rcode2|FT_UINT8|dhcp|BASE_DEC|0x0|Result code of PTR-RR update
+*|F|Client name|dhcp.fqdn.name|FT_STRING|dhcp||0x0|Name to register via DDNS
 *|P|DHCPv6|dhcpv6
 *|F|Message type|dhcpv6.msgtype|FT_UINT8|dhcpv6|BASE_DEC|0x0|
 *|F|Transaction ID|dhcpv6.xid|FT_UINT24|dhcpv6|BASE_HEX|0x0|

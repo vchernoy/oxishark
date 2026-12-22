@@ -1038,6 +1038,51 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Bits("dhcp.flags", 0x7fff, 0),
     },
     FieldDef {
+        name: "dhcp.fqdn.flags",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.fqdn.flags"),
+    },
+    FieldDef {
+        name: "dhcp.fqdn.mbz",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.fqdn.mbz"),
+    },
+    FieldDef {
+        name: "dhcp.fqdn.rcode1",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.fqdn.rcode1"),
+    },
+    FieldDef {
+        name: "dhcp.fqdn.rcode2",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.fqdn.rcode2"),
+    },
+    FieldDef {
+        name: "dhcp.fqdn.name",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.fqdn.name"),
+    },
+    FieldDef {
+        name: "dhcp.fqdn.n",
+        ty: FieldType::Bool,
+        source: Source::Bits("dhcp.fqdn.flags", 8, 0),
+    },
+    FieldDef {
+        name: "dhcp.fqdn.e",
+        ty: FieldType::Bool,
+        source: Source::Bits("dhcp.fqdn.flags", 4, 0),
+    },
+    FieldDef {
+        name: "dhcp.fqdn.o",
+        ty: FieldType::Bool,
+        source: Source::Bits("dhcp.fqdn.flags", 2, 0),
+    },
+    FieldDef {
+        name: "dhcp.fqdn.s",
+        ty: FieldType::Bool,
+        source: Source::Bits("dhcp.fqdn.flags", 1, 0),
+    },
+    FieldDef {
         name: "lldp.chassis.subtype",
         ty: FieldType::Uint(8),
         source: Source::Direct("lldp.chassis.subtype"),
