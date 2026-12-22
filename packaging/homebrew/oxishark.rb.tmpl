@@ -3,8 +3,9 @@
 # This file is a template. The release workflow (.github/workflows/release.yml) replaces the
 # {{...}} placeholders with the release version (the tag without its v) and the SHA-256 of each
 # archive from SHA256SUMS (tools/release/fill_formula.py), fails if any placeholder is left, and
-# attaches the result to the GitHub Release as oxishark.rb. Publishing copies that file unchanged to Formula/oxishark.rb
-# in https://github.com/vchernoy/homebrew-oxishark. Do not edit the published copy by hand.
+# attaches the result to the GitHub Release as oxishark.rb. Publishing copies that file unchanged
+# to Formula/oxishark.rb in https://github.com/vchernoy/homebrew-oxishark. Do not edit the
+# published copy by hand.
 class Oxishark < Formula
   desc "Packet analyzer in safe Rust whose dissected fields are checked against tshark"
   homepage "https://oxishark.org/"
@@ -38,6 +39,7 @@ class Oxishark < Formula
 
   test do
     # A pre-release (0.1.0-rc.1) reports the plain crate version.
-    assert_equal "oxishark #{version.major_minor_patch}", shell_output("#{bin}/oxishark --version").strip
+    output = shell_output("#{bin}/oxishark --version").strip
+    assert_equal "oxishark #{version.major_minor_patch}", output
   end
 end
