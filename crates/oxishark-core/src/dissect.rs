@@ -2784,10 +2784,8 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
     } else {
         icmp::message(d, reported.unwrap_or(d.len()), (quoted, fragmented), f);
     }
-    if !quoted
-        && !f.5.disabled
-        && matches!((v6, kind), (false, Some(0 | 8)) | (true, Some(128 | 129)))
-    {
+    // Also without taps: the conversation table pairs echo replies with their requests.
+    if !quoted && matches!((v6, kind), (false, Some(0 | 8)) | (true, Some(128 | 129))) {
         if let (Some(pair), Some(ty), Some(sum), Some(id), Some(seq)) =
             (f.3, kind, be16(d, 2), be16(d, 4), be16(d, 6))
         {
