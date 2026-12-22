@@ -13,7 +13,7 @@
 //! is all `Content-Length` and "until FIN" need. Bytes are only held while the headers or the
 //! chunks are being read, and then at most [`MAX_HELD`] of them.
 
-use crate::dissect::Fields;
+use crate::dissect::{Compat, Fields};
 use crate::http::{self, Extent, Need};
 
 /// Field name and value pairs, as in [`Fields`].
@@ -24,6 +24,8 @@ pub(crate) type Pairs = Vec<(&'static str, String)>;
 const MAX_HELD: usize = 256 * 1024;
 /// The most segments listed for one message (`tcp.segment`); the count keeps going.
 const MAX_FRAMES: usize = 1 << 16;
+/// The most messages left waiting per direction behind the one in the making.
+const MAX_STASH: usize = 8;
 
 /// A message that is not complete yet.
 #[derive(Debug, Clone)]
@@ -59,6 +61,8 @@ pub(crate) struct Pending {
     early: Vec<(usize, Vec<u8>)>,
     /// The frames that took part, by offset of their data (a repeated segment follows the first).
     frames: Vec<(usize, u32)>,
+    /// The segment after a retransmission of one already held is counted and listed twice.
+    twice: bool,
     /// The headers' fields, once the headers are complete.
     fields: Pairs,
     /// The protocols of the headers, and the `Content-Type` kind (see `Switch::ctype`).
@@ -86,11 +90,16 @@ impl Pending {
         matches!(self.need, Need::OneMore | Need::Chunks)
     }
 
-    /// Whether the segment at offset `rel` of the message belongs to it.
-    fn takes(&self, rel: i64) -> bool {
+    /// Whether the segment of `len` bytes at offset `rel` of the message belongs to it.
+    fn takes(&self, rel: i64, len: usize) -> bool {
         // A segment at the very start is looked up as the end of whatever came before it, so a
-        // repeat of the first segment is not part of the message.
-        if rel <= 0 {
+        // repeat of the first segment is not part of the message, unless the message is still
+        // waiting for its headers and the repeat brings more bytes than are held (observed: it
+        // joins, and completes the message when the analysis flags it).
+        if rel == 0 {
+            return matches!(self.need, Need::OneMore | Need::Chunks) && len > self.contig;
+        }
+        if rel < 0 {
             return false;
         }
         let rel = usize::try_from(rel).unwrap_or(usize::MAX);
@@ -208,6 +217,8 @@ pub(crate) struct Input<'a> {
     /// The sequence analysis marked the segment a retransmission, out of order or a keep-alive:
     /// it only counts when it falls inside a message in the making.
     pub flagged: bool,
+    /// The analysis flags of the segment (`flow::flag`).
+    pub ta: u16,
 }
 
 /// What the reassembly says about a segment.
@@ -307,6 +318,7 @@ fn scan(
                     frames: vec![(0, frame)],
                     ctype: tmp.7.ctype,
                     chain: if keep { Vec::new() } else { tmp.11 },
+                    twice: false,
                     fields: if keep { Vec::new() } else { tmp.0 },
                 }));
                 out.touched = true;
@@ -320,6 +332,7 @@ fn scan(
 #[allow(clippy::too_many_lines)]
 pub(crate) fn feed(
     slot: &mut Option<Box<Pending>>,
+    stash: &mut Vec<Pending>,
     done: &mut Option<(u32, u32)>,
     i: &Input<'_>,
     compat: crate::dissect::Compat,
@@ -337,19 +350,45 @@ pub(crate) fn feed(
     if i.payload.is_empty() && !ends_body {
         return out;
     }
+    // A message that was left waiting (the segment after a hole began another one) takes a
+    // segment that falls inside it, when the one in the making does not.
+    #[allow(clippy::cast_possible_wrap)]
+    let rel_of = |p: &Pending| i64::from(i.seq.wrapping_sub(p.start) as i32);
+    if !slot
+        .as_ref()
+        .is_some_and(|p| p.takes(rel_of(p), i.payload.len()))
+    {
+        if let Some(k) = stash
+            .iter()
+            .rposition(|p| p.takes(rel_of(p), i.payload.len()))
+        {
+            let back = stash.remove(k);
+            if let Some(old) = slot.replace(Box::new(back)) {
+                stash.push(*old);
+            }
+        }
+    }
     // A segment that belongs to the message in the making, or one that begins another.
     #[allow(clippy::cast_possible_wrap)]
     let rel = slot
         .as_ref()
         .map(|p| i64::from(i.seq.wrapping_sub(p.start) as i32));
-    let joins = slot.as_ref().zip(rel).is_some_and(|(p, r)| p.takes(r));
+    let joins = slot
+        .as_ref()
+        .zip(rel)
+        .is_some_and(|(p, r)| p.takes(r, i.payload.len()));
     if rel.is_some_and(|r| r < 0) || (i.flagged && !joins) {
         // Data from before the message (a repeat), or a segment the analysis marked as a repeat,
         // out of order or a keep-alive that does not belong to it: not dissected.
         return out;
     }
     if !joins {
-        *slot = None;
+        if let Some(old) = slot.take().filter(|p| !matches!(p.need, Need::Fin(_))) {
+            if stash.len() >= MAX_STASH {
+                stash.remove(0);
+            }
+            stash.push(*old);
+        }
         // A segment (one the analysis did not flag, so a one-byte overlap) that starts inside the
         // last message put together from several segments: its first byte is one more byte of
         // that message and shows no HTTP; the bytes after it are read as the start of the next.
@@ -373,7 +412,22 @@ pub(crate) fn feed(
         out.touched = true;
         let off = usize::try_from(i.seq.wrapping_sub(p.start)).unwrap_or(0);
         let before = p.contig;
+        let repeat = off + i.payload.len() <= p.contig;
+        if p.twice && !i.flagged {
+            p.twice = false;
+            if i.payload.len() > 1 {
+                // The segment after a retransmission is counted twice and does not complete the
+                // message: the dissector is asked again by the segment after it (observed: not
+                // for a segment of one byte).
+                p.add(off, i.payload, i.frame);
+                p.add(off, i.payload, i.frame);
+                return out;
+            }
+        }
         p.add(off, i.payload, i.frame);
+        if i.flagged && repeat && matches!(p.need, Need::OneMore | Need::Chunks) {
+            p.twice = true;
+        }
         // The length of the message, and the messages it holds (read again from the bytes held:
         // when the dissector asked for "one more segment" the whole segment joins the message).
         let mut whole: Option<usize> = None;
@@ -400,6 +454,18 @@ pub(crate) fn feed(
                         end = Some(p.top);
                     }
                 }
+            }
+            Need::OneMore | Need::Chunks
+                if i.flagged
+                    && i.ta & crate::flow::flag::SPURIOUS_RETRANSMISSION == 0
+                    && p.contig > before =>
+            {
+                // A flagged segment is no subdissector's: nobody asks for another segment, the
+                // message ends here (observed: it shows the reassembly fields, no HTTP).
+                end = Some(p.contig);
+                p.fields = Vec::new();
+                p.chain = Vec::new();
+                p.ctype = 0;
             }
             Need::OneMore | Need::Chunks => {
                 if p.chunked && p.contig > before {
@@ -448,6 +514,8 @@ pub(crate) fn feed(
                                 return out;
                             }
                         }
+                        // A flagged segment is not dissected by HTTP: it learns no length.
+                        Extent::More(_) if i.flagged => {}
                         Extent::More(n) => {
                             p.need = n;
                             p.late = true;
@@ -477,6 +545,13 @@ pub(crate) fn feed(
         }
         let Some(p) = slot.take() else { return out };
         let length = whole.or(end).unwrap_or(p.contig);
+        if i.flagged && matches!(compat, Compat::V46 | Compat::V46Early) {
+            // 4.6 puts the message together at a flagged segment too but shows no reassembly
+            // fields there.
+            *done = None;
+            out.touched = true;
+            return out;
+        }
         *done = Some((
             p.start,
             p.start.wrapping_add(u32::try_from(length).unwrap_or(0)),
@@ -499,6 +574,11 @@ pub(crate) fn feed(
         }
         out.chain.push("tcp.segments");
         bound = true;
+        if i.flagged {
+            // A flagged segment is no subdissector's: the message ends here for the reassembly,
+            // nothing is read from it and no message is left waiting for its body.
+            return out;
+        }
         if again {
             // The whole segment joined the message: what follows the first message in it is read
             // from the bytes held.
