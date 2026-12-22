@@ -19,7 +19,6 @@ fn kind(version: &str, name: &str, ty: &str) -> Option<&'static str> {
         // Observed: a 16-bit glossary type that tshark maps to short (a one-byte length on the wire).
         "FT_UINT16" if name == "tls.handshake.session_id_length" => "short",
         "FT_INT8" | "FT_UINT8" => "short",
-        "FT_BYTES" if version != "4.6" => "byte",
         "FT_UINT16" | "FT_UINT24" | "FT_INT32" => "integer",
         "FT_UINT32" | "FT_UINT64" | "FT_FRAMENUM" => "long",
         _ => return None,
