@@ -1527,10 +1527,13 @@ impl Conv {
             self.verify_window_scaling(flags & ACK != 0, dir);
         }
         out.show_analysis = true;
-        out.drop_payload = prefs.analyze
-            && ta.is_some_and(|t| {
-                t.flags & (flag::RETRANSMISSION | flag::OUT_OF_ORDER | flag::KEEP_ALIVE) != 0
-            });
+        // A spurious retransmission loses its application fields on 4.6, and on 4.0 to 4.4 only
+        // with reassembly on (the same frame keeps `http.*` with `tcp.desegment_tcp_streams:FALSE`).
+        let mut dropped = flag::RETRANSMISSION | flag::OUT_OF_ORDER | flag::KEEP_ALIVE;
+        if prefs.desegment || matches!(s.compat, Compat::V46 | Compat::V46Early) {
+            dropped |= flag::SPURIOUS_RETRANSMISSION;
+        }
+        out.drop_payload = prefs.analyze && ta.is_some_and(|t| t.flags & dropped != 0);
         out.drop_chain = out.drop_payload
             || prefs.analyze
                 && ta.is_some_and(|t| {
@@ -1550,7 +1553,8 @@ impl Conv {
                 bytes_in_flight: t.bytes_in_flight,
                 push_bytes_sent: t.push_bytes_sent,
                 partial: t.partial,
-                karn: t.ambiguous,
+                // 4.4.19 has no `tcp.analysis.ambiguous_ack` field (#584).
+                karn: t.ambiguous && s.compat != Compat::V44,
             };
         }
         out

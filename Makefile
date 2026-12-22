@@ -35,6 +35,7 @@ corpus:
 	python3 tools/corpus/gen_random.py corpus/generated 1
 	python3 tools/corpus/gen_random.py corpus/generated 2
 	python3 tools/corpus/capture_loopback.py corpus/loopback http_big
+	python3 tools/corpus/gen_tcp_cases.py corpus/tcp_cases
 
 # Compare against tshark. Thresholds only ratchet up: raise them when agreement improves.
 oracle:
@@ -109,6 +110,9 @@ oracle:
 	@# ports of other dissectors and free ones, with and without reassembly (the two seeds of the corpus).
 	@if [ -d corpus/detect ]; then python3 tools/oracle/run_all.py compare detect --mode flows --min 100; fi
 	@if [ -d corpus/detect ]; then python3 tools/oracle/run_all.py compare detect --mode reasm --min 100; fi
+	@# Hand-shaped TCP cases (tools/corpus/gen_tcp_cases.py): spurious retransmissions and FIN-ended responses (#349).
+	python3 tools/oracle/run_all.py compare tcp_cases --mode flows --min 100
+	python3 tools/oracle/run_all.py compare tcp_cases --mode reasm --min 100
 	@# Segments that overlap the previous one by one or a few bytes, with reassembly (#202).
 	@if [ -d corpus/overlap ]; then python3 tools/oracle/run_all.py compare overlap --mode reasm --min 100; fi
 	@# HART-IP on port 5094 next to HTTP, with and without reassembly (#98, #209).

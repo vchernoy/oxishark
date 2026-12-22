@@ -6,6 +6,7 @@
 pub mod capture;
 #[cfg(feature = "compression")]
 pub mod compress;
+mod dhcp;
 pub mod dissect;
 mod dns;
 pub mod flow;

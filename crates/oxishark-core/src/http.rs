@@ -79,7 +79,7 @@ const METHODS: &[&str] = &[
 
 /// A value as tshark shows an ASCII string: cut at a NUL, the C escapes for `\a \b \t \n \v \f \r`
 /// (other control characters stay as they are), bytes above 0x7f become U+FFFD.
-fn ascii(f: &mut Fields, name: &'static str, b: &[u8]) {
+pub(crate) fn ascii(f: &mut Fields, name: &'static str, b: &[u8]) {
     let mut escaped = false;
     let mut out = String::new();
     for &c in b.iter().take_while(|&&c| c != 0) {
