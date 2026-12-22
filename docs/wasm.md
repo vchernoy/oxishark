@@ -265,6 +265,14 @@ whose `uids` can name several connections, selects them all). `tools/wasm/connec
 against `oxiwatch` on every capture of `web/examples` and on captures with SSL, SSH, DHCP and NTP traffic, in
 Chromium and WebKit, on a desktop and a 390 px phone screen.
 
+**Alerts** shows the `notice.log` of oxiwatch rules on the logs of the same pass as Connections (switching between
+the two tabs does not count again): the built-in rules of `crates/oxiwatch/rules/builtin.rules` (a port scan, an
+NXDOMAIN storm, repeated failed connections), each with a switch that the browser remembers, and rules of the user's
+in the `oxiwatch --rules` format. A click on an alert sets a display filter for the connections of the log rows it
+counted; **Download notice.log** saves the same text as `oxiwatch -r <capture> --rules <file> --stdout --log notice`.
+The Wasm call is `Session::stats_notices(off, custom)` after a finished `conn` pass. `tools/wasm/alerts.mjs` checks it
+against `oxiwatch` in Chromium and WebKit (see "Built-in rules" in `docs/oxiwatch.md`).
+
 **More statistics** runs the CLI's other `-z` statistics, chosen in a picker: `plen,tree`, `ptype,tree`,
 `ip_hosts,tree`, `ip_srcdst,tree`, `dests,tree`, `ip_ttl,tree` and their IPv6 forms (`ipv6_ptype`, `ipv6_hosts`,
 `ipv6_srcdst`, `ipv6_dests`, `ipv6_hop`), `icmp,srt`, `icmpv6,srt`, `dns,tree` and `hosts`. The counting is the CLI's

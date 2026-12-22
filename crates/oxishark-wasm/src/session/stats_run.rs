@@ -128,6 +128,14 @@ fn push_hierarchy(out: &mut String, tree: &Hierarchy) {
 }
 
 impl StatRun {
+    /// The logs of a finished Connections pass.
+    pub(super) fn watch(&self) -> Option<&super::watch::Watch> {
+        match &self.stat {
+            Stat::Conn(w) if self.error.is_none() && self.next >= self.total => Some(w),
+            _ => None,
+        }
+    }
+
     // Count one frame without reading its bytes when the index is sufficient.
     fn count_indexed(&mut self, session: &Session) -> bool {
         if !session.use_summary {

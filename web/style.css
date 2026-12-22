@@ -524,3 +524,7 @@ main { flex-direction:column; }
   #filter-help { position:fixed; left:8px; right:8px; bottom:max(8px, env(safe-area-inset-bottom)); top:auto; width:auto;
     max-height:50vh; max-height:50dvh; z-index:20; overscroll-behavior:contain; }
 }
+/* Alerts tab: rule switches and the user's own rules. */
+#stats .rules { flex-wrap: wrap; }
+#alert-custom { width: 100%; box-sizing: border-box; font: 12px ui-monospace, monospace; }
+#alert-about { margin: 6px 0; padding-left: 18px; }
