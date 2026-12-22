@@ -1,0 +1,41 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	http
+#open	2026-12-22-04-28-36
+#fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	trans_depth	method	host	uri	referrer	version	user_agent	origin	request_body_len	response_body_len	status_code	status_msg	info_code	info_msg	tags	username	password	proxied	orig_fuids	orig_filenames	orig_mime_types	resp_fuids	resp_filenames	resp_mime_types
+#types	time	string	addr	port	addr	port	count	string	string	string	string	string	string	string	count	count	count	string	count	string	set[enum]	string	string	set[string]	vector[string]	vector[string]	vector[string]	vector[string]	vector[string]	vector[string]
+1797748113.374472	C7Gcew128mKI9gG9mf	127.0.0.1	42230	127.0.0.1	8080	1	GET	example.com	/	-	1.1	curl/8.5.0	-	0	31	200	OK	-	-	(empty)	-	-	-	-	-	-	FiKXOMBlFirUgbV1g	-	text/html
+1797748113.375460	C7Gcew128mKI9gG9mf	127.0.0.1	42230	127.0.0.1	8080	2	GET	example.com	/data.json	-	1.1	curl/8.5.0	-	0	901	200	OK	-	-	(empty)	-	-	-	-	-	-	F715Lr26PRxWieSLXh	-	text/json
+1797748113.416065	C7Gcew128mKI9gG9mf	127.0.0.1	42230	127.0.0.1	8080	3	GET	example.com	/big.html	-	1.1	curl/8.5.0	-	0	127916	200	OK	-	-	(empty)	-	-	-	-	-	-	FWsnGu49ZrfjeTMkA9	-	text/html
+1797748113.416611	C7Gcew128mKI9gG9mf	127.0.0.1	42230	127.0.0.1	8080	4	GET	example.com	/missing.png	-	1.1	curl/8.5.0	-	0	10	404	Not Found	-	-	(empty)	-	-	-	-	-	-	FEYUyt1PNr1wrD9fCg	-	text/plain
+1797748113.488099	CeyoOo4uSZIYZv7ne6	127.0.0.1	42246	127.0.0.1	8080	1	GET	example.com	/nope	-	1.1	oxishark-demo/1.0	-	0	10	404	Not Found	-	-	(empty)	-	-	-	-	-	-	FnUqADo05vkYG0epe	-	text/plain
+1797748113.495404	CdA7El221OxMhJEhZ9	127.0.0.1	42260	127.0.0.1	8080	1	POST	127.0.0.1:8080	/submit	-	1.1	curl/8.5.0	-	23	16	201	Created	-	-	(empty)	-	-	-	F6WfgD33J5v74BsbZc	-	text/plain	F8oJqV3NJrA1170dj7	-	text/json
+1797748113.502909	Cbvkaj46yDu50OYHIi	127.0.0.1	42264	127.0.0.1	8080	1	POST	127.0.0.1:8080	/api	-	1.1	curl/8.5.0	-	409	17	201	Created	-	-	(empty)	-	-	-	F7xIvf3MWBFIU5OzTl	-	text/json	FRZnKD3t1gPmlU5E6l	-	text/json
+1797748113.510569	CF7sHt3G5XnaK9Jtd7	127.0.0.1	42268	127.0.0.1	8080	1	GET	127.0.0.1:8080	/big.html	-	1.1	curl/8.5.0	-	0	127916	200	OK	-	-	(empty)	-	-	-	-	-	-	F1K9ZX27zKObuOqUyi	-	text/html
+1797748115.177387	CQITzC195KmM16cIP2	127.0.0.1	42274	127.0.0.1	8080	1	GET	example.com	/	-	1.1	curl/8.5.0	-	0	31	200	OK	-	-	(empty)	-	-	-	-	-	-	FYKOYd2reKiz1D6Mgb	-	text/html
+1797748115.178034	CQITzC195KmM16cIP2	127.0.0.1	42274	127.0.0.1	8080	2	GET	example.com	/data.json	-	1.1	curl/8.5.0	-	0	901	200	OK	-	-	(empty)	-	-	-	-	-	-	FUn9xn2d3EAriruQb4	-	text/json
+1797748115.220131	CQITzC195KmM16cIP2	127.0.0.1	42274	127.0.0.1	8080	3	GET	example.com	/big.html	-	1.1	curl/8.5.0	-	0	127916	200	OK	-	-	(empty)	-	-	-	-	-	-	FXlV4c2esJKPpmLkkk	-	text/html
+1797748115.221178	CQITzC195KmM16cIP2	127.0.0.1	42274	127.0.0.1	8080	4	GET	example.com	/missing.png	-	1.1	curl/8.5.0	-	0	10	404	Not Found	-	-	(empty)	-	-	-	-	-	-	FXMyre49WLmhq03fP4	-	text/plain
+1797748115.291735	C2ymyyOgbFkH6um3i	127.0.0.1	42288	127.0.0.1	8080	1	GET	example.com	/nope	-	1.1	oxishark-demo/1.0	-	0	10	404	Not Found	-	-	(empty)	-	-	-	-	-	-	FvfdJV2CF9p0aHMfn9	-	text/plain
+1797748115.299005	CH1K2x3PLZTdhrzLZd	127.0.0.1	42294	127.0.0.1	8080	1	POST	127.0.0.1:8080	/submit	-	1.1	curl/8.5.0	-	23	16	201	Created	-	-	(empty)	-	-	-	FWLHgA3fCjyFRxh1ai	-	text/plain	FZYdy43ju2H25Pij9j	-	text/json
+1797748115.306780	CDOdPJ2WV5i9Dq210f	127.0.0.1	42298	127.0.0.1	8080	1	POST	127.0.0.1:8080	/api	-	1.1	curl/8.5.0	-	409	17	201	Created	-	-	(empty)	-	-	-	FZMJK7CzfRzncQufh	-	text/json	FHpRRh2RIQZOxJlCH7	-	text/json
+1797748115.313932	CaIXg2mQLfL7cVUUf	127.0.0.1	42300	127.0.0.1	8080	1	GET	127.0.0.1:8080	/big.html	-	1.1	curl/8.5.0	-	0	127916	200	OK	-	-	(empty)	-	-	-	-	-	-	FCJYz03L5zXUdW9Rm7	-	text/html
+1797748116.981935	CwGUxf3LLZ1kAt4cfj	127.0.0.1	57284	127.0.0.1	8080	1	GET	example.com	/	-	1.1	curl/8.5.0	-	0	31	200	OK	-	-	(empty)	-	-	-	-	-	-	FdfZ6J3vQZL6TNBnUg	-	text/html
+1797748116.984278	CwGUxf3LLZ1kAt4cfj	127.0.0.1	57284	127.0.0.1	8080	2	GET	example.com	/data.json	-	1.1	curl/8.5.0	-	0	901	200	OK	-	-	(empty)	-	-	-	-	-	-	FxRvt23kF2EscFx3vc	-	text/json
+1797748117.028076	CwGUxf3LLZ1kAt4cfj	127.0.0.1	57284	127.0.0.1	8080	3	GET	example.com	/big.html	-	1.1	curl/8.5.0	-	0	127916	200	OK	-	-	(empty)	-	-	-	-	-	-	FQaFLTafmMf3StdSf	-	text/html
+1797748117.028564	CwGUxf3LLZ1kAt4cfj	127.0.0.1	57284	127.0.0.1	8080	4	GET	example.com	/missing.png	-	1.1	curl/8.5.0	-	0	10	404	Not Found	-	-	(empty)	-	-	-	-	-	-	FXWFDS3bNwc5hpmGzf	-	text/plain
+1797748117.048087	Cls43518DyAOOpImmf	127.0.0.1	57288	127.0.0.1	8080	1	GET	example.com	/nope	-	1.1	oxishark-demo/1.0	-	0	10	404	Not Found	-	-	(empty)	-	-	-	-	-	-	Fip6OB2OJL5Zra8DCj	-	text/plain
+1797748117.063721	C8YdBpmYnfKvdkXcf	127.0.0.1	57294	127.0.0.1	8080	1	POST	127.0.0.1:8080	/submit	-	1.1	curl/8.5.0	-	23	16	201	Created	-	-	(empty)	-	-	-	FdTqcCjXk9XeAeGta	-	text/plain	FRIGjs3a3F3RSmXPTb	-	text/json
+1797748117.072244	CTJedmksQXOxWbXri	127.0.0.1	57296	127.0.0.1	8080	1	POST	127.0.0.1:8080	/api	-	1.1	curl/8.5.0	-	409	17	201	Created	-	-	(empty)	-	-	-	FfpPZO2XzBRoXJErhk	-	text/json	FhlfMP3eVFx96GLNol	-	text/json
+1797748117.079657	CC8KWs4nMdnYAvF0Hc	127.0.0.1	57308	127.0.0.1	8080	1	GET	127.0.0.1:8080	/big.html	-	1.1	curl/8.5.0	-	0	127916	200	OK	-	-	(empty)	-	-	-	-	-	-	F5Tugf4UmPWo28Eetc	-	text/html
+1797748118.745891	ClHb8RMKIra4Eis2f	127.0.0.1	57320	127.0.0.1	8080	1	GET	example.com	/	-	1.1	curl/8.5.0	-	0	31	200	OK	-	-	(empty)	-	-	-	-	-	-	FoDkd322hXr5tCxtW5	-	text/html
+1797748118.746612	ClHb8RMKIra4Eis2f	127.0.0.1	57320	127.0.0.1	8080	2	GET	example.com	/data.json	-	1.1	curl/8.5.0	-	0	901	200	OK	-	-	(empty)	-	-	-	-	-	-	FalRtt1rwDky03TS8l	-	text/json
+1797748118.788128	ClHb8RMKIra4Eis2f	127.0.0.1	57320	127.0.0.1	8080	3	GET	example.com	/big.html	-	1.1	curl/8.5.0	-	0	127916	200	OK	-	-	(empty)	-	-	-	-	-	-	FT7Cli4AMQr6tL2fsd	-	text/html
+1797748118.788651	ClHb8RMKIra4Eis2f	127.0.0.1	57320	127.0.0.1	8080	4	GET	example.com	/missing.png	-	1.1	curl/8.5.0	-	0	10	404	Not Found	-	-	(empty)	-	-	-	-	-	-	FvdKNuNiNJbHNC49l	-	text/plain
+1797748118.860885	CB1A9A4scPbWCUaSl	127.0.0.1	57330	127.0.0.1	8080	1	GET	example.com	/nope	-	1.1	oxishark-demo/1.0	-	0	10	404	Not Found	-	-	(empty)	-	-	-	-	-	-	FYLLsv2OmAVdS7Wowk	-	text/plain
+1797748118.868742	CqRmXd2v9Qg87RvOXa	127.0.0.1	57338	127.0.0.1	8080	1	POST	127.0.0.1:8080	/submit	-	1.1	curl/8.5.0	-	23	16	201	Created	-	-	(empty)	-	-	-	FIgLEh225MSJfWBs7b	-	text/plain	Fpxv1y3V5N4B6aDBX1	-	text/json
+1797748118.876098	CyuQUF27QqD36LmTu8	127.0.0.1	57342	127.0.0.1	8080	1	POST	127.0.0.1:8080	/api	-	1.1	curl/8.5.0	-	409	17	201	Created	-	-	(empty)	-	-	-	FPJlzd3vxApRr01zbe	-	text/json	FGNbGbMANazxk0kDb	-	text/json
+1797748118.884018	Cpc6ow1PJ3QKwI4H3e	127.0.0.1	57354	127.0.0.1	8080	1	GET	127.0.0.1:8080	/big.html	-	1.1	curl/8.5.0	-	0	127916	200	OK	-	-	(empty)	-	-	-	-	-	-	FX3b3A1Ke7QdJtoQ3	-	text/html
+#close	2026-12-22-04-28-36
