@@ -1,0 +1,330 @@
+name: Release
+
+# Pushing a version tag (v0.1.0, or v0.1.0-rc.1 for a pre-release) builds the CLI for six
+# targets, smoke-tests every archive, and publishes the archives, SHA256SUMS, the install scripts
+# and the filled Homebrew formula on the GitHub Release for that tag.
+#
+# Pull requests that touch the release files, and manual runs, do everything except publishing:
+# they build, package and smoke-test all targets, fill and audit the formula, and run both
+# installers and `brew install` against the freshly built archives.
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-*']
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - tools/release/**
+      - packaging/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # Static MSVC runtime: the Windows executables need no Visual C++ redistributable.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+  CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+
+jobs:
+  version:
+    name: Read the version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          crate=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          if [ "$REF_TYPE" = tag ]; then
+            tag=$REF_NAME
+            base=${tag#v}
+            base=${base%%-*}
+            if [ "$base" != "$crate" ]; then
+              echo "::error::Tag $tag does not match the workspace version $crate in Cargo.toml. Bump the version, merge, then tag v$crate."
+              exit 1
+            fi
+            case "$tag" in *-*) prerelease=true ;; *) prerelease=false ;; esac
+          else
+            tag=v$crate
+            prerelease=false
+          fi
+          echo "version=$crate" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "version $crate, tag $tag, prerelease $prerelease"
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Each target builds on a runner of its own CPU, so the packaged binary is smoke-tested
+          # natively. macOS Intel is cross-built on Apple Silicon and runs there under Rosetta 2.
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: aarch64-apple-darwin, os: macos-15 }
+          - { target: x86_64-apple-darwin, os: macos-15 }
+          - { target: x86_64-pc-windows-msvc, os: windows-2022 }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install the musl C toolchain (bundled libzstd is C)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q musl-tools
+      - name: Build
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          # Smaller downloads; panics still print a message, only debug symbols are dropped.
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            export "CC_$(echo "$TARGET" | tr '-' '_')=musl-gcc"
+          fi
+          cargo build --locked --release -p oxishark --target "$TARGET"
+      - name: Package and smoke-test
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          exe=oxishark
+          [ "$RUNNER_OS" = Windows ] && exe=oxishark.exe
+          python tools/release/package.py --target "$TARGET" --version "$VERSION" \
+            --binary "target/$TARGET/release/$exe" --out dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+
+  assemble:
+    name: Assemble release assets
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: SHA256SUMS, install scripts and the Homebrew formula
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          mkdir assets
+          cp dist/*.tar.gz dist/*.zip assets/
+          (cd assets && sha256sum -- *.tar.gz *.zip > SHA256SUMS)
+          # Every per-target checksum computed on its builder must match.
+          cat dist/*.sha256 | sort -k 2 | diff - <(sort -k 2 assets/SHA256SUMS)
+          test "$(wc -l < assets/SHA256SUMS)" -eq 6
+          cp packaging/install.sh packaging/install.ps1 assets/
+          python3 tools/release/fill_formula.py --template packaging/homebrew/oxishark.rb.tmpl \
+            --version "${TAG#v}" --sums assets/SHA256SUMS --out assets/oxishark.rb
+          ruby -c assets/oxishark.rb
+          cat assets/SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: assets/
+          if-no-files-found: error
+          compression-level: 0
+
+  installers:
+    name: Installer test (${{ matrix.os }})
+    needs: [version, assemble]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2022, windows-11-arm]
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: assets
+      - name: Serve the assets locally
+        shell: bash
+        run: |
+          (cd assets && python -m http.server 8765 --bind 127.0.0.1 > "$RUNNER_TEMP/http.log" 2>&1 &)
+          sleep 2
+      - name: install.sh
+        if: runner.os != 'Windows'
+        env:
+          OXISHARK_DOWNLOAD_BASE: http://127.0.0.1:8765
+        run: |
+          OXISHARK_INSTALL_DIR="$RUNNER_TEMP/bin" sh assets/install.sh
+          "$RUNNER_TEMP/bin/oxishark" --version
+          # A corrupted SHA256SUMS must stop the installer before anything is written.
+          mkdir bad
+          sed 's/^./0/' assets/SHA256SUMS > bad/SHA256SUMS
+          cp assets/*.tar.gz bad/
+          if OXISHARK_DOWNLOAD_BASE="file://$PWD/bad" OXISHARK_INSTALL_DIR="$RUNNER_TEMP/bad-bin" \
+            sh assets/install.sh; then
+            echo "::error::install.sh accepted a wrong checksum"; exit 1
+          fi
+          test ! -e "$RUNNER_TEMP/bad-bin/oxishark"
+      - name: install.ps1 (Windows PowerShell 5.1, as with irm | iex)
+        if: runner.os == 'Windows'
+        shell: powershell
+        env:
+          OXISHARK_DOWNLOAD_BASE: http://127.0.0.1:8765
+        run: |
+          Get-Content -Raw assets\install.ps1 | Invoke-Expression
+          $exe = Join-Path $env:LOCALAPPDATA 'oxishark\bin\oxishark.exe'
+          & $exe --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if (($userPath -split ';') -notcontains (Split-Path $exe)) { throw 'user PATH was not updated' }
+      - name: install.ps1 (PowerShell 7, custom folder, PATH untouched)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          OXISHARK_DOWNLOAD_BASE: http://127.0.0.1:8765
+          OXISHARK_NO_MODIFY_PATH: '1'
+        run: |
+          $env:OXISHARK_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'bin'
+          Get-Content -Raw assets\install.ps1 | Invoke-Expression
+          & (Join-Path $env:OXISHARK_INSTALL_DIR 'oxishark.exe') --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Homebrew formula (audit, then install from the local archives)
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          brew tap-new --no-git local/oxishark-check
+          # Newer Homebrew refuses formulae from a tap nobody has trusted; this one is CI's own.
+          brew trust local/oxishark-check
+          tap="$(brew --repository)/Library/Taps/local/homebrew-oxishark-check"
+          cp assets/oxishark.rb "$tap/Formula/oxishark.rb"
+          brew audit --strict --formula local/oxishark-check/oxishark
+          # The release URLs do not exist yet: point the same formula at the local archives.
+          # Local URLs carry no version, so state the one Homebrew read from the release URL.
+          ASSETS="$PWD/assets" VERSION="${TAG#v}" perl -pi -e '
+            s{https://github\.com/vchernoy/oxishark/releases/download/v[^/]*/}{file://$ENV{ASSETS}/};
+            s{^(  homepage .*\n)}{$1  version "$ENV{VERSION}"\n};
+          ' "$tap/Formula/oxishark.rb"
+          cat "$tap/Formula/oxishark.rb"
+          brew install --formula local/oxishark-check/oxishark
+          brew test local/oxishark-check/oxishark
+          oxishark --version
+
+  publish:
+    name: Publish the GitHub Release
+    needs: [version, assemble, installers]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: assets
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" assets/* --clobber
+          else
+            flags=""
+            [ "$PRERELEASE" = true ] && flags="--prerelease"
+            gh release create "$TAG" assets/* --verify-tag --title "oxishark $TAG" --generate-notes $flags
+          fi
+      - name: Push the formula to the Homebrew tap (only when HOMEBREW_TAP_TOKEN is set)
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN is not set, so the tap was not updated. Copy oxishark.rb from the release to Formula/oxishark.rb in vchernoy/homebrew-oxishark (docs/releasing.md)."
+            exit 0
+          fi
+          if [ "$PRERELEASE" = true ]; then
+            echo "::notice::Pre-release $TAG: the Homebrew tap keeps the last full release."
+            exit 0
+          fi
+          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/vchernoy/homebrew-oxishark.git" tap
+          mkdir -p tap/Formula
+          cp assets/oxishark.rb tap/Formula/oxishark.rb
+          cd tap
+          git add Formula/oxishark.rb
+          if git diff --cached --quiet; then
+            echo "The tap already has this formula."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "oxishark ${TAG#v}"
+          git push origin HEAD:main
+
+  verify:
+    name: Install from the published release (${{ matrix.os }})
+    needs: [version, publish]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    steps:
+      - name: install.sh from the release
+        if: runner.os != 'Windows'
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/install.sh" \
+            | OXISHARK_VERSION="$TAG" OXISHARK_INSTALL_DIR="$RUNNER_TEMP/bin" sh
+          "$RUNNER_TEMP/bin/oxishark" --version
+      - name: install.ps1 from the release
+        if: runner.os == 'Windows'
+        shell: powershell
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          $env:OXISHARK_VERSION = $env:TAG
+          irm "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/install.ps1" | iex
+          & (Join-Path $env:LOCALAPPDATA 'oxishark\bin\oxishark.exe') --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
