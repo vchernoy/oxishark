@@ -142,7 +142,7 @@ jobs:
           merge-multiple: true
       - name: SHA256SUMS, install scripts and the Homebrew formula
         env:
-          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
           mkdir assets
           cp dist/*.tar.gz dist/*.zip assets/
@@ -152,7 +152,7 @@ jobs:
           test "$(wc -l < assets/SHA256SUMS)" -eq 6
           cp packaging/install.sh packaging/install.ps1 assets/
           python3 tools/release/fill_formula.py --template packaging/homebrew/oxishark.rb.tmpl \
-            --version "$VERSION" --sums assets/SHA256SUMS --out assets/oxishark.rb
+            --version "${TAG#v}" --sums assets/SHA256SUMS --out assets/oxishark.rb
           ruby -c assets/oxishark.rb
           cat assets/SHA256SUMS
       - uses: actions/upload-artifact@v7
@@ -227,7 +227,6 @@ jobs:
         if: runner.os == 'macOS'
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
-          HOMEBREW_NO_INSTALL_FROM_API: '1'
         run: |
           brew tap-new --no-git local/oxishark-check
           # Newer Homebrew refuses formulae from a tap nobody has trusted; this one is CI's own.

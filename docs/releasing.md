@@ -53,7 +53,7 @@ publishing, and so does a manual run (Actions → Release → Run workflow).
 ## Homebrew
 
 [`packaging/homebrew/oxishark.rb.tmpl`](../packaging/homebrew/oxishark.rb.tmpl) is reviewed like
-any other file. On each release `tools/release/fill_formula.py` replaces only `{{VERSION}}` and the
+any other file. On each release `tools/release/fill_formula.py` replaces only `{{VERSION}}` (the tag without its `v`) and the
 four `{{SHA256_...}}` placeholders from `SHA256SUMS`, fails if any placeholder is left, and the
 result is attached to the release as `oxishark.rb`. CI audits it with `brew audit --strict` and
 installs it from the local archives with `brew install` and `brew test`.
