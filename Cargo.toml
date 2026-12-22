@@ -14,6 +14,7 @@ publish = false
 [workspace.dependencies]
 oxishark-core = { path = "crates/oxishark-core", version = "0.0.1" }
 oxishark-filter = { path = "crates/oxishark-filter", version = "0.0.1" }
+oxishark-input = { path = "crates/oxishark-input", version = "0.0.1" }
 
 # Parser hardening: untrusted bytes in, so no unsafe and no panicking constructs outside tests.
 [workspace.lints.rust]
