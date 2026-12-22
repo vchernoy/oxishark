@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const USAGE: &str =
-    "usage: oxiwatch -r <capture|-> [-d <directory>] [--stdout [--log <name>]] [--checksums]
+    "usage: oxiwatch -r <capture|-> [-d <directory>] [--stdout [--log <name>]] [--json] [--checksums]
 
 Reads a pcap or pcapng capture (also gzip, LZ4 or zstd compressed; '-' is the standard input)
 and writes Zeek-style logs in Zeek's tab-separated format: conn.log, and each protocol log
@@ -19,6 +19,8 @@ and writes Zeek-style logs in Zeek's tab-separated format: conn.log, and each pr
   -d <directory>     where to write the logs (default: the current directory)
   --stdout           write one log to the standard output instead of files
   --log <name>       the log --stdout writes (default: conn)
+  --json             write each log as JSON lines, one object per row, like Zeek with
+                     LogAscii::use_json=T (no header; unset fields left out)
   --checksums        check TCP and UDP checksums, as Zeek does without -C: a packet with a
                      bad checksum is only recorded as C/c in conn.log's history (by default
                      checksums are ignored, like zeek -C, since captures taken on the sending
@@ -31,6 +33,7 @@ struct Options {
     stdout: bool,
     log: String,
     checksums: bool,
+    json: bool,
 }
 
 fn parse(args: &[String]) -> Result<Option<Options>, String> {
@@ -38,6 +41,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
     let mut dir = PathBuf::from(".");
     let mut stdout = false;
     let mut checksums = false;
+    let mut json = false;
     let mut log = "conn".to_string();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -47,6 +51,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "-d" => dir = PathBuf::from(it.next().ok_or("-d needs a directory")?),
             "--stdout" => stdout = true,
             "--checksums" => checksums = true,
+            "--json" => json = true,
             "--log" => log.clone_from(it.next().ok_or("--log needs a log name")?),
             other => return Err(format!("unknown argument: {other}")),
         }
@@ -58,6 +63,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         stdout,
         log,
         checksums,
+        json,
     }))
 }
 
@@ -68,8 +74,13 @@ fn now() -> String {
     log::stamp(secs)
 }
 
-fn write(out: &mut impl Write, o: &Output, opened: &str) -> std::io::Result<()> {
-    out.write_all(writer::text(o.spec, &o.rows, opened, &now()).as_bytes())?;
+fn write(out: &mut impl Write, o: &Output, opened: &str, json: bool) -> std::io::Result<()> {
+    let text = if json {
+        writer::json(o.spec, &o.rows)
+    } else {
+        writer::text(o.spec, &o.rows, opened, &now())
+    };
+    out.write_all(text.as_bytes())?;
     out.flush()
 }
 
@@ -122,7 +133,12 @@ fn main() -> ExitCode {
     let outputs = logs.finish();
     let result = if o.stdout {
         match outputs.iter().find(|out| out.spec.path == o.log) {
-            Some(out) => write(&mut BufWriter::new(std::io::stdout().lock()), out, &opened),
+            Some(out) => write(
+                &mut BufWriter::new(std::io::stdout().lock()),
+                out,
+                &opened,
+                o.json,
+            ),
             None if o.log == log::SPEC.path => Ok(()),
             // A known log with no rows prints nothing; an unknown name is an error.
             None => {
@@ -141,7 +157,7 @@ fn main() -> ExitCode {
         outputs.iter().try_for_each(|out| {
             let path = o.dir.join(format!("{}.log", out.spec.path));
             std::fs::File::create(&path)
-                .and_then(|f| write(&mut BufWriter::new(f), out, &opened))
+                .and_then(|f| write(&mut BufWriter::new(f), out, &opened, o.json))
                 .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))
         })
     };
