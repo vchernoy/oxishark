@@ -3,6 +3,9 @@
 :root { color-scheme: light; }
 :root.dark { color-scheme: dark; }
 html, body { height: 100%; }
+/* One height for the filter box and every toolbar button (#586); a phone gets a little more room for a finger. */
+:root { --ctl: 32px; }
+@media (max-width: 740px) { :root { --ctl: 36px; } }
 body { font: 14px/1.4 system-ui, sans-serif; margin: 0; color: #222; background: #fff; display: flex; flex-direction: column; }
 header, footer { padding: 8px 16px; background: #f3f4f6; flex: none; }
 footer { font-size: 12px; color: #555; }
@@ -14,7 +17,7 @@ header, footer, #stored, #reopen { overflow-wrap: anywhere; }
 #files { margin-block: 8px; padding-block: 8px; border-block: 1px solid #c8cdd5; }
 .filter-box { position: relative; min-width: 0; flex: 1 1 240px; max-width: 640px; }
 #filter, #error-position { box-sizing: border-box; width: 100%; font: 14px/20px ui-monospace, monospace;
-  padding: 4px 6px; border: 1px solid #9299a5; border-radius: 3px; }
+  min-height: var(--ctl); padding: calc((var(--ctl) - 22px) / 2) 6px; border: 1px solid #9299a5; border-radius: 3px; }
 #error-position { position: absolute; inset: 0; white-space: pre; overflow: hidden;
   pointer-events: none; color: transparent; border-color: transparent; }
 #error-position::after { content: " "; border-bottom: 3px solid #b00020; background: #ff003322; }
@@ -248,8 +251,7 @@ body.stats-open #legend, body.stats-open #range, body.stats-open #scanbar { disp
 :where(.dark) .rule-count { color: #b8c0cc; }
 :where(.dark) .rule { border-color: #343945; }
 @media (max-width: 740px) {
-  #highlight, #highlight-color, #help-toggle, #rules summary { min-width: 44px; min-height: 44px; }
-  #rules summary { display: flex; align-items: center; }
+  #rules summary { min-width: 44px; min-height: 44px; display: flex; align-items: center; }
   .rule input[type=text], .rule select, .rule button { min-height: 44px; font-size: 16px; }
   .rule button { min-width: 44px; }
   .rule .rule-on { min-width: 44px; min-height: 44px; }
@@ -378,7 +380,6 @@ footer.bar { font:12px system-ui, sans-serif; gap:16px; padding:6px 16px; }
 footer.bar a { margin-left:auto; }
 #session #capture-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:min(35vw, 420px); }
 @media (max-width:700px) {
-  #view > summary { min-height:44px; box-sizing:border-box; }
   #settings, #filter-help { max-height:45vh; }
   footer.bar { gap:6px; flex-wrap:wrap; }
 }
@@ -450,7 +451,6 @@ main { flex-direction:column; }
 #current-filter { font-weight:bold; overflow-wrap:anywhere; }
 #view { margin-right:8px; }
 @media (max-width:740px) {
-  #downloads > summary, #apply-filter, #clear-filter { min-height:44px; box-sizing:border-box; }
   #export-options { top:50px; max-height:55vh; }
   #export-options fieldset { width:100%; }
 }
@@ -468,30 +468,43 @@ main { flex-direction:column; }
 #pick, #open-more, #recover, #apply-filter, #downloads > summary,
 #close, #forget, #reset-range, #clear-filter, #highlight, #help-toggle, #help-close, #view > summary {
   box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; gap:6px;
-  min-height:40px; min-width:40px; margin:0; padding:0 14px; border-radius:8px;
+  position:relative; min-height:var(--ctl); min-width:var(--ctl); margin:0; padding:0 14px; border-radius:8px;
   font:600 14px/1.2 system-ui,sans-serif; text-align:center; cursor:pointer; list-style:none;
+  /* No double-tap zoom: on iOS it swallows the second of two quick taps (a "?" opened and closed again). */
+  touch-action:manipulation; -webkit-tap-highlight-color:transparent;
 }
 #pick, #open-more, #recover, #apply-filter, #downloads > summary { background:#006d68; color:#fff; border:1px solid #006d68; }
-#pick:hover, #open-more:hover, #recover:hover, #apply-filter:hover, #downloads > summary:hover { background:#005750; }
 #close, #forget, #reset-range, #clear-filter, #highlight, #help-toggle, #help-close, #view > summary {
   background:var(--surface); color:var(--ink); border:1px solid var(--edge);
 }
+/* Hover colors only where a pointer can hover: iOS keeps :hover on the last tapped button. */
+@media (hover:hover) {
+#pick:hover, #open-more:hover, #recover:hover, #apply-filter:hover, #downloads > summary:hover { background:#005750; }
 #close:hover, #forget:hover, #reset-range:hover, #clear-filter:hover, #highlight:not(:disabled):hover, #help-toggle:hover, #help-close:hover,
-#view > summary:hover, #view[open] > summary { background:var(--wash); border-radius:8px; }
+#view > summary:hover { background:var(--wash); }
+}
+#view[open] > summary { background:var(--wash); border-radius:8px; }
 #recover[hidden], #close[hidden], #forget[hidden], #reset-range[hidden] { display:none; }
 #highlight:disabled { opacity:.55; cursor:default; }
 #pick { margin-top:18px; }
 #downloads > summary::-webkit-details-marker, #view > summary::-webkit-details-marker { display:none; }
 #downloads > summary::before, #view > summary::before { content:"\25B8"; font-size:12px; transition:transform .12s; }
 #downloads[open] > summary::before, #view[open] > summary::before { transform:rotate(90deg); }
-#highlight-color { box-sizing:border-box; min-height:40px; }
-#highlight { white-space:nowrap; }
+#highlight-color { box-sizing:border-box; min-height:var(--ctl); }
+#highlight { line-height:1.1; }
 #filter-help #help-close { float:right; margin:0 0 6px 8px; font-family:system-ui,sans-serif; }
 @media (max-width:740px) {
-  #pick, #open-more, #recover, #apply-filter, #downloads > summary,
-  #close, #forget, #reset-range, #clear-filter, #highlight, #help-toggle, #help-close, #view > summary,
-  #highlight-color { min-height:44px; min-width:44px; font-size:16px; }
+  #highlight-color { min-width:44px; font-size:16px; } /* 16px keeps iOS from zooming into the select */
+  #help-toggle { min-width:44px; }
+  /* The label wraps instead of running over its border; the button may shrink to what the row leaves. */
+  #highlight-bar { flex:1 1 100%; min-width:0; max-width:100%; }
+  #highlight { flex:1 1 auto; min-width:0; max-width:100%; padding:0 10px; overflow-wrap:anywhere; }
+  /* The visual height stays --ctl; an invisible hit area brings the tap target to 44 px. */
+  #pick::after, #open-more::after, #recover::after, #apply-filter::after, #downloads > summary::after,
+  #close::after, #forget::after, #reset-range::after, #clear-filter::after, #highlight::after, #help-toggle::after,
+  #help-close::after, #view > summary::after { content:""; position:absolute; inset:calc((var(--ctl) - 44px) / 2 - 1px) 0; }
   /* On a phone the reference is a sheet at the bottom of the screen that a tap outside closes, not a panel far
      below the "?" button. */
-  #filter-help { position:fixed; left:8px; right:8px; bottom:8px; top:auto; width:auto; max-height:50vh; z-index:20; }
+  #filter-help { position:fixed; left:8px; right:8px; bottom:max(8px, env(safe-area-inset-bottom)); top:auto; width:auto;
+    max-height:50vh; max-height:50dvh; z-index:20; overscroll-behavior:contain; }
 }

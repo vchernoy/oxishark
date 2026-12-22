@@ -960,7 +960,11 @@ $("downloads").addEventListener("toggle", () => {
 });
 function showHelp(open) {
   help.hidden = !open;
-  if (open) $("view").open = $("downloads").open = false;
+  if (open) {
+    $("view").open = $("downloads").open = false;
+    // iOS keeps the keyboard up while a button is tapped and a fixed sheet at the bottom would sit behind it.
+    if (phone() && document.activeElement === $("filter")) $("filter").blur();
+  }
   $("help-toggle").setAttribute("aria-expanded", String(open));
 }
 // On a phone the reference is a sheet over the page: it never opens by itself and a tap outside closes it.

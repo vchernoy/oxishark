@@ -18,5 +18,5 @@ oxishark-core = { workspace = true, features = ["compression"] }
 workspace = true
 
 [target.'cfg(unix)'.dependencies]
-signal-hook = { version = "0.3.18", default-features = false }
+signal-hook = { version = "0.3.18", default-features = false, features = ["iterator"] }
 rustix = { version = "1", features = ["event", "fs"] }
