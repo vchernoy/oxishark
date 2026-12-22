@@ -93,15 +93,41 @@ async function checkButtons(page) {
     const range = document.createRange();
     range.selectNodeContents(el);
     const t = range.getBoundingClientRect();
-    return { id, height: r.height, radius: s.borderTopLeftRadius, font: s.fontSize, off: Math.abs((t.top + t.bottom) / 2 - (r.top + r.bottom) / 2) };
+    const hit = getComputedStyle(el, "::after");
+    return { id, height: r.height, radius: s.borderTopLeftRadius, font: s.fontSize, off: Math.abs((t.top + t.bottom) / 2 - (r.top + r.bottom) / 2),
+      overflow: el.scrollWidth - el.clientWidth, hit: parseFloat(hit.height) };
   }).filter(Boolean), ids);
+  // The filter box sets the height (#586): buttons are within 2 px of it, the chips stay small swatches.
+  const filter = await page.$eval("#filter", e => e.getBoundingClientRect().height);
+  assert.equal(filter, 36, "filter box height");
   assert.ok(boxes.length >= 7, "toolbar buttons found: " + boxes.map(b => b.id));
   for (const b of boxes) {
-    assert.equal(b.height, 44, `${b.id} is ${b.height}px high`);
+    assert.ok(Math.abs(b.height - filter) <= 2, `${b.id} is ${b.height}px high, the filter box ${filter}px`);
+    assert.ok(b.hit >= 44, `${b.id} tap area is ${b.hit}px high`);
+    assert.ok(b.overflow <= 0, `${b.id} label overflows its button by ${b.overflow}px`);
     assert.equal(b.radius, "8px", `${b.id} radius`);
-    assert.equal(b.font, "16px", `${b.id} font`);
+    assert.equal(b.font, "14px", `${b.id} font`);
     assert.ok(b.off <= 1.5, `${b.id} text is ${b.off}px off the center`);
   }
+}
+
+// The "Highlight matching rows" label stays inside its button at every phone width (#586).
+async function checkLabel(page) {
+  const size = page.viewportSize();
+  for (const width of [390, 360, 320]) {
+    await page.setViewportSize({ width, height: size.height });
+    const { over, right, doc } = await page.evaluate(() => {
+      const b = document.getElementById("highlight"), r = b.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(b);
+      const t = range.getBoundingClientRect();
+      return { over: Math.max(b.scrollWidth - b.clientWidth, r.left - t.left, t.right - r.right, r.top - t.top, t.bottom - r.bottom),
+        right: r.right, doc: document.documentElement.clientWidth };
+    });
+    assert.ok(over <= 0.5, `Highlight label sticks out of its button by ${over}px at ${width}px`);
+    assert.ok(right <= doc + 1, `Highlight button runs off the page at ${width}px`);
+  }
+  await page.setViewportSize(size);
 }
 
 // The filter reference closes by tapping "?" again, its Close button or anywhere outside (#390). It stays clear of
@@ -135,6 +161,39 @@ async function checkHelp(page) {
   assert.equal(await open(), true, "a tap inside keeps it open");
   await page.tap("#help-toggle");
   assert.equal(await page.$eval("#filter", e => e.value), "", "Close or text must not edit the filter");
+  // Escape, and a tap on a plain non-interactive element (iOS fires no click there, only pointer events).
+  await page.tap("#help-toggle");
+  await page.keyboard.press("Escape");
+  assert.equal(await open(), false, "Escape closes");
+  await page.tap("#help-toggle");
+  await page.tap("h1");
+  assert.equal(await open(), false, "a tap on plain text closes");
+  // With the filter focused (keyboard up on a real phone) opening the sheet drops the focus, so the sheet is not
+  // left behind the keyboard, and the sheet sits fully inside the visible page.
+  await page.tap("#filter");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "filter");
+  await page.tap("#help-toggle");
+  assert.equal(await open(), true, "opens while the filter is focused");
+  assert.notEqual(await page.evaluate(() => document.activeElement.id), "filter", "the filter keeps the keyboard up");
+  const box = await page.$eval("#filter-help", e => { const r = e.getBoundingClientRect(); return [r.top, r.bottom, innerHeight]; });
+  assert.ok(box[0] >= 0 && box[1] <= box[2], `the sheet is cut off by the screen: ${box}`);
+  await page.tap("#help-close");
+  assert.equal(await open(), false, "Close closes after the filter was focused");
+  // Quick repeated taps: every tap toggles (no double-tap zoom swallows one), ending in the expected state.
+  for (const taps of [2, 3, 6, 7]) {
+    const before = await open();
+    for (let i = 0; i < taps; i++) await page.tap("#help-toggle", { delay: 0 });
+    assert.equal(await open(), taps % 2 ? !before : before, `${taps} quick taps on "?"`);
+  }
+  for (let i = 0; i < 5; i++) {
+    await page.tap("#help-toggle");
+    await page.tap(i % 2 ? "#help-close" : "#capture-name");
+    assert.equal(await open(), false, `open and close, round ${i}`);
+  }
+  assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById("help-toggle")).touchAction), "manipulation");
+  assert.equal(await page.evaluate(() => scrollX), 0, "no horizontal scroll or zoom after the taps");
+  assert.equal(await page.evaluate(() => visualViewport.scale), 1, "page was zoomed by the taps");
+  if (await open()) await page.tap("#help-toggle");
   await page.evaluate(() => document.getElementById("update").remove());
 }
 
@@ -184,6 +243,7 @@ export async function checkMobile(browser, base) {
     }
     await fits(page, "legend");
     await checkButtons(page);
+    await checkLabel(page);
     await checkHelp(page);
     await checkScheme(page, "390px");
     await page.tap('#legend [data-chip="ICMP"]');
@@ -205,7 +265,11 @@ export async function checkMobile(browser, base) {
     const targets = await page.locator("#highlight, #highlight-color, #rules summary, #rules-list input[type=text], #rules-list select, #rules-list button, #rules-list .rule-on")
       .evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return [e.id || e.className || e.tagName, r.width, r.height]; }));
     assert.ok(targets.length >= 8, "rules controls: " + targets.length);
-    for (const [name, w, h] of targets) assert.ok(w >= 44 && h >= 44, `rules control ${name} is ${w}x${h}`);
+    // Highlight and its color are toolbar controls at the toolbar height (#586); the others are 44 px high.
+    for (const [name, w, h] of targets) {
+      const toolbar = name === "highlight" || name === "highlight-color";
+      assert.ok(w >= (name === "highlight" ? 36 : 44) && h >= (toolbar ? 34 : 44), `rules control ${name} is ${w}x${h}`);
+    }
     await fits(page, "coloring rules");
     await page.tap("#rules-list .del");
     await page.waitForFunction(() => document.querySelectorAll("#rules-list .rule").length === 0 && document.querySelectorAll("#rows .ICMP").length === 2);

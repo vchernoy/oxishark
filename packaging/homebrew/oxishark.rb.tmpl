@@ -6,6 +6,10 @@
 # attaches the result to the GitHub Release as oxishark.rb. Publishing copies that file unchanged
 # to Formula/oxishark.rb in https://github.com/vchernoy/homebrew-oxishark. Do not edit the
 # published copy by hand.
+#
+# Lines marked PRERELEASE-ONLY are kept only for a pre-release: Homebrew reads a pre-release
+# version from a Linux archive URL as "64-unknown-linux-musl", but reads vX.Y.Z correctly, and
+# brew audit rejects a version line it can read from the URL. fill_formula.py removes the marker.
 class Oxishark < Formula
   desc "Packet analyzer in safe Rust whose dissected fields are checked against tshark"
   homepage "https://oxishark.org/"
@@ -25,10 +29,12 @@ class Oxishark < Formula
   on_linux do
     on_arm do
       url "https://github.com/vchernoy/oxishark/releases/download/v{{VERSION}}/oxishark-aarch64-unknown-linux-musl.tar.gz"
+      version "{{VERSION}}" # PRERELEASE-ONLY
       sha256 "{{SHA256_LINUX_ARM64}}"
     end
     on_intel do
       url "https://github.com/vchernoy/oxishark/releases/download/v{{VERSION}}/oxishark-x86_64-unknown-linux-musl.tar.gz"
+      version "{{VERSION}}" # PRERELEASE-ONLY
       sha256 "{{SHA256_LINUX_X86_64}}"
     end
   end

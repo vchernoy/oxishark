@@ -38,10 +38,7 @@ impl Ctx<'_> {
     /// 8-byte header); shorter than announced when the frame was cut by the snap length.
     #[must_use]
     pub fn payload(&self) -> &[u8] {
-        self.frame
-            .data
-            .get(self.packet.payload.clone())
-            .unwrap_or_default()
+        self.packet.payload_bytes(self.frame.data)
     }
 
     /// TCP flags and sequence number of the packet, if it is TCP.
@@ -85,6 +82,12 @@ pub trait Analyzer {
     /// An application protocol that this analyzer recognised in a connection, for the `service`
     /// column of `conn.log` (Zeek's names: `dns`, `http`, `ssl`, ...). Called at the end.
     fn service(&self, _uid: &str) -> Option<&'static str> {
+        None
+    }
+    /// A service that only this analyzer decides: `conn.log` then names it exactly for the
+    /// connections where [`Analyzer::service`] does, instead of where oxishark's dissection saw
+    /// the protocol.
+    fn decides_service(&self) -> Option<&'static str> {
         None
     }
 }

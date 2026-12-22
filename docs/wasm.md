@@ -63,7 +63,7 @@ from the files in this directory.
 crates/oxishark-wasm   cdylib: `Session` (push a capture in chunks, set a display filter, scan, fetch rows) and
                        parse_capture(bytes) -> JSON (whole table at once; used by check.mjs)
 web/                   index.html, app.js (virtual table, filter box, list of stored captures), legend.mjs and legend-ui.mjs (row-color legend chips), rules.mjs and rules-ui.mjs (user coloring rules), worker.js (reads the file, spools it to OPFS, scans with the filter, serves rows), store.js (stored captures in OPFS: manifest, forget, purge, eviction)
-web/examples/          four built-in examples: small.pcap, reassembly.pcap, varied.pcap, bad.pcap (in git)
+web/examples/          six built-in examples: small.pcap, reassembly.pcap, retransmission.pcap, nxdomain.pcap, varied.pcap, bad.pcap (in git)
 tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), measure.mjs (sizes and timings), serve.mjs (static server), stamp.py (deploy)
 ```
 
@@ -127,7 +127,7 @@ different bytes. For an independent check, use a trusted source revision.
 
 ## Examples ("try it with an example")
 
-The four buttons above the table use the bytes embedded at build time from `web/examples/`
+The six buttons above the table use the bytes embedded at build time from `web/examples/`
 and pass them to the same Worker as a file the user picks. The files are in git and are part of the build as part of
 `web/` (`pages.yml` publishes the whole directory; `tools/wasm/build.sh` checks that they are present).
 
@@ -135,13 +135,15 @@ and pass them to the same Worker as a file the user picks. The files are in git 
 |---|---|---|---|
 | `small.pcap` | 518 B, 5 frames | TCP handshake, HTTP GET and a 200 response: a convenient place to start | copy of `corpus/synthetic/tcp_http.pcap` (`gen_synthetic.py`) |
 | `reassembly.pcap` | 5.5 KB, 28 frames | one HTTP connection with a GET and a POST whose requests and responses are cut into several TCP segments (inside header names and inside the body), so they can only be read after reassembly; `http.request` and `http.response` appear on the last segment of each message, as in tshark | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/http_reassembly.pcap`, so the tshark comparison covers it |
+| `retransmission.pcap` | 10.7 KB, 23 frames | a TCP download in which the second of seven segments is lost: three duplicate ACKs, a fast retransmission, and later a retransmission after a timeout (250 ms); rows with `tcp.analysis.flags` get the Warning color (legend chip `! Truncated or flagged by TCP analysis`) | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/tcp_retransmission.pcap` |
+| `nxdomain.pcap` | 1.9 KB, 16 frames | eight DNS queries over UDP: normal answers, "no data" (empty answer, NOERROR), NXDOMAIN (three times, with the SOA of the zone), SERVFAIL and REFUSED; filter with `dns.flags.rcode == 3` | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/dns_nxdomain.pcap` |
 | `varied.pcap` | about 1.1 MB, 531 frames | real loopback traffic: HTTP (keep-alive, 404, POST, JSON, large responses), DNS (A, AAAA, NXDOMAIN), UDP (echo, ICMP port unreachable), TCP: connection refused and RST, ICMP ping, TLS 1.2/1.3 (`openssl s_server` with a self-signed certificate, curl and `openssl s_client`) | recaptured by `tools/corpus/gen_examples.py` (root, dumpcap, openssl, curl, scapy); only the container's local traffic and the names example.com / localhost |
 | `bad.pcap` | about 22 KB, 182 frames | TCP retransmissions, duplicates and reordering of segments, frames truncated at various offsets, corrupted headers (IHL, lengths, TCP data offset, IP version, ethertype, a circular reference in DNS), random garbage | `gen_examples.py bad`, deterministic (scapy, seed 38) |
 
-Regenerating: `python3 tools/corpus/gen_examples.py` (or with one of the names `small`, `reassembly`, `varied`, `bad` after
+Regenerating: `python3 tools/corpus/gen_examples.py` (or with one of the names `small`, `reassembly`, `retransmission`, `nxdomain`, `varied`, `bad` after
 the output directory). `varied.pcap` is rewritten from scratch each time, so its bytes differ; after
-recapturing, run `node tools/wasm/browser.mjs --examples`. `reassembly.pcap` is also in `corpus/synthetic/` (`http_reassembly.pcap`), so the oracle (`make oracle`)
-compares it with tshark; the other examples are not in `corpus/` and the oracle does not compare them; `browser.mjs` checks the page's table against `oxishark table`.
+recapturing, run `node tools/wasm/browser.mjs --examples`. `reassembly.pcap`, `retransmission.pcap` and `nxdomain.pcap` are also in `corpus/synthetic/` (`http_reassembly.pcap`, `tcp_retransmission.pcap`, `dns_nxdomain.pcap`), so the oracle (`make oracle`)
+compares them with tshark; the other examples are not in `corpus/` and the oracle does not compare them; `browser.mjs` checks the page's table against `oxishark table`.
 
 ## Display filters, virtual table, incremental scan
 
