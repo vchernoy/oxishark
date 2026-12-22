@@ -159,7 +159,10 @@ def check():
             or ref.stdout != got.stdout
             or (got.stderr.splitlines()[0] != first.replace(b"tshark:", b"oxishark:"))
         ):
-            raise SystemExit(f"Log diagnostic differs for {opts}")
+            raise SystemExit(
+                f"Log diagnostic differs on {env['OXISHARK_COMPAT']} for {opts}: "
+                f"{ref.returncode} {first!r} vs {got.returncode} {got.stderr[:180]!r}"
+            )
     print(f"Log level: {len(cases)} outputs, {len(errors)} diagnostics on {env['OXISHARK_COMPAT']}")
 
 
