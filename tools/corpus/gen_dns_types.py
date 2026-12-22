@@ -200,7 +200,7 @@ def odd(group):
     the message and bytes after the last record."""
     out = []
     if group == "types":
-        strings = [b"a\0b", b"\x01\x7f", b"\xc3\xa9", b"\xff", b"a\tb\\c", b"\x07\x1b", b"\0", b""]
+        strings = [b"a\0b", b"\x01\x7f", b"\xc3\xa9", b"\xff", b"a\tb\\c", b"\x1b\x01", b"\0", b""]
         for text in strings:
             out.append(message(13, chars(text, text)))
             out.append(message(35, naptr(1, 2, text, text, text, b"\0")))
