@@ -1055,6 +1055,10 @@ fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize) {
     if let Some(sg) = f.2.as_deref_mut() {
         let base = frame.data.as_ptr() as usize;
         sg.payload_at = sg.payload_at.wrapping_sub(base);
+        sg.data_at = sg.data_at.wrapping_sub(base);
+        if sg.follow && sg.data_at.saturating_add(sg.data_len) > frame.data.len() {
+            sg.follow = false;
+        }
         if !sg.app || sg.payload_at.saturating_add(sg.payload_len) > frame.data.len() {
             sg.app = false;
         }
@@ -2410,6 +2414,9 @@ fn ipv4_layer<'a>(
     let (Some(proto), Some(total)) = (proto, total) else {
         return None;
     };
+    // tshark reassembles a first fragment only when the frame holds all of it (captured and on the
+    // wire, like the UDP fragment tap); otherwise the upper layer gets the piece as it is.
+    let whole_fragment = more_fragments && (total as usize) <= d.len().min(rem);
     // tshark trusts ip.len only as far as the frame really extends.
     let total = (total as usize).min(rem);
     let end = if total >= hl {
@@ -2464,13 +2471,18 @@ fn ipv4_layer<'a>(
             }
             esp_header(payload, f);
         }
-        6 => tcp(
-            payload,
-            reported,
-            more_fragments,
-            if quoted { Quote::InV4 } else { Quote::No },
-            f,
-        ),
+        6 => {
+            tcp(
+                payload,
+                reported,
+                more_fragments,
+                if quoted { Quote::InV4 } else { Quote::No },
+                f,
+            );
+            if let Some(sg) = f.2.as_deref_mut().filter(|_| whole_fragment && !quoted) {
+                sg.first_fragment = true;
+            }
+        }
         17 => udp(payload, reported, (false, quoted), f),
         33 => dccp_header(payload, quoted, f),
         89 => ospf_header(payload, quoted, f),
@@ -3500,14 +3512,22 @@ fn dns_udp(payload: &[u8], name: &'static str, mdns: bool, f: &mut Fields) {
 /// The protocol the first port of a segment that has one selects, if a port selects any: a port
 /// that another dissector owns without a known name ends the search.
 /// Hands a TCP payload to TLS; the flow table redoes this with the conversation's state.
-fn tls_payload(payload: &[u8], registered: bool, f: &mut Fields) {
+fn tls_payload(payload: &[u8], registered: bool, ports: (u16, u16), f: &mut Fields) {
+    let app_port = [ports.0, ports.1]
+        .into_iter()
+        .find(|&p| registered && crate::tls::port_app(p).is_some())
+        .unwrap_or(0);
     if let Some(sg) = f.2.as_deref_mut() {
         sg.tls = Some(registered);
+        sg.tls_app = app_port;
     }
     crate::tls::dissect(
         payload,
         registered,
-        &mut crate::tls::State::default(),
+        &mut crate::tls::State::on_port(
+            app_port,
+            !f.compat().is_40_or_42() && f.compat() != Compat::V44,
+        ),
         0,
         &mut crate::tls::Sink::Frame(f),
     );
@@ -3835,6 +3855,12 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
     if f.segment().is_some_and(|sg| sg.late_throw) {
         return;
     }
+    if let (Some(data), Some(sg)) = (d.get(hl..), f.2.as_deref_mut()) {
+        // What the follow tap sees: every captured byte after the header, RST included.
+        sg.follow = true;
+        sg.data_at = data.as_ptr() as usize;
+        sg.data_len = data.len();
+    }
     // A segment with RST set is not handed to the application protocols.
     let reset = byte(d, 13).is_some_and(|b| b & 0x04 != 0);
     if let (Some(src), Some(dst), Some(payload), false) =
@@ -3895,7 +3921,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
                     Some(name) => {
                         f.proto(name);
                         if name == "tls" {
-                            tls_payload(payload, true, f);
+                            tls_payload(payload, true, (src, dst), f);
                         }
                         // Observed: the SSH dissector wants more than four bytes.
                         if name == "ssh" && rep <= 4 {
@@ -3909,7 +3935,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
                         && crate::tls::heuristic(payload) =>
                     {
                         f.proto("tls");
-                        tls_payload(payload, false, f);
+                        tls_payload(payload, false, (src, dst), f);
                     }
                     None => {
                         if owner == crate::http::Owner::Other {
