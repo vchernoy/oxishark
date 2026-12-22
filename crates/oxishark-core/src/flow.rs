@@ -1200,6 +1200,11 @@ impl Conv {
         } else {
             None
         };
+        if seg.tls == Some(false) && self.http_bound && !self.tls.bound {
+            // The heuristic already bound the conversation to HTTP: TLS is not tried again.
+            ann.tls = Some(Box::default());
+            return;
+        }
         let late = pend.is_none()
             && seg.tls_data
             && self.tls.bound
