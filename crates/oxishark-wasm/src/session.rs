@@ -1321,6 +1321,34 @@ mod tests {
     }
 
     #[test]
+    fn dhcpv6_header_in_indexed_and_full_scans() {
+        let mut data = capture();
+        for (kind, size) in [(1, 1u32), (1, 4), (12, 4), (13, 4)] {
+            data.extend([0; 8]);
+            data.extend((62 + size).to_le_bytes());
+            data.extend(66u32.to_le_bytes());
+            data.extend([0; 12]);
+            data.extend([0x86, 0xdd, 0x60, 0, 0, 0, 0, 12, 17, 64]);
+            data.extend([0; 32]);
+            data.extend([2, 34, 2, 35, 0, 12, 0, 0]);
+            data.extend([kind, 0xab, 0xcd, 0xef].into_iter().take(size as usize));
+        }
+        let mut session = Session::from_bytes(&data).unwrap();
+        for indexed in [true, false] {
+            session.set_summary(indexed);
+            for (expr, hits) in [
+                ("dhcpv6", vec![2, 3, 4, 5]),
+                ("dhcpv6.msgtype == 1", vec![2, 3]),
+                ("dhcpv6.xid == 0xabcdef", vec![3]),
+                ("dhcpv6 && !dhcpv6.xid", vec![2, 4, 5]),
+            ] {
+                assert_eq!(session.apply_filter(expr), r#"{"ok":true}"#);
+                assert_eq!(session.scan_range(0, 6), hits);
+            }
+        }
+    }
+
+    #[test]
     fn dhcp_header_in_indexed_and_full_scans() {
         let mut data = capture();
         for size in [3u32, 33, 34, 240, 244] {

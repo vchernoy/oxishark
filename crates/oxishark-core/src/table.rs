@@ -159,6 +159,8 @@ pub const COLUMNS: &[&str] = &[
     "ospf.packet_length",
     "ospf.srcrouter",
     "ospf.area_id",
+    "dhcpv6.msgtype",
+    "dhcpv6.xid",
     "dhcp.type",
     "dhcp.hw.type",
     "dhcp.hw.len",

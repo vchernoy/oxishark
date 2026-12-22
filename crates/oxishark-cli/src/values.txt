@@ -130,6 +130,32 @@
 *|V|dhcp.hw.type|0x33a|Vsock monitor header
 *|V|dhcp.hw.type|0xffff|Void type, nothing is known
 *|V|dhcp.hw.type|0xfffe|zero header length
+4.0,4.2|E|dhcpv6.msgtype|19|msgtype_vals|[Direct (indexed) Access]
+4.4|E|dhcpv6.msgtype|21|msgtype_vals|[Direct (indexed) Access]
+4.6|E|dhcpv6.msgtype|23|msgtype_vals|[Binary Search]
+*|V|dhcpv6.msgtype|1|Solicit
+*|V|dhcpv6.msgtype|2|Advertise
+*|V|dhcpv6.msgtype|3|Request
+*|V|dhcpv6.msgtype|4|Confirm
+*|V|dhcpv6.msgtype|5|Renew
+*|V|dhcpv6.msgtype|6|Rebind
+*|V|dhcpv6.msgtype|7|Reply
+*|V|dhcpv6.msgtype|8|Release
+*|V|dhcpv6.msgtype|9|Decline
+*|V|dhcpv6.msgtype|10|Reconfigure
+*|V|dhcpv6.msgtype|11|Information-request
+*|V|dhcpv6.msgtype|12|Relay-forw
+*|V|dhcpv6.msgtype|13|Relay-reply
+*|V|dhcpv6.msgtype|14|Leasequery
+*|V|dhcpv6.msgtype|15|Leasequery-reply
+*|V|dhcpv6.msgtype|16|Leasequery-done
+*|V|dhcpv6.msgtype|17|Leasequery-data
+*|V|dhcpv6.msgtype|18|Reconfigure-request
+*|V|dhcpv6.msgtype|19|Reconfigure-reply
+4.4,4.6|V|dhcpv6.msgtype|20|4o6 Query
+4.4,4.6|V|dhcpv6.msgtype|21|4o6 Response
+4.6|V|dhcpv6.msgtype|36|Address Registration Inform
+4.6|V|dhcpv6.msgtype|37|Address Registration Reply
 *|T|dns.flags.response|Message is a response|Message is a query
 *|V|dns.flags.opcode|0|Standard query
 *|V|dns.flags.opcode|1|Inverse query

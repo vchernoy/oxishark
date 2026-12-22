@@ -2692,6 +2692,18 @@ bytes are available the span includes all captured AH bytes.
 See `ipsec_cuts` in `tools/oracle/raw_json.py` for 12-byte and
 24-byte AH examples and every capture boundary.
 
+### DHCPv6 message header (#539)
+
+With `-nr- -Tfields -eframe.number -edhcpv6.msgtype -edhcpv6.xid -Ydhcpv6`,
+the packets in `tools/oracle/dhcpv6.py` match with one captured payload
+byte. The sequence 01 ab cd ef yields 1 and 0xabcdef. With only three
+bytes the ID is absent. Types 12 and 13 omit the ID even with a full
+34-byte relay header. The same UDP ports (546 and 547) select the
+protocol in either direction on both IP versions. All five releases
+agree at the tested boundaries, including short reported lengths.
+The `-G values` list for message types grows from 19 entries through
+4.2 to 21 in 4.4 and 23 in 4.6.
+
 ### DHCPv4 fixed header (#528)
 
 In `tools/oracle/dhcp.py` a request with six hardware address bytes

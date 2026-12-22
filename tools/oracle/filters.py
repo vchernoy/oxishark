@@ -311,6 +311,12 @@ FIXED = [
     "tcp.options.mss_val",
     "tcp.options.wscale.shift",
     "tcp.options.timestamp.tsval > 0",
+    # DHCPv6
+    "dhcpv6",
+    "not dhcpv6",
+    "dhcpv6.msgtype == 1",
+    "dhcpv6.xid == 0xabcdef",
+    "dhcpv6 && !dhcpv6.xid",
     # DHCPv4
     "dhcp",
     "not dhcp",

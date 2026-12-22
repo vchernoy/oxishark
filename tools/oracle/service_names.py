@@ -12,7 +12,7 @@ def check():
     count = 0
     for proto, number, ports in (
         ("tcp", 6, (53, 80, 123, 1900, 5353, 8080, 40000)),
-        ("udp", 17, (53, 67, 68, 123, 1900, 4789, 5353, 5355, 8472)),
+        ("udp", 17, (53, 67, 68, 123, 546, 547, 1900, 4789, 5353, 5355, 8472)),
     ):
         data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
         for v6 in (False, True):

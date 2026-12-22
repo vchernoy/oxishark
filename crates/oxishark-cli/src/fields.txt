@@ -22,6 +22,9 @@
 *|F|Your (client) IP address|dhcp.ip.your|FT_IPv4|dhcp||0x0|
 *|F|Next server IP address|dhcp.ip.server|FT_IPv4|dhcp||0x0|
 *|F|Relay agent IP address|dhcp.ip.relay|FT_IPv4|dhcp||0x0|
+*|P|DHCPv6|dhcpv6
+*|F|Message type|dhcpv6.msgtype|FT_UINT8|dhcpv6|BASE_DEC|0x0|
+*|F|Transaction ID|dhcpv6.xid|FT_UINT24|dhcpv6|BASE_HEX|0x0|
 *|P|Domain Name System|dns
 *|P|Multicast Domain Name System|mdns
 *|P|Link-local Multicast Name Resolution|llmnr

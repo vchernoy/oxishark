@@ -129,6 +129,7 @@ PROTOCOLS = {
     ],
     "ah": ["ah.next_header", "ah.length", "ah.spi", "ah.sequence"],
     "esp": ["esp.spi", "esp.sequence"],
+    "dhcpv6": ["dhcpv6.msgtype", "dhcpv6.xid"],
     "dhcp": [
         "dhcp.type",
         "dhcp.hw.type",

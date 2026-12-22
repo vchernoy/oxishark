@@ -48,6 +48,7 @@ oracle:
 	python3 tools/oracle/igmp.py
 	python3 tools/oracle/vrrp.py
 	python3 tools/oracle/dhcp.py
+	python3 tools/oracle/dhcpv6.py
 	python3 tools/oracle/lldp.py
 	python3 tools/oracle/mpls.py
 	python3 tools/oracle/dccp.py
