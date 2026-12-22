@@ -104,7 +104,7 @@ pub struct Conn {
     pub index: u64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Live {
     conn: Conn,
     tcp: [Side; 2],
@@ -239,6 +239,27 @@ impl Table {
         self.done.extend(self.live.into_values().map(finish));
         self.done.sort_by_key(|c| (c.first, c.index));
         self.done
+    }
+
+    /// The rows [`Table::finish`] would give now, leaving the table as it is.
+    #[must_use]
+    pub fn snapshot(&self) -> Vec<Conn> {
+        let mut rows = self.done.clone();
+        rows.extend(self.live.values().cloned().map(finish));
+        rows.sort_by_key(|c| (c.first, c.index));
+        rows
+    }
+
+    /// Connections seen so far (open and finished).
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.live.len() + self.done.len()
+    }
+
+    /// Whether no connection was seen.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 

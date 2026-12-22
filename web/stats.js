@@ -1,4 +1,5 @@
-// Statistics tabs of the page: Conversations, Endpoints, Protocols and I/O (packets and bytes over time).
+// Statistics tabs of the page: Connections (Zeek-style conn.log, see docs/oxilog.md), Conversations,
+// Endpoints, Protocols and I/O (packets and bytes over time).
 // The worker counts (the CLI's `-z conv,*`, `-z endpoints,*`, `-z io,stat`, see worker-stats.js); this
 // file draws the result: sortable tables, a click on a row sets the display filter, and an inline SVG
 // chart (no library, no external request, nothing inline that the CSP forbids).
@@ -26,6 +27,85 @@ const svg = (tag, attrs = {}, ...kids) => {
   e.append(...kids);
   return e;
 };
+
+// Connections tab (conn.log). Cells come from Rust in the order of Zeek's #fields line.
+const F = { ts: 0, orig_h: 2, orig_p: 3, resp_h: 4, resp_p: 5, proto: 6, service: 7, duration: 8, orig_bytes: 9, resp_bytes: 10, state: 11, history: 15, orig_pkts: 16, resp_pkts: 18 };
+const CONN_COLUMNS = ["Start (s)", "Originator", "Responder", "Proto", "Service", "Duration (s)", "Bytes →", "Bytes ←", "Packets →", "Packets ←", "State", "History"];
+const STATE_COL = 10;
+const HISTORY_COL = 11;
+
+/** What each conn_state means, from Zeek's conn.log documentation, and how it is coloured. */
+export const STATES = {
+  S0: ["warn", "Connection attempt seen, no reply"],
+  S1: ["info", "Connection established, not terminated"],
+  SF: ["ok", "Normal establishment and termination"],
+  REJ: ["bad", "Connection attempt rejected"],
+  S2: ["info", "Established, close attempt by the originator seen (no reply from the responder)"],
+  S3: ["info", "Established, close attempt by the responder seen (no reply from the originator)"],
+  RSTO: ["bad", "Established, the originator aborted (sent a RST)"],
+  RSTR: ["bad", "Established, the responder aborted (sent a RST)"],
+  RSTOS0: ["bad", "The originator sent a SYN and then a RST; no SYN-ACK from the responder"],
+  RSTRH: ["bad", "The responder sent a SYN-ACK and then a RST; no SYN from the originator"],
+  SH: ["warn", "The originator sent a SYN and then a FIN; no SYN-ACK from the responder (half open)"],
+  SHR: ["warn", "The responder sent a SYN-ACK and then a FIN; no SYN from the originator"],
+  OTH: ["info", "No SYN seen, just midstream traffic (or not TCP)"],
+};
+
+/** History letters (upper case: originator, lower case: responder). */
+export const HISTORY = {
+  s: "SYN", h: "SYN-ACK", a: "pure ACK", d: "packet with payload", f: "FIN", r: "RST",
+  c: "bad checksum", g: "content gap", t: "retransmitted payload", w: "zero window",
+  i: "inconsistent packet (SYN and RST)", q: "multi-flag packet (SYN and FIN, or SYN and RST)", "^": "direction flipped",
+};
+
+const hostPort = (h, p, proto) => (proto === "tcp" || proto === "udp" ? (h.includes(":") ? `[${h}]:${p}` : `${h}:${p}`) : h);
+
+/** The table shown for a conn result: columns, display rows and sort keys (null: sort as text). */
+export function connectionView(data, epoch) {
+  const origin = Number(epoch) || 0;
+  const n = (v) => (v === "-" ? null : Number(v));
+  const rows = [];
+  const keys = [];
+  for (const c of data.rows) {
+    const start = Number(c[F.ts]) - origin;
+    const kind = c[F.proto] === "icmp" ? ` (type ${c[F.orig_p]}/${c[F.resp_p]})` : "";
+    rows.push([
+      origin ? start.toFixed(6) : c[F.ts],
+      hostPort(c[F.orig_h], c[F.orig_p], c[F.proto]),
+      hostPort(c[F.resp_h], c[F.resp_p], c[F.proto]),
+      c[F.proto] + kind, c[F.service], c[F.duration], c[F.orig_bytes], c[F.resp_bytes],
+      c[F.orig_pkts], c[F.resp_pkts], c[F.state], c[F.history],
+    ]);
+    keys.push([
+      origin ? start : Number(c[F.ts]), null, null, null, null, n(c[F.duration]) ?? 0,
+      n(c[F.orig_bytes]) ?? 0, n(c[F.resp_bytes]) ?? 0, n(c[F.orig_pkts]), n(c[F.resp_pkts]), null, null,
+    ]);
+  }
+  return { columns: CONN_COLUMNS, rows, keys };
+}
+
+function stateBadge(state) {
+  const [tone, meaning] = STATES[state] ?? ["info", state];
+  const b = document.createElement("span");
+  b.className = `state ${tone}`;
+  b.textContent = state;
+  b.title = meaning;
+  b.setAttribute("aria-label", `${state}: ${meaning}`);
+  return b;
+}
+
+function historyChips(history) {
+  if (history === "-") return [document.createTextNode("-")];
+  return [...history].map((ch) => {
+    const lower = ch.toLowerCase();
+    const who = ch === "^" ? "" : ch === lower ? "responder: " : "originator: ";
+    const s = document.createElement("span");
+    s.className = `hist ${ch === "^" ? "flip" : ch === lower ? "resp" : "orig"}`;
+    s.textContent = ch;
+    s.title = who + (HISTORY[lower] ?? "unknown");
+    return s;
+  });
+}
 
 /** A round upper bound for the axis: 1, 2, 5 times a power of ten. */
 export function niceMax(v) {
@@ -69,6 +149,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
   interval.value = "1";
 
   const spec = () => {
+    if (tab === "connections") return "conn";
     if (tab === "protocols") return "io,phs";
     if (tab === "io") return `io,stat,${interval.value}`;
     return `${tab === "conversations" ? "conv" : "endpoints"},${type.value}`;
@@ -88,6 +169,8 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     panel.hidden = !stats;
     $("stats-type-label").hidden = !(name === "conversations" || name === "endpoints");
     $("stats-interval-label").hidden = name !== "io";
+    // The Connections tab says what it does next to its own button.
+    $("stats-hint").hidden = name === "connections";
     $("stats-metric-label").hidden = name !== "io";
     if (stats) {
       if (stale || shown?.key !== key()) start();
@@ -116,7 +199,9 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     note.textContent = "counting...";
     note.className = "";
     setBusy(true);
-    send({ type: "stats", id, spec: spec(), filter: filterText().trim() });
+    // The connection log carries the page's clock in its #open/#close lines, as Zeek's does.
+    const sent = spec() === "conn" ? `conn,${Math.floor(Date.now() / 1000)}` : spec();
+    send({ type: "stats", id, spec: sent, filter: filterText().trim() });
     pendingKey = { id, key: key(), filter: filterText() };
   }
   let pendingKey = null;
@@ -182,6 +267,11 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     if (data.kind === "phs") {
       note.textContent = data.rows.length ? `Protocol hierarchy counted in ${time}` : "No matching protocols.";
       drawHierarchy(data);
+      return;
+    }
+    if (data.kind === "conn") {
+      note.textContent = data.rows.length ? `${data.rows.length.toLocaleString("en-US")} connections found in ${time}` : "No connections.";
+      drawConnections(data);
       return;
     }
     if (data.kind === "io") {
@@ -286,6 +376,47 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     const table = el("table", { className: "stats", id: "stats-table" }, el("caption", { textContent: `${data.title}${shown.filter.trim() ? ` (filter: ${shown.filter.trim()})` : ""}` }), header(data.columns, true, data.keys[0]?.map((k) => k === null) ?? []), tbody);
     const wrap = el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": data.title }, table);
     body.replaceChildren(wrap, more(idx.length, upto, draw) ?? "");
+  }
+
+  function drawConnections(data) {
+    const view = connectionView(data, firstEpoch());
+    const idx = order(view);
+    const tbody = el("tbody");
+    const upto = Math.min(idx.length, limit);
+    for (let k = 0; k < upto; k++) {
+      const i = idx[k];
+      const tr = el("tr", { tabIndex: 0, title: `Show packets: ${data.selectors[i]}` });
+      tr.dataset.filter = data.selectors[i];
+      view.rows[i].forEach((text, c) => {
+        const td = el("td");
+        if (c === STATE_COL) td.append(stateBadge(text));
+        else if (c === HISTORY_COL) td.append(...historyChips(text));
+        else td.textContent = text;
+        if (view.keys[i][c] !== null) td.className = "num";
+        tr.append(td);
+      });
+      tbody.append(tr);
+    }
+    tbody.addEventListener("click", (e) => { const r = e.target.closest("tr"); if (r) select(r.dataset.filter); });
+    tbody.addEventListener("keydown", (e) => {
+      const r = e.target.closest("tr");
+      if (r && e.key === "Enter") { select(r.dataset.filter); e.preventDefault(); }
+    });
+    const title = "Connections (Zeek conn.log)";
+    const caption = el("caption", { textContent: `${title}${shown.filter.trim() ? ` (filter: ${shown.filter.trim()})` : ""}` });
+    const table = el("table", { className: "stats conn", id: "stats-table" }, caption, header(view.columns, true, view.keys[0]?.map((k) => k === null) ?? []), tbody);
+    const download = el("button", { type: "button", id: "conn-download", textContent: "Download conn.log", title: "The same text the oxilog command writes" });
+    download.disabled = !data.rows.length;
+    download.addEventListener("click", () => {
+      const url = URL.createObjectURL(new Blob([data.log], { type: "text/plain" }));
+      const a = el("a", { href: url, download: "conn.log" });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    const wrap = el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": title }, table);
+    body.replaceChildren(el("p", { className: "bar" }, download, " ", el("span", { className: "hint", textContent: "One row per connection, as Zeek's conn.log (docs/oxilog.md). Click a connection to show its packets." })), wrap, more(idx.length, upto, draw) ?? "");
   }
 
   function drawIo(data) {
