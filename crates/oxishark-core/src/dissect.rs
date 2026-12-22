@@ -766,7 +766,8 @@ impl Fields {
     }
 
     /// The release whose quirks this dissection follows.
-    pub(crate) fn compat(&self) -> Compat {
+    #[must_use]
+    pub fn compat(&self) -> Compat {
         self.1
     }
     /// The TCP segment found in this frame, if any.

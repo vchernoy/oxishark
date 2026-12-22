@@ -136,14 +136,65 @@
 *|F|Truncated|dns.flags.truncated|FT_BOOLEAN|dns|16|0x200|Is the message truncated?
 *|F|Recursion desired|dns.flags.recdesired|FT_BOOLEAN|dns|16|0x100|Do query recursively?
 *|F|Recursion available|dns.flags.recavail|FT_BOOLEAN|dns|16|0x80|Can the server do recursive queries?
+*|F|Z|dns.flags.z|FT_BOOLEAN|dns|16|0x40|Z flag
+*|F|Answer authenticated|dns.flags.authenticated|FT_BOOLEAN|dns|16|0x20|Was the reply data authenticated by the server?
+*|F|Non-authenticated data|dns.flags.checkdisable|FT_BOOLEAN|dns|16|0x10|Is non-authenticated data acceptable?
 *|F|Reply code|dns.flags.rcode|FT_UINT16|dns|BASE_DEC|0xf|
 *|F|Transaction ID|dns.id|FT_UINT16|dns|BASE_HEX|0x0|Identification of transaction
 *|F|Type|dns.qry.type|FT_UINT16|dns|BASE_DEC|0x0|Query Type
+*|F|Class|dns.qry.class|FT_UINT16|dns|BASE_HEX|0x0|Query Class
 *|F|Name|dns.qry.name|FT_STRING|dns||0x0|Query Name
+*|F|Name Length|dns.qry.name.len|FT_UINT16|dns|BASE_DEC|0x0|Query Name Len
+*|F|Label Count|dns.count.labels|FT_UINT16|dns|BASE_DEC|0x0|Query Label Count
+*|F|Type|dns.resp.type|FT_UINT16|dns|BASE_DEC|0x0|Response Type
+*|F|Class|dns.resp.class|FT_UINT16|dns|BASE_HEX|0x0|Response Class
+*|F|Higher bits in extended RCODE|dns.resp.ext_rcode|FT_UINT8|dns|BASE_HEX|0x0|
+*|F|EDNS0 version|dns.resp.edns0_version|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Z|dns.resp.z|FT_UINT16|dns|BASE_HEX|0x0|
+*|F|DO bit|dns.resp.z.do|FT_BOOLEAN|dns|16|0x8000|DNSSEC OK
+*|F|Reserved|dns.resp.z.reserved|FT_UINT16|dns|BASE_HEX|0x7fff|
+4.2,4.4,4.6|F|Instance|dns.srv.instance|FT_STRING|dns||0x0|Desired service instance
+*|F|Service|dns.srv.service|FT_STRING|dns||0x0|Desired service
+*|F|Protocol|dns.srv.proto|FT_STRING|dns||0x0|Desired protocol
+*|F|Name|dns.srv.name|FT_STRING|dns||0x0|Domain this resource record refers to
+*|F|Priority|dns.srv.priority|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Weight|dns.srv.weight|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Port|dns.srv.port|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Target|dns.srv.target|FT_STRING|dns||0x0|
+*|F|Name|dns.resp.name|FT_STRING|dns||0x0|Response Name
+*|F|Time to live|dns.resp.ttl|FT_UINT32|dns|BASE_DEC|0x0|Response TTL
+*|F|Data length|dns.resp.len|FT_UINT16|dns|BASE_DEC|0x0|Response Length
 4.0|F|Address|dns.a|FT_IPv4|dns||0x0|Response Address
 4.2,4.4,4.6|F|Address|dns.a|FT_IPv4|dns||0x0|Response IPv4 Address
+4.0|F|MailBox Domaine|dns.mb|FT_STRING|dns||0x0|
+4.2,4.4,4.6|F|MailBox Domain|dns.mb|FT_STRING|dns||0x0|
+*|F|Mail Group member|dns.mg|FT_STRING|dns||0x0|
+4.0|F|Mail Rename domaine|dns.mr|FT_STRING|dns||0x0|
+4.2,4.4,4.6|F|Mail Rename domain|dns.mr|FT_STRING|dns||0x0|
+*|F|AAAA Address|dns.aaaa|FT_IPv6|dns||0x0|AAAA Response Address
+*|F|CNAME|dns.cname|FT_STRING|dns||0x0|Response Primary Name
+*|F|UDP payload size|dns.rr.udp_payload_size|FT_UINT16|dns|BASE_HEX|0x7fff|
+*|F|Primary name server|dns.soa.mname|FT_STRING|dns||0x0|
+*|F|Responsible authority's mailbox|dns.soa.rname|FT_STRING|dns||0x0|
+*|F|Serial Number|dns.soa.serial_number|FT_UINT32|dns|BASE_DEC|0x0|
+*|F|Refresh Interval|dns.soa.refresh_interval|FT_UINT32|dns|BASE_DEC|0x0|
+*|F|Retry Interval|dns.soa.retry_interval|FT_UINT32|dns|BASE_DEC|0x0|
+*|F|Expire limit|dns.soa.expire_limit|FT_UINT32|dns|BASE_DEC|0x0|
+*|F|Minimum TTL|dns.soa.minimum_ttl|FT_UINT32|dns|BASE_DEC|0x0|
+*|F|Domain Name|dns.ptr.domain_name|FT_STRING|dns||0x0|
+*|F|Preference|dns.mx.preference|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Mail Exchange|dns.mx.mail_exchange|FT_STRING|dns||0x0|
+*|F|TXT Length|dns.txt.length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|TXT|dns.txt|FT_STRING|dns||0x0|
+*|F|Dname|dns.dname|FT_STRING|dns||0x0|
+*|F|Name Server|dns.ns|FT_STRING|dns||0x0|
 *|F|Questions|dns.count.queries|FT_UINT16|dns|BASE_DEC|0x0|Number of queries in packet
+*|F|Zones|dns.count.zones|FT_UINT16|dns|BASE_DEC|0x0|Number of zones in packet
 *|F|Answer RRs|dns.count.answers|FT_UINT16|dns|BASE_DEC|0x0|Number of answers in packet
+*|F|Prerequisites|dns.count.prerequisites|FT_UINT16|dns|BASE_DEC|0x0|Number of prerequisites in packet
+*|F|Authority RRs|dns.count.auth_rr|FT_UINT16|dns|BASE_DEC|0x0|Number of authoritative records in packet
+*|F|Updates|dns.count.updates|FT_UINT16|dns|BASE_DEC|0x0|Number of updates records in packet
+*|F|Additional RRs|dns.count.add_rr|FT_UINT16|dns|BASE_DEC|0x0|Number of additional records in packet
 *|P|Ethernet|eth
 *|F|Destination|eth.dst|FT_ETHER|eth||0x0|Destination Hardware Address
 *|F|Destination (resolved)|eth.dst_resolved|FT_STRING|eth||0x0|Destination Hardware Address (resolved)
