@@ -104,13 +104,13 @@ difference.
 1. Comparison in CI (a job with the `zeek/zeek` image, like the tshark comparison).
 2. Close the gaps above, most used first: TLS detection, retransmission letters, fragments.
 3. More logs on the same table: `dns.log`, `http.log`.
-4. A connections view in the web page (proposal below, not built).
+4. ~~A connections view in the web page~~: done, the **Connections** tab (`docs/wasm.md`).
 
-## Proposal: connections in the web page (not built)
+## Connections in the web page
 
-The page shows one row per packet. A **Connections** tab next to the packet list would show the
-`conn.log` view of the same file, computed in the browser by the same code (the crate has no OS
-dependencies in its table and log code, so it can be built for wasm):
+The **Connections** tab next to the packet list shows the `conn.log` view of the same file, computed
+in the browser by the same code (`oxishark-logs` without its `cli` feature, so without file and signal
+handling):
 
 - one row per connection: start, endpoints, protocol, service, duration, bytes each way, packets,
   state and history;
@@ -118,8 +118,8 @@ dependencies in its table and log code, so it can be built for wasm):
   `S0` "no answer", red `REJ`/`RSTO`/`RSTR` "rejected or reset"), the full meaning on hover;
 - `history` drawn as a row of small letter chips, upper case on one side and lower case on the
   other, so a handshake, data and close read at a glance;
-- sorting by any column and the same display filter box (filters on connection columns such as
-  `conn_state == "REJ"` would come later);
-- clicking a connection filters the packet list to its packets (the same as following the
-  conversation), and the packet list gets a column linking each packet back to its connection;
+- sorting by any column; the page's display filter restricts the frames counted (filters on
+  connection columns such as `conn_state == "REJ"` would come later);
+- clicking a connection sets a display filter for its packets (both addresses and both ports;
+  connections split by timeouts on the same ports are not told apart yet);
 - a "Download conn.log" button that saves the exact text `oxilog` writes, for Zeek tooling.

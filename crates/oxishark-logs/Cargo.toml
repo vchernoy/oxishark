@@ -14,9 +14,18 @@ categories = ["command-line-utilities", "network-programming"]
 [[bin]]
 name = "oxilog"
 path = "src/main.rs"
+required-features = ["cli"]
+
+[features]
+# The `oxilog` binary: file, standard input and signal handling. The browser build leaves it out.
+default = ["cli"]
+cli = ["dep:oxishark-input"]
 
 [dependencies]
 oxishark-core.workspace = true
+oxishark-input = { workspace = true, optional = true }
+
+[dev-dependencies]
 oxishark-input.workspace = true
 
 [lints]

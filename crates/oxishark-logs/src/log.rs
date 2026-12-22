@@ -182,11 +182,9 @@ pub fn footer(out: &mut impl Write, closed: &str) -> io::Result<()> {
     writeln!(out, "#close\t{closed}")
 }
 
-/// Writes one `conn.log` row.
-///
-/// # Errors
-/// Any write error.
-pub fn row(out: &mut impl Write, c: &Conn) -> io::Result<()> {
+/// The cells of one `conn.log` row, in the order of the `#fields` line.
+#[must_use]
+pub fn cells(c: &Conn) -> Vec<String> {
     let total = c.pkts[0] + c.pkts[1];
     // Zeek leaves duration and byte counts unset for a connection of a single packet.
     let (duration, ob, rb) = if total <= 1 {
@@ -199,30 +197,78 @@ pub fn row(out: &mut impl Write, c: &Conn) -> io::Result<()> {
         )
     };
     let history = if c.history.is_empty() {
-        "-"
+        "-".to_string()
     } else {
-        c.history.as_str()
+        c.history.clone()
     };
-    writeln!(
-        out,
-        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{duration}\t{ob}\t{rb}\t{}\t{}\t{}\t0\t{history}\t{}\t{}\t{}\t{}\t-\t{}",
+    vec![
         seconds(c.first),
         uid(c),
-        c.orig.0,
-        c.orig.1,
-        c.resp.0,
-        c.resp.1,
-        c.proto.name(),
-        c.service.unwrap_or("-"),
-        c.state,
-        flag(is_local(c.orig.0)),
-        flag(is_local(c.resp.0)),
-        c.pkts[0],
-        c.ip_bytes[0],
-        c.pkts[1],
-        c.ip_bytes[1],
-        c.ip_proto,
-    )
+        c.orig.0.to_string(),
+        c.orig.1.to_string(),
+        c.resp.0.to_string(),
+        c.resp.1.to_string(),
+        c.proto.name().to_string(),
+        c.service.unwrap_or("-").to_string(),
+        duration,
+        ob,
+        rb,
+        c.state.to_string(),
+        flag(is_local(c.orig.0)).to_string(),
+        flag(is_local(c.resp.0)).to_string(),
+        "0".to_string(),
+        history,
+        c.pkts[0].to_string(),
+        c.ip_bytes[0].to_string(),
+        c.pkts[1].to_string(),
+        c.ip_bytes[1].to_string(),
+        "-".to_string(),
+        c.ip_proto.to_string(),
+    ]
+}
+
+/// Writes one `conn.log` row.
+///
+/// # Errors
+/// Any write error.
+pub fn row(out: &mut impl Write, c: &Conn) -> io::Result<()> {
+    writeln!(out, "{}", cells(c).join("\t"))
+}
+
+/// A display filter (the language of `oxishark -Y`) that selects the packets of a connection.
+#[must_use]
+pub fn selector(c: &Conn) -> String {
+    let v6 = c.orig.0.is_ipv6();
+    let addr = if v6 { "ipv6.addr" } else { "ip.addr" };
+    let hosts = format!("{addr} == {} && {addr} == {}", c.orig.0, c.resp.0);
+    match c.proto {
+        crate::Proto::Tcp | crate::Proto::Udp => {
+            let p = c.proto.name();
+            format!(
+                "{hosts} && {p}.port == {} && {p}.port == {}",
+                c.orig.1, c.resp.1
+            )
+        }
+        crate::Proto::Icmp => format!("{hosts} && {}", if v6 { "icmpv6" } else { "icmp" }),
+        crate::Proto::Unknown => format!(
+            "{hosts} && {} == {}",
+            if v6 { "ipv6.nxt" } else { "ip.proto" },
+            c.ip_proto
+        ),
+    }
+}
+
+/// The whole `conn.log` text for `rows`, with `opened` and `closed` as the `#open` and `#close`
+/// stamps.
+#[must_use]
+pub fn text(rows: &[Conn], opened: &str, closed: &str) -> String {
+    let mut out = Vec::new();
+    let _ = header(&mut out, opened);
+    for c in rows {
+        let _ = row(&mut out, c);
+    }
+    let _ = footer(&mut out, closed);
+    String::from_utf8(out).unwrap_or_default()
 }
 
 #[cfg(test)]
