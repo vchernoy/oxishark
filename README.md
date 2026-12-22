@@ -62,7 +62,43 @@ and [SHA-256 checksums](https://oxishark.org/pkg/SHA256SUMS).
 
 ## Install the CLI
 
-With Rust 1.85 or newer and Cargo installed, install the released CLI (0.0.1) from crates.io:
+Prebuilt binaries for Linux (x86_64 and arm64, static), macOS (Apple Silicon and Intel) and
+Windows (x64 and ARM64) are attached to every
+[GitHub release](https://github.com/vchernoy/oxishark/releases) with a `SHA256SUMS` file. The
+first official release is not published yet: until then, set `OXISHARK_VERSION` to a
+pre-release (for example `0.0.1-rc.1`) for the install scripts below; the direct download links
+start working with the first official release. No Rust is needed. On Linux or macOS, this installs
+`oxishark` into `~/.local/bin` after checking the SHA-256:
+
+```sh
+curl -fsSL https://github.com/vchernoy/oxishark/releases/latest/download/install.sh | sh
+```
+
+On Windows (PowerShell, no admin rights; installs into `%LOCALAPPDATA%\oxishark\bin` and adds it
+to your user `PATH`):
+
+```powershell
+irm https://github.com/vchernoy/oxishark/releases/latest/download/install.ps1 | iex
+```
+
+With Homebrew on macOS or Linux:
+
+```sh
+brew install vchernoy/oxishark/oxishark
+```
+
+Or download an archive directly:
+[Linux x86_64](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-x86_64-unknown-linux-musl.tar.gz),
+[Linux arm64](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-aarch64-unknown-linux-musl.tar.gz),
+[macOS Apple Silicon](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-aarch64-apple-darwin.tar.gz),
+[macOS Intel](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-x86_64-apple-darwin.tar.gz),
+[Windows x64](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-x86_64-pc-windows-msvc.zip),
+[Windows ARM64](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-aarch64-pc-windows-msvc.zip).
+The macOS binaries are not notarized yet, so a copy downloaded with a browser has to be allowed
+once in System Settings → Privacy & Security (the installer and Homebrew are not affected).
+See [releasing](docs/releasing.md) for how releases are built and checked.
+
+With Rust 1.85 or newer and Cargo installed, install the released CLI from crates.io:
 
 ```bash
 cargo install oxishark
@@ -352,8 +388,8 @@ at AH. OxiShark does not verify authentication or decode its payload.
 For DHCPv4 and BOOTP over UDP ports 67 and 68, use `-Y dhcp -T fields
 -e dhcp.type -e dhcp.id -e dhcp.ip.your`. The type is the BOOTP opcode
 (request or reply). Other fixed fields include `dhcp.hw.type`,
-`dhcp.hw.len`, `dhcp.hops`, `dhcp.ip.client`, `dhcp.ip.server` and
-`dhcp.ip.relay`. DHCP options and the `-e dhcp` message label
+`dhcp.hw.len`, `dhcp.hops`, `dhcp.hw.mac_addr`, `dhcp.ip.client`,
+`dhcp.ip.server` and `dhcp.ip.relay`. DHCP options and the `-e dhcp` message label
 are outside this subset.
 
 For DHCPv6 on UDP ports 546 and 547, use `-Y dhcpv6 -T fields
@@ -652,7 +688,7 @@ With `oxishark` on your PATH, add the matching line to your shell startup file.
 
 | Shell | Startup file | Line |
 | --- | --- | --- |
-| Bash 4+ | `~/.bashrc` | `source <(oxishark --completions bash)` |
+| Bash (3.2+, including macOS `/bin/bash`) | `~/.bashrc` (macOS: `~/.bash_profile`) | `eval "$(oxishark --completions bash)"` |
 | Zsh | `~/.zshrc`, after `autoload -Uz compinit && compinit` | `source <(oxishark --completions zsh)` |
 | Fish | `~/.config/fish/config.fish` | `oxishark --completions fish | source` |
 
@@ -754,6 +790,10 @@ and Ethernet addresses stay numeric.
 [Field coverage, non-empty cells and exact rows by corpus and tshark release](docs/tshark-versions.md#compatibility-counts)
 show the counts behind each percentage. The raw CLI comparisons retain generated values
 and escaping differences that the normalized table comparison below omits.
+[Protocol coverage](docs/protocol-coverage.md) gives, per protocol, the share of tshark's fields
+that oxishark emits and the agreement on populated cells, rerun weekly against tshark 4.2.2.
+[Blind checks](docs/blind-checks.md) record results on captures from outside the repository, and
+[speed history](docs/speed-history.md) the benchmark ratio over time.
 
 oxishark imitates the chosen tshark version (the `Compat` profile, the variable `OXISHARK_COMPAT=4.2|4.4.19|4.6.4|4.6.10`, which the oracle sets
 from `tshark -v`), so the agreement is the same on both versions:
@@ -924,6 +964,23 @@ tcpdump -U -w - -i eth0 | oxishark -r - --flush-lines 10 --flush-interval 200ms 
   every 200 ms, and a regular file stays block-buffered. tshark without `-l` waits for the end of
   the input; the output content is the same.
 
+### Statistics snapshots of a long run
+
+```sh
+kill -USR1 $(pidof oxishark)                       # one line on stderr, the run continues
+oxishark -r - --stats-interval 10 ...              # a line on stderr every 10 s
+oxishark -r - --stats-interval 10 --stats-file stats.jsonl ...   # JSON lines in a file instead
+```
+
+- `SIGUSR1` (and `SIGINFO` on macOS and BSD, Ctrl+T) prints one line on stderr without stopping:
+  frames read, bytes, frames shown, elapsed time and the frame rate since the previous snapshot.
+  tshark is killed by SIGUSR1, so this is an extension. Windows has no such signals.
+- `--stats-interval T` (seconds such as `10` or `0.5`, or `500ms`) prints the same snapshot on a timer.
+- `--stats-file PATH` appends the snapshots as JSON lines (`time`, `reason` = `signal`, `interval`
+  or `final`, `elapsed`, `frames_read`, `bytes_read`, `frames_shown`, `rate`) instead of printing
+  them on stderr, and adds a `final` line when the run ends. Frames and `-z` tables stay on stdout.
+- `frames_shown` counts printed frames; it stays 0 for `-z follow` output.
+
 See [docs/live-input.md](docs/live-input.md) for the design and the comparison with other tools.
 
 ## Streaming JSON and Elasticsearch bulk output
@@ -965,9 +1022,9 @@ crates/oxishark-core   library: pcap/pcapng reading, dissectors, TSV output
 crates/oxishark-filter display filter language (`-Y`): parser, field registry, reference and optimized evaluators; no dependencies
 crates/oxishark-input  capture input shared by the tools: files, standard input, FIFOs, compressed captures, stop on signal
 crates/oxishark-cli    the `oxishark` binary
-crates/oxishark-logs   the `oxilog` binary: Zeek-style conn.log from a capture (docs/oxilog.md)
+crates/oxiwatch   the `oxiwatch` binary: Zeek-style conn.log from a capture (docs/oxiwatch.md)
 crates/oxishark-wasm   browser wrapper (wasm-bindgen): file bytes -> table JSON
-web/                   static page: parse pcap in the browser, filter it with display filters (same engine as `-Y`) in a virtual-scrolling table, the file never leaves the machine (docs/wasm.md); `web/examples/` - three examples for the buttons on the page (`tools/corpus/gen_examples.py`)
+web/                   static page: parse pcap in the browser, filter it with display filters (same engine as `-Y`) in a virtual-scrolling table, the file never leaves the machine (docs/wasm.md); `web/examples/` - six examples for the buttons on the page (`tools/corpus/gen_examples.py`)
 tools/oracle           comparison with tshark (Python): fields.py, tshark_table.py, compare.py, run_all.py, flags.py (CLI flags), filters.py (`-Y`), stats.py (`-z`), and the other checks listed in `make oracle`
 tools/corpus           test data generators (scapy, loopback captures)
 tools/bench            speed and memory benchmarks against tshark, profiling and the performance regression check

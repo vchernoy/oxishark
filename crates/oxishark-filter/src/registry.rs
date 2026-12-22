@@ -654,6 +654,11 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("dhcp.ip.relay"),
     },
     FieldDef {
+        name: "dhcp.hw.mac_addr",
+        ty: FieldType::Mac,
+        source: Source::Direct("dhcp.hw.mac_addr"),
+    },
+    FieldDef {
         name: "lldp.chassis.subtype",
         ty: FieldType::Uint(8),
         source: Source::Direct("lldp.chassis.subtype"),

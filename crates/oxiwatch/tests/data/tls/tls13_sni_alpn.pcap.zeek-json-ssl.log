@@ -1,0 +1,2 @@
+{"ts":1797919553.701472,"uid":"CLamrA3RW3fV2TzzFl","id.orig_h":"127.0.0.1","id.orig_p":39282,"id.resp_h":"127.0.0.1","id.resp_p":44301,"version":"TLSv13","cipher":"TLS_AES_256_GCM_SHA384","curve":"x25519","server_name":"example.com","resumed":false,"established":true,"ssl_history":"CsiI"}
+{"ts":1797919553.938025,"uid":"CXbeYk33xUhfcFsKec","id.orig_h":"127.0.0.1","id.orig_p":39296,"id.resp_h":"127.0.0.1","id.resp_p":44301,"version":"TLSv13","cipher":"TLS_AES_256_GCM_SHA384","curve":"x25519","resumed":false,"established":true,"ssl_history":"CsiI"}

@@ -1,0 +1,28 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	conn
+#open	2026-12-22-04-28-35
+#fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	proto	service	duration	orig_bytes	resp_bytes	conn_state	local_orig	local_resp	missed_bytes	history	orig_pkts	orig_ip_bytes	resp_pkts	resp_ip_bytes	tunnel_parents	ip_proto
+#types	time	string	addr	port	addr	port	enum	string	interval	count	count	string	bool	bool	count	string	count	count	count	count	set[string]	count
+1700000001.150000	CL4mcZ2guU8fCN611a	10.0.0.5	40001	93.184.216.34	87	tcp	-	-	-	-	S0	T	F	0	S	1	40	0	0	-	6
+1700000001.170000	CQX3EQ2SFhcLyLMoOk	10.0.0.5	40001	93.184.216.223	80	tcp	-	-	-	-	S0	T	F	0	S	1	40	0	0	-	6
+1700000001.190000	C2Xcq42ldCLM2XAsV7	10.0.0.5	40001	74.184.216.34	80	tcp	-	-	-	-	S0	T	F	0	S	1	40	0	0	-	6
+1700000001.220000	CPgZuw2Skw3CEUIYqh	232.0.0.5	40001	93.184.216.34	80	tcp	-	-	-	-	S0	F	F	0	S	1	40	0	0	-	6
+1700000001.230000	CwV17k4e5KbgRprS69	10.91.0.5	40001	93.184.216.34	80	tcp	-	-	-	-	S0	T	F	0	S	1	40	0	0	-	6
+1700000001.250000	CDuGtM3k9H0UrrKHfc	10.0.0.5	40001	93.184.216.34	177	tcp	-	-	-	-	S0	T	F	0	S	1	40	0	0	-	6
+1700000000.190000	CmC84a2lUZKEXy6a7h	10.0.0.5	5000	10.0.0.1	53	udp	dns	1.420000	65870	0	S0	T	T	0	DX	14	798	0	0	-	17
+1700000001.530000	CyH6HKXbbeB62PaWg	10.0.0.5	5000	10.0.0.136	53	udp	dns	-	-	-	S0	T	T	0	D	1	57	0	0	-	17
+1700000001.700000	Crjwwz2U7fVBZv8DY	93.184.216.209	3	10.45.0.5	3	icmp	-	-	-	-	OTH	F	T	0	-	1	56	0	0	-	1
+1700000001.690000	Cxq1Pz2rFFZJhpgZ29	93.184.216.34	3	10.175.0.5	3	icmp	-	-	-	-	OTH	F	T	0	-	1	56	0	0	-	1
+1700000001.620000	CaLnSh1LkC2AzNkzL3	93.184.216.34	3	10.0.0.5	3	icmp	-	0.100000	224	0	OTH	F	T	0	-	8	448	0	0	-	1
+1700000001.520000	CA9wvtFo1J94jJ6I9	10.0.0.5	19	10.0.0.1	136	icmp	-	-	-	-	OTH	T	T	0	-	1	57	0	0	-	1
+1700000000.000000	CqOZ2chn2twHUDnhc	10.0.0.5	40001	93.184.216.34	80	tcp	http	1.490000	98997	500	RSTO	T	F	0	ShADTdtRIt	26	1510	18	8474	-	6
+1700000001.350000	CPTsOsWQlzoHvwBGb	10.0.0.5	40001	93.184.216.209	80	tcp	-	-	-	-	OTH	T	F	0	D	1	87	0	0	-	6
+1700000001.360000	Cn1zQj3B5JDj48TnN	10.95.0.5	40001	93.184.216.34	80	tcp	-	-	-	-	OTH	T	F	0	D	1	87	0	0	-	6
+1700000000.990000	CiLRU92bQrQXE4Myjg	10.0.0.5	0	93.184.216.34	0	unknown_transport	-	-	-	-	OTH	T	F	0	-	1	40	0	0	-	253
+1700000001.560000	CtDClr4oSMlmXhZzgl	10.0.0.5	5000	10.0.0.1	24124	udp	-	-	-	-	S0	T	T	0	D	1	57	0	0	-	17
+1700000001.140000	CsQaZGrHcT9dGSkAb	10.0.0.5	0	93.184.216.34	0	unknown_transport	-	-	-	-	OTH	T	F	0	-	1	40	0	0	-	237
+1700000001.310000	C7ID6neJ7VJJRR7ld	10.0.0.5	40001	93.184.216.34	27216	tcp	-	-	-	-	OTH	T	F	0	D	1	87	0	0	-	6
+#close	2026-12-22-04-28-35

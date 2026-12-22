@@ -40,3 +40,7 @@ Several agents (Claude, Codex, others) work in this repository in parallel. To a
 4. If you stop without finishing, remove the label and say why in a comment.
 
 Every GitHub comment ends with the footer required by the project rules.
+
+## Releases (mandatory)
+
+Pre-releases are automatic: merging a change to the `version` in `Cargo.toml` into `main` publishes `vX.Y.Z-rc.1` (see [docs/releasing.md](docs/releasing.md)). Do not push release tags yourself. Start an **official** release (Actions → Release → Run workflow, kind `official`) only when the maintainer asks for an official release in their own words; change the version in `Cargo.toml` only on the maintainer's request too.

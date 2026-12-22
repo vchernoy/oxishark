@@ -1,0 +1,24 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	conn
+#open	2026-12-22-06-18-14
+#fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	proto	service	duration	orig_bytes	resp_bytes	conn_state	local_orig	local_resp	missed_bytes	history	orig_pkts	orig_ip_bytes	resp_pkts	resp_ip_bytes	tunnel_parents	ip_proto
+#types	time	string	addr	port	addr	port	enum	string	interval	count	count	string	bool	bool	count	string	count	count	count	count	set[string]	count
+1700000100.010000	CWJMkY2a74fAsHrQP8	10.5.0.1	40001	10.5.0.2	80	tcp	-	0.050000	14	0	SF	T	T	0	ShADFf	6	254	2	80	-	6
+1700000200.010000	CJzDpA4Y2ZufojRws4	10.5.0.1	40002	10.5.0.2	80	tcp	-	4.000000	0	0	S0	T	T	0	S	2	80	0	0	-	6
+1700000211.010000	C1FF6C1j0FJ6LjF3Jc	10.5.0.1	40002	10.5.0.2	80	tcp	-	-	-	-	S0	T	T	0	S	1	40	0	0	-	6
+1700000300.010000	CwPfWA4Z4CSFIEfbjd	10.5.0.1	40003	10.5.0.2	80	tcp	-	0.010000	0	0	SH	T	T	0	SF	2	80	0	0	-	6
+1700000110.070000	ChxySz2jBcXg1Lovad	10.5.0.1	40001	10.5.0.2	80	tcp	-	-	-	-	OTH	T	T	0	D	1	45	0	0	-	6
+1700000500.010000	CFy2Q12MWRl3uM5bc9	10.5.0.1	40005	10.5.0.2	80	tcp	-	3.030000	1	0	RSTR	T	T	0	ShArD	3	121	2	80	-	6
+1700000320.020000	C4WWIo4MASTFrBjnE6	10.5.0.1	40003	10.5.0.2	80	tcp	-	-	-	-	OTH	T	T	0	D	1	41	0	0	-	6
+1700000700.010000	CkgfIo4HOJnen8fyN2	10.5.0.1	40007	10.5.0.2	7777	tcp	-	0.070000	30	0	SF	T	T	10	ShADaGFf	6	260	3	120	-	6
+1700000400.010000	CJxfvr2WWdrxVzyqF	10.5.0.1	40004	10.5.0.2	80	tcp	-	20.030000	0	5	S2	T	T	0	ShAFd	3	120	2	85	-	6
+1700000509.040000	CC2jyMAo2QN9yDr28	10.5.0.1	40005	10.5.0.2	80	tcp	-	-	-	-	OTH	T	T	0	D	1	41	0	0	-	6
+1700000800.000000	CqU8fZ3ZgBj5xfAv8f	10.5.0.1	40008	10.5.0.2	53	udp	dns	5.000000	66	0	S0	T	T	0	D	2	122	0	0	-	17
+1700000817.000000	CONTGLX8Aqp29tUr2	10.5.0.1	40008	10.5.0.2	53	udp	dns	-	-	-	S0	T	T	0	D	1	61	0	0	-	17
+1700000842.000000	CoQjtj3EozJTkwgkId	10.5.0.1	40008	10.5.0.2	53	udp	dns	-	-	-	S0	T	T	0	D	1	61	0	0	-	17
+1700000900.000000	Cl4R5g4rPAPVxoJHi8	10.5.0.1	40009	10.5.0.2	9999	udp	-	42.000000	132	0	S0	T	T	0	D	4	244	0	0	-	17
+1700000630.000000	CG8I6b21K5REKKHN38	10.5.0.1	40006	10.5.0.2	80	tcp	-	90.000000	12	0	OTH	T	T	0	D	4	172	0	0	-	6
+#close	2026-12-22-06-18-14

@@ -1,0 +1,1 @@
+{"ts":1700000000.03,"uid":"Ctl9Ah1bKEp3CxY3ae","id.orig_h":"10.0.0.5","id.orig_p":5000,"id.resp_h":"10.0.0.1","id.resp_p":6000,"proto":"udp","conn_state":"S0","local_orig":true,"local_resp":true,"missed_bytes":0,"history":"D","orig_pkts":1,"orig_ip_bytes":3028,"resp_pkts":0,"resp_ip_bytes":0,"ip_proto":17}

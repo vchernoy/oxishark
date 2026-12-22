@@ -333,6 +333,23 @@ observed, not necessarily its intent.
   flagged segment that completes a message keeps its `tcp.reassembled.*` fields. A retransmission of the first segment
   does not join the message; one in the middle is listed in `tcp.segment` and counted.
 - Segments with holes are kept as ranges; a message completes when the ranges cover it.
+- **FIN in a segment of a response with no length** (issues #557, #556; observed with tshark 4.2.2 on synthetic captures,
+  `tools/corpus/gen_http_header.py`, and on a public capture; header lines ending in a bare LF behave like CRLF ones in all of
+  them). A response with no `Content-Length` and no chunking runs to the FIN. If the segment that completes the headers
+  carries the FIN, with or without body bytes, that segment ends the message: it shows `http.response.code` and
+  `tcp.reassembled.length` / `tcp.segment.count` (2 segments for headers cut in two). A segment that holds the whole response
+  and the FIN shows the fields and no reassembly. A FIN that carries data after the headers ended the message in an earlier
+  segment of three still ends it. A FIN-only segment after the segment that completed the headers shows nothing.
+- **Chunked bodies have no size limit** (issue #557, frame 21480 of the M57 capture
+  `net-2009-11-16-13:08`, `Transfer-Encoding:  chunked` with two spaces, `Connection: keep-alive` and
+  `Connection: Transfer-Encoding`): 200 segments, 273553 bytes, 30 chunks of up to 16 KiB were one message, reported by the
+  200th segment (`http.response.code` 200, `tcp.reassembled.length` 273553, `tcp.segment.count` 200). The double space and the
+  two `Connection` headers change nothing (synthetic captures with each variation match).
+- **Spurious retransmissions and reassembly** (issue #556, same capture, frames 1301, 5124, ...): a segment the analysis
+  calls a spurious retransmission (data that was acknowledged and is sent again) shows no `http.*` fields when TCP reassembly
+  is on, also when it holds a whole message (`http.response.code`, `http.content_length` empty). With reassembly off the
+  same frame shows them on 4.2.2 and 4.4.19; **[4.6]** (4.6.4 and 4.6.10) shows none there either. Seen for responses and requests, in one segment or several, and in the middle of a message in the
+  making.
 - **A segment that overlaps the end of a finished message by one byte** (issue #202; identical on 4.2.2, 4.4.19 and 4.6.10; probe
   captures: a message of two or three segments, then a segment whose first byte is the last byte of the message). A message
   that was put together from several segments (cut headers, a body with `Content-Length`, a first line completed by the next
@@ -2058,6 +2075,17 @@ address remains absent through byte 11. A type 0x22 report with no
 group records has no multicast address. The named dissector list in
 4.2 and later also contains igmp_v0, igmp_v1 and igmp_v2.
 
+### IGMPv3 group records (#555)
+
+On 4.2.2 a type 0x22 report with a record count at bytes 6 and 7 gives one
+`igmp.maddr` per group record, in order, so a report with two records prints
+`224.1.1.1|224.1.1.2` with `-E occurrence=a -E aggregator='|'`. Each record
+has an 8-byte header (type, auxiliary length in words, source count, group
+address) followed by the sources and the auxiliary data. A record counts
+once its four address bytes are captured, and a count larger than the
+records present stops at the last captured one. `tools/oracle/igmp.py`
+covers every capture cut of five synthetic reports.
+
 ## UDP DNS hierarchy (#275)
 
 With 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, run
@@ -2729,6 +2757,25 @@ snapshots of 240 through 243 bytes still match `-Y dhcp` but have
 empty fixed fields. A datagram ending at the same offset exposes
 the fixed fields. The tests cover both UDP port directions.
 
+### DHCPv4 client identifier and hardware address (#554)
+
+On 4.2.2 an option 61 (client identifier) with a seven-byte body repeats
+`dhcp.hw.type` once for its first byte when that byte is 1 through 47, so
+`-E occurrence=a -E aggregator='|'` prints `0x01|0x01`. Bytes 0 and 48
+through 255 add nothing (byte 255 starts a DUID layout instead). Types 1 and
+6 also add `dhcp.hw.mac_addr` for the six bytes that follow. Other body
+lengths add neither field. Each option counts only when its whole body
+is captured, in either order of repeated options, and the end option stops
+the walk; a message that ends inside an option keeps the fields found so far.
+
+On 4.6.10 a message with option 61 twice gives neither occurrence (4.0.17 through 4.4.19 count both).
+
+The fixed header gives `dhcp.hw.mac_addr` only for a six-byte hardware address
+with hardware type 1 or 6. Other lengths expose the bytes through
+`dhcp.hw.addr` and `dhcp.hw.addr_padding`, which oxishark does not support
+yet. `tools/oracle/dhcp.py` covers all 256 hardware type bytes, body lengths 0
+through 13 and snapshot cuts through the address.
+
 ### Mandatory LLDP fields (#523)
 
 In `tools/oracle/lldp.py`, the Ethernet payload
@@ -2761,8 +2808,17 @@ and triggers one. At 60 wire bytes, 4.0 and 4.2 include padding in
 the span and show a short marker for cut padding with zero TTL.
 With 4.4 and 4.6 the span ends at the end TLV. Partially captured
 padding gives a short marker on untagged frames with 46 bytes of
-reported payload, absent with a VLAN tag and 42 bytes. See #530
-for extra trailer bytes.
+reported payload, absent with a VLAN tag and 42 bytes.
+
+A single-tag frame with 64 wire bytes (four trailer bytes after the
+minimum frame, #530) and zero padding after the end TLV, captured
+at 58 through 64 bytes: on 4.0.17, 4.2.2 and 4.2.6 `lldp_raw` holds all
+captured payload bytes (40 through 46) and the short marker stops at 60
+captured bytes. On 4.4.19 and 4.6.10 `lldp_raw` is 16 bytes and the
+marker stays until the last frame. Other wire lengths above 60 behave
+irregularly (for example, untagged 64-byte frames and single-tag frames of
+65 through 71 bytes end the marker at different captured lengths) and are not
+modelled; oxishark reports an unsupported layout for them.
 
 ### Raw MPLS spans (#77)
 
@@ -2935,11 +2991,24 @@ its displayed delta is empty in 4.6.10 and zero on the other releases.
 With `-R 'ipv6 || frame.time_delta > 3'`, relative times are 2, 4,
 5 and 8. Rejected candidates do not move the delta reference.
 
+## DNS over TCP: flagged segments (#245)
+
+Observed with `corpus/synthetic/dns_tcp_retrans.pcap` (`tools/corpus/gen_dns_tcp.py`), tshark 4.2.6, 4.4.19 and 4.6.10, default TCP
+preferences (reassembly and sequence analysis on).
+
+- A segment flagged as retransmission shows no `dns.*` fields. A retransmission that starts at the first byte of an unfinished
+  message and runs at least one byte past the end of it completes the message: every version shows `tcp.reassembled.length` and
+  `tcp.segment.*`. A retransmission that ends exactly at the end of the message shows no reassembly at all.
+- **[4.6.10]** such a completing retransmission also shows the `dns.*` fields of the message (the bytes held first win where they
+  overlap). **[4.2, 4.4]** do not. 4.6.0 to 4.6.9 are assumed to behave like 4.4 (not verified).
+- **[4.6.10]** a flagged segment cut short by the snapshot length (captured payload shorter than `tcp.len`) is dissected on its own
+  captured bytes: `dns.id` and `dns.flags` appear when at least six payload bytes were captured. **[4.2, 4.4]** show nothing.
+
 ### TLS records and hello messages (#566)
 
 Observed with tshark 4.2.2 and 4.6.10 (identical on both) on the captures in `corpus/synthetic/tls*.pcap`
 (real `openssl s_server` / `s_client` handshakes on loopback) and on one-segment conversations built with
-scapy (`tools/corpus/gen_tls.py`); command `-r f -o tcp.desegment_tcp_streams:FALSE -Y 'tcp.len>0' -T fields -e _ws.col.Protocol -e frame.protocols`.
+scapy (`tools/corpus/gen_tls_dissect.py`); command `-r f -o tcp.desegment_tcp_streams:FALSE -Y 'tcp.len>0' -T fields -e _ws.col.Protocol -e frame.protocols`.
 
 - Ports TLS owns (443 and the others in the protocol table): the segment is `tls` whatever it holds. A first
   record with a content type 20 to 25 and a version 0x0300 to 0x0304 gives `tls.record.*` fields; any other

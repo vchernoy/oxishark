@@ -1,0 +1,218 @@
+#![no_main]
+mod capgen;
+use capgen::Src;
+use libfuzzer_sys::fuzz_target;
+use oxishark_core::Fields;
+use oxishark_filter::{Filter, registry};
+use std::fmt::Write;
+use std::time::Instant;
+
+const REGEX: &[&str] = &[
+    "(a+)+$", "(a|aa)+$", "(a*)*b", "^(a+)+b", "(.*a){12}", "(a?){30}a{30}", "([a-z]+)*\\d", "(x+x+)+y",
+    "\\w+\\s+\\w+$", "(?i)A+B", "(a|b|ab)*c", ".*.*.*.*.*x", "[^x]*[^y]*[^z]*$", "(\\d+)*$", "a{1000}", "(a{1,1000}){1,1000}",
+    "((((((((((a))))))))))*", "\\xff+", "[\\x80-\\xff]+", "(?:)", "(?i)(?-i)a", "\\b\\B", "[a-", "(", "a**", "{1}",
+];
+const STRS: &[&str] = &[
+    "a", "abc", "\\xff", "\\xc3\\x28", "\\x00", "\\u00e9", "\\n\\r\\t", "\\\\", "\\\"", "é☃𝄞", "A.B", "..", "\\xe2\\x82", "\\377",
+];
+const NUMS: &[&str] = &[
+    "0", "1", "255", "256", "65535", "65536", "4294967295", "4294967296", "18446744073709551615",
+    "18446744073709551616", "-1", "0x", "0xffffffffffffffff", "0b101", "017", "1.5", "1e308", "1.7976931348623157e309", "10.0.0.0/8",
+    "10.0.0.1", "10.0.0.0/33", "::1", "fe80::/10", "::/129", "00:11:22:33:44:55", "00:11:22", "ff:ff:ff:ff:ff:ff:ff", "1.2.3", "1.2.3.4.5",
+    "\"2020-01-01\"", "2020-01-01T00:00:00Z",
+];
+
+struct G<'a> {
+    s: Src<'a>,
+    out: String,
+    budget: usize,
+    defs: &'static [registry::FieldDef],
+}
+
+impl G<'_> {
+    fn field(&mut self) -> &'static str {
+        let i = usize::from(self.s.u16()) % self.defs.len();
+        self.defs[i].name
+    }
+    /// A pattern from the pool; with `FUZZ_SAFE_REGEX` set only the cheap ones (to look for other
+    /// problems while a slow-regex issue is open).
+    fn regex(&mut self) -> &'static str {
+        let from = if std::env::var_os("FUZZ_SAFE_REGEX").is_some() { 16 } else { 0 };
+        let pool = &REGEX[from..];
+        pool[usize::from(self.s.u8()) % pool.len()]
+    }
+    fn string(&mut self) {
+        self.out.push('"');
+        let n = self.s.len(6);
+        for _ in 0..n {
+            match self.s.u8() % 4 {
+                0 => self.out.push_str(STRS[usize::from(self.s.u8()) % STRS.len()]),
+                1 => self.out.push_str(&"a".repeat(self.s.len(5000))),
+                2 => self.out.push(char::from(b'a' + self.s.u8() % 26)),
+                _ => {
+                    let c = char::from_u32(self.s.u32() % 0x11_0000).unwrap_or('?');
+                    if c != '"' && c != '\\' {
+                        self.out.push(c);
+                    }
+                }
+            }
+        }
+        self.out.push('"');
+    }
+    fn value(&mut self) {
+        match self.s.u8() % 6 {
+            0 => self.string(),
+            1 => {
+                let r = self.regex();
+                let _ = write!(self.out, "\"{}\"", r.replace('\\', "\\\\"));
+            }
+            _ => self.out.push_str(NUMS[usize::from(self.s.u8()) % NUMS.len()]),
+        }
+    }
+    fn test(&mut self) {
+        let f = self.field();
+        let op = ["==", "!=", "<", ">", "<=", ">=", "===", "!==", "eq", "ne", "gt", "lt", "ge", "le", "any_eq", "all_ne", "all_eq", "any_ne"];
+        match self.s.u8() % 10 {
+            0 => self.out.push_str(f),
+            1 => {
+                let _ = write!(self.out, "{f} contains ");
+                self.string();
+            }
+            2 | 3 => {
+                let _ = write!(self.out, "{f} {} ", if self.s.u8() % 2 == 0 { "matches" } else { "~" });
+                if self.s.u8() % 4 == 0 {
+                    self.string();
+                } else {
+                    let r = self.regex();
+                    let _ = write!(self.out, "\"{}\"", r.replace('\\', "\\\\"));
+                }
+            }
+            4 => {
+                let _ = write!(self.out, "{f} in {{");
+                let n = self.s.len(40);
+                for _ in 0..n {
+                    self.value();
+                    if self.s.u8() % 5 == 0 {
+                        self.out.push_str("..");
+                        self.value();
+                    }
+                    self.out.push(' ');
+                }
+                self.out.push('}');
+            }
+            5 => {
+                let _ = write!(self.out, "{f} & {}", NUMS[usize::from(self.s.u8()) % 9]);
+            }
+            6 => {
+                let g = self.field();
+                let _ = write!(self.out, "{f} {} {g}", op[usize::from(self.s.u8()) % op.len()]);
+            }
+            _ => {
+                let _ = write!(self.out, "{f} {} ", op[usize::from(self.s.u8()) % op.len()]);
+                self.value();
+            }
+        }
+    }
+    fn expr(&mut self, depth: usize) {
+        if self.budget == 0 || self.s.empty() {
+            self.out.push_str("1");
+            return;
+        }
+        self.budget -= 1;
+        let c = self.s.u8();
+        // Rarely a long chain at one nesting level or deep parentheses.
+        match c % 12 {
+            0 if depth < 400 => {
+                self.out.push('(');
+                self.expr(depth + 1);
+                self.out.push(')');
+            }
+            1 if depth < 400 => {
+                self.out.push_str(["not ", "!"][usize::from(c >> 7)]);
+                self.expr(depth + 1);
+            }
+            2..=4 if depth < 400 => {
+                self.expr(depth + 1);
+                self.out.push_str([" and ", " or ", " xor ", " && ", " || ", " ^^ "][usize::from(self.s.u8()) % 6]);
+                self.expr(depth + 1);
+            }
+            5 => {
+                let n = self.s.len(400);
+                for _ in 0..n {
+                    self.out.push('(');
+                }
+                self.test();
+                for _ in 0..n {
+                    self.out.push(')');
+                }
+            }
+            6 => {
+                // A long flat chain.
+                let n = self.s.len(600);
+                for i in 0..n {
+                    if i > 0 {
+                        self.out.push_str([" or ", " and "][usize::from(c >> 7)]);
+                    }
+                    self.test();
+                }
+            }
+            _ => self.test(),
+        }
+    }
+}
+
+// Structure-aware display filters: random field tests with nasty operands (huge sets, deep
+// nesting, catastrophic regexes, long and non-ASCII strings, escapes that make invalid UTF-8)
+// evaluated against frames that hold long values. The parser must not panic, every back end must
+// give the reference answer, and parsing plus evaluating must stay fast.
+fuzz_target!(|data: &[u8]| {
+    let start = Instant::now();
+    let defs = registry::fields();
+    let mut g = G { s: Src(data), out: String::new(), budget: 3000, defs };
+    let mode = g.s.u8();
+    g.expr(0);
+    let src = g.out;
+    let Ok(f) = Filter::parse(&src) else {
+        assert!(start.elapsed().as_secs() < 5, "slow rejection of {} bytes", src.len());
+        return;
+    };
+    let long = |c: char, n: usize| c.to_string().repeat(n);
+    let mut frames = vec![Fields::default()];
+    let mut s = Src(g.s.0);
+    for k in 0..3 {
+        let mut fr = Fields::default();
+        for _ in 0..s.len(30) {
+            let d = &defs[usize::from(s.u16()) % defs.len()];
+            let mut deps = Vec::new();
+            d.each_dependency(|n| deps.push(n));
+            let Some(&n) = deps.get(usize::from(s.u8()) % deps.len().max(1)) else { continue };
+            let v = match s.u8() % 8 {
+                0 => long('a', s.len(60_000) + 10 * k),
+                1 => format!("{}b", long('a', s.len(30_000))),
+                2 => String::from_utf8_lossy(&s.bytes(s.0.len().min(40))).into_owned(),
+                3 => long('é', s.len(10_000)),
+                4 => NUMS[usize::from(s.u8()) % NUMS.len()].to_string(),
+                5 => format!("{}", s.u32()),
+                6 => "0x0012".to_string(),
+                _ => "10.0.0.1".to_string(),
+            };
+            fr.0.push((n, v));
+            if mode & 1 == 0 && s.u8() % 3 == 0 {
+                // Repeated field: many values of one name.
+                for _ in 0..s.len(50) {
+                    fr.0.push((n, long('a', s.len(500))));
+                }
+            }
+        }
+        frames.push(fr);
+    }
+    let closure = f.compile_closure();
+    for (i, fr) in frames.iter().enumerate() {
+        let n = i as u64 + 1;
+        let want = f.matches_reference(n, fr);
+        assert_eq!(f.matches(n, fr), want, "matches: {src}");
+        assert_eq!(f.matches_enum(n, fr), want, "enum: {src}");
+        assert_eq!(closure.matches(n, fr), want, "closure: {src}");
+    }
+    assert!(start.elapsed().as_secs() < 5, "slow: {:?} for {src}", start.elapsed());
+});
