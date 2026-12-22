@@ -445,7 +445,11 @@ impl Session {
             parser: Some(ChunkParser::new()),
             warning: None,
             filter: None,
-            flows: Flows::new(Prefs::default(), Limits::default()),
+            flows: {
+                let mut flows = Flows::new(Prefs::default(), Limits::default());
+                flows.set_ip_defrag(true);
+                flows
+            },
             restore_buf: Vec::new(),
             restore_pos: 0,
             needed: Vec::new(),

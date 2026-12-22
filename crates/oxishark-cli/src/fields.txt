@@ -301,6 +301,16 @@
 *|F|Protocol|ip.proto|FT_UINT8|ip|BASE_DEC|0x0|
 *|F|Header Checksum|ip.checksum|FT_UINT16|ip|BASE_HEX|0x0|
 *|F|Header checksum status|ip.checksum.status|FT_UINT8|ip|BASE_NONE|0x0|
+*|F|Fragment overlap|ip.fragment.overlap|FT_BOOLEAN|ip||0x0|Fragment overlaps with other fragments
+*|F|Conflicting data in fragment overlap|ip.fragment.overlap.conflict|FT_BOOLEAN|ip||0x0|Overlapping fragments contained conflicting data
+*|F|Multiple tail fragments found|ip.fragment.multipletails|FT_BOOLEAN|ip||0x0|Several tails were found when defragmenting the packet
+*|F|Fragment too long|ip.fragment.toolongfragment|FT_BOOLEAN|ip||0x0|Fragment contained data past end of packet
+*|F|Defragmentation error|ip.fragment.error|FT_FRAMENUM|ip||0x0|Defragmentation error due to illegal fragments
+*|F|Fragment count|ip.fragment.count|FT_UINT32|ip|BASE_DEC|0x0|
+*|F|IPv4 Fragment|ip.fragment|FT_FRAMENUM|ip||0x0|
+*|F|IPv4 Fragments|ip.fragments|FT_BYTES|ip||0x0|
+*|F|Reassembled IPv4 length|ip.reassembled.length|FT_UINT32|ip|BASE_DEC|0x0|The total length of the reassembled payload
+*|F|Reassembled IPv4 data|ip.reassembled.data|FT_BYTES|ip||0x0|The reassembled payload
 *|P|Authentication Header|ah
 *|F|Next header|ah.next_header|FT_UINT8|ah|BASE_DEC|0x0|
 *|F|Length|ah.length|FT_UINT8|ah|BASE_DEC|0x0|
@@ -469,6 +479,10 @@
 *|F|Length|udp.length|FT_UINT16|udp|BASE_DEC|0x0|Length in octets including this header and the data
 *|F|Checksum|udp.checksum|FT_UINT16|udp|BASE_HEX|0x0|Details at: https://www.wireshark.org/docs/wsug_html_chunked/ChAdvChecksums.html
 *|F|Checksum Status|udp.checksum.status|FT_UINT8|udp|BASE_NONE|0x0|
+*|F|Stream index|udp.stream|FT_UINT32|udp|BASE_DEC|0x0|
+*|F|Time since first frame|udp.time_relative|FT_RELATIVE_TIME|udp||0x0|Time relative to first frame in this UDP stream
+*|F|Time since previous frame|udp.time_delta|FT_RELATIVE_TIME|udp||0x0|Time delta from previous frame in this UDP stream
+*|F|Payload|udp.payload|FT_BYTES|udp||0x0|
 *|P|Virtual Router Redundancy Protocol|vrrp
 4.0,4.2|F|VRRP message version and type|vrrp.typever|FT_UINT8|vrrp|BASE_DEC|0x0|VRRP version and type
 4.4,4.6|F|VRRP message version and type|vrrp.typever|FT_UINT8|vrrp|BASE_DEC|0x0|

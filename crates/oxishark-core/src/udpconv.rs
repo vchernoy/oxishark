@@ -1,0 +1,110 @@
+//! UDP conversations: `udp.stream`, `udp.time_relative` and `udp.time_delta`.
+//!
+//! tshark numbers the UDP conversations (an address pair and a port pair, either direction) in the
+//! order it first meets them, apart from the TCP ones. A UDP header quoted in an ICMP error looks
+//! the conversation up (and creates it when it is new, with its own time as the start), but neither
+//! shows the times nor moves the clock of the conversation.
+
+use crate::dissect::Fields;
+use crate::flow::Addr;
+use std::collections::HashMap;
+
+/// The most conversations kept; the oldest numbers are not reused when one is dropped.
+const MAX_CONVERSATIONS: usize = 1 << 20;
+
+/// What the dissector learned about a UDP header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Header {
+    pub(crate) src: (Addr, u16),
+    pub(crate) dst: (Addr, u16),
+    /// The header is the one quoted in an ICMP error.
+    pub(crate) quoted: bool,
+    /// The datagram carries data: only then the times are shown.
+    pub(crate) timed: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Conv {
+    index: u32,
+    first: i64,
+    last: i64,
+}
+
+type Endpoint = (Addr, u16);
+
+/// The table of UDP conversations.
+#[derive(Debug, Default)]
+pub(crate) struct UdpConvs {
+    map: HashMap<(Endpoint, Endpoint), Conv>,
+    next: u32,
+}
+
+/// The fields a UDP header gets from its conversation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Note {
+    stream: u32,
+    /// Relative and delta time in nanoseconds, absent for a quoted header.
+    times: Option<(i64, i64)>,
+}
+
+impl UdpConvs {
+    /// Takes the UDP header of the frame at `ts` (nanoseconds).
+    pub(crate) fn observe(&mut self, h: &Header, ts: i64) -> Note {
+        let key = if h.src <= h.dst {
+            (h.src, h.dst)
+        } else {
+            (h.dst, h.src)
+        };
+        if self.map.len() >= MAX_CONVERSATIONS && !self.map.contains_key(&key) {
+            self.map.clear();
+        }
+        let next = &mut self.next;
+        let conv = self.map.entry(key).or_insert_with(|| {
+            let index = *next;
+            *next = next.wrapping_add(1);
+            Conv {
+                index,
+                first: ts,
+                last: ts,
+            }
+        });
+        if h.quoted {
+            return Note {
+                stream: conv.index,
+                times: None,
+            };
+        }
+        let times = (ts.saturating_sub(conv.first), ts.saturating_sub(conv.last));
+        conv.last = ts;
+        Note {
+            stream: conv.index,
+            times: h.timed.then_some(times),
+        }
+    }
+}
+
+fn time(ns: i64) -> String {
+    let sign = if ns < 0 { "-" } else { "" };
+    let a = ns.unsigned_abs();
+    format!("{sign}{}.{:09}", a / 1_000_000_000, a % 1_000_000_000)
+}
+
+impl Note {
+    /// Adds the fields after the last field of the UDP header (before `udp.payload`).
+    pub(crate) fn apply(&self, f: &mut Fields) {
+        let at =
+            f.0.iter()
+                .rposition(|(name, _)| name.starts_with("udp.") && *name != "udp.payload")
+                .map_or(f.0.len(), |i| i + 1);
+        let mut out: Vec<(&'static str, String)> = vec![("udp.stream", self.stream.to_string())];
+        if let Some((relative, delta)) = self.times {
+            out.push(("udp.time_relative", time(relative)));
+            out.push(("udp.time_delta", time(delta)));
+        }
+        let kept: Vec<_> = out
+            .into_iter()
+            .filter(|(name, _)| f.wants_field(name))
+            .collect();
+        f.0.splice(at..at, kept);
+    }
+}

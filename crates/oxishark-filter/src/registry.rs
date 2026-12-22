@@ -1380,6 +1380,46 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("ip.checksum.status"),
     },
     FieldDef {
+        name: "ip.fragment.overlap",
+        ty: FieldType::Bool,
+        source: Source::Direct("ip.fragment.overlap"),
+    },
+    FieldDef {
+        name: "ip.fragment.overlap.conflict",
+        ty: FieldType::Bool,
+        source: Source::Direct("ip.fragment.overlap.conflict"),
+    },
+    FieldDef {
+        name: "ip.fragment.multipletails",
+        ty: FieldType::Bool,
+        source: Source::Direct("ip.fragment.multipletails"),
+    },
+    FieldDef {
+        name: "ip.fragment.toolongfragment",
+        ty: FieldType::Bool,
+        source: Source::Direct("ip.fragment.toolongfragment"),
+    },
+    FieldDef {
+        name: "ip.fragment.error",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ip.fragment.error"),
+    },
+    FieldDef {
+        name: "ip.fragment.count",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ip.fragment.count"),
+    },
+    FieldDef {
+        name: "ip.fragment",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ip.fragment"),
+    },
+    FieldDef {
+        name: "ip.reassembled.length",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ip.reassembled.length"),
+    },
+    FieldDef {
         name: "ipv6.tclass",
         ty: FieldType::Uint(32),
         source: Source::Direct("ipv6.tclass"),
@@ -2088,6 +2128,11 @@ static FIELDS: &[FieldDef] = &[
         name: "udp.checksum.status",
         ty: FieldType::Uint(8),
         source: Source::Direct("udp.checksum.status"),
+    },
+    FieldDef {
+        name: "udp.stream",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("udp.stream"),
     },
     FieldDef {
         name: "udp.checksum",

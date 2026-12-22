@@ -186,6 +186,14 @@ fn opened(path: &str, input: Result<Reader, (String, OpenFailure)>) -> Result<Re
     }
 }
 
+/// The conversation table, with IPv4 defragmentation unless the run asked for statistics or UDP
+/// follow, which do their own.
+fn new_flows(o: &Options, limits: oxishark_core::Limits) -> oxishark_core::Flows {
+    let mut flows = oxishark_core::Flows::new(o.prefs, limits);
+    flows.set_ip_defrag(o.defrag.v4 != Some(false) && o.stats.is_empty() && o.follow.is_none());
+    flows
+}
+
 fn needs_flows(o: &Options) -> bool {
     !o.stats.is_empty()
         || o.fields
@@ -315,6 +323,8 @@ impl<'f> Dissection<'f> {
             if let Some(note) = flows.annotate(fr, dissected) {
                 note.apply(dissected);
             }
+        } else if let Some(note) = flows.defrag(fr, dissected) {
+            note.apply(dissected);
         }
         true
     }
@@ -444,6 +454,21 @@ enum Stat {
 type StatTable = (Stat, Vec<Option<oxishark_filter::Filter>>);
 
 fn stat_tables(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
+    let mut tables = stat_tables_unmarked(o)?;
+    // Some tables count differently when the run has a filter anywhere.
+    let filtered = o.display_filter.is_some()
+        || tables
+            .iter()
+            .any(|(_, filters)| filters.iter().any(Option::is_some));
+    for (stat, _) in &mut tables {
+        if let Stat::Types(t) = stat {
+            t.set_filtered(filtered);
+        }
+    }
+    Ok(tables)
+}
+
+fn stat_tables_unmarked(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
     o.stats
         .iter()
         .map(|spec| match spec {
@@ -759,7 +784,7 @@ fn stream(
     let compat = compat();
     select_io_columns(&mut tables, o, display_filter, compat);
     let limits = limits();
-    let mut flows = oxishark_core::Flows::new(o.prefs, limits);
+    let mut flows = new_flows(o, limits);
     let (selectors, record_fields) = output::resolve(o, compat);
     let format = o.format.as_deref();
     let protocols: Vec<_> = args::output_protocols()
@@ -832,7 +857,7 @@ fn stream(
                     fr.number = seen % u64::from(interval) + 1;
                     if seen != 0 && fr.number == 1 {
                         eprintln!("resetting session.");
-                        flows = oxishark_core::Flows::new(o.prefs, limits);
+                        flows = new_flows(o, limits);
                         if let Some(ssdp) = &mut dissection.ssdp {
                             *ssdp = oxishark_core::hierarchy::SsdpConversations::default();
                         }

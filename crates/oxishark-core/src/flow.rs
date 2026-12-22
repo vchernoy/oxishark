@@ -518,6 +518,16 @@ pub struct Annotation {
     /// The conversation was taken for HTTP by an earlier segment (no reassembly): the HTTP fields
     /// of a segment that does not look like HTTP by itself.
     bound_http: Vec<(&'static str, String)>,
+    /// Notes of the layers below TCP: set instead of the TCP fields.
+    datagram: Option<Box<Datagram>>,
+}
+
+/// What a frame without TCP fields gets: the IPv4 fragment it carries, which replaces everything
+/// above IP, and the UDP conversation of its datagram.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Datagram {
+    defrag: Option<crate::ipdefrag::Note>,
+    udp: Option<crate::udpconv::Note>,
 }
 
 /// What the reassembly adds to the frame that ends a message.
@@ -553,6 +563,13 @@ struct TaOut {
     karn: bool,
 }
 
+/// Whether any field of the UDP conversation is asked for.
+fn udp_wanted(f: &Fields) -> bool {
+    ["udp.stream", "udp.time_relative", "udp.time_delta"]
+        .iter()
+        .any(|n| f.wants_field(n))
+}
+
 /// `secs.nanos` as tshark prints a time difference.
 fn rel_time(ns: Ns) -> String {
     let sign = if ns < 0 { "-" } else { "" };
@@ -563,6 +580,15 @@ fn rel_time(ns: Ns) -> String {
 impl Annotation {
     /// Adds the fields to a frame's list, right after its TCP fields.
     pub fn apply(&self, f: &mut Fields) {
+        if let Some(d) = &self.datagram {
+            if let Some(note) = &d.defrag {
+                note.apply(f);
+            }
+            if let Some(note) = &d.udp {
+                note.apply(f);
+            }
+            return;
+        }
         let mut out: Vec<(&'static str, String)> = Vec::with_capacity(6);
         out.push(("tcp.stream", self.stream.to_string()));
         if self.show_seq {
@@ -734,8 +760,16 @@ impl Annotation {
 /// filter, which may use any) can leave the table out.
 #[must_use]
 pub fn depends_on_flows(name: &str) -> bool {
-    matches!(name, "tcp.stream" | "tcp.seq" | "tcp.ack" | "tcp.nxtseq")
-        || name.starts_with("tcp.analysis.")
+    matches!(
+        name,
+        "tcp.stream"
+            | "tcp.seq"
+            | "tcp.ack"
+            | "tcp.nxtseq"
+            | "udp.stream"
+            | "udp.time_relative"
+            | "udp.time_delta"
+    ) || name.starts_with("tcp.analysis.")
         || name.starts_with("tcp.reassembled.")
         || name.starts_with("tcp.segment")
         || name.starts_with("http.")
@@ -758,6 +792,10 @@ pub struct Flows {
     reasm_bytes: usize,
     /// Conversations dropped to stay within [`Limits`].
     evicted: u64,
+    /// IPv4 defragmentation, when switched on.
+    defrag: Option<Box<crate::ipdefrag::IpDefrag>>,
+    /// UDP conversations, for `udp.stream` and the times.
+    udp: crate::udpconv::UdpConvs,
 }
 
 impl Flows {
@@ -772,7 +810,45 @@ impl Flows {
             segments: 0,
             reasm_bytes: 0,
             evicted: 0,
+            defrag: None,
+            udp: crate::udpconv::UdpConvs::default(),
         }
+    }
+
+    /// Switches IPv4 defragmentation (`ip.defragment`) on or off; off by default.
+    pub fn set_ip_defrag(&mut self, on: bool) {
+        self.defrag = on.then(Box::default);
+    }
+
+    /// What the IPv4 defragmentation adds to a frame, without the TCP conversation table.
+    pub fn defrag(&mut self, fr: &Frame<'_>, f: &Fields) -> Option<Annotation> {
+        let h = f.5.defrag?;
+        let table = self.defrag.as_mut()?;
+        let note = table.observe(
+            u32::try_from(fr.number).unwrap_or(u32::MAX),
+            fr.data,
+            &h,
+            f,
+            f.compat(),
+        )?;
+        let udp = note
+            .udp
+            .filter(|_| note.is_done())
+            .map(|h| self.udp.observe(&h, Self::nanos(fr)));
+        Some(Annotation {
+            datagram: Some(Box::new(Datagram {
+                defrag: Some(note),
+                udp,
+            })),
+            ..Annotation::default()
+        })
+    }
+
+    fn nanos(fr: &Frame<'_>) -> i64 {
+        i64::try_from(fr.ts_sec)
+            .unwrap_or(i64::MAX / 2_000_000_000)
+            .saturating_mul(1_000_000_000)
+            .saturating_add(i64::from(fr.ts_nsec))
     }
 
     /// The preferences the table runs with.
@@ -847,6 +923,9 @@ impl Flows {
     /// Takes the next frame (in file order), already dissected into `f`, and returns what its
     /// conversation adds to it; `None` when the frame has no TCP segment with a conversation.
     pub fn annotate(&mut self, fr: &Frame<'_>, f: &Fields) -> Option<Annotation> {
+        if let Some(note) = self.defrag(fr, f) {
+            return Some(note);
+        }
         // HTTP/2 on SSDP allocates TCP conversation data once per UDP conversation,
         // without displaying tcp.stream. Share the table's eviction and numbering.
         if let (Some((sport, dport)), Some((src, dst))) = (f.4, f.3) {
@@ -858,6 +937,17 @@ impl Flows {
             });
             conv.last_frame = u32::try_from(fr.number).unwrap_or(u32::MAX);
             self.enforce_limits();
+        }
+        if let Some(h) = f.5.udp_hdr.filter(|_| udp_wanted(f)) {
+            return Some(Annotation {
+                datagram: Some(Box::new(Datagram {
+                    defrag: None,
+                    udp: Some(self.udp.observe(&h, Self::nanos(fr))),
+                })),
+                ..Annotation::default()
+            });
+        }
+        if f.4.is_some() {
             return None;
         }
         let seg = f.segment()?;
@@ -1376,6 +1466,7 @@ impl Conv {
             strip_http: false,
             reasm: None,
             bound_http: Vec::new(),
+            datagram: None,
         };
         if s.bogus_header {
             return out;
