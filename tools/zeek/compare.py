@@ -26,6 +26,8 @@ SETS = {"proxied", "tags", "tunnel_parents"}
 ID = ("id.orig_h", "id.orig_p", "id.resp_h", "id.resp_p")
 KEYS = {
     "conn": ("proto", *ID, "ts"),
+    "dns": ("ts", *ID, "trans_id"),
+    "ssl": (*ID, "ts"),
     "http": ("ts", *ID, "trans_depth"),
 }
 KEY = KEYS["conn"]

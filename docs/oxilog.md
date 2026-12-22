@@ -121,8 +121,8 @@ python3 tools/zeek/compare.py <dir> --zeek "docker run --rm -v {dir}:/w -w /w ze
 On 2026-12-22, on the 39 captures in this repository:
 
 - the 11 ordinary captures (loopback HTTP and DNS, `web/examples/varied.pcap`, the DNS samples,
-  `tcp_http`, VLAN, SLL): all 62 connections found, 1301 of 1302 cells equal; the one difference
-  is TLS (`service` is `ssl` in Zeek);
+  `tcp_http`, VLAN, SLL): all 62 connections found, all 1302 cells equal (the TLS `service`
+  difference is gone with `ssl.log`);
 - all captures, including the synthetic edge and malformed ones: 235 of Zeek's 241 rows found
   (before #565: 200), 99.0% of the cells of matched rows equal (before: 98.4%), 11 extra rows of
   ours (before: 107). Of the 48 cells that differ, 38 are `service` and the other 10 are in
@@ -136,7 +136,7 @@ captures next to them) and fails on any new difference.
 
 ## Known differences (not done yet)
 
-- TLS is not detected (`service` `ssl`), nor any service besides HTTP and DNS; which UDP
+- No service is detected besides HTTP, DNS and TLS (`ssl`, see [ssl.log](#ssllog)); which UDP
   traffic counts as DNS, NTP or HTTP also differs from Zeek's analyzers (`service` is set when
   oxishark dissects the protocol, Zeek sets it when its analyzer confirms it).
 - Tunnels (VXLAN, GRE, IP-in-IP) are logged as the outer connection only; Zeek also logs the
@@ -152,7 +152,7 @@ captures next to them) and fails on any new difference.
 ## Next
 
 1. Comparison in CI (a job with the `zeek/zeek` image, like the tshark comparison).
-2. Close the gaps above, most used first: TLS detection (ssl.log), tunnels.
+2. Close the gaps above, most used first: tunnels.
 3. More logs on the same table: `dns.log`, `http.log`.
 4. ~~A connections view in the web page~~: done, the **Connections** tab (`docs/wasm.md`).
 
@@ -173,6 +173,156 @@ handling):
 - clicking a connection sets a display filter for its packets (both addresses and both ports;
   connections split by timeouts on the same ports are not told apart yet);
 - a "Download conn.log" button that saves the exact text `oxilog` writes, for Zeek tooling.
+
+## dns.log
+
+`src/analyzers/dns.rs` writes Zeek's `dns.log`: one row per DNS query and its reply, with Zeek 9's
+26 default columns in Zeek's order (`ts`, `uid`, `id.*`, `proto`, `trans_id`, `rtt`, `query`,
+`qclass`/`qclass_name`, `qtype`/`qtype_name`, `rcode`/`rcode_name`, `AA`, `TC`, `RD`, `RA`, `Z`,
+`answers`, `TTLs`, `rejected`, `opcode`/`opcode_name`).
+
+```
+oxilog -r capture.pcap                       # writes conn.log and dns.log
+oxilog -r capture.pcap --stdout --log dns
+```
+
+How it works:
+
+- The DNS messages are parsed from the transport payload by the analyzer itself, not taken from
+  oxishark's DNS dissection, because Zeek decodes them its own way. Zeek's DNS analyzer is attached by
+  port: UDP 53, 137, 5353, 5355 and TCP 53 on the responder side (`DNS::ports`). DNS over TCP is
+  reassembled per direction and split on the 2-byte message lengths.
+- Queries and replies are paired the way Zeek's DNS script does it (`base/protocols/dns/main.zeek`):
+  per connection, by transaction id, first in first out, with Zeek's limits of 50 waiting ids and
+  50 waiting messages per id; a reply seen first waits for its query; rows still waiting when the
+  capture ends are written as they are. Messages to a multicast address are each a row of their own.
+- Which fields a message fills follows that script: `RD`, `TC`, `Z`, `qclass` and `qtype` come from
+  the query; `rcode` from the reply; `AA`, `RA`, `rtt` and `query` (when the query was not seen)
+  only from an answer record; `rejected` for a reply without any record, or with an error code and
+  no question. A zero round trip leaves `rtt` unset.
+- The roles of a connection are those of the connection table, which turns connections around as
+  Zeek does (by likely server ports, and for DNS when the first message is a reply sent by the
+  originator); the analyzer is attached by the responder's port before that DNS flip.
+- `answers` holds the text Zeek gives each record type (addresses, names, `TXT <len> <text>`,
+  `HINFO`, `CAA`, `NAPTR`, `RRSIG <type> <signer>`, `DNSKEY`, `DS`, `NSEC`, `NSEC3`, `SSHFP`, `LOC`,
+  `SVCB`/`HTTPS`, `<unknown type=N>`, and `pre:`/`add:`/`del:` for dynamic updates); names are in
+  lower case. Text is escaped like Zeek's ASCII writer: valid UTF-8 without control characters is
+  written as it is, any other text byte by byte as `\xNN`.
+- Damaged messages give what Zeek gives: the fields decoded before the damage. Zeek reads each
+  record type field by field, so a record whose stated length is wrong moves the next record; this
+  and the other details (records cut short, empty records, more than 25 questions, NetBIOS opcodes,
+  update zones that are not SOA) were observed on `tools/corpus/gen_zeek_dns.py`'s captures.
+- `conn.log` gets `service` `dns` exactly where the analyzer decoded a message through its answers
+  (Zeek's protocol confirmation); a protocol violation (more than 25 questions, a NAPTR record too
+  short) removes it and stops the analyzer for the connection, unless the connection has carried
+  more than 10 KiB (`DPD::ignore_violations_after`). An analyzer can claim a service this way
+  (`Analyzer::decides_service`); oxishark's own dissection no longer decides `dns` in `oxilog`.
+- The browser's **Connections** tab uses the same analyzers (`Logs::conns`), so its `service`
+  column and its "Download conn.log" stay equal to `oxilog`'s `conn.log`.
+
+### Agreement with Zeek
+
+Reference: Zeek 9.0.2 (`zeek -C -r in.pcap`, official container image); `tools/zeek/compare.py
+<dir> --log dns` matches rows on `ts`, `id.*` and `trans_id`. On 2026-12-22:
+
+| captures | Zeek rows | rows matched | cells equal |
+|---|---|---|---|
+| the 13 captures of the repository with DNS in Zeek's output | 138 | 137 (+2 extra) | 3425 of 3425 |
+| `gen_zeek_dns.py`: `zeek_dns_udp`, `zeek_dns_records`, `zeek_dns_tcp` | 339 | 339 | 8450 of 8450 |
+| `gen_zeek_dns.py --random 1`, `2`, `3` (1,800 connections of random messages) | 4064 | 4064 | 101003 of 101025 (99.98%) |
+
+`tests/zeek_dns.rs` keeps Zeek's `dns.log` for eight captures (five from the repository and the
+three generated ones, in `tests/data/`) and fails on any difference, and checks `conn.log`'s
+`service` against Zeek's for the generated ones.
+
+### Known differences
+
+- The 3 unmatched rows of the repository captures come from link types 229 and 14
+  (`corpus/synthetic/rawip_*`), which oxilog and Zeek decode differently, as in `conn.log`.
+- In random, heavily damaged messages a few records are still decoded differently (22 cells in
+  4064 rows): records whose length is wrong for their type and are followed by more damage.
+- NetBIOS name service replies (types NB and NBSTAT) are decoded for their length only, as Zeek
+  reports nothing for them; `decode_netbios_name` is emulated for query names of 32 letters.
+
+### Zeek source read
+
+Zeek's documentation does not describe how its DNS parser handles damaged messages. Besides its
+documentation and output, these parts of Zeek were read, and the behaviour reimplemented, not
+copied: the DNS script `base/protocols/dns/main.zeek` (pairing, which field comes from which event),
+`base/frameworks/analyzer/dpd.zeek` (protocol violations and `service`), the defaults in
+`init-bare.zeek` (`dns_max_queries`, `dns_skip_all_auth`/`addl`), and in `src/analyzer/protocol/dns/DNS.cc`
+`ParseMessage` (confirmation and violations), `ParseAnswer` (dynamic update records, empty records),
+`ParseRR_AAAA`, `ParseRR_NSEC3`, `ParseRR_NAPTR`, `ParseRR_TXT`, `ParseRR_HINFO` and the `Extract*`
+and `extract_char_string` helpers (how a field past the end of the record or message is read).
+
+## ssl.log
+
+`ssl.log` has one row per TCP connection that carries a TLS (or SSL 3.0) handshake, with Zeek 9's
+18 default columns. Nothing is decrypted: everything comes from the records and handshake messages
+sent in clear (`src/analyzers/ssl.rs`). A connection with a TLS hello also gets `service` `ssl`
+in `conn.log`.
+
+How it works: each direction of the TCP connection is put back in sequence order (out-of-order
+and repeated segments are handled), cut into TLS records, and handshake messages are reassembled
+across records. A connection is looked at when the start of either direction matches Zeek's
+`dpd_tls_client` or `dpd_tls_server` signature, or when the responder port is one of Zeek's
+`SSL::ssl_ports` (443, 465, 563, 585, 614, 636, 989, 990, 992, 993, 995, 5223). As in Zeek, reading
+stops once both sides encrypt (the session is established); the row then holds what the handshake
+showed.
+
+| column | how it is filled |
+|---|---|
+| `ts` | the packet that completed the first TLS record |
+| `version` | the server's `supported_versions` extension, else the `ServerHello` version |
+| `cipher` | the `ServerHello` cipher suite |
+| `curve` | the server's `key_share` group (TLS 1.3) or the named curve of an ECDHE `ServerKeyExchange` |
+| `server_name` | the first host name of the client's SNI extension |
+| `resumed` | TLS 1.2 and older: the server echoes the session id the client offered, or a client that sent a session ticket with an empty session id sends `ChangeCipherSpec` without a `ClientKeyExchange`; TLS 1.3: the server accepts the client's `pre_shared_key` |
+| `last_alert` | the last alert sent in clear by either side |
+| `next_protocol` | the server's ALPN choice (TLS 1.2 and older; TLS 1.3 encrypts it) |
+| `established` | both sides started encrypting: after their `ChangeCipherSpec` (TLS 1.2 and older), or their first application-data record (TLS 1.3) |
+| `ssl_history` | one letter per handshake message, `ChangeCipherSpec` (`i`), alert (`l`) and heartbeat (`b`), upper case for the client; a `ServerHello` that is a `HelloRetryRequest` is `j`; at most 100 letters |
+| `cert_chain_fps`, `client_cert_chain_fps` | SHA-256 of each certificate of the server's and the client's `Certificate` message, once any was seen (`(empty)` for a side that sent none) |
+| `sni_matches_cert` | whether the SNI name is one of the server certificate's DNS names (its common names when it has none), with a `*` left-most label for one label; case-sensitive, as Zeek |
+
+The names of versions, cipher suites, groups and alerts are Zeek's own, read from its output:
+`tools/corpus/gen_tls_sweep.py` writes one handshake per value (all 65536 cipher suites, 256
+alerts, ranges of groups and versions), and `tools/zeek/ssl_names.py` turns Zeek's `ssl.log` into
+`src/analyzers/ssl/names.rs`. Values Zeek does not name are `unknown-N`, as in Zeek.
+
+Observed with Zeek 9.0.2 and reproduced: without the responder's SYN-ACK only the client's data up
+to its `ClientHello` is analyzed, and without any handshake packet the connection is not analyzed
+(`tls_partial.pcap`).
+
+Zeek's scripts `base/protocols/ssl/main.zeek`, `files.zeek` and `dpd.sig` (BSD) were read where the
+documentation is silent: how events fill `resumed`, `ssl_history`, `established`,
+`cert_chain_fps` and `sni_matches_cert`, and the detection signatures. Zeek's C++/binpac TLS parser
+was not read; record and message formats come from the RFCs (5246, 8446, 6066, 7301, 5280).
+
+### Agreement
+
+On 2026-12-22: `web/examples/varied.pcap` and 11 captures of real handshakes recorded on loopback
+with OpenSSL 3.0 by `tools/corpus/gen_tls.py` (TLS 1.0 to 1.3, SNI, ALPN, session id, ticket
+and PSK resumption, HelloRetryRequest, client certificates, version and cipher mismatches, a
+rejected certificate, a server closing without an answer, handshakes split into 60-byte segments,
+reordered and repeated segments, TLS 1.3 without middlebox compatibility, plain HTTP on port 443,
+missed SYN or SYN-ACK): all 33 rows found, all 561 cells equal, and every `conn.log` `service`
+equal. The four sweeps (71424 synthetic handshakes) agree in every cell of `ssl.log` and
+`conn.log`. `tests/zeek_ssl.rs` keeps these captures (and the alert sweep) with Zeek's logs.
+
+### Known differences
+
+- STARTTLS (SMTP, IMAP, POP3, XMPP, ...) is not followed: TLS is only found at the start of a TCP
+  connection. DTLS (UDP) is not analyzed.
+- SSL 2.0 `ClientHello` records are not read.
+- The client is always the originator. Zeek has a `^` letter for a `ClientHello` sent by the
+  responder (seen with DTLS); this was not reproduced over TCP.
+- `x509.log` and `files.log` are not written. A certificate gets a fingerprint when a small DER
+  reader accepts it (Zeek uses OpenSSL's parser); `sni_matches_cert` does not consider IP
+  addresses or partial wildcards (`w*.example.com`).
+- Not verified against Zeek: TLS 1.3 early data, record types other than 20 to 24 (oxilog stops
+  reading the connection), and a `HelloRetryRequest` that ends the connection (oxilog reports its
+  group as `curve`).
 
 ## http.log
 
