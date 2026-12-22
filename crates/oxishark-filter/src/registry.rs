@@ -252,6 +252,10 @@ pub const PROTOCOLS: &[&str] = &[
     "dhcp",
     "dhcpv6",
     "tls",
+    // The exceptions tshark adds to the tree: the frame ended before a dissector's data
+    // (`_ws.malformed`) or the capture did (`_ws.short`).
+    "_ws.malformed",
+    "_ws.short",
 ];
 
 /// Which protocol name tshark gives a frame carrying `dns.*` fields: UDP port 53 is `dns`, 5353
@@ -321,6 +325,7 @@ pub fn protocol_present(name: &str, fields: &Fields) -> bool {
                 && !fields.chain().contains(&"ssdp")
         }
         "tls" => fields.chain().contains(&"tls") || has_prefix(fields, "tls"),
+        "_ws.malformed" | "_ws.short" => fields.chain().contains(&name),
         _ => fields.fieldless_protocol(name) || has_prefix(fields, name),
     }
 }

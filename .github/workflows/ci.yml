@@ -198,6 +198,12 @@ jobs:
           export NODE_PATH=/tmp/pw/node_modules
           node tools/wasm/more-stats.mjs chromium
           node tools/wasm/more-stats.mjs webkit
+      - name: Problems tab vs `oxishark -Y <group filter>` (Chromium and WebKit)
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          export NODE_PATH=/tmp/pw/node_modules
+          node tools/wasm/problems.mjs chromium
+          node tools/wasm/problems.mjs webkit
       - name: Connections tab vs `oxiwatch` (Chromium and WebKit, desktop and phone)
         if: needs.changes.outputs.code == 'true'
         run: |

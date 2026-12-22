@@ -25,6 +25,7 @@ mod columns;
 mod legend;
 mod more_stats;
 mod packet;
+mod problems;
 pub(crate) mod rules;
 mod stats_run;
 mod time;

@@ -273,6 +273,17 @@ counted; **Download notice.log** saves the same text as `oxiwatch -r <capture> -
 The Wasm call is `Session::stats_notices(off, custom)` after a finished `conn` pass. `tools/wasm/alerts.mjs` checks it
 against `oxiwatch` in Chromium and WebKit (see "Built-in rules" in `docs/oxiwatch.md`).
 
+**Problems** is an expert-info style summary: one pass counts, among the frames that pass the display filter,
+the frames each group's display filter matches: malformed frames (`_ws.malformed`), frames cut by the capture
+length (`_ws.short`), bad ICMP/ICMPv6 checksums, TCP lost and ACKed-but-unseen segments, out-of-order segments,
+zero window, window full, resets (`tcp.flags.reset == 1`), retransmissions (plain, fast, spurious), duplicate ACKs,
+keep-alives, DNS response codes (NXDOMAIN, SERVFAIL, others) and HTTP 4xx/5xx. Each group shows its severity
+(Error, Warning, Note: tshark's expert level where `tshark -z expert` reports the condition, with its summary text),
+its count and its filter; a click applies the filter (within the page's filter, if any), so the packet list then
+shows exactly that many frames. The group list is `problems::GROUPS` in the Wasm crate; the spec is `problems`.
+`tools/wasm/problems.mjs` checks every count against `oxishark -Y <filter>` on the example captures, the click and
+the 390 px layout.
+
 **More statistics** runs the CLI's other `-z` statistics, chosen in a picker: `plen,tree`, `ptype,tree`,
 `ip_hosts,tree`, `ip_srcdst,tree`, `dests,tree`, `ip_ttl,tree` and their IPv6 forms (`ipv6_ptype`, `ipv6_hosts`,
 `ipv6_srcdst`, `ipv6_dests`, `ipv6_hop`), `icmp,srt`, `icmpv6,srt`, `dns,tree` and `hosts`. The counting is the CLI's

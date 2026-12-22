@@ -185,6 +185,10 @@ main [hidden] { display: none !important; }
 #stats tbody tr:hover, #stats tbody tr:focus { background: #eef2fa; }
 #stats .more { margin: 6px 0; }
 #stats .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0; }
+#stats table.problems { white-space: normal; }
+#stats .problems td { vertical-align: top; }
+#stats .problems small { color: #555; }
+:where(.dark) #stats .problems small { color: #cbd5e1; }
 #stats-more-kind { max-width: calc(100vw - 7em); }
 #stats pre.cli { margin: 0; padding: 6px 8px; font: 12px ui-monospace, monospace; white-space: pre; }
 #stats details { margin: 6px 0; }

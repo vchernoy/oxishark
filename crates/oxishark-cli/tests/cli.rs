@@ -511,8 +511,19 @@ fn shell_completion() {
             filter_only.push(name);
         }
     }
-    // A DCCP protocol label needs relative sequence numbers.
-    assert_eq!(filter_only, ["dccp", "mpls", "dhcp", "dhcpv6"]);
+    // A DCCP protocol label needs relative sequence numbers. The exception protocols are filter
+    // tests only.
+    assert_eq!(
+        filter_only,
+        [
+            "dccp",
+            "mpls",
+            "dhcp",
+            "dhcpv6",
+            "_ws.malformed",
+            "_ws.short"
+        ]
+    );
     let (code, _, err) = run(&args, &sample_pcap());
     assert_eq!(code, Some(0), "{err}");
     let (_, output, _) = run(&["--list-output-fields", "tcp."], &[]);
