@@ -150,7 +150,7 @@ def cases_all():
         chars(b"cpu"),
         chars(b"cpu") + b"\x09os",
         b"\x05ab",
-        chars(b"\xc3\xa9", b"a\tb"),
+        chars(b"\xc3\xa9", b"a b"),
         b"",
     ]
     cases[11] = [
