@@ -9,7 +9,7 @@
 
 The oracle also compares seeded corpora that are not in git and not created by `make corpus` (a directory that is
 missing is skipped): `detect/` (`gen_detect.py`), `reasm/` and `reasm_edge/` (`gen_reasm.py`), `overlap/` (`gen_overlap.py`),
-`hart/` (`gen_hart.py`), `payload_ports/` (`gen_payload_ports.py`) and the flow captures of `gen_flows.py`. Each script's docstring has its usage.
+`hart/` (`gen_hart.py`), `payload_ports/` (`gen_payload_ports.py`), `http_header/` (`gen_http_header.py`) and the flow captures of `gen_flows.py`. Each script's docstring has its usage.
 CI generates only `generated/`.
 
 There are no third-party packet captures in the repository: everything is generated here or captured on the local

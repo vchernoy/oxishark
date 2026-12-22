@@ -736,7 +736,9 @@ pub fn depends_on_flows(name: &str) -> bool {
 pub struct Flows {
     prefs: Prefs,
     limits: Limits,
-    map: HashMap<Key, Conv, BuildHasherDefault<Fx>>,
+    // Boxed: a `Conv` is large (two `Dir`s), and growing the table moves every entry, so the
+    // peak of a rehash is old table plus new table of whole entries.
+    map: HashMap<Key, Box<Conv>, BuildHasherDefault<Fx>>,
     /// Streams numbered so far (also those since dropped).
     streams: u32,
     /// Unacknowledged segments held over all conversations.
@@ -841,7 +843,7 @@ impl Flows {
             let conv = self.map.entry(key).or_insert_with(|| {
                 let stream = self.streams;
                 self.streams = stream.wrapping_add(1);
-                Conv::new(stream, f.compat())
+                Box::new(Conv::new(stream, f.compat()))
             });
             conv.last_frame = u32::try_from(fr.number).unwrap_or(u32::MAX);
             self.enforce_limits();
@@ -891,7 +893,7 @@ impl Flows {
         };
         let conv = self.map.entry(key).or_insert_with(|| {
             fresh = true;
-            Conv::new(next_stream(), seg.compat)
+            Box::new(Conv::new(next_stream(), seg.compat))
         });
         // A SYN that cannot belong to the conversation seen so far starts a new one.
         let mut start_new = false;
@@ -930,7 +932,7 @@ impl Flows {
         let mut before_reasm = conv.reasm_size();
         if start_new {
             // The old conversation (and its unacknowledged segments) is replaced.
-            *conv = Conv::new(next_stream(), seg.compat);
+            **conv = Conv::new(next_stream(), seg.compat);
             self.segments = self.segments.saturating_sub(before);
             self.reasm_bytes = self.reasm_bytes.saturating_sub(before_reasm);
             before = 0;
@@ -1041,6 +1043,11 @@ impl Conv {
                 return;
             }
         }
+        // tshark 4.6 hands a spurious retransmission to no application protocol even without
+        // reassembly (4.2 and 4.4 do, observed).
+        if !desegment && ann.drop_chain && matches!(seg.compat, Compat::V46 | Compat::V46Early) {
+            ann.strip_http = true;
+        }
         let upgraded = self.http_upgraded;
         if upgraded {
             ann.strip_http = true;
@@ -1053,7 +1060,9 @@ impl Conv {
                 fin: seg.flags & FIN != 0,
                 payload,
                 candidate: candidate || self.http_bound,
-                flagged: ann.drop_payload,
+                // A spurious retransmission is no subdissector's either with reassembly on
+                // (observed; without it the application fields stay).
+                flagged: ann.drop_chain,
             };
             let mut heads = self.heads;
             let (fwd, _) = self.pair(dir);
@@ -1065,6 +1074,9 @@ impl Conv {
                 &mut heads,
             );
             self.heads = heads;
+            if ann.drop_chain && !o.touched {
+                ann.strip_http = true;
+            }
             // A segment that does not look like HTTP by itself, in a conversation the heuristic
             // bound to HTTP: the plain dissection saw no message in it, the reassembly did.
             let found_in_bound = (!candidate || rest_at.is_some()) && !o.http.is_empty();

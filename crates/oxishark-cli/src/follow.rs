@@ -280,6 +280,10 @@ impl Streams {
 pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> ExitCode {
     let compat = super::compat();
     let mut out = super::flush::Out::new(super::OUT_BUF, o.flush_policy(path));
+    let stats = match super::start_stats(o, &mut reader) {
+        Ok(stats) => stats,
+        Err(code) => return code,
+    };
     let mut fragments = if o.defrag.v4 == Some(false) {
         oxishark_core::stats::UdpPayloads::ipv6_only()
     } else {
@@ -368,5 +372,6 @@ pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> Ex
     ) {
         return code;
     }
+    stats.finish();
     super::capture_status(compat, reader.report())
 }

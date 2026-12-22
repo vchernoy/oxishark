@@ -344,6 +344,23 @@ observed, not necessarily its intent.
   after the headers is the rule above.) 66 cells of the 432 on `bigFlows.pcap` were such responses (`302` with
   `Connection: close`).
 - Segments with holes are kept as ranges; a message completes when the ranges cover it.
+- **FIN in a segment of a response with no length** (issues #557, #556; observed with tshark 4.2.2 on synthetic captures,
+  `tools/corpus/gen_http_header.py`, and on a public capture; header lines ending in a bare LF behave like CRLF ones in all of
+  them). A response with no `Content-Length` and no chunking runs to the FIN. If the segment that completes the headers
+  carries the FIN, with or without body bytes, that segment ends the message: it shows `http.response.code` and
+  `tcp.reassembled.length` / `tcp.segment.count` (2 segments for headers cut in two). A segment that holds the whole response
+  and the FIN shows the fields and no reassembly. A FIN that carries data after the headers ended the message in an earlier
+  segment of three still ends it. A FIN-only segment after the segment that completed the headers shows nothing.
+- **Chunked bodies have no size limit** (issue #557, frame 21480 of the M57 capture
+  `net-2009-11-16-13:08`, `Transfer-Encoding:  chunked` with two spaces, `Connection: keep-alive` and
+  `Connection: Transfer-Encoding`): 200 segments, 273553 bytes, 30 chunks of up to 16 KiB were one message, reported by the
+  200th segment (`http.response.code` 200, `tcp.reassembled.length` 273553, `tcp.segment.count` 200). The double space and the
+  two `Connection` headers change nothing (synthetic captures with each variation match).
+- **Spurious retransmissions and reassembly** (issue #556, same capture, frames 1301, 5124, ...): a segment the analysis
+  calls a spurious retransmission (data that was acknowledged and is sent again) shows no `http.*` fields when TCP reassembly
+  is on, also when it holds a whole message (`http.response.code`, `http.content_length` empty). With reassembly off the
+  same frame shows them on 4.2.2 and 4.4.19; **[4.6]** (4.6.4 and 4.6.10) shows none there either. Seen for responses and requests, in one segment or several, and in the middle of a message in the
+  making.
 - **A segment that overlaps the end of a finished message by one byte** (issue #202; identical on 4.2.2, 4.4.19 and 4.6.10; probe
   captures: a message of two or three segments, then a segment whose first byte is the last byte of the message). A message
   that was put together from several segments (cut headers, a body with `Content-Length`, a first line completed by the next

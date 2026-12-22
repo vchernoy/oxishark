@@ -3,6 +3,35 @@ use crate::conn::Conn;
 use std::io::{self, Write};
 use std::net::IpAddr;
 
+/// The columns of `conn.log`, for [`crate::writer`].
+pub static SPEC: crate::writer::LogSpec = crate::writer::LogSpec {
+    path: "conn",
+    fields: &[
+        ("ts", "time"),
+        ("uid", "string"),
+        ("id.orig_h", "addr"),
+        ("id.orig_p", "port"),
+        ("id.resp_h", "addr"),
+        ("id.resp_p", "port"),
+        ("proto", "enum"),
+        ("service", "string"),
+        ("duration", "interval"),
+        ("orig_bytes", "count"),
+        ("resp_bytes", "count"),
+        ("conn_state", "string"),
+        ("local_orig", "bool"),
+        ("local_resp", "bool"),
+        ("missed_bytes", "count"),
+        ("history", "string"),
+        ("orig_pkts", "count"),
+        ("orig_ip_bytes", "count"),
+        ("resp_pkts", "count"),
+        ("resp_ip_bytes", "count"),
+        ("tunnel_parents", "set[string]"),
+        ("ip_proto", "count"),
+    ],
+};
+
 const FIELDS: &str = "ts\tuid\tid.orig_h\tid.orig_p\tid.resp_h\tid.resp_p\tproto\tservice\tduration\t\
 orig_bytes\tresp_bytes\tconn_state\tlocal_orig\tlocal_resp\tmissed_bytes\thistory\torig_pkts\t\
 orig_ip_bytes\tresp_pkts\tresp_ip_bytes\ttunnel_parents\tip_proto";
@@ -185,9 +214,9 @@ pub fn footer(out: &mut impl Write, closed: &str) -> io::Result<()> {
 /// The cells of one `conn.log` row, in the order of the `#fields` line.
 #[must_use]
 pub fn cells(c: &Conn) -> Vec<String> {
-    let total = c.pkts[0] + c.pkts[1];
-    // Zeek leaves duration and byte counts unset for a connection of a single packet.
-    let (duration, ob, rb) = if total <= 1 {
+    // Zeek leaves duration and byte counts unset when the duration is zero (a single packet,
+    // or packets all with the same time).
+    let (duration, ob, rb) = if c.last <= c.first {
         ("-".to_string(), "-".to_string(), "-".to_string())
     } else {
         (
@@ -203,7 +232,11 @@ pub fn cells(c: &Conn) -> Vec<String> {
     };
     vec![
         seconds(c.first),
-        uid(c),
+        if c.uid.is_empty() {
+            uid(c)
+        } else {
+            c.uid.clone()
+        },
         c.orig.0.to_string(),
         c.orig.1.to_string(),
         c.resp.0.to_string(),
@@ -216,7 +249,7 @@ pub fn cells(c: &Conn) -> Vec<String> {
         c.state.to_string(),
         flag(is_local(c.orig.0)).to_string(),
         flag(is_local(c.resp.0)).to_string(),
-        "0".to_string(),
+        c.missed.to_string(),
         history,
         c.pkts[0].to_string(),
         c.ip_bytes[0].to_string(),
@@ -262,13 +295,8 @@ pub fn selector(c: &Conn) -> String {
 /// stamps.
 #[must_use]
 pub fn text(rows: &[Conn], opened: &str, closed: &str) -> String {
-    let mut out = Vec::new();
-    let _ = header(&mut out, opened);
-    for c in rows {
-        let _ = row(&mut out, c);
-    }
-    let _ = footer(&mut out, closed);
-    String::from_utf8(out).unwrap_or_default()
+    let cells: Vec<Vec<String>> = rows.iter().map(cells).collect();
+    crate::writer::text(&SPEC, &cells, opened, closed)
 }
 
 #[cfg(test)]

@@ -1,0 +1,131 @@
+# Releasing
+
+Pushing a version tag publishes ready-to-run CLI binaries on a GitHub Release. The workflow is
+[`.github/workflows/release.yml`](../.github/workflows/release.yml).
+
+## What a release contains
+
+| File | Contents |
+|---|---|
+| `oxishark-x86_64-unknown-linux-musl.tar.gz` | Linux x86_64, fully static (musl) |
+| `oxishark-aarch64-unknown-linux-musl.tar.gz` | Linux arm64, fully static (musl) |
+| `oxishark-aarch64-apple-darwin.tar.gz` | macOS, Apple Silicon |
+| `oxishark-x86_64-apple-darwin.tar.gz` | macOS, Intel |
+| `oxishark-x86_64-pc-windows-msvc.zip` | Windows x64, static C runtime |
+| `oxishark-aarch64-pc-windows-msvc.zip` | Windows ARM64, static C runtime |
+| `SHA256SUMS` | SHA-256 of every archive, in `sha256sum` format |
+| `install.sh`, `install.ps1` | the installers from [`packaging/`](../packaging/) |
+| `oxishark.rb` | the Homebrew formula, filled in for this release |
+
+Each archive holds the `oxishark` executable, both licence files and the README. libzstd is
+compiled from the bundled sources and linked statically on every target, and no build needs a
+runtime that is not part of the OS: before packaging, CI checks `file` (static on Linux),
+`otool -L` (system libraries only on macOS) and the PE import table (no `vcruntime`, `ucrtbase`
+or zstd DLL on Windows). Every target builds on a runner with its own CPU, and the unpacked
+archive must print the expected `--version` and answer the README DNS query on both sample
+captures with an empty environment. The macOS Intel build is compiled on Apple Silicon and
+smoke-tested there under Rosetta 2.
+
+Archive names carry no version, so `https://github.com/vchernoy/oxishark/releases/latest/download/<file>`
+always points at the newest full release.
+
+## How releases are made
+
+Nobody has to push a tag: the workflow creates the tag itself, in the same run that publishes
+(a tag created with `GITHUB_TOKEN` would not start another workflow).
+
+### Pre-releases: automatic
+
+On every push to `main` the workflow reads `version` under `[workspace.package]` in `Cargo.toml`.
+If that version has no tag yet (neither `vX.Y.Z` nor any `vX.Y.Z-rc.N`), the run builds and
+tests all six targets, creates `vX.Y.Z-rc.1` on that commit and publishes it as a GitHub
+pre-release. If a tag exists, the run stops after reading the version. So:
+
+- raising the version in `Cargo.toml` and merging produces `vX.Y.Z-rc.1` for the new version;
+- later pre-releases of the same version are made by hand: Actions → Release → Run workflow on
+  `main` with kind **prerelease**, which publishes the next free number (`rc.2`, `rc.3`, ...).
+
+Pre-releases are not marked "latest", so `releases/latest/download/...` and the installers'
+default keep pointing at the last full release, and they never update the Homebrew tap. To try
+one, pass its version: `curl -fsSL .../install.sh | OXISHARK_VERSION=0.1.0-rc.1 sh`.
+
+### Official releases: only on the maintainer's request
+
+Run Actions → Release → Run workflow on `main` with kind **official** and version equal to the
+version in `Cargo.toml` (for example `0.1.0`; the run stops if they differ, or if `v0.1.0`
+already exists). Agents start this run only when the maintainer asks for an official release in
+their own words.
+
+An official release first runs extra checks that pre-releases skip, and publishes only if all of
+them pass:
+
+- **CI is green on that commit**: the run waits for the `CI` workflow of the push to `main` (fmt,
+  clippy, tests, MSRV, the tshark comparison, the wasm build and browser check).
+- **The full test suite on every release target**: `cargo test --workspace --release` natively on
+  Linux musl x86_64 and arm64, macOS Apple Silicon and Intel (Rosetta 2), Windows x64 and ARM64,
+  with the same static settings as the shipped binaries. (On a test run on Dec 22 the two macOS
+  targets failed in the bash completion test, #603; fix it before the first official release.)
+- **The held-out comparison** (`heldout.yml`): fresh captures that are not in the corpus,
+  compared with tshark.
+Not included yet: the comparison against several tshark versions (`tshark-versions.yml`) fails
+before comparing anything on current runners (#601) and joins these checks once
+it works; the nightly fuzz run (long, tracked in #560); and the performance comparison (its
+numbers vary between runners, so it would block releases on noise).
+
+The release is then marked "latest", and the Homebrew step runs (see below).
+
+### A pushed tag still works
+
+Pushing `vX.Y.Z` or `vX.Y.Z-rc.N` by hand publishes that tag. The part before the suffix must
+equal the version in `Cargo.toml`; a tag without a suffix counts as official and runs the extra
+checks.
+
+### Checks on every publish
+
+Before anything is published the run builds and tests all six targets, runs both installers and
+`brew install` against the new archives; after publishing it installs once more from the release
+itself on Linux, macOS and Windows. Pull requests that change the workflow, `tools/release/` or
+`packaging/` run every step except publishing, and so does a manual run with kind **dry-run**.
+
+## Homebrew
+
+[`packaging/homebrew/oxishark.rb.tmpl`](../packaging/homebrew/oxishark.rb.tmpl) is reviewed like
+any other file. On each release `tools/release/fill_formula.py` replaces only `{{VERSION}}` (the tag without its `v`) and the
+four `{{SHA256_...}}` placeholders from `SHA256SUMS`, fails if any placeholder is left, and the
+result is attached to the release as `oxishark.rb`. CI audits it with `brew audit --strict` and
+installs it from the local archives with `brew install` and `brew test`.
+
+The formula is published by copying `oxishark.rb` from the release, unchanged, to
+`Formula/oxishark.rb` in [vchernoy/homebrew-oxishark](https://github.com/vchernoy/homebrew-oxishark).
+Users then install with:
+
+```sh
+brew install vchernoy/oxishark/oxishark
+```
+
+Until the tap token exists, the copy is done by hand (or by an agent) after each official release:
+
+```sh
+gh release download v0.1.0 --repo vchernoy/oxishark --pattern oxishark.rb
+cp oxishark.rb ../homebrew-oxishark/Formula/oxishark.rb   # a clone of the tap
+```
+
+### Optional: let the workflow update the tap
+
+For an official release, the publish job pushes the formula to the tap itself once the repository has the secret
+`HOMEBREW_TAP_TOKEN`; without it the step prints a notice and is skipped, and the release is
+still published. Pre-releases never update the tap. To enable it:
+
+1. On GitHub, open Settings → Developer settings → Personal access tokens → Fine-grained tokens →
+   Generate new token.
+2. Repository access: **Only select repositories** → `vchernoy/homebrew-oxishark`.
+   Permissions: **Contents: Read and write** (nothing else). Pick an expiry and note it.
+3. In `vchernoy/oxishark` → Settings → Secrets and variables → Actions → New repository secret,
+   name it `HOMEBREW_TAP_TOKEN` and paste the token.
+
+## Not done yet
+
+macOS code signing and notarization, and Windows code signing, need paid certificates and are
+a separate decision. A binary downloaded with a browser on macOS is blocked by Gatekeeper until
+it is allowed in System Settings → Privacy & Security; `install.sh`, `curl` and Homebrew are not
+affected.
