@@ -790,6 +790,10 @@ and Ethernet addresses stay numeric.
 [Field coverage, non-empty cells and exact rows by corpus and tshark release](docs/tshark-versions.md#compatibility-counts)
 show the counts behind each percentage. The raw CLI comparisons retain generated values
 and escaping differences that the normalized table comparison below omits.
+[Protocol coverage](docs/protocol-coverage.md) gives, per protocol, the share of tshark's fields
+that oxishark emits and the agreement on populated cells, rerun weekly against tshark 4.2.2.
+[Blind checks](docs/blind-checks.md) record results on captures from outside the repository, and
+[speed history](docs/speed-history.md) the benchmark ratio over time.
 
 oxishark imitates the chosen tshark version (the `Compat` profile, the variable `OXISHARK_COMPAT=4.2|4.4.19|4.6.4|4.6.10`, which the oracle sets
 from `tshark -v`), so the agreement is the same on both versions:
