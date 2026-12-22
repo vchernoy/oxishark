@@ -11,6 +11,7 @@ pub mod dissect;
 mod dns;
 mod dns_rr;
 pub mod flow;
+pub mod follow;
 mod hart;
 pub mod hierarchy;
 mod http;
