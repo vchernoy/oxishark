@@ -204,11 +204,8 @@ impl crate::Fields {
 impl crate::Fields {
     /// The two ends of the conversation a DNS message of the frame travels in.
     fn dns_ends(&self) -> Option<crate::dns_match::Conv> {
-        let port = |name| self.get_all(name).last()?.parse::<u16>().ok();
-        if let (Some((src, dst)), Some(sport), Some(dport)) =
-            (self.3, port("udp.srcport"), port("udp.dstport"))
-        {
-            return Some((((src, sport), (dst, dport)), false));
+        if let Some(h) = self.5.udp_hdr {
+            return Some(((h.src, h.dst), false));
         }
         let seg = self.segment()?;
         Some((((seg.src, seg.sport), (seg.dst, seg.dport)), true))
