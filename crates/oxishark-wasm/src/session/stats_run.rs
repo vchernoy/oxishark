@@ -15,6 +15,7 @@
 //! small). The hierarchy counts distinct paths and stops if the result would
 //! exceed [`MAX_ROWS`] rows including the frame root.
 
+use super::more_stats::More;
 use super::{Session, Store, from_js, js_num};
 use crate::push_json_str;
 use crate::summary::{Need, resolve};
@@ -34,8 +35,10 @@ enum Stat {
     Table(Table),
     Phs(Hierarchy),
     Io(IoStat),
-    /// Zeek-style connections (`oxiwatch`'s `conn.log`); the string is the `#open`/`#close` stamp.
-    Conn(Box<oxiwatch::Logs>, String),
+    /// Zeek-style logs (`oxiwatch`'s `conn.log`, `dns.log`, ...), see [`super::watch`].
+    Conn(Box<super::watch::Watch>),
+    /// One of the "More statistics" (`dns,tree`, `icmp,srt`, `plen,tree`, ..).
+    More(Box<More>),
 }
 
 /// A statistics pass in progress.
@@ -124,37 +127,15 @@ fn push_hierarchy(out: &mut String, tree: &Hierarchy) {
     out.push(']');
 }
 
-/// `"kind":"conn","rows":[[22 conn.log cells],..],"selectors":[..],"log":".."`: the cells
-/// exactly as `oxiwatch` writes them, a display filter per connection and the whole file.
-fn push_connections(out: &mut String, logs: &oxiwatch::Logs, stamp: &str) {
-    use oxiwatch::log;
-    let rows = logs.conns();
-    out.push_str("\"kind\":\"conn\",\"rows\":[");
-    for (k, c) in rows.iter().enumerate() {
-        if k > 0 {
-            out.push(',');
-        }
-        out.push('[');
-        for (j, cell) in log::cells(c).iter().enumerate() {
-            if j > 0 {
-                out.push(',');
-            }
-            push_json_str(out, cell);
-        }
-        out.push(']');
-    }
-    out.push_str("],\"selectors\":[");
-    for (k, c) in rows.iter().enumerate() {
-        if k > 0 {
-            out.push(',');
-        }
-        push_json_str(out, &log::selector(c));
-    }
-    out.push_str("],\"log\":");
-    push_json_str(out, &log::text(&rows, stamp, stamp));
-}
-
 impl StatRun {
+    /// The logs of a finished Connections pass.
+    pub(super) fn watch(&self) -> Option<&super::watch::Watch> {
+        match &self.stat {
+            Stat::Conn(w) if self.error.is_none() && self.next >= self.total => Some(w),
+            _ => None,
+        }
+    }
+
     // Count one frame without reading its bytes when the index is sufficient.
     fn count_indexed(&mut self, session: &Session) -> bool {
         if !session.use_summary {
@@ -245,7 +226,12 @@ impl StatRun {
                 io.add_fields(fr, &fields, &[pass], !fields.io_tap_skipped());
                 self.check_intervals();
             }
-            Stat::Conn(table, _) => {
+            Stat::More(more) => {
+                if let Err(e) = more.count(fr, &fields, pass) {
+                    self.error = Some(e);
+                }
+            }
+            Stat::Conn(table) => {
                 if pass {
                     table.frame_fields(fr, &fields);
                     if table.len() > MAX_ROWS {
@@ -262,7 +248,12 @@ impl StatRun {
         let mut out = String::from("{\"ok\":true,");
         match &self.stat {
             Stat::Phs(tree) => push_hierarchy(&mut out, tree),
-            Stat::Conn(table, stamp) => push_connections(&mut out, table, stamp),
+            Stat::Conn(watch) => watch.push_result(&mut out),
+            Stat::More(more) => {
+                if let Err(e) = more.push_result(&mut out) {
+                    return failure(&e);
+                }
+            }
             Stat::Table(t) => {
                 let spec = t.spec();
                 let (kind, proto) = kind_name(spec);
@@ -382,8 +373,9 @@ impl Session {
 impl Session {
     /// Starts a statistics pass, dropping the one in progress. `spec` is `conv,<type>`,
     /// `conn,<unix seconds>` (Zeek-style connections, the page's clock for the log header),
-    /// `io,phs`, `endpoints,<type>` (`eth`, `ip`, `ipv6`, `tcp`, `udp`) or `io,stat,<interval>` (seconds,
-    /// 0 for the whole capture), the arguments of the CLI's `-z`; `filter` is a display filter
+    /// `io,phs`, `endpoints,<type>` (`eth`, `ip`, `ipv6`, `tcp`, `udp`), `io,stat,<interval>` (seconds,
+    /// 0 for the whole capture) or one of the "More statistics" (see `more_stats::SPECS`;
+    /// `hosts;<capture name>`), the arguments of the CLI's `-z`; `filter` is a display filter
     /// (blank for none) that restricts the counted frames like `-z conv,tcp,<filter>` does.
     /// Returns `{"ok":true,"total":N}` or `{"ok":false,"message":".."}` (the shape of
     /// [`Session::set_filter`] when the filter is wrong).
@@ -402,7 +394,8 @@ impl Session {
         let (stat, fragments) = if let Some(rest) = spec.strip_prefix("conn") {
             // `conn,<unix seconds>`: the page's clock for the `#open`/`#close` lines.
             let secs = rest.trim_start_matches(',').parse::<u64>().unwrap_or(0);
-            (Stat::Conn(Box::default(), oxiwatch::log::stamp(secs)), None)
+            let stamp = oxiwatch::log::stamp(secs);
+            (Stat::Conn(Box::new(super::watch::Watch::new(stamp))), None)
         } else if spec == "io,phs" {
             (Stat::Phs(Hierarchy::new(text)), None)
         } else if let Some(io) = IoSpec::parse(spec, Compat::default()) {
@@ -412,6 +405,8 @@ impl Session {
             };
             io.columns = vec![filter.to_owned()];
             (Stat::Io(IoStat::new(io)), None)
+        } else if let Some(more) = More::parse(spec, filter) {
+            (Stat::More(Box::new(more)), None)
         } else if let Some(mut t) = Spec::parse(spec) {
             t.filter = text;
             // As the CLI does for unfiltered UDP and IP statistics: a fragmented datagram counts
@@ -688,6 +683,8 @@ mod tests {
             ("io,stat,0.001", "frame.number == 4"),
             ("io,stat,0.001", "frame.number == 0"),
             ("io,stat,0.1", "http.request.uri contains \"example\""),
+            ("conn,0", ""),
+            ("conn,0", "tcp.port == 80"),
         ] {
             whole.set_summary(false);
             let want = memory(&mut whole, spec, filter, u32::MAX);

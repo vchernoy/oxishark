@@ -3,9 +3,10 @@
 // pass, close) is served between two steps. The counting is Rust's (the CLI's `-z conv,*`,
 // `-z endpoints,*`, `-z io,stat`); this file only paces it and reads the frame bytes back from OPFS.
 //
-// Messages in:  {type:"stats", id, spec, filter} | {type:"stats-cancel"}
+// Messages in:  {type:"stats", id, spec, filter} | {type:"stats-cancel"} |
+//               {type:"stats-notices", id, off, custom} (the Alerts tab, on a finished conn pass)
 // Messages out: {type:"stats-progress", id, done, total} | {type:"stats-result", id, json, ms} |
-//               {type:"stats-error", id, message, kind?, offset?}
+//               {type:"stats-error", id, message, kind?, offset?} | {type:"stats-notices", id, json}
 
 const STEP_MS = 25; // a step takes about this long
 const REPORT_MS = 100; // progress messages are at most this often
@@ -67,6 +68,12 @@ export function createStats(host) {
 
   return {
     run,
+    /** The Alerts tab: oxiwatch rules on the logs of the finished Connections pass (no recount). */
+    notices(id, off, custom) {
+      const s = host.session();
+      const json = s ? s.stats_notices(off ?? "", custom ?? "") : JSON.stringify({ ok: false, message: "no capture" });
+      host.post({ type: "stats-notices", id, json });
+    },
     /** Stops the running pass (it notices between two steps) and frees what it holds. */
     cancel() {
       generation += 1;

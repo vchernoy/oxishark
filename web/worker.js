@@ -15,7 +15,7 @@
 //
 // Messages in:  {type:"layout", id, columns, time} | {type:"rules", id, text, enabled} | {type:"rules-check", id, text} | {type:"save", id, format, filter, expected} | {type:"save-cancel"} | {type:"save-size", id, format, indices, all} |
 //               {type:"open", blob, name, lastModified, keep, summary} | {type:"open-stored", id, summary} | {type:"filter", id, text} |
-//               {type:"rows", id, indices, colors, ver} | {type:"close", forget} | {type:"stats", ...} | {type:"stats-cancel"}
+//               {type:"rows", id, indices, colors, ver} | {type:"close", forget} | {type:"stats", ...} | {type:"stats-cancel"} | {type:"stats-notices", ...}
 // Messages out: progress, opened, scan, filter-error, rows, closed, error, save-progress, saved, save-error, save-size,
 //               layout-set, rules-set, rules-checked, rule-counts (see handlers below).
 import wasm from "./pkg/oxishark_wasm_bg.wasm";
@@ -691,6 +691,7 @@ self.onmessage = async ({ data }) => {
     }
     else if (data.type === "stats") await stats.run(data.id, data.spec, data.filter);
     else if (data.type === "stats-cancel") stats.cancel();
+    else if (data.type === "stats-notices") stats.notices(data.id, data.off, data.custom);
     else if (data.type.startsWith("names-")) names.handle(data);
     else if (data.type === "details" && session) {
       let bytes = new Uint8Array();

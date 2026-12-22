@@ -1,0 +1,532 @@
+//! The Connections tab: every `oxiwatch` log of the frames that pass the filter.
+//!
+//! [`Watch`] feeds the frames into [`oxiwatch::Logs`] during the pass and ends it once, when the
+//! page first asks for the result: `conn.log` and each protocol log (`dns.log`, `http.log`, ...)
+//! with the cells and the whole text exactly as `oxiwatch -r <capture>` writes them, and for each
+//! row a display filter that selects its connection's packets. The Alerts tab evaluates `oxiwatch`
+//! rules ([`oxiwatch::rules`]) on the same finished logs ([`Session::stats_notices`]).
+
+use super::Session;
+use crate::push_json_str;
+use oxishark_core::Frame;
+use oxishark_core::dissect::Fields;
+use oxiwatch::rules::{self, Rules};
+use oxiwatch::{Conn, Logs, Output, log, writer};
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
+use wasm_bindgen::prelude::wasm_bindgen;
+
+/// The logs of a pass: being filled, then finished.
+pub(super) struct Watch {
+    logs: RefCell<Logs>,
+    done: OnceCell<Finished>,
+    /// The `#open`/`#close` stamp (the page's clock).
+    stamp: String,
+}
+
+/// The logs once the pass is over.
+pub(super) struct Finished {
+    conns: Vec<Conn>,
+    /// `conn.log`, then each protocol log that has rows (the order of `oxiwatch`'s files).
+    outputs: Vec<Output>,
+    /// The display filter of each connection, by uid.
+    by_uid: HashMap<String, String>,
+}
+
+impl Watch {
+    pub(super) fn new(stamp: String) -> Self {
+        Watch {
+            logs: RefCell::new(Logs::default()),
+            done: OnceCell::new(),
+            stamp,
+        }
+    }
+
+    /// Adds one frame that passed the filter.
+    pub(super) fn frame_fields(&self, frame: &Frame<'_>, fields: &Fields) {
+        self.logs.borrow_mut().frame_fields(frame, fields);
+    }
+
+    /// Connections seen so far.
+    pub(super) fn len(&self) -> usize {
+        self.logs.borrow().len()
+    }
+
+    /// Ends the logs (the first call) and gives them.
+    pub(super) fn finished(&self) -> &Finished {
+        self.done.get_or_init(|| {
+            let logs = std::mem::take(&mut *self.logs.borrow_mut());
+            let (conns, outputs) = logs.finish_with_conns();
+            let by_uid = outputs
+                .first()
+                .map_or(&[][..], |o| &o.rows[..])
+                .iter()
+                .zip(&conns)
+                .filter_map(|(row, c)| Some((row.get(1)?.clone(), log::selector(c))))
+                .collect();
+            Finished {
+                conns,
+                outputs,
+                by_uid,
+            }
+        })
+    }
+
+    /// `"kind":"conn","rows":[[22 conn.log cells],..],"selectors":[..],"log":"..","logs":[..]`:
+    /// `conn.log` as before, and in `logs` every protocol log `oxiwatch` knows, in its order:
+    /// `{"name":"dns","fields":[..],"types":[..],"rows":[[cells],..],"selectors":[..],"log":".."}`
+    /// (no rows and an empty `log` when the capture has none, as `oxiwatch --stdout --log dns`).
+    pub(super) fn push_result(&self, out: &mut String) {
+        let f = self.finished();
+        let by_uid = &f.by_uid;
+        let conn = f.outputs.first().map_or(&[][..], |o| &o.rows[..]);
+        out.push_str("\"kind\":\"conn\",\"rows\":[");
+        push_rows(out, &log::SPEC, conn);
+        out.push_str("],\"selectors\":[");
+        for (k, c) in f.conns.iter().enumerate() {
+            if k > 0 {
+                out.push(',');
+            }
+            push_json_str(out, &log::selector(c));
+        }
+        out.push_str("],\"log\":");
+        push_json_str(
+            out,
+            &writer::text(&log::SPEC, conn, &self.stamp, &self.stamp),
+        );
+        out.push_str(",\"logs\":[");
+        for (k, a) in oxiwatch::analyzers::all().iter().enumerate() {
+            let spec = a.spec();
+            if k > 0 {
+                out.push(',');
+            }
+            let rows = f
+                .outputs
+                .iter()
+                .find(|o| o.spec.path == spec.path)
+                .map_or(&[][..], |o| &o.rows[..]);
+            push_log(out, spec, rows, by_uid, &self.stamp);
+        }
+        out.push(']');
+    }
+
+    /// `"fields":[..],"rows":[[notice.log cells],..],"selectors":[..],"triggers":[..],"log":".."`:
+    /// the notices of `rules` on the finished logs, as `oxiwatch --rules` writes them (`log` is
+    /// empty when no rule fired), with, for each notice, a display filter for the connections of
+    /// the rows that made it fire and how many rows those were.
+    fn push_notices(&self, out: &mut String, rules: &Rules) {
+        let f = self.finished();
+        let (notice, triggers) = rules.notices_with_triggers(&f.outputs);
+        out.push_str("\"fields\":[");
+        push_names(out, rules::SPEC.fields.iter().map(|(n, _)| *n));
+        out.push_str("],\"rows\":[");
+        push_rows(out, &rules::SPEC, &notice.rows);
+        out.push_str("],\"selectors\":[");
+        for (k, t) in triggers.iter().enumerate() {
+            if k > 0 {
+                out.push(',');
+            }
+            let uids = f
+                .outputs
+                .iter()
+                .find(|o| o.spec.path == t.log)
+                .map(|o| {
+                    let col = uid_column(o.spec);
+                    t.rows
+                        .iter()
+                        .filter_map(|&r| o.rows.get(r)?.get(col?).cloned())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                })
+                .unwrap_or_default();
+            push_json_str(out, &selector(&uids, &f.by_uid));
+        }
+        out.push_str("],\"triggers\":[");
+        for (k, t) in triggers.iter().enumerate() {
+            if k > 0 {
+                out.push(',');
+            }
+            out.push_str(&t.rows.len().to_string());
+        }
+        out.push_str("],\"log\":");
+        if notice.rows.is_empty() {
+            out.push_str("\"\"");
+        } else {
+            push_json_str(
+                out,
+                &writer::text(&rules::SPEC, &notice.rows, &self.stamp, &self.stamp),
+            );
+        }
+    }
+}
+
+#[wasm_bindgen]
+impl Session {
+    /// The Alerts tab: the notices of the built-in rules (`crates/oxiwatch/rules/builtin.rules`)
+    /// except those named in `off` (one name per line), then of the rules in `custom` (the format
+    /// of `oxiwatch --rules`, `docs/oxiwatch.md`), on the logs of the finished Connections pass
+    /// (`stats_begin("conn,..")`).
+    ///
+    /// Returns `{"ok":true,"builtin":[{"name","about","on"},..],` and the notices (see
+    /// `Watch::push_notices`) `}`, or `{"ok":false,"message":".."}` when `custom` does not parse
+    /// (`your rules: line N: ..`) or no Connections pass is finished.
+    #[must_use]
+    pub fn stats_notices(&self, off: &str, custom: &str) -> String {
+        let Some(watch) = self.stats.as_ref().and_then(|r| r.watch()) else {
+            return failure("no finished Connections pass");
+        };
+        let off: Vec<&str> = off.lines().map(str::trim).collect();
+        let builtin = blocks(rules::BUILTIN);
+        let mut rules = Rules::default();
+        let mut out = String::from("{\"ok\":true,\"builtin\":[");
+        for (k, b) in builtin.iter().enumerate() {
+            let on = !off.contains(&b.name);
+            if on {
+                match Rules::parse(&b.text) {
+                    Ok(r) => rules.extend(r),
+                    Err(e) => return failure(&format!("{}: {e}", b.name)),
+                }
+            }
+            if k > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"name\":");
+            push_json_str(&mut out, b.name);
+            out.push_str(",\"about\":");
+            push_json_str(&mut out, &b.about);
+            out.push_str(if on {
+                ",\"on\":true}"
+            } else {
+                ",\"on\":false}"
+            });
+        }
+        match Rules::parse(custom) {
+            Ok(r) => rules.extend(r),
+            Err(e) => return failure(&format!("your rules: {e}")),
+        }
+        out.push_str("],");
+        watch.push_notices(&mut out, &rules);
+        out.push('}');
+        out
+    }
+}
+
+/// `{"ok":false,"message":".."}`.
+fn failure(message: &str) -> String {
+    let mut out = String::from("{\"ok\":false,\"message\":");
+    push_json_str(&mut out, message);
+    out.push('}');
+    out
+}
+
+/// One rule of a rules file, for the page's switches.
+struct Block<'a> {
+    name: &'a str,
+    /// The comment lines right above the rule, without `#`.
+    about: String,
+    /// The rule's text, from `rule` to its closing brace.
+    text: String,
+}
+
+/// Splits a rules file into its rules (each `rule Name {` block ends at a line that is only `}`).
+fn blocks(file: &str) -> Vec<Block<'_>> {
+    let mut out = Vec::new();
+    let mut about: Vec<&str> = Vec::new();
+    let mut lines = file.lines();
+    while let Some(line) = lines.next() {
+        let t = line.trim();
+        if let Some(c) = t.strip_prefix('#') {
+            about.push(c.trim());
+        } else if let Some(rest) = t.strip_prefix("rule ") {
+            let name = rest.trim_end_matches('{').trim();
+            let mut text = vec![line];
+            if !t.ends_with('}') {
+                for l in lines.by_ref() {
+                    text.push(l);
+                    if l.trim() == "}" {
+                        break;
+                    }
+                }
+            }
+            out.push(Block {
+                name,
+                about: about.join(" "),
+                text: text.join("\n") + "\n",
+            });
+            about.clear();
+        } else {
+            about.clear();
+        }
+    }
+    out
+}
+
+/// The column of a log that names its connection: `uid`, or `uids` (a set, in dhcp.log).
+fn uid_column(spec: &writer::LogSpec) -> Option<usize> {
+    spec.fields
+        .iter()
+        .position(|(n, _)| *n == "uid" || *n == "uids")
+}
+
+/// The rows as JSON arrays of the cells the tab-separated log shows.
+fn push_rows(out: &mut String, spec: &writer::LogSpec, rows: &[Vec<String>]) {
+    for (k, row) in rows.iter().enumerate() {
+        if k > 0 {
+            out.push(',');
+        }
+        out.push('[');
+        for (j, cell) in writer::ascii(spec, row).iter().enumerate() {
+            if j > 0 {
+                out.push(',');
+            }
+            push_json_str(out, cell);
+        }
+        out.push(']');
+    }
+}
+
+fn push_names(out: &mut String, names: impl Iterator<Item = &'static str>) {
+    for (k, n) in names.enumerate() {
+        if k > 0 {
+            out.push(',');
+        }
+        push_json_str(out, n);
+    }
+}
+
+/// One protocol log of the result (see [`Watch::push_result`]).
+fn push_log(
+    out: &mut String,
+    spec: &writer::LogSpec,
+    rows: &[Vec<String>],
+    by_uid: &HashMap<String, String>,
+    stamp: &str,
+) {
+    out.push_str("{\"name\":");
+    push_json_str(out, spec.path);
+    out.push_str(",\"fields\":[");
+    push_names(out, spec.fields.iter().map(|(n, _)| *n));
+    out.push_str("],\"types\":[");
+    push_names(out, spec.fields.iter().map(|(_, t)| *t));
+    out.push_str("],\"rows\":[");
+    push_rows(out, spec, rows);
+    out.push_str("],\"selectors\":[");
+    let uid = uid_column(spec);
+    for (k, row) in rows.iter().enumerate() {
+        if k > 0 {
+            out.push(',');
+        }
+        let cell = uid.and_then(|i| row.get(i)).map_or("", String::as_str);
+        push_json_str(out, &selector(cell, by_uid));
+    }
+    out.push_str("],\"log\":");
+    if rows.is_empty() {
+        out.push_str("\"\"");
+    } else {
+        push_json_str(out, &writer::text(spec, rows, stamp, stamp));
+    }
+    out.push('}');
+}
+
+/// The display filter for a row's `uid` (or `uids`, a set): its connection's, or the connections
+/// joined with `||`; empty when no connection has that uid.
+fn selector(uids: &str, by_uid: &HashMap<String, String>) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for u in uids.split(',') {
+        match by_uid.get(u) {
+            Some(s) if !parts.contains(&s.as_str()) => parts.push(s),
+            _ => {}
+        }
+    }
+    match parts.as_slice() {
+        [one] => (*one).to_owned(),
+        many => many
+            .iter()
+            .map(|s| format!("({s})"))
+            .collect::<Vec<_>>()
+            .join(" || "),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Session;
+    use super::*;
+
+    /// The logs `oxiwatch -r <capture>` writes, with `x` as the clock.
+    fn oxiwatch(bytes: &[u8]) -> Vec<(String, String)> {
+        let capture = oxishark_core::capture::read_capture(bytes).unwrap_or_default();
+        let mut logs = Logs::default();
+        for f in &capture.frames {
+            logs.frame(f);
+        }
+        logs.finish()
+            .iter()
+            .map(|o| {
+                (
+                    o.spec.path.to_owned(),
+                    writer::text(o.spec, &o.rows, "x", "x"),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_log_equals_oxiwatch() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/examples/varied.pcap");
+        let bytes = std::fs::read(path).unwrap_or_default();
+        let want = oxiwatch(&bytes);
+        assert!(want.len() > 2, "varied.pcap should have protocol logs");
+        let mut s = Session::from_bytes(&bytes).unwrap_or_else(|_| unreachable!());
+        assert!(s.stats_begin("conn,0", "").starts_with("{\"ok\":true"));
+        while s.stats_progress()[2] == 0.0 {
+            assert!(s.stats_step(5) > 0);
+        }
+        let got = s.stats_result();
+        // Asking again gives the same result (the logs are ended once).
+        assert_eq!(s.stats_result(), got);
+        let stamp = log::stamp(0);
+        for (name, text) in &want {
+            let mut quoted = format!("\"name\":\"{name}\",");
+            if name == "conn" {
+                quoted = "\"kind\":\"conn\",".to_owned();
+            }
+            let mut log = String::from("\"log\":");
+            push_json_str(&mut log, &text.replace("\tx\n", &format!("\t{stamp}\n")));
+            let at = got
+                .find(&quoted)
+                .unwrap_or_else(|| unreachable!("no {name} log"));
+            let next = got
+                .get(at + 1..)
+                .and_then(|r| r.find("\"log\":"))
+                .map_or(0, |k| at + 1 + k);
+            assert!(
+                got.get(next..).is_some_and(|r| r.starts_with(&log)),
+                "{name}.log differs"
+            );
+        }
+        // Every row of a protocol log selects its connection.
+        assert!(got.contains("\"name\":\"dns\""));
+        assert!(
+            !got.contains("\"selectors\":[\"\""),
+            "a row without a filter"
+        );
+    }
+
+    #[test]
+    fn builtin_blocks() {
+        let b = blocks(rules::BUILTIN);
+        let names: Vec<&str> = b.iter().map(|b| b.name).collect();
+        assert_eq!(
+            names,
+            [
+                "Scan::Port_Scan",
+                "DNS::NXDOMAIN_Storm",
+                "Conn::Repeated_Failures"
+            ]
+        );
+        for block in &b {
+            assert!(block.about.len() > 20, "{}: no description", block.name);
+            assert!(
+                !block.about.contains("Built-in"),
+                "{}: file header",
+                block.name
+            );
+            assert_eq!(Rules::parse(&block.text).map(|r| r.len()).ok(), Some(1));
+        }
+        let one = blocks("rule A { above 1 }\n# x\nrule B {\n above 2\n}\n");
+        assert_eq!(one.len(), 2);
+        assert_eq!(one[1].about, "x");
+        assert_eq!(one[1].text, "rule B {\n above 2\n}\n");
+    }
+
+    /// Runs a Connections pass over a capture of web/examples.
+    fn pass(name: &str) -> (Session, Vec<u8>) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../web/examples/{name}"));
+        let bytes = std::fs::read(path).unwrap_or_default();
+        let mut s = Session::from_bytes(&bytes).unwrap_or_else(|_| unreachable!());
+        assert!(s.stats_notices("", "").contains("no finished"));
+        assert!(s.stats_begin("conn,0", "").starts_with("{\"ok\":true"));
+        while s.stats_progress()[2] == 0.0 {
+            assert!(s.stats_step(5) > 0);
+        }
+        (s, bytes)
+    }
+
+    #[test]
+    fn notices_equal_oxiwatch() {
+        for (capture, fired) in [
+            ("portscan.pcap", 2),
+            ("nxdomain.pcap", 1),
+            ("small.pcap", 0),
+        ] {
+            let (s, bytes) = pass(capture);
+            let rules = Rules::parse(rules::BUILTIN).unwrap_or_default();
+            let capture_rows = oxishark_core::capture::read_capture(&bytes).unwrap_or_default();
+            let mut logs = Logs::default();
+            for f in &capture_rows.frames {
+                logs.frame(f);
+            }
+            let want = rules.notices(&logs.finish());
+            assert_eq!(want.rows.len(), fired, "{capture}");
+            let got = s.stats_notices("", "");
+            let mut log = String::from("\"log\":");
+            if want.rows.is_empty() {
+                log.push_str("\"\"");
+            } else {
+                push_json_str(
+                    &mut log,
+                    &writer::text(&rules::SPEC, &want.rows, &log::stamp(0), &log::stamp(0)),
+                );
+            }
+            assert!(got.ends_with(&format!("{log}}}")), "{capture}: {got}");
+            assert!(
+                !got.contains("\"selectors\":[\"\""),
+                "{capture}: an alert without packets"
+            );
+        }
+        // The port scan fired at its 6th failed port: six connections.
+        let (s, _) = pass("portscan.pcap");
+        let got = s.stats_notices("", "");
+        assert!(got.contains("\"triggers\":[6,6]"), "{got}");
+        assert_eq!(got.matches("tcp.port == 54321").count(), 12, "{got}");
+        assert!(got.starts_with("{\"ok\":true,\"builtin\":[{\"name\":\"Scan::Port_Scan\""));
+        // A rule turned off, and a rule of the user's.
+        let got = s.stats_notices(
+            "Conn::Repeated_Failures\nScan::Port_Scan",
+            "rule My::Rejects { where conn_state == REJ; above 4 }",
+        );
+        assert!(got.contains("\"on\":false"), "{got}");
+        assert!(got.contains("\"triggers\":[5]"), "{got}");
+        assert!(got.contains("My::Rejects"), "{got}");
+        assert_eq!(
+            got.matches("Scan::Port_Scan").count(),
+            1,
+            "only listed: {got}"
+        );
+        let bad = s.stats_notices("", "rule A {");
+        assert!(
+            bad.starts_with("{\"ok\":false,\"message\":\"your rules: line"),
+            "{bad}"
+        );
+    }
+
+    #[test]
+    fn selectors_of_uids() {
+        let by_uid: HashMap<String, String> = [
+            ("Ca".to_owned(), "udp.port == 67".to_owned()),
+            ("Cb".to_owned(), "udp.port == 68".to_owned()),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(selector("Ca", &by_uid), "udp.port == 67");
+        assert_eq!(
+            selector("Ca,Cb,Ca", &by_uid),
+            "(udp.port == 67) || (udp.port == 68)"
+        );
+        assert_eq!(selector("-", &by_uid), "");
+        assert_eq!(selector("", &by_uid), "");
+    }
+}

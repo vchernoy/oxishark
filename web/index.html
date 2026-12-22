@@ -127,6 +127,10 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h12M3 18h18M18 9l3 3-3 3"/></svg>
             <strong>Pipelining and chunks</strong><span>Read three requests in one segment and chunked bodies in both directions.</span>
           </button>
+          <button data-example="tls.pcap">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11V8a6 6 0 0 1 12 0v3M5 11h14v10H5zM12 15v2"/></svg>
+            <strong>TLS handshake</strong><span>Read the hello, key exchange and encrypted records of TLS 1.2 and 1.3.</span>
+          </button>
           <button data-example="varied.pcap">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>
             <strong>Mixed traffic</strong><span>Filter DNS, TCP and ping traffic on a loopback interface.</span>
@@ -294,10 +298,12 @@
 <nav id="tabs" role="tablist" aria-label="Views">
   <button role="tab" id="tab-packets" data-tab="packets" aria-selected="true" aria-controls="grid">Packets</button>
   <button role="tab" id="tab-connections" data-tab="connections" aria-selected="false" aria-controls="stats" tabindex="-1" disabled title="One row per connection, like Zeek's conn.log">Connections</button>
+  <button role="tab" id="tab-alerts" data-tab="alerts" aria-selected="false" aria-controls="stats" tabindex="-1" disabled title="Notices of oxiwatch rules: port scans, NXDOMAIN storms, repeated failed connections">Alerts</button>
   <button role="tab" id="tab-conversations" data-tab="conversations" aria-selected="false" aria-controls="stats" tabindex="-1" disabled>Conversations</button>
   <button role="tab" id="tab-endpoints" data-tab="endpoints" aria-selected="false" aria-controls="stats" tabindex="-1" disabled>Endpoints</button>
   <button role="tab" id="tab-protocols" data-tab="protocols" aria-selected="false" aria-controls="stats" tabindex="-1" disabled>Protocols</button>
   <button role="tab" id="tab-io" data-tab="io" aria-selected="false" aria-controls="stats" tabindex="-1" disabled>I/O</button>
+  <button role="tab" id="tab-more" data-tab="more" aria-selected="false" aria-controls="stats" tabindex="-1" disabled title="The CLI's other -z statistics: packet lengths, addresses, ports, TTLs, ICMP response times, DNS, host names">More statistics</button>
 </nav>
 <main>
   <div id="grid">
@@ -308,6 +314,7 @@
     <div class="bar">
       <label id="stats-type-label">Type <select id="stats-type"></select></label>
       <label id="stats-interval-label">Interval <select id="stats-interval"></select></label>
+      <label id="stats-more-label" hidden>Statistic <select id="stats-more-kind"></select></label>
       <fieldset id="stats-metric-label" class="metric"><legend>Chart shows</legend>
         <label><input type="radio" name="stats-metric" value="frames" checked> packets</label>
         <label><input type="radio" name="stats-metric" value="bytes"> bytes</label>

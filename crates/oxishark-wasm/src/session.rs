@@ -23,11 +23,13 @@ use wasm_bindgen::prelude::wasm_bindgen;
 
 mod columns;
 mod legend;
+mod more_stats;
 pub(crate) mod names;
 mod packet;
 pub(crate) mod rules;
 mod stats_run;
 mod time;
+mod watch;
 use oxishark_core::capture::PacketMetadata;
 
 pub(crate) fn parse_filter(text: &str) -> Result<Filter, oxishark_filter::FilterError> {

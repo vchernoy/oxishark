@@ -63,7 +63,7 @@ from the files in this directory.
 crates/oxishark-wasm   cdylib: `Session` (push a capture in chunks, set a display filter, scan, fetch rows) and
                        parse_capture(bytes) -> JSON (whole table at once; used by check.mjs)
 web/                   index.html, app.js (virtual table, filter box, list of stored captures), legend.mjs and legend-ui.mjs (row-color legend chips), rules.mjs and rules-ui.mjs (user coloring rules), worker.js (reads the file, spools it to OPFS, scans with the filter, serves rows), store.js (stored captures in OPFS: manifest, forget, purge, eviction)
-web/examples/          fifteen built-in examples: small.pcap, reassembly.pcap, retransmission.pcap, nxdomain.pcap, arp.pcap, icmp.pcap, ndp.pcap, dhcp.pcap, fragments.pcap, portscan.pcap, teardown.pcap, vlan.pcap, httppipe.pcap, varied.pcap, bad.pcap (in git)
+web/examples/          sixteen built-in examples: small.pcap, reassembly.pcap, retransmission.pcap, nxdomain.pcap, arp.pcap, icmp.pcap, ndp.pcap, dhcp.pcap, fragments.pcap, portscan.pcap, teardown.pcap, vlan.pcap, httppipe.pcap, tls.pcap, varied.pcap, bad.pcap (in git)
 tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), measure.mjs (sizes and timings), serve.mjs (static server), stamp.py (deploy)
 ```
 
@@ -127,7 +127,7 @@ different bytes. For an independent check, use a trusted source revision.
 
 ## Examples ("try it with an example")
 
-The fifteen buttons above the table (grouped under the headings TCP, DNS, Network, and Applications and mixed) use the bytes embedded at build time from `web/examples/`
+The sixteen buttons above the table (grouped under the headings TCP, DNS, Network, and Applications and mixed) use the bytes embedded at build time from `web/examples/`
 and pass them to the same Worker as a file the user picks. The files are in git and are part of the build as part of
 `web/` (`pages.yml` publishes the whole directory; `tools/wasm/build.sh` checks that they are present).
 
@@ -146,12 +146,13 @@ and pass them to the same Worker as a file the user picks. The files are in git 
 | `teardown.pcap` | 7.6 KB, 45 frames | four connections that end in different ways: an orderly FIN close after an HTTP exchange, a half-close (the client sends FIN, the server keeps sending), a reset in the middle of a transfer, and a receiver that advertises a zero window and later sends a window update (`tcp.analysis.zero_window`, `tcp.analysis.window_update`). The one-byte window probe is left out, see #658 | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/tcp_teardown.pcap` |
 | `vlan.pcap` | 1.3 KB, 11 frames | frames in VLAN 10 and VLAN 20 (priority 5), an untagged frame, two double-tagged QinQ frames (provider tag 0x88a8 around 0x8100) and a priority tag (VLAN 0); the layers behind the tags are dissected, filter with `eth.type == 0x8100`. The `vlan.*` fields are not implemented yet (#657) | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/vlan_qinq.pcap` |
 | `httppipe.pcap` | 2.7 KB, 25 frames | one HTTP connection: three GET requests pipelined in a single segment (one frame, three `http.request.uri` values), their three answers (the last one in two segments), a chunked response (`Transfer-Encoding: chunked`, chunks cut across segments) and a POST with a chunked body; filter with `http.request.method` or `http.response.code == 201` | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/http_pipelining_chunked.pcap` |
+| `tls.pcap` | 15 KB, 35 frames | two real TLS handshakes recorded against a local `openssl s_server` (self-signed certificate, no secrets): TLS 1.2 with SNI `example.com` (hello, certificate, key exchange, change cipher spec, encrypted application data, close alert) and TLS 1.3 with SNI `www.example.org`; filter with `tls.handshake.type == 1` or `tls.record.content_type == 23`. Only the plain parts are decoded, there is no decryption | built by `gen_examples.py` from `corpus/synthetic/tls12_443.pcap` and `tls13_443.pcap` (recorded by `gen_tls_dissect.py`), deterministic; also `corpus/synthetic/tls_handshakes.pcap` |
 | `varied.pcap` | about 1.1 MB, 531 frames | real loopback traffic: HTTP (keep-alive, 404, POST, JSON, large responses), DNS (A, AAAA, NXDOMAIN), UDP (echo, ICMP port unreachable), TCP: connection refused and RST, ICMP ping, TLS 1.2/1.3 (`openssl s_server` with a self-signed certificate, curl and `openssl s_client`) | recaptured by `tools/corpus/gen_examples.py` (root, dumpcap, openssl, curl, scapy); only the container's local traffic and the names example.com / localhost |
 | `bad.pcap` | about 22 KB, 182 frames | TCP retransmissions, duplicates and reordering of segments, frames truncated at various offsets, corrupted headers (IHL, lengths, TCP data offset, IP version, ethertype, a circular reference in DNS), random garbage | `gen_examples.py bad`, deterministic (scapy, seed 38) |
 
-Regenerating: `python3 tools/corpus/gen_examples.py` (or with one of the names `small`, `reassembly`, `retransmission`, `nxdomain`, `arp`, `icmp`, `ndp`, `dhcp`, `fragments`, `portscan`, `teardown`, `vlan`, `httppipe`, `varied`, `bad` after
+Regenerating: `python3 tools/corpus/gen_examples.py` (or with one of the names `small`, `reassembly`, `retransmission`, `nxdomain`, `arp`, `icmp`, `ndp`, `dhcp`, `fragments`, `portscan`, `teardown`, `vlan`, `httppipe`, `tls`, `varied`, `bad` after
 the output directory). `varied.pcap` is rewritten from scratch each time, so its bytes differ; after
-recapturing, run `node tools/wasm/browser.mjs --examples`. `reassembly.pcap`, `retransmission.pcap`, `nxdomain.pcap`, `arp.pcap`, `icmp.pcap`, `ndp.pcap`, `dhcp.pcap`, `fragments.pcap`, `portscan.pcap`, `teardown.pcap`, `vlan.pcap` and `httppipe.pcap` are also in `corpus/synthetic/` (`http_reassembly.pcap`, `tcp_retransmission.pcap`, `dns_nxdomain.pcap`, `arp_resolution.pcap`, `icmp_ping_traceroute.pcap`, `ipv6_neighbor_discovery.pcap`, `dhcp_lease.pcap`, `ip_fragments.pcap`, `tcp_port_scan.pcap`, `tcp_teardown.pcap`, `vlan_qinq.pcap`, `http_pipelining_chunked.pcap`), so the oracle (`make oracle`)
+recapturing, run `node tools/wasm/browser.mjs --examples`. `reassembly.pcap`, `retransmission.pcap`, `nxdomain.pcap`, `arp.pcap`, `icmp.pcap`, `ndp.pcap`, `dhcp.pcap`, `fragments.pcap`, `portscan.pcap`, `teardown.pcap`, `vlan.pcap` and `httppipe.pcap` and `tls.pcap` are also in `corpus/synthetic/` (`http_reassembly.pcap`, `tcp_retransmission.pcap`, `dns_nxdomain.pcap`, `arp_resolution.pcap`, `icmp_ping_traceroute.pcap`, `ipv6_neighbor_discovery.pcap`, `dhcp_lease.pcap`, `ip_fragments.pcap`, `tcp_port_scan.pcap`, `tcp_teardown.pcap`, `vlan_qinq.pcap`, `http_pipelining_chunked.pcap`, `tls_handshakes.pcap`), so the oracle (`make oracle`)
 compares them with tshark; the other examples are not in `corpus/` and the oracle does not compare them; `browser.mjs` checks the page's table against `oxishark table`.
 
 ## Display filters, virtual table, incremental scan
@@ -253,8 +254,37 @@ as a coloured label (its meaning on hover) and the history letters as small chip
 case: responder). A click on a row sets a display filter for that connection's packets; **Download conn.log**
 saves the same text as `oxiwatch -r <capture> --stdout` (only the `#open`/`#close` times differ). The display filter
 of the page restricts the frames counted, like the other tabs. The Wasm spec is `conn,<unix seconds>`; the seconds
-are the page's clock for the `#open`/`#close` lines. `tools/wasm/connections.mjs` checks it against `oxiwatch` in
+are the page's clock for the `#open`/`#close` lines.
+
+The **Log** picker of the tab shows the other logs of the same pass: `dns.log`, `http.log`, `ssl.log`, `ssh.log`,
+`dhcp.log` and the three NTP logs (`ntp.log`, `ntp_control.log`, `ntp_private.log`), each with its row count (a
+log without rows cannot be picked). A protocol log is shown with Zeek's own column names and cells, sortable
+(numeric columns by value), with a download button (**Download dns.log** and so on) for the text of `oxiwatch -r <capture> --stdout --log
+<name>`. A click on a row sets the display filter of its connection (found by the row's `uid`; a `dhcp.log` row,
+whose `uids` can name several connections, selects them all). `tools/wasm/connections.mjs` checks every log
+against `oxiwatch` on every capture of `web/examples` and on captures with SSL, SSH, DHCP and NTP traffic, in
 Chromium and WebKit, on a desktop and a 390 px phone screen.
+
+**Alerts** shows the `notice.log` of oxiwatch rules on the logs of the same pass as Connections (switching between
+the two tabs does not count again): the built-in rules of `crates/oxiwatch/rules/builtin.rules` (a port scan, an
+NXDOMAIN storm, repeated failed connections), each with a switch that the browser remembers, and rules of the user's
+in the `oxiwatch --rules` format. A click on an alert sets a display filter for the connections of the log rows it
+counted; **Download notice.log** saves the same text as `oxiwatch -r <capture> --rules <file> --stdout --log notice`.
+The Wasm call is `Session::stats_notices(off, custom)` after a finished `conn` pass. `tools/wasm/alerts.mjs` checks it
+against `oxiwatch` in Chromium and WebKit (see "Built-in rules" in `docs/oxiwatch.md`).
+
+**More statistics** runs the CLI's other `-z` statistics, chosen in a picker: `plen,tree`, `ptype,tree`,
+`ip_hosts,tree`, `ip_srcdst,tree`, `dests,tree`, `ip_ttl,tree` and their IPv6 forms (`ipv6_ptype`, `ipv6_hosts`,
+`ipv6_srcdst`, `ipv6_dests`, `ipv6_hop`), `icmp,srt`, `icmpv6,srt`, `dns,tree` and `hosts`. The counting is the CLI's
+own code (`lengths::Lengths`, `lengths::Types`, `lengths::DnsTree`, `stats::IcmpSrt` and `stats::hosts_report` in
+`oxishark_core`), so the text shown is what `oxishark -r <capture> -q -z <statistic>[,<filter>]` prints; a tree
+also shows as a table and **Download text** saves the text. The display filter applies as the statistic's filter,
+except for `ptype,tree` and `hosts`, which take none (the page says so). `hosts` lists the names that A and AAAA
+answers in the capture gave addresses, the text of `-N d -z hosts`; a click on a host shows its packets and the
+answer that named it. Where the CLI refuses a statistic (`dns,tree` takes only single plain UDP IN A or AAAA
+queries so far) the page shows the same message. The Wasm specs are the `-z` names (`hosts;<capture name>` for
+`hosts`). `tools/wasm/more-stats.mjs` compares the text with the CLI on the examples and corpus captures with and
+without a filter, in Chromium and WebKit, and checks the 390 px phone layout.
 
 **Protocols** shows each protocol under its parent, in order of first appearance.
 Counts include descendants. Bytes use the reported frame length. A protocol can appear
@@ -264,7 +294,7 @@ skip definite nonmatches. Matching packets still need their full protocol chain.
 The [CLI limitations](https://github.com/vchernoy/oxishark/issues/199) apply.
 
 - **Wasm API** (`Session`): `stats_begin(spec, filter)` (`spec` is `conv,tcp`, `endpoints,eth`,
-  `io,phs`, `io,stat,1`, ...), then `stats_step(budget)` (memory mode) or `stats_skip(budget)`,
+  `io,phs`, `io,stat,1`, `plen,tree`, ...), then `stats_step(budget)` (memory mode) or `stats_skip(budget)`,
   `stats_plan(max_bytes, max_frames)` and
   `stats_step_bytes(bytes, base)` (spooled mode, bytes read back from OPFS like the filter scan),
   `stats_progress()`, `stats_result()` (JSON), `stats_cancel()`. A new filter, tab, type or interval

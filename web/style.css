@@ -185,6 +185,10 @@ main [hidden] { display: none !important; }
 #stats tbody tr:hover, #stats tbody tr:focus { background: #eef2fa; }
 #stats .more { margin: 6px 0; }
 #stats .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0; }
+#stats-more-kind { max-width: calc(100vw - 7em); }
+#stats pre.cli { margin: 0; padding: 6px 8px; font: 12px ui-monospace, monospace; white-space: pre; }
+#stats details { margin: 6px 0; }
+#stats details summary { cursor: pointer; font-size: 13px; }
 #stats .state { display: inline-block; min-width: 3.2em; text-align: center; padding: 0 4px; border-radius: 3px; font-weight: 600; }
 #stats .state.ok { background: #dcfce7; color: #14532d; }
 #stats .state.warn { background: #fef3c7; color: #78350f; }
@@ -520,6 +524,10 @@ main { flex-direction:column; }
   #filter-help { position:fixed; left:8px; right:8px; bottom:max(8px, env(safe-area-inset-bottom)); top:auto; width:auto;
     max-height:50vh; max-height:50dvh; z-index:20; overscroll-behavior:contain; }
 }
+/* Alerts tab: rule switches and the user's own rules. */
+#stats .rules { flex-wrap: wrap; }
+#alert-custom { width: 100%; box-sizing: border-box; font: 12px ui-monospace, monospace; }
+#alert-about { margin: 6px 0; padding-left: 18px; }
 
 /* Resolve names (names-ui.mjs). */
 #names { font-size: 13px; margin: 6px 0; max-width: 100%; }
