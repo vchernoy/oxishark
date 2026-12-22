@@ -52,7 +52,7 @@ fn name(d: &[u8], start: usize) -> Option<(String, usize)> {
 }
 
 /// Like [`name`], and also the number of labels the name was made of.
-fn name_labels(d: &[u8], start: usize) -> Option<(String, usize, usize, usize)> {
+pub(crate) fn name_labels(d: &[u8], start: usize) -> Option<(String, usize, usize, usize)> {
     const BUDGET: usize = 255;
     const MAX_POINTERS: usize = 255;
     let mut text: Vec<u8> = Vec::new();
@@ -249,6 +249,9 @@ pub(crate) fn push_char(c: char, out: &mut String) {
 fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool, f: &mut Fields) -> bool {
     // One domain name that fills the data: shown under `field`.
     let single = |f: &mut Fields, field: &'static str| single_at(d, at, f, field);
+    if let Some(ok) = crate::dns_rr::rdata(d, rtype, (at, rdlen), f) {
+        return ok;
+    }
     match rtype {
         2 => single(f, "dns.ns"),
         5 => single(f, "dns.cname"),
@@ -668,7 +671,7 @@ fn parse(d: &[u8], (mdns, tcp): (bool, bool), f: &mut Fields) -> bool {
         }
         pos = rdata + rdlen;
     }
-    // Any remaining bytes are also read, even after the last declared record.
+    crate::dns_rr::extraneous(d, pos, f);
     pos >= f.12 || d.len() >= f.12
 }
 

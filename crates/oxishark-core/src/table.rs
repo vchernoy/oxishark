@@ -264,6 +264,37 @@ pub const COLUMNS: &[&str] = &[
     "dns.soa.retry_interval",
     "dns.soa.expire_limit",
     "dns.soa.minimum_ttl",
+    "dns.naptr.order",
+    "dns.naptr.preference",
+    "dns.naptr.flags_length",
+    "dns.naptr.flags",
+    "dns.naptr.service_length",
+    "dns.naptr.service",
+    "dns.naptr.regex_length",
+    "dns.naptr.regex",
+    "dns.naptr.replacement_length",
+    "dns.naptr.replacement",
+    "dns.hinfo.cpu_length",
+    "dns.hinfo.cpu",
+    "dns.hinfo.os_length",
+    "dns.hinfo.os",
+    "dns.wks.address",
+    "dns.wks.protocol",
+    "dns.wks.bits",
+    "dns.minfo.r",
+    "dns.minfo.e",
+    "dns.null",
+    "dns.caa.flags",
+    "dns.caa.issue",
+    "dns.caa.issuewild",
+    "dns.caa.iodef",
+    "dns.caa.unknown",
+    "dns.caa.tag_length",
+    "dns.caa.tag",
+    "dns.caa.value",
+    "dns.extraneous.data",
+    "dns.extraneous.length",
+    "dns.extraneous",
     "http.request.method",
     "http.request.uri",
     "http.request.version",
@@ -634,7 +665,15 @@ pub fn write_tsv_row(
                 if k > 0 {
                     out.write_all(b"|")?;
                 }
-                out.write_all(v.as_bytes())?;
+                // The controls from BEL to CR are written as C escapes, as tshark does.
+                for &b in v.as_bytes() {
+                    match b"abtnvfr".get(usize::from(b.wrapping_sub(7))) {
+                        Some(letter) if (7..=13).contains(&b) => {
+                            out.write_all(&[b'\\', *letter])?;
+                        }
+                        _ => out.write_all(&[b])?,
+                    }
+                }
             }
         }
     }

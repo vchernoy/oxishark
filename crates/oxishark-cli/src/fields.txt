@@ -161,6 +161,16 @@
 *|F|Weight|dns.srv.weight|FT_UINT16|dns|BASE_DEC|0x0|
 *|F|Port|dns.srv.port|FT_UINT16|dns|BASE_DEC|0x0|
 *|F|Target|dns.srv.target|FT_STRING|dns||0x0|
+*|F|Order|dns.naptr.order|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Preference|dns.naptr.preference|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Flags Length|dns.naptr.flags_length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Flags|dns.naptr.flags|FT_STRING|dns||0x0|
+*|F|Service Length|dns.naptr.service_length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Service|dns.naptr.service|FT_STRING|dns||0x0|
+*|F|Regex Length|dns.naptr.regex_length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Regex|dns.naptr.regex|FT_STRING|dns||0x0|
+*|F|Replacement Length|dns.naptr.replacement_length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Replacement|dns.naptr.replacement|FT_STRING|dns||0x0|
 *|F|Name|dns.resp.name|FT_STRING|dns||0x0|Response Name
 *|F|Time to live|dns.resp.ttl|FT_UINT32|dns|BASE_DEC|0x0|Response TTL
 *|F|Data length|dns.resp.len|FT_UINT16|dns|BASE_DEC|0x0|Response Length
@@ -171,6 +181,7 @@
 *|F|Mail Group member|dns.mg|FT_STRING|dns||0x0|
 4.0|F|Mail Rename domaine|dns.mr|FT_STRING|dns||0x0|
 4.2,4.4,4.6|F|Mail Rename domain|dns.mr|FT_STRING|dns||0x0|
+*|F|Null (data)|dns.null|FT_BYTES|dns||0x0|
 *|F|AAAA Address|dns.aaaa|FT_IPv6|dns||0x0|AAAA Response Address
 *|F|CNAME|dns.cname|FT_STRING|dns||0x0|Response Primary Name
 *|F|UDP payload size|dns.rr.udp_payload_size|FT_UINT16|dns|BASE_HEX|0x7fff|
@@ -182,6 +193,15 @@
 *|F|Expire limit|dns.soa.expire_limit|FT_UINT32|dns|BASE_DEC|0x0|
 *|F|Minimum TTL|dns.soa.minimum_ttl|FT_UINT32|dns|BASE_DEC|0x0|
 *|F|Domain Name|dns.ptr.domain_name|FT_STRING|dns||0x0|
+*|F|Address|dns.wks.address|FT_IPv4|dns||0x0|
+*|F|Protocol|dns.wks.protocol|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Bits|dns.wks.bits|FT_UINT8|dns|BASE_HEX|0x0|
+*|F|CPU Length|dns.hinfo.cpu_length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|CPU|dns.hinfo.cpu|FT_STRING|dns||0x0|
+*|F|OS Length|dns.hinfo.os_length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|OS|dns.hinfo.os|FT_STRING|dns||0x0|
+*|F|Responsible Mailbox|dns.minfo.r|FT_STRING|dns||0x0|
+*|F|Error Mailbox|dns.minfo.e|FT_STRING|dns||0x0|
 *|F|Preference|dns.mx.preference|FT_UINT16|dns|BASE_DEC|0x0|
 *|F|Mail Exchange|dns.mx.mail_exchange|FT_STRING|dns||0x0|
 *|F|TXT Length|dns.txt.length|FT_UINT8|dns|BASE_DEC|0x0|
@@ -195,6 +215,18 @@
 *|F|Authority RRs|dns.count.auth_rr|FT_UINT16|dns|BASE_DEC|0x0|Number of authoritative records in packet
 *|F|Updates|dns.count.updates|FT_UINT16|dns|BASE_DEC|0x0|Number of updates records in packet
 *|F|Additional RRs|dns.count.add_rr|FT_UINT16|dns|BASE_DEC|0x0|Number of additional records in packet
+*|F|CAA Flags|dns.caa.flags|FT_UINT8|dns|BASE_HEX|0x0|
+*|F|Issuer Critical|dns.caa.flags.issuer_critical|FT_BOOLEAN|dns|8|0x80|Other CAs must not issue certificates
+*|F|Issue|dns.caa.issue|FT_STRING|dns||0x0|CA which is allowed to issue certificates
+*|F|Issue Wildcard|dns.caa.issuewild|FT_STRING|dns||0x0|CA which is allowed to issue wildcard certificates
+*|F|Report URL|dns.caa.iodef|FT_STRING|dns||0x0|URL or email address for certificate issue requests and violation reports
+*|F|Unknown tag|dns.caa.unknown|FT_STRING|dns||0x0|
+*|F|Tag length|dns.caa.tag_length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Tag|dns.caa.tag|FT_STRING|dns||0x0|
+*|F|Value|dns.caa.value|FT_STRING|dns||0x0|
+*|F|Extraneous Data Bytes|dns.extraneous.data|FT_BYTES|dns||0x0|
+*|F|Extraneous Data Length|dns.extraneous.length|FT_INT32|dns|BASE_DEC|0x0|
+*|F|Extraneous data|dns.extraneous|FT_NONE|dns||0x0|
 *|P|Ethernet|eth
 *|F|Destination|eth.dst|FT_ETHER|eth||0x0|Destination Hardware Address
 *|F|Destination (resolved)|eth.dst_resolved|FT_STRING|eth||0x0|Destination Hardware Address (resolved)

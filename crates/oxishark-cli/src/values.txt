@@ -621,6 +621,237 @@
 *|V|dns.resp.class|0xfe|NONE
 *|V|dns.resp.class|0xff|ANY
 *|T|dns.resp.z.do|Accepts DNSSEC security RRs|Cannot handle DNSSEC security RRs
+*|E|dns.wks.protocol|225|ipproto_val|[Direct (indexed) Access]
+*|V|dns.wks.protocol|0|IPv6 Hop-by-Hop Option
+*|V|dns.wks.protocol|1|ICMP
+*|V|dns.wks.protocol|2|IGMP
+*|V|dns.wks.protocol|3|GGP
+*|V|dns.wks.protocol|4|IPIP
+*|V|dns.wks.protocol|5|Stream
+*|V|dns.wks.protocol|6|TCP
+*|V|dns.wks.protocol|7|CBT
+*|V|dns.wks.protocol|8|EGP
+*|V|dns.wks.protocol|9|IGRP
+*|V|dns.wks.protocol|10|BBN RCC
+*|V|dns.wks.protocol|11|Network Voice
+*|V|dns.wks.protocol|12|PUP
+*|V|dns.wks.protocol|13|ARGUS
+*|V|dns.wks.protocol|14|EMCON
+*|V|dns.wks.protocol|15|XNET
+*|V|dns.wks.protocol|16|CHAOS
+*|V|dns.wks.protocol|17|UDP
+*|V|dns.wks.protocol|18|Multiplex
+*|V|dns.wks.protocol|19|DCN Measurement
+*|V|dns.wks.protocol|20|Host Monitoring
+*|V|dns.wks.protocol|21|Packet radio
+*|V|dns.wks.protocol|22|IDP
+*|V|dns.wks.protocol|23|Trunk-1
+*|V|dns.wks.protocol|24|Trunk-2
+*|V|dns.wks.protocol|25|Leaf-1
+*|V|dns.wks.protocol|26|Leaf-2
+*|V|dns.wks.protocol|27|Reliable Data
+*|V|dns.wks.protocol|28|IRT
+*|V|dns.wks.protocol|29|ISO TP4
+*|V|dns.wks.protocol|30|Bulk Data
+*|V|dns.wks.protocol|31|MFE NSP
+*|V|dns.wks.protocol|32|Merit Internodal
+*|V|dns.wks.protocol|33|Datagram Congestion Control Protocol
+*|V|dns.wks.protocol|34|3rd Party Connect
+*|V|dns.wks.protocol|35|Inter-Domain Policy Routing Protocol
+*|V|dns.wks.protocol|36|XTP
+*|V|dns.wks.protocol|37|Datagram delivery
+*|V|dns.wks.protocol|38|Control Message
+*|V|dns.wks.protocol|39|TP++
+*|V|dns.wks.protocol|40|IL
+*|V|dns.wks.protocol|41|IPv6
+*|V|dns.wks.protocol|42|Source demand routing
+*|V|dns.wks.protocol|43|Routing Header for IPv6
+*|V|dns.wks.protocol|44|Fragment Header for IPv6
+*|V|dns.wks.protocol|45|Inter-Domain Routing Protocol
+*|V|dns.wks.protocol|46|Reservation Protocol
+*|V|dns.wks.protocol|47|Generic Routing Encapsulation
+*|V|dns.wks.protocol|48|Dynamic source routing
+*|V|dns.wks.protocol|49|BNA
+*|V|dns.wks.protocol|50|Encap Security Payload
+*|V|dns.wks.protocol|51|Authentication Header
+*|V|dns.wks.protocol|52|INSLP
+*|V|dns.wks.protocol|53|SWIPE
+*|V|dns.wks.protocol|54|NBMA ARP
+*|V|dns.wks.protocol|55|IP Mobility
+*|V|dns.wks.protocol|56|TLSP Kryptonet
+*|V|dns.wks.protocol|57|SKIP
+*|V|dns.wks.protocol|58|ICMPv6
+*|V|dns.wks.protocol|59|No Next Header for IPv6
+*|V|dns.wks.protocol|60|Destination Options for IPv6
+*|V|dns.wks.protocol|61|any host internal protocol
+*|V|dns.wks.protocol|62|Mobile IPv6 (old)
+*|V|dns.wks.protocol|63|any local network
+*|V|dns.wks.protocol|64|SATNET EXPAK
+*|V|dns.wks.protocol|65|Kryptolan
+*|V|dns.wks.protocol|66|Remote Virtual Disk
+*|V|dns.wks.protocol|67|IPPC
+*|V|dns.wks.protocol|68|any distributed file system
+*|V|dns.wks.protocol|69|SATNET Monitoring
+*|V|dns.wks.protocol|70|VISA
+*|V|dns.wks.protocol|71|IPCV
+*|V|dns.wks.protocol|72|CPNX
+*|V|dns.wks.protocol|73|CPHB
+*|V|dns.wks.protocol|74|Wang Span
+*|V|dns.wks.protocol|75|Packet Video
+*|V|dns.wks.protocol|76|Backroom SATNET Mon
+*|V|dns.wks.protocol|77|Sun ND Protocol
+*|V|dns.wks.protocol|78|Wideband Mon
+*|V|dns.wks.protocol|79|Wideband Expak
+*|V|dns.wks.protocol|80|ISO Internet Protocol
+*|V|dns.wks.protocol|81|VMTP
+*|V|dns.wks.protocol|82|Secure VMTP
+*|V|dns.wks.protocol|83|VINES
+*|V|dns.wks.protocol|84|TTP
+*|V|dns.wks.protocol|85|NSFNET IGP
+*|V|dns.wks.protocol|86|Dissimilar Gateway
+*|V|dns.wks.protocol|87|TCF
+*|V|dns.wks.protocol|88|EIGRP
+*|V|dns.wks.protocol|89|OSPF IGP
+*|V|dns.wks.protocol|90|Sprite RPC
+*|V|dns.wks.protocol|91|Locus ARP
+*|V|dns.wks.protocol|92|Multicast Transport
+*|V|dns.wks.protocol|93|AX.25 Frames
+*|V|dns.wks.protocol|94|IP in IP
+*|V|dns.wks.protocol|95|MICP
+*|V|dns.wks.protocol|96|Semaphore
+*|V|dns.wks.protocol|97|Ether in IP
+*|V|dns.wks.protocol|98|ENCAP
+*|V|dns.wks.protocol|99|any private encryption scheme
+*|V|dns.wks.protocol|100|GMTP
+*|V|dns.wks.protocol|101|Ipsilon Flow
+*|V|dns.wks.protocol|102|PNNI over IP
+*|V|dns.wks.protocol|103|PIM
+*|V|dns.wks.protocol|104|ARIS
+*|V|dns.wks.protocol|105|SCPS
+*|V|dns.wks.protocol|106|QNX
+*|V|dns.wks.protocol|107|Active Networks
+*|V|dns.wks.protocol|108|IPComp
+*|V|dns.wks.protocol|109|Sitara Networks
+*|V|dns.wks.protocol|110|Compaq Peer
+*|V|dns.wks.protocol|111|IPX IN IP
+*|V|dns.wks.protocol|112|VRRP
+*|V|dns.wks.protocol|113|PGM
+*|V|dns.wks.protocol|114|any 0-hop protocol
+*|V|dns.wks.protocol|115|Layer 2 Tunneling
+*|V|dns.wks.protocol|116|DDX
+*|V|dns.wks.protocol|117|IATP
+*|V|dns.wks.protocol|118|STP
+*|V|dns.wks.protocol|119|SpectraLink
+*|V|dns.wks.protocol|120|UTI
+*|V|dns.wks.protocol|121|SMP
+*|V|dns.wks.protocol|122|SM
+*|V|dns.wks.protocol|123|PTP
+*|V|dns.wks.protocol|124|ISIS over IP
+*|V|dns.wks.protocol|125|FIRE
+*|V|dns.wks.protocol|126|CRTP
+*|V|dns.wks.protocol|127|CRUDP
+*|V|dns.wks.protocol|128|SSCOPMCE
+*|V|dns.wks.protocol|129|IPLT
+*|V|dns.wks.protocol|130|Secure Packet
+*|V|dns.wks.protocol|131|PIPE
+*|V|dns.wks.protocol|132|SCTP
+*|V|dns.wks.protocol|133|Fibre Channel
+*|V|dns.wks.protocol|134|RSVP E2EI
+*|V|dns.wks.protocol|135|Mobile IPv6
+*|V|dns.wks.protocol|136|UDPLite
+*|V|dns.wks.protocol|137|MPLS in IP
+*|V|dns.wks.protocol|138|MANET
+*|V|dns.wks.protocol|139|HIP
+*|V|dns.wks.protocol|140|Shim6 header
+*|V|dns.wks.protocol|141|WESP
+*|V|dns.wks.protocol|142|ROHC
+*|V|dns.wks.protocol|143|Ethernet
+4.0,4.2|V|dns.wks.protocol|144|Unassigned
+4.0,4.2|V|dns.wks.protocol|145|Unassigned
+4.0,4.2|V|dns.wks.protocol|146|Unassigned
+4.0,4.2|V|dns.wks.protocol|147|Unassigned
+*|V|dns.wks.protocol|148|Unassigned
+*|V|dns.wks.protocol|149|Unassigned
+*|V|dns.wks.protocol|150|Unassigned
+*|V|dns.wks.protocol|151|Unassigned
+*|V|dns.wks.protocol|152|Unassigned
+*|V|dns.wks.protocol|153|Unassigned
+*|V|dns.wks.protocol|154|Unassigned
+*|V|dns.wks.protocol|155|Unassigned
+*|V|dns.wks.protocol|156|Unassigned
+*|V|dns.wks.protocol|157|Unassigned
+*|V|dns.wks.protocol|158|Unassigned
+*|V|dns.wks.protocol|159|Unassigned
+*|V|dns.wks.protocol|160|Unassigned
+*|V|dns.wks.protocol|161|Unassigned
+*|V|dns.wks.protocol|162|Unassigned
+*|V|dns.wks.protocol|163|Unassigned
+*|V|dns.wks.protocol|164|Unassigned
+*|V|dns.wks.protocol|165|Unassigned
+*|V|dns.wks.protocol|166|Unassigned
+*|V|dns.wks.protocol|167|Unassigned
+*|V|dns.wks.protocol|168|Unassigned
+*|V|dns.wks.protocol|169|Unassigned
+*|V|dns.wks.protocol|170|Unassigned
+*|V|dns.wks.protocol|171|Unassigned
+*|V|dns.wks.protocol|172|Unassigned
+*|V|dns.wks.protocol|173|AX/4000 Testframe
+*|V|dns.wks.protocol|174|Unassigned
+*|V|dns.wks.protocol|175|Unassigned
+*|V|dns.wks.protocol|176|Unassigned
+*|V|dns.wks.protocol|177|Unassigned
+*|V|dns.wks.protocol|178|Unassigned
+*|V|dns.wks.protocol|179|Unassigned
+*|V|dns.wks.protocol|180|Unassigned
+*|V|dns.wks.protocol|181|Unassigned
+*|V|dns.wks.protocol|182|Unassigned
+*|V|dns.wks.protocol|183|Unassigned
+*|V|dns.wks.protocol|184|Unassigned
+*|V|dns.wks.protocol|185|Unassigned
+*|V|dns.wks.protocol|186|Unassigned
+*|V|dns.wks.protocol|187|Unassigned
+*|V|dns.wks.protocol|188|Unassigned
+*|V|dns.wks.protocol|189|Unassigned
+*|V|dns.wks.protocol|190|Unassigned
+*|V|dns.wks.protocol|191|Unassigned
+*|V|dns.wks.protocol|192|Unassigned
+*|V|dns.wks.protocol|193|Unassigned
+*|V|dns.wks.protocol|194|Unassigned
+*|V|dns.wks.protocol|195|Unassigned
+*|V|dns.wks.protocol|196|Unassigned
+*|V|dns.wks.protocol|197|Unassigned
+*|V|dns.wks.protocol|198|Unassigned
+*|V|dns.wks.protocol|199|Unassigned
+*|V|dns.wks.protocol|200|Unassigned
+*|V|dns.wks.protocol|201|Unassigned
+*|V|dns.wks.protocol|202|Unassigned
+*|V|dns.wks.protocol|203|Unassigned
+*|V|dns.wks.protocol|204|Unassigned
+*|V|dns.wks.protocol|205|Unassigned
+*|V|dns.wks.protocol|206|Unassigned
+*|V|dns.wks.protocol|207|Unassigned
+*|V|dns.wks.protocol|208|Unassigned
+*|V|dns.wks.protocol|209|Unassigned
+*|V|dns.wks.protocol|210|Unassigned
+*|V|dns.wks.protocol|211|Unassigned
+*|V|dns.wks.protocol|212|Unassigned
+*|V|dns.wks.protocol|213|Unassigned
+*|V|dns.wks.protocol|214|Unassigned
+*|V|dns.wks.protocol|215|Unassigned
+*|V|dns.wks.protocol|216|Unassigned
+*|V|dns.wks.protocol|217|Unassigned
+*|V|dns.wks.protocol|218|Unassigned
+*|V|dns.wks.protocol|219|Unassigned
+*|V|dns.wks.protocol|220|Unassigned
+*|V|dns.wks.protocol|221|Unassigned
+*|V|dns.wks.protocol|222|Unassigned
+*|V|dns.wks.protocol|223|Unassigned
+*|V|dns.wks.protocol|224|Novell NCS Heartbeat
+*|T|dns.caa.flags.issuer_critical|Critical|Not critical
+4.4,4.6|V|dns.wks.protocol|144|AGGFRAG
+4.4,4.6|V|dns.wks.protocol|145|NSH
+4.4,4.6|V|dns.wks.protocol|146|Homa
+4.4,4.6|V|dns.wks.protocol|147|Bit-stream Emulation
 *|V|eth.type|0x800|IPv4
 *|V|eth.type|0x86dd|IPv6
 *|V|eth.type|0x8100|802.1Q Virtual LAN
