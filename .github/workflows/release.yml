@@ -1,17 +1,40 @@
 name: Release
 
-# Pushing a version tag (v0.1.0, or v0.1.0-rc.1 for a pre-release) builds the CLI for six
-# targets, smoke-tests every archive, and publishes the archives, SHA256SUMS, the install scripts
-# and the filled Homebrew formula on the GitHub Release for that tag.
+# Three ways to publish, all from this one workflow (a tag created by GITHUB_TOKEN does not start
+# other workflows, so tagging and publishing happen in the same run). See docs/releasing.md.
 #
-# Pull requests that touch the release files, and manual runs, do everything except publishing:
-# they build, package and smoke-test all targets, fill and audit the formula, and run both
-# installers and `brew install` against the freshly built archives.
+# 1. Automatic pre-release: on every push to main, if the workspace version in Cargo.toml has no
+#    tag yet (neither vX.Y.Z nor any vX.Y.Z-rc.N), the run builds all six targets, creates the tag
+#    vX.Y.Z-rc.1 on that commit and publishes a GitHub pre-release. Otherwise it stops after
+#    reading the version. Pre-releases never update the Homebrew tap.
+# 2. Official release, only on request: Actions -> Release -> Run workflow on main with
+#    kind = official and version = the version in Cargo.toml. It creates vX.Y.Z and publishes the
+#    full release (and the tap, when HOMEBREW_TAP_TOKEN exists). kind = prerelease publishes the
+#    next free vX.Y.Z-rc.N instead.
+# 3. A pushed version tag (v0.1.0 or v0.1.0-rc.1) is published as before.
+#
+# An official release also publishes the crates to crates.io (Trusted Publishing, no stored
+# token); pre-releases never do.
+#
+# Pull requests that touch the release files, and manual runs with kind = dry-run, build,
+# package and smoke-test all targets, fill and audit the formula, and run both installers and
+# `brew install` against the new archives, without publishing.
 
 on:
   push:
+    branches: [main]
     tags: ['v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-*']
   workflow_dispatch:
+    inputs:
+      kind:
+        description: 'dry-run (build and test only), prerelease (next vX.Y.Z-rc.N) or official (vX.Y.Z)'
+        type: choice
+        options: [dry-run, prerelease, official]
+        default: dry-run
+      version:
+        description: 'For official: the version to release, equal to Cargo.toml (for example 0.1.0)'
+        type: string
+        required: false
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -22,7 +45,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  # Pull requests cancel their older runs. Everything that can publish shares one queue, so two
+  # quick merges cannot both create the same pre-release.
+  group: ${{ github.event_name == 'pull_request' && format('release-{0}', github.ref) || 'release-publish' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -39,37 +64,27 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      build: ${{ steps.version.outputs.build }}
+      publish: ${{ steps.version.outputs.publish }}
+      official: ${{ steps.version.outputs.official }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - id: version
         env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
-        run: |
-          crate=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
-          if [ "$REF_TYPE" = tag ]; then
-            tag=$REF_NAME
-            base=${tag#v}
-            base=${base%%-*}
-            if [ "$base" != "$crate" ]; then
-              echo "::error::Tag $tag does not match the workspace version $crate in Cargo.toml. Bump the version, merge, then tag v$crate."
-              exit 1
-            fi
-            case "$tag" in *-*) prerelease=true ;; *) prerelease=false ;; esac
-          else
-            tag=v$crate
-            prerelease=false
-          fi
-          echo "version=$crate" >> "$GITHUB_OUTPUT"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
-          echo "version $crate, tag $tag, prerelease $prerelease"
+          KIND: ${{ inputs.kind }}
+          REQUESTED: ${{ inputs.version }}
+        run: tools/release/plan.sh
 
   build:
     name: Build ${{ matrix.target }}
     needs: version
+    if: needs.version.outputs.build == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -193,7 +208,9 @@ jobs:
           "$RUNNER_TEMP/bin/oxishark" --version
           # A corrupted SHA256SUMS must stop the installer before anything is written.
           mkdir bad
-          sed 's/^./0/' assets/SHA256SUMS > bad/SHA256SUMS
+          # (Replace each whole hash: changing one digit can leave it unchanged.)
+          awk '{ print "0000000000000000000000000000000000000000000000000000000000000000  " $2 }' \
+            assets/SHA256SUMS > bad/SHA256SUMS
           cp assets/*.tar.gz bad/
           if OXISHARK_DOWNLOAD_BASE="file://$PWD/bad" OXISHARK_INSTALL_DIR="$RUNNER_TEMP/bad-bin" \
             sh assets/install.sh; then
@@ -224,11 +241,14 @@ jobs:
           & (Join-Path $env:OXISHARK_INSTALL_DIR 'oxishark.exe') --version
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Homebrew formula (audit, then install from the local archives)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' || matrix.os == 'ubuntu-24.04'
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
           TAG: ${{ needs.version.outputs.tag }}
         run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          fi
           brew tap-new --no-git local/oxishark-check
           # Newer Homebrew refuses formulae from a tap nobody has trusted; this one is CI's own.
           brew trust local/oxishark-check
@@ -237,6 +257,7 @@ jobs:
           brew audit --strict --formula local/oxishark-check/oxishark
           # The release URLs do not exist yet: point the same formula at the local archives.
           # Local URLs carry no version, so state the one Homebrew read from the release URL.
+          # (The Linux blocks already state it; a second version line there is harmless.)
           ASSETS="$PWD/assets" VERSION="${TAG#v}" perl -pi -e '
             s{https://github\.com/vchernoy/oxishark/releases/download/v[^/]*/}{file://$ENV{ASSETS}/};
             s{^(  homepage .*\n)}{$1  version "$ENV{VERSION}"\n};
@@ -244,16 +265,103 @@ jobs:
           cat "$tap/Formula/oxishark.rb"
           brew install --formula local/oxishark-check/oxishark
           brew test local/oxishark-check/oxishark
-          oxishark --version
+          "$(brew --prefix)/bin/oxishark" --version
+
+  # ---- Extra checks for an official release only (pre-releases stay fast) ------------------------
+
+  ci-green:
+    name: "Official only: CI passed on this commit"
+    needs: version
+    if: needs.version.outputs.official == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Wait for the CI workflow on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          for attempt in $(seq 1 70); do
+            state=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&per_page=20" \
+              --jq '[.workflow_runs[] | select(.event == "push")] | first | if . == null then "missing" else "\(.status) \(.conclusion)" end')
+            echo "CI on $SHA: $state"
+            case "$state" in
+              "completed success") exit 0 ;;
+              completed*) echo "::error::CI did not pass on $SHA ($state); fix main before an official release."; exit 1 ;;
+            esac
+            sleep 60
+          done
+          echo "::error::CI on $SHA did not finish in time."
+          exit 1
+
+  tests:
+    name: "Official only: full test suite on ${{ matrix.target }}"
+    needs: version
+    if: needs.version.outputs.official == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: aarch64-apple-darwin, os: macos-15 }
+          - { target: x86_64-apple-darwin, os: macos-15 }
+          - { target: x86_64-pc-windows-msvc, os: windows-2022 }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install the musl C toolchain
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q musl-tools
+      - name: cargo test, release profile, release target
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            export "CC_$(echo "$TARGET" | tr '-' '_')=musl-gcc"
+          fi
+          cargo test --workspace --locked --release --target "$TARGET"
+
+  heldout:
+    name: "Official only: held-out comparison"
+    needs: version
+    if: needs.version.outputs.official == 'true'
+    # The called workflow also holds a job that files issues on its weekly schedule; it is
+    # skipped here, but its permissions have to fit inside these.
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/heldout.yml
 
   publish:
     name: Publish the GitHub Release
-    needs: [version, assemble, installers]
-    if: github.ref_type == 'tag'
+    needs: [version, assemble, installers, ci-green, tests, heldout]
+    # The official-only jobs are skipped for pre-releases; for an official release each must pass.
+    if: >-
+      !cancelled() && needs.version.outputs.publish == 'true' && needs.installers.result == 'success' &&
+      (needs.version.outputs.official != 'true' || (needs.ci-green.result == 'success' &&
+      needs.tests.result == 'success' && needs.heldout.result == 'success'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           name: release-assets
@@ -264,14 +372,28 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.version.outputs.tag }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          REF_TYPE: ${{ github.ref_type }}
+          SHA: ${{ github.sha }}
         run: |
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" assets/* --clobber
-          else
-            flags=""
-            [ "$PRERELEASE" = true ] && flags="--prerelease"
-            gh release create "$TAG" assets/* --verify-tag --title "oxishark $TAG" --generate-notes $flags
+            exit 0
           fi
+          tools/release/notes.sh "$TAG" "$PRERELEASE" > "$RUNNER_TEMP/notes.md"
+          # The install block comes first; GitHub's list of changes is appended after it.
+          args=(--title "oxishark $TAG" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes)
+          if [ "$REF_TYPE" = tag ]; then
+            args+=(--verify-tag)
+          else
+            # Creates the tag on the commit this run built.
+            args+=(--target "$SHA")
+          fi
+          if [ "$PRERELEASE" = true ]; then
+            args+=(--prerelease --latest=false)
+          else
+            args+=(--latest)
+          fi
+          gh release create "$TAG" assets/* "${args[@]}"
       - name: Push the formula to the Homebrew tap (only when HOMEBREW_TAP_TOKEN is set)
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
@@ -300,9 +422,47 @@ jobs:
             commit -m "oxishark ${TAG#v}"
           git push origin HEAD:main
 
+  crates-io:
+    name: Publish the crates to crates.io (official releases only)
+    needs: [version, publish]
+    # Pre-releases stay on GitHub only: crates.io versions cannot be deleted, and an rc of the
+    # crates would need a different version in Cargo.toml (0.1.0-rc.1) than the release tag.
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.version.outputs.official == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # Trusted Publishing: crates.io trusts this workflow (vchernoy/oxishark, release.yml) by its
+      # GitHub OIDC token, so no crates.io token is stored in the repository.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - name: cargo publish, in dependency order, skipping versions already on crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          for crate in oxishark-core oxishark-filter oxishark-input oxishark oxiwatch; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' -A 'oxishark-release (github.com/vchernoy/oxishark)' \
+              "https://crates.io/api/v1/crates/$crate/$VERSION")
+            if [ "$status" = 200 ]; then
+              echo "$crate $VERSION is already on crates.io"
+              continue
+            fi
+            cargo publish --locked -p "$crate"
+          done
+
   verify:
     name: Install from the published release (${{ matrix.os }})
     needs: [version, publish]
+    # publish depends on official-only jobs that a pre-release skips; without this condition a
+    # skipped ancestor would skip this job too.
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:

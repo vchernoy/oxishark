@@ -1,0 +1,36 @@
+[package]
+name = "oxiwatch"
+description = "Zeek-compatible network logs (conn, dns, http, ssl, ssh, dhcp, ntp, notice) from pcap/pcapng captures, in safe Rust on the oxishark core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = true
+# Test captures and Zeek reference logs stay in the repository, out of the published package.
+exclude = ["tests/data"]
+readme = "../../README.md"
+keywords = ["pcap", "network", "zeek", "conn-log", "security"]
+categories = ["command-line-utilities", "network-programming"]
+
+[[bin]]
+name = "oxiwatch"
+path = "src/main.rs"
+required-features = ["cli"]
+
+[features]
+# The `oxiwatch` binary: file, standard input and signal handling. The browser build leaves it out.
+default = ["cli"]
+cli = ["dep:oxishark-input"]
+
+[dependencies]
+oxishark-core.workspace = true
+oxishark-input = { workspace = true, optional = true }
+# Bodies with `Content-Encoding: gzip` or `deflate` are measured after decoding, as Zeek does.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[dev-dependencies]
+oxishark-input.workspace = true
+
+[lints]
+workspace = true

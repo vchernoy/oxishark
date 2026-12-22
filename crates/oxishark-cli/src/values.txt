@@ -358,6 +358,87 @@
 *|V|dhcp.hw.type|0x33a|Vsock monitor header
 *|V|dhcp.hw.type|0xffff|Void type, nothing is known
 *|V|dhcp.hw.type|0xfffe|zero header length
+*|T|dhcp.flags.bc|Broadcast|Unicast
+*|T|dhcp.fqdn.s|Server|Client
+*|T|dhcp.fqdn.o|Override|No override
+*|T|dhcp.fqdn.e|Binary encoding|ASCII encoding
+*|T|dhcp.fqdn.n|No server updates|Some server updates
+*|T|dhcp.option.ip_forwarding|Enabled|Disabled
+*|T|dhcp.option.non_local_source_routing|Enabled|Disabled
+*|T|dhcp.option.all_subnets_are_local|Yes|No
+*|T|dhcp.option.perform_mask_discovery|Enabled|Disabled
+*|T|dhcp.option.mask_supplier|Yes|No
+*|T|dhcp.option.perform_router_discover|Enabled|Disabled
+*|T|dhcp.option.trailer_encapsulation|Enabled|Disabled
+*|T|dhcp.option.ethernet_encapsulation|Enabled|Disabled
+*|T|dhcp.option.tcp_keepalive_garbage|Enabled|Disabled
+*|V|dhcp.option.netbios_over_tcpip_node_type|1|B-node
+*|V|dhcp.option.netbios_over_tcpip_node_type|2|P-node
+*|V|dhcp.option.netbios_over_tcpip_node_type|4|M-node
+*|V|dhcp.option.netbios_over_tcpip_node_type|8|H-node
+*|V|dhcp.option.option_overload|1|Boot file name holds options
+*|V|dhcp.option.option_overload|2|Server host name holds options
+*|V|dhcp.option.option_overload|3|Boot file and server host names hold options
+*|V|dhcp.option.dhcp|1|Discover
+*|V|dhcp.option.dhcp|2|Offer
+*|V|dhcp.option.dhcp|3|Request
+*|V|dhcp.option.dhcp|4|Decline
+*|V|dhcp.option.dhcp|5|ACK
+*|V|dhcp.option.dhcp|6|NAK
+*|V|dhcp.option.dhcp|7|Release
+*|V|dhcp.option.dhcp|8|Inform
+*|V|dhcp.option.dhcp|9|Force Renew
+*|V|dhcp.option.dhcp|10|Lease query
+*|V|dhcp.option.dhcp|11|Lease Unassigned
+*|V|dhcp.option.dhcp|12|Lease Unknown
+*|V|dhcp.option.dhcp|13|Lease Active
+*|V|dhcp.option.dhcp|14|Bulk Lease Query
+*|V|dhcp.option.dhcp|15|Lease Query Done
+*|V|dhcp.option.dhcp|16|Active LeaseQuery
+*|V|dhcp.option.dhcp|17|Lease Query Status
+*|V|dhcp.option.dhcp|18|TLS
+*|V|dhcp.option.client_system_architecture|0|IA x86 PC
+*|V|dhcp.option.client_system_architecture|1|NEC/PC98
+*|V|dhcp.option.client_system_architecture|2|IA64 PC
+*|V|dhcp.option.client_system_architecture|3|DEC Alpha
+*|V|dhcp.option.client_system_architecture|4|ArcX86
+*|V|dhcp.option.client_system_architecture|5|Intel Lean Client
+*|V|dhcp.option.client_system_architecture|6|EFI IA32
+*|V|dhcp.option.client_system_architecture|7|EFI x64
+*|V|dhcp.option.client_system_architecture|8|EFI Xscale
+*|V|dhcp.option.client_system_architecture|9|EFI BC
+*|V|dhcp.option.client_system_architecture|10|ARM 32-bit UEFI
+*|V|dhcp.option.client_system_architecture|11|ARM 64-bit UEFI
+*|V|dhcp.option.client_system_architecture|12|PowerPC Open Firmware
+*|V|dhcp.option.client_system_architecture|13|PowerPC ePAPR
+*|V|dhcp.option.client_system_architecture|14|POWER OPAL v3
+*|V|dhcp.option.client_system_architecture|15|x86 UEFI HTTP
+*|V|dhcp.option.client_system_architecture|16|x64 UEFI HTTP
+*|V|dhcp.option.client_system_architecture|17|EBC UEFI HTTP
+*|V|dhcp.option.client_system_architecture|18|ARM 32-bit UEFI HTTP
+*|V|dhcp.option.client_system_architecture|19|ARM 64-bit UEFI HTTP
+*|V|dhcp.option.client_system_architecture|20|PC/AT HTTP
+*|V|dhcp.option.client_system_architecture|21|ARM 32-bit uboot
+*|V|dhcp.option.client_system_architecture|22|ARM 64-bit uboot
+*|V|dhcp.option.client_system_architecture|23|ARM 32-bit uboot HTTP
+*|V|dhcp.option.client_system_architecture|24|ARM 64-bit uboot HTTP
+*|V|dhcp.option.client_system_architecture|25|RISC-V 32-bit UEFI
+*|V|dhcp.option.client_system_architecture|26|RISC-V 32-bit UEFI HTTP
+*|V|dhcp.option.client_system_architecture|27|RISC-V 64-bit UEFI
+*|V|dhcp.option.client_system_architecture|28|RISC-V 64-bit UEFI HTTP
+*|V|dhcp.option.client_system_architecture|29|RISC-V 128-bit UEFI
+*|V|dhcp.option.client_system_architecture|30|RISC-V 128-bit UEFI HTTP
+*|V|dhcp.option.client_system_architecture|31|s390 Basic
+*|V|dhcp.option.client_system_architecture|32|s390 Extended
+4.6|V|dhcp.option.client_system_architecture|33|MIPS 32-bit UEFI
+4.6|V|dhcp.option.client_system_architecture|34|MIPS 64-bit UEFI
+4.6|V|dhcp.option.client_system_architecture|35|Sunway 32-bit UEFI
+4.6|V|dhcp.option.client_system_architecture|36|Sunway 64-bit UEFI
+4.6|V|dhcp.option.client_system_architecture|37|LoongArch 32-bit UEFI
+4.6|V|dhcp.option.client_system_architecture|38|LoongArch 32-bit UEFI HTTP
+4.6|V|dhcp.option.client_system_architecture|39|LoongArch 64-bit UEFI
+4.6|V|dhcp.option.client_system_architecture|40|LoongArch 64-bit UEFI HTTP
+4.6|V|dhcp.option.client_system_architecture|41|ARM rpiboot
 4.0,4.2|E|dhcpv6.msgtype|19|msgtype_vals|[Direct (indexed) Access]
 4.4|E|dhcpv6.msgtype|21|msgtype_vals|[Direct (indexed) Access]
 4.6|E|dhcpv6.msgtype|23|msgtype_vals|[Binary Search]
