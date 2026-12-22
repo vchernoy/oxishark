@@ -448,6 +448,11 @@ pub const COLUMNS: &[&str] = &[
 /// Fields `-e` can print and filters can test but the default table has no column for: link-layer
 /// detail (address bits and OUIs, 802.3 lengths, VLAN tags, ARP sizes and kinds).
 pub const EXTRA: &[&str] = &[
+    "eth.padding",
+    "eth.trailer",
+    "eth.fcs",
+    "eth.fcs.status",
+    "vlan.trailer",
     "eth.len",
     "eth.invalid_lentype",
     "eth.dst.oui",
