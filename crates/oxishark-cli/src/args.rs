@@ -264,6 +264,29 @@ fn parse_count(s: &str) -> Result<u32, CliError> {
     positive_count(s, "packet count")
 }
 
+/// `--flush-lines N` and `--flush-interval T`, with the value inline or as the next argument.
+fn flush_option<'a>(
+    long: &str,
+    it: &mut impl Iterator<Item = &'a String>,
+    opts: &mut Options,
+) -> Result<Option<Command>, CliError> {
+    let (name, inline) = long
+        .split_once('=')
+        .map_or((long, None), |(n, v)| (n, Some(v)));
+    if name != "flush-lines" && name != "flush-interval" {
+        return Err(bad(format!("unrecognized option: {long}")));
+    }
+    let value = inline
+        .or_else(|| it.next().map(String::as_str))
+        .ok_or_else(|| bad(format!("option requires an argument: {name}")))?;
+    if name == "flush-lines" {
+        opts.flush_lines = Some(flush_lines(value)?);
+    } else {
+        opts.flush_interval = Some(flush_interval(value)?);
+    }
+    Ok(None)
+}
+
 /// `--flush-lines N`: a positive number of lines.
 fn flush_lines(s: &str) -> Result<u64, CliError> {
     s.parse::<u64>().ok().filter(|&n| n > 0).ok_or_else(|| {
@@ -1004,22 +1027,7 @@ fn long_option<'a>(
             opts.unique_keys = true;
             Ok(None)
         }
-        _ if long == "flush-lines" || long.starts_with("flush-lines=") => {
-            let value = long
-                .strip_prefix("flush-lines=")
-                .or_else(|| it.next().map(String::as_str))
-                .ok_or_else(|| bad("option requires an argument: flush-lines"))?;
-            opts.flush_lines = Some(flush_lines(value)?);
-            Ok(None)
-        }
-        _ if long == "flush-interval" || long.starts_with("flush-interval=") => {
-            let value = long
-                .strip_prefix("flush-interval=")
-                .or_else(|| it.next().map(String::as_str))
-                .ok_or_else(|| bad("option requires an argument: flush-interval"))?;
-            opts.flush_interval = Some(flush_interval(value)?);
-            Ok(None)
-        }
+        _ if long.starts_with("flush-") => flush_option(long, it, opts),
         "help" => Ok(Some(Command::Help)),
         "version" => Ok(Some(Command::Version)),
         "reference" | "no-optimize" => {

@@ -172,7 +172,10 @@ impl Write for Out {
         if n == 0 {
             return Ok(0);
         }
-        state.lines += data[..n].iter().filter(|&&b| b == b'\n').count() as u64;
+        state.lines += data
+            .iter()
+            .take(n)
+            .fold(0, |sum, &b| sum + u64::from(b == b'\n'));
         let first = state.since.is_none();
         let since = *state.since.get_or_insert_with(Instant::now);
         let full = policy.lines.is_some_and(|max| state.lines >= max);
