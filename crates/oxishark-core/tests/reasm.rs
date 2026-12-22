@@ -425,3 +425,29 @@ fn a_spurious_retransmission_shows_no_http_fields() {
     assert_eq!(row(&r[0]), ",200,4");
     assert_eq!(row(&r[2]), "1,,");
 }
+
+#[test]
+fn a_line_with_no_colon_does_not_end_the_wait_for_the_blank_line() {
+    let segs = stream(true, &[b"POST / HTTP/1.1\r\nbogus\r\n", b"\r\n"]);
+    let r = run(Prefs::default(), &segs, NAMES);
+    assert_eq!(row(&r[0]), ",,,,,");
+    assert_eq!(row(&r[1]), "POST,,26,2,1|2,1");
+}
+
+#[test]
+fn the_segment_after_a_retransmission_is_listed_twice() {
+    let data: &[u8] = b"GET /a HTTP/1.1\r\nHost: x\r\nX-A: aaaaaaaa\r\nX-B: bbbbbbbb\r\n\r\n";
+    let at = |i: usize| (i * 10).min(data.len());
+    let piece = |i: usize| data.get(at(i)..at(i + 1)).unwrap();
+    let segs = [
+        (true, 0, ACK | PSH, piece(0)),
+        (true, 10, ACK | PSH, piece(1)),
+        (true, 10, ACK | PSH, piece(1)),
+        (true, 20, ACK | PSH, piece(2)),
+        (true, 30, ACK | PSH, piece(3)),
+        (true, 40, ACK | PSH, data.get(40..).unwrap()),
+    ];
+    let r = run(Prefs::default(), &segs, NAMES);
+    assert_eq!(row(&r[4]), ",,,,,");
+    assert_eq!(row(&r[5]), format!("GET,,{},7,1|2|3|4|4|5|6,1", data.len()));
+}

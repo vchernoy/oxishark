@@ -1,3 +1,238 @@
+*|V|arp.hw.type|0|NET/ROM pseudo
+*|V|arp.hw.type|1|Ethernet
+*|V|arp.hw.type|2|Experimental Ethernet
+*|V|arp.hw.type|3|AX.25
+*|V|arp.hw.type|4|ProNET
+*|V|arp.hw.type|5|Chaos
+*|V|arp.hw.type|6|IEEE 802
+*|V|arp.hw.type|7|ARCNET
+*|V|arp.hw.type|8|Hyperchannel
+*|V|arp.hw.type|9|Lanstar
+*|V|arp.hw.type|10|Autonet Short Address
+*|V|arp.hw.type|11|Localtalk
+*|V|arp.hw.type|12|LocalNet
+*|V|arp.hw.type|13|Ultra link
+*|V|arp.hw.type|14|SMDS
+*|V|arp.hw.type|15|Frame Relay DLCI
+*|V|arp.hw.type|16|ATM
+*|V|arp.hw.type|17|HDLC
+*|V|arp.hw.type|18|Fibre Channel
+*|V|arp.hw.type|19|ATM (RFC 2225)
+*|V|arp.hw.type|20|Serial Line
+*|V|arp.hw.type|21|ATM
+*|V|arp.hw.type|22|MIL-STD-188-220
+*|V|arp.hw.type|23|Metricom STRIP
+*|V|arp.hw.type|24|IEEE 1394.1995
+*|V|arp.hw.type|25|MAPOS
+*|V|arp.hw.type|26|Twinaxial
+*|V|arp.hw.type|27|EUI-64
+*|V|arp.hw.type|28|HIPARP
+*|V|arp.hw.type|29|IP and ARP over ISO 7816-3
+*|V|arp.hw.type|30|ARPSec
+*|V|arp.hw.type|31|IPsec tunnel
+*|V|arp.hw.type|32|InfiniBand
+*|V|arp.hw.type|33|TIA-102 Project 25 CAI
+*|V|arp.hw.type|34|Wiegand Interface
+*|V|arp.hw.type|35|Pure IP
+*|V|arp.hw.type|36|Experimental 1
+*|V|arp.hw.type|37|HFI
+4.4,4.6|V|arp.hw.type|38|Unified Bus
+*|V|arp.hw.type|256|Experimental 2
+*|V|arp.hw.type|257|AEthernet
+*|V|arp.hw.type|260|Notional KISS type
+*|V|arp.hw.type|264|ADAPT
+*|V|arp.hw.type|270|ROSE
+*|V|arp.hw.type|271|CCITT X.25
+*|V|arp.hw.type|272|Boards with X.25 in firmware
+*|V|arp.hw.type|280|Controller Area Network
+*|V|arp.hw.type|512|PPP
+*|V|arp.hw.type|513|Cisco HDLC
+*|V|arp.hw.type|516|LAPB
+*|V|arp.hw.type|517|Digital's DDCMP protocol
+*|V|arp.hw.type|518|Raw HDLC
+*|V|arp.hw.type|519|Raw IP
+*|V|arp.hw.type|768|IPIP tunnel
+*|V|arp.hw.type|769|IP6IP6 tunnel
+*|V|arp.hw.type|770|Frame Relay Access Device
+*|V|arp.hw.type|771|SKIP vif
+*|V|arp.hw.type|772|Loopback
+*|V|arp.hw.type|774|Fiber Distributed Data Interface
+*|V|arp.hw.type|775|AP1000 BIF
+*|V|arp.hw.type|776|sit0 device - IPv6-in-IPv4
+*|V|arp.hw.type|777|IP over DDP tunneller
+*|V|arp.hw.type|778|GRE over IP
+*|V|arp.hw.type|779|PIMSM register interface
+*|V|arp.hw.type|780|High Performance Parallel Interface
+*|V|arp.hw.type|781|Nexus 64Mbps Ash
+*|V|arp.hw.type|782|Acorn Econet
+*|V|arp.hw.type|783|Linux-IrDA
+*|V|arp.hw.type|784|Point to point fibrechannel
+*|V|arp.hw.type|785|Fibrechannel arbitrated loop
+*|V|arp.hw.type|786|Fibrechannel public loop
+*|V|arp.hw.type|787|Fibrechannel fabric
+*|V|arp.hw.type|800|Magic type ident for TR
+*|V|arp.hw.type|801|IEEE 802.11
+*|V|arp.hw.type|802|IEEE 802.11 + Prism2 header
+*|V|arp.hw.type|803|IEEE 802.11 + radiotap header
+*|V|arp.hw.type|804|IEEE 802.15.4
+*|V|arp.hw.type|805|IEEE 802.15.4 network monitor
+*|V|arp.hw.type|820|PhoNet media type
+*|V|arp.hw.type|821|PhoNet pipe header
+*|V|arp.hw.type|822|CAIF media type
+*|V|arp.hw.type|823|GRE over IPv6
+*|V|arp.hw.type|824|Netlink
+*|V|arp.hw.type|825|IPv6 over LoWPAN
+*|V|arp.hw.type|826|Vsock monitor header
+*|V|arp.hw.type|65535|Void type, nothing is known
+*|V|arp.hw.type|65534|zero header length
+*|V|arp.proto.type|0x800|IPv4
+*|V|arp.proto.type|0x86dd|IPv6
+*|V|arp.proto.type|0x8100|802.1Q Virtual LAN
+*|V|arp.proto.type|0x8102|Simple Loop Protection Protocol
+*|V|arp.proto.type|0x8103|Virtual LACP
+*|V|arp.proto.type|0x8104|Simple Loop Protection Protocol (old)
+*|V|arp.proto.type|0x806|ARP
+*|V|arp.proto.type|0x872d|Cisco Wireless Lan Context Control Protocol
+*|V|arp.proto.type|0x8783|Motorola Media Independent Network Transport
+*|V|arp.proto.type|0x2452|IEEE 802.11 (Centrino promiscuous)
+*|V|arp.proto.type|0x600|XNS Internet Datagram Protocol
+*|V|arp.proto.type|0x805|X.25 Layer 3
+*|V|arp.proto.type|0x842|Wake on LAN
+*|V|arp.proto.type|0x8f0|WiMax Mac-to-Mac
+*|V|arp.proto.type|0x3e3f|EPL_V1
+*|V|arp.proto.type|0x8035|RARP
+*|V|arp.proto.type|0x8038|DEC LanBridge
+*|V|arp.proto.type|0x809b|AppleTalk LLAP bridging
+*|V|arp.proto.type|0x80d5|SNA-over-Ethernet
+*|V|arp.proto.type|0x80e1|EtherNet/IP Device Level Ring
+*|V|arp.proto.type|0x80f3|AARP
+*|V|arp.proto.type|0x8137|Netware IPX/SPX
+*|V|arp.proto.type|0xbad|Vines IP
+*|V|arp.proto.type|0xbaf|Vines Echo
+*|V|arp.proto.type|0x1984|Netmon Train
+*|V|arp.proto.type|0x9000|Loopback
+*|V|arp.proto.type|0x885a|Foundry proprietary
+*|V|arp.proto.type|0x80ff|Wellfleet Compression Protocol
+*|V|arp.proto.type|0x8181|Spanning Tree Protocol
+*|V|arp.proto.type|0x81fd|Cabletron Interswitch Message Protocol
+*|V|arp.proto.type|0x81ff|Cabletron SFVLAN 1.8 Tag-Based Flood
+*|V|arp.proto.type|0x8204|QNX 6 QNET protocol
+*|V|arp.proto.type|0x8863|PPPoE Discovery
+*|V|arp.proto.type|0x8864|PPPoE Session
+*|V|arp.proto.type|0x886c|HomePNA, wlan link local tunnel
+*|V|arp.proto.type|0x886d|Intel ANS probe
+*|V|arp.proto.type|0x886f|MS NLB heartbeat
+*|V|arp.proto.type|0x8870|Jumbo LLC
+*|V|arp.proto.type|0x8874|Broadcom tag
+*|V|arp.proto.type|0x887b|Homeplug
+*|V|arp.proto.type|0x88e1|Homeplug AV
+*|V|arp.proto.type|0x88e3|MRP
+*|V|arp.proto.type|0x88a8|802.1ad Provider Bridge (Q-in-Q)
+*|V|arp.proto.type|0x88e5|802.1AE (MACsec)
+4.4,4.6|V|arp.proto.type|0x893a|1905.1a Convergent Digital Home Network for Heterogeneous Technologies
+4.0,4.2|V|arp.proto.type|0x893a|1905.1a Convergent Digital Home Network for Heterogenous Technologies
+*|V|arp.proto.type|0x88e7|802.1ah Provider Backbone Bridge (mac-in-mac)
+*|V|arp.proto.type|0x893f|802.1br Bridge Port Extension E-Tag
+*|V|arp.proto.type|0x888e|802.1X Authentication
+4.2,4.4,4.6|V|arp.proto.type|0x8890|Fortinet FGCP (FortiGate Cluster Protocol) HB (HeartBeat)
+*|V|arp.proto.type|0x88c7|802.11i Pre-Authentication
+*|V|arp.proto.type|0x8847|MPLS label switched packet
+*|V|arp.proto.type|0x8848|MPLS multicast label switched packet
+*|V|arp.proto.type|0x3c07|3Com NBP Datagram
+*|V|arp.proto.type|0x6000|DEC proto
+*|V|arp.proto.type|0x6001|DEC DNA Dump/Load
+*|V|arp.proto.type|0x6002|DEC DNA Remote Console
+*|V|arp.proto.type|0x6003|DEC DNA Routing
+*|V|arp.proto.type|0x6004|DEC LAT
+*|V|arp.proto.type|0x6005|DEC Diagnostics
+*|V|arp.proto.type|0x6006|DEC Customer use
+*|V|arp.proto.type|0x6007|DEC LAVC/SCA
+*|V|arp.proto.type|0x8041|DEC LAST
+*|V|arp.proto.type|0x6558|Transparent Ethernet bridging
+*|V|arp.proto.type|0x2001|Cisco Group Management Protocol
+*|V|arp.proto.type|0x22e5|Gigamon Header
+*|V|arp.proto.type|0x22ea|802.1Qat Multiple Stream Reservation Protocol
+*|V|arp.proto.type|0x88f6|802.1ak Multiple Mac Registration Protocol
+*|V|arp.proto.type|0x894f|Network Service Header
+*|V|arp.proto.type|0x8988|PA HB Backup
+*|V|arp.proto.type|0x22f0|IEEE 1722 Audio Video Transport Protocol
+*|V|arp.proto.type|0x22f1|Robust Header Compression(RoHC)
+*|V|arp.proto.type|0x22f3|Transparent Interconnection of Lots of Links
+*|V|arp.proto.type|0x22f4|Intermediate System to Intermediate System
+*|V|arp.proto.type|0x8808|MAC Control
+*|V|arp.proto.type|0x8809|Slow Protocols
+*|V|arp.proto.type|0x9021|Real-Time Media Access Control
+*|V|arp.proto.type|0x9022|Real-Time Configuration Protocol
+*|V|arp.proto.type|0x8881|CDMA2000 A10 Unstructured byte stream
+*|V|arp.proto.type|0x8884|ATM over Ethernet
+*|V|arp.proto.type|0x8892|PROFINET
+*|V|arp.proto.type|0x8899|Realtek Layer 2 Protocols
+*|V|arp.proto.type|0x88a2|ATA over Ethernet
+*|V|arp.proto.type|0x88a4|EtherCAT frame
+*|V|arp.proto.type|0x88a1|Telkonet powerline
+*|V|arp.proto.type|0x88ab|ETHERNET Powerlink v2
+*|V|arp.proto.type|0x88ad|XiMeta Technology
+*|V|arp.proto.type|0x889b|CSM_ENCAPS Protocol
+*|V|arp.proto.type|0x88b5|Local Experimental Ethertype 1
+*|V|arp.proto.type|0x88b6|Local Experimental Ethertype 2
+*|V|arp.proto.type|0x88b7|IEEE 802a OUI Extended Ethertype
+*|V|arp.proto.type|0x88b8|IEC 61850/GOOSE
+*|V|arp.proto.type|0x88b9|IEC 61850/GSE management services
+*|V|arp.proto.type|0x88ba|IEC 61850/SV (Sampled Value Transmission
+*|V|arp.proto.type|0x88ca|Transparent Inter Process Communication
+*|V|arp.proto.type|0x88cc|802.1 Link Layer Discovery Protocol (LLDP)
+*|V|arp.proto.type|0x88d2|CDMA2000 A10 3GPP2 Packet
+*|V|arp.proto.type|0x891d|TTEthernet Protocol Control Frame
+*|V|arp.proto.type|0x88d8|Circuit Emulation Services over Ethernet (MEF8)
+*|V|arp.proto.type|0x88d9|Link Layer Topology Discovery (LLTD)
+*|V|arp.proto.type|0x88dc|(WAVE) Short Message Protocol (WSM)
+*|V|arp.proto.type|0x88de|VMware Lab Manager
+*|V|arp.proto.type|0x8819|Cirrus Cobranet Packet
+*|V|arp.proto.type|0x8133|Juniper Netscreen Redundant Protocol
+*|V|arp.proto.type|0x9104|EERO Broadcast Packet
+*|V|arp.proto.type|0x8021|PPP IP Control Protocol
+*|V|arp.proto.type|0xc021|PPP Link Control Protocol
+*|V|arp.proto.type|0xc023|PPP Password Authentication Protocol
+*|V|arp.proto.type|0x80fd|PPP Compression Control Protocol
+*|V|arp.proto.type|0xcafe|Veritas Low Latency Transport (not officially registered)
+4.0|V|arp.proto.type|0x8902|IEEE 802.1ag Connectivity Fault Management (CFM) protocol
+4.2,4.4,4.6|V|arp.proto.type|0x8902|IEEE 802.1Q Connectivity Fault Management (CFM) protocol
+*|V|arp.proto.type|0x8903|Data Center Ethernet (DCE) protocol(Cisco)
+*|V|arp.proto.type|0x8906|Fibre Channel over Ethernet
+*|V|arp.proto.type|0x890d|IEEE 802.11 data encapsulation
+*|V|arp.proto.type|0x8911|LINX IPC Protocol
+*|V|arp.proto.type|0x8914|FCoE Initialization Protocol
+*|V|arp.proto.type|0x8917|Media Independent Handover Protocol
+*|V|arp.proto.type|0x88ee|Ethernet Local Management Interface (MEF16)
+*|V|arp.proto.type|0x88f7|PTPv2 over Ethernet (IEEE1588)
+*|V|arp.proto.type|0x88f8|Network Controller Sideband Interface
+*|V|arp.proto.type|0x88fb|Parallel Redundancy Protocol (PRP) and HSR Supervision (IEC62439 Part 3)
+*|V|arp.proto.type|0x8901|Flow Layer Internal Protocol
+*|V|arp.proto.type|0x8915|RDMA over Converged Ethernet
+*|V|arp.proto.type|0xd00d|Digium TDM over Ethernet Protocol
+*|V|arp.proto.type|0x88b4|WAI Authentication Protocol
+*|V|arp.proto.type|0x8926|VN-Tag
+*|V|arp.proto.type|0x892b|Schweitzer Engineering Labs Layer 2 Protocol
+*|V|arp.proto.type|0x892f|High-availability Seamless Redundancy (IEC62439 Part 3)
+*|V|arp.proto.type|0x8ff|AX.25
+*|V|arp.proto.type|0x8909|CiscoMetaData
+*|V|arp.proto.type|0x8947|GeoNetworking
+*|V|arp.proto.type|0xc0de|eXpressive Internet Protocol
+*|V|arp.proto.type|0xc0df|Neighborhood Watch Protocol
+*|V|arp.proto.type|0x892d|bluecom Protocol
+*|V|arp.proto.type|0x9100|QinQ: old non-standard 802.1ad
+4.0|V|arp.proto.type|0x99fe|Technically Enhanced Capture Module Protocol (TECMP)
+4.2,4.4,4.6|V|arp.proto.type|0x99fe|Technically Enhanced Capture Module Protocol (TECMP) or ASAM Capture Module Protocol (CMP)
+*|V|arp.proto.type|0xa0ed|6LoWPAN
+4.0|V|arp.proto.type|0xd28b|Arista Timestamp
+4.2,4.4,4.6|V|arp.proto.type|0xd28b|Arista Vendor Specific Protocol
+*|V|arp.proto.type|0xaefe|eCPRI
+*|V|arp.proto.type|0xb4e3|CableLabs Layer-3 Protocol
+*|V|arp.proto.type|0xe555|EXos internal Extra Header
+4.4,4.6|V|arp.proto.type|0xfbae|Allied Telesis Autonomous Management Framework
+4.4,4.6|V|arp.proto.type|0xfbac|Allied Telesis Resiliency Link
+*|V|arp.proto.type|0xfff2|Cisco ACI ARP gleaning
+*|V|arp.proto.type|0xf1c1|802.1CB Frame Replication and Elimination for Reliability
 *|V|arp.opcode|1|request
 *|V|arp.opcode|2|reply
 *|V|arp.opcode|3|reverse request
@@ -25,6 +260,9 @@
 *|V|arp.opcode|25|experimental 2
 *|V|arp.opcode|0|reserved
 *|V|arp.opcode|65535|reserved
+4.0|T|arp.isgratuitous|True|False
+4.0|T|arp.isprobe|True|False
+4.0|T|arp.isannouncement|True|False
 *|V|dccp.type|0|Request
 *|V|dccp.type|1|Response
 *|V|dccp.type|2|Data
@@ -1000,6 +1238,12 @@
 4.4,4.6|V|eth.type|0xfbac|Allied Telesis Resiliency Link
 *|V|eth.type|0xfff2|Cisco ACI ARP gleaning
 *|V|eth.type|0xf1c1|802.1CB Frame Replication and Elimination for Reliability
+*|T|eth.dst.lg|Locally administered address (this is NOT the factory default)|Globally unique address (factory default)
+*|T|eth.dst.ig|Group address (multicast/broadcast)|Individual address (unicast)
+*|T|eth.src.lg|Locally administered address (this is NOT the factory default)|Globally unique address (factory default)
+*|T|eth.src.ig|Group address (multicast/broadcast)|Individual address (unicast)
+*|T|eth.lg|Locally administered address (this is NOT the factory default)|Globally unique address (factory default)
+*|T|eth.ig|Group address (multicast/broadcast)|Individual address (unicast)
 *|V|frame.packet_flags_direction|0x0|Unknown
 *|V|frame.packet_flags_direction|0x1|Inbound
 *|V|frame.packet_flags_direction|0x2|Outbound
@@ -5944,4 +6188,193 @@
 *|V|udp.checksum.status|2|Unverified
 *|V|udp.checksum.status|3|Not present
 *|V|udp.checksum.status|4|Illegal
+*|V|vlan.priority|0|Best Effort (default)
+*|V|vlan.priority|1|Background
+*|V|vlan.priority|2|Spare
+*|V|vlan.priority|3|Excellent Effort
+*|V|vlan.priority|4|Controlled Load
+*|V|vlan.priority|5|Video, < 100ms latency and jitter
+*|V|vlan.priority|6|Voice, < 10ms latency and jitter
+*|V|vlan.priority|7|Network Control
+*|V|vlan.priority|0|Best Effort (default)
+*|V|vlan.priority|1|Background
+*|V|vlan.priority|2|Excellent Effort
+*|V|vlan.priority|3|Critical Applications
+*|V|vlan.priority|4|Video, < 100ms latency and jitter
+*|V|vlan.priority|5|Voice, < 10ms latency and jitter
+*|V|vlan.priority|6|Internetwork Control
+*|V|vlan.priority|7|Network Control
+*|V|vlan.priority|0|Best Effort (default)
+*|V|vlan.priority|1|Background
+*|V|vlan.priority|2|Excellent Effort
+*|V|vlan.priority|3|Critical Applications
+*|V|vlan.priority|4|Voice, < 10ms latency and jitter, Drop Eligible
+*|V|vlan.priority|5|Voice, < 10ms latency and jitter
+*|V|vlan.priority|6|Internetwork Control
+*|V|vlan.priority|7|Network Control
+*|V|vlan.priority|0|Best Effort (default)
+*|V|vlan.priority|1|Background
+*|V|vlan.priority|2|Critical Applications, Drop Eligible
+*|V|vlan.priority|3|Critical Applications
+*|V|vlan.priority|4|Voice, < 10ms latency and jitter, Drop Eligible
+*|V|vlan.priority|5|Voice, < 10ms latency and jitter
+*|V|vlan.priority|6|Internetwork Control
+*|V|vlan.priority|7|Network Control
+*|V|vlan.priority|0|Best Effort (default), Drop Eligible
+*|V|vlan.priority|1|Best Effort (default)
+*|V|vlan.priority|2|Critical Applications, Drop Eligible
+*|V|vlan.priority|3|Critical Applications
+*|V|vlan.priority|4|Voice, < 10ms latency and jitter, Drop Eligible
+*|V|vlan.priority|5|Voice, < 10ms latency and jitter
+*|V|vlan.priority|6|Internetwork Control
+*|V|vlan.priority|7|Network Control
+*|T|vlan.dei|Eligible|Ineligible
+*|V|vlan.etype|0x800|IPv4
+*|V|vlan.etype|0x86dd|IPv6
+*|V|vlan.etype|0x8100|802.1Q Virtual LAN
+*|V|vlan.etype|0x8102|Simple Loop Protection Protocol
+*|V|vlan.etype|0x8103|Virtual LACP
+*|V|vlan.etype|0x8104|Simple Loop Protection Protocol (old)
+*|V|vlan.etype|0x806|ARP
+*|V|vlan.etype|0x872d|Cisco Wireless Lan Context Control Protocol
+*|V|vlan.etype|0x8783|Motorola Media Independent Network Transport
+*|V|vlan.etype|0x2452|IEEE 802.11 (Centrino promiscuous)
+*|V|vlan.etype|0x600|XNS Internet Datagram Protocol
+*|V|vlan.etype|0x805|X.25 Layer 3
+*|V|vlan.etype|0x842|Wake on LAN
+*|V|vlan.etype|0x8f0|WiMax Mac-to-Mac
+*|V|vlan.etype|0x3e3f|EPL_V1
+*|V|vlan.etype|0x8035|RARP
+*|V|vlan.etype|0x8038|DEC LanBridge
+*|V|vlan.etype|0x809b|AppleTalk LLAP bridging
+*|V|vlan.etype|0x80d5|SNA-over-Ethernet
+*|V|vlan.etype|0x80e1|EtherNet/IP Device Level Ring
+*|V|vlan.etype|0x80f3|AARP
+*|V|vlan.etype|0x8137|Netware IPX/SPX
+*|V|vlan.etype|0xbad|Vines IP
+*|V|vlan.etype|0xbaf|Vines Echo
+*|V|vlan.etype|0x1984|Netmon Train
+*|V|vlan.etype|0x9000|Loopback
+*|V|vlan.etype|0x885a|Foundry proprietary
+*|V|vlan.etype|0x80ff|Wellfleet Compression Protocol
+*|V|vlan.etype|0x8181|Spanning Tree Protocol
+*|V|vlan.etype|0x81fd|Cabletron Interswitch Message Protocol
+*|V|vlan.etype|0x81ff|Cabletron SFVLAN 1.8 Tag-Based Flood
+*|V|vlan.etype|0x8204|QNX 6 QNET protocol
+*|V|vlan.etype|0x8863|PPPoE Discovery
+*|V|vlan.etype|0x8864|PPPoE Session
+*|V|vlan.etype|0x886c|HomePNA, wlan link local tunnel
+*|V|vlan.etype|0x886d|Intel ANS probe
+*|V|vlan.etype|0x886f|MS NLB heartbeat
+*|V|vlan.etype|0x8870|Jumbo LLC
+*|V|vlan.etype|0x8874|Broadcom tag
+*|V|vlan.etype|0x887b|Homeplug
+*|V|vlan.etype|0x88e1|Homeplug AV
+*|V|vlan.etype|0x88e3|MRP
+*|V|vlan.etype|0x88a8|802.1ad Provider Bridge (Q-in-Q)
+*|V|vlan.etype|0x88e5|802.1AE (MACsec)
+4.4,4.6|V|vlan.etype|0x893a|1905.1a Convergent Digital Home Network for Heterogeneous Technologies
+4.0,4.2|V|vlan.etype|0x893a|1905.1a Convergent Digital Home Network for Heterogenous Technologies
+*|V|vlan.etype|0x88e7|802.1ah Provider Backbone Bridge (mac-in-mac)
+*|V|vlan.etype|0x893f|802.1br Bridge Port Extension E-Tag
+*|V|vlan.etype|0x888e|802.1X Authentication
+4.2,4.4,4.6|V|vlan.etype|0x8890|Fortinet FGCP (FortiGate Cluster Protocol) HB (HeartBeat)
+*|V|vlan.etype|0x88c7|802.11i Pre-Authentication
+*|V|vlan.etype|0x8847|MPLS label switched packet
+*|V|vlan.etype|0x8848|MPLS multicast label switched packet
+*|V|vlan.etype|0x3c07|3Com NBP Datagram
+*|V|vlan.etype|0x6000|DEC proto
+*|V|vlan.etype|0x6001|DEC DNA Dump/Load
+*|V|vlan.etype|0x6002|DEC DNA Remote Console
+*|V|vlan.etype|0x6003|DEC DNA Routing
+*|V|vlan.etype|0x6004|DEC LAT
+*|V|vlan.etype|0x6005|DEC Diagnostics
+*|V|vlan.etype|0x6006|DEC Customer use
+*|V|vlan.etype|0x6007|DEC LAVC/SCA
+*|V|vlan.etype|0x8041|DEC LAST
+*|V|vlan.etype|0x6558|Transparent Ethernet bridging
+*|V|vlan.etype|0x2001|Cisco Group Management Protocol
+*|V|vlan.etype|0x22e5|Gigamon Header
+*|V|vlan.etype|0x22ea|802.1Qat Multiple Stream Reservation Protocol
+*|V|vlan.etype|0x88f6|802.1ak Multiple Mac Registration Protocol
+*|V|vlan.etype|0x894f|Network Service Header
+*|V|vlan.etype|0x8988|PA HB Backup
+*|V|vlan.etype|0x22f0|IEEE 1722 Audio Video Transport Protocol
+*|V|vlan.etype|0x22f1|Robust Header Compression(RoHC)
+*|V|vlan.etype|0x22f3|Transparent Interconnection of Lots of Links
+*|V|vlan.etype|0x22f4|Intermediate System to Intermediate System
+*|V|vlan.etype|0x8808|MAC Control
+*|V|vlan.etype|0x8809|Slow Protocols
+*|V|vlan.etype|0x9021|Real-Time Media Access Control
+*|V|vlan.etype|0x9022|Real-Time Configuration Protocol
+*|V|vlan.etype|0x8881|CDMA2000 A10 Unstructured byte stream
+*|V|vlan.etype|0x8884|ATM over Ethernet
+*|V|vlan.etype|0x8892|PROFINET
+*|V|vlan.etype|0x8899|Realtek Layer 2 Protocols
+*|V|vlan.etype|0x88a2|ATA over Ethernet
+*|V|vlan.etype|0x88a4|EtherCAT frame
+*|V|vlan.etype|0x88a1|Telkonet powerline
+*|V|vlan.etype|0x88ab|ETHERNET Powerlink v2
+*|V|vlan.etype|0x88ad|XiMeta Technology
+*|V|vlan.etype|0x889b|CSM_ENCAPS Protocol
+*|V|vlan.etype|0x88b5|Local Experimental Ethertype 1
+*|V|vlan.etype|0x88b6|Local Experimental Ethertype 2
+*|V|vlan.etype|0x88b7|IEEE 802a OUI Extended Ethertype
+*|V|vlan.etype|0x88b8|IEC 61850/GOOSE
+*|V|vlan.etype|0x88b9|IEC 61850/GSE management services
+*|V|vlan.etype|0x88ba|IEC 61850/SV (Sampled Value Transmission
+*|V|vlan.etype|0x88ca|Transparent Inter Process Communication
+*|V|vlan.etype|0x88cc|802.1 Link Layer Discovery Protocol (LLDP)
+*|V|vlan.etype|0x88d2|CDMA2000 A10 3GPP2 Packet
+*|V|vlan.etype|0x891d|TTEthernet Protocol Control Frame
+*|V|vlan.etype|0x88d8|Circuit Emulation Services over Ethernet (MEF8)
+*|V|vlan.etype|0x88d9|Link Layer Topology Discovery (LLTD)
+*|V|vlan.etype|0x88dc|(WAVE) Short Message Protocol (WSM)
+*|V|vlan.etype|0x88de|VMware Lab Manager
+*|V|vlan.etype|0x8819|Cirrus Cobranet Packet
+*|V|vlan.etype|0x8133|Juniper Netscreen Redundant Protocol
+*|V|vlan.etype|0x9104|EERO Broadcast Packet
+*|V|vlan.etype|0x8021|PPP IP Control Protocol
+*|V|vlan.etype|0xc021|PPP Link Control Protocol
+*|V|vlan.etype|0xc023|PPP Password Authentication Protocol
+*|V|vlan.etype|0x80fd|PPP Compression Control Protocol
+*|V|vlan.etype|0xcafe|Veritas Low Latency Transport (not officially registered)
+4.0|V|vlan.etype|0x8902|IEEE 802.1ag Connectivity Fault Management (CFM) protocol
+4.2,4.4,4.6|V|vlan.etype|0x8902|IEEE 802.1Q Connectivity Fault Management (CFM) protocol
+*|V|vlan.etype|0x8903|Data Center Ethernet (DCE) protocol(Cisco)
+*|V|vlan.etype|0x8906|Fibre Channel over Ethernet
+*|V|vlan.etype|0x890d|IEEE 802.11 data encapsulation
+*|V|vlan.etype|0x8911|LINX IPC Protocol
+*|V|vlan.etype|0x8914|FCoE Initialization Protocol
+*|V|vlan.etype|0x8917|Media Independent Handover Protocol
+*|V|vlan.etype|0x88ee|Ethernet Local Management Interface (MEF16)
+*|V|vlan.etype|0x88f7|PTPv2 over Ethernet (IEEE1588)
+*|V|vlan.etype|0x88f8|Network Controller Sideband Interface
+*|V|vlan.etype|0x88fb|Parallel Redundancy Protocol (PRP) and HSR Supervision (IEC62439 Part 3)
+*|V|vlan.etype|0x8901|Flow Layer Internal Protocol
+*|V|vlan.etype|0x8915|RDMA over Converged Ethernet
+*|V|vlan.etype|0xd00d|Digium TDM over Ethernet Protocol
+*|V|vlan.etype|0x88b4|WAI Authentication Protocol
+*|V|vlan.etype|0x8926|VN-Tag
+*|V|vlan.etype|0x892b|Schweitzer Engineering Labs Layer 2 Protocol
+*|V|vlan.etype|0x892f|High-availability Seamless Redundancy (IEC62439 Part 3)
+*|V|vlan.etype|0x8ff|AX.25
+*|V|vlan.etype|0x8909|CiscoMetaData
+*|V|vlan.etype|0x8947|GeoNetworking
+*|V|vlan.etype|0xc0de|eXpressive Internet Protocol
+*|V|vlan.etype|0xc0df|Neighborhood Watch Protocol
+*|V|vlan.etype|0x892d|bluecom Protocol
+*|V|vlan.etype|0x9100|QinQ: old non-standard 802.1ad
+4.0|V|vlan.etype|0x99fe|Technically Enhanced Capture Module Protocol (TECMP)
+4.2,4.4,4.6|V|vlan.etype|0x99fe|Technically Enhanced Capture Module Protocol (TECMP) or ASAM Capture Module Protocol (CMP)
+*|V|vlan.etype|0xa0ed|6LoWPAN
+4.0|V|vlan.etype|0xd28b|Arista Timestamp
+4.2,4.4,4.6|V|vlan.etype|0xd28b|Arista Vendor Specific Protocol
+*|V|vlan.etype|0xaefe|eCPRI
+*|V|vlan.etype|0xb4e3|CableLabs Layer-3 Protocol
+*|V|vlan.etype|0xe555|EXos internal Extra Header
+4.4,4.6|V|vlan.etype|0xfbae|Allied Telesis Autonomous Management Framework
+4.4,4.6|V|vlan.etype|0xfbac|Allied Telesis Resiliency Link
+*|V|vlan.etype|0xfff2|Cisco ACI ARP gleaning
+*|V|vlan.etype|0xf1c1|802.1CB Frame Replication and Elimination for Reliability
 *|V|vrrp.type|1|Advertisement
