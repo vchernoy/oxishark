@@ -362,7 +362,7 @@ pub enum UdpProtocol {
     Mdns,
     /// Link-local multicast name resolution.
     Llmnr,
-    /// DHCPv4 and BOOTP.
+    /// `DHCPv4` and BOOTP.
     Dhcp,
     /// Network Time Protocol.
     Ntp,
@@ -423,7 +423,7 @@ impl UdpPorts {
         self.set_enabled(UdpProtocol::Vxlan, enabled);
     }
 
-    /// Enable or disable DHCPv4 and BOOTP on UDP 67, 68 and explicit bindings.
+    /// Enable or disable `DHCPv4` and BOOTP on UDP 67, 68 and explicit bindings.
     pub fn set_dhcp(&mut self, enabled: bool) {
         self.set_enabled(UdpProtocol::Dhcp, enabled);
     }
