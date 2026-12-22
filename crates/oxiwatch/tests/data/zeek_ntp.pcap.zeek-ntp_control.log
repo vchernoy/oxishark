@@ -1,0 +1,20 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	ntp_control
+#open	2026-12-22-09-18-24
+#fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	version	mode	op_code	sequence	status	association_id	resp_bit	err_bit	more_bit	data	key_id	crypto_checksum
+#types	time	string	addr	port	addr	port	count	count	count	count	count	count	bool	bool	bool	string	count	string
+1700202380.000000	CT1YYV3BBxS9V30nm6	10.2.0.5	40034	192.0.2.123	123	4	6	2	5	0	0	F	F	F	-	-	-
+1700202380.000000	CT1YYV3BBxS9V30nm6	192.0.2.123	123	10.2.0.5	40034	4	6	2	5	0	0	F	F	F	-	-	-
+1700202380.000000	CT1YYV3BBxS9V30nm6	192.0.2.123	123	10.2.0.5	40034	4	6	2	5	0	0	F	F	F	-	-	-
+1700202730.000000	C5LZTq3RTp6CMDcuf4	10.2.0.5	40039	192.0.2.123	123	4	6	2	1	0	0	F	F	F	-	-	-
+1700202730.012345	C5LZTq3RTp6CMDcuf4	10.2.0.5	40039	192.0.2.123	123	4	6	2	1	0	0	T	F	F	version=4	-	-
+1700202871.000000	C6IwiV3Sxvw0xlkjkl	10.2.0.5	40041	192.0.2.123	123	4	6	1	7	0	0	F	F	F	-	-	-
+1700202871.012345	C6IwiV3Sxvw0xlkjkl	10.2.0.5	40041	192.0.2.123	123	4	6	1	7	0	0	T	F	F	-	-	-
+1700202871.012345	C6IwiV3Sxvw0xlkjkl	10.2.0.5	40041	192.0.2.123	123	4	6	1	7	0	0	T	F	F	-	-	-
+1700202871.012345	C6IwiV3Sxvw0xlkjkl	10.2.0.5	40041	192.0.2.123	123	4	6	1	7	0	0	T	F	F	-	-	-
+1700202871.012345	C6IwiV3Sxvw0xlkjkl	10.2.0.5	40041	192.0.2.123	123	4	6	1	7	0	0	T	F	F	-	-	-
+1700202940.000000	CrnVsU1dWURqnEwmah	10.2.0.5	40042	192.0.2.123	123	4	6	3	9	0	0	F	F	F	abcd	1	DDDDDDDD
+#close	2026-12-22-09-18-24
