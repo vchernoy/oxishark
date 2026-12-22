@@ -413,6 +413,9 @@ jobs:
   verify:
     name: Install from the published release (${{ matrix.os }})
     needs: [version, publish]
+    # publish depends on official-only jobs that a pre-release skips; without this condition a
+    # skipped ancestor would skip this job too.
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
