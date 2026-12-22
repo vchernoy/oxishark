@@ -128,13 +128,15 @@ impl Stream {
 mod tests {
     use super::*;
 
+    const NONE: [Vec<u8>; 0] = [];
+
     #[test]
     fn in_order_out_of_order_and_retransmitted() {
         let mut s = Stream::default();
-        assert!(s.segment(SYN, 99, b"").is_empty());
+        assert_eq!(s.segment(SYN, 99, b""), NONE);
         assert_eq!(s.segment(0, 100, b"abc"), [b"abc"]);
         // Out of order: waits for the hole.
-        assert!(s.segment(0, 106, b"ghi").is_empty());
+        assert_eq!(s.segment(0, 106, b"ghi"), NONE);
         assert_eq!(s.segment(0, 103, b"def"), [b"def", b"ghi"]);
         // A retransmission that overlaps delivered bytes gives only the new ones.
         assert_eq!(s.segment(FIN, 107, b"hijk"), [b"jk"]);
@@ -146,7 +148,7 @@ mod tests {
         let mut s = Stream::default();
         s.segment(SYN, u32::MAX - 1, b"");
         assert_eq!(s.segment(0, u32::MAX, b"ab"), [b"ab"]);
-        assert!(s.segment(0, 5, b"xy").is_empty());
+        assert_eq!(s.segment(0, 5, b"xy"), NONE);
         let d = s.flush();
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].gap, 4);
