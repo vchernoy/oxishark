@@ -546,10 +546,15 @@ refuses existing paths and does
 not mix capture bytes with text or statistics. Discard partial files on
 error. Packet bytes include the original payload, even when filtered.
 
-For Ethernet output, `-F modpcap` writes modified pcap with microsecond
-timestamps and eight zero extension bytes per packet. It drops comments
-and interface metadata. Use a regular file for TShark readback. OxiShark
-does not yet read this variant.
+For Ethernet output, two pcap variants store microsecond timestamps
+and zero-filled extensions in each packet header. They drop comments
+and interface metadata. Use a regular file for TShark readback because
+the reader needs to seek. OxiShark does not yet read these variants.
+
+| Output option | Bytes added per packet |
+| --- | ---: |
+| `-F rh6_1pcap` | 8 |
+| `-F modpcap` | 8 |
 
 On profiles 4.4 and 4.6, a lowercase `.gz` or `.lz4` suffix selects
 streaming compression. Use `--compress gzip`, `--compress lz4` or

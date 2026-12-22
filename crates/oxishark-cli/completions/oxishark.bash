@@ -55,7 +55,7 @@ _oxishark() {
             while IFS= read -r name; do COMPREPLY+=("$prefix$name"); done < <(oxishark --list-fields --cli "${cur#"$prefix"}")
             return ;;
         -W) choices='n' ;;
-        -F) choices='pcapng pcap nsecpcap modpcap snoop' ;;
+        -F) choices='pcapng pcap nsecpcap modpcap rh6_1pcap snoop' ;;
         -u) choices='s hms' ;;
         -t) choices='e r d dd a ad adoy u ud udoy' ;;
         --hexdump) choices='frames all ascii delimit noascii time' ;;

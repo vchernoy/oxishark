@@ -25,7 +25,7 @@ _oxishark() {
             names=(${(f)"$(oxishark --list-fields --cli)"})
             compadd -a names ;;
         -W) compadd n ;;
-        -F) compadd pcapng pcap nsecpcap modpcap snoop ;;
+        -F) compadd pcapng pcap nsecpcap modpcap rh6_1pcap snoop ;;
         -u) compadd s hms ;;
         -t) compadd e r d dd a ad adoy u ud udoy ;;
         --hexdump) compadd frames all ascii delimit noascii time ;;
