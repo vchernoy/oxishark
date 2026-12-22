@@ -74,17 +74,24 @@ impl Logs {
         }
     }
 
-    /// The `conn.log` rows [`Logs::finish`] would give now, with the services the protocol
-    /// analyzers name, leaving everything as it is (the browser's Connections tab).
+    /// The connections so far, as `conn.log` would list them now (the browser's Connections tab).
     #[must_use]
-    pub fn conn_snapshot(&self) -> Vec<Conn> {
+    pub fn conns(&self) -> Vec<Conn> {
         let mut conns = self.conn.snapshot();
-        for c in &mut conns {
-            if c.service.is_none() {
-                c.service = self.analyzers.iter().find_map(|a| a.service(&c.uid));
-            }
-        }
+        services(&self.analyzers, &mut conns);
         conns
+    }
+
+    /// Connections seen so far (open and finished).
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.conn.len()
+    }
+
+    /// Whether no connection was seen.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.conn.is_empty()
     }
 
     /// Ends the capture: `conn.log` first, then every protocol log that has rows.
@@ -99,17 +106,29 @@ impl Logs {
                 rows: a.finish(),
             });
         }
-        for c in &mut conns {
-            if c.service.is_none() {
-                c.service = self.analyzers.iter().find_map(|a| a.service(&c.uid));
-            }
-        }
+        services(&self.analyzers, &mut conns);
         out.push(Output {
             spec: &log::SPEC,
             rows: conns.iter().map(log::cells).collect(),
         });
         out.extend(logs.into_iter().filter(|o| !o.rows.is_empty()));
         out
+    }
+}
+
+/// The `service` of each connection: an analyzer that decides a service alone replaces what
+/// oxishark's dissection found, and analyzers fill the connections that have none.
+fn services(analyzers: &[Box<dyn analyzer::Analyzer>], conns: &mut [Conn]) {
+    for c in conns {
+        if analyzers
+            .iter()
+            .any(|a| a.decides_service().is_some_and(|s| c.service == Some(s)))
+        {
+            c.service = None;
+        }
+        if c.service.is_none() {
+            c.service = analyzers.iter().find_map(|a| a.service(&c.uid));
+        }
     }
 }
 

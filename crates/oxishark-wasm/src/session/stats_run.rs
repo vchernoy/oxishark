@@ -128,7 +128,7 @@ fn push_hierarchy(out: &mut String, tree: &Hierarchy) {
 /// exactly as `oxilog` writes them, a display filter per connection and the whole file.
 fn push_connections(out: &mut String, logs: &oxishark_logs::Logs, stamp: &str) {
     use oxishark_logs::log;
-    let rows = logs.conn_snapshot();
+    let rows = logs.conns();
     out.push_str("\"kind\":\"conn\",\"rows\":[");
     for (k, c) in rows.iter().enumerate() {
         if k > 0 {
@@ -245,10 +245,10 @@ impl StatRun {
                 io.add_fields(fr, &fields, &[pass], !fields.io_tap_skipped());
                 self.check_intervals();
             }
-            Stat::Conn(logs, _) => {
+            Stat::Conn(table, _) => {
                 if pass {
-                    logs.frame_fields(fr, &fields);
-                    if logs.conn.len() > MAX_ROWS {
+                    table.frame_fields(fr, &fields);
+                    if table.len() > MAX_ROWS {
                         self.error = Some(format!(
                             "more than {MAX_ROWS} connections, narrow the filter"
                         ));
@@ -262,7 +262,7 @@ impl StatRun {
         let mut out = String::from("{\"ok\":true,");
         match &self.stat {
             Stat::Phs(tree) => push_hierarchy(&mut out, tree),
-            Stat::Conn(logs, stamp) => push_connections(&mut out, logs, stamp),
+            Stat::Conn(table, stamp) => push_connections(&mut out, table, stamp),
             Stat::Table(t) => {
                 let spec = t.spec();
                 let (kind, proto) = kind_name(spec);
