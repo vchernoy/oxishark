@@ -17,6 +17,10 @@ Pushing a version tag publishes ready-to-run CLI binaries on a GitHub Release. T
 | `install.sh`, `install.ps1` | the installers from [`packaging/`](../packaging/) |
 | `oxishark.rb` | the Homebrew formula, filled in for this release |
 
+The release notes open with an **Install** block (`tools/release/notes.sh`): the same
+`install.sh`, `install.ps1` and Homebrew commands as the README for an official release, and for a
+pre-release commands pinned to that version. GitHub's list of changes follows it.
+
 Each archive holds the `oxishark` executable, both licence files and the README. libzstd is
 compiled from the bundled sources and linked statically on every target, and no build needs a
 runtime that is not part of the OS: before packaging, CI checks `file` (static on Linux),
