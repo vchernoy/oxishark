@@ -1,15 +1,69 @@
 //! The connection table behind `conn.log`.
 //!
 //! The meaning of each column, `conn_state` value and `history` letter follows Zeek's public
-//! `conn.log` documentation; where the documentation is silent, the behaviour was matched against
-//! the output of Zeek 9.0.2 on the captures in this repository (see `docs/oxilog.md`).
-use crate::packet::{Packet, TCP_ACK, TCP_FIN, TCP_RST, TCP_SYN, Transport};
+//! `conn.log` documentation and the `conn_state` function of its `base/protocols/conn` script.
+//! Where the documentation is silent, the behaviour was matched against the output of Zeek 9.0.2
+//! (see `docs/oxilog.md`); the TCP details are in [`crate::tcp`].
+use crate::frag::Defrag;
+use crate::packet::{Packet, TCP_ACK, TCP_SYN, Transport};
+use crate::tcp::{History, Scaled, Segment, State, Tcp};
 use std::collections::HashMap;
 use std::net::IpAddr;
 
 /// Zeek's default inactivity timeouts, in nanoseconds.
 const TCP_TIMEOUT: u64 = 300_000_000_000;
 const OTHER_TIMEOUT: u64 = 60_000_000_000;
+/// Zeek's TCP timers (`zeek -e 'print tcp_SYN_timeout, ...'`), in nanoseconds:
+/// `tcp_SYN_timeout`, `tcp_attempt_delay`, `tcp_close_delay` and `tcp_connection_linger` are
+/// 5 s, `tcp_session_timer` is 6 s.
+const SECONDS_5: u64 = 5_000_000_000;
+const SESSION_TIMER: u64 = 6_000_000_000;
+
+/// A pending TCP timer: when Zeek's packet time reaches it, the connection may be removed, and a
+/// later packet on the same endpoints then starts a new connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Timer {
+    /// Periodic check: removes a connection that has been quiet for 5 s and is closed on one
+    /// side (with the other closed, reset or silent), or silent on both.
+    Expire,
+    /// Removes an attempt (a SYN) that got no answer.
+    Attempt,
+    /// Removes a connection whose close is complete.
+    Delete,
+    /// The DNS analyzer's check (UDP): removes a connection quiet for 9 s or more.
+    Dns,
+}
+
+/// Zeek's `dns_session_timeout` (10 s), in nanoseconds.
+const DNS_SESSION: u64 = 10_000_000_000;
+
+/// A timer in the table's queue, for the connection created as number `index`. `generation`
+/// tells timers cancelled since (TCP cancels its timers when its close is complete).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Due {
+    at: u64,
+    order: u64,
+    index: u64,
+    generation: u32,
+    timer: Timer,
+}
+
+/// Zeek 9.0.2's default `likely_server_ports` (`zeek -e 'event zeek_init() { print
+/// likely_server_ports; }'`): a connection whose first packet comes from one of these ports, to
+/// a port that is not one, is taken to be the reply of a server (its roles are flipped).
+const LIKELY_TCP: [u16; 49] = [
+    21, 22, 25, 53, 79, 80, 81, 88, 135, 139, 143, 389, 443, 445, 465, 502, 514, 563, 585, 587,
+    614, 631, 636, 989, 990, 992, 993, 995, 1080, 1434, 1883, 2811, 3128, 3268, 3306, 3389, 5222,
+    5223, 5269, 5432, 6379, 6666, 6667, 6668, 6669, 8000, 8080, 8888, 20000,
+];
+const LIKELY_UDP: [u16; 24] = [
+    53, 67, 88, 123, 137, 161, 162, 389, 443, 514, 1812, 2123, 2152, 3389, 3544, 4011, 4754, 4789,
+    5060, 5072, 5353, 5355, 6081, 20000,
+];
+/// UDP ports Zeek's DNS analyzer is attached to (137 is the `NetBIOS` name service).
+const DNS_PORTS: [u16; 4] = [53, 137, 5353, 5355];
+/// Zeek's `dns_max_queries`.
+const DNS_MAX_QUERIES: u16 = 25;
 
 /// Transport protocol of a connection, as the `proto` column names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -59,20 +113,6 @@ impl Key {
     }
 }
 
-/// TCP facts for one direction (one flag per control bit seen).
-#[allow(clippy::struct_excessive_bools)]
-#[derive(Debug, Default, Clone, Copy)]
-struct Side {
-    syn: bool,
-    synack: bool,
-    fin: bool,
-    rst: bool,
-    /// Sequence number of the first payload byte (`None` before the first segment).
-    base: Option<u32>,
-    /// Payload bytes covered so far, measured from `base` by sequence numbers.
-    covered: u64,
-}
-
 /// One finished connection: a row of `conn.log`.
 #[derive(Debug, Clone)]
 pub struct Conn {
@@ -100,20 +140,109 @@ pub struct Conn {
     pub state: &'static str,
     /// The `history` column (empty for none).
     pub history: String,
+    /// Bytes missed in content gaps (`missed_bytes`).
+    pub missed: u64,
     /// Order of creation, to break ties in the output.
     pub index: u64,
+    /// The connection id (`uid` column), fixed when the connection is created so that the rows
+    /// of other logs can name it.
+    pub uid: String,
+}
+
+/// What the connection table tells about one packet it has just counted.
+#[derive(Debug, Clone)]
+pub struct Seen {
+    /// The connection's id.
+    pub uid: String,
+    /// The connection's originator and responder.
+    pub orig: (IpAddr, u16),
+    /// The responder.
+    pub resp: (IpAddr, u16),
+    /// Transport protocol.
+    pub proto: Proto,
+    /// Whether the originator sent this packet.
+    pub from_orig: bool,
+    /// Packets of the connection so far, this one included.
+    pub pkts: u64,
+}
+
+/// The history string and what Zeek keeps with it.
+#[derive(Debug, Clone, Default)]
+struct Book {
+    history: String,
+    /// Letters already recorded, per role (bit `letter - 'A'`).
+    seen: [u32; 2],
+    missed: u64,
+    limit: bool,
+    touched: bool,
+}
+
+impl History for Book {
+    fn once(&mut self, side: usize, letter: u8) -> bool {
+        let bit = 1u32 << (letter.saturating_sub(b'A') & 31);
+        let Some(seen) = self.seen.get_mut(side) else {
+            return false;
+        };
+        if *seen & bit != 0 {
+            return false;
+        }
+        *seen |= bit;
+        self.add(side, letter);
+        true
+    }
+
+    fn add(&mut self, side: usize, letter: u8) {
+        self.history.push(char::from(if side == 0 {
+            letter
+        } else {
+            letter.to_ascii_lowercase()
+        }));
+    }
+
+    fn text(&self) -> &str {
+        &self.history
+    }
+
+    fn flip_after_synack(&mut self) {
+        "^h".clone_into(&mut self.history);
+    }
+
+    fn touch(&mut self) {
+        self.touched = true;
+    }
+
+    fn missed(&mut self, len: u64) {
+        self.missed = self.missed.saturating_add(len);
+    }
+
+    fn limit(&mut self) {
+        if !self.limit {
+            self.limit = true;
+            self.history.push('X');
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 struct Live {
     conn: Conn,
-    tcp: [Side; 2],
-    /// Which side sent the first RST, if any.
-    first_rst: Option<usize>,
-    /// History letters already recorded, per side.
-    seen: [u32; 2],
-    /// The first packet had a UDP length too small for the UDP header.
-    bad_udp: bool,
+    tcp: Tcp,
+    book: Book,
+    /// UDP payload length announced by each side (Zeek's request and reply lengths); `None`
+    /// before the side's first valid packet. A side is active when its length is not negative.
+    udp_len: [Option<i64>; 2],
+    /// Bad checksums per side, for `C`/`c` on UDP (TCP keeps its own per endpoint).
+    udp_chk: [Scaled; 2],
+    /// The DNS analyzer has parsed its first message.
+    dns_seen: bool,
+    /// The DNS analyzer gave up on the connection.
+    dns_done: bool,
+    /// Timers started by the latest packet, for the table's queue.
+    pending: Vec<(u64, Timer)>,
+    /// Bumped when the connection's TCP timers are cancelled.
+    generation: u32,
+    /// The TCP connection has not finished or been reset (its periodic check goes on).
+    active: bool,
 }
 
 /// Map of ICMP request types to their reply types (`ICMPv4`, then `ICMPv6`).
@@ -140,17 +269,73 @@ fn icmp_endpoints(p: &Packet, v6: bool, kind: u8, code: u8) -> (Endpoint, Endpoi
     ((p.src, u16::from(kind)), (p.dst, u16::from(code)), false)
 }
 
+/// Whether a connection whose first packet goes from `sport` to `dport` is flipped when it is
+/// created, before any history is recorded.
+fn flipped_at_start(p: &Packet, sport: u16, dport: u16) -> bool {
+    match p.transport {
+        Transport::Tcp { flags, .. } => {
+            let syn = flags & TCP_SYN != 0;
+            let ack = flags & TCP_ACK != 0;
+            // Only a connection that does not start with a plain SYN is a candidate.
+            if syn && !ack {
+                return false;
+            }
+            if !LIKELY_TCP.contains(&sport) {
+                return false;
+            }
+            if LIKELY_TCP.contains(&dport) {
+                // Both plausible: flip only a non-SYN towards the lower port.
+                !syn && sport < dport
+            } else {
+                true
+            }
+        }
+        Transport::Udp { .. } => LIKELY_UDP.contains(&sport) && !LIKELY_UDP.contains(&dport),
+        _ => false,
+    }
+}
+
 /// Connections being tracked, and the ones already finished.
 #[derive(Debug, Default)]
 pub struct Table {
     live: HashMap<Key, Live>,
     done: Vec<Conn>,
     created: u64,
+    defrag: Defrag,
+    /// Check TCP and UDP checksums (as Zeek does without `-C`).
+    checksums: bool,
+    /// Timers of the live connections, earliest first.
+    queue: std::collections::BinaryHeap<std::cmp::Reverse<Due>>,
+    /// Timers queued so far (ties keep their order).
+    order: u64,
+    /// The key of each live connection, by creation number.
+    keys: HashMap<u64, Key>,
 }
 
 impl Table {
-    /// Adds one packet.
-    pub(crate) fn add(&mut self, p: &Packet) {
+    /// A table that checks TCP and UDP checksums, as Zeek does when it runs without `-C`:
+    /// a packet with a bad checksum is recorded as `C`/`c` in `history` and otherwise ignored.
+    /// The default table ignores checksums, like `zeek -C`.
+    #[must_use]
+    pub fn checking_checksums() -> Self {
+        Table {
+            checksums: true,
+            ..Table::default()
+        }
+    }
+
+    /// Reassembles IP fragments: returns the packet unchanged when it is not a fragment, the
+    /// whole datagram when this fragment completes one, and `None` otherwise.
+    pub(crate) fn defrag(&mut self, p: Packet) -> Option<Packet> {
+        // Zeek drops a packet whose IPv4 header checksum is wrong before anything else.
+        if self.checksums && p.bad_ip_checksum {
+            return None;
+        }
+        self.defrag.add(p)
+    }
+
+    /// Adds one packet; returns its connection.
+    pub(crate) fn add(&mut self, p: &Packet) -> Seen {
         let (proto, sender, receiver, reply) = match p.transport {
             Transport::Tcp { sport, dport, .. } => {
                 (Proto::Tcp, (p.src, sport), (p.dst, dport), false)
@@ -165,25 +350,28 @@ impl Table {
             Transport::Other => (Proto::Unknown, (p.src, 0), (p.dst, 0), false),
         };
         let key = Key::new(proto, p.ip_proto, sender, receiver);
+        self.advance(p.ts);
         if let Some(live) = self.live.get(&key) {
-            if self.starts_anew(live, p) {
+            if starts_anew(live, p) {
                 if let Some(old) = self.live.remove(&key) {
+                    self.keys.remove(&old.conn.index);
                     self.done.push(finish(old));
                 }
             }
         }
         let created = &mut self.created;
-        let live = self.live.entry(key).or_insert_with(|| {
+        let live = self.live.entry(key.clone()).or_insert_with(|| {
             *created += 1;
-            // A SYN-ACK or an ICMP reply seen first: the receiver opened the connection.
-            let flipped = reply
-                || matches!(p.transport, Transport::Tcp { flags, .. }
-                    if flags & (TCP_SYN | TCP_ACK) == TCP_SYN | TCP_ACK);
+            let flipped = reply || flipped_at_start(p, sender.1, receiver.1);
             let (orig, resp) = if flipped {
                 (receiver, sender)
             } else {
                 (sender, receiver)
             };
+            let mut book = Book::default();
+            if flipped && proto != Proto::Icmp {
+                book.history.push('^');
+            }
             Live {
                 conn: Conn {
                     first: p.ts,
@@ -197,40 +385,53 @@ impl Table {
                     ip_bytes: [0; 2],
                     bytes: [0; 2],
                     state: "OTH",
-                    history: if flipped && proto == Proto::Tcp {
-                        "^".to_string()
-                    } else {
-                        String::new()
-                    },
+                    history: String::new(),
+                    missed: 0,
                     index: *created,
+                    uid: String::new(),
                 },
-                tcp: [Side::default(); 2],
-                first_rst: None,
-                seen: [0; 2],
-                bad_udp: false,
+                tcp: Tcp::default(),
+                book,
+                udp_len: [None; 2],
+                udp_chk: [Scaled::default(); 2],
+                dns_seen: false,
+                dns_done: false,
+                pending: match proto {
+                    Proto::Tcp => vec![(p.ts.saturating_add(SECONDS_5), Timer::Expire)],
+                    Proto::Udp if DNS_PORTS.contains(&resp.1) => {
+                        vec![(p.ts.saturating_add(DNS_SESSION), Timer::Dns)]
+                    }
+                    _ => Vec::new(),
+                },
+                generation: 0,
+                active: true,
             }
         });
+        if live.conn.uid.is_empty() {
+            live.conn.uid = crate::log::uid(&live.conn);
+        }
         let side = usize::from(sender != live.conn.orig);
-        update(live, side, p);
-    }
-
-    /// Whether `p` begins a new connection on the same endpoints instead of continuing `live`.
-    fn starts_anew(&self, live: &Live, p: &Packet) -> bool {
-        let _ = self;
-        let timeout = if live.conn.proto == Proto::Tcp {
-            TCP_TIMEOUT
-        } else {
-            OTHER_TIMEOUT
-        };
-        if p.ts.saturating_sub(live.conn.last) > timeout {
-            return true;
+        let side = update(live, side, p, self.checksums);
+        for (at, timer) in live.pending.drain(..) {
+            self.order += 1;
+            self.queue.push(std::cmp::Reverse(Due {
+                at,
+                order: self.order,
+                index: live.conn.index,
+                generation: live.generation,
+                timer,
+            }));
         }
-        // A fresh SYN after the connection was closed or reset.
-        if let Transport::Tcp { flags, .. } = p.transport {
-            let closed = live.tcp.iter().any(|s| s.rst) || live.tcp.iter().all(|s| s.fin);
-            return closed && flags & (TCP_SYN | TCP_ACK) == TCP_SYN;
+        let c = &live.conn;
+        self.keys.insert(c.index, key);
+        Seen {
+            uid: c.uid.clone(),
+            orig: c.orig,
+            resp: c.resp,
+            proto: c.proto,
+            from_orig: side == 0,
+            pkts: c.pkts[0] + c.pkts[1],
         }
-        false
     }
 
     /// Ends every connection still open and returns all rows, ordered by start time.
@@ -263,202 +464,387 @@ impl Table {
     }
 }
 
-/// Records history letter `letter` for `side` once (upper case for the originator).
-fn mark(live: &mut Live, side: usize, letter: u8) {
-    let bit = 1u32 << (letter - b'A');
-    let Some(seen) = live.seen.get_mut(side) else {
-        return;
-    };
-    if *seen & bit != 0 {
-        return;
+/// Adds the TCP timers the latest segment started.
+fn schedule(live: &mut Live, now: u64) {
+    let sig = live.tcp.signals;
+    let last = live.conn.last;
+    if sig.attempt {
+        live.pending
+            .push((now.saturating_add(SECONDS_5), Timer::Attempt));
     }
-    *seen |= bit;
-    live.conn.history.push(char::from(if side == 0 {
-        letter
-    } else {
-        letter.to_ascii_lowercase()
-    }));
+    if sig.half {
+        live.pending
+            .push((last.saturating_add(SESSION_TIMER), Timer::Expire));
+    }
+    if sig.complete {
+        // The TCP timers are cancelled; only the removal is left.
+        live.generation = live.generation.wrapping_add(1);
+        live.pending.retain(|(_, t)| *t == Timer::Dns);
+        live.pending
+            .push((last.saturating_add(SECONDS_5), Timer::Delete));
+    }
+    if sig.done {
+        live.active = false;
+    }
 }
 
-fn update(live: &mut Live, side: usize, p: &Packet) {
-    // Zeek takes the time of the latest packet (even one that steps back in time), but packets
-    // after a TCP connection has been closed or reset no longer extend it.
-    let closed = live.tcp.iter().any(|s| s.rst) || live.tcp.iter().all(|s| s.fin);
-    let c = &mut live.conn;
-    if !closed {
-        c.last = p.ts;
+/// What a timer does when Zeek's packet time reaches `now` (timers run with the time of the
+/// packet that moved the clock, not the time they were set for): `None` removes the
+/// connection, `Some` gives the next time of a timer that repeats.
+fn fire(live: &Live, timer: Timer, now: u64) -> Result<Option<u64>, ()> {
+    let [o, r] = &live.tcp.ends;
+    match timer {
+        Timer::Delete => Err(()),
+        Timer::Attempt => {
+            if live.active
+                && matches!(o.state, State::SynSent | State::SynAckSent)
+                && r.state == State::Inactive
+            {
+                Err(())
+            } else {
+                Ok(None)
+            }
+        }
+        Timer::Expire => {
+            if !live.active {
+                return Ok(None);
+            }
+            if live.conn.last.saturating_add(SECONDS_5) < now {
+                let closed = o.did_close || r.did_close;
+                let over = (o.did_close && r.did_close)
+                    || o.state == State::Reset
+                    || r.state == State::Reset
+                    || o.state == State::Inactive
+                    || r.state == State::Inactive;
+                if (closed && over) || (o.state == State::Inactive && r.state == State::Inactive) {
+                    return Err(());
+                }
+            }
+            Ok(Some(now.saturating_add(SESSION_TIMER)))
+        }
+        Timer::Dns => {
+            if live.dns_done {
+                Ok(None)
+            } else if now.saturating_sub(live.conn.last) >= DNS_SESSION - 1_000_000_000 {
+                Err(())
+            } else {
+                Ok(Some(now.saturating_add(DNS_SESSION)))
+            }
+        }
     }
-    if c.service.is_none() {
-        c.service = p.service;
+}
+
+impl Table {
+    /// Runs every timer due by `now`.
+    fn advance(&mut self, now: u64) {
+        while let Some(std::cmp::Reverse(due)) = self.queue.peek().copied() {
+            if due.at > now {
+                return;
+            }
+            self.queue.pop();
+            let Some(key) = self.keys.get(&due.index).cloned() else {
+                continue;
+            };
+            let Some(live) = self.live.get(&key).filter(|l| l.conn.index == due.index) else {
+                continue;
+            };
+            let tcp_timer = matches!(due.timer, Timer::Expire | Timer::Attempt);
+            if tcp_timer && due.generation != live.generation {
+                continue;
+            }
+            match fire(live, due.timer, now) {
+                Err(()) => {
+                    self.keys.remove(&due.index);
+                    if let Some(old) = self.live.remove(&key) {
+                        self.done.push(finish(old));
+                    }
+                }
+                Ok(Some(at)) => {
+                    self.order += 1;
+                    self.queue.push(std::cmp::Reverse(Due {
+                        at,
+                        order: self.order,
+                        ..due
+                    }));
+                }
+                Ok(None) => {}
+            }
+        }
     }
+}
+
+/// Whether `p` begins a new connection on the same endpoints instead of continuing `live`.
+fn starts_anew(live: &Live, p: &Packet) -> bool {
+    let timeout = if live.conn.proto == Proto::Tcp {
+        TCP_TIMEOUT
+    } else {
+        OTHER_TIMEOUT
+    };
+    if p.ts.saturating_sub(live.conn.last) >= timeout {
+        return true;
+    }
+    if let Transport::Tcp {
+        flags,
+        seq,
+        bad_header: false,
+        ..
+    } = p.transport
+    {
+        return live.tcp.is_reuse(flags, seq);
+    }
+    false
+}
+
+/// Swaps originator and responder of a connection, with its packet counters.
+fn swap_roles(c: &mut Conn) {
+    std::mem::swap(&mut c.orig, &mut c.resp);
+    c.pkts.swap(0, 1);
+    c.ip_bytes.swap(0, 1);
+}
+
+fn count(c: &mut Conn, side: usize, p: &Packet) {
     if let (Some(n), Some(b)) = (c.pkts.get_mut(side), c.ip_bytes.get_mut(side)) {
         *n += 1;
         *b += p.ip_bytes;
     }
-    match p.transport {
-        Transport::Tcp {
-            flags, seq, len, ..
-        } => tcp(live, side, flags, seq, len),
-        Transport::Udp { payload, bad, .. } => {
-            live.bad_udp |= bad && live.conn.pkts == [1, 0];
-            if let Some(b) = live.conn.bytes.get_mut(side) {
-                *b += payload;
-            }
-            mark(live, side, b'D');
-        }
-        Transport::Icmp { payload, .. } => {
-            if let Some(b) = live.conn.bytes.get_mut(side) {
-                *b += payload;
-            }
-        }
-        Transport::Other => {}
+}
+
+/// Records a bad checksum (`C`/`c`, logarithmically).
+fn bad_checksum(live: &mut Live, side: usize) {
+    let hit = match live.conn.proto {
+        Proto::Tcp => live.tcp.ends.get_mut(side).is_some_and(|e| e.chk.hit()),
+        _ => live.udp_chk.get_mut(side).is_some_and(Scaled::hit),
+    };
+    if hit {
+        live.book.add(side, b'C');
     }
 }
 
-fn tcp(live: &mut Live, side: usize, flags: u16, seq: u32, len: u32) {
-    let syn = flags & TCP_SYN != 0;
-    let ack = flags & TCP_ACK != 0;
-    let fin = flags & TCP_FIN != 0;
-    let rst = flags & TCP_RST != 0;
-    if syn {
-        mark(live, side, if ack { b'H' } else { b'S' });
+/// Counts one packet; returns the side that sent it (after any flip).
+fn update(live: &mut Live, mut side: usize, p: &Packet, checksums: bool) -> usize {
+    if live.conn.service.is_none() {
+        live.conn.service = p.service;
     }
-    if len > 0 {
-        mark(live, side, b'D');
+    match p.transport {
+        Transport::Tcp {
+            flags,
+            seq,
+            ack,
+            window,
+            len,
+            captured,
+            bad_header,
+            ..
+        } => {
+            // A header Zeek cannot read: the connection exists, the packet is not counted.
+            if bad_header {
+                return side;
+            }
+            if checksums && p.bad_checksum {
+                bad_checksum(live, side);
+                return side;
+            }
+            let s = Segment {
+                flags,
+                seq,
+                ack,
+                window,
+                len,
+                captured,
+            };
+            live.book.touched = false;
+            let now = live.tcp.segment(side, s, &mut live.book);
+            if now != side {
+                swap_roles(&mut live.conn);
+                side = now;
+            }
+            if live.book.touched {
+                live.conn.last = p.ts;
+            }
+            schedule(live, p.ts);
+            count(&mut live.conn, side, p);
+        }
+        Transport::Udp { payload, ulen, .. } => {
+            if checksums && p.bad_checksum {
+                bad_checksum(live, side);
+                return side;
+            }
+            live.conn.last = p.ts;
+            count(&mut live.conn, side, p);
+            let announced = ulen.map_or_else(
+                || i64::try_from(payload).unwrap_or(i64::MAX),
+                |l| i64::from(l) - 8,
+            );
+            if let Some(n) = live.udp_len.get_mut(side) {
+                *n = Some(n.map_or(announced, |v| v.saturating_add(announced)));
+            }
+            live.book.once(side, b'D');
+            dns_flip(live, side, p);
+        }
+        Transport::Icmp {
+            payload, captured, ..
+        } => {
+            if checksums && p.bad_checksum {
+                return side;
+            }
+            live.conn.last = p.ts;
+            // Zeek counts an ICMP packet only when the whole message was captured.
+            if captured {
+                count(&mut live.conn, side, p);
+            }
+            if let Some(b) = live.conn.bytes.get_mut(side) {
+                *b += payload;
+            }
+        }
+        Transport::Other => {
+            live.conn.last = p.ts;
+            count(&mut live.conn, side, p);
+        }
     }
-    if fin {
-        mark(live, side, b'F');
+    side
+}
+
+/// Zeek's DNS analyzer (on the DNS ports) flips a connection whose first message, sent by the
+/// originator, is a response (unless the responder is a multicast address). Only the addresses
+/// move: the counters and the letters already recorded stay with the roles. A message with more
+/// than 25 questions (`dns_max_queries`) is a reassembly-style limit (`X`) and ends the analysis.
+fn dns_flip(live: &mut Live, side: usize, p: &Packet) {
+    if live.dns_done || !DNS_PORTS.contains(&live.conn.resp.1) {
+        return;
     }
-    if rst {
-        mark(live, side, b'R');
-        live.first_rst.get_or_insert(side);
-    }
-    if ack && !syn && !fin && !rst && len == 0 {
-        mark(live, side, b'A');
-    }
-    let Some(s) = live.tcp.get_mut(side) else {
+    let Some((flags, questions)) = p.dns_head else {
         return;
     };
-    if syn {
-        if ack {
-            s.synack = true;
-        } else {
-            s.syn = true;
+    let opcode = (flags >> 11) & 0xf;
+    if live.conn.resp.1 != 137 && !matches!(opcode, 0 | 4 | 5) {
+        return;
+    }
+    if !live.dns_seen {
+        live.dns_seen = true;
+        if side == 0 && flags & 0x8000 != 0 && !live.conn.resp.0.is_multicast() {
+            std::mem::swap(&mut live.conn.orig, &mut live.conn.resp);
+            live.book.history.push('^');
         }
     }
-    s.fin |= fin;
-    s.rst |= rst;
-    // Payload bytes from sequence numbers: the span from the first payload byte to the furthest
-    // payload byte seen (a SYN takes one sequence number before the first byte).
-    let base = *s
-        .base
-        .get_or_insert(if syn { seq.wrapping_add(1) } else { seq });
-    if len > 0 {
-        let end = u64::from(seq.wrapping_add(len).wrapping_sub(base));
-        // An end more than half the sequence space behind the base is an old segment.
-        if end < 1 << 31 {
-            s.covered = s.covered.max(end);
-        }
-    }
-    if let Some(b) = live.conn.bytes.get_mut(side) {
-        *b = s.covered;
+    if questions > DNS_MAX_QUERIES {
+        live.book.limit();
+        live.dns_done = true;
     }
 }
 
 fn finish(mut live: Live) -> Conn {
-    let [o, r] = live.tcp;
-    live.conn.state = match live.conn.proto {
+    let c = &mut live.conn;
+    c.state = match c.proto {
         Proto::Tcp => {
+            let [o, r] = &live.tcp.ends;
             // Observed with Zeek 9.0.2: an application protocol is only reported for a TCP
             // connection whose handshake was seen.
-            if !(o.syn && r.synack) {
-                live.conn.service = None;
+            let [o_seen, r_seen] = live.book.seen;
+            if o_seen & 1 << (b'S' - b'A') == 0 || r_seen & 1 << (b'H' - b'A') == 0 {
+                c.service = None;
             }
-            tcp_state(o, r, live.first_rst)
+            c.bytes = [o.size(r), r.size(o)];
+            tcp_state(o.state, r.state, c.bytes, &live.book.history)
         }
         Proto::Udp => {
-            if live.bad_udp {
-                "OTH"
-            } else if live.conn.pkts[1] > 0 {
-                "SF"
-            } else {
-                "S0"
+            let active = |n: Option<i64>| n.is_some_and(|v| v >= 0);
+            for (b, n) in c.bytes.iter_mut().zip(live.udp_len) {
+                *b = n.map_or(0, |v| u64::try_from(v).unwrap_or(0));
+            }
+            match (active(live.udp_len[0]), active(live.udp_len[1])) {
+                (true, true) => "SF",
+                (true, false) => "S0",
+                (false, true) => "SHR",
+                (false, false) => "OTH",
             }
         }
         Proto::Icmp | Proto::Unknown => "OTH",
     };
+    c.history = live.book.history;
+    c.missed = live.book.missed;
     live.conn
 }
 
-/// The `conn_state` value, from the definitions in Zeek's `conn.log` documentation.
-fn tcp_state(o: Side, r: Side, first_rst: Option<usize>) -> &'static str {
-    match (o.syn, r.synack) {
-        (true, false) => {
-            if r.rst {
-                "REJ"
-            } else if o.rst {
-                "RSTOS0"
-            } else if o.fin {
-                "SH"
-            } else {
-                "S0"
-            }
+/// The `conn_state` value, as Zeek's `conn_state` script function derives it from the two
+/// endpoint states (and, for `RSTOS0`, the history).
+fn tcp_state(os: State, rs: State, size: [u64; 2], history: &str) -> &'static str {
+    let inactive = |s: State| matches!(s, State::Inactive | State::Partial);
+    if rs == State::Reset {
+        if matches!(os, State::SynSent | State::SynAckSent)
+            || (os == State::Reset && size == [0, 0])
+        {
+            "REJ"
+        } else if inactive(os) {
+            "RSTRH"
+        } else {
+            "RSTR"
         }
-        (false, true) => {
-            if r.rst {
-                "RSTRH"
-            } else if r.fin {
-                "SHR"
-            } else {
-                "OTH"
-            }
+    } else if os == State::Reset {
+        if inactive(rs) {
+            if rstos0(history) { "RSTOS0" } else { "OTH" }
+        } else {
+            "RSTO"
         }
-        (false, false) => "OTH",
-        (true, true) => match first_rst {
-            Some(0) => "RSTO",
-            Some(_) => "RSTR",
-            None => match (o.fin, r.fin) {
-                (true, true) => "SF",
-                (true, false) => "S2",
-                (false, true) => "S3",
-                (false, false) => "S1",
-            },
-        },
+    } else if rs == State::Closed && os == State::Closed {
+        "SF"
+    } else if os == State::Closed {
+        if inactive(rs) { "SH" } else { "S2" }
+    } else if rs == State::Closed {
+        if inactive(os) { "SHR" } else { "S3" }
+    } else if os == State::SynSent && rs == State::Inactive {
+        "S0"
+    } else if os == State::Established && rs == State::Established {
+        "S1"
+    } else {
+        "OTH"
     }
+}
+
+/// `^?S[^HAFGIQ]*R.*`: the originator sent a SYN and then a RST, with no SYN-ACK, ACK, FIN,
+/// gap, or odd flags of its own in between.
+fn rstos0(history: &str) -> bool {
+    let h = history.strip_prefix('^').unwrap_or(history);
+    let Some(rest) = h.strip_prefix('S') else {
+        return false;
+    };
+    for c in rest.chars() {
+        match c {
+            'R' => return true,
+            'H' | 'A' | 'F' | 'G' | 'I' | 'Q' => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A side from letters: `s` SYN, `h` SYN-ACK, `f` FIN, `r` RST.
-    fn side(seen: &str) -> Side {
-        Side {
-            syn: seen.contains('s'),
-            synack: seen.contains('h'),
-            fin: seen.contains('f'),
-            rst: seen.contains('r'),
-            ..Side::default()
-        }
+    #[test]
+    fn states_from_the_conn_state_function() {
+        use State::{Closed, Established, Inactive, Partial, Reset, SynAckSent, SynSent};
+        assert_eq!(tcp_state(SynSent, Inactive, [0, 0], "S"), "S0");
+        assert_eq!(tcp_state(SynSent, Reset, [0, 0], "Sr"), "REJ");
+        assert_eq!(tcp_state(Reset, Inactive, [0, 0], "SR"), "RSTOS0");
+        assert_eq!(tcp_state(Reset, Inactive, [0, 0], "SAR"), "OTH");
+        assert_eq!(tcp_state(Closed, Inactive, [0, 0], "SF"), "SH");
+        assert_eq!(tcp_state(Partial, Reset, [0, 0], "Hr"), "RSTRH");
+        assert_eq!(tcp_state(Inactive, Closed, [0, 0], "hf"), "SHR");
+        assert_eq!(tcp_state(Partial, Partial, [0, 0], "Dd"), "OTH");
+        assert_eq!(tcp_state(Established, Established, [1, 1], "ShAD"), "S1");
+        assert_eq!(tcp_state(Closed, Closed, [1, 1], "ShADFf"), "SF");
+        assert_eq!(tcp_state(Closed, Established, [1, 1], "ShADF"), "S2");
+        assert_eq!(tcp_state(Established, Closed, [1, 1], "ShADf"), "S3");
+        assert_eq!(tcp_state(Reset, Established, [1, 1], "ShADR"), "RSTO");
+        assert_eq!(tcp_state(Established, Reset, [1, 1], "ShADr"), "RSTR");
+        assert_eq!(tcp_state(SynAckSent, Reset, [0, 0], "Hr"), "REJ");
     }
 
     #[test]
-    fn states_from_the_documented_definitions() {
-        let none = Side::default();
-        let syn = side("s");
-        let synack = side("h");
-        assert_eq!(tcp_state(syn, none, None), "S0");
-        assert_eq!(tcp_state(syn, side("r"), Some(1)), "REJ");
-        assert_eq!(tcp_state(side("sr"), none, Some(0)), "RSTOS0");
-        assert_eq!(tcp_state(side("sf"), none, None), "SH");
-        assert_eq!(tcp_state(none, side("hr"), Some(1)), "RSTRH");
-        assert_eq!(tcp_state(none, side("hf"), None), "SHR");
-        assert_eq!(tcp_state(none, none, None), "OTH");
-        assert_eq!(tcp_state(syn, synack, None), "S1");
-        assert_eq!(tcp_state(side("sf"), side("hf"), None), "SF");
-        assert_eq!(tcp_state(side("sf"), synack, None), "S2");
-        assert_eq!(tcp_state(syn, side("hf"), None), "S3");
-        assert_eq!(tcp_state(syn, synack, Some(0)), "RSTO");
-        assert_eq!(tcp_state(syn, synack, Some(1)), "RSTR");
+    fn scaled_letters() {
+        let mut s = Scaled::default();
+        let hits: Vec<usize> = (1..=1000).filter(|_| s.hit()).collect();
+        assert_eq!(hits.len(), 4);
     }
 }

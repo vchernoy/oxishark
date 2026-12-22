@@ -1,115 +1,134 @@
-//! `conn.log` rows compared with Zeek 9.0.2's output for the same captures
-//! (`zeek -C -r <capture>`, logs in `tests/data/*.zeek-conn.log`).
-//!
-//! `uid` is not compared (Zeek's are random), nor are the `#open`/`#close` stamps.
+//! `conn.log` compared with Zeek 9.0.2's output for the same captures (see `common`).
 
-#![allow(clippy::panic, clippy::indexing_slicing)]
+mod common;
 
-use oxishark_core::Compat;
-use oxishark_logs::{Table, log};
-use std::collections::BTreeMap;
-use std::path::Path;
+/// Cells that differ from Zeek on purpose, as (capture, row key, field), `*` for every row: the
+/// gaps are documented in `docs/oxilog.md`.
+const KNOWN: &[(&str, &str, &str)] = &[
+    (
+        "web_examples_varied.pcap",
+        "tcp 127.0.0.1 43016 127.0.0.1 4433 1797748135.301427",
+        "service", // TLS is not detected yet: Zeek says "ssl".
+    ),
+    // Which UDP traffic Zeek's DNS, NTP and HTTP analyzers accept as their protocol differs from
+    // what oxishark dissects (`service`).
+    ("corpus_synthetic_edge_seed100.pcap", "*", "service"),
+    ("conn_flip.pcap", "*", "service"),
+    (
+        "conn_timers.pcap",
+        "udp 10.5.0.1 40009 10.5.0.2 9999 1700000900.000000",
+        "service",
+    ),
+    (
+        "web_examples_bad.pcap",
+        "udp 10.0.0.5 5000 10.0.0.1 24124 1700000001.560000",
+        "service",
+    ),
+    // An IPv4 packet in a frame whose Ethernet type says IPv6: Zeek reads it by the IP version,
+    // the dissection does not.
+    (
+        "web_examples_bad.pcap",
+        "tcp 10.0.0.5 40001 93.184.216.34 80 1700000000.000000",
+        "orig_pkts",
+    ),
+    (
+        "web_examples_bad.pcap",
+        "tcp 10.0.0.5 40001 93.184.216.34 80 1700000000.000000",
+        "orig_ip_bytes",
+    ),
+];
 
-fn rows(text: &str) -> BTreeMap<String, BTreeMap<String, String>> {
-    let mut fields: Vec<String> = Vec::new();
-    let mut out = BTreeMap::new();
-    for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("#fields\t") {
-            fields = rest.split('\t').map(str::to_string).collect();
-        } else if !line.starts_with('#') && !line.is_empty() {
-            let row: BTreeMap<String, String> = fields
-                .iter()
-                .cloned()
-                .zip(line.split('\t').map(str::to_string))
-                .filter(|(k, _)| k != "uid")
-                .collect();
-            let key = [
-                "proto",
-                "id.orig_h",
-                "id.orig_p",
-                "id.resp_h",
-                "id.resp_p",
-                "ts",
-            ]
-            .iter()
-            .map(|k| row.get(*k).cloned().unwrap_or_default())
-            .collect::<Vec<_>>()
-            .join(" ");
-            out.insert(key, row);
-        }
-    }
-    out
-}
+const KEY: [&str; 6] = [
+    "proto",
+    "id.orig_h",
+    "id.orig_p",
+    "id.resp_h",
+    "id.resp_p",
+    "ts",
+];
 
-fn oxilog(capture: &Path) -> String {
-    let path = capture.to_str().unwrap_or_default();
-    let Ok(mut reader) = oxishark_input::open_capture(path, true, Compat::default()) else {
-        panic!("cannot open {path}");
-    };
-    let mut table = Table::default();
-    while let Ok(Some(frame)) = reader.next_frame() {
-        table.frame(&frame);
-    }
-    let mut out = Vec::new();
-    let _ = log::header(&mut out, "x");
-    for c in table.finish() {
-        let _ = log::row(&mut out, &c);
-    }
-    String::from_utf8(out).unwrap_or_default()
-}
+const CASES: &[(&str, &str)] = &[
+    ("web_examples_varied.pcap", "web/examples/varied.pcap"),
+    (
+        "corpus_loopback_http_404.pcap",
+        "corpus/loopback/http_404.pcap",
+    ),
+    (
+        "corpus_loopback_dns_loopback.pcap",
+        "corpus/loopback/dns_loopback.pcap",
+    ),
+    (
+        "corpus_loopback_http_keepalive.pcap",
+        "corpus/loopback/http_keepalive.pcap",
+    ),
+    (
+        "corpus_synthetic_tcp_http.pcap",
+        "corpus/synthetic/tcp_http.pcap",
+    ),
+];
 
-/// Cells that differ from Zeek on purpose, as (capture, row key, field): the gaps are
-/// documented in `docs/oxilog.md`.
-const KNOWN: &[(&str, &str, &str)] = &[(
-    "web_examples_varied.pcap",
-    "tcp 127.0.0.1 43016 127.0.0.1 4433 1797748135.301427",
-    "service", // TLS is not detected yet: Zeek says "ssl".
-)];
+/// Captures with retransmissions, fragments, flips, gaps, timers and malformed packets.
+const EDGES: &[(&str, &str)] = &[
+    (
+        "corpus_synthetic_ipv4_fragments.pcap",
+        "corpus/synthetic/ipv4_fragments.pcap",
+    ),
+    (
+        "corpus_synthetic_tcp_back_fast.pcap",
+        "corpus/synthetic/tcp_back_fast.pcap",
+    ),
+    (
+        "corpus_synthetic_tcp_back_ooo.pcap",
+        "corpus/synthetic/tcp_back_ooo.pcap",
+    ),
+    (
+        "corpus_synthetic_edge_seed100.pcap",
+        "corpus/synthetic/edge_seed100.pcap",
+    ),
+    ("web_examples_bad.pcap", "web/examples/bad.pcap"),
+    // Made by tools/corpus/gen_conn_gaps.py.
+    (
+        "conn_tcp_history.pcap",
+        "crates/oxishark-logs/tests/data/conn_tcp_history.pcap",
+    ),
+    (
+        "conn_flip.pcap",
+        "crates/oxishark-logs/tests/data/conn_flip.pcap",
+    ),
+    (
+        "conn_fragments.pcap",
+        "crates/oxishark-logs/tests/data/conn_fragments.pcap",
+    ),
+    (
+        "conn_timers.pcap",
+        "crates/oxishark-logs/tests/data/conn_timers.pcap",
+    ),
+    (
+        "conn_checksums.pcap",
+        "crates/oxishark-logs/tests/data/conn_checksums.pcap",
+    ),
+];
 
 #[test]
 fn conn_log_matches_zeek() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
-    let mut checked = 0;
-    for (name, capture) in [
-        ("web_examples_varied.pcap", "web/examples/varied.pcap"),
-        (
-            "corpus_loopback_http_404.pcap",
-            "corpus/loopback/http_404.pcap",
-        ),
-        (
-            "corpus_loopback_dns_loopback.pcap",
-            "corpus/loopback/dns_loopback.pcap",
-        ),
-        (
-            "corpus_loopback_http_keepalive.pcap",
-            "corpus/loopback/http_keepalive.pcap",
-        ),
-        (
-            "corpus_synthetic_tcp_http.pcap",
-            "corpus/synthetic/tcp_http.pcap",
-        ),
-    ] {
-        let reference =
-            std::fs::read_to_string(data.join(format!("{name}.zeek-conn.log"))).unwrap_or_default();
-        let zeek = rows(&reference);
-        let ours = rows(&oxilog(&root.join(capture)));
-        assert!(!zeek.is_empty(), "{name}: no reference rows");
-        assert_eq!(
-            ours.keys().collect::<Vec<_>>(),
-            zeek.keys().collect::<Vec<_>>(),
-            "{name}: connections"
-        );
-        for (key, z) in &zeek {
-            let o = &ours[key];
-            for (field, value) in z {
-                if KNOWN.contains(&(name, key.as_str(), field.as_str())) {
-                    continue;
-                }
-                assert_eq!(o.get(field), Some(value), "{name}: {key}: {field}");
-                checked += 1;
-            }
-        }
-    }
+    let checked = common::compare("conn", CASES, &KEY, KNOWN);
     assert!(checked > 900, "only {checked} cells compared");
+}
+
+#[test]
+fn conn_log_edge_cases_match_zeek() {
+    let checked = common::compare("conn", EDGES, &KEY, KNOWN);
+    assert!(checked > 4000, "only {checked} cells compared");
+}
+
+/// With `--checksums`, against Zeek run without `-C`: bad checksums give `C`/`c` and the
+/// packets are otherwise ignored (which leaves content gaps).
+#[test]
+fn conn_log_with_checksums_matches_zeek() {
+    let cases = [(
+        "conn_checksums.pcap",
+        "crates/oxishark-logs/tests/data/conn_checksums.pcap",
+    )];
+    let checked = common::compare_with("conn", &cases, &KEY, KNOWN, true);
+    assert!(checked > 100, "only {checked} cells compared");
 }
