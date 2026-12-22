@@ -329,6 +329,8 @@ body:not(.viewer) #files, .choosing #welcome { max-width:820px; margin:auto; }
 .examples button:hover { border-color:var(--sea); box-shadow:0 3px 10px #0e434813; }
 .examples svg { width:23px; height:23px; stroke:var(--sea); fill:none; stroke-width:1.9; stroke-linejoin:round; stroke-linecap:round; }
 .examples [data-example="reassembly.pcap"] svg { stroke:light-dark(#8a3fb5,#d4a0f2); }
+.examples [data-example="retransmission.pcap"] svg { stroke:light-dark(#b3261e,#ff9a8f); }
+.examples [data-example="nxdomain.pcap"] svg { stroke:light-dark(#2a7f4f,#7fd6a0); }
 .examples [data-example="varied.pcap"] svg { stroke:light-dark(#455bc8,#9caafb); }
 .examples [data-example="bad.pcap"] svg { stroke:light-dark(#ae5611,#ffb268); }
 .examples strong { font-size:15px; }
