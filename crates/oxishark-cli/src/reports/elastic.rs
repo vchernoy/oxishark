@@ -11,7 +11,6 @@ fn kind(version: &str, name: &str, ty: &str) -> Option<&'static str> {
         "FT_ABSOLUTE_TIME" if version == "4.6" => "date_nanos",
         "FT_RELATIVE_TIME" if version == "4.6" => "double",
         "FT_BOOLEAN" => "boolean",
-        "FT_IPv4" | "FT_IPv6" => "ip",
         "FT_BYTES" if version != "4.6" => "byte",
         "FT_ABSOLUTE_TIME" | "FT_RELATIVE_TIME" => "date",
         // Both WLAN subfields map to integer despite their byte-wide glossary type.
