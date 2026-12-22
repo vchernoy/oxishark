@@ -335,12 +335,48 @@ observed, not necessarily its intent.
   count (a GET ends the state, a second HEAD sets two again, not four); ACKs in between do not count. Seen on
   `reasm_edge`-style pipelines: a response after two answered requests was read as another HEAD answer. A
   `Content-Length` on a 1xx, 204 or 304 response is honoured by the stage 0 scanner too, but never waited for.
+  A response to HEAD with a `Content-Length` takes the bytes it promises when they are in the segment (nothing is waited for),
+  so a second response in the same segment starts after them; with no length at all the rest of the segment belongs to it
+  and a cut second response is never completed (`corpus/tcp_cases`, `head_reply_*`; found on `reasm_edge` frame 1052 of
+  the #86 pipeline reproduction; 4.2.2, 4.4.19, 4.6.10). Not so for 1xx, 204 and 304, which keep ending at their headers.
 - Port 80 and the heuristic: on port 80 any unterminated first line is waited for. Elsewhere tshark's heuristic must
   recognise the first segment; once it did the conversation is bound to HTTP and every later segment of it goes to
   the HTTP dissector, a partial first line included. Port 443 goes to TLS and behaves differently; it is not covered.
 - A segment that is flagged by the analysis as retransmission, out of order or keep-alive shows no `http.*`, but a
   flagged segment that completes a message keeps its `tcp.reassembled.*` fields. A retransmission of the first segment
-  does not join the message; one in the middle is listed in `tcp.segment` and counted.
+  does not join the message unless it brings more bytes than are held (see below); one in the middle is listed in
+  `tcp.segment` and counted.
+- **Flagged segments and a message that waits for its headers** (issues #87, #93, #349; probes made with
+  `tools/corpus/gen_tcp_cases.py`, `retransmit_*` and `late_piece_completes`; 4.2.2, 4.4.19 and 4.6.10 alike unless noted).
+  A request is cut in pieces P0, P1, ... and the last one holds the blank line.
+  - A segment the analysis flags as retransmission, out of order or keep-alive (not a *spurious* retransmission) that joins such a
+    message with new bytes **completes** it, whatever the bytes hold: nobody dissects the segment, so nobody asks for one more.
+    The segment shows `tcp.reassembled.length` and `tcp.segment` but no `http.*` (**[4.2, 4.4]**; on **[4.6]** the message is
+    put together as well but no reassembly field is shown on the flagged frame). The bytes after the flagged segment are
+    not read as a message and no body is waited for. A flagged segment learns no length: a header block it completes
+    waits no `Content-Length` body.
+  - A spurious retransmission that joins is dissected like any segment: it completes the message only when the headers end in it.
+  - **The segment after a retransmission of a held segment is counted and listed twice** (`tcp.segment.count` grows by one,
+    the frame appears twice in `tcp.segment`) **and does not complete the message**, even when it holds the blank line; the
+    segment after it does. Exception: a segment of one byte is not doubled and completes. Seen when the retransmitted piece is
+    any but the first (a retransmission of the first piece is not listed at all). Where the retransmitted piece is the one
+    before the last, the message never completes (the last piece is the doubled one). 4.0.17 neither lists the retransmission nor
+    doubles anything.
+  - **A segment after a hole starts a message of its own and the one in the making stays waiting** (the analysis marks it
+    "previous segment not captured"): a later segment inside the first message (a spurious retransmission, the late piece)
+    joins it, one past it joins the second.
+  - **A repeat of the first segment (same sequence number) that brings more bytes than the pending message holds joins it**
+    (flagged or not): 6 bytes pending, then the same sequence number with 47 bytes: `tcp.segment.count` 2, and `tcp.segment`
+    lists the first frame (the repeat too when its bytes agree with the held ones; not when they differ). A flagged one completes the
+    message with `tcp.reassembled.length` the longer length. Once complete, a further repeat is nothing. A repeat that is not longer
+    than what is held does not join (`corpus/generated/edge_seed2.pcap`, frames 1687 and 1707).
+- **After a header line with no colon the reassembling dissector still waits for the blank line** (observed with synthetic
+  captures, 4.2.2 and 4.6.10; without reassembly the line ends the headers at once, as above). `GET / HTTP/1.1\r\nHost: a\r\nbogus\r\n`
+  in one segment is not complete; the segment that brings `\r\n` (or any line and then the blank line) completes it, and a request
+  line after the bad line is just one more bad line. The header fields stop at the bad line (`http.host` after it is not
+  shown) but a `Content-Length` after it is honoured for the length of the message: `POST` with `bogus`, `Host`, `Content-Length: 4`,
+  the blank line and two body bytes waits for two more. A folded line (starting with a space or tab, no colon) behaves the same.
+  What follows the end of the headers within the same segment is still not read as a message (the body starts at the bad line).
 - **A response without a length and the FIN on the segment that holds its headers** (#349; 4.2.2 and 4.6.10): the message
   is whole at that frame. A segment with the headers (and any body) and the FIN is a message of one segment, so it shows
   `http.*` and no `tcp.reassembled.*`; when the headers are cut over two segments and the second carries the rest and the
@@ -3161,6 +3197,35 @@ preferences (reassembly and sequence analysis on).
 - **[4.6.10]** a flagged segment cut short by the snapshot length (captured payload shorter than `tcp.len`) is dissected on its own
   captured bytes: `dns.id` and `dns.flags` appear when at least six payload bytes were captured. **[4.2, 4.4]** show nothing.
 
+## DNS record fields (observed with `corpus/synthetic/dns_records.pcap`, `tools/corpus/gen_dns_records.py`, and the generated DNS captures; tshark 4.0.17, 4.2.6, 4.4.19, 4.6.10)
+
+- Fields per record, in the order `-e` lists occurrences: `dns.resp.name`, `type`, `class` (hex, four digits), `ttl`, `len`, then the
+  type's own fields. `dns.count.auth_rr` and `dns.count.add_rr` follow the two other counts; a dynamic update (opcode 5) names the
+  counts `dns.count.zones`, `prerequisites`, `updates` and `add_rr`.
+- A question adds `dns.qry.name.len` (the length of the name as read, before any escaping), `dns.count.labels` (the number of dots
+  of the name text plus one, so a dot inside a label counts) and `dns.qry.class`. A name of one character shows length 0 and 0 labels
+  (observed for `a`, `b`, `1`, `_`, `A`; `ab` shows 2 and 1). The root shows `<Root>` with length 6 and 1 label, and the other
+  placeholder names (`<Unknown extended label>`, ...) show their own text length and 1.
+- `dns.rr.udp_payload_size` of an OPT record is the class, decimal, except on UDP port 5353 where it is `0x`-prefixed hex of
+  class & 0x7fff. An OPT record has no `dns.resp.class` and `dns.resp.ttl`; the TTL shows as `dns.resp.ext_rcode` (hex, two digits),
+  `dns.resp.edns0_version`, `dns.resp.z` (hex, four digits), `dns.resp.z.do` and `dns.resp.z.reserved` (hex, z & 0x7fff).
+- `SRV` replaces `dns.resp.name` by `dns.srv.service`, `proto` and `name` (the owner split at its first two dots); when the third
+  label starts with an underscore the first one is `dns.srv.instance` and the rest shifts by one. `dns.srv.priority`, `weight`,
+  `port` and `target` follow.
+- `URI` (type 256) shows `dns.srv.priority`, `dns.srv.weight` and `dns.srv.target` (the rest of the data); the target is left out
+  when it holds a byte outside 0x20 to 0x7e (observed for `a\x01`, `\xff`, `\xc3\xa9`, a tab and NUL).
+- `TXT` shows `dns.txt.length` and `dns.txt` for every string. The data length counts down to exactly zero, so strings that do not
+  add up to it run on until they leave the message (the length is added before the string; a string that leaves the message adds
+  only its length). A string ends at a NUL byte, each byte from 0x80 up is one U+FFFD, controls stay raw (`-T json` shows them as is;
+  every release's `-T fields` writes BEL to CR as `\a` ... `\r`, 4.4 and 4.6 also double the other backslashes).
+- Where the record's data runs past the capture, 4.0 and 4.2 add none of the record's fields (the subtree throws first); 4.4 and 4.6
+  add them up to the point where the dissection stops. `SOA` shows `mname`, `rname` and then each number that is there.
+- Flags: `dns.flags.z` and `dns.flags.checkdisable` exist in queries and responses (not on LLMNR). `dns.flags.authenticated` exists in
+  responses, and up to 4.2 also in a query that has the bit set.
+- UTF-8 in names: a lead byte takes the continuation bytes it needs as one unit and is never checked for overlong forms
+  (`c0 af` is `/`, `c0 80` is `\u0000`); a cut-short unit, a surrogate and a value above U+10FFFF give one U+FFFD for the whole unit.
+  Code points 0x40000 to 0xdffff are not printable.
+
 ## Display filter `matches`: limits of the regex engine (issue #640)
 
 oxishark runs `matches` patterns with its own engine (`crates/oxishark-filter/src/regex.rs`), which compiles
@@ -3177,6 +3242,11 @@ Limits:
 - Unsupported syntax (back-references, look-around, possessive quantifiers, Unicode classes) is rejected when
   the filter is parsed. The worst case for one frame is bounded by the program size times the bytes of all
   values of the field.
+
+### JSON: a slash after `<`
+
+Observed on 4.0.17, 4.2.6, 4.4.19 and 4.6.10: `-T json` and `-T ek` write a `/` that follows a `<` as `\/` (`a</b/c<<//z`
+becomes `a<\/b/c<<\//z`); other slashes stay. It showed up for `dns.resp.name` (a name label `<` followed by `/`).
 
 ### TLS records and hello messages (#566)
 

@@ -65,6 +65,29 @@ def field_list(protocols):
     return out
 
 
+CONTROLS = {"a": "\x07", "b": "\x08", "t": "\t", "n": "\n", "v": "\x0b", "f": "\x0c", "r": "\r"}
+
+
+def unescape(text):
+    """Undoes the escaping of tshark 4.4 and 4.6 in `-T fields` output: a doubled backslash is
+    one backslash, and a backslash with a letter is the control character BEL to CR."""
+    out = []
+    i = 0
+    while i < len(text):
+        c = text[i]
+        nxt = text[i + 1 : i + 2]
+        if c == "\\" and nxt == "\\":
+            out.append("\\")
+            i += 2
+        elif c == "\\" and nxt in CONTROLS:
+            out.append(CONTROLS[nxt])
+            i += 2
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
 def run(pcap, protocols=None, extra_opts=None):
     """Returns (columns, rows); rows is a list of field->string dicts ('' if absent)."""
     protocols = protocols or list(PROTOCOLS)
@@ -97,7 +120,7 @@ def run(pcap, protocols=None, extra_opts=None):
     if r.returncode != 0:
         sys.exit(f"tshark failed ({r.returncode}):\n{r.stderr}")
     if doubles_backslashes():
-        r.stdout = r.stdout.replace("\\\\", "\\")
+        r.stdout = unescape(r.stdout)
     lines = r.stdout.split("\n")[:-1]  # not splitlines(): U+2028 and friends may sit in a name
     header = lines[0].split("\t")
     assert header == cols, (header, cols)
