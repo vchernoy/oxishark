@@ -251,6 +251,7 @@ fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool, f: &m
     let single = |f: &mut Fields, field: &'static str| single_at(d, at, f, field);
     if let Some(ok) = crate::dns_rr::rdata(d, rtype, (at, rdlen), f)
         .or_else(|| crate::dns_sec::rdata(d, rtype, (at, rdlen), f))
+        .or_else(|| crate::dns_svcb::rdata(d, rtype, (at, rdlen), f))
     {
         return ok;
     }

@@ -218,6 +218,21 @@
 *|F|Mail Exchange|dns.mx.mail_exchange|FT_STRING|dns||0x0|
 *|F|TXT Length|dns.txt.length|FT_UINT8|dns|BASE_DEC|0x0|
 *|F|TXT|dns.txt|FT_STRING|dns||0x0|
+*|F|SvcPriority|dns.svcb.svcpriority|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|TargetName|dns.svcb.targetname|FT_STRING|dns||0x0|
+*|F|SvcParamKey|dns.svcb.svcparam.key|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|SvcParamValue length|dns.svcb.svcparam.value.length|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|SvcParamValue|dns.svcb.svcparam.value|FT_BYTES|dns||0x0|
+*|F|SvcParam|dns.svcb.svcparam|FT_NONE|dns||0x0|
+*|F|Mandatory key|dns.svcb.svcparam.mandatory.key|FT_UINT16|dns|BASE_DEC|0x0|Mandatory keys in this RR
+*|F|ALPN length|dns.svcb.svcparam.alpn.length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|ALPN|dns.svcb.svcparam.alpn|FT_STRING|dns||0x0|Additional supported protocols
+*|F|Port|dns.svcb.svcparam.port|FT_UINT16|dns|BASE_DEC|0x0|Port for alternative endpoint
+*|F|IP|dns.svcb.svcparam.ipv4hint.ip|FT_IPv4|dns||0x0|IPv4 address hints
+4.0|F|ECHConfig|dns.svcb.svcparam.echconfig|FT_BYTES|dns||0x0|Encrypted ClientHello (ECH) infos
+*|F|IP|dns.svcb.svcparam.ipv6hint.ip|FT_IPv6|dns||0x0|IPv6 address hints
+4.2,4.4,4.6|F|DoH path|dns.svcb.svcparam.dohpath|FT_STRING|dns||0x0|DoH URI template
+*|F|ODoHConfig|dns.svcb.svcparam.odohconfig|FT_BYTES|dns||0x0|Oblivious DoH keys
 *|F|Type Covered|dns.rrsig.type_covered|FT_UINT16|dns|BASE_DEC|0x0|Identifies the type of the RRset that is covered by this RRSIG record
 *|F|Algorithm|dns.rrsig.algorithm|FT_UINT8|dns|BASE_DEC|0x0|Identifies the cryptographic algorithm used to create the signature
 *|F|Labels|dns.rrsig.labels|FT_UINT8|dns|BASE_DEC|0x0|Specifies the number of labels in the original RRSIG RR owner name

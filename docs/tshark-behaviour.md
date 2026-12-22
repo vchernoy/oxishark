@@ -183,6 +183,17 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     - Type bit maps: each type is one more `dns.resp.type`, so the column of an NSEC record reads `47,1,15,46,47`. A block is read
       to its end, and only after that found to be longer than the data, which makes the record malformed with its types shown.
       When the data is shorter than what was read before the bit map, blocks are read until the message ends.
+  - **SVCB and HTTPS records** (#674, `corpus/synthetic/dns_svcb.pcap`, `tools/corpus/gen_dns_types.py svcb`; byte for byte on 4.0.17,
+    4.2.6, 4.4.19 and 4.6.x, fields and `io,phs`). `dns.svcb.svcpriority`, `dns.svcb.targetname`, then parameters while the position is
+    before the end of the data (on 4.4 and later the end of the message, if that is earlier). Each parameter adds `dns.svcb.svcparam`
+    (shown as 1; it is there as soon as the parameter starts, also when its key cannot be read), `.key` and `.value.length`.
+    A parameter takes what its kind reads from the message and the next one starts there, whatever its value length says:
+    a port parameter with a length of 4 reads two bytes and the other two start the next parameter. Kinds: 0 mandatory keys
+    (2 bytes each, while inside the value), 1 ALPN (length byte and text, repeated; a zero length shows an empty text), 2 no default
+    ALPN (reads nothing), 3 port (one 2-byte read), 4 and 6 address hints (4 and 16 bytes each, repeated), 7 DoH path (4.2 and
+    later: text, a NUL ends it), 32769 ODoH config (hex, `<MISSING>` when empty); every other kind shows its bytes as
+    `dns.svcb.svcparam.value` (nothing when empty). Kind 5 (ECH) is not read yet (4.0 shows `dns.svcb.svcparam.echconfig`; 4.2 and
+    later hand the bytes to the TLS dissector and are malformed on plain bytes).
   - **Extraneous data**: bytes after the last record of a complete message give `dns.extraneous` (shows as `1`),
     `dns.extraneous.length` and `dns.extraneous.data` (hex without separators). A message cut by the snapshot or still
     waiting for its end in TCP shows the exception instead, not extraneous data.

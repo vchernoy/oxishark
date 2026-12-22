@@ -1089,6 +1089,30 @@
 *|V|dns.wks.protocol|222|Unassigned
 *|V|dns.wks.protocol|223|Unassigned
 *|V|dns.wks.protocol|224|Novell NCS Heartbeat
+*|V|dns.svcb.svcparam.key|0|mandatory
+*|V|dns.svcb.svcparam.key|1|alpn
+*|V|dns.svcb.svcparam.key|2|no-default-alpn
+*|V|dns.svcb.svcparam.key|3|port
+*|V|dns.svcb.svcparam.key|4|ipv4hint
+4.2,4.4,4.6|V|dns.svcb.svcparam.key|5|ech
+4.0|V|dns.svcb.svcparam.key|5|echconfig
+*|V|dns.svcb.svcparam.key|6|ipv6hint
+4.2,4.4,4.6|V|dns.svcb.svcparam.key|7|dohpath
+4.6|V|dns.svcb.svcparam.key|8|ohttp
+*|V|dns.svcb.svcparam.key|32769|odohconfig
+*|V|dns.svcb.svcparam.key|65535|key65535
+*|V|dns.svcb.svcparam.mandatory.key|0|mandatory
+*|V|dns.svcb.svcparam.mandatory.key|1|alpn
+*|V|dns.svcb.svcparam.mandatory.key|2|no-default-alpn
+*|V|dns.svcb.svcparam.mandatory.key|3|port
+*|V|dns.svcb.svcparam.mandatory.key|4|ipv4hint
+4.2,4.4,4.6|V|dns.svcb.svcparam.mandatory.key|5|ech
+4.0|V|dns.svcb.svcparam.mandatory.key|5|echconfig
+*|V|dns.svcb.svcparam.mandatory.key|6|ipv6hint
+4.2,4.4,4.6|V|dns.svcb.svcparam.mandatory.key|7|dohpath
+4.6|V|dns.svcb.svcparam.mandatory.key|8|ohttp
+*|V|dns.svcb.svcparam.mandatory.key|32769|odohconfig
+*|V|dns.svcb.svcparam.mandatory.key|65535|key65535
 4.6|E|dns.rrsig.type_covered|94|dns_types_vals|[Binary Search]
 4.4|E|dns.rrsig.type_covered|93|dns_types_vals|[Binary Search]
 4.2|E|dns.rrsig.type_covered|91|dns_types_vals|[Binary Search]

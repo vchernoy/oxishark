@@ -2952,6 +2952,61 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("dns.nsec3.hash_value"),
     },
     FieldDef {
+        name: "dns.svcb.svcpriority",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.svcb.svcpriority"),
+    },
+    FieldDef {
+        name: "dns.svcb.targetname",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.svcb.targetname"),
+    },
+    FieldDef {
+        name: "dns.svcb.svcparam.key",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.svcb.svcparam.key"),
+    },
+    FieldDef {
+        name: "dns.svcb.svcparam.value.length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.svcb.svcparam.value.length"),
+    },
+    FieldDef {
+        name: "dns.svcb.svcparam.mandatory.key",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.svcb.svcparam.mandatory.key"),
+    },
+    FieldDef {
+        name: "dns.svcb.svcparam.alpn.length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.svcb.svcparam.alpn.length"),
+    },
+    FieldDef {
+        name: "dns.svcb.svcparam.alpn",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.svcb.svcparam.alpn"),
+    },
+    FieldDef {
+        name: "dns.svcb.svcparam.port",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.svcb.svcparam.port"),
+    },
+    FieldDef {
+        name: "dns.svcb.svcparam.ipv4hint.ip",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dns.svcb.svcparam.ipv4hint.ip"),
+    },
+    FieldDef {
+        name: "dns.svcb.svcparam.ipv6hint.ip",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("dns.svcb.svcparam.ipv6hint.ip"),
+    },
+    FieldDef {
+        name: "dns.svcb.svcparam.dohpath",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.svcb.svcparam.dohpath"),
+    },
+    FieldDef {
         name: "http.request.method",
         ty: FieldType::Str,
         source: Source::Direct("http.request.method"),
