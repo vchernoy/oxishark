@@ -3344,20 +3344,19 @@ fn dns_udp(payload: &[u8], name: &'static str, mdns: bool, f: &mut Fields) {
 /// that another dissector owns without a known name ends the search.
 /// Hands a TCP payload to TLS; the flow table redoes this with the conversation's state.
 fn tls_payload(payload: &[u8], registered: bool, ports: (u16, u16), f: &mut Fields) {
-    let port_app = if registered {
-        crate::tls::port_app(ports.0).or_else(|| crate::tls::port_app(ports.1))
-    } else {
-        None
-    };
+    let app_port = [ports.0, ports.1]
+        .into_iter()
+        .find(|&p| registered && crate::tls::port_app(p).is_some())
+        .unwrap_or(0);
     if let Some(sg) = f.2.as_deref_mut() {
         sg.tls = Some(registered);
-        sg.tls_app = port_app;
+        sg.tls_app = app_port;
     }
     crate::tls::dissect(
         payload,
         registered,
         &mut crate::tls::State::on_port(
-            port_app,
+            app_port,
             !f.compat().is_40_or_42() && f.compat() != Compat::V44,
         ),
         0,

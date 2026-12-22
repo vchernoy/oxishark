@@ -551,41 +551,29 @@
 *|P|Transport Layer Security|tls
 *|F|Content Type|tls.record.content_type|FT_UINT8|tls|BASE_DEC|0x0|
 *|F|Opaque Type|tls.record.opaque_type|FT_UINT8|tls|BASE_DEC|0x0|Always set to value 23, actual content type is known after decryption
+4.0|F|Handshake Message Type|tls.handshake.type|FT_UINT8|tls|BASE_DEC|0x0|SSLv2 handshake message type
 *|F|Version|tls.record.version|FT_UINT16|tls|BASE_HEX|0x0|Record layer version
 *|F|Length|tls.record.length|FT_UINT16|tls|BASE_DEC|0x0|Length of TLS record data
-4.0|F|Handshake Message Type|tls.handshake.type|FT_UINT8|tls|BASE_DEC|0x0|SSLv2 handshake message type
-4.2,4.4,4.6|F|Handshake Type|tls.handshake.type|FT_UINT8|tls|BASE_DEC|0x0|Type of handshake message
-*|F|Length|tls.handshake.length|FT_UINT24|tls|BASE_DEC|0x0|Length of handshake message
-*|F|Session ID Length|tls.handshake.session_id_length|FT_UINT16|tls|BASE_DEC|0x0|Length of session ID field
-*|F|Extensions Length|tls.handshake.extensions_length|FT_UINT16|tls|BASE_DEC|0x0|Length of hello extensions
-*|F|Type|tls.handshake.extension.type|FT_UINT16|tls|BASE_DEC|0x0|Hello extension type
-*|F|Length|tls.handshake.extension.len|FT_UINT16|tls|BASE_DEC|0x0|Length of a hello extension
-*|F|ALPN Extension Length|tls.handshake.extensions_alpn_len|FT_UINT16|tls|BASE_DEC|0x0|Length of the ALPN Extension
-*|F|ALPN string length|tls.handshake.extensions_alpn_str_len|FT_UINT8|tls|BASE_DEC|0x0|Length of ALPN string
-*|F|ALPN Next Protocol|tls.handshake.extensions_alpn_str|FT_STRING|tls||0x0|
-*|F|Supported Versions length|tls.handshake.extensions.supported_versions_len|FT_UINT8|tls|BASE_DEC|0x0|
-*|F|Supported Version|tls.handshake.extensions.supported_version|FT_UINT16|tls|BASE_HEX|0x0|
-*|F|Server Name list length|tls.handshake.extensions_server_name_list_len|FT_UINT16|tls|BASE_DEC|0x0|Length of server name list
-*|F|Server Name length|tls.handshake.extensions_server_name_len|FT_UINT16|tls|BASE_DEC|0x0|Length of server name string
-*|F|Server Name Type|tls.handshake.extensions_server_name_type|FT_UINT8|tls|BASE_DEC|0x0|
-*|F|Server Name|tls.handshake.extensions_server_name|FT_STRING|tls||0x0|
-*|F|Session ID|tls.handshake.session_id|FT_BYTES|tls||0x0|Identifies the SSL session, allowing later resumption
-4.0,4.2|F|Version|tls.handshake.version|FT_UINT16|tls|BASE_HEX|0x0|Maximum version supported by client
-4.4,4.6|F|Version|tls.handshake.version|FT_UINT16|tls|BASE_HEX|0x0|Maximum version supported by client [legacy_version if supported_versions ext is present]
-*|F|Cipher Suites Length|tls.handshake.cipher_suites_length|FT_UINT16|tls|BASE_DEC|0x0|Length of cipher suites field
-*|F|Cipher Suite|tls.handshake.ciphersuite|FT_UINT16|tls|BASE_HEX|0x0|
-*|F|Compression Methods Length|tls.handshake.comp_methods_length|FT_UINT8|tls|BASE_DEC|0x0|Length of compression methods field
-*|F|Compression Method|tls.handshake.comp_method|FT_UINT8|tls|BASE_DEC|0x0|
 *|F|Encrypted Application Data|tls.app_data|FT_BYTES|tls||0x0|Payload is encrypted application data
 *|F|Application Data Protocol|tls.app_data_proto|FT_STRING|tls||0x0|
 *|F|Alert Message|tls.alert_message|FT_NONE|tls||0x0|
 *|F|Level|tls.alert_message.level|FT_UINT8|tls|BASE_DEC|0x0|Alert message level
 *|F|Description|tls.alert_message.desc|FT_UINT8|tls|BASE_DEC|0x0|Alert message description
+4.2,4.4,4.6|F|Handshake Type|tls.handshake.type|FT_UINT8|tls|BASE_DEC|0x0|Type of handshake message
+*|F|Length|tls.handshake.length|FT_UINT24|tls|BASE_DEC|0x0|Length of handshake message
+*|F|Session ID Length|tls.handshake.session_id_length|FT_UINT16|tls|BASE_DEC|0x0|Length of session ID field
+4.0|F|Certificate Type|tls.handshake.cert_type|FT_UINT8|tls|BASE_DEC|0x0|
 *|F|Change Cipher Spec Message|tls.change_cipher_spec|FT_NONE|tls||0x0|Signals a change in cipher specifications
+*|F|Extensions Length|tls.handshake.extensions_length|FT_UINT16|tls|BASE_DEC|0x0|Length of hello extensions
+*|F|Type|tls.handshake.extension.type|FT_UINT16|tls|BASE_DEC|0x0|Hello extension type
+*|F|Length|tls.handshake.extension.len|FT_UINT16|tls|BASE_DEC|0x0|Length of a hello extension
 *|F|Supported Groups List Length|tls.handshake.extensions_supported_groups_length|FT_UINT16|tls|BASE_DEC|0x0|
 *|F|Supported Group|tls.handshake.extensions_supported_group|FT_UINT16|tls|BASE_HEX|0x0|
 *|F|EC point formats Length|tls.handshake.extensions_ec_point_formats_length|FT_UINT8|tls|BASE_DEC|0x0|Length of elliptic curves point formats field
 *|F|EC point format|tls.handshake.extensions_ec_point_format|FT_UINT8|tls|BASE_DEC|0x0|Elliptic curves point format
+*|F|ALPN Extension Length|tls.handshake.extensions_alpn_len|FT_UINT16|tls|BASE_DEC|0x0|Length of the ALPN Extension
+*|F|ALPN string length|tls.handshake.extensions_alpn_str_len|FT_UINT8|tls|BASE_DEC|0x0|Length of ALPN string
+*|F|ALPN Next Protocol|tls.handshake.extensions_alpn_str|FT_STRING|tls||0x0|
 *|F|Renegotiation info extension length|tls.handshake.extensions_reneg_info_len|FT_UINT8|tls|BASE_DEC|0x0|
 *|F|Client Key Share Length|tls.handshake.extensions_key_share_client_length|FT_UINT16|tls|BASE_DEC|0x0|
 *|F|Group|tls.handshake.extensions_key_share_group|FT_UINT16|tls|BASE_DEC|0x0|
@@ -599,17 +587,17 @@
 *|F|PSK Binders length|tls.handshake.extensions.psk.binders_len|FT_UINT16|tls|BASE_DEC|0x0|
 *|F|PSK Binders|tls.handshake.extensions.psk.binders|FT_NONE|tls||0x0|
 *|F|Selected Identity|tls.handshake.extensions.psk.identity.selected|FT_UINT16|tls|BASE_DEC|0x0|
+4.2,4.4,4.6|F|Session Ticket|tls.handshake.extensions.session_ticket|FT_BYTES|tls||0x0|
+*|F|Supported Versions length|tls.handshake.extensions.supported_versions_len|FT_UINT8|tls|BASE_DEC|0x0|
+*|F|Supported Version|tls.handshake.extensions.supported_version|FT_UINT16|tls|BASE_HEX|0x0|
+*|F|Server Name list length|tls.handshake.extensions_server_name_list_len|FT_UINT16|tls|BASE_DEC|0x0|Length of server name list
+*|F|Server Name length|tls.handshake.extensions_server_name_len|FT_UINT16|tls|BASE_DEC|0x0|Length of server name string
+*|F|Server Name Type|tls.handshake.extensions_server_name_type|FT_UINT8|tls|BASE_DEC|0x0|
+*|F|Server Name|tls.handshake.extensions_server_name|FT_STRING|tls||0x0|
 *|F|Signature Hash Algorithms Length|tls.handshake.sig_hash_alg_len|FT_UINT16|tls|BASE_DEC|0x0|Length of Signature Hash Algorithms
 *|F|Signature Algorithm|tls.handshake.sig_hash_alg|FT_UINT16|tls|BASE_HEX|0x0|
 *|F|Signature Hash Algorithm Hash|tls.handshake.sig_hash_hash|FT_UINT8|tls|BASE_DEC|0x0|Hash algorithm (TLS 1.2)
 *|F|Signature Hash Algorithm Signature|tls.handshake.sig_hash_sig|FT_UINT8|tls|BASE_DEC|0x0|Signature algorithm (TLS 1.2)
-*|F|Random|tls.handshake.random|FT_BYTES|tls||0x0|Random values used for deriving keys
-*|F|GMT Unix Time|tls.handshake.random_time|FT_ABSOLUTE_TIME|tls||0x0|Unix time field of random structure
-*|F|Random Bytes|tls.handshake.random_bytes|FT_BYTES|tls||0x0|Random values used for deriving keys
-*|F|PSK Key Exchange Modes Length|tls.extension.psk_ke_modes_length|FT_UINT8|tls|BASE_DEC|0x0|
-*|F|PSK Key Exchange Mode|tls.extension.psk_ke_mode|FT_UINT8|tls|BASE_DEC|0x0|Key exchange modes where the client supports use of PSKs
-4.2,4.4,4.6|F|Session Ticket|tls.handshake.extensions.session_ticket|FT_BYTES|tls||0x0|
-4.0|F|Certificate Type|tls.handshake.cert_type|FT_UINT8|tls|BASE_DEC|0x0|
 *|F|Encrypted PreMaster length|tls.handshake.epms_len|FT_UINT16|tls|BASE_DEC|0x0|Length of encrypted PreMaster secret
 *|F|Encrypted PreMaster|tls.handshake.epms|FT_BYTES|tls||0x0|Encrypted PreMaster secret
 *|F|Signature Length|tls.handshake.sig_len|FT_UINT16|tls|BASE_DEC|0x0|Length of Signature
@@ -629,16 +617,28 @@
 *|F|Pubkey|tls.handshake.client_point|FT_BYTES|tls||0x0|EC Diffie-Hellman client pubkey
 *|F|Signature|tls.handshake.sig|FT_BYTES|tls||0x0|Diffie-Hellman server signature
 *|F|Certificate types count|tls.handshake.cert_types_count|FT_UINT8|tls|BASE_DEC|0x0|Count of certificate types
+4.2,4.4,4.6|F|Certificate type|tls.handshake.cert_type|FT_UINT8|tls|BASE_DEC|0x0|
 *|F|Distinguished Names Length|tls.handshake.dnames_len|FT_UINT16|tls|BASE_DEC|0x0|Length of list of CAs that server trusts
 *|F|Distinguished Name Length|tls.handshake.dname_len|FT_UINT16|tls|BASE_DEC|0x0|Length of distinguished name
 *|F|Distinguished Name|tls.handshake.dname|FT_NONE|tls||0x0|Distinguished name of a CA that server trusts
+*|F|Random|tls.handshake.random|FT_BYTES|tls||0x0|Random values used for deriving keys
+*|F|GMT Unix Time|tls.handshake.random_time|FT_ABSOLUTE_TIME|tls||0x0|Unix time field of random structure
+*|F|Random Bytes|tls.handshake.random_bytes|FT_BYTES|tls||0x0|Random values used for deriving keys
+*|F|Session ID|tls.handshake.session_id|FT_BYTES|tls||0x0|Identifies the SSL session, allowing later resumption
+4.4,4.6|F|Version|tls.handshake.version|FT_UINT16|tls|BASE_HEX|0x0|Maximum version supported by client [legacy_version if supported_versions ext is present]
+4.0,4.2|F|Version|tls.handshake.version|FT_UINT16|tls|BASE_HEX|0x0|Maximum version supported by client
+*|F|Cipher Suites Length|tls.handshake.cipher_suites_length|FT_UINT16|tls|BASE_DEC|0x0|Length of cipher suites field
+*|F|Cipher Suite|tls.handshake.ciphersuite|FT_UINT16|tls|BASE_HEX|0x0|
+*|F|Compression Methods Length|tls.handshake.comp_methods_length|FT_UINT8|tls|BASE_DEC|0x0|Length of compression methods field
+*|F|Compression Method|tls.handshake.comp_method|FT_UINT8|tls|BASE_DEC|0x0|
 *|F|Session Ticket Lifetime Hint|tls.handshake.session_ticket_lifetime_hint|FT_UINT32|tls|BASE_DEC|0x0|New Session Ticket Lifetime Hint
 *|F|Session Ticket Length|tls.handshake.session_ticket_length|FT_UINT16|tls|BASE_DEC|0x0|New Session Ticket Length
 *|F|Session Ticket|tls.handshake.session_ticket|FT_BYTES|tls||0x0|New Session Ticket
 *|F|Signature length|tls.handshake.client_cert_vrfy.sig_len|FT_UINT16|tls|BASE_DEC|0x0|Length of CertificateVerify's signature
 *|F|Signature|tls.handshake.client_cert_vrfy.sig|FT_BYTES|tls||0x0|CertificateVerify's signature
+*|F|PSK Key Exchange Modes Length|tls.extension.psk_ke_modes_length|FT_UINT8|tls|BASE_DEC|0x0|
+*|F|PSK Key Exchange Mode|tls.extension.psk_ke_mode|FT_UINT8|tls|BASE_DEC|0x0|Key exchange modes where the client supports use of PSKs
 *|F|This session reuses previously negotiated keys (Session resumption)|tls.resumed|FT_NONE|tls||0x0|
-4.2,4.4,4.6|F|Certificate type|tls.handshake.cert_type|FT_UINT8|tls|BASE_DEC|0x0|
 *|P|User Datagram Protocol|udp
 *|F|Source Port|udp.srcport|FT_UINT16|udp|BASE_PT_UDP|0x0|
 *|F|Destination Port|udp.dstport|FT_UINT16|udp|BASE_PT_UDP|0x0|

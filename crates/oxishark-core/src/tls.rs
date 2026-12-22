@@ -30,24 +30,25 @@ pub(crate) struct State {
     /// A `HelloRetryRequest` was seen: the next `ClientHello` shows its random as one value.
     hrr: bool,
     /// The `session_id` of the last `ClientHello` (a `ServerHello` that repeats it resumes).
-    client_sid: [u8; 32],
-    client_sid_len: u8,
+    /// (a hash of it; a clash would show a `tls.resumed` too many).
+    client_sid: u32,
     /// The cipher suite and version the `ServerHello` chose (what a later message is built on).
     suite: u16,
     server_version: u16,
-    /// The protocol the server's ALPN extension chose (TLS 1.2 and older show it in the clear).
-    alpn_app: Option<&'static str>,
-    /// The protocol of the port TLS runs on (set by the caller on a port TLS owns).
-    pub(crate) port_app: Option<&'static str>,
+    /// The protocol the server's ALPN extension chose (TLS 1.2 and older show it in the clear):
+    /// 1 for `h2`, 2 for `http/1.1`.
+    alpn_app: u8,
+    /// A port TLS owns whose application protocol the data is labelled with (0 for none).
+    pub(crate) app_port: u16,
     /// Absolute times are shown in the ISO 8601 form of tshark 4.6.
     pub(crate) iso_time: bool,
 }
 
 impl State {
     /// A fresh state for a segment seen alone, on a port that names the application protocol.
-    pub(crate) fn on_port(port_app: Option<&'static str>, iso_time: bool) -> Self {
+    pub(crate) fn on_port(app_port: u16, iso_time: bool) -> Self {
         Self {
-            port_app,
+            app_port,
             iso_time,
             ..Self::default()
         }
@@ -194,7 +195,12 @@ pub(crate) fn dissect(d: &[u8], registered: bool, st: &mut State, dir: usize, ou
             22 if !encrypted => handshake(body, st, out),
             23 => {
                 out.put("tls.app_data", || hex(body));
-                if let Some(name) = st.alpn_app.or(st.port_app) {
+                let alpn = match st.alpn_app {
+                    1 => Some("HyperText Transfer Protocol 2"),
+                    2 => Some("Hypertext Transfer Protocol"),
+                    _ => None,
+                };
+                if let Some(name) = alpn.or_else(|| port_app(st.app_port)) {
                     out.put("tls.app_data_proto", || name.to_string());
                 }
             }
@@ -504,6 +510,13 @@ fn certificate_request(b: &[u8], st: &State, out: &mut Sink<'_>) {
     }
 }
 
+/// FNV-1a of a session id (never 0, which stands for no id).
+fn sid_hash(b: &[u8]) -> u32 {
+    b.iter().fold(0x811c_9dc5_u32, |h, &c| {
+        (h ^ u32::from(c)).wrapping_mul(0x0100_0193)
+    }) | 1
+}
+
 fn hex(b: &[u8]) -> String {
     use std::fmt::Write;
     b.iter()
@@ -531,16 +544,14 @@ fn hello(b: &[u8], server: bool, st: &mut State, out: &mut Sink<'_>) {
         out.put("tls.handshake.session_id", || hex(sid));
         p += sid_len;
         if server {
-            let n = usize::from(st.client_sid_len);
-            if st.client_sid.get(..n) == Some(sid) && !chose_tls13(b) {
+            if st.client_sid == sid_hash(sid) && !chose_tls13(b) {
                 out.put("tls.resumed", || "1".to_string());
             }
-        } else if let Some(slot) = st.client_sid.get_mut(..sid_len) {
-            slot.copy_from_slice(sid);
+        } else {
+            st.client_sid = sid_hash(sid);
         }
-    }
-    if !server {
-        st.client_sid_len = u8::try_from(sid_len.min(32)).unwrap_or(0);
+    } else if !server {
+        st.client_sid = 0;
     }
     if server {
         let Some(suite) = be16(b, p) else { return };
@@ -868,9 +879,9 @@ fn alpn(d: &[u8], server: bool, st: &mut State, out: &mut Sink<'_>) {
         });
         if server {
             st.alpn_app = match name {
-                b"h2" => Some("HyperText Transfer Protocol 2"),
-                b"http/1.1" => Some("Hypertext Transfer Protocol"),
-                _ => None,
+                b"h2" => 1,
+                b"http/1.1" => 2,
+                _ => 0,
             };
         }
         p += 1 + usize::from(len);
@@ -1014,7 +1025,7 @@ mod tests {
 
     #[test]
     fn alerts_change_cipher_spec_and_app_data() {
-        let mut st = State::on_port(Some("Hypertext Transfer Protocol"), false);
+        let mut st = State::on_port(443, false);
         let mut d = vec![21, 3, 3, 0, 2, 2, 48];
         d.extend([20, 3, 3, 0, 1, 1]);
         d.extend([21, 3, 3, 0, 2, 1, 0]);

@@ -241,7 +241,7 @@ pub struct TcpSeg {
     /// The payload went to TLS (`Some(true)` on a port TLS owns, `Some(false)` by its heuristic).
     pub(crate) tls: Option<bool>,
     /// The protocol TLS names for its application data by the port (see `tls::port_app`).
-    pub(crate) tls_app: Option<&'static str>,
+    pub(crate) tls_app: u16,
     /// The payload was shown as plain `data`: TLS takes it if the conversation is TLS's.
     pub(crate) tls_data: bool,
     /// Port 9955 and a payload that `AllJoyn` takes (see `http::alljoyn_takes`).
@@ -1257,8 +1257,8 @@ impl Conv {
         let Some(registered) = seg.tls.or((late || pend.is_some()).then_some(true)) else {
             return;
         };
-        if registered {
-            self.tls.port_app = self.tls.port_app.or(seg.tls_app);
+        if registered && self.tls.app_port == 0 {
+            self.tls.app_port = seg.tls_app;
         }
         let mut list = Vec::new();
         let mut sink = crate::tls::Sink::List(&mut list);
@@ -1442,7 +1442,7 @@ impl Conv {
             dirs: [Dir::new(compat), Dir::new(compat)],
             completeness: 0,
             heads: crate::reasm::Heads::default(),
-            tls: crate::tls::State::on_port(None, !compat.is_40_or_42() && compat != Compat::V44),
+            tls: crate::tls::State::on_port(0, !compat.is_40_or_42() && compat != Compat::V44),
             http_bound: false,
             http_upgraded: false,
             handshake_rtt: 0,
