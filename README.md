@@ -98,7 +98,7 @@ The macOS binaries are not notarized yet, so a copy downloaded with a browser ha
 once in System Settings → Privacy & Security (the installer and Homebrew are not affected).
 See [releasing](docs/releasing.md) for how releases are built and checked.
 
-With Rust 1.85 or newer and Cargo installed, install the released CLI (0.0.1) from crates.io:
+With Rust 1.85 or newer and Cargo installed, install the released CLI from crates.io:
 
 ```bash
 cargo install oxishark
@@ -1022,7 +1022,7 @@ crates/oxishark-core   library: pcap/pcapng reading, dissectors, TSV output
 crates/oxishark-filter display filter language (`-Y`): parser, field registry, reference and optimized evaluators; no dependencies
 crates/oxishark-input  capture input shared by the tools: files, standard input, FIFOs, compressed captures, stop on signal
 crates/oxishark-cli    the `oxishark` binary
-crates/oxishark-logs   the `oxilog` binary: Zeek-style conn.log from a capture (docs/oxilog.md)
+crates/oxiwatch   the `oxiwatch` binary: Zeek-style conn.log from a capture (docs/oxiwatch.md)
 crates/oxishark-wasm   browser wrapper (wasm-bindgen): file bytes -> table JSON
 web/                   static page: parse pcap in the browser, filter it with display filters (same engine as `-Y`) in a virtual-scrolling table, the file never leaves the machine (docs/wasm.md); `web/examples/` - eight examples for the buttons on the page (`tools/corpus/gen_examples.py`)
 tools/oracle           comparison with tshark (Python): fields.py, tshark_table.py, compare.py, run_all.py, flags.py (CLI flags), filters.py (`-Y`), stats.py (`-z`), and the other checks listed in `make oracle`

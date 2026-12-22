@@ -24,15 +24,15 @@ const CASES: &[(&str, &str)] = &[
     ),
     (
         "zeek_dns_udp.pcap",
-        "crates/oxishark-logs/tests/data/zeek_dns_udp.pcap",
+        "crates/oxiwatch/tests/data/zeek_dns_udp.pcap",
     ),
     (
         "zeek_dns_records.pcap",
-        "crates/oxishark-logs/tests/data/zeek_dns_records.pcap",
+        "crates/oxiwatch/tests/data/zeek_dns_records.pcap",
     ),
     (
         "zeek_dns_tcp.pcap",
-        "crates/oxishark-logs/tests/data/zeek_dns_tcp.pcap",
+        "crates/oxiwatch/tests/data/zeek_dns_tcp.pcap",
     ),
 ];
 
@@ -60,13 +60,13 @@ fn dns_log_matches_zeek() {
     assert!(checked > 9_000, "only {checked} cells compared");
 }
 
-/// For every connection of Zeek's `conn.log` with or without `dns` in `service`, oxilog's
+/// For every connection of Zeek's `conn.log` with or without `dns` in `service`, oxiwatch's
 /// connection with the same endpoints and start says the same. Connections are matched on their
-/// endpoints in either direction: oxilog's table does not yet turn a connection around the way
+/// endpoints in either direction: oxiwatch's table does not yet turn a connection around the way
 /// Zeek does for DNS (issue #565).
 #[test]
 fn conn_service_matches_zeek() {
-    let data = common::root().join("crates/oxishark-logs/tests/data");
+    let data = common::root().join("crates/oxiwatch/tests/data");
     let mut checked = 0;
     for name in [
         "zeek_dns_udp.pcap",
@@ -75,7 +75,7 @@ fn conn_service_matches_zeek() {
     ] {
         let zeek = std::fs::read_to_string(data.join(format!("{name}.zeek-conn.log")))
             .unwrap_or_else(|e| panic!("{name}: {e}"));
-        let ours = common::oxilog(&format!("crates/oxishark-logs/tests/data/{name}"));
+        let ours = common::oxiwatch(&format!("crates/oxiwatch/tests/data/{name}"));
         let key = |r: &std::collections::BTreeMap<String, String>| {
             let mut ends = [
                 format!("{} {}", r["id.orig_h"], r["id.orig_p"]),
