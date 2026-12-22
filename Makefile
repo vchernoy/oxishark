@@ -43,6 +43,7 @@ oracle:
 	python3 tools/oracle/run_all.py selftest
 	python3 tools/oracle/decode_as.py
 	python3 tools/oracle/udp_fragments.py
+	python3 tools/oracle/ip_defrag.py
 	python3 tools/oracle/ah.py
 	python3 tools/oracle/ipv6_extensions.py
 	python3 tools/oracle/esp.py
@@ -60,6 +61,7 @@ oracle:
 	python3 tools/oracle/ntp.py
 	python3 tools/oracle/captured_dns.py
 	python3 tools/oracle/service_names.py
+	python3 tools/oracle/name_resolution.py
 	python3 tools/oracle/name_blocks.py
 	python3 tools/oracle/ssdp.py
 	python3 tools/oracle/reports.py
@@ -153,6 +155,7 @@ oracle:
 	python3 tools/oracle/long_io.py
 	python3 tools/oracle/io_dot.py
 	python3 tools/oracle/follow_udp.py
+	python3 tools/oracle/follow_tcp.py
 
 # oxishark against several tshark versions (issue #37; slow, downloads ~40 MB, not in `make ci`).
 # Needs `make corpus` for the generated corpus. Writes docs/tshark-versions.md and target/oracle/versions.json.

@@ -235,12 +235,15 @@ def cases_all():
         struct.pack(">HH", 5, 6) + target for target in (b"\xff", b"a\xffb", b"\x7f", b" ", b"a\0b")
     ]
     cases[256] += [b"", b"\0", b"\0\1", b"\0\1\0", b"\0\1\0\2"]
+    # The child copies of DS and DNSKEY have the same layout.
+    cases[59] = cases[43]
+    cases[60] = cases[48]
     return cases
 
 
 GROUPS = {
     "types": (35, 13, 11, 14, 10, 257, 99),
-    "dnssec": (46, 48, 43, 47, 50),
+    "dnssec": (46, 48, 43, 47, 50, 59, 60),
     "svcb": (64, 65),
     "uri": (256,),
 }

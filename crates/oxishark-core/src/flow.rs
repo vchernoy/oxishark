@@ -179,6 +179,12 @@ impl Addr {
     pub fn is_v4(&self) -> bool {
         self.len == 4
     }
+
+    /// Whether this is an Ethernet (MAC) address.
+    #[must_use]
+    pub fn is_mac(&self) -> bool {
+        self.len == 6
+    }
 }
 
 impl crate::Fields {
@@ -254,6 +260,8 @@ pub struct TcpSeg {
     pub(crate) http_candidate: bool,
     /// The payload went to TLS (`Some(true)` on a port TLS owns, `Some(false)` by its heuristic).
     pub(crate) tls: Option<bool>,
+    /// The protocol TLS names for its application data by the port (see `tls::port_app`).
+    pub(crate) tls_app: u16,
     /// The payload was shown as plain `data`: TLS takes it if the conversation is TLS's.
     pub(crate) tls_data: bool,
     /// Port 9955 and a payload that `AllJoyn` takes (see `http::alljoyn_takes`).
@@ -273,6 +281,14 @@ pub struct TcpSeg {
     /// Where the payload lies: while dissecting its address, afterwards its offset in the frame.
     pub(crate) payload_at: usize,
     pub(crate) payload_len: usize,
+    /// The captured bytes after the header, RST or not (what `-z follow,tcp` reads), located like
+    /// `payload_at`; `follow` is set once the options were read without an exception.
+    pub(crate) data_at: usize,
+    pub(crate) data_len: usize,
+    pub(crate) follow: bool,
+    /// The segment starts an IPv4 datagram with more fragments to come, and the whole fragment was
+    /// captured (what tshark's reassembly needs).
+    pub(crate) first_fragment: bool,
 }
 
 impl TcpSeg {
@@ -561,21 +577,22 @@ pub struct Annotation {
     tls_chain: bool,
 }
 
-/// The annotation of a UDP frame whose DNS messages were matched with earlier ones.
-fn udp_note(pairs: Vec<(&'static str, String)>) -> Option<Annotation> {
-    (!pairs.is_empty()).then(|| Annotation {
-        reasm: Some(Box::new(ReasmNote {
-            pairs,
-            udp: true,
-            ..ReasmNote::default()
-        })),
-        ..Annotation::default()
-    })
+/// What a frame without TCP fields gets, kept in the `reasm` box of the annotation (a frame never
+/// has both): the IPv4 fragment it carries, which replaces everything above IP, and the UDP
+/// conversation of its datagram.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Datagram {
+    defrag: Option<crate::ipdefrag::Note>,
+    udp: Option<crate::udpconv::Note>,
+    /// The fields of the DNS request and response matching.
+    pairs: Vec<(&'static str, String)>,
 }
 
 /// What the reassembly adds to the frame that ends a message.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct ReasmNote {
+    /// Set for a frame that is not TCP: nothing else of the note is used then.
+    datagram: Option<Datagram>,
     /// `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments`.
     tcp: Vec<(&'static str, String)>,
     /// The HTTP fields of the finished messages.
@@ -585,9 +602,8 @@ struct ReasmNote {
     dns: Option<Vec<(&'static str, String)>>,
     /// The messages behind `dns`, for the request and response matching.
     txs: Vec<crate::dns_match::Tx>,
-    /// The fields of the request and response matching, and whether the frame is UDP.
+    /// The fields of the DNS request and response matching of a TCP frame.
     pairs: Vec<(&'static str, String)>,
-    udp: bool,
     /// The segment is flagged by the analysis, yet its DNS fields stay (tshark 4.6.10).
     show_dns: bool,
     /// The protocols of the messages, as the chain shows them.
@@ -630,14 +646,55 @@ fn rel_time(ns: Ns) -> String {
 }
 
 impl Annotation {
+    /// The note holds IPv4 defragmentation or UDP conversation fields (no TCP ones). The
+    /// statistics taps leave it out: they keep their own handling of fragments.
+    #[must_use]
+    pub fn is_datagram(&self) -> bool {
+        self.reasm.as_ref().is_some_and(|r| r.datagram.is_some())
+    }
+
+    /// The frame carries an IPv4 fragment that took part in the defragmentation: what the index
+    /// holds about it is not what the statistics taps see.
+    #[must_use]
+    pub fn is_fragment(&self) -> bool {
+        self.reasm
+            .as_ref()
+            .and_then(|r| r.datagram.as_ref())
+            .is_some_and(|d| d.defrag.is_some())
+    }
+
+    /// `tcp.stream`.
+    #[must_use]
+    pub fn stream_number(&self) -> u32 {
+        self.stream
+    }
+
+    /// `tcp.seq` (relative while that preference is on).
+    #[must_use]
+    pub fn seq_number(&self) -> u32 {
+        self.seq
+    }
+
+    /// `tcp.ack`: relative when the ACK flag is set, the raw field otherwise.
+    #[must_use]
+    pub fn ack_number(&self) -> u32 {
+        self.ack
+    }
+
     /// Adds the fields to a frame's list, right after its TCP fields.
     pub fn apply(&self, f: &mut Fields) {
-        if let Some(reply) = Reply::from_parts(self.echo, self.stream, self.initial_rtt) {
-            reply.apply(f);
+        if let Some(d) = self.reasm.as_ref().and_then(|r| r.datagram.as_ref()) {
+            if let Some(note) = &d.defrag {
+                note.apply(f);
+            }
+            if let Some(note) = &d.udp {
+                note.apply(f);
+            }
+            f.0.extend(d.pairs.iter().cloned());
             return;
         }
-        if let Some(r) = self.reasm.as_ref().filter(|r| r.udp) {
-            f.0.extend(r.pairs.iter().cloned());
+        if let Some(reply) = Reply::from_parts(self.echo, self.stream, self.initial_rtt) {
+            reply.apply(f);
             return;
         }
         let pairs: &[(&'static str, String)] = self.reasm.as_ref().map_or(&[], |r| &r.pairs);
@@ -825,8 +882,16 @@ impl Annotation {
 /// filter, which may use any) can leave the table out.
 #[must_use]
 pub fn depends_on_flows(name: &str) -> bool {
-    matches!(name, "tcp.stream" | "tcp.seq" | "tcp.ack" | "tcp.nxtseq")
-        || name.starts_with("tcp.analysis.")
+    matches!(
+        name,
+        "tcp.stream"
+            | "tcp.seq"
+            | "tcp.ack"
+            | "tcp.nxtseq"
+            | "udp.stream"
+            | "udp.time_relative"
+            | "udp.time_delta"
+    ) || name.starts_with("tcp.analysis.")
         || name.starts_with("tcp.reassembled.")
         || name.starts_with("tcp.segment")
         || name.starts_with("http.")
@@ -865,6 +930,10 @@ pub struct Flows {
     reasm_bytes: usize,
     /// Conversations dropped to stay within [`Limits`].
     evicted: u64,
+    /// IPv4 defragmentation, when switched on.
+    defrag: Option<Box<crate::ipdefrag::IpDefrag>>,
+    /// UDP conversations, for `udp.stream` and the times.
+    udp: crate::udpconv::UdpConvs,
 }
 
 impl Flows {
@@ -881,7 +950,49 @@ impl Flows {
             segments: 0,
             reasm_bytes: 0,
             evicted: 0,
+            defrag: None,
+            udp: crate::udpconv::UdpConvs::default(),
         }
+    }
+
+    /// Switches IPv4 defragmentation (`ip.defragment`) on or off; off by default.
+    pub fn set_ip_defrag(&mut self, on: bool) {
+        self.defrag = on.then(Box::default);
+    }
+
+    /// What the IPv4 defragmentation adds to a frame, without the TCP conversation table.
+    pub fn defrag(&mut self, fr: &Frame<'_>, f: &Fields) -> Option<Annotation> {
+        let h = f.5.defrag?;
+        let table = self.defrag.as_mut()?;
+        let note = table.observe(
+            u32::try_from(fr.number).unwrap_or(u32::MAX),
+            fr.data,
+            &h,
+            f,
+            f.compat(),
+        )?;
+        let udp = note
+            .udp
+            .filter(|_| note.is_done())
+            .map(|h| self.udp.observe(&h, Self::nanos(fr)));
+        Some(Annotation {
+            reasm: Some(Box::new(ReasmNote {
+                datagram: Some(Datagram {
+                    defrag: Some(note),
+                    udp,
+                    pairs: Vec::new(),
+                }),
+                ..ReasmNote::default()
+            })),
+            ..Annotation::default()
+        })
+    }
+
+    fn nanos(fr: &Frame<'_>) -> i64 {
+        i64::try_from(fr.ts_sec)
+            .unwrap_or(i64::MAX / 2_000_000_000)
+            .saturating_mul(1_000_000_000)
+            .saturating_add(i64::from(fr.ts_nsec))
     }
 
     /// The preferences the table runs with.
@@ -956,6 +1067,9 @@ impl Flows {
     /// Takes the next frame (in file order), already dissected into `f`, and returns what its
     /// conversation adds to it; `None` when the frame has no TCP segment with a conversation.
     pub fn annotate(&mut self, fr: &Frame<'_>, f: &Fields) -> Option<Annotation> {
+        if let Some(note) = self.defrag(fr, f) {
+            return Some(note);
+        }
         if let Some(echo) = &f.5.echo {
             return self
                 .echoes
@@ -983,12 +1097,33 @@ impl Flows {
             });
             conv.last_frame = u32::try_from(fr.number).unwrap_or(u32::MAX);
             self.enforce_limits();
-            let dns_pairs = dns_now(self, &f.5.dns);
-            return udp_note(dns_pairs);
         }
-        let Some(seg) = f.segment() else {
-            let dns_pairs = dns_now(self, &f.5.dns);
-            return udp_note(dns_pairs);
+        if let Some(h) = f.5.udp_hdr {
+            return Some(Annotation {
+                reasm: Some(Box::new(ReasmNote {
+                    datagram: Some(Datagram {
+                        defrag: None,
+                        udp: Some(self.udp.observe(&h, Self::nanos(fr))),
+                        pairs: dns_now(self, &f.5.dns),
+                    }),
+                    ..ReasmNote::default()
+                })),
+                ..Annotation::default()
+            });
+        }
+        let seg = f.segment().filter(|_| f.4.is_none());
+        let Some(seg) = seg else {
+            let pairs = dns_now(self, &f.5.dns);
+            return (!pairs.is_empty()).then(|| Annotation {
+                reasm: Some(Box::new(ReasmNote {
+                    datagram: Some(Datagram {
+                        pairs,
+                        ..Datagram::default()
+                    }),
+                    ..ReasmNote::default()
+                })),
+                ..Annotation::default()
+            });
         };
         let payload = seg
             .payload_at
@@ -1165,6 +1300,7 @@ impl Conv {
                     ann.strip_http |= seg.http_candidate;
                     if !hart_tcp.is_empty() {
                         ann.reasm = Some(Box::new(ReasmNote {
+                            datagram: None,
                             tcp: hart_tcp,
                             ..ReasmNote::default()
                         }));
@@ -1253,12 +1389,12 @@ impl Conv {
                 ann.strip_http = true;
                 if !o.tcp.is_empty() || !o.http.is_empty() {
                     ann.reasm = Some(Box::new(ReasmNote {
+                        datagram: None,
                         tcp: o.tcp,
                         http: o.http,
                         dns: None,
                         txs: Vec::new(),
                         pairs: Vec::new(),
-                        udp: false,
                         show_dns: false,
                         chain: o.chain,
                     }));
@@ -1275,6 +1411,7 @@ impl Conv {
                     .collect();
             } else {
                 ann.reasm = Some(Box::new(ReasmNote {
+                    datagram: None,
                     tcp: hart_tcp,
                     ..ReasmNote::default()
                 }));
@@ -1330,6 +1467,9 @@ impl Conv {
         let Some(registered) = seg.tls.or((late || pend.is_some()).then_some(true)) else {
             return;
         };
+        if registered && self.tls.app_port == 0 {
+            self.tls.app_port = seg.tls_app;
+        }
         let mut list = Vec::new();
         let mut sink = crate::tls::Sink::List(&mut list);
         let mut held = None;
@@ -1347,6 +1487,7 @@ impl Conv {
                 ann.tls = Some(Box::default());
                 // While the header is not complete the frame still shows TLS.
                 ann.reasm = Some(Box::new(ReasmNote {
+                    datagram: None,
                     chain: if need.is_none() {
                         vec!["tls"]
                     } else {
@@ -1376,6 +1517,7 @@ impl Conv {
             tcp.push(("tcp.segments", "1".to_string()));
             let rest = data.len() > n;
             ann.reasm = Some(Box::new(ReasmNote {
+                datagram: None,
                 tcp,
                 chain: if rest {
                     vec!["tls", "tcp.segments", "tls"]
@@ -1515,7 +1657,7 @@ impl Conv {
             dirs: [Dir::new(compat), Dir::new(compat)],
             completeness: 0,
             heads: crate::reasm::Heads::default(),
-            tls: crate::tls::State::default(),
+            tls: crate::tls::State::on_port(0, !compat.is_40_or_42() && compat != Compat::V44),
             http_bound: false,
             http_upgraded: false,
             handshake_rtt: 0,

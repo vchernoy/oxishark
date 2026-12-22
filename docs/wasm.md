@@ -273,6 +273,17 @@ counted; **Download notice.log** saves the same text as `oxiwatch -r <capture> -
 The Wasm call is `Session::stats_notices(off, custom)` after a finished `conn` pass. `tools/wasm/alerts.mjs` checks it
 against `oxiwatch` in Chromium and WebKit (see "Built-in rules" in `docs/oxiwatch.md`).
 
+**Problems** is an expert-info style summary: one pass counts, among the frames that pass the display filter,
+the frames each group's display filter matches: malformed frames (`_ws.malformed`), frames cut by the capture
+length (`_ws.short`), bad ICMP/ICMPv6 checksums, TCP lost and ACKed-but-unseen segments, out-of-order segments,
+zero window, window full, resets (`tcp.flags.reset == 1`), retransmissions (plain, fast, spurious), duplicate ACKs,
+keep-alives, DNS response codes (NXDOMAIN, SERVFAIL, others) and HTTP 4xx/5xx. Each group shows its severity
+(Error, Warning, Note: tshark's expert level where `tshark -z expert` reports the condition, with its summary text),
+its count and its filter; a click applies the filter (within the page's filter, if any), so the packet list then
+shows exactly that many frames. The group list is `problems::GROUPS` in the Wasm crate; the spec is `problems`.
+`tools/wasm/problems.mjs` checks every count against `oxishark -Y <filter>` on the example captures, the click and
+the 390 px layout.
+
 **More statistics** runs the CLI's other `-z` statistics, chosen in a picker: `plen,tree`, `ptype,tree`,
 `ip_hosts,tree`, `ip_srcdst,tree`, `dests,tree`, `ip_ttl,tree` and their IPv6 forms (`ipv6_ptype`, `ipv6_hosts`,
 `ipv6_srcdst`, `ipv6_dests`, `ipv6_hop`), `icmp,srt`, `icmpv6,srt`, `dns,tree` and `hosts`. The counting is the CLI's
@@ -394,6 +405,13 @@ Open **View → Columns** to switch layouts. **Summary** shows the frame number,
 frame (even after filtering), source, destination, protocol, wire length and a short description. Hover over a length
 to see captured bytes. A dash marks unavailable data. Summary exports the complete raw table with epoch time.
 
+On a screen up to 620 px wide (a phone), Summary draws each frame on two lines: number, time, protocol and
+source → destination on the first, the description on the second, so the table needs no sideways scroll. Length
+stays in the details and the export. All fields and Custom keep the wide table, which scrolls sideways inside the
+packet list. At that width **Clear filter**, **Apply filter**, **Highlight**, **View**, **Export** and the row colors
+fold behind **More** next to the filter box, so the list gets most of the screen; typing still filters and Enter
+applies. `tools/wasm/mobile.mjs` checks this in Chromium and WebKit at 390, 360 and 320 px (#698).
+
 **All fields** shows the columns of `oxishark table`. **Custom** recalls your last column selection, or starts
 with a short list. Choosing a different time format in Summary opens All fields.
 
@@ -428,6 +446,29 @@ with a short list. Choosing a different time format in Summary opens All fields.
   and CSV exports equal `oxishark -T fields -e <fields>` cell by cell for the short list, added, moved and removed columns;
   the time column equals the time line of `oxishark -x --hexdump time -t <format>` for every offered format; colors are
   unchanged; the choice survives a reload; the details action; the limit of 32; reset; no request other than local GETs.
+
+## Resolve names (#705)
+
+Open **View → Resolve names** to choose which names the table shows, as `oxishark -N` does
+(see [name resolution](name-resolution.md)):
+
+- **MAC vendors** (on by default, like the CLI and tshark): Source and Destination of frames
+  without IP addresses, and the `eth.src_resolved`, `eth.dst_resolved` and `eth.addr_resolved`
+  columns, show `Broadcast`, `IPv4mcast_fb` or a vendor label such as `VMware_ab:cd:ef`.
+- **Port names**: Info shows `http (80)` instead of `80` (IANA registry), as in the CLI's `-N t`
+  protocol labels. Port columns keep the numbers, as `-e tcp.srcport` does.
+- **DNS names**: IP addresses that a DNS answer in the capture names (A and AAAA records from UDP
+  port 53) show that name in Source, Destination and the `ip.*_host` columns. The page reads every
+  answer first, in one pass like a statistics pass, so a name also labels packets before its
+  answer; the CLI's `-N nd` labels only the packets after it.
+
+The names come from tables built into the Wasm module and from the capture itself; nothing is
+looked up on the network. Filters, coloring, the details panel, the statistics tabs and the CSV
+and JSON exports keep the numeric values. The vendor and port tables add about 560 kB to the Wasm
+module (320 kB gzipped; 1.72 MB to 2.28 MB when it was added). The choice is kept in local storage
+(`oxishark.names`). Checks: `tools/wasm/names.mjs` (Chromium and WebKit, desktop and a 390 px
+phone screen) compares Source, Destination and Info with `oxishark -T fields -e eth.*_resolved`,
+`-N t` and `-N nd`, toggles each option, reloads and checks the touch targets.
 
 ## Large files and browser storage (OPFS)
 

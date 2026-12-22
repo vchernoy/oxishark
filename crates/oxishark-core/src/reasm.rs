@@ -296,11 +296,11 @@ fn scan(
                 break;
             }
             Extent::More(need) => {
-                if !matches!(need, Need::OneMore | Need::Chunks) {
-                    if response {
-                        heads.pop();
-                    }
-                    note_methods(&tmp.0, heads);
+                // A request waits for its body: it counts as the newest request only when it is
+                // complete (observed on 4.2.2: a HEAD request followed by a PUT whose body is
+                // still missing leaves the response bodyless).
+                if response && !matches!(need, Need::OneMore | Need::Chunks) {
+                    heads.pop();
                 }
                 let tail = rest.get(start..).unwrap_or(&[]);
                 let keep = matches!(need, Need::OneMore | Need::Chunks);
@@ -526,7 +526,6 @@ pub(crate) fn feed(
                             if p.response {
                                 heads.pop();
                             }
-                            note_methods(&tmp.0, heads);
                             p.ctype = tmp.7.ctype;
                             p.chain = tmp.11;
                             p.fields = tmp.0;
@@ -613,6 +612,7 @@ pub(crate) fn feed(
             );
             return out;
         }
+        note_methods(&p.fields, heads);
         out.http = p.fields;
         let off = usize::try_from(i.seq.wrapping_sub(p.start)).unwrap_or(0);
         let cut = length.saturating_sub(off).min(i.payload.len());

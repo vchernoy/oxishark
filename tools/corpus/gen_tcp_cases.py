@@ -329,6 +329,27 @@ def head_reply_without_length_takes_the_rest(c):
     c.response(R_NEXT[40:])
 
 
+def head_then_put_with_missing_body(c):
+    """A PUT whose body is still missing is not the newest request yet: the HEAD state stays and
+    the response is bodyless (the oracle shows its code at once)."""
+    c.handshake()
+    c.request(HEAD_REQ)
+    c.request(b"PUT /b HTTP/1.1\r\nHost: x\r\nContent-Length: 400\r\n\r\n" + b"a" * 100)
+    c.response(b"HTTP/1.1 200 OK\r\nHost: x\r\n\r\n")
+
+
+def header_lines_with_a_length_start_nothing(c):
+    """Header lines with no request or status line, a Content-Length bigger than the data and the
+    start of the stream lost: no reassembly starts at them."""
+    c.handshake()
+    c.request()
+    head = b"User-Agent: oxi\r\nX-H1: abc\r\nContent-Length: 700\r\n\r\n" + b"a" * 100
+    at = c.sseq + 44
+    c.response(head, at=at)
+    c.response(b"b" * 300, at=at + len(head))
+    c.response(b"c" * 300, at=at + len(head) + 300)
+
+
 CASES = [
     spurious_one_segment,
     retransmitted_then_spurious,
@@ -346,6 +367,8 @@ CASES = [
     head_with_acks,
     head_reply_takes_its_length,
     head_reply_without_length_takes_the_rest,
+    head_then_put_with_missing_body,
+    header_lines_with_a_length_start_nothing,
     retransmit_then_more_pieces,
     retransmit_then_last_piece,
     retransmit_then_one_byte,

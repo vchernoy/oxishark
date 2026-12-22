@@ -8,9 +8,11 @@ import { headings, sizes, summary } from "./summary.mjs";
 import { classify } from "./legend.mjs";
 import { setupLegend } from "./legend-ui.mjs";
 import { setupRules } from "./rules-ui.mjs";
+import { setupNames } from "./names-ui.mjs";
 import { setupLayouts } from "./layouts.mjs";
 import { setupColumns } from "./columns-ui.mjs";
 import { TIME_FIELD, TIME_FORMATS } from "./columns.mjs";
+import { NARROW, twoLineRows } from "./two-line.mjs";
 import workerSource from "./pkg/worker.txt";
 import small from "./examples/small.pcap";
 import retransmission from "./examples/retransmission.pcap";
@@ -33,7 +35,8 @@ const samples = { "small.pcap": small, "reassembly.pcap": reassembly, "retransmi
 // A blob worker inherits the document CSP, including connect-src 'none'.
 // The URL is shared by successive workers and released when the page unloads.
 const workerURL = URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }));
-let rowHeight = 20;
+let rowHeight = 20; // px per table row: the row density, twice that for two-line rows
+let lineHeight = 20; // px per line of text in a row: the row density chosen under View
 const OVERSCAN = 10; // rows drawn above and below the visible window
 const MAX_SPACER = 10_000_000; // px; browsers cap element height (about 33M), stay far below
 const CACHE_MAX = 4000; // rows kept on the page; the worker has all of them
@@ -144,6 +147,8 @@ function setColumns(names, shown = names.length, time = "raw") {
   field = Object.fromEntries(names.map((name, i) => [name, i]));
   compact = names.length > 0 && columnsUi.summary();
   $("grid").classList.toggle("summary", compact);
+  twoLine.reset();
+  fitRows();
   $("export-columns").textContent = `${shown} fields · ${compact ? "all fields, epoch time" : "current layout"}`;
   $("export-list").textContent = names.slice(0, shown).join(", ");
   displayed = compact ? headings : names.slice(0, shown);
@@ -219,6 +224,30 @@ function geometry() {
   return { count, spacerH, first, visible, top };
 }
 
+// Two-line rows (two-line.mjs) for the Summary layout on a narrow screen. A change of the row height keeps the
+// first row in view where it was.
+const twoLine = twoLineRows($("grid"));
+const narrow = matchMedia(NARROW);
+function fitRows(force = false) {
+  const changed = twoLine.set(compact && narrow.matches);
+  const height = lineHeight * (twoLine.on ? 2 : 1);
+  if (!changed && !force && height === rowHeight) return;
+  const first = geometry().first;
+  rowHeight = height;
+  $("grid").style.setProperty("--row-height", height + "px");
+  $("grid").style.setProperty("--row-line", lineHeight + "px");
+  const g = geometry();
+  $("spacer").style.height = g.spacerH + "px";
+  const vp = $("viewport");
+  vp.scrollTop = g.count * height > MAX_SPACER
+    ? first * (g.spacerH - vp.clientHeight) / Math.max(1, g.count - g.visible + 1)
+    : first * height;
+  if (twoLine.on) vp.scrollLeft = 0;
+  lastKey = "";
+  scheduleDraw();
+}
+narrow.addEventListener("change", () => fitRows());
+
 let lastKey = "";
 function draw() {
   drawQueued = false;
@@ -255,7 +284,9 @@ function draw() {
     tr.dataset.row = String(i);
     if (i === selected) tr.classList.add("selected");
     const label = cells && classify(cells, field);
-    const values = cells && compact ? summary(cells, field, firstEpoch, precision, label) : cells;
+    const values = cells && compact ? summary(cells, field, firstEpoch, precision, { ...label, names: namesUi })
+      : namesUi.cells(cells, displayed);
+    twoLine.measure(values);
     for (let c = 0; c < displayed.length; c++) {
       const td = document.createElement("div");
       td.className = "c";
@@ -814,6 +845,7 @@ function onMessage({ data }) {
     refreshStored();
   } else if (data.type === "opened") {
     opening = false;
+    namesUi.opened(true);
     workspace(true);
     showStorage(data.storage);
     refreshStored();
@@ -878,6 +910,8 @@ function onMessage({ data }) {
       updateScope();
     }
     filterTexts.delete(data.id);
+  } else if (data.type.startsWith("names-")) {
+    namesUi.message(data);
   } else if (data.type === "rows") {
     if (data.id >= 0) gotRows(data);
     else if (exporting?.id === data.id) advanceExport(JSON.parse(data.json));
@@ -901,6 +935,12 @@ const rulesUi = setupRules({
   changed() { cache.clear(); inflight.clear(); lastKey = ""; scheduleDraw(); },
   redraw() { lastKey = ""; scheduleDraw(); },
   fix: (name, start, end) => insertFilter(name, start, end),
+});
+
+// The "Resolve names" View setting (names-ui.mjs): what the table shows, never the raw cells.
+const namesUi = setupNames({
+  $, storage: storage ?? { getItem: () => null, setItem() {} }, send: (m) => worker?.postMessage(m),
+  changed() { lastKey = ""; scheduleDraw(); },
 });
 
 // The table's columns and the time format (columns.mjs, columns-ui.mjs): a preference of this browser only.
@@ -927,17 +967,8 @@ setupLayouts({
     setColumns(columns, visible, timeMode);
   },
   density(height) {
-    const first = geometry().first;
-    rowHeight = height;
-    $("grid").style.setProperty("--row-height", height + "px");
-    const g = geometry();
-    $("spacer").style.height = g.spacerH + "px";
-    const vp = $("viewport");
-    vp.scrollTop = g.count * height > MAX_SPACER
-      ? first * (g.spacerH - vp.clientHeight) / Math.max(1, g.count - g.visible + 1)
-      : first * height;
-    lastKey = "";
-    scheduleDraw();
+    lineHeight = height;
+    fitRows(true);
   },
 });
 
@@ -1353,3 +1384,13 @@ if (location.protocol === "file:") {
       .catch(() => { /* Caching is optional. The analyzer still works in this tab. */ });
   }
 }
+
+// "More" at phone width (#698): shows or hides the filter tools folded behind it. Hiding them also closes the
+// View and Export panels, which would otherwise come back open the next time.
+function showTools(open) {
+  document.body.classList.toggle("tools-open", open);
+  $("tools-toggle").setAttribute("aria-expanded", String(open));
+  if (!open) $("view").open = $("downloads").open = false;
+}
+$("tools-toggle").addEventListener("click", () => showTools(!document.body.classList.contains("tools-open")));
+narrow.addEventListener("change", () => { if (!narrow.matches) showTools(false); });
