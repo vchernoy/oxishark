@@ -178,6 +178,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxishark-logs"
+version = "0.0.1"
+dependencies = [
+ "oxishark-core",
+ "oxishark-input",
+]
+
+[[package]]
 name = "oxishark-wasm"
 version = "0.0.1"
 dependencies = [
