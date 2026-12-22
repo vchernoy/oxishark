@@ -1,7 +1,19 @@
 *|P|Address Resolution Protocol|arp
+*|F|Hardware type|arp.hw.type|FT_UINT16|arp|BASE_DEC|0x0|
+*|F|Protocol type|arp.proto.type|FT_UINT16|arp|BASE_HEX|0x0|
+*|F|Hardware size|arp.hw.size|FT_UINT8|arp|BASE_DEC|0x0|
+*|F|Protocol size|arp.proto.size|FT_UINT8|arp|BASE_DEC|0x0|
 *|F|Opcode|arp.opcode|FT_UINT16|arp|BASE_DEC|0x0|
+*|F|Is gratuitous|arp.isgratuitous|FT_BOOLEAN|arp|0|0x0|
+*|F|Is probe|arp.isprobe|FT_BOOLEAN|arp|0|0x0|
+*|F|Is announcement|arp.isannouncement|FT_BOOLEAN|arp|0|0x0|
+*|F|Sender hardware address|arp.src.hw|FT_BYTES|arp||0x0|
 *|F|Sender MAC address|arp.src.hw_mac|FT_ETHER|arp||0x0|
+*|F|Sender protocol address|arp.src.proto|FT_BYTES|arp||0x0|
 *|F|Sender IP address|arp.src.proto_ipv4|FT_IPv4|arp||0x0|
+*|F|Target hardware address|arp.dst.hw|FT_BYTES|arp||0x0|
+*|F|Target MAC address|arp.dst.hw_mac|FT_ETHER|arp||0x0|
+*|F|Target protocol address|arp.dst.proto|FT_BYTES|arp||0x0|
 *|F|Target IP address|arp.dst.proto_ipv4|FT_IPv4|arp||0x0|
 *|P|Datagram Congestion Control Protocol|dccp
 *|F|Source Port|dccp.srcport|FT_UINT16|dccp|BASE_PT_DCCP|0x0|
@@ -18,10 +30,111 @@
 *|F|Hardware address length|dhcp.hw.len|FT_UINT8|dhcp|BASE_DEC|0x0|
 *|F|Hops|dhcp.hops|FT_UINT8|dhcp|BASE_DEC|0x0|
 *|F|Transaction ID|dhcp.id|FT_UINT32|dhcp|BASE_HEX|0x0|
+*|F|Seconds elapsed|dhcp.secs|FT_UINT16|dhcp|BASE_DEC|0x0|
+*|F|Bootp flags|dhcp.flags|FT_UINT16|dhcp|BASE_HEX|0x0|
+*|F|Broadcast flag|dhcp.flags.bc|FT_BOOLEAN|dhcp|16|0x8000|
+*|F|Reserved flags|dhcp.flags.reserved|FT_UINT16|dhcp|BASE_HEX|0x7fff|
 *|F|Client IP address|dhcp.ip.client|FT_IPv4|dhcp||0x0|
 *|F|Your (client) IP address|dhcp.ip.your|FT_IPv4|dhcp||0x0|
 *|F|Next server IP address|dhcp.ip.server|FT_IPv4|dhcp||0x0|
 *|F|Relay agent IP address|dhcp.ip.relay|FT_IPv4|dhcp||0x0|
+*|F|Client MAC address|dhcp.hw.mac_addr|FT_ETHER|dhcp||0x0|
+*|F|Server host name|dhcp.server|FT_STRING|dhcp||0x0|
+*|F|Boot file name|dhcp.file|FT_STRING|dhcp||0x0|
+*|F|Magic cookie|dhcp.cookie|FT_IPv4|dhcp||0x0|
+*|F|Server|dhcp.fqdn.s|FT_BOOLEAN|dhcp|8|0x1|If true, server should do DDNS update
+*|F|Server overrides|dhcp.fqdn.o|FT_BOOLEAN|dhcp|8|0x2|If true, server insists on doing DDNS update
+*|F|Encoding|dhcp.fqdn.e|FT_BOOLEAN|dhcp|8|0x4|If true, name is binary encoded
+*|F|Server DDNS|dhcp.fqdn.n|FT_BOOLEAN|dhcp|8|0x8|If true, server should not do any DDNS updates
+*|F|Flags|dhcp.fqdn.flags|FT_UINT8|dhcp|BASE_HEX|0x0|
+*|F|Reserved flags|dhcp.fqdn.mbz|FT_UINT8|dhcp|BASE_HEX|0xf0|
+*|F|A-RR result|dhcp.fqdn.rcode1|FT_UINT8|dhcp|BASE_DEC|0x0|Result code of A-RR update
+*|F|PTR-RR result|dhcp.fqdn.rcode2|FT_UINT8|dhcp|BASE_DEC|0x0|Result code of PTR-RR update
+*|F|Client name|dhcp.fqdn.name|FT_STRING|dhcp||0x0|Name to register via DDNS
+*|F|Option|dhcp.option.type|FT_UINT8|dhcp|BASE_DEC|0x0|DHCP/BOOTP option type
+*|F|Length|dhcp.option.length|FT_UINT8|dhcp|BASE_DEC|0x0|DHCP/BOOTP option length
+*|F|Subnet Mask|dhcp.option.subnet_mask|FT_IPv4|dhcp||0x0|Option 1: Subnet Mask
+*|F|Router|dhcp.option.router|FT_IPv4|dhcp||0x0|Option 3: Router
+*|F|Time Server|dhcp.option.time_server|FT_IPv4|dhcp||0x0|Option 4: Time Server
+*|F|Name Server|dhcp.option.name_server|FT_IPv4|dhcp||0x0|Option 5: Name Server
+*|F|Domain Name Server|dhcp.option.domain_name_server|FT_IPv4|dhcp||0x0|Option 6: Domain Name Server
+*|F|Log Server|dhcp.option.log_server|FT_IPv4|dhcp||0x0|Option 7: Log Server
+*|F|Quotes Server|dhcp.option.quotes_server|FT_IPv4|dhcp||0x0|Option 8: Quotes Server
+*|F|LPR Server|dhcp.option.lpr_server|FT_IPv4|dhcp||0x0|Option 9: LPR Server
+*|F|Impress Server|dhcp.option.impress_server|FT_IPv4|dhcp||0x0|Option 10: Impress Server
+*|F|Resource Location Server|dhcp.option.resource_location_server|FT_IPv4|dhcp||0x0|Option 11: Resource Location Server
+*|F|Host Name|dhcp.option.hostname|FT_STRINGZ|dhcp||0x0|Option 12: Host Name
+*|F|Boot File Size|dhcp.option.boot_file_size|FT_UINT16|dhcp|BASE_DEC|0x0|Option 13: Boot File Size
+*|F|Merit Dump File|dhcp.option.merit_dump_file|FT_STRINGZ|dhcp||0x0|Option 14: Merit Dump File
+*|F|Domain Name|dhcp.option.domain_name|FT_STRINGZ|dhcp||0x0|Option 15: Domain Name
+*|F|Swap Server|dhcp.option.swap_server|FT_IPv4|dhcp||0x0|Option 16: Swap Server
+*|F|Root Path|dhcp.option.root_path|FT_STRINGZ|dhcp||0x0|Option 17: Root Path
+*|F|Extensions Path|dhcp.option.extension_path|FT_STRINGZ|dhcp||0x0|Option 18: Extensions Path
+*|F|IP Forwarding|dhcp.option.ip_forwarding|FT_BOOLEAN|dhcp|0|0x0|Option 19: IP Forwarding
+*|F|IP Address|dhcp.option.policy_filter.ip|FT_IPv4|dhcp||0x0|Option 21: IP address
+*|F|Subnet Mask|dhcp.option.policy_filter.subnet_mask|FT_IPv4|dhcp||0x0|Option 21: Subnet Mask
+*|F|Non-Local Source Routing|dhcp.option.non_local_source_routing|FT_BOOLEAN|dhcp|0|0x0|Option 20: Non-Local Source Routing
+*|F|Maximum Datagram Reassembly Size|dhcp.option.max_datagram_reassembly_size|FT_UINT16|dhcp|BASE_DEC|0x0|Option 22: Maximum Datagram Reassembly Size
+*|F|Default IP Time-to-Live|dhcp.option.default_ip_ttl|FT_UINT8|dhcp|BASE_DEC|0x0|Option 23: Default IP Time-to-Live
+4.0|F|Path MTU Aging Timeout|dhcp.option.path_mtu_aging_timeout|FT_UINT32|dhcp|BASE_DEC|0x0|Option 24: Path MTU Aging Timeout
+4.2,4.4,4.6|F|Path MTU Aging Timeout|dhcp.option.path_mtu_aging_timeout|FT_UINT32|dhcp|BASE_CUSTOM|0x0|Option 24: Path MTU Aging Timeout
+*|F|Path MTU Plateau Table Item|dhcp.option.path_mtu_plateau_table_item|FT_UINT16|dhcp|BASE_DEC|0x0|Option 25: Path MTU Plateau Table Item
+*|F|Interface MTU|dhcp.option.interface_mtu|FT_UINT16|dhcp|BASE_DEC|0x0|Option 26: Interface MTU
+*|F|All Subnets are Local|dhcp.option.all_subnets_are_local|FT_BOOLEAN|dhcp|0|0x0|Option 27: All Subnets are Local
+*|F|Broadcast Address|dhcp.option.broadcast_address|FT_IPv4|dhcp||0x0|Option 28: Broadcast Address
+*|F|Perform Mask Discovery|dhcp.option.perform_mask_discovery|FT_BOOLEAN|dhcp|0|0x0|Option 29: Perform Mask Discovery
+*|F|Mask Supplier|dhcp.option.mask_supplier|FT_BOOLEAN|dhcp|0|0x0|Option 30: Mask Supplier
+*|F|Perform Router Discover|dhcp.option.perform_router_discover|FT_BOOLEAN|dhcp|0|0x0|Option 31: Perform Router Discover
+*|F|Router Solicitation Address|dhcp.option.router_solicitation_address|FT_IPv4|dhcp||0x0|Option 32: Router Solicitation Address
+*|F|Destination IP Address|dhcp.option.static_route.ip|FT_IPv4|dhcp||0x0|Option 33: Destination IP address
+*|F|Destination Router|dhcp.option.static_route.router|FT_IPv4|dhcp||0x0|Option 33: Destination Router
+*|F|Trailer Encapsulation|dhcp.option.trailer_encapsulation|FT_BOOLEAN|dhcp|0|0x0|Option 34: Trailer Encapsulation
+4.0|F|ARP Cache Timeout|dhcp.option.arp_cache_timeout|FT_UINT32|dhcp|BASE_DEC|0x0|Option 35: ARP Cache Timeout
+4.2,4.4,4.6|F|ARP Cache Timeout|dhcp.option.arp_cache_timeout|FT_UINT32|dhcp|BASE_CUSTOM|0x0|Option 35: ARP Cache Timeout
+*|F|Ethernet Encapsulation|dhcp.option.ethernet_encapsulation|FT_BOOLEAN|dhcp|0|0x0|Option 36: Ethernet Encapsulation
+*|F|TCP Default TTL|dhcp.option.tcp_default_ttl|FT_UINT8|dhcp|BASE_DEC|0x0|Option 37: TCP Default TTL
+4.0|F|TCP Keepalive Interval|dhcp.option.tcp_keepalive_interval|FT_UINT32|dhcp|BASE_DEC|0x0|Option 38: TCP Keepalive Interval
+4.2,4.4,4.6|F|TCP Keepalive Interval|dhcp.option.tcp_keepalive_interval|FT_UINT32|dhcp|BASE_CUSTOM|0x0|Option 38: TCP Keepalive Interval
+*|F|TCP Keepalive Garbage|dhcp.option.tcp_keepalive_garbage|FT_BOOLEAN|dhcp|0|0x0|Option 39: TCP Keepalive Garbage
+*|F|Network Information Service Domain|dhcp.option.nis_domain|FT_STRINGZ|dhcp||0x0|Option 40: Network Information Service Domain
+*|F|Network Information Service Server|dhcp.option.nis_server|FT_IPv4|dhcp||0x0|Option 41: Network Information Service Server
+*|F|Network Time Protocol Server|dhcp.option.ntp_server|FT_IPv4|dhcp||0x0|Option 42: Network Time Protocol Server
+*|F|NetBIOS over TCP/IP Name Server|dhcp.option.netbios_over_tcpip_name_server|FT_IPv4|dhcp||0x0|Option 44: NetBIOS over TCP/IP Name Server
+*|F|NetBIOS over TCP/IP Datagram Distribution Name Server|dhcp.option.netbios_over_tcpip_dd_name_server|FT_IPv4|dhcp||0x0|Option 45: NetBIOS over TCP/IP Datagram Distribution Name Server
+*|F|NetBIOS over TCP/IP Node Type|dhcp.option.netbios_over_tcpip_node_type|FT_UINT8|dhcp|BASE_DEC|0x0|Option 46: NetBIOS over TCP/IP Node Type
+*|F|NetBIOS over TCP/IP Scope|dhcp.option.netbios_over_tcpip_scope|FT_STRINGZ|dhcp||0x0|Option 47: NetBIOS over TCP/IP Scope
+*|F|X Window System Font Server|dhcp.option.xwindows_system_font_server|FT_IPv4|dhcp||0x0|Option 48: X Window System Font Server
+*|F|X Window System Display Manager|dhcp.option.xwindows_system_display_manager|FT_IPv4|dhcp||0x0|Option 49: X Window System Display Manager
+*|F|Requested IP Address|dhcp.option.requested_ip_address|FT_IPv4|dhcp||0x0|Option 50: Requested IP Address
+4.0|F|IP Address Lease Time|dhcp.option.ip_address_lease_time|FT_UINT32|dhcp|BASE_DEC|0x0|Option 51: IP Address Lease Time
+4.2,4.4,4.6|F|IP Address Lease Time|dhcp.option.ip_address_lease_time|FT_UINT32|dhcp|BASE_CUSTOM|0x0|Option 51: IP Address Lease Time
+*|F|Option Overload|dhcp.option.option_overload|FT_UINT8|dhcp|BASE_DEC|0x0|Option 52: Option Overload
+*|F|DHCP|dhcp.option.dhcp|FT_UINT8|dhcp|BASE_DEC|0x0|Option 53: DHCP option
+*|F|DHCP Server Identifier|dhcp.option.dhcp_server_id|FT_IPv4|dhcp||0x0|Option 54: DHCP Server Identifier
+*|F|Parameter Request List Item|dhcp.option.request_list_item|FT_UINT8|dhcp|BASE_DEC|0x0|Option 55: Parameter Request List Item
+*|F|Message|dhcp.option.message|FT_STRINGZ|dhcp||0x0|Option 56: Option message
+*|F|Maximum DHCP Message Size|dhcp.option.dhcp_max_message_size|FT_UINT16|dhcp|BASE_DEC|0x0|Option 57: Maximum DHCP Message Size
+4.0|F|Renewal Time Value|dhcp.option.renewal_time_value|FT_UINT32|dhcp|BASE_DEC|0x0|Option 58: Renewal Time Value
+4.2,4.4,4.6|F|Renewal Time Value|dhcp.option.renewal_time_value|FT_UINT32|dhcp|BASE_CUSTOM|0x0|Option 58: Renewal Time Value
+4.0|F|Rebinding Time Value|dhcp.option.rebinding_time_value|FT_UINT32|dhcp|BASE_DEC|0x0|Option 59: Rebinding Time Value
+4.2,4.4,4.6|F|Rebinding Time Value|dhcp.option.rebinding_time_value|FT_UINT32|dhcp|BASE_CUSTOM|0x0|Option 59: Rebinding Time Value
+*|F|Vendor class identifier|dhcp.option.vendor_class_id|FT_STRINGZ|dhcp||0x0|Option 60: Vendor class identifier
+*|F|Network Information Service+ Domain|dhcp.option.nis_plus_domain|FT_STRINGZ|dhcp||0x0|Option 64: Network Information Service+ Domain
+*|F|Network Information Service+ Server|dhcp.option.nis_plus_server|FT_IPv4|dhcp||0x0|Option 65: Network Information Service+ Server
+*|F|TFTP Server Name|dhcp.option.tftp_server_name|FT_STRINGZ|dhcp||0x0|Option 66: TFTP Server Name
+*|F|Bootfile name|dhcp.option.bootfile_name|FT_STRINGZ|dhcp||0x0|Option 67: Bootfile name
+*|F|Mobile IP Home Agent|dhcp.option.mobile_ip_home_agent|FT_IPv4|dhcp||0x0|Option 68: Mobile IP Home Agent
+*|F|SMTP Server|dhcp.option.smtp_server|FT_IPv4|dhcp||0x0|Option 69: SMTP Server
+*|F|POP3 Server|dhcp.option.pop3_server|FT_IPv4|dhcp||0x0|Option 70: POP3 Server
+*|F|NNTP Server|dhcp.option.nntp_server|FT_IPv4|dhcp||0x0|Option 71: NNTP Server
+*|F|Default WWW Server|dhcp.option.default_www_server|FT_IPv4|dhcp||0x0|Option 72: Default WWW Server
+*|F|Default Finger Server|dhcp.option.default_finger_server|FT_IPv4|dhcp||0x0|Option 73: Default Finger Server
+*|F|Default IRC Server|dhcp.option.default_irc_server|FT_IPv4|dhcp||0x0|Option 74: Default IRC Server
+*|F|StreetTalk Server|dhcp.option.streettalk_server|FT_IPv4|dhcp||0x0|Option 75: StreetTalk Server
+*|F|StreetTalk Directory Assistance Server|dhcp.option.streettalk_da_server|FT_IPv4|dhcp||0x0|Option 76: StreetTalk Directory Assistance Server
+*|F|Client System Architecture|dhcp.option.client_system_architecture|FT_UINT16|dhcp|BASE_DEC|0x0|Option 93: Client System Architecture
+*|F|Private/Proxy autodiscovery|dhcp.option.private_proxy_autodiscovery|FT_STRINGZ|dhcp||0x0|Option 252: Private/Proxy autodiscovery
+*|F|Option End|dhcp.option.end|FT_UINT8|dhcp|BASE_DEC|0x0|Option 255: End
 *|P|DHCPv6|dhcpv6
 *|F|Message type|dhcpv6.msgtype|FT_UINT8|dhcpv6|BASE_DEC|0x0|
 *|F|Transaction ID|dhcpv6.xid|FT_UINT24|dhcpv6|BASE_HEX|0x0|
@@ -35,22 +148,120 @@
 *|F|Truncated|dns.flags.truncated|FT_BOOLEAN|dns|16|0x200|Is the message truncated?
 *|F|Recursion desired|dns.flags.recdesired|FT_BOOLEAN|dns|16|0x100|Do query recursively?
 *|F|Recursion available|dns.flags.recavail|FT_BOOLEAN|dns|16|0x80|Can the server do recursive queries?
+*|F|Z|dns.flags.z|FT_BOOLEAN|dns|16|0x40|Z flag
+*|F|Answer authenticated|dns.flags.authenticated|FT_BOOLEAN|dns|16|0x20|Was the reply data authenticated by the server?
+*|F|Non-authenticated data|dns.flags.checkdisable|FT_BOOLEAN|dns|16|0x10|Is non-authenticated data acceptable?
 *|F|Reply code|dns.flags.rcode|FT_UINT16|dns|BASE_DEC|0xf|
 *|F|Transaction ID|dns.id|FT_UINT16|dns|BASE_HEX|0x0|Identification of transaction
 *|F|Type|dns.qry.type|FT_UINT16|dns|BASE_DEC|0x0|Query Type
+*|F|Class|dns.qry.class|FT_UINT16|dns|BASE_HEX|0x0|Query Class
 *|F|Name|dns.qry.name|FT_STRING|dns||0x0|Query Name
+*|F|Name Length|dns.qry.name.len|FT_UINT16|dns|BASE_DEC|0x0|Query Name Len
+*|F|Label Count|dns.count.labels|FT_UINT16|dns|BASE_DEC|0x0|Query Label Count
+*|F|Type|dns.resp.type|FT_UINT16|dns|BASE_DEC|0x0|Response Type
+*|F|Class|dns.resp.class|FT_UINT16|dns|BASE_HEX|0x0|Response Class
+*|F|Higher bits in extended RCODE|dns.resp.ext_rcode|FT_UINT8|dns|BASE_HEX|0x0|
+*|F|EDNS0 version|dns.resp.edns0_version|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Z|dns.resp.z|FT_UINT16|dns|BASE_HEX|0x0|
+*|F|DO bit|dns.resp.z.do|FT_BOOLEAN|dns|16|0x8000|DNSSEC OK
+*|F|Reserved|dns.resp.z.reserved|FT_UINT16|dns|BASE_HEX|0x7fff|
+4.2,4.4,4.6|F|Instance|dns.srv.instance|FT_STRING|dns||0x0|Desired service instance
+*|F|Service|dns.srv.service|FT_STRING|dns||0x0|Desired service
+*|F|Protocol|dns.srv.proto|FT_STRING|dns||0x0|Desired protocol
+*|F|Name|dns.srv.name|FT_STRING|dns||0x0|Domain this resource record refers to
+*|F|Priority|dns.srv.priority|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Weight|dns.srv.weight|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Port|dns.srv.port|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Target|dns.srv.target|FT_STRING|dns||0x0|
+*|F|Order|dns.naptr.order|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Preference|dns.naptr.preference|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Flags Length|dns.naptr.flags_length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Flags|dns.naptr.flags|FT_STRING|dns||0x0|
+*|F|Service Length|dns.naptr.service_length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Service|dns.naptr.service|FT_STRING|dns||0x0|
+*|F|Regex Length|dns.naptr.regex_length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Regex|dns.naptr.regex|FT_STRING|dns||0x0|
+*|F|Replacement Length|dns.naptr.replacement_length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Replacement|dns.naptr.replacement|FT_STRING|dns||0x0|
+*|F|Name|dns.resp.name|FT_STRING|dns||0x0|Response Name
+*|F|Time to live|dns.resp.ttl|FT_UINT32|dns|BASE_DEC|0x0|Response TTL
+*|F|Data length|dns.resp.len|FT_UINT16|dns|BASE_DEC|0x0|Response Length
 4.0|F|Address|dns.a|FT_IPv4|dns||0x0|Response Address
 4.2,4.4,4.6|F|Address|dns.a|FT_IPv4|dns||0x0|Response IPv4 Address
+4.0|F|MailBox Domaine|dns.mb|FT_STRING|dns||0x0|
+4.2,4.4,4.6|F|MailBox Domain|dns.mb|FT_STRING|dns||0x0|
+*|F|Mail Group member|dns.mg|FT_STRING|dns||0x0|
+4.0|F|Mail Rename domaine|dns.mr|FT_STRING|dns||0x0|
+4.2,4.4,4.6|F|Mail Rename domain|dns.mr|FT_STRING|dns||0x0|
+*|F|Null (data)|dns.null|FT_BYTES|dns||0x0|
+*|F|AAAA Address|dns.aaaa|FT_IPv6|dns||0x0|AAAA Response Address
+*|F|CNAME|dns.cname|FT_STRING|dns||0x0|Response Primary Name
+*|F|UDP payload size|dns.rr.udp_payload_size|FT_UINT16|dns|BASE_HEX|0x7fff|
+*|F|Primary name server|dns.soa.mname|FT_STRING|dns||0x0|
+*|F|Responsible authority's mailbox|dns.soa.rname|FT_STRING|dns||0x0|
+*|F|Serial Number|dns.soa.serial_number|FT_UINT32|dns|BASE_DEC|0x0|
+*|F|Refresh Interval|dns.soa.refresh_interval|FT_UINT32|dns|BASE_DEC|0x0|
+*|F|Retry Interval|dns.soa.retry_interval|FT_UINT32|dns|BASE_DEC|0x0|
+*|F|Expire limit|dns.soa.expire_limit|FT_UINT32|dns|BASE_DEC|0x0|
+*|F|Minimum TTL|dns.soa.minimum_ttl|FT_UINT32|dns|BASE_DEC|0x0|
+*|F|Domain Name|dns.ptr.domain_name|FT_STRING|dns||0x0|
+*|F|Address|dns.wks.address|FT_IPv4|dns||0x0|
+*|F|Protocol|dns.wks.protocol|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Bits|dns.wks.bits|FT_UINT8|dns|BASE_HEX|0x0|
+*|F|CPU Length|dns.hinfo.cpu_length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|CPU|dns.hinfo.cpu|FT_STRING|dns||0x0|
+*|F|OS Length|dns.hinfo.os_length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|OS|dns.hinfo.os|FT_STRING|dns||0x0|
+*|F|Responsible Mailbox|dns.minfo.r|FT_STRING|dns||0x0|
+*|F|Error Mailbox|dns.minfo.e|FT_STRING|dns||0x0|
+*|F|Preference|dns.mx.preference|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Mail Exchange|dns.mx.mail_exchange|FT_STRING|dns||0x0|
+*|F|TXT Length|dns.txt.length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|TXT|dns.txt|FT_STRING|dns||0x0|
+*|F|Dname|dns.dname|FT_STRING|dns||0x0|
+*|F|Name Server|dns.ns|FT_STRING|dns||0x0|
 *|F|Questions|dns.count.queries|FT_UINT16|dns|BASE_DEC|0x0|Number of queries in packet
+*|F|Zones|dns.count.zones|FT_UINT16|dns|BASE_DEC|0x0|Number of zones in packet
 *|F|Answer RRs|dns.count.answers|FT_UINT16|dns|BASE_DEC|0x0|Number of answers in packet
+*|F|Prerequisites|dns.count.prerequisites|FT_UINT16|dns|BASE_DEC|0x0|Number of prerequisites in packet
+*|F|Authority RRs|dns.count.auth_rr|FT_UINT16|dns|BASE_DEC|0x0|Number of authoritative records in packet
+*|F|Updates|dns.count.updates|FT_UINT16|dns|BASE_DEC|0x0|Number of updates records in packet
+*|F|Additional RRs|dns.count.add_rr|FT_UINT16|dns|BASE_DEC|0x0|Number of additional records in packet
+*|F|CAA Flags|dns.caa.flags|FT_UINT8|dns|BASE_HEX|0x0|
+*|F|Issuer Critical|dns.caa.flags.issuer_critical|FT_BOOLEAN|dns|8|0x80|Other CAs must not issue certificates
+*|F|Issue|dns.caa.issue|FT_STRING|dns||0x0|CA which is allowed to issue certificates
+*|F|Issue Wildcard|dns.caa.issuewild|FT_STRING|dns||0x0|CA which is allowed to issue wildcard certificates
+*|F|Report URL|dns.caa.iodef|FT_STRING|dns||0x0|URL or email address for certificate issue requests and violation reports
+*|F|Unknown tag|dns.caa.unknown|FT_STRING|dns||0x0|
+*|F|Tag length|dns.caa.tag_length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Tag|dns.caa.tag|FT_STRING|dns||0x0|
+*|F|Value|dns.caa.value|FT_STRING|dns||0x0|
+*|F|Extraneous Data Bytes|dns.extraneous.data|FT_BYTES|dns||0x0|
+*|F|Extraneous Data Length|dns.extraneous.length|FT_INT32|dns|BASE_DEC|0x0|
+*|F|Extraneous data|dns.extraneous|FT_NONE|dns||0x0|
 *|P|Ethernet|eth
 *|F|Destination|eth.dst|FT_ETHER|eth||0x0|Destination Hardware Address
 *|F|Destination (resolved)|eth.dst_resolved|FT_STRING|eth||0x0|Destination Hardware Address (resolved)
+*|F|Destination OUI|eth.dst.oui|FT_UINT24|eth|BASE_OUI|0x0|Destination Organizationally Unique Identifier
 *|F|Source|eth.src|FT_ETHER|eth||0x0|Source Hardware Address
 *|F|Source (resolved)|eth.src_resolved|FT_STRING|eth||0x0|Source Hardware Address (resolved)
+*|F|Source OUI|eth.src.oui|FT_UINT24|eth|BASE_OUI|0x0|Source Organizationally Unique Identifier
+*|F|Length|eth.len|FT_UINT16|eth|BASE_DEC|0x0|
 *|F|Type|eth.type|FT_UINT16|eth|BASE_HEX|0x0|
+*|F|Invalid length/type|eth.invalid_lentype|FT_UINT16|eth|BASE_HEX_DEC|0x0|
 *|F|Address|eth.addr|FT_ETHER|eth||0x0|Source or Destination Hardware Address
 *|F|Address (resolved)|eth.addr_resolved|FT_STRING|eth||0x0|Source or Destination Hardware Address (resolved)
+*|F|Address OUI|eth.addr.oui|FT_UINT24|eth|BASE_OUI|0x0|Address Organizationally Unique Identifier
+*|F|Padding|eth.padding|FT_BYTES|eth||0x0|Ethernet Padding
+*|F|Trailer|eth.trailer|FT_BYTES|eth||0x0|Ethernet Trailer or Checksum
+*|F|Frame check sequence|eth.fcs|FT_UINT32|eth|BASE_HEX|0x0|Ethernet checksum
+*|F|FCS Status|eth.fcs.status|FT_UINT8|eth|BASE_NONE|0x0|
+*|F|LG bit|eth.dst.lg|FT_BOOLEAN|eth|24|0x20000|Specifies if this is a locally administered or globally unique (IEEE assigned) address
+*|F|IG bit|eth.dst.ig|FT_BOOLEAN|eth|24|0x10000|Specifies if this is an individual (unicast) or group (broadcast/multicast) address
+*|F|LG bit|eth.src.lg|FT_BOOLEAN|eth|24|0x20000|Specifies if this is a locally administered or globally unique (IEEE assigned) address
+*|F|IG bit|eth.src.ig|FT_BOOLEAN|eth|24|0x10000|Specifies if this is an individual (unicast) or group (broadcast/multicast) address
+*|F|LG bit|eth.lg|FT_BOOLEAN|eth|24|0x20000|Specifies if this is a locally administered or globally unique (IEEE assigned) address
+*|F|IG bit|eth.ig|FT_BOOLEAN|eth|24|0x10000|Specifies if this is an individual (unicast) or group (broadcast/multicast) address
 *|P|Frame|frame
 4.0|F|Epoch Time|frame.time_epoch|FT_RELATIVE_TIME|frame||0x0|Epoch time when this frame was captured
 4.2,4.4,4.6|F|Epoch Arrival Time|frame.time_epoch|FT_ABSOLUTE_TIME|frame||0x0|Absolute time when this frame was captured, in Epoch time (also known as Unix time)
@@ -95,9 +306,82 @@
 *|P|Internet Control Message Protocol|icmp
 *|F|Type|icmp.type|FT_UINT8|icmp|BASE_DEC|0x0|
 *|F|Code|icmp.code|FT_UINT8|icmp|BASE_DEC|0x0|
+*|F|Checksum|icmp.checksum|FT_UINT16|icmp|BASE_HEX|0x0|
+*|F|Checksum Status|icmp.checksum.status|FT_UINT8|icmp|BASE_NONE|0x0|
+*|F|Unused|icmp.unused|FT_BYTES|icmp||0x0|
+*|F|Identifier (BE)|icmp.ident|FT_UINT16|icmp|BASE_DEC_HEX|0x0|Identifier (big endian representation)
+*|F|Identifier (LE)|icmp.ident_le|FT_UINT16|icmp|BASE_DEC_HEX|0x0|Identifier (little endian representation)
+*|F|Sequence Number (BE)|icmp.seq|FT_UINT16|icmp|BASE_DEC_HEX|0x0|Sequence Number (big endian representation)
+*|F|Sequence Number (LE)|icmp.seq_le|FT_UINT16|icmp|BASE_DEC_HEX|0x0|Sequence Number (little endian representation)
+*|F|MTU of next hop|icmp.mtu|FT_UINT16|icmp|BASE_DEC|0x0|
+*|F|Number of addresses|icmp.num_addrs|FT_UINT8|icmp|BASE_DEC|0x0|
+*|F|Address entry size|icmp.addr_entry_size|FT_UINT8|icmp|BASE_DEC|0x0|
+*|F|Lifetime|icmp.lifetime|FT_UINT16|icmp|BASE_DEC|0x0|
+*|F|Pointer|icmp.pointer|FT_UINT32|icmp|BASE_DEC|0x0|
+*|F|Router address|icmp.router_address|FT_IPv4|icmp||0x0|
+*|F|Preference level|icmp.pref_level|FT_INT32|icmp|BASE_DEC|0x0|
+*|F|Originate Timestamp|icmp.originate_timestamp|FT_UINT32|icmp|BASE_DEC|0x0|
+*|F|Receive Timestamp|icmp.receive_timestamp|FT_UINT32|icmp|BASE_DEC|0x0|
+*|F|Transmit Timestamp|icmp.transmit_timestamp|FT_UINT32|icmp|BASE_DEC|0x0|
+*|F|Address Mask|icmp.address_mask|FT_IPv4|icmp||0x0|
+*|F|Gateway Address|icmp.redir_gw|FT_IPv4|icmp||0x0|
+*|F|ICMP Extensions|icmp.ext|FT_NONE|icmp||0x0|
+*|F|Version|icmp.ext.version|FT_UINT8|icmp|BASE_DEC|0x0|
+*|F|Reserved|icmp.ext.res|FT_UINT16|icmp|BASE_HEX|0xfff|
+*|F|Checksum|icmp.ext.checksum|FT_UINT16|icmp|BASE_HEX|0x0|
+*|F|Checksum Status|icmp.ext.checksum.status|FT_UINT8|icmp|BASE_NONE|0x0|
+*|F|Length|icmp.ext.length|FT_UINT16|icmp|BASE_DEC|0x0|
+*|F|Class|icmp.ext.class|FT_UINT8|icmp|BASE_DEC|0x0|
+*|F|C-Type|icmp.ext.ctype|FT_UINT8|icmp|BASE_DEC|0x0|
+*|F|Data|icmp.ext.data|FT_BYTES|icmp||0x0|
+*|F|Label|icmp.mpls.label|FT_UINT24|icmp|BASE_DEC|0xfffff0|
+*|F|Experimental|icmp.mpls.exp|FT_UINT24|icmp|BASE_DEC|0xe|
+4.0|F|Stack bit|icmp.mpls.s|FT_BOOLEAN|icmp|24|0x1|
+4.2,4.4,4.6|F|Stack bit|icmp.mpls.s|FT_BOOLEAN|icmp|8|0x1|
+*|F|Time to live|icmp.mpls.ttl|FT_UINT8|icmp|BASE_DEC|0x0|
+*|F|Data|icmp.mpls.data|FT_BYTES|icmp||0x0|
+*|F|Response frame|icmp.resp_in|FT_FRAMENUM|icmp||0x0|The frame number of the corresponding response
+*|F|No response seen|icmp.no_resp|FT_NONE|icmp||0x0|No corresponding response frame was seen
+*|F|Request frame|icmp.resp_to|FT_FRAMENUM|icmp||0x0|The frame number of the corresponding request
+*|F|Response time|icmp.resptime|FT_DOUBLE|icmp||0x0|The time between the request and the response, in ms.
+*|F|Length|icmp.length|FT_UINT8|icmp|BASE_DEC|0x0|The length of the original datagram
+*|F|Length of original datagram|icmp.length.original_datagram|FT_UINT8|icmp|BASE_DEC|0x0|The length of the original datagram (length * 4)
+*|F|Interface Role|icmp.int_info.role|FT_UINT8|icmp|BASE_DEC|0xc0|
+*|F|Reserved|icmp.int_info.reserved|FT_UINT8|icmp|BASE_DEC|0x30|
+4.0|F|ifIndex|icmp.int_info.ifindex|FT_BOOLEAN|icmp|8|0x8|True: ifIndex of the interface included; False: ifIndex of the interface not included 
+4.2,4.4,4.6|F|ifIndex|icmp.int_info.ifindex|FT_BOOLEAN|icmp|8|0x8|True: ifIndex of the interface included; False: ifIndex of the interface not included
+*|F|IP Address|icmp.int_info.ipaddr|FT_BOOLEAN|icmp|8|0x4|
+*|F|Interface Name|icmp.int_info.name_present|FT_BOOLEAN|icmp|8|0x2|
+*|F|MTU|icmp.int_info.mtu_present|FT_BOOLEAN|icmp|8|0x1|
+*|F|Interface Index|icmp.int_info.index|FT_UINT32|icmp|BASE_DEC|0x0|
+*|F|Address Family Identifier|icmp.int_info.afi|FT_UINT16|icmp|BASE_DEC|0x0|Address Family of the interface address
+*|F|Source|icmp.int_info.ipv4|FT_IPv4|icmp||0x0|
+*|F|Source|icmp.int_info.ipv6|FT_IPv6|icmp||0x0|
+*|F|Name Length|icmp.int_info.name_length|FT_UINT8|icmp|BASE_DEC|0x0|
+*|F|Name|icmp.int_info.name|FT_STRING|icmp||0x0|
+*|F|Maximum Transmission Unit|icmp.int_info.mtu|FT_UINT32|icmp|BASE_DEC|0x0|
+*|F|Name|icmp.int_ident.name|FT_STRING|icmp||0x0|
+*|F|Interface Index|icmp.int_ident.index|FT_UINT32|icmp|BASE_DEC|0x0|
+*|F|Address Family Identifier|icmp.int_ident.afi|FT_UINT16|icmp|BASE_DEC|0x0|Address Family of the interface address
+*|F|Address Length|icmp.int_ident.addr_length|FT_UINT8|icmp|BASE_DEC|0x0|
+*|F|Reserved|icmp.int_ident.reserved|FT_BYTES|icmp||0x0|
+*|F|Address|icmp.int_ident.ipv4|FT_IPv4|icmp||0x0|
+*|F|Address|icmp.int_ident.ipv6|FT_IPv6|icmp||0x0|
+*|F|Address|icmp.int_ident.address|FT_BYTES|icmp||0x0|
+*|F|Bad checksum|icmp.checksum_bad|FT_NONE|icmp||0x0|
+*|F|Bad checksum|icmp.ext.checksum_bad|FT_NONE|icmp||0x0|
 *|P|Internet Control Message Protocol v6|icmpv6
 *|F|Type|icmpv6.type|FT_UINT8|icmpv6|BASE_DEC|0x0|Indicates the type of the message
 *|F|Code|icmpv6.code|FT_UINT8|icmpv6|BASE_DEC|0x0|Depends on the message type.  It is used to create an additional level of message granularity
+*|F|Checksum|icmpv6.checksum|FT_UINT16|icmpv6|BASE_HEX|0x0|Used to detect data corruption in the ICMPv6 message and parts of the IPv6 header
+*|F|Checksum Status|icmpv6.checksum.status|FT_UINT8|icmpv6|BASE_NONE|0x0|
+*|F|Identifier|icmpv6.echo.identifier|FT_UINT16|icmpv6|BASE_HEX|0x0|An identifier to aid in matching with Request and Reply
+*|F|Sequence|icmpv6.echo.sequence_number|FT_UINT16|icmpv6|BASE_DEC|0x0|A sequence number to aid in matching Echo Replies to this Echo Request
+*|F|Response In|icmpv6.resp_in|FT_FRAMENUM|icmpv6||0x0|The response to this request is in this frame
+*|F|No response seen|icmpv6.no_resp|FT_NONE|icmpv6||0x0|No corresponding response frame was seen
+*|F|Response To|icmpv6.resp_to|FT_FRAMENUM|icmpv6||0x0|This is the response to the request in this frame
+*|F|Response Time|icmpv6.resptime|FT_DOUBLE|icmpv6||0x0|The time between the request and the response, in ms.
+*|F|Bad checksum|icmpv6.checksum_bad.expert|FT_NONE|icmpv6||0x0|
 *|P|IEEE 802.11 wireless LAN|wlan
 *|F|Type|wlan.fc.type|FT_UINT8|wlan|BASE_DEC|0xc|Frame type
 *|F|Subtype|wlan.fc.subtype|FT_UINT8|wlan|BASE_DEC|0xf0|Frame subtype
@@ -106,6 +390,10 @@
 *|F|Receiver address|wlan.ra|FT_ETHER|wlan||0x0|Receiving Station Hardware Address
 *|F|Transmitter address|wlan.ta|FT_ETHER|wlan||0x0|Transmitting Station Hardware Address
 *|F|BSS Id|wlan.bssid|FT_ETHER|wlan||0x0|Basic Service Set ID
+*|P|IEEE 802.1ad|ieee8021ad
+*|F|Priority|ieee8021ad.priority|FT_UINT16|ieee8021ad|BASE_DEC|0xe000|
+*|F|DEI|ieee8021ad.dei|FT_UINT16|ieee8021ad|BASE_DEC|0x1000|Drop Eligibility
+*|F|ID|ieee8021ad.id|FT_UINT16|ieee8021ad|BASE_DEC|0xfff|Vlan ID
 *|P|Internet Group Management Protocol|igmp
 *|F|Type|igmp.type|FT_UINT8|igmp|BASE_HEX|0x0|IGMP Packet Type
 *|F|IGMP Version|igmp.version|FT_UINT8|igmp|BASE_DEC|0x0|
@@ -113,6 +401,9 @@
 *|P|Internet Protocol Version 4|ip
 *|F|Version|ip.version|FT_UINT8|ip|BASE_DEC|0x0|
 *|F|Header Length|ip.hdr_len|FT_UINT8|ip|BASE_DEC|0x0|Header length in 32-bit words
+*|F|Differentiated Services Field|ip.dsfield|FT_UINT8|ip|BASE_HEX|0x0|
+*|F|Differentiated Services Codepoint|ip.dsfield.dscp|FT_UINT8|ip|BASE_DEC|0xfc|
+*|F|Explicit Congestion Notification|ip.dsfield.ecn|FT_UINT8|ip|BASE_DEC|0x3|
 *|F|Total Length|ip.len|FT_UINT16|ip|BASE_DEC|0x0|
 *|F|Identification|ip.id|FT_UINT16|ip|BASE_HEX_DEC|0x0|
 *|F|Destination Address|ip.dst|FT_IPv4|ip||0x0|
@@ -131,6 +422,7 @@
 *|F|Time to Live|ip.ttl|FT_UINT8|ip|BASE_DEC|0x0|
 *|F|Protocol|ip.proto|FT_UINT8|ip|BASE_DEC|0x0|
 *|F|Header Checksum|ip.checksum|FT_UINT16|ip|BASE_HEX|0x0|
+*|F|Header checksum status|ip.checksum.status|FT_UINT8|ip|BASE_NONE|0x0|
 *|P|Authentication Header|ah
 *|F|Next header|ah.next_header|FT_UINT8|ah|BASE_DEC|0x0|
 *|F|Length|ah.length|FT_UINT8|ah|BASE_DEC|0x0|
@@ -141,6 +433,10 @@
 *|F|ESP Sequence|esp.sequence|FT_UINT32|esp|BASE_DEC|0x0|IP Encapsulating Security Payload Sequence Number
 *|P|Internet Protocol Version 6|ipv6
 *|F|Version|ipv6.version|FT_UINT8|ipv6|BASE_DEC|0x0|
+*|F|Traffic Class|ipv6.tclass|FT_UINT32|ipv6|BASE_HEX|0xff00000|
+*|F|Differentiated Services Codepoint|ipv6.tclass.dscp|FT_UINT32|ipv6|BASE_DEC|0xfc00000|
+*|F|Explicit Congestion Notification|ipv6.tclass.ecn|FT_UINT32|ipv6|BASE_DEC|0x300000|
+*|F|Flow Label|ipv6.flow|FT_UINT24|ipv6|BASE_HEX|0xfffff|
 *|F|Payload Length|ipv6.plen|FT_UINT16|ipv6|BASE_DEC|0x0|
 *|F|Next Header|ipv6.nxt|FT_UINT8|ipv6|BASE_DEC|0x0|
 *|F|Hop Limit|ipv6.hlim|FT_UINT8|ipv6|BASE_DEC|0x0|
@@ -150,6 +446,34 @@
 *|F|Destination Host|ipv6.dst_host|FT_STRING|ipv6||0x0|Destination IPv6 Host
 *|F|Source or Destination Address|ipv6.addr|FT_IPv6|ipv6||0x0|
 *|F|Source or Destination Host|ipv6.host|FT_STRING|ipv6||0x0|
+*|F|Type|ipv6.opt.type|FT_UINT8|ipv6|BASE_HEX|0x0|Option type
+*|F|Action|ipv6.opt.type.action|FT_UINT8|ipv6|BASE_DEC|0xc0|Action for unrecognized option type
+*|F|May Change|ipv6.opt.type.change|FT_BOOLEAN|ipv6|8|0x20|Whether the option data may change en-route
+*|F|Low-Order Bits|ipv6.opt.type.rest|FT_UINT8|ipv6|BASE_HEX|0x1f|Remaining low-order bits
+*|F|Length|ipv6.opt.length|FT_UINT8|ipv6|BASE_DEC|0x0|Option length in octets
+*|F|Router Alert|ipv6.opt.router_alert|FT_UINT16|ipv6|BASE_DEC|0x0|Router Alert Option
+*|F|Payload Length|ipv6.opt.jumbo|FT_UINT32|ipv6|BASE_DEC|0x0|IPv6 (Jumbo) Payload Length
+*|P|IPv6 Hop-by-Hop Option|ipv6.hopopts
+*|F|Next Header|ipv6.hopopts.nxt|FT_UINT8|ipv6.hopopts|BASE_DEC|0x0|
+*|F|Length|ipv6.hopopts.len|FT_UINT8|ipv6.hopopts|BASE_DEC|0x0|Extension header length in 8-octet words (minus 1)
+*|F|Length|ipv6.hopopts.len_oct|FT_UINT16|ipv6.hopopts|BASE_DEC|0x0|Extension header length in octets
+*|P|Routing Header for IPv6|ipv6.routing
+*|F|Next Header|ipv6.routing.nxt|FT_UINT8|ipv6.routing|BASE_DEC|0x0|
+*|F|Length|ipv6.routing.len|FT_UINT8|ipv6.routing|BASE_DEC|0x0|Extension header length in 8-octet words (minus 1)
+*|F|Length|ipv6.routing.len_oct|FT_UINT16|ipv6.routing|BASE_DEC|0x0|Extension header length in octets
+*|F|Type|ipv6.routing.type|FT_UINT8|ipv6.routing|BASE_DEC|0x0|Routing Header Type
+*|F|Segments Left|ipv6.routing.segleft|FT_UINT8|ipv6.routing|BASE_DEC|0x0|Routing Header Segments Left
+*|P|Fragment Header for IPv6|ipv6.fraghdr
+*|F|Next header|ipv6.fraghdr.nxt|FT_UINT8|ipv6.fraghdr|BASE_DEC|0x0|
+*|F|Reserved octet|ipv6.fraghdr.reserved_octet|FT_UINT8|ipv6.fraghdr|BASE_HEX|0x0|Should always be 0
+*|F|Offset|ipv6.fraghdr.offset|FT_UINT16|ipv6.fraghdr|BASE_DEC|0xfff8|Fragment Offset
+*|F|Reserved bits|ipv6.fraghdr.reserved_bits|FT_UINT16|ipv6.fraghdr|BASE_DEC|0x6|
+*|F|More Fragments|ipv6.fraghdr.more|FT_BOOLEAN|ipv6.fraghdr|16|0x1|
+*|F|Identification|ipv6.fraghdr.ident|FT_UINT32|ipv6.fraghdr|BASE_HEX|0x0|Fragment Identification
+*|P|Destination Options for IPv6|ipv6.dstopts
+*|F|Next Header|ipv6.dstopts.nxt|FT_UINT8|ipv6.dstopts|BASE_DEC|0x0|
+*|F|Length|ipv6.dstopts.len|FT_UINT8|ipv6.dstopts|BASE_DEC|0x0|Extension header length in 8-octet words (minus 1)
+*|F|Length|ipv6.dstopts.len_oct|FT_UINT16|ipv6.dstopts|BASE_DEC|0x0|Extension header length in octets
 *|P|Link Layer Discovery Protocol|lldp
 *|F|Chassis Id Subtype|lldp.chassis.subtype|FT_UINT8|lldp|BASE_DEC|0x0|
 *|F|Port Id Subtype|lldp.port.subtype|FT_UINT8|lldp|BASE_DEC|0x0|
@@ -260,12 +584,115 @@
 *|F|ACK to a TCP Zero Window Probe|tcp.analysis.zero_window_probe_ack|FT_NONE|tcp||0x0|
 4.4,4.6|F|Partial Acknowledgement of a segment|tcp.analysis.partial_ack|FT_NONE|tcp||0x0|
 4.6|F|Ambiguous ACK following Karn's definition|tcp.analysis.ambiguous_ack|FT_NONE|tcp||0x0|
+*|P|Transport Layer Security|tls
+*|F|Content Type|tls.record.content_type|FT_UINT8|tls|BASE_DEC|0x0|
+*|F|Opaque Type|tls.record.opaque_type|FT_UINT8|tls|BASE_DEC|0x0|Always set to value 23, actual content type is known after decryption
+4.0|F|Handshake Message Type|tls.handshake.type|FT_UINT8|tls|BASE_DEC|0x0|SSLv2 handshake message type
+*|F|Version|tls.record.version|FT_UINT16|tls|BASE_HEX|0x0|Record layer version
+*|F|Length|tls.record.length|FT_UINT16|tls|BASE_DEC|0x0|Length of TLS record data
+*|F|Encrypted Application Data|tls.app_data|FT_BYTES|tls||0x0|Payload is encrypted application data
+*|F|Application Data Protocol|tls.app_data_proto|FT_STRING|tls||0x0|
+*|F|Alert Message|tls.alert_message|FT_NONE|tls||0x0|
+*|F|Level|tls.alert_message.level|FT_UINT8|tls|BASE_DEC|0x0|Alert message level
+*|F|Description|tls.alert_message.desc|FT_UINT8|tls|BASE_DEC|0x0|Alert message description
+4.2,4.4,4.6|F|Handshake Type|tls.handshake.type|FT_UINT8|tls|BASE_DEC|0x0|Type of handshake message
+*|F|Length|tls.handshake.length|FT_UINT24|tls|BASE_DEC|0x0|Length of handshake message
+*|F|Session ID Length|tls.handshake.session_id_length|FT_UINT16|tls|BASE_DEC|0x0|Length of session ID field
+4.0|F|Certificate Type|tls.handshake.cert_type|FT_UINT8|tls|BASE_DEC|0x0|
+*|F|Change Cipher Spec Message|tls.change_cipher_spec|FT_NONE|tls||0x0|Signals a change in cipher specifications
+*|F|Extensions Length|tls.handshake.extensions_length|FT_UINT16|tls|BASE_DEC|0x0|Length of hello extensions
+*|F|Type|tls.handshake.extension.type|FT_UINT16|tls|BASE_DEC|0x0|Hello extension type
+*|F|Length|tls.handshake.extension.len|FT_UINT16|tls|BASE_DEC|0x0|Length of a hello extension
+*|F|Supported Groups List Length|tls.handshake.extensions_supported_groups_length|FT_UINT16|tls|BASE_DEC|0x0|
+*|F|Supported Group|tls.handshake.extensions_supported_group|FT_UINT16|tls|BASE_HEX|0x0|
+*|F|EC point formats Length|tls.handshake.extensions_ec_point_formats_length|FT_UINT8|tls|BASE_DEC|0x0|Length of elliptic curves point formats field
+*|F|EC point format|tls.handshake.extensions_ec_point_format|FT_UINT8|tls|BASE_DEC|0x0|Elliptic curves point format
+*|F|ALPN Extension Length|tls.handshake.extensions_alpn_len|FT_UINT16|tls|BASE_DEC|0x0|Length of the ALPN Extension
+*|F|ALPN string length|tls.handshake.extensions_alpn_str_len|FT_UINT8|tls|BASE_DEC|0x0|Length of ALPN string
+*|F|ALPN Next Protocol|tls.handshake.extensions_alpn_str|FT_STRING|tls||0x0|
+*|F|Renegotiation info extension length|tls.handshake.extensions_reneg_info_len|FT_UINT8|tls|BASE_DEC|0x0|
+*|F|Client Key Share Length|tls.handshake.extensions_key_share_client_length|FT_UINT16|tls|BASE_DEC|0x0|
+*|F|Group|tls.handshake.extensions_key_share_group|FT_UINT16|tls|BASE_DEC|0x0|
+*|F|Key Exchange Length|tls.handshake.extensions_key_share_key_exchange_length|FT_UINT16|tls|BASE_DEC|0x0|
+*|F|Key Exchange|tls.handshake.extensions_key_share_key_exchange|FT_BYTES|tls||0x0|
+*|F|Selected Group|tls.handshake.extensions_key_share_selected_group|FT_UINT16|tls|BASE_DEC|0x0|
+*|F|Identities Length|tls.handshake.extensions.psk.identities.length|FT_UINT16|tls|BASE_DEC|0x0|
+*|F|Identity Length|tls.handshake.extensions.psk.identity.identity_length|FT_UINT16|tls|BASE_DEC|0x0|
+*|F|Identity|tls.handshake.extensions.psk.identity.identity|FT_BYTES|tls||0x0|
+*|F|Obfuscated Ticket Age|tls.handshake.extensions.psk.identity.obfuscated_ticket_age|FT_UINT32|tls|BASE_DEC|0x0|
+*|F|PSK Binders length|tls.handshake.extensions.psk.binders_len|FT_UINT16|tls|BASE_DEC|0x0|
+*|F|PSK Binders|tls.handshake.extensions.psk.binders|FT_NONE|tls||0x0|
+*|F|Selected Identity|tls.handshake.extensions.psk.identity.selected|FT_UINT16|tls|BASE_DEC|0x0|
+4.2,4.4,4.6|F|Session Ticket|tls.handshake.extensions.session_ticket|FT_BYTES|tls||0x0|
+*|F|Supported Versions length|tls.handshake.extensions.supported_versions_len|FT_UINT8|tls|BASE_DEC|0x0|
+*|F|Supported Version|tls.handshake.extensions.supported_version|FT_UINT16|tls|BASE_HEX|0x0|
+*|F|Server Name list length|tls.handshake.extensions_server_name_list_len|FT_UINT16|tls|BASE_DEC|0x0|Length of server name list
+*|F|Server Name length|tls.handshake.extensions_server_name_len|FT_UINT16|tls|BASE_DEC|0x0|Length of server name string
+*|F|Server Name Type|tls.handshake.extensions_server_name_type|FT_UINT8|tls|BASE_DEC|0x0|
+*|F|Server Name|tls.handshake.extensions_server_name|FT_STRING|tls||0x0|
+*|F|Signature Hash Algorithms Length|tls.handshake.sig_hash_alg_len|FT_UINT16|tls|BASE_DEC|0x0|Length of Signature Hash Algorithms
+*|F|Signature Algorithm|tls.handshake.sig_hash_alg|FT_UINT16|tls|BASE_HEX|0x0|
+*|F|Signature Hash Algorithm Hash|tls.handshake.sig_hash_hash|FT_UINT8|tls|BASE_DEC|0x0|Hash algorithm (TLS 1.2)
+*|F|Signature Hash Algorithm Signature|tls.handshake.sig_hash_sig|FT_UINT8|tls|BASE_DEC|0x0|Signature algorithm (TLS 1.2)
+*|F|Encrypted PreMaster length|tls.handshake.epms_len|FT_UINT16|tls|BASE_DEC|0x0|Length of encrypted PreMaster secret
+*|F|Encrypted PreMaster|tls.handshake.epms|FT_BYTES|tls||0x0|Encrypted PreMaster secret
+*|F|Signature Length|tls.handshake.sig_len|FT_UINT16|tls|BASE_DEC|0x0|Length of Signature
+*|F|p Length|tls.handshake.p_len|FT_UINT16|tls|BASE_DEC|0x0|Length of p
+*|F|g Length|tls.handshake.g_len|FT_UINT16|tls|BASE_DEC|0x0|Length of g
+*|F|Pubkey Length|tls.handshake.ys_len|FT_UINT16|tls|BASE_DEC|0x0|Length of server's Diffie-Hellman public key
+*|F|Pubkey Length|tls.handshake.yc_len|FT_UINT16|tls|BASE_DEC|0x0|Length of client's Diffie-Hellman public key
+*|F|Pubkey Length|tls.handshake.client_point_len|FT_UINT8|tls|BASE_DEC|0x0|Length of client's EC Diffie-Hellman public key
+*|F|Pubkey Length|tls.handshake.server_point_len|FT_UINT8|tls|BASE_DEC|0x0|Length of server's EC Diffie-Hellman public key
+*|F|p|tls.handshake.p|FT_BYTES|tls||0x0|Diffie-Hellman p
+*|F|g|tls.handshake.g|FT_BYTES|tls||0x0|Diffie-Hellman g
+*|F|Curve Type|tls.handshake.server_curve_type|FT_UINT8|tls|BASE_HEX|0x0|Server curve_type
+*|F|Named Curve|tls.handshake.server_named_curve|FT_UINT16|tls|BASE_HEX|0x0|Server named_curve
+*|F|Pubkey|tls.handshake.ys|FT_BYTES|tls||0x0|Diffie-Hellman server pubkey
+*|F|Pubkey|tls.handshake.yc|FT_BYTES|tls||0x0|Diffie-Hellman client pubkey
+*|F|Pubkey|tls.handshake.server_point|FT_BYTES|tls||0x0|EC Diffie-Hellman server pubkey
+*|F|Pubkey|tls.handshake.client_point|FT_BYTES|tls||0x0|EC Diffie-Hellman client pubkey
+*|F|Signature|tls.handshake.sig|FT_BYTES|tls||0x0|Diffie-Hellman server signature
+*|F|Certificates Length|tls.handshake.certificates_length|FT_UINT24|tls|BASE_DEC|0x0|Length of certificates field
+*|F|Certificates|tls.handshake.certificates|FT_NONE|tls||0x0|List of certificates
+*|F|Certificate|tls.handshake.certificate|FT_BYTES|tls||0x0|
+*|F|Certificate Length|tls.handshake.certificate_length|FT_UINT24|tls|BASE_DEC|0x0|Length of certificate
+*|F|Certificate types count|tls.handshake.cert_types_count|FT_UINT8|tls|BASE_DEC|0x0|Count of certificate types
+4.2,4.4,4.6|F|Certificate type|tls.handshake.cert_type|FT_UINT8|tls|BASE_DEC|0x0|
+*|F|Distinguished Names Length|tls.handshake.dnames_len|FT_UINT16|tls|BASE_DEC|0x0|Length of list of CAs that server trusts
+*|F|Distinguished Name Length|tls.handshake.dname_len|FT_UINT16|tls|BASE_DEC|0x0|Length of distinguished name
+*|F|Distinguished Name|tls.handshake.dname|FT_NONE|tls||0x0|Distinguished name of a CA that server trusts
+*|F|Random|tls.handshake.random|FT_BYTES|tls||0x0|Random values used for deriving keys
+*|F|GMT Unix Time|tls.handshake.random_time|FT_ABSOLUTE_TIME|tls||0x0|Unix time field of random structure
+*|F|Random Bytes|tls.handshake.random_bytes|FT_BYTES|tls||0x0|Random values used for deriving keys
+*|F|Session ID|tls.handshake.session_id|FT_BYTES|tls||0x0|Identifies the SSL session, allowing later resumption
+4.0,4.2|F|Version|tls.handshake.version|FT_UINT16|tls|BASE_HEX|0x0|Maximum version supported by client
+4.4,4.6|F|Version|tls.handshake.version|FT_UINT16|tls|BASE_HEX|0x0|Maximum version supported by client [legacy_version if supported_versions ext is present]
+*|F|Cipher Suites Length|tls.handshake.cipher_suites_length|FT_UINT16|tls|BASE_DEC|0x0|Length of cipher suites field
+*|F|Cipher Suite|tls.handshake.ciphersuite|FT_UINT16|tls|BASE_HEX|0x0|
+*|F|Compression Methods Length|tls.handshake.comp_methods_length|FT_UINT8|tls|BASE_DEC|0x0|Length of compression methods field
+*|F|Compression Method|tls.handshake.comp_method|FT_UINT8|tls|BASE_DEC|0x0|
+*|F|Session Ticket Lifetime Hint|tls.handshake.session_ticket_lifetime_hint|FT_UINT32|tls|BASE_DEC|0x0|New Session Ticket Lifetime Hint
+*|F|Session Ticket Length|tls.handshake.session_ticket_length|FT_UINT16|tls|BASE_DEC|0x0|New Session Ticket Length
+*|F|Session Ticket|tls.handshake.session_ticket|FT_BYTES|tls||0x0|New Session Ticket
+*|F|Signature length|tls.handshake.client_cert_vrfy.sig_len|FT_UINT16|tls|BASE_DEC|0x0|Length of CertificateVerify's signature
+*|F|Signature|tls.handshake.client_cert_vrfy.sig|FT_BYTES|tls||0x0|CertificateVerify's signature
+*|F|PSK Key Exchange Modes Length|tls.extension.psk_ke_modes_length|FT_UINT8|tls|BASE_DEC|0x0|
+*|F|PSK Key Exchange Mode|tls.extension.psk_ke_mode|FT_UINT8|tls|BASE_DEC|0x0|Key exchange modes where the client supports use of PSKs
+*|F|This session reuses previously negotiated keys (Session resumption)|tls.resumed|FT_NONE|tls||0x0|
 *|P|User Datagram Protocol|udp
 *|F|Source Port|udp.srcport|FT_UINT16|udp|BASE_PT_UDP|0x0|
 *|F|Destination Port|udp.dstport|FT_UINT16|udp|BASE_PT_UDP|0x0|
 *|F|Source or Destination Port|udp.port|FT_UINT16|udp|BASE_PT_UDP|0x0|
 *|F|Length|udp.length|FT_UINT16|udp|BASE_DEC|0x0|Length in octets including this header and the data
 *|F|Checksum|udp.checksum|FT_UINT16|udp|BASE_HEX|0x0|Details at: https://www.wireshark.org/docs/wsug_html_chunked/ChAdvChecksums.html
+*|F|Checksum Status|udp.checksum.status|FT_UINT8|udp|BASE_NONE|0x0|
+*|P|802.1Q Virtual LAN|vlan
+*|F|Priority|vlan.priority|FT_UINT16|vlan|BASE_DEC|0xe000|Descriptions are recommendations from IEEE standard 802.1D-2004
+*|F|DEI|vlan.dei|FT_BOOLEAN|vlan|16|0x1000|Drop Eligible Indicator
+*|F|ID|vlan.id|FT_UINT16|vlan|BASE_DEC|0xfff|VLAN ID
+*|F|Type|vlan.etype|FT_UINT16|vlan|BASE_HEX|0x0|Ethertype
+*|F|Length|vlan.len|FT_UINT16|vlan|BASE_DEC|0x0|
+*|F|Trailer|vlan.trailer|FT_BYTES|vlan||0x0|VLAN Trailer
 *|P|Virtual Router Redundancy Protocol|vrrp
 4.0,4.2|F|VRRP message version and type|vrrp.typever|FT_UINT8|vrrp|BASE_DEC|0x0|VRRP version and type
 4.4,4.6|F|VRRP message version and type|vrrp.typever|FT_UINT8|vrrp|BASE_DEC|0x0|

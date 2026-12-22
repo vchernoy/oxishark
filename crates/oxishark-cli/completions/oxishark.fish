@@ -33,10 +33,11 @@ complete -c oxishark -s T -x -a 'fields json jsonraw ek pdml psml'
 complete -c oxishark -s E -x -a 'header=y header=n quote=d quote=s quote=n occurrence=f occurrence=l occurrence=a bom=y bom=n separator= aggregator='
 complete -c oxishark -s z -x -a 'conv,eth conv,ip conv,ipv6 conv,tcp conv,udp endpoints,eth endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp io,stat,0 io,stat,1 plen,tree ptype,tree ipv6_ptype,tree icmp,srt icmpv6,srt ip_hosts,tree ipv6_hosts,tree ip_srcdst,tree ipv6_srcdst,tree ip_ttl,tree ipv6_hop,tree dests,tree ipv6_dests,tree dns,tree hosts hosts,ipv4 hosts,ipv6 io,phs follow,udp,raw,0 follow,udp,ascii,0 follow,udp,hex,0 follow,udp,yaml,0'
 complete -c oxishark -l completions -x -a 'bash zsh fish'
-complete -c oxishark -f -s c -s M -s 2 -s R -s n -s q -s Q -s l -s h -s v -l help -l version -l reference -l index-offset
+complete -c oxishark -f -s c -s M -s 2 -s R -s n -s q -s Q -s l -s h -s v -l help -l version -l reference -l flush-lines -l flush-interval -l stats-interval -l stats-file -l index-offset
 complete -c oxishark -s u -x -a 's hms'
 complete -c oxishark -s t -x -a 'e r d dd a ad adoy u ud udoy'
 complete -c oxishark -l log-level -x -a 'error critical warning message info debug noisy'
+complete -c oxishark -l log-file -r -F
 complete -c oxishark -l log-domains -x -a 'Capture'
 complete -c oxishark -l temp-dir -x -a '(__fish_complete_directories)'
 complete -c oxishark -s d -x -a '(oxishark --complete-decode-as (commandline -ct))'

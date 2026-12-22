@@ -9,7 +9,8 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-oxishark-core = { path = "../crates/oxishark-core" }
+oxishark-core = { path = "../crates/oxishark-core", features = ["compression"] }
+oxishark-wasm = { path = "../crates/oxishark-wasm" }
 oxishark-filter = { path = "../crates/oxishark-filter" }
 
 # Not part of the main workspace: needs nightly and is excluded from `make ci`.
@@ -39,6 +40,258 @@ bench = false
 [[bin]]
 name = "filter_parse"
 path = "fuzz_targets/filter_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ethernet"
+path = "fuzz_targets/ethernet.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vlan"
+path = "fuzz_targets/vlan.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "arp"
+path = "fuzz_targets/arp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ipv4"
+path = "fuzz_targets/ipv4.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ipv6"
+path = "fuzz_targets/ipv6.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "icmp"
+path = "fuzz_targets/icmp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "icmpv6"
+path = "fuzz_targets/icmpv6.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mpls"
+path = "fuzz_targets/mpls.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tcp"
+path = "fuzz_targets/tcp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tcp_stream"
+path = "fuzz_targets/tcp_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http"
+path = "fuzz_targets/http.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dns"
+path = "fuzz_targets/dns.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dhcp"
+path = "fuzz_targets/dhcp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dhcpv6"
+path = "fuzz_targets/dhcpv6.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ntp"
+path = "fuzz_targets/ntp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ssdp"
+path = "fuzz_targets/ssdp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vxlan"
+path = "fuzz_targets/vxlan.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "udp"
+path = "fuzz_targets/udp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sctp"
+path = "fuzz_targets/sctp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dccp"
+path = "fuzz_targets/dccp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gre"
+path = "fuzz_targets/gre.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "esp"
+path = "fuzz_targets/esp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ah"
+path = "fuzz_targets/ah.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ipip"
+path = "fuzz_targets/ipip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ip6in4"
+path = "fuzz_targets/ip6in4.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ospf"
+path = "fuzz_targets/ospf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "igmp"
+path = "fuzz_targets/igmp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vrrp"
+path = "fuzz_targets/vrrp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lldp"
+path = "fuzz_targets/lldp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pcap_struct"
+path = "fuzz_targets/pcap_struct.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pcapng_struct"
+path = "fuzz_targets/pcapng_struct.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "compressed"
+path = "fuzz_targets/compressed.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "chunk_parser"
+path = "fuzz_targets/chunk_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "filter_struct"
+path = "fuzz_targets/filter_struct.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wasm_session"
+path = "fuzz_targets/wasm_session.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "writer_roundtrip"
+path = "fuzz_targets/writer_roundtrip.rs"
 test = false
 doc = false
 bench = false

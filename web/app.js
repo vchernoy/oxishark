@@ -11,16 +11,31 @@ import { setupRules } from "./rules-ui.mjs";
 import { setupLayouts } from "./layouts.mjs";
 import { setupColumns } from "./columns-ui.mjs";
 import { TIME_FIELD, TIME_FORMATS } from "./columns.mjs";
+import { NARROW, twoLineRows } from "./two-line.mjs";
 import workerSource from "./pkg/worker.txt";
 import small from "./examples/small.pcap";
+import retransmission from "./examples/retransmission.pcap";
+import nxdomain from "./examples/nxdomain.pcap";
+import arp from "./examples/arp.pcap";
+import icmp from "./examples/icmp.pcap";
+import ndp from "./examples/ndp.pcap";
+import fragments from "./examples/fragments.pcap";
+import dhcp from "./examples/dhcp.pcap";
+import portscan from "./examples/portscan.pcap";
+import teardown from "./examples/teardown.pcap";
+import vlan from "./examples/vlan.pcap";
+import httppipe from "./examples/httppipe.pcap";
+import tls from "./examples/tls.pcap";
 import varied from "./examples/varied.pcap";
 import bad from "./examples/bad.pcap";
+import reassembly from "./examples/reassembly.pcap";
 
-const samples = { "small.pcap": small, "varied.pcap": varied, "bad.pcap": bad };
+const samples = { "small.pcap": small, "reassembly.pcap": reassembly, "retransmission.pcap": retransmission, "nxdomain.pcap": nxdomain, "arp.pcap": arp, "icmp.pcap": icmp, "ndp.pcap": ndp, "fragments.pcap": fragments, "dhcp.pcap": dhcp, "portscan.pcap": portscan, "teardown.pcap": teardown, "vlan.pcap": vlan, "httppipe.pcap": httppipe, "tls.pcap": tls, "varied.pcap": varied, "bad.pcap": bad };
 // A blob worker inherits the document CSP, including connect-src 'none'.
 // The URL is shared by successive workers and released when the page unloads.
 const workerURL = URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }));
-let rowHeight = 20;
+let rowHeight = 20; // px per table row: the row density, twice that for two-line rows
+let lineHeight = 20; // px per line of text in a row: the row density chosen under View
 const OVERSCAN = 10; // rows drawn above and below the visible window
 const MAX_SPACER = 10_000_000; // px; browsers cap element height (about 33M), stay far below
 const CACHE_MAX = 4000; // rows kept on the page; the worker has all of them
@@ -131,6 +146,8 @@ function setColumns(names, shown = names.length, time = "raw") {
   field = Object.fromEntries(names.map((name, i) => [name, i]));
   compact = names.length > 0 && columnsUi.summary();
   $("grid").classList.toggle("summary", compact);
+  twoLine.reset();
+  fitRows();
   $("export-columns").textContent = `${shown} fields · ${compact ? "all fields, epoch time" : "current layout"}`;
   $("export-list").textContent = names.slice(0, shown).join(", ");
   displayed = compact ? headings : names.slice(0, shown);
@@ -206,6 +223,30 @@ function geometry() {
   return { count, spacerH, first, visible, top };
 }
 
+// Two-line rows (two-line.mjs) for the Summary layout on a narrow screen. A change of the row height keeps the
+// first row in view where it was.
+const twoLine = twoLineRows($("grid"));
+const narrow = matchMedia(NARROW);
+function fitRows(force = false) {
+  const changed = twoLine.set(compact && narrow.matches);
+  const height = lineHeight * (twoLine.on ? 2 : 1);
+  if (!changed && !force && height === rowHeight) return;
+  const first = geometry().first;
+  rowHeight = height;
+  $("grid").style.setProperty("--row-height", height + "px");
+  $("grid").style.setProperty("--row-line", lineHeight + "px");
+  const g = geometry();
+  $("spacer").style.height = g.spacerH + "px";
+  const vp = $("viewport");
+  vp.scrollTop = g.count * height > MAX_SPACER
+    ? first * (g.spacerH - vp.clientHeight) / Math.max(1, g.count - g.visible + 1)
+    : first * height;
+  if (twoLine.on) vp.scrollLeft = 0;
+  lastKey = "";
+  scheduleDraw();
+}
+narrow.addEventListener("change", () => fitRows());
+
 let lastKey = "";
 function draw() {
   drawQueued = false;
@@ -243,6 +284,7 @@ function draw() {
     if (i === selected) tr.classList.add("selected");
     const label = cells && classify(cells, field);
     const values = cells && compact ? summary(cells, field, firstEpoch, precision, label) : cells;
+    twoLine.measure(values);
     for (let c = 0; c < displayed.length; c++) {
       const td = document.createElement("div");
       td.className = "c";
@@ -914,17 +956,8 @@ setupLayouts({
     setColumns(columns, visible, timeMode);
   },
   density(height) {
-    const first = geometry().first;
-    rowHeight = height;
-    $("grid").style.setProperty("--row-height", height + "px");
-    const g = geometry();
-    $("spacer").style.height = g.spacerH + "px";
-    const vp = $("viewport");
-    vp.scrollTop = g.count * height > MAX_SPACER
-      ? first * (g.spacerH - vp.clientHeight) / Math.max(1, g.count - g.visible + 1)
-      : first * height;
-    lastKey = "";
-    scheduleDraw();
+    lineHeight = height;
+    fitRows(true);
   },
 });
 
@@ -957,15 +990,30 @@ $("downloads").addEventListener("toggle", () => {
 });
 function showHelp(open) {
   help.hidden = !open;
-  if (open) $("view").open = $("downloads").open = false;
+  if (open) {
+    $("view").open = $("downloads").open = false;
+    // iOS keeps the keyboard up while a button is tapped and a fixed sheet at the bottom would sit behind it.
+    if (phone() && document.activeElement === $("filter")) $("filter").blur();
+  }
   $("help-toggle").setAttribute("aria-expanded", String(open));
 }
-try { showHelp(localStorage.getItem("oxishark.filterHelp") === "true"); } catch { /* storage unavailable */ }
-$("help-toggle").addEventListener("click", () => {
-  showHelp(help.hidden);
+// On a phone the reference is a sheet over the page: it never opens by itself and a tap outside closes it.
+const phone = () => matchMedia("(max-width: 740px)").matches;
+try { showHelp(localStorage.getItem("oxishark.filterHelp") === "true" && !phone()); } catch { /* storage unavailable */ }
+function setHelp(open) {
+  showHelp(open);
   try { localStorage.setItem("oxishark.filterHelp", String(!help.hidden)); } catch { /* session only */ }
+}
+$("help-toggle").addEventListener("click", () => setHelp(help.hidden));
+$("help-close").addEventListener("click", () => {
+  setHelp(false);
+  $("help-toggle").focus();
 });
-for (const button of help.querySelectorAll("button")) {
+document.addEventListener("pointerdown", (ev) => {
+  if (help.hidden || !phone() || help.contains(ev.target) || $("help-toggle").contains(ev.target)) return;
+  showHelp(false);
+});
+for (const button of help.querySelectorAll("button:not(#help-close)")) {
   button.addEventListener("click", () => insertFilter(button.textContent));
 }
 
@@ -1325,3 +1373,13 @@ if (location.protocol === "file:") {
       .catch(() => { /* Caching is optional. The analyzer still works in this tab. */ });
   }
 }
+
+// "More" at phone width (#698): shows or hides the filter tools folded behind it. Hiding them also closes the
+// View and Export panels, which would otherwise come back open the next time.
+function showTools(open) {
+  document.body.classList.toggle("tools-open", open);
+  $("tools-toggle").setAttribute("aria-expanded", String(open));
+  if (!open) $("view").open = $("downloads").open = false;
+}
+$("tools-toggle").addEventListener("click", () => showTools(!document.body.classList.contains("tools-open")));
+narrow.addEventListener("change", () => { if (!narrow.matches) showTools(false); });

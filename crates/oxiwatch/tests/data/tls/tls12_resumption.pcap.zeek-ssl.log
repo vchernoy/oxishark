@@ -1,0 +1,13 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	ssl
+#open	2026-12-22-06-06-31
+#fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	version	cipher	curve	server_name	resumed	last_alert	next_protocol	established	ssl_history	cert_chain_fps	client_cert_chain_fps	sni_matches_cert
+#types	time	string	addr	port	addr	port	string	string	string	string	bool	string	string	bool	string	vector[string]	vector[string]	bool
+1797919558.580124	CckoCdR2kvaqOXI8h	127.0.0.1	60680	127.0.0.1	44303	TLSv12	TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384	x25519	example.com	F	-	-	T	CsxknGIti	3b7e682b12d35bf55d53054fd776c07c0600609b4fb6b12d05d48251a9c17238	(empty)	T
+1797919558.809861	ColUf5dylfQYlhoA1	127.0.0.1	60684	127.0.0.1	44303	TLSv12	TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384	-	example.com	T	-	-	T	CsiI	-	-	-
+1797919559.847975	CxRlrC4MSUYjjAhi84	127.0.0.1	60686	127.0.0.1	44303	TLSv12	TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384	x25519	example.com	F	-	-	T	CsxknGIi	3b7e682b12d35bf55d53054fd776c07c0600609b4fb6b12d05d48251a9c17238	(empty)	T
+1797919560.082973	CRmMVw1kLs2vUMKNW2	127.0.0.1	60688	127.0.0.1	44303	TLSv12	TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384	-	example.com	T	-	-	T	CsiI	-	-	-
+#close	2026-12-22-06-06-31

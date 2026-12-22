@@ -18,7 +18,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { patchWorker } from "./patch-worker.mjs";
 import { serve } from "./serve.mjs";
-import { checkMobile } from "./mobile.mjs";
+import { checkExampleGroups, checkMobile } from "./mobile.mjs";
 import { cliHierarchy, cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
 import { checkExports, checkScope, download } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
@@ -38,7 +38,7 @@ const cli = join(root, "target/release/oxishark");
 const ROW_H = 20; // web/app.js
 
 const cases = examples
-  ? ["small", "varied", "bad"].map((n) => ({ name: n, file: join(root, `web/examples/${n}.pcap`), button: `button[data-example="${n}.pcap"]`, shot: shotDir && join(shotDir, `${n}.png`) }))
+  ? ["small", "reassembly", "retransmission", "nxdomain", "arp", "icmp", "ndp", "dhcp", "fragments", "portscan", "teardown", "vlan", "httppipe", "tls", "varied", "bad"].map((n) => ({ name: n, file: join(root, `web/examples/${n}.pcap`), button: `button[data-example="${n}.pcap"]`, shot: shotDir && join(shotDir, `${n}.png`) }))
   : [{ name: "picked", file: resolve(process.argv[2] ?? join(root, "corpus/synthetic/tcp_http.pcap")), shot: process.argv[3] }];
 
 // Display filters compared with `oxishark -Y` on every case file (those the CLI rejects must be rejected by the page).
@@ -89,6 +89,79 @@ const totalRows = async (page) => {
   return t.includes(" of ") ? Number(t.split(" of ")[1]) : 0;
 };
 /** Sets the filter text and waits until the scan is done and the table has `want` rows. */
+/**
+ * The reassembly example: every HTTP request and response is cut into several TCP segments, so the page can only show
+ * them on the last segment of each message (frames 7, 16, 21 and 24), the way tshark does.
+ */
+async function checkReassembly(page, file, setFilter, total) {
+  const want = cliMatches(file, "http").map(Number);
+  assert.deepEqual(want, [7, 16, 21, 24], "the CLI shows each message once, on its last segment");
+  await setFilter(page, "http", want.length);
+  const rows = (await rendered(page)).map((r) => Number(r.cells[0]));
+  assert.deepEqual(rows, want, "the page shows the same frames");
+  await setFilter(page, "tcp.segment", cliMatches(file, "tcp.segment").length);
+  await setFilter(page, "http.request.method == POST", 1);
+  await setFilter(page, "", total);
+}
+
+/**
+ * The retransmission example: a lost segment (frame 8 of the flow is never acknowledged), three duplicate ACKs, a fast
+ * retransmission and later a retransmission after a timeout. The page must flag the same frames as the CLI and color
+ * them as warnings.
+ */
+async function checkRetransmission(page, file, setFilter, total) {
+  const expect = {
+    "tcp.analysis.flags": [11, 12, 13, 14, 18, 19],
+    "tcp.analysis.duplicate_ack": [11, 12, 13, 18],
+    "tcp.analysis.fast_retransmission": [14],
+    "tcp.analysis.retransmission": [14, 19],
+  };
+  for (const [filter, want] of Object.entries(expect)) {
+    assert.deepEqual(cliMatches(file, filter).map(Number), want, `the CLI flags ${filter}`);
+    await setFilter(page, filter, want.length, 30000, String(want[0]));
+    const rows = await rendered(page);
+    assert.deepEqual(rows.map((r) => Number(r.cells[0])), want, `the page shows the same frames for ${filter}`);
+    if (filter === "tcp.analysis.flags") {
+      const classes = await page.$$eval("#rows .r", (rs) => rs.map((r) => r.className));
+      for (const cls of classes) assert.match(cls, /\bWarning\b/, "flagged frames are colored as warnings");
+    }
+  }
+  await setFilter(page, "", total);
+}
+
+/** The DNS error example: the response codes of the eight answers (3 x NXDOMAIN, SERVFAIL, REFUSED, 3 without error). */
+async function checkNxdomain(page, file, setFilter, total) {
+  const expect = {
+    "dns.flags.rcode == 3": [4, 8, 16],
+    "dns.flags.rcode == 2": [10],
+    "dns.flags.rcode == 5": [12],
+    "dns.flags.rcode == 0 && dns.flags.response == 1": [2, 6, 14],
+  };
+  for (const [filter, want] of Object.entries(expect)) {
+    assert.deepEqual(cliMatches(file, filter).map(Number), want, `the CLI selects ${filter}`);
+    await setFilter(page, filter, want.length, 30000, String(want[0]));
+    assert.deepEqual((await rendered(page)).map((r) => Number(r.cells[0])), want, `the page agrees for ${filter}`);
+  }
+  await setFilter(page, "", total);
+}
+
+/** Filters whose matching frames the CLI and the page must agree on; `expect` maps a filter to the frame numbers. */
+async function checkFrames(page, file, setFilter, total, expect) {
+  for (const [filter, want] of Object.entries(expect)) {
+    assert.deepEqual(cliMatches(file, filter).map(Number), want, `the CLI selects ${filter}`);
+    await setFilter(page, filter, want.length, 30000, String(want[0]));
+    // the cells are drawn a frame after the rows appear: wait until they settle
+    let got = [];
+    for (let i = 0; i < 50; i++) {
+      got = (await rendered(page)).map((r) => Number(r.cells[0]));
+      if (JSON.stringify(got) === JSON.stringify(want)) break;
+      await page.waitForTimeout(100);
+    }
+    assert.deepEqual(got, want, `the page agrees for ${filter}`);
+  }
+  await setFilter(page, "", total);
+}
+
 async function setFilter(page, text, want, timeout = 30000, first = null) {
   await page.fill("#filter", text);
   await page.waitForFunction(([w, blank, num]) => {
@@ -777,6 +850,9 @@ try {
     const requests = [];
     page.on("request", (r) => requests.push(`${r.method()} ${r.url()}`));
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    // iOS greys out files whose type an `accept` list does not cover (a .pcap in iCloud Drive): the format comes from the content.
+    assert.equal(await page.getAttribute("#file", "accept"), null, "the file input must not restrict types with accept");
+    if (examples && c === cases[0]) await checkExampleGroups(page, 2);
     if (c.button) await page.click(c.button);
     else await page.setInputFiles("#file", c.file);
     await page.waitForFunction(() => /frames parsed|error/.test(document.getElementById("status").textContent), null, { timeout: 30000 });
@@ -796,6 +872,94 @@ try {
       await page.waitForSelector("#rows .TCP");
     }
     if (examples) await checkDetails(page, cli, c.file, tsv, setFilter);
+    if (c.name === "reassembly") await checkReassembly(page, c.file, setFilter, tsv.length - 1);
+    if (c.name === "retransmission") await checkRetransmission(page, c.file, setFilter, tsv.length - 1);
+    if (c.name === "nxdomain") await checkNxdomain(page, c.file, setFilter, tsv.length - 1);
+    if (c.name === "arp") {
+      // 4 resolutions in 2 request/reply pairs plus a unicast one; probes, announcement, gratuitous reply, 3 unanswered
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "arp.opcode == 1": [1, 3, 5, 7, 8, 9, 11, 12, 13],
+        "arp.opcode == 2": [2, 4, 6, 10],
+        "arp.src.proto_ipv4 == 0.0.0.0": [7, 8],
+        'arp.dst.proto_ipv4 == 192.168.1.99': [11, 12, 13],
+      });
+    }
+    if (c.name === "icmp") {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "icmp.type == 0": [2, 4, 6],
+        "icmp.type == 11": [7, 8, 9, 10, 11, 12, 13, 14, 15],
+        "icmp.type == 3 && icmp.code == 3": [16, 17, 18],
+        "icmp.type == 3 && icmp.code == 1": [19],
+      });
+    }
+    if (c.name === "ndp") {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "icmpv6.type == 133": [2],
+        "icmpv6.type == 134": [3, 12],
+        "icmpv6.type == 135": [1, 4, 5, 7, 9],
+        "icmpv6.type == 136": [6, 8, 10, 11],
+        "ipv6.src == ::": [1, 4],
+      });
+    }
+    if (c.name === "dhcp") {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "dhcp.type == 1": [1, 3, 5, 7, 9, 11],
+        "dhcp.type == 2": [2, 4, 6, 8, 10],
+        "dhcp.id == 0x3903f326": [1, 2, 3, 4],
+        "dhcp.ip.your != 0.0.0.0": [2, 4, 6, 10],
+      });
+    }
+    if (c.name === "fragments") {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "ip.flags.mf == 1": [1, 2, 4, 5, 8, 9, 10, 11, 13, 14, 16],
+        "ip.frag_offset > 0": [2, 3, 5, 6, 7, 9, 11, 12, 14, 15, 17],
+        "ip.frag_offset == 0 && ip.flags.mf == 1": [1, 4, 8, 10, 13, 16],
+      });
+    }
+    if (c.name === "portscan") {
+      // twelve ports: 3 open (SYN/ACK), 5 closed (RST/ACK), 3 filtered (the SYN is sent twice)
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "tcp.flags.syn == 1 && tcp.flags.ack == 1": [4, 11, 18],
+        "tcp.flags.reset == 1 && tcp.flags.ack == 1": [2, 7, 9, 14, 23],
+        "tcp.analysis.retransmission": [16, 21, 25],
+      });
+    }
+    if (c.name === "teardown") {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "tcp.flags.fin == 1": [7, 9, 15, 21, 42, 44],
+        "tcp.flags.reset == 1": [29, 31],
+        "tcp.analysis.zero_window": [38],
+        "tcp.analysis.window_update": [39],
+        "tcp.analysis.flags": [37, 38, 39],
+      });
+    }
+    if (c.name === "httppipe") {
+      // 3 pipelined requests share frame 4; five responses end on frames 6, 8, 11, 16 (chunked) and 21
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "http.request.method": [4, 13, 20],
+        "http.response.code == 200": [6, 8, 11, 16],
+        "http.response.code == 201": [21],
+        'http.request.uri contains "/static/"': [4],
+      });
+    }
+    if (c.name === "tls") {
+      // frames 4 and 21 are the two ClientHellos, 6 and 23 the ServerHellos (TLS 1.2 first, then TLS 1.3)
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "tls.handshake.type == 1": [4, 21],
+        "tls.handshake.type == 2": [6, 23],
+        'tls.handshake.extensions_server_name == "www.example.org"': [21],
+        "tls.record.content_type == 23": [10, 11],
+        "tls.record.content_type == 21": [12, 14],
+      });
+    }
+    if (c.name === "vlan") {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1, {
+        "eth.type == 0x8100": [1, 2, 3, 4, 5, 6, 11],
+        "eth.type == 0x88a8": [8, 9, 10],
+        "icmp.type == 8": [3, 7, 8, 10, 11],
+        "udp": [5, 6],
+      });
+    }
     await checkTable(page, c, tsv);
     await checkFilters(page, c, tsv);
     await checkLegend(page, c.file, c.name);

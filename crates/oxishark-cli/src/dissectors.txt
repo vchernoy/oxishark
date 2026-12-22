@@ -18,6 +18,7 @@
 *|icmp|ICMP
 *|icmp_extension|ICMP
 *|icmpv6|ICMPv6
+*|ieee8021ad|IEEE 802.1AD
 *|igmp|IGMP
 *|igmp_v0|IGMP
 *|igmp_v1|IGMP
@@ -41,7 +42,11 @@
 *|sll_v1|SLL
 *|sll_v2|SLL
 *|tcp|TCP
+*|tls|TLS
+*|tls-echconfig|TLS
+*|tls13-handshake|TLS
 *|udp|UDP
+*|vlan|VLAN
 *|vrrp|VRRP
 *|wlan|IEEE 802.11
 *|wlan_bsfc|IEEE 802.11

@@ -29,6 +29,8 @@ export async function checkLayouts() {
             if (!denied) await page.waitForFunction(() => document.querySelector("#headrow").textContent.includes("-t ud"));
           };
           const settings = async () => {
+            // At phone width View is folded behind "More" (#698).
+            if (await page.isVisible("#tools-toggle") && !await page.isVisible("#view > summary")) await page.click("#tools-toggle");
             await page.click("#view > summary");
             if (!await page.$eval("#columns", e => e.open)) await page.click("#columns > summary");
           };
@@ -46,8 +48,12 @@ export async function checkLayouts() {
           const width = () => page.$eval("#headrow .h", e => e.offsetWidth);
           const saved = await width();
           await settings();
-          for (const h of [20, 30]) {
-            await page.selectOption("#density", String(h));
+          // Summary at phone width draws two lines per row (#698): the row is twice the density.
+          const lines = await page.$eval("#grid", g => g.classList.contains("two-line") ? 2 : 1);
+          assert.equal(lines, denied ? 2 : 1);
+          for (const density of [20, 30]) {
+            const h = density * lines;
+            await page.selectOption("#density", String(density));
             await page.$eval("#viewport", e => { e.scrollTop = e.scrollHeight; });
             await page.waitForFunction(h => {
               const last = document.querySelector('#rows [data-row="530"]');

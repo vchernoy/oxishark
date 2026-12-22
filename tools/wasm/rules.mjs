@@ -135,7 +135,7 @@ export async function checkRules(page, file, tag) {
   const frames = table(file).length - 1;
   const builtin = builtinColors(file);
   // Rules, in the order they are made (each new one goes to the top).
-  const candidates = ["ip", "tcp", "dns", "udp", "icmp", "http.request.method", "tcp.analysis.flags"];
+  const candidates = ["ip", "tcp", "dns", "udp", "icmp", "http.request.method", "tcp.analysis.flags", "arp.opcode == 1", "arp.opcode == 2", "ipv6", "icmpv6.type == 135"];
   const made = candidates.filter((e) => (matches(file, e) ?? []).length > 0).slice(0, 3).map((expr, i) => ({ expr, color: [7, 5, 3][i] }));
   assert.ok(made.length >= 2, `[${tag}] the capture has too few protocols for the rules check`);
   const sets = new Map(candidates.map((e) => [e, new Set(matches(file, e) ?? [])]));

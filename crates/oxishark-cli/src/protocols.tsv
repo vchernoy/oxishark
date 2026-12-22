@@ -12,9 +12,14 @@ Hypertext Transfer Protocol	HTTP	http	T	T	T
 Internet Control Message Protocol	ICMP	icmp	T	T	T
 Internet Control Message Protocol v6	ICMPv6	icmpv6	T	T	T
 IEEE 802.11 wireless LAN	IEEE 802.11	wlan	T	T	T
+IEEE 802.1ad	IEEE 802.1AD	ieee8021ad	T	T	T
 Internet Group Management Protocol	IGMP	igmp	T	T	T
 Internet Protocol Version 4	IPv4	ip	T	T	T
 Internet Protocol Version 6	IPv6	ipv6	T	T	T
+Destination Options for IPv6	IPv6 Destination	ipv6.dstopts	T	T	T
+Fragment Header for IPv6	IPv6 Fragment	ipv6.fraghdr	T	T	T
+IPv6 Hop-by-Hop Option	IPv6 Hop-by-Hop	ipv6.hopopts	T	T	T
+Routing Header for IPv6	IPv6 Routing	ipv6.routing	T	T	T
 Link Layer Discovery Protocol	LLDP	lldp	T	T	T
 Link-local Multicast Name Resolution	LLMNR	llmnr	T	T	T
 Multicast Domain Name System	mDNS	mdns	T	T	T
@@ -27,5 +32,7 @@ Stream Control Transmission Protocol	SCTP	sctp	T	T	T
 Linux cooked-mode capture	SLL	sll	T	T	T
 Simple Service Discovery Protocol	SSDP	ssdp	T	T	T
 Transmission Control Protocol	TCP	tcp	T	T	T
+Transport Layer Security	TLS	tls	T	T	T
 User Datagram Protocol	UDP	udp	T	T	T
+802.1Q Virtual LAN	VLAN	vlan	T	T	T
 Virtual Router Redundancy Protocol	VRRP	vrrp	T	T	T

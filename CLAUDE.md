@@ -14,6 +14,20 @@ oxishark is a clean-room, behaviour-compatible alternative to tshark/Wireshark.
 
 See also [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Issue priorities and what to take next (mandatory)
+
+A problem that is found is always filed as an issue, without asking anyone; the only question is how soon it is fixed. Every issue carries one priority label:
+
+- `P0`: security, or a serious bug that degrades the product (a build that fails, data loss, wrong results on common input).
+- `P1`: functionality is broken or wrong and a workaround exists.
+- `P2`: cosmetic, rare, version-specific or backlog work.
+
+**Aging (no starvation).** The effective priority of an open issue is its label number minus 0.25 for every full 2 days since it was created, never below 0.5. So an issue untouched for 6 days moves from P2 to 1.25 and passes a fresh P1; after 12 days a P2 reaches 0.5 and is taken before any P1, yet still after a fresh P0. Fractions such as P1.5 are expected. Take the issue with the lowest effective priority that is not taken; break ties by age.
+
+**Do not wait for answers.** A question to the owner never stops work: leave it open and take the next issue by effective priority.
+
+**Few agents, related issues together.** Run about two agents at once. Give issues that change the same code (one dissector, one module) to one agent, two or three at a time, to avoid conflicts.
+
 ## Issue coordination (mandatory)
 
 Several agents (Claude, Codex, others) work in this repository in parallel. To avoid duplicate work:
@@ -26,3 +40,7 @@ Several agents (Claude, Codex, others) work in this repository in parallel. To a
 4. If you stop without finishing, remove the label and say why in a comment.
 
 Every GitHub comment ends with the footer required by the project rules.
+
+## Releases (mandatory)
+
+Pre-releases are automatic: merging a change to the `version` in `Cargo.toml` into `main` publishes `vX.Y.Z-rc.1` (see [docs/releasing.md](docs/releasing.md)). Do not push release tags yourself. Start an **official** release (Actions → Release → Run workflow, kind `official`) only when the maintainer asks for an official release in their own words; change the version in `Cargo.toml` only on the maintainer's request too.

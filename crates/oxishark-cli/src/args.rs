@@ -68,6 +68,7 @@ pub(crate) struct Options {
     pub(crate) unique_keys: bool,
     /// Request packet coloring. Raw trees can include extra metadata.
     pub(crate) color: bool,
+    pub(crate) log_file: Option<String>,
     pub(crate) log_info: bool,
     pub(crate) services: bool,
     pub(crate) log_capture: bool,
@@ -114,6 +115,14 @@ pub(crate) struct Options {
     pub(crate) print_packets: bool,
     /// Flush each printed packet with `-l`.
     pub(crate) line_buffered: bool,
+    /// `--flush-lines`: flush stdout when this many lines are buffered.
+    pub(crate) flush_lines: Option<u64>,
+    /// `--flush-interval`: flush stdout when the oldest buffered output is this old.
+    pub(crate) flush_interval: Option<std::time::Duration>,
+    /// `--stats-interval`: print a statistics snapshot this often.
+    pub(crate) stats_interval: Option<std::time::Duration>,
+    /// `--stats-file`: append statistics snapshots to this file as JSON lines.
+    pub(crate) stats_file: Option<std::path::PathBuf>,
     pub(crate) two_pass: bool,
     pub(crate) read_filter: Option<String>,
     /// `-Y`: display filter expression.
@@ -134,6 +143,7 @@ impl Default for Options {
         Self {
             unique_keys: false,
             color: false,
+            log_file: None,
             log_info: false,
             services: false,
             log_capture: true,
@@ -167,6 +177,10 @@ impl Default for Options {
             quiet: false,
             print_packets: false,
             line_buffered: false,
+            flush_lines: None,
+            flush_interval: None,
+            stats_interval: None,
+            stats_file: None,
             two_pass: false,
             read_filter: None,
             display_filter: None,
@@ -254,6 +268,86 @@ const FORMATS: &[&str] = &[
 /// sign are accepted).
 fn parse_count(s: &str) -> Result<u32, CliError> {
     positive_count(s, "packet count")
+}
+
+/// `--flush-lines N` and `--flush-interval T`, with the value inline or as the next argument.
+fn flush_option<'a>(
+    long: &str,
+    it: &mut impl Iterator<Item = &'a String>,
+    opts: &mut Options,
+) -> Result<Option<Command>, CliError> {
+    let (name, inline) = long
+        .split_once('=')
+        .map_or((long, None), |(n, v)| (n, Some(v)));
+    if ![
+        "flush-lines",
+        "flush-interval",
+        "stats-interval",
+        "stats-file",
+    ]
+    .contains(&name)
+    {
+        return Err(bad(format!("unrecognized option: {long}")));
+    }
+    let value = inline
+        .or_else(|| it.next().map(String::as_str))
+        .ok_or_else(|| bad(format!("option requires an argument: {name}")))?;
+    match name {
+        "flush-lines" => opts.flush_lines = Some(flush_lines(value)?),
+        "flush-interval" => opts.flush_interval = Some(interval(value, name)?),
+        "stats-interval" => opts.stats_interval = Some(interval(value, name)?),
+        _ if value.is_empty() => return Err(bad("--stats-file requires a file name")),
+        _ => opts.stats_file = Some(value.into()),
+    }
+    Ok(None)
+}
+
+/// `--flush-lines N`: a positive number of lines.
+fn flush_lines(s: &str) -> Result<u64, CliError> {
+    s.parse::<u64>().ok().filter(|&n| n > 0).ok_or_else(|| {
+        bad(format!(
+            "--flush-lines requires a positive number, not \"{s}\""
+        ))
+    })
+}
+
+/// `--flush-interval T`, `--stats-interval T`: seconds (`0.2`, `1`) or milliseconds (`200ms`),
+/// greater than zero.
+fn interval(s: &str, option: &str) -> Result<std::time::Duration, CliError> {
+    let (number, scale) = s
+        .strip_suffix("ms")
+        .map_or_else(|| (s.strip_suffix('s').unwrap_or(s), 1.0), |n| (n, 0.001));
+    number
+        .parse::<f64>()
+        .ok()
+        .map(|v| v * scale)
+        .filter(|v| v.is_finite() && *v > 0.0 && *v <= 86_400.0)
+        .map(std::time::Duration::from_secs_f64)
+        .ok_or_else(|| {
+            bad(format!(
+                "--{option} requires a time such as 0.2, 1s or 200ms, not \"{s}\""
+            ))
+        })
+}
+
+impl Options {
+    /// Where statistics snapshots go (the signal snapshot is always available).
+    pub(crate) fn snapshot_config(&self) -> oxishark_input::SnapshotConfig {
+        oxishark_input::SnapshotConfig {
+            interval: self.stats_interval,
+            file: self.stats_file.clone(),
+        }
+    }
+
+    /// Flush rules for stdout: the options, or a short time window for a pipe or FIFO.
+    pub(crate) fn flush_policy(&self, input: &str) -> crate::flush::Policy {
+        crate::flush::Policy::resolve(
+            self.flush_lines,
+            self.flush_interval,
+            self.line_buffered,
+            input,
+        )
+    }
 }
 
 fn positive_count(s: &str, label: &str) -> Result<u32, CliError> {
@@ -888,7 +982,7 @@ fn long_option<'a>(
     let (name, inline) = long
         .split_once('=')
         .map_or((long, None), |(n, v)| (n, Some(v)));
-    if matches!(name, "log-level" | "log-domains") {
+    if matches!(name, "log-level" | "log-domains" | "log-file") {
         let value = inline
             .or_else(|| it.next().map(String::as_str))
             .ok_or_else(|| {
@@ -898,7 +992,14 @@ fn long_option<'a>(
                     bad(format!("Option \"--{name}\" requires a value.\n"))
                 }
             })?;
-        if name == "log-level" {
+        if name == "log-file" {
+            if value.is_empty() && crate::reports::family(compat) != "4.6" {
+                return Err(bad("Option \"--log-file\" requires a value.\n"));
+            }
+            if opts.log_file.replace(value.to_owned()).is_some() {
+                return Err(unsupported("use only one --log-file"));
+            }
+        } else if name == "log-level" {
             opts.log_info = log_info(value)?;
         } else {
             opts.log_capture = capture_domain(value, compat);
@@ -949,6 +1050,9 @@ fn long_option<'a>(
             // Selected JSON fields already have unique keys and array values.
             opts.unique_keys = true;
             Ok(None)
+        }
+        _ if long.starts_with("flush-") || long.starts_with("stats-") => {
+            flush_option(long, it, opts)
         }
         "help" => Ok(Some(Command::Help)),
         "version" => Ok(Some(Command::Version)),

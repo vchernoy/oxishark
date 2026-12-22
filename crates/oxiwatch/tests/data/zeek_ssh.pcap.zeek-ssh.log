@@ -1,0 +1,50 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	ssh
+#open	2026-12-22-09-18-26
+#fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	version	auth_success	auth_attempts	direction	client	server	cipher_alg	mac_alg	compression_alg	kex_alg	host_key_alg	host_key_fingerprint
+#types	time	string	addr	port	addr	port	count	bool	count	enum	string	string	string	string	string	string	string	string
+1700400030.004000	CnMZ7PkvGozDpUszd	10.5.0.10	50001	198.51.100.22	22	2	T	3	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	curve25519-sha256	ssh-ed25519	SHA256:XcSm3mq7oqmFL7NOrwygofEZvKkMxfns
+1700400060.004000	Cwdr0BJH4rAwLuFvd	10.5.0.10	50002	198.51.100.22	22	2	T	1	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	curve25519-sha256	ssh-ed25519	SHA256:TQ7+CnusPFl6nRd5Pg1zMWdNtk/ya+X9
+1700400090.004000	CZJbTz3Cpf5CzgAWn2	10.5.0.10	50003	198.51.100.22	22	2	F	3	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	curve25519-sha256	ssh-ed25519	SHA256:vIlzHbsvLIrQgR4JG5gpNOkv/6QC6UH5
+1700400120.004000	COsyldri3JSTtdhHc	10.5.0.10	50004	198.51.100.22	22	2	T	1	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	curve25519-sha256	ssh-ed25519	SHA256:Fswj3K0sw/F/S+1dI7K2u8OEgioBhmm2
+1700400150.004000	CfMj8w5Aj9hbMsG31	10.5.0.10	50005	198.51.100.22	22	2	-	0	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	zlib@openssh.com	curve25519-sha256	ssh-ed25519	SHA256:RpaiQE90MTEmWBEfBGin2sw9zPXUj/+Y
+1700400180.004000	CGWmpN4OO3uUGGkV6	10.5.0.10	50006	198.51.100.22	22	2	-	0	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	curve25519-sha256	ssh-ed25519	SHA256:gUH7tKMZBiZRAG2PmJiJ5IEvA1ZDLThk
+1700400210.004000	C9gv754oyiq30Y40O9	10.5.0.10	50007	198.51.100.22	22	2	-	0	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	curve25519-sha256	ssh-ed25519	SHA256:o2z/CKxB8ExLSoXtoY1qxy7oqT1DXkcj
+1700400240.004000	CHoYjc1QmlvXvCQiea	10.5.0.10	50008	198.51.100.22	22	2	T	1	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	curve25519-sha256	ssh-ed25519	SHA256:dBiKTOnmVMc5JmcFeIqnubzUizuHAYw8
+1700400270.004000	ChIo62ZC513QZOLEa	10.5.0.10	50009	198.51.100.22	22	2	-	0	-	SSH-2.0-PuTTY_Release_0.80	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	curve25519-sha256	ssh-ed25519	-
+1700400300.006999	CgWaAl4eHQO01VlX9	10.5.0.10	50010	198.51.100.22	22	2	-	0	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-dropbear_2022.83	-	-	-	-	-	-
+1700400330.004000	CYeDqFo0iHrHw2jO5	10.5.0.10	50011	198.51.100.22	22	2	-	0	-	SSH-2.0-client\x09x	SSH-2.0-Server_1.0 some comment é	-	-	-	-	-	-
+1700400360.004000	CIVEBj3bXpOWazAcxa	10.5.0.10	50012	198.51.100.22	22	2	-	0	-	SSH-2.0-crclient	SSH-2.0-crserver	-	-	-	-	-	-
+1700400390.004000	Cpy4IB1FZdndU0wtL7	10.5.0.10	50013	198.51.100.22	22	2	-	0	-	SSH-2.0-OpenSSH_9.6	SSH-1.99-OpenSSH_3.9	-	-	-	-	-	-
+1700400420.004000	CJwmg81HKxddKpc2id	10.5.0.10	50014	198.51.100.22	22	-	-	0	-	SSH-2.0-OpenSSH_9.6	SSH-1.5-old	-	-	-	-	-	-
+1700400450.004000	C1Eg72zHTDYj1GvE6	10.5.0.10	50015	198.51.100.22	22	-	-	0	-	SSH-1.5-old	SSH-2.0-OpenSSH_9.6	-	-	-	-	-	-
+1700400480.004000	CryQaH3Cy1JeFzPnGk	10.5.0.10	50016	198.51.100.22	22	1	-	0	-	SSH-1.5-older	SSH-1.5-old	-	-	-	-	-	-
+1700400510.004000	CFac2Pj4Yvqish14g	10.5.0.10	50017	198.51.100.22	22	2	-	0	-	SSH-1.99-b	SSH-1.99-a	-	-	-	-	-	-
+1700400540.004000	CpEtkB3sJFeSIFKjdi	10.5.0.10	50018	198.51.100.22	22	1	-	0	-	SSH-1.5-b	SSH-1.99-a	-	-	-	-	-	-
+1700400570.004000	C9NmUwAIDOBp1NIi8	10.5.0.10	50019	198.51.100.22	22	-	-	0	-	SSH-2.0-x	SSH-	-	-	-	-	-	-
+1700400600.004000	Cl42yL1AAVcKsDRFmj	10.5.0.10	50020	198.51.100.22	22	-	-	0	-	SSH-2.0-x	SSH-3.0-future	-	-	-	-	-	-
+1700400630.004000	CsQyNP3ALqbFByvzsf	10.5.0.10	50021	198.51.100.22	22	2	-	0	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	Algorithm negotiation failed	umac-64-etm@openssh.com	none	curve25519-sha256	ssh-ed25519	SHA256:ET7fqJNeQ0Dq3jO1iUouM8tJB725J9u5
+1700400660.004000	CFP8pG1VrjHhDEJY97	10.5.0.10	50022	198.51.100.22	22	2	-	0	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	To server: hmac-sha1, to client: hmac-sha2-512	none	curve25519-sha256	ssh-ed25519	SHA256:MA1EQLA0dD3P0Tno13YJquBAXUY3v8z2
+1700400690.004000	C6FqEenqwb64lK5t1	10.5.0.10	50023	198.51.100.22	22	2	-	0	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	aes256-ctr	umac-64-etm@openssh.com	none	curve25519-sha256	rsa-sha2-256	SHA256:3HBx3IcwzMpppDaG6Lzzomz/RZsU4FOz
+1700400720.004000	CZFiOQ2JIW2x5giOHj	10.5.0.10	50024	198.51.100.22	22	2	T	1	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	diffie-hellman-group14-sha256	rsa-sha2-512	SHA256:eqVgwNcNzrxX+Rnogbcs+GicX6aRWCr3
+1700400750.004000	CTlhVi1VUA3tM3HrA5	10.5.0.10	50025	198.51.100.22	22	2	-	0	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	diffie-hellman-group-exchange-sha256	ssh-rsa	SHA256:v1Ou8vQ0HV6Gkbkkecx1G7ZwNJZ6Scpm
+1700400780.004000	CATU164nNkxIleoSml	10.5.0.10	50026	198.51.100.22	22	2	-	0	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	sntrup761x25519-sha512@openssh.com	ssh-ed25519	SHA256:U8M5cj8XQtXMbdpOOyYNHZx9X3wOLkMU
+1700400810.004000	C02GTSjr1HIiqQU7j	10.5.0.10	50027	198.51.100.22	22	2	-	0	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	kex-strange@example.com	ssh-ed25519	-
+1700400840.004000	Cgc20934m2Pma3RzGl	10.5.0.10	50028	198.51.100.22	22	2	-	0	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	Algorithm negotiation failed	ssh-ed25519	-
+1700400870.004000	CcE3lX3DobKxWN9QUl	10.5.0.10	50029	198.51.100.22	22	2	-	0	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	curve25519-sha256	ssh-ed25519	SHA256:P0FECdgKJew8JyqfzDp6P8dNAO+WglwA
+1700400900.004000	CnVVt73VBaK7kRCmAl	10.5.0.10	50030	198.51.100.22	22	2	-	0	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	-	-	-	-	-	-
+1700400930.005000	CK6Fau3evnT9BlTJog	10.5.0.10	50031	198.51.100.22	2222	2	T	1	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	curve25519-sha256	ssh-ed25519	SHA256:CCA6fKbfd/KsiUl2L9kEs+xnKuHWnDMI
+1700400960.005000	CsX6KF1CuZ8mCsocmi	10.5.0.10	50032	198.51.100.22	2223	2	-	0	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	curve25519-sha256	ssh-ed25519	-
+1700401020.005000	C5Rj6848otQjsny0s7	10.5.0.10	50034	198.51.100.22	2224	-	-	0	-	SSH-2.0-upper	-	-	-	-	-	-	-
+1700401080.004000	Cy34114DMd6al8jpM	10.5.0.10	50036	198.51.100.22	22	-	-	0	-	-	SSH-2.0-OpenSSH_8.9p1	-	-	-	-	-	-
+1700401140.002000	CorA0dxDkzB4emEZ6	10.5.0.10	50038	198.51.100.22	22	-	-	0	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	-	-	-	-	-	-	-
+1700401170.004000	C4RsEYxNg1wxhnGlb	10.5.0.10	50039	198.51.100.22	22	1	-	0	-	SSH-1.5-client	SSH-1.5-OpenSSH_2.0	-	-	-	-	-	-
+1700401200.004000	C6HEIU37g4Wo3AhkQ6	11.2.3.4	50040	192.168.1.22	22	2	T	1	INBOUND	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	curve25519-sha256	ssh-ed25519	SHA256:NU4vrOIinLono43uar540QVaRcwwB9QJ
+1700401230.004000	CFG6qo2jtjG7hy8ARi	192.168.1.5	50041	11.0.0.22	22	2	T	1	OUTBOUND	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	curve25519-sha256	ssh-ed25519	SHA256:YV8ASuyvFVkkpp6Hi7H6jMnKDZsgWMV6
+1700401260.004000	CYaW561SfaRwSvsIR	11.2.3.4	50042	11.9.9.22	22	2	T	1	-	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	curve25519-sha256	ssh-ed25519	SHA256:xy62GDpsnheG3446IAT+3ZK5OfqsAvYF
+1700401290.004000	Cv1hvp3eocs6DRLSuj	2001:db8:5::10	50043	2600:5::22	22	2	T	1	OUTBOUND	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	curve25519-sha256	ssh-ed25519	SHA256:nIf2u6K2BbtgzPfQI8bZpIjZ/Kam+myk
+1700401320.004000	Ct7pml3OsDWkYhpOo1	2600:5::10	50044	fd00::22	22	2	T	1	INBOUND	SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13	SSH-2.0-OpenSSH_8.9p1	chacha20-poly1305@openssh.com	umac-64-etm@openssh.com	none	curve25519-sha256	ssh-ed25519	SHA256:xWtjdf85Hf9YydYmgfjDz0hCpTg6OA8X
+#close	2026-12-22-09-18-26

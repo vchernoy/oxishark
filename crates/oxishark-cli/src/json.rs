@@ -10,8 +10,11 @@ fn date(seconds: u64, offset: i32) -> String {
 
 pub(crate) fn string(out: &mut Vec<u8>, text: &str) {
     out.push(b'"');
+    let mut previous = 0;
     for b in text.bytes() {
         match b {
+            // Every release writes `</` as `<\/` (so a page can embed the output).
+            b'/' if previous == b'<' => out.extend(br"\/"),
             b'"' | b'\\' => out.extend([b'\\', b]),
             b'\n' => out.extend(br"\n"),
             b'\r' => out.extend(br"\r"),
@@ -23,6 +26,7 @@ pub(crate) fn string(out: &mut Vec<u8>, text: &str) {
             }
             _ => out.push(b),
         }
+        previous = b;
     }
     out.push(b'"');
 }
@@ -175,4 +179,7 @@ fn dates_and_escaping() {
     let mut out = vec![];
     string(&mut out, "a\"\\\n\t\u{1}é");
     assert_eq!(out, r#""a\"\\\n\t\u0001é""#.as_bytes());
+    out.clear();
+    string(&mut out, "a</b/c<<//z");
+    assert_eq!(out, br#""a<\/b/c<<\//z""#);
 }

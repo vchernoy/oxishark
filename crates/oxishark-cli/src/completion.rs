@@ -80,7 +80,10 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
                 for field in crate::time_fields::NAMES {
                     emit(field);
                 }
-                for name in oxishark_core::table::COLUMNS {
+                for name in oxishark_core::table::COLUMNS
+                    .iter()
+                    .chain(oxishark_core::table::EXTRA)
+                {
                     emit(name);
                 }
             }

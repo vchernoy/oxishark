@@ -8,16 +8,14 @@ mod args;
 mod calendar;
 mod completion;
 mod filter;
+mod flush;
 mod follow;
 mod hex;
 mod hosts;
 mod json;
-mod lz4_input;
 mod nrb;
 mod output;
 mod pdml;
-#[cfg(unix)]
-mod pipe;
 mod radio;
 mod raw;
 mod reports;
@@ -28,12 +26,12 @@ mod time_fields;
 mod two_pass;
 
 use args::{Command, Options};
-use oxishark_core::{CaptureReader, OpenError};
+use oxishark_input::{OpenFailure, ReadReport, Reader, read_error};
 use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: oxishark -r <file|-> [-X read_format:<reader>] [--temp-dir <dir>] [--log-level <level>] [--log-domains <list>] [--disable-protocol vxlan|ntp|ssdp|mdns|llmnr|dhcp] [--enable-protocol vxlan|ntp|ssdp|mdns|llmnr|dhcp] -T fields|json|ek|pdml -e <field>... [-E header=y|n] [-E separator=<c>]\n\
-       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|llmnr|dhcp|ntp|ssdp|vxlan|data]... [-n | -N n -H <hosts> | -N t] [-q|-Q] [-l] [-2 [-R <read filter>] | -M <packets>] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
+const USAGE: &str = "usage: oxishark -r <file|-> [-X read_format:<reader>] [--temp-dir <dir>] [--log-level <level>] [--log-domains <list>] [--log-file <new-file>] [--disable-protocol vxlan|ntp|ssdp|mdns|llmnr|dhcp] [--enable-protocol vxlan|ntp|ssdp|mdns|llmnr|dhcp] -T fields|json|ek|pdml -e <field>... [-E header=y|n] [-E separator=<c>]\n\
+       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|llmnr|dhcp|ntp|ssdp|vxlan|data]... [-n | -N n -H <hosts> | -N t] [-q|-Q] [-l] [--flush-lines N] [--flush-interval T] [--stats-interval T] [--stats-file <file>] [-2 [-R <read filter>] | -M <packets>] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        [--disable-heuristic dns_udp] [--enable-heuristic dns_udp]\n\
        oxishark -G help|fields|protocols|ftypes|defaultprefs|currentprefs\n\
        oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|modpcap|rh6_1pcap|snoop] [-g] [--compress gzip|lz4|none] -w <new-file|-> [ -P -T fields -e <field> ]\n\
@@ -76,193 +74,18 @@ fn limits() -> oxishark_core::Limits {
 /// Output buffer size: rows are written to the standard output in blocks of this size.
 const OUT_BUF: usize = 64 * 1024;
 
-/// Opens the input: a file, or the standard input for `-`. The capture is read from it in chunks
-/// (`CaptureReader`), never as a whole.
-fn open_input(path: &str) -> Result<Box<dyn Read>, String> {
-    if path == "-" {
-        #[cfg(unix)]
-        return pipe::reader(std::io::stdin().lock()).map_err(|e| read_error(path, &e));
-        #[cfg(not(unix))]
-        return Ok(Box::new(std::io::stdin().lock()));
-    }
-    match std::fs::metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(format!("The file \"{path}\" doesn't exist."));
-        }
-        Ok(m) if m.is_dir() => {
-            return Err(format!("\"{path}\" is a directory (folder), not a file."));
-        }
-        _ => {}
-    }
-    std::fs::File::open(path)
-        .and_then(|f| {
-            #[cfg(unix)]
-            return pipe::reader(f);
-            #[cfg(not(unix))]
-            Ok(Box::new(f) as Box<dyn Read>)
-        })
-        .map_err(|e| format!("The file \"{path}\" could not be opened: {e}."))
-}
-
-fn read_error(path: &str, e: &std::io::Error) -> String {
-    if path == "-" {
-        format!("Error reading the standard input: {e}")
-    } else {
-        format!("The file \"{path}\" could not be read: {e}.")
-    }
-}
-
-/// How a compressed capture ended early, besides what the capture reader itself reports.
-enum End {
-    /// gzip or LZ4 data cut short: reported like a capture cut short in a record.
-    CutShort(String),
-    /// Corrupt compressed data (bad data, failed CRC or checksum): the frames before it are kept,
-    /// and the exit code is that of a damaged capture (tshark 4.6.4 gives 14, as for a cut record).
-    Corrupt(String),
-}
-
-/// A capture being read: the frames before a compression problem are kept and the problem is a
-/// warning at the end, not a read error.
-struct Reader {
-    inner: CaptureReader<Box<dyn Read>>,
-    end: Option<End>,
-}
-
-struct ReadReport {
-    message: String,
-    opening: bool,
-}
-
-impl Reader {
-    fn next_frame(&mut self) -> std::io::Result<Option<oxishark_core::Frame<'_>>> {
-        Ok(self.next_record()?.map(|(frame, _)| frame))
-    }
-
-    fn next_record(
-        &mut self,
-    ) -> std::io::Result<
-        Option<(
-            oxishark_core::Frame<'_>,
-            oxishark_core::capture::RecordInfo<'_>,
-        )>,
-    > {
-        match self.inner.next_record() {
-            #[cfg(unix)]
-            Err(e) if matches!(e.get_ref(), Some(cause) if cause.is::<pipe::Stopped>()) => Ok(None),
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                self.end = Some(End::CutShort(e.to_string()));
-                Ok(None)
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-                self.end = Some(End::Corrupt(e.to_string()));
-                Ok(None)
-            }
-            r => r,
-        }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.inner.is_empty()
-    }
-
-    fn output_header(&self) -> Option<(u32, u32, bool)> {
-        self.inner.output_header()
-    }
-
-    /// Why reading stopped early, once `next_frame` has returned `None`.
-    fn warning(&self) -> Option<&str> {
-        self.inner.warning().or(match &self.end {
-            Some(End::CutShort(w) | End::Corrupt(w)) => Some(w.as_str()),
-            None => None,
-        })
-    }
-
-    /// The message for a capture that stopped early, once `next_frame` has returned `None`.
-    fn report(&self) -> Option<ReadReport> {
-        if self.inner.packets_before_metadata_error().is_some() {
-            return Some(ReadReport {
-                message: format!(
-                    "The capture file appears to be damaged or corrupt: {}.",
-                    self.inner.warning()?
-                ),
-                opening: self.inner.metadata_opening_error(),
-            });
-        }
-        let cut = match &self.end {
-            Some(End::CutShort(w)) => Some(w.as_str()),
-            _ => None,
-        };
-        let message = match (&self.end, self.inner.warning().or(cut)) {
-            (Some(End::Corrupt(e)), _) => Some(format!(
-                "The capture file appears to be damaged or corrupt: {e}."
-            )),
-            (_, Some(w)) => Some(format!(
-                "The capture file appears to have been cut short: {w}."
-            )),
-            (_, None) => None,
-        }?;
-        Some(ReadReport {
-            message,
-            opening: false,
-        })
-    }
-}
-
-/// Ends a zstd stream quietly where it is cut short. Observed with tshark 4.6.4: a `.zst` capture cut
-/// inside its second frame, where the first frame ends on a record boundary, prints the frames of the
-/// first frame and exits with 0 (no truncation reported); a cut that leaves a partial record is
-/// reported as a capture cut short in a record.
-struct QuietZstdEnd(Box<dyn Read>);
-
-impl Read for QuietZstdEnd {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        match self.0.read(buf) {
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(0),
-            r => r,
-        }
-    }
-}
-
-enum OpenFailure {
-    Io,
-    Format,
-    Damaged,
-}
-
-/// Open the capture by magic. Summary, table and capture writes retain
-/// strict LZ4 diagnostics regardless of the CLI compatibility profile.
+/// Opens a capture with the input crate, imitating the tshark release chosen by `compat()`.
 fn open_capture(path: &str, read_only: bool) -> Result<Reader, (String, OpenFailure)> {
-    let src = open_input(path).map_err(|e| (e, OpenFailure::Io))?;
-    decode_capture(path, read_only, src)
+    oxishark_input::open_capture(path, read_only, compat())
 }
 
+/// Decodes an opened stream with the input crate, imitating the tshark release chosen by `compat()`.
 fn decode_capture(
     path: &str,
     read_only: bool,
     src: Box<dyn Read>,
 ) -> Result<Reader, (String, OpenFailure)> {
-    use oxishark_core::compress::Compression;
-    let (kind, mut src) = if read_only {
-        lz4_input::reader(src, compat().legacy_cli())
-    } else {
-        oxishark_core::compress::reader(src)
-    }
-    .map_err(|e| (read_error(path, &e), OpenFailure::Io))?;
-    if kind == Compression::Zstd {
-        src = Box::new(QuietZstdEnd(src));
-    }
-    let old_lz4 = read_only && kind == Compression::Lz4 && compat() == oxishark_core::Compat::V40;
-    let inner = CaptureReader::new(src).map_err(|e| match e {
-        OpenError::Io(e) if old_lz4 && e.kind() == std::io::ErrorKind::InvalidData => {
-            (read_error(path, &e), OpenFailure::Damaged)
-        }
-        OpenError::Format(e) if old_lz4 && e.0 == "truncated pcap header" => {
-            (e.to_string(), OpenFailure::Damaged)
-        }
-        OpenError::Io(e) => (read_error(path, &e), OpenFailure::Io),
-        OpenError::Format(e) => (e.to_string(), OpenFailure::Format),
-    })?;
-    Ok(Reader { inner, end: None })
+    oxishark_input::decode_capture(path, read_only, src, compat())
 }
 
 /// How writing the output ended.
@@ -554,6 +377,24 @@ fn write_packet(out: &mut impl Write, row: &[u8], flush: bool) -> Sink {
     }
 }
 
+/// Starts the statistics snapshots (SIGUSR1/SIGINFO, `--stats-interval`, `--stats-file`) and makes
+/// the reader count its frames into them.
+pub(crate) fn start_stats(
+    o: &Options,
+    reader: &mut Reader,
+) -> Result<oxishark_input::Stats, ExitCode> {
+    match oxishark_input::Stats::start(&o.snapshot_config()) {
+        Ok(stats) => {
+            reader.set_stats(stats.clone());
+            Ok(stats)
+        }
+        Err(e) => {
+            eprintln!("oxishark: cannot start statistics: {e}");
+            Err(ExitCode::from(2))
+        }
+    }
+}
+
 fn prepare_output(o: &Options, reader: &mut Reader) -> std::io::Result<Option<save::Writer>> {
     let header = reader.output_header();
     if o.format.as_deref() == Some("jsonraw")
@@ -776,6 +617,37 @@ fn mentions_frame(o: &Options) -> bool {
         })
 }
 
+fn capture_log(o: &Options) -> Result<(), ExitCode> {
+    const MESSAGE: &str = "oxishark: [Capture INFO] Opened offline input";
+    let enabled = o.log_info && o.log_capture;
+    if let Some(path) = o.log_file.as_deref() {
+        if o.destination.as_deref() == Some(path) {
+            eprintln!("oxishark: capture and log file paths must differ");
+            return Err(ExitCode::from(1));
+        }
+        let mut file = std::fs::File::create_new(path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                eprintln!(
+                    "oxishark: Error opening file '{path}' for writing: No such file or directory.\n"
+                );
+            } else {
+                eprintln!("oxishark: cannot create log file '{path}': {error}");
+            }
+            ExitCode::from(1)
+        })?;
+        if enabled {
+            writeln!(file, "{MESSAGE}").map_err(|error| {
+                eprintln!("oxishark: cannot write log file '{path}': {error}");
+                ExitCode::from(1)
+            })?;
+        }
+    }
+    if enabled {
+        eprintln!("{MESSAGE}");
+    }
+    Ok(())
+}
+
 /// Streams the capture and prints what `o` asks for, frame by frame. Exit codes follow tshark: 3 if
 /// the file cannot be opened or is not a capture, 2 if it ends in the middle of a record (the
 /// frames before it are still printed; 14 with the 4.6 profile).
@@ -823,8 +695,8 @@ fn run(o: &Options) -> ExitCode {
                     3
                 });
             }
-            if o.log_info && o.log_capture {
-                eprintln!("oxishark: [Capture INFO] Opened offline input");
+            if let Err(code) = capture_log(o) {
+                return code;
             }
             if o.fields.iter().any(|f| {
                 args::field_spec(f, compat()).is_some_and(|s| {
@@ -876,6 +748,10 @@ fn stream(
             return ExitCode::from(2);
         }
     };
+    let stats = match start_stats(o, &mut reader) {
+        Ok(stats) => stats,
+        Err(code) => return code,
+    };
     let mut tables = match stat_tables(o) {
         Ok(tables) => tables,
         Err(code) => return code,
@@ -920,7 +796,7 @@ fn stream(
     let track_udp = o.udp_fragments();
     let mut fragments = oxishark_core::stats::UdpFragments::default();
     let limit = o.count.map_or(u64::MAX, u64::from);
-    let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
+    let mut out = flush::Out::new(OUT_BUF, o.flush_policy(path));
     let mut row = Vec::new();
     let mut matched: Vec<bool> = Vec::new();
     let mut result = preamble(&mut out, &mut row, o);
@@ -1124,6 +1000,7 @@ fn stream(
                     }
                     history.displayed = Some(history.captured);
                     result = write_packet(&mut out, &row, o.line_buffered);
+                    stats.add_shown();
                 }
                 // Learn only after the current row, even for hidden responses.
                 if let Some(opts) = resolved.as_mut().filter(|opts| opts.capture_dns) {
@@ -1141,6 +1018,7 @@ fn stream(
             }
         }
     }
+    stats.finish();
     if let Some(writer) = capture {
         if let Err(e) = writer.finish(names, &resolved.as_ref().unwrap_or(o).hosts) {
             return save::failure(&e);

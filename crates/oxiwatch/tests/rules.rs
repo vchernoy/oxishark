@@ -1,0 +1,287 @@
+//! Threshold rules (`oxiwatch --rules`) and `notice.log`.
+//!
+//! `tests/data/rules_events.pcap` is written by `tools/corpus/gen_rules.py`; the Zeek 9.0.2 logs
+//! next to it come from `zeek -C -r rules_events.pcap`. `notice_zeek.log` is Zeek's own
+//! notice.log for `notice_zeek.zeek` on `conn_tcp_history.pcap`, kept to check the format.
+
+#![allow(
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    clippy::expect_used
+)]
+
+mod common;
+
+use oxiwatch::rules::{Rules, SPEC};
+use oxiwatch::{Output, writer};
+use std::path::Path;
+use std::process::Command;
+
+const EXAMPLES: &str = include_str!("../rules/examples.rules");
+const CAPTURE: &str = "crates/oxiwatch/tests/data/rules_events.pcap";
+
+fn data(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data")
+        .join(name);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// The data rows of a log text, without `uid` (Zeek's are random).
+fn body(text: &str, uid_at: Option<usize>) -> Vec<String> {
+    text.lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| {
+            l.split('\t')
+                .enumerate()
+                .map(|(i, c)| if Some(i) == uid_at { "-" } else { c })
+                .collect::<Vec<_>>()
+                .join("\t")
+        })
+        .collect()
+}
+
+/// A Zeek log text as oxiwatch's `Output` for `spec`, columns put in `spec`'s order.
+fn output(text: &str, spec: &'static writer::LogSpec) -> Output {
+    let mut fields: Vec<&str> = Vec::new();
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("#fields\t") {
+            fields = rest.split('\t').collect();
+        } else if !line.starts_with('#') {
+            let cells: Vec<&str> = line.split('\t').collect();
+            rows.push(
+                spec.fields
+                    .iter()
+                    .map(|(name, _)| {
+                        let i = fields.iter().position(|f| f == name).expect("column");
+                        cells[i].to_string()
+                    })
+                    .collect(),
+            );
+        }
+    }
+    Output { spec, rows }
+}
+
+fn ours() -> Vec<Output> {
+    let path = common::root().join(CAPTURE);
+    let Ok(mut reader) = oxishark_input::open_capture(
+        path.to_str().unwrap(),
+        true,
+        oxishark_core::Compat::default(),
+    ) else {
+        panic!("cannot open {}", path.display());
+    };
+    let mut logs = oxiwatch::Logs::default();
+    while let Ok(Some(frame)) = reader.next_frame() {
+        logs.frame(&frame);
+    }
+    logs.finish()
+}
+
+#[test]
+fn examples_parse() {
+    let rules = Rules::parse(EXAMPLES).unwrap();
+    assert_eq!(rules.len(), 8);
+    assert_eq!(rules.logs(), ["conn", "dns", "http"]);
+}
+
+#[test]
+fn example_rules_on_generated_traffic() {
+    let rules = Rules::parse(EXAMPLES).unwrap();
+    let notices = rules.notices(&ours());
+    let text = writer::text(notices.spec, &notices.rows, "x", "x");
+    assert_eq!(
+        body(&text, None),
+        body(&data("rules_events.pcap.notice.log"), None)
+    );
+    let notes: Vec<&str> = notices.rows.iter().map(|r| r[10].as_str()).collect();
+    assert_eq!(
+        notes,
+        [
+            "Conn::Many_Rejected",
+            "Scan::Port_Scan",
+            "DNS::NXDOMAIN_Storm",
+            "Flood::S0_Storm",
+            "SSH::Many_Connections",
+            "Scan::Address_Scan",
+        ]
+    );
+}
+
+/// The logs the rules read agree with Zeek's for this capture.
+#[test]
+fn logs_match_zeek() {
+    let key = [
+        "proto",
+        "id.orig_h",
+        "id.orig_p",
+        "id.resp_h",
+        "id.resp_p",
+        "ts",
+    ];
+    let cases = [("rules_events.pcap", CAPTURE)];
+    assert!(common::compare("conn", &cases, &key, &[]) > 5000);
+    let key = ["id.orig_h", "id.orig_p", "ts"];
+    assert!(common::compare("dns", &cases, &key, &[]) > 1000);
+}
+
+/// The same rules on Zeek's own conn.log and dns.log raise the same notices.
+#[test]
+fn rules_on_zeek_logs() {
+    let rules = Rules::parse(EXAMPLES).unwrap();
+    let theirs = [
+        output(
+            &data("rules_events.pcap.zeek-conn.log"),
+            &oxiwatch::log::SPEC,
+        ),
+        output(
+            &data("rules_events.pcap.zeek-dns.log"),
+            ours()
+                .into_iter()
+                .find(|o| o.spec.path == "dns")
+                .unwrap()
+                .spec,
+        ),
+    ];
+    assert_eq!(rules.notices(&theirs).rows, rules.notices(&ours()).rows);
+}
+
+/// notice.log's header and a notice with a port, as Zeek 9.0.2 writes them.
+#[test]
+fn notice_format_matches_zeek() {
+    let zeek = data("notice_zeek.log");
+    let ours = writer::text(&SPEC, &[], "x", "x");
+    for prefix in [
+        "#separator",
+        "#set_separator",
+        "#empty_field",
+        "#unset_field",
+        "#path",
+        "#fields",
+        "#types",
+    ] {
+        let pick = |t: &str| {
+            t.lines()
+                .find(|l| l.starts_with(prefix))
+                .map(str::to_string)
+        };
+        assert_eq!(pick(&ours), pick(&zeek), "{prefix}");
+    }
+    // `NOTICE([$note=Test::Plain, $msg=..., $src=, $dst=, $p=80/tcp, $n=7, $suppress_for=0secs])`.
+    let theirs = body(&zeek, None)[1].clone();
+    let row: Vec<String> = oxiwatch::log::SPEC
+        .fields
+        .iter()
+        .map(|(name, _)| match *name {
+            "ts" => "1700000020.010000",
+            "id.orig_h" => "10.1.0.1",
+            "id.resp_h" => "10.1.0.2",
+            "id.resp_p" => "80",
+            "proto" => "tcp",
+            _ => "-",
+        })
+        .map(str::to_string)
+        .collect();
+    let conn = Output {
+        spec: &oxiwatch::log::SPEC,
+        rows: vec![row],
+    };
+    let rules = Rules::parse(
+        "rule Test::Plain { group id.orig_h id.resp_h id.resp_p; above 0; suppress 0s; msg plain {id.orig_h} }",
+    )
+    .unwrap();
+    let mut row = rules.notices(&[conn]).rows.remove(0);
+    row[16] = "7".into();
+    assert_eq!(row.join("\t"), theirs);
+}
+
+#[test]
+fn command_line() {
+    let exe = env!("CARGO_BIN_EXE_oxiwatch");
+    let dir = std::env::temp_dir().join(format!("oxiwatch-rules-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rules = dir.join("bad.rules");
+    std::fs::write(&rules, "rule A {\n  above lots\n}\n").unwrap();
+    let capture = common::root().join(CAPTURE);
+    let out = Command::new(exe)
+        .args([
+            "-r",
+            capture.to_str().unwrap(),
+            "--rules",
+            rules.to_str().unwrap(),
+            "-d",
+        ])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("bad.rules: line 2:"), "{err}");
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("rules/examples.rules");
+    let out = Command::new(exe)
+        .args([
+            "-r",
+            capture.to_str().unwrap(),
+            "--rules",
+            examples.to_str().unwrap(),
+        ])
+        .args(["--stdout", "--log", "notice"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        body(&text, None),
+        body(&data("rules_events.pcap.notice.log"), None)
+    );
+    // Without rules there is no notice.log, and asking for it prints nothing.
+    let out = Command::new(exe)
+        .args([
+            "-r",
+            capture.to_str().unwrap(),
+            "--stdout",
+            "--log",
+            "notice",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The built-in rules of the web page's Alerts tab, through the command line: one notice per
+/// scenario of the two example captures (the browser check compares the page with this output).
+#[test]
+fn builtin_rules_on_web_examples() {
+    let exe = env!("CARGO_BIN_EXE_oxiwatch");
+    let rules = common::root().join("crates/oxiwatch/rules/builtin.rules");
+    for (capture, want) in [
+        (
+            "portscan.pcap",
+            vec!["Scan::Port_Scan", "Conn::Repeated_Failures"],
+        ),
+        ("nxdomain.pcap", vec!["DNS::NXDOMAIN_Storm"]),
+        ("small.pcap", vec![]),
+    ] {
+        let out = Command::new(exe)
+            .arg("-r")
+            .arg(common::root().join("web/examples").join(capture))
+            .arg("--rules")
+            .arg(&rules)
+            .args(["--stdout", "--log", "notice"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{capture}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        let notes: Vec<&str> = text
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .map(|l| l.split('\t').nth(10).unwrap_or(""))
+            .collect();
+        assert_eq!(notes, want, "{capture}");
+    }
+}

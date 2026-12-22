@@ -8,6 +8,8 @@
 use crate::capture::Frame;
 use crate::flow::{Addr, TcpSeg};
 
+mod icmp;
+
 /// Whether a packet sits inside an ICMP error, and in which IP version.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Quote {
@@ -516,18 +518,19 @@ impl UdpPorts {
 
 /// Protocols which can match a bare filter without any output fields.
 #[derive(Debug, Clone, Default)]
-struct HeaderPresence(u8);
+struct HeaderPresence(u16);
 
 impl HeaderPresence {
-    const ARP: u8 = 1;
-    const ESP: u8 = 1 << 1;
-    const IPV6: u8 = 1 << 2;
-    const ICMPV6: u8 = 1 << 3;
-    const VRRP: u8 = 1 << 4;
-    const LLDP: u8 = 1 << 5;
-    const DHCP: u8 = 1 << 6;
+    const ARP: u16 = 1;
+    const ESP: u16 = 1 << 1;
+    const IPV6: u16 = 1 << 2;
+    const ICMPV6: u16 = 1 << 3;
+    const VRRP: u16 = 1 << 4;
+    const LLDP: u16 = 1 << 5;
+    const DHCP: u16 = 1 << 6;
+    const AD: u16 = 1 << 7;
 
-    fn mark(&mut self, flag: u8) {
+    fn mark(&mut self, flag: u16) {
         self.0 |= flag;
     }
 
@@ -540,6 +543,7 @@ impl HeaderPresence {
             "vrrp" => Self::VRRP,
             "lldp" => Self::LLDP,
             "dhcp" => Self::DHCP,
+            "ieee8021ad" => Self::AD,
             _ => return false,
         };
         self.0 & flag != 0
@@ -764,7 +768,8 @@ impl Fields {
     }
 
     /// The release whose quirks this dissection follows.
-    pub(crate) fn compat(&self) -> Compat {
+    #[must_use]
+    pub fn compat(&self) -> Compat {
         self.1
     }
     /// The TCP segment found in this frame, if any.
@@ -814,7 +819,10 @@ impl Fields {
             self.0.push((name, value.to_string()));
         }
     }
-    fn set_text(&mut self, name: &'static str, render: impl FnOnce() -> String) {
+    pub(crate) fn wants(&self, name: &str) -> bool {
+        self.8.wants(name)
+    }
+    pub(crate) fn set_text(&mut self, name: &'static str, render: impl FnOnce() -> String) {
         if self.8.wants(name) {
             self.0.push((name, render()));
         }
@@ -851,7 +859,7 @@ pub(crate) fn slice(d: &[u8], o: usize, n: usize) -> Option<&[u8]> {
     d.get(o..o.checked_add(n)?)
 }
 
-fn mac(bytes: &[u8]) -> String {
+pub(crate) fn mac(bytes: &[u8]) -> String {
     fn hex(nibble: u8) -> char {
         char::from(if nibble < 10 {
             b'0' + nibble
@@ -870,7 +878,7 @@ fn mac(bytes: &[u8]) -> String {
     out
 }
 
-fn ipv4_addr(bytes: &[u8]) -> String {
+pub(crate) fn ipv4_addr(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(15);
     for &byte in bytes {
         if !out.is_empty() {
@@ -1057,16 +1065,179 @@ fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize) {
 /// when the capture was truncated, may be less than `d.len()` never).
 fn ethernet(d: &[u8], rem: usize, fcs: usize, f: &mut Fields) {
     let _ = f.layer("eth", (d.len(), rem), 14, 14);
+    // The FCS is at the reported end, possibly beyond the snapshot.
+    // Keep the Ethernet header intact on very short frames.
+    let end = if rem >= 14 + fcs { rem - fcs } else { rem };
     if let Some(kind) = ethernet_header(d, f) {
-        // The FCS is at the reported end, possibly beyond the snapshot.
-        // Keep the Ethernet header intact on very short frames.
-        let end = if rem >= 14 + fcs { rem - fcs } else { rem };
         eth_payload(d.get(..end).unwrap_or(d), end, kind, 14, f);
+        if matches!(fcs, 0 | 4) {
+            eth_trailer(d, rem, end, payload_end(d, kind, 14), f);
+        }
         // The four-byte Ethernet FCS is read after the payload. A partial
         // trailer can therefore follow a payload exception in io,phs.
         if fcs == 4 && d.len() > end && d.len() < rem {
             f.11.push("_ws.short");
         }
+    } else if let Some(len) = be16(d, 12).filter(|t| (1..=1500).contains(t)) {
+        // 802.3 with LLC. Only the SNAP encapsulation of an EtherType (OUI 0) is followed.
+        let snap = d.get(14..20) == Some(&[0xaa, 0xaa, 3, 0, 0, 0][..]);
+        if let Some(kind) = be16(d, 20).filter(|_| snap) {
+            eth_payload(d.get(..end).unwrap_or(d), end, kind, 22, f);
+        }
+        let stop = 14 + usize::from(len);
+        if matches!(fcs, 0 | 4) {
+            eth_trailer(d, rem, end, Some((stop, Tag::None, 0)), f);
+        }
+    }
+}
+
+/// The last VLAN tag in front of a payload decides where tshark puts the bytes after it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tag {
+    None,
+    /// 802.1Q (and 0x9100): the bytes after the payload are `vlan.trailer`.
+    Vlan,
+    /// 802.1ad: the bytes after the payload are not shown.
+    Ad,
+}
+
+/// Where the payload of an Ethernet frame ends, from the length the IPv4, IPv6 or ARP header
+/// (or an 802.3 length behind a VLAN tag) states, and the last tag in front of it. `None` when
+/// the length is missing, inconsistent or beyond the frame: tshark then shows no trailer.
+fn payload_end(d: &[u8], mut t: u16, mut off: usize) -> Option<(usize, Tag, usize)> {
+    let mut tag = Tag::None;
+    let mut tags = 0;
+    while matches!(t, 0x8100 | 0x88a8 | 0x9100) {
+        tags += 1;
+        tag = if t == 0x88a8 { Tag::Ad } else { Tag::Vlan };
+        t = be16(d, off + 2)?;
+        off += 4;
+    }
+    let end = match t {
+        1..=1500 if tag != Tag::None => off + usize::from(t),
+        0x0800 => {
+            let first = byte(d, off)?;
+            let header = usize::from(first & 15) * 4;
+            let total = usize::from(be16(d, off + 2)?);
+            if first >> 4 != 4 || header < 20 || total < header {
+                return None;
+            }
+            off + total
+        }
+        0x86dd => off + 40 + usize::from(be16(d, off + 4)?),
+        0x0806 => off + 8 + 2 * (usize::from(byte(d, off + 4)?) + usize::from(byte(d, off + 5)?)),
+        _ => return None,
+    };
+    Some((end, tag, tags))
+}
+
+/// Bytes between the end of the payload and the end of the frame: zero padding up to the
+/// 60 byte minimum, a trailer and a frame check sequence that is never verified (observed with
+/// tshark 4.2.2, see docs/tshark-behaviour.md). `rem` is the reported frame length, `limit` the
+/// length without a declared FCS and `end` where the payload stops.
+fn eth_trailer(
+    d: &[u8],
+    rem: usize,
+    limit: usize,
+    end: Option<(usize, Tag, usize)>,
+    f: &mut Fields,
+) {
+    // A declared FCS (pcapng packet flags) is the last four bytes, shown once all are captured.
+    let declared = rem - limit == 4;
+    let fcs = |f: &mut Fields| {
+        if let Some(sum) = be32(d, rem - 4).filter(|_| d.len() >= rem) {
+            f.set_text("eth.fcs", || format!("0x{sum:08x}"));
+            f.set("eth.fcs.status", 2);
+        }
+    };
+    let Some((end, tag, tags)) = end else {
+        if declared {
+            fcs(f);
+        }
+        return;
+    };
+    let legacy = f.compat().is_40_or_42();
+    // A payload that claims more than the frame holds ends where the frame does; from 4.4 on
+    // that still leaves a declared FCS and what is in front of it to be shown.
+    let end = if end > limit && declared && !legacy {
+        limit
+    } else if end > limit {
+        if declared {
+            fcs(f);
+        }
+        return;
+    } else {
+        end
+    };
+    let total = rem.saturating_sub(end);
+    if total == 0 {
+        return;
+    }
+    let seen = d.get(end..rem.min(d.len())).unwrap_or(&[]);
+    // The minimum frame: 60 bytes, and from 4.4 on four more for every VLAN tag.
+    let minimum = 60 + if legacy { 0 } else { 4 * tags };
+    let need = minimum.saturating_sub(end);
+    // Zero padding behind a tag with a declared FCS follows a rule not worked out yet.
+    if declared
+        && legacy
+        && tag != Tag::None
+        && need > 0
+        && rem >= minimum
+        && !seen.iter().take(need).any(|&b| b != 0)
+    {
+        fcs(f);
+        return;
+    }
+    // A frame of 60 bytes or more that stops short of that minimum carries zero padding up
+    // to it; the capture must reach the end of the padding to tell, and any other byte means
+    // the tail is a trailer. With a declared FCS there must be four bytes after the payload.
+    let mut padding = 0;
+    if need > 0 && rem >= minimum && (!declared || total >= 4) {
+        let first = seen.get(..need).unwrap_or(seen);
+        let zeros = first.iter().take_while(|&&b| b == 0).count();
+        if zeros < first.len() {
+            // From 4.4 on the leading zeros are padding even when another byte follows.
+            if !legacy {
+                padding = zeros;
+            }
+        } else if first.len() < need {
+            return;
+        } else {
+            padding = need;
+        }
+    }
+    let left = total - padding;
+    if padding > 0 {
+        f.set_text("eth.padding", || {
+            hex_bytes(seen.get(..padding).unwrap_or(seen))
+        });
+    }
+    // The last four bytes are an FCS when declared, or on a plain frame of 64 bytes or more;
+    // a VLAN tag moves everything after the payload to its trailer.
+    let carve = declared || (tag == Tag::None && rem >= 64 && left >= 4);
+    // Padding leaving less than four bytes for the declared FCS shows nothing after it, except
+    // for three bytes (a 63 byte frame) cut by the capture: those are shown as captured.
+    let short = declared && padding > 0 && left < 4;
+    if short && (d.len() >= rem || left != 3) {
+        return;
+    }
+    if carve && !short {
+        fcs(f);
+    }
+    let shown = if carve && !short {
+        left.saturating_sub(4)
+    } else {
+        left
+    };
+    let rest = seen.get(padding..).unwrap_or(&[]);
+    let rest = rest.get(..shown).unwrap_or(rest);
+    if rest.is_empty() {
+        return;
+    }
+    match tag {
+        Tag::None => f.set_text("eth.trailer", || hex_bytes(rest)),
+        Tag::Vlan => f.set_text("vlan.trailer", || hex_bytes(rest)),
+        Tag::Ad => {}
     }
 }
 
@@ -1084,11 +1255,34 @@ fn ethernet_header(d: &[u8], f: &mut Fields) -> Option<u16> {
     }
     f.set_text("eth.dst", || mac(dst));
     f.set_text("eth.src", || mac(src));
-    if t < 1536 {
-        return None; // 802.3 length field: LLC, not handled
+    // The first three bytes of an address, with the group (0x010000) and local (0x020000)
+    // bits in place: `eth.ig` and `eth.lg` are derived from them.
+    let oui = |a: &[u8]| be32(a, 0).unwrap_or(0) >> 8;
+    f.set("eth.dst.oui", oui(dst));
+    f.set("eth.src.oui", oui(src));
+    f.set("eth.addr.oui", oui(dst));
+    f.set("eth.addr.oui", oui(src));
+    match t {
+        // tshark shows a zero type/length as an Ethernet II type, whatever the frame size.
+        0 => {
+            f.set_text("eth.type", || "0x0000".to_owned());
+            None
+        }
+        // 802.3 length field: LLC follows, which is not handled.
+        1..=1500 => {
+            f.set("eth.len", t);
+            None
+        }
+        // Neither a valid length nor a type.
+        1501..=1535 => {
+            f.set_text("eth.invalid_lentype", || format!("0x{t:04x}"));
+            None
+        }
+        _ => {
+            f.set_text("eth.type", || format!("0x{t:04x}")); // outer type, as tshark reports it
+            Some(t)
+        }
     }
-    f.set_text("eth.type", || format!("0x{t:04x}")); // outer type, as tshark reports it
-    Some(t)
 }
 
 /// Radiotap integers are little endian. Skip all presence words before the
@@ -1417,16 +1611,36 @@ fn cooked_protocol(kind: u16, f: &mut Fields) {
 
 fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields) {
     while matches!(t, 0x8100 | 0x88a8 | 0x9100) {
-        let name = if t == 0x88a8 { "ieee8021ad" } else { "vlan" };
+        let (name, tci) = if t == 0x88a8 {
+            ("ieee8021ad", "ieee8021ad.tci")
+        } else {
+            ("vlan", "vlan.tci")
+        };
+        // An 802.1ad tag matches a bare filter once two bytes of it are captured.
+        if name == "ieee8021ad" && d.len() >= off + 2 {
+            f.9.mark(HeaderPresence::AD);
+        }
         let _ = f.layer(
             name,
             (d.len().saturating_sub(off), rem.saturating_sub(off)),
             2,
             4,
         );
-        let Some(inner) = be16(d, off + 2) else {
+        // The tag control information: priority, drop eligible and VLAN ID. A VLAN tag shows
+        // them once these two bytes are captured; an 802.1ad tag only with its whole header.
+        let inner = be16(d, off + 2);
+        if let Some(control) = be16(d, off).filter(|_| name == "vlan" || inner.is_some()) {
+            f.set(tci, control);
+        }
+        let Some(inner) = inner else {
             return;
         };
+        if name == "vlan" {
+            match inner {
+                0..=1500 => f.set("vlan.len", inner),
+                _ => f.set_text("vlan.etype", || format!("0x{inner:04x}")),
+            }
+        }
         t = inner;
         off += 4;
     }
@@ -1521,31 +1735,97 @@ fn arp(d: &[u8], rem: usize, f: &mut Fields) {
     if (2..8).contains(&d.len()) {
         f.9.mark(HeaderPresence::ARP);
     }
+    // Each fixed field appears as soon as its bytes are captured.
+    if let Some(v) = be16(d, 0) {
+        f.set("arp.hw.type", v);
+    }
+    if let Some(v) = be16(d, 2) {
+        f.set_text("arp.proto.type", || format!("0x{v:04x}"));
+    }
+    if let Some(v) = byte(d, 4) {
+        f.set("arp.hw.size", v);
+    }
+    if let Some(v) = byte(d, 5) {
+        f.set("arp.proto.size", v);
+    }
     if let Some(v) = be16(d, 6) {
         f.set("arp.opcode", v);
     }
     // tshark emits addresses only once the *whole* ARP packet is present.
     let (hln, pln) = (byte(d, 4), byte(d, 5));
     if let (Some(hln), Some(pln)) = (hln, pln) {
-        if d.len() < 8 + 2 * (hln as usize + pln as usize) {
+        let (hln, pln) = (usize::from(hln), usize::from(pln));
+        let whole = d.len() >= 8 + 2 * (hln + pln);
+        // Observed with tshark 4.2.2 (see docs/tshark-behaviour.md): a packet that ends inside
+        // the addresses shows the first one only from a length that depends on the opcode.
+        let need = match be16(d, 6) {
+            Some(1 | 2 | 4 | 6) => 8 + 2 * (hln + pln),
+            Some(3 | 5 | 8) => 8 + 2 * hln + pln,
+            Some(9 | 11..=23) => 8 + hln + pln,
+            _ => 8 + hln,
+        };
+        if d.len() < need {
             return;
         }
-        f.14 = arp_operation(d, usize::from(hln), usize::from(pln), f.compat());
-        if be16(d, 0) == Some(1) && hln == 6 {
-            if let Some(m) = slice(d, 8, 6) {
-                f.set_text("arp.src.hw_mac", || mac(m));
+        if whole {
+            f.14 = arp_operation(d, hln, pln, f.compat());
+        }
+        // 4.0 prints a set flag as 1.
+        let on = if f.compat() == Compat::V40 {
+            "1"
+        } else {
+            "True"
+        };
+        match f.14 {
+            Some(ArpOperation::Probe) => f.set("arp.isprobe", on),
+            Some(ArpOperation::Announcement) => {
+                f.set("arp.isannouncement", on);
+                f.set("arp.isgratuitous", on);
+            }
+            Some(ArpOperation::GratuitousRequest | ArpOperation::GratuitousReply) => {
+                f.set("arp.isgratuitous", on);
+            }
+            _ => {}
+        }
+        // Ethernet and IEEE 802 hardware addresses are shown as MACs, others as bytes.
+        let mac_hw = matches!(be16(d, 0), Some(1 | 6)) && hln == 6;
+        let ipv4 = be16(d, 2) == Some(0x0800) && pln == 4;
+        let (src_hw, src_p) = (8, 8 + hln);
+        let (dst_hw, dst_p) = (8 + hln + pln, 8 + 2 * hln + pln);
+        for (hw, name_mac, name_raw) in [
+            (src_hw, "arp.src.hw_mac", "arp.src.hw"),
+            (dst_hw, "arp.dst.hw_mac", "arp.dst.hw"),
+        ] {
+            if let Some(a) = slice(d, hw, hln).filter(|a| !a.is_empty()) {
+                if mac_hw {
+                    f.set_text(name_mac, || mac(a));
+                } else {
+                    f.set_text(name_raw, || hex_bytes(a));
+                }
             }
         }
-        if be16(d, 2) == Some(0x0800) && pln == 4 {
-            let base = 8 + 2 * hln as usize - hln as usize; // after sender hw address
-            if let Some(a) = slice(d, base, 4) {
-                f.set_text("arp.src.proto_ipv4", || ipv4_addr(a));
-            }
-            if let Some(a) = slice(d, base + 4 + hln as usize, 4) {
-                f.set_text("arp.dst.proto_ipv4", || ipv4_addr(a));
+        for (p, name_ip, name_raw) in [
+            (src_p, "arp.src.proto_ipv4", "arp.src.proto"),
+            (dst_p, "arp.dst.proto_ipv4", "arp.dst.proto"),
+        ] {
+            if let Some(a) = slice(d, p, pln).filter(|a| !a.is_empty()) {
+                if ipv4 {
+                    f.set_text(name_ip, || ipv4_addr(a));
+                } else {
+                    f.set_text(name_raw, || hex_bytes(a));
+                }
             }
         }
     }
+}
+
+/// Bytes as plain lowercase hex, the way `-T fields` prints a byte-string field.
+fn hex_bytes(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1923,6 +2203,28 @@ fn igmp_membership(data: &[u8], reported: usize, f: &mut Fields) {
             f.set_text("igmp.maddr", || ipv4_addr(group));
         }
     }
+    if kind == 0x22 {
+        igmp_group_records(data, f);
+    }
+}
+
+// RFC 3376 section 4.2: a v3 report holds a record count at offset 6 and then
+// one record per group (type, auxiliary data length in words, source count,
+// group address, sources, auxiliary data). Each group address repeats
+// `igmp.maddr`, and a record only counts once its address is captured.
+fn igmp_group_records(data: &[u8], f: &mut Fields) {
+    let Some(count) = be16(data, 6) else { return };
+    let mut pos = 8;
+    for _ in 0..count {
+        let Some(group) = slice(data, pos + 4, 4) else {
+            return;
+        };
+        f.set_text("igmp.maddr", || ipv4_addr(group));
+        let (Some(aux), Some(sources)) = (byte(data, pos + 1), be16(data, pos + 2)) else {
+            return;
+        };
+        pos += 8 + 4 * usize::from(sources) + 4 * usize::from(aux);
+    }
 }
 
 // RFC 4303 section 2. Read only the fixed eight-byte public header.
@@ -2025,6 +2327,11 @@ fn ipv4_layer<'a>(
     let base_cut = !quoted && !f.check((d.len(), rem), 20);
     // `ip.len` of 0 is read as TCP segmentation offload: tshark shows the reported length of the
     // packet instead (as a 16-bit value), skips the "Bogus IP length" check and carries on.
+    if let Some(v) = byte(d, 1) {
+        f.set_text("ip.dsfield", || format!("0x{v:02x}"));
+        f.set("ip.dsfield.dscp", v >> 2);
+        f.set("ip.dsfield.ecn", v & 3);
+    }
     let raw_total = be16(d, 2);
     let tso = raw_total == Some(0);
     let total = if tso {
@@ -2059,6 +2366,8 @@ fn ipv4_layer<'a>(
     }
     if let Some(v) = be16(d, 10) {
         f.set_text("ip.checksum", || format!("0x{v:04x}"));
+        // Checksum verification is off by default: tshark reports "Unverified".
+        f.set("ip.checksum.status", 2);
     }
     if let Some(a) = slice(d, 12, 4) {
         f.set_text("ip.src", || ipv4_addr(a));
@@ -2120,7 +2429,16 @@ fn ipv4_layer<'a>(
             }
             ipv4_extension(proto, payload, reported?, more_fragments, f);
         }
-        1 => icmp(payload, reported, quoted, f, false),
+        0 | 43 | 44 | 60 if quoted => {
+            if proto == 44 {
+                ipv6_fraghdr_fields(payload, f);
+            } else {
+                ipv6_ext_head(proto, payload, f);
+                let size = (usize::from(byte(payload, 1).unwrap_or(0)) + 1) * 8;
+                ipv6_ext_fields(proto, payload, size, f);
+            }
+        }
+        1 => icmp(payload, reported, (quoted, more_fragments), f, false),
         2 if total > hl => {
             if !quoted {
                 f.proto("igmp");
@@ -2179,7 +2497,17 @@ fn ipv4_extension(proto: u8, d: &[u8], reported: usize, more: bool, f: &mut Fiel
     } else {
         (usize::from(byte(d, 1).unwrap_or(0)) + 1) * 8
     };
-    if f.layer(name, (d.len(), reported), enter, size) {
+    let entered = !f.thrown() && d.len() >= enter;
+    let complete = f.layer(name, (d.len(), reported), enter, size);
+    if entered {
+        if proto == 44 {
+            ipv6_fraghdr_fields(d, f);
+        } else {
+            ipv6_ext_head(proto, d, f);
+            ipv6_ext_fields(proto, d, size, f);
+        }
+    }
+    if complete {
         if matches!(proto, 0 | 60) {
             check_ipv6_options(d, reported, size, f);
         }
@@ -2197,6 +2525,99 @@ fn ipv4_extension(proto: u8, d: &[u8], reported: usize, more: bool, f: &mut Fiel
             .filter(|last| more && **last == "_ws.malformed")
     {
         *last = "_ws.unreassembled";
+    }
+}
+
+/// How `-T fields` prints a boolean: tshark 4.0 prints 1 and 0, later releases True and False.
+fn bool_text(v: bool, compat: Compat) -> &'static str {
+    match (compat == Compat::V40, v) {
+        (true, true) => "1",
+        (true, false) => "0",
+        (false, true) => "True",
+        (false, false) => "False",
+    }
+}
+
+fn ipv6_fraghdr_fields(h: &[u8], f: &mut Fields) {
+    if let (Some(n), Some(word), Some(id)) = (byte(h, 0), be16(h, 2), be32(h, 4)) {
+        f.set("ipv6.fraghdr.nxt", n);
+        f.set_text("ipv6.fraghdr.reserved_octet", || {
+            format!("0x{:02x}", byte(h, 1).unwrap_or(0))
+        });
+        f.set("ipv6.fraghdr.offset", word >> 3);
+        f.set("ipv6.fraghdr.reserved_bits", (word >> 1) & 3);
+        f.set("ipv6.fraghdr.more", bool_text(word & 1 != 0, f.compat()));
+        f.set_text("ipv6.fraghdr.ident", || format!("0x{id:08x}"));
+    }
+}
+
+fn ipv6_ext_head(nh: u8, h: &[u8], f: &mut Fields) {
+    let (nxt, len, oct) = match nh {
+        0 => (
+            "ipv6.hopopts.nxt",
+            "ipv6.hopopts.len",
+            "ipv6.hopopts.len_oct",
+        ),
+        43 => (
+            "ipv6.routing.nxt",
+            "ipv6.routing.len",
+            "ipv6.routing.len_oct",
+        ),
+        _ => (
+            "ipv6.dstopts.nxt",
+            "ipv6.dstopts.len",
+            "ipv6.dstopts.len_oct",
+        ),
+    };
+    // Nothing is shown until the length octet is there too.
+    if let (Some(&n), Some(&l)) = (h.first(), h.get(1)) {
+        f.set(nxt, n);
+        f.set(len, l);
+        f.set(oct, (usize::from(l) + 1) * 8);
+    }
+}
+
+/// Fields of the body of a hop-by-hop, destination options or routing header (`h` starts at its
+/// next-header octet and may be cut short by the capture).
+fn ipv6_ext_fields(nh: u8, h: &[u8], size: usize, f: &mut Fields) {
+    if nh == 43 {
+        if let (Some(t), Some(s)) = (byte(h, 2), byte(h, 3)) {
+            f.set("ipv6.routing.type", t);
+            f.set("ipv6.routing.segleft", s);
+        }
+        return;
+    }
+    let mut pos = 2;
+    while pos < size {
+        // The length octet is read before anything is shown, even for Pad1.
+        let (Some(&t), Some(&l)) = (h.get(pos), h.get(pos + 1)) else {
+            return;
+        };
+        f.set_text("ipv6.opt.type", || format!("0x{t:02x}"));
+        if t == 0 {
+            pos += 1;
+            continue;
+        }
+        let l = usize::from(l);
+        f.set("ipv6.opt.type.action", t >> 6);
+        f.set("ipv6.opt.type.change", bool_text(t & 0x20 != 0, f.compat()));
+        f.set_text("ipv6.opt.type.rest", || format!("0x{:02x}", t & 0x1f));
+        f.set("ipv6.opt.length", l);
+        // The values are read at the option's start whatever its declared length is.
+        match t {
+            5 => {
+                if let Some(v) = be16(h, pos + 2) {
+                    f.set("ipv6.opt.router_alert", v);
+                }
+            }
+            0xc2 => {
+                if let Some(v) = be32(h, pos + 2) {
+                    f.set("ipv6.opt.jumbo", v);
+                }
+            }
+            _ => {}
+        }
+        pos += 2 + l;
     }
 }
 
@@ -2295,6 +2716,12 @@ fn ipv6_layer<'a>(
     if b0 >> 4 != 6 {
         return None;
     }
+    if let Some(w) = be32(d, 0) {
+        f.set_text("ipv6.tclass", || format!("0x{:08x}", (w >> 20) & 0xff));
+        f.set("ipv6.tclass.dscp", (w >> 22) & 0x3f);
+        f.set("ipv6.tclass.ecn", (w >> 20) & 3);
+        f.set_text("ipv6.flow", || format!("0x{:06x}", w & 0xfffff));
+    }
     let nxt = byte(d, 6);
     // tshark adds payload length and next header together: neither shows up in a header cut
     // before byte 7 (verified on quoted headers of 1..49 bytes).
@@ -2329,10 +2756,14 @@ fn ipv6_layer<'a>(
     loop {
         let step = match nh {
             0 | 43 | 60 => {
+                ipv6_ext_head(nh, d.get(off..).unwrap_or_default(), f);
                 if !quoted && !f.check((end, claimed), off + 2) {
                     return None;
                 }
                 let size = (usize::from(byte(d, off + 1)?) + 1) * 8;
+                if let Some(h) = d.get(off..) {
+                    ipv6_ext_fields(nh, h, size, f);
+                }
                 if !quoted && !f.check((end, claimed), off + size) {
                     return None;
                 }
@@ -2352,6 +2783,7 @@ fn ipv6_layer<'a>(
                     return None;
                 }
                 let word = be16(d, off + 2)?;
+                ipv6_fraghdr_fields(d.get(off..).unwrap_or_default(), f);
                 if word & 0xfff9 != 0 {
                     // RFC 8200 section 4.5. A cut initial fragment can still
                     // supply UDP bytes when IPv6 defragmentation is off.
@@ -2432,7 +2864,7 @@ fn ipv6_layer<'a>(
                     f.9.mark(HeaderPresence::ICMPV6);
                 }
             }
-            icmp(payload, reported, quoted, f, true);
+            icmp(payload, reported, (quoted, false), f, true);
         }
         33 => dccp_header(payload, quoted, f),
         89 => ospf_header(payload, quoted, f),
@@ -2474,7 +2906,9 @@ fn neighbor_options(d: &[u8], reported: usize, f: &mut Fields) {
     }
 }
 
-fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: bool) {
+/// `context`: the message is quoted in an error, and it is the first piece of a fragmented packet.
+fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields, v6: bool) {
+    let (quoted, fragmented) = context;
     // tshark: ICMP shorter than 6 bytes is Malformed with no fields at all; ICMPv6 starts
     // yielding the type with the first byte (verified by truncating every length).
     if !quoted {
@@ -2501,10 +2935,13 @@ fn icmp(d: &[u8], reported: Option<usize>, quoted: bool, f: &mut Fields, v6: boo
     if let Some(v) = byte(d, 1) {
         f.set(cn, v);
     }
-    if !quoted
-        && !f.5.disabled
-        && matches!((v6, kind), (false, Some(0 | 8)) | (true, Some(128 | 129)))
-    {
+    if v6 {
+        icmp::message_v6(d, reported.unwrap_or(d.len()), (quoted, fragmented), f);
+    } else {
+        icmp::message(d, reported.unwrap_or(d.len()), (quoted, fragmented), f);
+    }
+    // Also without taps: the conversation table pairs echo replies with their requests.
+    if !quoted && matches!((v6, kind), (false, Some(0 | 8)) | (true, Some(128 | 129))) {
         if let (Some(pair), Some(ty), Some(sum), Some(id), Some(seq)) =
             (f.3, kind, be16(d, 2), be16(d, 4), be16(d, 6))
         {
@@ -2711,6 +3148,17 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
     }
     if let Some(v) = be16(d, 6) {
         f.set_text("udp.checksum", || format!("0x{v:04x}"));
+        // 3 is "Not present" (a zero checksum over IPv4), 4 "Illegal" (zero over IPv6).
+        f.set(
+            "udp.checksum.status",
+            if v != 0 {
+                2
+            } else if v6 {
+                4
+            } else {
+                3
+            },
+        );
     }
     let Some((src, dst)) = ports else { return };
     let end = length.filter(|_| !jumbo).map_or(d.len(), usize::from);
@@ -2829,6 +3277,16 @@ fn dhcp_header(data: &[u8], reported: usize, f: &mut Fields) {
         if let Some(ip) = slice(data, offset, 4) {
             f.set_text(name, || ipv4_addr(ip));
         }
+    }
+    crate::dhcp::header(data, f);
+    // The hardware address shows as a MAC only for Ethernet-like six-byte addresses.
+    if hw_len == 6 && matches!(byte(data, 1), Some(1 | 6)) {
+        if let Some(address) = slice(data, 28, 6) {
+            f.set_text("dhcp.hw.mac_addr", || mac(address));
+        }
+    }
+    if data.get(236..240) == Some(&[99, 130, 83, 99]) {
+        crate::dhcp::options(data, f);
     }
 }
 
@@ -3040,6 +3498,28 @@ fn dns_udp(payload: &[u8], name: &'static str, mdns: bool, f: &mut Fields) {
 
 /// The protocol the first port of a segment that has one selects, if a port selects any: a port
 /// that another dissector owns without a known name ends the search.
+/// Hands a TCP payload to TLS; the flow table redoes this with the conversation's state.
+fn tls_payload(payload: &[u8], registered: bool, ports: (u16, u16), f: &mut Fields) {
+    let app_port = [ports.0, ports.1]
+        .into_iter()
+        .find(|&p| registered && crate::tls::port_app(p).is_some())
+        .unwrap_or(0);
+    if let Some(sg) = f.2.as_deref_mut() {
+        sg.tls = Some(registered);
+        sg.tls_app = app_port;
+    }
+    crate::tls::dissect(
+        payload,
+        registered,
+        &mut crate::tls::State::on_port(
+            app_port,
+            !f.compat().is_40_or_42() && f.compat() != Compat::V44,
+        ),
+        0,
+        &mut crate::tls::Sink::Frame(f),
+    );
+}
+
 fn tcp_name(src: u16, dst: u16, compat: Compat, ntp: bool) -> Option<&'static str> {
     let order = if src < dst {
         [(src, false), (dst, true)]
@@ -3421,6 +3901,9 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
                 _ => match tcp_name(src, dst, f.compat(), ntp) {
                     Some(name) => {
                         f.proto(name);
+                        if name == "tls" {
+                            tls_payload(payload, true, (src, dst), f);
+                        }
                         // Observed: the SSH dissector wants more than four bytes.
                         if name == "ssh" && rep <= 4 {
                             f.exception(false);
@@ -3429,7 +3912,20 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
                     None if payload.len() < rep.min(4) => f.exception(true),
                     // An unclaimed payload inside an ICMP quote is not a hierarchy node.
                     None if quote != Quote::No => {}
-                    None => f.proto("data"),
+                    None if owner == crate::http::Owner::Other
+                        && crate::tls::heuristic(payload) =>
+                    {
+                        f.proto("tls");
+                        tls_payload(payload, false, (src, dst), f);
+                    }
+                    None => {
+                        if owner == crate::http::Owner::Other {
+                            if let Some(sg) = f.2.as_deref_mut() {
+                                sg.tls_data = true;
+                            }
+                        }
+                        f.proto("data");
+                    }
                 },
             }
         }

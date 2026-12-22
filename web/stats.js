@@ -1,10 +1,14 @@
-// Statistics tabs of the page: Conversations, Endpoints, Protocols and I/O (packets and bytes over time).
+// Statistics tabs of the page: Connections (Zeek-style conn.log and the protocol logs dns.log,
+// http.log, ..., see docs/oxiwatch.md), Alerts (notice.log of oxiwatch rules on those logs), Conversations,
+// Endpoints, Protocols, I/O (packets and bytes over time) and More statistics (more-stats.mjs).
 // The worker counts (the CLI's `-z conv,*`, `-z endpoints,*`, `-z io,stat`, see worker-stats.js); this
 // file draws the result: sortable tables, a click on a row sets the display filter, and an inline SVG
 // chart (no library, no external request, nothing inline that the CSP forbids).
 //
 // The display filter of the page applies to every tab, like `-z conv,tcp,<filter>`: changing it
 // (or the tab, the type, the interval) cancels a running pass and starts the next one.
+
+import { MORE_STATS, drawMore, moreSpec } from "./more-stats.mjs";
 
 const SVG = "http://www.w3.org/2000/svg";
 const SHOW = 500; // rows drawn at first, and added by each "show more"
@@ -26,6 +30,109 @@ const svg = (tag, attrs = {}, ...kids) => {
   e.append(...kids);
   return e;
 };
+
+// Connections tab (conn.log). Cells come from Rust in the order of Zeek's #fields line.
+const F = { ts: 0, orig_h: 2, orig_p: 3, resp_h: 4, resp_p: 5, proto: 6, service: 7, duration: 8, orig_bytes: 9, resp_bytes: 10, state: 11, history: 15, orig_pkts: 16, resp_pkts: 18 };
+const CONN_COLUMNS = ["Start (s)", "Originator", "Responder", "Proto", "Service", "Duration (s)", "Bytes →", "Bytes ←", "Packets →", "Packets ←", "State", "History"];
+const STATE_COL = 10;
+const HISTORY_COL = 11;
+
+/** What each conn_state means, from Zeek's conn.log documentation, and how it is coloured. */
+export const STATES = {
+  S0: ["warn", "Connection attempt seen, no reply"],
+  S1: ["info", "Connection established, not terminated"],
+  SF: ["ok", "Normal establishment and termination"],
+  REJ: ["bad", "Connection attempt rejected"],
+  S2: ["info", "Established, close attempt by the originator seen (no reply from the responder)"],
+  S3: ["info", "Established, close attempt by the responder seen (no reply from the originator)"],
+  RSTO: ["bad", "Established, the originator aborted (sent a RST)"],
+  RSTR: ["bad", "Established, the responder aborted (sent a RST)"],
+  RSTOS0: ["bad", "The originator sent a SYN and then a RST; no SYN-ACK from the responder"],
+  RSTRH: ["bad", "The responder sent a SYN-ACK and then a RST; no SYN from the originator"],
+  SH: ["warn", "The originator sent a SYN and then a FIN; no SYN-ACK from the responder (half open)"],
+  SHR: ["warn", "The responder sent a SYN-ACK and then a FIN; no SYN from the originator"],
+  OTH: ["info", "No SYN seen, just midstream traffic (or not TCP)"],
+};
+
+/** History letters (upper case: originator, lower case: responder). */
+export const HISTORY = {
+  s: "SYN", h: "SYN-ACK", a: "pure ACK", d: "packet with payload", f: "FIN", r: "RST",
+  c: "bad checksum", g: "content gap", t: "retransmitted payload", w: "zero window",
+  i: "inconsistent packet (SYN and RST)", q: "multi-flag packet (SYN and FIN, or SYN and RST)", "^": "direction flipped",
+};
+
+const hostPort = (h, p, proto) => (proto === "tcp" || proto === "udp" ? (h.includes(":") ? `[${h}]:${p}` : `${h}:${p}`) : h);
+
+const NUMERIC = new Set(["count", "int", "port", "time", "interval", "double"]);
+
+/**
+ * The table shown for a protocol log of a conn result (`data.logs[i]`): Zeek's columns and cells,
+ * sort keys for the numeric columns (an unset `-` sorts first).
+ */
+export function logView(log) {
+  const numeric = log.types.map((t) => NUMERIC.has(t));
+  const keys = log.rows.map((r) => r.map((v, c) => (numeric[c] ? (v === "-" ? -Infinity : Number(v)) : null)));
+  return { columns: log.fields, rows: log.rows, keys };
+}
+
+/** Columns of the Alerts table: [title, notice.log column, numeric]. */
+const NOTICE_COLUMNS = [["Time", "ts", true], ["Alert", "note", false], ["Message", "msg", false], ["Detail", "sub", false],
+  ["Source", "src", false], ["Destination", "dst", false], ["Port", "p", true], ["Count", "n", true]];
+
+/** The table shown for an Alerts result: the chosen notice.log columns and the rows counted. */
+export function noticeView(data) {
+  const at = NOTICE_COLUMNS.map(([, name]) => data.fields.indexOf(name));
+  const rows = data.rows.map((r, i) => [...at.map((c) => r[c]), String(data.triggers[i])]);
+  const keys = rows.map((r) => r.map((v, c) => (c === at.length || NOTICE_COLUMNS[c]?.[2] ? (v === "-" ? -Infinity : Number(v)) : null)));
+  return { columns: [...NOTICE_COLUMNS.map(([t]) => t), "Rows"], rows, keys };
+}
+
+/** The table shown for a conn result: columns, display rows and sort keys (null: sort as text). */
+export function connectionView(data, epoch) {
+  const origin = Number(epoch) || 0;
+  const n = (v) => (v === "-" ? null : Number(v));
+  const rows = [];
+  const keys = [];
+  for (const c of data.rows) {
+    const start = Number(c[F.ts]) - origin;
+    const kind = c[F.proto] === "icmp" ? ` (type ${c[F.orig_p]}/${c[F.resp_p]})` : "";
+    rows.push([
+      origin ? start.toFixed(6) : c[F.ts],
+      hostPort(c[F.orig_h], c[F.orig_p], c[F.proto]),
+      hostPort(c[F.resp_h], c[F.resp_p], c[F.proto]),
+      c[F.proto] + kind, c[F.service], c[F.duration], c[F.orig_bytes], c[F.resp_bytes],
+      c[F.orig_pkts], c[F.resp_pkts], c[F.state], c[F.history],
+    ]);
+    keys.push([
+      origin ? start : Number(c[F.ts]), null, null, null, null, n(c[F.duration]) ?? 0,
+      n(c[F.orig_bytes]) ?? 0, n(c[F.resp_bytes]) ?? 0, n(c[F.orig_pkts]), n(c[F.resp_pkts]), null, null,
+    ]);
+  }
+  return { columns: CONN_COLUMNS, rows, keys };
+}
+
+function stateBadge(state) {
+  const [tone, meaning] = STATES[state] ?? ["info", state];
+  const b = document.createElement("span");
+  b.className = `state ${tone}`;
+  b.textContent = state;
+  b.title = meaning;
+  b.setAttribute("aria-label", `${state}: ${meaning}`);
+  return b;
+}
+
+function historyChips(history) {
+  if (history === "-") return [document.createTextNode("-")];
+  return [...history].map((ch) => {
+    const lower = ch.toLowerCase();
+    const who = ch === "^" ? "" : ch === lower ? "responder: " : "originator: ";
+    const s = document.createElement("span");
+    s.className = `hist ${ch === "^" ? "flip" : ch === lower ? "resp" : "orig"}`;
+    s.textContent = ch;
+    s.title = who + (HISTORY[lower] ?? "unknown");
+    return s;
+  });
+}
 
 /** A round upper bound for the axis: 1, 2, 5 times a power of ten. */
 export function niceMax(v) {
@@ -49,6 +156,13 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
   let sort = { col: -1, dir: 1 };
   let limit = SHOW;
   let metric = "frames";
+  let logName = "conn"; // the log the Connections tab shows
+  // Alerts: built-in rules turned off (names) and the user's own rules, kept in the browser.
+  const stored = (k) => { try { return localStorage.getItem(k) ?? ""; } catch { return ""; } };
+  const store = (k, v) => { try { localStorage.setItem(k, v); } catch { /* this visit only */ } };
+  let rulesOff = stored("oxishark.alerts.off").split("\n").filter(Boolean);
+  let customRules = stored("oxishark.alerts.custom");
+  let noticeSeq = 0; // id of the last notices request
   let timer = 0;
 
   const panel = $("stats");
@@ -67,9 +181,14 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
   const interval = $("stats-interval");
   for (const [v, label] of INTERVALS) interval.append(el("option", { value: v, textContent: label }));
   interval.value = "1";
+  const moreKind = $("stats-more-kind");
+  for (const [v, label] of MORE_STATS) moreKind.append(el("option", { value: v, textContent: label }));
+  const captureName = () => $("capture-name")?.textContent ?? "";
 
   const spec = () => {
+    if (tab === "connections" || tab === "alerts") return "conn";
     if (tab === "protocols") return "io,phs";
+    if (tab === "more") return moreKind.value;
     if (tab === "io") return `io,stat,${interval.value}`;
     return `${tab === "conversations" ? "conv" : "endpoints"},${type.value}`;
   };
@@ -88,9 +207,13 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     panel.hidden = !stats;
     $("stats-type-label").hidden = !(name === "conversations" || name === "endpoints");
     $("stats-interval-label").hidden = name !== "io";
+    $("stats-more-label").hidden = name !== "more";
+    // The Connections and Alerts tabs say what they do next to their own buttons.
+    $("stats-hint").hidden = name === "connections" || name === "alerts" || name === "more";
     $("stats-metric-label").hidden = name !== "io";
     if (stats) {
       if (stale || shown?.key !== key()) start();
+      else if (shown && !shown.pending) draw(); // Connections and Alerts share a pass
     } else {
       send({ type: "stats-cancel" });
       setBusy(false);
@@ -116,7 +239,9 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     note.textContent = "counting...";
     note.className = "";
     setBusy(true);
-    send({ type: "stats", id, spec: spec(), filter: filterText().trim() });
+    // The connection log carries the page's clock in its #open/#close lines, as Zeek's does.
+    const sent = spec() === "conn" ? `conn,${Math.floor(Date.now() / 1000)}` : tab === "more" ? moreSpec(spec(), captureName()) : spec();
+    send({ type: "stats", id, spec: sent, filter: filterText().trim() });
     pendingKey = { id, key: key(), filter: filterText() };
   }
   let pendingKey = null;
@@ -150,6 +275,15 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
   }
 
   function message(m) {
+    if (m.type === "stats-notices") {
+      if (m.id !== noticeSeq || !shown) return;
+      const result = JSON.parse(m.json);
+      // The worker dropped the pass (another tab ran, or the packet list was shown): count again.
+      if (!result.ok && /no finished/.test(result.message)) { start(); return; }
+      shown.notices = result;
+      if (tab === "alerts") draw();
+      return;
+    }
     if (m.id !== seq) return; // a cancelled pass's leftover
     if (m.type === "stats-progress") {
       setBusy(true, m.done, m.total);
@@ -179,9 +313,37 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     body.dataset.key = shown.key ?? ""; // for tests: which pass the table on screen is for
     note.className = "";
     const time = `${ms.toFixed(0)} ms`;
+    if (data.ok === false) {
+      note.textContent = data.message;
+      note.className = "err";
+      return;
+    }
+    if (data.kind === "text") {
+      const filter = shown.filter.trim();
+      note.textContent = `${data.stat} counted in ${time}` + (filter && !data.filtered ? "; the display filter does not apply to this statistic" : "");
+      if (!data.filtered) $("stats-scope").textContent = "Table filter: All frames";
+      body.append(...drawMore(data, { el, captureName: captureName(), filter, select }));
+      return;
+    }
     if (data.kind === "phs") {
       note.textContent = data.rows.length ? `Protocol hierarchy counted in ${time}` : "No matching protocols.";
       drawHierarchy(data);
+      return;
+    }
+    if (data.kind === "conn" && tab === "alerts") {
+      drawAlerts(time);
+      return;
+    }
+    if (data.kind === "conn") {
+      const log = logName === "conn" ? null : data.logs?.find((l) => l.name === logName);
+      if (log) {
+        note.textContent = log.rows.length ? `${log.rows.length.toLocaleString("en-US")} rows in ${log.name}.log, ${data.rows.length.toLocaleString("en-US")} connections, found in ${time}` : `No rows in ${log.name}.log.`;
+        drawLog(data, log);
+      } else {
+        logName = "conn";
+        note.textContent = data.rows.length ? `${data.rows.length.toLocaleString("en-US")} connections found in ${time}` : "No connections.";
+        drawConnections(data);
+      }
       return;
     }
     if (data.kind === "io") {
@@ -286,6 +448,188 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     const table = el("table", { className: "stats", id: "stats-table" }, el("caption", { textContent: `${data.title}${shown.filter.trim() ? ` (filter: ${shown.filter.trim()})` : ""}` }), header(data.columns, true, data.keys[0]?.map((k) => k === null) ?? []), tbody);
     const wrap = el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": data.title }, table);
     body.replaceChildren(wrap, more(idx.length, upto, draw) ?? "");
+  }
+
+  function drawConnections(data) {
+    const view = connectionView(data, firstEpoch());
+    const idx = order(view);
+    const tbody = el("tbody");
+    const upto = Math.min(idx.length, limit);
+    for (let k = 0; k < upto; k++) {
+      const i = idx[k];
+      const tr = el("tr", { tabIndex: 0, title: `Show packets: ${data.selectors[i]}` });
+      tr.dataset.filter = data.selectors[i];
+      view.rows[i].forEach((text, c) => {
+        const td = el("td");
+        if (c === STATE_COL) td.append(stateBadge(text));
+        else if (c === HISTORY_COL) td.append(...historyChips(text));
+        else td.textContent = text;
+        if (view.keys[i][c] !== null) td.className = "num";
+        tr.append(td);
+      });
+      tbody.append(tr);
+    }
+    tbody.addEventListener("click", (e) => { const r = e.target.closest("tr"); if (r) select(r.dataset.filter); });
+    tbody.addEventListener("keydown", (e) => {
+      const r = e.target.closest("tr");
+      if (r && e.key === "Enter") { select(r.dataset.filter); e.preventDefault(); }
+    });
+    const title = "Connections (Zeek conn.log)";
+    const caption = el("caption", { textContent: `${title}${shown.filter.trim() ? ` (filter: ${shown.filter.trim()})` : ""}` });
+    const table = el("table", { className: "stats conn", id: "stats-table" }, caption, header(view.columns, true, view.keys[0]?.map((k) => k === null) ?? []), tbody);
+    const wrap = el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": title }, table);
+    body.replaceChildren(logBar(data, "conn", data.log, data.rows.length, "One row per connection, as Zeek's conn.log (docs/oxiwatch.md). Click a connection to show its packets."), wrap, more(idx.length, upto, draw) ?? "");
+  }
+
+  /**
+   * The bar above a log: the log picker (conn.log and every protocol log, with its row count), the
+   * download of the log's text (what `oxiwatch -r <capture>` writes) and a hint.
+   */
+  function logBar(data, name, text, count, hint) {
+    const picker = el("select", { id: "conn-log" });
+    picker.append(el("option", { value: "conn", textContent: `conn.log (${data.rows.length.toLocaleString("en-US")})` }));
+    for (const l of data.logs ?? []) {
+      picker.append(el("option", { value: l.name, textContent: `${l.name}.log (${l.rows.length.toLocaleString("en-US")})`, disabled: !l.rows.length && l.name !== name }));
+    }
+    picker.value = name;
+    picker.addEventListener("change", () => {
+      logName = picker.value;
+      sort = { col: -1, dir: 1 };
+      limit = SHOW;
+      draw();
+      $("conn-log")?.focus();
+    });
+    const download = el("button", { type: "button", id: "conn-download", textContent: `Download ${name}.log`, title: "The same text the oxiwatch command writes" });
+    download.disabled = !count;
+    download.addEventListener("click", () => {
+      const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+      const a = el("a", { href: url, download: `${name}.log` });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    return el("p", { className: "bar" }, el("label", {}, "Log ", picker), " ", download, " ", el("span", { className: "hint", textContent: hint }));
+  }
+
+  /** A protocol log of the Connections tab (dns.log, http.log, ...) with Zeek's columns. */
+  function drawLog(data, log) {
+    const view = logView(log);
+    const idx = order(view);
+    const tbody = el("tbody");
+    const upto = Math.min(idx.length, limit);
+    for (let k = 0; k < upto; k++) {
+      const i = idx[k];
+      const tr = el("tr");
+      const filter = log.selectors[i];
+      if (filter) {
+        tr.tabIndex = 0;
+        tr.title = `Show packets: ${filter}`;
+        tr.dataset.filter = filter;
+      }
+      view.rows[i].forEach((text, c) => {
+        const td = el("td", { textContent: text });
+        if (view.keys[i][c] !== null) td.className = "num";
+        tr.append(td);
+      });
+      tbody.append(tr);
+    }
+    tbody.addEventListener("click", (e) => { const r = e.target.closest("tr"); if (r?.dataset.filter) select(r.dataset.filter); });
+    tbody.addEventListener("keydown", (e) => {
+      const r = e.target.closest("tr");
+      if (r?.dataset.filter && e.key === "Enter") { select(r.dataset.filter); e.preventDefault(); }
+    });
+    const title = `${log.name}.log (Zeek)`;
+    const caption = el("caption", { textContent: `${title}${shown.filter.trim() ? ` (filter: ${shown.filter.trim()})` : ""}` });
+    const table = el("table", { className: "stats zeek", id: "stats-table" }, caption, header(view.columns, true, view.keys[0]?.map((k) => k === null) ?? []), tbody);
+    const wrap = el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": title }, table);
+    body.replaceChildren(logBar(data, log.name, log.log, log.rows.length, `One row per ${log.name} event, as Zeek's ${log.name}.log (docs/oxiwatch.md). Click a row to show its connection's packets.`), wrap, more(idx.length, upto, draw) ?? "");
+  }
+
+  /** Asks the worker for the notices of the rules that are on (the pass is finished). */
+  function askNotices() {
+    shown.notices = null;
+    send({ type: "stats-notices", id: ++noticeSeq, off: rulesOff.join("\n"), custom: customRules });
+  }
+
+  /**
+   * The Alerts tab: a switch per built-in rule, the user's own rules, and notice.log of those rules
+   * on the logs of the pass (what `oxiwatch --rules` writes), a click on an alert showing the
+   * packets of the connections it counted.
+   */
+  function drawAlerts(time) {
+    if (shown.notices === undefined) askNotices();
+    const result = shown.notices;
+    if (!result) {
+      note.textContent = "evaluating the rules...";
+      return;
+    }
+    const rules = el("fieldset", { className: "metric rules", id: "alert-rules" }, el("legend", { textContent: "Rules" }));
+    for (const r of result.builtin ?? []) {
+      const box = el("input", { type: "checkbox", checked: r.on, value: r.name });
+      box.addEventListener("change", () => {
+        rulesOff = rulesOff.filter((n) => n !== r.name);
+        if (!box.checked) rulesOff.push(r.name);
+        store("oxishark.alerts.off", rulesOff.join("\n"));
+        askNotices();
+      });
+      rules.append(el("label", { title: r.about }, box, ` ${r.name}`));
+    }
+    const text = el("textarea", { id: "alert-custom", rows: 6, spellcheck: false, value: customRules, placeholder: "rule My::Many_Rejected {\n    where conn_state == REJ\n    group id.orig_h\n    above 3\n}", "aria-label": "Your rules" });
+    const apply = el("button", { type: "button", id: "alert-apply", textContent: "Apply" });
+    apply.addEventListener("click", () => {
+      customRules = text.value;
+      store("oxishark.alerts.custom", customRules);
+      askNotices();
+    });
+    const own = el("details", { id: "alert-own", open: Boolean(customRules.trim()) || !result.ok },
+      el("summary", { textContent: "Your rules (the oxiwatch --rules format, docs/oxiwatch.md)" }), text, el("p", { className: "bar" }, apply));
+    const about = el("ul", { className: "hint", id: "alert-about" }, ...(result.builtin ?? []).map((r) => el("li", {}, el("strong", { textContent: r.name }), `: ${r.about}`)));
+    const head = el("div", {}, rules, own);
+    if (!result.ok) {
+      note.textContent = result.message;
+      note.className = "err";
+      body.replaceChildren(head, about);
+      return;
+    }
+    const view = noticeView(result);
+    note.textContent = result.rows.length ? `${result.rows.length.toLocaleString("en-US")} alerts from ${shown.data.rows.length.toLocaleString("en-US")} connections in ${time}` : "No alerts.";
+    const idx = order(view);
+    const tbody = el("tbody");
+    const upto = Math.min(idx.length, limit);
+    for (let k = 0; k < upto; k++) {
+      const i = idx[k];
+      const tr = el("tr");
+      const filter = result.selectors[i];
+      if (filter) {
+        tr.tabIndex = 0;
+        tr.title = `Show the packets of the ${result.triggers[i]} rows it counted`;
+        tr.dataset.filter = filter;
+      }
+      view.rows[i].forEach((v, c) => tr.append(el("td", { textContent: v, className: view.keys[i][c] !== null ? "num" : "" })));
+      tbody.append(tr);
+    }
+    tbody.addEventListener("click", (e) => { const r = e.target.closest("tr"); if (r?.dataset.filter) select(r.dataset.filter); });
+    tbody.addEventListener("keydown", (e) => {
+      const r = e.target.closest("tr");
+      if (r?.dataset.filter && e.key === "Enter") { select(r.dataset.filter); e.preventDefault(); }
+    });
+    const title = "Alerts (Zeek notice.log)";
+    const caption = el("caption", { textContent: `${title}${shown.filter.trim() ? ` (filter: ${shown.filter.trim()})` : ""}` });
+    const table = el("table", { className: "stats zeek", id: "stats-table" }, caption, header(view.columns, true, view.keys[0]?.map((k) => k === null) ?? []), tbody);
+    const download = el("button", { type: "button", id: "notice-download", textContent: "Download notice.log", title: "The same text as oxiwatch --rules writes" });
+    download.disabled = !result.rows.length;
+    download.addEventListener("click", () => {
+      const url = URL.createObjectURL(new Blob([result.log], { type: "text/plain" }));
+      const a = el("a", { href: url, download: "notice.log" });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    const bar = el("p", { className: "bar" }, download, " ", el("span", { className: "hint", textContent: "Rules run on the logs of the Connections tab (crates/oxiwatch/rules/builtin.rules, the same file oxiwatch --rules reads). Click an alert to show the packets it counted." }));
+    const wrap = el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": title }, table);
+    body.replaceChildren(head, bar, wrap, more(idx.length, upto, draw) ?? "", about);
   }
 
   function drawIo(data) {
@@ -395,6 +739,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
   }
   type.addEventListener("change", () => start());
   interval.addEventListener("change", () => start());
+  moreKind.addEventListener("change", () => start());
   for (const r of document.querySelectorAll("input[name=stats-metric]")) {
     r.addEventListener("change", () => { metric = r.value; if (shown?.data.kind === "io") draw(); });
   }

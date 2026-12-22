@@ -6,8 +6,10 @@
 pub mod capture;
 #[cfg(feature = "compression")]
 pub mod compress;
+mod dhcp;
 pub mod dissect;
 mod dns;
+mod dns_rr;
 pub mod flow;
 mod hart;
 pub mod hierarchy;
@@ -20,6 +22,7 @@ mod reasm;
 pub mod save;
 pub mod stats;
 pub mod table;
+mod tls;
 
 pub use capture::{
     Capture, CaptureError, CaptureReader, ChunkParser, Frame, OpenError, Poll, read_capture,

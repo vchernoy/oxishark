@@ -23,12 +23,13 @@ pub(crate) enum Source {
     /// field yields whether the masked bits are non-zero; it exists whenever `base` does.
     Bits(&'static str, u64, u32),
     /// A bit group of `dns.flags` that tshark does not show for every DNS-like packet:
-    /// `response_only` fields are left out of queries (0x8000 clear), `not_llmnr` fields do not
+    /// `show_if` is the set of flag bits one of which must be set for the field to exist (0 for any
+    /// packet; 0x8000 leaves it out of queries), `not_llmnr` fields do not
     /// exist for LLMNR (UDP port 5355), which has its own flags.
     DnsBits {
         mask: u64,
         shift: u32,
-        response_only: bool,
+        show_if: u64,
         not_llmnr: bool,
     },
 }
@@ -88,24 +89,13 @@ impl FieldDef {
             Source::Direct(n) => direct(n, f),
             Source::Present(n) => fields.get_all(n).next().is_some() && f(Val::Bool(true)),
             Source::Union(names) => names.iter().any(|n| direct(n, f)),
-            Source::Bits(base, mask, shift) => {
-                any_bits(ty, fields, base, mask, shift, false, false, f)
-            }
+            Source::Bits(base, mask, shift) => any_bits(ty, fields, base, mask, shift, 0, false, f),
             Source::DnsBits {
                 mask,
                 shift,
-                response_only,
+                show_if,
                 not_llmnr,
-            } => any_bits(
-                ty,
-                fields,
-                "dns.flags",
-                mask,
-                shift,
-                response_only,
-                not_llmnr,
-                f,
-            ),
+            } => any_bits(ty, fields, "dns.flags", mask, shift, show_if, not_llmnr, f),
         }
     }
 
@@ -124,13 +114,11 @@ impl FieldDef {
                 .iter()
                 .flat_map(|n| direct(self.ty, n, fields))
                 .collect(),
-            Source::Bits(base, mask, shift) => {
-                bits(self.ty, fields, base, mask, shift, false, false)
-            }
+            Source::Bits(base, mask, shift) => bits(self.ty, fields, base, mask, shift, 0, false),
             Source::DnsBits {
                 mask,
                 shift,
-                response_only,
+                show_if,
                 not_llmnr,
             } => bits(
                 self.ty,
@@ -138,10 +126,20 @@ impl FieldDef {
                 "dns.flags",
                 mask,
                 shift,
-                response_only,
+                show_if,
                 not_llmnr,
             ),
         }
+    }
+}
+
+/// `0x8020` is the rule of `dns.flags.authenticated`: queries have it only when the bit is set up to
+/// tshark 4.2; from 4.4 on it exists in responses alone.
+fn effective_show_if(show_if: u64, fields: &Fields) -> u64 {
+    if show_if == 0x8020 && !fields.compat().is_40_or_42() {
+        0x8000
+    } else {
+        show_if
     }
 }
 
@@ -152,19 +150,20 @@ fn bits(
     base: &str,
     mask: u64,
     shift: u32,
-    response_only: bool,
+    show_if: u64,
     not_llmnr: bool,
 ) -> Vec<Value> {
     if not_llmnr && dns_kind(fields) == "llmnr" {
         return Vec::new();
     }
+    let show_if = effective_show_if(show_if, fields);
     fields
         .get_all(base)
         .filter_map(|t| match parse_field_text(FieldType::Uint(64), t) {
             Some(Value::Uint(v)) => Some(v),
             _ => None,
         })
-        .filter(|v| !response_only || v & 0x8000 != 0)
+        .filter(|v| show_if == 0 || v & show_if != 0)
         .map(|v| v & mask)
         .map(|v| {
             if ty == FieldType::Bool {
@@ -184,20 +183,21 @@ fn any_bits<'a>(
     base: &'static str,
     mask: u64,
     shift: u32,
-    response_only: bool,
+    show_if: u64,
     not_llmnr: bool,
     f: &mut impl FnMut(Val<'a>) -> bool,
 ) -> bool {
     if not_llmnr && dns_kind(fields) == "llmnr" {
         return false;
     }
+    let show_if = effective_show_if(show_if, fields);
     fields
         .get_all(base)
         .filter_map(|t| match parse_field_val(FieldType::Uint(64), t) {
             Some(Val::Uint(v)) => Some(v),
             _ => None,
         })
-        .filter(|v| !response_only || v & 0x8000 != 0)
+        .filter(|v| show_if == 0 || v & show_if != 0)
         .map(|v| v & mask)
         .any(|v| {
             f(if ty == FieldType::Bool {
@@ -218,9 +218,40 @@ fn direct(ty: FieldType, name: &str, fields: &Fields) -> Vec<Value> {
 
 /// Protocol names usable on their own (`tcp`, `dns`).
 pub const PROTOCOLS: &[&str] = &[
-    "frame", "eth", "sll", "null", "ppp", "radiotap", "wlan", "arp", "ip", "ipv6", "icmp",
-    "icmpv6", "tcp", "udp", "dns", "mdns", "llmnr", "http", "ssdp", "ah", "esp", "ntp", "igmp",
-    "vrrp", "sctp", "ospf", "dccp", "mpls", "lldp", "dhcp", "dhcpv6",
+    "frame",
+    "eth",
+    "vlan",
+    "ieee8021ad",
+    "sll",
+    "null",
+    "ppp",
+    "radiotap",
+    "wlan",
+    "arp",
+    "ip",
+    "ipv6",
+    "icmp",
+    "icmpv6",
+    "tcp",
+    "udp",
+    "dns",
+    "mdns",
+    "llmnr",
+    "http",
+    "ssdp",
+    "ah",
+    "esp",
+    "ntp",
+    "igmp",
+    "vrrp",
+    "sctp",
+    "ospf",
+    "dccp",
+    "mpls",
+    "lldp",
+    "dhcp",
+    "dhcpv6",
+    "tls",
 ];
 
 /// Which protocol name tshark gives a frame carrying `dns.*` fields: UDP port 53 is `dns`, 5353
@@ -255,10 +286,17 @@ fn udp_port_is(fields: &Fields, port: &str) -> bool {
 }
 
 fn has_prefix(fields: &Fields, name: &str) -> bool {
-    fields
-        .0
-        .iter()
-        .any(|(n, _)| n.strip_prefix(name).is_some_and(|r| r.starts_with('.')))
+    fields.0.iter().any(|(n, _)| {
+        n.strip_prefix(name).is_some_and(|r| {
+            // The extension headers carried by IPv4 (protocols 0, 43, 44, 60) record
+            // `ipv6.*` fields without an IPv6 layer: they do not make `ipv6` present.
+            r.starts_with('.')
+                && !(name == "ipv6"
+                    && ["opt", "hopopts", "routing", "fraghdr", "dstopts"]
+                        .iter()
+                        .any(|x| r[1..].split('.').next() == Some(*x)))
+        })
+    })
 }
 
 /// Does the protocol match a bare display filter, including known
@@ -282,6 +320,7 @@ pub fn protocol_present(name: &str, fields: &Fields) -> bool {
                 && !udp_port_is(fields, "1900")
                 && !fields.chain().contains(&"ssdp")
         }
+        "tls" => fields.chain().contains(&"tls") || has_prefix(fields, "tls"),
         _ => fields.fieldless_protocol(name) || has_prefix(fields, name),
     }
 }
@@ -653,6 +692,436 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("dhcp.ip.relay"),
     },
     FieldDef {
+        name: "dhcp.hw.mac_addr",
+        ty: FieldType::Mac,
+        source: Source::Direct("dhcp.hw.mac_addr"),
+    },
+    FieldDef {
+        name: "dhcp.option.subnet_mask",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.subnet_mask"),
+    },
+    FieldDef {
+        name: "dhcp.option.router",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.router"),
+    },
+    FieldDef {
+        name: "dhcp.option.time_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.time_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.name_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.name_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.domain_name_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.domain_name_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.log_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.log_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.quotes_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.quotes_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.lpr_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.lpr_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.impress_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.impress_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.resource_location_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.resource_location_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.hostname",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.hostname"),
+    },
+    FieldDef {
+        name: "dhcp.option.boot_file_size",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dhcp.option.boot_file_size"),
+    },
+    FieldDef {
+        name: "dhcp.option.merit_dump_file",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.merit_dump_file"),
+    },
+    FieldDef {
+        name: "dhcp.option.domain_name",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.domain_name"),
+    },
+    FieldDef {
+        name: "dhcp.option.swap_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.swap_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.root_path",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.root_path"),
+    },
+    FieldDef {
+        name: "dhcp.option.extension_path",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.extension_path"),
+    },
+    FieldDef {
+        name: "dhcp.option.policy_filter.ip",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.policy_filter.ip"),
+    },
+    FieldDef {
+        name: "dhcp.option.policy_filter.subnet_mask",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.policy_filter.subnet_mask"),
+    },
+    FieldDef {
+        name: "dhcp.option.max_datagram_reassembly_size",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dhcp.option.max_datagram_reassembly_size"),
+    },
+    FieldDef {
+        name: "dhcp.option.default_ip_ttl",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.option.default_ip_ttl"),
+    },
+    FieldDef {
+        name: "dhcp.option.path_mtu_aging_timeout",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dhcp.option.path_mtu_aging_timeout"),
+    },
+    FieldDef {
+        name: "dhcp.option.path_mtu_plateau_table_item",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dhcp.option.path_mtu_plateau_table_item"),
+    },
+    FieldDef {
+        name: "dhcp.option.interface_mtu",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dhcp.option.interface_mtu"),
+    },
+    FieldDef {
+        name: "dhcp.option.broadcast_address",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.broadcast_address"),
+    },
+    FieldDef {
+        name: "dhcp.option.router_solicitation_address",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.router_solicitation_address"),
+    },
+    FieldDef {
+        name: "dhcp.option.static_route.ip",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.static_route.ip"),
+    },
+    FieldDef {
+        name: "dhcp.option.static_route.router",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.static_route.router"),
+    },
+    FieldDef {
+        name: "dhcp.option.arp_cache_timeout",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dhcp.option.arp_cache_timeout"),
+    },
+    FieldDef {
+        name: "dhcp.option.tcp_default_ttl",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.option.tcp_default_ttl"),
+    },
+    FieldDef {
+        name: "dhcp.option.tcp_keepalive_interval",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dhcp.option.tcp_keepalive_interval"),
+    },
+    FieldDef {
+        name: "dhcp.option.nis_domain",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.nis_domain"),
+    },
+    FieldDef {
+        name: "dhcp.option.nis_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.nis_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.ntp_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.ntp_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.netbios_over_tcpip_name_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.netbios_over_tcpip_name_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.netbios_over_tcpip_dd_name_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.netbios_over_tcpip_dd_name_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.netbios_over_tcpip_node_type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.option.netbios_over_tcpip_node_type"),
+    },
+    FieldDef {
+        name: "dhcp.option.netbios_over_tcpip_scope",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.netbios_over_tcpip_scope"),
+    },
+    FieldDef {
+        name: "dhcp.option.xwindows_system_font_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.xwindows_system_font_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.xwindows_system_display_manager",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.xwindows_system_display_manager"),
+    },
+    FieldDef {
+        name: "dhcp.option.requested_ip_address",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.requested_ip_address"),
+    },
+    FieldDef {
+        name: "dhcp.option.ip_address_lease_time",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dhcp.option.ip_address_lease_time"),
+    },
+    FieldDef {
+        name: "dhcp.option.option_overload",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.option.option_overload"),
+    },
+    FieldDef {
+        name: "dhcp.option.dhcp",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.option.dhcp"),
+    },
+    FieldDef {
+        name: "dhcp.option.dhcp_server_id",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.dhcp_server_id"),
+    },
+    FieldDef {
+        name: "dhcp.option.request_list_item",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.option.request_list_item"),
+    },
+    FieldDef {
+        name: "dhcp.option.message",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.message"),
+    },
+    FieldDef {
+        name: "dhcp.option.dhcp_max_message_size",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dhcp.option.dhcp_max_message_size"),
+    },
+    FieldDef {
+        name: "dhcp.option.renewal_time_value",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dhcp.option.renewal_time_value"),
+    },
+    FieldDef {
+        name: "dhcp.option.rebinding_time_value",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dhcp.option.rebinding_time_value"),
+    },
+    FieldDef {
+        name: "dhcp.option.vendor_class_id",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.vendor_class_id"),
+    },
+    FieldDef {
+        name: "dhcp.option.nis_plus_domain",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.nis_plus_domain"),
+    },
+    FieldDef {
+        name: "dhcp.option.nis_plus_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.nis_plus_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.tftp_server_name",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.tftp_server_name"),
+    },
+    FieldDef {
+        name: "dhcp.option.bootfile_name",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.bootfile_name"),
+    },
+    FieldDef {
+        name: "dhcp.option.mobile_ip_home_agent",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.mobile_ip_home_agent"),
+    },
+    FieldDef {
+        name: "dhcp.option.smtp_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.smtp_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.pop3_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.pop3_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.nntp_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.nntp_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.default_www_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.default_www_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.default_finger_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.default_finger_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.default_irc_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.default_irc_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.streettalk_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.streettalk_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.streettalk_da_server",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.option.streettalk_da_server"),
+    },
+    FieldDef {
+        name: "dhcp.option.client_system_architecture",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dhcp.option.client_system_architecture"),
+    },
+    FieldDef {
+        name: "dhcp.option.private_proxy_autodiscovery",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.option.private_proxy_autodiscovery"),
+    },
+    FieldDef {
+        name: "dhcp.secs",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dhcp.secs"),
+    },
+    FieldDef {
+        name: "dhcp.flags",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dhcp.flags"),
+    },
+    FieldDef {
+        name: "dhcp.server",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.server"),
+    },
+    FieldDef {
+        name: "dhcp.file",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.file"),
+    },
+    FieldDef {
+        name: "dhcp.cookie",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dhcp.cookie"),
+    },
+    FieldDef {
+        name: "dhcp.option.type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.option.type"),
+    },
+    FieldDef {
+        name: "dhcp.option.end",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.option.end"),
+    },
+    FieldDef {
+        name: "dhcp.option.length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.option.length"),
+    },
+    FieldDef {
+        name: "dhcp.flags.bc",
+        ty: FieldType::Bool,
+        source: Source::Bits("dhcp.flags", 0x8000, 15),
+    },
+    FieldDef {
+        name: "dhcp.flags.reserved",
+        ty: FieldType::Uint(16),
+        source: Source::Bits("dhcp.flags", 0x7fff, 0),
+    },
+    FieldDef {
+        name: "dhcp.fqdn.flags",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.fqdn.flags"),
+    },
+    FieldDef {
+        name: "dhcp.fqdn.mbz",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.fqdn.mbz"),
+    },
+    FieldDef {
+        name: "dhcp.fqdn.rcode1",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.fqdn.rcode1"),
+    },
+    FieldDef {
+        name: "dhcp.fqdn.rcode2",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dhcp.fqdn.rcode2"),
+    },
+    FieldDef {
+        name: "dhcp.fqdn.name",
+        ty: FieldType::Str,
+        source: Source::Direct("dhcp.fqdn.name"),
+    },
+    FieldDef {
+        name: "dhcp.fqdn.n",
+        ty: FieldType::Bool,
+        source: Source::Bits("dhcp.fqdn.flags", 8, 0),
+    },
+    FieldDef {
+        name: "dhcp.fqdn.e",
+        ty: FieldType::Bool,
+        source: Source::Bits("dhcp.fqdn.flags", 4, 0),
+    },
+    FieldDef {
+        name: "dhcp.fqdn.o",
+        ty: FieldType::Bool,
+        source: Source::Bits("dhcp.fqdn.flags", 2, 0),
+    },
+    FieldDef {
+        name: "dhcp.fqdn.s",
+        ty: FieldType::Bool,
+        source: Source::Bits("dhcp.fqdn.flags", 1, 0),
+    },
+    FieldDef {
         name: "lldp.chassis.subtype",
         ty: FieldType::Uint(8),
         source: Source::Direct("lldp.chassis.subtype"),
@@ -716,6 +1185,366 @@ static FIELDS: &[FieldDef] = &[
         name: "dccp.checksum",
         ty: FieldType::Uint(16),
         source: Source::Direct("dccp.checksum"),
+    },
+    FieldDef {
+        name: "tls.record.content_type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.record.content_type"),
+    },
+    FieldDef {
+        name: "tls.record.opaque_type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.record.opaque_type"),
+    },
+    FieldDef {
+        name: "tls.record.version",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.record.version"),
+    },
+    FieldDef {
+        name: "tls.record.length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.record.length"),
+    },
+    FieldDef {
+        name: "tls.handshake.type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.type"),
+    },
+    FieldDef {
+        name: "tls.handshake.length",
+        ty: FieldType::Uint(24),
+        source: Source::Direct("tls.handshake.length"),
+    },
+    FieldDef {
+        name: "tls.handshake.version",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.version"),
+    },
+    FieldDef {
+        name: "tls.handshake.session_id_length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.session_id_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.cipher_suites_length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.cipher_suites_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.ciphersuite",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.ciphersuite"),
+    },
+    FieldDef {
+        name: "tls.handshake.comp_methods_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.comp_methods_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.comp_method",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.comp_method"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.extension.type",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extension.type"),
+    },
+    FieldDef {
+        name: "tls.handshake.extension.len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extension.len"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_server_name_list_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_server_name_list_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_server_name_type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.extensions_server_name_type"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_server_name_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_server_name_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_server_name",
+        ty: FieldType::Str,
+        source: Source::Direct("tls.handshake.extensions_server_name"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_alpn_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_alpn_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_alpn_str_len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.extensions_alpn_str_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_alpn_str",
+        ty: FieldType::Str,
+        source: Source::Direct("tls.handshake.extensions_alpn_str"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions.supported_versions_len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.extensions.supported_versions_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions.supported_version",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions.supported_version"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_supported_groups_length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_supported_groups_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_supported_group",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_supported_group"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_ec_point_formats_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.extensions_ec_point_formats_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_ec_point_format",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.extensions_ec_point_format"),
+    },
+    FieldDef {
+        name: "tls.handshake.sig_hash_alg_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.sig_hash_alg_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.sig_hash_alg",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.sig_hash_alg"),
+    },
+    FieldDef {
+        name: "tls.handshake.sig_hash_hash",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.sig_hash_hash"),
+    },
+    FieldDef {
+        name: "tls.handshake.sig_hash_sig",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.sig_hash_sig"),
+    },
+    FieldDef {
+        name: "tls.extension.psk_ke_modes_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.extension.psk_ke_modes_length"),
+    },
+    FieldDef {
+        name: "tls.extension.psk_ke_mode",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.extension.psk_ke_mode"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_key_share_client_length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_key_share_client_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_key_share_group",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_key_share_group"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_key_share_key_exchange_length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_key_share_key_exchange_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_key_share_selected_group",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions_key_share_selected_group"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions_reneg_info_len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.extensions_reneg_info_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions.psk.identities.length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions.psk.identities.length"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions.psk.identity.identity_length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions.psk.identity.identity_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions.psk.identity.obfuscated_ticket_age",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tls.handshake.extensions.psk.identity.obfuscated_ticket_age"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions.psk.binders_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions.psk.binders_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions.psk.binders",
+        ty: FieldType::Bool,
+        source: Source::Present("tls.handshake.extensions.psk.binders"),
+    },
+    FieldDef {
+        name: "tls.handshake.extensions.psk.identity.selected",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.extensions.psk.identity.selected"),
+    },
+    FieldDef {
+        name: "tls.alert_message",
+        ty: FieldType::Bool,
+        source: Source::Present("tls.alert_message"),
+    },
+    FieldDef {
+        name: "tls.alert_message.level",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.alert_message.level"),
+    },
+    FieldDef {
+        name: "tls.alert_message.desc",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.alert_message.desc"),
+    },
+    FieldDef {
+        name: "tls.change_cipher_spec",
+        ty: FieldType::Bool,
+        source: Source::Present("tls.change_cipher_spec"),
+    },
+    FieldDef {
+        name: "tls.app_data_proto",
+        ty: FieldType::Str,
+        source: Source::Direct("tls.app_data_proto"),
+    },
+    FieldDef {
+        name: "tls.handshake.server_curve_type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.server_curve_type"),
+    },
+    FieldDef {
+        name: "tls.handshake.server_named_curve",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.server_named_curve"),
+    },
+    FieldDef {
+        name: "tls.handshake.server_point_len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.server_point_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.sig_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.sig_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.p_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.p_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.g_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.g_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.ys_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.ys_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.yc_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.yc_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.client_point_len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.client_point_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.epms_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.epms_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.cert_types_count",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.cert_types_count"),
+    },
+    FieldDef {
+        name: "tls.handshake.cert_type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tls.handshake.cert_type"),
+    },
+    FieldDef {
+        name: "tls.handshake.dnames_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.dnames_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.dname_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.dname_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.dname",
+        ty: FieldType::Bool,
+        source: Source::Present("tls.handshake.dname"),
+    },
+    FieldDef {
+        name: "tls.handshake.client_cert_vrfy.sig_len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.client_cert_vrfy.sig_len"),
+    },
+    FieldDef {
+        name: "tls.handshake.session_ticket_lifetime_hint",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tls.handshake.session_ticket_lifetime_hint"),
+    },
+    FieldDef {
+        name: "tls.handshake.session_ticket_length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.handshake.session_ticket_length"),
+    },
+    FieldDef {
+        name: "tls.resumed",
+        ty: FieldType::Bool,
+        source: Source::Present("tls.resumed"),
+    },
+    FieldDef {
+        name: "tls.handshake.certificates_length",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tls.handshake.certificates_length"),
+    },
+    FieldDef {
+        name: "tls.handshake.certificates",
+        ty: FieldType::Bool,
+        source: Source::Present("tls.handshake.certificates"),
+    },
+    FieldDef {
+        name: "tls.handshake.certificate_length",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tls.handshake.certificate_length"),
     },
     FieldDef {
         name: "dccp.type",
@@ -868,6 +1697,166 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("arp.dst.proto_ipv4"),
     },
     FieldDef {
+        name: "eth.fcs",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("eth.fcs"),
+    },
+    FieldDef {
+        name: "eth.fcs.status",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("eth.fcs.status"),
+    },
+    FieldDef {
+        name: "eth.padding",
+        ty: FieldType::Str,
+        source: Source::Direct("eth.padding"),
+    },
+    FieldDef {
+        name: "eth.trailer",
+        ty: FieldType::Str,
+        source: Source::Direct("eth.trailer"),
+    },
+    FieldDef {
+        name: "vlan.trailer",
+        ty: FieldType::Str,
+        source: Source::Direct("vlan.trailer"),
+    },
+    FieldDef {
+        name: "eth.len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("eth.len"),
+    },
+    FieldDef {
+        name: "eth.invalid_lentype",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("eth.invalid_lentype"),
+    },
+    FieldDef {
+        name: "eth.dst.oui",
+        ty: FieldType::Uint(24),
+        source: Source::Direct("eth.dst.oui"),
+    },
+    FieldDef {
+        name: "eth.src.oui",
+        ty: FieldType::Uint(24),
+        source: Source::Direct("eth.src.oui"),
+    },
+    FieldDef {
+        name: "eth.addr.oui",
+        ty: FieldType::Uint(24),
+        source: Source::Direct("eth.addr.oui"),
+    },
+    FieldDef {
+        name: "eth.dst.ig",
+        ty: FieldType::Bool,
+        source: Source::Bits("eth.dst.oui", 0x1_0000, 16),
+    },
+    FieldDef {
+        name: "eth.dst.lg",
+        ty: FieldType::Bool,
+        source: Source::Bits("eth.dst.oui", 0x2_0000, 17),
+    },
+    FieldDef {
+        name: "eth.src.ig",
+        ty: FieldType::Bool,
+        source: Source::Bits("eth.src.oui", 0x1_0000, 16),
+    },
+    FieldDef {
+        name: "eth.src.lg",
+        ty: FieldType::Bool,
+        source: Source::Bits("eth.src.oui", 0x2_0000, 17),
+    },
+    FieldDef {
+        name: "eth.ig",
+        ty: FieldType::Bool,
+        source: Source::Bits("eth.addr.oui", 0x1_0000, 16),
+    },
+    FieldDef {
+        name: "eth.lg",
+        ty: FieldType::Bool,
+        source: Source::Bits("eth.addr.oui", 0x2_0000, 17),
+    },
+    FieldDef {
+        name: "vlan.priority",
+        ty: FieldType::Uint(16),
+        source: Source::Bits("vlan.tci", 0xe000, 13),
+    },
+    FieldDef {
+        name: "vlan.dei",
+        ty: FieldType::Bool,
+        source: Source::Bits("vlan.tci", 0x1000, 12),
+    },
+    FieldDef {
+        name: "vlan.id",
+        ty: FieldType::Uint(16),
+        source: Source::Bits("vlan.tci", 0xfff, 0),
+    },
+    FieldDef {
+        name: "vlan.etype",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("vlan.etype"),
+    },
+    FieldDef {
+        name: "vlan.len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("vlan.len"),
+    },
+    FieldDef {
+        name: "ieee8021ad.priority",
+        ty: FieldType::Uint(16),
+        source: Source::Bits("ieee8021ad.tci", 0xe000, 13),
+    },
+    FieldDef {
+        name: "ieee8021ad.dei",
+        ty: FieldType::Uint(16),
+        source: Source::Bits("ieee8021ad.tci", 0x1000, 12),
+    },
+    FieldDef {
+        name: "ieee8021ad.id",
+        ty: FieldType::Uint(16),
+        source: Source::Bits("ieee8021ad.tci", 0xfff, 0),
+    },
+    FieldDef {
+        name: "arp.hw.type",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("arp.hw.type"),
+    },
+    FieldDef {
+        name: "arp.proto.type",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("arp.proto.type"),
+    },
+    FieldDef {
+        name: "arp.hw.size",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("arp.hw.size"),
+    },
+    FieldDef {
+        name: "arp.proto.size",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("arp.proto.size"),
+    },
+    FieldDef {
+        name: "arp.dst.hw_mac",
+        ty: FieldType::Mac,
+        source: Source::Direct("arp.dst.hw_mac"),
+    },
+    FieldDef {
+        name: "arp.isgratuitous",
+        ty: FieldType::Bool,
+        source: Source::Present("arp.isgratuitous"),
+    },
+    FieldDef {
+        name: "arp.isprobe",
+        ty: FieldType::Bool,
+        source: Source::Present("arp.isprobe"),
+    },
+    FieldDef {
+        name: "arp.isannouncement",
+        ty: FieldType::Bool,
+        source: Source::Present("arp.isannouncement"),
+    },
+    FieldDef {
         name: "ip.version",
         ty: FieldType::Uint(8),
         source: Source::Direct("ip.version"),
@@ -923,6 +1912,166 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("ip.dst"),
     },
     FieldDef {
+        name: "ip.dsfield",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ip.dsfield"),
+    },
+    FieldDef {
+        name: "ip.dsfield.dscp",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ip.dsfield.dscp"),
+    },
+    FieldDef {
+        name: "ip.dsfield.ecn",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ip.dsfield.ecn"),
+    },
+    FieldDef {
+        name: "ip.checksum.status",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ip.checksum.status"),
+    },
+    FieldDef {
+        name: "ipv6.tclass",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ipv6.tclass"),
+    },
+    FieldDef {
+        name: "ipv6.tclass.dscp",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ipv6.tclass.dscp"),
+    },
+    FieldDef {
+        name: "ipv6.tclass.ecn",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ipv6.tclass.ecn"),
+    },
+    FieldDef {
+        name: "ipv6.flow",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ipv6.flow"),
+    },
+    FieldDef {
+        name: "ipv6.fraghdr.nxt",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.fraghdr.nxt"),
+    },
+    FieldDef {
+        name: "ipv6.fraghdr.reserved_octet",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.fraghdr.reserved_octet"),
+    },
+    FieldDef {
+        name: "ipv6.fraghdr.offset",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ipv6.fraghdr.offset"),
+    },
+    FieldDef {
+        name: "ipv6.fraghdr.reserved_bits",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ipv6.fraghdr.reserved_bits"),
+    },
+    FieldDef {
+        name: "ipv6.fraghdr.more",
+        ty: FieldType::Bool,
+        source: Source::Direct("ipv6.fraghdr.more"),
+    },
+    FieldDef {
+        name: "ipv6.fraghdr.ident",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ipv6.fraghdr.ident"),
+    },
+    FieldDef {
+        name: "ipv6.hopopts.nxt",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.hopopts.nxt"),
+    },
+    FieldDef {
+        name: "ipv6.hopopts.len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.hopopts.len"),
+    },
+    FieldDef {
+        name: "ipv6.hopopts.len_oct",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ipv6.hopopts.len_oct"),
+    },
+    FieldDef {
+        name: "ipv6.dstopts.nxt",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.dstopts.nxt"),
+    },
+    FieldDef {
+        name: "ipv6.dstopts.len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.dstopts.len"),
+    },
+    FieldDef {
+        name: "ipv6.dstopts.len_oct",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ipv6.dstopts.len_oct"),
+    },
+    FieldDef {
+        name: "ipv6.routing.nxt",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.routing.nxt"),
+    },
+    FieldDef {
+        name: "ipv6.routing.len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.routing.len"),
+    },
+    FieldDef {
+        name: "ipv6.routing.len_oct",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ipv6.routing.len_oct"),
+    },
+    FieldDef {
+        name: "ipv6.routing.type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.routing.type"),
+    },
+    FieldDef {
+        name: "ipv6.routing.segleft",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.routing.segleft"),
+    },
+    FieldDef {
+        name: "ipv6.opt.type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.opt.type"),
+    },
+    FieldDef {
+        name: "ipv6.opt.type.action",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.opt.type.action"),
+    },
+    FieldDef {
+        name: "ipv6.opt.type.change",
+        ty: FieldType::Bool,
+        source: Source::Direct("ipv6.opt.type.change"),
+    },
+    FieldDef {
+        name: "ipv6.opt.type.rest",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.opt.type.rest"),
+    },
+    FieldDef {
+        name: "ipv6.opt.length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("ipv6.opt.length"),
+    },
+    FieldDef {
+        name: "ipv6.opt.router_alert",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("ipv6.opt.router_alert"),
+    },
+    FieldDef {
+        name: "ipv6.opt.jumbo",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ipv6.opt.jumbo"),
+    },
+    FieldDef {
         name: "ipv6.version",
         ty: FieldType::Uint(8),
         source: Source::Direct("ipv6.version"),
@@ -963,6 +2112,251 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("icmp.code"),
     },
     FieldDef {
+        name: "icmp.checksum",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.checksum"),
+    },
+    FieldDef {
+        name: "icmp.checksum.status",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.checksum.status"),
+    },
+    FieldDef {
+        name: "icmp.checksum_bad",
+        ty: FieldType::Bool,
+        source: Source::Present("icmp.checksum_bad"),
+    },
+    FieldDef {
+        name: "icmp.resp_in",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmp.resp_in"),
+    },
+    FieldDef {
+        name: "icmp.resp_to",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmp.resp_to"),
+    },
+    FieldDef {
+        name: "icmp.ident",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.ident"),
+    },
+    FieldDef {
+        name: "icmp.ident_le",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.ident_le"),
+    },
+    FieldDef {
+        name: "icmp.seq",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.seq"),
+    },
+    FieldDef {
+        name: "icmp.seq_le",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.seq_le"),
+    },
+    FieldDef {
+        name: "icmp.mtu",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.mtu"),
+    },
+    FieldDef {
+        name: "icmp.pointer",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmp.pointer"),
+    },
+    FieldDef {
+        name: "icmp.redir_gw",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("icmp.redir_gw"),
+    },
+    FieldDef {
+        name: "icmp.originate_timestamp",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmp.originate_timestamp"),
+    },
+    FieldDef {
+        name: "icmp.receive_timestamp",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmp.receive_timestamp"),
+    },
+    FieldDef {
+        name: "icmp.transmit_timestamp",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmp.transmit_timestamp"),
+    },
+    FieldDef {
+        name: "icmp.address_mask",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("icmp.address_mask"),
+    },
+    FieldDef {
+        name: "icmp.num_addrs",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.num_addrs"),
+    },
+    FieldDef {
+        name: "icmp.addr_entry_size",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.addr_entry_size"),
+    },
+    FieldDef {
+        name: "icmp.lifetime",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.lifetime"),
+    },
+    FieldDef {
+        name: "icmp.router_address",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("icmp.router_address"),
+    },
+    FieldDef {
+        name: "icmp.length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.length"),
+    },
+    FieldDef {
+        name: "icmp.length.original_datagram",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.length.original_datagram"),
+    },
+    FieldDef {
+        name: "icmp.ext",
+        ty: FieldType::Bool,
+        source: Source::Present("icmp.ext"),
+    },
+    FieldDef {
+        name: "icmp.ext.version",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.ext.version"),
+    },
+    FieldDef {
+        name: "icmp.ext.res",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.ext.res"),
+    },
+    FieldDef {
+        name: "icmp.ext.checksum",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.ext.checksum"),
+    },
+    FieldDef {
+        name: "icmp.ext.checksum.status",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.ext.checksum.status"),
+    },
+    FieldDef {
+        name: "icmp.ext.checksum_bad",
+        ty: FieldType::Bool,
+        source: Source::Present("icmp.ext.checksum_bad"),
+    },
+    FieldDef {
+        name: "icmp.ext.length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.ext.length"),
+    },
+    FieldDef {
+        name: "icmp.ext.class",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.ext.class"),
+    },
+    FieldDef {
+        name: "icmp.ext.ctype",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.ext.ctype"),
+    },
+    FieldDef {
+        name: "icmp.mpls.label",
+        ty: FieldType::Uint(24),
+        source: Source::Direct("icmp.mpls.label"),
+    },
+    FieldDef {
+        name: "icmp.mpls.exp",
+        ty: FieldType::Uint(24),
+        source: Source::Direct("icmp.mpls.exp"),
+    },
+    FieldDef {
+        name: "icmp.mpls.ttl",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.mpls.ttl"),
+    },
+    FieldDef {
+        name: "icmp.int_info.role",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.int_info.role"),
+    },
+    FieldDef {
+        name: "icmp.int_info.reserved",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.int_info.reserved"),
+    },
+    FieldDef {
+        name: "icmp.int_info.index",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmp.int_info.index"),
+    },
+    FieldDef {
+        name: "icmp.int_info.afi",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.int_info.afi"),
+    },
+    FieldDef {
+        name: "icmp.int_info.ipv4",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("icmp.int_info.ipv4"),
+    },
+    FieldDef {
+        name: "icmp.int_info.ipv6",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("icmp.int_info.ipv6"),
+    },
+    FieldDef {
+        name: "icmp.int_info.name_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.int_info.name_length"),
+    },
+    FieldDef {
+        name: "icmp.int_info.name",
+        ty: FieldType::Str,
+        source: Source::Direct("icmp.int_info.name"),
+    },
+    FieldDef {
+        name: "icmp.int_info.mtu",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmp.int_info.mtu"),
+    },
+    FieldDef {
+        name: "icmp.int_ident.name",
+        ty: FieldType::Str,
+        source: Source::Direct("icmp.int_ident.name"),
+    },
+    FieldDef {
+        name: "icmp.int_ident.index",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmp.int_ident.index"),
+    },
+    FieldDef {
+        name: "icmp.int_ident.afi",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmp.int_ident.afi"),
+    },
+    FieldDef {
+        name: "icmp.int_ident.addr_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmp.int_ident.addr_length"),
+    },
+    FieldDef {
+        name: "icmp.int_ident.ipv4",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("icmp.int_ident.ipv4"),
+    },
+    FieldDef {
+        name: "icmp.int_ident.ipv6",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("icmp.int_ident.ipv6"),
+    },
+    FieldDef {
         name: "icmpv6.type",
         ty: FieldType::Uint(8),
         source: Source::Direct("icmpv6.type"),
@@ -971,6 +2365,41 @@ static FIELDS: &[FieldDef] = &[
         name: "icmpv6.code",
         ty: FieldType::Uint(8),
         source: Source::Direct("icmpv6.code"),
+    },
+    FieldDef {
+        name: "icmpv6.checksum",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmpv6.checksum"),
+    },
+    FieldDef {
+        name: "icmpv6.checksum.status",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.checksum.status"),
+    },
+    FieldDef {
+        name: "icmpv6.checksum_bad.expert",
+        ty: FieldType::Bool,
+        source: Source::Present("icmpv6.checksum_bad.expert"),
+    },
+    FieldDef {
+        name: "icmpv6.resp_in",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmpv6.resp_in"),
+    },
+    FieldDef {
+        name: "icmpv6.resp_to",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmpv6.resp_to"),
+    },
+    FieldDef {
+        name: "icmpv6.echo.identifier",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmpv6.echo.identifier"),
+    },
+    FieldDef {
+        name: "icmpv6.echo.sequence_number",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmpv6.echo.sequence_number"),
     },
     FieldDef {
         name: "tcp.srcport",
@@ -1228,6 +2657,11 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("udp.length"),
     },
     FieldDef {
+        name: "udp.checksum.status",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("udp.checksum.status"),
+    },
+    FieldDef {
         name: "udp.checksum",
         ty: FieldType::Uint(16),
         source: Source::Direct("udp.checksum"),
@@ -1266,6 +2700,406 @@ static FIELDS: &[FieldDef] = &[
         name: "dns.a",
         ty: FieldType::Ipv4,
         source: Source::Direct("dns.a"),
+    },
+    FieldDef {
+        name: "dns.srv.instance",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.srv.instance"),
+    },
+    FieldDef {
+        name: "dns.srv.service",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.srv.service"),
+    },
+    FieldDef {
+        name: "dns.srv.proto",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.srv.proto"),
+    },
+    FieldDef {
+        name: "dns.srv.name",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.srv.name"),
+    },
+    FieldDef {
+        name: "dns.srv.priority",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.srv.priority"),
+    },
+    FieldDef {
+        name: "dns.srv.weight",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.srv.weight"),
+    },
+    FieldDef {
+        name: "dns.srv.port",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.srv.port"),
+    },
+    FieldDef {
+        name: "dns.srv.target",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.srv.target"),
+    },
+    FieldDef {
+        name: "dns.flags.z",
+        ty: FieldType::Bool,
+        source: Source::DnsBits {
+            mask: 0x40,
+            shift: 0,
+            show_if: 0,
+            not_llmnr: true,
+        },
+    },
+    FieldDef {
+        name: "dns.flags.authenticated",
+        ty: FieldType::Bool,
+        source: Source::DnsBits {
+            mask: 0x20,
+            shift: 0,
+            show_if: 0x8020,
+            not_llmnr: true,
+        },
+    },
+    FieldDef {
+        name: "dns.flags.checkdisable",
+        ty: FieldType::Bool,
+        source: Source::DnsBits {
+            mask: 0x10,
+            shift: 0,
+            show_if: 0,
+            not_llmnr: true,
+        },
+    },
+    FieldDef {
+        name: "dns.qry.class",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.qry.class"),
+    },
+    FieldDef {
+        name: "dns.qry.name.len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.qry.name.len"),
+    },
+    FieldDef {
+        name: "dns.count.labels",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.count.labels"),
+    },
+    FieldDef {
+        name: "dns.count.auth_rr",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.count.auth_rr"),
+    },
+    FieldDef {
+        name: "dns.count.add_rr",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.count.add_rr"),
+    },
+    FieldDef {
+        name: "dns.count.zones",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.count.zones"),
+    },
+    FieldDef {
+        name: "dns.count.prerequisites",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.count.prerequisites"),
+    },
+    FieldDef {
+        name: "dns.count.updates",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.count.updates"),
+    },
+    FieldDef {
+        name: "dns.resp.name",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.resp.name"),
+    },
+    FieldDef {
+        name: "dns.resp.type",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.resp.type"),
+    },
+    FieldDef {
+        name: "dns.resp.class",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.resp.class"),
+    },
+    FieldDef {
+        name: "dns.resp.ttl",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.resp.ttl"),
+    },
+    FieldDef {
+        name: "dns.resp.len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.resp.len"),
+    },
+    FieldDef {
+        name: "dns.resp.ext_rcode",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.resp.ext_rcode"),
+    },
+    FieldDef {
+        name: "dns.resp.edns0_version",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.resp.edns0_version"),
+    },
+    FieldDef {
+        name: "dns.resp.z",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.resp.z"),
+    },
+    FieldDef {
+        name: "dns.resp.z.do",
+        ty: FieldType::Bool,
+        source: Source::Bits("dns.resp.z", 0x8000, 0),
+    },
+    FieldDef {
+        name: "dns.resp.z.reserved",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.resp.z.reserved"),
+    },
+    FieldDef {
+        name: "dns.rr.udp_payload_size",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.rr.udp_payload_size"),
+    },
+    FieldDef {
+        name: "dns.aaaa",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("dns.aaaa"),
+    },
+    FieldDef {
+        name: "dns.cname",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.cname"),
+    },
+    FieldDef {
+        name: "dns.ns",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.ns"),
+    },
+    FieldDef {
+        name: "dns.mb",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.mb"),
+    },
+    FieldDef {
+        name: "dns.mg",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.mg"),
+    },
+    FieldDef {
+        name: "dns.mr",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.mr"),
+    },
+    FieldDef {
+        name: "dns.dname",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.dname"),
+    },
+    FieldDef {
+        name: "dns.ptr.domain_name",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.ptr.domain_name"),
+    },
+    FieldDef {
+        name: "dns.mx.preference",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.mx.preference"),
+    },
+    FieldDef {
+        name: "dns.mx.mail_exchange",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.mx.mail_exchange"),
+    },
+    FieldDef {
+        name: "dns.txt",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.txt"),
+    },
+    FieldDef {
+        name: "dns.txt.length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.txt.length"),
+    },
+    FieldDef {
+        name: "dns.soa.mname",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.soa.mname"),
+    },
+    FieldDef {
+        name: "dns.soa.rname",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.soa.rname"),
+    },
+    FieldDef {
+        name: "dns.soa.serial_number",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.soa.serial_number"),
+    },
+    FieldDef {
+        name: "dns.soa.refresh_interval",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.soa.refresh_interval"),
+    },
+    FieldDef {
+        name: "dns.soa.retry_interval",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.soa.retry_interval"),
+    },
+    FieldDef {
+        name: "dns.soa.expire_limit",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.soa.expire_limit"),
+    },
+    FieldDef {
+        name: "dns.soa.minimum_ttl",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.soa.minimum_ttl"),
+    },
+    FieldDef {
+        name: "dns.naptr.order",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.naptr.order"),
+    },
+    FieldDef {
+        name: "dns.naptr.preference",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.naptr.preference"),
+    },
+    FieldDef {
+        name: "dns.naptr.flags_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.naptr.flags_length"),
+    },
+    FieldDef {
+        name: "dns.naptr.flags",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.naptr.flags"),
+    },
+    FieldDef {
+        name: "dns.naptr.service_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.naptr.service_length"),
+    },
+    FieldDef {
+        name: "dns.naptr.service",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.naptr.service"),
+    },
+    FieldDef {
+        name: "dns.naptr.regex_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.naptr.regex_length"),
+    },
+    FieldDef {
+        name: "dns.naptr.regex",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.naptr.regex"),
+    },
+    FieldDef {
+        name: "dns.naptr.replacement_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.naptr.replacement_length"),
+    },
+    FieldDef {
+        name: "dns.naptr.replacement",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.naptr.replacement"),
+    },
+    FieldDef {
+        name: "dns.hinfo.cpu_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.hinfo.cpu_length"),
+    },
+    FieldDef {
+        name: "dns.hinfo.cpu",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.hinfo.cpu"),
+    },
+    FieldDef {
+        name: "dns.hinfo.os_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.hinfo.os_length"),
+    },
+    FieldDef {
+        name: "dns.hinfo.os",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.hinfo.os"),
+    },
+    FieldDef {
+        name: "dns.wks.address",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dns.wks.address"),
+    },
+    FieldDef {
+        name: "dns.wks.protocol",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.wks.protocol"),
+    },
+    FieldDef {
+        name: "dns.wks.bits",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.wks.bits"),
+    },
+    FieldDef {
+        name: "dns.minfo.r",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.minfo.r"),
+    },
+    FieldDef {
+        name: "dns.minfo.e",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.minfo.e"),
+    },
+    FieldDef {
+        name: "dns.caa.flags",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.caa.flags"),
+    },
+    FieldDef {
+        name: "dns.caa.flags.issuer_critical",
+        ty: FieldType::Bool,
+        source: Source::Bits("dns.caa.flags", 0x80, 0),
+    },
+    FieldDef {
+        name: "dns.caa.issue",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.caa.issue"),
+    },
+    FieldDef {
+        name: "dns.caa.issuewild",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.caa.issuewild"),
+    },
+    FieldDef {
+        name: "dns.caa.iodef",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.caa.iodef"),
+    },
+    FieldDef {
+        name: "dns.caa.unknown",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.caa.unknown"),
+    },
+    FieldDef {
+        name: "dns.caa.tag_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.caa.tag_length"),
+    },
+    FieldDef {
+        name: "dns.caa.tag",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.caa.tag"),
+    },
+    FieldDef {
+        name: "dns.caa.value",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.caa.value"),
     },
     FieldDef {
         name: "http.request.method",
@@ -1383,7 +3217,7 @@ static FIELDS: &[FieldDef] = &[
         source: Source::DnsBits {
             mask: 0x8000,
             shift: 0,
-            response_only: false,
+            show_if: 0,
             not_llmnr: false,
         },
     },
@@ -1393,7 +3227,7 @@ static FIELDS: &[FieldDef] = &[
         source: Source::DnsBits {
             mask: 0x400,
             shift: 0,
-            response_only: true,
+            show_if: 0x8000,
             not_llmnr: true,
         },
     },
@@ -1403,7 +3237,7 @@ static FIELDS: &[FieldDef] = &[
         source: Source::DnsBits {
             mask: 0x200,
             shift: 0,
-            response_only: false,
+            show_if: 0,
             not_llmnr: false,
         },
     },
@@ -1413,7 +3247,7 @@ static FIELDS: &[FieldDef] = &[
         source: Source::DnsBits {
             mask: 0x100,
             shift: 0,
-            response_only: false,
+            show_if: 0,
             not_llmnr: true,
         },
     },
@@ -1423,7 +3257,7 @@ static FIELDS: &[FieldDef] = &[
         source: Source::DnsBits {
             mask: 0x80,
             shift: 0,
-            response_only: true,
+            show_if: 0x8000,
             not_llmnr: true,
         },
     },
@@ -1433,7 +3267,7 @@ static FIELDS: &[FieldDef] = &[
         source: Source::DnsBits {
             mask: 0x7800,
             shift: 11,
-            response_only: false,
+            show_if: 0,
             not_llmnr: false,
         },
     },
@@ -1443,7 +3277,7 @@ static FIELDS: &[FieldDef] = &[
         source: Source::DnsBits {
             mask: 0xf,
             shift: 0,
-            response_only: true,
+            show_if: 0x8000,
             not_llmnr: false,
         },
     },
@@ -1502,7 +3336,8 @@ mod tests {
             };
             for n in names {
                 assert!(
-                    oxishark_core::table::is_supported_field(n),
+                    oxishark_core::table::is_supported_field(n)
+                        || oxishark_core::table::HIDDEN.contains(&n),
                     "{} reads {n}, which the dissector does not emit",
                     f.name
                 );
@@ -1552,7 +3387,8 @@ mod presence_tests {
             };
             dissect_into(&frame, Compat::V46, &mut fields, false);
             assert_eq!(protocol_present(proto, &fields), expected);
-            assert!(!super::has_prefix(&fields, proto));
+            // ARP shows its hardware type as soon as two bytes are there.
+            assert!(proto == "arp" || !super::has_prefix(&fields, proto));
         }
     }
 

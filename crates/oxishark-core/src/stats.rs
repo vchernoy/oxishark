@@ -17,11 +17,13 @@ mod data;
 pub(crate) mod icmp;
 pub use icmp::{EchoHistory, IcmpSrt};
 pub(crate) mod fragments;
+mod hosts;
 use crate::capture::Frame;
 use crate::dissect::{Compat, Fields, TapIp};
 use crate::flow::Addr;
 pub use data::{Cell, TableData};
 pub use fragments::{UdpFragments, UdpPayloads};
+pub use hosts::{dns_answer_names, hosts_report, learn_dns_names};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 

@@ -31,6 +31,8 @@ pub(crate) struct Switch {
     pub(crate) switched: bool,
     /// The `Content-Type` of the message read last: 0 none, 1 `text/...`, 2 anything else.
     pub(crate) ctype: u8,
+    /// Offset of the body of the last chunked message whose headers were read.
+    pub(crate) body: usize,
 }
 
 /// Request methods tshark recognises (identical on 4.2 and 4.6).
@@ -77,7 +79,7 @@ const METHODS: &[&str] = &[
 
 /// A value as tshark shows an ASCII string: cut at a NUL, the C escapes for `\a \b \t \n \v \f \r`
 /// (other control characters stay as they are), bytes above 0x7f become U+FFFD.
-fn ascii(f: &mut Fields, name: &'static str, b: &[u8]) {
+pub(crate) fn ascii(f: &mut Fields, name: &'static str, b: &[u8]) {
     let mut escaped = false;
     let mut out = String::new();
     for &c in b.iter().take_while(|&&c| c != 0) {
@@ -222,6 +224,34 @@ enum End {
     Next(usize),
     /// A line that is no header, or the end of the data.
     Stop,
+    /// A line with no colon: the body starts at this offset (dissection stops reading headers).
+    /// A reassembling dissector reads on to the blank line, and the second number is where the
+    /// message ends for it (the blank line plus the last `Content-Length` after the bad line).
+    Bogus(usize, usize),
+}
+
+/// Reads header lines from `pos` to the blank line: the offset where the message ends for a
+/// reassembling dissector (after the blank line and the `Content-Length` bytes that follow it),
+/// or `None` while the blank line is missing.
+fn blank_line(d: &[u8], mut pos: usize) -> Option<usize> {
+    let mut length = 0u64;
+    loop {
+        let (t, n) = line(d, pos).filter(|(t, n)| terminated(d, pos, t, *n))?;
+        pos = n;
+        if t.is_empty() {
+            return Some(pos.saturating_add(usize::try_from(length).unwrap_or(usize::MAX)));
+        }
+        if let Some(colon) = t.iter().position(|&c| c == b':')
+            && t.get(..colon)?.eq_ignore_ascii_case(b"content-length")
+        {
+            let digits = t.get(colon + 1..)?.trim_ascii();
+            length = std::str::from_utf8(digits)
+                .ok()
+                .filter(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
+        }
+    }
 }
 
 /// Headers of one message. Returns the content length (the first valid one), whether the body is
@@ -255,7 +285,14 @@ fn headers(
             folded = true; // tshark stops looking at headers after a folded line
         }
         let Some(colon) = text.iter().position(|&c| c == b':') else {
-            // not a header: the headers end here and the body starts at this very line
+            // Not a header: the headers end here and the body starts at this very line. With
+            // reassembly the message is not complete before a blank line (observed).
+            if desegment {
+                return match blank_line(d, pos) {
+                    Some(end) => (length, chunked, End::Bogus(start, end)),
+                    None => (length, chunked, End::Stop),
+                };
+            }
             return (length, chunked, End::Blank(start));
         };
         if folded {
@@ -302,7 +339,7 @@ fn headers(
 /// Offset just after a chunked body that starts at `pos`, and whether the body is complete (the
 /// last chunk and its trailers are all there); if it is cut short the offset is the end of the
 /// data. The chunk size is the leading hex digits of the line (none: zero, which ends the body).
-fn chunked_end(d: &[u8], mut pos: usize) -> (usize, bool) {
+pub(crate) fn chunked_end(d: &[u8], mut pos: usize) -> (usize, bool) {
     loop {
         let Some((size_line, next)) = line(d, pos) else {
             return (d.len(), false);
@@ -337,6 +374,35 @@ fn chunked_end(d: &[u8], mut pos: usize) -> (usize, bool) {
             None => return (d.len(), false),
         };
     }
+}
+
+/// Offset in `d` up to which `chunked_end` from `from` has surely passed whole chunks: after each
+/// chunk (size line, data, line end) that no later byte can change. Bytes before it need not be
+/// kept to find the end of the body.
+pub(crate) fn chunk_checkpoint(d: &[u8], from: usize) -> usize {
+    let mut pos = from;
+    let mut sure = from;
+    while let Some((size_line, next)) = line(d, pos) {
+        let size = size_line
+            .iter()
+            .map_while(|&c| char::from(c).to_digit(16))
+            .try_fold(0usize, |acc, v| {
+                acc.checked_mul(16)?.checked_add(v as usize)
+            });
+        let size = match size {
+            Some(n) if n > 0 && !size_line.is_empty() => n,
+            _ => break,
+        };
+        let at = next.saturating_add(size);
+        match line(d, at) {
+            Some((text, after)) if terminated(d, at, text, after) => {
+                pos = after;
+                sure = after;
+            }
+            _ => break,
+        }
+    }
+    sure
 }
 
 /// What one step over a message found.
@@ -429,14 +495,26 @@ fn message(
         End::Stop if desegment && !(kind_request || kind_response) => return Step::Done(d.len()),
         End::Stop => return Step::Incomplete(Need::OneMore),
         End::Next(at) => return Step::Next(at),
-        End::Blank(body) => body,
+        // The message is not complete before the bytes the length after the bad line promises.
+        End::Bogus(_, end) if end > d.len() => return Step::Done(end),
+        End::Blank(body) | End::Bogus(body, _) => body,
     };
     if head_reply {
-        Step::Done(body)
+        // Nothing is waited for, but what is there is taken: the bytes a length promises, or with
+        // no length the rest of the data (observed: a message after them is not read).
+        Step::Done(match length {
+            _ if no_body => body,
+            Some(n) if !chunked => body
+                .saturating_add(usize::try_from(n).unwrap_or(usize::MAX))
+                .min(d.len().max(body)),
+            None if !chunked => d.len().max(body),
+            _ => body,
+        })
     } else if chunked {
         if cut {
             return Step::NotMessage; // the chunks cannot be walked to their end
         }
+        f.7.body = body;
         match chunked_end(d, body) {
             (end, true) => Step::Done(end),
             _ => Step::Incomplete(Need::Chunks),

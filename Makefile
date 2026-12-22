@@ -35,6 +35,7 @@ corpus:
 	python3 tools/corpus/gen_random.py corpus/generated 1
 	python3 tools/corpus/gen_random.py corpus/generated 2
 	python3 tools/corpus/capture_loopback.py corpus/loopback http_big
+	python3 tools/corpus/gen_tcp_cases.py corpus/tcp_cases
 
 # Compare against tshark. Thresholds only ratchet up: raise them when agreement improves.
 oracle:
@@ -46,11 +47,13 @@ oracle:
 	python3 tools/oracle/ipv6_extensions.py
 	python3 tools/oracle/esp.py
 	python3 tools/oracle/igmp.py
+	python3 tools/oracle/icmp.py
 	python3 tools/oracle/vrrp.py
 	python3 tools/oracle/dhcp.py
 	python3 tools/oracle/dhcpv6.py
 	python3 tools/oracle/lldp.py
 	python3 tools/oracle/mpls.py
+	python3 tools/oracle/link_fields.py
 	python3 tools/oracle/dccp.py
 	python3 tools/oracle/ospf.py
 	python3 tools/oracle/sctp.py
@@ -103,10 +106,15 @@ oracle:
 	@if [ -d corpus/reasm ]; then python3 tools/oracle/run_all.py compare reasm --mode reasm --min 100; fi
 	@if [ -d corpus/reasm_edge ]; then echo "reasm_edge (reported, known differences: #86 #87 #93):"; python3 tools/oracle/run_all.py compare reasm_edge --mode reasm --min 99; fi
 	@if [ -d corpus/generated ]; then echo "random HTTP with reassembly (reported, #88):"; python3 tools/oracle/run_all.py compare generated --mode reasm --min 99; fi
+	@# TLS records split over several segments, with reassembly (#566): frames, fields and hierarchy.
+	python3 tools/oracle/run_all.py compare tls_reasm --mode reasm --min 100
 	@# Protocol detection (#32): HTTP and DNS where tshark picks them by heuristics and conversation, on
 	@# ports of other dissectors and free ones, with and without reassembly (the two seeds of the corpus).
 	@if [ -d corpus/detect ]; then python3 tools/oracle/run_all.py compare detect --mode flows --min 100; fi
 	@if [ -d corpus/detect ]; then python3 tools/oracle/run_all.py compare detect --mode reasm --min 100; fi
+	@# Hand-shaped TCP cases (tools/corpus/gen_tcp_cases.py): spurious retransmissions and FIN-ended responses (#349).
+	python3 tools/oracle/run_all.py compare tcp_cases --mode flows --min 100
+	python3 tools/oracle/run_all.py compare tcp_cases --mode reasm --min 100
 	@# Segments that overlap the previous one by one or a few bytes, with reassembly (#202).
 	@if [ -d corpus/overlap ]; then python3 tools/oracle/run_all.py compare overlap --mode reasm --min 100; fi
 	@# HART-IP on port 5094 next to HTTP, with and without reassembly (#98, #209).
@@ -115,10 +123,14 @@ oracle:
 	@# TCP ports that take a segment by its payload (500, 199; #210), with and without reassembly.
 	@if [ -d corpus/payload_ports ]; then python3 tools/oracle/run_all.py compare payload_ports --mode flows --min 100; fi
 	@if [ -d corpus/payload_ports ]; then python3 tools/oracle/run_all.py compare payload_ports --mode reasm --min 100; fi
+	@# HTTP header ends and FIN placement, spurious retransmissions, chunked bodies of any size (#556, #557).
+	@if [ -d corpus/http_header ]; then python3 tools/oracle/run_all.py compare http_header --mode flows --min 100; fi
+	@if [ -d corpus/http_header ]; then python3 tools/oracle/run_all.py compare http_header --mode reasm --min 100; fi
 	@# Statistics (-z conv,* and endpoints,*): the tables byte for byte, tshark vs oxishark (tools/oracle/stats.py).
 	@# IP defragmentation is off on both sides (not implemented, see docs/tshark-behaviour.md).
 	python3 tools/oracle/quoted.py
 	python3 tools/oracle/icmp_srt.py
+	python3 tools/oracle/icmp_pairs.py
 	python3 tools/oracle/run_all.py stats synthetic --min 100
 	python3 tools/oracle/run_all.py stats loopback --min 100
 	@if [ -d corpus/reasm ]; then python3 tools/oracle/run_all.py stats reasm --min 100; fi

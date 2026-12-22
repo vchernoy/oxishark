@@ -237,9 +237,12 @@ export async function checkColumns(page, file, tag) {
   // The details panel adds a column.
   await page.click("#view > summary");
   await page.click("#rows .r");
-  await page.waitForSelector('#fields .addcol[aria-label="Add ip.ttl as a column"]');
-  await page.click('#fields .addcol[aria-label="Add ip.ttl as a column"]');
-  names = [...COMPACT, "ip.ttl"];
+  // ip.ttl when the first frame has it (captures without IP, such as ARP or neighbor discovery, offer another field)
+  await page.waitForSelector("#fields .addcol");
+  const offered = await page.$$eval("#fields .addcol", (bs) => bs.map((b) => b.getAttribute("aria-label").replace(/^Add | as a column$/g, "")));
+  const added = offered.includes("ip.ttl") ? "ip.ttl" : offered.find((n) => !COMPACT.includes(n));
+  await page.click(`#fields .addcol[aria-label="Add ${added} as a column"]`);
+  names = [...COMPACT, added];
   await headerIs(page, names);
   assert.equal(await page.textContent("#columns-count"), String(names.length));
   await page.click("#hide-details");

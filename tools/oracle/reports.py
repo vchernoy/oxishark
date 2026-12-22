@@ -223,7 +223,7 @@ def elastic_mapping():
         parts = line.decode().split("\t")
         if parts[0] == "F":
             proto = parts[4]
-            keys[proto].add(proto + "_" + parts[2].replace(".", "_"))
+            keys[proto].add(proto.replace(".", "_") + "_" + parts[2].replace(".", "_"))
 
     # 4.6 can list several objects with the same protocol name. Collect
     # every property before projecting to the locally declared glossary.
