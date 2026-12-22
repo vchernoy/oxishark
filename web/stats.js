@@ -1,12 +1,14 @@
 // Statistics tabs of the page: Connections (Zeek-style conn.log and the protocol logs dns.log,
 // http.log, ..., see docs/oxiwatch.md), Alerts (notice.log of oxiwatch rules on those logs), Conversations,
-// Endpoints, Protocols and I/O (packets and bytes over time).
+// Endpoints, Protocols, I/O (packets and bytes over time) and More statistics (more-stats.mjs).
 // The worker counts (the CLI's `-z conv,*`, `-z endpoints,*`, `-z io,stat`, see worker-stats.js); this
 // file draws the result: sortable tables, a click on a row sets the display filter, and an inline SVG
 // chart (no library, no external request, nothing inline that the CSP forbids).
 //
 // The display filter of the page applies to every tab, like `-z conv,tcp,<filter>`: changing it
 // (or the tab, the type, the interval) cancels a running pass and starts the next one.
+
+import { MORE_STATS, drawMore, moreSpec } from "./more-stats.mjs";
 
 const SVG = "http://www.w3.org/2000/svg";
 const SHOW = 500; // rows drawn at first, and added by each "show more"
@@ -179,10 +181,14 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
   const interval = $("stats-interval");
   for (const [v, label] of INTERVALS) interval.append(el("option", { value: v, textContent: label }));
   interval.value = "1";
+  const moreKind = $("stats-more-kind");
+  for (const [v, label] of MORE_STATS) moreKind.append(el("option", { value: v, textContent: label }));
+  const captureName = () => $("capture-name")?.textContent ?? "";
 
   const spec = () => {
     if (tab === "connections" || tab === "alerts") return "conn";
     if (tab === "protocols") return "io,phs";
+    if (tab === "more") return moreKind.value;
     if (tab === "io") return `io,stat,${interval.value}`;
     return `${tab === "conversations" ? "conv" : "endpoints"},${type.value}`;
   };
@@ -201,8 +207,9 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     panel.hidden = !stats;
     $("stats-type-label").hidden = !(name === "conversations" || name === "endpoints");
     $("stats-interval-label").hidden = name !== "io";
+    $("stats-more-label").hidden = name !== "more";
     // The Connections and Alerts tabs say what they do next to their own buttons.
-    $("stats-hint").hidden = name === "connections" || name === "alerts";
+    $("stats-hint").hidden = name === "connections" || name === "alerts" || name === "more";
     $("stats-metric-label").hidden = name !== "io";
     if (stats) {
       if (stale || shown?.key !== key()) start();
@@ -233,7 +240,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     note.className = "";
     setBusy(true);
     // The connection log carries the page's clock in its #open/#close lines, as Zeek's does.
-    const sent = spec() === "conn" ? `conn,${Math.floor(Date.now() / 1000)}` : spec();
+    const sent = spec() === "conn" ? `conn,${Math.floor(Date.now() / 1000)}` : tab === "more" ? moreSpec(spec(), captureName()) : spec();
     send({ type: "stats", id, spec: sent, filter: filterText().trim() });
     pendingKey = { id, key: key(), filter: filterText() };
   }
@@ -306,6 +313,18 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
     body.dataset.key = shown.key ?? ""; // for tests: which pass the table on screen is for
     note.className = "";
     const time = `${ms.toFixed(0)} ms`;
+    if (data.ok === false) {
+      note.textContent = data.message;
+      note.className = "err";
+      return;
+    }
+    if (data.kind === "text") {
+      const filter = shown.filter.trim();
+      note.textContent = `${data.stat} counted in ${time}` + (filter && !data.filtered ? "; the display filter does not apply to this statistic" : "");
+      if (!data.filtered) $("stats-scope").textContent = "Table filter: All frames";
+      body.append(...drawMore(data, { el, captureName: captureName(), filter, select }));
+      return;
+    }
     if (data.kind === "phs") {
       note.textContent = data.rows.length ? `Protocol hierarchy counted in ${time}` : "No matching protocols.";
       drawHierarchy(data);
@@ -720,6 +739,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch }) {
   }
   type.addEventListener("change", () => start());
   interval.addEventListener("change", () => start());
+  moreKind.addEventListener("change", () => start());
   for (const r of document.querySelectorAll("input[name=stats-metric]")) {
     r.addEventListener("change", () => { metric = r.value; if (shown?.data.kind === "io") draw(); });
   }
