@@ -913,7 +913,7 @@ fn sigusr1_prints_a_snapshot_and_the_run_continues() {
     for _ in 0..2 {
         let mut line = String::new();
         std::io::BufRead::read_line(&mut frames, &mut line).unwrap();
-        assert!(!line.is_empty());
+        assert_ne!(line, "");
     }
     // Signal repeatedly until both frames are counted: the child may not have read them yet.
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
