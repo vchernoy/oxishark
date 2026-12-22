@@ -1045,6 +1045,8 @@ pub struct CaptureReader<R> {
     copy_base: u32,
     p: ChunkParser,
     done: bool,
+    /// A source error held back until the frames the data before it decides have been returned.
+    deferred: Option<io::Error>,
 }
 
 /// Options affecting the raw JSON layout of an Enhanced Packet Block.
@@ -1338,6 +1340,7 @@ impl<R: Read> CaptureReader<R> {
             copy_base: 0,
             p: ChunkParser::new(),
             done: false,
+            deferred: None,
         };
         // Read until the header decides: pcap consumes it, pcapng starts at block 0.
         while matches!(r.p.dec.state, State::Start) {
@@ -1797,7 +1800,19 @@ impl<R: Read> CaptureReader<R> {
                     };
                     return Ok(self.p.frame().map(|frame| (frame, info)));
                 }
-                Ok(Poll::NeedInput) => self.fill()?,
+                Ok(Poll::NeedInput) => {
+                    if let Err(e) = self.fill() {
+                        // The first record of a classic file waits for lookahead to tell the
+                        // layouts apart. A damaged source ends that wait like end of input,
+                        // so the frame before the damage is still returned.
+                        if self.p.eof || !matches!(self.p.dec.state, State::Pcap { ext: None, .. })
+                        {
+                            return Err(e);
+                        }
+                        self.deferred = Some(e);
+                        self.p.finish();
+                    }
+                }
                 Ok(Poll::End) | Err(_)
                     if self.copy_packets
                         && (self.p.pos != self.p.end || self.p.warning().is_some()) =>
@@ -1809,7 +1824,10 @@ impl<R: Read> CaptureReader<R> {
                 Ok(Poll::End) | Err(_) => self.done = true,
             }
         }
-        Ok(None)
+        match self.deferred.take() {
+            Some(e) => Err(e),
+            None => Ok(None),
+        }
     }
 }
 
