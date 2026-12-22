@@ -1,0 +1,10 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	ntp_private
+#open	2026-12-22-04-28-21
+#fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	version	mode	req_code	sequence	implementation	auth_bit	err	data
+#types	time	string	addr	port	addr	port	count	count	count	count	count	bool	count	string
+1700000179.000000	CNUiGSkjJ9THDnmH3	10.0.0.1	20039	10.0.0.2	123	2	7	128	56	129	F	0	\x00\x00
+#close	2026-12-22-04-28-21

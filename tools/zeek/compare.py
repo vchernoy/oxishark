@@ -18,9 +18,9 @@ which `--zeek-image` then runs) and oxiwatch runs with `--json`: numbers are com
 other writes counts as a difference.
 
 Rows are matched on the key columns of the log (KEYS below; `--key` overrides them). `uid` and
-any column that holds uids or file ids (`conn_uids`, `orig_fuids`, `resp_fuids`) are never compared
-(Zeek's are random), and neither are the `#open`/`#close` stamps. Add a log's key here when you
-add the log.
+any column that holds uids or file ids (`uids`, `conn_uids`, `orig_fuids`, `resp_fuids`) are
+never compared (Zeek's are random), and neither are the `#open`/`#close` stamps. Add a log's key
+here when you add the log.
 
 Two numbers are measured for each log of each capture: `cells`, the share of equal cells in the
 rows found on both sides, and `rows`, the share of rows found on both sides among all rows
@@ -49,7 +49,7 @@ import subprocess
 import sys
 from collections.abc import Iterable
 
-IGNORED = {"uid", "conn_uids", "orig_fuids", "resp_fuids"}
+IGNORED = {"uid", "uids", "conn_uids", "orig_fuids", "resp_fuids"}
 # Set-valued columns: Zeek writes a set's elements in no fixed order, so they are compared as sets.
 SETS = {"proxied", "tags", "tunnel_parents"}
 ID = ("id.orig_h", "id.orig_p", "id.resp_h", "id.resp_p")
@@ -58,6 +58,11 @@ KEYS = {
     "dns": ("ts", *ID, "trans_id"),
     "ssl": (*ID, "ts"),
     "http": ("ts", *ID, "trans_depth"),
+    "dhcp": ("ts", "msg_types"),
+    "ssh": (*ID, "ts"),
+    "ntp": ("ts", *ID, "mode"),
+    "ntp_control": ("ts", *ID, "sequence"),
+    "ntp_private": ("ts", *ID, "req_code"),
 }
 KEY = KEYS["conn"]
 METRICS = ("cells", "rows")

@@ -1,0 +1,14 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	ntp_private
+#open	2026-12-22-09-18-24
+#fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	version	mode	req_code	sequence	implementation	auth_bit	err	data
+#types	time	string	addr	port	addr	port	count	count	count	count	count	bool	count	string
+1700202800.000000	Cr65jw50ar854Q0e	10.2.0.5	40040	192.0.2.123	123	2	7	42	0	3	F	0	-
+1700202800.012345	Cr65jw50ar854Q0e	10.2.0.5	40040	192.0.2.123	123	2	7	42	0	3	F	0	-
+1700202872.000000	C6IwiV3Sxvw0xlkjkl	10.2.0.5	40041	192.0.2.123	123	2	7	20	0	3	F	0	-
+1700202872.000000	C6IwiV3Sxvw0xlkjkl	10.2.0.5	40041	192.0.2.123	123	2	7	20	0	3	F	0	-
+1700202872.000000	C6IwiV3Sxvw0xlkjkl	10.2.0.5	40041	192.0.2.123	123	2	7	20	0	3	F	0	-
+#close	2026-12-22-09-18-24
