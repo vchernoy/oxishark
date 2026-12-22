@@ -814,7 +814,7 @@ impl Fields {
             self.0.push((name, value.to_string()));
         }
     }
-    fn set_text(&mut self, name: &'static str, render: impl FnOnce() -> String) {
+    pub(crate) fn set_text(&mut self, name: &'static str, render: impl FnOnce() -> String) {
         if self.8.wants(name) {
             self.0.push((name, render()));
         }
@@ -851,7 +851,7 @@ pub(crate) fn slice(d: &[u8], o: usize, n: usize) -> Option<&[u8]> {
     d.get(o..o.checked_add(n)?)
 }
 
-fn mac(bytes: &[u8]) -> String {
+pub(crate) fn mac(bytes: &[u8]) -> String {
     fn hex(nibble: u8) -> char {
         char::from(if nibble < 10 {
             b'0' + nibble
@@ -870,7 +870,7 @@ fn mac(bytes: &[u8]) -> String {
     out
 }
 
-fn ipv4_addr(bytes: &[u8]) -> String {
+pub(crate) fn ipv4_addr(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(15);
     for &byte in bytes {
         if !out.is_empty() {
@@ -2851,6 +2851,16 @@ fn dhcp_header(data: &[u8], reported: usize, f: &mut Fields) {
         if let Some(ip) = slice(data, offset, 4) {
             f.set_text(name, || ipv4_addr(ip));
         }
+    }
+    crate::dhcp::header(data, f);
+    // The hardware address shows as a MAC only for Ethernet-like six-byte addresses.
+    if hw_len == 6 && matches!(byte(data, 1), Some(1 | 6)) {
+        if let Some(address) = slice(data, 28, 6) {
+            f.set_text("dhcp.hw.mac_addr", || mac(address));
+        }
+    }
+    if data.get(236..240) == Some(&[99, 130, 83, 99]) {
+        crate::dhcp::options(data, f);
     }
 }
 

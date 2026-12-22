@@ -118,17 +118,25 @@ fn double(nanos: u64) -> f64 {
     (nanos / 1_000_000_000) as f64 + f64::from((nanos % 1_000_000_000) as u32) / 1e9
 }
 
-/// Formats a time as seconds with six decimals, like Zeek: the value is a double and is
-/// rounded the way `%.6f` rounds it.
+/// A time as the double Zeek computes with, in a `time` cell (see [`crate::writer`]: the
+/// tab-separated log rounds it to six decimals, the JSON log prints all of it).
 #[must_use]
 pub fn seconds(nanos: u64) -> String {
-    format!("{:.6}", double(nanos))
+    double(nanos).to_string()
 }
 
-/// Formats the time between two packets like Zeek: the difference of the two doubles.
+/// The time between two packets like Zeek: the difference of the two doubles, never negative,
+/// in an `interval` cell.
 #[must_use]
 pub fn interval(first: u64, last: u64) -> String {
-    format!("{:.6}", (double(last) - double(first)).max(0.0))
+    (double(last) - double(first)).max(0.0).to_string()
+}
+
+/// The time from `from` to `to` like Zeek, the difference of the two doubles, which is negative
+/// when capture times step back.
+#[must_use]
+pub fn signed_interval(from: u64, to: u64) -> String {
+    (double(to) - double(from)).to_string()
 }
 
 /// A civil UTC date and time from Unix seconds, as Zeek writes it in `#open` (`%Y-%m-%d-%H-%M-%S`).
@@ -211,9 +219,16 @@ pub fn footer(out: &mut impl Write, closed: &str) -> io::Result<()> {
     writeln!(out, "#close\t{closed}")
 }
 
-/// The cells of one `conn.log` row, in the order of the `#fields` line.
+/// The cells of one `conn.log` row, in the order of the `#fields` line, as the tab-separated log
+/// shows them.
 #[must_use]
 pub fn cells(c: &Conn) -> Vec<String> {
+    crate::writer::ascii(&SPEC, &values(c))
+}
+
+/// The cells of one `conn.log` row for [`crate::writer`] (times with all their digits).
+#[must_use]
+pub fn values(c: &Conn) -> Vec<String> {
     // Zeek leaves duration and byte counts unset when the duration is zero (a single packet,
     // or packets all with the same time).
     let (duration, ob, rb) = if c.last <= c.first {
@@ -295,7 +310,7 @@ pub fn selector(c: &Conn) -> String {
 /// stamps.
 #[must_use]
 pub fn text(rows: &[Conn], opened: &str, closed: &str) -> String {
-    let cells: Vec<Vec<String>> = rows.iter().map(cells).collect();
+    let cells: Vec<Vec<String>> = rows.iter().map(values).collect();
     crate::writer::text(&SPEC, &cells, opened, closed)
 }
 
@@ -324,9 +339,11 @@ mod tests {
 
     #[test]
     fn times() {
+        let six = |s: String| crate::writer::ascii_cell("time", &s).into_owned();
         assert_eq!(seconds(1_797_748_113_374_405_000), "1797748113.374405");
-        assert_eq!(seconds(999_999_500), "1.000000");
-        assert_eq!(interval(2_000_000_000, 1_000_000_000), "0.000000");
+        assert_eq!(six(seconds(999_999_500)), "1.000000");
+        assert_eq!(six(interval(2_000_000_000, 1_000_000_000)), "0.000000");
+        assert_eq!(signed_interval(2_000_000_000, 1_000_000_000), "-1");
         assert_eq!(stamp(0), "1970-01-01-00-00-00");
         assert_eq!(stamp(1_797_748_113), "2026-12-20-06-28-33");
     }
