@@ -61,10 +61,15 @@ fn reports_follow_the_profile_and_registry() {
         assert!(fields.iter().all(|r| r.split('\t').count() == 8));
         for &name in oxishark_core::table::COLUMNS {
             let present = match name {
-                "tcp.analysis.ambiguous_ack" => version == "4.6",
+                "tcp.analysis.ambiguous_ack"
+                | "dns.opt.zoneversion.labelcount"
+                | "dns.opt.zoneversion.type"
+                | "dns.opt.zoneversion.soa"
+                | "dns.opt.zoneversion.version" => version == "4.6",
                 "tcp.analysis.partial_ack" => matches!(version, "4.4" | "4.6"),
                 "dns.srv.instance" | "dns.svcb.svcparam.dohpath" => version != "4.0",
                 "dns.svcb.svcparam.echconfig" => version == "4.0",
+                "dns.opt.agent_domain" => matches!(version, "4.4" | "4.6"),
                 _ => true,
             };
             assert_eq!(names.contains(name), present, "{version} {name}");

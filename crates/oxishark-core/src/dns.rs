@@ -293,7 +293,7 @@ fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool, f: &m
             }
             ok
         }
-        41 => opt_options_fit(d, at, rdlen),
+        41 => crate::dns_opt::options(d, (at, rdlen), f),
         _ => fits || known_type(rtype) || f.check((d.len(), f.12), at + rdlen),
     }
 }
@@ -419,22 +419,6 @@ fn known_type(t: u16) -> bool {
         1..=30 | 33 | 35..=39 | 41..=52 | 55 | 59..=65 | 99 | 104..=109 | 249 | 250 | 256 | 257
             | 65281 | 65282
     )
-}
-
-/// `OPT` data is a list of (code, length, value) options. tshark reads them until the data length
-/// is used up, and an option that runs off the message ends the dissection.
-fn opt_options_fit(d: &[u8], at: usize, rdlen: usize) -> bool {
-    let mut used = 0usize;
-    while used < rdlen {
-        let Some(olen) = be16(d, at + used + 2) else {
-            return false;
-        };
-        if slice(d, at + used + 4, usize::from(olen)).is_none() {
-            return false;
-        }
-        used += 4 + usize::from(olen);
-    }
-    true
 }
 
 /// tshark's DNS heuristic for datagrams on ports nobody owns.

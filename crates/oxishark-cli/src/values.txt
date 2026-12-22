@@ -1315,6 +1315,132 @@
 *|V|dns.dnskey.algorithm|252|Indirect key
 *|V|dns.dnskey.algorithm|253|Private, domain name
 *|V|dns.dnskey.algorithm|254|Private, OID
+*|V|dns.opt.code|0|Reserved
+*|V|dns.opt.code|1|LLQ - Long-lived query
+*|V|dns.opt.code|2|UL - Update lease
+*|V|dns.opt.code|3|NSID - Name Server Identifier
+*|V|dns.opt.code|4|Owner (reserved)
+*|V|dns.opt.code|5|DAU - DNSSEC Algorithm Understood (RFC6975)
+*|V|dns.opt.code|6|DHU - DS Hash Understood (RFC6975)
+*|V|dns.opt.code|7|N3U - NSEC3 Hash Understood (RFC6975)
+*|V|dns.opt.code|20730|Experimental - CSUBNET - Client subnet
+*|V|dns.opt.code|8|CSUBNET - Client subnet
+*|V|dns.opt.code|9|EDNS EXPIRE (RFC7314)
+*|V|dns.opt.code|10|COOKIE
+*|V|dns.opt.code|11|EDNS TCP Keepalive
+*|V|dns.opt.code|12|PADDING
+*|V|dns.opt.code|13|CHAIN
+*|V|dns.opt.code|15|Extended DNS Error
+4.4,4.6|V|dns.opt.code|18|Report-Channel
+4.6|V|dns.opt.code|19|Zone Version
+*|V|dns.opt.dau|1|RSA/MD5
+*|V|dns.opt.dau|2|Diffie-Hellman
+*|V|dns.opt.dau|3|DSA
+*|V|dns.opt.dau|4|Elliptic curve crypto
+*|V|dns.opt.dau|5|RSA/SHA1
+*|V|dns.opt.dau|6|DSA + NSEC3/SHA1
+*|V|dns.opt.dau|7|RSA/SHA1 + NSEC3/SHA1
+*|V|dns.opt.dau|8|RSA/SHA-256
+*|V|dns.opt.dau|10|RSA/SHA-512
+*|V|dns.opt.dau|12|GOST R 34.10-2001
+*|V|dns.opt.dau|13|ECDSA Curve P-256 with SHA-256
+4.4,4.6|V|dns.opt.dau|14|ECDSA Curve P-384 with SHA-384
+4.0,4.2|V|dns.opt.dau|14|ECDSA Curve P-386 with SHA-386
+*|V|dns.opt.dau|15|Ed25519
+*|V|dns.opt.dau|16|Ed448
+*|V|dns.opt.dau|157|HMAC/MD5
+*|V|dns.opt.dau|252|Indirect key
+*|V|dns.opt.dau|253|Private, domain name
+*|V|dns.opt.dau|254|Private, OID
+*|V|dns.opt.dhu|0|Reserved digest
+*|V|dns.opt.dhu|1|SHA-1
+*|V|dns.opt.dhu|2|SHA-256
+*|V|dns.opt.dhu|3|GOST R 34.11-94
+*|V|dns.opt.dhu|4|SHA-384
+*|V|dns.opt.n3u|0|Reserved
+*|V|dns.opt.n3u|1|SHA-1
+4.2,4.4,4.6|V|dns.opt.client.family|0|Reserved
+*|V|dns.opt.client.family|1|IPv4
+*|V|dns.opt.client.family|2|IPv6
+4.2,4.4,4.6|V|dns.opt.client.family|3|NSAP
+4.2,4.4,4.6|V|dns.opt.client.family|4|HDLC (8-bit multidrop)
+4.2,4.4,4.6|V|dns.opt.client.family|5|BBN 1822
+4.2,4.4,4.6|V|dns.opt.client.family|6|802 (includes all 802 media plus Ethernet)
+4.2,4.4,4.6|V|dns.opt.client.family|7|E.163
+4.2,4.4,4.6|V|dns.opt.client.family|8|E.164 (SMDS, Frame Relay, ATM)
+4.2,4.4,4.6|V|dns.opt.client.family|9|F.69 (Telex)
+4.2,4.4,4.6|V|dns.opt.client.family|10|X.121 (X.25, Frame Relay)
+4.2,4.4,4.6|V|dns.opt.client.family|11|IPX
+4.2,4.4,4.6|V|dns.opt.client.family|12|Appletalk
+4.2,4.4,4.6|V|dns.opt.client.family|13|Decnet IV
+4.2,4.4,4.6|V|dns.opt.client.family|14|Banyan Vines
+4.2,4.4,4.6|V|dns.opt.client.family|15|E.164 with NSAP subaddress
+4.2,4.4,4.6|V|dns.opt.client.family|16|DNS (Domain Name System)
+4.2,4.4,4.6|V|dns.opt.client.family|17|Distinguished Name
+4.2,4.4,4.6|V|dns.opt.client.family|18|AS Number
+4.2,4.4,4.6|V|dns.opt.client.family|19|XTP over IP version 4
+4.2,4.4,4.6|V|dns.opt.client.family|20|XTP over IP version 6
+4.2,4.4,4.6|V|dns.opt.client.family|21|XTP native mode XTP
+4.2,4.4,4.6|V|dns.opt.client.family|22|Fibre Channel World-Wide Port Name
+4.2,4.4,4.6|V|dns.opt.client.family|23|Fibre Channel World-Wide Node Name
+4.2,4.4,4.6|V|dns.opt.client.family|24|GWID
+4.2,4.4,4.6|V|dns.opt.client.family|25|Layer-2 VPN
+4.2,4.4,4.6|V|dns.opt.client.family|196|Layer-2 VPN (old)
+4.2,4.4,4.6|V|dns.opt.client.family|26|MPLS-TP Section Endpoint Identifier
+4.2,4.4,4.6|V|dns.opt.client.family|27|MPLS-TP LSP Endpoint Identifier
+4.2,4.4,4.6|V|dns.opt.client.family|28|MPLS-TP Pseudowire Endpoint Identifier
+4.2,4.4,4.6|V|dns.opt.client.family|29|MT IP: Multi-Topology IP version 4
+4.2,4.4,4.6|V|dns.opt.client.family|30|MT IPv6: Multi-Topology IP version 6
+4.2,4.4,4.6|V|dns.opt.client.family|16384|EIGRP Common Service Family
+4.2,4.4,4.6|V|dns.opt.client.family|16385|EIGRP IPv4 Service Family
+4.2,4.4,4.6|V|dns.opt.client.family|16386|EIGRP IPv6 Service Family
+4.2,4.4,4.6|V|dns.opt.client.family|16387|LISP Canonical Address Format (LCAF)
+4.2,4.4,4.6|V|dns.opt.client.family|16388|BGP-LS
+4.2,4.4,4.6|V|dns.opt.client.family|16389|48-bit MAC Address
+4.2,4.4,4.6|V|dns.opt.client.family|16390|64-bit MAC Address
+4.2,4.4,4.6|V|dns.opt.client.family|16391|OUI
+4.2,4.4,4.6|V|dns.opt.client.family|16392|MAC/24
+4.2,4.4,4.6|V|dns.opt.client.family|16393|MAC/40
+4.2,4.4,4.6|V|dns.opt.client.family|16394|IPv6/64
+4.2,4.4,4.6|V|dns.opt.client.family|16395|RBridge Port ID
+4.2,4.4,4.6|V|dns.opt.client.family|16396|TRILL Nickname
+4.2,4.4,4.6|V|dns.opt.client.family|65535|Reserved
+*|R|dns.opt.ext_error.info_code|0|0|Other Error
+*|R|dns.opt.ext_error.info_code|1|1|Unsupported DNSKEY Algorithm
+*|R|dns.opt.ext_error.info_code|2|2|Unsupported DS Digest Type
+*|R|dns.opt.ext_error.info_code|3|3|Stale Answer
+*|R|dns.opt.ext_error.info_code|4|4|Forged Answer
+*|R|dns.opt.ext_error.info_code|5|5|DNSSEC Indeterminate
+*|R|dns.opt.ext_error.info_code|6|6|DNSSEC Bogus
+*|R|dns.opt.ext_error.info_code|7|7|Signature Expired
+*|R|dns.opt.ext_error.info_code|8|8|Signature Not Yet Valid
+*|R|dns.opt.ext_error.info_code|9|9|DNSKEY Missing
+*|R|dns.opt.ext_error.info_code|10|10|RRSIGs Missing
+*|R|dns.opt.ext_error.info_code|11|11|No Zone Key Bit Set
+*|R|dns.opt.ext_error.info_code|12|12|NSEC Missing
+*|R|dns.opt.ext_error.info_code|13|13|Cached Error
+*|R|dns.opt.ext_error.info_code|14|14|Not Ready
+*|R|dns.opt.ext_error.info_code|15|15|Blocked
+*|R|dns.opt.ext_error.info_code|16|16|Censored
+*|R|dns.opt.ext_error.info_code|17|17|Filtered
+*|R|dns.opt.ext_error.info_code|18|18|Prohibited
+*|R|dns.opt.ext_error.info_code|19|19|Stale NXDomain Answer
+*|R|dns.opt.ext_error.info_code|20|20|Not Authoritative
+*|R|dns.opt.ext_error.info_code|21|21|Not Supported
+*|R|dns.opt.ext_error.info_code|22|22|No Reachable Authority
+*|R|dns.opt.ext_error.info_code|23|23|Network Error
+*|R|dns.opt.ext_error.info_code|24|24|Invalid Data
+*|R|dns.opt.ext_error.info_code|25|25|Signature Expired before Valid
+*|R|dns.opt.ext_error.info_code|26|26|Too Early
+*|R|dns.opt.ext_error.info_code|27|27|Unsupported NSEC3 Iterations Value
+*|R|dns.opt.ext_error.info_code|28|28|Unable to conform to policy
+*|R|dns.opt.ext_error.info_code|29|29|Synthesized
+*|R|dns.opt.ext_error.info_code|30|49151|Unassigned
+*|R|dns.opt.ext_error.info_code|49152|65535|Reserved for Private Use
+4.6|R|dns.opt.zoneversion.type|0|0|SOA-SERIAL
+4.6|R|dns.opt.zoneversion.type|1|245|Unassigned
+4.6|R|dns.opt.zoneversion.type|246|254|Private Use
+4.6|R|dns.opt.zoneversion.type|255|255|Reserved
 *|V|dns.nsec3.algo|0|Reserved
 *|V|dns.nsec3.algo|1|SHA-1
 *|T|dns.nsec3.flags.opt_out|Additional insecure delegations allowed|Additional insecure delegations forbidden

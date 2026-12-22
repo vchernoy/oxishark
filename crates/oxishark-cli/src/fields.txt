@@ -252,6 +252,31 @@
 *|F|Dname|dns.dname|FT_STRING|dns||0x0|
 *|F|Next Domain Name|dns.nsec.next_domain_name|FT_STRING|dns||0x0|
 *|F|Name Server|dns.ns|FT_STRING|dns||0x0|
+*|F|Option|dns.opt|FT_NONE|dns||0x0|
+*|F|Option Code|dns.opt.code|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Option Length|dns.opt.len|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Option Data|dns.opt.data|FT_BYTES|dns||0x0|
+*|F|DAU|dns.opt.dau|FT_UINT8|dns|BASE_DEC|0x0|DNSSEC Algorithm Understood
+*|F|DHU|dns.opt.dhu|FT_UINT8|dns|BASE_DEC|0x0|DS Hash Understood
+*|F|N3U|dns.opt.n3u|FT_UINT8|dns|BASE_DEC|0x0|NSEC3 Hash Understood
+*|F|Family|dns.opt.client.family|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Source Netmask|dns.opt.client.netmask|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Scope Netmask|dns.opt.client.scope|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Client Subnet|dns.opt.client.addr|FT_BYTES|dns||0x0|
+*|F|Client Subnet|dns.opt.client.addr4|FT_IPv4|dns||0x0|
+*|F|Client Subnet|dns.opt.client.addr6|FT_IPv6|dns||0x0|
+*|F|Client Cookie|dns.opt.cookie.client|FT_BYTES|dns||0x0|
+*|F|Server Cookie|dns.opt.cookie.server|FT_BYTES|dns||0x0|
+*|F|Timeout|dns.opt.edns_tcp_keepalive.timeout|FT_UINT16|dns|BASE_DEC|0x0|an idle timeout value for the TCP connection, specified in units of 100 milliseconds
+*|F|Padding|dns.opt.padding|FT_BYTES|dns||0x0|The PADDING octets SHOULD be set to 0x00
+*|F|Closest Trust Point|dns.opt.chain.fqdn|FT_STRING|dns||0x0|A variable length Fully Qualified Domain Name (FQDN) in DNS wire format of the requested start point of the chain
+*|F|Info Code|dns.opt.ext_error.info_code|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Extra Text|dns.opt.ext_error.extra_text|FT_STRING|dns||0x0|
+4.4,4.6|F|Agent Domain|dns.opt.agent_domain|FT_STRING|dns||0x0|
+4.6|F|Labelcount|dns.opt.zoneversion.labelcount|FT_UINT8|dns|BASE_DEC|0x0|
+4.6|F|Type|dns.opt.zoneversion.type|FT_UINT8|dns|BASE_DEC|0x0|
+4.6|F|SOA-SERIAL|dns.opt.zoneversion.soa|FT_UINT32|dns|BASE_DEC|0x0|
+4.6|F|Version|dns.opt.zoneversion.version|FT_BYTES|dns||0x0|
 *|F|Questions|dns.count.queries|FT_UINT16|dns|BASE_DEC|0x0|Number of queries in packet
 *|F|Zones|dns.count.zones|FT_UINT16|dns|BASE_DEC|0x0|Number of zones in packet
 *|F|Answer RRs|dns.count.answers|FT_UINT16|dns|BASE_DEC|0x0|Number of answers in packet

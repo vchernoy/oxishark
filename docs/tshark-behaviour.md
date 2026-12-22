@@ -194,6 +194,22 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     later: text, a NUL ends it), 32769 ODoH config (hex, `<MISSING>` when empty); every other kind shows its bytes as
     `dns.svcb.svcparam.value` (nothing when empty). Kind 5 (ECH) is not read yet (4.0 shows `dns.svcb.svcparam.echconfig`; 4.2 and
     later hand the bytes to the TLS dissector and are malformed on plain bytes).
+  - **EDNS options** (#675, `corpus/synthetic/dns_edns.pcap`, `tools/corpus/gen_dns_edns.py`; byte for byte on 4.0.17, 4.2.6, 4.4.19,
+    4.6.4 and 4.6.10, fields and `io,phs`). The data of an OPT record (type 41) is read as options: `dns.opt` (shown as 1), `dns.opt.code`,
+    `dns.opt.len` and `dns.opt.data` (hex; `<MISSING>` when the option is empty) for every option, set once the 4-byte header can be
+    read. The next option starts where the last one was read to (not where it says it ends) while that is before the end of the
+    data, which is the end of the message if that is earlier. Kinds: 5, 6 and 7 (DAU, DHU, N3U) one `dns.opt.dau`/`dhu`/`n3u`
+    per byte; 8 and 20730 (client subnet) `family` (2 bytes), `netmask`, `scope`, then the rest of the option as `dns.opt.client.addr4`
+    (family 1, padded with zeros to 4 bytes) or `addr6` (family 2, 16 bytes) or, for any other family, `addr` (hex, `<MISSING>`
+    when empty); 10 (cookie) `client` (8 bytes read from the message, so an option under 8 bytes runs into what follows it) and `server`
+    (the rest of the option, `<MISSING>` when none); 11 `edns_tcp_keepalive.timeout` (only for a length of 2); 12 `padding` (hex,
+    `<MISSING>` when empty); 13 `chain.fqdn` (the option bytes as text); 15 `ext_error.info_code` and `extra_text` (text up to a NUL);
+    18 `agent_domain` (a name; 4.4 and later); 19 zone version (4.6 only): label count and type, then for type 0 the SOA serial
+    (4 bytes read from the message, so the next option starts 6 bytes in) or for any other type the rest as `version`.
+    Data too short for the information code of an extended error (or the label count and type of a zone version) reads
+    nothing and does not move the position, so the data is read again as the next option. A record whose options end exactly
+    at its length is fine; a read past the message is malformed with what was read so far shown. The version differences are only
+    in which fields exist (see the glossary exceptions in `crates/oxishark-cli/tests/reports.rs`).
   - **Extraneous data**: bytes after the last record of a complete message give `dns.extraneous` (shows as `1`),
     `dns.extraneous.length` and `dns.extraneous.data` (hex without separators). A message cut by the snapshot or still
     waiting for its end in TCP shows the exception instead, not extraneous data.

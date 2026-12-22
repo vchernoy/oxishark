@@ -3007,6 +3007,96 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("dns.svcb.svcparam.dohpath"),
     },
     FieldDef {
+        name: "dns.opt.code",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.opt.code"),
+    },
+    FieldDef {
+        name: "dns.opt.len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.opt.len"),
+    },
+    FieldDef {
+        name: "dns.opt.dau",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.opt.dau"),
+    },
+    FieldDef {
+        name: "dns.opt.dhu",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.opt.dhu"),
+    },
+    FieldDef {
+        name: "dns.opt.n3u",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.opt.n3u"),
+    },
+    FieldDef {
+        name: "dns.opt.client.family",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.opt.client.family"),
+    },
+    FieldDef {
+        name: "dns.opt.client.netmask",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.opt.client.netmask"),
+    },
+    FieldDef {
+        name: "dns.opt.client.scope",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.opt.client.scope"),
+    },
+    FieldDef {
+        name: "dns.opt.client.addr4",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dns.opt.client.addr4"),
+    },
+    FieldDef {
+        name: "dns.opt.client.addr6",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("dns.opt.client.addr6"),
+    },
+    FieldDef {
+        name: "dns.opt.edns_tcp_keepalive.timeout",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.opt.edns_tcp_keepalive.timeout"),
+    },
+    FieldDef {
+        name: "dns.opt.chain.fqdn",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.opt.chain.fqdn"),
+    },
+    FieldDef {
+        name: "dns.opt.ext_error.info_code",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.opt.ext_error.info_code"),
+    },
+    FieldDef {
+        name: "dns.opt.ext_error.extra_text",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.opt.ext_error.extra_text"),
+    },
+    FieldDef {
+        name: "dns.opt.agent_domain",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.opt.agent_domain"),
+    },
+    FieldDef {
+        name: "dns.opt.zoneversion.labelcount",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.opt.zoneversion.labelcount"),
+    },
+    FieldDef {
+        name: "dns.opt.zoneversion.type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.opt.zoneversion.type"),
+    },
+    FieldDef {
+        name: "dns.opt.zoneversion.soa",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.opt.zoneversion.soa"),
+    },
+    FieldDef {
         name: "http.request.method",
         ty: FieldType::Str,
         source: Source::Direct("http.request.method"),
