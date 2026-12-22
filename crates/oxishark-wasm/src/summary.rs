@@ -191,7 +191,9 @@ fn protocol_bits(fields: &Fields) -> u32 {
             || (*p == "ssdp" && fields.chain().contains(&"ssdp"));
         let on = any
             && match *p {
-                "ip" | "dns" | "mdns" | "llmnr" | "http" | "ssdp" => protocol_present(p, fields),
+                "ip" | "ipv6" | "dns" | "mdns" | "llmnr" | "http" | "ssdp" => {
+                    protocol_present(p, fields)
+                }
                 _ => true,
             };
         if on {
