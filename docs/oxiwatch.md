@@ -37,7 +37,8 @@ A new log is one file under `crates/oxiwatch/src/analyzers/` that implements
 `analyzer::Analyzer`, plus one line in `analyzers::all()`, so work on different logs does not touch
 the same code. `oxiwatch` writes every log that has rows (`<name>.log`); `--stdout --log <name>`
 prints one. Compare with Zeek: `tools/zeek/compare.py <dir> --log <name>` (add the log's key
-columns to `KEYS` there), and keep a test with Zeek's reference log in `tests/data/` using
+columns to `KEYS` there, and the log to `tools/zeek/thresholds.json` so CI compares it, see
+[Comparison in CI](#comparison-in-ci)), and keep a test with Zeek's reference log in `tests/data/` using
 `tests/common`.
 
 ## Clean-room rule for Zeek
@@ -901,3 +902,42 @@ capture and the repository capture with Zeek's logs.
 Besides the script `base/protocols/ntp/main.zeek` (the documented records and when rows are
 written), Zeek 9.0.2's `src/analyzer/protocol/ntp/*.pac` was read where its documentation is silent
 (extension fields, value conversion, the role flip), and the behaviour reimplemented, not copied.
+
+## Comparison in CI
+
+The `Zeek comparison` workflow (`.github/workflows/zeek.yml`, #564) runs on every pull request and
+push to `main` that touches `crates/oxiwatch`, `crates/oxishark-core`, `crates/oxishark-input`,
+`tools/zeek`, the captures or the workflow. It builds `oxiwatch`, runs Zeek 9.0.2 from the official
+image (pinned by digest) with `zeek -C -r` on every capture in `corpus/`, `web/examples/`,
+`docs/samples/`, `docs/upstream/` and `crates/oxiwatch/tests/data/` (71 captures today; Zeek
+takes about 10 seconds), and compares each log listed in `tools/zeek/thresholds.json` (conn, dns,
+http, ssl, ssh, dhcp, ntp, ntp_control, ntp_private) with `tools/zeek/compare.py`. Captures Zeek
+cannot read (DLT 14) are skipped.
+
+Two numbers per log and capture: `cells`, the share of equal cells in rows found on both sides,
+and `rows`, the share of rows found on both sides among all rows (matched, missing, extra).
+`tools/zeek/thresholds.json` keeps both, per capture, for every log it lists (one line per
+capture). The job fails when a capture's number is below its threshold, or when a pull request
+lowers or removes a threshold of the base branch for a capture that is still compared. Keeping
+them per capture names the capture that got worse, and a capture added to the repository (by any
+pull request) is only reported until its numbers are recorded, so adding a capture never fails the
+job. A log that oxiwatch writes but `thresholds.json` does not list gives a warning. The job
+summary shows the totals; the `zeek-comparison` artifact holds the counts per capture (JSON) and
+every differing row and cell.
+
+When agreement improves, or a capture is new, the job says so; record the numbers in the same pull
+request:
+
+```
+cargo build --release -p oxiwatch
+python3 tools/zeek/compare.py /tmp/zeek \
+  --captures corpus web/examples docs/samples docs/upstream crates/oxiwatch/tests/data \
+  --zeek-image zeek/zeek:9.0.2 --thresholds tools/zeek/thresholds.json --update
+```
+
+Without `--update` this is the CI check; `-v` lists the differences. Totals on 2026-12-22 (71
+captures, 69 read by Zeek): conn.log 1383/1497 rows (92.38%) and 99.93% of cells, dns.log 560/611
+rows (91.65%) and 100% of cells; http, ssl, ssh, dhcp, ntp, ntp_control and ntp_private 100% of
+rows and cells. Most missing rows are in two captures with known differences:
+`corpus/synthetic/dns_tcp_retrans.pcap` (#642) and the DHCP server broadcasts in
+`zeek_dhcp.pcap` (see dhcp.log above).
