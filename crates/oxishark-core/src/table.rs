@@ -680,6 +680,35 @@ pub fn write_tsv_header(out: &mut impl std::io::Write) -> std::io::Result<()> {
     out.write_all(b"\n")
 }
 
+/// A table cell with the controls from BEL to CR written as C escapes, as tshark does.
+#[must_use]
+pub fn escape_controls(v: &str) -> std::borrow::Cow<'_, str> {
+    if !v.bytes().any(|b| (7..=13).contains(&b)) {
+        return std::borrow::Cow::Borrowed(v);
+    }
+    let mut out = String::with_capacity(v.len() + 2);
+    for c in v.chars() {
+        let letter = match c {
+            '\x07' => Some('a'),
+            '\x08' => Some('b'),
+            '\t' => Some('t'),
+            '\n' => Some('n'),
+            '\x0b' => Some('v'),
+            '\x0c' => Some('f'),
+            '\r' => Some('r'),
+            _ => None,
+        };
+        match letter {
+            Some(l) => {
+                out.push('\\');
+                out.push(l);
+            }
+            None => out.push(c),
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 /// Writes the TSV row of a frame already dissected into `fields`.
 ///
 /// # Errors
@@ -701,15 +730,7 @@ pub fn write_tsv_row(
                 if k > 0 {
                     out.write_all(b"|")?;
                 }
-                // The controls from BEL to CR are written as C escapes, as tshark does.
-                for &b in v.as_bytes() {
-                    match b"abtnvfr".get(usize::from(b.wrapping_sub(7))) {
-                        Some(letter) if (7..=13).contains(&b) => {
-                            out.write_all(&[b'\\', *letter])?;
-                        }
-                        _ => out.write_all(&[b])?,
-                    }
-                }
+                out.write_all(escape_controls(v).as_bytes())?;
             }
         }
     }
