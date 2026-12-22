@@ -23,6 +23,7 @@ IGNORED = {"uid", "conn_uids"}
 ID = ("id.orig_h", "id.orig_p", "id.resp_h", "id.resp_p")
 KEYS = {
     "conn": ("proto", *ID, "ts"),
+    "ssl": (*ID, "ts"),
 }
 KEY = KEYS["conn"]
 

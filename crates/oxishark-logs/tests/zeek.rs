@@ -4,11 +4,7 @@ mod common;
 
 /// Cells that differ from Zeek on purpose, as (capture, row key, field): the gaps are
 /// documented in `docs/oxilog.md`.
-const KNOWN: &[(&str, &str, &str)] = &[(
-    "web_examples_varied.pcap",
-    "tcp 127.0.0.1 43016 127.0.0.1 4433 1797748135.301427",
-    "service", // TLS is not detected yet: Zeek says "ssl".
-)];
+const KNOWN: &[(&str, &str, &str)] = &[];
 
 const CASES: &[(&str, &str)] = &[
     ("web_examples_varied.pcap", "web/examples/varied.pcap"),

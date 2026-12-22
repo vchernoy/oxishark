@@ -1,0 +1,12 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	ssl
+#open	2026-12-22-06-06-32
+#fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	version	cipher	curve	server_name	resumed	last_alert	next_protocol	established	ssl_history	cert_chain_fps	client_cert_chain_fps	sni_matches_cert
+#types	time	string	addr	port	addr	port	string	string	string	string	bool	string	string	bool	string	vector[string]	vector[string]	bool
+1797919556.219162	CNjpcS3SdthB6RFDDi	127.0.0.1	41456	127.0.0.1	44302	TLSv12	TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384	x25519	www.example.com	F	-	-	T	CsxknGIti	390c7f930753aefca3b51bc96dc9dad8a8be075b2b3d905c4ebd3f162035cc55	(empty)	T
+1797919556.466849	CBLcpu3dSGLSLRza3d	127.0.0.1	41460	127.0.0.1	44302	TLSv12	TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384	x25519	other.example	F	-	-	T	CsxknGIti	390c7f930753aefca3b51bc96dc9dad8a8be075b2b3d905c4ebd3f162035cc55	(empty)	F
+1797919556.708008	CCWbe73MsxFHequ4K6	127.0.0.1	41466	127.0.0.1	44302	TLSv12	TLS_RSA_WITH_AES_128_GCM_SHA256	-	example.com	F	-	-	T	CsxnGIti	390c7f930753aefca3b51bc96dc9dad8a8be075b2b3d905c4ebd3f162035cc55	(empty)	T
+#close	2026-12-22-06-06-32
