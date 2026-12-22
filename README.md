@@ -963,6 +963,7 @@ tshark 4.2.2 on captures of 100 to 500 MB (9.8x to 11.9x measured) and uses 24 t
 ```
 crates/oxishark-core   library: pcap/pcapng reading, dissectors, TSV output
 crates/oxishark-filter display filter language (`-Y`): parser, field registry, reference and optimized evaluators; no dependencies
+crates/oxishark-input  capture input shared by the tools: files, standard input, FIFOs, compressed captures, stop on signal
 crates/oxishark-cli    the `oxishark` binary
 crates/oxishark-wasm   browser wrapper (wasm-bindgen): file bytes -> table JSON
 web/                   static page: parse pcap in the browser, filter it with display filters (same engine as `-Y`) in a virtual-scrolling table, the file never leaves the machine (docs/wasm.md); `web/examples/` - three examples for the buttons on the page (`tools/corpus/gen_examples.py`)
