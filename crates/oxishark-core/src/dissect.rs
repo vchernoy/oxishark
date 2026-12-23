@@ -844,7 +844,10 @@ impl Fields {
 
     /// Whether `need` bytes of the current layer are there; throws like [`Fields::layer`] if not.
     pub(crate) fn check(&mut self, (cap, rep): (usize, usize), need: usize) -> bool {
-        if self.16.is_some_and(|wire| wire < rep && need > wire) {
+        if self
+            .16
+            .is_some_and(|wire| need > wire && (wire < rep || cap < wire))
+        {
             self.unreassembled();
             false
         } else if need > rep {
@@ -3253,12 +3256,17 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
     // yielding the type with the first byte (verified by truncating every length).
     if !quoted {
         let name = if v6 { "icmpv6" } else { "icmp" };
-        let _ = f.layer(
-            name,
-            (d.len(), reported.unwrap_or(d.len())),
-            if v6 { 0 } else { 6 },
-            8,
-        );
+        // Messages with a fixed body are read to its end.
+        let need = match (v6, byte(d, 0)) {
+            (false, Some(13 | 14)) => 20,
+            (false, Some(17 | 18)) => 12,
+            (true, Some(130..=132)) => 24,
+            _ => 8,
+        };
+        let sizes = (d.len(), reported.unwrap_or(d.len()));
+        if f.layer(name, sizes, if v6 { 0 } else { 6 }, 8) {
+            f.check(sizes, need);
+        }
     }
     if d.len() < if v6 { 1 } else { 6 } {
         return;

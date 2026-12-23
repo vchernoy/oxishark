@@ -460,7 +460,12 @@ pub(crate) fn dissect(d: &[u8], mdns: bool, f: &mut Fields) {
 
 /// `tcp`: the message came in a TCP segment (which shows no mDNS-only formatting).
 fn dissect_in(d: &[u8], mdns: bool, tcp: bool, f: &mut Fields) {
-    f.proto("dns");
+    if tcp && f.11.last() == Some(&"_ws.malformed") {
+        // A malformed message does not stop the one behind it in the same segment.
+        f.11.push("dns");
+    } else {
+        f.proto("dns");
+    }
     if !parse(d, (mdns, tcp), f) {
         // Ran off the message: the capture ended first, or the message did, or the segment the
         // message starts in. The header is read two bytes at a time.
@@ -484,7 +489,35 @@ fn owner(d: &[u8], pos: usize, f: &mut Fields) -> Option<(String, usize, usize, 
         f.exception(false);
         return None;
     }
-    name_labels(d, pos)
+    let name = name_labels(d, pos);
+    if name.is_none() && bad_label(d, pos, f.12) {
+        f.exception(false);
+    }
+    name
+}
+
+/// Whether the name at `pos` reaches, in the captured bytes, a label of a reserved kind or a pointer
+/// past the end of the message (`reported` bytes long).
+fn bad_label(d: &[u8], mut pos: usize, reported: usize) -> bool {
+    for _ in 0..128 {
+        let Some(b) = byte(d, pos) else { return false };
+        pos = match b {
+            0 | 0x41 => return false,
+            1..=0x3f => pos + 1 + usize::from(b),
+            0x40..=0xbf => return true,
+            _ => {
+                let Some(word) = be16(d, pos) else {
+                    return false;
+                };
+                let to = usize::from(word & 0x3fff);
+                if to >= reported {
+                    return true;
+                }
+                to
+            }
+        };
+    }
+    false
 }
 
 /// Address owners from one standard DNS response, in wire order. Only
