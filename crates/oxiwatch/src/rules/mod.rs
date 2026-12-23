@@ -725,21 +725,27 @@ impl Rules {
 
     /// [`Rules::notices`], and for each notice row the log rows that made it fire (the browser
     /// links an alert to their packets): of one log, or of the logs of `first` and `then`.
+    ///
+    /// `logs` may have a `notice` log, one that was written before: its alerts count for the rules
+    /// over alerts, and are not in the result.
     #[must_use]
     pub fn notices_with_triggers(&self, logs: &[Output]) -> (Output, Vec<Vec<Trigger>>) {
-        let logs: Vec<&Output> = logs.iter().collect();
+        let (given, logs): (Vec<&Output>, Vec<&Output>) =
+            logs.iter().partition(|o| o.spec.path == SPEC.path);
         let layered = self.list.iter().any(Entry::reads_alerts);
         let mut all = self.layer(false, &logs, &[], layered);
         let base = all.len();
+        // The alerts that rules over alerts see: the given ones, then those of the first layer.
+        let mut rows: Vec<Row> = Vec::new();
         if layered {
-            let again: Vec<_> = all
-                .iter_mut()
-                .map(|f| std::mem::take(&mut f.again))
-                .collect();
-            let alerts = Output {
-                spec: &SPEC,
-                rows: all.iter().map(|f| f.row.clone()).collect(),
-            };
+            rows.extend(given.iter().flat_map(|o| &o.rows).cloned());
+        }
+        let given = rows.len();
+        if layered {
+            let own = all.iter_mut().map(|f| std::mem::take(&mut f.again));
+            let again: Vec<_> = vec![Vec::new(); given].into_iter().chain(own).collect();
+            rows.extend(all.iter().map(|f| f.row.clone()));
+            let alerts = Output { spec: &SPEC, rows };
             let logs: Vec<&Output> = logs.into_iter().chain([&alerts]).collect();
             all.extend(self.layer(true, &logs, &again, false));
         }
@@ -758,7 +764,7 @@ impl Rules {
             rows.push(f.row);
             let trigger = |(log, rows): (&'static str, Vec<usize>)| {
                 let rows = if log == SPEC.path {
-                    let place = |k: usize| places.get(k).copied();
+                    let place = |k: usize| places.get(k.checked_sub(given)?).copied();
                     rows.into_iter().filter_map(place).collect()
                 } else {
                     rows

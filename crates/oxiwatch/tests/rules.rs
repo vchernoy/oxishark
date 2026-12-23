@@ -149,6 +149,100 @@ fn rules_on_zeek_logs() {
     assert_eq!(rules.notices(&theirs).rows, rules.notices(&ours()).rows);
 }
 
+fn oxiwatch(args: &[&str]) -> (Option<i32>, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_oxiwatch"));
+    let out = { out }.args(args).output().unwrap();
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    (out.status.code(), text(&out.stdout), text(&out.stderr))
+}
+
+/// `--logs`: the rules on logs in files, written by oxiwatch and by Zeek.
+#[test]
+fn rules_on_a_directory_of_logs() {
+    let dir = std::env::temp_dir().join(format!("oxiwatch-logs-{}", std::process::id()));
+    let (ours, theirs) = (dir.join("ours"), dir.join("zeek"));
+    std::fs::create_dir_all(&ours).unwrap();
+    std::fs::create_dir_all(&theirs).unwrap();
+    let path = |p: &std::path::Path| p.to_str().unwrap().to_owned();
+    let (capture, examples) = (common::root().join(CAPTURE), dir.join("ex.rules"));
+    std::fs::write(&examples, EXAMPLES).unwrap();
+    let (capture, rules, ours_dir) = (path(&capture), path(&examples), path(&ours));
+    let run = |args: &[&str]| oxiwatch(&[&["--rules", &rules], args].concat());
+    assert_eq!(oxiwatch(&["-r", &capture, "-d", &ours_dir]).0, Some(0));
+    for log in ["conn", "dns"] {
+        let zeek = data(&format!("rules_events.pcap.zeek-{log}.log"));
+        std::fs::write(theirs.join(format!("{log}.log")), zeek).unwrap();
+    }
+    let want = body(
+        &run(&["-r", &capture, "--stdout", "--log", "notice"]).1,
+        None,
+    );
+    assert_eq!(want.len(), 6);
+    let (code, text, stderr) = run(&["--logs", &ours_dir, "--stdout"]);
+    assert_eq!((code, body(&text, None)), (Some(0), want.clone()));
+    assert_eq!(stderr.lines().count(), 1, "only no http.log: {stderr}");
+    // Into the same directory: notice.log and nothing else; then it is in the way.
+    let before = std::fs::read(ours.join("conn.log")).unwrap();
+    assert_eq!(run(&["--logs", &ours_dir, "-d", &ours_dir]).0, Some(0));
+    let notice = std::fs::read_to_string(ours.join("notice.log")).unwrap();
+    assert_eq!(body(&notice, None), want);
+    assert_eq!(std::fs::read(ours.join("conn.log")).unwrap(), before);
+    let (code, _, stderr) = run(&["--logs", &ours_dir, "-d", &ours_dir]);
+    assert!(
+        code == Some(2) && stderr.contains("is there already"),
+        "{stderr}"
+    );
+    assert_eq!(
+        body(&run(&["--logs", &path(&theirs), "--stdout"]).1, None),
+        want
+    );
+
+    // The alerts of the notice.log that is there count for rules over alerts.
+    let over = dir.join("over.rules");
+    let text = "rule M::Any { log notice; where note == Conn::Many_Rejected; group src; above 0 }";
+    std::fs::write(&over, text).unwrap();
+    let args = [
+        "--logs",
+        &ours_dir,
+        "--rules",
+        &path(&over),
+        "--stdout",
+        "--json",
+    ];
+    let (_, text, stderr) = oxiwatch(&args);
+    assert_eq!(text.lines().count(), 1, "{text}{stderr}");
+    assert!(
+        text.contains("\"note\":\"M::Any\"") && text.contains("10.9.0.66"),
+        "{text}"
+    );
+
+    for (args, code, want) in [
+        (&["--logs", "."][..], 1, "needs --rules"),
+        (
+            &["--logs", ".", "-r", "x", "--rules", &rules],
+            1,
+            "do not go together",
+        ),
+        (
+            &["--logs", ".", "--rules", &rules, "--stdout", "--log", "dns"],
+            1,
+            "only the log notice",
+        ),
+        (
+            &["--logs", "no/such", "--rules", &rules],
+            2,
+            "no conn.log, dns.log",
+        ),
+    ] {
+        let (got, _, stderr) = oxiwatch(args);
+        assert!(
+            got == Some(code) && stderr.contains(want),
+            "{args:?}: {stderr}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// notice.log's header and a notice with a port, as Zeek 9.0.2 writes them.
 #[test]
 fn notice_format_matches_zeek() {
