@@ -18,7 +18,7 @@ which `--zeek-image` then runs) and oxiwatch runs with `--json`: numbers are com
 other writes counts as a difference.
 
 Rows are matched on the key columns of the log (KEYS below; `--key` overrides them). `uid` and
-any column that holds uids or file ids (`uids`, `conn_uids`, `orig_fuids`, `resp_fuids`) are
+any column that holds uids or file ids (`uids`, `conn_uids`, `fuid`, `orig_fuids`, `resp_fuids`) are
 never compared (Zeek's are random), and neither are the `#open`/`#close` stamps. Add a log's key
 here when you add the log.
 
@@ -49,7 +49,7 @@ import subprocess
 import sys
 from collections.abc import Iterable
 
-IGNORED = {"uid", "uids", "conn_uids", "orig_fuids", "resp_fuids"}
+IGNORED = {"uid", "fuid", "uids", "conn_uids", "orig_fuids", "resp_fuids"}
 # Set-valued columns: Zeek writes a set's elements in no fixed order, so they are compared as sets.
 SETS = {"proxied", "tags", "tunnel_parents"}
 ID = ("id.orig_h", "id.orig_p", "id.resp_h", "id.resp_p")
@@ -61,6 +61,7 @@ KEYS = {
     "http": ("ts", *ID, "trans_depth"),
     "dhcp": ("ts", "msg_types"),
     "ssh": (*ID, "ts"),
+    "ftp": ("ts", *ID, "command", "arg"),
     "ntp": ("ts", *ID, "mode"),
     "ntp_control": ("ts", *ID, "sequence"),
     "ntp_private": ("ts", *ID, "req_code"),

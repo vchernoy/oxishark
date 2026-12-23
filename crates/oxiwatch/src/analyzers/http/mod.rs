@@ -6,8 +6,8 @@
 //! requests in order). Bodies are measured after transfer and content decoding (gzip, deflate),
 //! as Zeek measures them. See `docs/oxiwatch.md` for what Zeek does that is not done here.
 mod body;
-mod magic;
-mod stream;
+pub(super) mod magic;
+pub(super) mod stream;
 
 use crate::analyzer::{Analyzer, ByConn, Ctx};
 use crate::conn::{Seen, Uid};

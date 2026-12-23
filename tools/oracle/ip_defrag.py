@@ -280,9 +280,11 @@ def check(count=300):
     }
     for seed in range(8):
         captures[f"seed {seed}"] = pcap(scenario(random.Random(seed), False, bool(seed % 2)))
-    for name in ("ipv4_fragments.pcap", "ip_fragments.pcap", "ipv6_fragments.pcap"):
-        with open(os.path.join(corpus, name), "rb") as handle:
-            captures[name] = handle.read()
+    files = [os.path.join(corpus, name) for name in ("ipv4_fragments.pcap", "ip_fragments.pcap")]
+    files.append(os.path.join(ROOT, "crates/oxishark-core/tests/data/ipv6_fragments.pcap"))
+    for file in files:
+        with open(file, "rb") as handle:
+            captures[os.path.basename(file)] = handle.read()
     # The read filter of two-pass mode sees whole datagrams, whose first fragments it may reject,
     # and `-e ip` labels belong to the frame that completes one.
     short = ["-e", "frame.number", "-e", "udp.dstport"]

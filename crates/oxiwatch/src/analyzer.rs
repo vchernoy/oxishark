@@ -9,6 +9,7 @@ use crate::conn::Seen;
 use crate::packet::{Packet, Transport};
 use crate::writer::{LogSpec, Row};
 use oxishark_core::{Fields, Frame};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::net::IpAddr;
@@ -22,6 +23,9 @@ pub struct Ctx<'a> {
     /// The connection the packet belongs to.
     pub conn: &'a Seen,
     pub(crate) packet: &'a Packet,
+    /// Set by an analyzer that has just recognised SSH or FTP: Zeek lets such a connection be
+    /// quiet for an hour before it takes the next packet for a new one.
+    pub(crate) keep: Cell<bool>,
 }
 
 impl Ctx<'_> {
@@ -49,6 +53,15 @@ impl Ctx<'_> {
     pub fn tcp(&self) -> Option<(u16, u32)> {
         match self.packet.transport {
             Transport::Tcp { flags, seq, .. } => Some((flags, seq)),
+            _ => None,
+        }
+    }
+
+    /// The acknowledgement number of the packet, if it is TCP and has the ACK flag.
+    #[must_use]
+    pub fn ack(&self) -> Option<u32> {
+        match self.packet.transport {
+            Transport::Tcp { flags, ack, .. } if flags & 0x10 != 0 => Some(ack),
             _ => None,
         }
     }
