@@ -503,9 +503,7 @@ impl Table {
         self.ended.push(index);
     }
 
-    /// Ends the connections quiet for longer than Zeek's inactivity timeout, so that the memory
-    /// follows the open connections. A packet on their endpoints would start a new connection
-    /// anyway; the extra minute leaves room for packets captured slightly out of order.
+    /// Ends the [`quiet`] connections, so that the memory follows the open connections.
     fn sweep(&mut self, now: u64) {
         if self.open.len() < self.sweep_open {
             return;
@@ -514,11 +512,7 @@ impl Table {
             .open
             .values()
             .copied()
-            .filter(|&i| {
-                self.conns.get(place(i)).is_some_and(|c| {
-                    now.saturating_sub(c.last) >= timeout(c.proto).saturating_add(OTHER_TIMEOUT)
-                })
-            })
+            .filter(|&i| self.conns.get(place(i)).is_some_and(|c| quiet(c, now)))
             .collect();
         quiet.sort_unstable();
         for index in quiet {
@@ -677,6 +671,9 @@ fn fire(conn: &Conn, live: &Live, timer: Timer, now: u64) -> Result<Option<u64>,
             if !live.active {
                 return Ok(None);
             }
+            if quiet(conn, now) {
+                return Err(());
+            }
             if conn.last.saturating_add(SECONDS_5) < now {
                 let closed = o.did_close || r.did_close;
                 let over = (o.did_close && r.did_close)
@@ -742,6 +739,13 @@ fn timeout(proto: Proto) -> u64 {
     } else {
         OTHER_TIMEOUT
     }
+}
+
+/// Whether a connection has been quiet for longer than Zeek's inactivity timeout. A packet on its
+/// endpoints would start a new connection anyway; the extra minute leaves room for packets
+/// captured out of order.
+fn quiet(conn: &Conn, now: u64) -> bool {
+    now.saturating_sub(conn.last) >= timeout(conn.proto).saturating_add(OTHER_TIMEOUT)
 }
 
 /// Whether `p` begins a new connection on the same endpoints instead of continuing the open one.

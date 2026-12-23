@@ -479,7 +479,7 @@ Reference Zeek 9.0.2 (`zeek -C -r`), `tools/zeek/compare.py <dir> --log http` (r
 `ts`, endpoints and `trans_depth`; file ids not compared; sets compared as sets), on 2026-12-22:
 
 - the 7 captures in the repository with HTTP (39 rows): all rows found, all cells equal;
-- `crates/oxiwatch/tests/data/http_cases.pcap` (85 rows, written by
+- `crates/oxiwatch/tests/data/http_cases.pcap` (87 rows, written by
   `tools/corpus/gen_http_zeek.py`: bodies of each kind, gzip/deflate, multipart, pipelining, split,
   reordered and retransmitted segments, 1xx, HEAD/204/304, HTTP/0.9, CONNECT, upgrade, escapes, odd
   lines and lengths): all rows found, all cells equal;
@@ -838,6 +838,9 @@ Reading the table:
   of the capture, because they are written in time order (Zeek writes a row when the connection is
   removed). Peak RSS of oxiwatch before and after: gen100 41 to 13 MB, bigflows 64 to 13 MB, the
   whole bigFlows.pcap 216 to 28 MB, 300,000 UDP connections of one packet 829 to 180 MB.
+  With many connections open, one that has been quiet for its inactivity timeout and a minute more
+  is ended early. That changes a row only when capture times then step back by more than a minute
+  (joined captures): the connection is split there, as Zeek splits it.
 
 ## ssh.log
 

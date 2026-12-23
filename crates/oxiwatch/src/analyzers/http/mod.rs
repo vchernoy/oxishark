@@ -79,11 +79,19 @@ const TCP_RST: u16 = 0x04;
 /// The `http.log` analyzer.
 #[derive(Debug, Default)]
 pub(super) struct Http {
-    /// The open TCP connections that may carry HTTP: `None` until the originator's SYN is seen,
-    /// since Zeek follows the payload only from there.
-    conns: ByConn<Option<Box<Conn>>>,
+    /// The open TCP connections that may carry HTTP.
+    conns: ByConn<Slot>,
     /// The rows of the connections that have ended: time, connection number, `trans_depth`.
     rows: Vec<((u64, u64, u32), Row)>,
+}
+
+/// A connection that may carry HTTP.
+#[derive(Debug)]
+enum Slot {
+    /// The originator's SYN was not seen yet: Zeek follows the payload only from there. The flag
+    /// is [`Conn::known_port`].
+    Waiting(bool),
+    Open(Box<Conn>),
 }
 
 /// Whether a connection carries HTTP.
@@ -204,6 +212,9 @@ struct Conn {
     uid: Uid,
     orig: (IpAddr, u16),
     resp: (IpAddr, u16),
+    /// The responder's port at the connection's first packet is one of [`PORTS`] (the roles may
+    /// change after it, when the SYN-ACK was captured before the SYN).
+    known_port: bool,
     verdict: Verdict,
     /// After `CONNECT` or `101 Switching Protocols`: the rest is not HTTP.
     tunnel: bool,
@@ -233,19 +244,25 @@ impl Analyzer for Http {
         };
         let index = ctx.conn.index;
         if ctx.conn.new {
-            self.conns.insert(index, None);
+            let known_port = PORTS.contains(&ctx.conn.resp.1);
+            self.conns.insert(index, Slot::Waiting(known_port));
         }
         let Some(slot) = self.conns.get_mut(&index) else {
             // Not HTTP.
             return;
         };
         let d = usize::from(!ctx.conn.from_orig);
-        if slot.is_none() && d == 0 && flags & (TCP_SYN | TCP_ACK) == TCP_SYN {
-            *slot = Some(Box::new(Conn::new(ctx.conn)));
+        if let Slot::Waiting(known_port) = *slot {
+            if d == 0 && flags & (TCP_SYN | TCP_ACK) == TCP_SYN {
+                *slot = Slot::Open(Box::new(Conn::new(ctx.conn, known_port)));
+            }
         }
-        let Some(conn) = slot.as_mut().filter(|c| !c.tunnel) else {
+        let Slot::Open(conn) = slot else {
             return;
         };
+        if conn.tunnel {
+            return;
+        }
         let ts = ctx.ts();
         conn.last = ts;
         conn.reset |= flags & TCP_RST != 0;
@@ -268,7 +285,9 @@ impl Analyzer for Http {
     }
 
     fn ended(&mut self, conn: u64) -> Option<&'static str> {
-        let mut c = self.conns.remove(&conn)??;
+        let Slot::Open(mut c) = self.conns.remove(&conn)? else {
+            return None;
+        };
         c.close();
         if c.verdict != Verdict::Yes {
             return None;
@@ -288,17 +307,21 @@ impl Analyzer for Http {
     }
 
     fn service(&self, conn: u64) -> Option<&'static str> {
-        self.conns.get(&conn)?.as_ref()?.service()
+        match self.conns.get(&conn)? {
+            Slot::Open(c) => c.service(),
+            Slot::Waiting(_) => None,
+        }
     }
 }
 
 impl Conn {
-    fn new(seen: &Seen) -> Conn {
+    fn new(seen: &Seen, known_port: bool) -> Conn {
         Conn {
             index: seen.index,
             uid: seen.uid,
             orig: seen.orig,
             resp: seen.resp,
+            known_port,
             verdict: Verdict::Unknown,
             tunnel: false,
             streams: [Stream::default(), Stream::default()],
@@ -534,7 +557,7 @@ impl Conn {
             return true;
         }
         // Content detection (a port that is not an HTTP port) only judges the first request.
-        let strict = self.verdict == Verdict::Unknown && !PORTS.contains(&self.resp.1);
+        let strict = self.verdict == Verdict::Unknown && !self.known_port;
         let Some(r) = request_line(&line, strict) else {
             if self.verdict == Verdict::Unknown {
                 self.verdict = Verdict::No;
@@ -599,7 +622,7 @@ impl Conn {
             side.state = State::UntilClose;
             return true;
         }
-        if self.verdict == Verdict::Unknown && PORTS.contains(&self.resp.1) {
+        if self.verdict == Verdict::Unknown && self.known_port {
             self.verdict = Verdict::Yes;
         }
         let line = match self.sides[1].line() {

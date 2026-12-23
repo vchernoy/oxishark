@@ -38,8 +38,10 @@ impl Row {
     }
 }
 
+/// The cells must not hold a tab: it would start another cell.
 impl<S: AsRef<str>> From<Vec<S>> for Row {
     fn from(cells: Vec<S>) -> Self {
+        debug_assert!(cells.iter().all(|c| !c.as_ref().contains('\t')));
         let mut text =
             String::with_capacity(cells.iter().map(|c| c.as_ref().len() + 1).sum::<usize>());
         for (i, c) in cells.iter().enumerate() {
