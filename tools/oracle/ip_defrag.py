@@ -222,6 +222,14 @@ def pcap(frames):
     return out
 
 
+def nested(v6):
+    """A fragment tunnelled in a datagram that is itself fragmented: reassembly happens once."""
+    make = fragment6 if v6 else fragment
+    inner = make(body(17, 64)[:48], 0, True, 0x55)[0][14:]
+    proto = 41 if v6 else 4
+    return [make(inner[:40], 0, True, 0x66, proto), make(inner[40:], 40, False, 0x66, proto)]
+
+
 def run(program, data, args, env=None):
     result = subprocess.run(
         [program, "-n", "-r", "-", "-T", "fields", *args],
@@ -255,13 +263,19 @@ def check(count=300):
                         f"IP defragmentation differs: seed {seed} simple={simple} v6={v6} {flags}"
                     )
     corpus = os.path.join(ROOT, "corpus/synthetic")
-    for name in ("ipv4_fragments.pcap", "ip_fragments.pcap"):
+    captures = {f"nested v6={v6}": pcap(nested(v6)) for v6 in (False, True)}
+    for name in ("ipv4_fragments.pcap", "ip_fragments.pcap", "ipv6_fragments.pcap"):
         with open(os.path.join(corpus, name), "rb") as handle:
-            data = handle.read()
+            captures[name] = handle.read()
+    # The read filter of two-pass mode sees whole datagrams, and `-e ip` labels belong to the frame
+    # that completes one.
+    short = ["-e", "frame.number", "-e", "udp.dstport"]
+    modes = (args, ["-2", "-R", "udp", *short], [*short, "-e", "ip", "-e", "ipv6"])
+    for (name, data), mode in itertools.product(captures.items(), modes):
         total += 1
-        if run("tshark", data, args) != run(CLI, data, args, env):
+        if run("tshark", data, mode) != run(CLI, data, mode, env):
             bad += 1
-            print(f"IP defragmentation differs on {name}")
+            print(f"IP defragmentation differs on {name}: {' '.join(mode[:6])}")
     if bad:
         raise SystemExit(f"{bad} of {total} IP defragmentation comparisons differ")
     print(f"IP defragmentation: {total} exact comparisons on {env['OXISHARK_COMPAT']}")

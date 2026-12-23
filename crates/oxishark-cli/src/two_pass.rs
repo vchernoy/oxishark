@@ -84,6 +84,8 @@ pub(super) fn scan(
     let mut keep = Selection::default();
     let mut fields = oxishark_core::Fields::default();
     let plan = oxishark_core::dissect::FieldPlan::default();
+    // The read filter sees reassembled IP datagrams, like the display filter of a single pass.
+    let mut flows = crate::new_flows(o, oxishark_core::Limits::default());
     let mut times = crate::time_fields::Times::selected(
         &[],
         crate::compat(),
@@ -98,6 +100,9 @@ pub(super) fn scan(
         fr.number = accepted + 1;
         if read.is_some() {
             plan.extract_record(&fr, crate::compat(), &mut fields, false, None, Some(&info));
+            if let Some(note) = flows.defrag(&fr, &fields) {
+                note.apply(&mut fields);
+            }
             info.add_fields(&mut fields);
             info.add_packet_fields(&mut fields);
             if let Some(clock) = &mut times {

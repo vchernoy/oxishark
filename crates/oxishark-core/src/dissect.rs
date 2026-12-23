@@ -390,8 +390,8 @@ pub enum ArpOperation {
     GratuitousReply,
 }
 
-#[derive(Debug, Clone, Default)]
-struct IpLabels(Vec<(&'static str, String)>);
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct IpLabels(Vec<(&'static str, String)>);
 
 impl IpLabels {
     fn addresses(&mut self, d: &[u8], v6: bool, destination: Option<usize>) {
@@ -700,6 +700,21 @@ impl Fields {
     pub fn append_ip_labels(&mut self) {
         if let Some(labels) = &mut self.13 {
             self.0.append(&mut labels.0);
+        }
+    }
+
+    /// How many IP layers have a label so far.
+    pub(crate) fn labels_len(&self) -> usize {
+        self.13.as_ref().map_or(0, |labels| labels.0.len())
+    }
+
+    /// Replaces the labels after the first `len` by those of a reassembled datagram.
+    pub(crate) fn splice_labels(&mut self, len: usize, from: Option<&IpLabels>) {
+        if let Some(labels) = &mut self.13 {
+            labels.0.truncate(len);
+            if let Some(from) = from {
+                labels.0.extend_from_slice(&from.0);
+            }
         }
     }
 
@@ -2564,6 +2579,7 @@ fn ipv4_layer<'a>(
                 } else {
                     (total as usize).saturating_sub(hl)
                 },
+                labels_len: f.labels_len(),
                 fields_len: f.0.len(),
                 chain_len: f.11.len(),
             });
@@ -2608,20 +2624,19 @@ fn ipv4_layer<'a>(
     )
 }
 
-/// The protocol an IPv4 packet carries, given its payload (`reported` bytes long on the wire).
-/// `whole`: the packet was captured completely; `header`: so was its header. Returns the packet inside a tunnel.
-/// Dissects the payload of a reassembled IPv4 datagram: its fields and its protocol chain.
-pub(crate) fn dissect_reassembled(
-    like: &Fields,
-    proto: u8,
-    v6: bool,
-    data: &[u8],
-) -> (
-    Vec<(&'static str, String)>,
-    Vec<&'static str>,
-    Option<crate::udpconv::Header>,
-) {
+/// What the payload of a reassembled datagram holds.
+pub(crate) struct Reassembled {
+    pub(crate) fields: Vec<(&'static str, String)>,
+    pub(crate) chain: Vec<&'static str>,
+    pub(crate) udp: Option<crate::udpconv::Header>,
+    /// The labels of the IP layers inside, when they are collected.
+    pub(crate) labels: Option<Box<IpLabels>>,
+}
+
+/// Dissects the payload of a reassembled IP datagram: its fields and its protocol chain.
+pub(crate) fn dissect_reassembled(like: &Fields, proto: u8, v6: bool, data: &[u8]) -> Reassembled {
     let mut f = Fields::scratch(like.1);
+    f.13 = like.13.as_ref().map(|_| Box::default());
     f.10.clone_from(&like.10);
     f.3 = like.3;
     f.5.disabled = true;
@@ -2647,13 +2662,21 @@ pub(crate) fn dissect_reassembled(
     if let Some((d, rem, v6)) = next {
         ip_layers(d, rem, v6, false, &mut f);
     }
-    (
-        std::mem::take(&mut f.0),
-        std::mem::take(&mut f.11),
-        f.5.udp_hdr,
-    )
+    // A fragment inside: its own datagram is not reassembled, so nothing above it is known.
+    if let Some(note) = crate::ipdefrag::Note::inner(&f) {
+        f.5.udp_hdr = None;
+        note.apply(&mut f);
+    }
+    Reassembled {
+        udp: f.5.udp_hdr,
+        fields: f.0,
+        chain: f.11,
+        labels: f.13,
+    }
 }
 
+/// The protocol an IPv4 packet carries, given its payload (`reported` bytes long on the wire).
+/// `whole`: the packet was captured completely; `header`: so was its header. Returns the packet inside a tunnel.
 fn ipv4_upper<'a>(
     proto: u8,
     payload: &'a [u8],
@@ -2952,6 +2975,7 @@ fn ipv6_fragment(
         cap: end.saturating_sub(off + 8),
         // A length beyond the frame makes the fragment unfit for reassembly.
         rep: (40 + plen).saturating_sub(off + 8),
+        labels_len: f.labels_len(),
         fields_len: f.0.len(),
         chain_len: f.11.len(),
     })

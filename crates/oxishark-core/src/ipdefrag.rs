@@ -40,6 +40,7 @@ pub(crate) struct Header {
     /// Length of the field list and of the protocol chain where the IP header ends.
     pub(crate) fields_len: usize,
     pub(crate) chain_len: usize,
+    pub(crate) labels_len: usize,
 }
 
 /// IPv6 fragments of a datagram may differ in the next header: it is not part of the key.
@@ -82,12 +83,23 @@ pub(crate) struct Note {
     ip: Vec<(&'static str, String)>,
     upper: Vec<(&'static str, String)>,
     chain: Vec<&'static str>,
+    labels: Option<Box<crate::dissect::IpLabels>>,
     done: bool,
     /// The UDP header of the reassembled datagram.
     pub(crate) udp: Option<crate::udpconv::Header>,
 }
 
 impl Note {
+    /// For a fragment found inside a reassembled datagram: it shows as plain data. An IPv4 one cut
+    /// short is dissected as it stands, as in [`IpDefrag::observe`].
+    pub(crate) fn inner(f: &Fields) -> Option<Self> {
+        let h = f.5.defrag.filter(|h| h.v6 || h.cap == h.rep)?;
+        Some(Self {
+            data: (h.cap, h.rep),
+            ..Self::default()
+        })
+    }
+
     pub(crate) fn is_done(&self) -> bool {
         self.done
     }
@@ -99,6 +111,7 @@ impl Note {
         let Some(h) = f.5.defrag else { return };
         f.0.truncate(h.fields_len);
         f.truncate_chain(h.chain_len);
+        f.splice_labels(h.labels_len, self.labels.as_deref());
         f.clear_upper_layers();
         if !self.done {
             f.unclaimed(self.data.0, self.data.1);
@@ -323,8 +336,9 @@ impl Note {
             .push((name(v6, "reassembled.length"), bytes.len().to_string()));
         self.ip.push((name(v6, "reassembled.data"), hex(bytes)));
         let upper = crate::dissect::dissect_reassembled(f, proto, v6, bytes);
-        self.upper = upper.0;
-        self.chain = upper.1;
-        self.udp = upper.2;
+        self.upper = upper.fields;
+        self.chain = upper.chain;
+        self.udp = upper.udp;
+        self.labels = upper.labels;
     }
 }
