@@ -27,9 +27,9 @@ KNOWN = [
         [43, 264, 88],
     ),
     (
-        "`tls`: a segment that waits for the rest of a record counts in oxishark, not in tshark; "
-        "data on port 443 that is not TLS differs too",
-        [809, 796],
+        "`tls`: data on port 443 that is not TLS, and what follows a segment lost in the middle of "
+        "a record",
+        [796, 819],
     ),
     ("`_ws.malformed` and `_ws.short`: which damaged or cut-short packets are marked", [726]),
     ("HTTP messages with lost, repeated or reordered segments", [87, 720]),

@@ -601,19 +601,12 @@ struct ReasmNote {
     pairs: Vec<(&'static str, String)>,
     /// The segment is flagged by the analysis, yet its DNS fields stay (tshark 4.6.10).
     show_dns: bool,
-    /// The protocols of the messages, as the chain shows them.
+    /// The protocols of the messages, as the chain shows them. Empty when the segment only waits
+    /// for the rest of a message: the frame then shows no protocol above TCP.
     chain: Vec<&'static str>,
-}
-
-impl ReasmNote {
-    /// The note carries nothing but the request and response matching.
-    fn only_pairs(&self) -> bool {
-        self.tcp.is_empty()
-            && self.http.is_empty()
-            && self.dns.is_none()
-            && !self.show_dns
-            && self.chain.is_empty()
-    }
+    /// The note was made for `pairs` alone: the frame took no part in a reassembly, and the
+    /// protocols and fields of the plain dissection stay.
+    only_pairs: bool,
 }
 
 /// The part of [`Ta`] that is shown.
@@ -694,7 +687,7 @@ impl Annotation {
         }
         let pairs: &[(&'static str, String)] = self.reasm.as_ref().map_or(&[], |r| &r.pairs);
         // A note that only carries the matching fields is not a reassembly.
-        let reasm = self.reasm.as_deref().filter(|r| !r.only_pairs());
+        let reasm = self.reasm.as_deref().filter(|r| !r.only_pairs);
         let mut out: Vec<(&'static str, String)> = Vec::with_capacity(6);
         out.push(("tcp.stream", self.stream.to_string()));
         if self.show_seq {
@@ -1171,7 +1164,13 @@ impl Flows {
         };
         let pairs = dns_now(self, &txs);
         if !pairs.is_empty() {
-            ann.reasm.get_or_insert_with(Box::default).pairs = pairs;
+            let note = ann.reasm.get_or_insert_with(|| {
+                Box::new(ReasmNote {
+                    only_pairs: true,
+                    ..ReasmNote::default()
+                })
+            });
+            note.pairs = pairs;
         }
         Some(ann)
     }
@@ -1437,6 +1436,7 @@ impl Conv {
                         pairs: Vec::new(),
                         show_dns: false,
                         chain: o.chain,
+                        only_pairs: false,
                     }));
                 }
             }
