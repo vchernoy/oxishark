@@ -571,6 +571,21 @@ to reject other capture formats. The other accepted reader names are
 detected format after decompression, before creating a destination.
 Other extensions, including scripts, are unsupported.
 
+### Export HTTP objects
+
+```sh
+oxishark -r input.pcap -q --export-objects http,objects/
+```
+
+writes the body of every HTTP request and response (chunked and
+compressed bodies decoded, messages put together from their TCP segments)
+to a file in `objects/`, with the names and bytes tshark writes: the last
+part of the request URI, or `object<frame>.<type>` without a request,
+`(1)`, `(2)` for names that repeat. Names are made safe, so nothing is
+written outside the directory and no existing file is replaced. Only the
+`http` type is supported so far; the rules are in
+[docs/tshark-behaviour.md](docs/tshark-behaviour.md).
+
 ### Save selected packets
 
 ```sh

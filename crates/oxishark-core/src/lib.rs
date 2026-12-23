@@ -19,6 +19,7 @@ pub mod iostat;
 mod ipdefrag;
 pub mod lengths;
 pub mod names;
+pub mod objects;
 mod ports;
 mod protoports;
 mod reasm;
