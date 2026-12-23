@@ -624,6 +624,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     }
     const view = noticeView(result);
     note.textContent = result.rows.length ? `${result.rows.length.toLocaleString("en-US")} alerts from ${shown.data.rows.length.toLocaleString("en-US")} connections in ${time}` : "No alerts.";
+    if (result.remark) note.textContent += ` In My rules: ${result.remark}.`;
     const idx = order(view);
     const tbody = el("tbody");
     const upto = Math.min(idx.length, limit);

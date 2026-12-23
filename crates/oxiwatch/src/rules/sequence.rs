@@ -2,7 +2,7 @@
 //! with the same values in some columns.
 
 use super::{Fired, Matching, Part, SPEC, Timed, alerts, expr, notice_row, set_all};
-use crate::writer::{LogSpec, UNSET, escape};
+use crate::writer::{LogSpec, UNSET};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -141,7 +141,7 @@ impl Sequence {
             ),
         };
         let sub = self.sub.as_ref();
-        let sub = sub.map(|parts| escape(&self.expand(parts, first, then)));
+        let sub = sub.map(|parts| self.expand(parts, first, then));
         let alert = self.then.log.path == SPEC.path;
         let cell = |name: &str| {
             let name = match name {
@@ -154,6 +154,6 @@ impl Sequence {
             at.and_then(|i| then.get(i))
                 .map_or(UNSET.into(), Cow::to_string)
         };
-        notice_row(&self.name, &escape(&msg), sub, None, self.suppress, cell)
+        notice_row(&self.name, &msg, sub, None, self.suppress, cell)
     }
 }

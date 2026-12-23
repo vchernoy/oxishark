@@ -2,7 +2,7 @@
 use super::list::{Kind, List, MAX_ENTRIES};
 use super::sequence::{Sequence, Step};
 use super::{Agg, Entry, Part, Rule, Rules, Window, column, expr};
-use crate::writer::LogSpec;
+use crate::writer::{LogSpec, escape};
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
@@ -232,7 +232,7 @@ fn template(
                     }
                 }
                 if !lit.is_empty() {
-                    parts.push(Part::Text(std::mem::take(&mut lit)));
+                    parts.push(Part::Text(escape(&std::mem::take(&mut lit))));
                 }
                 parts.push(placeholder(name.trim())?);
             }
@@ -240,7 +240,7 @@ fn template(
         }
     }
     if !lit.is_empty() {
-        parts.push(Part::Text(lit));
+        parts.push(Part::Text(escape(&lit)));
     }
     Ok(parts)
 }
@@ -579,6 +579,9 @@ fn sequence(name: String, line: usize, b: Block, lists: &Lists) -> Result<Sequen
     }
     let (at, within_text) = need("within", b.within)?;
     let within = duration(&within_text).map_err(|m| err(at, m))?;
+    if within == 0 {
+        return Err(err(at, "'within' must be longer than 0".into()));
+    }
     let suppress = match b.suppress {
         None => SUPPRESS,
         Some((at, text)) => duration(&text).map_err(|m| err(at, m))?,
@@ -768,6 +771,11 @@ mod tests {
                 "no 'within'",
             ),
             ("rule A {\nfirst dns\nabove 1 }", 3, "besides them"),
+            (
+                "rule A { first dns; then conn; by uid; within 0 }",
+                1,
+                "longer than 0",
+            ),
             (
                 "rule A { first dns if x; then conn; by uid; within 1s }",
                 1,

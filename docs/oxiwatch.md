@@ -802,13 +802,14 @@ rule Multi::Several_Alerts {     # more than two kinds of alerts about one host
 - An alert during the quiet time (`suppress`) of its rule is not written, but the last alert that
   was written **counts again** whenever its rule goes over the threshold once more (at most once a
   second). So an activity that lasts for hours is still seen at its end, and the number of alerts
-  is still the number in `notice.log`.
+  is still the number in `notice.log`. Such a time can raise the combined alert too, and is then
+  its `ts`, but only if at least one alert of the group was written since the last combined one.
 - An alert without one of the columns in `group` does not count: `src` is set only by rules that
   group by `id.orig_h` or `uid`, `dst` by `id.resp_h` or `uid`.
 - The new notice takes `src`, `dst` and `p` from the last alert when the rule groups by them.
 - A condition may name rules: `where note in {Scan::Port_Scan, SSH::Password_Guessing}`. It is an
-  error when a named rule reads alerts itself or never sets a column in `group`, and a remark on
-  the standard error when no rule has the name.
+  error when a named rule reads alerts itself or its alerts never have a column in `group` (or
+  `by`), and a remark on the standard error when no rule has the name.
 
 ### Sequences
 
@@ -859,7 +860,8 @@ oxiwatch -r capture.pcap --rules rules/examples.rules --rules rules/combined.rul
 - Suppression is per rule and group, like Zeek's notice identifiers: for `suppress` after a
   notice, the group raises no new notice; rows keep counting meanwhile, so the first row after
   the interval that still has the group above the threshold fires again.
-- Several notices at the same time are written in the order of the rules in the file.
+- Several notices at the same time are written in the order of the rules in the file, those of
+  rules over alerts last.
 - The cells of a log are made once for all rules that read it, so rules that do not match cost
   little: on 80,000 connections, 50 such rules add 40 to 60% to the run (they were 10 times the run,
   #777).
@@ -963,7 +965,7 @@ attached connection, and duplicates with the same identifier dropped while suppr
 - Rules run at the end of the capture, not while reading (streaming, for `-l` live input).
 - Sequences of more than two steps, and "`then` did not happen".
 - The web page has no mark for alerts over alerts: such an alert shows the packets of all rows
-  behind it.
+  behind it. An example that is switched on there is called `Example::<name>`, also in `note == ..`.
 - Zeek's other notice actions (e-mail, `ACTION_ALARM` to `notice_alarm.log`, dropping) and
   `remote_location` (GeoIP) are not modelled.
 

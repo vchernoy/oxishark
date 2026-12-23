@@ -17,7 +17,7 @@ mod parse;
 mod sequence;
 
 use crate::Output;
-use crate::writer::{EMPTY, LogSpec, Row, UNSET, ascii_cell, escape};
+use crate::writer::{EMPTY, LogSpec, Row, UNSET, ascii_cell};
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -87,6 +87,7 @@ struct Window {
 /// A part of a `msg` or `sub` template.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Part {
+    /// Escaped, as the cells of the columns are.
     Text(String),
     Column(usize),
     /// A column of the `first` row ([`sequence`]); there `Column` is one of the `then` row.
@@ -148,9 +149,16 @@ pub struct Rules {
     files: Vec<PathBuf>,
 }
 
-/// When each alert that is counted did so last, by its index.
+/// The alerts that a group counts.
 #[derive(Default)]
-struct Newest(HashMap<usize, i64>);
+struct Counted {
+    /// When each one did so last, by its index. An entry of [`Group::events`] with another time is
+    /// out of date.
+    last: HashMap<usize, i64>,
+    /// Whether one of them was written since the group's last notice: old alerts that only count
+    /// again raise no other one.
+    fresh: bool,
+}
 
 /// The state of one group of one rule.
 #[derive(Default)]
@@ -163,9 +171,8 @@ struct Group {
     epoch: i64,
     /// The end of the quiet time after the last notice, and which notice of the rule that was.
     fired: Option<(i64, usize)>,
-    /// Over alerts: when each one in `events` counted last. An entry of `events` with another time
-    /// is out of date.
-    newest: Option<Box<Newest>>,
+    /// Of a rule over alerts.
+    alerts: Option<Box<Counted>>,
 }
 
 enum Item {
@@ -179,22 +186,24 @@ impl Group {
         self.events.clear();
         self.distinct.clear();
         self.sum = 0.0;
-        self.newest = None;
+        self.alerts = None;
     }
 
-    /// An alert counts at `t`; `true` when it is counted already, which only moves it to that time.
-    fn renew(&mut self, index: usize, t: i64) -> bool {
-        let newest = self.newest.get_or_insert_default();
-        newest.0.insert(index, t).is_some()
+    /// An alert counts at `t`, for the first time or `again`; `true` when it is counted already,
+    /// which only moves it to that time.
+    fn renew(&mut self, index: usize, t: i64, again: bool) -> bool {
+        let alerts = self.alerts.get_or_insert_default();
+        alerts.fresh |= !again;
+        alerts.last.insert(index, t).is_some()
     }
 
     fn pop(&mut self) {
         let front = self.events.pop_front();
-        if let Some(((t, _, index), newest)) = front.as_ref().zip(self.newest.as_mut()) {
-            if newest.0.get(index) != Some(t) {
+        if let Some(((t, _, index), alerts)) = front.as_ref().zip(self.alerts.as_mut()) {
+            if alerts.last.get(index) != Some(t) {
                 return;
             }
-            newest.0.remove(index);
+            alerts.last.remove(index);
         }
         match front {
             Some((_, Item::Value(v), _)) => {
@@ -212,10 +221,9 @@ impl Group {
 
     /// The rows counted, each once.
     fn rows(&self) -> Vec<usize> {
-        let newest = self.newest.as_ref();
-        let current = |(t, _, at): &&(i64, Item, usize)| {
-            newest.is_none_or(|n| n.0.get(at).is_some_and(|last| last == t))
-        };
+        let alerts = self.alerts.as_ref();
+        let current =
+            |(t, _, at): &&(i64, Item, usize)| alerts.is_none_or(|a| a.last.get(at) == Some(t));
         let events = self.events.iter().filter(current);
         events.map(|(_, _, at)| *at).collect()
     }
@@ -224,9 +232,9 @@ impl Group {
         match agg {
             #[allow(clippy::cast_precision_loss)]
             Agg::Rows => self
-                .newest
+                .alerts
                 .as_ref()
-                .map_or(self.events.len(), |n| n.0.len()) as f64,
+                .map_or(self.events.len(), |a| a.last.len()) as f64,
             #[allow(clippy::cast_precision_loss)]
             Agg::Distinct(_) => self.distinct.len() as f64,
             Agg::Sum(_) => self.sum,
@@ -268,6 +276,13 @@ fn micros(cell: &str) -> Option<i64> {
     }
     let f: i64 = f.parse().ok()?;
     Some(secs * 1_000_000 + if secs < 0 { -f } else { f })
+}
+
+/// The time cell of [`micros`].
+fn time(t: i64) -> String {
+    let sign = if t < 0 { "-" } else { "" };
+    let t = t.unsigned_abs();
+    format!("{sign}{}.{:06}", t / 1_000_000, t % 1_000_000)
 }
 
 fn column(spec: &LogSpec, name: &str) -> Option<usize> {
@@ -377,8 +392,9 @@ impl Rule {
         out
     }
 
-    /// The notice.log row for a group that went over the threshold at `row`.
-    fn notice(&self, row: &[Cow<'_, str>], value: f64) -> Row {
+    /// The notice.log row for a group that went over the threshold at `row`, at time `t` (that of an
+    /// alert that counts again is not in its row).
+    fn notice(&self, row: &[Cow<'_, str>], value: f64, t: i64) -> Row {
         // `n` is a count: a sum is cut to a whole number.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let n = (value.max(0.0).floor() as u64).to_string();
@@ -393,7 +409,7 @@ impl Rule {
             ),
         };
         let sub = self.sub.as_ref();
-        let sub = sub.map(|parts| escape(&self.expand(parts, row, &n)));
+        let sub = sub.map(|parts| self.expand(parts, row, &n));
         let conn = self.grouped("uid");
         let alert = self.log.path == SPEC.path;
         let from = |name: &str, on: bool| if on { self.cell(row, name) } else { UNSET }.to_string();
@@ -406,6 +422,7 @@ impl Rule {
                 _ => name,
             };
             match name {
+                "ts" if alert => time(t),
                 "ts" => from("ts", true),
                 "src" | "dst" | "p" => from(source, conn || self.grouped(source)),
                 // Zeek takes `proto` from the connection or from the port `p`.
@@ -417,7 +434,7 @@ impl Rule {
                 _ => from(source, conn),
             }
         };
-        notice_row(&self.name, &escape(&msg), sub, Some(n), self.suppress, cell)
+        notice_row(&self.name, &msg, sub, Some(n), self.suppress, cell)
     }
 }
 
@@ -562,7 +579,7 @@ impl Rule {
                 }
                 None => {}
             }
-            let counted = |group: &mut Group| alerts && group.renew(index, t);
+            let counted = |group: &mut Group| alerts && group.renew(index, t, log.again(t, index));
             let item = match self.agg {
                 Agg::Rows => {
                     counted(group);
@@ -592,7 +609,7 @@ impl Rule {
             };
             group.events.push_back((t, item, index));
             let value = group.value(&self.agg);
-            if value <= self.above {
+            if value <= self.above || group.alerts.as_ref().is_some_and(|a| !a.fresh) {
                 continue;
             }
             if let Some((_, k)) = group.fired.filter(|(quiet, _)| t < *quiet) {
@@ -606,7 +623,7 @@ impl Rule {
             out.push(Fired {
                 t,
                 again: Vec::new(),
-                row: self.notice(&row, value),
+                row: self.notice(&row, value, t),
                 parts: vec![(self.log.path, group.rows())],
             });
             group.clear();

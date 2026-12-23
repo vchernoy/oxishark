@@ -6,8 +6,10 @@
 //! group during its quiet time (`suppress`), so while it is over its threshold again in that time
 //! the alert counts once more, at that later time: activity that goes on is not forgotten.
 
+use super::expr::Expr;
 use super::{Entry, Fired, Rules, SPEC, column};
-use std::collections::HashSet;
+use crate::writer::LogSpec;
+use std::collections::BTreeSet;
 
 /// An alert counts again at most this often, in microseconds.
 const STEP: i64 = 1_000_000;
@@ -27,35 +29,57 @@ impl Entry {
         self.steps().iter().any(|(log, _)| log.path == SPEC.path)
     }
 
-    /// Whether the alerts of the rule can have the column `name`, `src` or `dst`.
+    /// Whether the alerts of the rule can have the column `name` of notice.log.
     fn gives(&self, name: &str) -> bool {
-        let from = match name {
-            "src" => "id.orig_h",
-            "dst" => "id.resp_h",
-            _ => return true,
+        let source = |log: &LogSpec| {
+            let source = match name {
+                "src" => "id.orig_h",
+                "dst" => "id.resp_h",
+                "p" => "id.resp_p",
+                name => name,
+            };
+            column(log, source).map(|_| source)
         };
-        match self {
-            Entry::Count(r) => r.grouped(from) || r.grouped("uid"),
-            Entry::Sequence(s) => column(s.then.log, from).is_some(),
-        }
-    }
-
-    /// The columns of the alerts that the rule groups or pairs by.
-    fn alert_keys(&self) -> Vec<usize> {
-        match self {
-            Entry::Count(r) => r.group.clone(),
-            Entry::Sequence(s) => {
-                let of = |step: &super::sequence::Step, i: usize| {
-                    (step.log.path == SPEC.path).then_some(i)
-                };
-                let pairs = s.by.iter();
-                pairs
-                    .flat_map(|(a, b)| [of(&s.first, *a), of(&s.then, *b)])
-                    .flatten()
-                    .collect()
+        let connection = |r: &super::Rule| r.grouped("uid");
+        match (name, self) {
+            ("ts" | "note" | "msg" | "actions" | "suppress_for", _) => true,
+            ("n", rule) => matches!(rule, Entry::Count(_)),
+            ("sub", Entry::Count(r)) => r.sub.is_some(),
+            ("sub", Entry::Sequence(s)) => s.sub.is_some(),
+            ("src" | "dst" | "p", Entry::Count(r)) => {
+                source(r.log).is_some_and(|c| connection(r) || r.grouped(c))
             }
+            ("proto", Entry::Count(r)) => {
+                source(r.log).is_some() && (connection(r) || r.grouped("id.resp_p"))
+            }
+            ("uid" | "id.orig_h" | "id.orig_p" | "id.resp_h" | "id.resp_p", Entry::Count(r)) => {
+                source(r.log).is_some() && connection(r)
+            }
+            (
+                "uid" | "id.orig_h" | "id.orig_p" | "id.resp_h" | "id.resp_p" | "proto" | "src"
+                | "dst" | "p",
+                Entry::Sequence(s),
+            ) => source(s.then.log).is_some(),
+            _ => false,
         }
     }
+}
+
+/// The conditions of a rule on `notice`, each with the columns by which it groups or pairs alerts.
+fn over_alerts(rule: &Entry) -> Vec<(Option<&Expr>, Vec<usize>)> {
+    let steps = match rule {
+        Entry::Count(r) => vec![(r.log, r.cond.as_ref(), r.group.clone())],
+        Entry::Sequence(s) => {
+            let (first, then) = s.by.iter().copied().unzip();
+            vec![
+                (s.first.log, s.first.cond.as_ref(), first),
+                (s.then.log, s.then.cond.as_ref(), then),
+            ]
+        }
+    };
+    let steps = steps.into_iter();
+    let steps = steps.filter(|(log, _, _)| log.path == SPEC.path);
+    steps.map(|(_, cond, keys)| (cond, keys)).collect()
 }
 
 impl Rules {
@@ -63,47 +87,42 @@ impl Rules {
     /// Returns remarks for the user: names that no rule has.
     ///
     /// # Errors
-    /// A rule that can never fire: it names a rule that reads alerts itself, or groups by an
-    /// address that the alerts of the named rule never have.
+    /// A name that can never match: of a rule that reads alerts itself, or of one whose alerts
+    /// never have a column that this rule groups by.
     pub fn check(&self) -> Result<Vec<String>, String> {
         let mut remarks = Vec::new();
         let Some(note) = column(&SPEC, "note") else {
             return Ok(remarks);
         };
         for rule in self.list.iter().filter(|r| r.reads_alerts()) {
-            let mut named = HashSet::new();
-            for (log, cond) in rule.steps() {
-                if let Some(cond) = cond.filter(|_| log.path == SPEC.path) {
+            let who = rule.name();
+            for (cond, keys) in over_alerts(rule) {
+                let mut named = BTreeSet::new();
+                if let Some(cond) = cond {
                     cond.wanted(note, &mut |text| {
                         named.insert(text.to_owned());
                     });
                 }
-            }
-            let mut named: Vec<String> = named.into_iter().collect();
-            named.sort_unstable();
-            for name in named {
-                let Some(base) = self.list.iter().find(|r| r.name() == name) else {
-                    remarks.push(format!("rule {}: there is no rule {name}", rule.name()));
-                    continue;
-                };
-                if base.reads_alerts() {
-                    return Err(format!(
-                        "rule {}: {name} reads alerts itself, and such a rule sees only the alerts \
-                         of rules over other logs",
-                        rule.name()
-                    ));
-                }
-                for i in rule.alert_keys() {
-                    let key = SPEC.fields.get(i).map_or("", |(n, _)| *n);
-                    if !base.gives(key) {
-                        let of = if key == "src" {
-                            "id.orig_h"
-                        } else {
-                            "id.resp_h"
+                for name in named {
+                    let Some(base) = self.list.iter().find(|r| r.name() == name) else {
+                        remarks.push(format!("rule {who}: there is no rule {name}"));
+                        continue;
+                    };
+                    if base.reads_alerts() {
+                        return Err(format!(
+                            "rule {who}: {name} reads alerts itself, and such a rule sees only the \
+                             alerts of rules over other logs"
+                        ));
+                    }
+                    let keys = keys.iter().filter_map(|i| SPEC.fields.get(*i));
+                    if let Some((key, _)) = keys.into_iter().find(|(key, _)| !base.gives(key)) {
+                        let why = match (*key, base) {
+                            ("src", Entry::Count(_)) => ": it does not group by id.orig_h or uid",
+                            ("dst", Entry::Count(_)) => ": it does not group by id.resp_h or uid",
+                            _ => "",
                         };
                         return Err(format!(
-                            "rule {}: the alerts of {name} have no {key} (it does not group by {of})",
-                            rule.name()
+                            "rule {who}: the alerts of {name} never have {key}{why}"
                         ));
                     }
                 }
@@ -248,6 +267,43 @@ mod tests {
         assert!(!got.iter().any(|n| n.starts_with("400 M::Two")), "{got:?}");
     }
 
+    /// An alert that counts again can raise the combined one, at that time; without a new alert
+    /// there is no other one.
+    #[test]
+    fn raised_by_an_alert_that_counts_again() {
+        let rules = "
+            rule K::Many { where conn_state == REJ; group id.orig_h; above 1 }
+            rule K::Dns { log dns; group id.orig_h; above 0; sub \"a\\\\b\" }
+            rule M::Two { log notice; group src; count distinct note; above 1; window 10s; suppress 0
+                          msg \"{sub}\" }
+            rule M::Any { log notice; where note == K::Many; group src; above 0; suppress 0 }";
+        let rejected: Vec<(f64, Cells<'_>)> = [0.0, 1.5, 30.0, 40.25, 41.0, 50.0]
+            .map(|t| (t, &[("conn_state", "REJ"), A][..]))
+            .to_vec();
+        let logs = [log("conn", &rejected), log("dns", &[(35.0, &[A][..])])];
+        let got = notices(rules, &logs);
+        let starts: Vec<String> = got
+            .iter()
+            .map(|n| n.split(' ').take(2).collect::<Vec<_>>().join(" "))
+            .collect();
+        let want = [
+            "1.500000 K::Many",
+            "1.500000 M::Any",
+            "35 K::Dns",
+            "40.250000 M::Two",
+        ];
+        assert_eq!(starts, want);
+        // The texts of the alerts are escaped once: `sub` of the K::Dns alert in M::Dns.
+        let more = "rule M::Dns { log notice; where sub; group src; above 0; msg \"b\\\\ {sub}\" }";
+        let got_more = notices(&format!("{rules}\n{more}"), &logs);
+        let escaped = "35 M::Dns 10.0.0.1 - 1 b\\x5c a\\x5cb";
+        assert!(got_more.iter().any(|n| n == escaped), "{got_more:?}");
+        assert!(
+            got[2].ends_with("for id.orig_h=10.0.0.1 within the capture"),
+            "{got:?}"
+        );
+    }
+
     #[test]
     fn triggers_point_at_the_alerts() {
         let rows = [
@@ -375,12 +431,12 @@ mod tests {
         };
         assert_eq!(named("K::Rejected", "src"), Ok(vec![]));
         assert_eq!(named("K::Server", "dst").unwrap_err(), {
-            "rule X: the alerts of K::Silent have no dst (it does not group by id.resp_h)"
+            "rule X: the alerts of K::Silent never have dst: it does not group by id.resp_h or uid"
         });
         assert!(
             named("K::Server", "src")
                 .unwrap_err()
-                .contains("K::Server have no src")
+                .contains("K::Server never have src")
         );
         assert!(
             named("M::Two", "src")
@@ -391,8 +447,19 @@ mod tests {
             named("K::Typo", "src").unwrap(),
             ["rule X: there is no rule K::Typo"]
         );
+        assert!(
+            named("K::Rejected", "uid")
+                .unwrap_err()
+                .contains("never have uid")
+        );
+        assert_eq!(named("K::Rejected", "note"), Ok(vec![]));
+        // Each step has its own names and columns.
+        let steps =
+            "rule X { first notice where note == K::Server; then notice where note == K::Silent
+                                  by dst = src; within 1h }";
+        assert_eq!(check(steps), Ok(vec![]));
         let step = "rule X { first notice where note == K::Server; then conn
                                  by src = id.orig_h; within 1h }";
-        assert!(check(step).unwrap_err().contains("have no src"));
+        assert!(check(step).unwrap_err().contains("never have src"));
     }
 }

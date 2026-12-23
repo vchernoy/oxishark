@@ -186,7 +186,8 @@ impl Session {
     /// the logs of the finished Connections pass (`stats_begin("conn,..")`). An example rule runs
     /// as `Example::Name`, so it never clashes with a built-in rule of the same name.
     ///
-    /// Returns `{"ok":true,"builtin":[{"name","about","on"},..],` and the notices (see
+    /// Returns `{"ok":true,"builtin":[{"name","about","on"},..],"remark":"..",` (names in the rules
+    /// that no rule has, or empty) and the notices (see
     /// `Watch::push_notices`) `}`, or `{"ok":false,"message":".."}` when `custom` does not parse
     /// (`your rules: line N: ..`) or no Connections pass is finished.
     #[must_use]
@@ -232,10 +233,13 @@ impl Session {
                 format!("rule {name} is on above already: switch it off or rename yours")
             })
         });
-        if let Err(e) = custom.and_then(|()| rules.check()) {
-            return failure(&format!("your rules: {e}"));
-        }
-        out.push_str("],");
+        let remarks = match custom.and_then(|()| rules.check()) {
+            Ok(remarks) => remarks,
+            Err(e) => return failure(&format!("your rules: {e}")),
+        };
+        out.push_str("],\"remark\":");
+        push_json_str(&mut out, &remarks.join("; "));
+        out.push(',');
         watch.push_notices(&mut out, &rules);
         out.push('}');
         out
@@ -671,7 +675,9 @@ mod tests {
         assert!(got.contains("\"triggers\":[6,6,2]"), "{got}");
         assert_eq!(got.matches("tcp.port == 54321").count(), 18, "{got}");
         let wrong = "rule My::X { log notice; where note == Flood::X; group src; above 1 }";
-        assert!(s.stats_notices("", "", wrong).contains("\"ok\":true"));
+        let got = s.stats_notices("", "", wrong);
+        let remark = "\"remark\":\"rule My::X: there is no rule Flood::X\"";
+        assert!(got.contains("\"ok\":true") && got.contains(remark), "{got}");
         let wrong = format!("{over}\nrule My::X {{ log notice; where note == My::Both; above 1 }}");
         let got = s.stats_notices("", "", &wrong);
         assert!(
