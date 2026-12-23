@@ -79,9 +79,13 @@ impl Logs {
             fields,
             conn: &seen,
             packet: &p,
+            keep: std::cell::Cell::new(false),
         };
         for a in &mut self.analyzers {
             a.packet(&ctx);
+        }
+        if ctx.keep.get() {
+            self.conn.keep(seen.index);
         }
     }
 
