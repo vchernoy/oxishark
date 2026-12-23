@@ -950,7 +950,7 @@ How it works:
   that of each side's file after 4096 bytes or at its end. The row takes the value known when it
   is written, so a reply sent before the data connection closes can miss it, as in Zeek. A file
   with a hole is judged by what came before the hole.
-- State is bounded: 20 waiting commands (Zeek's limit), 1 MiB held behind a hole of a control
+- State is bounded: 20 waiting commands (Zeek's limit), 256 KiB held behind a hole of a control
   connection and 64 KiB of a data connection, and a working directory is followed up to 1024 bytes.
 - Zeek lets FTP and SSH connections, and those to ports 21, 22, 23 and 513, be quiet for an hour
   before it takes the next packet for a new connection. So does `oxiwatch` in all its logs.

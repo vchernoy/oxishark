@@ -13,7 +13,7 @@ use crate::log::seconds;
 use crate::writer::{Builder, LogSpec, Row, UNSET};
 use std::cell::Cell;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::net::IpAddr;
 use std::rc::Rc;
 
@@ -70,7 +70,9 @@ const MAX_EXPECTED: usize = 100_000;
 /// The working directory is not followed into a longer path than this.
 const MAX_CWD: usize = 1024;
 /// Bytes held after a hole in a control connection.
-const MAX_HELD: usize = 1 << 20;
+const MAX_HELD: usize = 256 * 1024;
+/// The same while nothing says yet that a connection is one: detection looks at the first bytes.
+const MAX_UNKNOWN_HELD: usize = 16 * 1024;
 /// Bytes held after a hole in a data connection, of which only the first few matter.
 const MAX_FILE_HELD: usize = 64 * 1024;
 /// How long a data connection is expected after its command, in nanoseconds.
@@ -173,8 +175,10 @@ struct Expected {
     /// Until when a connection from an address to an address and port is taken for FTP data
     /// (Zeek's scheduled analyzers).
     scheduled: HashMap<(IpAddr, IpAddr, u16), u64>,
-    /// When the entries of the two tables are to be looked at again: one element per entry.
+    /// When the entries of the two tables are to be looked at again: one element per key.
     channel_ends: Ends<(IpAddr, u16)>,
+    /// The keys in `channel_ends`: an entry can go before its element does.
+    channel_keys: HashSet<(IpAddr, u16)>,
     scheduled_ends: Ends<(IpAddr, IpAddr, u16)>,
 }
 
@@ -197,7 +201,8 @@ impl Expected {
     }
 
     fn expect(&mut self, to: (IpAddr, u16), channel: (u64, u64)) {
-        if self.channels.insert(to, channel).is_none() {
+        self.channels.insert(to, channel);
+        if self.channel_keys.insert(to) {
             self.channel_ends
                 .push(Reverse((channel.1.saturating_add(EXPECT), to)));
         }
@@ -207,13 +212,15 @@ impl Expected {
     /// when its new time comes, so a packet costs no more than what it adds.
     fn expire(&mut self, now: u64) {
         while let Some(to) = due(&mut self.channel_ends, now) {
-            if let Some((_, at)) = self.channels.get(&to) {
-                let until = at.saturating_add(EXPECT);
-                if until <= now {
-                    self.channels.remove(&to);
-                } else {
-                    self.channel_ends.push(Reverse((until, to)));
-                }
+            let until = self
+                .channels
+                .get(&to)
+                .map_or(0, |(_, at)| at.saturating_add(EXPECT));
+            if until <= now {
+                self.channels.remove(&to);
+                self.channel_keys.remove(&to);
+            } else {
+                self.channel_ends.push(Reverse((until, to)));
             }
         }
         while let Some(key) = due(&mut self.scheduled_ends, now) {
@@ -237,7 +244,7 @@ impl Expected {
     /// The control connection behind an address and port.
     fn control(&mut self, to: (IpAddr, u16), now: u64) -> Option<u64> {
         let (control, at) = self.channels.get_mut(&to)?;
-        if now >= *at + EXPECT {
+        if now >= at.saturating_add(EXPECT) {
             self.channels.remove(&to);
             return None;
         }
@@ -671,8 +678,10 @@ impl Ftp {
 
 impl Conn {
     fn new(hello: &Hello) -> Self {
+        let known = PORTS.contains(&hello.port);
+        let held = if known { MAX_HELD } else { MAX_UNKNOWN_HELD };
         let streams = hello.seqs.map(|syn| {
-            let mut stream = Stream::holding(MAX_HELD);
+            let mut stream = Stream::holding(held);
             if let Some(seq) = syn {
                 stream.segment(SYN, seq, &[]);
             }
@@ -681,7 +690,7 @@ impl Conn {
         Self {
             streams,
             opened: hello.seqs[1].is_some(),
-            parser: PORTS.contains(&hello.port).then(Box::default),
+            parser: known.then(Box::default),
             pia: Pia {
                 // Zeek's signatures do not match on a connection whose roles changed (observed).
                 skipping: hello.flipped,
@@ -720,6 +729,9 @@ impl Conn {
             let buffer = std::mem::take(&mut self.pia.buffer);
             if self.parser.is_none() {
                 self.parser = Some(Box::default());
+                for stream in &mut self.streams {
+                    stream.hold(MAX_HELD);
+                }
                 for (side, data) in buffer {
                     self.parse(side, &data, sink);
                 }

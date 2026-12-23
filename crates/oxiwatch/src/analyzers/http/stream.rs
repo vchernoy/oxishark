@@ -44,6 +44,11 @@ impl Stream {
         }
     }
 
+    /// Changes the limit of [`Stream::holding`].
+    pub(in crate::analyzers) fn hold(&mut self, limit: usize) {
+        self.limit = Some(limit);
+    }
+
     /// Adds one segment; returns the bytes that are now in order (possibly none), one piece per
     /// segment: the receiver sees each segment's data as one delivery.
     pub(in crate::analyzers) fn segment(
@@ -133,7 +138,10 @@ impl Stream {
     /// the segments now in order. (Only a capture that has the acknowledgement skips.)
     pub(in crate::analyzers) fn acked(&mut self, ack: u32) -> Delivery {
         let mut out = Delivery::default();
-        let base = *self.base.get_or_insert(ack);
+        // Before the first segment nothing tells a hole from what the capture has yet to show.
+        let Some(base) = self.base else {
+            return out;
+        };
         let ahead = ack.wrapping_sub(base.wrapping_add(self.next as u32));
         if ahead == 0 || ahead >= 1 << 31 {
             return out;
