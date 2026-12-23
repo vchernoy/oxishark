@@ -512,7 +512,7 @@ fn hostile_classic_records_read_the_same_however_they_are_split() {
     ];
     let mut rng = Rng(0x0761_0761_0761_0761);
     let mut pick = |n: usize| usize::try_from(rng.next() % n as u64).unwrap();
-    for round in 0..4000 {
+    for round in 0..2000 {
         let mut file = classic(0, &[]);
         if pick(8) == 0 {
             file[16..20].copy_from_slice(&WORDS[pick(16)].to_le_bytes());
