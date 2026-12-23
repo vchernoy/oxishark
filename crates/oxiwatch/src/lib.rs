@@ -114,6 +114,7 @@ impl Logs {
                 spec: a.spec(),
                 rows: a.finish(),
             });
+            logs.extend(a.finish_others());
         }
         services(&self.analyzers, &mut conns);
         out.push(Output {

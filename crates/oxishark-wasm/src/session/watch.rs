@@ -95,8 +95,7 @@ impl Watch {
             &writer::text(&log::SPEC, conn, &self.stamp, &self.stamp),
         );
         out.push_str(",\"logs\":[");
-        for (k, a) in oxiwatch::analyzers::all().iter().enumerate() {
-            let spec = a.spec();
+        for (k, spec) in oxiwatch::analyzers::specs().into_iter().enumerate() {
             if k > 0 {
                 out.push(',');
             }

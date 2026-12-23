@@ -1,0 +1,10 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	x509
+#open	2026-12-23-04-49-03
+#fields	ts	fingerprint	certificate.version	certificate.serial	certificate.subject	certificate.issuer	certificate.not_valid_before	certificate.not_valid_after	certificate.key_alg	certificate.sig_alg	certificate.key_type	certificate.key_length	certificate.exponent	certificate.curve	san.dns	san.uri	san.email	san.ip	basic_constraints.ca	basic_constraints.path_len	host_cert	client_cert
+#types	time	string	count	string	string	string	time	time	string	string	string	count	string	string	vector[string]	vector[string]	vector[string]	vector[addr]	bool	count	bool	bool
+1797919556.220696	390c7f930753aefca3b51bc96dc9dad8a8be075b2b3d905c4ebd3f162035cc55	3	2CCF5A99012308F5CBBC70ED3BDC5A3628116D	CN=example.com	CN=example.com	1797919555.000000	1798092355.000000	rsaEncryption	sha256WithRSAEncryption	rsa	2048	65537	-	example.com,*.example.com	-	-	-	T	-	T	F
+#close	2026-12-23-04-49-03

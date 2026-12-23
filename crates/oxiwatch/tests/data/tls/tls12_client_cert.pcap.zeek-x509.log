@@ -1,0 +1,11 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	x509
+#open	2026-12-23-04-49-03
+#fields	ts	fingerprint	certificate.version	certificate.serial	certificate.subject	certificate.issuer	certificate.not_valid_before	certificate.not_valid_after	certificate.key_alg	certificate.sig_alg	certificate.key_type	certificate.key_length	certificate.exponent	certificate.curve	san.dns	san.uri	san.email	san.ip	basic_constraints.ca	basic_constraints.path_len	host_cert	client_cert
+#types	time	string	count	string	string	string	time	time	string	string	string	count	string	string	vector[string]	vector[string]	vector[string]	vector[addr]	bool	count	bool	bool
+1797919568.264540	6b2970864c622d57cb738ee7c3c0d3a04bc5cbc92bbdf383b12ad73a10f6cfc8	3	1B5CBA97CF690A6A01F8986DB8979FFE8DE7E119	CN=example.com	CN=example.com	1797919567.000000	1798092367.000000	id-ecPublicKey	ecdsa-with-SHA256	ecdsa	256	-	prime256v1	example.com	-	-	-	T	-	T	F
+1797919568.266091	9bfb3bd186510178f46abb25f468498f6e199f4b22a192591b69ca744fee47a3	3	1FAA68B328FE7B8D5BA6F5DA813B87C2B4F8A455	CN=client.example	CN=client.example	1797919567.000000	1798092367.000000	id-ecPublicKey	ecdsa-with-SHA256	ecdsa	256	-	prime256v1	-	-	-	-	T	-	T	T
+#close	2026-12-23-04-49-03

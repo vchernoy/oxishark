@@ -25,15 +25,14 @@ fn log_spec(name: &str) -> Option<&'static LogSpec> {
     if name == crate::log::SPEC.path {
         return Some(&crate::log::SPEC);
     }
-    crate::analyzers::all()
-        .iter()
-        .map(|a| a.spec())
+    crate::analyzers::specs()
+        .into_iter()
         .find(|s| s.path == name)
 }
 
 fn log_names() -> String {
     let mut names = vec![crate::log::SPEC.path];
-    names.extend(crate::analyzers::all().iter().map(|a| a.spec().path));
+    names.extend(crate::analyzers::specs().iter().map(|s| s.path));
     names.join(", ")
 }
 
