@@ -152,8 +152,6 @@ struct Hit {
     dport: u16,
     /// The stream number (TCP) or 0.
     id: u32,
-    /// The packet is quoted in an ICMP error: tshark makes a row for it but does not count it.
-    error: bool,
 }
 
 /// A conversation or an endpoint: counters for the two directions.
@@ -274,8 +272,9 @@ impl Table {
             .saturating_add(i64::from(fr.ts_nsec))
     }
 
-    /// The packets of `f` the protocol's tap sees. Every IP header is tapped (the one quoted in an
-    /// ICMP error too, marked as such), TCP and UDP once per segment or datagram.
+    /// The packets of `f` the tables count: every IP header, TCP and UDP once per segment or
+    /// datagram. A packet quoted in an ICMP or ICMPv6 error is not one of its conversation: tshark
+    /// gives it no row and it moves neither the counts nor the times (#649, #731).
     fn hits(&self, f: &Fields) -> Vec<Hit> {
         let plain = |p: &TapIp| Hit {
             src: p.src,
@@ -283,7 +282,13 @@ impl Table {
             sport: 0,
             dport: 0,
             id: 0,
-            error: p.error,
+        };
+        let sent = |v4| {
+            f.5.ip
+                .iter()
+                .filter(move |p| !p.error && p.src.is_v4() == v4)
+                .map(plain)
+                .collect()
         };
         match self.spec.proto {
             Proto::Eth => {
@@ -299,14 +304,8 @@ impl Table {
                     })
                     .collect()
             }
-            Proto::Ip => f.5.ip.iter().filter(|p| p.src.is_v4()).map(plain).collect(),
-            Proto::Ipv6 => {
-                f.5.ip
-                    .iter()
-                    .filter(|p| !p.src.is_v4())
-                    .map(plain)
-                    .collect()
-            }
+            Proto::Ip => sent(true),
+            Proto::Ipv6 => sent(false),
             Proto::Tcp => {
                 let Some(seg) = f.segment() else {
                     return Vec::new();
@@ -328,19 +327,18 @@ impl Table {
                     sport: seg.sport,
                     dport: seg.dport,
                     id,
-                    error: seg.in_error,
                 }]
             }
             Proto::Udp => {
                 f.5.udp
                     .iter()
+                    .filter(|u| !u.error)
                     .map(|u| Hit {
                         src: u.src,
                         dst: u.dst,
                         sport: u.sport,
                         dport: u.dport,
                         id: 0,
-                        error: u.error,
                     })
                     .collect()
             }
@@ -359,8 +357,8 @@ impl Table {
             match self.spec.kind {
                 Kind::Conv => self.add_conv(&h, bytes, ts),
                 Kind::Endpoints => {
-                    self.add_endpoint(h.src, h.sport, true, bytes, h.error);
-                    self.add_endpoint(h.dst, h.dport, false, bytes, h.error);
+                    self.add_endpoint(h.src, h.sport, true, bytes);
+                    self.add_endpoint(h.dst, h.dport, false, bytes);
                 }
             }
         }
@@ -410,9 +408,7 @@ impl Table {
         let Some(row) = self.rows.get_mut(i) else {
             return;
         };
-        if h.error {
-            // Counted in tshark's running totals only, which the tables do not print.
-        } else if forward {
+        if forward {
             row.tx_frames += 1;
             row.tx_bytes += bytes;
         } else {
@@ -426,7 +422,7 @@ impl Table {
         }
     }
 
-    fn add_endpoint(&mut self, addr: Addr, port: u16, sender: bool, bytes: u64, error: bool) {
+    fn add_endpoint(&mut self, addr: Addr, port: u16, sender: bool, bytes: u64) {
         let key = Key {
             a: addr,
             b: addr,
@@ -456,7 +452,7 @@ impl Table {
             self.index.insert(key, self.rows.len() - 1);
             self.rows.len() - 1
         };
-        if let Some(row) = self.rows.get_mut(i).filter(|_| !error) {
+        if let Some(row) = self.rows.get_mut(i) {
             if sender {
                 row.tx_frames += 1;
                 row.tx_bytes += bytes;
@@ -489,12 +485,7 @@ impl Table {
         service: impl Fn(Proto, u16) -> Option<&'a str>,
     ) -> String {
         let port = |number| Port(number, service(self.spec.proto, number));
-        // A row only noted for a packet quoted in an ICMP error has no frames and is never printed.
-        let mut order: Vec<&Row> = self
-            .rows
-            .iter()
-            .filter(|r| r.tx_frames + r.rx_frames > 0)
-            .collect();
+        let mut order: Vec<&Row> = self.rows.iter().collect();
         order.sort_by_key(|r| std::cmp::Reverse(r.tx_frames + r.rx_frames));
         let ports = self.spec.proto.ports();
         let mut s = String::new();

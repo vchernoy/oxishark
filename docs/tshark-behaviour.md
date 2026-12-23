@@ -929,10 +929,15 @@ tunnel (GRE with protocol 0x6558) is a second hit; we do not dissect tunnels yet
   its options were read without an exception, **[4.4, 4.6]** as soon as the header length is at least 20. A bogus
   header length never does.
 - UDP: once the checksum field was read and `udp.length` is at least 8 (or the packet is an IPv6 jumbogram).
-- A packet quoted inside an ICMP error is queued with the "error packet" flag, which tshark's conversation code mistakes
-  for "display filter ignored" (the two flags share a bit): the packet creates the row (and so fixes the order and the
-  direction of the conversation) and moves its start time, but is **not counted**. A row with no counted frames is
-  never printed.
+- A packet quoted inside an ICMP or ICMPv6 error is not a packet of its conversation (#649, #731). Observed on 4.2.2 with
+  `-q -z conv,udp`, `conv,ip`, `conv,ipv6` and the same `endpoints,*`, with and without a table filter and `-Y`: a probe at
+  second 5, the error that quotes it at second 9 and another probe at second 6 give start 5 and duration 1.0000. An error at
+  second 1 whose probe follows at second 5 leaves start 5, and if a datagram of other hosts at second 2 comes between them,
+  that one is listed first. If the error quotes the probe but the reply is the first packet of the conversation in the file,
+  the row runs from the replying host. A conversation or host that is only quoted has no row; an error quoted in an error
+  adds nothing either, and neither does a quote cut to 8 bytes of UDP or by the snapshot length. `tools/oracle/quoted.py` compares
+  these cases and seeded random captures of nested and cut quotes. #649 reports the unchanged duration on 4.6.4 as well; the
+  order and direction of rows after an early error were observed on 4.2.2 only.
 
 **IPv4 hierarchy entry (#265).** On TShark 4.0.17, 4.2.2, 4.2.6,
 4.4.19 and 4.6.10, `-q -z io,phs,frame.number==223` on

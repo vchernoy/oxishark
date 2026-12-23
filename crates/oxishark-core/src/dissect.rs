@@ -628,7 +628,7 @@ impl HeaderPresence {
 }
 
 /// A packet queued for the IP taps. `error`: it is the copy quoted in an ICMP error, which the
-/// tables note (and so create a row for) but do not count.
+/// conversation and endpoint tables leave out.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TapIp {
     pub(crate) ttl: u8,

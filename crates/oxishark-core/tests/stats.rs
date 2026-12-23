@@ -152,3 +152,128 @@ fn io_aggregates() {
         assert_eq!(column_filter(unsupported), unsupported);
     }
 }
+
+/// An IPv4 or IPv6 packet between hosts number `src` and `dst`.
+fn ip_packet(v6: bool, src: u8, dst: u8, protocol: u8, content: &[u8]) -> Vec<u8> {
+    let len = u16::try_from(content.len()).expect("small packet");
+    let mut p = Vec::new();
+    if v6 {
+        p.extend([0x60, 0, 0, 0]);
+        p.extend(len.to_be_bytes());
+        p.extend([protocol, 64]);
+        for host in [src, dst] {
+            p.extend([
+                0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, host,
+            ]);
+        }
+    } else {
+        p.extend([0x45, 0]);
+        p.extend((len + 20).to_be_bytes());
+        p.extend([0, 1, 0, 0, 64, protocol, 0, 0]);
+        p.extend([192, 0, 2, src, 192, 0, 2, dst]);
+    }
+    p.extend(content);
+    p
+}
+
+fn probe(v6: bool) -> Vec<u8> {
+    let mut udp = vec![0x9c, 0xa4, 0x82, 0x9a, 0, 40, 0, 0]; // 40100 -> 33434
+    udp.resize(40, 0);
+    ip_packet(v6, 1, 2, 17, &udp)
+}
+
+/// A time-exceeded error from a router that quotes `quote`.
+fn time_exceeded(v6: bool, quote: &[u8]) -> Vec<u8> {
+    let mut icmp = vec![if v6 { 3 } else { 11 }, 0, 0, 0, 0, 0, 0, 0];
+    icmp.extend(quote);
+    ip_packet(v6, 3, 1, if v6 { 58 } else { 1 }, &icmp)
+}
+
+/// The rows of a table for raw IP packets at whole seconds.
+fn raw_ip_rows(spec: &str, packets: &[(u64, &[u8])]) -> Vec<String> {
+    let mut table = Table::new(Spec::parse(spec).expect("spec"));
+    for (i, (second, data)) in packets.iter().enumerate() {
+        let frame = oxishark_core::Frame {
+            number: u64::try_from(i).expect("small") + 1,
+            ts_sec: *second,
+            ts_nsec: 0,
+            linktype: 101,
+            orig_len: u32::try_from(data.len()).expect("small"),
+            data,
+        };
+        let fields = oxishark_core::dissect::dissect_as(&frame, Compat::V42);
+        table.frame(&frame);
+        table.add(&frame, &fields);
+    }
+    let text = table.render(Compat::V42);
+    let rows: Vec<String> = text
+        .lines()
+        .filter(|l| l.starts_with("192") || l.starts_with("2001"))
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(table.data(Compat::V42).rows.len(), rows.len());
+    rows
+}
+
+/// #649, #731: the time, the direction and the place of a conversation come from its own packets,
+/// never from an ICMP or ICMPv6 error that quotes one. The rows are what tshark 4.2.2 prints.
+#[test]
+fn quoted_packets_do_not_touch_their_conversation() {
+    for (v6, tables, a, b, r, bytes, error_bytes) in [
+        (false, "ip", "192.0.2.1", "192.0.2.2", "192.0.2.3", 60, 88),
+        (
+            true,
+            "ipv6",
+            "2001:db8::1",
+            "2001:db8::2",
+            "2001:db8::3",
+            80,
+            128,
+        ),
+    ] {
+        let probe = probe(v6);
+        let error = time_exceeded(v6, &probe);
+        let row = |start: &str, duration: &str, frames: u32| {
+            let n = frames * bytes;
+            format!(
+                "{a}:40100 <-> {b}:33434 0 0 bytes {frames} {n} bytes {frames} {n} bytes {start} {duration}"
+            )
+        };
+        // After, before and between the packets of the conversation.
+        for (packets, want) in [
+            (
+                vec![(0, &probe), (3, &error)],
+                row("0.000000000", "0.0000", 1),
+            ),
+            (
+                vec![(0, &error), (5, &probe), (6, &probe)],
+                row("5.000000000", "1.0000", 2),
+            ),
+            (
+                vec![(5, &probe), (1, &error), (6, &probe)],
+                row("0.000000000", "1.0000", 2),
+            ),
+        ] {
+            let packets: Vec<(u64, &[u8])> =
+                packets.iter().map(|(t, p)| (*t, p.as_slice())).collect();
+            assert_eq!(raw_ip_rows("conv,udp", &packets), [want]);
+            // The errors are a conversation of their own; the quoted hosts add nothing to it.
+            let ip = raw_ip_rows(&format!("conv,{tables}"), &packets);
+            assert_eq!(ip.len(), 2, "{ip:?}");
+            assert!(
+                ip.iter().any(|l| l.starts_with(&format!(
+                    "{r} <-> {a} 0 0 bytes 1 {error_bytes} bytes 1 {error_bytes} bytes"
+                )) && l.ends_with(" 0.0000")),
+                "{ip:?}"
+            );
+        }
+        // Quoted only: no row. An error that quotes an error is one packet of the outer hosts.
+        let nested = time_exceeded(v6, &error);
+        assert!(raw_ip_rows("conv,udp", &[(0, &error), (1, &nested)]).is_empty());
+        assert!(raw_ip_rows("endpoints,udp", &[(0, &error), (1, &nested)]).is_empty());
+        assert_eq!(
+            raw_ip_rows(&format!("endpoints,{tables}"), &[(0, &nested)]).len(),
+            2
+        );
+    }
+}
