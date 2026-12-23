@@ -133,6 +133,10 @@ impl FieldDef {
     }
 }
 
+/// A `show_if` that also asks for LLMNR: `dns.flags.conflict` and `dns.flags.tentative` are flags of
+/// that protocol alone.
+const LLMNR_ONLY: u64 = 1 << 32;
+
 /// `0x8020` is the rule of `dns.flags.authenticated`: queries have it only when the bit is set up to
 /// tshark 4.2; from 4.4 on it exists in responses alone.
 fn effective_show_if(show_if: u64, fields: &Fields) -> u64 {
@@ -156,7 +160,10 @@ fn bits(
     if not_llmnr && dns_kind(fields) == "llmnr" {
         return Vec::new();
     }
-    let show_if = effective_show_if(show_if, fields);
+    if show_if & LLMNR_ONLY != 0 && dns_kind(fields) != "llmnr" {
+        return Vec::new();
+    }
+    let show_if = effective_show_if(show_if & !LLMNR_ONLY, fields);
     fields
         .get_all(base)
         .filter_map(|t| match parse_field_text(FieldType::Uint(64), t) {
@@ -190,7 +197,10 @@ fn any_bits<'a>(
     if not_llmnr && dns_kind(fields) == "llmnr" {
         return false;
     }
-    let show_if = effective_show_if(show_if, fields);
+    if show_if & LLMNR_ONLY != 0 && dns_kind(fields) != "llmnr" {
+        return false;
+    }
+    let show_if = effective_show_if(show_if & !LLMNR_ONLY, fields);
     fields
         .get_all(base)
         .filter_map(|t| match parse_field_val(FieldType::Uint(64), t) {
@@ -2882,6 +2892,36 @@ static FIELDS: &[FieldDef] = &[
         },
     },
     FieldDef {
+        name: "dns.flags.conflict",
+        ty: FieldType::Bool,
+        source: Source::DnsBits {
+            mask: 0x400,
+            shift: 0,
+            show_if: LLMNR_ONLY,
+            not_llmnr: false,
+        },
+    },
+    FieldDef {
+        name: "dns.flags.tentative",
+        ty: FieldType::Bool,
+        source: Source::DnsBits {
+            mask: 0x100,
+            shift: 0,
+            show_if: LLMNR_ONLY,
+            not_llmnr: false,
+        },
+    },
+    FieldDef {
+        name: "dns.qry.qu",
+        ty: FieldType::Bool,
+        source: Source::Direct("dns.qry.qu"),
+    },
+    FieldDef {
+        name: "dns.resp.cache_flush",
+        ty: FieldType::Bool,
+        source: Source::Direct("dns.resp.cache_flush"),
+    },
+    FieldDef {
         name: "dns.flags.checkdisable",
         ty: FieldType::Bool,
         source: Source::DnsBits {
@@ -3220,6 +3260,321 @@ static FIELDS: &[FieldDef] = &[
         name: "dns.caa.value",
         ty: FieldType::Str,
         source: Source::Direct("dns.caa.value"),
+    },
+    FieldDef {
+        name: "dns.rrsig.type_covered",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.rrsig.type_covered"),
+    },
+    FieldDef {
+        name: "dns.rrsig.algorithm",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.rrsig.algorithm"),
+    },
+    FieldDef {
+        name: "dns.rrsig.labels",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.rrsig.labels"),
+    },
+    FieldDef {
+        name: "dns.rrsig.original_ttl",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.rrsig.original_ttl"),
+    },
+    FieldDef {
+        name: "dns.rrsig.key_tag",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.rrsig.key_tag"),
+    },
+    FieldDef {
+        name: "dns.rrsig.signers_name",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.rrsig.signers_name"),
+    },
+    FieldDef {
+        name: "dns.dnskey.flags",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.dnskey.flags"),
+    },
+    FieldDef {
+        name: "dns.dnskey.flags.zone_key",
+        ty: FieldType::Bool,
+        source: Source::Bits("dns.dnskey.flags", 0x100, 0),
+    },
+    FieldDef {
+        name: "dns.dnskey.flags.key_revoked",
+        ty: FieldType::Bool,
+        source: Source::Bits("dns.dnskey.flags", 0x80, 0),
+    },
+    FieldDef {
+        name: "dns.dnskey.protocol",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.dnskey.protocol"),
+    },
+    FieldDef {
+        name: "dns.dnskey.algorithm",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.dnskey.algorithm"),
+    },
+    FieldDef {
+        name: "dns.dnskey.key_id",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.dnskey.key_id"),
+    },
+    FieldDef {
+        name: "dns.ds.key_id",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.ds.key_id"),
+    },
+    FieldDef {
+        name: "dns.ds.algorithm",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.ds.algorithm"),
+    },
+    FieldDef {
+        name: "dns.ds.digest_type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.ds.digest_type"),
+    },
+    FieldDef {
+        name: "dns.nsec.next_domain_name",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.nsec.next_domain_name"),
+    },
+    FieldDef {
+        name: "dns.nsec3.algo",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.nsec3.algo"),
+    },
+    FieldDef {
+        name: "dns.nsec3.flags",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.nsec3.flags"),
+    },
+    FieldDef {
+        name: "dns.nsec3.flags.opt_out",
+        ty: FieldType::Bool,
+        source: Source::Bits("dns.nsec3.flags", 0x1, 0),
+    },
+    FieldDef {
+        name: "dns.nsec3.iterations",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.nsec3.iterations"),
+    },
+    FieldDef {
+        name: "dns.nsec3.salt_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.nsec3.salt_length"),
+    },
+    FieldDef {
+        name: "dns.nsec3.hash_length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.nsec3.hash_length"),
+    },
+    FieldDef {
+        name: "dns.nsec3.hash_value",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.nsec3.hash_value"),
+    },
+    FieldDef {
+        name: "dns.svcb.svcpriority",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.svcb.svcpriority"),
+    },
+    FieldDef {
+        name: "dns.svcb.targetname",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.svcb.targetname"),
+    },
+    FieldDef {
+        name: "dns.svcb.svcparam.key",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.svcb.svcparam.key"),
+    },
+    FieldDef {
+        name: "dns.svcb.svcparam.value.length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.svcb.svcparam.value.length"),
+    },
+    FieldDef {
+        name: "dns.svcb.svcparam.mandatory.key",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.svcb.svcparam.mandatory.key"),
+    },
+    FieldDef {
+        name: "dns.svcb.svcparam.alpn.length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.svcb.svcparam.alpn.length"),
+    },
+    FieldDef {
+        name: "dns.svcb.svcparam.alpn",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.svcb.svcparam.alpn"),
+    },
+    FieldDef {
+        name: "dns.svcb.svcparam.port",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.svcb.svcparam.port"),
+    },
+    FieldDef {
+        name: "dns.svcb.svcparam.ipv4hint.ip",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dns.svcb.svcparam.ipv4hint.ip"),
+    },
+    FieldDef {
+        name: "dns.svcb.svcparam.ipv6hint.ip",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("dns.svcb.svcparam.ipv6hint.ip"),
+    },
+    FieldDef {
+        name: "dns.svcb.svcparam.dohpath",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.svcb.svcparam.dohpath"),
+    },
+    FieldDef {
+        name: "dns.opt.code",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.opt.code"),
+    },
+    FieldDef {
+        name: "dns.opt.len",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.opt.len"),
+    },
+    FieldDef {
+        name: "dns.opt.dau",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.opt.dau"),
+    },
+    FieldDef {
+        name: "dns.opt.dhu",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.opt.dhu"),
+    },
+    FieldDef {
+        name: "dns.opt.n3u",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.opt.n3u"),
+    },
+    FieldDef {
+        name: "dns.opt.client.family",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.opt.client.family"),
+    },
+    FieldDef {
+        name: "dns.opt.client.netmask",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.opt.client.netmask"),
+    },
+    FieldDef {
+        name: "dns.opt.client.scope",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.opt.client.scope"),
+    },
+    FieldDef {
+        name: "dns.opt.client.addr4",
+        ty: FieldType::Ipv4,
+        source: Source::Direct("dns.opt.client.addr4"),
+    },
+    FieldDef {
+        name: "dns.opt.client.addr6",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("dns.opt.client.addr6"),
+    },
+    FieldDef {
+        name: "dns.opt.edns_tcp_keepalive.timeout",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.opt.edns_tcp_keepalive.timeout"),
+    },
+    FieldDef {
+        name: "dns.opt.chain.fqdn",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.opt.chain.fqdn"),
+    },
+    FieldDef {
+        name: "dns.opt.ext_error.info_code",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.opt.ext_error.info_code"),
+    },
+    FieldDef {
+        name: "dns.opt.ext_error.extra_text",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.opt.ext_error.extra_text"),
+    },
+    FieldDef {
+        name: "dns.opt.agent_domain",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.opt.agent_domain"),
+    },
+    FieldDef {
+        name: "dns.opt.zoneversion.labelcount",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.opt.zoneversion.labelcount"),
+    },
+    FieldDef {
+        name: "dns.opt.zoneversion.type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.opt.zoneversion.type"),
+    },
+    FieldDef {
+        name: "dns.opt.zoneversion.soa",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.opt.zoneversion.soa"),
+    },
+    FieldDef {
+        name: "dns.length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.length"),
+    },
+    FieldDef {
+        name: "dns.unsolicited",
+        ty: FieldType::Bool,
+        source: Source::Direct("dns.unsolicited"),
+    },
+    FieldDef {
+        name: "dns.response_to",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.response_to"),
+    },
+    FieldDef {
+        name: "dns.time",
+        ty: FieldType::Time,
+        source: Source::Direct("dns.time"),
+    },
+    FieldDef {
+        name: "dns.retransmission",
+        ty: FieldType::Bool,
+        source: Source::Present("dns.retransmission"),
+    },
+    FieldDef {
+        name: "dns.retransmit_request_in",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.retransmit_request_in"),
+    },
+    FieldDef {
+        name: "dns.retransmit_response_in",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("dns.retransmit_response_in"),
+    },
+    FieldDef {
+        name: "dns.retransmit_request",
+        ty: FieldType::Bool,
+        source: Source::Present("dns.retransmit_request"),
+    },
+    FieldDef {
+        name: "dns.retransmit_response",
+        ty: FieldType::Bool,
+        source: Source::Present("dns.retransmit_response"),
+    },
+    FieldDef {
+        name: "dns.spf",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.spf"),
+    },
+    FieldDef {
+        name: "dns.spf.length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("dns.spf.length"),
     },
     FieldDef {
         name: "http.request.method",
