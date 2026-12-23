@@ -625,6 +625,7 @@ Known differences:
 - After a hole in a compressed body of which more than 32 KiB had come out, the length can be a few
   percent off: Zeek and oxiwatch do not notice the damage at the same byte.
 - After a hole in a `multipart/*` body the length counts what came before the hole; Zeek counts less.
+  Only inside a part with a `Content-Length` of its own do both read on.
 - The reply to a lost `HEAD` request is read as if it had a body, by both, but garbage in it is not
   always measured alike.
 - An acknowledgement almost 2^31 bytes ahead skips the stream; Zeek ignores it.
