@@ -3,8 +3,8 @@
 use oxishark_core::Compat;
 use oxishark_input::{OpenFailure, open_capture, read_error};
 use oxiwatch::{Logs, Output, log, rules::Rules, writer};
-use std::io::{BufWriter, Write};
-use std::path::PathBuf;
+use std::io::{BufWriter, Read as _, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -106,13 +106,32 @@ fn write(out: &mut impl Write, o: &Output, opened: &str, json: bool) -> std::io:
     out.flush()
 }
 
+/// The largest list file that is read.
+const MAX_LIST: u64 = 64 * 1024 * 1024;
+
+/// The text of a list file of the rules (`set .. from "<path>"`).
+fn load_list(path: &Path) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(MAX_LIST + 1).read_to_end(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_LIST {
+        return Err(format!("the file is larger than {} MiB", MAX_LIST >> 20));
+    }
+    String::from_utf8(bytes).map_err(|_| "the file is no UTF-8 text".into())
+}
+
 /// The rules of every `--rules` file, in order.
 fn load_rules(paths: &[PathBuf]) -> Result<Rules, String> {
     let mut rules = Rules::default();
     for path in paths {
         std::fs::read_to_string(path)
             .map_err(|e| e.to_string())
-            .and_then(|text| Rules::parse(&text).map_err(|e| e.to_string()))
+            .and_then(|text| {
+                let dir = path.parent().unwrap_or(Path::new(""));
+                Rules::parse_with(&text, &mut |list| load_list(&dir.join(list)))
+                    .map_err(|e| e.to_string())
+            })
             .and_then(|r| {
                 rules
                     .extend(r)
@@ -147,6 +166,9 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    for note in rules.notes() {
+        eprintln!("oxiwatch: note: {note}");
+    }
     let opened = now();
     let mut reader = match open_capture(&o.input, true, Compat::default()) {
         Ok(r) => r,

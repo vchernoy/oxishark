@@ -9,6 +9,7 @@
 //! Rules read the finished rows of a log ([`crate::Output`]), so every log oxiwatch writes can be
 //! used, by its column names, and `conn.log` itself is not changed.
 mod expr;
+mod list;
 mod parse;
 
 use crate::Output;
@@ -108,6 +109,7 @@ struct Rule {
 #[derive(Debug, Clone, Default)]
 pub struct Rules {
     rules: Vec<Rule>,
+    notes: Vec<String>,
 }
 
 /// The state of one group of one rule.
@@ -476,7 +478,27 @@ impl Rules {
     /// # Errors
     /// The first problem found, with its line number.
     pub fn parse(text: &str) -> Result<Rules, RuleError> {
-        parse::parse(text)
+        Rules::parse_with(text, &mut |_| {
+            Err("lists from files are only read by the oxiwatch program; write {a, b}".into())
+        })
+    }
+
+    /// [`Rules::parse`] for a file that may read lists from other files (`set .. from "<path>"`):
+    /// `load` gives the text of one, by the path in the rules file.
+    ///
+    /// # Errors
+    /// The first problem found, with its line number, also one in a list file.
+    pub fn parse_with(
+        text: &str,
+        load: &mut dyn FnMut(&str) -> Result<String, String>,
+    ) -> Result<Rules, RuleError> {
+        parse::parse(text, load)
+    }
+
+    /// What to tell the user about the rules, such as entries of a list file that were left out.
+    #[must_use]
+    pub fn notes(&self) -> &[String] {
+        &self.notes
     }
 
     /// Adds the rules of another file after these.
@@ -489,6 +511,7 @@ impl Rules {
             return Err(twice.name.clone());
         }
         self.rules.extend(other.rules);
+        self.notes.extend(other.notes);
         Ok(())
     }
 

@@ -696,6 +696,14 @@ rule Scan::Port_Scan {
   unset `-` is never a number), as address ranges when the value is a CIDR block
   (`id.orig_h in 10.0.0.0/8`, `id.resp_h == 192.168.0.0/16`), as addresses when both are
   addresses, and otherwise as text (`conn_state == REJ`, `local_orig == T`).
+- `matches "<pattern>"` in a condition: the cell has a match of the regular expression anywhere in
+  it, in the syntax of oxishark's display filters (any case unless the pattern has `(?-i)`; time
+  grows linearly with the text for every pattern). Backslashes in the pattern stand as they are.
+- `any(<column>)` in a condition tests each element of a list column (`any(answers) in
+  10.0.0.0/8`); `len(<column>)` is the number of characters of a text or of elements of a list, 0
+  when unset (`len(query) > 60`). `matches`, `any()` and `in $list` do not hold for an unset cell,
+  so `any(answers) != x` means "there is an answer other than x".
+- `in $<name>` in a condition tests a named list, see [Lists](#lists).
 - `group` (optional): columns separated by commas or spaces; without it the whole log is one
   group.
 - `count` (the default) counts matching rows; `count distinct <column>` counts the distinct set
@@ -713,6 +721,54 @@ rule Scan::Port_Scan {
   row that crossed the threshold (`{{`/`}}` for literal braces). The default `msg` says
   what was counted, the value, the threshold, the group and the window. `sub` is `-` when not
   given.
+
+### Lists
+
+A list has a name, a kind and its entries, in the rules file or in a file of its own. It stands
+outside the rules, above or below them:
+
+```
+set local_zones zone {corp.example, example.net}
+set bad_hosts   addr from "intel/hosts.txt"
+set bad_names   domain from "intel/zeek-feed.dat"
+
+rule Intel::DNS_Name {
+    log      dns
+    where    query in $bad_names or any(answers) in $bad_hosts
+    group    id.orig_h, query
+    above    0
+    suppress 1d
+    msg      "{id.orig_h} asked for {query}"
+}
+
+rule DNS::External_Name {     # a name of others that points at an address of ours
+    log      dns
+    where    any(answers) in 10.0.0.0/8 and not query in $local_zones
+    group    query
+    above    0
+}
+```
+
+| kind | an entry matches |
+|---|---|
+| `addr` | the address, or every address of the network (IPv4 and IPv6) |
+| `domain` | that name, in any case |
+| `zone` | that name and every name under it |
+| `hash` | the hexadecimal digest, in any case, with or without colons |
+| `text` | that text, exactly |
+
+- A list file has one entry on each line; lines that begin with `#` and empty lines do not count.
+- A file with a `#fields` line is read as Zeek's
+  [Intel format](https://docs.zeek.org/en/current/frameworks/intel.html): columns with tabs between,
+  of which `indicator` and `indicator_type` are used. `addr` takes `Intel::ADDR` and
+  `Intel::SUBNET`, `domain` and `zone` take `Intel::DOMAIN`, `hash` the `.._HASH` types, `text`
+  the others. Entries of other types are left out, and their number is written to the standard
+  error.
+- Paths are relative to the rules file. An entry that does not fit the kind stops `oxiwatch` with
+  the file and line, as other mistakes do. Limits: 64 MiB for a file, 1,000,000 entries in all
+  lists of a rules file.
+- The web page reads lists in `{..}` only.
+- No list comes with `oxiwatch`: feeds go stale and have licences of their own.
 
 ### Semantics
 
@@ -770,6 +826,9 @@ rule fired, as Zeek does.
 | `SSH::Many_Connections` | conn | connections to port 22 per client and server, above 20 in 60 s (an approximation of Zeek's `SSH::Password_Guessing`, which needs ssh.log) |
 | `HTTP::Many_Not_Found` | http | 404 answers per client, above 30 in 60 s |
 | `Exfil::Large_Upload` | conn | `sum orig_bytes` from a local to a non-local host, above 1 GB in 1 h |
+| `HTTP::SQL_Injection_Attacker` | http | requests with SQL behind a quote in a parameter per client, above 50 in 5 min |
+| `SSH::Password_Guessing` | ssh | connections that reached the key exchange and did not log in per client, above 30 in 30 min (broader than Zeek's rule of this name, see the comment in the file) |
+| `DNS::Many_Long_Names` | dns | distinct names of more than 60 characters per client, above 50 in 5 min |
 
 `tools/corpus/gen_rules.py` writes `tests/data/rules_events.pcap`: a fast and a slow port scan, a
 SYN flood, an address scan, NXDOMAIN storms with many names and with one name, repeated SSH

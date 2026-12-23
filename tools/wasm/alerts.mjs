@@ -141,10 +141,10 @@ async function checkLibrary(page, file) {
     count: r.querySelector(".alert-count").textContent,
     about: r.querySelector(".alert-about").textContent,
   })));
-  assert.equal(list.length, 11, "3 built-in and 8 example rules");
+  assert.equal(list.length, 14, "3 built-in and 11 example rules");
   assert.equal(new Set(list.map((r) => r.key)).size, 11, "the keys are unique");
   assert.equal(list.filter((r) => r.label.startsWith("built-in / ")).length, 3);
-  assert.equal(list.filter((r) => r.label.startsWith("example / ")).length, 8);
+  assert.equal(list.filter((r) => r.label.startsWith("example / ")).length, 11);
   assert.deepEqual(list.filter((r) => r.on).map((r) => r.label).sort(),
     ["built-in / Conn::Repeated_Failures", "built-in / DNS::NXDOMAIN_Storm", "built-in / Scan::Port_Scan"], "only the built-in rules are on");
   assert.ok(list.every((r) => r.about.length > 20), "every rule has a description");
@@ -185,7 +185,7 @@ async function checkLibrary(page, file) {
   assert.equal(await page.$$eval("#alert-mine .rule", (r) => r.length), 2, "My rules are remembered");
   await page.fill("#alert-custom", "");
   await redrawn(page, () => page.click("#alert-apply"));
-  console.log(`[${browserName}] library: 3 built-in + 8 example rules, hints first, Edit copies and the original stays`);
+  console.log(`[${browserName}] library: 3 built-in + 11 example rules, hints first, Edit copies and the original stays`);
 }
 
 async function checkPhone(browser, file) {

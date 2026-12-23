@@ -1,7 +1,10 @@
 //! The rules file: `rule <Name> { ... }` blocks of `key value` statements.
+use super::list::{Kind, List, MAX_ENTRIES};
 use super::{Agg, Part, Rule, Rules, Window, column, expr};
 use crate::writer::LogSpec;
+use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 /// A problem in a rules file, with the line it is on (from 1).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -309,7 +312,75 @@ fn window(text: &str) -> Result<Window, String> {
     })
 }
 
-fn build(name: String, line: usize, b: Block) -> Result<Rule, RuleError> {
+type Lists = HashMap<String, Arc<List>>;
+
+/// Gives the text of a list file, by its path as the rules file has it.
+pub(super) type Load<'a> = dyn FnMut(&str) -> Result<String, String> + 'a;
+
+/// `set <name> <kind> {a, b}` or `set <name> <kind> from "<file>"`: adds the list. `notes` gets what
+/// the user should know about it.
+fn set(
+    text: &str,
+    lists: &mut Lists,
+    load: &mut Load<'_>,
+    notes: &mut Vec<String>,
+) -> Result<(), String> {
+    let usage = "use 'set <name> <kind> {a, b}' or 'set <name> <kind> from \"<file>\"'";
+    let word = |s: &str| {
+        let s = s.trim_start();
+        let end = s.find(char::is_whitespace).unwrap_or(s.len());
+        let (word, rest) = s.split_at(end);
+        (word.to_string(), rest.trim_start().to_string())
+    };
+    let (name, rest) = word(text);
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(format!("'{name}' is not a name for a list: {usage}"));
+    }
+    if lists.contains_key(&name) {
+        return Err(format!("the list {name} is defined twice"));
+    }
+    let (kind, rest) = word(&rest);
+    let kind = Kind::parse(&kind).ok_or_else(|| {
+        format!("'{kind}' is not a kind of list (addr, domain, zone, hash, text): {usage}")
+    })?;
+    let mut list = List::new(kind);
+    if let Some(path) = rest
+        .strip_prefix("from")
+        .filter(|p| !p.starts_with(char::is_alphanumeric))
+    {
+        let path = path.trim();
+        if path.is_empty() {
+            return Err(usage.into());
+        }
+        let path = unquote(path)?;
+        let file = load(&path).map_err(|e| format!("{path}: {e}"))?;
+        let skipped = list
+            .add_file(&file)
+            .map_err(|(line, m)| format!("{path}: line {line}: {m}"))?;
+        if skipped > 0 {
+            notes.push(format!(
+                "{path}: {skipped} entries of other types are not in the list {name} ({} are)",
+                list.len()
+            ));
+        }
+    } else if rest.starts_with('{') {
+        for entry in expr::values(&rest)? {
+            list.add(&entry)?;
+        }
+    } else {
+        return Err(usage.into());
+    }
+    let all: usize = lists.values().map(|l| l.len()).sum();
+    if all + list.len() > MAX_ENTRIES {
+        return Err(format!(
+            "the lists have more than {MAX_ENTRIES} entries together"
+        ));
+    }
+    lists.insert(name, Arc::new(list));
+    Ok(())
+}
+
+fn build(name: String, line: usize, b: Block, lists: &Lists) -> Result<Rule, RuleError> {
     let err = |line: usize, message: String| RuleError { line, message };
     let (log_line, log_name) = b.log.unwrap_or((line, "conn".into()));
     let log = log_spec(&log_name).ok_or_else(|| {
@@ -324,7 +395,11 @@ fn build(name: String, line: usize, b: Block) -> Result<Rule, RuleError> {
     };
     let mut cond: Option<expr::Expr> = None;
     for (at, text) in b.wheres {
-        let e = expr::parse(&text, log.fields)
+        let names = expr::Names {
+            columns: log.fields,
+            lists,
+        };
+        let e = expr::parse(&text, names)
             .map_err(|m| err(at, format!("in where: {m} ({}.log)", log.path)))?;
         cond = Some(match cond {
             Some(c) => expr::Expr::And(Box::new(c), Box::new(e)),
@@ -384,15 +459,50 @@ fn build(name: String, line: usize, b: Block) -> Result<Rule, RuleError> {
     })
 }
 
-pub(super) fn parse(src: &str) -> Result<Rules, RuleError> {
+/// The statements of a file without its `set` ones, and the lists of those: a rule may use a list
+/// that stands below it.
+fn take_lists(
+    src: &str,
+    load: &mut Load<'_>,
+    notes: &mut Vec<String>,
+) -> Result<(Vec<Stmt>, Lists), RuleError> {
+    let mut lists = Lists::new();
+    let mut stmts = Vec::new();
+    let mut inside = false;
+    for s in statements(src)? {
+        match s.text.as_str() {
+            "{" => inside = true,
+            "}" => inside = false,
+            text if !inside => {
+                if let Some(text) = text.strip_prefix("set ") {
+                    set(text, &mut lists, load, notes).map_err(|message| RuleError {
+                        line: s.line,
+                        message,
+                    })?;
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        stmts.push(s);
+    }
+    Ok((stmts, lists))
+}
+
+pub(super) fn parse(src: &str, load: &mut Load<'_>) -> Result<Rules, RuleError> {
     let err = |line: usize, message: String| RuleError { line, message };
     let mut rules = Vec::new();
-    let mut stmts = statements(src)?.into_iter();
+    let mut notes = Vec::new();
+    let (stmts, lists) = take_lists(src, load, &mut notes)?;
+    let mut stmts = stmts.into_iter();
     while let Some(s) = stmts.next() {
         let Some(name) = s.text.strip_prefix("rule ").map(str::trim) else {
             return Err(err(
                 s.line,
-                format!("expected 'rule <Name> {{', found '{}'", s.text),
+                format!(
+                    "expected 'rule <Name> {{' or 'set <name> ..', found '{}'",
+                    s.text
+                ),
             ));
         };
         if !valid_name(name) {
@@ -472,9 +582,9 @@ pub(super) fn parse(src: &str) -> Result<Rules, RuleError> {
         if !closed {
             return Err(err(s.line, format!("rule {name} is not closed with '}}'")));
         }
-        rules.push(build(name.to_string(), s.line, b)?);
+        rules.push(build(name.to_string(), s.line, b, &lists)?);
     }
-    Ok(Rules { rules })
+    Ok(Rules { rules, notes })
 }
 
 #[cfg(test)]
@@ -490,6 +600,47 @@ mod tests {
         assert_eq!(duration("10"), Ok(10_000_000));
         assert!(duration("10 parsecs").is_err());
         assert!(duration("s").is_err());
+    }
+
+    #[test]
+    fn lists() {
+        let text = "rule A { log dns; where query in $names; above 0 }
+                    set names zone {a.test, \"b.test\"}   # inline
+                    set hosts addr from \"hosts.txt\"
+                    rule B { where id.orig_h in $hosts; above 0 }";
+        let mut load = |path: &str| {
+            assert_eq!(path, "hosts.txt");
+            Ok(
+                "#fields\tindicator\tindicator_type\n1.2.3.4\tIntel::ADDR\nx.y\tIntel::DOMAIN\n"
+                    .into(),
+            )
+        };
+        let r = super::parse(text, &mut load).unwrap();
+        assert_eq!(r.len(), 2);
+        let note = "hosts.txt: 1 entries of other types are not in the list hosts (1 are)";
+        assert_eq!(r.notes(), [note]);
+        for (text, line, want) in [
+            ("set a addr {1.2.3.4}\nset a addr {::1}", 2, "defined twice"),
+            ("set a addr {1.2.3.4, x}", 1, "no address"),
+            ("set a addr {1.2.3.4", 1, "expected '}'"),
+            ("set a addr", 1, "use 'set"),
+            ("set a names {x}", 1, "kind of list"),
+            ("set a-b addr {::1}", 1, "name for a list"),
+            ("\nset a addr from \"f\"", 2, "f: no files here"),
+            (
+                "rule A { where uid in $b; above 0 }\nset a text {x}",
+                1,
+                "no list $b",
+            ),
+            ("rule A {\n set a text {x}\n above 0 }", 2, "unknown key"),
+        ] {
+            let e = parse(text).unwrap_err();
+            assert!(e.line == line && e.message.contains(want), "{text}: {e}");
+        }
+    }
+
+    fn parse(text: &str) -> Result<Rules, RuleError> {
+        super::parse(text, &mut |_| Err("no files here".into()))
     }
 
     #[test]

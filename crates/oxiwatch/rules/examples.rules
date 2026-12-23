@@ -96,3 +96,42 @@ rule Exfil::Large_Upload {
     window   1h
     msg      "{id.orig_h} sent {n} bytes to {id.resp_h} in {window}"
 }
+
+# A client with more than 50 requests in 5 minutes whose address has SQL in a parameter, after a
+# quote: attempts at SQL injection.
+rule HTTP::SQL_Injection_Attacker {
+    log      http
+    where    uri matches "[?&][^= ]+=[^& ]*('|%27)([ +]|%20|/[*][^*]*[*]/)*(or|and|union|select|insert|update|delete|drop|having|order)\b"
+    group    id.orig_h
+    above    50
+    window   5m
+    msg      "{id.orig_h} sent {n} requests with SQL in {window}"
+    sub      "last {host}{uri}"
+}
+
+# A client with more than 30 SSH connections in 30 minutes that got as far as the key exchange and
+# did not log in: password guessing. This counts more than Zeek's SSH::Password_Guessing, which
+# needs a login that is known to have failed: with today's OpenSSH that is not visible, so
+# `auth_success` stays unset, and scanners that stop after the key exchange count too.
+rule SSH::Password_Guessing {
+    log      ssh
+    where    auth_success != T and kex_alg
+    group    id.orig_h
+    above    30
+    window   30m
+    msg      "{id.orig_h} did not get past the SSH login in {n} connections in {window}"
+    sub      "last server {id.resp_h}"
+}
+
+# A client that asks for more than 50 different names of more than 60 characters in 5 minutes: data
+# may be leaving in DNS questions (a tunnel).
+rule DNS::Many_Long_Names {
+    log      dns
+    where    len(query) > 60
+    group    id.orig_h
+    count    distinct query
+    above    50
+    window   5m
+    msg      "{id.orig_h} asked for {n} long names in {window}"
+    sub      "last name {query}"
+}

@@ -84,8 +84,8 @@ fn ours() -> Vec<Output> {
 #[test]
 fn examples_parse() {
     let rules = Rules::parse(EXAMPLES).unwrap();
-    assert_eq!(rules.len(), 8);
-    assert_eq!(rules.logs(), ["conn", "dns", "http"]);
+    assert_eq!(rules.len(), 11);
+    assert_eq!(rules.logs(), ["conn", "dns", "http", "ssh"]);
 }
 
 #[test]
@@ -300,4 +300,111 @@ fn builtin_rules_on_web_examples() {
             .collect();
         assert_eq!(notes, want, "{capture}");
     }
+}
+
+/// The names of the rules that fire on `rows` (their set columns) of the log `log`.
+fn fired(log: &str, rows: &[&[(&str, &str)]], rules: &Rules) -> Vec<String> {
+    let specs = oxiwatch::analyzers::specs();
+    let spec = specs.iter().find(|s| s.path == log).unwrap();
+    let row = |(k, cells): (usize, &&[(&str, &str)])| {
+        let ts = format!("{}.000000", 1_700_000_000 + k);
+        let cell = |(name, _): &(&str, &str)| {
+            let set = cells.iter().find(|(n, _)| n == name).map(|(_, v)| *v);
+            set.map_or(
+                if *name == "ts" {
+                    ts.clone()
+                } else {
+                    "-".into()
+                },
+                str::to_owned,
+            )
+        };
+        spec.fields.iter().map(cell).collect::<Vec<_>>().into()
+    };
+    let rows = rows.iter().enumerate().map(row).collect();
+    let notices = rules.notices(&[Output { spec, rows }]);
+    let note = SPEC.fields.iter().position(|(n, _)| *n == "note").unwrap();
+    let notes = notices.rows.iter().map(|r| r.get(note).unwrap().to_owned());
+    notes.collect()
+}
+
+#[test]
+fn sql_injection_attempts() {
+    let start = EXAMPLES.find("rule HTTP::SQL_Injection").unwrap();
+    let rule = EXAMPLES[start..]
+        .split("\n}")
+        .next()
+        .unwrap()
+        .replace("above    50", "above 0");
+    let rules = Rules::parse(&format!("{rule}\n}}")).unwrap();
+    for (uri, want) in [
+        ("/item?id=1' or '1'='1", true),
+        ("/item?id=1%27%20OR%201=1", true),
+        ("/q?a=b&name=x'+UNION+SELECT+user", true),
+        ("/q?name=x'/**/and/**/1=1", true),
+        ("/q?name=O'Brien", false),
+        ("/q?name=O'Orlando", false),
+        ("/search?q=select+a+dress+or+two", false),
+        ("/it's or not", false),
+        ("/", false),
+    ] {
+        let got = fired("http", &[&[("uri", uri)]], &rules);
+        assert_eq!(!got.is_empty(), want, "{uri}");
+    }
+}
+
+#[test]
+fn lists_from_files() {
+    let dir = std::env::temp_dir().join(format!("oxiwatch-lists-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("intel")).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    // Paths are relative to the rules file, not to the current directory.
+    write(
+        "my.rules",
+        "set names zone from \"intel/feed.dat\"
+         rule A::Name { log dns; where query in $names; group query; above 0; msg \"{query}\" }",
+    );
+    let feed = "#fields\tindicator\tindicator_type\tmeta.source\n";
+    let nets = "10.0.0.0/8\tIntel::SUBNET\tx\n";
+    write(
+        "intel/feed.dat",
+        &format!("{feed}example\tIntel::DOMAIN\tx\n{nets}"),
+    );
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_oxiwatch"))
+            .arg("-r")
+            .arg(common::root().join(CAPTURE))
+            .arg("--rules")
+            .arg(dir.join("my.rules"))
+            .args(["--stdout", "--log", "notice"])
+            .output()
+            .unwrap()
+    };
+    let out = run();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("1 entries of other types"), "{stderr}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let rows = body(&text, None);
+    assert!(
+        !rows.is_empty() && rows.iter().all(|r| r.contains(".example\t")),
+        "{text}"
+    );
+    for (feed, want) in [
+        (Some("a.test\nb test\n"), "feed.dat: line 2"),
+        (None, "feed.dat: "),
+    ] {
+        match feed {
+            Some(text) => write("intel/feed.dat", text),
+            None => std::fs::remove_file(dir.join("intel/feed.dat")).unwrap(),
+        }
+        let out = run();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(
+            stderr.contains("my.rules: line 1: ") && stderr.contains(want),
+            "{stderr}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
