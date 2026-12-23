@@ -388,6 +388,8 @@ struct Dir {
     hart: Option<Box<crate::hart::State>>,
     /// With reassembly: the last segment with data is part of a message of several segments.
     joined: bool,
+    /// The HTTP message being reassembled began with a request or status line.
+    http_start: bool,
 }
 
 impl Dir {
@@ -422,6 +424,7 @@ impl Dir {
             tls: None,
             hart: None,
             joined: false,
+            http_start: false,
         }
     }
 }
@@ -445,6 +448,8 @@ struct Conv {
     tls: crate::tls::State,
     /// tshark's heuristic took the conversation for HTTP: every segment of it goes to HTTP.
     http_bound: bool,
+    /// HTTP read a message in this conversation, by its port or by the heuristic.
+    http_seen: bool,
     /// The HTTP dissector handed the conversation to HTTP/2 or an upgraded protocol: no more
     /// HTTP fields in it.
     http_upgraded: bool,
@@ -556,8 +561,8 @@ pub struct Annotation {
     probe_data: bool,
     /// The analysis flags of the segment (`flag::*`), 0 when the analysis is off.
     ta_flags: u16,
-    /// The conversation is HTTP's by the heuristic and this segment has a payload that no message
-    /// of the reassembly covers: tshark still shows it as `http`.
+    /// HTTP read a message in the conversation before and this segment has a payload that no
+    /// message of the reassembly covers: tshark still shows it as `http`.
     bound_chain: bool,
     ta: TaOut,
     initial_rtt: Ns,
@@ -729,8 +734,11 @@ impl Annotation {
             .map_or(f.11.len(), |s| s.chain_at)
             .min(f.11.len());
         if self.bound_chain && !self.drop_chain {
-            f.11.truncate(chain_at);
-            f.11.push("http");
+            // HTTP reads every segment of a conversation it has read a message in.
+            if f.11.get(chain_at) != Some(&"http") {
+                f.11.truncate(chain_at);
+                f.11.push("http");
+            }
         } else if self.drop_chain || self.strip_http || reasm.is_some() {
             f.11.truncate(chain_at);
             if let Some(r) = reasm.filter(|r| !self.drop_chain || r.show_flagged) {
@@ -1487,13 +1495,19 @@ impl Conv {
             // bound to HTTP: the plain dissection saw no message in it, the reassembly did.
             let found_in_bound = (!candidate || rest_at.is_some()) && o.found;
             self.http_bound |= candidate && crate::http::by_heuristic(seg.sport, seg.dport);
-            ann.bound_chain = !o.touched
-                && !found_in_bound
-                && payload.first().is_some_and(|b| {
-                    (0x20..0x7f).contains(b) || matches!(b, b'\r' | b'\n' | b'\t')
-                })
-                && !candidate
-                && self.http_bound;
+            ann.bound_chain =
+                !o.touched && !found_in_bound && !payload.is_empty() && self.http_seen;
+            // (a message still in the making does not count yet)
+            let (fwd, _) = self.pair(dir);
+            if o.touched && !http_pending {
+                fwd.http_start = crate::http::starts_message(payload);
+            }
+            let start = fwd.http_start;
+            self.http_seen |= if o.touched {
+                start && o.chain.contains(&"http")
+            } else {
+                candidate && !ann.drop_chain && crate::http::starts_message(payload)
+            };
             if o.touched || found_in_bound {
                 ann.strip_http = true;
                 if !o.tcp.is_empty() || !o.http.is_empty() || o.found {
@@ -1537,6 +1551,11 @@ impl Conv {
                 crate::http::dissect(payload, false, false, &mut scratch);
                 self.http_upgraded |= scratch.7.switched;
                 ann.bound_http = scratch.0;
+            }
+            if let Some(payload) = payload.filter(|p| !p.is_empty()) {
+                ann.bound_chain = self.http_seen;
+                self.http_seen |=
+                    candidate && !ann.drop_chain && crate::http::starts_message(payload);
             }
             self.http_bound |= candidate && crate::http::by_heuristic(seg.sport, seg.dport);
         }
@@ -1821,6 +1840,7 @@ impl Conv {
                 compat.ja_level(),
             ),
             http_bound: false,
+            http_seen: false,
             http_upgraded: false,
             handshake_rtt: 0,
             last_syn_ts: 0,

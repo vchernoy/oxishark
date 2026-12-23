@@ -150,6 +150,11 @@ fn is_start(l: &[u8]) -> bool {
 
 /// Request line `METHOD SP URI SP VERSION`; the fields are split at the first two spaces and the
 /// URI can be present and empty even when there is no version field.
+/// Whether the payload begins with a request or a status line.
+pub(crate) fn starts_message(d: &[u8]) -> bool {
+    line(d, 0).is_some_and(|(l, _)| is_start(l))
+}
+
 fn request_line(l: &[u8], truncated: bool, f: &mut Fields) -> bool {
     let Some(m) = method(l) else { return false };
     let mut parts = l.splitn(3, |&c| c == b' ');
