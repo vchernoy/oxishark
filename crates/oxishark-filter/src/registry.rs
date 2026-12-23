@@ -2017,6 +2017,46 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("ip.reassembled.length"),
     },
     FieldDef {
+        name: "ipv6.fragment.overlap",
+        ty: FieldType::Bool,
+        source: Source::Direct("ipv6.fragment.overlap"),
+    },
+    FieldDef {
+        name: "ipv6.fragment.overlap.conflict",
+        ty: FieldType::Bool,
+        source: Source::Direct("ipv6.fragment.overlap.conflict"),
+    },
+    FieldDef {
+        name: "ipv6.fragment.multipletails",
+        ty: FieldType::Bool,
+        source: Source::Direct("ipv6.fragment.multipletails"),
+    },
+    FieldDef {
+        name: "ipv6.fragment.toolongfragment",
+        ty: FieldType::Bool,
+        source: Source::Direct("ipv6.fragment.toolongfragment"),
+    },
+    FieldDef {
+        name: "ipv6.fragment.error",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ipv6.fragment.error"),
+    },
+    FieldDef {
+        name: "ipv6.fragment.count",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ipv6.fragment.count"),
+    },
+    FieldDef {
+        name: "ipv6.fragment",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ipv6.fragment"),
+    },
+    FieldDef {
+        name: "ipv6.reassembled.length",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ipv6.reassembled.length"),
+    },
+    FieldDef {
         name: "ipv6.tclass",
         ty: FieldType::Uint(32),
         source: Source::Direct("ipv6.tclass"),

@@ -728,8 +728,35 @@ fragmentation compared field by field through `-T fields`). With the default pre
 - Booleans print `True` and `False` (`1` and `0` in 4.0).
 
 `-o ip.defragment:FALSE` keeps the stage 0 dissection (fragments one by one, UDP in the first one). Not done yet:
-`ip.reassembled_in` on the earlier fragments (`-2`), IPv6 (`ipv6.fragment*`), TCP over fragmented datagrams
-(no conversation analysis for them), and the statistics tables still use their own UDP fragment tracking.
+`ip.reassembled_in` on the earlier fragments (`-2`), TCP over fragmented datagrams (no conversation analysis for
+them), and the statistics tables still use their own UDP fragment tracking. IPv6 is the next section.
+
+## IPv6 defragmentation (`ipv6.defragment`, #689)
+
+Same method and versions as above (`tools/oracle/ip_defrag.py` with an IPv6 mode: UDP, ICMPv6 echo, TCP-like and
+opaque payloads, one fragment header right after the base header). The completing frame shows the same things as
+for IPv4 under the `ipv6.` names, and the preference is `ipv6.defragment` (default on):
+
+- A fragment (the first one too) is `eth:ethertype:ipv6:ipv6.fraghdr:data` with no upper-layer fields. The frame
+  that completes the datagram carries `ipv6.fragments`, one `ipv6.fragment` (or `ipv6.fragment.error`) per fragment,
+  `ipv6.fragment.count`, `ipv6.reassembled.length`, `ipv6.reassembled.data` and the upper layers dissected from the
+  reassembled bytes. `-T fields` prints `ipv6.fragments` (a field without a value) as `1`, where `ip.fragments`
+  prints the bytes.
+- Datagrams are told apart by source, destination and the identification of the fragment header only, not by the
+  next header. The protocol of the reassembled data is the next header of the fragment that completes the datagram
+  (not the first fragment's). Overlap, conflict, multiple tails and too-long fragments are flagged like IPv4's.
+- A fragment cut by the capture, or whose `ipv6.plen` exceeds the frame, is not reassembled and shows as `data`
+  (unlike IPv4, where such a first fragment keeps its UDP fields).
+- With `-o ipv6.defragment:FALSE` the first fragment (offset 0) is dissected as a whole datagram: its UDP or
+  ICMPv6 fields show, the others are `data`.
+- Not done: extension headers inside the fragmented part (a reassembled datagram whose next header is hop-by-hop,
+  routing, destination options or another fragment header is shown as the data it is without them), and the
+  statistics tables still use their own UDP fragment tracking.
+- Fragments inside fragments (a tunnel): the outer datagram is reassembled first and a fragment found inside it is
+  data. A fragment inside one that is not reassembled (cut IPv4, or its preference is off) is handled as if it were
+  the outer one. tshark also reassembles the inner datagram once all of its fragments came; not done here.
+- `-2 -R` sees reassembled datagrams, also when it rejects their earlier fragments. A rejected fragment is listed in
+  `ip.fragment` and `ipv6.fragment` under the number that the next accepted frame gets.
 
 ## IPv6 extension protocols directly inside IPv4 (#270)
 
@@ -3520,7 +3547,7 @@ Compared with `-T fields` on `corpus/synthetic/ip_fields.pcap` and the generated
 ## ICMP and ICMPv6 fields
 
 Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message of
-`corpus/synthetic/icmp_types.pcap` and `icmpv6_types.pcap` whole, cut by the snapshot length at every byte, and cut on the wire
+`corpus/synthetic/icmp_types.pcap`, `icmpv6_types.pcap` and `icmpv6_mld.pcap` whole, cut by the snapshot length at every byte, and cut on the wire
 (the IP length shrinks with it), `-T fields` rows and a few `-Y` selections compared.
 
 - A field is shown once all its bytes are captured. `icmp.checksum.status` is 1 or 0 only when the whole message is captured;
@@ -3565,9 +3592,20 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   and `.prefix` of 8 (two units) or 16 bytes (three units), none for one unit or four and more. Type 25: `icmpv6.opt.reserved`,
   `.rdnss.lifetime` and one `.rdnss` for every 16 bytes from offset 8 while the offset is inside the option (the last may run into
   the next option). Types 0, 22 and 39 and above (21 up to 4.2) show `icmpv6.undecoded.option`.
-  Not done: other option types (4, 8, 9, 10, 11 and so on beyond 25: only the type and length are shown) and the redirected header.
+  Not done: other option types (4, 6, 9, 10, 11 and so on beyond 25 except 8, 37 and 38: only the type and length are shown) and the redirected header.
   **[4.6.4]** (observed; 4.6.0 to 4.6.9 are not verified) an option of type 21 followed by more options shows every option after it twice
   (`21|22|77` becomes `21|22|77|22|77` in `icmpv6.opt.type`); 4.4.19 and 4.6.10 do not. Not reproduced; the corpus has no type 21.
+- Multicast listener discovery (#627; 4.0.17 to 4.6.10 alike, every cut as above). Types 130 (a query of up to 27 captured bytes),
+  131 and 132 show `icmpv6.mld.maximum_response_delay`, `icmpv6.reserved` (two bytes, hex) and `icmpv6.mld.multicast_address`. A query
+  with 28 or more captured bytes is version 2: `icmpv6.mld.maximum_response_code` (a code from 0x8000 is shown decoded, `(mantissa |
+  0x1000) << (exponent + 3)`), the same two fields, `icmpv6.mld.flag` (`0x%02x`) with `.s`, `.qrv` and `.reserved` (the high nibble),
+  `icmpv6.mld.qqi` (a code from 128 is shown decoded, `(mantissa | 0x10) << (exponent + 3)`), `icmpv6.mld.nb_sources` and one `icmpv6.mld.source_address` per source captured. Type 143 shows `icmpv6.reserved`
+  (two bytes), `icmpv6.mldr.nb_mcast_records` and per record `icmpv6.mldr.mar` (a field of no value), `.record_type`, `.aux_data_len`,
+  `.nb_sources`, `.multicast_address`, a `.source_address` per source and `.auxiliary_data` (hex, four bytes per length unit).
+  The records are read to the end of the message, whatever number of them it announces (4.2.2).
+- Options 8, 37 and 38 (#627): `icmpv6.opt.captive_portal` ends at a NUL, and every byte from 0x80 is U+FFFD; `icmpv6.opt.pref64.plc`
+  of 6 and 7 has no `icmpv6.opt.pref64.prefix`.
+- ICMPv6 errors: type 1 and 3 show `icmpv6.reserved` (four bytes, hex), type 2 `icmpv6.mtu` and type 4 `icmpv6.pointer`, before the quoted packet.
 
 ## DNS over TCP: flagged segments (#245)
 

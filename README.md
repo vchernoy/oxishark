@@ -99,13 +99,12 @@ How this is checked. Every change is compared with tshark in CI, and the results
 - [Several tshark versions](docs/tshark-versions.md#compatibility-counts): the same captures against
   tshark 4.0 to 4.6.
 - [Blind checks](docs/blind-checks.md): captures that were never used for development.
-- The first two pages compare packets one by one. TCP reassembly and IPv4 defragmentation have their
+- The first two pages compare packets one by one. TCP reassembly and IP defragmentation have their
   own comparisons in CI (`make oracle`, [results and known differences](docs/tshark-behaviour.md#tcp-reassembly-of-http-issue-31-step-3)).
 - [How to check your own capture](docs/testing.md).
 
 ### Planned next
 
-- **IPv6 defragmentation** ([#689](../../issues/689)).
 - **HTTP:** loss, reordering and odd segment sizes ([#87](../../issues/87), [#88](../../issues/88)),
   `tcp.reassembled_in` ([#89](../../issues/89)), the filters `http.request` and `http.response` ([#757](../../issues/757)).
 - **TLS:** the rest of the handshake ([#567](../../issues/567)), then decryption with a key log file ([#49](../../issues/49)).
