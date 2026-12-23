@@ -4,6 +4,7 @@ use crate::writer::LogSpec;
 
 mod dhcp;
 mod dns;
+pub(crate) mod files;
 mod ftp;
 mod http;
 mod ntp;
@@ -37,5 +38,6 @@ pub fn specs() -> Vec<&'static LogSpec> {
     all()
         .iter()
         .flat_map(|a| std::iter::once(a.spec()).chain(a.other_specs()))
+        .chain([&files::SPEC])
         .collect()
 }

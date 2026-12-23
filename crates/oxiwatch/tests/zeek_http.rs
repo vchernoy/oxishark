@@ -47,7 +47,7 @@ const KEY: [&str; 6] = [
     "trans_depth",
 ];
 
-/// File ids are random in Zeek and not written by oxiwatch (no `files.log` yet).
+/// File ids are random in Zeek; `tests/zeek_files.rs` checks which files they name.
 const IGNORED: [&str; 2] = ["orig_fuids", "resp_fuids"];
 
 /// Zeek writes a set's elements in no fixed order.

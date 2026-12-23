@@ -1,0 +1,60 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	files
+#open	2026-12-23-11-26-03
+#fields	ts	fuid	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	source	depth	analyzers	mime_type	filename	duration	local_orig	is_orig	seen_bytes	total_bytes	missing_bytes	overflow_bytes	timedout	parent_fuid	md5	sha1	sha256	extracted	extracted_cutoff	extracted_size
+#types	time	string	string	addr	port	addr	port	string	count	set[string]	string	string	interval	bool	bool	count	count	count	count	bool	string	string	string	string	string	bool	count
+1750000000.004000	FMT0zr2EuH5NkK2JGf	C27FobNYS8LbYfHx1	10.1.0.2	41001	10.1.0.1	80	HTTP	0	(empty)	text/plain	-	0.000000	T	T	11	11	0	0	F	-	-	-	-	-	-	-
+1750000000.006000	FlRN0o2iWv5TnpvPqb	C27FobNYS8LbYfHx1	10.1.0.2	41001	10.1.0.1	80	HTTP	0	(empty)	text/html	-	0.000000	T	F	272	272	0	0	F	-	-	-	-	-	-	-
+1750000000.017999	F5YiQZHhC0yYEmx2i	CCQI5b2VE44pPfsYI1	10.1.0.2	41002	10.1.0.1	80	HTTP	0	(empty)	text/json	-	0.000000	T	F	133	-	0	0	F	-	-	-	-	-	-	-
+1750000000.025998	FzRuK03h5OfUJzk0ag	CCH9FA2ZQij4SrgZTc	10.1.0.2	41003	10.1.0.1	80	HTTP	0	(empty)	text/plain	-	0.000000	T	T	282	-	0	0	F	-	-	-	-	-	-	-
+1750000000.041997	FtEvXLCjSfQ7QXQAb	CBDlaR1Y4aDHAA8ryi	10.1.0.2	41004	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	5	5	0	0	F	-	-	-	-	-	-	-
+1750000000.055996	FusHPiNfFWCoI8uLf	CzIHrD3vM3TME1N4Si	10.1.0.2	41005	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	3	3	0	0	F	-	-	-	-	-	-	-
+1750000000.065995	FylfVU251AumcLCUrl	C4ytrV2HlCiRMEBvQ8	10.1.0.2	41006	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	1	1	0	0	F	-	-	-	-	-	-	-
+1750000000.065995	FsSIVD3lJmXeCVwZui	C4ytrV2HlCiRMEBvQ8	10.1.0.2	41006	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	2	2	0	0	F	-	-	-	-	-	-	-
+1750000000.065995	FVboh52nYtIdbyviwf	C4ytrV2HlCiRMEBvQ8	10.1.0.2	41006	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	3	3	0	0	F	-	-	-	-	-	-	-
+1750000000.081994	F3D0xn3HINi3oZ3Ar9	C13FPG2nwZKHjNkB0i	10.1.0.2	41007	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	4	4	0	0	F	-	-	-	-	-	-	-
+1750000000.091993	FTE0bFxFTXbIhwaog	CzdwPVFGNIIQurE2f	10.1.0.2	41008	10.1.0.1	80	HTTP	0	(empty)	text/plain	-	0.000000	T	F	144	-	0	0	F	-	-	-	-	-	-	-
+1750000000.103992	FfA65g2HlflpYLEXj	CQn06m3KlKN2TClP6d	10.1.0.2	41009	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	T	8	8	0	0	F	-	-	-	-	-	-	-
+1750000000.105992	F1CyjQ1AdOSvpiXQC7	CQn06m3KlKN2TClP6d	10.1.0.2	41009	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	2	2	0	0	F	-	-	-	-	-	-	-
+1750000000.149989	FZUyUm3RqgFMlyTgi	CQ0fD1YkncvAeFMy1	10.1.0.2	41013	10.1.0.1	80	HTTP	0	(empty)	image/png	pic.png	0.000000	T	F	76	76	0	0	F	-	-	-	-	-	-	-
+1750000000.159988	FUo2MC4ZT3EvPovZoa	CEGz2N2wS45zbKsNsf	10.1.0.2	41014	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	2	2	0	0	F	-	-	-	-	-	-	-
+1750000000.178987	FBwma14Rk9WgBHyZoa	Cqw2W12knsgSg9wmI5	10.1.0.2	41016	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	3	3	0	0	F	-	-	-	-	-	-	-
+1750000000.195986	FYzXaG2voYrJMtuI83	CpoVBv33c7LRNIlVRh	10.1.0.2	41018	10.1.0.1	80	HTTP	0	(empty)	text/html	-	0.000000	T	F	272	-	0	0	F	-	-	-	-	-	-	-
+1750000000.205985	FLTrp82IR7tN0lFiD9	CKqad53s0GvK8ZZET3	10.1.0.2	41019	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	1	1	0	0	F	-	-	-	-	-	-	-
+1750000000.243982	FTyBpYh7o7DjFE7Oj	CBzLIz3KZfCuL5aQuj	10.1.0.2	41022	10.1.0.1	5555	HTTP	0	(empty)	-	-	0.000000	T	F	2	2	0	0	F	-	-	-	-	-	-	-
+1750000000.259981	FuH9sU2Bw4VCzwJWqa	ChQJgG1XFDw82oSiWj	10.1.0.2	41024	10.1.0.1	80	HTTP	0	(empty)	text/plain	-	0.000000	T	T	141	141	0	0	F	-	-	-	-	-	-	-
+1750000000.261981	F6sOJL2BbUQA2nR2yj	ChQJgG1XFDw82oSiWj	10.1.0.2	41024	10.1.0.1	80	HTTP	0	(empty)	text/plain	-	0.000000	T	F	141	141	0	0	F	-	-	-	-	-	-	-
+1750000000.263981	F5NZ8Q3BY7d7d8e2s9	ChQJgG1XFDw82oSiWj	10.1.0.2	41024	10.1.0.1	80	HTTP	0	(empty)	text/json	-	0.000000	T	T	133	133	0	0	F	-	-	-	-	-	-	-
+1750000000.265981	F5qZvN2c1QUTqGzil1	ChQJgG1XFDw82oSiWj	10.1.0.2	41024	10.1.0.1	80	HTTP	0	(empty)	text/json	-	0.000000	T	F	133	133	0	0	F	-	-	-	-	-	-	-
+1750000000.267981	FdcK8P16sFIQUgiTQb	ChQJgG1XFDw82oSiWj	10.1.0.2	41024	10.1.0.1	80	HTTP	0	(empty)	text/html	-	0.000000	T	T	272	272	0	0	F	-	-	-	-	-	-	-
+1750000000.269980	Fug3Kr1F3EdX6uRpB	ChQJgG1XFDw82oSiWj	10.1.0.2	41024	10.1.0.1	80	HTTP	0	(empty)	text/html	-	0.000000	T	F	272	272	0	0	F	-	-	-	-	-	-	-
+1750000000.271980	F9NZzU3rzQHDJ1Vo9h	ChQJgG1XFDw82oSiWj	10.1.0.2	41024	10.1.0.1	80	HTTP	0	(empty)	application/xml	-	0.000000	T	T	25	25	0	0	F	-	-	-	-	-	-	-
+1750000000.273980	FPDkRW1Zx2MqA3TSi4	ChQJgG1XFDw82oSiWj	10.1.0.2	41024	10.1.0.1	80	HTTP	0	(empty)	application/xml	-	0.000000	T	F	25	25	0	0	F	-	-	-	-	-	-	-
+1750000000.281980	F8s8G72gFm4gai79Ni	CoaIaA1zRoWYJSyYM1	10.1.0.2	41025	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	4	4	0	0	F	-	-	-	-	-	-	-
+1750000000.285979	Fdmguw39NSyntkysX1	CoaIaA1zRoWYJSyYM1	10.1.0.2	41025	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	2	2	0	0	F	-	-	-	-	-	-	-
+1750000000.295979	FSvMIXk5RKv7KgTnd	CCdAn93MMKLiAWsJLd	10.1.0.2	41026	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	1	1	0	0	F	-	-	-	-	-	-	-
+1750000000.305978	FeGnvimL2ME8kHH6l	C9QCIiNNquZKGyuWl	10.1.0.2	41027	10.1.0.1	80	HTTP	0	(empty)	text/html	-	0.000000	T	F	16	-	0	0	F	-	-	-	-	-	-	-
+1750000000.315977	F76qon4EvLl1cpWgK4	CD1Y284IQzRyeNXfId	10.1.0.2	41028	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	9	9	0	0	F	-	-	-	-	-	-	-
+1750000000.319977	FHFeUg4OR66eLxPIK8	CD1Y284IQzRyeNXfId	10.1.0.2	41028	10.1.0.1	80	HTTP	0	(empty)	text/plain	-	0.002000	T	F	3000	100000	0	0	F	-	-	-	-	-	-	-
+1750000000.329976	FU9NAPXg9NRwSqwr5	CQ2stx48rCzWscQff7	10.1.0.2	41029	10.1.0.1	80	HTTP	0	(empty)	text/plain	-	0.004000	T	F	300	300	0	0	F	-	-	-	-	-	-	-
+1750000000.347975	F34Kkh2tgO7pvhxEPh	COWwa621RUI4T3FhTh	10.1.0.2	41030	10.1.0.1	8080	HTTP	0	(empty)	-	-	0.000000	T	F	2	2	0	0	F	-	-	-	-	-	-	-
+1750000000.480965	FjYVa5o58Rcdwfqih	CsFZMH1cEawZ6Eyiuh	10.1.0.2	42020	10.1.0.1	80	HTTP	0	(empty)	text/plain	-	0.000000	T	F	12	-	0	0	F	-	-	-	-	-	-	-
+1750000000.489964	F2cC0hTtTZ3IkhWG9	CyI0Lr4zxumsqFjVwl	10.1.0.2	42021	10.1.0.1	80	HTTP	0	(empty)	text/plain	-	0.000000	T	F	12	-	0	0	F	-	-	-	-	-	-	-
+1750000000.502964	FVt1lH25rmKXBp0RB6	CTO5Xn4Tm1bL8WOhUc	10.1.0.2	42022	10.1.0.1	80	HTTP	0	(empty)	text/ini	-	0.000000	T	F	11	-	0	0	F	-	-	-	-	-	-	-
+1750000000.521962	F4jscq1Dt9xS4r5it8	CIg2rP3Ww6MkuC3Zig	10.1.0.2	42024	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	5	-	0	0	F	-	-	-	-	-	-	-
+1750000000.531961	FfI1Sm2bUixtcLmvf2	Cc0ofP1QfBrOqZHEJ1	10.1.0.2	42025	10.1.0.1	80	HTTP	0	(empty)	text/plain	-	0.000000	T	F	10	-	0	0	F	-	-	-	-	-	-	-
+1750000000.616955	FHD0513jCP4462Zis8	CfokRc1mSyEFXv0qY3	10.1.0.2	42042	10.1.0.1	5557	HTTP	0	(empty)	-	-	0.000000	T	F	2	2	0	0	F	-	-	-	-	-	-	-
+1750000000.648953	F472ShM3b3lVWCpUk	CFf9tm1fagXUUnPZfg	10.1.0.2	42052	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	1	1	0	0	F	-	-	-	-	-	-	-
+1750000000.658952	FIFsOk3mybs3mqrre	C0wVCy2vm0u1mwL1Q3	10.1.0.2	42053	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	1	1	0	0	F	-	-	-	-	-	-	-
+1750000000.658952	F1E24q13ylm3XZvpy3	C0wVCy2vm0u1mwL1Q3	10.1.0.2	42053	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	1	1	0	0	F	-	-	-	-	-	-	-
+1750000000.668952	FQDkTv47aZMLNAssG7	CthqXtd44ak9ds2ed	10.1.0.2	42054	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	2	2	0	0	F	-	-	-	-	-	-	-
+1750000000.678951	FB39th4YdrsZz8Q8jf	CJLbNE3WTwB6vpTEJ5	10.1.0.2	42055	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	3	100	0	0	F	-	-	-	-	-	-	-
+1750000000.688950	Fp4U5j4eV5sDSyN38c	C9YuhQ2eTiUaqHhBi4	10.1.0.2	42056	10.1.0.1	80	HTTP	0	(empty)	-	-	0.000000	T	F	1	1	0	0	F	-	-	-	-	-	-	-
+1750000000.718948	FWy6213KYU0yI74Cch	CyV25r1RFY2BCK3Evf	10.1.0.2	42070	10.1.0.1	80	HTTP	0	(empty)	text/html	-	0.000000	T	F	272	-	0	0	F	-	-	-	-	-	-	-
+1750000000.720948	FC5E342YunuLusKz87	CyV25r1RFY2BCK3Evf	10.1.0.2	42070	10.1.0.1	80	HTTP	0	(empty)	text/plain	a.txt	0.000000	T	T	141	-	0	0	F	-	-	-	-	-	-	-
+1750000000.720948	Fqm82j4XotLMowsgpa	CyV25r1RFY2BCK3Evf	10.1.0.2	42070	10.1.0.1	80	HTTP	0	(empty)	text/json	-	0.000000	T	T	133	-	0	0	F	-	-	-	-	-	-	-
+1750000000.747946	FJR0Zj3VxsifJVKk8	CZzu3815ji5L66qYQ1	10.1.0.2	80	10.1.0.1	2222	HTTP	0	(empty)	text/plain	-	0.000000	T	F	38	-	0	0	F	-	-	-	-	-	-	-
+#close	2026-12-23-11-26-03
