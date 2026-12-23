@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 /// Segments of one direction, delivered in order of their sequence numbers. Retransmitted and
 /// overlapping bytes are delivered once (the first copy counts); bytes after a hole wait until
-/// the hole is filled or the capture ends.
+/// the hole is filled or acknowledged ([`Stream::acked`]).
 #[derive(Debug, Default)]
 pub(in crate::analyzers) struct Stream {
     /// Sequence number of the byte at offset 0 (the one after the SYN).
@@ -12,9 +12,9 @@ pub(in crate::analyzers) struct Stream {
     next: u64,
     /// Segments after a hole, by offset.
     pending: BTreeMap<u64, Vec<u8>>,
-    /// Bytes in `pending`.
+    /// The [`cost`] of `pending`.
     held: usize,
-    /// The most bytes to hold after holes (no limit when `None`): a segment beyond is lost.
+    /// The most to hold after holes, by [`cost`] (no limit when `None`): a segment beyond is lost.
     limit: Option<usize>,
     /// Offset of the FIN, once seen.
     fin: Option<u64>,
@@ -22,7 +22,7 @@ pub(in crate::analyzers) struct Stream {
     pub(in crate::analyzers) ended: bool,
 }
 
-/// What became deliverable at the end of the capture, after a hole.
+/// What became deliverable when holes were given up.
 #[derive(Debug, Default)]
 pub(in crate::analyzers) struct Delivery {
     /// Bytes skipped because they were never captured (a hole before `data`).
@@ -34,6 +34,12 @@ pub(in crate::analyzers) struct Delivery {
 /// TCP flag bits used here.
 pub(in crate::analyzers) const SYN: u16 = 0x02;
 pub(in crate::analyzers) const FIN: u16 = 0x01;
+
+/// What holding a segment takes: its bytes and a flat amount for the bookkeeping, so that a stream
+/// cut into tiny segments is bounded too.
+fn cost(data: &[u8]) -> usize {
+    data.len() + 128
+}
 
 impl Stream {
     /// A stream that holds at most `limit` bytes after holes.
@@ -99,11 +105,11 @@ impl Stream {
                     .is_none_or(|old| old.len() < data.len());
                 let room = self
                     .limit
-                    .is_none_or(|l| self.held.saturating_add(data.len()) <= l);
+                    .is_none_or(|l| self.held.saturating_add(cost(data)) <= l);
                 if keep && room {
-                    self.held += data.len();
+                    self.held += cost(data);
                     if let Some(old) = self.pending.insert(at, data.to_vec()) {
-                        self.held = self.held.saturating_sub(old.len());
+                        self.held = self.held.saturating_sub(cost(&old));
                     }
                 }
             }
@@ -120,7 +126,7 @@ impl Stream {
                 break;
             }
             let data = entry.remove();
-            self.held = self.held.saturating_sub(data.len());
+            self.held = self.held.saturating_sub(cost(&data));
             let end = at + data.len() as u64;
             if end > self.next {
                 let skip = usize::try_from(self.next - at).unwrap_or(usize::MAX);
@@ -165,20 +171,6 @@ impl Stream {
     pub(in crate::analyzers) fn offset(&self) -> u64 {
         self.next
     }
-
-    /// At the end of the capture: the segments still waiting behind holes, one delivery per
-    /// hole, in order.
-    pub(in crate::analyzers) fn flush(&mut self) -> Vec<Delivery> {
-        let mut out = Vec::new();
-        while let Some((&at, _)) = self.pending.first_key_value() {
-            let gap = at.saturating_sub(self.next);
-            self.next = self.next.max(at);
-            let mut data = Vec::new();
-            self.drain(&mut data);
-            out.push(Delivery { gap, data });
-        }
-        out
-    }
 }
 
 #[cfg(test)]
@@ -202,7 +194,7 @@ mod tests {
 
     #[test]
     fn an_acknowledgement_skips_holes() {
-        let mut s = Stream::holding(6);
+        let mut s = Stream::holding(2 * 128 + 6);
         s.segment(SYN, 99, b"");
         assert_eq!(s.acked(100).gap, 0);
         assert_eq!(s.segment(0, 105, b"abc"), NONE);
@@ -219,17 +211,5 @@ mod tests {
         s.segment(FIN, 114, b"");
         assert_eq!(s.acked(115).gap, 0);
         assert!(s.ended);
-    }
-
-    #[test]
-    fn holes_are_flushed_at_the_end() {
-        let mut s = Stream::default();
-        s.segment(SYN, u32::MAX - 1, b"");
-        assert_eq!(s.segment(0, u32::MAX, b"ab"), [b"ab"]);
-        assert_eq!(s.segment(0, 5, b"xy"), NONE);
-        let d = s.flush();
-        assert_eq!(d.len(), 1);
-        assert_eq!(d[0].gap, 4);
-        assert_eq!(d[0].data, [b"xy"]);
     }
 }

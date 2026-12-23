@@ -226,8 +226,11 @@ pub struct Seen {
     /// The connection's number, in the order of creation ([`Conn::index`]): the key an analyzer
     /// keeps its state under.
     pub index: u64,
-    /// This packet created the connection.
+    /// This is the connection's first packet that is not [`Seen::ignored`].
     pub new: bool,
+    /// The packet only shows in the connection's `history`: its checksum is bad, and the table
+    /// checks checksums ([`Table::checking_checksums`]). Protocol analyzers do not get it.
+    pub ignored: bool,
     /// The connection's originator and responder.
     pub orig: (IpAddr, u16),
     /// The responder.
@@ -298,6 +301,7 @@ impl History for Book {
 }
 
 /// What is kept about an open connection beside its row; dropped when the connection ends.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone)]
 struct Live {
     /// Both endpoints' TCP state (only for TCP).
@@ -308,6 +312,8 @@ struct Live {
     udp_len: [Option<i64>; 2],
     /// Bad checksums per side, for `C`/`c` on UDP (TCP keeps its own per endpoint).
     udp_chk: [Scaled; 2],
+    /// A packet that is not ignored was seen.
+    started: bool,
     /// The DNS analyzer has parsed its first message.
     dns_seen: bool,
     /// The DNS analyzer gave up on the connection.
@@ -497,6 +503,7 @@ impl Table {
                 uid: Uid([b'0'; 18]),
                 index,
                 new,
+                ignored: false,
                 orig: sender,
                 resp: receiver,
                 proto,
@@ -516,10 +523,14 @@ impl Table {
                 timer,
             });
         }
+        let ignored = self.checksums && p.bad_checksum;
+        let new = !ignored && !live.started;
+        live.started |= !ignored;
         Seen {
             uid: conn.uid,
             index,
             new,
+            ignored,
             orig: conn.orig,
             resp: conn.resp,
             proto: conn.proto,
@@ -673,6 +684,7 @@ fn begin(
         book.history.push('^');
     }
     let live = Live {
+        started: false,
         tcp: (proto == Proto::Tcp).then(Box::default),
         book,
         udp_len: [None; 2],
@@ -773,7 +785,8 @@ impl Table {
             }
             match fire(conn, live, due.timer, now) {
                 Err(()) => self.end(due.index),
-                Ok(Some(at)) => {
+                // At the end of the time range the timer cannot move on: it is dropped.
+                Ok(Some(at)) if at > now => {
                     self.order += 1;
                     self.queue.push(Due {
                         at,
@@ -781,7 +794,7 @@ impl Table {
                         ..due
                     });
                 }
-                Ok(None) => {}
+                Ok(_) => {}
             }
         }
     }
@@ -1125,6 +1138,40 @@ mod tests {
         assert_eq!(rows.first().map(|c| c.pkts), Some([4, 0]));
         assert_eq!(rows.last().map(|c| c.index), Some(3001));
         assert_eq!(format!("{snapshot:?}"), format!("{rows:?}"));
+    }
+
+    #[test]
+    fn timers_stop_at_the_end_of_time() {
+        // A DNS port, whose connections have a timer that is set again and again.
+        let mut p = datagram(0, 1);
+        p.transport = Transport::Udp {
+            sport: 1,
+            dport: 53,
+            payload: 4,
+            ulen: Some(12),
+            bad: false,
+        };
+        let mut t = Table::default();
+        p.ts = u64::MAX - 1;
+        t.add(&p);
+        p.ts = u64::MAX;
+        t.add(&p);
+        t.add(&p);
+        assert_eq!(t.len(), 1);
+    }
+
+    #[test]
+    fn bad_checksums_do_not_start_a_connection_for_the_analyzers() {
+        let mut t = Table::checking_checksums();
+        let mut p = datagram(1, 1);
+        p.bad_checksum = true;
+        let seen = t.add(&p);
+        assert!(seen.ignored && !seen.new);
+        p.bad_checksum = false;
+        let seen = t.add(&p);
+        assert!(!seen.ignored && seen.new);
+        assert!(!t.add(&p).new);
+        assert_eq!(t.len(), 1);
     }
 
     #[test]

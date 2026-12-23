@@ -15,6 +15,7 @@ use crate::conn::{Proto, Uid};
 use crate::log::{interval, seconds};
 use crate::packet::Transport;
 use crate::writer::{LogSpec, Row, UNSET};
+use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, Ipv4Addr};
 
 /// Zeek 9's default `dhcp.log` columns.
@@ -99,7 +100,11 @@ pub(super) struct Dhcp {
     /// The open UDP connections that carry DHCP or still may.
     conns: ByConn<Box<Conn>>,
     /// Transactions not yet written (`join_data`), in the order they started.
-    join: Vec<Info>,
+    join: BTreeMap<u64, Info>,
+    /// Their numbers in `join`, by transaction id.
+    numbers: HashMap<u32, u64>,
+    /// Transactions started so far.
+    started: u64,
     rows: Vec<(u64, Row)>,
     /// When the table is next looked at (the first packet starts the clock).
     next_sweep: Option<u64>,
@@ -308,7 +313,7 @@ impl Analyzer for Dhcp {
 
     fn finish(&mut self) -> Vec<Row> {
         // Zeek writes what is left when it terminates.
-        for info in std::mem::take(&mut self.join) {
+        for info in std::mem::take(&mut self.join).into_values() {
             self.write(&info, true);
         }
         let mut rows = std::mem::take(&mut self.rows);
@@ -331,22 +336,25 @@ impl Dhcp {
     /// relative to that packet.
     fn clock(&mut self, now: u64) {
         let Some(at) = self.next_sweep else {
-            self.next_sweep = Some(now + SWEEP);
+            self.next_sweep = Some(now.saturating_add(SWEEP));
             return;
         };
         if now < at {
             return;
         }
-        self.next_sweep = Some(now + SWEEP);
-        let mut keep = Vec::with_capacity(self.join.len());
-        for mut info in std::mem::take(&mut self.join) {
+        self.next_sweep = Some(now.saturating_add(SWEEP));
+        let mut keep = BTreeMap::new();
+        for (number, mut info) in std::mem::take(&mut self.join) {
             if now <= info.eligible {
-                keep.push(info);
-            } else if now - info.last > QUIET || now - info.ts > MAX_WATCH {
+                keep.insert(number, info);
+            } else if now.saturating_sub(info.last) > QUIET
+                || now.saturating_sub(info.ts) > MAX_WATCH
+            {
+                self.numbers.remove(&info.xid);
                 self.write(&info, true);
             } else {
-                info.eligible = now + AGAIN;
-                keep.push(info);
+                info.eligible = now.saturating_add(AGAIN);
+                keep.insert(number, info);
             }
         }
         self.join = keep;
@@ -355,21 +363,17 @@ impl Dhcp {
     /// `DHCP::aggregate_msgs`.
     fn aggregate(&mut self, ts: u64, ctx: &Ctx<'_>, is_orig: bool, msg: &Msg) {
         let seen = ctx.conn;
-        let at = if let Some(at) = self.join.iter().position(|i| i.xid == msg.xid) {
-            at
-        } else {
-            self.join.push(Info {
-                xid: msg.xid,
-                ts,
-                eligible: ts + CREATE_EXPIRE,
-                uids: vec![seen.uid],
-                ..Info::default()
-            });
-            self.join.len() - 1
-        };
-        let Some(info) = self.join.get_mut(at) else {
-            return;
-        };
+        let number = *self.numbers.entry(msg.xid).or_insert_with(|| {
+            self.started += 1;
+            self.started
+        });
+        let info = self.join.entry(number).or_insert_with(|| Info {
+            xid: msg.xid,
+            ts,
+            eligible: ts.saturating_add(CREATE_EXPIRE),
+            uids: vec![seen.uid],
+            ..Info::default()
+        });
         info.last = ts;
         if !info.uids.contains(&seen.uid) {
             info.uids.push(seen.uid);
@@ -427,8 +431,10 @@ impl Dhcp {
         }
         if info.uids.len() >= MAX_UIDS || info.msg_types.len() >= MAX_MSG_TYPES {
             // Written at once, without the hardware address fallback of the expiry path.
-            let info = self.join.remove(at);
-            self.write(&info, false);
+            self.numbers.remove(&msg.xid);
+            if let Some(info) = self.join.remove(&number) {
+                self.write(&info, false);
+            }
         }
     }
 
