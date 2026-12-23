@@ -253,6 +253,21 @@ fn command_line() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// The release checks, the installers' tests and the Homebrew formula read this line.
+#[test]
+fn version() {
+    for flag in ["-v", "--version"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_oxiwatch"))
+            .arg(flag)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{flag}");
+        let text = String::from_utf8_lossy(&out.stdout);
+        let want = concat!("oxiwatch ", env!("CARGO_PKG_VERSION"), " (");
+        assert!(text.starts_with(want) && text.ends_with(")\n"), "{text:?}");
+    }
+}
+
 /// The built-in rules of the web page's Alerts tab, through the command line: one notice per
 /// scenario of the two example captures (the browser check compares the page with this output).
 #[test]

@@ -43,6 +43,44 @@ impl Echo {
     }
 }
 
+fn remember<T>(pending: &mut HashMap<Key, T>, key: Key, value: T, limit: usize) -> bool {
+    if pending.len() >= limit && !pending.contains_key(&key) {
+        return false;
+    }
+    pending.insert(key, value);
+    true
+}
+
+/// Outstanding ICMP and `ICMPv6` echo frame numbers for packet summaries.
+#[derive(Default)]
+pub struct EchoHistory(HashMap<Key, u64>);
+
+impl EchoHistory {
+    /// Observe every frame with taps enabled before applying display filters.
+    /// Return the matching request number on a reply.
+    ///
+    /// # Errors
+    /// Returns an error when another request would exceed the pending limit.
+    pub fn observe(
+        &mut self,
+        number: u64,
+        fields: &Fields,
+        limit: usize,
+    ) -> Result<Option<u64>, &'static str> {
+        let Some(echo) = fields.5.echo else {
+            return Ok(None);
+        };
+        if echo.request {
+            if !remember(&mut self.0, echo.key, number, limit) {
+                return Err("too many pending echo requests for packet summaries");
+            }
+            Ok(None)
+        } else {
+            Ok(self.0.remove(&echo.key))
+        }
+    }
+}
+
 /// What an echo reply shows about its request: `icmp.resp_to` and `icmp.resptime` (the
 /// `icmpv6` pair for `ICMPv6`). Only the reply carries it; with one pass `tshark` never shows
 /// `resp_in` or `no_resp` on the request.
@@ -268,10 +306,9 @@ impl IcmpSrt {
         };
         let time = Table::time(frame);
         if echo.request {
-            if self.pending.len() >= max_pending && !self.pending.contains_key(&echo.key) {
+            if !remember(&mut self.pending, echo.key, time, max_pending) {
                 return false;
             }
-            self.pending.insert(echo.key, time);
             self.requests = self.requests.saturating_add(u64::from(passes));
         } else if let Some(start) = self.pending.remove(&echo.key) {
             if !passes {

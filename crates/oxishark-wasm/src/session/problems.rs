@@ -300,4 +300,21 @@ mod tests {
             }
         }
     }
+
+    /// The browser shows the frames the CLI prints for the same filter (issue #726: the CLI
+    /// used to skip the conversation table when only `-e frame.number` was asked for).
+    #[test]
+    fn exceptions_agree_with_the_cli_on_dns_over_tcp() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/synthetic/dns_tcp_retrans.pcap");
+        let bytes = std::fs::read(path).unwrap_or_default();
+        let mut s = Session::from_bytes(&bytes).unwrap_or_else(|_| unreachable!());
+        for (filter, want) in [
+            ("_ws.short", vec![41, 43, 45, 47, 50, 52]),
+            ("_ws.malformed", vec![7, 15, 23, 31, 37]),
+        ] {
+            assert!(s.set_filter(filter).starts_with("{\"ok\":true"));
+            assert_eq!(s.scan(0, s.frames()), want, "{filter}");
+        }
+    }
 }
