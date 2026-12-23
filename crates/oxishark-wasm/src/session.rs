@@ -25,6 +25,7 @@ mod columns;
 mod legend;
 mod more_stats;
 pub(crate) mod names;
+mod objects;
 mod packet;
 mod problems;
 pub(crate) mod rules;
@@ -389,6 +390,8 @@ pub struct Session {
     save: Option<save::Job>,
     /// A statistics pass in progress (see [`stats_run`]).
     stats: Option<Box<stats_run::StatRun>>,
+    /// The HTTP objects of the capture (see [`objects`]).
+    objects: Option<Box<objects::Run>>,
     /// The user's coloring rules and the count pass in progress (see [`rules`]).
     rules: rules::RuleSet,
     /// The columns and the time format of the rows (see [`columns`]).
@@ -467,6 +470,7 @@ impl Session {
             src_header: None,
             save: None,
             stats: None,
+            objects: None,
             rules: rules::RuleSet::default(),
             cols: columns::ColumnSet::default(),
             names: names::Names::default(),
