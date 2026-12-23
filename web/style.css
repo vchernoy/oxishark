@@ -479,6 +479,22 @@ main { flex-direction:column; }
 #field-actions pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:20vh; overflow:auto; }
 #field-actions::backdrop { background:#0007; }
 
+/* HTTP objects dialog (objects-ui.mjs): the table scrolls inside the dialog, which fits a 390 px phone. */
+#objects { width:min(96vw, 60rem); max-width:96vw; max-height:90vh; box-sizing:border-box; padding:10px 12px; background:var(--page); color:inherit; border:1px solid var(--edge); }
+#objects::backdrop { background:#0007; }
+#objects .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+#objects h3 { margin:0; flex:1; font-size:16px; }
+#objects .hint { font-size:12px; margin:6px 0; overflow-wrap:anywhere; }
+#objects progress { width:100%; }
+#objects-status { font-size:13px; margin:4px 0; overflow-wrap:anywhere; }
+#objects .scroll { max-width:100%; max-height:60vh; overflow:auto; border:1px solid var(--edge); }
+#objects table { border-collapse:collapse; font:12px ui-monospace, monospace; white-space:nowrap; }
+#objects th, #objects td { padding:2px 8px; border-bottom:1px solid var(--edge); text-align:left; }
+#objects td.num { text-align:right; }
+#objects td.name { white-space:pre; }
+#objects thead th { position:sticky; top:0; background:var(--wash); z-index:1; }
+#objects button.link { font:inherit; color:inherit; background:none; border:0; padding:0; text-decoration:underline; cursor:pointer; }
+
 #layouts { min-width:0; margin:6px 0; border:1px solid var(--edge); }
 #layouts select, #layouts input { max-width:100%; box-sizing:border-box; }
 #layout-status { overflow-wrap:anywhere; }

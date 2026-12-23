@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="560" height="713" viewBox="0 0 440 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="oracle-check-title oracle-check-desc" id="oracle-check-root">
+<title id="oracle-check-title">How a capture is checked against tshark</title>
+<desc id="oracle-check-desc">tools/compare.sh runs tshark and oxishark on one capture with the same field list and compares the two outputs cell by cell.</desc>
+<defs><style>
+@media (prefers-color-scheme: dark) {
+  [fill="#f6f9fb"] { fill: #181b22; }
+  [fill="#122b3f"] { fill: #f1f7ff; }
+  [fill="#506579"] { fill: #b7c9d7; }
+  [stroke="#506579"] { stroke: #b7c9d7; }
+  [fill="#006d68"] { fill: #71dfcb; }
+  [stroke="#006d68"] { stroke: #71dfcb; }
+  [fill="#e3f1f0"] { fill: #1c3a3b; }
+  [fill="#ffffff"] { fill: #232833; }
+}
+</style><marker id="oracle-check-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#506579"/>
+</marker><marker id="oracle-check-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#006d68"/>
+</marker></defs>
+<rect width="100%" height="100%" fill="#f6f9fb"/>
+<text x="16" y="28" fill="#122b3f" font-size="14" font-weight="600" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">tools/compare.sh your.pcap</text>
+<path d="M 204 112 L 204 128 Q 204 136 196 136 L 120 136 Q 112 136 112 144 L 112 160" fill="none" stroke="#506579" stroke-width="1.4" marker-end="url(#oracle-check-arrow)"/>
+<path d="M 236 112 L 236 128 Q 236 136 244 136 L 320 136 Q 328 136 328 144 L 328 160" fill="none" stroke="#506579" stroke-width="1.4" marker-end="url(#oracle-check-arrow)"/>
+<path d="M 112 232 L 112 248 Q 112 256 120 256 L 196 256 Q 204 256 204 264 L 204 280" fill="none" stroke="#506579" stroke-width="1.4" marker-end="url(#oracle-check-arrow)"/>
+<path d="M 328 232 L 328 248 Q 328 256 320 256 L 244 256 Q 236 256 236 264 L 236 280" fill="none" stroke="#506579" stroke-width="1.4" marker-end="url(#oracle-check-arrow)"/>
+<path d="M 204 372 L 204 388 Q 204 396 196 396 L 120 396 Q 112 396 112 404 L 112 420" fill="none" stroke="#506579" stroke-width="1.4" marker-end="url(#oracle-check-arrow)"/>
+<path d="M 236 372 L 236 388 Q 236 396 244 396 L 320 396 Q 328 396 328 404 L 328 420" fill="none" stroke="#506579" stroke-width="1.4" marker-end="url(#oracle-check-arrow)"/>
+<rect x="120" y="48" width="200" height="64" rx="6" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="220.0" y="72" fill="#122b3f" font-size="14" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Your capture</text>
+<text x="220.0" y="92" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">stays on your machine</text>
+<rect x="16" y="160" width="192" height="72" rx="6" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="112.0" y="184" fill="#122b3f" font-size="14" font-weight="600" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">tshark</text>
+<text x="112.0" y="204" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">same field list</text>
+<text x="112.0" y="222" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">one row per frame</text>
+<rect x="232" y="160" width="192" height="72" rx="6" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="328.0" y="184" fill="#122b3f" font-size="14" font-weight="600" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">oxishark</text>
+<text x="328.0" y="204" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">same field list</text>
+<text x="328.0" y="222" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">one row per frame</text>
+<rect x="56" y="280" width="328" height="92" rx="6" fill="#e3f1f0" stroke="#006d68" stroke-width="1"/>
+<text x="220.0" y="304" fill="#006d68" font-size="14" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Compare cell by cell</text>
+<text x="220.0" y="324" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">a cell is one field of one frame</text>
+<text x="220.0" y="342" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">rows are joined on frame.number</text>
+<text x="220.0" y="360" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">cells empty on both sides are skipped</text>
+<rect x="16" y="420" width="192" height="72" rx="6" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="112.0" y="444" fill="#122b3f" font-size="14" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Equal</text>
+<text x="112.0" y="464" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">adds to the match</text>
+<text x="112.0" y="482" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">percentage</text>
+<rect x="232" y="420" width="192" height="72" rx="6" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="328.0" y="444" fill="#122b3f" font-size="14" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Different</text>
+<text x="328.0" y="464" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">the first 10 are printed</text>
+<text x="328.0" y="482" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">with both values</text>
+<text x="16" y="524" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">It runs twice: TCP sessions on (38 fields) and off (29 fields).</text>
+<text x="16" y="542" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">CI makes the same comparison on the captures in corpus/.</text>
+</svg>

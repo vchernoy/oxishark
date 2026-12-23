@@ -26,6 +26,7 @@ mod follow_run;
 mod legend;
 mod more_stats;
 pub(crate) mod names;
+mod objects;
 mod packet;
 mod problems;
 pub(crate) mod rules;
@@ -392,6 +393,8 @@ pub struct Session {
     stats: Option<Box<stats_run::StatRun>>,
     /// A follow pass, or the stream it found (see [`follow_run`]).
     follow: Option<Box<follow_run::FollowRun>>,
+    /// The HTTP objects of the capture (see [`objects`]).
+    objects: Option<Box<objects::Run>>,
     /// The user's coloring rules and the count pass in progress (see [`rules`]).
     rules: rules::RuleSet,
     /// The columns and the time format of the rows (see [`columns`]).
@@ -471,6 +474,7 @@ impl Session {
             save: None,
             stats: None,
             follow: None,
+            objects: None,
             rules: rules::RuleSet::default(),
             cols: columns::ColumnSet::default(),
             names: names::Names::default(),

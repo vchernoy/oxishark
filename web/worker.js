@@ -17,6 +17,7 @@
 //               {type:"open", blob, name, lastModified, keep, summary} | {type:"open-stored", id, summary} | {type:"filter", id, text} |
 //               {type:"rows", id, indices, colors, ver} | {type:"close", forget} | {type:"stats", ...} | {type:"stats-cancel"} | {type:"stats-notices", ...} |
 //               {type:"follow", ...} | {type:"follow-text", ...} | {type:"follow-download", ...} | {type:"follow-cancel"} (worker-follow.js)
+//               {type:"objects", ...} | {type:"objects-cancel"} | {type:"objects-file", ...} | {type:"objects-zip", ...} (worker-objects.js)
 // Messages out: progress, opened, scan, filter-error, rows, closed, error, save-progress, saved, save-error, save-size,
 //               layout-set, rules-set, rules-checked, rule-counts (see handlers below).
 import wasm from "./pkg/oxishark_wasm_bg.wasm";
@@ -25,6 +26,7 @@ import { FORMAT, readableFormat, evict, forgetCapture, idbDelete, idbGet, idbLis
 import { inflate, compression } from "./compression.mjs";
 import { createStats } from "./worker-stats.js";
 import { createFollow } from "./worker-follow.js";
+import { createObjects } from "./worker-objects.js";
 import { createNames } from "./names-worker.js";
 import { CHIPS } from "./legend.mjs";
 
@@ -140,12 +142,18 @@ async function closeCurrent(forget = false) {
   ruleOn = [];
   stats.cancel();
   follow.cancel();
+  objects.cancel();
   names.cancel();
   await release(forget);
 }
 
 // Statistics tabs (see worker-stats.js).
 const stats = createStats({
+  session: () => session, mode: () => mode, readSpool: (at, len) => readSpool(at, len), buffer: () => readBuf,
+  yieldToMessages, post: (m) => self.postMessage(m), stepBytes: STEP_BYTES,
+});
+// HTTP objects dialog (see worker-objects.js).
+const objects = createObjects({
   session: () => session, mode: () => mode, readSpool: (at, len) => readSpool(at, len), buffer: () => readBuf,
   yieldToMessages, post: (m) => self.postMessage(m), stepBytes: STEP_BYTES,
 });
@@ -705,6 +713,10 @@ self.onmessage = async ({ data }) => {
     else if (data.type === "follow-text") follow.text(data.id, data.mode, data.peer, data.max);
     else if (data.type === "follow-download") follow.download(data.id, data.mode);
     else if (data.type === "follow-cancel") follow.cancel();
+    else if (data.type === "objects") await objects.run(data.id);
+    else if (data.type === "objects-cancel") objects.cancel();
+    else if (data.type === "objects-file") objects.file(data.id, data.index);
+    else if (data.type === "objects-zip") objects.zip(data.id);
     else if (data.type.startsWith("names-")) names.handle(data);
     else if (data.type === "details" && session) {
       let bytes = new Uint8Array();

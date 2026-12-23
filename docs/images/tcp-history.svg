@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="560" height="789" viewBox="0 0 440 620" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="tcp-history-title tcp-history-desc" id="tcp-history-root">
+<title id="tcp-history-title">One TCP connection and its conn.log history</title>
+<desc id="tcp-history-desc">Ten frames of a TCP connection between 10.0.0.5 and 10.0.0.9, and the letter that each one adds to the history column of conn.log.</desc>
+<defs><style>
+@media (prefers-color-scheme: dark) {
+  [fill="#f6f9fb"] { fill: #181b22; }
+  [fill="#122b3f"] { fill: #f1f7ff; }
+  [fill="#506579"] { fill: #b7c9d7; }
+  [stroke="#506579"] { stroke: #b7c9d7; }
+  [fill="#006d68"] { fill: #71dfcb; }
+  [stroke="#c3d0d8"] { stroke: #3e5162; }
+  [fill="#ffffff"] { fill: #232833; }
+}
+</style><marker id="tcp-history-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#506579"/>
+</marker><marker id="tcp-history-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#006d68"/>
+</marker></defs>
+<rect width="100%" height="100%" fill="#f6f9fb"/>
+<text x="16" y="28" fill="#122b3f" font-size="14" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">tcp_teardown.pcap, frames 1 to 10</text>
+<rect x="16" y="44" width="112" height="40" rx="6" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="72" y="61" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">10.0.0.5</text>
+<text x="72" y="77" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">originator</text>
+<rect x="248" y="44" width="112" height="40" rx="6" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="304" y="61" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">10.0.0.9</text>
+<text x="304" y="77" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">responder</text>
+<text x="424" y="69" fill="#006d68" font-size="12" font-weight="500" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end">history</text>
+<line x1="72" y1="84" x2="72" y2="496" stroke="#506579" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="304" y1="84" x2="304" y2="496" stroke="#506579" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="16" y="128" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">1</text>
+<line x1="72" y1="124" x2="304" y2="124" stroke="#506579" stroke-width="1.4" marker-end="url(#tcp-history-arrow)"/>
+<text x="188" y="116" fill="#122b3f" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">SYN, seq 0</text>
+<text x="424" y="129" fill="#006d68" font-size="14" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end"><tspan fill="#506579"></tspan><tspan fill="#006d68" font-weight="700">S</tspan></text>
+<text x="16" y="168" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">2</text>
+<line x1="304" y1="164" x2="72" y2="164" stroke="#506579" stroke-width="1.4" marker-end="url(#tcp-history-arrow)"/>
+<text x="188" y="156" fill="#122b3f" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">SYN+ACK, seq 0, ack 1</text>
+<text x="424" y="169" fill="#006d68" font-size="14" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end"><tspan fill="#506579">S</tspan><tspan fill="#006d68" font-weight="700">h</tspan></text>
+<text x="16" y="208" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">3</text>
+<line x1="72" y1="204" x2="304" y2="204" stroke="#506579" stroke-width="1.4" marker-end="url(#tcp-history-arrow)"/>
+<text x="188" y="196" fill="#122b3f" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">ACK, seq 1, ack 1</text>
+<text x="424" y="209" fill="#006d68" font-size="14" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end"><tspan fill="#506579">Sh</tspan><tspan fill="#006d68" font-weight="700">A</tspan></text>
+<text x="16" y="248" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">4</text>
+<line x1="72" y1="244" x2="304" y2="244" stroke="#506579" stroke-width="1.4" marker-end="url(#tcp-history-arrow)"/>
+<text x="188" y="236" fill="#122b3f" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">GET /, 37 bytes</text>
+<text x="424" y="249" fill="#006d68" font-size="14" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end"><tspan fill="#506579">ShA</tspan><tspan fill="#006d68" font-weight="700">D</tspan></text>
+<text x="16" y="288" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">5</text>
+<line x1="304" y1="284" x2="72" y2="284" stroke="#506579" stroke-width="1.4" marker-end="url(#tcp-history-arrow)"/>
+<text x="188" y="276" fill="#122b3f" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">ACK, ack 38</text>
+<text x="424" y="289" fill="#006d68" font-size="14" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end"><tspan fill="#506579">ShAD</tspan><tspan fill="#006d68" font-weight="700">a</tspan></text>
+<text x="16" y="328" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">6</text>
+<line x1="304" y1="324" x2="72" y2="324" stroke="#506579" stroke-width="1.4" marker-end="url(#tcp-history-arrow)"/>
+<text x="188" y="316" fill="#122b3f" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">HTTP 200, 43 bytes</text>
+<text x="424" y="329" fill="#006d68" font-size="14" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end"><tspan fill="#506579">ShADa</tspan><tspan fill="#006d68" font-weight="700">d</tspan></text>
+<text x="16" y="368" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">7</text>
+<line x1="72" y1="364" x2="304" y2="364" stroke="#506579" stroke-width="1.4" marker-end="url(#tcp-history-arrow)"/>
+<text x="188" y="356" fill="#122b3f" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">FIN+ACK, seq 38, ack 44</text>
+<text x="424" y="369" fill="#006d68" font-size="14" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end"><tspan fill="#506579">ShADad</tspan><tspan fill="#006d68" font-weight="700">F</tspan></text>
+<text x="16" y="408" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">8</text>
+<line x1="304" y1="404" x2="72" y2="404" stroke="#506579" stroke-width="1.4" marker-end="url(#tcp-history-arrow)"/>
+<text x="188" y="396" fill="#122b3f" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">ACK, ack 39</text>
+<text x="424" y="408" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="end">no new letter</text>
+<text x="16" y="448" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">9</text>
+<line x1="304" y1="444" x2="72" y2="444" stroke="#506579" stroke-width="1.4" marker-end="url(#tcp-history-arrow)"/>
+<text x="188" y="436" fill="#122b3f" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">FIN+ACK, seq 44, ack 39</text>
+<text x="424" y="449" fill="#006d68" font-size="14" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end"><tspan fill="#506579">ShADadF</tspan><tspan fill="#006d68" font-weight="700">f</tspan></text>
+<text x="16" y="488" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">10</text>
+<line x1="72" y1="484" x2="304" y2="484" stroke="#506579" stroke-width="1.4" marker-end="url(#tcp-history-arrow)"/>
+<text x="188" y="476" fill="#122b3f" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">ACK, ack 45</text>
+<text x="424" y="488" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="end">no new letter</text>
+<line x1="16" y1="516" x2="424" y2="516" stroke="#c3d0d8" stroke-width="1"/>
+<text x="16" y="540" fill="#122b3f" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">S=SYN · H=SYN+ACK · A=ACK · D=data · F=FIN</text>
+<text x="16" y="560" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">Upper case is the originator, lower case the responder.</text>
+<text x="16" y="592" fill="#122b3f" font-size="12" font-weight="600" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">conn_state SF</text>
+<text x="160" y="592" fill="#122b3f" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">orig_bytes 37</text>
+<text x="424" y="592" fill="#122b3f" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end">resp_bytes 43</text>
+</svg>

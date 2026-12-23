@@ -287,6 +287,11 @@ zero-window probe's byte was taken); retransmission family; the unacknowledged-s
   highest sequence number seen); **[4.6]** one: the time since the last segment seen from the other side, and fast
   retransmission is also recognised when SACK blocks show the segment was not received (at least two duplicate ACKs, within 20 ms).
   A segment already in the unacknowledged list is never out-of-order in 4.6 and is marked for Karn's rule.
+- **[4.2, 4.4]** two more rules 4.4.19 shares with 4.2 (#662; `tools/corpus/gen_flows.py` seeds 1 and 2, `corpus/synthetic/edge_seed100.pcap`, compared with
+  `tcp.analyze_sequence_numbers:TRUE`): the first data segments of a stream captured without its handshake already carry
+  `tcp.analysis.bytes_in_flight` and `push_bytes_sent` (**[4.6]** prints them only after an ACK from the peer), and a segment that
+  fills a gap left by a lost one is `out_of_order` (**[4.6]**: `retransmission` with `rto`). The ACK of a segment never seen
+  still follows the **[4.6]** rule on 4.4.19.
 - **[4.2, 4.4]** a time base that is negative (the capture's timestamps go backwards) never satisfies the time-window tests.
   Observed with `corpus/synthetic/tcp_back_ooo.pcap` (generator `tools/corpus/gen_backts.py`; handshake, then seq 201 stamped
   +100 ms and seq 101 stamped +90 ms): 4.2.2 and 4.4.19 report frame 5 as plain retransmission, `rto` -0.010000000,
@@ -462,6 +467,82 @@ pipelined messages: the part after the first complete message is handled differe
 reordering and repeated segments: hole completion, head state and duplicate frame numbers in `tcp.segment` (#87); the
 random HTTP segments of `corpus/generated` with reassembly on (#88); flagged segments on `web/examples/bad.pcap` (#93); `tcp.reassembled_in` (#89); port 443 (#90);
 tshark 4.6.0 to 4.6.9 not verified here (#91).
+
+## Export objects: `--export-objects http,<dir>` (#50)
+
+Observed with tshark 4.2.2 (`tshark -r f.pcap -q --export-objects http,<dir>`), and identical on 4.4.7, 4.6.4 and
+4.6.10 except where said; the cases are in
+`crates/oxishark-cli/tests/data/http_objects.pcap` (`tools/corpus/gen_http_objects.py`), and what tshark writes for
+them and for the repository captures is recorded in `crates/oxishark-cli/tests/data/export_objects.txt`
+(`tools/oracle/export_objects.py --write-expected`; `make oracle` compares both tools directly). The code is
+`crates/oxishark-core/src/objects.rs` (messages) and `objects/names.rs` (file names), shared by the CLI and the web.
+
+**What becomes a file.** Every HTTP message with a body, in the frame where the message ends (after TCP
+reassembly), in that order; requests with a body (a POST) too. Not a file: an empty body (`Content-Length: 0`), a
+response to HEAD and a `1xx`, `204` or `304` response with no bytes after the headers, a message that never completes
+(a lost segment, the end of the capture, a body to the end of the connection that ends with a RST instead of a FIN).
+A chunked body is a file even when it holds no data (an empty file: `0\r\n\r\n`, or a size line with no hex digits).
+Data that starts no message (shown as `Continuation`) is a file of its own when, after one CRLF if it starts with one,
+its first byte is printable ASCII (`0x20` to `0x7e`): `JUNK\r\n`, `FOO /x HTTP/1.1` and ` x` are, `\tTAB`, `\x7f`,
+`\x01`, `\x80` and a bare LF in front are not. Data cut short in front of a complete line is held, as for the fields,
+so it joins the next segment. The HTTP/2 connection preface is such a file too. Messages are found exactly as for the
+HTTP fields with reassembly on (same rules, `http::extent`), including flagged segments: a retransmission, an
+out-of-order segment or a keep-alive that completes a message puts it together without reading it (no file), except a
+spurious retransmission, which is read. HTTP over UDP (SSDP, port 1900) is read one datagram at a time; a datagram
+the capture cut short gives nothing.
+
+**Bodies.** The chunked transfer coding is undone (sizes are the leading hex digits of the size line; extensions
+and trailers are dropped). `Content-Encoding` `gzip`, `x-gzip` (the first member only, anything after it ignored, a
+missing trailer is fine), `deflate` (zlib-wrapped or raw), `br` and `identity` are undone, compared without case
+against the value as sent (`gzip ` with a trailing space is unknown). A stream cut short gives what it decoded so far
+(none: no file); a broken stream, an empty body with a coding, an unknown or empty coding and lists such as
+`gzip, br` give no file. `zstd` gives no file on 4.2.2 and 4.4.7; 4.6.4 and 4.6.10 undo it, all or nothing: a body
+of whole frames (any case of `zstd`, frames one after another concatenated, skippable frames skipped, an empty body
+or a frame of nothing is an empty file, even when chunked) is written, while a frame cut anywhere (also after a
+complete block, or in its checksum), a wrong checksum, bytes after the last frame or garbage give no file. oxishark
+also writes no file for a body that would decode to more than 256 MiB (a guard; not observed in tshark).
+
+**Names.** A request's own URI names its body; a response is named after the newest request of its conversation
+that no response took yet (one request answers one response: with pipelined requests the first response takes the
+last request and the others have none). A `1xx` response takes no request; `NOTIFY`, `SUBSCRIBE` and `UNSUBSCRIBE`
+are not tracked (their responses have no request and their own bodies are named as if they had none). Continuation
+data and header lines with no request or status line take the request of an earlier message in the same frame, if
+any. The name is the last component of the URI as `basename` gives it: trailing slashes dropped, a URI of slashes
+only is `/`, the query is not treated apart (`/a/b/` gives `b`, `/c.txt?x=1&y=/z` gives `z`, `/q?name=1` gives
+`q?name=1`, `http://h.example` gives `h.example`). With no request the name is `object<frame>`, plus `.` and the
+media type of a `Content-Type` (lowercased, cut at `;`, trimmed: `object14.text%2fhtml`). Then every byte below 0x20
+and each of `/ \ : * ? " < > |` becomes `%xx` (lowercase hex; `%` itself and DEL stay), every byte above 0x7f becomes
+U+FFFD (three bytes each, so `ï` gives two), and the name is cut to 255 bytes keeping the part from the last dot (an
+extension of 255 bytes or more counts as part of the name); the cut may split a U+FFFD. A name that exists in the
+directory, including `.` and `..` and files that were there before, gets `(1)`, `(2)`, ... before its last dot
+(`big(1).html`, `a.tar(1).gz`, `(1).hidden`, `.(1).` for `..`), the name before the counter cut so that the whole stays
+within 255 bytes. So nothing is ever written outside the directory.
+
+**Conversations.** After a `CONNECT` and a `2xx` response the conversation is a tunnel (nothing after it is HTTP,
+#304); after a `101` with `Upgrade` or the HTTP/2 preface, likewise. A response to HEAD that says it is chunked has
+no body for the reassembly, but tshark walks chunks in the bytes after it: when they end in a chunk of size 0 they
+are its body (a file, empty with `JUNK\r\n` after it) and are used up; when a size line or a chunk runs past the
+segment, the packet is malformed and nothing more in it is read.
+
+**Command line.** The directory is created with its parents (also when no object is found, and only once the capture
+is open); a path that is a file or an empty path is reported as `Failed to create export objects output directory
+"<dir>": Not a directory` (`Invalid argument`) and the exit code stays 0. `-Y` does not change what is exported, `-c`
+does. The type is everything before the first comma (only lowercase `http` here; tshark also has `dicom`, `ftp-data`,
+`imf`, `smb`, `tftp`); a value with no comma or an unknown type lists the types, and a second `--export-objects` for
+the same type is an error (exit 1).
+
+**Two message boundaries fixed on the way (#717), fields included:** a `1xx`, `204` or `304` response that says it
+is chunked has no body (the next message starts after its headers); a response to HEAD with one of those codes and a
+`Content-Length` takes the bytes the length promises.
+
+**Known differences** (each its own issue): a segment cut short by the capture is not read (#718); a body dissector
+that throws (`image/png` that is no PNG) ends HTTP for the rest of the segment in tshark (#719); a direction whose
+first data segment comes after a gap is `data` in tshark (#720); on 4.6, an out-of-order or retransmitted segment
+with data not seen before is HTTP (and exported) where 4.2 leaves it as TCP (`bad.pcap`, `edge_seed100.pcap`; #728). On the repository captures and the cases above the
+files are identical, and on the seeded corpora of `gen_reasm.py`, `gen_overlap.py`, `gen_detect.py`,
+`gen_http_header.py` and `gen_tcp_cases.py` too; the differences looked at on `gen_http.py` and
+`gen_http_zeek.py --random` are cases of those three issues. tshark 4.4 and 4.6 were not checked by hand (CI compares
+with the tshark it installs).
 
 ## Application protocol detection (issue #32)
 
@@ -3401,7 +3482,30 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   significant digits and no trailing zeros, with an exponent below `1e-4`: `1e-06`, `1.5e-05`, `0.0001`, `123456.789012`, `-1e-06`.
   `resp_in` and `no_resp` (on the request) appear only with `-2`; they are not produced.
 - Not done: `icmp.data_time*`, Mobile IP advertisements (`icmp.mip.*`), extended echo (types 42 and 43),
-  unknown address families in interface objects, messages cut on the wire inside an interface object, and the ICMPv6 options.
+  unknown address families in interface objects, messages cut on the wire inside an interface object, and the ICMPv6 options
+  other than those below.
+- ICMPv6 neighbor discovery (#627; 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, every cut of `icmpv6_types.pcap` as above). Fields in
+  message order: types 133, 135 and 137 start with `icmpv6.reserved` (four bytes, hex without separators); 135 `icmpv6.nd.ns.target_address`;
+  136 `icmpv6.nd.na.flag` (`0x%08x`, then `.r`, `.s`, `.o`, `.rsv` = the low 29 bits) and `icmpv6.nd.na.target_address`; 134
+  `icmpv6.nd.ra.cur_hop_limit`, `.flag` (`0x%02x`, then `.m`, `.o`, `.h`, `.prf`, `.p`, `.rsv`), `.router_lifetime`, `.reachable_time`,
+  `.retrans_timer`; 137 `icmpv6.nd.rd.target_address` and `icmpv6.rd.na.destination_address`. **[4.6.10]** adds `.flag.s` (0x2) to the
+  router flags and narrows `.rsv` to one bit, and adds `icmpv6.opt.prefix.flag.p` (0x10) with a four-bit `.reserved`. Booleans print
+  1 and 0 on 4.0. 4.6.0 to 4.6.9 are assumed to behave like 4.6.10 (not verified).
+- Options (after the fixed part, from byte 8, 16, 24 or 40): every option shows `icmpv6.opt` (one per option, value 1), `icmpv6.opt.type`
+  and `icmpv6.opt.length`; an option of length zero stops the list and is only shown when all of its eight bytes are captured.
+  Fields sit at fixed offsets from the start of the option and are shown when their bytes are captured, even past the length the option
+  announces; `icmpv6.unknown_data.expert` appears when the option is longer than what the dissector reads and all of it is captured.
+  Types 1 and 2: `icmpv6.opt.linkaddr` and `.src_linkaddr`/`.target_linkaddr` (colon-separated for one unit, plain hex of `8 * length - 2`
+  bytes otherwise; for two units the last six bytes are left out when they are all zero). Type 3: `.prefix.length`, `.prefix.flag` and its
+  bits, `.prefix.valid_lifetime`, `.prefix.preferred_lifetime`, `icmpv6.opt.reserved` (a field of no value; shown as soon as the bytes before it are
+  captured), `.prefix` (16 bytes from offset 16, whatever the option length). Types 5 and 7: `icmpv6.opt.reserved` and `.mtu` or
+  `.advertisement_interval`. Type 24: `.prefix.length`, `.route_info.flag` with `.route_preference` and `.reserved`, `.route_lifetime`
+  and `.prefix` of 8 (two units) or 16 bytes (three units), none for one unit or four and more. Type 25: `icmpv6.opt.reserved`,
+  `.rdnss.lifetime` and one `.rdnss` for every 16 bytes from offset 8 while the offset is inside the option (the last may run into
+  the next option). Types 0, 22 and 39 and above (21 up to 4.2) show `icmpv6.undecoded.option`.
+  Not done: other option types (4, 8, 9, 10, 11 and so on beyond 25: only the type and length are shown) and the redirected header.
+  **[4.6.4]** (observed; 4.6.0 to 4.6.9 are not verified) an option of type 21 followed by more options shows every option after it twice
+  (`21|22|77` becomes `21|22|77|22|77` in `icmpv6.opt.type`); 4.4.19 and 4.6.10 do not. Not reproduced; the corpus has no type 21.
 
 ## DNS over TCP: flagged segments (#245)
 
@@ -3576,3 +3680,11 @@ key exchange, resumption with a ticket in TLS 1.2 and 1.3, a HelloRetryRequest, 
 Input: `corpus/synthetic/tlsf_12_clientcert.pcap` (real openssl handshake, TLS 1.2, a certificate in each direction).
 Command: `tshark -r tlsf_12_clientcert.pcap -Y tls.handshake.type==11 -T fields -e tls.handshake.certificates_length -e tls.handshake.certificates -e tls.handshake.certificate_length -e tls.handshake.certificate -E occurrence=a`
 Output: `394`, `1`, `391` and the 391 DER bytes as hex, in that order. The list length is the sum of the 3-byte length fields and the certificates (394 = 3 + 391). With several certificates the pair `certificate_length`, `certificate` repeats once per certificate. `tls.handshake.certificates` is a field without a value (prints `1`). The X.509 subtree under each certificate (`x509af.*`, `x509sat.*`, `x509ce.*`, `pkcs1.*`) and the extra protocol names in `frame.protocols` are not implemented yet.
+
+## Port names at the ends of registry ranges (#748)
+
+Observed with tshark 4.2.2 (`-Nt -T fields -e udp -e tcp -e sctp`) on a capture with one packet per
+destination port 1-65535 for UDP, TCP and SCTP: the IANA registry lists x11 on the range 6000-6063 and
+ircu on 6665-6669. tshark names only the two end ports of such a range: `Dst Port: x11 (6000)` and
+`x11 (6063)` for UDP and TCP, `ircu (6665)` and `ircu (6669)` for TCP only. Ports inside the range
+(6001, 6062, 6666-6668), the end ports on SCTP and UDP for ircu, and 6062 stay numeric (6064 is a separate registration, ndl-ahp-svc).

@@ -18,11 +18,14 @@ memchr = "2.7"
 zstd = { version = "0.14", default-features = false, optional = true }
 lz4_flex = { version = "0.14.2", optional = true }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
+# Brotli bodies of HTTP objects (`objects` module, `Content-Encoding: br`). Safe Rust, no unsafe feature.
+brotli-decompressor = { version = "5", optional = true }
 
 [lints]
 workspace = true
 
 [features]
-# Transparent reading of gzip, LZ4 and zstd compressed captures (`compress` module). Off by default so
+# Transparent reading of gzip, LZ4 and zstd compressed captures (`compress` module), and the gzip,
+# deflate and brotli bodies of exported HTTP objects (`objects` module). Off by default so
 # core-only users can omit the codecs. The CLI and browser opt in.
-compression = ["dep:flate2", "dep:lz4_flex", "dep:zstd"]
+compression = ["dep:flate2", "dep:lz4_flex", "dep:zstd", "dep:brotli-decompressor"]

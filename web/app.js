@@ -48,6 +48,7 @@ import { forgetAny, listAll, openDir, openSaveDir, purgeSaves, purgeStale } from
 import { setupCompletion } from "./complete.js";
 import { setupStats } from "./stats.js";
 import { setupFollow } from "./follow.mjs";
+import { setupObjects } from "./objects-ui.mjs";
 
 const $ = (id) => document.getElementById(id);
 // Store the preference only. System mode follows changes without restarting the worker.
@@ -87,6 +88,8 @@ const followUi = setupFollow({
   send: (m) => worker?.postMessage(m),
   select: (expression) => { insertFilter(expression); stats.show("packets"); },
 });
+// HTTP objects dialog (objects-ui.mjs), opened from the Export menu.
+const objects = setupObjects({ $, send: (m) => worker?.postMessage(m), select: (expression) => { insertFilter(expression); stats.show("packets"); } });
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
 // `?summary=off` makes every filter dissect every frame (for comparing timings); the results are the same.
@@ -885,6 +888,7 @@ function onMessage({ data }) {
     $("save-scope").value = "filtered";
     finishSave("");
     stats.reset(true);
+    objects.reset(true);
     const note = data.storage.keepNote;
     $("elapsed").textContent = `${data.storage.restored ? "Restored" : "Parsed"} in ${data.ms.toFixed(0)} ms`;
     status(`${total} frames ${data.storage.restored ? "restored from browser storage" : "parsed"} in ${data.ms.toFixed(0)} ms` +
@@ -905,6 +909,8 @@ function onMessage({ data }) {
     stats.message(data);
   } else if (data.type.startsWith("follow-")) {
     followUi.message(data);
+  } else if (data.type.startsWith("objects-")) {
+    objects.message(data);
   } else if (data.type === "details") {
     renderDetails(data);
   } else if (data.type === "scan") {
@@ -1183,6 +1189,7 @@ async function begin(message, what) {
   worker = null;
   if (old) await retire(old);
   stats.reset(false);
+  objects.reset(false);
   await purged;
   $("reopen").hidden = true;
   showStorage(null);
@@ -1244,6 +1251,7 @@ async function closeCapture(forget) {
   worker = null;
   if (old) await retire(old, forget);
   stats.reset(false);
+  objects.reset(false);
   total = 0;
   saving = null;
   saveSize = null;

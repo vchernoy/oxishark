@@ -3008,25 +3008,6 @@ fn quoted_packet(d: &[u8], rem: usize, v6_error: bool, f: &mut Fields) {
     }
 }
 
-// RFC 4861 sections 4.3, 4.4 and 4.6. The target ends at byte 24.
-// A zero length cannot advance to the next option.
-fn neighbor_options(d: &[u8], reported: usize, f: &mut Fields) {
-    let sizes = (d.len(), reported);
-    let mut at = 24;
-    if !f.check(sizes, at) {
-        return;
-    }
-    while at < reported && f.check(sizes, at + 2) {
-        let Some(units) = byte(d, at + 1).filter(|n| *n != 0) else {
-            return;
-        };
-        at += usize::from(units) * 8;
-        if !f.check(sizes, at) {
-            return;
-        }
-    }
-}
-
 /// `context`: the message is quoted in an error, and it is the first piece of a fragmented packet.
 fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields, v6: bool) {
     let (quoted, fragmented) = context;
@@ -3069,8 +3050,8 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
             f.5.echo = Some(crate::stats::icmp::Echo::new(pair, ty, sum, id, seq));
         }
     }
-    if v6 && !quoted && matches!(kind, Some(135 | 136)) && !f.thrown() {
-        neighbor_options(d, reported.unwrap_or(d.len()), f);
+    if let (true, false, Some(kind @ 133..=137), false) = (v6, quoted, kind, f.thrown()) {
+        icmp::neighbor_options(d, reported.unwrap_or(d.len()), kind, f);
     }
     let carries_packet = kind.is_some_and(|t| {
         if v6 {
@@ -3517,7 +3498,8 @@ fn ssdp_udp(payload: &[u8], cut: bool, ports: (u16, u16), f: &mut Fields) {
         f.4 = Some(ports);
         return f.proto("http2");
     }
-    // SSDP is HTTP over UDP
+    // SSDP is HTTP over UDP (a datagram the capture cut short gives no HTTP object)
+    f.7.udp = !cut;
     let at = f.11.len();
     crate::http::dissect(payload, true, cut, f);
     // The port alone does not add SSDP. A recognized request,
