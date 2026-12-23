@@ -931,7 +931,9 @@ none of them. The control connection gets `service` `ftp` in `conn.log`, its dat
 
 How it works:
 
-- Each direction of the TCP connection is put back in order. The analyzer is attached on ports 21
+- Each direction of the TCP connection is put back in order. Bytes that the capture misses are
+  skipped once the other side acknowledges them, and the session goes on after the hole, as in
+  Zeek. The analyzer is attached on ports 21
   and 2811, or by Zeek's signatures (a `120` or `220` greeting, `USER` from the client, then `230`
   or `331`) while protocol detection still buffers (1024 bytes); the buffered data is then replayed
   to it. Telnet commands inside the lines (RFC 854) are taken out.
@@ -946,7 +948,10 @@ How it works:
 - `mime_type` comes from the first bytes of the data connection (the signatures http.log uses): a
   first judgement after 1024 bytes or at its end (`<unknown>` when no signature matches), then
   that of each side's file after 4096 bytes or at its end. The row takes the value known when it
-  is written, so a reply sent before the data connection closes can miss it, as in Zeek.
+  is written, so a reply sent before the data connection closes can miss it, as in Zeek. A file
+  with a hole is judged by what came before the hole.
+- State is bounded: 20 waiting commands (Zeek's limit), 1 MiB held behind a hole of a control
+  connection and 64 KiB of a data connection, and a working directory is followed up to 1024 bytes.
 - Zeek lets FTP and SSH connections, and those to ports 21, 22, 23 and 513, be quiet for an hour
   before it takes the next packet for a new connection. So does `oxiwatch` in all its logs.
 
@@ -956,11 +961,13 @@ Reference: Zeek 9.0.2 (`zeek -C -r in.pcap`). On 2026-12-23:
 
 | captures | Zeek rows | rows matched | cells equal |
 |---|---|---|---|
-| `gen_zeek_ftp.py` (request and reply lines of every shape, pipelining, paths, failed logins, data connections of all four kinds over IPv4 and IPv6, files of several types, other ports, `AUTH`, resets, missed handshakes) | 127 | 127 | all |
+| `gen_zeek_ftp.py` (request and reply lines of every shape, pipelining, paths, failed logins, data connections of all four kinds over IPv4 and IPv6, files of several types, other ports, `AUTH`, resets, missed handshakes, lost packets, idle connections) | 170 | 170 | all |
 | `gen_zeek_ftp.py --random 1` to `7` (2100 random sessions) | 9589 | all but 0 to 2 per seed | all but 0 to 1 per seed |
 
 `conn.log` agrees on every connection of these captures. `tests/zeek_ftp.rs` keeps the first one.
-What differs changes from one run of Zeek to the next: it is the first difference below.
+What differs changes from one run of Zeek to the next: it is the first difference below. With 2 to
+10% of the packets left out (`--loss`), the rows still agree in the same way, and up to 5 of 21,000
+cells differ, all of them `mime_type`.
 
 ### Known differences (ftp.log)
 
@@ -970,7 +977,8 @@ What differs changes from one run of Zeek to the next: it is the first differenc
 - `fuid` is unset: it names a row of `files.log`, which `oxiwatch` does not write yet (#814).
 - After a successful `AUTH TLS` or `AUTH SSL` Zeek reads the rest of the control connection as TLS
   (rows in `ssl.log` and `x509.log`, `service` `ftp,ssl`); `oxiwatch` stops there (#813).
-- Not compared with Zeek: control connections with content gaps (the analysis stops at a gap).
+- An HTTP request on an FTP port, after the server's greeting, makes a row in Zeek's `http.log` and
+  none here (#817).
 
 Zeek source read: the scripts `base/protocols/ftp/*.zeek`, `dpd.sig`, `base/utils/paths.zeek` and
 `base/protocols/conn/inactivity.zeek`; everything else was observed. No Zeek C++ was read.

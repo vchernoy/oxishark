@@ -3,134 +3,177 @@
 #empty_field	(empty)
 #unset_field	-
 #path	ftp
-#open	2026-12-23-09-02-51
+#open	2026-12-23-09-44-15
 #fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	user	password	command	arg	mime_type	file_size	reply_code	reply_msg	data_channel.passive	data_channel.orig_h	data_channel.resp_h	data_channel.resp_p	fuid
 #types	time	string	addr	port	addr	port	string	string	string	string	string	count	count	string	bool	addr	addr	port	string
-1770000000.013999	CnO6KKY7uH0ZS4jA3	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	PASV	-	-	-	227	Entering Passive Mode (10,3,0,1,156,66).	T	10.3.0.2	10.3.0.1	40002	-
-1770000000.017999	CnO6KKY7uH0ZS4jA3	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./a/b.bin	image/png	1108	226	Transfer complete.	-	-	-	-	FoZK5FF49ZDnWVub5
-1770000000.031998	CnO6KKY7uH0ZS4jA3	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	PORT	10,3,0,2,156,68	-	-	200	ok	F	10.3.0.1	10.3.0.2	40004	-
-1770000000.035997	CnO6KKY7uH0ZS4jA3	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./a/b.bin	text/plain	6000	226	Transfer complete.	-	-	-	-	FRbKs329Zgx7dFy5G3
-1770000000.053996	CnO6KKY7uH0ZS4jA3	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	EPSV	-	-	-	229	Extended Passive Mode (|||40006|)	T	10.3.0.2	10.3.0.1	40006	-
-1770000000.057996	CnO6KKY7uH0ZS4jA3	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./a/b.bin	application/pdf	9	226	Transfer complete.	-	-	-	-	FuAOHe1IDX1mJGuIu1
-1770000007.071995	CnO6KKY7uH0ZS4jA3	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	EPRT	|1|10.3.0.2|40008|	-	-	200	ok	F	10.3.0.1	10.3.0.2	40008	-
-1770000007.075994	CnO6KKY7uH0ZS4jA3	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./a/b.bin	<unknown>	1200	226	Transfer complete.	-	-	-	-	Fcm3Ws4Kr8HWkOEQXl
-1770000008.089993	CnO6KKY7uH0ZS4jA3	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	PASV	-	-	-	227	Entering Passive Mode (10,3,0,1,156,74).	T	10.3.0.2	10.3.0.1	40010	-
-1770000008.093993	CnO6KKY7uH0ZS4jA3	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./a/b.bin	-	0	226	Transfer complete.	-	-	-	-	-
-1770000008.131990	CcEhaq1r8ZZajUFDU2	2001:db8:3::2	40012	2001:db8:3::1	21	bob	<hidden>	EPSV	-	-	-	229	Extended Passive Mode (|||40013|)	T	2001:db8:3::2	2001:db8:3::1	40013	-
-1770000008.135990	CcEhaq1r8ZZajUFDU2	2001:db8:3::2	40012	2001:db8:3::1	21	bob	<hidden>	RETR	ftp://[2001:db8:3::1]/./a/b.bin	image/png	1108	226	Transfer complete.	-	-	-	-	F7bBD63gfoKEnbr1U9
-1770000008.149989	CcEhaq1r8ZZajUFDU2	2001:db8:3::2	40012	2001:db8:3::1	21	bob	<hidden>	EPRT	|2|2001:db8:3::2|40015|	-	-	200	ok	F	2001:db8:3::1	2001:db8:3::2	40015	-
-1770000008.153989	CcEhaq1r8ZZajUFDU2	2001:db8:3::2	40012	2001:db8:3::1	21	bob	<hidden>	RETR	ftp://[2001:db8:3::1]/./a/b.bin	text/plain	6000	226	Transfer complete.	-	-	-	-	FsS1ob3vMB4Yis9QW9
-1770000008.171988	CcEhaq1r8ZZajUFDU2	2001:db8:3::2	40012	2001:db8:3::1	21	bob	<hidden>	EPSV	2	-	-	229	Extended Passive Mode (|||40017|)	T	2001:db8:3::2	2001:db8:3::1	40017	-
-1770000008.109992	CnO6KKY7uH0ZS4jA3	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./late	-	0	226	ok	-	-	-	-	-
-1770000008.175987	CcEhaq1r8ZZajUFDU2	2001:db8:3::2	40012	2001:db8:3::1	21	bob	<hidden>	RETR	ftp://[2001:db8:3::1]/./a/b.bin	application/pdf	9	226	Transfer complete.	-	-	-	-	FEPo2R3pLHNBhr2NTd
-1770000015.215984	CKquq41z0UxwX8d1Va	10.3.0.2	40019	10.3.0.1	21	ANONYMOUS	me@x	PASV	-	-	-	227	(1,2,3)	-	-	-	-	-
-1770000015.219984	CKquq41z0UxwX8d1Va	10.3.0.2	40019	10.3.0.1	21	ANONYMOUS	me@x	PORT	1,2,3	-	-	501	bad	-	-	-	-	-
-1770000015.223984	CKquq41z0UxwX8d1Va	10.3.0.2	40019	10.3.0.1	21	ANONYMOUS	me@x	EPRT	|1|x|2|	-	-	501	bad	-	-	-	-	-
-1770000015.193986	CcEhaq1r8ZZajUFDU2	2001:db8:3::2	40012	2001:db8:3::1	21	bob	<hidden>	RETR	ftp://[2001:db8:3::1]/./late	-	0	226	ok	-	-	-	-	-
-1770000015.227983	CKquq41z0UxwX8d1Va	10.3.0.2	40019	10.3.0.1	21	ANONYMOUS	me@x	PASV	-	-	-	227	(10,3,0,1,156,84)	T	10.3.0.2	10.3.0.1	40020	-
-1770000316.315977	CXx3vv1TbrU5zE0ej1	10.3.0.2	40026	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
-1770000316.989928	C3ScJo1Wxb6Jcu06Rd	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./a/b/e	-	-	250	ok	-	-	-	-	-
-1770000316.997928	C3ScJo1Wxb6Jcu06Rd	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./a/b/e	-	-	550	no	-	-	-	-	-
-1770000317.005927	C3ScJo1Wxb6Jcu06Rd	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/../e	-	-	250	ok	-	-	-	-	-
-1770000317.013927	C3ScJo1Wxb6Jcu06Rd	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/home/b/e	-	-	250	ok	-	-	-	-	-
-1770000317.021926	C3ScJo1Wxb6Jcu06Rd	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/e	-	-	250	ok	-	-	-	-	-
-1770000317.025926	C3ScJo1Wxb6Jcu06Rd	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/y	-	-	250	ok	-	-	-	-	-
-1770000317.029925	C3ScJo1Wxb6Jcu06Rd	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/C:\\z	-	-	250	ok	-	-	-	-	-
-1770000317.033925	C3ScJo1Wxb6Jcu06Rd	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/c:/b	-	-	250	ok	-	-	-	-	-
-1770000317.037925	C3ScJo1Wxb6Jcu06Rd	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/..	-	-	250	ok	-	-	-	-	-
-1770000317.041924	C3ScJo1Wxb6Jcu06Rd	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/..	-	-	250	ok	-	-	-	-	-
-1770000317.045924	C3ScJo1Wxb6Jcu06Rd	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/.	-	-	250	ok	-	-	-	-	-
-1770000317.049924	C3ScJo1Wxb6Jcu06Rd	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/a	-	-	250	ok	-	-	-	-	-
-1770000317.065923	Cyr6ld0pN778WTQx4	10.3.0.2	40081	10.3.0.1	21	a	<hidden>	RETR	ftp://10.3.0.1/./g	-	-	550	g: no	-	-	-	-	-
-1770000317.065923	Cyr6ld0pN778WTQx4	10.3.0.2	40081	10.3.0.1	21	a	<hidden>	DELE	ftp://10.3.0.1/./f	-	-	550	f: no such file	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f0	-	-	250	f0	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f1	-	-	250	f1	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f2	-	-	250	f2	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f3	-	-	250	f3	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f4	-	-	250	f4	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f5	-	-	250	f5	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f6	-	-	250	f6	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f7	-	-	250	f7	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f8	-	-	250	f8	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f9	-	-	250	f9	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f10	-	-	250	f10	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f11	-	-	250	f11	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f12	-	-	250	f12	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f13	-	-	250	f13	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f14	-	-	250	f14	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f15	-	-	250	f15	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f16	-	-	250	f16	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f17	-	-	250	f17	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f18	-	-	250	f18	-	-	-	-	-
-1770000317.227911	ClN9vkwLOtyQEhwJ4	10.3.0.2	40091	10.3.0.1	2121	a	-	DELE	ftp://10.3.0.1/./q	-	-	250	ok	-	-	-	-	-
-1770000317.439896	CM25TG1qrJoKp2tAe5	10.3.0.2	40103	10.3.0.1	21	<unknown>	-	GET	/ HTTP/1.0	-	-	220	x	-	-	-	-	-
-1770000317.432896	CxnKgy1KdiSOytulyh	10.3.0.2	40102	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./f	-	-	230	Logged in	-	-	-	-	-
-1770000317.414897	CcDa8l3YyixyksD05l	10.3.0.2	40101	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./f	-	-	250	ok	-	-	-	-	-
-1770000317.354902	CIk0Lk3a2yHdq8fIh9	10.3.0.2	40098	10.3.0.1	21	x	-	DELE	ftp://10.3.0.1/./f	-	-	250	ok	-	-	-	-	-
-1770000317.306905	CbwHL01u7ewVG3DxPg	10.3.0.2	40096	10.3.0.1	21	<unknown>	-	AUTH	TLS	-	-	234	go	-	-	-	-	-
-1770000317.277907	CqcbQK3PXvTYOFe1Oh	10.3.0.2	40094	10.3.0.1	2811	bob	<hidden>	DELE	ftp://10.3.0.1/./q	-	-	250	ok	-	-	-	-	-
-1770000317.241910	C3Zxzc4cVUmjGF8C6i	10.3.0.2	40092	10.3.0.1	2121	a	-	DELE	ftp://10.3.0.1/./q	-	-	250	ok	-	-	-	-	-
-1770000317.129918	CDUTrbTClyjcob0I7	10.3.0.2	40085	10.3.0.1	2121	a	-	DELE	ftp://10.3.0.1/./q	-	-	250	ok	-	-	-	-	-
-1770000317.093921	C5rL1HGKTupbAGP49	10.3.0.2	40083	10.3.0.1	2121	a	-	DELE	ftp://10.3.0.1/./q	-	-	250	ok	-	-	-	-	-
-1770000317.394899	CKv9pj3sFXlCy1EAXb	10.3.0.2	40100	10.3.0.1	21	x	-	DELE	ftp://10.3.0.1/./f	-	-	250	ok	-	-	-	-	-
-1770000317.077922	CsemtI1vLe0JcsQhH6	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f19	-	-	250	f24	-	-	-	-	-
-1770000317.053924	C3ScJo1Wxb6Jcu06Rd	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/../../q	-	-	250	ok	-	-	-	-	-
-1770000316.570959	CRsmW73DEYhScDWoIa	10.3.0.2	40047	10.3.0.1	21	<unknown>	-	NOOP	-	-	-	200	k	-	-	-	-	-
-1770000316.387972	CxSGqehYZjXbAqPp9	10.3.0.2	40032	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
-1770000316.543961	C3Oe131bLQhl4I1Neb	10.3.0.2	40045	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
-1770000316.459967	Cjwv903UmxYTbgXIVf	10.3.0.2	40038	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	0	225 b 123456789	-	-	-	-	-
-1770000317.109920	CsaOcs4tJgNL3gySQ5	10.3.0.2	40084	10.3.0.1	2121	a	-	DELE	ftp://10.3.0.1/./q	-	-	250	ok	-	-	-	-	-
-1770000316.531961	CtRjhv4dz5y4g0qHw2	10.3.0.2	40044	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
-1770000316.618955	Cdw65G2Pz8ERQT7oLh	10.3.0.2	40051	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./\xe9	-	-	200	k	-	-	-	-	-
-1770000316.762945	C8qhE5pCwwCVnrSa3	10.3.0.2	40063	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./a,b\\c	-	-	200	k	-	-	-	-	-
-1770000316.471966	ChuH7y36Dpyt0llkH8	10.3.0.2	40039	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
-1770000316.784943	CzeGCK2djxNoWEMfN8	10.3.0.2	40065	10.3.0.1	21	<unknown>	-	<init>	-	-	-	200	k	-	-	-	-	-
-1770000316.447968	CLaEbQxTlWDi5Tgj9	10.3.0.2	40037	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	220	cr only\x0d250 fine 250	-	-	-	-	-
-1770000316.822940	CAuRn52nYIjsY5JkEf	10.3.0.2	40068	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./x	-	-	200	k	-	-	-	-	-
-1770000316.933932	CcQfUa1EUKEZgh0OAj	10.3.0.2	40077	10.3.0.1	21	<unknown>	<hidden>	PASS	<hidden>	-	-	200	k	-	-	-	-	-
-1770000316.303978	C5hOzv4myxdysAtML3	10.3.0.2	40025	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
-1770000316.291979	CuxdxV25xA4C2qZPB1	10.3.0.2	40024	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
-1770000316.495964	CIvMaj1P7eFBe1o1gj	10.3.0.2	40041	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
-1770000316.435968	Cvaiyc3fb6hAfNIul2	10.3.0.2	40036	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	220	no end250 fine 250	-	-	-	-	-
-1770000316.351974	Ctkk1m42QdSfqAXpv7	10.3.0.2	40029	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
-1770000316.858938	CvplY13UKymnAAIb5k	10.3.0.2	40071	10.3.0.1	21	<unknown>	-	ABOR	-	-	-	200	k	-	-	-	-	-
-1770000317.374900	CCJ1k14fd37HtjvWLk	10.3.0.2	40099	10.3.0.1	21	x	-	DELE	ftp://10.3.0.1/./f	-	-	250	ok	-	-	-	-	-
-1770000317.294906	CvWtolJrxR5mtqmx6	10.3.0.2	40095	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./q	-	-	250	ok	-	-	-	-	-
-1770000316.243982	CKquq41z0UxwX8d1Va	10.3.0.2	40019	10.3.0.1	21	ANONYMOUS	me@x	STOR	ftp://10.3.0.1/./f	-	-	226	ok	-	-	-	-	-
-1770000316.507963	C0Rt3dVQEMjd3KZd4	10.3.0.2	40042	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
-1770000316.582958	C3pek14ahmTFf6xPo3	10.3.0.2	40048	10.3.0.1	21	<unknown>	-	QUIT	\x0dNOOP	-	-	200	k	-	-	-	-	-
-1770000316.411970	Cbq9VA1YnvNuyHKgTc	10.3.0.2	40034	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
-1770000316.880936	C1TwHo1kv4askb8Qs4	10.3.0.2	40073	10.3.0.1	21	<unknown>	-	<init>	-	-	-	200	k	-	-	-	-	-
-1770000316.921933	CJYtuh1s7SFeYD3WSb	10.3.0.2	40076	10.3.0.1	21	uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu	-	USER	uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu	-	-	200	k	-	-	-	-	-
-1770000317.209912	CbXDHU34TDy6MRETS6	10.3.0.2	40090	10.3.0.1	2121	a	-	DELE	ftp://10.3.0.1/./q	-	-	250	ok	-	-	-	-	-
-1770000316.666952	CVqsTETIXyrSuHxG8	10.3.0.2	40055	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./x	-	-	200	k	-	-	-	-	-
-1770000316.519962	CcJj6J1KoZX6JwN9k5	10.3.0.2	40043	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
-1770000316.724947	C4T35F3vQSU2zKCISf	10.3.0.2	40060	10.3.0.1	21	<unknown>	-	<init>	-	-	-	200	k	-	-	-	-	-
-1770000316.375973	C1QoKc4XEkLzrJlv12	10.3.0.2	40031	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
-1770000316.558959	Ctd4oyKMaECT9xWua	10.3.0.2	40046	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
-1770000316.594957	ChLPjz3xMarkcEVKs	10.3.0.2	40049	10.3.0.1	21	x	-	USER	x	-	-	200	k	-	-	-	-	-
-1770000316.630954	CiKylLVQs39jsZ9M1	10.3.0.2	40052	10.3.0.1	21	<unknown>	-	SITE	EXEC x	-	-	200	k	-	-	-	-	-
-1770000316.646953	C9G2Zk4qDbhqQMSCLh	10.3.0.2	40053	10.3.0.1	21	<unknown>	-	PART	-	-	-	200	k	-	-	-	-	-
-1770000317.143917	C33RFLGcgP4qz4gp6	10.3.0.2	40086	10.3.0.1	2121	a	-	USER	a	-	-	220	x	-	-	-	-	-
-1770000316.606956	Cqu9TK2mMIbZbAcMT	10.3.0.2	40050	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./ab	-	-	200	k	-	-	-	-	-
-1770000316.658952	CYIaka3She7DX2qKG9	10.3.0.2	40054	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./x	-	-	200	k	-	-	-	-	-
-1770000317.334903	CVAo6v20LkP1FYyo4l	10.3.0.2	40097	10.3.0.1	21	x	-	DELE	ftp://10.3.0.1/./f	-	-	250	ok	-	-	-	-	-
-1770000316.678951	CxKsk34Vat5X5RmTA8	10.3.0.2	40056	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./x  y 	-	-	200	k	-	-	-	-	-
-1770000316.894935	C6JXF537stgT8aiyMd	10.3.0.2	40074	10.3.0.1	21	<unknown>	-	1AB	-	-	-	200	k	-	-	-	-	-
-1770000316.712948	C2A7Ze4gNixg7h6FDb	10.3.0.2	40059	10.3.0.1	21	<unknown>	-	<init>	-	-	-	200	k	-	-	-	-	-
-1770000316.423969	CW4ieV32zk2vorwtK7	10.3.0.2	40035	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	220	a	-	-	-	-	-
-1770000316.738946	CQuq2m4f40GClzwhq5	10.3.0.2	40061	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./-	-	-	200	k	-	-	-	-	-
-1770000316.483965	C4vZrG4whc4kNM5Ug6	10.3.0.2	40040	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
-1770000316.702949	CHHVE32VNn6xPVkuAg	10.3.0.2	40058	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/.	-	-	200	k	-	-	-	-	-
-1770000316.834939	CAvrwqczZJBmcM11l	10.3.0.2	40069	10.3.0.1	21	<unknown>	-	A.B	c	-	-	200	k	-	-	-	-	-
-1770000316.750946	CsVgOe1XdqITljlsT5	10.3.0.2	40062	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./(empty)	-	-	200	k	-	-	-	-	-
-1770000316.774944	Cpwlc81qvsZHxfLiCl	10.3.0.2	40064	10.3.0.1	21	(empty)	-	USER	-	-	-	200	k	-	-	-	-	-
-1770000316.798942	CYy6mbiJmWSywzD8b	10.3.0.2	40066	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./\x0bx	-	-	200	k	-	-	-	-	-
-1770000316.810941	CZOQ94u8JXDIR7uR9	10.3.0.2	40067	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./x\x0d	-	-	200	k	-	-	-	-	-
-1770000316.965930	C4hcwZ2SZivotVqiFl	10.3.0.2	40079	10.3.0.1	21	<unknown>	-	PASV	-	-	-	530	login first	-	-	-	-	-
-1770000316.953931	Cr5m4E4DvW3Zxct11	10.3.0.2	40078	10.3.0.1	21	root	<hidden>	PASS	<hidden>	-	-	530	Login incorrect.	-	-	-	-	-
-1770000316.690950	C02bxM12h4qLYMAVmk	10.3.0.2	40057	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/.	-	-	200	k	-	-	-	-	-
-1770000316.844939	C2YHNx2wNkB3gqg8Gd	10.3.0.2	40070	10.3.0.1	21	<unknown>	-	<init>	-	-	-	200	k	-	-	-	-	-
-1770000316.870937	C9dXOx3GIjfy8f6vY5	10.3.0.2	40072	10.3.0.1	21	<unknown>	-	LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL	y	-	-	200	k	-	-	-	-	-
-1770000316.909934	CHLuF94rJPpSGaI7Q4	10.3.0.2	40075	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	-	-	200	k	-	-	-	-	-
-#close	2026-12-23-09-02-51
+1770000000.013999	CL61NJ2P7tGwtDVbc1	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	PASV	-	-	-	227	Entering Passive Mode (10,3,0,1,156,66).	T	10.3.0.2	10.3.0.1	40002	-
+1770000000.017999	CL61NJ2P7tGwtDVbc1	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./a/b.bin	image/png	1108	226	Transfer complete.	-	-	-	-	FoZK5FF49ZDnWVub5
+1770000000.031998	CL61NJ2P7tGwtDVbc1	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	PORT	10,3,0,2,156,68	-	-	200	ok	F	10.3.0.1	10.3.0.2	40004	-
+1770000000.035997	CL61NJ2P7tGwtDVbc1	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./a/b.bin	text/plain	6000	226	Transfer complete.	-	-	-	-	FRbKs329Zgx7dFy5G3
+1770000000.053996	CL61NJ2P7tGwtDVbc1	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	EPSV	-	-	-	229	Extended Passive Mode (|||40006|)	T	10.3.0.2	10.3.0.1	40006	-
+1770000000.057996	CL61NJ2P7tGwtDVbc1	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./a/b.bin	application/pdf	9	226	Transfer complete.	-	-	-	-	FuAOHe1IDX1mJGuIu1
+1770000007.071995	CL61NJ2P7tGwtDVbc1	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	EPRT	|1|10.3.0.2|40008|	-	-	200	ok	F	10.3.0.1	10.3.0.2	40008	-
+1770000007.075994	CL61NJ2P7tGwtDVbc1	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./a/b.bin	<unknown>	1200	226	Transfer complete.	-	-	-	-	Fcm3Ws4Kr8HWkOEQXl
+1770000008.089993	CL61NJ2P7tGwtDVbc1	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	PASV	-	-	-	227	Entering Passive Mode (10,3,0,1,156,74).	T	10.3.0.2	10.3.0.1	40010	-
+1770000008.093993	CL61NJ2P7tGwtDVbc1	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./a/b.bin	-	0	226	Transfer complete.	-	-	-	-	-
+1770000008.131990	ChOw0R3pTANDFymhG1	2001:db8:3::2	40012	2001:db8:3::1	21	bob	<hidden>	EPSV	-	-	-	229	Extended Passive Mode (|||40013|)	T	2001:db8:3::2	2001:db8:3::1	40013	-
+1770000008.135990	ChOw0R3pTANDFymhG1	2001:db8:3::2	40012	2001:db8:3::1	21	bob	<hidden>	RETR	ftp://[2001:db8:3::1]/./a/b.bin	image/png	1108	226	Transfer complete.	-	-	-	-	F7bBD63gfoKEnbr1U9
+1770000008.149989	ChOw0R3pTANDFymhG1	2001:db8:3::2	40012	2001:db8:3::1	21	bob	<hidden>	EPRT	|2|2001:db8:3::2|40015|	-	-	200	ok	F	2001:db8:3::1	2001:db8:3::2	40015	-
+1770000008.153989	ChOw0R3pTANDFymhG1	2001:db8:3::2	40012	2001:db8:3::1	21	bob	<hidden>	RETR	ftp://[2001:db8:3::1]/./a/b.bin	text/plain	6000	226	Transfer complete.	-	-	-	-	FsS1ob3vMB4Yis9QW9
+1770000008.171988	ChOw0R3pTANDFymhG1	2001:db8:3::2	40012	2001:db8:3::1	21	bob	<hidden>	EPSV	2	-	-	229	Extended Passive Mode (|||40017|)	T	2001:db8:3::2	2001:db8:3::1	40017	-
+1770000008.109992	CL61NJ2P7tGwtDVbc1	10.3.0.2	40001	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./late	-	0	226	ok	-	-	-	-	-
+1770000008.175987	ChOw0R3pTANDFymhG1	2001:db8:3::2	40012	2001:db8:3::1	21	bob	<hidden>	RETR	ftp://[2001:db8:3::1]/./a/b.bin	application/pdf	9	226	Transfer complete.	-	-	-	-	FEPo2R3pLHNBhr2NTd
+1770000015.215984	CtZjEM3qd79TrNBga2	10.3.0.2	40019	10.3.0.1	21	ANONYMOUS	me@x	PASV	-	-	-	227	(1,2,3)	-	-	-	-	-
+1770000015.219984	CtZjEM3qd79TrNBga2	10.3.0.2	40019	10.3.0.1	21	ANONYMOUS	me@x	PORT	1,2,3	-	-	501	bad	-	-	-	-	-
+1770000015.223984	CtZjEM3qd79TrNBga2	10.3.0.2	40019	10.3.0.1	21	ANONYMOUS	me@x	EPRT	|1|x|2|	-	-	501	bad	-	-	-	-	-
+1770000015.193986	ChOw0R3pTANDFymhG1	2001:db8:3::2	40012	2001:db8:3::1	21	bob	<hidden>	RETR	ftp://[2001:db8:3::1]/./late	-	0	226	ok	-	-	-	-	-
+1770000015.227983	CtZjEM3qd79TrNBga2	10.3.0.2	40019	10.3.0.1	21	ANONYMOUS	me@x	PASV	-	-	-	227	(10,3,0,1,156,84)	T	10.3.0.2	10.3.0.1	40020	-
+1770000316.315977	Cd46DQXSLZdSqt0F2	10.3.0.2	40026	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
+1770000316.989928	ChY0Ud3MDJfp62sAX1	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./a/b/e	-	-	250	ok	-	-	-	-	-
+1770000316.997928	ChY0Ud3MDJfp62sAX1	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./a/b/e	-	-	550	no	-	-	-	-	-
+1770000317.005927	ChY0Ud3MDJfp62sAX1	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/../e	-	-	250	ok	-	-	-	-	-
+1770000317.013927	ChY0Ud3MDJfp62sAX1	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/home/b/e	-	-	250	ok	-	-	-	-	-
+1770000317.021926	ChY0Ud3MDJfp62sAX1	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/e	-	-	250	ok	-	-	-	-	-
+1770000317.025926	ChY0Ud3MDJfp62sAX1	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/y	-	-	250	ok	-	-	-	-	-
+1770000317.029925	ChY0Ud3MDJfp62sAX1	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/C:\\z	-	-	250	ok	-	-	-	-	-
+1770000317.033925	ChY0Ud3MDJfp62sAX1	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/c:/b	-	-	250	ok	-	-	-	-	-
+1770000317.037925	ChY0Ud3MDJfp62sAX1	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/..	-	-	250	ok	-	-	-	-	-
+1770000317.041924	ChY0Ud3MDJfp62sAX1	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/..	-	-	250	ok	-	-	-	-	-
+1770000317.045924	ChY0Ud3MDJfp62sAX1	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/.	-	-	250	ok	-	-	-	-	-
+1770000317.049924	ChY0Ud3MDJfp62sAX1	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/a	-	-	250	ok	-	-	-	-	-
+1770000317.065923	CQSdiA12eeNCF3taI7	10.3.0.2	40081	10.3.0.1	21	a	<hidden>	RETR	ftp://10.3.0.1/./g	-	-	550	g: no	-	-	-	-	-
+1770000317.065923	CQSdiA12eeNCF3taI7	10.3.0.2	40081	10.3.0.1	21	a	<hidden>	DELE	ftp://10.3.0.1/./f	-	-	550	f: no such file	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f0	-	-	250	f0	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f1	-	-	250	f1	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f2	-	-	250	f2	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f3	-	-	250	f3	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f4	-	-	250	f4	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f5	-	-	250	f5	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f6	-	-	250	f6	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f7	-	-	250	f7	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f8	-	-	250	f8	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f9	-	-	250	f9	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f10	-	-	250	f10	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f11	-	-	250	f11	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f12	-	-	250	f12	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f13	-	-	250	f13	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f14	-	-	250	f14	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f15	-	-	250	f15	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f16	-	-	250	f16	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f17	-	-	250	f17	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f18	-	-	250	f18	-	-	-	-	-
+1770000317.227911	CstH84cMDKS6NgULd	10.3.0.2	40091	10.3.0.1	2121	a	-	DELE	ftp://10.3.0.1/./q	-	-	250	ok	-	-	-	-	-
+1770000317.314905	CrkllW3o6VZSYbQPeg	10.3.0.2	40096	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./a	-	-	250	lost	-	-	-	-	-
+1770000317.346902	C1m8znxFxQddPECa1	10.3.0.2	40097	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./b	-	-	250	b	-	-	-	-	-
+1770000317.369901	Ctvxdb2Rt8vHf1BUN7	10.3.0.2	40098	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./c	-	-	250	c	-	-	-	-	-
+1770000317.384900	CUqi7i2W5j7eiKZoJ7	10.3.0.2	40099	10.3.0.1	21	a	-	DELE	ftp://10.3.0.1/./q	-	-	250	q	-	-	-	-	-
+1770000317.489892	CWtNSb2yRCMSa9iHuj	10.3.0.2	40106	10.3.0.1	21	bob	<hidden>	PASV	-	-	-	227	x (10,3,0,1,156,171)	T	10.3.0.2	10.3.0.1	40107	-
+1770000316.243982	CtZjEM3qd79TrNBga2	10.3.0.2	40019	10.3.0.1	21	ANONYMOUS	me@x	STOR	ftp://10.3.0.1/./f	-	-	226	ok	-	-	-	-	-
+1770000316.291979	CUlDvP3ucaYNe0SbD	10.3.0.2	40024	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
+1770000316.303978	CWRiiN3F10sGw2tu3f	10.3.0.2	40025	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
+1770000316.351974	CgmBvLCIe1sYEsiQ4	10.3.0.2	40029	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
+1770000316.375973	C66VOJ3675uF1ZOhJi	10.3.0.2	40031	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
+1770000316.387972	CKVODh48tQnrVqKxG7	10.3.0.2	40032	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
+1770000316.411970	C5yUtx21tj2XV0JlBd	10.3.0.2	40034	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
+1770000316.423969	CLdOgv2x0YQZaI3jE1	10.3.0.2	40035	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	220	a	-	-	-	-	-
+1770000316.435968	CFxUmU2okOKxLlU9Ce	10.3.0.2	40036	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	220	no end250 fine 250	-	-	-	-	-
+1770000316.447968	CUg7fD20o7CIYi6dl7	10.3.0.2	40037	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	220	cr only\x0d250 fine 250	-	-	-	-	-
+1770000316.459967	CgaV1C4lwqrVZyyqNa	10.3.0.2	40038	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	0	225 b 123456789	-	-	-	-	-
+1770000316.471966	CoM7AO3wJ8hJqasB4b	10.3.0.2	40039	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
+1770000316.483965	C7LfGm4OkgIYYAlfs9	10.3.0.2	40040	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
+1770000316.495964	CPyHVR2ERESWP7hYDg	10.3.0.2	40041	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
+1770000316.507963	Ctlsis39n2CtON46rk	10.3.0.2	40042	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
+1770000316.519962	CDyCPs4TWwzrVc47W2	10.3.0.2	40043	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
+1770000316.531961	Cs5uRL1kN6opdQClC7	10.3.0.2	40044	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
+1770000316.543961	Cs0t4IpMCJXpLD4Lj	10.3.0.2	40045	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
+1770000316.558959	CpR5cY2uOK2uT1AkAd	10.3.0.2	40046	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./m	-	-	250	fine 250	-	-	-	-	-
+1770000316.570959	Cd4fkg2m31txF2EJdj	10.3.0.2	40047	10.3.0.1	21	<unknown>	-	NOOP	-	-	-	200	k	-	-	-	-	-
+1770000316.582958	C2zRe94IS5u98e0FN3	10.3.0.2	40048	10.3.0.1	21	<unknown>	-	QUIT	\x0dNOOP	-	-	200	k	-	-	-	-	-
+1770000316.594957	ClJhzgdNimruP3RAb	10.3.0.2	40049	10.3.0.1	21	x	-	USER	x	-	-	200	k	-	-	-	-	-
+1770000316.606956	CoUSEl1Ha26YG705I4	10.3.0.2	40050	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./ab	-	-	200	k	-	-	-	-	-
+1770000316.618955	CBOAxPd57PNJYjNbj	10.3.0.2	40051	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./\xe9	-	-	200	k	-	-	-	-	-
+1770000316.630954	CK9YC54UmnEeuNLEW3	10.3.0.2	40052	10.3.0.1	21	<unknown>	-	SITE	EXEC x	-	-	200	k	-	-	-	-	-
+1770000316.646953	CriSNi19J5Ljr24phk	10.3.0.2	40053	10.3.0.1	21	<unknown>	-	PART	-	-	-	200	k	-	-	-	-	-
+1770000316.658952	CkbwJk2YmmlYC67xpg	10.3.0.2	40054	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./x	-	-	200	k	-	-	-	-	-
+1770000316.666952	C6ZdwR1CLkcq3tvPY2	10.3.0.2	40055	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./x	-	-	200	k	-	-	-	-	-
+1770000316.678951	C4keNH4NsaHH9XyU1	10.3.0.2	40056	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./x  y 	-	-	200	k	-	-	-	-	-
+1770000316.690950	ChJVM1hjdjThgR7Xd	10.3.0.2	40057	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/.	-	-	200	k	-	-	-	-	-
+1770000316.702949	CsmBUP3Dp97LKPwFxg	10.3.0.2	40058	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/.	-	-	200	k	-	-	-	-	-
+1770000316.712948	CsIu9mz3rglI6BEOd	10.3.0.2	40059	10.3.0.1	21	<unknown>	-	<init>	-	-	-	200	k	-	-	-	-	-
+1770000316.724947	CCEjje26fndtaiTJ8	10.3.0.2	40060	10.3.0.1	21	<unknown>	-	<init>	-	-	-	200	k	-	-	-	-	-
+1770000316.738946	C8HXzr1HiVCaah6yNf	10.3.0.2	40061	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./-	-	-	200	k	-	-	-	-	-
+1770000316.750946	CBcujJ3eLbk1HrmR1k	10.3.0.2	40062	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./(empty)	-	-	200	k	-	-	-	-	-
+1770000316.762945	CIb2kn3CLeMyhxNwd2	10.3.0.2	40063	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./a,b\\c	-	-	200	k	-	-	-	-	-
+1770000316.774944	CqYyBS39xcnMeq5x9g	10.3.0.2	40064	10.3.0.1	21	(empty)	-	USER	-	-	-	200	k	-	-	-	-	-
+1770000316.784943	CPWZLjsre6TEPv0cg	10.3.0.2	40065	10.3.0.1	21	<unknown>	-	<init>	-	-	-	200	k	-	-	-	-	-
+1770000316.798942	CPvlwV3cZ7GASgf0Jl	10.3.0.2	40066	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./\x0bx	-	-	200	k	-	-	-	-	-
+1770000316.810941	Cc8sBs6baGbkZ4x21	10.3.0.2	40067	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./x\x0d	-	-	200	k	-	-	-	-	-
+1770000316.822940	CzE5Ac1pMlFwYI2aok	10.3.0.2	40068	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./x	-	-	200	k	-	-	-	-	-
+1770000316.834939	CLJ8vd3LzYstoWcT2	10.3.0.2	40069	10.3.0.1	21	<unknown>	-	A.B	c	-	-	200	k	-	-	-	-	-
+1770000316.844939	C3aEGP1xdPIabUVoG4	10.3.0.2	40070	10.3.0.1	21	<unknown>	-	<init>	-	-	-	200	k	-	-	-	-	-
+1770000316.858938	CwyoyI2xPZ0FqTgw1a	10.3.0.2	40071	10.3.0.1	21	<unknown>	-	ABOR	-	-	-	200	k	-	-	-	-	-
+1770000316.870937	CDOWNT39ZBGONAHn6j	10.3.0.2	40072	10.3.0.1	21	<unknown>	-	LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL	y	-	-	200	k	-	-	-	-	-
+1770000316.880936	CmPh0n3JYez0QGXT87	10.3.0.2	40073	10.3.0.1	21	<unknown>	-	<init>	-	-	-	200	k	-	-	-	-	-
+1770000316.894935	CILJxg3szKiOVSSAui	10.3.0.2	40074	10.3.0.1	21	<unknown>	-	1AB	-	-	-	200	k	-	-	-	-	-
+1770000316.909934	CiaFrc4xExXqoOP4If	10.3.0.2	40075	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	-	-	200	k	-	-	-	-	-
+1770000316.921933	CN9mmqC1LPtlgqDLb	10.3.0.2	40076	10.3.0.1	21	uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu	-	USER	uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu	-	-	200	k	-	-	-	-	-
+1770000316.933932	CF9gYr4eBmwoGTKruj	10.3.0.2	40077	10.3.0.1	21	<unknown>	<hidden>	PASS	<hidden>	-	-	200	k	-	-	-	-	-
+1770000316.953931	COMnDH3ByWiRZS4hx3	10.3.0.2	40078	10.3.0.1	21	root	<hidden>	PASS	<hidden>	-	-	530	Login incorrect.	-	-	-	-	-
+1770000316.965930	CtCe352oTbdKCDpLNa	10.3.0.2	40079	10.3.0.1	21	<unknown>	-	PASV	-	-	-	530	login first	-	-	-	-	-
+1770000317.053924	ChY0Ud3MDJfp62sAX1	10.3.0.2	40080	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/../../q	-	-	250	ok	-	-	-	-	-
+1770000317.077922	CVZETR1I6s7HMsfgV5	10.3.0.2	40082	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./f19	-	-	250	f24	-	-	-	-	-
+1770000317.093921	CuOWn749SBpRUpfxL8	10.3.0.2	40083	10.3.0.1	2121	a	-	DELE	ftp://10.3.0.1/./q	-	-	250	ok	-	-	-	-	-
+1770000317.109920	CqWzMt38HYSYTHQ3S7	10.3.0.2	40084	10.3.0.1	2121	a	-	DELE	ftp://10.3.0.1/./q	-	-	250	ok	-	-	-	-	-
+1770000317.129918	CrzdGz2Yl1mOsvKUVi	10.3.0.2	40085	10.3.0.1	2121	a	-	DELE	ftp://10.3.0.1/./q	-	-	250	ok	-	-	-	-	-
+1770000317.143917	CAbB983aL4Ozn46Vll	10.3.0.2	40086	10.3.0.1	2121	a	-	USER	a	-	-	220	x	-	-	-	-	-
+1770000317.209912	ClikqD2BEZDQoAKwBa	10.3.0.2	40090	10.3.0.1	2121	a	-	DELE	ftp://10.3.0.1/./q	-	-	250	ok	-	-	-	-	-
+1770000317.241910	CYQ6Ae3DydPiyLug9c	10.3.0.2	40092	10.3.0.1	2121	a	-	DELE	ftp://10.3.0.1/./q	-	-	250	ok	-	-	-	-	-
+1770000317.277907	C2Xj3n1xbg8zEauY2f	10.3.0.2	40094	10.3.0.1	2811	bob	<hidden>	DELE	ftp://10.3.0.1/./q	-	-	250	ok	-	-	-	-	-
+1770000317.294906	C7zxstHXI9k34Voi6	10.3.0.2	40095	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./q	-	-	250	ok	-	-	-	-	-
+1770000317.321904	CrkllW3o6VZSYbQPeg	10.3.0.2	40096	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./b	-	-	250	b	-	-	-	-	-
+1770000317.341903	C1m8znxFxQddPECa1	10.3.0.2	40097	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./a	-	-	250	b	-	-	-	-	-
+1770000317.369901	Ctvxdb2Rt8vHf1BUN7	10.3.0.2	40098	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./ab	-	-	250	c	-	-	-	-	-
+1770000317.397899	CiuVw5B2v9MYoT524	10.3.0.2	40100	10.3.0.1	21	a	-	DELE	ftp://10.3.0.1/./q	-	-	250	q	-	-	-	-	-
+1770000317.411898	CQBVtd243I8AVYF3Wg	10.3.0.2	40101	10.3.0.1	21	a	-	DELE	ftp://10.3.0.1/./q	-	-	250	q	-	-	-	-	-
+1770000317.419897	Cl6X2c4sxN2xjJHtJ5	10.3.0.2	40102	10.3.0.1	21	<unknown>	-	<init>	-	-	-	220	x	-	-	-	-	-
+1770000317.439896	CEeq2b4jKxWDjALYbd	10.3.0.2	40103	10.3.0.1	21	a	-	DELE	ftp://10.3.0.1/./q	-	-	250	q	-	-	-	-	-
+1770000317.454895	CZjxJ93MsZOrVIDzR4	10.3.0.2	40104	10.3.0.1	21	a	-	DELE	ftp://10.3.0.1/./q	-	-	250	q	-	-	-	-	-
+1770000317.463894	CSyrIegPgqzkGMX02	10.3.0.2	40105	10.3.0.1	21	<unknown>	-	<init>	-	-	-	220	x	-	-	-	-	-
+1770000317.493892	CWtNSb2yRCMSa9iHuj	10.3.0.2	40106	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./f	image/png	0	226	k	-	-	-	-	FTwC811Tw2ducfPXcb
+1770000323.529889	CS6QQ81x37AVlPYWQ9	10.3.0.2	40109	10.3.0.1	21	bob	<hidden>	PASV	-	-	-	227	x (10,3,0,1,156,174)	T	10.3.0.2	10.3.0.1	40110	-
+1770000323.509891	CWtNSb2yRCMSa9iHuj	10.3.0.2	40106	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./q	-	-	250	q	-	-	-	-	-
+1770000323.533889	CS6QQ81x37AVlPYWQ9	10.3.0.2	40109	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./f	image/png	0	226	k	-	-	-	-	F88gdT24cvcQpCLvAc
+1770000329.570886	CYWmUC4lr2TMi0OzG2	10.3.0.2	40112	10.3.0.1	21	bob	<hidden>	PASV	-	-	-	227	x (10,3,0,1,156,177)	T	10.3.0.2	10.3.0.1	40113	-
+1770000329.550888	CS6QQ81x37AVlPYWQ9	10.3.0.2	40109	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./q	-	-	250	q	-	-	-	-	-
+1770000329.574886	CYWmUC4lr2TMi0OzG2	10.3.0.2	40112	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./f	<unknown>	0	226	k	-	-	-	-	FOeNuBT6efKqHp37a
+1770000335.612883	CzaOcN2Irur6RFh	10.3.0.2	40115	10.3.0.1	21	bob	<hidden>	PASV	-	-	-	227	x (10,3,0,1,156,180)	T	10.3.0.2	10.3.0.1	40116	-
+1770000335.592885	CYWmUC4lr2TMi0OzG2	10.3.0.2	40112	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./q	-	-	250	q	-	-	-	-	-
+1770000335.616883	CzaOcN2Irur6RFh	10.3.0.2	40115	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./f	image/png	0	226	k	-	-	-	-	FVUvre2cT8HZQ8vqnd
+1770000341.655880	C2KnIh3zu2YLFhH5f9	10.3.0.2	40118	10.3.0.1	21	bob	<hidden>	PASV	-	-	-	227	x (10,3,0,1,156,183)	T	10.3.0.2	10.3.0.1	40119	-
+1770000341.635881	CzaOcN2Irur6RFh	10.3.0.2	40115	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./q	-	-	250	q	-	-	-	-	-
+1770000341.659880	C2KnIh3zu2YLFhH5f9	10.3.0.2	40118	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./f	image/png	0	226	k	-	-	-	-	FlyaIg46M0cQHSMl6f
+1770000347.693877	CzeDYwhsuiqifvt98	10.3.0.2	40121	10.3.0.1	21	bob	<hidden>	PASV	-	-	-	227	x (10,3,0,1,156,186)	T	10.3.0.2	10.3.0.1	40122	-
+1770000347.673879	C2KnIh3zu2YLFhH5f9	10.3.0.2	40118	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./q	-	-	250	q	-	-	-	-	-
+1770000347.697877	CzeDYwhsuiqifvt98	10.3.0.2	40121	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./f	image/png	0	226	k	-	-	-	-	Fy8CX521xVE7V9yOU2
+1770000353.732874	CoI7oG1jVtJ11612Y6	10.3.0.2	40124	10.3.0.1	21	bob	<hidden>	PASV	-	-	-	227	x (10,3,0,1,156,189)	T	10.3.0.2	10.3.0.1	40125	-
+1770000353.712876	CzeDYwhsuiqifvt98	10.3.0.2	40121	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./q	-	-	250	q	-	-	-	-	-
+1770000353.736874	CoI7oG1jVtJ11612Y6	10.3.0.2	40124	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./f	-	0	226	k	-	-	-	-	-
+1770000359.769872	CML4ml4e5qYNMgEcm1	10.3.0.2	40127	10.3.0.1	21	bob	<hidden>	PORT	10,3,0,2,156,192	-	-	200	ok	F	10.3.0.1	10.3.0.2	40128	-
+1770000359.773871	CML4ml4e5qYNMgEcm1	10.3.0.2	40127	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./a	image/png	0	226	ok	-	-	-	-	FVl2Yn3xgbXwarIUCi
+1770000360.788870	CML4ml4e5qYNMgEcm1	10.3.0.2	40127	10.3.0.1	21	bob	<hidden>	PORT	10,3,0,2,156,192	-	-	200	ok	F	10.3.0.1	10.3.0.2	40128	-
+1770000359.749873	CoI7oG1jVtJ11612Y6	10.3.0.2	40124	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./q	-	-	250	q	-	-	-	-	-
+1770000360.792870	CML4ml4e5qYNMgEcm1	10.3.0.2	40127	10.3.0.1	21	bob	<hidden>	RETR	ftp://10.3.0.1/./a	image/png	0	226	ok	-	-	-	-	FmvmHr2gtV9mz04jch
+1770000761.855865	CCvRC030ICImGttCTk	10.3.0.2	40129	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./x	-	-	250	k	-	-	-	-	-
+1770000761.875864	C0iBHg3Oi0unxVzGY3	10.3.0.2	40134	10.3.0.1	2121	bob	<hidden>	DELE	ftp://10.3.0.1/./x	-	-	250	k	-	-	-	-	-
+1770004351.883863	CCvRC030ICImGttCTk	10.3.0.2	40129	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./x	-	-	250	k	-	-	-	-	-
+1770004351.903862	C0iBHg3Oi0unxVzGY3	10.3.0.2	40134	10.3.0.1	2121	bob	<hidden>	DELE	ftp://10.3.0.1/./x	-	-	250	k	-	-	-	-	-
+1770007961.911861	C8ulVk1EhggWyi1k8g	10.3.0.2	40129	10.3.0.1	21	<unknown>	-	DELE	ftp://10.3.0.1/./x	-	-	250	k	-	-	-	-	-
+1770007962.077849	CiPSKU3WbhdSTsQryi	10.3.0.2	40143	10.3.0.1	21	<unknown>	-	GET	/ HTTP/1.0	-	-	220	x	-	-	-	-	-
+1770007962.070850	C4n7aC4Fu1FU9jT2Id	10.3.0.2	40142	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./f	-	-	230	Logged in	-	-	-	-	-
+1770007962.052851	CxcGGD41iZ0BvFeqR8	10.3.0.2	40141	10.3.0.1	21	bob	<hidden>	DELE	ftp://10.3.0.1/./f	-	-	250	ok	-	-	-	-	-
+1770007962.032853	CHV1sG3n0RJSrpCkje	10.3.0.2	40140	10.3.0.1	21	x	-	DELE	ftp://10.3.0.1/./f	-	-	250	ok	-	-	-	-	-
+1770007962.012854	Cyu87m2nJKZuQAgji	10.3.0.2	40139	10.3.0.1	21	x	-	DELE	ftp://10.3.0.1/./f	-	-	250	ok	-	-	-	-	-
+1770007961.992856	CUdEFWIuoD42dwH51	10.3.0.2	40138	10.3.0.1	21	x	-	DELE	ftp://10.3.0.1/./f	-	-	250	ok	-	-	-	-	-
+1770007961.972857	CfsKuKMVCxMlMW8Nf	10.3.0.2	40137	10.3.0.1	21	x	-	DELE	ftp://10.3.0.1/./f	-	-	250	ok	-	-	-	-	-
+1770007961.944859	CedYcQCdf8dDNPNdc	10.3.0.2	40136	10.3.0.1	21	<unknown>	-	AUTH	TLS	-	-	234	go	-	-	-	-	-
+#close	2026-12-23-09-44-15

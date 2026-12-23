@@ -100,7 +100,7 @@
     "crates_oxiwatch_tests_data_conn_fragments.pcap": {"conn": {"cells": 100.0, "rows": 100.0}},
     "crates_oxiwatch_tests_data_conn_tcp_history.pcap": {"conn": {"cells": 100.0, "rows": 100.0}},
     "crates_oxiwatch_tests_data_conn_timers.pcap": {"conn": {"cells": 100.0, "rows": 100.0}, "dns": {"cells": 100.0, "rows": 100.0}},
-    "crates_oxiwatch_tests_data_ftp_cases.pcap": {"conn": {"cells": 100.0, "rows": 100.0}, "ftp": {"cells": 100.0, "rows": 100.0}, "http": {"rows": 0.0}},
+    "crates_oxiwatch_tests_data_ftp_cases.pcap": {"conn": {"cells": 100.0, "rows": 100.0}, "ftp": {"cells": 100.0, "rows": 100.0}, "http": {"rows": 0.0}, "ssh": {"cells": 100.0, "rows": 100.0}},
     "crates_oxiwatch_tests_data_http_cases.pcap": {"conn": {"cells": 99.65, "rows": 100.0}, "http": {"cells": 100.0, "rows": 100.0}, "ssh": {"cells": 100.0, "rows": 100.0}},
     "crates_oxiwatch_tests_data_rules_events.pcap": {"conn": {"cells": 100.0, "rows": 100.0}, "dns": {"cells": 100.0, "rows": 100.0}, "ssh": {"cells": 100.0, "rows": 100.0}},
     "crates_oxiwatch_tests_data_tls_sweep_alert.pcap.gz": {"conn": {"cells": 100.0, "rows": 100.0}, "ssl": {"cells": 100.0, "rows": 100.0}},

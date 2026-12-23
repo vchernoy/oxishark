@@ -78,10 +78,13 @@ impl Lines {
         out
     }
 
-    /// The text after the last line end, at the end of the stream.
+    /// The text after the last line end, at the end of the stream; none inside a Telnet command.
     pub(super) fn rest(&mut self) -> Option<Vec<u8>> {
-        let line = std::mem::take(&mut self.line);
-        (!line.is_empty()).then_some(line)
+        let mut line = std::mem::take(&mut self.line);
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        (!line.is_empty() && self.telnet == Telnet::Text).then_some(line)
     }
 }
 
@@ -388,13 +391,15 @@ mod tests {
     fn lines_like_zeek() {
         assert_eq!(
             lines(b"a\rb\nc\r\n\r\nd\r\r\npart\r"),
-            [&b"a\rb"[..], b"c", b"", b"d\r", b"part\r"]
+            [&b"a\rb"[..], b"c", b"", b"d\r", b"part"]
         );
         assert_eq!(
             lines(b"a \xff\xfb\x01b\xff\xfd\xfec\xff\xffd\xff\xfa\x01\x02\xff\xf0e\xff\xf9f\0\n"),
             [b"a bc\xffdef"]
         );
         assert_eq!(lines(b"\xe9\xff\r\nx"), [&b"\xe9"[..], b"x"]);
+        // An unfinished line inside a Telnet command is not given.
+        assert_eq!(lines(b"x\npart\xff\xfa"), [b"x"]);
     }
 
     #[test]

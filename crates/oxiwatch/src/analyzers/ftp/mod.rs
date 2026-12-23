@@ -5,14 +5,15 @@
 //! recognised (`service` `ftp-data`). What the scripts receive (the events of Zeek's FTP analyzer)
 //! was observed, see [`parse`] and `docs/oxiwatch.md`.
 use super::http::magic;
-use super::http::stream::Stream;
+use super::http::stream::{Delivery, SYN, Stream};
 use super::text::{flag, opt_string, string};
 use crate::analyzer::{Analyzer, ByConn, Ctx};
 use crate::conn::{Proto, Seen, Uid};
 use crate::log::seconds;
 use crate::writer::{Builder, LogSpec, Row, UNSET};
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 use std::net::IpAddr;
 use std::rc::Rc;
 
@@ -67,9 +68,15 @@ const MAX_ARG: usize = 4096;
 const MAX_REPLY: usize = 4096;
 const MAX_EXPECTED: usize = 100_000;
 /// The working directory is not followed into a longer path than this.
-const MAX_CWD: usize = 16 * 1024;
+const MAX_CWD: usize = 1024;
+/// Bytes held after a hole in a control connection.
+const MAX_HELD: usize = 1 << 20;
+/// Bytes held after a hole in a data connection, of which only the first few matter.
+const MAX_FILE_HELD: usize = 64 * 1024;
 /// How long a data connection is expected after its command, in nanoseconds.
 const EXPECT: u64 = 300 * 1_000_000_000;
+/// How long Zeek keeps a closed TCP connection (`tcp_close_delay`), in nanoseconds.
+const TCP_CLOSED: u64 = 5 * 1_000_000_000;
 /// Zeek's `DPD::ignore_violations_after`.
 const IGNORE_VIOLATIONS_AFTER: u64 = 10 * 1024;
 /// Zeek's `dpd_buffer_size` and `dpd_max_packets`.
@@ -140,11 +147,21 @@ fn may_answer(command: &str, code: u16) -> bool {
 #[derive(Debug, Default)]
 pub(super) struct Ftp {
     /// The open TCP connections that are FTP control connections or still may be.
-    conns: ByConn<Box<Conn>>,
+    conns: ByConn<Slot>,
     /// The open data connections whose files are still to be recognised or whose end matters.
     data: ByConn<Box<Data>>,
     expected: Expected,
+    /// The latest data connection to end, and the announcement that ended with it.
+    closed: Option<Closed>,
     rows: Vec<(u64, Row)>,
+}
+
+#[derive(Debug)]
+struct Closed {
+    from: (IpAddr, u16),
+    to: (IpAddr, u16),
+    last: u64,
+    channel: (u64, u64),
 }
 
 /// The data connections that commands have announced.
@@ -156,26 +173,58 @@ struct Expected {
     /// Until when a connection from an address to an address and port is taken for FTP data
     /// (Zeek's scheduled analyzers).
     scheduled: HashMap<(IpAddr, IpAddr, u16), u64>,
+    /// When the entries of the two tables are to be looked at again: one element per entry.
+    channel_ends: Ends<(IpAddr, u16)>,
+    scheduled_ends: Ends<(IpAddr, IpAddr, u16)>,
 }
 
 impl Expected {
     fn add(&mut self, control: u64, channel: &Channel, now: u64) -> bool {
+        self.expire(now);
         let to = (channel.resp, channel.port);
         if self.channels.len() >= MAX_EXPECTED && !self.channels.contains_key(&to) {
-            self.channels.retain(|_, (_, at)| now < *at + EXPECT);
-            if self.channels.len() >= MAX_EXPECTED {
-                return false;
+            return false;
+        }
+        self.expect(to, (control, now));
+        if self.scheduled.len() < 2 * MAX_EXPECTED {
+            let key = (channel.orig, to.0, to.1);
+            let until = now.saturating_add(EXPECT);
+            if self.scheduled.insert(key, until).is_none() {
+                self.scheduled_ends.push(Reverse((until, key)));
             }
         }
-        if self.scheduled.len() >= 2 * MAX_EXPECTED {
-            self.scheduled.retain(|_, until| now < *until);
-        }
-        self.channels.insert(to, (control, now));
-        if self.scheduled.len() < 2 * MAX_EXPECTED {
-            self.scheduled
-                .insert((channel.orig, to.0, to.1), now + EXPECT);
-        }
         true
+    }
+
+    fn expect(&mut self, to: (IpAddr, u16), channel: (u64, u64)) {
+        if self.channels.insert(to, channel).is_none() {
+            self.channel_ends
+                .push(Reverse((channel.1.saturating_add(EXPECT), to)));
+        }
+    }
+
+    /// Forgets what is no longer expected at `now`. An entry renewed since is looked at again
+    /// when its new time comes, so a packet costs no more than what it adds.
+    fn expire(&mut self, now: u64) {
+        while let Some(to) = due(&mut self.channel_ends, now) {
+            if let Some((_, at)) = self.channels.get(&to) {
+                let until = at.saturating_add(EXPECT);
+                if until <= now {
+                    self.channels.remove(&to);
+                } else {
+                    self.channel_ends.push(Reverse((until, to)));
+                }
+            }
+        }
+        while let Some(key) = due(&mut self.scheduled_ends, now) {
+            if let Some(&until) = self.scheduled.get(&key) {
+                if until <= now {
+                    self.scheduled.remove(&key);
+                } else {
+                    self.scheduled_ends.push(Reverse((until, key)));
+                }
+            }
+        }
     }
 
     /// Whether a new connection was announced.
@@ -197,10 +246,26 @@ impl Expected {
     }
 }
 
+/// Keys by the time when they are due, the earliest first.
+type Ends<K> = BinaryHeap<Reverse<(u64, K)>>;
+
+/// Takes the next key whose time has come.
+fn due<K: Ord + Copy>(ends: &mut Ends<K>, now: u64) -> Option<K> {
+    let Reverse((at, key)) = *ends.peek()?;
+    if at > now {
+        return None;
+    }
+    ends.pop();
+    Some(key)
+}
+
 /// A data connection.
 #[derive(Debug)]
 struct Data {
+    from: (IpAddr, u16),
     to: (IpAddr, u16),
+    /// When its latest packet was captured.
+    last: u64,
     /// The first bytes of both sides together, until a first judgement of the type.
     start: Vec<u8>,
     started: bool,
@@ -222,10 +287,58 @@ struct File {
     done: bool,
 }
 
+impl File {
+    fn new() -> Self {
+        Self {
+            stream: Stream::holding(MAX_FILE_HELD),
+            ..Self::default()
+        }
+    }
+}
+
+impl Closed {
+    /// The new connection has the same endpoints and comes before Zeek would have forgotten the
+    /// old one: the announcement holds for it too (the script's `ftp_data_reuse`).
+    fn reused(&self, seen: &Seen, now: u64) -> bool {
+        self.from == seen.orig && self.to == seen.resp && now < self.last.saturating_add(TCP_CLOSED)
+    }
+}
+
 /// A TCP connection that is a control connection or may be one.
+#[derive(Debug)]
+enum Slot {
+    /// Only SYNs were seen: so little is kept that a flood of them costs next to nothing.
+    Hello(Hello),
+    Open(Box<Conn>),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Hello {
+    /// The responder's port.
+    port: u16,
+    /// The sequence number of each side's SYN.
+    seqs: [Option<u32>; 2],
+    /// The roles changed after the first packet.
+    flipped: bool,
+}
+
+impl Slot {
+    fn session(self) -> Option<Box<Session>> {
+        match self {
+            Slot::Open(conn) => conn.session,
+            Slot::Hello(_) => None,
+        }
+    }
+}
+
+/// What is kept from the first packet after the SYNs on.
 #[derive(Debug, Default)]
 struct Conn {
     streams: [Stream; 2],
+    /// The server's SYN was captured.
+    opened: bool,
+    /// Bytes were skipped because the capture misses them.
+    gap: bool,
     /// Payload bytes of both sides (for [`IGNORE_VIOLATIONS_AFTER`]).
     bytes: u64,
     pia: Pia,
@@ -329,36 +442,55 @@ impl Analyzer for Ftp {
             return;
         };
         let now = ctx.ts();
+        let ack = ctx.ack();
         if seen.new && seen.proto == Proto::Tcp {
-            if self.expected.applies(seen, now) && self.expected.control(seen.resp, now).is_some() {
-                let data = Data {
-                    to: seen.resp,
-                    start: Vec::new(),
-                    started: false,
-                    files: [File::default(), File::default()],
-                };
-                self.data.insert(seen.index, Box::new(data));
-            }
-            let conn = Conn {
-                parser: PORTS.contains(&seen.resp.1).then(Box::default),
-                ..Conn::default()
+            self.announced(seen, now);
+            let hello = Hello {
+                port: seen.resp.1,
+                seqs: [None, None],
+                flipped: false,
             };
-            self.conns.insert(seen.index, Box::new(conn));
+            self.conns.insert(seen.index, Slot::Hello(hello));
+        } else if let Some(Slot::Hello(hello)) = self.conns.get_mut(&seen.index) {
+            if hello.port != seen.resp.1 {
+                // The first packet was the server's: only now the roles are known.
+                hello.port = seen.resp.1;
+                hello.seqs.swap(0, 1);
+                hello.flipped = true;
+                self.announced(seen, now);
+            }
         }
         let side = usize::from(!seen.from_orig);
         if !self.data.is_empty() {
-            self.data_packet(seen.index, side, flags, seq, ctx.payload(), now);
+            if let Some(data) = self.data.get_mut(&seen.index) {
+                data.last = now;
+            }
+            if let Some(ack) = ack {
+                self.data_packet(seen.index, 1 - side, now, |s| s.acked(ack));
+            }
+            self.data_packet(seen.index, side, now, |s| Delivery {
+                gap: 0,
+                data: s.segment(flags, seq, ctx.payload()),
+            });
         }
-        let Some(conn) = self.conns.get_mut(&seen.index) else {
+        let Some(slot) = self.conns.get_mut(&seen.index) else {
             return;
         };
         let payload = ctx.payload();
-        conn.bytes += payload.len() as u64;
-        let Some(stream) = conn.streams.get_mut(side) else {
+        if let Slot::Hello(hello) = slot {
+            if flags & SYN != 0 && payload.is_empty() {
+                if let Some(first) = hello.seqs.get_mut(side) {
+                    first.get_or_insert(seq);
+                }
+                return;
+            }
+            *slot = Slot::Open(Box::new(Conn::new(hello)));
+        }
+        let Slot::Open(conn) = slot else {
             return;
         };
-        let pieces = stream.segment(flags, seq, payload);
-        let ended = stream.ended;
+        conn.opened |= side == 1 && flags & SYN != 0;
+        conn.bytes += payload.len() as u64;
         let known = conn.confirmed;
         let mut sink = Sink {
             now,
@@ -366,12 +498,18 @@ impl Analyzer for Ftp {
             expected: &mut self.expected,
             rows: &mut self.rows,
         };
-        for piece in pieces {
-            conn.deliver(side, &piece, &mut sink);
+        if let Some(ack) = ack {
+            let skipped = conn.streams.get_mut(1 - side).map(|s| s.acked(ack));
+            if let Some(d) = skipped {
+                conn.pieces(1 - side, d.gap > 0, d.data, &mut sink);
+            }
         }
-        if ended {
-            conn.end(side, &mut sink);
-        }
+        let pieces = conn
+            .streams
+            .get_mut(side)
+            .map(|s| s.segment(flags, seq, payload))
+            .unwrap_or_default();
+        conn.pieces(side, false, pieces, &mut sink);
         if conn.confirmed && !known {
             ctx.keep.set(true);
         }
@@ -402,9 +540,18 @@ impl Analyzer for Ftp {
                     self.recognised(file.control, magic::mime(&file.head, true));
                 }
             }
-            self.expected.channels.remove(&data.to);
+            self.closed = self
+                .expected
+                .channels
+                .remove(&data.to)
+                .map(|channel| Closed {
+                    from: data.from,
+                    to: data.to,
+                    last: data.last,
+                    channel,
+                });
         }
-        if let Some(mut session) = self.conns.remove(&conn).and_then(|c| c.session) {
+        if let Some(mut session) = self.conns.remove(&conn).and_then(Slot::session) {
             session.finish(&mut self.rows);
         }
         service
@@ -420,30 +567,64 @@ impl Analyzer for Ftp {
         if self.data.contains_key(&conn) {
             return Some("ftp-data");
         }
-        self.conns.get(&conn)?.confirmed.then_some("ftp")
+        match self.conns.get(&conn)? {
+            Slot::Open(c) => c.confirmed.then_some("ftp"),
+            Slot::Hello(_) => None,
+        }
     }
 }
 
 impl Ftp {
+    /// A connection begins: it carries FTP data if a command announced it.
+    fn announced(&mut self, seen: &Seen, now: u64) {
+        if let Some(c) = self.closed.take().filter(|c| c.reused(seen, now)) {
+            self.expected.expect(c.to, c.channel);
+        }
+        if self.expected.applies(seen, now) && self.expected.control(seen.resp, now).is_some() {
+            let data = Data {
+                from: seen.orig,
+                to: seen.resp,
+                last: now,
+                start: Vec::new(),
+                started: false,
+                files: [File::new(), File::new()],
+            };
+            self.data.insert(seen.index, Box::new(data));
+        }
+    }
+
     /// One packet of a data connection: only the first bytes of each side matter.
     fn data_packet(
         &mut self,
         index: u64,
         side: usize,
-        flags: u16,
-        seq: u32,
-        payload: &[u8],
         now: u64,
+        deliver: impl FnOnce(&mut Stream) -> Delivery,
     ) {
         let Some(data) = self.data.get_mut(&index) else {
             return;
         };
         let to = data.to;
-        let Some(file) = data.files.get_mut(side).filter(|f| !f.done) else {
+        let Some(file) = data.files.get_mut(side) else {
             return;
         };
-        let mut first = None;
-        for piece in file.stream.segment(flags, seq, payload) {
+        if file.done && data.started {
+            // Nothing more to learn from this side.
+            file.stream = Stream::default();
+            return;
+        }
+        let delivery = deliver(&mut file.stream);
+        let mut found = Vec::new();
+        if delivery.gap > 0 && !file.done {
+            // Observed: at a hole Zeek judges the file by what came before it, and a file whose
+            // start is missing not at all.
+            file.done = true;
+            let head = std::mem::take(&mut file.head);
+            if !head.is_empty() {
+                found.push((file.control, magic::mime(&head, true)));
+            }
+        }
+        for piece in delivery.data {
             if !data.started {
                 let room = START.saturating_sub(data.start.len());
                 data.start
@@ -451,8 +632,11 @@ impl Ftp {
                 if data.start.len() >= START {
                     data.started = true;
                     let mime = magic::mime(&std::mem::take(&mut data.start), false);
-                    first = Some((self.expected.control(to, now), mime.or(Some("<unknown>"))));
+                    found.push((self.expected.control(to, now), mime.or(Some("<unknown>"))));
                 }
+            }
+            if file.done {
+                continue;
             }
             if file.control.is_none() {
                 file.control = self.expected.control(to, now);
@@ -463,36 +647,66 @@ impl Ftp {
             let room = magic::HEAD.saturating_sub(file.head.len());
             file.head
                 .extend_from_slice(piece.get(..room).unwrap_or(&piece));
+            if file.head.len() >= magic::HEAD {
+                file.done = true;
+                let mime = magic::mime(&std::mem::take(&mut file.head), false);
+                found.push((file.control, mime));
+            }
         }
-        let mut whole = None;
-        if file.head.len() >= magic::HEAD {
-            file.done = true;
-            file.stream = Stream::default();
-            let mime = magic::mime(&std::mem::take(&mut file.head), false);
-            whole = Some((file.control, mime));
-        }
-        for (control, mime) in first.into_iter().chain(whole) {
+        for (control, mime) in found {
             self.recognised(control, mime);
         }
     }
 
     /// The type of a file was found: the session's current row gets it.
     fn recognised(&mut self, control: Option<u64>, mime: Option<&'static str>) {
-        let session = control
-            .and_then(|c| self.conns.get_mut(&c))
-            .and_then(|c| c.session.as_mut());
-        if let (Some(session), Some(mime)) = (session, mime) {
-            session.mime = Some(mime);
+        let slot = control.and_then(|c| self.conns.get_mut(&c));
+        if let (Some(Slot::Open(conn)), Some(mime)) = (slot, mime) {
+            if let Some(session) = &mut conn.session {
+                session.mime = Some(mime);
+            }
         }
     }
 }
 
 impl Conn {
+    fn new(hello: &Hello) -> Self {
+        let streams = hello.seqs.map(|syn| {
+            let mut stream = Stream::holding(MAX_HELD);
+            if let Some(seq) = syn {
+                stream.segment(SYN, seq, &[]);
+            }
+            stream
+        });
+        Self {
+            streams,
+            opened: hello.seqs[1].is_some(),
+            parser: PORTS.contains(&hello.port).then(Box::default),
+            pia: Pia {
+                // Zeek's signatures do not match on a connection whose roles changed (observed).
+                skipping: hello.flipped,
+                ..Pia::default()
+            },
+            ..Self::default()
+        }
+    }
+
     /// Nothing that follows on the connection can matter: no analyzer runs, and the signatures
     /// can no longer attach one.
     fn over(&self) -> bool {
         self.parser.as_ref().is_none_or(|p| p.over)
             && (self.pia.skipping || self.pia.fired || self.pia.refuted)
+    }
+
+    /// What a packet put in order in one direction, after a hole if `gap`.
+    fn pieces(&mut self, side: usize, gap: bool, pieces: Vec<Vec<u8>>, sink: &mut Sink<'_>) {
+        self.gap |= gap;
+        for piece in pieces {
+            self.deliver(side, &piece, sink);
+        }
+        if self.streams.get(side).is_some_and(|s| s.ended) {
+            self.end(side, sink);
+        }
     }
 
     /// One in-order piece of a direction's stream: to the analyzer, then to protocol detection.
@@ -565,7 +779,8 @@ impl Conn {
                 }
                 session(&mut self.session, sink).reply(code, &msg, more, sink);
             }
-            Reply::Bad => parser.violated = true,
+            // Zeek expects odd lines where the capture misses bytes.
+            Reply::Bad => parser.violated |= self.opened && !self.gap,
             Reply::Nothing => {}
         }
     }
@@ -843,29 +1058,38 @@ impl Session {
         };
         self.ts = command.ts;
         self.command = Some(command.name.clone());
-        let hidden = !GUESTS.contains(&self.user.to_ascii_lowercase().as_slice());
-        let name = command.name.as_str();
-        let arg = if name == "PASS" && hidden {
-            b"<hidden>".to_vec()
-        } else if FILE_COMMANDS.contains(&name) {
-            cut(&self.url(&command.arg), MAX_ARG)
-        } else {
-            cut(&command.arg, MAX_ARG)
-        };
-        self.arg = (!arg.is_empty()).then_some(arg);
         if let Some(msg) = &mut self.msg {
             msg.truncate(MAX_REPLY);
         }
-        if self.password.is_some() && hidden {
+        if self.password.is_some() && self.hidden() {
             self.password = Some(b"<hidden>".to_vec());
         }
-        if LOGGED.contains(&name) {
+        if LOGGED.contains(&command.name.as_str()) {
+            self.arg = self.shown(&command);
             rows.push((self.ts, self.row()));
             self.logged = true;
         }
         self.mime = None;
         self.size = None;
         self.channel = None;
+    }
+
+    /// The user's passwords are not to be shown.
+    fn hidden(&self) -> bool {
+        !GUESTS.contains(&self.user.to_ascii_lowercase().as_slice())
+    }
+
+    /// The argument of a command as its row shows it. Only made for a row: a path can be long.
+    fn shown(&self, command: &Command) -> Option<Vec<u8>> {
+        let name = command.name.as_str();
+        let arg = if name == "PASS" && self.hidden() {
+            b"<hidden>".to_vec()
+        } else if FILE_COMMANDS.contains(&name) {
+            cut(&self.url(&command.arg), MAX_ARG)
+        } else {
+            cut(&command.arg, MAX_ARG)
+        };
+        (!arg.is_empty()).then_some(arg)
     }
 
     /// `build_url_ftp`.
@@ -890,6 +1114,7 @@ impl Session {
             self.message(rows);
         }
         if !self.logged {
+            self.arg = self.current.as_deref().and_then(|c| self.shown(c));
             rows.push((self.ts, self.row()));
         }
     }

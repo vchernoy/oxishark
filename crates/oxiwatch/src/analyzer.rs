@@ -57,6 +57,15 @@ impl Ctx<'_> {
         }
     }
 
+    /// The acknowledgement number of the packet, if it is TCP and has the ACK flag.
+    #[must_use]
+    pub fn ack(&self) -> Option<u32> {
+        match self.packet.transport {
+            Transport::Tcp { flags, ack, .. } if flags & 0x10 != 0 => Some(ack),
+            _ => None,
+        }
+    }
+
     /// The first value of a dissected field (`dns.qry.name`, `http.host`, ...).
     #[must_use]
     pub fn field(&self, name: &str) -> Option<&str> {

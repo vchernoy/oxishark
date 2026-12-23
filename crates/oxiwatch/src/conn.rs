@@ -7,7 +7,8 @@
 use crate::frag::Defrag;
 use crate::packet::{Packet, TCP_ACK, TCP_SYN, Transport};
 use crate::tcp::{History, Scaled, Segment, Signals, State, Tcp};
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::net::IpAddr;
 
 /// Zeek's default inactivity timeouts, in nanoseconds.
@@ -50,6 +51,46 @@ struct Due {
     index: u64,
     generation: u32,
     timer: Timer,
+}
+
+/// The timers, earliest first. Each kind has one delay, so its timers are nearly always queued in
+/// the order of their times: those wait in a line of their kind, which costs the same however many
+/// connections are open; the few that come out of order go into a heap.
+#[derive(Debug, Clone, Default)]
+struct Queue {
+    lines: [VecDeque<Due>; 4],
+    rest: BinaryHeap<Reverse<Due>>,
+}
+
+impl Queue {
+    fn push(&mut self, due: Due) {
+        match self.lines.get_mut(due.timer as usize) {
+            Some(line) if line.back().is_none_or(|last| *last <= due) => line.push_back(due),
+            _ => self.rest.push(Reverse(due)),
+        }
+    }
+
+    /// Takes the first timer if it is due by `now`.
+    fn pop(&mut self, now: u64) -> Option<Due> {
+        let mut first = self.rest.peek().map(|r| (r.0, None));
+        for (i, line) in self.lines.iter().enumerate() {
+            if let Some(&due) = line.front() {
+                if first.is_none_or(|(f, _)| due < f) {
+                    first = Some((due, Some(i)));
+                }
+            }
+        }
+        let (due, line) = first.filter(|(f, _)| f.at <= now)?;
+        match line.and_then(|i| self.lines.get_mut(i)) {
+            Some(line) => {
+                line.pop_front();
+            }
+            None => {
+                self.rest.pop();
+            }
+        }
+        Some(due)
+    }
 }
 
 /// Zeek 9.0.2's default `likely_server_ports` (`zeek -e 'event zeek_init() { print
@@ -351,7 +392,7 @@ pub struct Table {
     /// Check TCP and UDP checksums (as Zeek does without `-C`).
     checksums: bool,
     /// Timers of the open connections, earliest first.
-    queue: std::collections::BinaryHeap<std::cmp::Reverse<Due>>,
+    queue: Queue,
     /// Timers queued so far (ties keep their order).
     order: u64,
     /// The timers of the packet at hand (kept to reuse its memory).
@@ -369,7 +410,7 @@ impl Default for Table {
             ended: Vec::new(),
             defrag: Defrag::default(),
             checksums: false,
-            queue: std::collections::BinaryHeap::new(),
+            queue: Queue::default(),
             order: 0,
             timers: Vec::new(),
             sweep_open: SWEEP_OPEN,
@@ -467,13 +508,13 @@ impl Table {
         let side = update(conn, live, &mut self.timers, side, p, self.checksums);
         for (at, timer) in self.timers.drain(..) {
             self.order += 1;
-            self.queue.push(std::cmp::Reverse(Due {
+            self.queue.push(Due {
                 at,
                 order: self.order,
                 index,
                 generation: live.generation,
                 timer,
-            }));
+            });
         }
         Seen {
             uid: conn.uid,
@@ -722,11 +763,7 @@ fn fire(conn: &Conn, live: &Live, timer: Timer, now: u64) -> Result<Option<u64>,
 impl Table {
     /// Runs every timer due by `now`.
     fn advance(&mut self, now: u64) {
-        while let Some(std::cmp::Reverse(due)) = self.queue.peek().copied() {
-            if due.at > now {
-                return;
-            }
-            self.queue.pop();
+        while let Some(due) = self.queue.pop(now) {
             let Some((conn, live)) = self.at(due.index) else {
                 continue;
             };
@@ -738,11 +775,11 @@ impl Table {
                 Err(()) => self.end(due.index),
                 Ok(Some(at)) => {
                     self.order += 1;
-                    self.queue.push(std::cmp::Reverse(Due {
+                    self.queue.push(Due {
                         at,
                         order: self.order,
                         ..due
-                    }));
+                    });
                 }
                 Ok(None) => {}
             }

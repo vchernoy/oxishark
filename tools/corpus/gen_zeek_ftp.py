@@ -8,7 +8,7 @@ connections its commands announce (PORT, PASV, EPRT, EPSV). The capture is writt
 With `--random SEED`, writes instead seeded random sessions (commands, replies, multi-line replies,
 pipelining, odd input, data connections), for a wider comparison that is not kept in the repository.
 
-Usage: gen_zeek_ftp.py [out.pcap] [--random SEED [--count N]]
+Usage: gen_zeek_ftp.py [out.pcap] [--random SEED [--count N] [--loss PERCENT]]
 """
 
 from __future__ import annotations
@@ -198,6 +198,8 @@ def cases(cap: Capture) -> None:
     s.raw(0, b"".join(b"DELE f%d\r\n" % i for i in range(25)))
     s.raw(1, b"".join(b"250 f%d\r\n" % i for i in range(25))).close()
     detection(cap)
+    losses(cap)
+    idle(cap)
     # AUTH TLS ends the session's FTP; other mechanisms do not.
     for mechanism, code in [("TLS", 234), ("TLS", 534), ("SSL", 234), ("tls", 234), ("TLS-C", 234)]:
         s = Session(cap).talk("S: 220 x", f"C: AUTH {mechanism}", f"S: {code} go")
@@ -249,6 +251,90 @@ def transfers(cap: Capture) -> None:
     cap.t += 301
     Tcp(cap, (C4, 5556), (S4, p)).close()
     s.talk("C: STOR f", "S: 226 ok").close()
+
+
+def losses(cap: Capture) -> None:
+    """Packets missing from the capture: Zeek skips a hole once the other side acknowledges it."""
+
+    def lose(s: Session, side: int, count: int = 10) -> Session:
+        s.tcp.seq[side] += count
+        s.tcp.pkt(1 - side, ACK)
+        return s
+
+    s = lose(Session(cap).login().talk("C: DELE a", "S: 250 a"), 0)
+    s.talk("S: 250 lost", "C: DELE b", "S: 250 b").close()
+    s = lose(Session(cap).login().talk("C: DELE a"), 1).raw(1, b"not a reply\r\n")
+    s.talk("C: DELE b", "S: 250 b").close()
+    s = lose(Session(cap).login().raw(0, b"DELE a"), 0).raw(0, b"b\r\nDELE c\r\n")
+    s.talk("S: 250 c").close()
+    lose(Session(cap), 1).talk("C: USER a", "S: 331 x", "C: DELE q", "S: 250 q").close()
+    # Sessions without some of their first packets.
+    for first in ("", "S", "A", "a", "Sa", "As"):
+        s = Session(cap, handshake=False)
+        opening(s.tcp, first)
+        s.raw(1, b"not a reply\r\n220 x\r\n")
+        s.talk("C: USER a", "S: 331 x", "C: DELE q", "S: 250 q").close()
+    # Data connections: without a SYN, with a hole at the start or later, of known type or not.
+    png = b"\x89PNG\r\n\x1a\n"
+    for first, before, after, start in [
+        ("SAa", 0, 1400, png), ("SAa", 500, 300, png), ("SAa", 500, 1400, b"\1\2"),
+        ("SAa", 5600, 0, png), ("A", 3000, 0, png), ("As", 3000, 0, png), ("", 3000, 0, png),
+    ]:  # fmt: skip
+        s = Session(cap).login()
+        p = cap.port()
+        s.talk("C: PASV", f"S: 227 x {pasv(s.server, p)}", "C: RETR f", "S: 150 x")
+        d = Tcp(cap, (s.client, cap.port()), (s.server, p), handshake=False)
+        opening(d, first)
+        if before:
+            d.send(1, start + bytes(before))
+        if first == "SAa":
+            d.seq[1] += 100
+            d.pkt(0, ACK)
+        if after:
+            d.send(1, start + bytes(after))
+        d.close(1)
+        cap.t += 6
+        s.talk("S: 226 k", "C: DELE q", "S: 250 q").close()
+    # Two transfers over the same addresses and ports, a second apart.
+    s = Session(cap).login()
+    p = cap.port()
+    for i in range(1, 3):
+        s.talk(f"C: PORT {pasv(s.client, p)[1:-1]}", "S: 200 ok", "C: RETR a", "S: 150 x")
+        d = Tcp(cap, (s.server, 20), (s.client, p), handshake=False)
+        d.seq = [i * 10**7, i * 2 * 10**7]
+        opening(d, "SAa")
+        d.send(0, png + bytes(2000))
+        d.close(0)
+        cap.t += 1
+        s.talk("S: 226 ok")
+    s.close()
+
+
+def opening(tcp: Tcp, packets: str) -> None:
+    """The captured part of a handshake: S(YN), A (SYN-ACK), a(CK), s for a SYN out of order."""
+    for kind in packets:
+        if kind == "s":
+            tcp.seq[0] -= 1
+        if kind in "Ss":
+            tcp.pkt(0, SYN)
+            tcp.seq[0] += 1
+        elif kind == "A":
+            tcp.pkt(1, SYN | ACK)
+            tcp.seq[1] += 1
+        else:
+            tcp.pkt(0, ACK)
+
+
+def idle(cap: Capture) -> None:
+    """Connections quiet for longer than five minutes, and for longer than an hour."""
+    open_ones = [Session(cap, port=port).talk("S: 220 x") for port in (21, 22, 23, 513, 80)]
+    open_ones.append(Session(cap, port=2121).login())
+    s = Session(cap, port=2222).raw(1, b"SSH-2.0-a\r\n").raw(0, b"SSH-2.0-b\r\n")
+    open_ones.append(s)
+    for wait in (400, 3590, 3610):
+        cap.t += wait
+        for s in open_ones:
+            s.talk("C: DELE x", "S: 250 k")
 
 
 def detection(cap: Capture) -> None:
@@ -402,12 +488,16 @@ def main() -> None:
     ap.add_argument("out", nargs="?", default=DEFAULT_OUT)
     ap.add_argument("--random", type=int, metavar="SEED")
     ap.add_argument("--count", type=int, default=300)
+    ap.add_argument("--loss", type=float, default=0, help="percent of the packets to leave out")
     args = ap.parse_args()
     cap = Capture()
     if args.random is None:
         cases(cap)
     else:
         random_sessions(cap, args.random, args.count)
+    if args.loss:
+        rnd = random.Random(args.random)
+        cap.records = [r for r in cap.records if rnd.random() * 100 >= args.loss]
     cap.save(args.out)
     print(f"{args.out}: {len(cap.records)} packets")
 
