@@ -82,10 +82,10 @@ PHS_CASES = [
 PHS_MIN = {
     "synthetic": 73.0,
     "loopback": 100.0,
-    "reasm": 59.0,
-    "reasm_edge": 40.0,
-    "generated": 28.0,
-    "detect": 13.0,
+    "reasm": 93.0,
+    "reasm_edge": 53.0,
+    "generated": 48.0,
+    "detect": 17.0,
 }
 
 

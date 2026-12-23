@@ -203,3 +203,8 @@ import gen_http_header  # noqa: E402
 # HTTP header ends, FIN placement, spurious retransmissions and long chunked bodies
 # (`corpus/http_header/`, #556, #557).
 gen_http_header.generate(os.path.join(CORPUS, "http_header"), SEED)
+
+import gen_http_cuts  # noqa: E402
+
+# HTTP streams cut anywhere, and CONNECT tunnels (`corpus/http_cuts/`, #853, #854, #304).
+gen_http_cuts.generate(os.path.join(CORPUS, "http_cuts"), SEED)
