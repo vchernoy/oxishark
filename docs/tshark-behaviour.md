@@ -2512,8 +2512,80 @@ interfaces 1, 1, 0 become 0, 1, 1 with each interface's input order
 preserved. The original received count of 120 survives both `-c1`
 and an empty selection. See `copy_statistics` in `tools/oracle/save.py`.
 Moving the blocks after the first packet removes them from TShark
-output. OxiShark still rejects later statistics on copy to avoid
-silently discarding metadata.
+output, and OxiShark leaves them out too (#773).
+
+## Other blocks in a pcapng copy (#773)
+
+Observed with `tshark -n -r in.pcapng -w out.pcapng` 4.2.2, from a file
+and from a pipe, with and without `-Y`, `-c` and `-F pcap`, on files
+built block by block (random orders of the blocks below, whole and cut),
+a loopback capture by `dumpcap -c 4`, and `editcap --inject-secrets
+tls,keys.log`. 4.4.7 and 4.6.4 agree except where noted. `tools/oracle/copy_blocks.py`
+compares a seeded set of such files.
+
+- `dumpcap` writes an Interface Statistics Block after the last packet.
+  It is absent from the copy. A statistics block is kept only when no
+  packet, selected or not, comes between the description of its interface
+  and the block: those before the first packet, and those that directly
+  follow an interface described later. For example interface 0, packet,
+  interface 1, statistics of 1, statistics of 0, packet keeps only the
+  statistics of 1. The kept ones go to the end in interface order. Their
+  comments and custom options (2988, 2989) are kept. Statistics of an
+  interface that is not described (yet) are dropped.
+- Decryption Secrets Blocks are kept wherever they are, with every
+  selection, even when it is empty: **the copy still holds the keys**.
+  Their contents and type are unchanged, their options are dropped.
+- Name Resolution Blocks are kept in the same way, also with `-n` and
+  without `-W n`. TShark reverses the order of the records and writes one
+  record per name; OxiShark copies the block unchanged. Names added by
+  `-W n` follow at the end, before the statistics.
+- Interface Description Blocks between packets are kept in place.
+- What was read since the last written packet is written before the next
+  one, or at the end: first the interfaces, then the secrets, then the
+  names, each in file order. So a file that begins with secrets, then an
+  interface, is saved with the interface first. With `-c 1` nothing after
+  the first packet is read or kept.
+- Blocks of unknown types (0, 7, 8, 11, 12, 0x80000001 and 140 others
+  tried) are dropped without a message.
+  4.6.4 writes them, less the last four bytes of each (type 0x80000001
+  tried); OxiShark drops them on every profile.
+- A capture that is cut, with no selected packet: 4.6.4 leaves an empty
+  output file (seen on a pipe with `-Y 'frame.number == 0'`), 4.2.2 and
+  4.4.7 one without packets, as OxiShark does on every profile.
+- Custom Blocks (0xbad, 0x40000bad), systemd journal entries (9) and
+  system calls (0x204, 0x216, 0x221) are records with a frame number of
+  their own, subject to `-Y` and `-c`. `-w` copies them except 0x40000bad,
+  `-F pcap` fails at the first one with status 2. OxiShark has no such
+  rows, so it refuses them with an error on a pcapng copy and leaves them
+  out of a conversion.
+- `-F pcap` and `-F nsecpcap` drop everything but the packets, also when
+  secrets or names come before the first interface. All interfaces
+  described before the first packet must share a link type.
+
+- A section without interfaces and packets is copied, with its secrets
+  and names.
+
+An input that is cut or damaged after the first packet leaves an output
+file with everything read before the damage, complete with the names,
+secrets and statistics, and exit status 2. Only the interfaces described
+after the last packet read, and their statistics, are missing from it.
+When the first packet itself is cut (at least its type and length are
+there) the file is created and has no interface at all. When the damage is
+before the first packet the status is 3 and no file is created. OxiShark
+does the same, with status 2 before the first packet, and the status of its
+other commands for a cut capture after it. One to eleven stray bytes at the
+end count as such a cut, also without `-w` (`tshark -r` exits with 2 after
+the rows, or with 3 when there is no packet).
+
+Known differences: Simple and obsolete Packet Blocks, which TShark rewrites
+as Enhanced ones, are refused. So is a packet in a section without
+interfaces, before a file is created; TShark leaves a file with just a
+section header. TShark writes interface and packet options anew: it drops
+the unknown ones, and rounds times with a resolution that is a power of two
+(1/1024 s: one unit less at times). OxiShark copies these blocks unchanged.
+TShark stops at blocks whose two lengths differ, or with an option that
+does not fit, everywhere; OxiShark checks this only for the blocks that it
+copies, and the options only in names and statistics.
 
 ## Short Custom Blocks (#55)
 
@@ -2588,20 +2660,59 @@ version 2.1 file as plain pcap).
   as they are (`frame.len` is the original length, `frame.cap_len` the
   captured one).
 
-Known differences: a file with a single record plus eight extra bytes
-is Red Hat 6.1 for tshark but looks like a truncated plain capture
-(and is read as one) in oxishark, whose result must not depend on how
-the bytes arrive. With eight extra bytes, a first record of captured
-length 0 (1 s, 0 us, original 0) followed by the record (2 s, 0 us,
-44 bytes, original 44) is also read as Red Hat 6.1 by tshark, while
-the plain reading of those bytes chains too; oxishark reads it as
-plain pcap.
+### How 4.2.2 tells Red Hat 6.1 from plain pcap (#761)
 
-oxishark reads the three formats the same way (see
-`extended_pcap_readback` in `tools/oracle/save.py`): a plain-magic file
-uses the plain layout when its first two records chain, else the Red Hat
-layout when they chain with the eight extra bytes (fraction below a
-million, captured length not above the original one).
+Found by changing one field at a time in files with the plain magic and
+version 2.4, and reading the format from `captype FILE` (30,000 generated
+files; then the rows of `tshark -r FILE -T fields -e frame.cap_len` for
+1,000 of them):
+
+- Only the first three records matter. With twelve sound Red Hat records,
+  damage in record 1, 2 or 3 gives plain pcap, damage in record 4 or
+  later does not change the result.
+- A record is unsound when its fraction is 1,000,000 or more, its captured
+  length is above the original one, above the snapshot length of the file
+  header or above 262144, or its original length is above 134217728
+  (2^27); also when the file ends inside it. The time itself (zero,
+  backwards, a jump of years), the byte order, the link type and the
+  content of the extra bytes do not matter.
+- When all of the first three records (or all up to a clean end of file)
+  are sound as plain pcap, the file is plain pcap. Otherwise it is Red Hat
+  6.1 when they are all sound with the eight extra bytes. When neither
+  fits, the layout with fewer of the above faults in its first unsound
+  record wins and a tie is plain pcap: a Red Hat file cut inside its third
+  record is still read as one, a file cut inside its second is not. This
+  predicts 29,981 of the 30,000 files; the 19 others are unsound both ways
+  and read as Red Hat 6.1 by tshark.
+- So a file with one sound record followed by eight stray bytes is read as
+  Red Hat 6.1: the first eight bytes of the packet are taken for the
+  extra ones.
+- Two sound plain records are not enough for plain pcap: four Red Hat
+  records of 44 bytes that end in zeros, at 1, 2, 3 and 4 seconds, have
+  them by chance and are read as Red Hat 6.1.
+- **On a pipe nothing is recognised**: `cat rh.pcap | tshark -r -` and a
+  named pipe read a Red Hat 6.1 file as plain pcap (a first record with
+  the extra bytes at its start, then garbage and exit status 2), also when
+  it is compressed. `tshark -r - < rh.pcap` reads it properly. A pipe with one complete
+  record prints it at once, without waiting for the next one. `modpcap` on
+  a pipe is refused ("that type of pcap file can't be read from a pipe").
+- With a version below 2.4, a captured length above the original one is
+  not a fault.
+
+oxishark follows these rules in regular files, except the version, on
+every profile. On a pipe it reads plain pcap record by record like tshark;
+`modpcap` has a magic of its own and is read there too. Library callers
+get the file rules from `CaptureReader::new` and `ChunkParser::new`,
+which wait for up to three records before they return the first one, and
+the pipe rules from `sequential`. See `extended_pcap_readback` in
+`tools/oracle/save.py`.
+
+Known differences: tshark has more layouts of the same magic. Damaged
+plain files (for example two records followed by 16 bytes of 0xff) and Red
+Hat files cut in their second record can be "Nokia tcpdump - pcap" for
+tshark, with four extra bytes per record; oxishark reads them as plain
+pcap. 4.6.10 is known to differ on damaged
+files (see above), so the oracle compares those on 4.2 only.
 
 ## Ethernet snoop output (#47)
 
