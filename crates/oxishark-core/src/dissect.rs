@@ -2923,6 +2923,29 @@ fn ipv6_ext_fields(nh: u8, h: &[u8], size: usize, f: &mut Fields) {
 
 // The length octet is read even for Pad1. An option can consume bytes
 // past the declared extension, but the next header still starts at size.
+/// The destination the transport protocols see behind a routing header `h` with segments left: the
+/// last address of types 0 and 3, the first one of types 2 and 4 (#671, observed on 4.2.2). `dst` is
+/// the destination of the IPv6 header, which completes the shortened addresses of type 3.
+fn routing_hop(h: &[u8], dst: &[u8]) -> Option<Addr> {
+    let kind = byte(h, 2)?;
+    if byte(h, 3)? == 0 {
+        return None;
+    }
+    match kind {
+        0 => Addr::new(h.get(8..)?.chunks_exact(16).last()?),
+        2 | 4 => Addr::new(slice(h, 8, 16)?),
+        3 => {
+            let missing = usize::from(byte(h, 4)? & 0x0f);
+            let end = h.len().checked_sub(usize::from(byte(h, 5)? >> 4))?;
+            let kept = h.get(end.checked_sub(16 - missing)?.max(8)..end)?;
+            let mut full = dst.get(..missing)?.to_vec();
+            full.extend(kept);
+            Addr::new(&full)
+        }
+        _ => None,
+    }
+}
+
 fn check_ipv6_options(d: &[u8], reported: usize, size: usize, f: &mut Fields) -> bool {
     let mut pos = 2;
     while pos < size {
@@ -3080,6 +3103,7 @@ fn ipv6_layer<'a>(
     let (mut off, mut ext) = (40usize, 0usize);
     let mut options_only = true;
     let mut first_fragment = false;
+    let mut hop = None;
     loop {
         let step = match nh {
             0 | 43 | 60 => {
@@ -3093,6 +3117,12 @@ fn ipv6_layer<'a>(
                 }
                 if !quoted && !f.check((end, claimed), off + size) {
                     return None;
+                }
+                if nh == 43 && !quoted {
+                    hop = d
+                        .get(off..off + size)
+                        .and_then(|h| routing_hop(h, d.get(24..40)?))
+                        .or(hop);
                 }
                 if !quoted
                     && matches!(nh, 0 | 60)
@@ -3157,6 +3187,11 @@ fn ipv6_layer<'a>(
     // An extension header cut short by the end of the capture throws before the tap.
     if off <= d.len() {
         f.tap_ip(quoted, byte(d, 7).unwrap_or_default());
+    }
+    // The IP tables keep the destination of the header; what the packet carries has the address of
+    // the routing header.
+    if let (Some(hop), Some((_, dst))) = (hop, f.3.as_mut()) {
+        *dst = hop;
     }
     let payload = d.get(off..end).unwrap_or(&[]);
     let reported = claimed.checked_sub(40 + ext);
