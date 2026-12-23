@@ -88,8 +88,9 @@ Everything read from the packet alone stays the same: `frame.*`, addresses, port
   `dns.response_to`). `OXISHARK_MAX_FLOWS` limits each of the two.
 - **UDP conversations** (`udp.stream`): about a million, fixed.
 - **Unfinished IPv4 fragments:** 4,096 datagrams or 32 MiB, fixed.
-- **One HTTP message:** headers or a chunk line longer than 256 KiB are given up, and `tcp.segment`
-  lists at most 65,536 segments. Both are fixed.
+- **One HTTP message:** it is given up when its headers or a single chunk are longer than 256 KiB
+  ([#810](https://github.com/vchernoy/oxishark/issues/810)), and `tcp.segment` lists at most 65,536
+  segments. Both are fixed.
 
 The web page uses the default limits and does not show the counter.
 

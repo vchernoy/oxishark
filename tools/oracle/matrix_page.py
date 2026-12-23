@@ -20,15 +20,18 @@ ORIGIN = "Here 4.2.2, 4.4.7 and 4.6.4 are the Ubuntu packages of 24.04, 25.10 an
 
 KNOWN = [
     (
-        "Which damaged or cut-short packets are marked `_ws.malformed` and `_ws.short`. This is "
-        "the largest difference, so do not rely on a filter with these two names yet",
-        [726],
-    ),
-    (
-        "A TCP segment that only continues an HTTP body, or holds bytes that are hardly HTTP: "
-        "tshark finds `http` in it, oxishark does not, or the reverse",
+        "**Filters by protocol name.** Field values agree far better than the names `http`, `tls`, "
+        "`_ws.malformed` and `_ws.short` do, so filter on a field where you can, for example "
+        "`tls.record.content_type`. `http`: a segment that only continues a body, or holds bytes "
+        "that are hardly HTTP",
         [43, 264, 88],
     ),
+    (
+        "`tls`: a segment that waits for the rest of a record counts in oxishark, not in tshark; "
+        "data on port 443 that is not TLS differs too",
+        [809, 796],
+    ),
+    ("`_ws.malformed` and `_ws.short`: which damaged or cut-short packets are marked", [726]),
     ("HTTP messages with lost, repeated or reordered segments", [87, 720]),
     (
         "tshark 4.4 and 4.6 repeat `http.request.uri` on the response. In captures without loss "
@@ -42,12 +45,8 @@ KNOWN = [
         "numbers of the capture",
         [693, 775, 691],
     ),
-    (
-        "TLS: a segment that waits for the rest of a record counts as `tls` in oxishark and not in "
-        "tshark, which matters for the filter `tls`. Data on port 443 that is not TLS differs too",
-        [809, 796],
-    ),
     ("Two 802.1ad tags in one frame", [792]),
+    ("tshark 4.2 prints BEL and a few other control characters as they are", [686]),
     ("The reserved DHCP flags are printed as `0`, not `0x0000`", [793]),
     (
         "Ethernet padding and trailers that tshark gives to another protocol, since 4.4 mostly to "
@@ -329,8 +328,9 @@ difference is left out.
 ## Parsing
 
 In how many frames the two programs disagree about a protocol, out of the frames where either
-finds it (`-Y <protocol>`, default preferences, {first["protocols"]["frames"]:,} frames). "Refused"
-means that oxishark does not accept the name as a filter; all its frames count as differing.
+finds it (`-Y <protocol>`, default preferences, {first["protocols"]["frames"]:,} frames).
+"Refused" means that oxishark does not accept the name as a filter; all its frames count as
+differing.
 
 {protocol_table(data)}
 
@@ -389,8 +389,8 @@ make corpus           # the seeded captures
 make oracle-matrix    # the installed tshark and four downloaded ones; rewrites this page
 ```
 
-`fetch_tshark.py` downloads {", ".join(sorted(DEFAULT_VERSIONS))}. Any other release is measured too when it
-is unpacked as `target/tshark-versions/<version>/root`. {ORIGIN}
+`fetch_tshark.py` downloads {", ".join(sorted(DEFAULT_VERSIONS))}. Any other
+release is measured too when it is unpacked as `target/tshark-versions/<version>/root`. {ORIGIN}
 The page is written by `tools/oracle/matrix_page.py`, so edit the text there. It is a snapshot,
 refreshed for a release and not on every change. What CI checks on every
 change is in [testing.md](testing.md); older counts per field are in
