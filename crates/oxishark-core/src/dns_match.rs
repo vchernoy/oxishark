@@ -38,6 +38,49 @@ struct Entry {
     response: Option<u32>,
 }
 
+/// What a message has to do with the ones before it: numbers only, rendered when the fields are
+/// asked for, so that an index can keep one per frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Match {
+    /// The first response to the request in frame `request`, `nanos` later.
+    Answer { request: u32, nanos: i64 },
+    /// A response repeated after the first one, in frame `first`.
+    RepeatedResponse { first: u32 },
+    /// A response nobody asked for.
+    Unsolicited,
+    /// A request repeated before its response; the first one is in frame `request`.
+    RepeatedRequest { request: u32 },
+}
+
+impl Match {
+    /// Adds the fields the plan of `f` keeps.
+    pub(crate) fn apply(self, f: &mut Fields) {
+        let on = truth(f.compat());
+        let mut add = |name: &'static str, value: &dyn Fn() -> String| {
+            if f.wants(name) {
+                f.0.push((name, value()));
+            }
+        };
+        match self {
+            Self::Answer { request, nanos } => {
+                add("dns.response_to", &|| request.to_string());
+                add("dns.time", &|| time(nanos));
+            }
+            Self::RepeatedResponse { first } => {
+                add("dns.retransmission", &|| on.into());
+                add("dns.retransmit_response_in", &|| first.to_string());
+                add("dns.retransmit_response", &|| "1".into());
+            }
+            Self::Unsolicited => add("dns.unsolicited", &|| on.into()),
+            Self::RepeatedRequest { request } => {
+                add("dns.retransmission", &|| on.into());
+                add("dns.retransmit_request_in", &|| request.to_string());
+                add("dns.retransmit_request", &|| "1".into());
+            }
+        }
+    }
+}
+
 /// The transactions seen, by conversation and id.
 #[derive(Debug, Default)]
 pub(crate) struct Pairs {
@@ -58,20 +101,19 @@ impl Pairs {
         }
     }
 
-    /// The fields the messages of a frame get from the ones before it, in message order.
+    /// What the messages of a frame get from the ones before it, in message order.
     pub(crate) fn observe(
         &mut self,
         fr: &Frame<'_>,
         (txs, f): (&[Tx], &Fields),
         (ends, tcp): Conv,
-    ) -> Vec<(&'static str, String)> {
+    ) -> Vec<Match> {
         let mut out = Vec::new();
         let frame = u32::try_from(fr.number).unwrap_or(u32::MAX);
         let nanos = i64::try_from(fr.ts_sec)
             .unwrap_or(i64::MAX / 2_000_000_000)
             .saturating_mul(1_000_000_000)
             .saturating_add(i64::from(fr.ts_nsec));
-        let on = truth(f.compat());
         let llmnr = f.compat().is_46() && f.chain().contains(&"llmnr");
         for tx in txs {
             if self.map.len() >= self.max {
@@ -96,21 +138,21 @@ impl Pairs {
                     Some(e) if e.response.is_none() => {
                         e.response = Some(frame);
                         if shown {
-                            out.push(("dns.response_to", e.request.to_string()));
-                            out.push(("dns.time", time(nanos - e.nanos)));
+                            out.push(Match::Answer {
+                                request: e.request,
+                                nanos: nanos - e.nanos,
+                            });
                         }
                     }
                     Some(e) => {
                         if shown {
-                            out.push(("dns.retransmission", on.into()));
                             let first = e.response.unwrap_or(0);
-                            out.push(("dns.retransmit_response_in", first.to_string()));
-                            out.push(("dns.retransmit_response", "1".into()));
+                            out.push(Match::RepeatedResponse { first });
                         }
                     }
                     None => {
                         if shown {
-                            out.push(("dns.unsolicited", on.into()));
+                            out.push(Match::Unsolicited);
                         }
                     }
                 }
@@ -120,9 +162,7 @@ impl Pairs {
                 match entry {
                     Some(e) if e.response.is_none() && nanos - e.nanos < RETRANSMIT_NS => {
                         if shown {
-                            out.push(("dns.retransmission", on.into()));
-                            out.push(("dns.retransmit_request_in", e.request.to_string()));
-                            out.push(("dns.retransmit_request", "1".into()));
+                            out.push(Match::RepeatedRequest { request: e.request });
                         }
                     }
                     _ => {
