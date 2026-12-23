@@ -462,8 +462,18 @@ pub(crate) fn dissect(d: &[u8], mdns: bool, f: &mut Fields) {
 fn dissect_in(d: &[u8], mdns: bool, tcp: bool, f: &mut Fields) {
     f.proto("dns");
     if !parse(d, (mdns, tcp), f) {
-        // Ran off the message: the capture ended first, or the message did.
-        f.exception(f.12 > d.len());
+        // Ran off the message: the capture ended first, or the message did, or the segment the
+        // message starts in. The header is read two bytes at a time.
+        let need = if d.len() < 12 {
+            d.len() / 2 * 2 + 2
+        } else {
+            d.len() + 1
+        };
+        if f.12 > d.len() && f.16.is_some_and(|wire| need > wire) {
+            f.unreassembled();
+        } else {
+            f.exception(f.12 > d.len());
+        }
     }
 }
 
@@ -710,10 +720,11 @@ fn parse(d: &[u8], (mdns, tcp): (bool, bool), f: &mut Fields) -> bool {
 /// `DNS` over TCP: each message is preceded by its two byte length, and a segment may hold
 /// several. The first `skip` bytes are the end of a message that began in an earlier segment of
 /// the same direction (they show nothing). A message whose length runs past the end of the
-/// segment is dissected as far as it goes. Returns the bytes of such a message that are still
+/// segment is dissected as far as it goes. `wire`: the segment's length, which is more than `d`
+/// when the capture cut it. Returns the bytes of such a message that are still
 /// to come in the following segments (0 when the segment ends between messages or with a lone
 /// byte, which is dropped).
-pub(crate) fn dissect_tcp(d: &[u8], skip: usize, mdns: bool, f: &mut Fields) -> usize {
+pub(crate) fn dissect_tcp(d: &[u8], skip: usize, wire: usize, mdns: bool, f: &mut Fields) -> usize {
     if skip >= d.len() {
         return skip - d.len();
     }
@@ -723,12 +734,25 @@ pub(crate) fn dissect_tcp(d: &[u8], skip: usize, mdns: bool, f: &mut Fields) -> 
         let end = start + usize::from(len);
         if let Some(msg) = d.get(start..end.min(d.len())) {
             f.12 = usize::from(len);
-            dissect_in(msg, mdns, true, f);
+            f.16 = Some(wire.saturating_sub(start));
+            // As over UDP, the identifier and the flags are read before the protocol is there.
+            if f.check((msg.len(), f.12), 2) && f.check((msg.len(), f.12), 4) {
+                dissect_in(msg, mdns, true, f);
+            } else {
+                header_fields(msg, true, f);
+            }
+            f.16 = None;
         }
         if end > d.len() {
             return end - d.len();
         }
         pos = end;
+    }
+    // The next length does not fit in the segment, or in what was captured of it.
+    if pos + 2 > wire && pos < d.len() {
+        f.unreassembled();
+    } else if pos < wire {
+        f.exception(true);
     }
     0
 }

@@ -1701,7 +1701,9 @@ impl Conv {
         ann: &mut Annotation,
     ) {
         let payload = payload.or(whole.filter(|_| ann.drop_payload));
-        let Some(payload) = payload.filter(|p| seg.dns && !p.is_empty()) else {
+        // An IP fragment has no known segment length: it is read on its own.
+        let Some(payload) = payload.filter(|p| seg.dns && !p.is_empty() && seg.seglen.is_some())
+        else {
             return;
         };
         let flagged = ann.drop_payload;
@@ -1718,7 +1720,8 @@ impl Conv {
             let v46 = seg.compat == Compat::V46;
             let truncated = seg.seglen.is_some_and(|n| payload.len() < n as usize);
             if prefs.desegment && v46 && truncated {
-                crate::dns::dissect_tcp(payload, 0, seg.mdns, &mut scratch);
+                let wire = seg.seglen.map_or(payload.len(), |n| n as usize);
+                crate::dns::dissect_tcp(payload, 0, wire, seg.mdns, &mut scratch);
                 note.chain.clone_from(&scratch.11);
                 note.txs = std::mem::take(&mut scratch.5.dns);
                 note.dns = Some(scratch.0);
@@ -1737,7 +1740,7 @@ impl Conv {
                 return; // tshark carries the message over only with the sequence analysis on
             }
             let skip = st.need;
-            st.need = crate::dns::dissect_tcp(payload, skip, seg.mdns, &mut scratch);
+            st.need = crate::dns::dissect_tcp(payload, skip, payload.len(), seg.mdns, &mut scratch);
             if skip > 0 {
                 note.chain.clone_from(&scratch.11);
                 note.txs = std::mem::take(&mut scratch.5.dns);

@@ -373,6 +373,8 @@ pub struct Fields(
     Option<ArpOperation>,
     /// How many fields the plan left out: they still count for `tree_full`.
     usize,
+    /// A message that continues in later segments: how many of its bytes this one carries.
+    pub(crate) Option<usize>,
 );
 
 /// Operation shown for a complete ARP packet, including RFC 5227 cases.
@@ -807,6 +809,12 @@ impl Fields {
             .push(if short { "_ws.short" } else { "_ws.malformed" });
     }
 
+    /// Like [`Fields::exception`], for data that ends because the rest is in another segment or IP
+    /// fragment, which is not put together with this one.
+    pub(crate) fn unreassembled(&mut self) {
+        self.proto("_ws.unreassembled");
+    }
+
     /// A dissector is called with `cap` captured and `rep` reported bytes. It shows up in the
     /// chain once `enter` bytes are captured, and throws when `need` bytes are not there: a
     /// malformed packet when the frame itself ends first, a short one when the capture does.
@@ -836,7 +844,10 @@ impl Fields {
 
     /// Whether `need` bytes of the current layer are there; throws like [`Fields::layer`] if not.
     pub(crate) fn check(&mut self, (cap, rep): (usize, usize), need: usize) -> bool {
-        if need > rep {
+        if self.16.is_some_and(|wire| wire < rep && need > wire) {
+            self.unreassembled();
+            false
+        } else if need > rep {
             self.exception(false);
             false
         } else if need > cap {
@@ -930,6 +941,7 @@ impl Fields {
             None,
             None,
             0,
+            None,
         )
     }
     pub(crate) fn segment(&self) -> Option<&TcpSeg> {
@@ -1772,6 +1784,7 @@ fn cooked_protocol(kind: u16, f: &mut Fields) {
 }
 
 fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields) {
+    let mut alone = false;
     while matches!(t, 0x8100 | 0x88a8 | 0x9100) {
         let (name, tci) = if t == 0x88a8 {
             ("ieee8021ad", "ieee8021ad.tci")
@@ -1782,12 +1795,17 @@ fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields)
         if name == "ieee8021ad" && d.len() >= off + 2 {
             f.9.mark(HeaderPresence::AD);
         }
-        let _ = f.layer(
-            name,
-            (d.len().saturating_sub(off), rem.saturating_sub(off)),
-            2,
-            4,
-        );
+        let left = (d.len().saturating_sub(off), rem.saturating_sub(off));
+        if alone && t == 0x88a8 {
+            // Two 802.1ad tags in a row are one layer, a third one starts the next.
+            alone = false;
+            if !f.thrown() {
+                f.check(left, 4);
+            }
+        } else {
+            alone = t == 0x88a8;
+            let _ = f.layer(name, left, 2, 4);
+        }
         // The tag control information: priority, drop eligible and VLAN ID. A VLAN tag shows
         // them once these two bytes are captured; an 802.1ad tag only with its whole header.
         let inner = be16(d, off + 2);
@@ -1814,6 +1832,8 @@ fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields)
         0x0806 => arp(rest, rem, f),
         0x88cc | 0x8942 => lldp(rest, f),
         0x8847 | 0x8848 => mpls(rest, f),
+        // Nothing captured of an unknown payload is no exception here.
+        _ if rest.is_empty() && t > 1500 => {}
         _ => f.unclaimed(rest.len(), rem),
     }
 }
@@ -2617,14 +2637,22 @@ fn ipv4_layer<'a>(
         return None;
     }
     let whole = d.len() >= usize::from(raw_total?);
-    ipv4_upper(
+    let depth = f.11.len();
+    let next = ipv4_upper(
         proto,
         payload,
         reported,
         (whole, more_fragments, d.len() >= hl, whole_fragment),
         quoted,
         f,
-    )
+    );
+    // What a first fragment lacks is in the other fragments, unless the capture lost it.
+    if more_fragments && f.11.len() > depth {
+        if let Some(last) = f.11.last_mut().filter(|last| **last == "_ws.malformed") {
+            *last = "_ws.unreassembled";
+        }
+    }
+    next
 }
 
 /// What the payload of a reassembled datagram holds.
@@ -2699,7 +2727,7 @@ fn ipv4_upper<'a>(
             if more_fragments && whole {
                 f.5.pending_extension = Some(f.11.len());
             }
-            ipv4_extension(proto, payload, reported?, more_fragments, f);
+            ipv4_extension(proto, payload, reported?, f);
         }
         0 | 43 | 44 | 60 if quoted => {
             if proto == 44 {
@@ -2759,10 +2787,8 @@ fn ipv4_upper<'a>(
     None
 }
 
-// In IPv4 these headers have their own hierarchy nodes. A cut in
-// a first fragment is unreassembled only if the snapshot did not
-// end before the failing read.
-fn ipv4_extension(proto: u8, d: &[u8], reported: usize, more: bool, f: &mut Fields) {
+// In IPv4 these headers have their own hierarchy nodes.
+fn ipv4_extension(proto: u8, d: &[u8], reported: usize, f: &mut Fields) {
     let (name, enter) = match proto {
         0 => ("ipv6.hopopts", 2),
         43 => ("ipv6.routing", 0),
@@ -2796,12 +2822,6 @@ fn ipv4_extension(proto: u8, d: &[u8], reported: usize, more: bool, f: &mut Fiel
                 _ => {}
             }
         }
-    }
-    if let Some(last) =
-        f.11.last_mut()
-            .filter(|last| more && **last == "_ws.malformed")
-    {
-        *last = "_ws.unreassembled";
     }
 }
 
@@ -3221,7 +3241,7 @@ fn quoted_packet(d: &[u8], rem: usize, v6_error: bool, f: &mut Fields) {
     }
     // An error quotes the start of a packet, so its lengths may well point past the end. tshark
     // ends the quoted packet there and does not call the frame malformed (#650).
-    if f.11.len() > depth && f.11.last() == Some(&"_ws.malformed") {
+    if f.11.len() > depth && matches!(f.11.last(), Some(&("_ws.malformed" | "_ws.unreassembled"))) {
         f.11.pop();
     }
 }
@@ -4037,7 +4057,7 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> bool {
                     return false;
                 } else if kind == 78 && olen == 16 {
                     // Riverbed's option throws, but only in the check that follows the options:
-                    // the sequence analysis is still shown, the payload is not dissected.
+                    // the sequence analysis is still shown, the payload is only `data`.
                     if let Some(sg) = f.2.as_deref_mut() {
                         sg.late_throw = true;
                     }
@@ -4087,15 +4107,21 @@ fn mark_end(f: &mut Fields) {
 fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mut Fields) {
     if quote == Quote::No {
         let rep = reported.unwrap_or(d.len());
-        // A cut header still shows the fields it has; the exception is already in the chain.
-        if f.layer("tcp", (d.len(), rep), 4, 20) {
-            if let Some(hl) = byte(d, 12)
-                .map(|b| usize::from(b >> 4) * 4)
-                .filter(|h| *h >= 20)
-            {
-                let _ = f.check((d.len(), rep), hl);
-            }
-        }
+        // A cut header still shows the fields it has; the exception is already in the chain. A
+        // header length below 20 ends the dissection before the rest of the header is read, and
+        // one that is not all there is an exception only if an option needs the missing bytes.
+        let end = if byte(d, 12).is_some_and(|b| b >> 4 < 5) {
+            16
+        } else {
+            20
+        };
+        // Where the reads of the header end: the first one that does not fit tells a cut
+        // capture from a segment that is too short.
+        let need = [8, 12, 13, 14, 16, 18, 20]
+            .into_iter()
+            .find(|&at| at > d.len())
+            .map_or(end, |at| at.min(end));
+        f.layer("tcp", (d.len(), rep), 4, need);
     }
     if let (Some(src), Some(dst)) = (be16(d, 0), be16(d, 2)) {
         f.set("tcp.srcport", src);
@@ -4201,6 +4227,10 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
     }
     mark_end(f);
     if f.segment().is_some_and(|sg| sg.late_throw) {
+        // The payload is there, for no application protocol.
+        if quote == Quote::No && d.len() > hl {
+            f.proto("data");
+        }
         return;
     }
     if let (Some(data), Some(sg)) = (d.get(hl..), f.2.as_deref_mut()) {
@@ -4243,7 +4273,14 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         }
         if candidate {
             crate::http::dissect(payload, false, cut, f);
-
+            // HTTP reads on to the end of the segment, whatever it made of its start; only bytes
+            // that cannot begin a line stop it.
+            let line = payload.first().is_some_and(|b| {
+                payload.len() == 1 || matches!(b, 0x20..=0x7e | b'\r' | b'\n' | b'\t')
+            });
+            if cut && line {
+                f.exception(true);
+            }
             if let Some(sg) = f.2.as_deref_mut() {
                 sg.http_switch = f.7.switched;
             }
@@ -4252,7 +4289,10 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
             ntp_header(payload, f);
         }
         if owner == crate::http::Owner::Dns {
-            crate::dns::dissect_tcp(payload, 0, [src, dst].contains(&5353), f);
+            let wire = reported
+                .and_then(|r| r.checked_sub(hl))
+                .unwrap_or(payload.len());
+            crate::dns::dissect_tcp(payload, 0, wire, [src, dst].contains(&5353), f);
         }
         if matches!(
             owner,
