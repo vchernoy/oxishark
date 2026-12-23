@@ -1,9 +1,16 @@
 name: tshark versions (manual)
 
 # Not part of CI: slow. Run by hand from the Actions tab. Compares oxishark with several tshark
-# versions (issue #37); the report goes to the job summary and to an artifact.
+# versions: the compatibility matrix (docs/compatibility.md, #330) and the older per-field report
+# (docs/tshark-versions.md, #37). The pages go to the job summary and to an artifact.
 on:
   workflow_dispatch:
+    inputs:
+      report:
+        description: Which report to make
+        type: choice
+        options: [both, matrix, versions]
+        default: both
 
 permissions:
   contents: read
@@ -11,9 +18,13 @@ permissions:
 jobs:
   versions:
     name: oxishark vs tshark 4.0 / 4.2 / 4.4 / 4.6
-    runs-on: ubuntu-latest
+    # The downloaded 4.0.17 needs libxml2.so.2, which newer images no longer ship (#601). This one
+    # also installs tshark 4.2.2, the release of the page that is not downloaded.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the matrix names the last commit that changed the program
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y tshark
@@ -24,11 +35,25 @@ jobs:
           path: target/tshark-versions
           key: tshark-versions-${{ hashFiles('tools/oracle/fetch_tshark.py') }}
       - run: make corpus
+      - run: make oracle-matrix
+        if: inputs.report != 'versions'
       - run: make oracle-versions
+        if: inputs.report != 'matrix'
+      - run: cat docs/compatibility.md >> "$GITHUB_STEP_SUMMARY"
+        if: inputs.report != 'versions'
       - run: cat docs/tshark-versions.md >> "$GITHUB_STEP_SUMMARY"
+        if: inputs.report != 'matrix'
+      # A page that was not made in this run is only the committed copy: leave it out.
+      - run: git diff --quiet docs/compatibility.md && rm -f docs/compatibility.md || true
+        if: always()
+      - run: git diff --quiet docs/tshark-versions.md && rm -f docs/tshark-versions.md || true
+        if: always()
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: tshark-versions
           path: |
+            docs/compatibility.md
             docs/tshark-versions.md
+            target/oracle/matrix.json
             target/oracle/versions.json

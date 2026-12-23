@@ -68,7 +68,8 @@ one that completes it. In the browser, the same capture is the sample **Split HT
 Limits of reassembly: with lost or reordered segments some cells still differ from tshark
 ([#87](../../issues/87), [#88](../../issues/88)), the earlier segments do not point forward to the
 completing frame ([#89](../../issues/89)), and at most 64 MiB of waiting data is held
-([details](docs/tshark-behaviour.md#tcp-reassembly-of-http-issue-31-step-3)).
+([details](docs/tshark-behaviour.md#tcp-reassembly-of-http-issue-31-step-3)). In a very large capture
+old conversations are forgotten: [how to notice it](docs/tcp-history.md).
 
 ## What works, what is next, what is out of scope
 
@@ -94,6 +95,8 @@ How this is checked. Every change is compared with tshark in CI, and the results
 
 - [Protocol coverage](docs/protocol-coverage.md): for each protocol, how many of tshark's fields
   oxishark has and how many of the compared values agree.
+- [Compatibility matrix](docs/compatibility.md): parsing, filters, fields, JSON and TCP reassembly on
+  several tshark releases, with the known differences and what is not tested.
 - [Several tshark versions](docs/tshark-versions.md#compatibility-counts): the same captures against
   tshark 4.0 to 4.6.
 - [Blind checks](docs/blind-checks.md): captures that were never used for development.
