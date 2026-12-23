@@ -327,7 +327,7 @@ fn statistics_after_the_first_packet_are_left_out_of_a_copy() {
 /// Statistics for the given interface, with the fields of `statistics`.
 fn statistics_of(interface: u8, received: u8) -> Vec<u8> {
     let mut block = statistics(received);
-    block[8] = interface;
+    block.splice(8..9, [interface]);
     block
 }
 
