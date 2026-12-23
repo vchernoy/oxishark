@@ -106,14 +106,45 @@ pub(crate) const TCP_SYN: u16 = 0x02;
 pub(crate) const TCP_RST: u16 = 0x04;
 pub(crate) const TCP_ACK: u16 = 0x10;
 
+/// Every dissected field that this module reads: [`crate::Logs::frame`] asks for no others.
+/// For the first fragment of an IPv6 datagram that dissection also gives fields of the upper layers,
+/// which [`oxishark_core::dissect_as`] does not (the browser's): no log may depend on those.
+pub(crate) const FIELDS: [&str; 26] = [
+    "ip.src",
+    "ip.dst",
+    "ip.len",
+    "ip.hdr_len",
+    "ip.proto",
+    "ipv6.src",
+    "ipv6.dst",
+    "ipv6.plen",
+    "ipv6.nxt",
+    "tcp.srcport",
+    "tcp.dstport",
+    "tcp.flags",
+    "tcp.seq_raw",
+    "tcp.ack_raw",
+    "tcp.window_size_value",
+    "tcp.len",
+    "udp.srcport",
+    "udp.dstport",
+    "udp.length",
+    "icmp.type",
+    "icmp.code",
+    "icmpv6.type",
+    "icmpv6.code",
+    "http.request.method",
+    "http.response.code",
+    "dns.flags",
+];
+
 fn position(f: &Fields, name: &str) -> Option<usize> {
+    debug_assert!(FIELDS.contains(&name), "{name} is not in FIELDS");
     f.0.iter().position(|(n, _)| *n == name)
 }
 
 fn first<'f>(f: &'f Fields, name: &str) -> Option<&'f str> {
-    f.0.iter()
-        .find(|(n, _)| *n == name)
-        .map(|(_, v)| v.as_str())
+    f.0.get(position(f, name)?).map(|(_, v)| v.as_str())
 }
 
 fn number<T: TryFrom<u64>>(f: &Fields, name: &str) -> Option<T> {
@@ -271,7 +302,13 @@ fn layout(data: &[u8], ip: usize, v6: bool, orig_len: usize) -> Option<Layout> {
 /// folds to `0xffff` (a right checksum).
 fn sum16(bytes: &[u8], start: u64) -> bool {
     let mut sum = start;
-    for pair in bytes.chunks(2) {
+    // Four bytes at a time: 2^16 counts as 1 in this sum, so it folds to the same.
+    let words = bytes.chunks_exact(4);
+    let rest = words.remainder();
+    for word in words {
+        sum += u64::from(<[u8; 4]>::try_from(word).map_or(0, u32::from_be_bytes));
+    }
+    for pair in rest.chunks(2) {
         let hi = u64::from(pair.first().copied().unwrap_or(0));
         let lo = u64::from(pair.get(1).copied().unwrap_or(0));
         sum += (hi << 8) | lo;

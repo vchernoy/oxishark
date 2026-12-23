@@ -4256,6 +4256,12 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
                 crate::http::Owner::Http2 => f.proto("http2"),
                 crate::http::Owner::Alljoyn => f.proto("ardp"),
                 _ => match tcp_name(src, dst, f.compat(), ntp) {
+                    Some("tls") if quote == Quote::No && crate::tls::is_text(payload) => {
+                        // The flow table needs to know the port is TLS's: the bytes may be the
+                        // middle of a record.
+                        tls_payload(&[], true, (src, dst), f);
+                        f.proto("data");
+                    }
                     Some(name) => {
                         f.proto(name);
                         if name == "tls" {

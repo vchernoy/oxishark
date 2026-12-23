@@ -27,16 +27,18 @@ to what the table needs (`src/packet.rs`) and Zeek's log format (`src/log.rs`).
 
 ## Adding a log
 
-Every frame is dissected once; the connection table counts it and returns its connection (`Seen`:
-uid, number, endpoints, direction). Then each protocol analyzer sees the packet (`analyzer::Ctx`:
-the frame, oxishark's dissected fields, the connection, the transport payload bytes). An analyzer
-keeps state by connection number, only for connections that may still carry its protocol, and is
-told when a connection ends (`ended`): it then makes its rows (`writer::Row`, one text per row),
-drops the state and names the connection's `service` for conn.log. At the end of the capture every
-connection ends and each analyzer gives its rows in order; `writer::write_text` writes them in
-Zeek's format. An analyzer that fills two logs from the same state gives the
-second one through `other_specs` and `finish_others` (`x509.log` beside `ssl.log`). The rows of
-`files.log` come from every analyzer that sees files (`finish_files`).
+Every frame is dissected once, and only the fields listed in `packet::FIELDS` are made (making all
+of them took half of the run). A log that reads another field adds it there. The connection table
+counts it and returns its connection (`Seen`: uid, number, endpoints, direction). Then each
+protocol analyzer sees the packet (`analyzer::Ctx`: the frame, oxishark's dissected fields, the
+connection, the transport payload bytes). An analyzer keeps state by connection number, only for
+connections that may still carry its protocol, and is told when a connection ends (`ended`): it
+then makes its rows (`writer::Row`, one text per row), drops the state and names the connection's
+`service` for conn.log. At the end of the capture every connection ends and each analyzer gives its
+rows in order; `writer::write_text` writes them in Zeek's format. An analyzer that fills two logs
+from the same state gives the second one through `other_specs` and `finish_others` (`x509.log`
+beside `ssl.log`). The rows of `files.log` come from every analyzer that sees files
+(`finish_files`).
 
 A new log is one file under `crates/oxiwatch/src/analyzers/` that implements
 `analyzer::Analyzer`, plus one line in `analyzers::all()`, so work on different logs does not touch
@@ -658,7 +660,9 @@ oxiwatch -r capture.pcap --rules crates/oxiwatch/rules/examples.rules   # conn.l
 oxiwatch -r capture.pcap --rules my.rules --stdout --log notice
 ```
 
-`--rules` may be given more than once (the files are read in order). A mistake in a file stops
+`--rules` may be given more than once (the files are read in order; a rule name may be used only
+once in all of them, so `builtin.rules` and `examples.rules`, which share two names, do not go
+together). A mistake in a file stops
 oxiwatch before it reads the capture, with the file, line and what is wrong
 (`my.rules: line 4: unknown column 'state' in conn.log`), exit status 1.
 
@@ -686,7 +690,7 @@ rule Scan::Port_Scan {
   log's `#fields` line, and every name is checked when the file is read.
 - `where` (optional, may be repeated: all must hold): a condition over the row's columns, in the
   style of oxishark's display filters: `==`, `!=`, `<`, `<=`, `>`, `>=`, `contains`, `startswith`,
-  `endswith`, `in {a, b, ...}`, `and`/`&&`, `or`/`||`, `not`/`!`, parentheses, and a bare column
+  `endswith`, `in {a, b, ...}` (or `in` and one address, network or `"string"`), `and`/`&&`, `or`/`||`, `not`/`!`, parentheses, and a bare column
   name for "is set" (neither `-` nor `(empty)`). Values are bare words or `"strings"`. Cells are
   compared as numbers when both sides read as numbers (`id.resp_p < 1024`, `duration >= 0.5`; an
   unset `-` is never a number), as address ranges when the value is a CIDR block
@@ -729,6 +733,9 @@ rule Scan::Port_Scan {
   notice, the group raises no new notice; rows keep counting meanwhile, so the first row after
   the interval that still has the group above the threshold fires again.
 - Several notices at the same time are written in the order of the rules in the file.
+- The cells of a log are made once for all rules that read it, so rules that do not match cost
+  little: on 80,000 connections, 50 such rules add 40 to 60% to the run (they were 10 times the run,
+  #777).
 
 ### notice.log columns
 
