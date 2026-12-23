@@ -417,7 +417,10 @@ tcp.desegment_tcp_streams:FALSE -T fields -e frame.number -e tcp.stream -e tcp.s
   single frame cannot be dissected again without the history; the conversation table itself is bounded as above. The
   index takes 88 bytes per frame (`Meta` and `Summary`), plus 112 for a TCP segment, 24 for a UDP datagram or an echo
   reply and 48 for a DNS message over UDP matched with an earlier one (`LightNote`, no heap block). It grows in blocks of
-  1,024 entries that are never copied, so the spare room is less than one block per list. See the table below.
+  1,024 entries that are never copied, so the spare room is less than one block per list. The Wasm memory itself grows by
+  an eighth of what is held at a time (`Store::grow_ahead`): with small blocks alone it grew in hundreds of steps, and
+  opening the 200,000 mixed frames took about a tenth more CPU time in Node, whose collector runs on many of them.
+  See the table below.
 
 Browser index and memory, 20,000 generated frames (200,000 in the last two rows), `tools/bench/wasm_node.mjs`, before and
 after the compact UDP notes and the blocks (issue #804). The baseline of the nightly check from before UDP conversation
@@ -426,12 +429,12 @@ its response, "TCP" the captures of `gen_flows.py`; the mixed ones come from `ge
 
 | capture | `index_bytes` before | after | memory after open, before | after |
 |---|---:|---:|---:|---:|
-| mixed 20k | 6,619,136 | 3,572,720 | 35,323,904 | 28,246,016 |
-| UDP 20k | 6,553,600 | 2,294,912 | 41,222,144 | 29,622,272 |
-| DNS 20k | 6,553,600 | 2,540,672 | 21,954,560 | 12,124,160 |
-| TCP 20k | 6,553,600 | 4,097,152 | 41,549,824 | 37,421,056 |
-| mixed 200k | 53,477,376 | 35,391,232 | 264,372,224 | 236,126,208 |
-| UDP 200k | 52,428,800 | 22,488,064 | 345,374,720 | 264,568,832 |
+| mixed 20k | 6,619,136 | 3,572,720 | 35,323,904 | 26,345,472 |
+| UDP 20k | 6,553,600 | 2,294,912 | 41,222,144 | 23,396,352 |
+| DNS 20k | 6,553,600 | 2,540,672 | 21,954,560 | 12,517,376 |
+| TCP 20k | 6,553,600 | 4,097,152 | 41,549,824 | 37,814,272 |
+| mixed 200k | 53,477,376 | 35,391,232 | 264,372,224 | 224,788,480 |
+| UDP 200k | 52,428,800 | 22,488,064 | 345,374,720 | 211,746,816 |
 
 ## TCP reassembly of HTTP (issue #31, step 3)
 
