@@ -1105,13 +1105,16 @@ fn stream(
             return save::failure(&e);
         }
     }
-    if !matches!(result, Sink::Ok) {
-        // The packets do not go on: logs in files are still written.
-        let written = logs.map_or(Ok(()), ox_log::Run::finish);
-        return match (result, written) {
-            (Sink::Failed(code), _) | (_, Err(code)) => code,
-            _ => capture_status(compat, reader.report()),
-        };
+    match result {
+        Sink::Failed(code) => return code,
+        // The logs are complete all the same.
+        Sink::Closed => {
+            return match logs.map_or(Ok(()), ox_log::Run::finish) {
+                Ok(()) => capture_status(compat, reader.report()),
+                Err(failed) => failed,
+            };
+        }
+        Sink::Ok => {}
     }
     let mentions_frame = mentions_frame(o);
     let printed = history.displayed.is_some();

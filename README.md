@@ -705,11 +705,13 @@ option; without it nothing changes.
 - The logs cover every frame that is read, up to `-c` and after `-R`. They
   follow Zeek, so `-Y`, `-d`, `-o` and `-n` do not change them: a
   connection's state needs all of its packets.
-- When the logs cannot be written, that is a warning if there is other
-  output, and exit code 2 if there is none.
+- When a log cannot be written, that is a warning if there is other
+  output, and exit code 2 if there is none. A run that fails before the end
+  of the capture writes no logs and says so. A capture that is cut short is
+  no such failure.
 
 The logs dissect each frame on their own, so a run with both takes about as
-long as `oxishark` and `oxiwatch` one after the other, or up to a fifth
+long as `oxishark` and `oxiwatch` one after the other, or up to a quarter
 longer.
 
 ### Export HTTP objects

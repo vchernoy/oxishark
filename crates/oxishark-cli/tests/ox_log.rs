@@ -137,7 +137,11 @@ fn counted_filtered_and_two_pass_runs() {
     // `-R` decides which packets are read at all.
     let read = ["-2", "-R", "ip.proto == 1", "-T", "fields", "-e", "ip.src"];
     let read = logs(&read);
-    assert!(read["conn"].lines().all(|l| l.contains(r#""proto":"icmp""#)));
+    assert!(
+        read["conn"]
+            .lines()
+            .all(|l| l.contains(r#""proto":"icmp""#))
+    );
     let icmp = |l: &&str| l.contains(r#""proto":"icmp""#);
     let (want, got) = (all["conn"].lines().filter(icmp), read["conn"].lines());
     assert_eq!(got.count(), want.count());
@@ -171,6 +175,46 @@ fn the_logs_are_complete_when_the_output_is_closed_early() {
     drop(child.stdout.take());
     assert!(child.wait().unwrap().success());
     assert_eq!(written(&dir), expected(&varied(), usize::MAX));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn damaged_captures_and_failed_runs() {
+    let dir = scratch("cut");
+    let whole = fs::read(varied()).unwrap();
+    let cut = dir.join("cut.pcap");
+    fs::write(&cut, &whole[..whole.len() / 2]).unwrap();
+    let logs = dir.join("logs");
+    fs::create_dir(&logs).unwrap();
+    let args = ["--ox-log=all", "--ox-log-format=json", "--ox-log-dir"];
+    let args = [&args[..], &[logs.to_str().unwrap()]].concat();
+    // Cut short: the same exit code as without logs, and the logs of what is there.
+    let plain = oxishark(&cut, &["-q"]);
+    let logged = oxishark(&cut, &[&args[..], &["-q"]].concat());
+    assert!(!plain.status.success());
+    assert_eq!((plain.status, plain.stderr), (logged.status, logged.stderr));
+    assert_eq!(written(&logs), expected(&cut, usize::MAX));
+    fs::remove_dir_all(&logs).unwrap();
+    fs::create_dir(&logs).unwrap();
+    // The packets cannot be written: no logs of a part of the capture.
+    #[cfg(target_os = "linux")]
+    {
+        let full = fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+            .arg("-r")
+            .arg(varied())
+            .args(["-l", "-T", "fields", "-e", "ip.src"])
+            .args(&args)
+            .stdout(full)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("no logs written"));
+        assert!(written(&logs).is_empty());
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -211,6 +255,19 @@ fn wrong_options() {
         assert_eq!(out.status.code(), Some(code), "{args:?} {stderr}");
         assert!(stderr.contains(text), "{args:?} {stderr}");
     }
+    // The run's own files are not replaced.
+    let dir = scratch("own");
+    let capture = dir.join("conn.log");
+    let own = capture.to_str().unwrap();
+    let logs = ["--ox-log=all", "--ox-log-dir", dir.to_str().unwrap()];
+    let out = oxishark(&varied(), &[&logs[..], &["-w", own]].concat());
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!capture.exists());
+    fs::copy(varied(), &capture).unwrap();
+    let out = oxishark(&capture, &[&logs[..], &["-q"]].concat());
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(fs::read(&capture).unwrap(), fs::read(varied()).unwrap());
+    fs::remove_dir_all(dir).unwrap();
     // A log that cannot be written fails the run only when nothing else was asked for.
     let dir = scratch("blocked");
     fs::create_dir(dir.join("conn.log")).unwrap();
@@ -220,6 +277,8 @@ fn wrong_options() {
     let packets = ["-T", "fields", "-e", "ip.src"];
     let both = oxishark(&varied(), &[&logs[..], &packets].concat());
     assert!(both.status.success());
-    assert!(String::from_utf8_lossy(&both.stderr).contains("warning: cannot write logs"));
+    assert!(String::from_utf8_lossy(&both.stderr).contains("warning: cannot write a log"));
+    // The others are written.
+    assert!(dir.join("dns.log").is_file());
     fs::remove_dir_all(dir).unwrap();
 }

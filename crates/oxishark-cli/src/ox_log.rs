@@ -71,6 +71,11 @@ impl Spec {
         self.dir.as_deref() == Some(Path::new("-"))
     }
 
+    /// Where the log files go.
+    fn dir(&self) -> &Path {
+        self.dir.as_deref().unwrap_or(Path::new("."))
+    }
+
     /// What is wrong with the options as a whole.
     pub(crate) fn check(&self, o: &Options) -> Result<(), &'static str> {
         if !self.on() {
@@ -90,31 +95,70 @@ impl Spec {
     }
 }
 
-/// The logs of a run.
+/// The file that `path` names, also when it does not exist yet.
+fn place(path: &Path) -> Option<PathBuf> {
+    path.canonicalize().ok().or_else(|| {
+        let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
+        let dir = dir.unwrap_or(Path::new(".")).canonicalize().ok()?;
+        Some(dir.join(path.file_name()?))
+    })
+}
+
+/// The logs of a run. Dropped without [`Run::finish`] it says that there are none: the run failed
+/// before its end.
 pub(crate) struct Run<'a> {
     spec: &'a Spec,
-    logs: Box<Logs>,
+    logs: Option<Box<Logs>>,
+    /// Whether a frame has come.
+    begun: bool,
     opened: String,
     /// Nothing but the logs was asked for: failing to write them is the run's failure.
     pub(crate) alone: bool,
+}
+
+impl Drop for Run<'_> {
+    fn drop(&mut self) {
+        if self.begun && self.logs.is_some() {
+            eprintln!("oxishark: no logs written: the run stopped early");
+        }
+    }
 }
 
 impl<'a> Run<'a> {
     /// Starts the logs that the options ask for, if any.
     pub(crate) fn start(o: &'a Options) -> Result<Option<Self>, ExitCode> {
         let spec = &o.ox_log;
-        if !spec.on() {
+        let Some(names) = &spec.names else {
             return Ok(None);
-        }
-        if let Some(dir) = spec.dir.as_deref().filter(|_| !spec.to_stdout()) {
+        };
+        if !spec.to_stdout() {
+            let dir = spec.dir();
             if !dir.is_dir() {
                 eprintln!("oxishark: --ox-log-dir: {} is no directory", dir.display());
                 return Err(ExitCode::from(1));
             }
+            let used: Vec<PathBuf> = [&o.input, &o.destination, &o.log_file]
+                .into_iter()
+                .flatten()
+                .map(Path::new)
+                .chain(o.stats_file.as_deref())
+                .filter_map(place)
+                .collect();
+            for name in names {
+                let log = dir.join(format!("{name}.log"));
+                if place(&log).is_some_and(|p| used.contains(&p)) {
+                    eprintln!(
+                        "oxishark: --ox-log would replace {}, which this run uses",
+                        log.display()
+                    );
+                    return Err(ExitCode::from(1));
+                }
+            }
         }
         Ok(Some(Self {
             spec,
-            logs: Box::default(),
+            logs: Some(Box::default()),
+            begun: false,
             opened: save::now(),
             alone: o.format.is_none()
                 && o.destination.is_none()
@@ -125,38 +169,37 @@ impl<'a> Run<'a> {
 
     /// One frame of the capture.
     pub(crate) fn frame(&mut self, frame: &oxishark_core::Frame<'_>) {
-        self.logs.frame(frame);
+        self.begun = true;
+        if let Some(logs) = &mut self.logs {
+            logs.frame(frame);
+        }
     }
 
     /// Writes the logs that have rows. `Err` when that failed and the run's exit code has to say so.
-    pub(crate) fn finish(self) -> Result<(), ExitCode> {
+    pub(crate) fn finish(mut self) -> Result<(), ExitCode> {
         let names = self.spec.names.as_deref().unwrap_or_default();
         let json = self.spec.json == Some(true);
-        let dir = self.spec.dir.as_deref().unwrap_or(Path::new("."));
-        let stdout = self.spec.to_stdout();
-        let outputs = self.logs.finish();
+        let outputs = self.logs.take().map_or_else(Vec::new, |l| l.finish());
         let mut chosen = outputs.iter().filter(|o| names.contains(&o.spec.path));
-        let written: io::Result<()> = if stdout {
+        if self.spec.to_stdout() {
             let mut out = BufWriter::new(io::stdout().lock());
-            chosen.try_for_each(|o| o.write(&mut out, &self.opened, json))
-        } else {
-            chosen.try_for_each(|o| o.save(dir, &self.opened, json))
-        };
-        if stdout {
-            return match crate::sink(written) {
+            return match crate::sink(chosen.try_for_each(|o| o.write(&mut out, &self.opened, json)))
+            {
                 Sink::Failed(code) => Err(code),
                 Sink::Ok | Sink::Closed => Ok(()),
             };
         }
-        let Err(e) = written else {
-            return Ok(());
-        };
-        if self.alone {
-            eprintln!("oxishark: cannot write logs: {e}");
-            return Err(ExitCode::from(2));
+        let mut result = Ok(());
+        for log in chosen {
+            if let Err(e) = log.save(self.spec.dir(), &self.opened, json) {
+                let kind = if self.alone { "" } else { "warning: " };
+                eprintln!("oxishark: {kind}cannot write a log: {e}");
+                if self.alone {
+                    result = Err(ExitCode::from(2));
+                }
+            }
         }
-        eprintln!("oxishark: warning: cannot write logs: {e}");
-        Ok(())
+        result
     }
 }
 
