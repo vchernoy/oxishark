@@ -1,14 +1,20 @@
 //! Capture input for oxishark tools: open a file or the standard input, decode gzip, LZ4 and zstd
-//! transparently, and stop reading a pipe cleanly on SIGINT, SIGTERM or SIGHUP.
+//! transparently, stop reading a pipe cleanly on SIGINT, SIGTERM or SIGHUP, and capture live with
+//! an installed `dumpcap` or `tcpdump`.
 //!
 //! The `oxishark` CLI and other front ends built on `oxishark-core` share this code, so every tool
 //! reads captures the same way and reports a damaged or cut-short capture the same way.
 
+mod live;
 mod lz4_input;
 #[cfg(unix)]
 mod pipe;
 mod snapshot;
 
+pub use live::{
+    CaptureEnd, CaptureOptions, Interface, RingFiles, capture_files, list_interfaces,
+    list_link_types, open_live,
+};
 pub use snapshot::{SnapshotConfig, Stats};
 
 use oxishark_core::capture::CopyBlocks;
@@ -67,15 +73,22 @@ enum End {
     /// and the exit code is that of a damaged capture (tshark 4.6.4 gives 14, as for a cut record).
     Corrupt(String),
     /// A signal stopped the reading of a pipe: the end of the capture, nothing to report.
-    #[cfg(unix)]
     Stopped,
+}
+
+/// Whether a read error only means that a signal ended the reading.
+#[cfg_attr(not(unix), allow(unused_variables, clippy::missing_const_for_fn))]
+fn is_stopped(e: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    return matches!(e.get_ref(), Some(cause) if cause.is::<pipe::Stopped>());
+    #[cfg(not(unix))]
+    false
 }
 
 impl End {
     /// The end of the capture that a read error means, or the error itself.
     fn of(e: std::io::Error) -> std::io::Result<Self> {
-        #[cfg(unix)]
-        if matches!(e.get_ref(), Some(cause) if cause.is::<pipe::Stopped>()) {
+        if is_stopped(&e) {
             return Ok(Self::Stopped);
         }
         match e.kind() {
@@ -93,6 +106,8 @@ pub struct Reader {
     pub inner: CaptureReader<Box<dyn Read>>,
     end: Option<End>,
     stats: Option<Stats>,
+    /// The program that captures, for a live capture. After `inner`, which reads from it.
+    live: Option<live::Capturer>,
 }
 
 /// Why a capture stopped early, as a message for the user.
@@ -107,6 +122,26 @@ impl Reader {
     /// Counts every frame read into `stats` (frames and bytes), for snapshots.
     pub fn set_stats(&mut self, stats: Stats) {
         self.stats = Some(stats);
+    }
+
+    /// Ends a live capture ([`open_live`]) after the last frame: stops the program if it still
+    /// runs and tells how it went. `None` for any other input, and the second time.
+    pub fn end_capture(&mut self) -> Option<CaptureEnd> {
+        self.live.take().map(live::Capturer::end)
+    }
+
+    /// Stops a live capture, because `counted` packets have arrived ([`CaptureOptions::count`]) or
+    /// no more are wanted. What the program has captured can still be read.
+    pub fn stop_capture(&self, counted: bool) {
+        if let Some(live) = &self.live {
+            live.stop(counted);
+        }
+    }
+
+    /// Whether the next frame or block of a live capture has to be waited for.
+    #[must_use]
+    pub fn is_drained(&self) -> bool {
+        self.inner.buffered() == 0 && !self.live.as_ref().is_some_and(live::Capturer::has_more)
     }
 
     /// The next frame, or `None` at the end (or where reading stopped early).
@@ -318,5 +353,6 @@ fn decode(
         inner,
         end: None,
         stats: None,
+        live: None,
     })
 }

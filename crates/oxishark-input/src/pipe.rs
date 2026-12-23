@@ -17,13 +17,52 @@ impl std::fmt::Display for Stopped {
 
 impl std::error::Error for Stopped {}
 
-struct Pipe<R> {
-    source: R,
+/// SIGINT, SIGTERM and SIGHUP as something to poll for.
+pub(super) struct Signals {
     wake: UnixStream,
     registrations: Vec<signal_hook::SigId>,
 }
 
-impl<R> Drop for Pipe<R> {
+impl Signals {
+    pub(super) fn new() -> io::Result<Self> {
+        let (wake, notify) = UnixStream::pair()?;
+        wake.set_nonblocking(true)?;
+        let mut signals = Self {
+            wake,
+            registrations: Vec::new(),
+        };
+        for signal in [SIGINT, SIGTERM, SIGHUP] {
+            signals
+                .registrations
+                .push(signal_hook::low_level::pipe::register(
+                    signal,
+                    notify.try_clone()?,
+                )?);
+        }
+        Ok(signals)
+    }
+
+    /// Readable after a signal.
+    pub(super) fn wake(&self) -> &UnixStream {
+        &self.wake
+    }
+
+    /// Forgets the signals that have arrived.
+    pub(super) fn clear(&self) -> io::Result<()> {
+        let mut bytes = [0; 64];
+        loop {
+            match (&self.wake).read(&mut bytes) {
+                Ok(0) => return Ok(()),
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
+impl Drop for Signals {
     fn drop(&mut self) {
         for id in self.registrations.drain(..) {
             signal_hook::low_level::unregister(id);
@@ -31,25 +70,30 @@ impl<R> Drop for Pipe<R> {
     }
 }
 
+/// Whether `fd` is a pipe, a FIFO or a socket, whose other end can go away.
+pub(super) fn is_pipe(fd: impl AsFd) -> bool {
+    fstat(fd).is_ok_and(|s| {
+        matches!(
+            FileType::from_raw_mode(s.st_mode),
+            FileType::Fifo | FileType::Socket
+        )
+    })
+}
+
+struct Pipe<R> {
+    source: R,
+    signals: Signals,
+}
+
 pub(super) fn reader<R: Read + AsFd + 'static>(source: R) -> io::Result<super::Input> {
     let kind = FileType::from_raw_mode(fstat(&source)?.st_mode);
     if kind != FileType::Fifo {
         return Ok((Box::new(source), kind != FileType::RegularFile));
     }
-    let (wake, notify) = UnixStream::pair()?;
-    let mut input = Pipe {
+    let input = Pipe {
         source,
-        wake,
-        registrations: Vec::new(),
+        signals: Signals::new()?,
     };
-    for signal in [SIGINT, SIGTERM, SIGHUP] {
-        input
-            .registrations
-            .push(signal_hook::low_level::pipe::register(
-                signal,
-                notify.try_clone()?,
-            )?);
-    }
     Ok((Box::new(input), true))
 }
 
@@ -59,7 +103,7 @@ impl<R: AsFd> Read for Pipe<R> {
             return Ok(0);
         }
         let mut fds = [
-            PollFd::new(&self.wake, PollFlags::IN),
+            PollFd::new(self.signals.wake(), PollFlags::IN),
             PollFd::new(&self.source, PollFlags::IN),
         ];
         rustix::io::retry_on_intr(|| poll(&mut fds, None))?;
