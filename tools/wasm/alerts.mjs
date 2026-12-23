@@ -5,7 +5,7 @@
 // an alert must set a display filter that shows exactly the packets `oxishark -Y <filter>` selects.
 // Turning a rule off removes its alerts (and is remembered), the user's own rules add theirs, a
 // mistake in them is reported, the rule library (built-in and example rules, hints from the open
-// file, Edit makes a copy in My rules) works, and the tab fits a 390 px phone screen.
+// file, Edit makes a copy in My rules) works, an alert over alerts opens those behind it, and the tab fits a 390 px phone screen.
 // Usage: node tools/wasm/alerts.mjs [chromium|webkit] [file.pcap ...]
 // Needs `playwright` with the browser, target/release/oxishark and target/release/oxiwatch.
 import assert from "node:assert/strict";
@@ -141,10 +141,10 @@ async function checkLibrary(page, file) {
     count: r.querySelector(".alert-count").textContent,
     about: r.querySelector(".alert-about").textContent,
   })));
-  assert.equal(list.length, 14, "3 built-in and 11 example rules");
-  assert.equal(new Set(list.map((r) => r.key)).size, 14, "the keys are unique");
+  assert.equal(list.length, 16, "3 built-in and 13 example rules");
+  assert.equal(new Set(list.map((r) => r.key)).size, 16, "the keys are unique");
   assert.equal(list.filter((r) => r.label.startsWith("built-in / ")).length, 3);
-  assert.equal(list.filter((r) => r.label.startsWith("example / ")).length, 11);
+  assert.equal(list.filter((r) => r.label.startsWith("example / ")).length, 13);
   assert.deepEqual(list.filter((r) => r.on).map((r) => r.label).sort(),
     ["built-in / Conn::Repeated_Failures", "built-in / DNS::NXDOMAIN_Storm", "built-in / Scan::Port_Scan"], "only the built-in rules are on");
   assert.ok(list.every((r) => r.about.length > 20), "every rule has a description");
@@ -152,7 +152,8 @@ async function checkLibrary(page, file) {
   // Rules whose log has rows in this file come first; each says how many alerts it gives here.
   const firstIdle = list.findIndex((r) => r.idle);
   assert.ok(firstIdle > 0 && list.slice(firstIdle).every((r) => r.idle), "rules with rows first");
-  assert.ok(list.slice(0, firstIdle).every((r) => /alerts? on this file/.test(r.count)), "alert counts");
+  assert.ok(list.slice(0, firstIdle).every((r) => /alerts? (on this file|with all rules on)/.test(r.count)), "alert counts");
+  assert.match(list.find((r) => r.key === "Example::Multi::Several_Alerts").count, /^\d+ alerts? with all rules on$/);
   assert.equal(list.find((r) => r.key === "Scan::Port_Scan").count, "1 alert on this file");
   assert.match(list.find((r) => r.key === "DNS::NXDOMAIN_Storm").count, /no dns\.log rows/);
   // Turning an example on runs it under its own name, next to the built-in rule of that name.
@@ -185,7 +186,86 @@ async function checkLibrary(page, file) {
   assert.equal(await page.$$eval("#alert-mine .rule", (r) => r.length), 2, "My rules are remembered");
   await page.fill("#alert-custom", "");
   await redrawn(page, () => page.click("#alert-apply"));
-  console.log(`[${browserName}] library: 3 built-in + 11 example rules, hints first, Edit copies and the original stays`);
+  console.log(`[${browserName}] library: 3 built-in + 13 example rules, hints first, Edit copies and the original stays`);
+}
+
+/** Alerts over alerts: "combined" opens what is behind them, a list file is picked, a missing rule is named. */
+async function checkCombined(page, file) {
+  await open(page, file);
+  await alerts(page);
+  const before = await rowsOf(page);
+  if (!(await page.$eval("#alert-own", (d) => d.open))) await page.click("#alert-own summary");
+  const over = "rule My::Both {\n    log notice\n    group src\n    count distinct note\n    above 1\n}\n";
+  const listed = 'set nets addr from "intel/nets.txt"\nrule My::Listed {\n    where id.orig_h in $nets\n    group id.orig_h\n    above 0\n}\n';
+  await page.fill("#alert-custom", over + listed);
+  await redrawn(page, () => page.click("#alert-apply"));
+  assert.match(await page.textContent("#stats-note"), /My rules wait for nets\.txt: pick it under List files/);
+  assert.deepEqual((await rowsOf(page)).map(([n]) => n), before.map(([n]) => n), "the other rules run meanwhile");
+  // A file that is no text is refused with a reason.
+  await redrawn(page, () => page.setInputFiles("#alert-lists", { name: "nets.txt", mimeType: "text/plain", buffer: Buffer.from([0x31, 0xff, 0x0a]) }));
+  assert.match(await page.textContent(".alert-list-errors"), /nets\.txt: the file is no UTF-8 text/);
+  // Text typed but not applied is taken with the file, not lost.
+  await page.fill("#alert-custom", "");
+  await redrawn(page, () => page.click("#alert-apply"));
+  if (!(await page.$eval("#alert-own", (d) => d.open))) await page.click("#alert-own summary");
+  await page.fill("#alert-custom", over + listed);
+  await redrawn(page, () => page.setInputFiles("#alert-lists", { name: "nets.txt", mimeType: "text/plain", buffer: Buffer.from("0.0.0.0/0\n") }));
+  assert.equal(await page.inputValue("#alert-custom"), over + listed, "typed text is kept");
+  assert.equal(await page.$(".alert-list-errors"), null);
+  assert.ok((await rowsOf(page)).some(([n]) => n === "My::Listed"), "the rule with a list fires");
+  await page.fill("#alert-custom", over);
+  await redrawn(page, () => page.click("#alert-apply"));
+  const button = "#stats-table tbody .alert-parts";
+  assert.equal((await page.$$(button)).length, 1, "one combined alert");
+  const row = (await rowsOf(page)).find(([n]) => n.startsWith("My::Both"));
+  assert.ok(row, "the combined alert is there");
+  await page.click(button);
+  const parts = await page.$$eval("#stats-table .alert-part", (rows) => rows.map((r) => r.textContent));
+  assert.equal(parts.length, before.length, "the alerts behind it");
+  assert.ok(parts.some((t) => t.startsWith("Scan::Port_Scan: ")), parts.join("; "));
+  assert.equal(await page.getAttribute(button, "aria-expanded"), "true");
+  await page.click(button);
+  assert.equal((await page.$$("#stats-table .alert-part")).length, 0, "closed again");
+  await page.click(button);
+  await redrawn(page, () => page.click("#alert-apply"));
+  assert.equal((await page.$$("#stats-table .alert-part")).length, parts.length, "stays open when drawn again");
+  const scan = await page.$eval("#stats-table tbody tr:not(.alert-part)", (tr) => tr.dataset.filter);
+  await page.click("#stats-table .alert-part");
+  await page.waitForFunction(() => !document.getElementById("grid").hidden, null, { timeout: 5000 });
+  assert.equal(await page.inputValue("#filter"), scan, "a click on an alert behind it shows its packets");
+  await page.fill("#filter", "");
+  await alerts(page);
+  // A sequence: one line per step, each with its packets.
+  const steps = "rule My::Steps {\n    first conn where conn_state == REJ\n    then conn where conn_state == REJ\n    by id.orig_h\n    within 1h\n}\n";
+  await page.fill("#alert-custom", steps);
+  await redrawn(page, () => page.click("#alert-apply"));
+  await page.click(button);
+  const stepRows = await page.$$eval("#stats-table .alert-part", (rows) => rows.map((r) => [r.textContent, Boolean(r.dataset.filter)]));
+  assert.deepEqual(stepRows, [["1 row of conn.log", true], ["1 row of conn.log", true]]);
+  // The example that needs another example says so.
+  const login = "#alert-rules input[value='Example::SSH::Login_By_Password_Guesser']";
+  await redrawn(page, () => page.check(login));
+  assert.match(await page.textContent(".alert-needs"), /Needs the example SSH::Password_Guessing/);
+  await redrawn(page, () => page.check("#alert-rules input[value='Example::SSH::Password_Guessing']"));
+  assert.equal(await page.$(".alert-needs"), null);
+  // Edit gives a copy that finds the example it needs.
+  await page.fill("#alert-custom", "");
+  await redrawn(page, () => page.click("#alert-apply"));
+  await redrawn(page, () => page.click("#alert-rules .alert-edit[data-key='Example::SSH::Login_By_Password_Guesser']"));
+  assert.match(await page.inputValue("#alert-custom"), /note == Example::SSH::Password_Guessing/);
+  // The box has the copy at once, so that typing while the worker answers does not lose it.
+  const both = await page.evaluate(() => {
+    document.querySelector("#alert-rules .alert-edit[data-key='Example::HTTP::Many_Not_Found']").click();
+    return document.getElementById("alert-custom").value;
+  });
+  assert.match(both, /rule My::SSH::Login_By_Password_Guesser[^]*rule My::HTTP::Many_Not_Found/);
+  await page.waitForFunction(() => document.querySelectorAll("#alert-mine .my").length === 2);
+  assert.doesNotMatch(await page.textContent("#stats-note"), /there is no rule/);
+  await redrawn(page, () => page.uncheck(login));
+  await redrawn(page, () => page.uncheck("#alert-rules input[value='Example::SSH::Password_Guessing']"));
+  await page.fill("#alert-custom", "");
+  await redrawn(page, () => page.click("#alert-apply"));
+  console.log(`[${browserName}] combined: ${parts.length} alerts behind one, list file picked, missing example named`);
 }
 
 async function checkPhone(browser, file) {
@@ -224,6 +304,7 @@ try {
   await checkClick(page, join(root, "web/examples/nxdomain.pcap"));
   await checkSwitches(page, join(root, "web/examples/portscan.pcap"));
   await checkLibrary(page, join(root, "web/examples/portscan.pcap"));
+  await checkCombined(page, join(root, "web/examples/portscan.pcap"));
   await page.close();
   await checkPhone(browser, join(root, "web/examples/portscan.pcap"));
 } finally {
