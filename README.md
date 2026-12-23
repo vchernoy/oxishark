@@ -75,21 +75,21 @@ old conversations are forgotten: [how to notice it](docs/tcp-history.md).
 
 ### Works today
 
-This page describes the `main` branch, which [oxishark.org](https://oxishark.org/) runs too. Items
-marked † are new or much wider than in release 0.0.2. To have them in the CLI before the next release,
+This page describes the `main` branch, which [oxishark.org](https://oxishark.org/) runs too.
+The released programs can be behind it; for changes made since the latest release,
 [build from source](#install-the-cli).
 
 | Area | Supported |
 | --- | --- |
 | Files | pcap, pcapng and Ethernet snoop, plain or compressed with gzip, LZ4 or Zstandard, from a file, standard input or a named pipe |
-| Link layers | Ethernet with VLAN and QinQ tags †, Linux cooked v1 and v2, BSD null and loopback, PPP, raw IP, radiotap with basic 802.11 headers |
-| Network | ARP †, IPv4 with defragmentation †, IPv6 with extension headers †, ICMP and ICMPv6 †, tunnels (IP in IP, GRE, VXLAN up to the inner Ethernet header) |
+| Link layers | Ethernet with VLAN and QinQ tags, Linux cooked v1 and v2, BSD null and loopback, PPP, raw IP, radiotap with basic 802.11 headers |
+| Network | ARP, IPv4 with defragmentation, IPv6 with extension headers and defragmentation, ICMP and ICMPv6, tunnels (IP in IP, GRE, VXLAN up to the inner Ethernet header) |
 | Transport | UDP; TCP with streams, relative numbers, `tcp.analysis.*` and reassembly |
-| Applications | DNS over UDP and TCP, mDNS and LLMNR (record contents, EDNS, DNSSEC and SVCB †), HTTP/1.x main fields, TLS handshake without decryption (server name, ALPN, versions, ciphers, JA3 and JA4) †, DHCPv4 † |
+| Applications | DNS over UDP and TCP, mDNS and LLMNR (record contents, EDNS, DNSSEC and SVCB), HTTP/1.x main fields, TLS handshake without decryption (server name, ALPN, versions, ciphers, JA3 and JA4), DHCPv4 |
 | First fields only | NTP, DHCPv6, SSDP, IGMP, OSPF, VRRP, SCTP, DCCP, MPLS, LLDP, AH, ESP |
-| tshark flags | `-r`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, `--export-objects http` †, and `-z` for conversations, endpoints, I/O, address trees, following a stream (TCP †) and the protocol hierarchy (partial, [#199](../../issues/199)). Choose columns with `-e`: plain `oxishark -r file` has no summary output yet |
+| tshark flags | `-r`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, `--export-objects http`, and `-z` for conversations, endpoints, I/O, address trees, following a stream (TCP and UDP) and the protocol hierarchy (partial, [#199](../../issues/199)). Choose columns with `-e`: plain `oxishark -r file` has no summary output yet |
 | Browser | the same dissectors and nearly all the same filters, offline, with statistics, connections and alerts |
-| Zeek-style logs | a second program, [`oxiwatch`](docs/oxiwatch.md), for now installed with Rust: `cargo install oxiwatch`. It is independent of the Zeek Project and not endorsed by it |
+| Zeek-style logs | a second program, [`oxiwatch`](docs/oxiwatch.md), installed together with `oxishark`. It is independent of the Zeek Project and not endorsed by it |
 
 How this is checked. Every change is compared with tshark in CI, and the results are published:
 
@@ -100,18 +100,16 @@ How this is checked. Every change is compared with tshark in CI, and the results
 - [Several tshark versions](docs/tshark-versions.md#compatibility-counts): the same captures against
   tshark 4.0 to 4.6.
 - [Blind checks](docs/blind-checks.md): captures that were never used for development.
-- The first two pages compare packets one by one. TCP reassembly and IPv4 defragmentation have their
+- The first two pages compare packets one by one. TCP reassembly and IP defragmentation have their
   own comparisons in CI (`make oracle`, [results and known differences](docs/tshark-behaviour.md#tcp-reassembly-of-http-issue-31-step-3)).
 - [How to check your own capture](docs/testing.md).
 
 ### Planned next
 
-- **IPv6 defragmentation** ([#689](../../issues/689)).
 - **HTTP:** loss, reordering and odd segment sizes ([#87](../../issues/87), [#88](../../issues/88)),
   `tcp.reassembled_in` ([#89](../../issues/89)), the filters `http.request` and `http.response` ([#757](../../issues/757)).
 - **TLS:** the rest of the handshake ([#567](../../issues/567)), then decryption with a key log file ([#49](../../issues/49)).
 - **Output:** the default summary lines for every protocol and `-V` trees ([#61](../../issues/61)), full JSON trees ([#77](../../issues/77)).
-- **One release for every program**, `oxiwatch` included ([#609](../../issues/609)).
 - **Live capture** that starts an installed `dumpcap` or `tcpdump` ([#51](../../issues/51)). Until then, pipe their
   output in: [`tcpdump -U -w - | oxishark -r - ...`](#live-input-and-flush-policy).
 - **WebAssembly plugins** shared by the CLI and the browser ([#613](../../issues/613), design stage).
@@ -150,9 +148,9 @@ confirms it.
 values of 515 fields equal those of tshark 4.2.2 packet by packet, 99.56% with TCP analysis on and 99.45% with TCP
 reassembly on. Nearly all of the differences are in fields added the same day: the 174 older ones match at 100%, 100% and 99.96%.
 
-The Linux binary of release 0.0.2, which the install script downloads, takes about twice as long as a source build of
-`main`: 3.31 s on the 500 MB capture, still about 6.5 times faster than tshark ([#767](../../issues/767)). The macOS binary is
-8.1 to 8.6 times faster than tshark.
+The published Linux binary of release 0.0.2 took about twice as long as a source build of `main`: 3.31 s on the 500 MB
+capture, still about 6.5 times faster than tshark. Release 0.0.3 has a change for this ([#767](../../issues/767)); it is
+not measured here yet. The macOS binary of 0.0.2 was 8.1 to 8.6 times faster than tshark.
 
 Methods and earlier runs: [blind checks](docs/blind-checks.md), [speed history](docs/speed-history.md) and
 [benchmarks](docs/benchmarks.md#linux-and-macos-2026-12-23). Results on different captures are not comparable with each other.
@@ -180,9 +178,10 @@ and [SHA-256 checksums](https://oxishark.org/pkg/SHA256SUMS).
 Prebuilt binaries for Linux (x86_64 and arm64, static), macOS (Apple Silicon and Intel) and
 Windows (x64 and ARM64) are attached to every
 [GitHub release](https://github.com/vchernoy/oxishark/releases) with a `SHA256SUMS` file. No Rust
-is needed. On Linux or macOS, this installs the latest release of `oxishark` into `~/.local/bin`
-after checking the SHA-256, and says so if that folder is not on your `PATH` (set `OXISHARK_VERSION`
-to install another release):
+is needed. Since release 0.0.3 every archive, both install scripts and the Homebrew formula have two
+programs: `oxishark` and [`oxiwatch`](docs/oxiwatch.md), which writes Zeek-style logs. On Linux or macOS, this installs both
+from the latest release into `~/.local/bin` after checking the SHA-256, and says so if that folder
+is not on your `PATH` (set `OXISHARK_VERSION` to install another release):
 
 ```sh
 curl -fsSL https://github.com/vchernoy/oxishark/releases/latest/download/install.sh | sh
@@ -212,17 +211,17 @@ The macOS binaries are not notarized yet, so a copy downloaded with a browser ha
 once in System Settings → Privacy & Security (the installer and Homebrew are not affected).
 See [releasing](docs/releasing.md) for how releases are built and checked.
 
-With Rust 1.85 or newer and Cargo installed, install the released CLI from crates.io:
+With Rust 1.85 or newer and Cargo installed, install the released programs from crates.io:
 
 ```bash
-cargo install oxishark
+cargo install oxishark oxiwatch
 oxishark --help
 ```
 
 Or build the current `main` branch, which can be ahead of the release:
 
 ```bash
-cargo install --locked --git https://github.com/vchernoy/oxishark oxishark
+cargo install --locked --git https://github.com/vchernoy/oxishark oxishark oxiwatch
 ```
 
 ## Run from a checkout

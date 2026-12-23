@@ -13,7 +13,7 @@
 //! Zeek keeps the last message of each kind on the connection and writes it again for every
 //! later message of the connection, whatever its kind; this is reproduced.
 use super::text::{double, flag, opt_string, string};
-use crate::analyzer::{Analyzer, ByConn, Ctx};
+use crate::analyzer::{Analyzer, ByConn, Clock, Ctx};
 use crate::conn::Proto;
 use crate::log::seconds;
 use crate::packet::Transport;
@@ -285,7 +285,7 @@ impl Analyzer for Ntp {
         }
     }
 
-    fn ended(&mut self, conn: u64) -> Option<&'static str> {
+    fn ended(&mut self, conn: u64, _clock: Clock) -> Option<&'static str> {
         let service = self.service(conn);
         self.conns.remove(&conn);
         service

@@ -921,8 +921,10 @@ pub struct Flows {
     reasm_bytes: usize,
     /// Conversations dropped to stay within [`Limits`].
     evicted: u64,
-    /// IPv4 defragmentation, when switched on.
+    /// IPv4 and IPv6 defragmentation, when switched on.
     defrag: Option<Box<crate::ipdefrag::IpDefrag>>,
+    /// For IPv4 and for IPv6.
+    defrag_on: [bool; 2],
     /// UDP conversations, for `udp.stream` and the times.
     udp: crate::udpconv::UdpConvs,
     /// Keep a copy of what the HTTP reassembly is fed (for the object export).
@@ -961,6 +963,7 @@ impl Flows {
             http_tap: false,
             http_last: None,
             defrag: None,
+            defrag_on: [false; 2],
             udp: crate::udpconv::UdpConvs::default(),
         }
     }
@@ -982,22 +985,37 @@ impl Flows {
         self.plan = plan;
     }
 
-    /// Switches IPv4 defragmentation (`ip.defragment`) on or off; off by default.
+    /// Switches IP defragmentation (`ip.defragment` and `ipv6.defragment`) on or off; off by default.
     pub fn set_ip_defrag(&mut self, on: bool) {
-        self.defrag = on.then(Box::default);
+        self.defrag_on[0] = on;
+        self.set_ipv6_defrag(on);
     }
 
-    /// What the IPv4 defragmentation adds to a frame, without the TCP conversation table.
+    /// Switches IPv6 defragmentation (`ipv6.defragment`) on or off, whatever IPv4's is.
+    pub fn set_ipv6_defrag(&mut self, on: bool) {
+        self.defrag_on[1] = on;
+        if self.defrag_on == [false; 2] {
+            self.defrag = None;
+        } else if self.defrag.is_none() {
+            self.defrag = Some(Box::default());
+        }
+    }
+
+    /// What the IP defragmentation adds to a frame, without the TCP conversation table.
     pub fn defrag(&mut self, fr: &Frame<'_>, f: &Fields) -> Option<Annotation> {
-        let h = f.5.defrag?;
+        if matches!(f.5.defrag, [None, None]) {
+            return None;
+        }
         let table = self.defrag.as_mut()?;
+        let h = crate::ipdefrag::outermost(f, self.defrag_on)?;
         let note = table.observe(
             u32::try_from(fr.number).unwrap_or(u32::MAX),
             fr.data,
             &h,
             f,
             f.compat(),
-        )?;
+            self.defrag_on,
+        );
         let udp = note
             .udp
             .filter(|_| note.is_done())

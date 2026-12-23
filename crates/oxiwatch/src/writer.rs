@@ -72,6 +72,32 @@ impl Builder {
         self
     }
 
+    /// A builder with room for `n` bytes.
+    pub(crate) fn with_capacity(n: usize) -> Self {
+        Self {
+            text: String::with_capacity(n),
+            started: false,
+        }
+    }
+
+    /// Adds a cell that may be unset.
+    pub(crate) fn opt(&mut self, value: Option<impl Display>) -> &mut Self {
+        match value {
+            Some(value) => self.cell(value),
+            None => self.cell(UNSET),
+        }
+    }
+
+    /// Adds a set or vector cell, unset if it has no elements.
+    pub(crate) fn list<T: Display>(&mut self, items: impl IntoIterator<Item = T>) -> &mut Self {
+        let mut items = items.into_iter();
+        self.opt(items.next());
+        for item in items {
+            let _ = write!(self.text, ",{item}");
+        }
+        self
+    }
+
     /// Ends the row; the builder can then take the next one.
     pub(crate) fn row(&mut self) -> Row {
         let row = Row(self.text.as_str().into());
@@ -116,24 +142,68 @@ fn is_seconds(ty: &str) -> bool {
 
 /// A `time` or `interval` value with six decimals, as the tab-separated writer prints it.
 fn six(cell: &str) -> Cow<'_, str> {
+    if let Some(exact) = six_digits(cell) {
+        return exact;
+    }
     match cell.parse::<f64>() {
         Ok(v) if cell != UNSET => Cow::Owned(format!("{v:.6}")),
         _ => Cow::Borrowed(cell),
     }
 }
 
+/// [`six`] for a value that has no more than six decimals and is small enough that a double tells
+/// it from its neighbours: its own digits, with zeros after them.
+fn six_digits(cell: &str) -> Option<Cow<'_, str>> {
+    let digits = cell.strip_prefix('-').unwrap_or(cell);
+    let (whole, decimals) = digits.split_once('.').unwrap_or((digits, ""));
+    let number = |s: &str| s.bytes().all(|c| c.is_ascii_digit());
+    let small = !whole.is_empty() && whole.len() <= 9 || whole.len() == 10 && whole < "8";
+    if !small || decimals.len() > 6 || !number(whole) || !number(decimals) {
+        return None;
+    }
+    if decimals.len() == 6 {
+        return Some(Cow::Borrowed(cell));
+    }
+    let point = if decimals.is_empty() { "." } else { "" };
+    let zeros = "000000".get(decimals.len()..)?;
+    let cell = cell.strip_suffix('.').unwrap_or(cell);
+    Some(Cow::Owned([cell, point, zeros].concat()))
+}
+
+/// How the tab-separated writer prints the cells of a column.
+#[derive(Clone, Copy)]
+enum Print {
+    AsIs,
+    Seconds,
+    ListOfSeconds,
+}
+
+impl Print {
+    fn of(ty: &str) -> Print {
+        if is_seconds(ty) {
+            Print::Seconds
+        } else if container(ty).is_some_and(is_seconds) {
+            Print::ListOfSeconds
+        } else {
+            Print::AsIs
+        }
+    }
+
+    fn cell(self, cell: &str) -> Cow<'_, str> {
+        match self {
+            Print::Seconds => six(cell),
+            Print::ListOfSeconds if cell != UNSET && cell != EMPTY => {
+                Cow::Owned(cell.split(',').map(six).collect::<Vec<_>>().join(","))
+            }
+            Print::AsIs | Print::ListOfSeconds => Cow::Borrowed(cell),
+        }
+    }
+}
+
 /// One cell as Zeek's tab-separated writer prints it.
 #[must_use]
 pub fn ascii_cell<'a>(ty: &str, cell: &'a str) -> Cow<'a, str> {
-    if is_seconds(ty) {
-        return six(cell);
-    }
-    match container(ty) {
-        Some(inner) if is_seconds(inner) && cell != UNSET && cell != EMPTY => {
-            Cow::Owned(cell.split(',').map(six).collect::<Vec<_>>().join(","))
-        }
-        _ => Cow::Borrowed(cell),
-    }
+    Print::of(ty).cell(cell)
 }
 
 /// A row's cells as Zeek's tab-separated writer prints them.
@@ -174,14 +244,26 @@ pub fn write_text(
         names.join("\t"),
         types.join("\t")
     )?;
+    // The cells after the last one that is not printed as it is are written in one piece.
+    let mut prints: Vec<Print> = types.iter().map(|ty| Print::of(ty)).collect();
+    let changed = prints.iter().rposition(|p| !matches!(p, Print::AsIs));
+    prints.truncate(changed.map_or(0, |i| i + 1));
+    prints.push(Print::AsIs);
+    let mut line = String::new();
     for row in rows {
-        for (i, cell) in ascii(spec, row).enumerate() {
+        line.clear();
+        for (i, (print, cell)) in prints
+            .iter()
+            .zip(row.0.splitn(prints.len(), '\t'))
+            .enumerate()
+        {
             if i > 0 {
-                out.write_all(b"\t")?;
+                line.push('\t');
             }
-            out.write_all(cell.as_bytes())?;
+            line.push_str(&print.cell(cell));
         }
-        out.write_all(b"\n")?;
+        line.push('\n');
+        out.write_all(line.as_bytes())?;
     }
     writeln!(out, "#close\t{}", closed())
 }

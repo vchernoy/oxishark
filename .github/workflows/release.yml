@@ -323,9 +323,13 @@ jobs:
           exit 1
 
   tests:
-    name: "Official only: full test suite on ${{ matrix.target }}"
+    name: Full test suite on ${{ matrix.target }}
     needs: version
-    if: needs.version.outputs.official == 'true'
+    # Before an official release, and in dry runs (pull requests that touch the release files, manual
+    # runs), so that a failure on macOS or Windows shows up before the release. Pre-releases skip it.
+    if: >-
+      needs.version.outputs.official == 'true' ||
+      (needs.version.outputs.build == 'true' && needs.version.outputs.publish != 'true')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -358,7 +362,7 @@ jobs:
           if [ "$RUNNER_OS" = Linux ]; then
             export "CC_$(echo "$TARGET" | tr '-' '_')=musl-gcc"
           fi
-          cargo test --workspace --locked --release --target "$TARGET"
+          cargo test --workspace --locked --release --no-fail-fast --target "$TARGET"
 
   heldout:
     name: "Official only: held-out comparison"
