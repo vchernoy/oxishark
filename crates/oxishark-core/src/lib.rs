@@ -31,6 +31,7 @@ mod reasm;
 pub mod save;
 pub mod stats;
 pub mod table;
+mod text;
 mod tls;
 mod tls_hash;
 mod tls_ja;

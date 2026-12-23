@@ -108,6 +108,24 @@ impl<'a> Iterator for Values<'a> {
     }
 }
 
+/// Appends a value. Most are shorter than a call to `memcpy` is worth.
+fn put(out: &mut Vec<u8>, text: &[u8]) {
+    if text.len() > 32 {
+        out.extend_from_slice(text);
+        return;
+    }
+    out.reserve(text.len());
+    let mut words = text.chunks_exact(8);
+    for word in words.by_ref() {
+        if let Some(word) = word.first_chunk::<8>() {
+            out.extend_from_slice(word);
+        }
+    }
+    for &c in words.remainder() {
+        out.push(c);
+    }
+}
+
 impl<'s> Rows<'s> {
     pub(crate) fn new(selectors: &'s [Selector<'s>]) -> Self {
         let kinds = || selectors.iter().map(|e| e.as_ref().map(|(_, spec)| spec));
@@ -207,10 +225,10 @@ impl<'s> Rows<'s> {
                 Column::Direct(a, b) => {
                     let mut values = self.values(a, b, dissected);
                     if let Some(first) = values.next() {
-                        out.extend_from_slice(first.as_bytes());
+                        put(out, first.as_bytes());
                         for next in values {
                             append(out, &[o.aggregator], o, compat);
-                            out.extend_from_slice(next.as_bytes());
+                            put(out, next.as_bytes());
                         }
                     }
                 }
