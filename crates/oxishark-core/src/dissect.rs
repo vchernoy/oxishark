@@ -3212,11 +3212,17 @@ fn ipv6_upper<'a>(
 /// The IP packet quoted by an ICMP error (tshark calls the `ip` dissector on it, which hands
 /// version 6 over to `ipv6`; any other version leaves only `ip.version`).
 fn quoted_packet(d: &[u8], rem: usize, v6_error: bool, f: &mut Fields) {
+    let depth = f.11.len();
     let is_v6 = byte(d, 0).is_some_and(|b| b >> 4 == 6);
     if is_v6 {
         ipv6(d, rem, true, f);
     } else if !v6_error {
         ipv4(d, rem, true, f);
+    }
+    // An error quotes the start of a packet, so its lengths may well point past the end. tshark
+    // ends the quoted packet there and does not call the frame malformed (#650).
+    if f.11.len() > depth && f.11.last() == Some(&"_ws.malformed") {
+        f.11.pop();
     }
 }
 
@@ -3330,7 +3336,7 @@ fn quote_cut_short(
             if be16(quote, 6).is_some_and(|flags| flags & 0x1fff != 0) {
                 Some(header)
             } else {
-                quote.get(9).map(|&p| header + transport_min(p))
+                quote.get(9).map(|&p| header + transport_min(p, compat))
             }
         }
         None => return true,
@@ -3376,7 +3382,7 @@ fn quote_needed_v6(quote: &[u8], reported: usize, compat: Compat) -> Option<usiz
         next = *quote.get(at)?;
         at += 8;
     }
-    Some(at + transport_min(next))
+    Some(at + transport_min(next, compat))
 }
 
 /// How many bytes of a UDP payload of `n` bytes (4 to 31) a quote must hold for tshark to count the
@@ -3424,12 +3430,16 @@ fn udp_payload_needed(
 
 /// The bytes of a header tshark must see to dissect the protocol without an exception;
 /// `usize::MAX` for the protocols whose whole packet it wants (an approximation), 0 for one it has
-/// no dissector for.
-fn transport_min(proto: u8) -> usize {
+/// no dissector for (swept over every captured length for some sixty protocols on 4.2.2; number 145
+/// has one from 4.6 on).
+fn transport_min(proto: u8, compat: Compat) -> usize {
     match proto {
         6 => 20,
-        17 | 1 | 58 => 8,
+        17 | 1 | 50 | 58 => 8,
         147.. => 0,
+        0 | 4 | 41 | 43 | 44 | 47 | 51 | 60 => usize::MAX / 2,
+        145 if compat.is_46() => usize::MAX / 2,
+        _ if !IP_PROTOS.iter().any(|&(known, _)| known == proto) => 0,
         _ => usize::MAX / 2,
     }
 }

@@ -119,8 +119,14 @@ impl Hierarchy {
             self.count(prefix.iter().copied().chain(["data"]), u64::from(bytes));
             return;
         }
+        // The payload of a TCP segment quoted in an ICMP error has fields, but no node here.
+        let quoted = fields
+            .segment()
+            .filter(|segment| segment.in_error)
+            .and_then(|segment| fields.chain().get(..segment.chain_at));
         // 4.6 has no tcp.segments pseudo-protocol.
-        let chain = fields.chain().iter().copied().filter(|name| {
+        let chain = quoted.unwrap_or(fields.chain()).iter().copied();
+        let chain = chain.filter(|name| {
             *name != "tcp.segments" || !matches!(compat, Compat::V46 | Compat::V46Early)
         });
         self.count(chain, u64::from(bytes));

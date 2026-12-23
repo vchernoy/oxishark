@@ -386,6 +386,8 @@ struct Dir {
     tls: Option<Box<crate::tls_reasm::Held>>,
     /// What HART-IP is reading in this direction (see `hart::feed`).
     hart: Option<Box<crate::hart::State>>,
+    /// With reassembly: the last segment with data is part of a message of several segments.
+    joined: bool,
 }
 
 impl Dir {
@@ -419,6 +421,7 @@ impl Dir {
             dns: None,
             tls: None,
             hart: None,
+            joined: false,
         }
     }
 }
@@ -546,8 +549,11 @@ pub struct Annotation {
     /// out-of-order or keep-alive): the application protocol fields are dropped.
     drop_payload: bool,
     /// The protocols above TCP are not in the chain: `drop_payload`, or a retransmission seen as
-    /// spurious or a zero window probe, which tshark does not hand to the application either.
+    /// spurious, which tshark does not hand to the application either.
     drop_chain: bool,
+    /// The byte of a keep-alive probe: `data` in the chain, whatever the port (#658), unless it
+    /// belongs to a message of several segments.
+    probe_data: bool,
     /// The analysis flags of the segment (`flag::*`), 0 when the analysis is off.
     ta_flags: u16,
     /// The conversation is HTTP's by the heuristic and this segment has a payload that no message
@@ -729,6 +735,9 @@ impl Annotation {
             f.11.truncate(chain_at);
             if let Some(r) = reasm.filter(|r| !self.drop_chain || r.show_flagged) {
                 f.11.extend(r.chain.iter().copied());
+            }
+            if self.probe_data {
+                f.proto("data");
             }
         }
         if self.tls_chain && !self.drop_payload {
@@ -1313,6 +1322,9 @@ impl Flows {
         }
         conv.dns(seg, dir, (frame, payload, whole), prefs, plan, &mut ann);
         conv.tls(seg, dir, (frame, payload), prefs.desegment, plan, &mut ann);
+        if prefs.desegment && payload.is_some_and(|p| !p.is_empty()) {
+            conv.note_joined(dir, &mut ann);
+        }
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let after_reasm = conv.reasm_size();
         self.segments = (self.segments + after).saturating_sub(before);
@@ -1328,6 +1340,20 @@ impl Flows {
 }
 
 impl Conv {
+    /// A keep-alive repeats the last byte of its direction: when that byte is part of a message
+    /// of several segments, tshark leaves the probe to the reassembly and shows no `data`.
+    fn note_joined(&mut self, dir: usize, ann: &mut Annotation) {
+        let (d, _) = self.pair(dir);
+        if ann.probe_data {
+            ann.probe_data = !d.joined;
+        } else if !ann.drop_payload {
+            d.joined = d.reasm.is_some()
+                || d.dns.as_ref().is_some_and(|dns| !dns.buf.is_empty())
+                || d.tls.as_ref().is_some_and(|tls| tls.waiting())
+                || ann.reasm.as_ref().is_some_and(|r| !r.tcp.is_empty());
+        }
+    }
+
     /// What the conversation's HTTP state adds to a segment: the reassembly (`desegment`), the
     /// HTTP fields of a segment the heuristic would not take once it has bound the conversation,
     /// and the end of HTTP after an upgrade.
@@ -1897,6 +1923,7 @@ impl Conv {
             show_analysis: false,
             drop_payload: false,
             drop_chain: false,
+            probe_data: false,
             ta_flags: 0,
             bound_chain: false,
             ta: TaOut::default(),
@@ -1941,10 +1968,10 @@ impl Conv {
             0
         };
         out.drop_chain = out.drop_payload
-            || prefs.analyze
-                && ta.is_some_and(|t| {
-                    t.flags & (flag::SPURIOUS_RETRANSMISSION | flag::ZERO_WINDOW_PROBE) != 0
-                });
+            || prefs.analyze && ta.is_some_and(|t| t.flags & flag::SPURIOUS_RETRANSMISSION != 0);
+        out.probe_data = prefs.analyze
+            && seglen.is_some_and(|n| n > 0)
+            && ta.is_some_and(|t| t.flags & flag::KEEP_ALIVE != 0);
         out.initial_rtt = self.handshake_rtt;
         if let Some(t) = ta {
             out.ta = TaOut {
