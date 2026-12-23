@@ -1,6 +1,6 @@
 //! An exact, fast lookup from a field name to a small number.
 //!
-//! The dissectors name their fields with string literals, so [`name_hash`] is written to be folded
+//! The dissectors name their fields with string literals, so `name_hash` is written to be folded
 //! at compile time: it reads the length and the first and last eight bytes, without a loop.
 
 /// Hash of a field name. Different names may share it: a lookup always compares the text too.

@@ -694,7 +694,7 @@ impl Annotation {
             if let Some(note) = &d.udp {
                 note.apply(f);
             }
-            f.0.extend(d.pairs.iter().cloned());
+            add_wanted(f, &d.pairs);
             return;
         }
         if let Some(reply) = Reply::from_parts(self.echo, self.stream, self.initial_rtt) {
@@ -774,7 +774,7 @@ impl Annotation {
             add_wanted(f, &self.bound_http);
         }
         if !self.drop_payload || show_dns {
-            f.0.extend(pairs.iter().cloned());
+            add_wanted(f, pairs);
             if let Some(dns) = reasm.and_then(|r| r.dns.as_ref()) {
                 add_wanted(f, dns);
             }
