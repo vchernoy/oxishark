@@ -31,6 +31,14 @@ use oxishark_input::{OpenFailure, ReadReport, Reader, read_error};
 use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
+/// The version and the commit it was built from (`build.rs`).
+const VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " (",
+    env!("OXISHARK_COMMIT"),
+    ")"
+);
+
 const USAGE: &str = "usage: oxishark -r <file|-> [-X read_format:<reader>] [--temp-dir <dir>] [--log-level <level>] [--log-domains <list>] [--log-file <new-file>] [--disable-protocol vxlan|ntp|ssdp|mdns|llmnr|dhcp] [--enable-protocol vxlan|ntp|ssdp|mdns|llmnr|dhcp] -T fields|json|ek|pdml -e <field>... [-E header=y|n] [-E separator=<c>]\n\
        [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|llmnr|dhcp|ntp|ssdp|vxlan|data]... [-n | -N <mntdNgv> [-H <hosts>]] [-q|-Q] [-l] [--flush-lines N] [--flush-interval T] [--stats-interval T] [--stats-file <file>] [-2 [-R <read filter>] | -M <packets>] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
        [--disable-heuristic dns_udp] [--enable-heuristic dns_udp]\n\
@@ -1216,7 +1224,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Command::Version) => {
-            println!("oxishark {}", env!("CARGO_PKG_VERSION"));
+            println!("oxishark {VERSION}");
             ExitCode::SUCCESS
         }
         Err(e) => {
