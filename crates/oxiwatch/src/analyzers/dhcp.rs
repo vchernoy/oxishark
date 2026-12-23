@@ -10,7 +10,7 @@
 //! first and Zeek's parser (`src/analyzer/protocol/dhcp/*.pac`), `fmt_mac` and the table expiry
 //! were read; the behaviour is reimplemented, not copied (see `docs/oxiwatch.md`).
 use super::text::{double, opt_string, string};
-use crate::analyzer::{Analyzer, ByConn, Ctx};
+use crate::analyzer::{Analyzer, ByConn, Clock, Ctx};
 use crate::conn::{Proto, Uid};
 use crate::log::{interval, seconds};
 use crate::packet::Transport;
@@ -307,7 +307,7 @@ impl Analyzer for Dhcp {
         }
     }
 
-    fn ended(&mut self, conn: u64) -> Option<&'static str> {
+    fn ended(&mut self, conn: u64, _clock: Clock) -> Option<&'static str> {
         self.conns.remove(&conn)?.confirmed.then_some("dhcp")
     }
 

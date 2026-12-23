@@ -62,6 +62,7 @@ KEYS = {
     "dhcp": ("ts", "msg_types"),
     "ssh": (*ID, "ts"),
     "ftp": ("ts", *ID, "command", "arg"),
+    "files": ("ts", *ID, "is_orig", "seen_bytes"),
     "ntp": ("ts", *ID, "mode"),
     "ntp_control": ("ts", *ID, "sequence"),
     "ntp_private": ("ts", *ID, "req_code"),

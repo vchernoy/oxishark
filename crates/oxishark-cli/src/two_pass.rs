@@ -1,34 +1,47 @@
-//! First pass for stateless selected fields. Keep only one bit per physical
+//! First pass for stateless selected fields. Keep only two bits per physical
 //! record and rewind the same file handle, including for compressed input.
 use crate::{Reader, args::Options, filter};
 use oxishark_filter::Filter;
 use std::{fs::File, io::Seek, process::ExitCode};
 
+/// For every 64 records: the ones the read filter keeps, and the rejected IP fragments.
 #[derive(Default)]
-pub(super) struct Selection(Vec<u64>);
+pub(super) struct Selection(Vec<[u64; 2]>);
 
 impl Selection {
-    fn push(&mut self, number: u64, keep: bool) -> Result<(), ExitCode> {
+    fn push(&mut self, number: u64, keep: bool, fragment: bool) -> Result<(), ExitCode> {
         let bit = (number - 1) % 64;
         if bit == 0 {
             if self.0.len() >= 2_097_152 || self.0.try_reserve(1).is_err() {
                 eprintln!("oxishark: two-pass selection exceeds memory budget");
                 return Err(ExitCode::from(2));
             }
-            self.0.push(0);
+            self.0.push([0; 2]);
         }
-        if let Some(word) = self.0.last_mut() {
-            *word |= u64::from(keep) << bit;
+        if let Some([kept, fragments]) = self.0.last_mut() {
+            *kept |= u64::from(keep) << bit;
+            *fragments |= u64::from(fragment && !keep) << bit;
         }
         Ok(())
     }
 
-    pub(super) fn contains(&self, number: u64) -> bool {
+    fn bits(&self, number: u64) -> [bool; 2] {
         let index = number - 1;
         usize::try_from(index / 64)
             .ok()
             .and_then(|i| self.0.get(i))
-            .is_some_and(|word| word & (1 << (index % 64)) != 0)
+            .map_or([false; 2], |words| {
+                words.map(|word| word & (1 << (index % 64)) != 0)
+            })
+    }
+
+    pub(super) fn contains(&self, number: u64) -> bool {
+        self.bits(number)[0]
+    }
+
+    /// A record the read filter rejects, but whose datagram a later one may complete.
+    pub(super) fn is_rejected_fragment(&self, number: u64) -> bool {
+        self.bits(number)[1]
     }
 }
 
@@ -84,6 +97,8 @@ pub(super) fn scan(
     let mut keep = Selection::default();
     let mut fields = oxishark_core::Fields::default();
     let plan = oxishark_core::dissect::FieldPlan::default();
+    // The read filter sees reassembled IP datagrams, like the display filter of a single pass.
+    let mut flows = crate::new_flows(o, oxishark_core::Limits::default());
     let mut times = crate::time_fields::Times::selected(
         &[],
         crate::compat(),
@@ -95,9 +110,14 @@ pub(super) fn scan(
             break;
         };
         let physical = fr.number;
+        let mut fragment = false;
         fr.number = accepted + 1;
         if read.is_some() {
             plan.extract_record(&fr, crate::compat(), &mut fields, false, None, Some(&info));
+            if let Some(note) = flows.defrag(&fr, &fields) {
+                fragment = true;
+                note.apply(&mut fields);
+            }
             info.add_fields(&mut fields);
             info.add_packet_fields(&mut fields);
             if let Some(clock) = &mut times {
@@ -113,7 +133,7 @@ pub(super) fn scan(
                 clock.reject_candidate();
             }
         }
-        keep.push(physical, pass)?;
+        keep.push(physical, pass, fragment)?;
         accepted += u64::from(pass);
     }
     drop(reader);
