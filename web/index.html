@@ -187,6 +187,11 @@
       <button id="cancel-save" hidden>Cancel save</button>
     <span id="save-progress" role="status"></span>
     </fieldset>
+    <fieldset id="objects-bar">
+      <legend>HTTP objects</legend>
+      <p>The bodies of HTTP requests and responses, as files named like <code>--export-objects http,&lt;dir&gt;</code> names them.</p>
+      <button id="objects-open" disabled>List HTTP objects</button>
+    </fieldset>
     <button id="dismiss-export">Close</button>
     </div>
   </details>
@@ -369,6 +374,22 @@
   <pre id="field-expression"></pre>
   <button id="field-apply">Apply as filter</button>
   <button id="field-cancel" autofocus>Cancel</button>
+</dialog>
+<dialog id="objects" aria-labelledby="objects-title">
+  <div class="bar">
+    <h3 id="objects-title">HTTP objects</h3>
+    <button id="objects-zip" disabled title="One ZIP file with every object, under the names in the list">Save all as ZIP</button>
+    <button id="objects-close">Close</button>
+  </div>
+  <p class="hint">Every HTTP object of the capture, with the file names and bytes that <code>oxishark -r &lt;capture&gt; --export-objects http,&lt;dir&gt;</code> writes; the display filter does not apply. Files are built in this browser and saved from it. The browser may change a name when it saves one file (a leading dot, for example); the ZIP keeps every name.</p>
+  <progress id="objects-progress" max="1" value="0" hidden></progress>
+  <p id="objects-status" role="status"></p>
+  <div class="scroll">
+    <table id="objects-table">
+      <thead><tr><th>Frame</th><th>Host</th><th>Content type</th><th>Size</th><th>File name</th><th aria-label="Save"></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
 </dialog>
 <script src="pkg/app.js"></script>
 </body>

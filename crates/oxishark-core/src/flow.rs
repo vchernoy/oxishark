@@ -898,6 +898,22 @@ pub struct Flows {
     defrag: Option<Box<crate::ipdefrag::IpDefrag>>,
     /// UDP conversations, for `udp.stream` and the times.
     udp: crate::udpconv::UdpConvs,
+    /// Keep a copy of what the HTTP reassembly is fed (for the object export).
+    http_tap: bool,
+    /// That copy, for the frame annotated last.
+    http_last: Option<HttpInput>,
+}
+
+/// One segment as the HTTP reassembly sees it (see `reasm::Input`), copied for the HTTP object
+/// export when the table is asked to (`Flows::tap_http`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct HttpInput {
+    pub(crate) seq: u32,
+    pub(crate) fin: bool,
+    pub(crate) payload: Vec<u8>,
+    pub(crate) candidate: bool,
+    pub(crate) flagged: bool,
+    pub(crate) ta: u16,
 }
 
 impl Flows {
@@ -913,9 +929,22 @@ impl Flows {
             segments: 0,
             reasm_bytes: 0,
             evicted: 0,
+            http_tap: false,
+            http_last: None,
             defrag: None,
             udp: crate::udpconv::UdpConvs::default(),
         }
+    }
+
+    /// Makes the table keep a copy of what the HTTP reassembly is fed (for the HTTP object
+    /// export, `crate::objects`): see [`Flows::take_http_input`].
+    pub(crate) fn tap_http(&mut self) {
+        self.http_tap = true;
+    }
+
+    /// What the HTTP reassembly was fed by the frame annotated last, if anything.
+    pub(crate) fn take_http_input(&mut self) -> Option<HttpInput> {
+        self.http_last.take()
     }
 
     /// Switches IPv4 defragmentation (`ip.defragment`) on or off; off by default.
@@ -1029,6 +1058,7 @@ impl Flows {
     /// Takes the next frame (in file order), already dissected into `f`, and returns what its
     /// conversation adds to it; `None` when the frame has no TCP segment with a conversation.
     pub fn annotate(&mut self, fr: &Frame<'_>, f: &Fields) -> Option<Annotation> {
+        self.http_last = None;
         if let Some(note) = self.defrag(fr, f) {
             return Some(note);
         }
@@ -1172,7 +1202,12 @@ impl Flows {
         }
         conv.last_frame = frame;
         let mut ann = conv.segment(seg, dir, frame, ts, prefs, ta, fresh);
-        conv.http(seg, dir, (frame, payload), prefs.desegment, &mut ann);
+        let tap = if self.http_tap {
+            Some(&mut self.http_last)
+        } else {
+            None
+        };
+        conv.http(seg, dir, (frame, payload), (prefs.desegment, tap), &mut ann);
         conv.dns(seg, dir, (frame, payload, whole), prefs, &mut ann);
         conv.tls(seg, dir, (frame, payload), prefs.desegment, &mut ann);
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
@@ -1199,7 +1234,7 @@ impl Conv {
         seg: &TcpSeg,
         dir: usize,
         (frame, payload): (u32, Option<&[u8]>),
-        desegment: bool,
+        (desegment, tap): (bool, Option<&mut Option<HttpInput>>),
         ann: &mut Annotation,
     ) {
         let mut rest_at = None;
@@ -1294,6 +1329,16 @@ impl Conv {
                 flagged: ann.drop_chain,
                 ta: ann.ta_flags,
             };
+            if let Some(tap) = tap {
+                *tap = Some(HttpInput {
+                    seq: input.seq,
+                    fin: input.fin,
+                    payload: input.payload.to_vec(),
+                    candidate: input.candidate,
+                    flagged: input.flagged,
+                    ta: input.ta,
+                });
+            }
             let mut heads = self.heads;
             let (fwd, _) = self.pair(dir);
             let o = crate::reasm::feed(

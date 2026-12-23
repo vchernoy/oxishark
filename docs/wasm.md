@@ -241,6 +241,31 @@ filter scan or another save is running.
   fallback, low storage, cancel) and `webkit.mjs` (WebKit, no picker): every format with several filters, the
   downloaded bytes equal `oxishark -w` byte for byte, the size shown before saving is exact, and
   `oxishark table` reads the result back with the same number of frames.
+## Exporting HTTP objects (#704)
+
+**Export → HTTP objects → List HTTP objects** opens a dialog with the bodies of the HTTP requests and responses of
+the capture: frame, host, content type, size and file name. **Save** downloads one object, **Save all as ZIP**
+downloads every object in one ZIP file under the names in the list, and a click on a frame number shows that frame
+in the packet list. The files are the ones `oxishark -r <capture> --export-objects http,<dir>` writes into a new
+directory: the same names (numbered the same way) and the same bytes, chunked and compressed bodies undone. The
+display filter does not apply, as it does not for the CLI. Everything is built in the browser; nothing is sent.
+
+- **Wasm API** (`crates/oxishark-wasm/src/session/objects.rs`): `objects_begin()`, then `objects_step(budget)`
+  (memory mode) or `objects_plan(max_bytes, max_frames)` and `objects_step_bytes(bytes, base)` (spooled mode) until
+  `objects_progress()` says it is done; `objects_list()` gives the table as JSON, `objects_data(i)` and
+  `objects_name(i)` one file. The objects come from `oxishark_core::objects`, the CLI's code, and are numbered
+  with its `names::Names` as in an empty directory.
+- **Worker and page**: `web/worker-objects.js` paces the pass like a statistics pass and packs the ZIP with
+  `web/zip.mjs` (stored entries, no compression, CRC-32; the UTF-8 flag is set for names that are UTF-8, and a
+  name cut inside a UTF-8 sequence is stored as bytes); `web/objects-ui.mjs` draws the dialog.
+- **Memory**: the bodies stay in Wasm memory while the capture is open, at most 20,000 objects and 256 MiB; the
+  dialog says how many more there are (the CLI writes them all).
+- **Names**: the browser may change the name of a single download (a leading dot, a name cut inside a UTF-8
+  sequence); the ZIP keeps every name exactly.
+- **Check**: `tools/wasm/objects.mjs` (Chromium and WebKit) opens `small.pcap`, `varied.pcap`, `httppipe.pcap`,
+  `reassembly.pcap`, `arp.pcap` and the CLI's `http_objects.pcap`, downloads every object and the ZIP and compares
+  them with the files of `oxishark --export-objects http`, then checks the dialog at 390 px.
+
 ## Statistics tabs (conversations, endpoints, I/O)
 
 Next to the packet table, the tabs **Conversations**, **Endpoints**, **Protocols** and **I/O** show what

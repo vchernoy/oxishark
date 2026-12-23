@@ -40,6 +40,7 @@ complete -c oxishark -l log-level -x -a 'error critical warning message info deb
 complete -c oxishark -l log-file -r -F
 complete -c oxishark -l log-domains -x -a 'Capture'
 complete -c oxishark -l temp-dir -x -a '(__fish_complete_directories)'
+complete -c oxishark -l export-objects -x -a 'http,'
 complete -c oxishark -s d -x -a '(oxishark --complete-decode-as (commandline -ct))'
 function __oxishark_glossary
     set -l text (commandline -ct)

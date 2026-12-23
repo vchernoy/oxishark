@@ -468,6 +468,82 @@ reordering and repeated segments: hole completion, head state and duplicate fram
 random HTTP segments of `corpus/generated` with reassembly on (#88); flagged segments on `web/examples/bad.pcap` (#93); `tcp.reassembled_in` (#89); port 443 (#90);
 tshark 4.6.0 to 4.6.9 not verified here (#91).
 
+## Export objects: `--export-objects http,<dir>` (#50)
+
+Observed with tshark 4.2.2 (`tshark -r f.pcap -q --export-objects http,<dir>`), and identical on 4.4.7, 4.6.4 and
+4.6.10 except where said; the cases are in
+`crates/oxishark-cli/tests/data/http_objects.pcap` (`tools/corpus/gen_http_objects.py`), and what tshark writes for
+them and for the repository captures is recorded in `crates/oxishark-cli/tests/data/export_objects.txt`
+(`tools/oracle/export_objects.py --write-expected`; `make oracle` compares both tools directly). The code is
+`crates/oxishark-core/src/objects.rs` (messages) and `objects/names.rs` (file names), shared by the CLI and the web.
+
+**What becomes a file.** Every HTTP message with a body, in the frame where the message ends (after TCP
+reassembly), in that order; requests with a body (a POST) too. Not a file: an empty body (`Content-Length: 0`), a
+response to HEAD and a `1xx`, `204` or `304` response with no bytes after the headers, a message that never completes
+(a lost segment, the end of the capture, a body to the end of the connection that ends with a RST instead of a FIN).
+A chunked body is a file even when it holds no data (an empty file: `0\r\n\r\n`, or a size line with no hex digits).
+Data that starts no message (shown as `Continuation`) is a file of its own when, after one CRLF if it starts with one,
+its first byte is printable ASCII (`0x20` to `0x7e`): `JUNK\r\n`, `FOO /x HTTP/1.1` and ` x` are, `\tTAB`, `\x7f`,
+`\x01`, `\x80` and a bare LF in front are not. Data cut short in front of a complete line is held, as for the fields,
+so it joins the next segment. The HTTP/2 connection preface is such a file too. Messages are found exactly as for the
+HTTP fields with reassembly on (same rules, `http::extent`), including flagged segments: a retransmission, an
+out-of-order segment or a keep-alive that completes a message puts it together without reading it (no file), except a
+spurious retransmission, which is read. HTTP over UDP (SSDP, port 1900) is read one datagram at a time; a datagram
+the capture cut short gives nothing.
+
+**Bodies.** The chunked transfer coding is undone (sizes are the leading hex digits of the size line; extensions
+and trailers are dropped). `Content-Encoding` `gzip`, `x-gzip` (the first member only, anything after it ignored, a
+missing trailer is fine), `deflate` (zlib-wrapped or raw), `br` and `identity` are undone, compared without case
+against the value as sent (`gzip ` with a trailing space is unknown). A stream cut short gives what it decoded so far
+(none: no file); a broken stream, an empty body with a coding, an unknown or empty coding and lists such as
+`gzip, br` give no file. `zstd` gives no file on 4.2.2 and 4.4.7; 4.6.4 and 4.6.10 undo it, all or nothing: a body
+of whole frames (any case of `zstd`, frames one after another concatenated, skippable frames skipped, an empty body
+or a frame of nothing is an empty file, even when chunked) is written, while a frame cut anywhere (also after a
+complete block, or in its checksum), a wrong checksum, bytes after the last frame or garbage give no file. oxishark
+also writes no file for a body that would decode to more than 256 MiB (a guard; not observed in tshark).
+
+**Names.** A request's own URI names its body; a response is named after the newest request of its conversation
+that no response took yet (one request answers one response: with pipelined requests the first response takes the
+last request and the others have none). A `1xx` response takes no request; `NOTIFY`, `SUBSCRIBE` and `UNSUBSCRIBE`
+are not tracked (their responses have no request and their own bodies are named as if they had none). Continuation
+data and header lines with no request or status line take the request of an earlier message in the same frame, if
+any. The name is the last component of the URI as `basename` gives it: trailing slashes dropped, a URI of slashes
+only is `/`, the query is not treated apart (`/a/b/` gives `b`, `/c.txt?x=1&y=/z` gives `z`, `/q?name=1` gives
+`q?name=1`, `http://h.example` gives `h.example`). With no request the name is `object<frame>`, plus `.` and the
+media type of a `Content-Type` (lowercased, cut at `;`, trimmed: `object14.text%2fhtml`). Then every byte below 0x20
+and each of `/ \ : * ? " < > |` becomes `%xx` (lowercase hex; `%` itself and DEL stay), every byte above 0x7f becomes
+U+FFFD (three bytes each, so `ï` gives two), and the name is cut to 255 bytes keeping the part from the last dot (an
+extension of 255 bytes or more counts as part of the name); the cut may split a U+FFFD. A name that exists in the
+directory, including `.` and `..` and files that were there before, gets `(1)`, `(2)`, ... before its last dot
+(`big(1).html`, `a.tar(1).gz`, `(1).hidden`, `.(1).` for `..`), the name before the counter cut so that the whole stays
+within 255 bytes. So nothing is ever written outside the directory.
+
+**Conversations.** After a `CONNECT` and a `2xx` response the conversation is a tunnel (nothing after it is HTTP,
+#304); after a `101` with `Upgrade` or the HTTP/2 preface, likewise. A response to HEAD that says it is chunked has
+no body for the reassembly, but tshark walks chunks in the bytes after it: when they end in a chunk of size 0 they
+are its body (a file, empty with `JUNK\r\n` after it) and are used up; when a size line or a chunk runs past the
+segment, the packet is malformed and nothing more in it is read.
+
+**Command line.** The directory is created with its parents (also when no object is found, and only once the capture
+is open); a path that is a file or an empty path is reported as `Failed to create export objects output directory
+"<dir>": Not a directory` (`Invalid argument`) and the exit code stays 0. `-Y` does not change what is exported, `-c`
+does. The type is everything before the first comma (only lowercase `http` here; tshark also has `dicom`, `ftp-data`,
+`imf`, `smb`, `tftp`); a value with no comma or an unknown type lists the types, and a second `--export-objects` for
+the same type is an error (exit 1).
+
+**Two message boundaries fixed on the way (#717), fields included:** a `1xx`, `204` or `304` response that says it
+is chunked has no body (the next message starts after its headers); a response to HEAD with one of those codes and a
+`Content-Length` takes the bytes the length promises.
+
+**Known differences** (each its own issue): a segment cut short by the capture is not read (#718); a body dissector
+that throws (`image/png` that is no PNG) ends HTTP for the rest of the segment in tshark (#719); a direction whose
+first data segment comes after a gap is `data` in tshark (#720); on 4.6, an out-of-order or retransmitted segment
+with data not seen before is HTTP (and exported) where 4.2 leaves it as TCP (`bad.pcap`, `edge_seed100.pcap`; #728). On the repository captures and the cases above the
+files are identical, and on the seeded corpora of `gen_reasm.py`, `gen_overlap.py`, `gen_detect.py`,
+`gen_http_header.py` and `gen_tcp_cases.py` too; the differences looked at on `gen_http.py` and
+`gen_http_zeek.py --random` are cases of those three issues. tshark 4.4 and 4.6 were not checked by hand (CI compares
+with the tshark it installs).
+
 ## Application protocol detection (issue #32)
 
 Which dissector gets a TCP segment or a UDP datagram when the ports alone do not say. Everything here was found with the oracle on

@@ -3498,7 +3498,8 @@ fn ssdp_udp(payload: &[u8], cut: bool, ports: (u16, u16), f: &mut Fields) {
         f.4 = Some(ports);
         return f.proto("http2");
     }
-    // SSDP is HTTP over UDP
+    // SSDP is HTTP over UDP (a datagram the capture cut short gives no HTTP object)
+    f.7.udp = !cut;
     let at = f.11.len();
     crate::http::dissect(payload, true, cut, f);
     // The port alone does not add SSDP. A recognized request,
