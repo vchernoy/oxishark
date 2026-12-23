@@ -2,13 +2,14 @@
 
 Research for #13. No plugin interface or loader is promised.
 
+Since this was written, #613 chose WebAssembly and ruled Lua out. The Lua parts below are kept as research only.
+
 ## Decision
 
 Keep the default CLI, core and browser build self-contained. When two independent
 dissectors need the same extension points, try a reviewed workspace crate first.
 If users need to install third-party binaries without rebuilding, prototype a
-separately distributed Wasm runner. Require a concrete compatibility request
-before funding Lua. Defer native dynamic loading because it gives an extension
+separately distributed Wasm runner. Lua is ruled out (#613). Defer native dynamic loading because it gives an extension
 the privileges of the analyzer.
 
 These are planning estimates in engineer-weeks for one developer familiar with
@@ -22,7 +23,7 @@ outside the estimates. Performance expectations below are hypotheses.
 | Reviewed Rust crate | 1 | 2–4 | Rebuild the application | Dispatch and collecting fields |
 | Native dynamic library | 2–4 | 8–12 | Install a matching platform binary | Boundary checks and callbacks |
 | Wasm module | 2–4 | 6–10 | Install one portable guest plus a runner | Compilation, copying and metering |
-| Lua subset | 3–5 | 12–20 | Load a script against a pinned API | Interpreter, userdata and tree allocations |
+| Lua subset (ruled out) | 3–5 | 12–20 | Load a script against a pinned API | Interpreter, userdata and tree allocations |
 
 ## One small contract to test
 
@@ -44,8 +45,8 @@ one call. Do not expose internal Rust layouts or grant capture-wide access.
 
 An in-tree crate can borrow slices, use checked access and share the existing
 test matrix. Put the contract in a small leaf crate if a dependency cycle
-would arise. The host registers implementations at build time. This preserves
-the zero external dependency policy and workspace ban on unsafe code. Require
+would arise. The host registers implementations at build time. This adds
+no external dependency and preserves the workspace ban on unsafe code. Require
 workspace lint inheritance and review the entire build, including build scripts.
 Safe Rust still permits file access, hangs and excessive allocation. Only trusted
 code qualifies. Updates require rebuilding each target, including browser Wasm.
@@ -84,7 +85,7 @@ can still leak supplied bytes through output, so treat results as sensitive.
 Measure cold load separately from warm calls. Batch small datagrams only if
 copying dominates and per-frame budgets and error attribution survive.
 
-### Lua compatibility
+### Lua compatibility (ruled out)
 
 Use the public [Lua API manual](https://www.wireshark.org/docs/wsdg_html_chunked/wsluarm_modules.html)
 as a vocabulary reference. [mlua](https://docs.rs/mlua/) embeds an interpreter.

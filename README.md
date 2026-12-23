@@ -89,7 +89,7 @@ The released programs can be behind it; for changes made since the latest releas
 | First fields only | NTP, DHCPv6, SSDP, IGMP, OSPF, VRRP, SCTP, DCCP, MPLS, LLDP, AH, ESP |
 | tshark flags | `-r`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, `--export-objects http`, and `-z` for conversations, endpoints, I/O, address trees, following a stream (TCP and UDP) and the protocol hierarchy (partial, [#199](../../issues/199)). Choose columns with `-e`: plain `oxishark -r file` has no summary output yet |
 | Browser | the same dissectors and nearly all the same filters, offline, with statistics, connections and alerts |
-| Zeek-style logs | [`--ox-log`](#zeek-style-logs-in-the-same-run), and a second program, [`oxiwatch`](docs/oxiwatch.md), installed together with `oxishark` |
+| Zeek-style logs | [`--ox-log`](#zeek-style-logs-in-the-same-run), and a second program, [`oxiwatch`](docs/oxiwatch.md), installed together with `oxishark`. It is independent of the Zeek Project and not endorsed by it |
 
 How this is checked. Every change is compared with tshark in CI, and the results are published:
 
