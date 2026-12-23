@@ -598,6 +598,10 @@ const BASH_PROBE: &str = r#"
             _oxishark && [[ ${COMPREPLY[*]} == s ]] || exit 1
             COMP_WORDS=(oxishark -E occurrence=); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[*]} == "occurrence=f occurrence=l occurrence=a" ]] || exit 1
+            COMP_WORDS=(oxishark -a d); COMP_CWORD=2
+            _oxishark && [[ ${COMPREPLY[*]} == duration: ]] || exit 1
+            COMP_WORDS=(oxishark -b in)
+            _oxishark && [[ ${COMPREPLY[*]} == interval: ]] || exit 1
             COMP_WORDS=(oxishark -T fie); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[0]} == fields ]] || exit 1
             COMP_WORDS=(oxishark -G fty)
@@ -633,6 +637,8 @@ fn load_completion_scripts() {
             _oxishark | grep -qx lz4 || exit 1
             words=(oxishark --log-level deb); CURRENT=3
             _oxishark | grep -qx debug || exit 1
+            words=(oxishark -a d); CURRENT=3
+            _oxishark | grep -qx duration: || exit 1
             words=(oxishark -G he); CURRENT=3
             _oxishark | grep -qx help || exit 1
             words=(oxishark -z conv); CURRENT=3
@@ -666,6 +672,7 @@ fn load_completion_scripts() {
             complete -C 'oxishark --disable-protocol ss' | grep -qx ssdp; or exit 1
             complete -C 'oxishark --compress no' | grep -qx none; or exit 1
             complete -C 'oxishark --log-level deb' | grep -qx debug; or exit 1
+            complete -C 'oxishark -a dur' | grep -qx duration:; or exit 1
             complete -C 'oxishark --disable-protocol md' | grep -qx mdns; or exit 1
             complete -C 'oxishark summ' | grep -q '^summary'; or exit 1
             complete -C 'oxishark -z io,p' | grep -qx io,phs; or exit 1

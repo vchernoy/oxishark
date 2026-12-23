@@ -76,7 +76,7 @@ pub(crate) fn open(opts: &Options, header: Option<(u32, u32, bool)>) -> io::Resu
     let format = CaptureWriter::new(format, precise);
     // Check the header before the destination file is created.
     format.header(&mut io::sink(), link, snap, &opts.comments)?;
-    let mut out = destination(path, opts.compression.unwrap_or_default())?;
+    let mut out = destination(path, opts.compression.unwrap_or_default(), opts.group)?;
     format.header(&mut out, link, snap, &opts.comments)?;
     Ok(Some(Writer {
         out,
@@ -91,8 +91,9 @@ pub(crate) fn copy(
     header: &[u8],
     blocks: CopyBlocks,
     codec: Codec,
+    group: bool,
 ) -> io::Result<Writer> {
-    let mut out = destination(path, codec)?;
+    let mut out = destination(path, codec, group)?;
     out.write_all(header)?;
     Ok(Writer {
         out,
@@ -102,7 +103,8 @@ pub(crate) fn copy(
     })
 }
 
-fn destination(path: &str, codec: Codec) -> io::Result<BufWriter<Output>> {
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn destination(path: &str, codec: Codec, group: bool) -> io::Result<BufWriter<Output>> {
     let handle: Box<dyn Write> = if path == "-" {
         Box::new(io::stdout())
     } else {
@@ -110,7 +112,7 @@ fn destination(path: &str, codec: Codec) -> io::Result<BufWriter<Output>> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            file.mode(0o600);
+            file.mode(if group { 0o640 } else { 0o600 });
         }
         Box::new(file.write(true).create_new(true).open(path)?)
     };
@@ -150,6 +152,17 @@ impl Writer {
             ));
         }
         format.packet(&mut self.out, frame)
+    }
+
+    /// Before waiting for the next packet of a live capture: writes out the packets so far, so that
+    /// the file is sound however the run ends. Compressed output is written out at the end only,
+    /// as every flush would cost compression.
+    pub(crate) fn settle(&mut self) -> io::Result<()> {
+        if matches!(self.out.get_ref(), Output::Plain(_)) {
+            self.out.flush()
+        } else {
+            Ok(())
+        }
     }
 
     /// Call before [`Self::finish`] when the capture is damaged or cut short.

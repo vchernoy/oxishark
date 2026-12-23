@@ -20,14 +20,16 @@ pub(crate) struct Policy {
 }
 
 impl Policy {
-    /// The explicit options, or a time window for input that is not a regular file.
+    /// The explicit options, or a time window for input that is not a regular file. `None` is a
+    /// live capture.
     pub(crate) fn resolve(
         lines: Option<u64>,
         interval: Option<Duration>,
         line_buffered: bool,
-        input: &str,
+        input: Option<&str>,
     ) -> Self {
-        if lines.is_none() && interval.is_none() && !line_buffered && !regular_input(input) {
+        let regular = input.is_some_and(regular_input);
+        if lines.is_none() && interval.is_none() && !line_buffered && !regular {
             return Self {
                 lines: None,
                 interval: Some(DEFAULT_INTERVAL),

@@ -115,7 +115,9 @@ pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> Ex
     };
     let mut printer = Printer::new(spec);
     let mut follower = Follower::new(spec, o);
-    for _ in 0..o.count.map_or(u64::MAX, u64::from) {
+    let limit = o.count.map_or(u64::MAX, u64::from);
+    let mut seen = 0;
+    while seen < limit {
         let (fr, info) = match reader.next_record() {
             Ok(Some((fr, info))) => (fr, info),
             Ok(None) => break,
@@ -124,6 +126,7 @@ pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> Ex
                 return ExitCode::from(2);
             }
         };
+        seen += 1;
         let mut result = Ok(());
         let pushed = follower.push(&fr, &info, compat, |event| {
             if result.is_ok() {
@@ -140,11 +143,14 @@ pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> Ex
             Sink::Failed(code) => return code,
         }
     }
+    reader.stop_capture(seen >= limit);
+    let live = super::live::end(&mut reader, seen, o);
     if let Some(code) = printer.finish(&mut out) {
         return code;
     }
     stats.finish();
-    super::capture_status(compat, reader.report())
+    let code = super::capture_status(compat, reader.report());
+    live.unwrap_or(code)
 }
 
 /// The state of the followed stream.
