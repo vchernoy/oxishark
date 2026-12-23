@@ -185,7 +185,7 @@ def compare_json(release, path, fmt):
 
 def compare_protocols(release, path):
     """Per protocol, in how many frames tshark finds it, in how many either program does, and on
-    how many they disagree. tshark prints them as columns, oxishark is asked with one filter each."""
+    how many they disagree. tshark prints them as columns, oxishark gets one filter for each."""
     names = registry("P")
     data = path.read_bytes()
     args = ["-n", "-T", "fields", "-E", f"separator={SEP}", "-e", "frame.protocols"]

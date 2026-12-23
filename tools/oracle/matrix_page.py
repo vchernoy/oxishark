@@ -8,12 +8,53 @@ from collections import Counter
 
 REPO = "https://github.com/vchernoy/oxishark"
 EXCEPTIONS = ("_ws.short", "_ws.malformed")
+LOSSY = "HTTP with pipelining, loss, reordering, repeats, tiny segments"
+# The fields that reassembly fills; the other columns of a frame would only dilute the share.
+MESSAGE = ("http", "dns", "tls", "tcp.segment, tcp.reassembled")
 
 # (what differs, issues)
-KNOWN = []
+KNOWN = [
+    (
+        "Which damaged or cut-short packets are marked `_ws.malformed` and `_ws.short`. This is "
+        "the largest difference, so do not rely on a filter with these two names yet",
+        [726],
+    ),
+    (
+        "A TCP segment that only continues an HTTP body, or holds bytes that are hardly HTTP: "
+        "tshark finds `http` in it, oxishark does not, or the reverse",
+        [43, 264, 88],
+    ),
+    ("HTTP messages with lost, repeated or reordered segments", [87, 720]),
+    (
+        "tshark 4.4 and 4.6 repeat `http.request.uri` on the response. In captures without loss "
+        "this is the only reassembly difference",
+        [64],
+    ),
+    ("tshark 4.6 reads HTTP and DNS in retransmitted segments", [728, 795]),
+    (
+        "IPv4 fragments: a first fragment quoted in an ICMP error, a ping reply in fragments, TCP "
+        "inside fragments. An extra quoted packet also shifts later `tcp.stream` and `udp.stream` "
+        "numbers of the capture",
+        [693, 775, 691],
+    ),
+    ("Data on port 443 that is not TLS", [796]),
+    ("Two 802.1ad tags in one frame", [792]),
+    ("The reserved DHCP flags are printed as `0`, not `0x0000`", [793]),
+    (
+        "Ethernet padding and trailers that tshark gives to another protocol, since 4.4 mostly to "
+        "PRP",
+        [682, 794],
+    ),
+]
 
 # What the page does not say anything about, next to the measured gaps.
-OUT_OF_SCOPE = []
+OUT_OF_SCOPE = [
+    "**Other output.** Text, PDML, hex dumps, `-z` statistics, saved captures, `-2`, name "
+    "resolution and Decode As are compared by `make oracle`, not here.",
+    "**Other systems.** Everything here ran on Linux. The macOS and Windows programs are only "
+    "checked on the small DNS samples ([dns-compatibility.md](dns-compatibility.md)).",
+    f"**Encrypted content.** Decryption is not supported ([#49]({REPO}/issues/49)).",
+]
 
 
 def group(name):
@@ -64,6 +105,12 @@ def by_group(cells, wrong, of):
     return out
 
 
+def message_cells(x):
+    groups = by_group(x["cells"], x["wrong"], group)
+    chosen = [groups[g] for g in MESSAGE if g in groups]
+    return sum(w for w, _ in chosen), sum(c for _, c in chosen)
+
+
 def issues(numbers):
     return ", ".join(f"[#{n}]({REPO}/issues/{n})" for n in numbers)
 
@@ -81,6 +128,9 @@ def summary(releases):
     def cells(x):
         return sum(x["wrong"].values()), sum(x["cells"].values())
 
+    def messages(titles):
+        return lambda r: merged(message_cells(r["reassembly"][t]) for t in titles)
+
     def merged(parts):
         parts = list(parts)
         return sum(p[0] for p in parts), sum(p[1] for p in parts)
@@ -88,14 +138,13 @@ def summary(releases):
     def expressions(r):
         return merged((f["of"] - f["ok"], f["of"]) for f in r["filters"].values())
 
-    lossy = "HTTP with pipelining, loss, reordering, repeats, tiny segments"
     rows = [
         row("Parsing: frames of each protocol", lambda r: protocols(r, False)),
         row("Parsing: frames marked malformed or cut short", lambda r: protocols(r, True)),
         row("Filters: expressions that select the same frames", expressions),
     ]
     for title in next(iter(releases.values()))["fields"]:
-        rows.append(row(f"Fields: {title.lower()}", lambda r, t=title: cells(r["fields"][t])))
+        rows.append(row(f"Fields: {title}", lambda r, t=title: cells(r["fields"][t])))
     for fmt, title in (("json", "JSON"), ("ek", "EK (Elasticsearch JSON)")):
         rows.append(
             row(
@@ -106,12 +155,12 @@ def summary(releases):
                 ),
             )
         )
+    scenarios = list(next(iter(releases.values()))["reassembly"])
     rows += [
         row(
-            "Reassembly: all scenarios without loss",
-            lambda r: merged(cells(x) for t, x in r["reassembly"].items() if t != lossy),
+            "Reassembly: all scenarios without loss", messages([t for t in scenarios if t != LOSSY])
         ),
-        row("Reassembly: pipelining, loss, reordering", lambda r: cells(r["reassembly"][lossy])),
+        row("Reassembly: pipelining, loss, reordering", messages([LOSSY])),
     ]
     return table(["", *releases], rows)
 
@@ -145,8 +194,7 @@ def reassembly_table(releases):
     for title, x in next(iter(releases.values()))["reassembly"].items():
         row = [title, f"{x['rows']:,}"]
         for r in releases.values():
-            y = r["reassembly"][title]
-            row.append(ratio(sum(y["wrong"].values()), sum(y["cells"].values())))
+            row.append(ratio(*message_cells(r["reassembly"][title])))
         rows.append(row)
     return table(["Scenario", "Frames", *releases], rows)
 
@@ -212,11 +260,13 @@ def gaps(data):
     silent, quiet, others = untested(data)
     refused = sorted({n for r in releases.values() for n in r["protocols"]["refused"]})
     others = [n for n, _ in sorted(others.items(), key=lambda x: (-x[1], x[0]))]
+    sizes = Counter(group(n) for n in silent)
+    per_protocol = ", ".join(f"`{n}` {c}" for n, c in sorted(sizes.items()))
     out = [
-        f"**Fields without an example.** tshark never printed these {len(silent)} fields, so this "
-        f"page says nothing about them: {names(silent)}.",
-        f"**Protocols without an example:** {names(quiet)}. `make oracle` compares them on "
-        "packets built in memory.",
+        f"**Fields without an example.** tshark never printed {len(silent)} of the fields, so this "
+        f"page says nothing about them: {per_protocol}. [All names](#fields-without-an-example).",
+        f"**Protocols without an example:** {names(quiet)}. `make oracle` compares these "
+        "and the DHCP options on packets built in memory.",
         f"**Listed, but not accepted as a filter:** {names(refused)} ({issues([797])}).",
         "**Not decoded.** tshark also found these in the same captures, oxishark does not know "
         f"them: {names(others)}.",
@@ -236,16 +286,14 @@ def render(data):
     first = next(iter(releases.values()))
     default = first["fields"]["Default preferences"]
     json_table, json_text = json_section(releases)
-    known = "\n".join(f"- {text} ({issues(numbers)})" for text, numbers in KNOWN)
+    known = "\n".join(f"- {text} ({issues(numbers)})." for text, numbers in KNOWN)
     return f"""# Compatibility matrix
-
-<!-- generated by tools/oracle/matrix.py (make oracle-matrix); edit tools/oracle/matrix_page.py -->
 
 How closely oxishark follows tshark, measured on {data["date"]} at
 [{revision[:7]}]({REPO}/commit/{revision})
-with tshark {", ".join(releases)}. Both programs get the same
-capture and the same arguments, and their output is compared. oxishark imitates each release in
-turn (`OXISHARK_COMPAT=<version>`).
+with tshark {", ".join(releases)}.
+Both programs get the same capture and the same arguments, and their output is compared. oxishark
+imitates each release in turn (`OXISHARK_COMPAT=<version>`).
 
 The {inputs["files"]} captures are made for this project: tidy conversations, and seeded random and
 damaged packets. So a share below tells how much of a hard test agrees, not how much of your
@@ -296,8 +344,8 @@ JSON without `-e`, the full packet tree, is not supported yet.
 
 ## Reassembly
 
-HTTP, DNS and TLS messages that span TCP segments, default preferences. Each cell counts all
-fields of all frames of the scenario.
+HTTP, DNS and TLS messages that span TCP segments, default preferences. Each cell counts the
+fields that reassembly fills: `http.*`, `dns.*`, `tls.*`, `tcp.segment*` and `tcp.reassembled.*`.
 
 {reassembly_table(releases)}
 
@@ -306,14 +354,11 @@ that a capture did not fit, and which fields that affects.
 
 ## Known differences
 
+The causes found so far:
+
 {known}
 
-<details>
-<summary>Differing values by field</summary>
-
-{difference_table(releases)}
-
-</details>
+The fields behind these counts are [at the end](#differing-values-by-field) of the page.
 
 ## Not tested here
 
@@ -327,10 +372,19 @@ make oracle-matrix    # downloads the tshark releases into target/ and rewrites 
 ```
 
 The [tshark versions workflow](../.github/workflows/tshark-versions.yml) does the same on GitHub.
-The page is a snapshot, refreshed for a release and not on every change. What CI checks on every
+The page is written by `tools/oracle/matrix_page.py`, so edit the text there. It is a snapshot,
+refreshed for a release and not on every change. What CI checks on every
 change is in [testing.md](testing.md); older counts per field are in
 [tshark-versions.md](tshark-versions.md). SHA-256 of the captures, in order:
 `{inputs["sha256"]}`.
+
+## Differing values by field
+
+{difference_table(releases)}
+
+## Fields without an example
+
+{names(untested(data)[0])}
 """
 
 
