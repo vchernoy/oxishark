@@ -43,12 +43,12 @@ Every GitHub comment ends with the footer required by the project rules.
 
 ## Merging pull requests (mandatory)
 
-Merge a pull request once both of these hold for its latest commit; there is no need to ask the maintainer first:
+Merge a pull request once both of these hold; there is no need to ask the maintainer first:
 
-1. **Green:** every check has finished and passed. Checks that are queued, running or failed are not green.
+1. **Green:** every check on the latest commit has finished and passed. Checks that are queued, running or failed are not green; a check skipped by its own workflow conditions does not count.
 2. **Reviewed:** an independent review has passed, by a person or an agent that did not write the change, and its findings are fixed or answered in the pull request.
 
-If the branch conflicts with `main`, merge `main` into it and resolve the conflicts first, then wait for green checks again.
+If the branch conflicts with `main`, merge `main` into it and resolve the conflicts first, then wait for green checks again. Repeat the review only if a commit made after it changed the substance of the reviewed change.
 
 ## Releases (mandatory)
 
