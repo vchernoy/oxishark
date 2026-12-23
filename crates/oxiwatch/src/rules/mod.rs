@@ -10,6 +10,7 @@
 //! used, by its column names, and `conn.log` itself is not changed.
 mod expr;
 mod list;
+mod load;
 mod parse;
 
 use crate::Output;
@@ -18,6 +19,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 
+pub use load::load;
 pub use parse::RuleError;
 
 /// The built-in rules of the web page's Alerts tab (`crates/oxiwatch/rules/builtin.rules`), the

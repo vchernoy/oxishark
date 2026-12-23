@@ -475,7 +475,7 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          for crate in oxishark-core oxishark-filter oxishark-input oxishark oxiwatch; do
+          for crate in oxishark-core oxishark-filter oxishark-input oxiwatch oxishark; do
             status=$(curl -s -o /dev/null -w '%{http_code}' -A 'oxishark-release (github.com/vchernoy/oxishark)' \
               "https://crates.io/api/v1/crates/$crate/$VERSION")
             if [ "$status" = 200 ]; then
