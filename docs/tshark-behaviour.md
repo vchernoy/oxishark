@@ -2520,8 +2520,7 @@ Observed with `tshark -n -r in.pcapng -w out.pcapng` 4.2.2, from a file
 and from a pipe, with and without `-Y`, `-c` and `-F pcap`, on files
 built block by block (random orders of the blocks below, whole and cut),
 a loopback capture by `dumpcap -c 4`, and `editcap --inject-secrets
-tls,keys.log`. Only 4.2.2 was available: nothing here is confirmed for
-other releases except the statistics above. `tools/oracle/copy_blocks.py`
+tls,keys.log`. 4.4.7 and 4.6.4 agree except where noted. `tools/oracle/copy_blocks.py`
 compares a seeded set of such files.
 
 - `dumpcap` writes an Interface Statistics Block after the last packet.
@@ -2548,6 +2547,11 @@ compares a seeded set of such files.
   the first packet is read or kept.
 - Blocks of unknown types (0, 7, 8, 11, 12, 0x80000001 and 140 others
   tried) are dropped without a message.
+  4.6.4 writes them, less the last four bytes of each (type 0x80000001
+  tried); OxiShark drops them on every profile.
+- A capture that is cut, with no selected packet: 4.6.4 leaves an empty
+  output file (seen on a pipe with `-Y 'frame.number == 0'`), 4.2.2 and
+  4.4.7 one without packets, as OxiShark does on every profile.
 - Custom Blocks (0xbad, 0x40000bad), systemd journal entries (9) and
   system calls (0x204, 0x216, 0x221) are records with a frame number of
   their own, subject to `-Y` and `-c`. `-w` copies them except 0x40000bad,

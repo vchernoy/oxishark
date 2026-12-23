@@ -303,7 +303,9 @@ the two tabs does not count again): the built-in rules of `crates/oxiwatch/rules
 NXDOMAIN storm, repeated failed connections), each with a switch that the browser remembers, and rules of the user's
 in the `oxiwatch --rules` format. A click on an alert sets a display filter for the connections of the log rows it
 counted; **Download notice.log** saves the same text as `oxiwatch -r <capture> --rules <file> --stdout --log notice`.
-The Wasm call is `Session::stats_notices(off, custom)` after a finished `conn` pass. `tools/wasm/alerts.mjs` checks it
+An alert over other alerts, or of a sequence, has a **combined** button that lists what is behind it. **List files**
+picks the files that the user's rules name in `set .. from "<file>"`; they are read in the page and sent nowhere.
+The Wasm call is `Session::stats_notices(off, on, custom, list_names, lists)` after a finished `conn` pass. `tools/wasm/alerts.mjs` checks it
 against `oxiwatch` in Chromium and WebKit (see "Built-in rules" in `docs/oxiwatch.md`).
 
 **Problems** is an expert-info style summary: one pass counts, among the frames that pass the display filter,
