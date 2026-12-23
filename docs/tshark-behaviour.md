@@ -364,8 +364,8 @@ numbers stay unique, but the analysis of that conversation restarts). Below the 
 the per-conversation cost is in `docs/benchmarks.md`.
 
 **Web page.** The page keeps frames and dissects them on demand; the conversation state cannot be replayed for one frame,
-so `Session` works out each TCP frame's conversation fields once when the frame arrives and stores them (an `Annotation`,
-about 100 bytes) next to the frame.
+so `Session` works out what the earlier frames add to a frame once when it arrives and stores it (a `Note`: about 110
+bytes for a TCP segment, 24 or 48 for a UDP datagram, a DNS message or an echo reply) next to the frame.
 
 Relative times in filters use decimal seconds. With tshark 4.6.10, run
 `tshark -r web/examples/varied.pcap -T fields -e frame.number -Y "tcp.analysis.ack_rtt == 0.000012000"`

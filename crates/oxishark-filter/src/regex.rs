@@ -620,7 +620,13 @@ impl Compiler {
             Node::Case(on) => return Ok(*on),
             Node::Repeat { node, min, max, .. } => {
                 for _ in 0..*min {
+                    let before = self.here();
                     self.emit(node, fold)?;
+                    if self.here() == before {
+                        // An empty node: more of it adds nothing, and nested counts would take
+                        // for ever without reaching the limit of the program.
+                        break;
+                    }
                 }
                 match max {
                     None => {
@@ -652,6 +658,14 @@ impl Compiler {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn repeated_empty_groups() {
+        let t = Instant::now();
+        let p = "(?:(?:(?:(?:){1000}){1000}){1000}){1000}x";
+        assert!(m(p, "ax") && !m(p, "a"));
+        assert!(t.elapsed().as_secs() < 5);
+    }
 
     fn m(p: &str, t: &str) -> bool {
         Regex::new(p).unwrap().is_match(t.as_bytes())
