@@ -137,13 +137,55 @@ def cases_all():
             svcb(
                 1, b"\0", (0, b"\x00\x01\x00\x03"), (2, b""), (4, bytes([1, 2, 3, 4, 5, 6, 7, 8]))
             ),
-            svcb(2, b"\xc0\x0c", (6, bytes(range(16))), (5, b"ech-data"), (65280, b"\1\2")),
+            svcb(2, b"\xc0\x0c", (6, bytes(range(16))), (65280, b"\1\2")),
             svcb(1, b"\0", (1, b""), (3, b"\x00")),
             svcb(1, b"\0", (1, b"\x05h2")),
             svcb(1, name("x.y"))[:-2],
             struct.pack(">H", 1),
             b"",
+            svcb(1, b"\0", (0, b"\x00\x01\x00")),
+            svcb(1, b"\0", (0, b"")),
+            svcb(1, b"\0", (1, chars(b"h2", b"", b"http/1.1"))),
+            svcb(1, b"\0", (1, b"\x02h2\x05h3")),
+            svcb(1, b"\0", (1, b"\x00")),
+            svcb(1, b"\0", (1, b"\x01\xc3")),
+            svcb(1, b"\0", (3, b"")),
+            svcb(1, b"\0", (3, b"\x01")),
+            svcb(1, b"\0", (3, b"\x00\x50\x00\x51")),
+            svcb(1, b"\0", (4, b"")),
+            svcb(1, b"\0", (4, bytes([192, 0, 2, 1]))),
+            svcb(1, b"\0", (4, bytes([192, 0, 2, 1, 5]))),
+            svcb(1, b"\0", (4, bytes([192, 0, 2, 1, 5, 6, 7]))),
+            svcb(1, b"\0", (6, bytes(15))),
+            svcb(1, b"\0", (6, b"\x20\x01\x0d\xb8" + bytes(11) + b"\x01" + bytes(16))),
+            svcb(1, b"\0", (7, b"/dns-query{?dns}")),
+            svcb(1, b"\0", (7, b"")),
+            svcb(1, b"\0", (7, b"a\x00b\xc3")),
+            svcb(1, b"\0", (32769, b"odoh")),
+            svcb(1, b"\0", (32769, b"")),
+            svcb(1, b"\0", (2, b"\x01\x02\x03")),
+            svcb(1, b"\0", (65535, b"")),
+            svcb(1, b"\0", (0, b"\x00\x01"), (1, chars(b"h2")), (3, b"\x00\x50")),
+            svcb(1, b"\0", (1, chars(b"h2")), (0, b"\x00\x01")),
+            svcb(1, b"\0", (3, b"\x00\x50")) + b"\x00",
+            svcb(1, b"\0", (3, b"\x00\x50")) + b"\x00\x01",
+            svcb(1, b"\0", (3, b"\x00\x50")) + b"\x00\x03\x00\x09ab",
+            svcb(1, b"\0", (3, b"\x00\x50"))[:-1],
+            svcb(1, b"\0", (1, chars(b"h2", b"h3")))[:-2],
+            svcb(1, b"\0", (4, bytes(range(1, 9))))[:-3],
+            svcb(1, name("a.b"), (3, b"\x00\x50")),
+            svcb(1, b"\xc0\x0c", (3, b"\x00\x50")),
+            svcb(1, b"\xc0", (3, b"\x00\x50")),
         ]
+    cases[99] = [
+        chars(b"v=spf1 -all"),
+        chars(b"v=spf1", b"mx", b"-all"),
+        chars(b""),
+        b"\x05ab",
+        b"\x03abc\x05ab",
+        chars(b"\xc3\xa9", b"a b"),
+        b"",
+    ]
     cases[13] = [
         chars(b"AMD64", b"Linux"),
         chars(b"", b""),
@@ -185,13 +227,25 @@ def cases_all():
         bytes([0]),
         b"",
     ]
+    # URI: priority, weight and a target; the target is shown when printable, and six bytes of
+    # the message have to follow the weight.
+    cases[256] = [struct.pack(">HH", 1, 2) + b"https://example.com/"]
+    cases[256] += [struct.pack(">HH", 3, 4) + b"a" * n for n in range(0, 10)]
+    cases[256] += [
+        struct.pack(">HH", 5, 6) + target for target in (b"\xff", b"a\xffb", b"\x7f", b" ", b"a\0b")
+    ]
+    cases[256] += [b"", b"\0", b"\0\1", b"\0\1\0", b"\0\1\0\2"]
+    # The child copies of DS and DNSKEY have the same layout.
+    cases[59] = cases[43]
+    cases[60] = cases[48]
     return cases
 
 
 GROUPS = {
-    "types": (35, 13, 11, 14, 10, 257),
-    "dnssec": (46, 48, 43, 47, 50),
+    "types": (35, 13, 11, 14, 10, 257, 99),
+    "dnssec": (46, 48, 43, 47, 50, 59, 60),
     "svcb": (64, 65),
+    "uri": (256,),
 }
 
 
@@ -259,6 +313,11 @@ def build(group):
             out.append(datagram(query + tail, 40000, 53))
             out.append(datagram(header(1, 0x8100, 0, 0, 0, 0) + tail, 53))
             out.append(datagram(message(1, bytes([1, 2, 3, 4])) + tail))
+    if group == "uri":
+        # The six bytes after the weight may be the next message bytes.
+        for data in cases_all()[256][:6]:
+            for tail in (b"zz", b"zzzzzzzz", b"\xffzzzzzzz"):
+                out.append(datagram(message(256, data) + tail))
     return out
 
 
