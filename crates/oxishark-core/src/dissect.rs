@@ -612,6 +612,12 @@ pub(crate) struct Taps {
     pub(crate) sctp_destination: Option<u16>,
 }
 
+/// The most items tshark puts in the tree of one frame.
+const MAX_TREE_ITEMS: usize = 1_000_000;
+/// Tree items of a frame that are not fields (headers of subtrees, text lines): the measured
+/// difference on a frame of one question-less message of records with a hint list.
+const ITEM_SLACK: usize = 127;
+
 impl Fields {
     /// The ARP operation label is absent until all addresses are captured.
     #[must_use]
@@ -701,6 +707,13 @@ impl Fields {
     #[must_use]
     pub fn chain(&self) -> &[&'static str] {
         &self.11
+    }
+
+    /// tshark stops a frame that would put more than a million items in its tree ("possible
+    /// infinite loop"), by an exception at the item that would be one too many. The count here
+    /// is the fields set; `ITEM_SLACK` stands for the tree items that are no fields.
+    pub(crate) fn tree_full(&self) -> bool {
+        self.0.len() + ITEM_SLACK >= MAX_TREE_ITEMS
     }
 
     /// Records the exception tshark adds to the tree when a dissector reads past the data: `short`

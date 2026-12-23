@@ -33,6 +33,10 @@ fn record(d: &[u8], (at, rdlen): (usize, usize), f: &mut Fields) -> bool {
     // The data of a record that runs past the message ends with the message.
     let end = (at + rdlen).min(d.len());
     while pos < end {
+        if f.tree_full() {
+            f.exception(false);
+            return false;
+        }
         match param(d, pos, f) {
             Some(next) => pos = next,
             None => return false,
@@ -55,7 +59,6 @@ fn param(d: &[u8], pos: usize, f: &mut Fields) -> Option<usize> {
             d,
             start,
             end,
-            2,
             |d, p, f| {
                 f.set("dns.svcb.svcparam.mandatory.key", be16(d, p)?);
                 Some(p + 2)
@@ -66,7 +69,6 @@ fn param(d: &[u8], pos: usize, f: &mut Fields) -> Option<usize> {
             d,
             start,
             end,
-            1,
             |d, p, f| {
                 let n = byte(d, p)?;
                 f.set("dns.svcb.svcparam.alpn.length", n);
@@ -85,7 +87,6 @@ fn param(d: &[u8], pos: usize, f: &mut Fields) -> Option<usize> {
             d,
             start,
             end,
-            4,
             |d, p, f| {
                 let a = <[u8; 4]>::try_from(slice(d, p, 4)?).ok()?;
                 f.set("dns.svcb.svcparam.ipv4hint.ip", Ipv4Addr::from(a));
@@ -97,7 +98,6 @@ fn param(d: &[u8], pos: usize, f: &mut Fields) -> Option<usize> {
             d,
             start,
             end,
-            16,
             |d, p, f| {
                 let a = <[u8; 16]>::try_from(slice(d, p, 16)?).ok()?;
                 f.set("dns.svcb.svcparam.ipv6hint.ip", Ipv6Addr::from(a));
@@ -137,12 +137,15 @@ fn list(
     d: &[u8],
     start: usize,
     end: usize,
-    _min: usize,
     mut element: impl FnMut(&[u8], usize, &mut Fields) -> Option<usize>,
     f: &mut Fields,
 ) -> Option<usize> {
     let mut pos = start;
     while pos < end {
+        if f.tree_full() {
+            f.exception(false);
+            return None;
+        }
         pos = element(d, pos, f)?;
     }
     Some(pos)

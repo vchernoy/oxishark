@@ -3603,6 +3603,14 @@ preferences (reassembly and sequence analysis on).
   every record of the message was read, so a message that is malformed or cut inside its records shows none of them (over TCP a
   length prefix larger than the segment still shows them: the bound error comes after the records). Over TCP `dns.length` (the length
   prefix) comes first, whenever id and flags are readable. A segment that shows no DNS (an unfinished message) takes no part.
+- LLMNR matching (4.6 only; observed with multicast queries in `dns_match.pcap`): the conversation is the asker's address and
+  port plus the server's port, the server's address is any. So an answer sent to the asker matches a query sent to the group, an
+  answer to the group from the asker's own address matches nothing, and neither does an answer to another port of the asker.
+- tshark stops a frame that would put more than a million items in its tree (the frame shows an exception); records whose lists
+  overlap (SVCB `ipv4hint` values that run to the end of the message in 2900 records of seven bytes) hit it: on 4.6.4 and 4.2.x
+  999156 addresses are listed, 4.6.10 lists fewer and 4.4 other counts, and `io,phs` shows `_ws.dissector_bug` for the frame
+  on 4.4 and 4.6. oxishark stops at the same count as 4.6.4 for that input (`tree_full`, an approximation, not in the corpus)
+  and ends the message malformed.
 - A `URI` record needs six bytes of the message after the weight (`dns.srv.weight`) whatever its target is (#680): with fewer the
   message is malformed after `dns.srv.weight`; a data length under four is malformed too (4.0 has no `URI` code). The target shows
   when it is printable ASCII.

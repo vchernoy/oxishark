@@ -77,11 +77,13 @@ impl Pairs {
             if self.map.len() >= self.max {
                 self.map.clear();
             }
-            // Both directions share a conversation, except in LLMNR, where a response has to
-            // travel the other way than its request.
-            let ends = if llmnr && tx.response {
-                (ends.1, ends.0)
-            } else if llmnr || ends.0 <= ends.1 {
+            // Both directions share a conversation. In LLMNR (4.6) the conversation is the asker's
+            // address and port with the server's port: the server's address is any, so an answer
+            // to the asker matches a query sent to the group, wherever it comes from.
+            let ends = if llmnr {
+                let (client, server) = if tx.response { (ends.1, ends.0) } else { ends };
+                (client, (Addr::default(), server.1))
+            } else if ends.0 <= ends.1 {
                 ends
             } else {
                 (ends.1, ends.0)

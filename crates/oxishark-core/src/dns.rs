@@ -776,6 +776,32 @@ mod tests {
         assert_eq!(render(b"caf\xc3\xa9"), "caf\u{e9}");
     }
 
+    /// Overlapping SVCB records whose `ipv4hint` lists all run to the end of the message: the
+    /// fields stop at tshark's limit of a million tree items and the message ends malformed.
+    #[test]
+    fn overlapping_hint_lists_stop_at_the_item_limit() {
+        let (count, size) = (2900usize, 60_000usize);
+        let mut d = vec![0u8; 12];
+        d[0..2].copy_from_slice(&1u16.to_be_bytes());
+        d[2..4].copy_from_slice(&0x8180u16.to_be_bytes());
+        d[6..8].copy_from_slice(&(count as u16).to_be_bytes());
+        for _ in 0..count {
+            d.extend_from_slice(&[0, 0, 64, 0, 1, 0, 0, 0, 0, 0, 7, 0, 1, 0, 0, 4, 0, 0]);
+        }
+        d.resize(size, 0);
+        for i in 0..count {
+            let value = 12 + i * 18 + 18;
+            let len = ((size - value) / 4 * 4) as u16;
+            d[value - 2..value].copy_from_slice(&len.to_be_bytes());
+        }
+        let mut f = Fields::scratch(crate::Compat::V46);
+        f.12 = d.len();
+        assert!(!parse(&d, (false, false), &mut f));
+        assert!(f.0.len() < 1_000_100, "{} fields", f.0.len());
+        assert!(f.0.len() > 900_000);
+        assert_eq!(f.11.last(), Some(&"_ws.malformed"));
+    }
+
     #[test]
     fn txt_text_stops_at_nul() {
         assert_eq!(txt_text(b"a\0b"), "a");

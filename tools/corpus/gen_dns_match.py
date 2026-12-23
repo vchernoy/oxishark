@@ -222,9 +222,32 @@ def scenarios(w):
     w.udp(answer(103), s, c, (53, 40000), wait=0.000001)
 
 
+def multicast(w):
+    """mDNS and LLMNR: the query goes to the group, the answer to the group or to the asker."""
+    for group, port in (("224.0.0.251", 5353), ("224.0.0.252", 5355), ("224.0.0.251", 5355)):
+        # Answer to the group from another host, same id: not the same conversation.
+        c = w.start()
+        s = server_of(c)
+        w.udp(query(7, 0x0000), c, group, (port, port))
+        w.udp(answer(7, 0x8400), s, group, (port, port))
+        w.udp(answer(7, 0x8400), s, group, (port, port))
+        # Answer unicast to the asker.
+        c = w.start()
+        s = server_of(c)
+        w.udp(query(8, 0x0000), c, group, (port, port))
+        w.udp(answer(8, 0x8400), s, c, (port, port))
+        w.udp(answer(8, 0x8400), s, c, (port, 40000))
+        # Query and answer both from the asker's port, to the group.
+        c = w.start()
+        w.udp(query(9, 0x0000), c, group, (port, port))
+        w.udp(answer(9, 0x8400), c, group, (port, port))
+        w.udp(query(9, 0x0000), c, group, (port, port))
+
+
 def build():
     w = Writer()
     scenarios(w)
+    multicast(w)
     return w.packets
 
 

@@ -565,8 +565,6 @@ pub struct Annotation {
     /// An ICMP or `ICMPv6` echo reply (see [`crate::stats::icmp::Reply`]): the request it answers
     /// is `stream` and its response time `initial_rtt`, which nothing else uses in such a frame.
     echo: u8,
-    /// What the DNS messages of the frame add from the ones before them; a UDP frame has nothing
-    /// else.
     /// The TLS fields of the segment, read with the conversation's state.
     #[allow(clippy::box_collection)] // keeps the annotation small
     tls: Option<Box<Vec<(&'static str, String)>>>,

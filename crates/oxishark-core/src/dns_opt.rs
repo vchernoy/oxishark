@@ -18,6 +18,10 @@ pub(crate) fn options(d: &[u8], (at, rdlen): (usize, usize), f: &mut Fields) -> 
     let end = (at + rdlen).min(d.len());
     let mut pos = at;
     while pos < end {
+        if f.tree_full() {
+            f.exception(false);
+            return false;
+        }
         let (Some(code), Some(len)) = (be16(d, pos), be16(d, pos + 2)) else {
             return false;
         };
@@ -96,6 +100,9 @@ fn bytes(raw: &[u8]) -> String {
 
 fn list(data: &[u8], field: &'static str, f: &mut Fields) {
     for b in data {
+        if f.tree_full() {
+            break;
+        }
         f.set(field, *b);
     }
 }
@@ -136,8 +143,8 @@ fn zone_version(d: &[u8], (at, len): (usize, usize), f: &mut Fields) -> Option<u
 }
 
 fn subnet(d: &[u8], (at, len): (usize, usize), f: &mut Fields) -> Option<usize> {
-    f.set("dns.opt.client.family", be16(d, at)?);
     let family = be16(d, at)?;
+    f.set("dns.opt.client.family", family);
     f.set("dns.opt.client.netmask", byte(d, at + 2)?);
     f.set("dns.opt.client.scope", byte(d, at + 3)?);
     let addr = slice(d, at + 4, len.checked_sub(4)?)?;

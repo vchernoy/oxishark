@@ -204,6 +204,10 @@ fn bitmap_end(at: usize, after: usize, rdlen: usize) -> usize {
 fn bitmap(d: &[u8], start: usize, end: usize, f: &mut Fields) -> bool {
     let mut pos = start;
     while pos < end {
+        if f.tree_full() {
+            f.exception(false);
+            return false;
+        }
         let (Some(window), Some(len)) = (byte(d, pos), byte(d, pos + 1)) else {
             return false;
         };
