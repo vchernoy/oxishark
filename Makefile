@@ -66,6 +66,8 @@ oracle:
 	python3 tools/oracle/ssdp.py
 	python3 tools/oracle/reports.py
 	python3 tools/oracle/pipe_stop.py
+	@# Live capture on loopback; says that it is skipped where dumpcap has no right to capture (#51).
+	python3 tools/oracle/live.py
 	python3 tools/oracle/preferences.py
 	python3 tools/oracle/log_level.py
 	python3 -m unittest discover -s tools/oracle -p 'test_metrics.py'
