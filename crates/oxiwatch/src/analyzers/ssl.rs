@@ -16,7 +16,7 @@ mod x509;
 use super::http::stream::Stream;
 use super::text::flag;
 use crate::Output;
-use crate::analyzer::{Analyzer, ByConn, Ctx};
+use crate::analyzer::{Analyzer, ByConn, Clock, Ctx};
 use crate::conn::{Proto, Uid};
 use crate::log::seconds;
 use crate::packet::{TCP_ACK, TCP_SYN};
@@ -842,7 +842,7 @@ impl Analyzer for Ssl {
         }
     }
 
-    fn ended(&mut self, conn: u64) -> Option<&'static str> {
+    fn ended(&mut self, conn: u64, _clock: Clock) -> Option<&'static str> {
         let c = self.conns.remove(&conn)?;
         let session = c.session.as_ref()?;
         self.rows

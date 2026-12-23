@@ -4,10 +4,11 @@
 //! commands are logged, how a reply finds its command, how a command's data connection is
 //! recognised (`service` `ftp-data`). What the scripts receive (the events of Zeek's FTP analyzer)
 //! was observed, see [`parse`] and `docs/oxiwatch.md`.
+use super::files::{Over, Transfer};
 use super::http::magic;
 use super::http::stream::{Delivery, SYN, Stream};
 use super::text::{flag, opt_string, string};
-use crate::analyzer::{Analyzer, ByConn, Ctx};
+use crate::analyzer::{Analyzer, ByConn, Clock, Ctx};
 use crate::conn::{Proto, Seen, Uid};
 use crate::log::seconds;
 use crate::writer::{Builder, LogSpec, Row, UNSET};
@@ -156,6 +157,8 @@ pub(super) struct Ftp {
     /// The latest data connection to end, and the announcement that ended with it.
     closed: Option<Closed>,
     rows: Vec<(u64, Row)>,
+    /// The rows of `files.log`.
+    files: Vec<(u64, Row)>,
 }
 
 #[derive(Debug)]
@@ -269,6 +272,7 @@ fn due<K: Ord + Copy>(ends: &mut Ends<K>, now: u64) -> Option<K> {
 /// A data connection.
 #[derive(Debug)]
 struct Data {
+    uid: Uid,
     from: (IpAddr, u16),
     to: (IpAddr, u16),
     /// When its latest packet was captured.
@@ -289,9 +293,8 @@ struct File {
     stream: Stream,
     /// The control connection it belongs to.
     control: Option<u64>,
-    /// Its first bytes, until the type is judged.
-    head: Vec<u8>,
-    done: bool,
+    /// The file, from its first bytes on.
+    transfer: Option<Transfer>,
 }
 
 impl File {
@@ -417,6 +420,8 @@ struct Session {
     command: Option<String>,
     arg: Option<Vec<u8>>,
     mime: Option<&'static str>,
+    /// The file it transferred, in `files.log`.
+    fuid: Option<Uid>,
     size: Option<u64>,
     code: Option<u16>,
     msg: Option<Vec<u8>>,
@@ -473,9 +478,9 @@ impl Analyzer for Ftp {
                 data.last = now;
             }
             if let Some(ack) = ack {
-                self.data_packet(seen.index, 1 - side, now, |s| s.acked(ack));
+                self.data_packet(seen.index, 1 - side, ctx.clock, |s| s.acked(ack));
             }
-            self.data_packet(seen.index, side, now, |s| Delivery {
+            self.data_packet(seen.index, side, ctx.clock, |s| Delivery {
                 gap: 0,
                 data: s.segment(flags, seq, ctx.payload()),
             });
@@ -534,7 +539,7 @@ impl Analyzer for Ftp {
         }
     }
 
-    fn ended(&mut self, conn: u64) -> Option<&'static str> {
+    fn ended(&mut self, conn: u64, clock: Clock) -> Option<&'static str> {
         let service = self.service(conn);
         if let Some(mut data) = self.data.remove(&conn) {
             if !data.started && !data.start.is_empty() {
@@ -542,9 +547,18 @@ impl Analyzer for Ftp {
                 let control = self.expected.channels.get(&data.to).map(|(c, _)| *c);
                 self.recognised(control, mime.or(Some("<unknown>")));
             }
-            for file in data.files {
-                if !file.done && !file.head.is_empty() {
-                    self.recognised(file.control, magic::mime(&file.head, true));
+            let over = Over {
+                uid: data.uid,
+                orig: data.from,
+                resp: data.to,
+                source: "FTP_DATA",
+            };
+            for (side, file) in data.files.into_iter().enumerate() {
+                if let Some(mut transfer) = file.transfer {
+                    transfer.timed_out = transfer.is_over(clock);
+                    self.recognised(file.control, transfer.judge(true));
+                    let id = over.id(side == 0, 0, 0);
+                    self.files.push(over.row(side == 0, id, &transfer));
                 }
             }
             self.closed = self
@@ -562,6 +576,10 @@ impl Analyzer for Ftp {
             session.finish(&mut self.rows);
         }
         service
+    }
+
+    fn finish_files(&mut self) -> Vec<(u64, Row)> {
+        std::mem::take(&mut self.files)
     }
 
     fn finish(&mut self) -> Vec<Row> {
@@ -589,6 +607,7 @@ impl Ftp {
         }
         if self.expected.applies(seen, now) && self.expected.control(seen.resp, now).is_some() {
             let data = Data {
+                uid: seen.uid,
                 from: seen.orig,
                 to: seen.resp,
                 last: now,
@@ -605,31 +624,51 @@ impl Ftp {
         &mut self,
         index: u64,
         side: usize,
-        now: u64,
+        clock: Clock,
         deliver: impl FnOnce(&mut Stream) -> Delivery,
     ) {
         let Some(data) = self.data.get_mut(&index) else {
             return;
         };
+        let now = clock.now;
         let to = data.to;
         let Some(file) = data.files.get_mut(side) else {
             return;
         };
-        if file.done && data.started {
-            // Nothing more to learn from this side.
-            file.stream = Stream::default();
+        let delivery = deliver(&mut file.stream);
+        let over = Over {
+            uid: data.uid,
+            orig: data.from,
+            resp: data.to,
+            source: "FTP_DATA",
+        };
+        let id = over.id(side == 0, 0, 0);
+        let mut found = Vec::new();
+        let mut started = None;
+        if delivery.gap == 0 && delivery.data.is_empty() {
             return;
         }
-        let delivery = deliver(&mut file.stream);
-        let mut found = Vec::new();
-        if delivery.gap > 0 && !file.done {
+        if file.transfer.as_mut().is_some_and(|t| t.is_over(clock)) {
+            if let Some(mut old) = file.transfer.take() {
+                old.timed_out = true;
+                found.extend(old.judge(true).map(|mime| (file.control, Some(mime))));
+                self.files.push(over.row(side == 0, id, &old));
+            }
+        }
+        if file.transfer.is_none() {
+            // Zeek asks for each piece whether the connection is still one that was announced.
+            file.control = self.expected.control(to, now);
+        }
+        let named = file.control.is_some();
+        if named && file.transfer.is_none() {
+            started = Some((file.control, id));
+        }
+        if delivery.gap > 0 && named {
             // Observed: at a hole Zeek judges the file by what came before it, and a file whose
             // start is missing not at all.
-            file.done = true;
-            let head = std::mem::take(&mut file.head);
-            if !head.is_empty() {
-                found.push((file.control, magic::mime(&head, true)));
-            }
+            let file_now = file.transfer.get_or_insert_with(|| Transfer::new(now));
+            let mime = file_now.gap(delivery.gap, now);
+            found.extend(mime.map(|m| (file.control, Some(m))));
         }
         for piece in delivery.data {
             if !data.started {
@@ -642,22 +681,18 @@ impl Ftp {
                     found.push((self.expected.control(to, now), mime.or(Some("<unknown>"))));
                 }
             }
-            if file.done {
-                continue;
+            if named {
+                let transfer = file.transfer.get_or_insert_with(|| Transfer::new(now));
+                let mime = transfer.data(&piece, now);
+                found.extend(mime.map(|m| (file.control, Some(m))));
             }
-            if file.control.is_none() {
-                file.control = self.expected.control(to, now);
-            }
-            if file.control.is_none() {
-                continue;
-            }
-            let room = magic::HEAD.saturating_sub(file.head.len());
-            file.head
-                .extend_from_slice(piece.get(..room).unwrap_or(&piece));
-            if file.head.len() >= magic::HEAD {
-                file.done = true;
-                let mime = magic::mime(&std::mem::take(&mut file.head), false);
-                found.push((file.control, mime));
+        }
+        if let Some((control, id)) = started {
+            let slot = control.and_then(|c| self.conns.get_mut(&c));
+            if let Some(Slot::Open(conn)) = slot {
+                if let Some(session) = &mut conn.session {
+                    session.fuid = Some(id);
+                }
             }
         }
         for (control, mime) in found {
@@ -906,6 +941,7 @@ fn session<'s>(slot: &'s mut Option<Box<Session>>, sink: &Sink<'_>) -> &'s mut S
             command: None,
             arg: None,
             mime: None,
+            fuid: None,
             size: None,
             code: None,
             msg: None,
@@ -1084,6 +1120,7 @@ impl Session {
         self.mime = None;
         self.size = None;
         self.channel = None;
+        self.fuid = None;
     }
 
     /// The user's passwords are not to be shown.
@@ -1161,8 +1198,11 @@ impl Session {
                 .cell(c.port),
             None => row.cell(UNSET).cell(UNSET).cell(UNSET).cell(UNSET),
         };
-        // File ids belong to files.log, which oxiwatch does not write yet.
-        row.cell(UNSET).row()
+        match &self.fuid {
+            Some(id) => row.cell(id),
+            None => row.cell(UNSET),
+        };
+        row.row()
     }
 }
 

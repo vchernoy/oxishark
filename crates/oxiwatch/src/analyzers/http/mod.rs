@@ -9,11 +9,12 @@ mod body;
 pub(super) mod magic;
 pub(super) mod stream;
 
-use crate::analyzer::{Analyzer, ByConn, Ctx};
+use super::files::{Over, Transfer};
+use crate::analyzer::{Analyzer, ByConn, Clock, Ctx};
 use crate::conn::{Seen, Uid};
 use crate::log::seconds;
 use crate::writer::{LogSpec, Row, UNSET};
-use body::{Body, Files, trim};
+use body::{Body, trim};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::net::IpAddr;
@@ -88,6 +89,8 @@ pub(super) struct Http {
     /// The open TCP connections that may carry HTTP.
     conns: ByConn<Slot>,
     /// The rows of the connections that have ended: time, connection number, `trans_depth`.
+    /// The rows of `files.log`.
+    files: Vec<(u64, Row)>,
     rows: Vec<((u64, u64, u32), Row)>,
 }
 
@@ -129,8 +132,30 @@ struct Tx {
     version: Option<Vec<u8>>,
     status: Option<(u16, Vec<u8>)>,
     info: Option<(u16, Vec<u8>)>,
-    orig_files: Files,
-    resp_files: Files,
+    /// What each side's body held.
+    carried: [Carried; 2],
+}
+
+/// The files of one message, for its row of `http.log`.
+#[derive(Debug, Default)]
+struct Carried {
+    /// The body's length.
+    len: u64,
+    ids: Vec<Uid>,
+    mimes: Vec<&'static str>,
+    names: Vec<Vec<u8>>,
+}
+
+/// Zeek's `HTTP::max_files_orig` and `max_files_resp`: more files of one message are only listed
+/// in `files.log`.
+const MAX_FILES: usize = 15;
+
+/// The body that a direction read last.
+#[derive(Debug, Clone, Copy)]
+struct Past {
+    /// Its transaction and the number of its last file.
+    depth: u32,
+    part: usize,
 }
 
 /// Where a direction's parser is.
@@ -162,6 +187,10 @@ struct Side {
     /// Headers of the current message: upper-case name and value.
     headers: Vec<(Vec<u8>, Vec<u8>)>,
     body: Option<Body>,
+    /// The latest message, when its body was not empty and no other has begun since.
+    past: Option<Past>,
+    /// Bytes that went missing after that body: Zeek takes them for a file.
+    lost: Option<Transfer>,
     /// The transaction (index into `Conn::txs`) of the current message.
     tx: Option<usize>,
     ended: bool,
@@ -243,7 +272,9 @@ struct Conn {
     holes: bool,
     depth: u32,
     /// Time of the latest packet.
-    last: u64,
+    clock: Clock,
+    /// The rows of `files.log` so far.
+    files: Vec<(u64, Row)>,
     /// A TCP reset was seen.
     reset: bool,
     /// The analysis was given up after a protocol violation.
@@ -286,15 +317,12 @@ impl Analyzer for Http {
             return;
         }
         let ts = ctx.ts();
-        conn.last = ts;
+        conn.clock = ctx.clock;
         conn.reset |= flags & TCP_RST != 0;
         conn.synack |= d == 1 && flags & TCP_SYN != 0;
-        if conn.half {
-            return;
-        }
         // Observed: without the responder's SYN its data is not read, nor is what the originator
         // sends after its first packet.
-        conn.half = d == 1 && !conn.synack;
+        conn.half |= d == 1 && !conn.synack;
         if flags & TCP_RST != 0 {
             // As in Zeek, a reset ends the messages being read; what it acknowledges is no hole.
             for d in [0, 1] {
@@ -314,12 +342,16 @@ impl Analyzer for Http {
             }
             conn.skipped(1 - d, delivery, ts);
         }
-        if conn.half {
-            return;
-        }
         let Some(s) = conn.streams.get_mut(d) else {
             return;
         };
+        if conn.half {
+            // Only holes among the requests are still noticed.
+            if d == 0 {
+                s.segment(flags, seq, ctx.payload());
+            }
+            return;
+        }
         let pieces = s.segment(flags, seq, ctx.payload());
         let ended = s.ended;
         for piece in pieces {
@@ -335,11 +367,13 @@ impl Analyzer for Http {
         }
     }
 
-    fn ended(&mut self, conn: u64) -> Option<&'static str> {
+    fn ended(&mut self, conn: u64, clock: Clock) -> Option<&'static str> {
         let Slot::Open(mut c) = self.conns.remove(&conn)? else {
             return None;
         };
+        c.clock = clock;
         c.close();
+        self.files.append(&mut c.files);
         if c.verdict != Verdict::Yes {
             return None;
         }
@@ -353,6 +387,10 @@ impl Analyzer for Http {
 
     fn decides_service(&self) -> Option<&'static str> {
         Some("http")
+    }
+
+    fn finish_files(&mut self) -> Vec<(u64, Row)> {
+        std::mem::take(&mut self.files)
     }
 
     fn finish(&mut self) -> Vec<Row> {
@@ -393,8 +431,9 @@ impl Conn {
             requested: false,
             v09: false,
             holes: false,
+            files: Vec::new(),
             depth: 0,
-            last: 0,
+            clock: Clock::default(),
             reset: false,
             failed: false,
             close: false,
@@ -480,6 +519,30 @@ impl Conn {
         }
         self.interrupt(0);
         self.interrupt(1);
+        self.lost(0);
+        self.lost(1);
+    }
+
+    /// The row for bytes that went missing after a body. Zeek ends such a file of the originator with
+    /// the connection; one of the responder is left until it times out.
+    fn lost(&mut self, d: usize) {
+        let clock = self.clock;
+        let side = self.side(d);
+        if let (Some(mut file), Some(past)) = (side.lost.take(), side.past) {
+            file.timed_out = file.is_over(clock) || d == 1 || past.depth != self.depth;
+            let over = self.over();
+            let id = over.id(d == 0, past.depth, past.part);
+            self.files.push(over.row(d == 0, id, &file));
+        }
+    }
+
+    fn over(&self) -> Over {
+        Over {
+            uid: self.uid,
+            orig: self.orig,
+            resp: self.resp,
+            source: "HTTP",
+        }
     }
 
     /// What follows a hole that will not be filled.
@@ -502,6 +565,7 @@ impl Conn {
             return;
         }
         self.holes = true;
+        let clock = self.clock;
         // Content detection starts over after a hole.
         let detecting = self.verdict == Verdict::Unknown && !self.known_port;
         let side = self.side(d);
@@ -518,6 +582,7 @@ impl Conn {
             State::Length(left) if begun && left >= n => (left, State::Length),
             State::ChunkData(left) if begun && left >= n => (left, State::ChunkData),
             _ => {
+                self.gap_file(d, n);
                 self.interrupt(d);
                 self.stop(d);
                 if d == 0 && self.sides[1].tx.is_some() {
@@ -528,11 +593,49 @@ impl Conn {
             }
         };
         if let Some(b) = &mut side.body {
-            b.gap(n);
+            b.gap(n, clock);
         }
         side.state = next(left - n);
         if left == n {
             self.body_end(d);
+        }
+    }
+
+    /// A hole that ends the reading of direction `d` also counts for the file being read, or, after
+    /// a body, as a file of its own.
+    fn gap_file(&mut self, d: usize, n: u64) {
+        let clock = self.clock;
+        let side = self.side(d);
+        if let Some(b) = &mut side.body {
+            b.lost(n, clock);
+        } else if side.past.is_some() {
+            if side.lost.as_mut().is_some_and(|f| f.is_over(clock)) {
+                self.lost(d);
+            }
+            if self.side(d).lost.is_none() {
+                self.list_lost(d);
+            }
+            self.side(d)
+                .lost
+                .get_or_insert_with(|| Transfer::new(clock.now))
+                .gap(n, clock.now);
+        }
+    }
+
+    /// Zeek lists the file of [`Side::lost`] once more in the row of the request, if the reply has
+    /// not come yet.
+    fn list_lost(&mut self, d: usize) {
+        let Some(past) = self.side(d).past.filter(|_| d == 0) else {
+            return;
+        };
+        let id = self.over().id(true, past.depth, past.part);
+        // Transactions are numbered from 1.
+        let tx = self.txs.get_mut((past.depth as usize).wrapping_sub(1));
+        if let Some(tx) = tx.filter(|tx| !tx.replied) {
+            let [orig, _] = &mut tx.carried;
+            if orig.ids.len() < MAX_FILES {
+                orig.ids.push(id);
+            }
         }
     }
 
@@ -586,10 +689,11 @@ impl Conn {
                     Line::TooLong => self.stop(d),
                 },
                 State::UntilClose => {
+                    let clock = self.clock;
                     let side = self.side(d);
                     let data = std::mem::take(&mut side.buf);
                     if let Some(b) = &mut side.body {
-                        b.feed(&data);
+                        b.feed(&data, clock);
                     }
                     false
                 }
@@ -680,6 +784,7 @@ impl Conn {
         side.tx = Some(i);
         side.headers.clear();
         side.state = State::Headers;
+        side.past = None;
         true
     }
 
@@ -722,7 +827,7 @@ impl Conn {
             self.close = true;
             let side = &mut self.sides[1];
             side.tx = Some(i);
-            side.body = Some(Body::new(None, None, None));
+            side.body = Some(Body::new(None, None, None, None));
             side.state = State::UntilClose;
             return true;
         }
@@ -760,6 +865,7 @@ impl Conn {
         side.tx = Some(i);
         side.headers.clear();
         side.state = State::Headers;
+        side.past = None;
         true
     }
 
@@ -823,6 +929,7 @@ impl Conn {
             get(b"CONTENT-ENCODING"),
             get(b"CONTENT-TYPE"),
             get(b"CONTENT-DISPOSITION"),
+            length,
         );
         let has_body = if d == 0 {
             if let Some(tx) = self.tx(txi) {
@@ -889,6 +996,7 @@ impl Conn {
 
     /// Body bytes of a known count (`left` still expected).
     fn body_bytes(&mut self, d: usize, left: u64, next: fn(u64) -> State) -> bool {
+        let clock = self.clock;
         let side = self.side(d);
         if side.buf.is_empty() {
             return false;
@@ -899,7 +1007,7 @@ impl Conn {
         let rest = side.buf.split_off(n);
         let data = std::mem::replace(&mut side.buf, rest);
         if let Some(b) = &mut side.body {
-            b.feed(&data);
+            b.feed(&data, clock);
         }
         let left = left - n as u64;
         if left > 0 {
@@ -968,14 +1076,33 @@ impl Conn {
         if !matches!(side.state, State::Stop) {
             side.state = State::Start;
         }
-        let reset = self.reset;
-        let files = body.map(|b| b.finish(reset)).unwrap_or_default();
-        if let Some(tx) = self.tx(txi) {
-            if d == 0 {
-                tx.orig_files = files;
-            } else {
-                tx.resp_files = files;
+        let (reset, clock) = (self.reset, self.clock);
+        let Some(files) = body.map(|b| b.finish(reset, clock)) else {
+            return;
+        };
+        let depth = txi.and_then(|i| self.txs.get(i)).map_or(0, |tx| tx.depth);
+        let over = self.over();
+        let mut carried = Carried {
+            len: files.len,
+            ..Carried::default()
+        };
+        if files.len > 0 {
+            let part = files.list.last().map_or(0, |(part, _)| *part);
+            self.side(d).past = Some(Past { depth, part });
+        }
+        for (part, file) in files.list {
+            let id = over.id(d == 0, depth, part);
+            self.files.push(over.row(d == 0, id, &file));
+            if carried.ids.len() < MAX_FILES {
+                carried.ids.push(id);
+                carried.names.extend(file.name);
             }
+            if carried.mimes.len() < MAX_FILES {
+                carried.mimes.extend(file.mime);
+            }
+        }
+        if let Some(slot) = self.tx(txi).and_then(|tx| tx.carried.get_mut(d)) {
+            *slot = carried;
         }
     }
 
@@ -999,8 +1126,11 @@ impl Conn {
                 items.join(",")
             }
         };
-        let mimes = |f: &Files| list(&f.mimes.iter().map(|m| (*m).to_string()).collect::<Vec<_>>());
-        let names = |f: &Files| list(&f.names.iter().map(|n| element(n)).collect::<Vec<_>>());
+        let mimes =
+            |c: &Carried| list(&c.mimes.iter().map(|m| (*m).to_string()).collect::<Vec<_>>());
+        let names = |c: &Carried| list(&c.names.iter().map(|n| element(n)).collect::<Vec<_>>());
+        let ids = |c: &Carried| list(&c.ids.iter().map(Uid::to_string).collect::<Vec<_>>());
+        let [orig, resp] = &tx.carried;
         vec![
             seconds(tx.ts),
             self.uid.to_string(),
@@ -1016,8 +1146,8 @@ impl Conn {
             opt(&tx.version),
             opt(&tx.user_agent),
             opt(&tx.origin),
-            tx.orig_files.len.to_string(),
-            tx.resp_files.len.to_string(),
+            orig.len.to_string(),
+            resp.len.to_string(),
             code(&tx.status),
             msg(&tx.status),
             code(&tx.info),
@@ -1026,13 +1156,12 @@ impl Conn {
             opt(&tx.username),
             UNSET.to_string(),
             list(&proxied),
-            // File ids belong to files.log, which oxiwatch does not write yet.
-            UNSET.to_string(),
-            names(&tx.orig_files),
-            mimes(&tx.orig_files),
-            UNSET.to_string(),
-            names(&tx.resp_files),
-            mimes(&tx.resp_files),
+            ids(orig),
+            names(orig),
+            mimes(orig),
+            ids(resp),
+            names(resp),
+            mimes(resp),
         ]
     }
 }

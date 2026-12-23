@@ -167,18 +167,35 @@ pub fn stamp(unix: u64) -> String {
 /// connection itself, so the same capture always gives the same ids; Zeek's own ids are random.
 #[must_use]
 pub fn uid(c: &Conn) -> Uid {
+    let mut h = FNV_START;
+    fnv(&mut h, &c.first.to_le_bytes());
+    fnv(&mut h, &c.index.to_le_bytes());
+    fnv(
+        &mut h,
+        format!("{:?}{:?}{}", c.orig, c.resp, c.proto.name()).as_bytes(),
+    );
+    id_from(b'C', h)
+}
+
+/// An id like [`uid`]'s, with its own first letter, that `of` alone decides.
+pub(crate) fn random_id(letter: u8, of: &[u8]) -> Uid {
+    let mut h = FNV_START;
+    fnv(&mut h, of);
+    id_from(letter, h)
+}
+
+const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
+
+fn fnv(h: &mut u64, bytes: &[u8]) {
+    for b in bytes {
+        *h ^= u64::from(*b);
+        *h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+}
+
+/// `letter` and 17 base-62 characters drawn from `state`.
+fn id_from(letter: u8, mut state: u64) -> Uid {
     const ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut feed = |bytes: &[u8]| {
-        for b in bytes {
-            h ^= u64::from(*b);
-            h = h.wrapping_mul(0x0100_0000_01b3);
-        }
-    };
-    feed(&c.first.to_le_bytes());
-    feed(&c.index.to_le_bytes());
-    feed(format!("{:?}{:?}{}", c.orig, c.resp, c.proto.name()).as_bytes());
-    let mut state = h;
     let mut next = || {
         // splitmix64
         state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
@@ -187,7 +204,7 @@ pub fn uid(c: &Conn) -> Uid {
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         z ^ (z >> 31)
     };
-    let mut out = [b'C'; 18];
+    let mut out = [letter; 18];
     for c in out.iter_mut().skip(1) {
         let i = usize::try_from(next() % 62).unwrap_or(0);
         *c = *ALPHABET.get(i).unwrap_or(&b'0');
