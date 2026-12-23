@@ -167,14 +167,14 @@ impl<'a> Run<'a> {
                 .flatten()
                 .map(Path::new)
                 .chain(o.stats_file.as_deref())
-                .chain(spec.rules.iter().map(PathBuf::as_path))
+                .chain(rules.files().iter().map(PathBuf::as_path))
                 .filter_map(place)
                 .collect();
             for name in spec.written() {
                 let log = dir.join(format!("{name}.log"));
                 if place(&log).is_some_and(|p| used.contains(&p)) {
                     eprintln!(
-                        "oxishark: --ox-log would replace {}, which this run uses",
+                        "oxishark: the logs would replace {}, which this run uses",
                         log.display()
                     );
                     return Err(ExitCode::from(1));

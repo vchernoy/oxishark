@@ -263,6 +263,25 @@ fn alerts_of_rules() {
     let notices = fs::read_to_string(dir.join("notice.log")).unwrap();
     assert!(notices.contains("A::Any") && notices.contains("Scan::Port_Scan"));
 
+    // The rules' own files are not replaced.
+    fs::copy(&list, mine.join("notice.log")).unwrap();
+    let from_log = text.replace("nets.txt", "notice.log");
+    fs::write(mine.join("log.rules"), from_log).unwrap();
+    let file = mine.join("log.rules");
+    let args = [
+        "-q",
+        "--ox-rules",
+        file.to_str().unwrap(),
+        "--ox-log-dir",
+        mine.to_str().unwrap(),
+    ];
+    let out = oxishark(&capture, &args);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        fs::read(mine.join("notice.log")).unwrap(),
+        fs::read(&list).unwrap()
+    );
+
     // No file for no alert, and mistakes stop the run before the capture is opened.
     fs::remove_file(dir.join("notice.log")).unwrap();
     let out = oxishark(&varied(), &[&rules[..], &logs[1..], &["-q"]].concat());

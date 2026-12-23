@@ -596,7 +596,7 @@ pub(super) fn parse(src: &str, load: &mut Load<'_>) -> Result<Rules, RuleError> 
         }
         rules.push(build(name.to_string(), s.line, b, &lists)?);
     }
-    Ok(Rules { rules, notes })
+    Ok(Rules::new(rules, notes))
 }
 
 #[cfg(test)]

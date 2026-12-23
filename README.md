@@ -704,7 +704,8 @@ option; without it nothing changes.
   many failed answers, names of a list, ...). It may be repeated, and needs no
   `--ox-log`; rules read their logs also when these are not written.
 - `--ox-log-dir <dir>`: an existing directory, by default the current one.
-  Log files that are there are replaced. With `-q` alone, `--ox-log-dir -`
+  Log files that are there are replaced (one from an earlier run stays
+  when this run has no rows for it). With `-q` alone, `--ox-log-dir -`
   prints the logs, after any `-z` statistics.
 - `--ox-log-format tsv|json`: Zeek's text format (default) or JSON lines.
 - The logs cover every frame that is read, up to `-c` and after `-R`. They

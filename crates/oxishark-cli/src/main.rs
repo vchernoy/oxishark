@@ -50,7 +50,7 @@ const USAGE: &str = "usage: oxishark -r <file|-> [-X read_format:<reader>] [--te
        oxishark -r <file|-> [-Y <filter>] -x [--color] [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|a|ad|adoy|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
        oxishark -G dissector-tables|dissectors|decodes|heuristic-decodes|values\n\
        oxishark -r <file|-> --export-objects http,<dir> [-q]   (HTTP bodies to files, named as tshark names them)\n\
-       oxishark -r <file|-> [--ox-log all|<log>,...] [--ox-rules <file>]... [--ox-log-dir <dir>|-] [--ox-log-format tsv|json] [-q | -T ...]   (Zeek-style logs: conn.log, dns.log, ..; notice.log from alert rules)\n\
+       oxishark -r <file|-> [--ox-log all|<log>,...] [--ox-rules <file>]... [--ox-log-dir <dir>|-] [--ox-log-format tsv|json] [-q | -T ...]   (Zeek-style logs: conn.log, dns.log, ...; notice.log from alert rules)\n\
        oxishark --completions bash|zsh|fish\n\
        oxishark -nr <capture> -T psml [-Y <filter>]   (ARP, echo packets, UDP data and simple DNS queries)\n\
        oxishark summary <file|->   (JSON capture overview)\n\

@@ -31,8 +31,18 @@ pub fn load(paths: &[PathBuf]) -> Result<Rules, String> {
             .map_err(|e| e.to_string())
             .and_then(|text| {
                 let dir = path.parent().unwrap_or(Path::new(""));
-                Rules::parse_with(&text, &mut |file| list(&dir.join(file)))
-                    .map_err(|e| e.to_string())
+                let mut files = vec![path.clone()];
+                let mut load = |file: &str| {
+                    files.push(dir.join(file));
+                    list(&dir.join(file))
+                };
+                let mut r = Rules::parse_with(&text, &mut load).map_err(|e| e.to_string())?;
+                if r.is_empty() {
+                    r.notes
+                        .push(format!("{}: no rules in the file", path.display()));
+                }
+                r.files = files;
+                Ok(r)
             })
             .and_then(|r| {
                 rules

@@ -18,6 +18,7 @@ use crate::writer::{EMPTY, LogSpec, Row, UNSET, ascii_cell, escape};
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
+use std::path::PathBuf;
 
 pub use load::load;
 pub use parse::RuleError;
@@ -110,8 +111,9 @@ struct Rule {
 /// A parsed rules file.
 #[derive(Debug, Clone, Default)]
 pub struct Rules {
-    rules: Vec<Rule>,
+    list: Vec<Rule>,
     notes: Vec<String>,
+    files: Vec<PathBuf>,
 }
 
 /// The state of one group of one rule.
@@ -475,13 +477,18 @@ impl Rule {
 }
 
 impl Rules {
+    fn new(list: Vec<Rule>, notes: Vec<String>) -> Self {
+        let files = Vec::new();
+        Self { list, notes, files }
+    }
+
     /// Parses a rules file (format in `docs/oxiwatch.md`).
     ///
     /// # Errors
     /// The first problem found, with its line number.
     pub fn parse(text: &str) -> Result<Rules, RuleError> {
         Rules::parse_with(text, &mut |_| {
-            Err("lists from files are only read by the oxiwatch program; write {a, b}".into())
+            Err("lists from files are only read by the programs oxiwatch and oxishark; write {a, b}".into())
         })
     }
 
@@ -503,37 +510,44 @@ impl Rules {
         &self.notes
     }
 
+    /// The files that [`load`] read: rules files and their lists.
+    #[must_use]
+    pub fn files(&self) -> &[PathBuf] {
+        &self.files
+    }
+
     /// Adds the rules of another file after these.
     ///
     /// # Errors
     /// The name of a rule that is here already: its alerts would be written twice.
     pub fn extend(&mut self, other: Rules) -> Result<(), String> {
-        let known = |r: &&Rule| self.rules.iter().any(|k| k.name == r.name);
-        if let Some(twice) = other.rules.iter().find(known) {
+        let known = |r: &&Rule| self.list.iter().any(|k| k.name == r.name);
+        if let Some(twice) = other.list.iter().find(known) {
             return Err(twice.name.clone());
         }
-        self.rules.extend(other.rules);
+        self.list.extend(other.list);
         self.notes.extend(other.notes);
+        self.files.extend(other.files);
         Ok(())
     }
 
     /// The number of rules.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.rules.len()
+        self.list.len()
     }
 
     /// Whether there is no rule.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.rules.is_empty()
+        self.list.is_empty()
     }
 
     /// The names of the logs the rules read (`conn`, `dns`, ...), each once.
     #[must_use]
     pub fn logs(&self) -> Vec<&'static str> {
         let mut out: Vec<&'static str> = Vec::new();
-        for r in &self.rules {
+        for r in &self.list {
             if !out.contains(&r.log.path) {
                 out.push(r.log.path);
             }
@@ -553,16 +567,16 @@ impl Rules {
     #[must_use]
     pub fn notices_with_triggers(&self, logs: &[Output]) -> (Output, Vec<Trigger>) {
         // Each rule's notices, in the order of the rules.
-        let mut fired: Vec<Vec<Fired>> = self.rules.iter().map(|_| Vec::new()).collect();
+        let mut fired: Vec<Vec<Fired>> = self.list.iter().map(|_| Vec::new()).collect();
         for log in logs {
             let reads = |r: &&Rule| r.log.path == log.spec.path;
-            let rules: Vec<&Rule> = self.rules.iter().filter(reads).collect();
+            let rules: Vec<&Rule> = self.list.iter().filter(reads).collect();
             if rules.is_empty() {
                 continue;
             }
             let timed = Timed::new(log);
             let matching = timed.matching(&rules);
-            let slots = fired.iter_mut().zip(&self.rules);
+            let slots = fired.iter_mut().zip(&self.list);
             let slots = slots.filter(|(_, r)| r.log.path == log.spec.path);
             // One rule after the other: only one has its groups in memory.
             for ((slot, rule), matching) in slots.zip(&matching) {
@@ -588,7 +602,7 @@ impl Rules {
 
 impl fmt::Display for Rules {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for r in &self.rules {
+        for r in &self.list {
             writeln!(
                 f,
                 "{} ({}.log, {} above {})",
