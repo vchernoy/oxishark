@@ -7,8 +7,10 @@
 use crate::Output;
 use crate::conn::Seen;
 use crate::packet::{Packet, Transport};
-use crate::writer::LogSpec;
+use crate::writer::{LogSpec, Row};
 use oxishark_core::{Fields, Frame};
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::net::IpAddr;
 
 /// One packet as an analyzer sees it.
@@ -77,9 +79,13 @@ pub trait Analyzer {
     fn spec(&self) -> &'static LogSpec;
     /// Sees one packet.
     fn packet(&mut self, ctx: &Ctx<'_>);
-    /// Ends the capture: the rows of the log, one `Vec` of cells per row, in the order of
-    /// [`LogSpec::fields`], sorted as the log should be written.
-    fn finish(&mut self) -> Vec<Vec<String>>;
+    /// Connection number `conn` has ended: no packet of it will follow. The analyzer turns what it
+    /// kept about it into rows, drops the rest, and gives the service it recognised (what
+    /// [`Analyzer::service`] would say). Every connection ends before [`Analyzer::finish`].
+    fn ended(&mut self, conn: u64) -> Option<&'static str>;
+    /// Ends the capture: the rows of the log, cells in the order of [`LogSpec::fields`], sorted as
+    /// the log should be written.
+    fn finish(&mut self) -> Vec<Row>;
     /// Further logs this analyzer writes from the same state (`x509.log` beside `ssl.log`), in the
     /// order of [`Analyzer::finish_others`].
     fn other_specs(&self) -> Vec<&'static LogSpec> {
@@ -89,15 +95,37 @@ pub trait Analyzer {
     fn finish_others(&mut self) -> Vec<Output> {
         Vec::new()
     }
-    /// An application protocol that this analyzer recognised in a connection, for the `service`
-    /// column of `conn.log` (Zeek's names: `dns`, `http`, `ssl`, ...). Called at the end.
-    fn service(&self, _uid: &str) -> Option<&'static str> {
-        None
-    }
+    /// An application protocol that this analyzer has recognised so far in an open connection,
+    /// for the `service` column of `conn.log` (Zeek's names: `dns`, `http`, `ssl`, ...).
+    fn service(&self, conn: u64) -> Option<&'static str>;
     /// A service that only this analyzer decides: `conn.log` then names it exactly for the
     /// connections where [`Analyzer::service`] does, instead of where oxishark's dissection saw
     /// the protocol.
     fn decides_service(&self) -> Option<&'static str> {
         None
+    }
+}
+
+/// State by connection number ([`Seen::index`]).
+pub(crate) type ByConn<T> = HashMap<u64, T, BuildHasherDefault<IndexHasher>>;
+
+/// Hashes connection numbers: they count up from one, so nobody can choose them to collide, and
+/// a multiplication spreads them well enough.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct IndexHasher(u64);
+
+impl Hasher for IndexHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.write_u64(u64::from(*b));
+        }
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0 ^ n).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     }
 }

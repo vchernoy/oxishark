@@ -11,12 +11,12 @@
 //! The DNS messages are parsed here from the transport payload, not taken from oxishark's DNS
 //! dissection: Zeek decodes them its own way (names in lower case, which damaged messages still
 //! give a row) and only on its DNS ports.
-use crate::analyzer::{Analyzer, Ctx};
-use crate::conn::Proto;
+use crate::analyzer::{Analyzer, ByConn, Ctx};
+use crate::conn::{Proto, Uid};
 use crate::log::{seconds, signed_interval};
 use crate::packet::{TCP_SYN, Transport};
-use crate::writer::{EMPTY, LogSpec, UNSET};
-use std::collections::{HashMap, HashSet, VecDeque};
+use crate::writer::{EMPTY, LogSpec, Row, UNSET};
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -204,6 +204,7 @@ impl Stream {
 #[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)]
 struct Conn {
+    uid: Uid,
     orig: (IpAddr, u16),
     resp: (IpAddr, u16),
     proto: Proto,
@@ -217,18 +218,21 @@ struct Conn {
     pending_queries: Pending,
     pending_replies: Pending,
     streams: [Stream; 2],
+    /// Every row, by index; `logged` lists the ones to write.
+    rows: Vec<Info>,
+    logged: Vec<usize>,
+    /// A message was decoded through its answers (Zeek's confirmation of the protocol, which
+    /// sets `service` in `conn.log`).
+    confirmed: bool,
 }
 
 /// The `dns.log` analyzer.
 #[derive(Debug, Default)]
 pub(super) struct Dns {
-    conns: HashMap<String, Conn>,
-    /// Every row, by index; `logged` lists the ones written, with their connection.
-    rows: Vec<Info>,
-    logged: Vec<(String, usize)>,
-    /// Connections in which a message was decoded through its answers (Zeek's confirmation of
-    /// the protocol, which sets `service` in `conn.log`).
-    confirmed: HashSet<String>,
+    /// The open connections the analyzer was attached to.
+    conns: ByConn<Box<Conn>>,
+    /// The rows of the connections that have ended, with their times.
+    rows: Vec<(u64, Row)>,
 }
 
 impl Analyzer for Dns {
@@ -246,7 +250,7 @@ impl Analyzer for Dns {
         // and for DNS when the first message is a reply from the originator), so its roles are
         // used as they stand after each packet.
         let from_orig = sender == seen.orig;
-        let conn = self.conns.entry(seen.uid.clone()).or_insert_with(|| {
+        if seen.new {
             let dns_port = |port: u16| match seen.proto {
                 Proto::Udp => UDP_PORTS.contains(&port),
                 Proto::Tcp => port == TCP_PORT,
@@ -256,7 +260,11 @@ impl Analyzer for Dns {
             // has already happened when the first packet is a reply from the originator.
             let attached = dns_port(seen.resp.1)
                 || (seen.proto == Proto::Udp && !from_orig && dns_port(seen.orig.1));
-            Conn {
+            if !attached {
+                return;
+            }
+            let conn = Conn {
+                uid: seen.uid,
                 orig: seen.orig,
                 resp: seen.resp,
                 proto: seen.proto,
@@ -269,8 +277,15 @@ impl Analyzer for Dns {
                 pending_queries: Pending::default(),
                 pending_replies: Pending::default(),
                 streams: [Stream::default(), Stream::default()],
-            }
-        });
+                rows: Vec::new(),
+                logged: Vec::new(),
+                confirmed: false,
+            };
+            self.conns.insert(seen.index, Box::new(conn));
+        }
+        let Some(conn) = self.conns.get_mut(&seen.index) else {
+            return;
+        };
         conn.orig = seen.orig;
         conn.resp = seen.resp;
         conn.bytes += match ctx.packet.transport {
@@ -281,60 +296,46 @@ impl Analyzer for Dns {
         if !conn.attached {
             return;
         }
-        let mut state = Session {
-            uid: &seen.uid,
-            conn,
-            rows: &mut self.rows,
-            logged: &mut self.logged,
-            confirmed: &mut self.confirmed,
-        };
         match ctx.tcp() {
             Some((flags, seq)) => {
                 let side = usize::from(!from_orig);
-                let messages = state
-                    .conn
+                let messages = conn
                     .streams
                     .get_mut(side)
                     .map(|s| s.add(flags, seq, ctx.payload()))
                     .unwrap_or_default();
                 for m in messages {
-                    state.message(&m, ctx.ts());
+                    conn.message(&m, ctx.ts());
                 }
             }
-            None => state.message(ctx.payload(), ctx.ts()),
+            None => conn.message(ctx.payload(), ctx.ts()),
         }
     }
 
-    fn finish(&mut self) -> Vec<Vec<String>> {
-        // Connections end: rows still waiting for their other half are written as they are.
-        let mut uids: Vec<String> = self.conns.keys().cloned().collect();
-        uids.sort();
-        for uid in uids {
-            let Some(c) = self.conns.get_mut(&uid) else {
-                continue;
-            };
-            let mut waiting = Vec::new();
-            waiting.extend(c.pending_query.take());
-            c.pending_queries.drain_into(&mut waiting);
-            c.pending_replies.drain_into(&mut waiting);
-            self.logged
-                .extend(waiting.into_iter().map(|i| (uid.clone(), i)));
-        }
-        let mut out: Vec<(u64, Vec<String>)> = self
-            .logged
-            .iter()
-            .filter_map(|(uid, i)| {
-                let c = self.conns.get(uid)?;
-                let info = self.rows.get(*i)?;
-                Some((info.ts, cells(uid, c, info)))
-            })
-            .collect();
-        out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        out.into_iter().map(|(_, row)| row).collect()
+    fn ended(&mut self, conn: u64) -> Option<&'static str> {
+        let mut c = self.conns.remove(&conn)?;
+        // Rows still waiting for their other half are written as they are.
+        let mut logged = std::mem::take(&mut c.logged);
+        logged.extend(c.pending_query.take());
+        c.pending_queries.drain_into(&mut logged);
+        c.pending_replies.drain_into(&mut logged);
+        self.rows.extend(
+            logged
+                .into_iter()
+                .filter_map(|i| c.rows.get(i))
+                .map(|info| (info.ts, cells(&c, info).into())),
+        );
+        c.confirmed.then_some("dns")
     }
 
-    fn service(&self, uid: &str) -> Option<&'static str> {
-        self.confirmed.contains(uid).then_some("dns")
+    fn finish(&mut self) -> Vec<Row> {
+        let mut rows = std::mem::take(&mut self.rows);
+        rows.sort_unstable();
+        rows.into_iter().map(|(_, row)| row).collect()
+    }
+
+    fn service(&self, conn: u64) -> Option<&'static str> {
+        self.conns.get(&conn)?.confirmed.then_some("dns")
     }
 
     fn decides_service(&self) -> Option<&'static str> {
@@ -349,28 +350,19 @@ fn is_multicast(a: IpAddr) -> bool {
     }
 }
 
-/// One connection's state together with the analyzer's rows, while a message is handled.
-struct Session<'a> {
-    uid: &'a str,
-    conn: &'a mut Conn,
-    rows: &'a mut Vec<Info>,
-    logged: &'a mut Vec<(String, usize)>,
-    confirmed: &'a mut HashSet<String>,
-}
-
-impl Session<'_> {
+impl Conn {
     fn new_row(&mut self, ts: u64, id: u16) -> usize {
         self.rows.push(Info {
             ts,
             trans_id: id,
-            netbios: self.conn.netbios,
+            netbios: self.netbios,
             ..Info::default()
         });
         self.rows.len() - 1
     }
 
     fn log(&mut self, i: usize) {
-        self.logged.push((self.uid.to_string(), i));
+        self.logged.push(i);
     }
 
     fn row(&mut self, i: usize) -> Option<&mut Info> {
@@ -380,16 +372,16 @@ impl Session<'_> {
     /// One DNS message, in the order Zeek's events see it: the message, its questions, its
     /// answers, its end.
     fn message(&mut self, data: &[u8], ts: u64) {
-        let Some(m) = parse(data, self.conn.netbios) else {
+        let Some(m) = parse(data, self.netbios) else {
             return;
         };
         if m.answers_ok {
-            self.confirmed.insert(self.uid.to_string());
+            self.confirmed = true;
         }
         // DPD's `ignore_violations_after` (10 KiB): a violation later than that is ignored.
-        if m.violation && self.conn.bytes <= IGNORE_VIOLATIONS_AFTER {
-            self.conn.attached = false;
-            self.confirmed.remove(self.uid);
+        if m.violation && self.bytes <= IGNORE_VIOLATIONS_AFTER {
+            self.attached = false;
+            self.confirmed = false;
         }
         // Zeek's script follows standard queries, notifies and updates; for other messages only
         // the rejection and the end event still reach the current row (`c$dns`).
@@ -409,7 +401,7 @@ impl Session<'_> {
         if m.no_end {
             return;
         }
-        if let Some(i) = self.conn.current {
+        if let Some(i) = self.current {
             let both = self.row(i).is_some_and(|r| {
                 if m.qr {
                     r.saw_reply = true;
@@ -420,7 +412,7 @@ impl Session<'_> {
             });
             if both {
                 self.log(i);
-                self.conn.current = None;
+                self.current = None;
             }
         }
     }
@@ -428,7 +420,7 @@ impl Session<'_> {
     /// Finds or creates the row of a message (Zeek's `DNS::set_session`).
     fn set_session(&mut self, m: &Message, ts: u64) {
         let id = m.id;
-        let cur = if self.conn.multicast {
+        let cur = if self.multicast {
             // Replies to a multicast query come on other connections: every message is a row.
             let i = self.new_row(ts, id);
             if let Some(r) = self.row(i) {
@@ -437,15 +429,15 @@ impl Session<'_> {
             }
             i
         } else if !m.qr {
-            if let Some(i) = self.conn.pending_replies.pop(id) {
+            if let Some(i) = self.pending_replies.pop(id) {
                 i
             } else {
                 let i = self.new_row(ts, id);
-                if self.conn.pending_query.is_none() {
-                    self.conn.pending_query = Some(i);
+                if self.pending_query.is_none() {
+                    self.pending_query = Some(i);
                 } else {
                     let mut logged = Vec::new();
-                    self.conn.pending_queries.push(id, i, &mut logged);
+                    self.pending_queries.push(id, i, &mut logged);
                     for l in logged {
                         self.log(l);
                     }
@@ -453,33 +445,31 @@ impl Session<'_> {
                 i
             }
         } else if let Some(i) = self
-            .conn
             .pending_query
             .filter(|&q| self.rows.get(q).is_some_and(|r| r.trans_id == id))
         {
             // Another waiting query takes the place of the one just answered: one with the same
             // id if there is one, else any.
-            self.conn.pending_query = if self.conn.pending_queries.has(id) {
-                self.conn.pending_queries.pop(id)
+            self.pending_query = if self.pending_queries.has(id) {
+                self.pending_queries.pop(id)
             } else {
-                self.conn
-                    .pending_queries
+                self.pending_queries
                     .any()
-                    .and_then(|other| self.conn.pending_queries.pop(other))
+                    .and_then(|other| self.pending_queries.pop(other))
             };
             i
-        } else if let Some(i) = self.conn.pending_queries.pop(id) {
+        } else if let Some(i) = self.pending_queries.pop(id) {
             i
         } else {
             let i = self.new_row(ts, id);
             let mut logged = Vec::new();
-            self.conn.pending_replies.push(id, i, &mut logged);
+            self.pending_replies.push(id, i, &mut logged);
             for l in logged {
                 self.log(l);
             }
             i
         };
-        self.conn.current = Some(cur);
+        self.current = Some(cur);
         if let Some(r) = self.row(cur) {
             if m.qr {
                 r.rcode = Some(m.rcode);
@@ -493,8 +483,8 @@ impl Session<'_> {
 
     /// A question: in a query it fills the row; a reply without any record rejects it.
     fn question(&mut self, m: &Message, tracked: bool, name: &[u8], qtype: u16, qclass: u16) {
-        let nbns = self.conn.resp.1 == NETBIOS_PORT;
-        let Some(r) = self.conn.current.and_then(|i| self.rows.get_mut(i)) else {
+        let nbns = self.resp.1 == NETBIOS_PORT;
+        let Some(r) = self.current.and_then(|i| self.rows.get_mut(i)) else {
             return;
         };
         if !m.qr {
@@ -524,7 +514,7 @@ impl Session<'_> {
         let Some(text) = &a.text else {
             return;
         };
-        let Some(r) = self.conn.current.and_then(|i| self.rows.get_mut(i)) else {
+        let Some(r) = self.current.and_then(|i| self.rows.get_mut(i)) else {
             return;
         };
         if r.query.is_none() {
@@ -1184,7 +1174,7 @@ fn flag(b: bool) -> String {
     if b { "T" } else { "F" }.to_string()
 }
 
-fn cells(uid: &str, c: &Conn, r: &Info) -> Vec<String> {
+fn cells(c: &Conn, r: &Info) -> Vec<String> {
     let netbios_srv = r.nbns && r.qtype == Some(33);
     let vector = |items: Vec<String>| {
         if items.is_empty() {
@@ -1195,7 +1185,7 @@ fn cells(uid: &str, c: &Conn, r: &Info) -> Vec<String> {
     };
     vec![
         seconds(r.ts),
-        uid.to_string(),
+        c.uid.to_string(),
         c.orig.0.to_string(),
         c.orig.1.to_string(),
         c.resp.0.to_string(),

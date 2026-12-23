@@ -9,12 +9,11 @@ mod body;
 mod magic;
 mod stream;
 
-use crate::analyzer::{Analyzer, Ctx};
-use crate::conn::Seen;
+use crate::analyzer::{Analyzer, ByConn, Ctx};
+use crate::conn::{Seen, Uid};
 use crate::log::seconds;
-use crate::writer::{LogSpec, UNSET};
+use crate::writer::{LogSpec, Row, UNSET};
 use body::{Body, Files, trim};
-use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::net::IpAddr;
 use stream::Stream;
@@ -80,8 +79,19 @@ const TCP_RST: u16 = 0x04;
 /// The `http.log` analyzer.
 #[derive(Debug, Default)]
 pub(super) struct Http {
-    conns: HashMap<String, Conn>,
-    created: u64,
+    /// The open TCP connections that may carry HTTP.
+    conns: ByConn<Slot>,
+    /// The rows of the connections that have ended: time, connection number, `trans_depth`.
+    rows: Vec<((u64, u64, u32), Row)>,
+}
+
+/// A connection that may carry HTTP.
+#[derive(Debug)]
+enum Slot {
+    /// The originator's SYN was not seen yet: Zeek follows the payload only from there. The flag
+    /// is [`Conn::known_port`].
+    Waiting(bool),
+    Open(Box<Conn>),
 }
 
 /// Whether a connection carries HTTP.
@@ -198,12 +208,13 @@ impl Side {
 #[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)] // independent facts about one connection
 struct Conn {
-    created: u64,
-    uid: String,
+    index: u64,
+    uid: Uid,
     orig: (IpAddr, u16),
     resp: (IpAddr, u16),
-    /// The originator's SYN was seen: Zeek follows the payload only from there.
-    syn: bool,
+    /// The responder's port at the connection's first packet is one of [`PORTS`] (the roles may
+    /// change after it, when the SYN-ACK was captured before the SYN).
+    known_port: bool,
     verdict: Verdict,
     /// After `CONNECT` or `101 Switching Protocols`: the rest is not HTTP.
     tunnel: bool,
@@ -231,16 +242,25 @@ impl Analyzer for Http {
         let Some((flags, seq)) = ctx.tcp() else {
             return;
         };
-        let created = &mut self.created;
-        let conn = self.conns.entry(ctx.conn.uid.clone()).or_insert_with(|| {
-            *created += 1;
-            Conn::new(ctx.conn, *created)
-        });
-        let d = usize::from(!ctx.conn.from_orig);
-        if d == 0 && flags & (TCP_SYN | TCP_ACK) == TCP_SYN {
-            conn.syn = true;
+        let index = ctx.conn.index;
+        if ctx.conn.new {
+            let known_port = PORTS.contains(&ctx.conn.resp.1);
+            self.conns.insert(index, Slot::Waiting(known_port));
         }
-        if !conn.syn || conn.tunnel || conn.verdict == Verdict::No {
+        let Some(slot) = self.conns.get_mut(&index) else {
+            // Not HTTP.
+            return;
+        };
+        let d = usize::from(!ctx.conn.from_orig);
+        if let Slot::Waiting(known_port) = *slot {
+            if d == 0 && flags & (TCP_SYN | TCP_ACK) == TCP_SYN {
+                *slot = Slot::Open(Box::new(Conn::new(ctx.conn, known_port)));
+            }
+        }
+        let Slot::Open(conn) = slot else {
+            return;
+        };
+        if conn.tunnel {
             return;
         }
         let ts = ctx.ts();
@@ -257,39 +277,51 @@ impl Analyzer for Http {
         if ended {
             conn.end(d, ts);
         }
+        if conn.verdict == Verdict::No {
+            self.conns.remove(&index);
+        } else if conn.tunnel {
+            conn.streams = [Stream::default(), Stream::default()];
+        }
     }
 
-    fn finish(&mut self) -> Vec<Vec<String>> {
-        let mut rows = Vec::new();
-        for conn in self.conns.values_mut() {
-            conn.close();
-            if conn.verdict != Verdict::Yes {
-                continue;
-            }
-            for tx in &conn.txs {
-                rows.push(((tx.ts, conn.created, tx.depth), conn.cells(tx)));
-            }
+    fn ended(&mut self, conn: u64) -> Option<&'static str> {
+        let Slot::Open(mut c) = self.conns.remove(&conn)? else {
+            return None;
+        };
+        c.close();
+        if c.verdict != Verdict::Yes {
+            return None;
         }
+        self.rows.extend(
+            c.txs
+                .iter()
+                .map(|tx| ((tx.ts, c.index, tx.depth), c.cells(tx).into())),
+        );
+        c.service()
+    }
+
+    fn finish(&mut self) -> Vec<Row> {
+        let mut rows = std::mem::take(&mut self.rows);
         rows.sort_by_key(|r| r.0);
         rows.into_iter().map(|(_, r)| r).collect()
     }
 
-    fn service(&self, uid: &str) -> Option<&'static str> {
-        self.conns
-            .get(uid)
-            .filter(|c| c.verdict == Verdict::Yes && !c.failed && !c.txs.is_empty())
-            .map(|_| "http")
+    fn service(&self, conn: u64) -> Option<&'static str> {
+        match self.conns.get(&conn)? {
+            Slot::Open(c) => c.service(),
+            Slot::Waiting(_) => None,
+        }
     }
 }
 
 impl Conn {
-    fn new(seen: &Seen, created: u64) -> Conn {
+    fn new(seen: &Seen, known_port: bool) -> Conn {
         Conn {
-            created,
-            uid: seen.uid.clone(),
+            index: seen.index,
+            uid: seen.uid,
             orig: seen.orig,
             resp: seen.resp,
-            syn: false,
+            known_port,
             verdict: Verdict::Unknown,
             tunnel: false,
             streams: [Stream::default(), Stream::default()],
@@ -301,6 +333,10 @@ impl Conn {
             failed: false,
             close: false,
         }
+    }
+
+    fn service(&self) -> Option<&'static str> {
+        (self.verdict == Verdict::Yes && !self.failed && !self.txs.is_empty()).then_some("http")
     }
 
     fn side(&mut self, d: usize) -> &mut Side {
@@ -369,10 +405,10 @@ impl Conn {
         }
     }
 
-    /// The end of the capture: bytes behind holes are delivered (the holes are skipped) and
+    /// The end of the connection: bytes behind holes are delivered (the holes are skipped) and
     /// messages still open end.
     fn close(&mut self) {
-        if self.verdict == Verdict::No || !self.syn {
+        if self.verdict == Verdict::No {
             return;
         }
         for d in 0..2 {
@@ -521,7 +557,7 @@ impl Conn {
             return true;
         }
         // Content detection (a port that is not an HTTP port) only judges the first request.
-        let strict = self.verdict == Verdict::Unknown && !PORTS.contains(&self.resp.1);
+        let strict = self.verdict == Verdict::Unknown && !self.known_port;
         let Some(r) = request_line(&line, strict) else {
             if self.verdict == Verdict::Unknown {
                 self.verdict = Verdict::No;
@@ -586,7 +622,7 @@ impl Conn {
             side.state = State::UntilClose;
             return true;
         }
-        if self.verdict == Verdict::Unknown && PORTS.contains(&self.resp.1) {
+        if self.verdict == Verdict::Unknown && self.known_port {
             self.verdict = Verdict::Yes;
         }
         let line = match self.sides[1].line() {
@@ -839,7 +875,7 @@ impl Conn {
         let names = |f: &Files| list(&f.names.iter().map(|n| element(n)).collect::<Vec<_>>());
         vec![
             seconds(tx.ts),
-            self.uid.clone(),
+            self.uid.to_string(),
             self.orig.0.to_string(),
             self.orig.1.to_string(),
             self.resp.0.to_string(),

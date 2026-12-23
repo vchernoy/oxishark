@@ -260,7 +260,8 @@ impl End {
         if self.reasm.skip {
             return false;
         }
-        let delivered = u64::from(self.start) + self.reasm.next;
+        // `next` can stand for a position before the start (a negative number, wrapped).
+        let delivered = u64::from(self.start).wrapping_add(self.reasm.next);
         let last = Self::full(self.last, self.seq_wraps);
         if last < delivered {
             return false;
