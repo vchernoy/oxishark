@@ -9,7 +9,7 @@ on:
       report:
         description: Which report to make
         type: choice
-        options: [both, matrix, versions]
+        options: [both, matrix, versions, counts]
         default: both
 
 permissions:
@@ -36,11 +36,19 @@ jobs:
           key: tshark-versions-${{ hashFiles('tools/oracle/fetch_tshark.py') }}
       - run: make corpus
       - run: make oracle-matrix
-        if: inputs.report != 'versions'
+        if: inputs.report == 'both' || inputs.report == 'matrix'
       - run: make oracle-versions
-        if: inputs.report != 'matrix'
+        if: inputs.report == 'both' || inputs.report == 'versions'
+      # Only the "Compatibility counts" of docs/tshark-versions.md, which a new field or capture makes
+      # stale: minutes instead of the hour of the full reports. The log holds the page to commit.
+      - name: make oracle-metrics
+        if: inputs.report == 'counts'
+        run: |
+          python3 -I tools/oracle/fetch_tshark.py
+          make oracle-metrics
+          gzip -9nc docs/tshark-versions.md | base64 -w 120 | sed 's/^/PAGE /'
       - run: cat docs/compatibility.md >> "$GITHUB_STEP_SUMMARY"
-        if: inputs.report != 'versions'
+        if: inputs.report == 'both' || inputs.report == 'matrix'
       - run: cat docs/tshark-versions.md >> "$GITHUB_STEP_SUMMARY"
         if: inputs.report != 'matrix'
       # A page that was not made in this run is only the committed copy: leave it out.
