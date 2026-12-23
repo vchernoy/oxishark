@@ -413,7 +413,7 @@ tcp.desegment_tcp_streams:FALSE -T fields -e frame.number -e tcp.stream -e tcp.s
   record kept for each TCP frame). With a flow field requested on the same file it takes 4.67 s (+48%): all 600,000 TCP
   frames create a conversation, and 100,000 of them are dropped over and over. On captures where flows last longer
   the per-frame cost is lower (the table above runs 600,000 frames in 2.0 s including output).
-- **Web page.** The browser keeps each frame's conversation fields (an `Annotation`, 96 bytes per TCP frame) next to
+- **Web page.** The browser keeps each frame's conversation fields (an `Annotation`, 112 bytes per TCP frame in Wasm) next to
   the frame, because a single frame cannot be dissected again without the history; the conversation table itself is
   bounded as above.
 

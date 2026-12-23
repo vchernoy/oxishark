@@ -566,7 +566,7 @@ each complete frame depends on the storage mode, which the page shows under the 
 |---|---|---|
 | Wasm API | `Session.spooled()` | `Session.streaming()` |
 | frame bytes | spooled to a file in the Origin Private File System | copied once into 1 MiB arena segments in Wasm memory |
-| Wasm memory | the index only: one 48-byte `Meta` per frame (number, timestamp, original length, link type, offset, length, conversation note), plus 96 bytes of conversation fields for each TCP frame | the index plus the bytes of all frames |
+| Wasm memory | the index only: one 48-byte `Meta` per frame (number, timestamp, original length, link type, offset, length, conversation note), a 40-byte summary, plus 112 bytes of conversation fields for each TCP and UDP frame, ICMP echo reply and IPv4 fragment | the index plus the bytes of all frames |
 | scan / rows | the worker reads the bytes back from OPFS and hands them to Wasm, which dissects them again | dissect straight from the arena |
 | limit | storage quota, and 8 388 608 frames (`MAX_FRAMES`) | 3 GiB (`MAX_BYTES`, Wasm linear memory is 4 GiB) |
 
@@ -598,16 +598,16 @@ growth slack of the vector). It has no protocol summary: the table cells are pro
 exactly as in memory mode, so rows and filters are identical in both modes by construction (`browser.mjs` runs the same comparisons with `-Y` in both).
 The fields that depend on the conversation (`tcp.stream`, relative `tcp.seq`/`tcp.ack`, `tcp.analysis.*`) cannot be
 worked out by dissecting one frame again: the history of the whole flow is needed. They are computed once, as the frames
-arrive (the same conversation table as the CLI, bounded the same way), and kept as an `Annotation` of 96 bytes for each
-TCP frame (`Store::notes`, an index from `Meta`); dissecting the frame again applies it. The frame that completes an HTTP message (TCP reassembly) also keeps the
+arrive (the same conversation table as the CLI, bounded the same way), and kept as an `Annotation` for each
+TCP frame (`Store::notes`, an index from `Meta`): 112 bytes in Wasm, 128 in a 64-bit program. UDP frames, ICMP echo replies and IPv4 fragments have one too; dissecting the frame again applies it. The frame that completes an HTTP message (TCP reassembly) also keeps the
 `tcp.reassembled.*` / `tcp.segment*` values and the message's `http.*` values in a box, so those frames cost more; the
 frames before it keep a flag that hides their `http.*` fields. A capture of only TCP frames
-so costs 144 bytes per frame in Wasm memory, which is why `MAX_FRAMES` is now 8 388 608 (1.2 GB at most; the
+so costs 160 bytes per frame in Wasm memory, plus 40 for the summary below, which is why `MAX_FRAMES` is now 8 388 608 (about 1.7 GB at most; the
 limit was 16 777 216 when the index was 40 bytes per frame).
 A filter is therefore still a full pass over the capture (re-dissecting every frame), not a lookup in the index; the
 index only makes that pass possible without the frame bytes in memory.
 
-**Per-frame summary (issue #94).** Next to its `Meta`, every frame has a 36-byte summary (`crates/oxishark-wasm/src/summary.rs`):
+**Per-frame summary (issue #94).** Next to its `Meta`, every frame has a 40-byte summary (`crates/oxishark-wasm/src/summary.rs`):
 the protocol bits of `oxishark_filter::registry::PROTOCOLS`, `ip.src`/`ip.dst` (IPv6 pairs in a side table), ports, `tcp.flags`,
 `tcp.len`, `tcp.stream`, `ip.proto`/`ipv6.nxt`, `ip.ttl`/`ipv6.hlim`, ICMP/ICMPv6 type and code, `arp.opcode`, the 18
 `tcp.analysis.*` flags; `frame.len`, `frame.cap_len` and `frame.time_epoch` come from `Meta`. It is built from the frame's
@@ -740,7 +740,7 @@ Hit counts are identical in both columns (601 547 / 0 / 250 986 / 0 / 0 at 4 M; 
 the summary decides is limited by decoding it (about 1 - 1.5 us per frame: the decoded field list is evaluated by the reference tests),
 no longer by dissection or the OPFS read. Costs:
 
-- **Memory:** 36 bytes per frame for the summary (41.9 B/frame as allocated, with the growth slack of the vector and the IPv6 side
+- **Memory** (measured when the summary took 36 bytes and the conversation note 96; they take 40 and 112 now): 36 bytes per frame for the summary (41.9 B/frame as allocated, with the growth slack of the vector and the IPv6 side
   table; 160 MiB at 4 M, 320 MiB at 8 M). The whole index as reported by `index_bytes()` is now 184.5 B/frame on this capture
   (48 B `Meta`, 36 B summary, 96 B conversation note per TCP frame, slack): 704 MiB at 4 M and 1408 MiB at 8 M (the earlier
   "48 B/frame" figure counted `Meta` only). Peak memory of all browser processes at 8 M was 2.8 GiB (2.45 GiB before).

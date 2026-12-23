@@ -1,5 +1,7 @@
 //! `oxiwatch`: Zeek-style logs from pcap/pcapng captures, built on `oxishark-core`.
 //!
+//! An independent project: not part of the Zeek Project, nor affiliated with it or endorsed by it.
+//!
 //! The first log is `conn.log`: one row per connection, with its endpoints, duration, byte and
 //! packet counts, `conn_state` and `history`. Captures are read through `oxishark-input`, the same
 //! way the `oxishark` CLI reads them (files, standard input, FIFOs, gzip/LZ4/zstd).
