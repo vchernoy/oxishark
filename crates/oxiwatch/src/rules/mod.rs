@@ -186,7 +186,9 @@ impl Group {
         self.events.clear();
         self.distinct.clear();
         self.sum = 0.0;
-        self.alerts = None;
+        if let Some(alerts) = &mut self.alerts {
+            alerts.last.clear();
+        }
     }
 
     /// An alert counts at `t`, for the first time or `again`; `true` when it is counted already,
@@ -627,6 +629,9 @@ impl Rule {
                 parts: vec![(self.log.path, group.rows())],
             });
             group.clear();
+            if let Some(alerts) = &mut group.alerts {
+                alerts.fresh = false;
+            }
         }
         out
     }
