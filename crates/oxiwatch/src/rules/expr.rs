@@ -291,7 +291,15 @@ impl Parser<'_> {
     fn set(&mut self, col: usize) -> Result<Expr, String> {
         match self.peek() {
             Some(Tok::Sym("{")) => self.pos += 1,
-            // `id.orig_h in 10.0.0.0/8`: one value, typically a network.
+            // `id.orig_h in 10.0.0.0/8`: one value, typically a network. A bare word would be a
+            // list that does not exist.
+            Some(Tok::Word(w))
+                if w.parse::<IpAddr>().is_err() && Value::new(w.clone()).net.is_none() =>
+            {
+                return Err(format!(
+                    "'in {w}': '{w}' is no address or network (write {{{w}}} for one value)"
+                ));
+            }
             _ => return Ok(Expr::Cmp(col, Op::Eq, self.value()?)),
         }
         let mut values = Vec::new();
@@ -373,6 +381,12 @@ mod tests {
         assert!(parse("conn_state ==", COLS).is_err());
         assert!(parse("conn_state in {1, 2", COLS).is_err());
         assert!(parse("(conn_state", COLS).is_err());
+        // A list that does not exist, not the text "bad_hosts" (#778).
+        let list = parse("id.orig_h in bad_hosts", COLS).unwrap_err();
+        assert!(list.contains("bad_hosts"), "{list}");
+        for one in ["::1", "10.0.0.0/8", "\"bad_hosts\"", "{bad_hosts}"] {
+            assert!(parse(&format!("id.orig_h in {one}"), COLS).is_ok(), "{one}");
+        }
         assert!(parse(r#"conn_state == "x"#, COLS).is_err());
         assert!(parse("conn_state == S0 S1", COLS).is_err());
     }
