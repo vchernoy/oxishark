@@ -789,6 +789,7 @@ fn stream(
     let limits = limits();
     let mut flows = new_flows(o, limits);
     let (selectors, record_fields) = output::resolve(o, compat);
+    let mut rows = output::Rows::new(&selectors);
     let format = o.format.as_deref();
     let protocols: Vec<_> = args::output_protocols()
         .filter(|name| {
@@ -1009,7 +1010,7 @@ fn stream(
                     } else if format == Some("pdml") {
                         pdml::packet(&mut row, &fr, &dissected, o, &selectors);
                     } else if format == Some("fields") {
-                        output::push_row(&mut row, &fr, &dissected, o, compat, &selectors);
+                        rows.push(&mut row, &fr, &dissected, o, compat);
                     } else {
                         dissected = dissected.into_structured();
                         if let Err(code) =
