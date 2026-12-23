@@ -110,11 +110,15 @@ fn write(out: &mut impl Write, o: &Output, opened: &str, json: bool) -> std::io:
 fn load_rules(paths: &[PathBuf]) -> Result<Rules, String> {
     let mut rules = Rules::default();
     for path in paths {
-        let r = std::fs::read_to_string(path)
+        std::fs::read_to_string(path)
             .map_err(|e| e.to_string())
             .and_then(|text| Rules::parse(&text).map_err(|e| e.to_string()))
+            .and_then(|r| {
+                rules
+                    .extend(r)
+                    .map_err(|name| format!("rule {name} is in an earlier --rules file already"))
+            })
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        rules.extend(r);
     }
     Ok(rules)
 }
