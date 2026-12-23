@@ -256,9 +256,11 @@ or statistics. Discard partial XML if the command exits with an error.
 ### ARP, ICMP and UDP packet summaries
 
 `oxishark -nr corpus/synthetic/arp_icmp.pcap -T text` shows the ARP
-exchange and both ping requests. Echo requests require complete
+exchange and both ping requests. Echo requests and replies require complete
 Ethernet packets with ordinary IPv4 or IPv6 headers and code zero.
-Replies and fragmented packets are unsupported in these summaries.
+Replies identify the most recent matching request, even when hidden by
+a display filter. The table holds up to `OXISHARK_MAX_FLOWS` pending
+requests. Fragmented packets are unsupported in these summaries.
 
 `oxishark -nr corpus/synthetic/arp_icmp.pcap -Y arp -T tabs` shows
 Ethernet MAC addresses, the IPv4 address being queried and the reply.
@@ -570,6 +572,21 @@ to reject other capture formats. The other accepted reader names are
 (Ethernet snoop v2 only). The first selector wins. The CLI checks the
 detected format after decompression, before creating a destination.
 Other extensions, including scripts, are unsupported.
+
+### Export HTTP objects
+
+```sh
+oxishark -r input.pcap -q --export-objects http,objects/
+```
+
+writes the body of every HTTP request and response (chunked and
+compressed bodies decoded, messages put together from their TCP segments)
+to a file in `objects/`, with the names and bytes tshark writes: the last
+part of the request URI, or `object<frame>.<type>` without a request,
+`(1)`, `(2)` for names that repeat. Names are made safe, so nothing is
+written outside the directory and no existing file is replaced. Only the
+`http` type is supported so far; the rules are in
+[docs/tshark-behaviour.md](docs/tshark-behaviour.md).
 
 ### Save selected packets
 

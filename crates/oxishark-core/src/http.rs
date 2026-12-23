@@ -33,6 +33,8 @@ pub(crate) struct Switch {
     pub(crate) ctype: u8,
     /// Offset of the body of the last chunked message whose headers were read.
     pub(crate) body: usize,
+    /// A UDP datagram was handed to HTTP (SSDP), for the HTTP object export.
+    pub(crate) udp: bool,
 }
 
 /// Request methods tshark recognises (identical on 4.2 and 4.6).
@@ -116,7 +118,7 @@ pub(crate) fn ascii(f: &mut Fields, name: &'static str, b: &[u8]) {
 
 /// One line without its terminator, and the offset after it. The line ends at the first CR or LF
 /// (CRLF counts as one terminator) or at the end of the data.
-fn line(d: &[u8], at: usize) -> Option<(&[u8], usize)> {
+pub(crate) fn line(d: &[u8], at: usize) -> Option<(&[u8], usize)> {
     let rest = d.get(at..).filter(|r| !r.is_empty())?;
     let end = memchr::memchr2(b'\r', b'\n', rest);
     let text = rest.get(..end.unwrap_or(rest.len()))?;
@@ -129,7 +131,7 @@ fn line(d: &[u8], at: usize) -> Option<(&[u8], usize)> {
 }
 
 /// Request method of a request line: the token before the first space (or the whole line).
-fn method(l: &[u8]) -> Option<&[u8]> {
+pub(crate) fn method(l: &[u8]) -> Option<&[u8]> {
     let m = l.split(|&c| c == b' ').next().unwrap_or(&[]);
     METHODS.iter().any(|k| k.as_bytes() == m).then_some(m)
 }
@@ -159,7 +161,7 @@ fn request_line(l: &[u8], truncated: bool, f: &mut Fields) -> bool {
 /// Status line `HTTP/x.y SP code ...` (or shoutcast `ICY code`). Any such line starts a response
 /// and its headers are read (the result says whether the code means no body: 1xx, 204, 304); the code is `strtoul` of the three characters after the first space
 /// (spaces skipped), and a space among them (a code shorter than three digits) means no code field.
-fn status_line(l: &[u8], f: &mut Fields) -> Option<bool> {
+pub(crate) fn status_line(l: &[u8], f: &mut Fields) -> Option<bool> {
     let prefix = if l.starts_with(b"HTTP/") {
         5
     } else if l.starts_with(b"ICY") {
@@ -230,26 +232,35 @@ enum End {
     Bogus(usize, usize),
 }
 
-/// Reads header lines from `pos` to the blank line: the offset where the message ends for a
-/// reassembling dissector (after the blank line and the `Content-Length` bytes that follow it),
-/// or `None` while the blank line is missing.
-fn blank_line(d: &[u8], mut pos: usize) -> Option<usize> {
-    let mut length = 0u64;
+/// Reads header lines from `pos` to the blank line: the offset after the blank line, the offset
+/// where the message ends for a reassembling dissector (after the blank line and the
+/// `Content-Length` bytes that follow it; `before`: the length the lines before `pos` gave), and whether a `Transfer-Encoding` line says chunked; or
+/// `None` while the blank line is missing.
+fn blank_line(d: &[u8], mut pos: usize, before: Option<u64>) -> Option<(usize, usize, bool)> {
+    let mut length = before.unwrap_or(0);
+    let mut chunked = false;
     loop {
         let (t, n) = line(d, pos).filter(|(t, n)| terminated(d, pos, t, *n))?;
         pos = n;
         if t.is_empty() {
-            return Some(pos.saturating_add(usize::try_from(length).unwrap_or(usize::MAX)));
+            let end = pos.saturating_add(usize::try_from(length).unwrap_or(usize::MAX));
+            return Some((pos, end, chunked));
         }
-        if let Some(colon) = t.iter().position(|&c| c == b':')
-            && t.get(..colon)?.eq_ignore_ascii_case(b"content-length")
-        {
+        let Some(colon) = t.iter().position(|&c| c == b':') else {
+            continue;
+        };
+        let name = t.get(..colon)?;
+        if name.eq_ignore_ascii_case(b"content-length") {
             let digits = t.get(colon + 1..)?.trim_ascii();
             length = std::str::from_utf8(digits)
                 .ok()
                 .filter(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
                 .and_then(|s| s.parse::<u64>().ok())
                 .unwrap_or(0);
+        } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
+            chunked |= String::from_utf8_lossy(t.get(colon + 1..)?)
+                .to_ascii_lowercase()
+                .contains("chunked");
         }
     }
 }
@@ -288,8 +299,14 @@ fn headers(
             // Not a header: the headers end here and the body starts at this very line. With
             // reassembly the message is not complete before a blank line (observed).
             if desegment {
-                return match blank_line(d, pos) {
-                    Some(end) => (length, chunked, End::Bogus(start, end)),
+                return match blank_line(d, pos, length) {
+                    // Observed on 4.2.2 (#88): a `Transfer-Encoding: chunked` line, before or after
+                    // the bad line, still makes the body chunked, and it starts after the blank
+                    // line.
+                    Some((blank, _, later)) if chunked || later => {
+                        (length, true, End::Blank(blank))
+                    }
+                    Some((_, end, _)) => (length, chunked, End::Bogus(start, end)),
                     None => (length, chunked, End::Stop),
                 };
             }
@@ -339,38 +356,66 @@ fn headers(
 /// Offset just after a chunked body that starts at `pos`, and whether the body is complete (the
 /// last chunk and its trailers are all there); if it is cut short the offset is the end of the
 /// data. The chunk size is the leading hex digits of the line (none: zero, which ends the body).
-pub(crate) fn chunked_end(d: &[u8], mut pos: usize) -> (usize, bool) {
+pub(crate) fn chunked_end(d: &[u8], start: usize) -> (usize, bool) {
+    let mut pos = start;
     loop {
         let Some((size_line, next)) = line(d, pos) else {
             return (d.len(), false);
         };
-        if size_line.is_empty() {
+        // A size line that is not finished yet is waited for.
+        if !terminated(d, pos, size_line, next) && !size_line.is_empty() {
             return (d.len(), false);
         }
+        if size_line.is_empty() && next == d.len() && d.last() == Some(&b'\r') {
+            return (d.len(), false);
+        }
+        let digits = size_line
+            .iter()
+            .take_while(|c| c.is_ascii_hexdigit())
+            .count();
         let size = size_line
+            .get(..digits)
+            .unwrap_or_default()
             .iter()
             .map_while(|&c| char::from(c).to_digit(16))
             .try_fold(0usize, |acc, v| {
                 acc.checked_mul(16)?.checked_add(v as usize)
             });
-        let Some(size) = size else {
-            return (d.len(), false);
+        // Observed on 4.2.2 (#88): a finished size line that is no number (no digits, or too many)
+        // ends the body, and the rest of the data belongs to it; after a chunk, an empty line ends
+        // the body there.
+        let Some(size) = size.filter(|&n| digits > 0 && n < 0xffff_ffff) else {
+            if size_line.is_empty() && pos > start {
+                return (next, true);
+            }
+            return (d.len(), true);
         };
         if size == 0 {
-            // trailers up to a blank line
+            // Trailer lines up to a blank line, which ends the body there. A finished trailer line
+            // with no blank line after it ends the body with the rest of the data; no finished
+            // line at all is waited for.
             let mut at = next;
+            let mut seen = false;
             while let Some((t, after)) = line(d, at) {
-                at = after;
-                if t.is_empty() {
-                    return (at, true);
+                if !terminated(d, at, t, after) {
+                    break;
                 }
+                if t.is_empty() {
+                    return (after, true);
+                }
+                seen = true;
+                at = after;
             }
-            return (at, false);
+            return (d.len(), seen);
         }
         pos = next.saturating_add(size);
-        // the line end after the chunk data
-        pos = match line(d, pos) {
-            Some((_, after)) => after,
+        // The line end after the chunk data: anything else there ends the body (observed on
+        // 4.2.2: `5\r\nhelloXX0\r\n` is complete), a missing end is waited for.
+        pos = match d.get(pos..) {
+            Some(r) if r.starts_with(b"\r\n") => pos + 2,
+            Some(r) if r.starts_with(b"\n") => pos + 1,
+            Some(r) if r.is_empty() || r == b"\r" => return (d.len(), false),
+            Some(_) => return (d.len(), true),
             None => return (d.len(), false),
         };
     }
@@ -501,16 +546,19 @@ fn message(
     };
     if head_reply {
         // Nothing is waited for, but what is there is taken: the bytes a length promises, or with
-        // no length the rest of the data (observed: a message after them is not read).
+        // no length the rest of the data (observed: a message after them is not read). A code
+        // with no body (1xx, 204, 304) takes the bytes a length promises too, but no others.
         Step::Done(match length {
-            _ if no_body => body,
+            None if no_body => body,
             Some(n) if !chunked => body
                 .saturating_add(usize::try_from(n).unwrap_or(usize::MAX))
                 .min(d.len().max(body)),
             None if !chunked => d.len().max(body),
             _ => body,
         })
-    } else if chunked {
+    } else if chunked && !no_body {
+        // A 1xx, 204 or 304 response has no body even when it says it is chunked (observed: the
+        // next message starts right after its headers).
         if cut {
             return Step::NotMessage; // the chunks cannot be walked to their end
         }

@@ -14,6 +14,7 @@ mod hex;
 mod hosts;
 mod json;
 mod nrb;
+mod objects;
 mod output;
 mod pdml;
 mod radio;
@@ -35,12 +36,13 @@ const USAGE: &str = "usage: oxishark -r <file|-> [-X read_format:<reader>] [--te
        [--disable-heuristic dns_udp] [--enable-heuristic dns_udp]\n\
        oxishark -G help|fields|protocols|ftypes|defaultprefs|currentprefs\n\
        oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|modpcap|rh6_1pcap|snoop] [-g] [--compress gzip|lz4|none] -w <new-file|-> [ -P -T fields -e <field> ]\n\
-       oxishark -nr <capture> -T text|tabs [-Y <filter>] [-P -x]   (ARP, echo requests, UDP data and simple DNS queries)\n\
+       oxishark -nr <capture> -T text|tabs [-Y <filter>] [-P -x]   (ARP, echo packets, UDP data and simple DNS queries)\n\
        oxishark -r <capture> -T jsonraw -j frame [-Y <filter>]\n\
        oxishark -r <file|-> [-Y <filter>] -x [--color] [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|a|ad|adoy|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
        oxishark -G dissector-tables|dissectors|decodes|heuristic-decodes|values\n\
+       oxishark -r <file|-> --export-objects http,<dir> [-q]   (HTTP bodies to files, named as tshark names them)\n\
        oxishark --completions bash|zsh|fish\n\
-       oxishark -nr <capture> -T psml [-Y <filter>]   (ARP, echo requests, UDP data and simple DNS queries)\n\
+       oxishark -nr <capture> -T psml [-Y <filter>]   (ARP, echo packets, UDP data and simple DNS queries)\n\
        oxishark summary <file|->   (JSON capture overview)\n\
        oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 
@@ -247,7 +249,7 @@ impl<'f> Dissection<'f> {
             || o.udp_ports
                 .as_ref()
                 .is_some_and(oxishark_core::dissect::UdpPorts::has_ssdp);
-        let taps = !tables.is_empty() || track_ssdp || o.capture_dns;
+        let taps = !tables.is_empty() || track_ssdp || o.capture_dns || o.text_summary();
         let mut filters = filter.into_iter().chain(
             tables
                 .iter()
@@ -809,6 +811,7 @@ fn stream(
     let split_lines = comments && reports::family(compat) != "4.0";
     let services = o.services.then(|| reports::Services::for_profile(compat));
     let summary = o.text_summary();
+    let mut echoes = summary.then(oxishark_core::stats::EchoHistory::default);
     let mut arp = summary.then(text::ArpHistory::default);
     let mut history = json::History::default();
     let mut dissection = Dissection::new(o, display_filter, &tables, capture.is_some(), &selectors);
@@ -831,6 +834,10 @@ fn stream(
     }
     let mut resolved = (o.capture_dns || o.capture_names).then(|| o.clone());
     let mut seen = 0u64;
+    let mut export = o
+        .export_objects
+        .as_ref()
+        .map(|spec| objects::Export::new(spec, compat));
     while seen < limit && result.read_more(capture.is_some()) {
         if let Some(writer) = capture.as_mut().filter(|_| !compat.legacy_cli()) {
             if let Err(error) = writer.interfaces(&mut reader.inner) {
@@ -839,6 +846,9 @@ fn stream(
         }
         match reader.next_record() {
             Ok(Some((mut fr, info))) => {
+                if let Some(export) = &mut export {
+                    export.frame(&fr);
+                }
                 if let Some(keep) = selection {
                     if let Some(clock) = &mut times {
                         clock.observe_origin(&fr, info.precision.is_some());
@@ -893,6 +903,15 @@ fn stream(
                 if !dissection.frame(&fr, &info, o, compat, &mut dissected, &mut flows) {
                     continue;
                 }
+                let request = match echoes.as_mut().map_or(Ok(None), |h| {
+                    h.observe(fr.number, &dissected, limits.max_flows)
+                }) {
+                    Ok(n) => n,
+                    Err(reason) => {
+                        eprintln!("oxishark: {reason}");
+                        return ExitCode::from(2);
+                    }
+                };
                 if let Some(names) = &mut names {
                     if !names.observe(o, &dissected, limits.max_flows) {
                         eprintln!("oxishark: too many addresses for pcapng name resolution");
@@ -983,8 +1002,11 @@ fn stream(
                             &dissected,
                             &stamp,
                             format.unwrap_or_default(),
-                            conflict,
-                            o.mac_names,
+                            text::PacketOptions {
+                                conflict,
+                                request,
+                                mac_names: o.mac_names,
+                            },
                         )
                         .is_none()
                         {
@@ -1030,6 +1052,9 @@ fn stream(
         }
     }
     stats.finish();
+    if let Some(export) = &mut export {
+        export.finish();
+    }
     if let Some(writer) = capture {
         if let Err(e) = writer.finish(names, &resolved.as_ref().unwrap_or(o).hosts) {
             return save::failure(&e);

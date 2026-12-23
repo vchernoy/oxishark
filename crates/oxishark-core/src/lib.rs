@@ -9,7 +9,11 @@ pub mod compress;
 mod dhcp;
 pub mod dissect;
 mod dns;
+mod dns_match;
+mod dns_opt;
 mod dns_rr;
+mod dns_sec;
+mod dns_svcb;
 pub mod flow;
 pub mod follow;
 mod hart;
@@ -19,6 +23,7 @@ pub mod iostat;
 mod ipdefrag;
 pub mod lengths;
 pub mod names;
+pub mod objects;
 mod ports;
 mod protoports;
 mod reasm;
@@ -26,6 +31,8 @@ pub mod save;
 pub mod stats;
 pub mod table;
 mod tls;
+mod tls_hash;
+mod tls_ja;
 mod udpconv;
 
 pub use capture::{

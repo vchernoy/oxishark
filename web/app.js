@@ -47,6 +47,8 @@ import { forgetAny, listAll, openDir, openSaveDir, purgeSaves, purgeStale } from
 
 import { setupCompletion } from "./complete.js";
 import { setupStats } from "./stats.js";
+import { setupFollow } from "./follow.mjs";
+import { setupObjects } from "./objects-ui.mjs";
 
 const $ = (id) => document.getElementById(id);
 // Store the preference only. System mode follows changes without restarting the worker.
@@ -79,7 +81,15 @@ const status = (msg, err = false) => {
 const stats = setupStats({
   $, firstEpoch: () => firstEpoch, send: (m) => worker?.postMessage(m), filterText: () => $("filter").value,
   select: (expression) => { insertFilter(expression); stats.show("packets"); },
+  decorate: (tr, selector) => followUi.decorateRow(tr, selector),
 });
+// Follow stream (follow.mjs): from the inspector and from statistics rows.
+const followUi = setupFollow({
+  send: (m) => worker?.postMessage(m),
+  select: (expression) => { insertFilter(expression); stats.show("packets"); },
+});
+// HTTP objects dialog (objects-ui.mjs), opened from the Export menu.
+const objects = setupObjects({ $, send: (m) => worker?.postMessage(m), select: (expression) => { insertFilter(expression); stats.show("packets"); } });
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
 // `?summary=off` makes every filter dissect every frame (for comparing timings); the results are the same.
@@ -344,6 +354,7 @@ function clearDetails(keepRow = false) {
   $("details").hidden = true;
   dismissActions();
   clearBytes();
+  followUi.clear();
   $("fields").replaceChildren();
   if (!keepRow) $("rows").querySelector(".selected")?.classList.remove("selected");
 }
@@ -354,6 +365,7 @@ function selectRow(index) {
   $("details").hidden = false;
   dismissActions();
   clearBytes();
+  followUi.clear();
   $("fields").replaceChildren();
   $("details-title").textContent = "Frame " + (frameAt(index) + 1);
   const viewport = $("viewport");
@@ -415,7 +427,9 @@ function renderDetails(data) {
   if (data.id !== detailsId) return;
   const groups = new Map();
   const lines = new Map();
-  for (const [layer, name, values] of JSON.parse(data.json)) {
+  const fieldList = JSON.parse(data.json);
+  followUi.offer(fieldList);
+  for (const [layer, name, values] of fieldList) {
     if (!groups.has(layer)) {
       const group = document.createElement("details");
       group.open = true;
@@ -874,6 +888,7 @@ function onMessage({ data }) {
     $("save-scope").value = "filtered";
     finishSave("");
     stats.reset(true);
+    objects.reset(true);
     const note = data.storage.keepNote;
     $("elapsed").textContent = `${data.storage.restored ? "Restored" : "Parsed"} in ${data.ms.toFixed(0)} ms`;
     status(`${total} frames ${data.storage.restored ? "restored from browser storage" : "parsed"} in ${data.ms.toFixed(0)} ms` +
@@ -892,6 +907,10 @@ function onMessage({ data }) {
     gotSize(data);
   } else if (data.type.startsWith("stats-")) {
     stats.message(data);
+  } else if (data.type.startsWith("follow-")) {
+    followUi.message(data);
+  } else if (data.type.startsWith("objects-")) {
+    objects.message(data);
   } else if (data.type === "details") {
     renderDetails(data);
   } else if (data.type === "scan") {
@@ -1170,6 +1189,7 @@ async function begin(message, what) {
   worker = null;
   if (old) await retire(old);
   stats.reset(false);
+  objects.reset(false);
   await purged;
   $("reopen").hidden = true;
   showStorage(null);
@@ -1231,6 +1251,7 @@ async function closeCapture(forget) {
   worker = null;
   if (old) await retire(old, forget);
   stats.reset(false);
+  objects.reset(false);
   total = 0;
   saving = null;
   saveSize = null;

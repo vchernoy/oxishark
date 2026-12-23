@@ -166,6 +166,52 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
       shows as `a` and one U+FFFD. Control characters in the value are escaped as in names.
     - String fields of NAPTR and HINFO and the CAA tag: a NUL ends the text, each byte from 0x80 up is one U+FFFD, controls stay as
       they are.
+  - **DNSSEC records** (#674, `corpus/synthetic/dns_dnssec.pcap`, `tools/corpus/gen_dns_types.py dnssec`; byte for byte on 4.0.17,
+    4.2.6, 4.4.19 and 4.6.10, fields and `io,phs`). Like the other record readers they follow the message, and a field is shown when it
+    has been read. What is left of the data (`rdlen` minus what was read) is the size of a signature, key, digest or type bit
+    map; a size of -1 takes the rest of the message, a smaller one is malformed, and 0 gives an empty field.
+    - RRSIG (46): type covered, algorithm, labels, original TTL, expiration and inception (UTC, whole seconds: `May 18, 2033
+      03:33:20.000000000 UTC` up to 4.4, `2033-05-18T03:33:20.000000000+0000` on 4.6), key tag, signer's name, signature (hex).
+    - CDS (59) and CDNSKEY (60) are read like DS and DNSKEY and fill the same `dns.ds.*` and `dns.dnskey.*` fields (observed on
+      `corpus/detect/detect_seed1.pcap` frame 56, a CDNSKEY record on 4.6.4; the generated DNSSEC capture has both).
+    - DNSKEY (48): flags as `0x%04x` with `zone_key` (0x100), `key_revoked` (0x80), `secure_entry_point` (0x1) and `reserved`
+      (`(flags & 0xfe7e) >> 1`, `0x%04x`; these two are not registered here, see #729), protocol, algorithm, `key_id` (the key tag of RFC 4034 appendix B over the data, the
+      algorithm 1 variant included) and the key as hex. A data length under 4 shows `dns.key_id_buffer_too_short` instead of the
+      key tag. An empty key reads `<MISSING>`, as do an empty DS digest and an empty NSEC3 salt (an empty signature reads empty).
+    - DS (43): key tag `0x%04x`, algorithm, digest type, digest. NSEC (47): next name, then the type bit map.
+    - NSEC3 (50): algorithm, flags (decimal, `opt_out` is 0x01), iterations, salt length and salt, hash length and the hash in base 32
+      with the extended hex alphabet in lower case without padding (a last group that is not full needs one more byte in the message,
+      or the record is malformed and the hash is not shown), then the type bit map.
+    - Type bit maps: each type is one more `dns.resp.type`, so the column of an NSEC record reads `47,1,15,46,47`. A block is read
+      to its end, and only after that found to be longer than the data, which makes the record malformed with its types shown.
+      When the data is shorter than what was read before the bit map, blocks are read until the message ends.
+  - **SVCB and HTTPS records** (#674, `corpus/synthetic/dns_svcb.pcap`, `tools/corpus/gen_dns_types.py svcb`; byte for byte on 4.0.17,
+    4.2.6, 4.4.19 and 4.6.x, fields and `io,phs`). `dns.svcb.svcpriority`, `dns.svcb.targetname`, then parameters while the position is
+    before the end of the data (on 4.4 and later the end of the message, if that is earlier). Each parameter adds `dns.svcb.svcparam`
+    (shown as 1; it is there as soon as the parameter starts, also when its key cannot be read), `.key` and `.value.length`.
+    A parameter takes what its kind reads from the message and the next one starts there, whatever its value length says:
+    a port parameter with a length of 4 reads two bytes and the other two start the next parameter. Kinds: 0 mandatory keys
+    (2 bytes each, while inside the value), 1 ALPN (length byte and text, repeated; a zero length shows an empty text), 2 no default
+    ALPN (reads nothing), 3 port (one 2-byte read), 4 and 6 address hints (4 and 16 bytes each, repeated), 7 DoH path (4.2 and
+    later: text, a NUL ends it), 32769 ODoH config (hex, `<MISSING>` when empty); every other kind shows its bytes as
+    `dns.svcb.svcparam.value` (nothing when empty). Kind 5 (ECH) is not read yet (4.0 shows `dns.svcb.svcparam.echconfig`; 4.2 and
+    later hand the bytes to the TLS dissector and are malformed on plain bytes).
+  - **EDNS options** (#675, `corpus/synthetic/dns_edns.pcap`, `tools/corpus/gen_dns_edns.py`; byte for byte on 4.0.17, 4.2.6, 4.4.19,
+    4.6.4 and 4.6.10, fields and `io,phs`). The data of an OPT record (type 41) is read as options: `dns.opt` (shown as 1), `dns.opt.code`,
+    `dns.opt.len` and `dns.opt.data` (hex; `<MISSING>` when the option is empty) for every option, set once the 4-byte header can be
+    read. The next option starts where the last one was read to (not where it says it ends) while that is before the end of the
+    data, which is the end of the message if that is earlier. Kinds: 5, 6 and 7 (DAU, DHU, N3U) one `dns.opt.dau`/`dhu`/`n3u`
+    per byte; 8 and 20730 (client subnet) `family` (2 bytes), `netmask`, `scope`, then the rest of the option as `dns.opt.client.addr4`
+    (family 1, padded with zeros to 4 bytes) or `addr6` (family 2, 16 bytes) or, for any other family, `addr` (hex, `<MISSING>`
+    when empty); 10 (cookie) `client` (8 bytes read from the message, so an option under 8 bytes runs into what follows it) and `server`
+    (the rest of the option, `<MISSING>` when none); 11 `edns_tcp_keepalive.timeout` (only for a length of 2); 12 `padding` (hex,
+    `<MISSING>` when empty); 13 `chain.fqdn` (the option bytes as text); 15 `ext_error.info_code` and `extra_text` (text up to a NUL);
+    18 `agent_domain` (a name; 4.4 and later); 19 zone version (4.6 only): label count and type, then for type 0 the SOA serial
+    (4 bytes read from the message, so the next option starts 6 bytes in) or for any other type the rest as `version`.
+    Data too short for the information code of an extended error (or the label count and type of a zone version) reads
+    nothing and does not move the position, so the data is read again as the next option. A record whose options end exactly
+    at its length is fine; a read past the message is malformed with what was read so far shown. The version differences are only
+    in which fields exist (see the glossary exceptions in `crates/oxishark-cli/tests/reports.rs`).
   - **Extraneous data**: bytes after the last record of a complete message give `dns.extraneous` (shows as `1`),
     `dns.extraneous.length` and `dns.extraneous.data` (hex without separators). A message cut by the snapshot or still
     waiting for its end in TCP shows the exception instead, not extraneous data.
@@ -359,6 +405,15 @@ observed, not necessarily its intent.
 - Observed on 4.2.2 (`corpus/tcp_cases`, #87): a request whose body is still missing (a `PUT` with `Content-Length: 400` and 100 bytes
   sent) is not yet the newest request: a `HEAD` before it still makes the next response bodyless. The request counts once its
   message is complete (the segments that finish its body).
+- Observed on 4.2.2 (`corpus/tcp_cases`, `chunk_*`, #88): where a chunked body ends, one request per stream, `-o tcp.desegment_tcp_streams:TRUE`:
+  a finished chunk size line that is no number (`zz`, `G`, an empty one at the start, `-1`, a size of `ffffffff` or more) ends the body
+  and the rest of the data belongs to it (a `GET` behind it is not read); the same line without its line end is waited for, as is a
+  size up to `80000000` with the data missing. After a chunk an empty size line ends the body there (a `GET` behind it is read). After the
+  chunk data anything but CRLF or LF ends the body (`5\r\nhelloXX0\r\n`), a lone CR at the end is waited for. After the last chunk (`0`)
+  one finished trailer line is enough, with no blank line; a blank line ends the body there; with nothing after `0\r\n` it waits.
+- Observed on 4.2.2 (`corpus/tcp_cases`, `bad_line_*`, `length_*`, #88): a header line with no colon does not stop tshark from reading the
+  headers that follow it: a `Transfer-Encoding: chunked` line before or after it makes the body chunked (a missing chunk is waited for, `0\r\n\r\n`
+  completes the request), a `Content-Length` before it counts unless another one follows it (the last one wins).
 - Observed on 4.2.2 (`corpus/tcp_cases`, #87): header lines with no request or status line (`User-Agent: ...` with a `Content-Length`
   bigger than the data, in the first segment seen of a stream) do not start a reassembly, with or without a blank line in front;
   the following segments show no reassembly fields.
@@ -467,6 +522,82 @@ pipelined messages: the part after the first complete message is handled differe
 reordering and repeated segments: hole completion, head state and duplicate frame numbers in `tcp.segment` (#87); the
 random HTTP segments of `corpus/generated` with reassembly on (#88); flagged segments on `web/examples/bad.pcap` (#93); `tcp.reassembled_in` (#89); port 443 (#90);
 tshark 4.6.0 to 4.6.9 not verified here (#91).
+
+## Export objects: `--export-objects http,<dir>` (#50)
+
+Observed with tshark 4.2.2 (`tshark -r f.pcap -q --export-objects http,<dir>`), and identical on 4.4.7, 4.6.4 and
+4.6.10 except where said; the cases are in
+`crates/oxishark-cli/tests/data/http_objects.pcap` (`tools/corpus/gen_http_objects.py`), and what tshark writes for
+them and for the repository captures is recorded in `crates/oxishark-cli/tests/data/export_objects.txt`
+(`tools/oracle/export_objects.py --write-expected`; `make oracle` compares both tools directly). The code is
+`crates/oxishark-core/src/objects.rs` (messages) and `objects/names.rs` (file names), shared by the CLI and the web.
+
+**What becomes a file.** Every HTTP message with a body, in the frame where the message ends (after TCP
+reassembly), in that order; requests with a body (a POST) too. Not a file: an empty body (`Content-Length: 0`), a
+response to HEAD and a `1xx`, `204` or `304` response with no bytes after the headers, a message that never completes
+(a lost segment, the end of the capture, a body to the end of the connection that ends with a RST instead of a FIN).
+A chunked body is a file even when it holds no data (an empty file: `0\r\n\r\n`, or a size line with no hex digits).
+Data that starts no message (shown as `Continuation`) is a file of its own when, after one CRLF if it starts with one,
+its first byte is printable ASCII (`0x20` to `0x7e`): `JUNK\r\n`, `FOO /x HTTP/1.1` and ` x` are, `\tTAB`, `\x7f`,
+`\x01`, `\x80` and a bare LF in front are not. Data cut short in front of a complete line is held, as for the fields,
+so it joins the next segment. The HTTP/2 connection preface is such a file too. Messages are found exactly as for the
+HTTP fields with reassembly on (same rules, `http::extent`), including flagged segments: a retransmission, an
+out-of-order segment or a keep-alive that completes a message puts it together without reading it (no file), except a
+spurious retransmission, which is read. HTTP over UDP (SSDP, port 1900) is read one datagram at a time; a datagram
+the capture cut short gives nothing.
+
+**Bodies.** The chunked transfer coding is undone (sizes are the leading hex digits of the size line; extensions
+and trailers are dropped). `Content-Encoding` `gzip`, `x-gzip` (the first member only, anything after it ignored, a
+missing trailer is fine), `deflate` (zlib-wrapped or raw), `br` and `identity` are undone, compared without case
+against the value as sent (`gzip ` with a trailing space is unknown). A stream cut short gives what it decoded so far
+(none: no file); a broken stream, an empty body with a coding, an unknown or empty coding and lists such as
+`gzip, br` give no file. `zstd` gives no file on 4.2.2 and 4.4.7; 4.6.4 and 4.6.10 undo it, all or nothing: a body
+of whole frames (any case of `zstd`, frames one after another concatenated, skippable frames skipped, an empty body
+or a frame of nothing is an empty file, even when chunked) is written, while a frame cut anywhere (also after a
+complete block, or in its checksum), a wrong checksum, bytes after the last frame or garbage give no file. oxishark
+also writes no file for a body that would decode to more than 256 MiB (a guard; not observed in tshark).
+
+**Names.** A request's own URI names its body; a response is named after the newest request of its conversation
+that no response took yet (one request answers one response: with pipelined requests the first response takes the
+last request and the others have none). A `1xx` response takes no request; `NOTIFY`, `SUBSCRIBE` and `UNSUBSCRIBE`
+are not tracked (their responses have no request and their own bodies are named as if they had none). Continuation
+data and header lines with no request or status line take the request of an earlier message in the same frame, if
+any. The name is the last component of the URI as `basename` gives it: trailing slashes dropped, a URI of slashes
+only is `/`, the query is not treated apart (`/a/b/` gives `b`, `/c.txt?x=1&y=/z` gives `z`, `/q?name=1` gives
+`q?name=1`, `http://h.example` gives `h.example`). With no request the name is `object<frame>`, plus `.` and the
+media type of a `Content-Type` (lowercased, cut at `;`, trimmed: `object14.text%2fhtml`). Then every byte below 0x20
+and each of `/ \ : * ? " < > |` becomes `%xx` (lowercase hex; `%` itself and DEL stay), every byte above 0x7f becomes
+U+FFFD (three bytes each, so `ï` gives two), and the name is cut to 255 bytes keeping the part from the last dot (an
+extension of 255 bytes or more counts as part of the name); the cut may split a U+FFFD. A name that exists in the
+directory, including `.` and `..` and files that were there before, gets `(1)`, `(2)`, ... before its last dot
+(`big(1).html`, `a.tar(1).gz`, `(1).hidden`, `.(1).` for `..`), the name before the counter cut so that the whole stays
+within 255 bytes. So nothing is ever written outside the directory.
+
+**Conversations.** After a `CONNECT` and a `2xx` response the conversation is a tunnel (nothing after it is HTTP,
+#304); after a `101` with `Upgrade` or the HTTP/2 preface, likewise. A response to HEAD that says it is chunked has
+no body for the reassembly, but tshark walks chunks in the bytes after it: when they end in a chunk of size 0 they
+are its body (a file, empty with `JUNK\r\n` after it) and are used up; when a size line or a chunk runs past the
+segment, the packet is malformed and nothing more in it is read.
+
+**Command line.** The directory is created with its parents (also when no object is found, and only once the capture
+is open); a path that is a file or an empty path is reported as `Failed to create export objects output directory
+"<dir>": Not a directory` (`Invalid argument`) and the exit code stays 0. `-Y` does not change what is exported, `-c`
+does. The type is everything before the first comma (only lowercase `http` here; tshark also has `dicom`, `ftp-data`,
+`imf`, `smb`, `tftp`); a value with no comma or an unknown type lists the types, and a second `--export-objects` for
+the same type is an error (exit 1).
+
+**Two message boundaries fixed on the way (#717), fields included:** a `1xx`, `204` or `304` response that says it
+is chunked has no body (the next message starts after its headers); a response to HEAD with one of those codes and a
+`Content-Length` takes the bytes the length promises.
+
+**Known differences** (each its own issue): a segment cut short by the capture is not read (#718); a body dissector
+that throws (`image/png` that is no PNG) ends HTTP for the rest of the segment in tshark (#719); a direction whose
+first data segment comes after a gap is `data` in tshark (#720); on 4.6, an out-of-order or retransmitted segment
+with data not seen before is HTTP (and exported) where 4.2 leaves it as TCP (`bad.pcap`, `edge_seed100.pcap`; #728). On the repository captures and the cases above the
+files are identical, and on the seeded corpora of `gen_reasm.py`, `gen_overlap.py`, `gen_detect.py`,
+`gen_http_header.py` and `gen_tcp_cases.py` too; the differences looked at on `gen_http.py` and
+`gen_http_zeek.py --random` are cases of those three issues. tshark 4.4 and 4.6 were not checked by hand (CI compares
+with the tshark it installs).
 
 ## Application protocol detection (issue #32)
 
@@ -1732,7 +1863,7 @@ have no column padding. An empty selection keeps the structure
 and closing tag. In `tools/oracle/text_summary.py` only the creator
 attribute is normalized, since it identifies the producing tool.
 
-## Echo request summaries (#61)
+## Echo summaries (#61)
 
 With `-nr corpus/synthetic/arp_icmp.pcap -T text`, the last two rows
 show ICMP and ICMPv6 echo requests. The IPv4 information column has
@@ -1740,6 +1871,13 @@ two spaces before `id=` and ends with `seq=0/0, ttl=64`. The IPv6 row
 has one space there and ends with `seq=0, hop limit=64`. With identifier
 0xabcd and sequence bytes 12 35 in `tools/oracle/text_summary.py`,
 4.0.17 through 4.6.10 show 4661/13586 on IPv4 and 4661 on IPv6.
+
+On the same releases a reply has four spaces before `id=` for IPv4
+and one for IPv6. With a request checksum of 0x1234 and the addresses
+reversed, replies with 0x1a34 (IPv4) or 0x1134 (IPv6) append
+` (request in N)`. Two identical requests select the second frame.
+Repeating the reply gives no suffix. Neither does a pair with both
+checksums set to zero. See `echo_replies` in `tools/oracle/text_summary.py`.
 
 ## ARP text and tab summaries (#61)
 
@@ -3461,6 +3599,41 @@ preferences (reassembly and sequence analysis on).
   of the name text plus one, so a dot inside a label counts) and `dns.qry.class`. A name of one character shows length 0 and 0 labels
   (observed for `a`, `b`, `1`, `_`, `A`; `ab` shows 2 and 1). The root shows `<Root>` with length 6 and 1 label, and the other
   placeholder names (`<Unknown extended label>`, ...) show their own text length and 1.
+- mDNS bits (#676, `corpus/synthetic/dns_mdns.pcap`, `tools/corpus/gen_dns_mdns.py`; the same on 4.0.17, 4.2.6, 4.4.19, 4.6.4 and 4.6.10,
+  fields and `io,phs`; 4.0 prints 1 and 0 where the others print `True` and `False`). On a datagram dissected as `mdns` (the lower of
+  the two registered ports is 5353; a datagram between ports 53 and 5353 is plain `dns`) every question adds `dns.qry.qu`
+  (the top bit of the class) and every record, an OPT record too, adds `dns.resp.cache_flush` (the top bit of the class, which for
+  an OPT record is the top bit of the payload size). Both are shown for `False` as well, and the class is shown without that bit. Over TCP (plain `dns` even on port 5353) neither is
+  shown and the class keeps its top bit. `dns.flags.conflict` (flags & 0x400) and `dns.flags.tentative` (flags & 0x100) are shown for every `llmnr` message,
+  queries and responses, with any flag value, and for no other. They are bit fields of `dns.flags` like `dns.flags.z`, so the
+  registry gets them as header bits that exist for LLMNR only.
+- Request and response matching (#677, `corpus/synthetic/dns_match.pcap`, `tools/corpus/gen_dns_match.py`; fields and `io,phs` the same on
+  4.0.17, 4.2.6, 4.4.19, 4.6.4 and 4.6.10; 4.0 prints 1 where the others print `True`). One pass, in file order, no `dns.response_in`
+  (that one needs a second pass). The key is the conversation (the two address and port pairs, unordered, UDP and TCP apart) and the
+  transaction id; LLMNR (4.6 only) is the exception, a response has to travel the other way than its request. A request without an open
+  entry opens one (it replaces a finished one silently). A request that finds an entry with no response yet and comes less than five
+  seconds after the first one is a retransmission: `dns.retransmission`, `dns.retransmit_request_in` (the first frame) and
+  `dns.retransmit_request` (=1); five seconds or more later it starts a new transaction (observed from 4.999999 to 5.0 s). The
+  content, flags and names do not matter. The first response gives `dns.response_to` (the request frame) and `dns.time` (nine digits,
+  `secs.nanos`). A later response of the same entry, at any time, gives `dns.retransmission`, `dns.retransmit_response_in` (the first
+  response) and `dns.retransmit_response` (=1). A response with no entry gives `dns.unsolicited` (a message with QR=1 counts as a
+  response); it opens no entry. The state is updated for every message whose id and flags are readable, but the fields show only when
+  every record of the message was read, so a message that is malformed or cut inside its records shows none of them (over TCP a
+  length prefix larger than the segment still shows them: the bound error comes after the records). Over TCP `dns.length` (the length
+  prefix) comes first, whenever id and flags are readable. A segment that shows no DNS (an unfinished message) takes no part.
+- LLMNR matching (4.6 only; observed with multicast queries in `dns_match.pcap`): the conversation is the asker's address and
+  port plus the server's port, the server's address is any. So an answer sent to the asker matches a query sent to the group, an
+  answer to the group from the asker's own address matches nothing, and neither does an answer to another port of the asker.
+- tshark stops a frame that would put more than a million items in its tree (the frame shows an exception); records whose lists
+  overlap (SVCB `ipv4hint` values that run to the end of the message in 2900 records of seven bytes) hit it: on 4.6.4 and 4.2.x
+  999156 addresses are listed, 4.6.10 lists fewer and 4.4 other counts, and `io,phs` shows `_ws.dissector_bug` for the frame
+  on 4.4 and 4.6. oxishark stops at the same count as 4.6.4 for that input (`tree_full`, an approximation, not in the corpus)
+  and ends the message malformed.
+- A `URI` record needs six bytes of the message after the weight (`dns.srv.weight`) whatever its target is (#680): with fewer the
+  message is malformed after `dns.srv.weight`; a data length under four is malformed too (4.0 has no `URI` code). The target shows
+  when it is printable ASCII.
+- An `SPF` record (99) is read like `TXT`, with `dns.spf.length` and `dns.spf` in place of `dns.txt.length` and `dns.txt`; a string
+  that runs past the data is malformed after its length (observed on all five versions).
 - `dns.rr.udp_payload_size` of an OPT record is the class, decimal, except on UDP port 5353 where it is `0x`-prefixed hex of
   class & 0x7fff. An OPT record has no `dns.resp.class` and `dns.resp.ttl`; the TTL shows as `dns.resp.ext_rcode` (hex, two digits),
   `dns.resp.edns0_version`, `dns.resp.z` (hex, four digits), `dns.resp.z.do` and `dns.resp.z.reserved` (hex, z & 0x7fff).
@@ -3606,6 +3779,18 @@ key exchange, resumption with a ticket in TLS 1.2 and 1.3, a HelloRetryRequest, 
   `sig_hash_alg` (TLS 1.2), `client_cert_vrfy.sig_len` and `.sig`. NewSessionTicket (TLS 1.2): `session_ticket_lifetime_hint`,
   `session_ticket_length`, `session_ticket`.
 - `tls.resumed` appears in the frame of the ServerHello of a TLS 1.2 session that repeats the ClientHello's session id.
+
+### TLS fingerprints: JA3, JA3S and JA4 (#732)
+
+Input: `corpus/synthetic/tls_ja.pcap` (hand-built hellos, `tools/corpus/gen_tls_ja.py`) and the openssl captures of `corpus/synthetic`.
+Command: `tshark -r tls_ja.pcap -T fields -e tls.handshake.ja3_full -e tls.handshake.ja3 -e tls.handshake.ja3s_full -e tls.handshake.ja3s -e tls.handshake.ja4 -e tls.handshake.ja4_r` on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10.
+Observations:
+
+- A `ClientHello` carries `ja3_full` (`version,ciphers,extensions,groups,point formats`, dash separated, decimal), `ja3` (its MD5, lower-case hex), `ja4` and `ja4_r`; a `ServerHello` carries `ja3s_full` (`version,cipher,extensions`) and `ja3s`. No JA4 for a `ServerHello`; 4.0.17 has no JA4 fields at all.
+- GREASE values (both bytes equal, low nibbles `a`: `0a0a`, `1a1a` ... `fafa`) are left out of the client cipher suites, extension types, groups and (JA4) supported versions. The server cipher suite is kept even when it looks like GREASE (`1a1a` shows as `6682`); GREASE extension types are left out of the `ServerHello` list. The version is the hello version (771 even for TLS 1.3). Absent extensions give empty parts (`769,...,,,` for no extension list at all, and for an empty one).
+- JA4 `a` part: `t`, the highest non-GREASE `supported_versions` value else the hello version (`0304` 13, `0303` 12, `0302` 11, `0301` 10, `0300` `s3`, `0200` `s2`, anything else `00`; a draft such as `7f1c` is the maximum and gives `00`), `d` with an SNI extension else `i`, the number of ciphers and of extensions (each 2 digits, GREASE left out, SNI and ALPN counted), then the first and last character of the first ALPN name (`00` without ALPN; when either end is not an ASCII letter or digit, the first and last hex digit of the whole name: `ff 61 62` gives `f2`; a single character `x` gives `xx`; case is kept: `H2`).
+- `ja4_r` is `a_ciphers_extensions[_sigalgs]`: ciphers sorted as 4-digit hex joined by commas, extension types sorted (SNI `0000` and ALPN `0010` removed, duplicates kept), and the signature algorithms in packet order, the last part only when there are some. `ja4` is `a_` plus the first 12 hex digits of the SHA-256 of the cipher part and of the extension part (the extension part includes `_sigalgs`).
+- Version differences: an empty list hashes to `e3b0c44298fc` (SHA-256 of the empty string) on 4.2.2 and 4.2.6 and to `000000000000` from 4.4.19; GREASE signature algorithms stay in `ja4_r` (`0403,4a4a,0804`) up to 4.4.19 and are removed on 4.6.10; 4.6.4 (CI) still keeps them and still hashes an empty list to zeros (4.6.0 to 4.6.3 and 4.6.5 to 4.6.9 were not checked; oxishark treats them like 4.6.4).
 
 ## TLS Certificate message (#567)
 
