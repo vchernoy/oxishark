@@ -370,6 +370,8 @@ pub struct Fields(
     /// Only allocated when rendering IP protocol columns.
     Option<Box<IpLabels>>,
     Option<ArpOperation>,
+    /// How many fields the plan left out: they still count for `tree_full`.
+    usize,
 );
 
 /// Operation shown for a complete ARP packet, including RFC 5227 cases.
@@ -773,9 +775,9 @@ impl Fields {
 
     /// tshark stops a frame that would put more than a million items in its tree ("possible
     /// infinite loop"), by an exception at the item that would be one too many. The count here
-    /// is the fields set; `ITEM_SLACK` stands for the tree items that are no fields.
+    /// is the fields set, asked for or not; `ITEM_SLACK` stands for the tree items that are no fields.
     pub(crate) fn tree_full(&self) -> bool {
-        self.0.len() + ITEM_SLACK >= MAX_TREE_ITEMS
+        self.0.len() + self.15 + ITEM_SLACK >= MAX_TREE_ITEMS
     }
 
     /// Records the exception tshark adds to the tree when a dissector reads past the data: `short`
@@ -910,6 +912,7 @@ impl Fields {
             0,
             None,
             None,
+            0,
         )
     }
     pub(crate) fn segment(&self) -> Option<&TcpSeg> {
@@ -938,6 +941,8 @@ impl Fields {
         let hash = name_hash(name);
         if self.8.may_want(hash) {
             self.put(name, hash, || value.to_string());
+        } else {
+            self.15 += 1;
         }
     }
     pub(crate) fn wants(&self, name: &str) -> bool {
@@ -949,12 +954,16 @@ impl Fields {
         let hash = name_hash(name);
         if self.8.may_want(hash) {
             self.put(name, hash, render);
+        } else {
+            self.15 += 1;
         }
     }
     #[inline(never)]
     fn put(&mut self, name: &'static str, hash: u32, render: impl FnOnce() -> String) {
         if self.8.keeps(hash, name) {
             self.0.push((name, render()));
+        } else {
+            self.15 += 1;
         }
     }
     /// First value recorded under `name`, if any.
