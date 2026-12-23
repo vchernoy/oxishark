@@ -244,7 +244,8 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     - data that ends in the method (`GET`, `GET `) or in a header line with no colon yet (`GET /a HTTP/1.1`, then `Ho`)
       shows the other fields and no kind; `GET /`, `Host:` and a finished line with no colon have it. This is what
       a request cut inside a header name looks like with reassembly off;
-    - with reassembly on, the segment that completes the message has the value, like the other fields.
+    - with reassembly on, the segment that completes the message has the value, like the other fields. Known gap: a blank line
+      and then a start line that the segment cuts gives oxishark the value too early.
   - Headers: the name is case-insensitive, with the colon immediately after the name (`Host :` and `Host\t:` do not match). `Host`
     has spaces and tabs trimmed on the left. `Content-Length` only from digits (trailing spaces are fine), the last
     value wins, a bad value cancels the earlier one (and gives no field). A line starting with a space or tab
@@ -257,10 +258,12 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
   - A message with no request/response line: the first line must be a header (`name:` made of letters, digits and
     `!#$%&*+-.\^_`|~`, non-empty), then the headers are read, and the body is the entire remainder. One empty line (CRLF)
     before the message is skipped, two are not. Only CRLF: a segment, a UDP datagram or the rest of a segment behind a
-    complete message that starts with a lone LF or a lone CR is no HTTP, whatever follows (`\nPOST /a HTTP/1.1`, `\nHTTP/1.1 200
+    complete message that starts with a lone LF or a lone CR shows no `http.*` field, whatever follows (`\nPOST /a HTTP/1.1`, `\nHTTP/1.1 200
     OK`, `\nHost: h`; #301), and the messages behind it in the same segment are not read either. The next segment is. The
     same with reassembly on, where such a segment does not start a reassembly (4.2.2, 41 cases on ports 80, 8080, 1900 and a
-    free one; the issue saw it on 4.4.19 and 4.6.10 too). A line ends at the first CR or LF.
+    free one; the issue saw it on 4.4.19 and 4.6.10 too). Once the conversation is HTTP, 4.2.2 still counts such a segment as
+    `http` (`-Y http`, `-z io,phs`); oxishark does not, as for other segments without fields (#43). A line ends at the first
+    CR or LF.
   - Body: 1xx/204/304 have none, whatever the headers say. Otherwise `Transfer-Encoding: chunked` takes precedence over
     `Content-Length`: the chunk size is the leading hexadecimal digits (no digits means 0); after the zero chunk
     come trailers up to an empty line, and an empty line instead of a size eats the remainder. Then `Content-Length` bytes.
@@ -532,8 +535,8 @@ observed, not necessarily its intent.
   Checked on `corpus/overlap` (`tools/corpus/gen_overlap.py`, 100% on 4.2.2 and 4.6.10 in `make oracle`; 4.4.19 agrees on the
   `http.*` and `tcp.*reassembled*`/`tcp.segment*` cells). On 4.6.10 a *flagged* segment (overlap of two bytes or more) that completes
   a message shows `http.*`, on 4.2.2 and 4.4.19 it does not; that part is #93 and stays out of the corpus.
-  A segment that starts with a line feed (a message cut between CR and LF, then repeated bytes) is not HTTP, whatever came
-  before (#301).
+  A segment that starts with a line feed (a message cut between CR and LF, then repeated bytes) shows no `http.*`, whatever
+  came before (#301).
 
 **Bounds.** A message in the making holds its bytes only while its headers or chunks are incomplete (at most 256 KiB
 per message, then it is given up and its segments show no `http.*`); a `Content-Length` or FIN-ended body keeps only
@@ -1171,7 +1174,7 @@ each with a verified license.
 
 The rules for "malformed" frames were tuned against divergences on `generated` and `edge`; an honest test of generalization is fresh
 seeds (`python3 tools/corpus/gen_random.py corpus/gen3 7`, `gen_edge.py <directory> N`). On the fresh seeds `edge_seed11..26` and
-`gen_random` 7 and 8 there are no divergences, apart from a remainder in HTTP (see README: frames with header line continuation and an empty `Host`).
+`gen_random` 7 and 8 there are no divergences, apart from a remainder in HTTP (frames with an empty `Host`; the header line continuations of that list are done, #759).
 
 ## Differences between tshark versions
 
