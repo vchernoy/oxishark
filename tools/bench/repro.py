@@ -2,7 +2,7 @@
 """Reproducible benchmark: tshark vs oxishark, same `-T fields` output, TCP sessions on or off.
 
 usage: repro.py [--captures gen10,gen100,loop20,bigflows,file:PATH,...] [--repeats 5]
-                [--oxishark PATH] [--tshark PATH]
+                [--oxishark PATH] [--tshark PATH] [--released PATH]
 
 Captures (all go to bench-data/, which is in .gitignore; nothing is committed):
   gen10 gen100 gen500  seeded well-formed HTTP/DNS/ICMP/ARP of that many MB (gen_proto.py)
@@ -21,7 +21,9 @@ wait4() of the child, so they are those of the program alone.
 Mode ON: -o tcp.desegment_tcp_streams:TRUE -o tcp.analyze_sequence_numbers:TRUE
 -o tcp.relative_sequence_numbers:TRUE -o ip.defragment:FALSE, 38 fields. Mode OFF: the same with
 FALSE, 29 base fields. If outputs differ, the differing fields are listed.
-Prints markdown. No network access except the bigFlows download on demand.
+--released PATH also times a second oxishark binary (a downloaded release) on the same input.
+Prints markdown, with the commit and the build of what was measured. Runs on Linux and macOS.
+No network access except the bigFlows download on demand.
 """
 
 import argparse
@@ -49,6 +51,7 @@ TRIM = [
     "frame,eth,ethertype,ip,ipv6,arp,icmp,tcp,udp,dns,http",
 ]
 PROGRAMS = ["tshark", "tshark-trimmed", "oxishark"]
+RSS_UNIT = 1 << 20 if sys.platform == "darwin" else 1 << 10  # ru_maxrss: bytes there, KiB here
 
 # A tiny fresh interpreter forks the tool, so that its peak RSS is not inflated by this script.
 HELPER = (
@@ -84,7 +87,7 @@ def build(capture):
 def cmd(prog, tools, mode):
     opts, fields = cc.MODES[mode]
     extra = TRIM if prog == "tshark-trimmed" else []
-    exe = tools["oxishark" if prog == "oxishark" else "tshark"]
+    exe = tools[prog if prog in tools else "tshark"]
     c = cc.command(exe, opts, fields)
     return c[:1] + extra + c[1:]
 
@@ -103,7 +106,7 @@ def run(command, path, out, env):
     wall, rss, code = r.stderr.split()
     if int(code) != 0:
         sys.exit(f"{command[0]} exited with {code}")
-    return float(wall), int(rss) / 1024
+    return float(wall), int(rss) / RSS_UNIT
 
 
 def sha(path):
@@ -114,23 +117,50 @@ def sha(path):
     return h.hexdigest()
 
 
-def machine(tools):
-    with open("/proc/cpuinfo") as f:
-        cpu = re.search(r"model name\s*:\s*(.*)", f.read())
-    with open("/proc/meminfo") as f:
-        mem = int(re.search(r"MemTotal:\s+(\d+)", f.read())[1]) // 1024
-    compat, nb = cc.tshark_compat(tools["tshark"]), len(cc.BASE_FIELDS)
-    ts = subprocess.run([tools["tshark"], "-v"], capture_output=True, text=True, check=False)
-    ox = subprocess.run(
-        [tools["oxishark"], "--version"], capture_output=True, text=True, check=False
+def output(*command):
+    """The first line a command prints, or None."""
+    try:
+        r = subprocess.run(command, capture_output=True, text=True, check=False, cwd=ROOT)
+    except OSError:
+        return None
+    return r.stdout.strip().splitlines()[0] if r.returncode == 0 and r.stdout.strip() else None
+
+
+def build_of(path):
+    """What is known of the build of an oxishark binary: a result is worth nothing without it."""
+    if os.path.realpath(path) != os.path.realpath(f"{ROOT}/target/release/oxishark"):
+        return f"{output(path, '--version')}, sha256 {sha(path)[:16]}, not built here"
+    commit = output("git", "rev-parse", "--short=8", "HEAD") or "unknown"
+    dirty = output("git", "status", "--porcelain", "--untracked-files=no", "crates", "Cargo.lock")
+    return (
+        f"commit {commit}{' with local changes' if dirty else ''}, `cargo build --release`, "
+        f"{output('rustc', '--version')}"
     )
-    return [
-        f"- CPU: {cpu[1] if cpu else '?'}, {os.cpu_count()} logical CPUs",
-        f"- RAM: {mem} MiB; kernel {platform.release()}; Python {platform.python_version()}",
-        f"- tshark: {ts.stdout.splitlines()[0]}",
-        f"- oxishark: {ox.stdout.strip()} (release build), OXISHARK_COMPAT={compat}",
+
+
+def machine(tools):
+    if sys.platform == "darwin":
+        cpu = output("sysctl", "-n", "machdep.cpu.brand_string")
+        mem = int(output("sysctl", "-n", "hw.memsize") or 0) >> 20
+        system = f"macOS {platform.mac_ver()[0]}"
+    else:
+        with open("/proc/cpuinfo") as f:
+            found = re.search(r"model name\s*:\s*(.*)", f.read())
+        cpu = found[1] if found else None
+        with open("/proc/meminfo") as f:
+            mem = int(re.search(r"MemTotal:\s+(\d+)", f.read())[1]) // 1024
+        system = f"Linux {platform.release()}"
+    compat, nb = cc.tshark_compat(tools["tshark"]), len(cc.BASE_FIELDS)
+    lines = [
+        f"- CPU: {cpu or '?'} ({platform.machine()}), {os.cpu_count()} logical CPUs",
+        f"- RAM: {mem} MiB; {system}; Python {platform.python_version()}",
+        f"- tshark: {output(tools['tshark'], '-v')}",
+        f"- oxishark: {build_of(tools['oxishark'])}; OXISHARK_COMPAT={compat}",
         f"- fields: {nb} base, {nb + len(cc.FLOW_FIELDS)} with the 9 flow fields",
     ]
+    if "released" in tools:
+        lines.insert(4, f"- released: {build_of(tools['released'])}")
+    return lines
 
 
 def differing_fields(mode, a, b):
@@ -146,14 +176,19 @@ def main():
     ap.add_argument("--repeats", type=int, default=5)
     ap.add_argument("--oxishark", default=f"{ROOT}/target/release/oxishark")
     ap.add_argument("--tshark", default="tshark")
+    ap.add_argument("--released", help="also time this oxishark binary")
     a = ap.parse_args()
     tools = {"oxishark": a.oxishark, "tshark": a.tshark}
+    if a.released:
+        tools["released"] = a.released
+    programs = PROGRAMS + (["released"] if a.released else [])
     env = dict(os.environ, LC_ALL="C")
     compat = cc.tshark_compat(a.tshark)
     if compat:
         env["OXISHARK_COMPAT"] = compat
     print("\n".join(machine(tools)) + "\n")
     time_rows, mem_rows, notes, spread = [], [], [], 0.0
+    released_rows = []
     with tempfile.TemporaryDirectory() as tmp:
         for name in a.captures.split(","):
             path = build(name)
@@ -161,7 +196,7 @@ def main():
             reps = a.repeats if mb <= 200 else min(a.repeats, 3)
             for mode in cc.MODES:
                 res, outs = {}, {}
-                for prog in PROGRAMS:
+                for prog in programs:
                     outs[prog] = f"{tmp}/{prog}.out"
                     with open(outs[prog], "wb") as o:
                         run(cmd(prog, tools, mode), path, o, env)  # warm-up and output
@@ -174,7 +209,7 @@ def main():
                     spread = max(spread, (max(ws) - min(ws)) / med)
                     res[prog] = (med, min(ws), max(ws), statistics.median(r[1] for r in runs))
                     print(f"# {name} {mode} {prog}: {med:.3f} s", file=sys.stderr, flush=True)
-                digests = {p: sha(outs[p]) for p in PROGRAMS}
+                digests = {p: sha(outs[p]) for p in programs}
                 st, bad = differing_fields(mode, outs["tshark"], outs["oxishark"])
                 eq = digests["tshark"] == digests["oxishark"]
                 eqt = digests["tshark"] == digests["tshark-trimmed"]
@@ -192,6 +227,13 @@ def main():
                     f"| {r[0] / r[2]:.0f}x "
                     f"| {'yes' if eq else 'NO'} | {'yes' if eqt else 'NO'} |"
                 )
+                if a.released:
+                    w = res["released"]
+                    same = digests["released"] == digests["oxishark"]
+                    released_rows.append(
+                        f"| {name} | {mode} | {w[0]:.2f} ({w[1]:.2f}-{w[2]:.2f}) | {o:.2f} "
+                        f"| {t / w[0]:.1f}x | {w[3]:.1f} | {'yes' if same else 'NO'} |"
+                    )
                 if not eq:
                     notes.append(
                         f"- {name} {mode}: oxishark differs from tshark in "
@@ -221,6 +263,14 @@ def main():
     )
     print("|---|---|---:|---:|---:|---:|---|---|")
     print("\n".join(mem_rows))
+    if released_rows:
+        print("\nThe released binary next to this build.\n")
+        print(
+            "| capture | mode | released, s | this build, s | released vs tshark "
+            "| released peak RSS, MiB | same output as this build |"
+        )
+        print("|---|---|---|---:|---:|---:|---|")
+        print("\n".join(released_rows))
     print(f"\nLargest (max-min)/median spread of any cell: {100 * spread:.0f}%.")
     if notes:
         print("\nDifferences:\n" + "\n".join(notes))

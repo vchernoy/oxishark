@@ -4,6 +4,14 @@ name: Benchmark (manual)
 on:
   workflow_dispatch:
     inputs:
+      what:
+        description: "compare: tools/bench/repro.py on Linux and macOS; mawi: the MAWI trace on Linux"
+        type: choice
+        options: [compare, mawi]
+        default: compare
+      captures:
+        description: "Captures of repro.py (compare)"
+        default: "gen100,gen500,bigflows"
       mawi_mb:
         description: "MB of the pinned MAWI trace to use"
         default: "100"
@@ -12,8 +20,53 @@ permissions:
   contents: read
 
 jobs:
+  # The same captures on both systems: they are generated from a seed or checked by SHA-256. The
+  # machines differ, so compare oxishark with tshark on each, not one system with the other.
+  compare:
+    name: oxishark vs tshark (${{ matrix.os }})
+    if: inputs.what == 'compare'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, asset: oxishark-x86_64-unknown-linux-musl }
+          - { os: macos-15, asset: oxishark-aarch64-apple-darwin }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install tshark
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            brew install --quiet wireshark
+          else
+            sudo apt-get update -q && sudo apt-get install -y -q tshark
+          fi
+      - run: cargo build --release --locked
+      - name: Download the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ matrix.asset }}.tar.gz
+        run: |
+          mkdir released
+          gh release download --dir released --pattern "$ASSET" --pattern SHA256SUMS
+          cd released
+          grep " .*$ASSET\$" SHA256SUMS | shasum -a 256 -c -
+          tar xzf "$ASSET"
+      - name: Measure
+        env:
+          CAPTURES: ${{ inputs.captures }}
+        run: |
+          set -o pipefail
+          released=$(find "$PWD/released" -type f -name oxishark | head -1)
+          python3 tools/bench/repro.py --captures "$CAPTURES" --released "$released" |
+            tee -a "$GITHUB_STEP_SUMMARY"
+
   mawi:
     name: oxishark vs tshark on a MAWI trace
+    if: inputs.what == 'mawi'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
