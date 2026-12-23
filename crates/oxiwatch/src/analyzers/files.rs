@@ -60,6 +60,8 @@ pub(super) struct Transfer {
     check: u64,
     seen: u64,
     missing: u64,
+    /// Its latest bytes are missing.
+    gap: bool,
     pub(super) total: Option<u64>,
     pub(super) timed_out: bool,
     /// The first bytes, until the type is judged.
@@ -105,6 +107,7 @@ impl Transfer {
     /// The next bytes of the file. Gives the type if it was judged now, as [`Transfer::judge`].
     pub(super) fn data(&mut self, data: &[u8], now: u64) -> Option<&'static str> {
         self.last = now;
+        self.gap = false;
         self.seen += data.len() as u64;
         if !self.judged {
             let room = magic::HEAD.saturating_sub(self.head.len());
@@ -125,8 +128,15 @@ impl Transfer {
     /// `n` bytes of the file are missing. The type is judged by what came before.
     pub(super) fn gap(&mut self, n: u64, now: u64) -> Option<&'static str> {
         self.last = now;
+        self.gap = true;
         self.missing += n;
         self.judge(true)
+    }
+
+    /// Whether the file was over with its latest bytes, by the length announced for it. Zeek does
+    /// not check that at a gap.
+    pub(super) fn complete(&self) -> bool {
+        !self.gap && self.total.is_some_and(|n| self.seen + self.missing >= n)
     }
 
     /// The file is over: its type is judged if it was not yet (`whole`: the first bytes are all

@@ -1,7 +1,7 @@
 // Connections tab of the page (docs/oxiwatch.md) against the `oxiwatch` command: for each capture the
 // "Download conn.log" text must equal `oxiwatch -r <capture> --stdout` line by line (except the
 // #open/#close clock lines), the table must have one row per connection, and every protocol log in
-// the tab's log picker (dns.log, http.log, ssl.log, x509.log, ftp.log, ssh.log, dhcp.log, ntp*.log) must have
+// the tab's log picker (dns.log, http.log, ssl.log, x509.log, files.log, ftp.log, ssh.log, dhcp.log, ntp*.log) must have
 // one row per line of `oxiwatch -r <capture> --stdout --log <name>` and download exactly that text. A click
 // on a row (of conn.log or of a protocol log) must set its connection's display filter and show
 // exactly the packets `oxishark -Y <filter>` selects, and on a 390 px phone screen the tab strip and

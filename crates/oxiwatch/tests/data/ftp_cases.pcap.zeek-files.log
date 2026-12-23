@@ -1,0 +1,24 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	files
+#open	2026-12-23-11-26-02
+#fields	ts	fuid	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	source	depth	analyzers	mime_type	filename	duration	local_orig	is_orig	seen_bytes	total_bytes	missing_bytes	overflow_bytes	timedout	parent_fuid	md5	sha1	sha256	extracted	extracted_cutoff	extracted_size
+#types	time	string	string	addr	port	addr	port	string	count	set[string]	string	string	interval	bool	bool	count	count	count	count	bool	string	string	string	string	string	bool	count
+1770000000.024998	FoZK5FF49ZDnWVub5	CbSHtO2scyeXoNZFL1	10.3.0.2	40003	10.3.0.1	40002	FTP_DATA	0	(empty)	image/png	-	0.000000	T	F	1108	-	0	0	F	-	-	-	-	-	-	-
+1770000000.042997	FRbKs329Zgx7dFy5G3	CF3apa3S9uLFkr4cec	10.3.0.1	20	10.3.0.2	40004	FTP_DATA	0	(empty)	text/plain	-	0.004000	T	T	6000	-	0	0	F	-	-	-	-	-	-	-
+1770000000.064995	FuAOHe1IDX1mJGuIu1	CvfTgM1WUllVcwWw3c	10.3.0.2	40007	10.3.0.1	40006	FTP_DATA	0	(empty)	application/pdf	-	0.000000	T	F	9	-	0	0	F	-	-	-	-	-	-	-
+1770000007.082994	Fcm3Ws4Kr8HWkOEQXl	ClNpHx26uJ891m8IU4	10.3.0.1	20	10.3.0.2	40008	FTP_DATA	0	(empty)	-	-	0.000000	T	T	1200	-	0	0	F	-	-	-	-	-	-	-
+1770000008.142990	F7bBD63gfoKEnbr1U9	C4b6xs1L082KrXsPW7	2001:db8:3::2	40014	2001:db8:3::1	40013	FTP_DATA	0	(empty)	image/png	-	0.000000	T	F	1108	-	0	0	F	-	-	-	-	-	-	-
+1770000008.160988	FsS1ob3vMB4Yis9QW9	CBSHJe3JaSQpc7DZvi	2001:db8:3::1	20	2001:db8:3::2	40015	FTP_DATA	0	(empty)	text/plain	-	0.004000	T	T	6000	-	0	0	F	-	-	-	-	-	-	-
+1770000008.182987	FEPo2R3pLHNBhr2NTd	C3VTOE9kp8bBfr81b	2001:db8:3::2	40018	2001:db8:3::1	40017	FTP_DATA	0	(empty)	application/pdf	-	0.000000	T	F	9	-	0	0	F	-	-	-	-	-	-	-
+1770000317.500891	FTwC811Tw2ducfPXcb	C4gmY21vWv3j8665t8	10.3.0.2	40108	10.3.0.1	40107	FTP_DATA	0	(empty)	-	-	0.002000	T	F	1408	-	100	0	F	-	-	-	-	-	-	-
+1770000323.540888	F88gdT24cvcQpCLvAc	CmwK8e1g9tk1qwCAN	10.3.0.2	40111	10.3.0.1	40110	FTP_DATA	0	(empty)	image/png	-	0.003000	T	F	816	-	100	0	F	-	-	-	-	-	-	-
+1770000329.581885	FOeNuBT6efKqHp37a	ClB5xK1UShsyoPefA5	10.3.0.2	40114	10.3.0.1	40113	FTP_DATA	0	(empty)	-	-	0.004000	T	F	1904	-	100	0	F	-	-	-	-	-	-	-
+1770000335.623882	FVUvre2cT8HZQ8vqnd	CF7tTS3jZaVEee9Fhg	10.3.0.2	40117	10.3.0.1	40116	FTP_DATA	0	(empty)	image/png	-	0.006000	T	F	5608	-	100	0	F	-	-	-	-	-	-	-
+1770000341.664879	FlyaIg46M0cQHSMl6f	CtJelq4koLewX068Dj	10.3.0.2	40120	10.3.0.1	40119	FTP_DATA	0	(empty)	image/png	-	0.002000	T	F	3008	-	0	0	F	-	-	-	-	-	-	-
+1770000347.703876	Fy8CX521xVE7V9yOU2	C3FC1E1GK3ub9tMbi3	10.3.0.2	40123	10.3.0.1	40122	FTP_DATA	0	(empty)	image/png	-	0.002000	T	F	3008	-	0	0	F	-	-	-	-	-	-	-
+1770000359.780871	FVl2Yn3xgbXwarIUCi	Ckvs4a0NFmNRnuQ6k	10.3.0.1	20	10.3.0.2	40128	FTP_DATA	0	(empty)	image/png	-	0.001000	T	T	2008	-	0	0	F	-	-	-	-	-	-	-
+1770000360.799870	FmvmHr2gtV9mz04jch	Ct4apY20rkgiAA0C84	10.3.0.1	20	10.3.0.2	40128	FTP_DATA	0	(empty)	image/png	-	0.000999	T	T	2008	-	0	0	F	-	-	-	-	-	-	-
+#close	2026-12-23-11-26-02
