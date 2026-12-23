@@ -1515,12 +1515,17 @@ impl Conv {
         let mut held = None;
         let mut frames = Vec::new();
         let mut joined: Vec<u8>;
+        let mut shown = None;
+        let short_header = pend.as_ref().is_some_and(|p| p.0.len() < 5);
         let (data, done): (&[u8], Option<usize>) = if let Some(p) = pend {
             let (buf, mut fr) = *p;
+            // With fewer than 5 bytes held the dissector asks for one more segment, and the
+            // reassembled data is all of it, whatever records follow (issue #617).
             joined = buf;
             joined.extend_from_slice(payload);
             fr.push(frame);
             let need = crate::tls::record_size(&joined);
+            shown = short_header.then_some(joined.len());
             if need.is_none_or(|n| joined.len() < n) && joined.len() < MAX_RECORD {
                 // Still not complete: this segment shows nothing of TLS.
                 self.pair(dir).0.tls = Some(Box::new((joined, fr)));
@@ -1528,7 +1533,7 @@ impl Conv {
                 // While the header is not complete the frame still shows TLS.
                 ann.reasm = Some(Box::new(ReasmNote {
                     datagram: None,
-                    chain: if need.is_none() {
+                    chain: if need.is_none() || short_header {
                         vec!["tls"]
                     } else {
                         Vec::new()
@@ -1550,12 +1555,15 @@ impl Conv {
         }
         if let Some(n) = done {
             let mut tcp = vec![
-                ("tcp.reassembled.length", n.to_string()),
+                (
+                    "tcp.reassembled.length",
+                    shown.unwrap_or(n).max(n).to_string(),
+                ),
                 ("tcp.segment.count", frames.len().to_string()),
             ];
             tcp.extend(frames.iter().map(|n| ("tcp.segment", n.to_string())));
             tcp.push(("tcp.segments", "1".to_string()));
-            let rest = data.len() > n;
+            let rest = data.len() > shown.unwrap_or(n).max(n);
             ann.reasm = Some(Box::new(ReasmNote {
                 datagram: None,
                 tcp,
