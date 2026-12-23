@@ -230,3 +230,28 @@ fn waiting_records_count_for_the_memory_limit() {
     }
     assert!(flows.evicted() > 800, "{} evicted", flows.evicted());
 }
+
+#[test]
+fn http_on_a_tls_port_is_not_waited_with_by_tls() {
+    let get = b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n".to_vec();
+    let mut flows = Flows::new(Prefs::default(), Limits::default());
+    let mut out = Vec::new();
+    // The last line of the header in pieces, one of them shorter than a TLS record header.
+    let end = get.len();
+    let mut number = 0;
+    for (from, to) in [(0, 20), (20, 23), (23, end)] {
+        number += 1;
+        let data = segment(1 + from as u32, get.get(from..to).expect("bytes"));
+        let fr = Frame {
+            number,
+            ts_sec: 1,
+            ts_nsec: 0,
+            orig_len: u32::try_from(data.len()).expect("small"),
+            linktype: 101,
+            data: &data,
+        };
+        let f = flows.dissect(&fr, Compat::V42);
+        out.push(f.get_all("tcp.segment").collect::<Vec<_>>().join(","));
+    }
+    assert_eq!(out, ["", "", "1,2,3"]);
+}

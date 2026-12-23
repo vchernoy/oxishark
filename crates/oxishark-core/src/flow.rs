@@ -1513,8 +1513,9 @@ impl Conv {
         let Some(payload) = payload.filter(|p| !p.is_empty()) else {
             return;
         };
-        if seg.tls == Some(false) && self.http_bound && !self.tls.bound {
-            // The heuristic already bound the conversation to HTTP: TLS is not tried again.
+        if self.http_bound && !self.tls.bound {
+            // The heuristic bound the conversation to HTTP, also on a port TLS owns: TLS is not
+            // tried again.
             ann.tls = Some(Box::default());
             return;
         }
@@ -1542,7 +1543,9 @@ impl Conv {
             Step::Alone { skip } => {
                 let data = payload.get(skip..).unwrap_or(&[]);
                 let text = crate::tls::is_text(data);
-                let bound = seg.tls_data && self.tls.bound && !text;
+                // (without reassembly what HART-IP leaves on its port stays without a protocol)
+                let hart = !desegment && !matches!(seg.hart, crate::http::Hart::No);
+                let bound = seg.tls_data && self.tls.bound && !text && !hart;
                 ann.tls_chain = bound;
                 if seg.tls.is_none() && !bound {
                     return;

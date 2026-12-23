@@ -10,9 +10,14 @@
 
 use crate::dissect::Compat;
 use crate::flow::flag;
+use std::collections::BTreeMap;
 
 /// Records of one direction that wait at the same time; the oldest one goes first.
 const MAX_WAITING: usize = 8;
+/// The frames listed for one record.
+const MAX_FRAMES: usize = 1 << 16;
+/// What a piece of [`Record::early`] takes beside its bytes, roughly.
+const PIECE: usize = 64;
 
 /// A record in the making.
 #[derive(Debug, Clone)]
@@ -23,9 +28,11 @@ pub(crate) struct Record {
     need: Option<usize>,
     /// The bytes received in order from the start.
     data: Vec<u8>,
-    /// Bytes behind a hole, with their offsets.
-    early: Vec<(usize, Vec<u8>)>,
-    /// The frames that took part, by the offset of their data.
+    /// Bytes behind a hole, by their offsets. The pieces do not overlap.
+    early: BTreeMap<usize, Vec<u8>>,
+    /// The memory `early` takes.
+    early_size: usize,
+    /// The offset of the data of each frame that took part, in the order they came.
     frames: Vec<(usize, u32)>,
     /// The segments that took part. One whose bytes differ from the held ones is counted and not
     /// listed.
@@ -41,7 +48,8 @@ impl Record {
             start,
             need: cut_record(&data, seen),
             data,
-            early: Vec::new(),
+            early: BTreeMap::new(),
+            early_size: 0,
             frames: vec![(0, frame)],
             count: 1,
             twice: false,
@@ -68,9 +76,9 @@ impl Record {
     fn add(&mut self, off: usize, bytes: &[u8], frame: u32) {
         self.count += 1;
         let common = self.data.len().saturating_sub(off).min(bytes.len());
-        if self.data.get(off..off + common) == bytes.get(..common) || common == 0 {
-            let at = self.frames.partition_point(|(o, _)| *o <= off);
-            self.frames.insert(at, (off, frame));
+        let same = common == 0 || self.data.get(off..off + common) == bytes.get(..common);
+        if same && self.frames.len() < MAX_FRAMES {
+            self.frames.push((off, frame));
         }
         // Nothing past the end of the record is held.
         let bytes = match self.need {
@@ -80,15 +88,35 @@ impl Record {
             None => bytes,
         };
         if off > self.data.len() {
-            self.early.push((off, bytes.to_vec()));
+            self.add_early(off, bytes);
             return;
         }
         self.data
             .extend_from_slice(bytes.get(self.data.len() - off..).unwrap_or(&[]));
-        while let Some(k) = self.early.iter().position(|(o, _)| *o <= self.data.len()) {
-            let (o, b) = self.early.swap_remove(k);
+        while let Some(piece) = self.early.first_entry() {
+            if *piece.key() > self.data.len() {
+                break;
+            }
+            let (at, bytes) = piece.remove_entry();
+            self.early_size -= bytes.len() + PIECE;
             self.data
-                .extend_from_slice(b.get(self.data.len() - o..).unwrap_or(&[]));
+                .extend_from_slice(bytes.get(self.data.len() - at..).unwrap_or(&[]));
+        }
+    }
+
+    /// Keeps the parts of `bytes` that no piece has yet.
+    fn add_early(&mut self, off: usize, bytes: &[u8]) {
+        let end = off + bytes.len();
+        let before = self.early.range(..=off).next_back();
+        let mut at = before.map_or(off, |(o, b)| off.max(o + b.len()));
+        while at < end {
+            let next = self.early.range(at..).next();
+            let (stop, resume) = next.map_or((end, end), |(o, b)| (end.min(*o), o + b.len()));
+            if let Some(new) = bytes.get(at - off..stop - off).filter(|n| !n.is_empty()) {
+                self.early_size += new.len() + PIECE;
+                self.early.insert(at, new.to_vec());
+            }
+            at = resume;
         }
     }
 
@@ -98,11 +126,10 @@ impl Record {
             ("tcp.reassembled.length", length.to_string()),
             ("tcp.segment.count", self.count.to_string()),
         ];
-        out.extend(
-            self.frames
-                .iter()
-                .map(|(_, n)| ("tcp.segment", n.to_string())),
-        );
+        // (in the order of their data; a repeated segment after the first one)
+        let mut frames = self.frames.clone();
+        frames.sort_by_key(|(off, _)| *off);
+        out.extend(frames.iter().map(|(_, n)| ("tcp.segment", n.to_string())));
         out.push(("tcp.segments", "1".to_string()));
         out
     }
@@ -110,11 +137,7 @@ impl Record {
     fn size(&self) -> usize {
         size_of::<Self>()
             + self.data.capacity()
-            + self
-                .early
-                .iter()
-                .map(|(_, b)| b.capacity() + size_of::<(usize, Vec<u8>)>())
-                .sum::<usize>()
+            + self.early_size
             + self.frames.capacity() * size_of::<(usize, u32)>()
     }
 }
@@ -309,4 +332,58 @@ impl Held {
 /// that are no record are not waited for.
 fn cut_record(d: &[u8], seen: bool) -> Option<usize> {
     crate::tls::record_size(d).filter(|n| *n > d.len() && crate::tls::starts_record(d, seen))
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::{Held, Mark, Step};
+
+    /// A record of 1000 bytes with its first 100 bytes held.
+    fn held() -> (Vec<u8>, Held) {
+        let mut record = vec![23, 3, 3, 3, 0xe3];
+        record.extend((0..=250u8).cycle().take(995));
+        let mut held = Held::default();
+        held.hold(1, record.get(..100).expect("bytes").to_vec(), 1, true);
+        (record, held)
+    }
+
+    #[test]
+    fn repeats_behind_a_hole_take_no_more_bytes() {
+        let (record, mut held) = held();
+        let early = record.get(200..900).expect("bytes");
+        let _ = held.feed((201, early, 2), Mark::Plain, true);
+        let size = held.size();
+        for frame in 3..1000 {
+            let _ = held.feed((201, early, frame), Mark::Plain, true);
+        }
+        // Only the list of the frames grows.
+        assert!(held.size() < size + 2048 * 16, "{} bytes", held.size());
+    }
+
+    #[test]
+    fn overlapping_pieces_in_any_order_give_the_record() {
+        let (record, mut held) = held();
+        let pieces = [(500, 700), (900, 1000), (450, 950), (150, 460), (120, 160)];
+        for (frame, (from, to)) in (2..).zip(pieces) {
+            let bytes = record.get(from..to).expect("bytes");
+            let step = held.feed((1 + from as u32, bytes, frame), Mark::Plain, true);
+            assert!(matches!(step, Step::Waits { header: false, .. }));
+        }
+        let last = record.get(90..130).expect("bytes");
+        let Step::Ends { data, length, .. } = held.feed((91, last, 7), Mark::Plain, true) else {
+            panic!("the record is whole");
+        };
+        assert_eq!((data, length), (record, 1000));
+    }
+
+    #[test]
+    fn sequence_numbers_wrap() {
+        let mut held = Held::default();
+        held.hold(u32::MAX - 1, vec![23, 3, 3, 0, 3], 1, true);
+        let Step::Ends { data, .. } = held.feed((3, &[7, 8, 9], 2), Mark::Plain, true) else {
+            panic!("the record is whole");
+        };
+        assert_eq!(data, [23, 3, 3, 0, 3, 7, 8, 9]);
+    }
 }
