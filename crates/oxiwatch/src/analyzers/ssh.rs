@@ -11,13 +11,13 @@
 //! (`src/analyzer/protocol/ssh/`: `SSH.cc`, `ssh-protocol.pac`, `ssh-analyzer.pac`) and its
 //! protocol detection (`src/analyzer/protocol/pia/PIA.cc`) were read; the behaviour is
 //! reimplemented, not copied (see `docs/oxiwatch.md`).
+use super::http::stream::Stream;
 use super::text::{flag, opt_string};
 use crate::analyzer::{Analyzer, ByConn, Ctx};
 use crate::conn::{Proto, Uid};
 use crate::log::{is_local, seconds};
 use crate::packet::{TCP_ACK, TCP_SYN, Transport};
 use crate::writer::{LogSpec, Row, UNSET};
-use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 /// Zeek 9's default `ssh.log` columns.
@@ -56,6 +56,8 @@ const DPD_MAX_CHUNKS: usize = 100;
 const MAX_PACKET: u32 = 8 * 1024 * 1024;
 const MAX_STRING: u32 = 2 * 1024 * 1024;
 const MAX_ALGORITHMS: usize = 100;
+/// Bytes held after a hole in one direction.
+const MAX_HELD: usize = 256 * 1024;
 /// Zeek's `SSH::compression_algorithms`: no authentication result is given when one is used.
 const COMPRESSION: [&str; 2] = ["zlib", "zlib@openssh.com"];
 
@@ -72,6 +74,8 @@ pub(super) struct Ssh {
 #[derive(Debug, Default)]
 struct Conn {
     streams: [Stream; 2],
+    /// The responder's SYN was seen.
+    synack: bool,
     /// Payload bytes of both sides (for `DPD::ignore_violations_after`).
     bytes: u64,
     pia: Pia,
@@ -212,8 +216,10 @@ impl Analyzer for Ssh {
         }
         let is_orig = ctx.addrs().0 == seen.orig.0 && sport == seen.orig.1;
         // Zeek's analyzer ignores a connection whose first packet is not the originator's SYN.
-        if seen.new && is_orig && flags & TCP_SYN != 0 && flags & TCP_ACK == 0 {
+        // One that begins with the responder's SYN-ACK counts too.
+        if seen.new && flags & TCP_SYN != 0 && is_orig == (flags & TCP_ACK == 0) {
             let conn = Conn {
+                streams: [Stream::holding(MAX_HELD), Stream::holding(MAX_HELD)],
                 analyzer: (seen.resp.1 == PORT).then(Box::default),
                 ..Conn::default()
             };
@@ -225,16 +231,30 @@ impl Analyzer for Ssh {
         let payload = ctx.payload();
         conn.bytes += payload.len() as u64;
         let side = usize::from(!is_orig);
-        let deliveries = conn
+        let ts = ctx.ts();
+        let known = conn.confirmed;
+        if let Some(ack) = ctx.ack() {
+            let skipped = conn.streams.get_mut(1 - side).map(|s| s.acked(ack));
+            if skipped.is_some_and(|d| d.gap > 0) {
+                // Observed: after a hole Zeek reads neither direction any further.
+                conn.analyzer = None;
+                conn.pia.skipping = true;
+            }
+        }
+        // Zeek does not read a responder whose SYN the capture misses: its data is a hole.
+        conn.synack |= side == 1 && flags & TCP_SYN != 0;
+        let payload = if side == 0 || conn.synack {
+            payload
+        } else {
+            &[]
+        };
+        let pieces = conn
             .streams
             .get_mut(side)
             .map(|s| s.segment(flags, seq, payload))
             .unwrap_or_default();
-        let ts = ctx.ts();
-        let known = conn.confirmed;
-        for data in deliveries {
-            let events = conn.deliver(is_orig, &data);
-            for e in events {
+        for data in pieces {
+            for e in conn.deliver(is_orig, &data) {
                 conn.event(e, ts, seen, &mut self.rows);
             }
         }
@@ -1115,70 +1135,6 @@ fn sha256(data: &[u8]) -> [u8; 32] {
         slot.copy_from_slice(&x.to_be_bytes());
     }
     out
-}
-
-/// One direction of a TCP connection put back in sequence order: each segment's new bytes are
-/// one delivery; bytes after a hole wait for it (Zeek's analyzer stops at a gap anyway).
-#[derive(Debug, Default)]
-struct Stream {
-    next: Option<u32>,
-    pending: BTreeMap<u32, Vec<u8>>,
-}
-
-impl Stream {
-    fn segment(&mut self, flags: u16, seq: u32, payload: &[u8]) -> Vec<Vec<u8>> {
-        let mut seq = seq;
-        if flags & TCP_SYN != 0 {
-            seq = seq.wrapping_add(1);
-            self.next.get_or_insert(seq);
-        }
-        let mut out = Vec::new();
-        if payload.is_empty() {
-            return out;
-        }
-        let next = *self.next.get_or_insert(seq);
-        // Offsets relative to the next expected byte (sequence numbers wrap).
-        #[allow(clippy::cast_possible_wrap)]
-        let ahead = seq.wrapping_sub(next) as i32;
-        if ahead > 0 {
-            let len = payload.len();
-            let keep = self.pending.get(&seq).is_none_or(|old| old.len() < len);
-            if keep {
-                self.pending.insert(seq, payload.to_vec());
-            }
-            return out;
-        }
-        let skip = ahead.unsigned_abs() as usize;
-        if let Some(data) = payload.get(skip..).filter(|d| !d.is_empty()) {
-            out.push(data.to_vec());
-            #[allow(clippy::cast_possible_truncation)]
-            let n = data.len() as u32;
-            self.next = Some(next.wrapping_add(n));
-        }
-        // Segments now reached.
-        while let Some(next) = self.next {
-            let Some(at) = self.pending.keys().copied().find(|at| {
-                #[allow(clippy::cast_possible_wrap)]
-                let d = at.wrapping_sub(next) as i32;
-                d <= 0
-            }) else {
-                break;
-            };
-            let Some(data) = self.pending.remove(&at) else {
-                break;
-            };
-            #[allow(clippy::cast_possible_wrap)]
-            let skip = next.wrapping_sub(at) as i32;
-            let skip = usize::try_from(skip).unwrap_or(usize::MAX);
-            if let Some(d) = data.get(skip..).filter(|d| !d.is_empty()) {
-                out.push(d.to_vec());
-                #[allow(clippy::cast_possible_truncation)]
-                let n = d.len() as u32;
-                self.next = Some(next.wrapping_add(n));
-            }
-        }
-        out
-    }
 }
 
 #[cfg(test)]

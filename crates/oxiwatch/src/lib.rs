@@ -74,6 +74,9 @@ impl Logs {
         };
         let seen = self.conn.add(&p);
         self.ended();
+        if seen.ignored {
+            return;
+        }
         let ctx = analyzer::Ctx {
             frame,
             fields,
