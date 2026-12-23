@@ -3774,9 +3774,9 @@ scapy (`tools/corpus/gen_tls_dissect.py`); command `-r f -o tcp.desegment_tcp_st
   record is cut by the end of its segment, the server's handshake records after the client's ChangeCipherSpec (the
   NewSessionTicket) show as an encrypted handshake message (no `tls.handshake.type`), although the same ticket is
   decoded when the ClientHello is whole (segments of 210 bytes and more) and on port 443. Sweeping segment sizes 40 to
-  720 on seven captures found no other difference on 4.2.2. Not modelled: (1) a segment that starts with the text
-  `http/` (a mid-ClientHello ALPN name, `corpus` capture `tlsf_12_ecdhe_rsa.pcap` cut at 161 bytes) is shown as plain TCP
-  on port 443, and from 19 bytes of such data on every later segment of the conversation too; (2) after a
+  720 on seven captures found no other difference on 4.2.2. Segments that start with text, such as `http/`
+  (a mid-ClientHello ALPN name, `corpus` capture `tlsf_12_ecdhe_rsa.pcap` cut at 161 bytes), are not TLS (see the next
+  section). Not modelled: (1) 19 bytes and more of HTTP text hand the rest of the conversation to HTTP; (2) after a
   ChangeCipherSpec of one direction a later Hello of that direction (a second handshake on the same connection) is
   decoded, oxishark shows it encrypted.
 - With reassembly, when fewer than 5 bytes of a record header were held at the end of a segment, `tcp.reassembled.length`
@@ -3791,6 +3791,37 @@ scapy (`tools/corpus/gen_tls_dissect.py`); command `-r f -o tcp.desegment_tcp_st
   at 40, 60 and 80 the four frames print `raw:ip:tcp:tls`, `raw:ip:tcp`, `raw:ip:tcp`, `raw:ip:tcp:tls` on 4.2.2 and
   `raw:ip:tcp` for the first three on the others, while `-Y tls` selects the first and the last on all three.
 - The Elasticsearch mapping of `tls.handshake.session_id_length` is `short` although its glossary type is FT_UINT16.
+
+### TLS records and lost or reordered segments (#819, #820, #823)
+
+Observed with tshark 4.2.2, 4.4.7 and 4.6.4 on generated conversations (`tools/oracle/tls_segments.py`; `--show` prints them):
+records of 0 to 200 bytes on port 443 and on port 9443, where only the heuristic finds TLS. Command: `-T fields -e frame.number
+-e tcp.seq -e tcp.len -e tcp.segment -e tcp.reassembled.length -e tls.record.length`, and `-Y tls`. The releases agree unless noted.
+
+- **Which segments TLS reads.** Once a conversation on port 9443 has had a segment the heuristic takes, every later segment
+  goes to TLS, whatever it holds, with and without reassembly. Before that a segment of 1 to 4 bytes is not TLS.
+- **Text is left alone.** A segment, or a reassembled piece, of 5 bytes and more that starts with four bytes of 0x20 to 0x7e is
+  not TLS, on port 443 as well (each of the four positions was tried with all 256 values). A record followed by text in the
+  same segment is still TLS.
+- **Fewer than 5 bytes are always waited with**, whatever they are, at the start of a segment or behind a record: `01 02`, then
+  30 bytes, gives a reassembled piece of 32 bytes with no TLS field.
+- **The version of a record header is checked only until the first whole record.** `17 ff 01 00 05` and 5 bytes give no field at the
+  start of a conversation, and `tls.record.length` 5 after a record of version 0x0303.
+- **A lost segment** leaves its record waiting. The segments behind the hole are read by themselves: records of 100, 10, 100 and
+  20 bytes, cut at 40, 80, 110, 150 and 200, without the segment 40 to 80. The segment 80 to 110 shows `tls`: it holds the end of
+  the first record, which is not complete, and the header of the second one. The next segment completes the second record
+  (`tcp.segment` lists these two, `tcp.reassembled.length` 15). A segment that lies inside the incomplete record shows `tcp` only. A
+  segment that starts behind it is read from its first byte, and its bytes are no record.
+- **A late segment** that fills the hole completes the old record: `tcp.segment` lists the frames in the order of their data
+  (`4,6,5`). On 4.2.2 and 4.4.7 the analysis flags it, so it shows `tcp.reassembled.length` and `tcp.segment` and no TLS; 4.6.4
+  shows the record too, and nothing of the bytes behind it. A flagged segment that belongs to no waiting record shows nothing. 4.6.4
+  does read one that is marked out of order and not retransmission.
+- **A repeated segment** of a waiting record is listed and counted. A repeat of the first segment is not, unless it is flagged and
+  reaches past the end of the record. After a repeat while fewer than 5 bytes are held, the next segment is listed twice and does not
+  complete anything (as with HTTP). A spurious retransmission counts like a segment that is not flagged.
+- **Reassembled data ends where the last whole record ended.** A later segment that starts before that point and reaches past it
+  is looked at from that point on.
+- Rare differences are left (#836). An SSL 2 header at the start of a conversation is not modelled (#796).
 
 ### TLS hello extensions, alerts, application data and key exchange messages (#618)
 
