@@ -7,11 +7,11 @@
 //! recognised here.
 
 /// How many bytes of a body are kept for [`mime`].
-pub(super) const HEAD: usize = 4096;
+pub(in crate::analyzers) const HEAD: usize = 4096;
 
 /// The MIME type of a body that starts with `b` (and is `complete` when `b` is the whole body),
 /// or `None` when no known type matches.
-pub(super) fn mime(b: &[u8], complete: bool) -> Option<&'static str> {
+pub(in crate::analyzers) fn mime(b: &[u8], complete: bool) -> Option<&'static str> {
     // (strength, type): the strongest match wins, as in Zeek.
     let mut best: Option<(i32, &'static str)> = None;
     let mut offer = |strength: i32, kind: &'static str| {

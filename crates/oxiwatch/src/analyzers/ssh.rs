@@ -231,11 +231,15 @@ impl Analyzer for Ssh {
             .map(|s| s.segment(flags, seq, payload))
             .unwrap_or_default();
         let ts = ctx.ts();
+        let known = conn.confirmed;
         for data in deliveries {
             let events = conn.deliver(is_orig, &data);
             for e in events {
                 conn.event(e, ts, seen, &mut self.rows);
             }
+        }
+        if conn.confirmed && !known {
+            ctx.keep.set(true);
         }
         if conn.over() {
             if conn.info.is_none() {
