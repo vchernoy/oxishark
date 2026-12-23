@@ -73,6 +73,18 @@ impl Compat {
         matches!(self, Self::V40 | Self::V42 | Self::V44)
     }
 
+    /// How the JA3/JA4 fingerprints behave: 0 for 4.0 (no JA4), 1 for 4.2, 2 for 4.4 (an empty
+    /// list hashes to zeros), 3 from 4.6.10 (GREASE is dropped from the signature algorithms; 4.6.4 is still level 2).
+    #[must_use]
+    pub(crate) fn ja_level(self) -> u8 {
+        match self {
+            Self::V40 => 0,
+            Self::V42 => 1,
+            Self::V44 | Self::V46Early => 2,
+            Self::V46 => 3,
+        }
+    }
+
     /// Shared behavior before 4.4.
     #[must_use]
     pub fn is_40_or_42(self) -> bool {
@@ -3008,25 +3020,6 @@ fn quoted_packet(d: &[u8], rem: usize, v6_error: bool, f: &mut Fields) {
     }
 }
 
-// RFC 4861 sections 4.3, 4.4 and 4.6. The target ends at byte 24.
-// A zero length cannot advance to the next option.
-fn neighbor_options(d: &[u8], reported: usize, f: &mut Fields) {
-    let sizes = (d.len(), reported);
-    let mut at = 24;
-    if !f.check(sizes, at) {
-        return;
-    }
-    while at < reported && f.check(sizes, at + 2) {
-        let Some(units) = byte(d, at + 1).filter(|n| *n != 0) else {
-            return;
-        };
-        at += usize::from(units) * 8;
-        if !f.check(sizes, at) {
-            return;
-        }
-    }
-}
-
 /// `context`: the message is quoted in an error, and it is the first piece of a fragmented packet.
 fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields, v6: bool) {
     let (quoted, fragmented) = context;
@@ -3069,8 +3062,8 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
             f.5.echo = Some(crate::stats::icmp::Echo::new(pair, ty, sum, id, seq));
         }
     }
-    if v6 && !quoted && matches!(kind, Some(135 | 136)) && !f.thrown() {
-        neighbor_options(d, reported.unwrap_or(d.len()), f);
+    if let (true, false, Some(kind @ 133..=137), false) = (v6, quoted, kind, f.thrown()) {
+        icmp::neighbor_options(d, reported.unwrap_or(d.len()), kind, f);
     }
     let carries_packet = kind.is_some_and(|t| {
         if v6 {
@@ -3517,7 +3510,8 @@ fn ssdp_udp(payload: &[u8], cut: bool, ports: (u16, u16), f: &mut Fields) {
         f.4 = Some(ports);
         return f.proto("http2");
     }
-    // SSDP is HTTP over UDP
+    // SSDP is HTTP over UDP (a datagram the capture cut short gives no HTTP object)
+    f.7.udp = !cut;
     let at = f.11.len();
     crate::http::dissect(payload, true, cut, f);
     // The port alone does not add SSDP. A recognized request,
@@ -3659,6 +3653,7 @@ fn tls_payload(payload: &[u8], registered: bool, ports: (u16, u16), f: &mut Fiel
         &mut crate::tls::State::on_port(
             app_port,
             !f.compat().is_40_or_42() && f.compat() != Compat::V44,
+            f.compat().ja_level(),
         ),
         0,
         &mut crate::tls::Sink::Frame(f),

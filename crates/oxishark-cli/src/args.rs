@@ -135,6 +135,8 @@ pub(crate) struct Options {
     /// `-o tcp.analyze_sequence_numbers:` and `-o tcp.relative_sequence_numbers:`.
     pub(crate) prefs: Prefs,
     pub(crate) follow: Option<crate::follow::Spec>,
+    /// `--export-objects http,<dir>`.
+    pub(crate) export_objects: Option<crate::objects::Spec>,
     /// `-z` statistics in the order given (tshark prints them in the reverse order).
     pub(crate) stats: Vec<StatArg>,
     pub(crate) defrag: Defrag,
@@ -191,6 +193,7 @@ impl Default for Options {
             reference: false,
             prefs: Prefs::default(),
             follow: None,
+            export_objects: None,
             stats: Vec::new(),
             defrag: Defrag::default(),
         }
@@ -979,6 +982,39 @@ fn capture_domain(value: &str, compat: Compat) -> bool {
     selected != value.starts_with('!')
 }
 
+/// `--export-objects <type>,<dir>` (the directory is everything after the first comma).
+fn export_objects(value: &str, opts: &mut Options) -> Result<(), CliError> {
+    let usage = || {
+        let mut text = String::from(
+            "\"--export-objects\" are specified as: <protocol>,<destdir>\n\
+             The available export object types for the \"--export-objects\" option are:",
+        );
+        for name in crate::objects::TYPES {
+            text.push_str("\n     ");
+            text.push_str(name);
+        }
+        bad(text)
+    };
+    let (kind, dir) = value.split_once(',').ok_or_else(usage)?;
+    if !crate::objects::TYPES.contains(&kind) {
+        return Err(usage());
+    }
+    if kind != "http" {
+        return Err(unsupported(format!(
+            "--export-objects {kind} is not supported yet (only http)"
+        )));
+    }
+    if opts.export_objects.is_some() {
+        return Err(bad(format!(
+            "\"--export-objects\" already specified protocol '{kind}'"
+        )));
+    }
+    opts.export_objects = Some(crate::objects::Spec {
+        dir: dir.to_owned(),
+    });
+    Ok(())
+}
+
 fn long_option<'a>(
     long: &'a str,
     it: &mut impl Iterator<Item = &'a String>,
@@ -1019,6 +1055,13 @@ fn long_option<'a>(
         } else {
             opts.log_capture = capture_domain(value, compat);
         }
+        return Ok(None);
+    }
+    if name == "export-objects" {
+        let value = inline
+            .or_else(|| it.next().map(String::as_str))
+            .ok_or_else(|| bad("option requires an argument: export-objects"))?;
+        export_objects(value, opts)?;
         return Ok(None);
     }
     if long == "temp-dir" || long.starts_with("temp-dir=") {

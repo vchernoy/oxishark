@@ -25,6 +25,8 @@ cargo build --release
 tools/compare.sh your.pcap
 ```
 
+![The capture goes to tshark and to oxishark with the same field list; the two outputs are joined on frame.number and compared cell by cell; equal cells give the match percentage, the first 10 different ones are printed](images/oracle-check.svg)
+
 `tools/compare.sh` is a shell wrapper over `tools/compare_capture.py` (Python 3 standard library only).
 It needs `tshark` on `PATH` and a built oxishark (`target/release/oxishark` by default, or
 `--oxishark PATH`, or the `OXISHARK` environment variable). It runs both programs on your file, with the
