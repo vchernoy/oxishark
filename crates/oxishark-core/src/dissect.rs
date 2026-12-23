@@ -8,6 +8,7 @@
 use crate::capture::Frame;
 use crate::flow::{Addr, TcpSeg};
 use crate::nametable::{NameTable, name_hash};
+use crate::text::{Text, hex_number};
 use std::sync::Arc;
 
 mod icmp;
@@ -937,10 +938,10 @@ impl Fields {
     }
     #[inline(always)]
     #[allow(clippy::inline_always, clippy::needless_pass_by_value)] // see `FieldPlan::may_want`
-    pub(crate) fn set(&mut self, name: &'static str, value: impl ToString) {
+    pub(crate) fn set(&mut self, name: &'static str, value: impl Text) {
         let hash = name_hash(name);
         if self.8.may_want(hash) {
-            self.put(name, hash, || value.to_string());
+            self.put(name, hash, || value.text());
         } else {
             self.15 += 1;
         }
@@ -1135,12 +1136,7 @@ fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize) {
     f.set("frame.len", frame.orig_len);
     f.set("frame.cap_len", frame.data.len());
     f.set_text("frame.time_epoch", || {
-        use std::fmt::Write as _;
-        // Ten digits of seconds, the point and nine fractional digits fit
-        // without a second allocation. Larger pcapng values can still grow.
-        let mut text = String::with_capacity(20);
-        let _ = write!(text, "{}.{:09}", frame.ts_sec, frame.ts_nsec);
-        text
+        crate::text::seconds(frame.ts_sec, frame.ts_nsec)
     });
     let rem = frame.orig_len as usize;
     match frame.linktype {
@@ -1296,7 +1292,7 @@ fn eth_trailer(
     let declared = rem - limit == 4;
     let fcs = |f: &mut Fields| {
         if let Some(sum) = be32(d, rem - 4).filter(|_| d.len() >= rem) {
-            f.set_text("eth.fcs", || format!("0x{sum:08x}"));
+            f.set_text("eth.fcs", || hex_number(sum, 8));
             f.set("eth.fcs.status", 2);
         }
     };
@@ -1425,11 +1421,11 @@ fn ethernet_header(d: &[u8], f: &mut Fields) -> Option<u16> {
         }
         // Neither a valid length nor a type.
         1501..=1535 => {
-            f.set_text("eth.invalid_lentype", || format!("0x{t:04x}"));
+            f.set_text("eth.invalid_lentype", || hex_number(t, 4));
             None
         }
         _ => {
-            f.set_text("eth.type", || format!("0x{t:04x}")); // outer type, as tshark reports it
+            f.set_text("eth.type", || hex_number(t, 4)); // outer type, as tshark reports it
             Some(t)
         }
     }
@@ -1468,7 +1464,7 @@ fn radiotap(data: &[u8], rem: usize, f: &mut Fields) {
         let Some(bits) = byte(header, offset) else {
             return;
         };
-        f.set_text("radiotap.flags", || format!("0x{bits:02x}"));
+        f.set_text("radiotap.flags", || hex_number(bits, 2));
         bits
     } else {
         0
@@ -1635,7 +1631,7 @@ fn loopback(data: &[u8], rem: usize, network_order: bool, f: &mut Fields) {
         }
         if family > 1500 {
             let kind = u16::try_from(family & 0xffff).unwrap_or_default();
-            f.set_text("null.type", || format!("0x{kind:04x}"));
+            f.set_text("null.type", || hex_number(kind, 4));
             eth_payload(data, rem, kind, 4, f);
             return;
         }
@@ -1663,7 +1659,7 @@ fn ppp(data: &[u8], rem: usize, f: &mut Fields) {
             f.exception(rem > data.len());
             return;
         };
-        f.set_text("ppp.control", || format!("0x{control:02x}"));
+        f.set_text("ppp.control", || hex_number(control, 2));
         offset = 2;
     }
     let Some(first) = byte(data, offset) else {
@@ -1681,7 +1677,7 @@ fn ppp(data: &[u8], rem: usize, f: &mut Fields) {
         offset += 2;
         kind
     };
-    f.set_text("ppp.protocol", || format!("0x{kind:04x}"));
+    f.set_text("ppp.protocol", || hex_number(kind, 4));
     let Some(payload) = data.get(offset..) else {
         return;
     };
@@ -1788,7 +1784,7 @@ fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields)
         if name == "vlan" {
             match inner {
                 0..=1500 => f.set("vlan.len", inner),
-                _ => f.set_text("vlan.etype", || format!("0x{inner:04x}")),
+                _ => f.set_text("vlan.etype", || hex_number(inner, 4)),
             }
         }
         t = inner;
@@ -1890,7 +1886,7 @@ fn arp(d: &[u8], rem: usize, f: &mut Fields) {
         f.set("arp.hw.type", v);
     }
     if let Some(v) = be16(d, 2) {
-        f.set_text("arp.proto.type", || format!("0x{v:04x}"));
+        f.set_text("arp.proto.type", || hex_number(v, 4));
     }
     if let Some(v) = byte(d, 4) {
         f.set("arp.hw.size", v);
@@ -2253,7 +2249,7 @@ fn dccp_header(data: &[u8], quoted: bool, f: &mut Fields) {
         f.set("dccp.cscov", bits & 15);
     }
     if let Some(sum) = be16(data, 6) {
-        f.set_text("dccp.checksum", || format!("0x{sum:04x}"));
+        f.set_text("dccp.checksum", || hex_number(sum, 4));
     }
     if let Some(bits) = data.get(8) {
         f.set("dccp.type", (bits >> 1) & 15);
@@ -2294,7 +2290,7 @@ fn sctp_header(data: &[u8], quoted: bool, f: &mut Fields) {
     if let (Some(src), Some(dst), Some(tag)) = (be16(data, 0), be16(data, 2), be32(data, 4)) {
         f.set("sctp.srcport", src);
         f.set("sctp.dstport", dst);
-        f.set_text("sctp.verification_tag", || format!("0x{tag:08x}"));
+        f.set_text("sctp.verification_tag", || hex_number(tag, 8));
     }
 }
 
@@ -2335,7 +2331,7 @@ fn igmp_membership(data: &[u8], reported: usize, f: &mut Fields) {
         0x22 => 3,
         _ => return,
     };
-    f.set_text("igmp.type", || format!("0x{kind:02x}"));
+    f.set_text("igmp.type", || hex_number(kind, 2));
     f.set("igmp.version", version);
     // A v3 report carries group records instead of a fixed group address.
     // A v3 query exposes the group only after its 12-byte fixed part.
@@ -2374,7 +2370,7 @@ fn esp_header(data: &[u8], f: &mut Fields) {
         f.9.mark(HeaderPresence::ESP);
         return;
     };
-    f.set_text("esp.spi", || format!("0x{spi:08x}"));
+    f.set_text("esp.spi", || hex_number(spi, 8));
     if let Some(seq) = be32(data, 4) {
         f.set("esp.sequence", seq);
     }
@@ -2389,7 +2385,7 @@ fn authentication_header(data: &[u8], f: &mut Fields) {
     f.set("ah.next_header", next);
     f.set("ah.length", length);
     if let Some(spi) = be32(data, 4) {
-        f.set_text("ah.spi", || format!("0x{spi:08x}"));
+        f.set_text("ah.spi", || hex_number(spi, 8));
     }
     if let Some(seq) = be32(data, 8) {
         f.set("ah.sequence", seq);
@@ -2469,7 +2465,7 @@ fn ipv4_layer<'a>(
     // `ip.len` of 0 is read as TCP segmentation offload: tshark shows the reported length of the
     // packet instead (as a 16-bit value), skips the "Bogus IP length" check and carries on.
     if let Some(v) = byte(d, 1) {
-        f.set_text("ip.dsfield", || format!("0x{v:02x}"));
+        f.set_text("ip.dsfield", || hex_number(v, 2));
         f.set("ip.dsfield.dscp", v >> 2);
         f.set("ip.dsfield.ecn", v & 3);
     }
@@ -2487,11 +2483,11 @@ fn ipv4_layer<'a>(
         }
     }
     if let Some(v) = be16(d, 4) {
-        f.set_text("ip.id", || format!("0x{v:04x}"));
+        f.set_text("ip.id", || hex_number(v, 4));
     }
     let word = be16(d, 6); // flags and fragment offset are one 16-bit field
     if let Some(v) = word {
-        f.set_text("ip.flags", || format!("0x{:02x}", v >> 13));
+        f.set_text("ip.flags", || hex_number(v >> 13, 2));
     }
     let frag = word.map(|v| v & 0x1fff);
     if let Some(v) = frag {
@@ -2506,7 +2502,7 @@ fn ipv4_layer<'a>(
         f.set("ip.proto", v);
     }
     if let Some(v) = be16(d, 10) {
-        f.set_text("ip.checksum", || format!("0x{v:04x}"));
+        f.set_text("ip.checksum", || hex_number(v, 4));
         // Checksum verification is off by default: tshark reports "Unverified".
         f.set("ip.checksum.status", 2);
     }
@@ -2777,7 +2773,7 @@ fn ipv6_fraghdr_fields(h: &[u8], f: &mut Fields) {
         f.set("ipv6.fraghdr.offset", word >> 3);
         f.set("ipv6.fraghdr.reserved_bits", (word >> 1) & 3);
         f.set("ipv6.fraghdr.more", bool_text(word & 1 != 0, f.compat()));
-        f.set_text("ipv6.fraghdr.ident", || format!("0x{id:08x}"));
+        f.set_text("ipv6.fraghdr.ident", || hex_number(id, 8));
     }
 }
 
@@ -2823,7 +2819,7 @@ fn ipv6_ext_fields(nh: u8, h: &[u8], size: usize, f: &mut Fields) {
         let (Some(&t), Some(&l)) = (h.get(pos), h.get(pos + 1)) else {
             return;
         };
-        f.set_text("ipv6.opt.type", || format!("0x{t:02x}"));
+        f.set_text("ipv6.opt.type", || hex_number(t, 2));
         if t == 0 {
             pos += 1;
             continue;
@@ -3378,7 +3374,7 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
         return;
     }
     if let Some(v) = be16(d, 6) {
-        f.set_text("udp.checksum", || format!("0x{v:04x}"));
+        f.set_text("udp.checksum", || hex_number(v, 4));
         // 3 is "Not present" (a zero checksum over IPv4), 4 "Illegal" (zero over IPv6).
         f.set(
             "udp.checksum.status",
@@ -3505,14 +3501,14 @@ fn dhcp_header(data: &[u8], reported: usize, f: &mut Fields) {
         f.set("dhcp.type", op);
     }
     if let Some(hw) = byte(data, 1) {
-        f.set_text("dhcp.hw.type", || format!("0x{hw:02x}"));
+        f.set_text("dhcp.hw.type", || hex_number(hw, 2));
     }
     f.set("dhcp.hw.len", hw_len);
     if let Some(hops) = byte(data, 3) {
         f.set("dhcp.hops", hops);
     }
     if let Some(id) = be32(data, 4) {
-        f.set_text("dhcp.id", || format!("0x{id:08x}"));
+        f.set_text("dhcp.id", || hex_number(id, 8));
     }
     for (offset, name) in [
         (12, "dhcp.ip.client"),
@@ -3540,7 +3536,7 @@ fn dhcp_header(data: &[u8], reported: usize, f: &mut Fields) {
 fn ntp_header(payload: &[u8], f: &mut Fields) {
     if let Some(&flags) = payload.first() {
         let mode = flags & 7;
-        f.set_text("ntp.flags", || format!("0x{flags:02x}"));
+        f.set_text("ntp.flags", || hex_number(flags, 2));
         // Private messages use the high bits for response and more.
         if mode != 7 {
             f.set("ntp.flags.li", flags >> 6);
@@ -4055,13 +4051,13 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         f.set("tcp.hdr_len", h);
     }
     if let Some(v) = be16(d, 12) {
-        f.set_text("tcp.flags", || format!("0x{:04x}", v & 0x0fff));
+        f.set_text("tcp.flags", || hex_number(v & 0x0fff, 4));
     }
     if let Some(v) = be16(d, 14) {
         f.set("tcp.window_size_value", v);
     }
     if let Some(v) = be16(d, 16) {
-        f.set_text("tcp.checksum", || format!("0x{v:04x}"));
+        f.set_text("tcp.checksum", || hex_number(v, 4));
     }
     if let Some(v) = be16(d, 18) {
         f.set("tcp.urgent_pointer", v);
