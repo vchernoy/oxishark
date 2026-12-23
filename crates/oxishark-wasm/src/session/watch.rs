@@ -145,27 +145,25 @@ impl Watch {
             if k > 0 {
                 out.push(',');
             }
-            let uids = f
-                .outputs
-                .iter()
-                .find(|o| o.spec.path == t.log)
-                .map(|o| {
+            // An alert over alerts stands for the rows behind those.
+            let over = t.iter().filter(|t| t.log == rules::SPEC.path);
+            let below = over.flat_map(|t| t.rows.iter().filter_map(|&k| triggers.get(k)));
+            let mut uids: Vec<&str> = Vec::new();
+            for t in t.iter().chain(below.flatten()) {
+                if let Some(o) = f.outputs.iter().find(|o| o.spec.path == t.log) {
                     let col = uid_column(o.spec);
-                    t.rows
-                        .iter()
-                        .filter_map(|&r| o.rows.get(r)?.get(col?))
-                        .collect::<Vec<_>>()
-                        .join(",")
-                })
-                .unwrap_or_default();
-            push_json_str(out, &selector(&uids, &f.by_uid));
+                    uids.extend(t.rows.iter().filter_map(|&r| o.rows.get(r)?.get(col?)));
+                }
+            }
+            push_json_str(out, &selector(&uids.join(","), &f.by_uid));
         }
         out.push_str("],\"triggers\":[");
         for (k, t) in triggers.iter().enumerate() {
             if k > 0 {
                 out.push(',');
             }
-            out.push_str(&t.rows.len().to_string());
+            let rows: usize = t.iter().map(|t| t.rows.len()).sum();
+            out.push_str(&rows.to_string());
         }
         out.push_str("],\"log\":");
         if notice.rows.is_empty() {
@@ -188,7 +186,8 @@ impl Session {
     /// the logs of the finished Connections pass (`stats_begin("conn,..")`). An example rule runs
     /// as `Example::Name`, so it never clashes with a built-in rule of the same name.
     ///
-    /// Returns `{"ok":true,"builtin":[{"name","about","on"},..],` and the notices (see
+    /// Returns `{"ok":true,"builtin":[{"name","about","on"},..],"remark":"..",` (names in the rules
+    /// that no rule has, or empty) and the notices (see
     /// `Watch::push_notices`) `}`, or `{"ok":false,"message":".."}` when `custom` does not parse
     /// (`your rules: line N: ..`) or no Connections pass is finished.
     #[must_use]
@@ -234,10 +233,13 @@ impl Session {
                 format!("rule {name} is on above already: switch it off or rename yours")
             })
         });
-        if let Err(e) = custom {
-            return failure(&format!("your rules: {e}"));
-        }
-        out.push_str("],");
+        let remarks = match custom.and_then(|()| rules.check()) {
+            Ok(remarks) => remarks,
+            Err(e) => return failure(&format!("your rules: {e}")),
+        };
+        out.push_str("],\"remark\":");
+        push_json_str(&mut out, &remarks.join("; "));
+        out.push(',');
         watch.push_notices(&mut out, &rules);
         out.push('}');
         out
@@ -666,6 +668,21 @@ mod tests {
             got.matches("Scan::Port_Scan").count(),
             1,
             "only listed: {got}"
+        );
+        // A rule over the two alerts of the scan shows the packets behind them.
+        let over = "rule My::Both { log notice; group src; count distinct note; above 1 }";
+        let got = s.stats_notices("", "", over);
+        assert!(got.contains("\"triggers\":[6,6,2]"), "{got}");
+        assert_eq!(got.matches("tcp.port == 54321").count(), 18, "{got}");
+        let wrong = "rule My::X { log notice; where note == Flood::X; group src; above 1 }";
+        let got = s.stats_notices("", "", wrong);
+        let remark = "\"remark\":\"rule My::X: there is no rule Flood::X in these files\"";
+        assert!(got.contains("\"ok\":true") && got.contains(remark), "{got}");
+        let wrong = format!("{over}\nrule My::X {{ log notice; where note == My::Both; above 1 }}");
+        let got = s.stats_notices("", "", &wrong);
+        assert!(
+            got.contains("your rules: rule My::X: My::Both reads"),
+            "{got}"
         );
         let bad = s.stats_notices("", "", "rule A {");
         assert!(

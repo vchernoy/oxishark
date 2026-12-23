@@ -23,7 +23,7 @@ fn list(path: &Path) -> Result<String, String> {
 ///
 /// # Errors
 /// With the path, and the line where there is one: a file that cannot be read, a mistake in it, or
-/// a rule whose name an earlier file has already.
+/// a rule whose name an earlier file has already. Without: what [`Rules::check`] finds.
 pub fn load(paths: &[PathBuf]) -> Result<Rules, String> {
     let mut rules = Rules::default();
     for path in paths {
@@ -51,5 +51,7 @@ pub fn load(paths: &[PathBuf]) -> Result<Rules, String> {
             })
             .map_err(|e| format!("{}: {e}", path.display()))?;
     }
+    let remarks = rules.check()?;
+    rules.notes.extend(remarks);
     Ok(rules)
 }
