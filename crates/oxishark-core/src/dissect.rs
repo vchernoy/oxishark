@@ -2066,10 +2066,10 @@ fn ip_tap_skipped(d: &[u8], hl: usize, compat: Compat) -> bool {
             // only a header missing at most two bytes.
             return compat != Compat::V46 && cap + 2 < hl;
         }
-        if let Some(&first) = d.get(pos + 2)
-            && let Some(min) = ip_option_min_len(kind, Some(first), compat)
-            && len < min
-        {
+        let min = d
+            .get(pos + 2)
+            .and_then(|&first| ip_option_min_len(kind, Some(first), compat));
+        if min.is_some_and(|min| len < min) {
             return true; // the option's own dissector throws
         }
         if pos + len > cap {
