@@ -3757,6 +3757,12 @@ scapy (`tools/corpus/gen_tls_dissect.py`); command `-r f -o tcp.desegment_tcp_st
   (`tls12_9443_split194.pcap`, frame 12: 51, not 6) and that frame has no second `tls` layer in `frame.protocols`; the
   segment after a held header of fewer than 5 bytes also keeps the `tls` layer even when its bytes complete the header
   (`tls13_443_split5.pcap`, frame 84). Segments of 3, 5, 7 and 13 bytes match on 4.2.2 and 4.6.10 in fields and `-z io,phs`.
+- With reassembly `-Y tls` selects the same frames as the `tls` rows of `-z io,phs` (#809, `tools/oracle/tls_protocols.py`):
+  the segment where a record starts, the ones that come while fewer than 5 bytes of its header are known, and the one
+  that completes it, not the segments in the middle. This holds on 4.2.2, 4.4.7 and 4.6.4, although `frame.protocols` of
+  4.4.7 and 4.6.4 leaves `tls` out for a segment that shows no complete record (4.2.2 keeps it): for a record of 105 bytes cut
+  at 40, 60 and 80 the four frames print `raw:ip:tcp:tls`, `raw:ip:tcp`, `raw:ip:tcp`, `raw:ip:tcp:tls` on 4.2.2 and
+  `raw:ip:tcp` for the first three on the others, while `-Y tls` selects the first and the last on all three.
 - The Elasticsearch mapping of `tls.handshake.session_id_length` is `short` although its glossary type is FT_UINT16.
 
 ### TLS hello extensions, alerts, application data and key exchange messages (#618)

@@ -1,7 +1,7 @@
 # Compatibility matrix
 
 How closely oxishark follows tshark, measured on 2026-12-23 at
-[271d4a4](https://github.com/vchernoy/oxishark/commit/271d4a4c76cc2a7d345d7416d2a8ed796c6aac55)
+[9e214dc](https://github.com/vchernoy/oxishark/commit/9e214dc164d72330f5349ced2fe8b11acedc3814)
 with tshark 4.2.2, 4.4.7, 4.6.4.
 Both programs get the same capture and the same arguments, and their output is compared. oxishark
 imitates each release in turn (`OXISHARK_COMPAT=<version>`).
@@ -17,7 +17,7 @@ difference is left out.
 
 |  | 4.2.2 | 4.4.7 | 4.6.4 |
 |---|---:|---:|---:|
-| Parsing: frames of each protocol | 97.49% (5,584 of 222,180) | 97.49% (5,584 of 222,195) | 97.45% (5,657 of 222,234) |
+| Parsing: frames of each protocol | 98.93% (2,352 of 218,943) | 98.93% (2,352 of 218,958) | 98.89% (2,425 of 218,997) |
 | Parsing: frames marked malformed or cut short | 77.52% (2,664 of 11,852) | 76.96% (2,749 of 11,933) | 76.34% (2,847 of 12,034) |
 | Filters: expressions that select the same frames | 99.80% (5 of 2,534) | 99.61% (10 of 2,534) | 99.61% (10 of 2,534) |
 | Fields: Each packet on its own | >99.99% (89 of 2,149,939) | 99.99% (214 of 2,152,894) | 99.99% (214 of 2,154,493) |
@@ -68,7 +68,7 @@ differing.
 | `radiotap` | 0 / 47 | 0 / 47 | 0 / 47 |
 | `sll` | 0 / 46 | 0 / 46 | 0 / 46 |
 | `tcp` | 19 / 48,209 | 19 / 48,209 | 19 / 48,209 |
-| `tls` | 3,262 / 3,927 | 3,262 / 3,948 | 3,265 / 3,950 |
+| `tls` | 30 / 690 | 30 / 711 | 33 / 713 |
 | `udp` | 11 / 10,284 | 11 / 10,284 | 11 / 10,284 |
 | `vlan` | 0 / 1,177 | 0 / 1,177 | 0 / 1,177 |
 
@@ -174,7 +174,7 @@ that a capture did not fit, and which fields that affects.
 The causes found so far:
 
 - **Filters by protocol name.** Field values agree far better than the names `http`, `tls`, `_ws.malformed` and `_ws.short` do, so filter on a field where you can, for example `tls.record.content_type`. `http`: a segment that only continues a body, or holds bytes that are hardly HTTP ([#43](https://github.com/vchernoy/oxishark/issues/43), [#264](https://github.com/vchernoy/oxishark/issues/264), [#88](https://github.com/vchernoy/oxishark/issues/88)).
-- `tls`: a segment that waits for the rest of a record counts in oxishark, not in tshark; data on port 443 that is not TLS differs too ([#809](https://github.com/vchernoy/oxishark/issues/809), [#796](https://github.com/vchernoy/oxishark/issues/796)).
+- `tls`: data on port 443 that is not TLS, and what follows a segment lost in the middle of a record ([#796](https://github.com/vchernoy/oxishark/issues/796), [#819](https://github.com/vchernoy/oxishark/issues/819)).
 - `_ws.malformed` and `_ws.short`: which damaged or cut-short packets are marked ([#726](https://github.com/vchernoy/oxishark/issues/726)).
 - HTTP messages with lost, repeated or reordered segments ([#87](https://github.com/vchernoy/oxishark/issues/87), [#720](https://github.com/vchernoy/oxishark/issues/720)).
 - tshark 4.4 and 4.6 repeat `http.request.uri` on the response. In captures without loss this is the only reassembly difference ([#64](https://github.com/vchernoy/oxishark/issues/64)).
