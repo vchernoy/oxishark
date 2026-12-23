@@ -238,9 +238,7 @@ fn http_on_a_tls_port_is_not_waited_with_by_tls() {
     let mut out = Vec::new();
     // The last line of the header in pieces, one of them shorter than a TLS record header.
     let end = get.len();
-    let mut number = 0;
-    for (from, to) in [(0, 20), (20, 23), (23, end)] {
-        number += 1;
+    for (number, (from, to)) in (1..).zip([(0, 20), (20, 23), (23, end)]) {
         let data = segment(1 + from as u32, get.get(from..to).expect("bytes"));
         let fr = Frame {
             number,
@@ -254,4 +252,18 @@ fn http_on_a_tls_port_is_not_waited_with_by_tls() {
         out.push(f.get_all("tcp.segment").collect::<Vec<_>>().join(","));
     }
     assert_eq!(out, ["", "", "1,2,3"]);
+}
+
+#[test]
+fn the_middle_of_a_record_is_not_http_whatever_it_spells() {
+    let mut stream = [record(100), record(10)].concat();
+    let text = b"GET / HTTP/1.1\r\n\r\n";
+    stream
+        .get_mut(40..40 + text.len())
+        .expect("inside the first record")
+        .copy_from_slice(text);
+    assert_eq!(
+        rows(&stream, 443, Compat::V42, &[(0, 40), (40, 80), (80, 120)]),
+        ["tls  ", "  ", "tls:tcp.segments:tls 100,10 1,2,3"]
+    );
 }

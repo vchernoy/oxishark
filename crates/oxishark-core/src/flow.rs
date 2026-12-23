@@ -1282,14 +1282,17 @@ impl Flows {
             None
         };
         let plan = &self.plan;
-        conv.http(
-            seg,
-            dir,
-            (frame, payload),
-            (prefs.desegment, tap),
-            plan,
-            &mut ann,
-        );
+        // The middle of a TLS record is not looked at by HTTP, whatever its bytes spell.
+        if !(prefs.desegment && conv.tls_waits(seg, dir, payload)) {
+            conv.http(
+                seg,
+                dir,
+                (frame, payload),
+                (prefs.desegment, tap),
+                plan,
+                &mut ann,
+            );
+        }
         conv.dns(seg, dir, (frame, payload, whole), prefs, plan, &mut ann);
         conv.tls(seg, dir, (frame, payload), prefs.desegment, plan, &mut ann);
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
@@ -1493,6 +1496,17 @@ impl Conv {
             }
             self.http_bound |= candidate && crate::http::by_heuristic(seg.sport, seg.dport);
         }
+    }
+
+    /// Whether a TLS record of this direction waits for the segment.
+    fn tls_waits(&self, seg: &TcpSeg, dir: usize, payload: Option<&[u8]>) -> bool {
+        (self.tls.bound || !self.http_bound)
+            && self
+                .dirs
+                .get(dir)
+                .and_then(|d| d.tls.as_deref())
+                .zip(payload)
+                .is_some_and(|(held, p)| held.waits(seg.seq, p.len()))
     }
 
     /// TLS: the records of the segment, read with the conversation's state. With reassembly a

@@ -224,6 +224,13 @@ impl Held {
         self.waiting.push(Record::new(start, data, frame, seen));
     }
 
+    /// Whether a segment of `len` bytes is part of a waiting record.
+    pub(crate) fn waits(&self, seq: u32, len: usize) -> bool {
+        self.waiting
+            .iter()
+            .any(|r| r.takes(distance(r.start, seq), len, false))
+    }
+
     /// Takes a segment that holds data. `seen`: the conversation has had a record (see
     /// [`crate::tls::starts_record`]).
     pub(crate) fn feed(
