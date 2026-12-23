@@ -12,7 +12,7 @@ mod expr;
 mod parse;
 
 use crate::Output;
-use crate::writer::{EMPTY, LogSpec, Row, UNSET, ascii, ascii_cell, escape};
+use crate::writer::{EMPTY, LogSpec, Row, UNSET, ascii_cell, escape};
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -315,105 +315,158 @@ impl Rule {
     }
 }
 
-/// A rule at work: the state of its groups and the notices so far.
-struct Run<'r> {
-    rule: &'r Rule,
-    groups: HashMap<Vec<String>, Group>,
-    fired: Vec<Fired>,
+/// The rows of a log in time order, for the rules that read it.
+struct Timed<'l> {
+    log: &'l Output,
+    /// The time of each row with one, and the row's index.
+    rows: Vec<(i64, usize)>,
 }
 
-impl Run<'_> {
-    /// Takes row `index` of the rule's log, at `t`; `start` is the time of the log's
-    /// first row. Rows come in time order.
-    fn row(&mut self, index: usize, t: i64, start: i64, row: &[Cow<'_, str>]) {
-        let rule = self.rule;
-        if rule.cond.as_ref().is_some_and(|c| !c.matches(row)) {
+/// For a rule: one bit for each of [`Timed::rows`], set where its condition holds. `None` for a rule
+/// without a condition.
+type Matching = Option<Vec<u64>>;
+
+impl<'l> Timed<'l> {
+    fn new(log: &'l Output) -> Self {
+        let ts = column(log.spec, "ts");
+        let mut rows: Vec<(i64, usize)> = log
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(k, r)| Some((micros(&ascii_cell("time", r.get(ts?)?))?, k)))
+            .collect();
+        rows.sort_by_key(|(t, _)| *t);
+        Self { log, rows }
+    }
+
+    /// The cells of row `index`; those of the columns in `shown` as the tab-separated log shows
+    /// them (times and intervals with six decimals; see [`crate::writer`]).
+    fn cells(&self, index: usize, shown: &[bool], out: &mut Vec<Cow<'l, str>>) {
+        out.clear();
+        let Some(row) = self.log.rows.get(index) else {
             return;
-        }
-        let cell = |i: &usize| row.get(*i).map(ToString::to_string).unwrap_or_default();
-        let group = self
-            .groups
-            .entry(rule.group.iter().map(cell).collect())
-            .or_default();
-        match &rule.window {
-            Some(w) if w.fixed => {
-                let epoch = (t - start).div_euclid(w.micros);
-                if epoch != group.epoch {
-                    group.clear();
-                    group.epoch = epoch;
-                }
-            }
-            Some(w) => {
-                while group
-                    .events
-                    .front()
-                    .is_some_and(|(e, _, _)| *e <= t - w.micros)
-                {
-                    group.pop();
-                }
-            }
-            None => {}
-        }
-        let item = match rule.agg {
-            Agg::Rows => Item::None,
-            Agg::Distinct(i) => {
-                let v = row.get(i).map_or(UNSET, Cow::as_ref);
-                if matches!(v, "-" | "(empty)") {
-                    return;
-                }
-                *group.distinct.entry(v.to_string()).or_default() += 1;
-                Item::Value(v.to_string())
-            }
-            Agg::Sum(i) => {
-                let x = row
-                    .get(i)
-                    .and_then(|c| c.parse::<f64>().ok())
-                    .filter(|x| x.is_finite())
-                    .unwrap_or(0.0);
-                group.sum += x;
-                Item::Number(x)
-            }
         };
-        group.events.push_back((t, item, index));
-        let value = group.value(&rule.agg);
-        if value > rule.above && group.quiet_until.is_none_or(|q| t >= q) {
-            self.fired.push(Fired {
-                t,
-                row: rule.notice(row, value),
-                log: rule.log.path,
-                rows: group.events.iter().map(|(_, _, at)| *at).collect(),
+        let columns = self.log.spec.fields.iter().zip(shown);
+        out.extend(columns.zip(row.cells()).map(|(((_, ty), shown), cell)| {
+            if *shown {
+                ascii_cell(ty, cell)
+            } else {
+                Cow::Borrowed(cell)
+            }
+        }));
+    }
+
+    /// Tests the conditions of all `rules` in one pass, so the cells they read are made once.
+    fn matching(&self, rules: &[&Rule]) -> Vec<Matching> {
+        let mut shown = vec![false; self.log.spec.fields.len()];
+        for cond in rules.iter().filter_map(|r| r.cond.as_ref()) {
+            cond.columns(&mut |i| {
+                if let Some(s) = shown.get_mut(i) {
+                    *s = true;
+                }
             });
-            group.clear();
-            group.quiet_until = Some(t.saturating_add(rule.suppress));
         }
+        let words = self.rows.len().div_ceil(64);
+        let mut out: Vec<Matching> = rules
+            .iter()
+            .map(|r| r.cond.as_ref().map(|_| vec![0; words]))
+            .collect();
+        if out.iter().all(Option::is_none) {
+            return out;
+        }
+        let mut row = Vec::new();
+        for (n, (_, index)) in self.rows.iter().enumerate() {
+            self.cells(*index, &shown, &mut row);
+            for (rule, bits) in rules.iter().zip(&mut out) {
+                if rule.cond.as_ref().is_some_and(|c| c.matches(&row)) {
+                    if let Some(word) = bits.as_mut().and_then(|b| b.get_mut(n / 64)) {
+                        *word |= 1 << (n % 64);
+                    }
+                }
+            }
+        }
+        out
     }
 }
 
-/// Hands the rows of a log to the rules that read it (`runs`), in time order. The cells are made
-/// once for all rules, as the tab-separated log shows them (times and intervals with six decimals;
-/// see [`crate::writer`]).
-fn feed(log: &Output, runs: &mut [Run<'_>]) {
-    let ts = column(log.spec, "ts");
-    let mut timed: Vec<(i64, usize)> = log
-        .rows
-        .iter()
-        .enumerate()
-        .filter_map(|(k, r)| Some((micros(&ascii_cell("time", r.get(ts?)?))?, k)))
-        .collect();
-    timed.sort_by_key(|(t, _)| *t);
-    let start = timed.first().map_or(0, |(t, _)| *t);
-    let mut runs: Vec<&mut Run<'_>> = runs
-        .iter_mut()
-        .filter(|r| r.rule.log.path == log.spec.path)
-        .collect();
-    for (t, k) in timed {
-        let Some(row) = log.rows.get(k) else {
-            continue;
+impl Rule {
+    /// Runs the rule over the rows of its log for which its condition holds; returns the notices.
+    fn run(&self, log: &Timed<'_>, matching: &Matching) -> Vec<Fired> {
+        let start = log.rows.first().map_or(0, |(t, _)| *t);
+        let mut shown = vec![false; self.log.fields.len()];
+        let counted = match self.agg {
+            Agg::Rows => None,
+            Agg::Distinct(i) | Agg::Sum(i) => Some(i),
         };
-        let row: Vec<Cow<'_, str>> = ascii(log.spec, row).collect();
-        for run in &mut runs {
-            run.row(k, t, start, &row);
+        for i in self.group.iter().copied().chain(counted) {
+            if let Some(s) = shown.get_mut(i) {
+                *s = true;
+            }
         }
+        let mut row = Vec::new();
+        let mut groups: HashMap<Vec<String>, Group> = HashMap::new();
+        let mut out = Vec::new();
+        for (n, &(t, index)) in log.rows.iter().enumerate() {
+            let bit = |bits: &Vec<u64>| bits.get(n / 64).is_some_and(|w| w >> (n % 64) & 1 != 0);
+            if !matching.as_ref().is_none_or(bit) {
+                continue;
+            }
+            log.cells(index, &shown, &mut row);
+            let cell = |i: &usize| row.get(*i).map(ToString::to_string).unwrap_or_default();
+            let group = groups
+                .entry(self.group.iter().map(cell).collect())
+                .or_default();
+            match &self.window {
+                Some(w) if w.fixed => {
+                    let epoch = (t - start).div_euclid(w.micros);
+                    if epoch != group.epoch {
+                        group.clear();
+                        group.epoch = epoch;
+                    }
+                }
+                Some(w) => {
+                    let old = |e: &(i64, Item, usize)| e.0 <= t - w.micros;
+                    while group.events.front().is_some_and(old) {
+                        group.pop();
+                    }
+                }
+                None => {}
+            }
+            let item = match self.agg {
+                Agg::Rows => Item::None,
+                Agg::Distinct(i) => {
+                    let value = row.get(i).map_or(UNSET, Cow::as_ref);
+                    if matches!(value, "-" | "(empty)") {
+                        continue;
+                    }
+                    *group.distinct.entry(value.to_string()).or_default() += 1;
+                    Item::Value(value.to_string())
+                }
+                Agg::Sum(i) => {
+                    let value = row
+                        .get(i)
+                        .and_then(|c| c.parse::<f64>().ok())
+                        .filter(|x| x.is_finite())
+                        .unwrap_or(0.0);
+                    group.sum += value;
+                    Item::Number(value)
+                }
+            };
+            group.events.push_back((t, item, index));
+            let value = group.value(&self.agg);
+            if value > self.above && group.quiet_until.is_none_or(|q| t >= q) {
+                log.cells(index, &vec![true; shown.len()], &mut row);
+                out.push(Fired {
+                    t,
+                    row: self.notice(&row, value),
+                    log: self.log.path,
+                    rows: group.events.iter().map(|(_, _, at)| *at).collect(),
+                });
+                group.clear();
+                group.quiet_until = Some(t.saturating_add(self.suppress));
+            }
+        }
+        out
     }
 }
 
@@ -474,21 +527,24 @@ impl Rules {
     /// links an alert to their packets).
     #[must_use]
     pub fn notices_with_triggers(&self, logs: &[Output]) -> (Output, Vec<Trigger>) {
-        let mut runs: Vec<Run<'_>> = self
-            .rules
-            .iter()
-            .map(|rule| Run {
-                rule,
-                groups: HashMap::new(),
-                fired: Vec::new(),
-            })
-            .collect();
+        // Each rule's notices, in the order of the rules.
+        let mut fired: Vec<Vec<Fired>> = self.rules.iter().map(|_| Vec::new()).collect();
         for log in logs {
-            if self.rules.iter().any(|r| r.log.path == log.spec.path) {
-                feed(log, &mut runs);
+            let reads = |r: &&Rule| r.log.path == log.spec.path;
+            let rules: Vec<&Rule> = self.rules.iter().filter(reads).collect();
+            if rules.is_empty() {
+                continue;
+            }
+            let timed = Timed::new(log);
+            let matching = timed.matching(&rules);
+            let slots = fired.iter_mut().zip(&self.rules);
+            let slots = slots.filter(|(_, r)| r.log.path == log.spec.path);
+            // One rule after the other: only one has its groups in memory.
+            for ((slot, rule), matching) in slots.zip(&matching) {
+                *slot = rule.run(&timed, matching);
             }
         }
-        let mut all: Vec<Fired> = runs.into_iter().flat_map(|r| r.fired).collect();
+        let mut all: Vec<Fired> = fired.into_iter().flatten().collect();
         all.sort_by_key(|f| f.t);
         let triggers = all
             .iter()

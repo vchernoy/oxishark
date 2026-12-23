@@ -45,6 +45,7 @@ pub(crate) struct Value {
     text: String,
     number: Option<f64>,
     net: Option<(IpAddr, u32)>,
+    addr: Option<IpAddr>,
 }
 
 impl Value {
@@ -55,7 +56,18 @@ impl Value {
             let len = l.parse::<u32>().ok()?;
             (len <= width(addr)).then_some((addr, len))
         });
-        Value { text, number, net }
+        let addr = text.parse().ok();
+        Value {
+            text,
+            number,
+            net,
+            addr,
+        }
+    }
+
+    /// A number, an address or a network: it cannot be the name of a list.
+    fn is_plain(&self) -> bool {
+        self.number.is_some() || self.net.is_some() || self.addr.is_some()
     }
 
     fn equals(&self, cell: &str) -> bool {
@@ -68,10 +80,10 @@ impl Value {
             return n == c;
         }
         // Addresses compare by value (`::1` equals `0:0::1`).
-        if let (Ok(a), Ok(b)) = (self.text.parse::<IpAddr>(), cell.parse::<IpAddr>()) {
-            return a == b;
-        }
         self.text == cell
+            || self
+                .addr
+                .is_some_and(|a| cell.parse::<IpAddr>().is_ok_and(|b| a == b))
     }
 }
 
@@ -99,6 +111,18 @@ fn in_net(a: IpAddr, net: IpAddr, len: u32) -> bool {
 }
 
 impl Expr {
+    /// Gives `take` every column that the condition reads.
+    pub(crate) fn columns(&self, take: &mut impl FnMut(usize)) {
+        match self {
+            Expr::And(a, b) | Expr::Or(a, b) => {
+                a.columns(take);
+                b.columns(take);
+            }
+            Expr::Not(a) => a.columns(take),
+            Expr::Set(i) | Expr::In(i, _) | Expr::Cmp(i, _, _) => take(*i),
+        }
+    }
+
     /// Whether the condition holds for a row (cells in the order of the log's columns).
     pub(crate) fn matches(&self, row: &[Cow<'_, str>]) -> bool {
         let cell = |i: usize| row.get(i).map_or("-", Cow::as_ref);
@@ -292,13 +316,13 @@ impl Parser<'_> {
         match self.peek() {
             Some(Tok::Sym("{")) => self.pos += 1,
             // `id.orig_h in 10.0.0.0/8`: one value, typically a network. A bare word would be a
-            // list that does not exist.
-            Some(Tok::Word(w))
-                if w.parse::<IpAddr>().is_err() && Value::new(w.clone()).net.is_none() =>
-            {
-                return Err(format!(
-                    "'in {w}': '{w}' is no address or network (write {{{w}}} for one value)"
-                ));
+            // list that does not exist, so it has to say that it is a text.
+            Some(Tok::Word(w)) if !Value::new(w.clone()).is_plain() => {
+                return Err(if w.contains('/') {
+                    format!("'{w}' is no network")
+                } else {
+                    format!("no list '{w}' (for the text itself: == \"{w}\")")
+                });
             }
             _ => return Ok(Expr::Cmp(col, Op::Eq, self.value()?)),
         }
@@ -384,7 +408,12 @@ mod tests {
         // A list that does not exist, not the text "bad_hosts" (#778).
         let list = parse("id.orig_h in bad_hosts", COLS).unwrap_err();
         assert!(list.contains("bad_hosts"), "{list}");
-        for one in ["::1", "10.0.0.0/8", "\"bad_hosts\"", "{bad_hosts}"] {
+        assert!(
+            parse("id.orig_h in 10.0.0.0/33", COLS)
+                .unwrap_err()
+                .contains("network")
+        );
+        for one in ["::1", "22", "10.0.0.0/8", "\"bad_hosts\"", "{bad_hosts}"] {
             assert!(parse(&format!("id.orig_h in {one}"), COLS).is_ok(), "{one}");
         }
         assert!(parse(r#"conn_state == "x"#, COLS).is_err());

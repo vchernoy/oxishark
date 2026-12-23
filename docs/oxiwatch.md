@@ -661,7 +661,8 @@ oxiwatch -r capture.pcap --rules my.rules --stdout --log notice
 ```
 
 `--rules` may be given more than once (the files are read in order; a rule name may be used only
-once in all of them). A mistake in a file stops
+once in all of them, so `builtin.rules` and `examples.rules`, which share two names, do not go
+together). A mistake in a file stops
 oxiwatch before it reads the capture, with the file, line and what is wrong
 (`my.rules: line 4: unknown column 'state' in conn.log`), exit status 1.
 
@@ -733,7 +734,7 @@ rule Scan::Port_Scan {
   the interval that still has the group above the threshold fires again.
 - Several notices at the same time are written in the order of the rules in the file.
 - The cells of a log are made once for all rules that read it, so rules that do not match cost
-  little: on 80,000 connections, 50 such rules add 40% to the run (they were 10 times the run,
+  little: on 80,000 connections, 50 such rules add 40 to 60% to the run (they were 10 times the run,
   #777).
 
 ### notice.log columns
