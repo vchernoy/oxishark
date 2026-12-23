@@ -163,6 +163,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   const stored = (k) => { try { return localStorage.getItem(k) ?? ""; } catch { return ""; } };
   const store = (k, v) => { try { localStorage.setItem(k, v); } catch { /* this visit only */ } };
   let rulesOff = stored("oxishark.alerts.off").split("\n").filter(Boolean);
+  let rulesOn = stored("oxishark.alerts.on").split("\n").filter(Boolean); // example rules turned on (keys)
   let customRules = stored("oxishark.alerts.custom");
   let noticeSeq = 0; // id of the last notices request
   let timer = 0;
@@ -284,6 +285,10 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       // The worker dropped the pass (another tab ran, or the packet list was shown): count again.
       if (!result.ok && /no finished/.test(result.message)) { start(); return; }
       shown.notices = result;
+      if (m.library) {
+        const lib = JSON.parse(m.library);
+        if (lib.ok) shown.library = libraryOrder(lib.rules);
+      }
       if (tab === "alerts") draw();
       return;
     }
@@ -560,7 +565,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   /** Asks the worker for the notices of the rules that are on (the pass is finished). */
   function askNotices() {
     shown.notices = null;
-    send({ type: "stats-notices", id: ++noticeSeq, off: rulesOff.join("\n"), custom: customRules });
+    send({ type: "stats-notices", id: ++noticeSeq, off: rulesOff.join("\n"), on: rulesOn.join("\n"), custom: customRules, library: !shown.library });
   }
 
   /**
@@ -576,15 +581,30 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       return;
     }
     const rules = el("fieldset", { className: "metric rules", id: "alert-rules" }, el("legend", { textContent: "Rules" }));
-    for (const r of result.builtin ?? []) {
-      const box = el("input", { type: "checkbox", checked: r.on, value: r.name });
+    for (const r of shown.library ?? []) {
+      const builtin = r.source === "built-in";
+      const on = builtin ? !rulesOff.includes(r.key) : rulesOn.includes(r.key);
+      const box = el("input", { type: "checkbox", checked: on, value: r.key });
       box.addEventListener("change", () => {
-        rulesOff = rulesOff.filter((n) => n !== r.name);
-        if (!box.checked) rulesOff.push(r.name);
-        store("oxishark.alerts.off", rulesOff.join("\n"));
+        if (builtin) {
+          rulesOff = rulesOff.filter((n) => n !== r.key);
+          if (!box.checked) rulesOff.push(r.key);
+          store("oxishark.alerts.off", rulesOff.join("\n"));
+        } else {
+          rulesOn = rulesOn.filter((n) => n !== r.key);
+          if (box.checked) rulesOn.push(r.key);
+          store("oxishark.alerts.on", rulesOn.join("\n"));
+        }
         askNotices();
       });
-      rules.append(el("label", { title: r.about }, box, ` ${r.name}`));
+      const edit = el("button", { type: "button", className: "alert-edit", textContent: "Edit", title: "Copy this rule to My rules and change the copy; the original stays as it is" });
+      edit.dataset.key = r.key;
+      edit.addEventListener("click", () => copyRule(r));
+      const hint = r.reads ? `${r.alerts.toLocaleString("en-US")} alert${r.alerts === 1 ? "" : "s"} on this file` : `no ${r.log}.log rows in this file`;
+      rules.append(el("div", { className: `rule${r.reads ? "" : " idle"}` },
+        el("label", { title: r.about }, box, ` ${r.source} / ${r.name}`), " ",
+        el("span", { className: "hint alert-count", textContent: hint }), " ", edit,
+        el("div", { className: "hint alert-about", textContent: r.about })));
     }
     const text = el("textarea", { id: "alert-custom", rows: 6, spellcheck: false, value: customRules, placeholder: "rule My::Many_Rejected {\n    where conn_state == REJ\n    group id.orig_h\n    above 3\n}", "aria-label": "Your rules" });
     const apply = el("button", { type: "button", id: "alert-apply", textContent: "Apply" });
@@ -594,13 +614,12 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       askNotices();
     });
     const own = el("details", { id: "alert-own", open: Boolean(customRules.trim()) || !result.ok },
-      el("summary", { textContent: "Your rules (the oxiwatch --rules format, docs/oxiwatch.md)" }), text, el("p", { className: "bar" }, apply));
-    const about = el("ul", { className: "hint", id: "alert-about" }, ...(result.builtin ?? []).map((r) => el("li", {}, el("strong", { textContent: r.name }), `: ${r.about}`)));
+      el("summary", { textContent: "My rules (the oxiwatch --rules format, docs/oxiwatch.md)" }), mineCards(), text, el("p", { className: "bar" }, apply));
     const head = el("div", {}, rules, own);
     if (!result.ok) {
       note.textContent = result.message;
       note.className = "err";
-      body.replaceChildren(head, about);
+      body.replaceChildren(head);
       return;
     }
     const view = noticeView(result);
@@ -640,7 +659,73 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     });
     const bar = el("p", { className: "bar" }, download, " ", el("span", { className: "hint", textContent: "Rules run on the logs of the Connections tab (crates/oxiwatch/rules/builtin.rules, the same file oxiwatch --rules reads). Click an alert to show the packets it counted." }));
     const wrap = el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": title }, table);
-    body.replaceChildren(head, bar, wrap, more(idx.length, upto, draw) ?? "", about);
+    body.replaceChildren(head, bar, wrap, more(idx.length, upto, draw) ?? "");
+  }
+
+  /** The rule library, the rules that read this file's logs first (then by alerts, then file order). */
+  function libraryOrder(rules) {
+    return rules.map((r, i) => ({ r, i })).sort((a, b) => (b.r.reads - a.r.reads) || (b.r.alerts - a.r.alerts) || (a.i - b.i)).map((x) => x.r);
+  }
+
+  /** The `rule` blocks of the user's rules text: {name, start, end} (offsets of the text). */
+  function ruleBlocks(text) {
+    const out = [];
+    const re = /^[ \t]*rule[ \t]+([^\s{]+)[^\n]*$/gm;
+    let m;
+    while ((m = re.exec(text))) {
+      let end = m.index + m[0].length;
+      if (!/\}\s*$/.test(m[0])) {
+        const close = /^[ \t]*\}[ \t]*$/gm;
+        close.lastIndex = end;
+        const c = close.exec(text);
+        end = c ? c.index + c[0].length : text.length;
+      }
+      out.push({ name: m[1], start: m.index, end });
+      re.lastIndex = end;
+    }
+    return out;
+  }
+
+  /** The value after `key` in a rule's text, or null. */
+  const ruleValue = (t, key) => new RegExp(`\\b${key}[ \\t]+([^\\s;}]+)`).exec(t)?.[1] ?? null;
+
+  /** Change the threshold or the window of the nth rule of the user's text. */
+  function setRuleValue(n, key, value) {
+    const b = ruleBlocks(customRules)[n];
+    if (!b) return;
+    const t = customRules.slice(b.start, b.end).replace(new RegExp(`(\\b${key}[ \\t]+)[^\\s;}]+`), (_, k) => k + value.trim());
+    customRules = customRules.slice(0, b.start) + t + customRules.slice(b.end);
+    store("oxishark.alerts.custom", customRules);
+    askNotices();
+  }
+
+  /** One card per rule of My rules: threshold and window in fields. */
+  function mineCards() {
+    const list = el("div", { id: "alert-mine" });
+    ruleBlocks(customRules).forEach((b, n) => {
+      const t = customRules.slice(b.start, b.end);
+      const card = el("div", { className: "rule my" }, el("strong", { textContent: b.name }), " ");
+      for (const [key, label] of [["above", "Threshold"], ["window", "Window"]]) {
+        const v = ruleValue(t, key);
+        const input = el("input", { type: "text", size: 8, value: v ?? "", disabled: v === null, placeholder: v === null ? "none" : "", "aria-label": `${label} of ${b.name}` });
+        input.dataset.key = key;
+        input.addEventListener("change", () => { if (input.value.trim()) setRuleValue(n, key, input.value); });
+        card.append(el("label", {}, `${label} `, input), " ");
+      }
+      list.append(card);
+    });
+    return list;
+  }
+
+  /** Edit: a copy of a library rule goes to My rules (as My::Name); the original stays. */
+  function copyRule(r) {
+    const taken = new Set(ruleBlocks(customRules).map((b) => b.name));
+    let name = `My::${r.name}`;
+    for (let k = 2; taken.has(name); k++) name = `My::${r.name}_${k}`;
+    const text = r.text.replace(/^([ \t]*rule[ \t]+)\S+/m, `$1${name}`).trimEnd();
+    customRules = `${customRules.trimEnd()}${customRules.trim() ? "\n\n" : ""}${text}\n`;
+    store("oxishark.alerts.custom", customRules);
+    askNotices();
   }
 
   function drawIo(data) {
