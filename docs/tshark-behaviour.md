@@ -3474,6 +3474,11 @@ candidate as one plus the number retained so far. Standard input
 fails with status 2 on 4.0.17 and 3 on the newer versions.
 See `tools/oracle/read_filter.py` for classic and pcapng examples.
 
+`-c` counts the packets read, not the ones kept, but only a packet that the read filter keeps ends the reading (#832;
+observed on 4.2.2, compared with the other releases in CI). In `corpus/synthetic/ip_fragments.pcap` the packets 3, 6,
+7, 12, 15 and 17 pass `-R 'ip.flags.mf == 0'`. `-c` 1 to 3 prints one packet, 4 to 6 two, 7 three, 8 to 12 four, 13
+to 15 five: the reading ends with the first kept packet whose place in the file is N or later.
+
 ### Selected JSON and EK fields on the second pass (#53)
 
 With `-2 -nr docs/samples/dns_basic.pcap -R ipv6 -T json -e frame.number

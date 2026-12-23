@@ -279,14 +279,15 @@ READ_FILTERS = [
 
 
 def two_pass(rnd):
-    """Options of a two-pass run: read filter and display filter (#774)."""
+    """Options of a two-pass run: read filter, display filter and packet count (#774, #832)."""
     options = ["-2"]
     for flag, values in (
         ("-R", READ_FILTERS),
         ("-Y", [None, None, "udp", "ip.fragment || ipv6.fragment", "frame.number > 1"]),
+        ("-c", [None, *map(str, range(1, 21))]),
     ):
         value = rnd.choice(values)
-        if value is not None:
+        if value is not None and (flag != "-c" or rnd.random() < 0.5):
             options += [flag, value]
     return options
 

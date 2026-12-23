@@ -1,5 +1,5 @@
-//! `-2 -R` with IP fragments. The expected rows are what tshark 4.2.2 prints; the wider
-//! comparison is in `tools/oracle/ip_defrag.py`.
+//! `-2 -R` with IP fragments and `-c`. The expected rows are what tshark 4.2.2 prints; the wider
+//! comparison is in `tools/oracle/ip_defrag.py` and `tools/oracle/read_filter.py`.
 
 #![allow(clippy::expect_used)]
 
@@ -38,6 +38,22 @@ fn a_kept_last_fragment_shows_the_datagram_of_rejected_ones() {
     let file = corpus("ipv4_fragments.pcap");
     let got = rows(&file, &["-R", "ip.flags.mf==0"], &fields);
     assert_eq!(got, ["1 4 5000"]);
+}
+
+/// The count is of packets read, but only a packet that the filter keeps ends the reading (#832).
+#[test]
+fn the_count_ends_the_reading_at_a_kept_packet() {
+    // Packets 3, 6, 7, 12, 15 and 17 have no "more fragments"; UDP completes in 3, 6 and 9.
+    let file = corpus("ip_fragments.pcap");
+    let kept = |filter: &str, count: usize| {
+        let count = count.to_string();
+        rows(&file, &["-R", filter, "-c", &count], &["frame.number"]).len()
+    };
+    let last = (1..=18).map(|n| kept("ip.flags.mf==0", n));
+    let last = last.collect::<Vec<_>>();
+    assert_eq!(last, [1, 1, 1, 2, 2, 2, 3, 4, 4, 4, 4, 4, 5, 5, 5, 6, 6, 6]);
+    let udp = (1..=8).map(|n| kept("udp", n)).collect::<Vec<_>>();
+    assert_eq!(udp, [1, 1, 1, 2, 2, 2, 3, 3]);
 }
 
 /// A capture of UDP fragments over IPv4: time to live (the filter keeps 64), identification,

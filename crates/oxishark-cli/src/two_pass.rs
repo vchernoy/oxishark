@@ -126,7 +126,8 @@ pub(super) fn scan(
         crate::compat(),
         read.as_ref().is_some_and(crate::time_fields::needed),
     );
-    while keep.kept < o.count.map_or(u64::MAX, u64::from) {
+    let mut enough = false;
+    while !enough {
         let Some((mut fr, info)) = reader.next_record().map_err(failure)? else {
             break;
         };
@@ -161,6 +162,9 @@ pub(super) fn scan(
         };
         keep.push(physical, verdict)?;
         flows.defrag_verdict(physical, pass);
+        // `-c` counts the packets read, but only a packet that the filter keeps ends the reading
+        // (observed, #832).
+        enough = pass && o.count.is_some_and(|count| physical >= u64::from(count));
     }
     for record in flows.datagrams_shown_later() {
         keep.set(record, Verdict::PassedOn);
