@@ -82,11 +82,11 @@ The CLI has what the latest release had; for changes made since then, [build fro
 | --- | --- |
 | Files | pcap, pcapng and Ethernet snoop, plain or compressed with gzip, LZ4 or Zstandard, from a file, standard input or a named pipe |
 | Link layers | Ethernet with VLAN and QinQ tags, Linux cooked v1 and v2, BSD null and loopback, PPP, raw IP, radiotap with basic 802.11 headers |
-| Network | ARP, IPv4 with defragmentation, IPv6 with extension headers, ICMP and ICMPv6, tunnels (IP in IP, GRE, VXLAN up to the inner Ethernet header) |
+| Network | ARP, IPv4 with defragmentation, IPv6 with extension headers and defragmentation, ICMP and ICMPv6, tunnels (IP in IP, GRE, VXLAN up to the inner Ethernet header) |
 | Transport | UDP; TCP with streams, relative numbers, `tcp.analysis.*` and reassembly |
 | Applications | DNS over UDP and TCP, mDNS and LLMNR (record contents, EDNS, DNSSEC and SVCB), HTTP/1.x main fields, TLS handshake without decryption (server name, ALPN, versions, ciphers, JA3 and JA4), DHCPv4 |
 | First fields only | NTP, DHCPv6, SSDP, IGMP, OSPF, VRRP, SCTP, DCCP, MPLS, LLDP, AH, ESP |
-| tshark flags | `-r`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, `--export-objects http`, and `-z` for conversations, endpoints, I/O, address trees, following a stream (TCP) and the protocol hierarchy (partial, [#199](../../issues/199)). Choose columns with `-e`: plain `oxishark -r file` has no summary output yet |
+| tshark flags | `-r`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, `--export-objects http`, and `-z` for conversations, endpoints, I/O, address trees, following a stream (TCP and UDP) and the protocol hierarchy (partial, [#199](../../issues/199)). Choose columns with `-e`: plain `oxishark -r file` has no summary output yet |
 | Browser | the same dissectors and nearly all the same filters, offline, with statistics, connections and alerts |
 | Zeek-style logs | a second program, [`oxiwatch`](docs/oxiwatch.md), installed together with `oxishark` |
 
@@ -179,8 +179,8 @@ Windows (x64 and ARM64) are attached to every
 [GitHub release](https://github.com/vchernoy/oxishark/releases) with a `SHA256SUMS` file. No Rust
 is needed. Every archive and installer has two programs: `oxishark` and
 [`oxiwatch`](docs/oxiwatch.md), which writes Zeek-style logs. On Linux or macOS, this installs both
-from the latest release into `~/.local/bin` after checking the SHA-256, and says so if that folder is not on your `PATH` (set `OXISHARK_VERSION`
-to install another release):
+from the latest release into `~/.local/bin` after checking the SHA-256, and says so if that folder
+is not on your `PATH` (set `OXISHARK_VERSION` to install another release):
 
 ```sh
 curl -fsSL https://github.com/vchernoy/oxishark/releases/latest/download/install.sh | sh
