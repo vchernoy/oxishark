@@ -266,7 +266,7 @@ pub struct Trigger {
 }
 
 /// A Zeek time cell (`1700000000.123456`) in microseconds.
-fn micros(cell: &str) -> Option<i64> {
+pub(crate) fn micros(cell: &str) -> Option<i64> {
     let (secs, frac) = cell.split_once('.').unwrap_or((cell, ""));
     let secs: i64 = secs.parse().ok()?;
     let mut f: String = frac.chars().take(6).collect();
@@ -277,7 +277,8 @@ fn micros(cell: &str) -> Option<i64> {
         f.push('0');
     }
     let f: i64 = f.parse().ok()?;
-    Some(secs * 1_000_000 + if secs < 0 { -f } else { f })
+    let secs = secs.checked_mul(1_000_000)?;
+    secs.checked_add(if secs < 0 { -f } else { f })
 }
 
 /// The time cell of [`micros`].
@@ -727,7 +728,7 @@ impl Rules {
     /// links an alert to their packets): of one log, or of the logs of `first` and `then`.
     ///
     /// `logs` may have a `notice` log, one that was written before: its alerts count for the rules
-    /// over alerts, and are not in the result.
+    /// over alerts (but not those of these rules), and are not in the result.
     #[must_use]
     pub fn notices_with_triggers(&self, logs: &[Output]) -> (Output, Vec<Vec<Trigger>>) {
         let (given, logs): (Vec<&Output>, Vec<&Output>) =
@@ -738,7 +739,19 @@ impl Rules {
         // The alerts that rules over alerts see: the given ones, then those of the first layer.
         let mut rows: Vec<Row> = Vec::new();
         if layered {
-            rows.extend(given.iter().flat_map(|o| &o.rows).cloned());
+            // Without those of the same rules from an earlier run: they are raised again.
+            let note = column(&SPEC, "note");
+            let own = |r: &&Row| {
+                let name = note.and_then(|i| r.get(i));
+                self.list.iter().any(|rule| Some(rule.name()) == name)
+            };
+            rows.extend(
+                given
+                    .iter()
+                    .flat_map(|o| &o.rows)
+                    .filter(|r| !own(r))
+                    .cloned(),
+            );
         }
         let given = rows.len();
         if layered {

@@ -76,8 +76,16 @@ pub fn log(spec: &'static LogSpec, mut from: impl BufRead) -> Result<Output, Str
         let mut row = Builder::with_capacity(line.len());
         let cells: Vec<&str> = line.split('\t').collect();
         if cells.len() != *count {
+            if !bytes.ends_with(b"\n") {
+                // The last line of a log that is still being written.
+                break;
+            }
             let found = cells.len();
             return Err(err(format!("{found} columns, not {count} as in #fields")));
+        }
+        let ts = places.first().and_then(|p| cells.get((*p)?));
+        if let Some(ts) = ts.filter(|ts| **ts != UNSET && rules::micros(ts).is_none()) {
+            return Err(err(format!("ts '{ts}' is no time in seconds")));
         }
         for place in places {
             row.cell(place.and_then(|i| cells.get(i)).unwrap_or(&UNSET));
@@ -139,6 +147,8 @@ mod tests {
         let got: Vec<_> = rows.iter().map(pick).collect();
         assert_eq!(got, [cells("1.5", "A::B"), cells("2", "C::D")]);
         assert_eq!(read(""), Ok(vec![]));
+        // The last line is not complete yet.
+        assert_eq!(read("#fields\tts\tnote\n1\tA::B\n2").unwrap().len(), 1);
     }
 
     #[test]
@@ -149,7 +159,9 @@ mod tests {
             ("#path\tconn", "line 1: #path is 'conn', not 'notice'"),
             ("#separator ,", "line 1: #separator is ','"),
             ("#fields\tnote", "line 1: the #fields line has no ts"),
-            ("#fields\tts\tnote\n1\t2\n1", "line 3: 1 columns, not 2"),
+            ("#fields\tts\tnote\n1\t2\n1\n", "line 3: 1 columns, not 2"),
+            ("#fields\tts\n2026-12-23T01:02:03Z\n", "line 2: ts '2026"),
+            ("#fields\tts\n9300000000000\n", "line 2: ts '93"),
         ] {
             let e = read(text).unwrap_err();
             assert!(e.starts_with(want), "{text}: {e}");

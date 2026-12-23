@@ -197,6 +197,15 @@ fn rules_on_a_directory_of_logs() {
         want
     );
 
+    // Nor through a link.
+    #[cfg(unix)]
+    {
+        let link = dir.join("notice.log");
+        std::os::unix::fs::symlink(ours.join("notice.log"), &link).unwrap();
+        assert_eq!(run(&["--logs", &ours_dir, "-d", &path(&dir)]).0, Some(2));
+        std::fs::remove_file(link).unwrap();
+    }
+
     // The alerts of the notice.log that is there count for rules over alerts.
     let over = dir.join("over.rules");
     let text = "rule M::Any { log notice; where note == Conn::Many_Rejected; group src; above 0 }";
@@ -215,6 +224,12 @@ fn rules_on_a_directory_of_logs() {
         text.contains("\"note\":\"M::Any\"") && text.contains("10.9.0.66"),
         "{text}"
     );
+
+    // Those of the same rules are not counted twice.
+    let text = "rule M::Two { log notice; group src, note; above 1 }";
+    std::fs::write(&over, text).unwrap();
+    let more = ["--rules", &path(&over), "--logs", &ours_dir, "--stdout"];
+    assert_eq!(body(&run(&more).1, None), want);
 
     for (args, code, want) in [
         (&["--logs", "."][..], 1, "needs --rules"),
@@ -518,7 +533,7 @@ fn rules_over_the_alerts_of_another_file() {
     assert_eq!(rows(&alone), rows(&both));
     let out = run(&["combined.rules"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    let want = "note: rule SSH::Login_By_Password_Guesser: there is no rule SSH::Password_Guessing";
+    let want = "note: rule SSH::Login_By_Password_Guesser: there is no rule SSH::Password_Guessing in these files";
     assert!(out.status.success() && stderr.contains(want), "{stderr}");
 }
 

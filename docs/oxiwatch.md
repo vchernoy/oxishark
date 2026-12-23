@@ -675,14 +675,16 @@ oxiwatch before it reads the capture, with the file, line and what is wrong
 or from `oxiwatch`, instead of a capture, and writes only the new notices:
 
 ```
-oxiwatch --logs /opt/zeek/logs/2026-12-23 --rules my.rules --stdout
+oxiwatch --logs /opt/zeek/logs/current --rules my.rules --stdout
 ```
 
 - It reads the `<name>.log` files that the rules need, in Zeek's tab-separated format with its default
-  separators (no JSON, no compressed files). Columns are found by their names; others are left out, and
+  separators and times (no JSON, no compressed files). For a day that ZeekControl has put away in
+  parts, join them first: `zcat 2026-12-23/conn.*.log.gz > day/conn.log`. Columns are found by their names; others are left out, and
   a column that the file does not have is unset.
 - Alerts in a `notice.log` there count for [rules over alerts](#rules-over-alerts), each at its own
-  `ts` only: the file does not show what was suppressed.
+  `ts` only: the file does not show what was suppressed. Alerts of the rules that run now are left
+  out, as they are raised again.
 - A `notice.log` in the directory is not replaced: use `-d` or `--stdout`.
 
 ### Rule file format

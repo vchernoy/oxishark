@@ -676,7 +676,7 @@ mod tests {
         assert_eq!(got.matches("tcp.port == 54321").count(), 18, "{got}");
         let wrong = "rule My::X { log notice; where note == Flood::X; group src; above 1 }";
         let got = s.stats_notices("", "", wrong);
-        let remark = "\"remark\":\"rule My::X: there is no rule Flood::X\"";
+        let remark = "\"remark\":\"rule My::X: there is no rule Flood::X in these files\"";
         assert!(got.contains("\"ok\":true") && got.contains(remark), "{got}");
         let wrong = format!("{over}\nrule My::X {{ log notice; where note == My::Both; above 1 }}");
         let got = s.stats_notices("", "", &wrong);

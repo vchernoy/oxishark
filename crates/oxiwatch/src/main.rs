@@ -148,9 +148,10 @@ fn from_capture(capture: &str, checksums: bool) -> Result<Vec<Output>, String> {
 fn from_logs(dir: &Path, rules: &Rules, o: &Options) -> Result<Vec<Output>, String> {
     let names = rules.logs();
     let own = format!("{}.log", rules::SPEC.path);
-    let same = || Some(dir.canonicalize().ok()? == o.dir.canonicalize().ok()?);
-    if !o.stdout && dir.join(&own).exists() && same() == Some(true) {
-        let there = dir.join(own);
+    // Also when a link leads there.
+    let there = dir.join(&own);
+    let same = || Some(there.canonicalize().ok()? == o.dir.join(&own).canonicalize().ok()?);
+    if !o.stdout && same() == Some(true) {
         let message = "is there already: write to another directory (-d) or use --stdout";
         return Err(format!("{} {message}", there.display()));
     }

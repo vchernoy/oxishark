@@ -105,7 +105,9 @@ impl Rules {
                 }
                 for name in named {
                     let Some(base) = self.list.iter().find(|r| r.name() == name) else {
-                        remarks.push(format!("rule {who}: there is no rule {name}"));
+                        remarks.push(format!(
+                            "rule {who}: there is no rule {name} in these files"
+                        ));
                         continue;
                     };
                     if base.reads_alerts() {
@@ -445,7 +447,7 @@ mod tests {
         );
         assert_eq!(
             named("K::Typo", "src").unwrap(),
-            ["rule X: there is no rule K::Typo"]
+            ["rule X: there is no rule K::Typo in these files"]
         );
         assert!(
             named("K::Rejected", "uid")
