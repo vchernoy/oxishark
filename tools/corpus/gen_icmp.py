@@ -191,19 +191,6 @@ def neighbor_discovery():
         v6_message(134, bytes([0, 0x10]) + struct.pack(">HII", 0, 0, 0)),
         v6_message(
             134,
-            bytes(12)
-            + option(8, struct.pack(">HHH", 0, 10, 3600))
-            + option(37, b"https://example.com/portal")
-            + b"".join(
-                option(38, struct.pack(">H", (100 << 3) | code) + addr("64:ff9b::1:2:3")[:12])
-                for code in range(8)
-            )
-            + option(8, struct.pack(">HHH", 0, 1, 2) + bytes(8))
-            + bytes([37, 1])
-            + bytes(6),
-        ),
-        v6_message(
-            134,
             bytes([32, 0xFF])
             + struct.pack(">HII", 65535, 4294967295, 4294967295)
             + option(
@@ -247,6 +234,26 @@ def v6_errors():
     ]
 
 
+def router_options():
+    """A router advertisement with the interval, captive portal and PREF64 options."""
+    return [
+        v6_message(
+            134,
+            bytes(12)
+            + option(8, struct.pack(">HHH", 0, 10, 3600))
+            + option(37, b"https://example.com/portal")
+            + b"".join(
+                option(38, struct.pack(">H", (100 << 3) | code) + addr("64:ff9b::1:2:3")[:12])
+                for code in range(8)
+            )
+            + option(8, struct.pack(">HHH", 0, 1, 2) + bytes(8))
+            + bytes([37, 1])
+            + bytes(6)
+            + option(37, "caf\u00e9".encode() + bytes(1)),
+        ),
+    ]
+
+
 def multicast_listener():
     """Multicast listener discovery (RFC 2710 and 3810)."""
     group = addr("ff02::1:ff00:1")
@@ -279,7 +286,19 @@ def multicast_listener():
             + record(2, [], b"\x01\x02\x03\x04"),
             dst="ff02::16",
         ),
+        # Interval codes from 128 are floating point; a report shows its records past the count.
+        *(
+            v6_message(130, bytes([0, 100, 0, 0]) + group + bytes([2, qqic, 0, 0]))
+            for qqic in (0x80, 0x81, 0x90, 0xFF)
+        ),
+        v6_message(143, bytes(2) + struct.pack(">H", 1) + record(4, []) + record(3, [])),
+        v6_message(143, bytes(4) + b"z" * 12),
     ]
+
+
+def v6_options():
+    """Frames of `icmpv6_mld.pcap`: later router options and multicast listener discovery."""
+    return router_options() + multicast_listener()
 
 
 def v6():
@@ -298,7 +317,7 @@ def v6():
     bad = bytearray(out[0])
     bad[56:58] = b"\xbe\xef"
     out.append(bytes(bad))
-    return out + neighbor_discovery() + v6_errors() + multicast_listener()
+    return out + neighbor_discovery() + v6_errors()
 
 
 if __name__ == "__main__":
@@ -306,3 +325,4 @@ if __name__ == "__main__":
     os.makedirs(out, exist_ok=True)
     (out / "icmp_types.pcap").write_bytes(pcap_bytes(1, v4(), t0=1700000000))
     (out / "icmpv6_types.pcap").write_bytes(pcap_bytes(1, v6(), t0=1700000000))
+    (out / "icmpv6_mld.pcap").write_bytes(pcap_bytes(1, v6_options(), t0=1700000000))

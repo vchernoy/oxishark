@@ -235,4 +235,4 @@ def check(label, frames, v6, fields):
 if __name__ == "__main__":
     check("ICMP", gen_icmp.v4(), False, V4)
     if hasattr(gen_icmp, "v6"):
-        check("ICMPv6", gen_icmp.v6(), True, V6)
+        check("ICMPv6", gen_icmp.v6() + gen_icmp.v6_options(), True, V6)

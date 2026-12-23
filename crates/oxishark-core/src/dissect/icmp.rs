@@ -447,7 +447,7 @@ fn multicast_listener(kind: u8, d: &[u8], f: &mut Fields) {
             }
             if let Some(n) = be16(d, 6) {
                 f.set("icmpv6.mldr.nb_mcast_records", n);
-                address_records(d, usize::from(n), f);
+                address_records(d, f);
             }
         }
         _ => {}
@@ -465,7 +465,13 @@ fn query_v2(d: &[u8], f: &mut Fields) {
         f.set("icmpv6.mld.flag.reserved", v >> 4);
     }
     if let Some(v) = byte(d, 25) {
-        f.set("icmpv6.mld.qqi", v);
+        // RFC 3810 section 5.1.9: a code from 128 is a floating-point interval.
+        let interval = if v < 128 {
+            u32::from(v)
+        } else {
+            (u32::from(v & 0xf) | 0x10) << (((v >> 4) & 7) + 3)
+        };
+        f.set("icmpv6.mld.qqi", interval);
     }
     if let Some(n) = be16(d, 26) {
         f.set("icmpv6.mld.nb_sources", n);
@@ -478,10 +484,11 @@ fn query_v2(d: &[u8], f: &mut Fields) {
     }
 }
 
-/// The multicast address records of an `MLDv2` report.
-fn address_records(d: &[u8], count: usize, f: &mut Fields) {
+/// The multicast address records of an `MLDv2` report: up to the end of the message, whatever
+/// number of records it announces (observed on tshark 4.2.2).
+fn address_records(d: &[u8], f: &mut Fields) {
     let mut at = 8;
-    for _ in 0..count {
+    loop {
         let Some(record_type) = byte(d, at) else {
             return;
         };
@@ -781,11 +788,8 @@ fn option_fields(ty: u8, units: u8, o: &[u8], f: &mut Fields) {
         37 => {
             let end = length.min(o.len());
             let text = o.get(2..end).unwrap_or_default();
-            let text = text.split(|&b| b == 0).next().unwrap_or_default();
-            if end >= length && text.is_ascii() {
-                f.set_text("icmpv6.opt.captive_portal", || {
-                    text.iter().map(|&b| char::from(b)).collect()
-                });
+            if end >= length {
+                f.set_text("icmpv6.opt.captive_portal", || crate::dns_rr::text(text));
             }
         }
         38 => pref64(o, f),

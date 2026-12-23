@@ -12,12 +12,12 @@
 //! protocol detection (`src/analyzer/protocol/pia/PIA.cc`) were read; the behaviour is
 //! reimplemented, not copied (see `docs/oxiwatch.md`).
 use super::text::{flag, opt_string};
-use crate::analyzer::{Analyzer, Ctx};
-use crate::conn::Proto;
+use crate::analyzer::{Analyzer, ByConn, Ctx};
+use crate::conn::{Proto, Uid};
 use crate::log::{is_local, seconds};
 use crate::packet::{TCP_ACK, TCP_SYN, Transport};
-use crate::writer::{LogSpec, UNSET};
-use std::collections::{BTreeMap, HashMap};
+use crate::writer::{LogSpec, Row, UNSET};
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 /// Zeek 9's default `ssh.log` columns.
@@ -64,23 +64,21 @@ const MSG_NEWKEYS: u8 = 21;
 /// `ssh.log`.
 #[derive(Debug, Default)]
 pub(super) struct Ssh {
-    conns: HashMap<String, Conn>,
-    rows: Vec<(u64, Vec<String>)>,
+    /// The open TCP connections that carry SSH or still may.
+    conns: ByConn<Box<Conn>>,
+    rows: Vec<(u64, Row)>,
 }
 
 #[derive(Debug, Default)]
 struct Conn {
-    /// The first packet was not the originator's SYN: Zeek's analyzer ignores the connection.
-    partial: bool,
-    seen_first: bool,
     streams: [Stream; 2],
     /// Payload bytes of both sides (for `DPD::ignore_violations_after`).
     bytes: u64,
     pia: Pia,
     /// The running analyzer (attached by port or by the signatures), if any.
-    analyzer: Option<Parser>,
+    analyzer: Option<Box<Parser>>,
     /// The row (`c$ssh`): it outlives the analyzer.
-    info: Option<Info>,
+    info: Option<Box<Info>>,
     /// `ssh` is in the connection's `service`.
     confirmed: bool,
 }
@@ -102,7 +100,7 @@ struct Pia {
 #[derive(Debug, Clone)]
 struct Info {
     ts: u64,
-    uid: String,
+    uid: Uid,
     orig: (IpAddr, u16),
     resp: (IpAddr, u16),
     version: Option<u8>,
@@ -212,15 +210,18 @@ impl Analyzer for Ssh {
         if seen.proto != Proto::Tcp {
             return;
         }
-        let conn = self.conns.entry(seen.uid.clone()).or_insert_with(|| Conn {
-            analyzer: (seen.resp.1 == PORT).then(Parser::default),
-            ..Conn::default()
-        });
         let is_orig = ctx.addrs().0 == seen.orig.0 && sport == seen.orig.1;
-        if !conn.seen_first {
-            conn.seen_first = true;
-            conn.partial = !(is_orig && flags & TCP_SYN != 0 && flags & TCP_ACK == 0);
+        // Zeek's analyzer ignores a connection whose first packet is not the originator's SYN.
+        if seen.new && is_orig && flags & TCP_SYN != 0 && flags & TCP_ACK == 0 {
+            let conn = Conn {
+                analyzer: (seen.resp.1 == PORT).then(Box::default),
+                ..Conn::default()
+            };
+            self.conns.insert(seen.index, Box::new(conn));
         }
+        let Some(conn) = self.conns.get_mut(&seen.index) else {
+            return;
+        };
         let payload = ctx.payload();
         conn.bytes += payload.len() as u64;
         let side = usize::from(!is_orig);
@@ -236,30 +237,37 @@ impl Analyzer for Ssh {
                 conn.event(e, ts, seen, &mut self.rows);
             }
         }
-    }
-
-    fn finish(&mut self) -> Vec<Vec<String>> {
-        // Zeek's `finalize_ssh`: a row not written at a successful login is written when the
-        // connection is removed.
-        let mut uids: Vec<&String> = self.conns.keys().collect();
-        uids.sort();
-        for uid in uids {
-            if let Some(info) = self.conns.get(uid).and_then(|c| c.info.as_ref()) {
-                if !info.logged {
-                    self.rows.push((info.ts, cells(info)));
-                }
+        if conn.over() {
+            if conn.info.is_none() {
+                self.conns.remove(&seen.index);
+            } else {
+                conn.streams = [Stream::default(), Stream::default()];
+                conn.pia = Pia {
+                    skipping: true,
+                    ..Pia::default()
+                };
             }
         }
+    }
+
+    fn ended(&mut self, conn: u64) -> Option<&'static str> {
+        let c = self.conns.remove(&conn)?;
+        // Zeek's `finalize_ssh`: a row not written at a successful login is written when the
+        // connection is removed.
+        if let Some(info) = c.info.as_ref().filter(|i| !i.logged) {
+            self.rows.push((info.ts, cells(info).into()));
+        }
+        c.confirmed.then_some("ssh")
+    }
+
+    fn finish(&mut self) -> Vec<Row> {
         let mut rows = std::mem::take(&mut self.rows);
-        rows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        rows.sort_unstable();
         rows.into_iter().map(|(_, row)| row).collect()
     }
 
-    fn service(&self, uid: &str) -> Option<&'static str> {
-        self.conns
-            .get(uid)
-            .is_some_and(|c| c.confirmed)
-            .then_some("ssh")
+    fn service(&self, conn: u64) -> Option<&'static str> {
+        self.conns.get(&conn)?.confirmed.then_some("ssh")
     }
 
     fn decides_service(&self) -> Option<&'static str> {
@@ -268,12 +276,16 @@ impl Analyzer for Ssh {
 }
 
 impl Conn {
+    /// Nothing that follows on the connection can matter: no analyzer runs, and the signatures
+    /// can no longer attach one.
+    fn over(&self) -> bool {
+        self.analyzer.is_none()
+            && (self.pia.skipping || self.pia.fired || self.pia.matched.contains(&Some(false)))
+    }
+
     /// One in-order piece of a direction's stream: to the analyzer, then to protocol detection.
     fn deliver(&mut self, is_orig: bool, data: &[u8]) -> Vec<Event> {
         let mut events = Vec::new();
-        if self.partial {
-            return events;
-        }
         if let Some(p) = self.analyzer.as_mut() {
             p.deliver(is_orig, data, &mut events);
         }
@@ -295,7 +307,7 @@ impl Conn {
             if !pia.fired && pia.matched == [Some(true), Some(true)] {
                 pia.fired = true;
                 if self.analyzer.is_none() {
-                    let mut p = Parser::default();
+                    let mut p = Box::<Parser>::default();
                     for (o, d) in &pia.buffer {
                         p.deliver(*o, d, &mut events);
                     }
@@ -311,13 +323,7 @@ impl Conn {
     }
 
     /// The script's handlers.
-    fn event(
-        &mut self,
-        e: Event,
-        ts: u64,
-        seen: &crate::conn::Seen,
-        rows: &mut Vec<(u64, Vec<String>)>,
-    ) {
+    fn event(&mut self, e: Event, ts: u64, seen: &crate::conn::Seen, rows: &mut Vec<(u64, Row)>) {
         match e {
             Event::Violation => {
                 // DPD stops the analyzer and withdraws the service, within the first 10 KiB.
@@ -365,7 +371,7 @@ impl Conn {
                 }
                 if authenticated && !info.logged {
                     info.logged = true;
-                    rows.push((info.ts, cells(info)));
+                    rows.push((info.ts, cells(info).into()));
                     // `SSH::disable_analyzer_after_detection`.
                     self.analyzer = None;
                 }
@@ -377,9 +383,9 @@ impl Conn {
     fn session(&mut self, ts: u64, seen: &crate::conn::Seen) -> &mut Info {
         self.info.get_or_insert_with(|| {
             let (o, r) = (is_local(seen.orig.0), is_local(seen.resp.0));
-            Info {
+            Box::new(Info {
                 ts,
-                uid: seen.uid.clone(),
+                uid: seen.uid,
                 orig: seen.orig,
                 resp: seen.resp,
                 version: None,
@@ -396,7 +402,7 @@ impl Conn {
                 host_key_fingerprint: None,
                 logged: false,
                 capabilities: None,
-            }
+            })
         })
     }
 }
@@ -488,7 +494,7 @@ fn cells(i: &Info) -> Vec<String> {
     let opt = |v: &Option<Vec<u8>>| opt_string(v.as_deref());
     vec![
         seconds(i.ts),
-        i.uid.clone(),
+        i.uid.to_string(),
         i.orig.0.to_string(),
         i.orig.1.to_string(),
         i.resp.0.to_string(),

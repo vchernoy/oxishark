@@ -27,6 +27,7 @@
 use crate::capture::Frame;
 use crate::dissect::{Compat, FieldPlan, Fields, dissect_as};
 use crate::stats::icmp::Reply;
+use crate::text::Text as _;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -705,15 +706,15 @@ impl Annotation {
         // A note that only carries the matching fields is not a reassembly.
         let reasm = self.reasm.as_deref().filter(|r| !r.only_pairs());
         let mut out: Vec<(&'static str, String)> = Vec::with_capacity(6);
-        out.push(("tcp.stream", self.stream.to_string()));
+        out.push(("tcp.stream", self.stream.text()));
         if self.show_seq {
-            out.push(("tcp.seq", self.seq.to_string()));
+            out.push(("tcp.seq", self.seq.text()));
         }
         if let Some(n) = self.nxtseq {
-            out.push(("tcp.nxtseq", n.to_string()));
+            out.push(("tcp.nxtseq", n.text()));
         }
         if self.show_ack {
-            out.push(("tcp.ack", self.ack.to_string()));
+            out.push(("tcp.ack", self.ack.text()));
         }
         if self.analyze && self.show_analysis && self.ta.exists {
             self.analysis_fields(&mut out);
@@ -790,7 +791,7 @@ impl Annotation {
         let ta = &self.ta;
         let one = || "1".to_string();
         if ta.frame_acked != 0 {
-            out.push(("tcp.analysis.acks_frame", ta.frame_acked.to_string()));
+            out.push(("tcp.analysis.acks_frame", ta.frame_acked.text()));
             if ta.partial {
                 out.push(("tcp.analysis.partial_ack", one()));
             }
@@ -805,14 +806,8 @@ impl Annotation {
             out.push(("tcp.analysis.initial_rtt", rel_time(self.initial_rtt)));
         }
         if ta.bytes_in_flight != 0 {
-            out.push((
-                "tcp.analysis.bytes_in_flight",
-                ta.bytes_in_flight.to_string(),
-            ));
-            out.push((
-                "tcp.analysis.push_bytes_sent",
-                ta.push_bytes_sent.to_string(),
-            ));
+            out.push(("tcp.analysis.bytes_in_flight", ta.bytes_in_flight.text()));
+            out.push(("tcp.analysis.push_bytes_sent", ta.push_bytes_sent.text()));
         }
         if ta.flags == 0 {
             return;
@@ -825,7 +820,7 @@ impl Annotation {
             out.push(("tcp.analysis.retransmission", one()));
             if ta.rto != 0 {
                 out.push(("tcp.analysis.rto", rel_time(ta.rto)));
-                out.push(("tcp.analysis.rto_frame", ta.rto_frame.to_string()));
+                out.push(("tcp.analysis.rto_frame", ta.rto_frame.text()));
             }
         }
         if ta.flags & FAST_RETRANSMISSION != 0 {
@@ -861,11 +856,8 @@ impl Annotation {
             if ta.flags & DUPLICATE_ACK != 0 {
                 out.push(("tcp.analysis.duplicate_ack", one()));
             }
-            out.push(("tcp.analysis.duplicate_ack_num", ta.dupack_num.to_string()));
-            out.push((
-                "tcp.analysis.duplicate_ack_frame",
-                ta.dupack_frame.to_string(),
-            ));
+            out.push(("tcp.analysis.duplicate_ack_num", ta.dupack_num.text()));
+            out.push(("tcp.analysis.duplicate_ack_frame", ta.dupack_frame.text()));
             out.push(("tcp.analysis.duplicate_ack", one()));
         }
         if ta.flags & ZERO_WINDOW_PROBE != 0 {

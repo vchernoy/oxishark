@@ -15,11 +15,11 @@ mod x509;
 
 use super::text::flag;
 use crate::Output;
-use crate::analyzer::{Analyzer, Ctx};
-use crate::conn::Proto;
+use crate::analyzer::{Analyzer, ByConn, Ctx};
+use crate::conn::{Proto, Uid};
 use crate::log::seconds;
 use crate::packet::{TCP_ACK, TCP_SYN};
-use crate::writer::{EMPTY, LogSpec, UNSET, escape};
+use crate::writer::{EMPTY, LogSpec, Row, UNSET, escape};
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
 
@@ -288,7 +288,7 @@ enum Mode {
 struct Certificates {
     /// When each (fingerprint, `host_cert`, `client_cert`) was last logged.
     known: HashMap<(String, bool, bool), u64>,
-    rows: Vec<Vec<String>>,
+    rows: Vec<Row>,
 }
 
 impl Certificates {
@@ -313,7 +313,7 @@ impl Certificates {
         row.extend(cert.cells());
         row.push(flag(host));
         row.push(flag(client));
-        self.rows.push(row);
+        self.rows.push(row.into());
     }
 }
 
@@ -361,7 +361,7 @@ impl Session {
 #[derive(Debug)]
 struct Conn {
     index: u64,
-    uid: String,
+    uid: Uid,
     /// The originator and responder as the connection table names them now (it may swap them
     /// after the first packets).
     orig: (IpAddr, u16),
@@ -378,14 +378,16 @@ struct Conn {
     /// Each direction has started encrypting.
     encrypted: [bool; 2],
     mode: Mode,
-    session: Option<Session>,
+    session: Option<Box<Session>>,
 }
 
 impl Conn {
     fn session(&mut self, ts: u64) -> &mut Session {
-        self.session.get_or_insert_with(|| Session {
-            ts,
-            ..Session::default()
+        self.session.get_or_insert_with(|| {
+            Box::new(Session {
+                ts,
+                ..Session::default()
+            })
         })
     }
 
@@ -766,8 +768,10 @@ fn server_key_exchange(s: &mut Session, msg: &[u8]) {
 /// The `ssl.log` analyzer.
 #[derive(Debug, Default)]
 pub(crate) struct Ssl {
-    conns: HashMap<String, Conn>,
-    created: u64,
+    /// The open TCP connections that may carry TLS.
+    conns: ByConn<Box<Conn>>,
+    /// The rows of the connections that have ended, with their time and connection number.
+    rows: Vec<((u64, u64), Row)>,
     certs: Certificates,
 }
 
@@ -783,18 +787,16 @@ impl Analyzer for Ssl {
         let Some((flags, seq)) = ctx.tcp() else {
             return;
         };
-        let created = &mut self.created;
-        let conn = self.conns.entry(ctx.conn.uid.clone()).or_insert_with(|| {
-            *created += 1;
+        if ctx.conn.new {
             let ssl_port = SSL_PORTS.contains(&ctx.conn.resp.1);
             let (sender, receiver) = if ctx.conn.from_orig {
                 (ctx.conn.orig, ctx.conn.resp)
             } else {
                 (ctx.conn.resp, ctx.conn.orig)
             };
-            Conn {
-                index: *created,
-                uid: ctx.conn.uid.clone(),
+            let conn = Conn {
+                index: ctx.conn.index,
+                uid: ctx.conn.uid,
                 orig: ctx.conn.orig,
                 resp: ctx.conn.resp,
                 ends: [sender, receiver],
@@ -805,8 +807,13 @@ impl Analyzer for Ssl {
                 encrypted: [false; 2],
                 mode: if ssl_port { Mode::Active } else { Mode::Probe },
                 session: None,
-            }
-        });
+            };
+            self.conns.insert(ctx.conn.index, Box::new(conn));
+        }
+        let Some(conn) = self.conns.get_mut(&ctx.conn.index) else {
+            // Not TLS.
+            return;
+        };
         conn.orig = ctx.conn.orig;
         conn.resp = ctx.conn.resp;
         let sender = if ctx.conn.from_orig {
@@ -840,26 +847,31 @@ impl Analyzer for Ssl {
         stream.segment(seq, syn, payload, announced);
         if conn.mode == Mode::Probe {
             conn.probe(ctx.ts(), &mut self.certs);
-            return;
-        }
-        conn.records(side, ctx.ts(), &mut self.certs);
-        if let Some(stream) = conn.streams.get_mut(side) {
-            if stream.broken {
-                stream.release();
+        } else {
+            conn.records(side, ctx.ts(), &mut self.certs);
+            if let Some(stream) = conn.streams.get_mut(side) {
+                if stream.broken {
+                    stream.release();
+                }
             }
+        }
+        if conn.mode == Mode::Stopped && conn.session.is_none() {
+            self.conns.remove(&ctx.conn.index);
         }
     }
 
-    fn finish(&mut self) -> Vec<Vec<String>> {
-        let mut list: Vec<&Conn> = self
-            .conns
-            .values()
-            .filter(|c| c.session.is_some())
-            .collect();
-        list.sort_by_key(|c| (c.session.as_ref().map_or(0, |s| s.ts), c.index));
-        list.into_iter()
-            .filter_map(|c| Some(row(c, c.session.as_ref()?)))
-            .collect()
+    fn ended(&mut self, conn: u64) -> Option<&'static str> {
+        let c = self.conns.remove(&conn)?;
+        let session = c.session.as_ref()?;
+        self.rows
+            .push(((session.ts, c.index), row(&c, session).into()));
+        session.confirmed.then_some("ssl")
+    }
+
+    fn finish(&mut self) -> Vec<Row> {
+        let mut rows = std::mem::take(&mut self.rows);
+        rows.sort_by_key(|r| r.0);
+        rows.into_iter().map(|(_, r)| r).collect()
     }
 
     fn other_specs(&self) -> Vec<&'static LogSpec> {
@@ -873,8 +885,8 @@ impl Analyzer for Ssl {
         }]
     }
 
-    fn service(&self, uid: &str) -> Option<&'static str> {
-        let c = self.conns.get(uid)?;
+    fn service(&self, conn: u64) -> Option<&'static str> {
+        let c = self.conns.get(&conn)?;
         c.session.as_ref()?.confirmed.then_some("ssl")
     }
 }
@@ -906,7 +918,7 @@ fn row(c: &Conn, s: &Session) -> Vec<String> {
         .and_then(|names| Some(x509::matches(names, s.server_name.as_deref()?)));
     vec![
         seconds(s.ts),
-        c.uid.clone(),
+        c.uid.to_string(),
         c.orig.0.to_string(),
         c.orig.1.to_string(),
         c.resp.0.to_string(),

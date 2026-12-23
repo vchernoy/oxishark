@@ -12,7 +12,8 @@ mod expr;
 mod parse;
 
 use crate::Output;
-use crate::writer::{EMPTY, LogSpec, UNSET, escape};
+use crate::writer::{EMPTY, LogSpec, Row, UNSET, ascii, ascii_cell, escape};
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 
@@ -164,7 +165,7 @@ impl Group {
 /// when it fired.
 struct Fired {
     t: i64,
-    row: Vec<String>,
+    row: Row,
     log: &'static str,
     rows: Vec<usize>,
 }
@@ -199,10 +200,10 @@ fn column(spec: &LogSpec, name: &str) -> Option<usize> {
 }
 
 impl Rule {
-    fn cell<'r>(&self, row: &'r [String], name: &str) -> &'r str {
+    fn cell<'r>(&self, row: &'r [Cow<'_, str>], name: &str) -> &'r str {
         column(self.log, name)
             .and_then(|i| row.get(i))
-            .map_or(UNSET, String::as_str)
+            .map_or(UNSET, Cow::as_ref)
     }
 
     fn grouped(&self, name: &str) -> bool {
@@ -218,7 +219,7 @@ impl Rule {
         }
     }
 
-    fn group_text(&self, row: &[String]) -> String {
+    fn group_text(&self, row: &[Cow<'_, str>]) -> String {
         if self.group.is_empty() {
             return "all rows".into();
         }
@@ -226,19 +227,19 @@ impl Rule {
             .iter()
             .map(|&i| {
                 let name = self.log.fields.get(i).map_or("?", |(n, _)| *n);
-                let value = row.get(i).map_or(UNSET, String::as_str);
+                let value = row.get(i).map_or(UNSET, Cow::as_ref);
                 format!("{name}={value}")
             })
             .collect::<Vec<_>>()
             .join(" ")
     }
 
-    fn expand(&self, parts: &[Part], row: &[String], n: &str) -> String {
+    fn expand(&self, parts: &[Part], row: &[Cow<'_, str>], n: &str) -> String {
         let mut out = String::new();
         for p in parts {
             match p {
                 Part::Text(t) => out.push_str(t),
-                Part::Column(i) => out.push_str(row.get(*i).map_or(UNSET, String::as_str)),
+                Part::Column(i) => out.push_str(row.get(*i).map_or(UNSET, Cow::as_ref)),
                 Part::N => out.push_str(n),
                 Part::Threshold => out.push_str(&self.above_text),
                 Part::Window => {
@@ -252,7 +253,7 @@ impl Rule {
     }
 
     /// The notice.log row for a group that went over the threshold at `row`.
-    fn notice(&self, row: &[String], value: f64) -> Vec<String> {
+    fn notice(&self, row: &[Cow<'_, str>], value: f64) -> Row {
         // `n` is a count: a sum is cut to a whole number.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let n = (value.max(0.0).floor() as u64).to_string();
@@ -310,28 +311,33 @@ impl Rule {
             UNSET.into(),
             UNSET.into(),
         ]
+        .into()
     }
 
     /// Runs the rule over the rows of its log, in time order; returns the notices.
-    fn run(&self, rows: &[Vec<String>]) -> Vec<Fired> {
+    ///
+    /// A rule sees the cells as the tab-separated log shows them (times and intervals with six
+    /// decimals; see [`crate::writer`]).
+    fn run(&self, rows: &[Row]) -> Vec<Fired> {
         let ts = column(self.log, "ts");
-        let mut timed: Vec<(i64, usize, &Vec<String>)> = rows
+        let mut timed: Vec<(i64, usize, &Row)> = rows
             .iter()
             .enumerate()
-            .filter_map(|(k, r)| Some((micros(r.get(ts?)?)?, k, r)))
+            .filter_map(|(k, r)| Some((micros(&ascii_cell("time", r.get(ts?)?))?, k, r)))
             .collect();
         timed.sort_by_key(|(t, _, _)| *t);
         let start = timed.first().map_or(0, |(t, _, _)| *t);
         let mut groups: HashMap<Vec<String>, Group> = HashMap::new();
         let mut out = Vec::new();
         for (t, k, row) in timed {
-            if self.cond.as_ref().is_some_and(|c| !c.matches(row)) {
+            let row: Vec<Cow<'_, str>> = ascii(self.log, row).collect();
+            if self.cond.as_ref().is_some_and(|c| !c.matches(&row)) {
                 continue;
             }
             let key: Vec<String> = self
                 .group
                 .iter()
-                .map(|&i| row.get(i).cloned().unwrap_or_default())
+                .map(|&i| row.get(i).map(ToString::to_string).unwrap_or_default())
                 .collect();
             let g = groups.entry(key).or_default();
             match &self.window {
@@ -352,7 +358,7 @@ impl Rule {
             let item = match self.agg {
                 Agg::Rows => Item::None,
                 Agg::Distinct(i) => {
-                    let v = row.get(i).map_or(UNSET, String::as_str);
+                    let v = row.get(i).map_or(UNSET, Cow::as_ref);
                     if matches!(v, "-" | "(empty)") {
                         continue;
                     }
@@ -374,7 +380,7 @@ impl Rule {
             if value > self.above && g.quiet_until.is_none_or(|q| t >= q) {
                 out.push(Fired {
                     t,
-                    row: self.notice(row, value),
+                    row: self.notice(&row, value),
                     log: self.log.path,
                     rows: g.events.iter().map(|(_, _, k)| *k).collect(),
                 });
@@ -438,14 +444,7 @@ impl Rules {
         let mut all: Vec<Fired> = Vec::new();
         for r in &self.rules {
             if let Some(log) = logs.iter().find(|o| o.spec.path == r.log.path) {
-                // Rules see the cells as the tab-separated log shows them (times and intervals
-                // with six decimals; see `crate::writer`).
-                let rows: Vec<Vec<String>> = log
-                    .rows
-                    .iter()
-                    .map(|row| crate::writer::ascii(log.spec, row))
-                    .collect();
-                all.extend(r.run(&rows));
+                all.extend(r.run(&log.rows));
             }
         }
         all.sort_by_key(|f| f.t);
@@ -502,13 +501,19 @@ mod tests {
         row
     }
 
+    fn cells(rows: &[Row]) -> Vec<Vec<String>> {
+        rows.iter()
+            .map(|r| r.cells().map(str::to_string).collect())
+            .collect()
+    }
+
     fn run(rules: &str, rows: Vec<Vec<String>>) -> Vec<Vec<String>> {
         let r = Rules::parse(rules).unwrap();
-        r.notices(&[Output {
+        let out = r.notices(&[Output {
             spec: &crate::log::SPEC,
-            rows,
-        }])
-        .rows
+            rows: rows.into_iter().map(Row::from).collect(),
+        }]);
+        cells(&out.rows)
     }
 
     #[test]
@@ -604,7 +609,7 @@ mod tests {
         let r = Rules::parse(SCAN).unwrap();
         let (out, triggers) = r.notices_with_triggers(&[Output {
             spec: &crate::log::SPEC,
-            rows,
+            rows: rows.into_iter().map(Row::from).collect(),
         }]);
         assert_eq!(out.rows.len(), 1);
         assert_eq!(

@@ -28,10 +28,13 @@ to what the table needs (`src/packet.rs`) and Zeek's log format (`src/log.rs`).
 ## Adding a log
 
 Every frame is dissected once; the connection table counts it and returns its connection (`Seen`:
-uid, endpoints, direction). Then each protocol analyzer sees the packet (`analyzer::Ctx`: the
-frame, oxishark's dissected fields, the connection, the transport payload bytes). At the end each
-analyzer gives its rows; `writer::text` writes them in Zeek's format and an analyzer can name the
-connection's `service` for conn.log. An analyzer that fills two logs from the same state gives the
+uid, number, endpoints, direction). Then each protocol analyzer sees the packet (`analyzer::Ctx`:
+the frame, oxishark's dissected fields, the connection, the transport payload bytes). An analyzer
+keeps state by connection number, only for connections that may still carry its protocol, and is
+told when a connection ends (`ended`): it then makes its rows (`writer::Row`, one text per row),
+drops the state and names the connection's `service` for conn.log. At the end of the capture every
+connection ends and each analyzer gives its rows in order; `writer::write_text` writes them in
+Zeek's format. An analyzer that fills two logs from the same state gives the
 second one through `other_specs` and `finish_others` (`x509.log` beside `ssl.log`).
 
 A new log is one file under `crates/oxiwatch/src/analyzers/` that implements
@@ -182,7 +185,8 @@ handling):
 - a **Log** picker for the protocol logs of the same pass (`dns.log`, `http.log`, `ssl.log`,
   `x509.log`, `ssh.log`, `dhcp.log`, the NTP logs): Zeek's columns, sorting, a download of the same text as
   `oxiwatch --stdout --log <name>`, and a click on a row filters the packets of its connection
-  (by `uid`, or every connection of a `dhcp.log` row's `uids`; `x509.log` rows name none). The rows come from
+  (by `uid`, or every connection of a `dhcp.log` row's `uids`; an `x509.log` row names none and leads to the
+  first connection whose chain in `ssl.log` lists its fingerprint). The rows come from
   `Logs::finish_with_conns`, so they are the ones `oxiwatch` writes at the end of the capture.
 
 ## dns.log
@@ -476,7 +480,7 @@ Reference Zeek 9.0.2 (`zeek -C -r`), `tools/zeek/compare.py <dir> --log http` (r
 `ts`, endpoints and `trans_depth`; file ids not compared; sets compared as sets), on 2026-12-22:
 
 - the 7 captures in the repository with HTTP (39 rows): all rows found, all cells equal;
-- `crates/oxiwatch/tests/data/http_cases.pcap` (85 rows, written by
+- `crates/oxiwatch/tests/data/http_cases.pcap` (87 rows, written by
   `tools/corpus/gen_http_zeek.py`: bodies of each kind, gzip/deflate, multipart, pipelining, split,
   reordered and retransmitted segments, 1xx, HEAD/204/304, HTTP/0.9, CONNECT, upgrade, escapes, odd
   lines and lengths): all rows found, all cells equal;
@@ -829,11 +833,15 @@ Reading the table:
   of oxishark's dissectors, so traffic of many protocols costs it more than it costs Zeek's
   analyzers, which only look at what their scripts load.
 - `--json` costs nothing measurable.
-- Memory: oxiwatch uses far less on small and medium captures, but its peak grows with the number
-  of connections because it keeps every row until the end of the capture (Zeek writes a row when
-  the connection is removed): on the whole bigFlows.pcap it is 179 MiB, between `zeek-minimal`
-  (171 MiB) and `zeek` (208 MiB). Writing rows as connections end is issue
-  [#636](https://github.com/vchernoy/oxishark/issues/636).
+- Memory: since [#636](https://github.com/vchernoy/oxishark/issues/636) (2026-12-23, after the table
+  above) oxiwatch keeps the state of a connection only while it is open and only in the analyzers
+  whose protocol it may carry, and a finished row takes one small text. Rows still wait for the end
+  of the capture, because they are written in time order (Zeek writes a row when the connection is
+  removed). Peak RSS of oxiwatch before and after: gen100 41 to 13 MB, bigflows 64 to 13 MB, the
+  whole bigFlows.pcap 216 to 28 MB, 300,000 UDP connections of one packet 829 to 180 MB.
+  With many connections open, one that has been quiet for its inactivity timeout and a minute more
+  is ended early. That changes a row only when capture times then step back by more than a minute
+  (joined captures): the connection is split there, as Zeek splits it.
 
 ## ssh.log
 
