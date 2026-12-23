@@ -1397,6 +1397,36 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("tls.handshake.extensions_reneg_info_len"),
     },
     FieldDef {
+        name: "tls.handshake.ja3_full",
+        ty: FieldType::Str,
+        source: Source::Direct("tls.handshake.ja3_full"),
+    },
+    FieldDef {
+        name: "tls.handshake.ja3",
+        ty: FieldType::Str,
+        source: Source::Direct("tls.handshake.ja3"),
+    },
+    FieldDef {
+        name: "tls.handshake.ja3s_full",
+        ty: FieldType::Str,
+        source: Source::Direct("tls.handshake.ja3s_full"),
+    },
+    FieldDef {
+        name: "tls.handshake.ja3s",
+        ty: FieldType::Str,
+        source: Source::Direct("tls.handshake.ja3s"),
+    },
+    FieldDef {
+        name: "tls.handshake.ja4",
+        ty: FieldType::Str,
+        source: Source::Direct("tls.handshake.ja4"),
+    },
+    FieldDef {
+        name: "tls.handshake.ja4_r",
+        ty: FieldType::Str,
+        source: Source::Direct("tls.handshake.ja4_r"),
+    },
+    FieldDef {
         name: "tls.handshake.extensions.psk.identities.length",
         ty: FieldType::Uint(16),
         source: Source::Direct("tls.handshake.extensions.psk.identities.length"),

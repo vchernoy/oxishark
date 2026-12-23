@@ -71,7 +71,9 @@ fn reports_follow_the_profile_and_registry() {
                 "tcp.analysis.partial_ack" => matches!(version, "4.4" | "4.6"),
                 "dns.srv.instance"
                 | "dns.svcb.svcparam.dohpath"
-                | "tls.handshake.extensions.session_ticket" => version != "4.0",
+                | "tls.handshake.extensions.session_ticket"
+                | "tls.handshake.ja4"
+                | "tls.handshake.ja4_r" => version != "4.0",
                 "dns.svcb.svcparam.echconfig" => version == "4.0",
                 "dns.opt.agent_domain" => matches!(version, "4.4" | "4.6"),
                 _ => true,

@@ -351,7 +351,38 @@ The [CLI limitations](https://github.com/vchernoy/oxishark/issues/199) apply.
   content security policy is unchanged); many intervals share a pixel column.
 - **Check**: `node tools/wasm/stats.mjs chromium|webkit` compares every cell of every table with the CLI
   on the examples and corpus files, with and without a filter, and checks the phone layout.
-- Follow TCP stream and expert info are still pending.
+- Expert info is still pending.
+
+## Follow stream (#700)
+
+**Follow TCP stream** (or **Follow UDP stream**) in the packet inspector, and the **Follow** button at the start
+of a row of the Connections tab and of the TCP and UDP Conversations tables, open a dialog with the payload of
+that stream as one text: what `oxishark -q -z follow,<proto>,<mode>,<target>` prints, with node 0's chunks in
+red and node 1's in blue (node 0 sent the stream's first packet). **Show** switches between ASCII, a hex dump,
+raw hex and YAML without reading the capture again; **Direction** keeps one node's chunks (the hex offsets stay
+those of the whole stream); **Filter on this stream** sets the display filter (`tcp.stream == N`, or both
+directions of a UDP endpoint pair) and shows the packets; **Download** saves the whole text in the chosen form.
+The inspector follows a TCP segment by `tcp.stream` and a UDP datagram by its two endpoints; a table row follows
+its two endpoints (`-z follow,tcp,<mode>,<a:p>,<b:q>`).
+
+The selection, the TCP reassembly (retransmissions, overlaps, segments out of order, holes declared lost) and the
+text are `oxishark_core::follow`'s, the code of the CLI, so the dialog and the download equal the CLI's output
+for the same capture. The worker walks the frames like a statistics pass (`web/worker-follow.js`): in spooled
+mode it reads back only runs of frames the index cannot rule out (for a numbered TCP stream, the frames of that
+stream). It keeps the stream's payload, at most 32 MiB (past that the dialog says the end is missing), and draws
+at most 2 MiB of text (the download has all of it). The stream numbers are the packet table's: the first piece of a fragmented IPv4
+datagram that carries TCP takes one, as with the CLI's `-o ip.defragment:FALSE`, not as with its default
+([#715](https://github.com/vchernoy/oxishark/issues/715)).
+
+- **Wasm API** (`Session`): `follow_begin(spec)` (`tcp,<tcp.stream>`, `udp,<n>` or
+  `tcp|udp,<host:port>,<host:port>`), then `follow_skip`, `follow_step`, `follow_plan`, `follow_step_bytes`
+  and `follow_progress` as for statistics, then `follow_text(mode, peer, max_bytes)` (JSON: header, chunks with
+  their node and frame, closing bar, the display filter, the nodes) and `follow_download(mode)` (the whole
+  text); `follow_cancel()` drops it.
+- **Check**: `node tools/wasm/follow.mjs chromium|webkit` opens the dialog from the inspector (TCP and UDP) and
+  from Connections and Conversations rows and compares every mode and every download with the CLI, checks the
+  direction filter and **Filter on this stream** against `oxishark -Y`, and checks the dialog on a 390 px phone
+  screen.
 
 ## Row-color legend (clickable chips)
 
