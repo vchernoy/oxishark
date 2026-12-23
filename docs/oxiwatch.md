@@ -380,8 +380,8 @@ code was not read.
 
 ### Agreement (x509.log)
 
-On 2026-12-22, Zeek 9.0.2: all 175 rows in the repository's captures found and all their cells
-equal, 154 of them from `tools/corpus/gen_x509.py` (`tests/data/tls/x509_cases.pcap.gz`: names with
+On 2026-12-22, Zeek 9.0.2: all 179 rows in the repository's captures found and all their cells
+equal, 158 of them from `tools/corpus/gen_x509.py` (`tests/data/tls/x509_cases.pcap.gz`: names with
 every string type and escape, serial numbers, dates, 17 kinds of keys, extensions, damaged
 certificates, chains, client certificates, repeats). `gen_x509.py --random` with seeds 1 to 4
 (12,000 connections, one certificate in seven with a flipped bit): all 7399 rows found, 99.78% of
@@ -396,7 +396,10 @@ the cells equal; all but two of the others are the first point below.
 - Object identifiers that are neither name attributes nor algorithms are not in the name tables;
   curves spelled out in a key are recognised only for P-224, P-256, P-384, P-521 and secp256k1.
 - An RSA exponent of more than 2048 bytes is left unset (Zeek writes its first 4096 digits).
-- Certificates with indefinite lengths are not read. A single empty `subjectAltName` entry is an
+- Zeek also limits all the text of a row to about 256,000 bytes; `oxiwatch` does not.
+- Zeek hashes a certificate after writing it again: one whose signature algorithm is not in the
+  shortest encoding gets another `fingerprint`.
+- Certificates with indefinite lengths or a constructed signature are not read. A single empty `subjectAltName` entry is an
   empty list with `--json`.
 - Zeek's `validate-certs`, `log-hostcerts-only` and other policy scripts are not modelled: there
   is no `validation_status`.

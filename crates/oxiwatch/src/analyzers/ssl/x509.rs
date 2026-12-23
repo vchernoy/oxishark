@@ -99,9 +99,10 @@ impl<'a> Der<'a> {
         self.take(INTEGER).filter(|b| is_integer(b))
     }
 
-    /// An integer of a public key, which OpenSSL reads with redundant leading bytes too.
+    /// An integer of a public key, which OpenSSL reads with redundant leading bytes too, and
+    /// as 0 when it is empty.
     fn key_integer(&mut self) -> Option<&'a [u8]> {
-        self.take(INTEGER).filter(|b| !b.is_empty())
+        self.take(INTEGER)
     }
 
     fn oid(&mut self) -> Option<&'a [u8]> {
@@ -584,6 +585,10 @@ impl Key {
                 k.end()?;
                 out.bits = bit_length(n);
                 if algorithm.ends_with("10") {
+                    // Parameters are a sequence or absent, not NULL as for plain RSA.
+                    if parameters.is_some_and(|p| p.tag != SEQUENCE) {
+                        return None;
+                    }
                     out.kind = Some("RSA-PSS");
                 } else {
                     out.kind = Some("rsa");
@@ -599,14 +604,14 @@ impl Key {
                 out.bits = bit_length(p.key_integer()?);
                 p.key_integer()?;
                 p.key_integer()?;
-                Der(key).key_integer()?;
+                Der(key).integer()?;
                 out.kind = Some("dsa");
             }
             "1.2.840.113549.1.3.1" => {
                 let mut p = Der(numbers?);
                 out.bits = bit_length(p.key_integer()?);
                 p.key_integer()?;
-                Der(key).key_integer()?;
+                Der(key).integer()?;
                 out.kind = Some("DH");
             }
             "1.2.840.10045.2.1" => {

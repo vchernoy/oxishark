@@ -448,6 +448,16 @@ def cases(w: Writer) -> None:
     one(key=seq(seq(oid(ec)), der(3, b"\0\x04" + b"\1" * 64)))
     one(key=seq(seq(oid(rsa), b"\5\0"), der(3, b"\0" + seq(der(2, b"\0\0\5"), integer(3)))))
     one(key=seq(seq(oid(rsa), b"\5\0"), der(3, b"\0" + seq(integer(5), integer(2**14000)))))
+    empty = der(2)
+    for n, e in [(integer(5), empty), (empty, integer(3))]:
+        one(key=seq(seq(oid(rsa), b"\5\0"), der(3, b"\0" + seq(n, e))))
+    pss = seq(oid("1.2.840.113549.1.1.10"), b"\5\0")
+    one(key=seq(pss, der(3, b"\0" + seq(integer(2**1023 + 1), integer(3)))))
+    # A DSA public value with a redundant zero byte.
+    dsa_key = KEYS["dsa1024"]
+    start = dsa_key.index(oid("1.2.840.10040.4.1")) - 4
+    parameters = dsa_key[start : start + 4 + int.from_bytes(dsa_key[start + 2 : start + 4], "big")]
+    one(key=seq(parameters, der(3, b"\0" + der(2, b"\0\0\5"))))
     # Long identifiers and numbers, cut or not converted.
     long_oid = "1.2." + ".".join(str(n) for n in range(200, 300))
     one(subject=name(attr(long_oid, "x")), key=seq(seq(oid(long_oid)), der(3, b"\0abc")))
