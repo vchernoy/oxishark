@@ -79,6 +79,15 @@ impl<'f> Lazy<'f> {
         }
     }
 
+    /// What the conversation table has to render: its notes go to both dissections.
+    pub(crate) fn flow_plan(&self) -> FieldPlan {
+        if self.redo {
+            self.probe.union(&self.plan)
+        } else {
+            self.probe.clone()
+        }
+    }
+
     /// Dissects `fr` into `dissected` for the output if it passes the filter, and returns whether
     /// it did. A frame that does not pass is only dissected as far as the filter needs.
     pub(crate) fn dissect(

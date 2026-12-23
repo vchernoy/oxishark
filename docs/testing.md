@@ -153,6 +153,9 @@ threshold applies to every release.
   `make oracle-versions` then compares oxishark with every version and writes
   [tshark-versions.md](tshark-versions.md), which also separates "all versions agree and we differ" from
   "the versions disagree among themselves". The `tshark versions (manual)` workflow does the same in CI.
+- `make oracle-matrix` writes the [compatibility matrix](compatibility.md): parsing, filters, all fields, JSON and
+  reassembly on the same versions, with default preferences too. Unlike `make oracle` it leaves nothing out as a
+  known difference. It is a snapshot for a release (same workflow), not a gate.
 - To check your own capture against another version, point the script at the binary:
   `LD_LIBRARY_PATH=<libdir> tools/compare.sh your.pcap --tshark <path-to-tshark>`
   (`fetch_tshark.py` prints the path and libdir).

@@ -60,7 +60,7 @@ impl Session {
                 let Some(fr) = fr else { break };
                 let fields = self
                     .store
-                    .dissect_record(FieldPlan::default(), pass.next, &fr, true);
+                    .dissect_record(&FieldPlan::default(), pass.next, &fr, true);
                 for ((_, port), _, data) in oxishark_core::stats::udp_datagrams(&fr, &fields) {
                     if port != 53 {
                         continue;
