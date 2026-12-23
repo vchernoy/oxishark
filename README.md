@@ -129,8 +129,9 @@ The precise limits of each feature are described with it below and under [Known 
 
 ## Latest test results
 
-**oxishark is 10 to 14 times faster than tshark on these captures, on Linux and on macOS.** Measured on 2026-12-23 at commit
-`2f824d81`, built from source, median time in seconds on the same captures, with TCP sessions on in both tools:
+**Built from source, oxishark is 10 to 14 times faster than tshark on three captures of 100 to 500 MB, on Linux and on
+macOS.** Measured on 2026-12-23 at commit `2f824d81`: median time in seconds for 38 fields, with TCP sessions on in both
+tools. The two largest captures:
 
 | Capture | Linux: oxishark | tshark 4.2.2 | macOS: oxishark | tshark 5.0.0 |
 | --- | ---: | ---: | ---: | ---: |
@@ -138,18 +139,20 @@ The precise limits of each feature are described with it below and under [Known 
 | Public bigFlows sample, 107 MB | 0.51 | 7.09 | 0.33 | 4.05 |
 | Peak memory on the 500 MB file | 17 MiB | 929 MiB | 18 MiB | 1077 MiB |
 
-On Linux the output is byte-identical to tshark's on both captures. On macOS some cells differ, because Homebrew installs tshark 5.0.0
-and oxishark follows 4.0 to 4.6 so far ([#822](../../issues/822)).
+On Linux the output is byte-identical to tshark's on both captures. On macOS some cells differ: Homebrew
+installs tshark 5.0.0, oxishark follows 4.0 to 4.6 so far, and the differences are not analysed yet ([#822](../../issues/822)).
 
 With 516 fields in place of 38, a 70 MB part of bigFlows takes 0.83 s against 8.91 s for tshark (Linux). The slowdown that `main` had on
-2026-12-22 (3.89 s on the same run) is fixed ([#313](../../issues/313)).
+2026-12-22 (3.89 s in the same run) is fixed by [#790](../../pull/790); [#313](../../issues/313) stays open until the nightly check
+confirms it.
 
 **Agreement:** on a public capture that was never used for development, at commit `0b496a3`, 99.52% of the non-empty
 values of 515 fields equal those of tshark 4.2.2 packet by packet, 99.56% with TCP analysis on and 99.45% with TCP
 reassembly on. Nearly all of the differences are in fields added the same day: the 174 older ones match at 100%, 100% and 99.96%.
 
 The Linux binary of release 0.0.2, which the install script downloads, takes about twice as long as a source build of
-`main`: 3.31 s on the 500 MB capture ([#767](../../issues/767)).
+`main`: 3.31 s on the 500 MB capture, still about 6.5 times faster than tshark ([#767](../../issues/767)). The macOS binary is
+8.1 to 8.6 times faster than tshark.
 
 Methods and earlier runs: [blind checks](docs/blind-checks.md), [speed history](docs/speed-history.md) and
 [benchmarks](docs/benchmarks.md#linux-and-macos-2026-12-23). Results on different captures are not comparable with each other.

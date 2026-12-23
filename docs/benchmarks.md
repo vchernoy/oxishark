@@ -200,15 +200,17 @@ Peak RSS, MiB, tshark / oxishark (source build). It includes the measuring helpe
   differed on 2026-12-21). On macOS none is identical: tshark 5.0.0 is newer than the releases oxishark knows, and
   most of the difference is in `http.request.uri` and, with sessions on, `tcp.analysis.bytes_in_flight`
   ([#822](https://github.com/vchernoy/oxishark/issues/822)). The macOS speedups are therefore for a slightly different output.
-- **Released binary:** 1.8 to 2.2 times the time of the source build on Linux, 1.2 to 1.5 times on macOS. Part of it is the
-  older code (0.0.2 does not have #790), the rest on Linux is #767.
+- **Released binary:** 1.8 to 2.2 times the time of the source build on Linux, 1.2 to 1.5 times on macOS. On Linux the static
+  musl build alone costs about 2 times (#767, table above). On macOS there is no musl, so there the gap probably comes
+  from the older code: 0.0.2 does not have #790. The two causes were not measured separately.
 
 ### 516 fields, before and after #790
 
-The table above asks for 38 fields. This one asks for 516, all that `0b496a3` and tshark 4.2.2 both know, sessions on, on
+The table above asks for 38 fields. This one asks for 516 fields that `0b496a3` and tshark 4.2.2 both know, sessions on, on
 the first 150,000 frames of the public `bigFlows.pcap` (70 MB). 2026-12-23, Intel Xeon @ 2.30GHz, 4 vCPU shared container, median
-of 5 interleaved runs (min-max), stdin to `/dev/null`; oxishark built with `cargo build --release`, rustc 1.97.0,
-x86_64-unknown-linux-gnu. Outputs were not compared here.
+of 5 interleaved runs (min-max), capture on stdin, output to `/dev/null`; oxishark built with `cargo build --release`, rustc 1.97.0,
+x86_64-unknown-linux-gnu. Outputs were not compared here. Peak RSS includes the memory of the
+Python process that starts the tool, about 12 MiB.
 
 | | time | peak RSS |
 |---|---:|---:|
