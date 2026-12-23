@@ -36,10 +36,8 @@ def _msg(rnd, response):
 
 
 def _cuts(rnd, full, n):
-    """n sorted cut points inside the message, none right before a line feed (a segment that
-    begins with one is not HTTP to tshark, which oxishark does not model yet)."""
-    ok = [c for c in range(5, len(full) - 3) if full[c] != 10]
-    return sorted(rnd.sample(ok, n))
+    """n sorted cut points inside the message, also between a CR and its line feed (#301)."""
+    return sorted(rnd.sample(range(5, len(full) - 3), n))
 
 
 def _shapes(rnd, response):  # noqa: PLR0911

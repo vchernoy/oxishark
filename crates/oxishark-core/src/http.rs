@@ -284,7 +284,7 @@ fn headers(
     desegment: bool,
     f: &mut Fields,
 ) -> (Option<u64>, bool, End) {
-    let (mut length, mut chunked, mut folded) = (None, false, false);
+    let (mut length, mut chunked) = (None, false);
     loop {
         let start = pos;
         let (text, next) = match first.take() {
@@ -301,9 +301,6 @@ fn headers(
         }
         if is_start(text) {
             return (length, chunked, End::Next(start));
-        }
-        if text.first().is_some_and(|c| *c == b' ' || *c == b'\t') {
-            folded = true; // tshark stops looking at headers after a folded line
         }
         let Some(colon) = text.iter().position(|&c| c == b':') else {
             // Not a header: the headers end here and the body starts at this very line. With
@@ -325,9 +322,8 @@ fn headers(
             }
             return (length, chunked, End::Blank(start));
         };
-        if folded {
-            continue;
-        }
+        // A continuation line (it starts with a space or a tab) is no header of its own: the white
+        // space is part of its name. The lines after it are read as headers (observed, #759).
         let (name, value) = (text.get(..colon).unwrap_or(&[]), text.get(colon + 1..));
         let value = value.unwrap_or(&[]);
         let lead = value
@@ -618,12 +614,11 @@ fn message(
     }
 }
 
-/// Skips one blank line in front of a message.
+/// Skips one blank line in front of a message. Only a CRLF: after a lone line feed (or a lone CR)
+/// tshark sees no message at all (observed, #301).
 fn skip_blank(d: &[u8], pos: usize) -> usize {
     if d.get(pos..).is_some_and(|r| r.starts_with(b"\r\n")) {
         pos + 2
-    } else if d.get(pos..).is_some_and(|r| r.starts_with(b"\n")) {
-        pos + 1
     } else {
         pos
     }
