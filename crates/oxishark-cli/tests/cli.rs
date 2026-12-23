@@ -4,7 +4,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::process::{Command, Stdio};
 
 /// Ethernet + IPv4 + UDP frame, wrapped in a classic little-endian pcap with two copies.
@@ -1611,4 +1611,47 @@ fn udp_conversation_fields_survive_a_display_filter() {
     let (code, out, err) = run(&args, data);
     assert_eq!(code, Some(0), "{err}");
     assert_eq!(out, "2\t0\t0.010000000\n");
+}
+
+#[test]
+fn red_hat_records_are_recognised_in_a_file_and_not_on_a_pipe() {
+    // Two records with eight extra bytes after each header; the magic is that of plain pcap.
+    let mut data = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    data.extend([0xff, 0xff, 0, 0, 1, 0, 0, 0]);
+    for sec in [1u8, 2] {
+        data.extend([sec, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 20, 0, 0, 0]);
+        data.extend([0xee; 8]);
+        data.extend([sec; 20]);
+    }
+    let path = std::env::temp_dir().join(format!("oxishark-rh-{}.pcap", std::process::id()));
+    std::fs::write(&path, &data).unwrap();
+    let fields = ["-n", "-T", "fields", "-e", "eth.dst"];
+    let file = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+        .arg("-r")
+        .arg(&path)
+        .args(fields)
+        .output()
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert!(file.status.success());
+    assert_eq!(file.stdout, b"01:01:01:01:01:01\n02:02:02:02:02:02\n");
+
+    // A live pipe: the first record comes out although neither the next one nor the end is there.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+        .args(["-l", "-r", "-"])
+        .args(fields)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(&data[..68]).unwrap();
+    input.flush().unwrap();
+    let mut row = String::new();
+    std::io::BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut row)
+        .unwrap();
+    assert_eq!(row, "ee:ee:ee:ee:ee:ee\n");
+    drop(input);
+    child.wait().unwrap();
 }

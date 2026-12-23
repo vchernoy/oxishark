@@ -216,94 +216,69 @@ enum State {
     Done,
 }
 
-/// How the first records of a classic pcap body chain under one record layout.
-enum Chain {
-    /// The records (at most two are checked) are plausible and end the file or continue.
-    Ok,
-    /// They are not.
-    Bad,
-    /// The answer needs the body to hold at least this many bytes.
-    Need(usize),
-}
+/// Records of a classic pcap body that the layout detection looks at (observed with tshark 4.2.2:
+/// damage in the fourth record or later never changes the detected layout).
+const LAYOUT_RECORDS: usize = 3;
 
-/// Checks the first two records of `body` with `ext` extra bytes after each record header.
-fn chain(r: Rd, body: &[u8], ext: usize, eof: bool) -> Chain {
+/// The largest captured length of an Ethernet record tshark accepts (observed: 262144 is read,
+/// 262145 is refused).
+const MAX_RECORD: u32 = 256 * 1024;
+
+/// How badly the first records of a classic pcap body fit a layout with `ext` extra bytes after
+/// each record header: the number of faults in the first record that has any, 0 when the records
+/// looked at are sound or the body ends after one of them. `Err(n)` asks for a body of at least
+/// `n` bytes; the result for a body is the same however much of it was seen in earlier calls.
+///
+/// The faults were found by varying one field at a time and comparing the format `captype` 4.2.2
+/// prints (see "Reading modified pcap and Red Hat 6.1 pcap" in docs/tshark-behaviour.md).
+fn layout_faults(r: Rd, body: &[u8], ext: usize, snaplen: u32, eof: bool) -> Result<u32, usize> {
     let mut at = 0usize;
-    let mut first = None;
-    for _ in 0..2 {
+    // Bytes the body must hold to go on; a body that ends before them has a cut record.
+    let missing = |n: usize| if eof { Ok(1) } else { Err(n) };
+    for _ in 0..LAYOUT_RECORDS {
         let rest = body.get(at..).unwrap_or_default();
-        if rest.is_empty() {
-            // A plain record that ends the data so far is not held back waiting for a successor
-            // (live capture). With the extra bytes a single record is not enough: it is the same
-            // bytes as a truncated plain capture.
-            return match (ext, at) {
-                (0, 1..) => Chain::Ok,
-                (_, 1..) => Chain::Bad,
-                _ if eof => Chain::Ok,
-                _ => Chain::Need(16),
-            };
+        if rest.is_empty() && eof {
+            return Ok(0);
         }
-        let (Some(sec), Some(usec), Some(incl), Some(orig)) = (
-            r.u32(rest, 0),
-            r.u32(rest, 4),
-            r.u32(rest, 8),
-            r.u32(rest, 12),
-        ) else {
-            return if eof {
-                Chain::Bad
-            } else {
-                Chain::Need(at + 16)
-            };
+        let (Some(usec), Some(incl), Some(orig)) =
+            (r.u32(rest, 4), r.u32(rest, 8), r.u32(rest, 12))
+        else {
+            return missing(at + 16);
         };
-        // The extension layout also needs captured <= original, a timestamp after the epoch
-        // and a second record at most a year after the first.
-        let close = first.is_none_or(|f: u32| sec >= f && sec - f < 365 * 86_400);
-        if usec >= 1_000_000
-            || incl > 1 << 20
-            || (ext > 0 && (incl > orig || sec == 0 && usec == 0 || !close))
-        {
-            return Chain::Bad;
+        let faults = u32::from(usec >= 1_000_000)
+            + u32::from(incl > orig)
+            + u32::from(orig > 128 * 1024 * 1024)
+            + u32::from(incl > snaplen)
+            + u32::from(incl > MAX_RECORD);
+        if faults > 0 {
+            return Ok(faults);
         }
-        first = Some(sec);
+        // `incl` is at most `MAX_RECORD` here, so the lookahead is bounded.
         let end = 16 + ext + incl as usize;
         if rest.len() < end {
-            // A plain capture cut inside its second record stays plain: its header is valid.
-            return match (eof, ext, at) {
-                (false, ..) => Chain::Need(at + end),
-                (true, 0, 1..) => Chain::Ok,
-                (true, ..) => Chain::Bad,
-            };
+            return missing(at + end);
         }
         at += end;
     }
-    Chain::Ok
+    Ok(0)
 }
 
 /// Whether a classic pcap file with the plain magic uses the Red Hat 6.1 record layout (eight
 /// extra bytes after each record header, same global header). `Err(n)` asks for a body of `n`
-/// bytes. tshark tells the layouts apart by the records, since no field does (observed:
-/// capinfos reports Red Hat 6.1 for files with eight extra bytes after each record header and
-/// plain pcap for the same records without them). Here the plain layout wins when the first
-/// two records chain; the Red Hat one is taken when only it chains over two records. A file
-/// with a single such record cannot be told from a truncated plain file (tshark reads it as
-/// Red Hat 6.1, this reader as plain pcap, which keeps the result independent of how the
-/// bytes arrive).
-fn red_hat_layout(r: Rd, body: &[u8], eof: bool) -> Result<bool, usize> {
-    match chain(r, body, 0, eof) {
-        Chain::Ok => Ok(false),
-        Chain::Need(n) => Err(n),
-        Chain::Bad => match chain(r, body, 8, eof) {
-            Chain::Ok => Ok(true),
-            Chain::Need(n) => Err(n),
-            Chain::Bad => Ok(false),
-        },
-    }
+/// bytes. No field tells the layouts apart, so the first three records decide: Red Hat when they
+/// fit its layout better than the plain one. The answer depends only on the bytes of the file,
+/// not on how they arrive, so nothing is decided on a prefix that more bytes could overrule.
+fn red_hat_layout(r: Rd, body: &[u8], snaplen: u32, eof: bool) -> Result<bool, usize> {
+    let plain = layout_faults(r, body, 0, snaplen, eof)?;
+    Ok(plain > 0 && layout_faults(r, body, 8, snaplen, eof)? < plain)
 }
 
 /// The format parser, a state machine over a window of bytes: the whole file at once
 /// ([`read_capture`]) or whatever has been buffered so far ([`CaptureReader`]). It never copies
 /// frame bytes and keeps no reference to the input between steps.
 struct Decoder {
+    /// The input is a pipe: no lookahead to tell the classic pcap layouts apart.
+    sequential: bool,
     names: Option<InterfaceNames>,
     addresses: Option<Box<AddressUpdates>>,
     state: State,
@@ -316,6 +291,7 @@ struct Decoder {
 impl Decoder {
     fn new() -> Self {
         Self {
+            sequential: false,
             names: None,
             addresses: None,
             state: State::Start,
@@ -412,10 +388,10 @@ impl Decoder {
                 Ok(Step::More(24))
             };
         };
-        // Only the plain magic can also be Red Hat 6.1: the first record decides.
+        // Only the plain magic can also be Red Hat 6.1: the first records decide.
         let ext = if modified {
             Some(8)
-        } else if nanos {
+        } else if nanos || self.sequential {
             Some(0)
         } else {
             None
@@ -482,8 +458,8 @@ impl Decoder {
             r,
             nanos,
             network,
+            snaplen,
             ext,
-            ..
         } = self.state
         else {
             return Step::End;
@@ -498,7 +474,7 @@ impl Decoder {
         let ext = if let Some(ext) = ext {
             ext
         } else {
-            let ext = match red_hat_layout(r, input, eof) {
+            let ext = match red_hat_layout(r, input, snaplen, eof) {
                 Ok(true) => 8,
                 Ok(false) => 0,
                 Err(n) => return Step::More(n),
@@ -830,6 +806,16 @@ impl ChunkParser {
             last: None,
             wanted: 0,
         }
+    }
+
+    /// A parser for a live pipe: every record is returned as soon as its bytes are there. Red Hat
+    /// 6.1 pcap has the magic of plain pcap and shows only in the records that follow, so it is
+    /// not recognised here and is read as plain pcap, as tshark does on a pipe (observed).
+    #[must_use]
+    pub fn sequential() -> Self {
+        let mut parser = Self::new();
+        parser.dec.sequential = true;
+        parser
     }
 
     /// Room to write more input into: moves the unconsumed bytes to the front and grows the
@@ -1334,11 +1320,25 @@ impl<R: Read> CaptureReader<R> {
     /// [`OpenError::Format`] if the source is not a supported capture file (or too short to tell),
     /// [`OpenError::Io`] if reading fails.
     pub fn new(src: R) -> Result<Self, OpenError> {
+        Self::with_parser(src, ChunkParser::new())
+    }
+
+    /// Like [`Self::new`] for a live pipe: no record waits for the ones after it, see
+    /// [`ChunkParser::sequential`].
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::new`].
+    pub fn sequential(src: R) -> Result<Self, OpenError> {
+        Self::with_parser(src, ChunkParser::sequential())
+    }
+
+    fn with_parser(src: R, p: ChunkParser) -> Result<Self, OpenError> {
         let mut r = Self {
             src,
             copy_packets: false,
             copy_base: 0,
-            p: ChunkParser::new(),
+            p,
             done: false,
             deferred: None,
         };
@@ -1802,8 +1802,8 @@ impl<R: Read> CaptureReader<R> {
                 }
                 Ok(Poll::NeedInput) => {
                     if let Err(e) = self.fill() {
-                        // The first record of a classic file waits for lookahead to tell the
-                        // layouts apart. A damaged source ends that wait like end of input,
+                        // The first record of a classic file waits for the next ones, which tell
+                        // the layouts apart. A damaged source ends that wait like end of input,
                         // so the frame before the damage is still returned.
                         if self.p.eof || !matches!(self.p.dec.state, State::Pcap { ext: None, .. })
                         {

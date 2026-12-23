@@ -2561,20 +2561,58 @@ version 2.1 file as plain pcap).
   as they are (`frame.len` is the original length, `frame.cap_len` the
   captured one).
 
-Known differences: a file with a single record plus eight extra bytes
-is Red Hat 6.1 for tshark but looks like a truncated plain capture
-(and is read as one) in oxishark, whose result must not depend on how
-the bytes arrive. With eight extra bytes, a first record of captured
-length 0 (1 s, 0 us, original 0) followed by the record (2 s, 0 us,
-44 bytes, original 44) is also read as Red Hat 6.1 by tshark, while
-the plain reading of those bytes chains too; oxishark reads it as
-plain pcap.
+### How 4.2.2 tells Red Hat 6.1 from plain pcap (#761)
 
-oxishark reads the three formats the same way (see
-`extended_pcap_readback` in `tools/oracle/save.py`): a plain-magic file
-uses the plain layout when its first two records chain, else the Red Hat
-layout when they chain with the eight extra bytes (fraction below a
-million, captured length not above the original one).
+Found by changing one field at a time in files with the plain magic and
+version 2.4, and reading the format from `captype FILE` (30,000 generated
+files; then the rows of `tshark -r FILE -T fields -e frame.cap_len` for
+1,000 of them):
+
+- Only the first three records matter. With twelve sound Red Hat records,
+  damage in record 1, 2 or 3 gives plain pcap, damage in record 4 or
+  later does not change the result.
+- A record is unsound when its fraction is 1,000,000 or more, its captured
+  length is above the original one, above the snapshot length of the file
+  header or above 262144, or its original length is above 134217728
+  (2^27); also when the file ends inside it. The time itself (zero,
+  backwards, a jump of years), the byte order, the link type and the
+  content of the extra bytes do not matter.
+- When all of the first three records (or all up to a clean end of file)
+  are sound as plain pcap, the file is plain pcap. Otherwise it is Red Hat
+  6.1 when they are all sound with the eight extra bytes. When neither
+  fits, the layout with fewer of the above faults in its first unsound
+  record wins and a tie is plain pcap: a Red Hat file cut inside its third
+  record is still read as one, a file cut inside its second is not. This
+  predicts 29,981 of the 30,000 files; the 19 others are unsound both ways
+  and read as Red Hat 6.1 by tshark.
+- So a file with one sound record followed by eight stray bytes is read as
+  Red Hat 6.1: the first eight bytes of the packet are taken for the
+  extra ones.
+- Two sound plain records are not enough for plain pcap: four Red Hat
+  records of 44 bytes that end in zeros, at 1, 2, 3 and 4 seconds, have
+  them by chance and are read as Red Hat 6.1.
+- **On a pipe nothing is recognised**: `cat rh.pcap | tshark -r -` and a
+  named pipe read a Red Hat 6.1 file as plain pcap (a first record with
+  the extra bytes at its start, then garbage and exit status 2), also when
+  it is compressed. `tshark -r - < rh.pcap` reads it properly. A pipe with one complete
+  record prints it at once, without waiting for the next one. `modpcap` on
+  a pipe is refused ("that type of pcap file can't be read from a pipe").
+- With a version below 2.4, a captured length above the original one is
+  not a fault.
+
+oxishark follows these rules in regular files, except the version, on
+every profile. On a pipe it reads plain pcap record by record like tshark;
+`modpcap` has a magic of its own and is read there too. Library callers
+get the file rules from `CaptureReader::new` and `ChunkParser::new`,
+which wait for up to three records before they return the first one, and
+the pipe rules from `sequential`. See `extended_pcap_readback` in
+`tools/oracle/save.py`.
+
+Known differences: tshark has more layouts of the same magic. Damaged
+plain files (for example two records followed by 16 bytes of 0xff) can be
+"Nokia tcpdump - pcap" for tshark, with four extra bytes per record;
+oxishark reads them as plain pcap. 4.6.10 is known to differ on damaged
+files (see above), so the oracle compares those on 4.2 only.
 
 ## Ethernet snoop output (#47)
 

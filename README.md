@@ -727,9 +727,10 @@ error. Packet bytes include the original payload, even when filtered.
 
 For Ethernet output, two pcap variants store microsecond timestamps
 and zero-filled extensions in each packet header. They drop comments
-and interface metadata. Use a regular file for TShark readback because
-the reader needs to seek. OxiShark reads both variants back,
-except a Red Hat 6.1 file with a single packet ([#669](../../issues/669)).
+and interface metadata. OxiShark reads both variants back. Use a regular
+file, not a pipe, for `rh6_1pcap`: it has the magic of plain pcap, and on a
+pipe both programs read it as plain pcap. TShark does not read `modpcap`
+from a pipe at all.
 
 | Output option | Bytes added per packet |
 | --- | ---: |

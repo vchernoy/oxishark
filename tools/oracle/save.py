@@ -2,6 +2,7 @@
 
 import gzip
 import os
+import random
 import struct
 import subprocess
 import tempfile
@@ -77,6 +78,52 @@ def check_variant(env, fmt):
                         raise SystemExit(f"{fmt} readback: {rows!r} != {expected!r}")
 
 
+def damaged_pcap(classic):
+    """Classic files whose first records are sound or not in either record layout (#761)."""
+    rng = random.Random(761)
+    words = (0, 0, 1, 2, 8, 24, 44, 999999, 1000000, 65536, 1 << 27, 1 << 28, 2**32 - 1)
+    cases = {
+        # The captures of two fuzz inputs that the streaming reader read in two ways.
+        "damaged-fuzz-chunk": bytes.fromhex(
+            "d4c3b2a10200040000000000d4c3b2a1020004000000000000000000000004000100"
+            "0000c43e276bb8c002004600000046000000000000040001000000c43e276bb8c002"
+            "00460000fe38beef0100040000000000000000000000040001000000c43e276bb8c0"
+            "02004600000046000000000000040001000000c43e276bb8c0020046000000000100"
+            "00000000ff0c022f"
+        ),
+        "damaged-fuzz-struct": bytes.fromhex(
+            "d4c3b2a1020004000000000000000000000000000000000000000000c0830d006100"
+            "000061000000ffffff0023b4643713f1611b5bffff060000006961d041215b82174a"
+            "2417b7db1e6e59a7ffffffffffffffffffffff010000000000000010636363636363"
+            "636961d041215b82174a2417b7db1e6e59a7ffffffffffffffffffff636363636300"
+            "000d6e285776dd5b956600000066"
+        ).ljust(263, b"\0"),
+    }
+    while len(cases) < 80:
+        ext = rng.choice((0, 8))
+        body = b""
+        for sec in range(1, rng.randint(2, 5)):
+            data = b"".join(struct.pack("<I", rng.choice(words)) for _ in range(12))
+            data = data[: rng.choice((0, 1, 8, 16, 20, 24, 28, 44))]
+            head = [sec, 5, len(data), len(data)]
+            if rng.random() < 0.2:
+                # Not the captured length: tshark refuses records above 262144 bytes.
+                head[rng.choice((0, 1, 3))] = rng.choice(words)
+            body += struct.pack("<4I", *head) + bytes(ext) + data
+        if rng.random() < 0.25:
+            body = body[: rng.randint(0, len(body))]
+        data = classic(0xA1B2C3D4, "<", b"", recs=[], extra=body)
+        cases[f"damaged-{len(cases)}"] = data
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in list(cases):
+            path = Path(tmp) / name
+            path.write_bytes(cases[name])
+            # A third layout, which oxishark does not read.
+            if b"nokia" in subprocess.check_output(["captype", path]):
+                del cases[name]
+    return cases
+
+
 def extended_pcap_readback(env):
     """Read modified pcap, Red Hat 6.1 pcap and snoop files with both tools."""
     eth = bytes([0xFF] * 6 + [0xAA] * 6 + [8, 0])
@@ -103,27 +150,48 @@ def extended_pcap_readback(env):
     cases["rh-big-orig"] = classic(0xA1B2C3D4, "<", zeros, recs=[records[0], (2, 0, eth, 9000)])
     cases["rh-cut"] = cases["rh-le-3"][:-5]
     cases["plain-trailing-8"] = classic(0xA1B2C3D4, "<", b"", recs=records[:2], extra=bytes(8))
+    # Zeros at the end of a frame and times near the epoch look like an empty plain record.
+    padded = [(sec, 0, eth + bytes(30), 44) for sec in range(1, 5)]
+    for n in range(1, 5):
+        cases[f"rh-padded-{n}"] = classic(0xA1B2C3D4, "<", zeros, recs=padded[:n])
     # Snoop with a captured length above the original one.
     snoop = b"snoop\0\0\0" + struct.pack(">II", 2, 4)
     cases["snoop-cap-above-orig"] = snoop + struct.pack(">6I", 40, 60, 84, 0, 1, 5) + bytes(60)
     fields = ["-Tfields", "-eframe.len", "-eframe.cap_len", "-eframe.time_epoch", "-eeth.src"]
+    # On a pipe the reference reads a Red Hat file as plain pcap and refuses the modified magic.
+    piped = {name for name in cases if name.startswith("plain")}
+    if env["OXISHARK_COMPAT"].startswith("4.2."):
+        # Damaged files are known to be read differently by later releases (#629, #761).
+        cases.update(damaged_pcap(classic))
+        piped |= {name for name in cases if name.startswith(("rh", "damaged"))}
     with tempfile.TemporaryDirectory() as tmp:
-        # Files, not pipes: the reference tells the modified variants apart by seeking.
         for name, data in cases.items():
             path = Path(tmp) / f"{name}.pcap"
             path.write_bytes(data)
-            # Compare rows only: a damaged file makes both tools report the error after them.
-            want, got = [
-                subprocess.run(
-                    [exe, "-nr", path, *fields], env=env, capture_output=True, check=False
-                )
-                for exe in ("tshark", CLI)
-            ]
-            if want.stdout != got.stdout:
-                raise SystemExit(f"{name}: rows {got.stdout!r} != {want.stdout!r}")
-            if bool(want.returncode) != bool(got.returncode):
-                raise SystemExit(f"{name}: exit {got.returncode} != {want.returncode}")
-    print(f"extended pcap and snoop readback: {len(cases)} files match tshark")
+            for pipe in [False, True][: 1 + (name in piped)]:
+                columns = fields
+                if name.startswith("damaged") or pipe and name.startswith("rh"):
+                    # Impossible fractions and lengths above 2^31 are printed differently.
+                    columns = [fields[0], fields[2], fields[4]]
+                # Compare rows only: a damaged file makes both tools report the error after them.
+                want, got = [
+                    subprocess.run(
+                        [exe, "-nr", "-" if pipe else path, *columns],
+                        input=data if pipe else None,
+                        env=env,
+                        capture_output=True,
+                        check=False,
+                    )
+                    for exe in ("tshark", CLI)
+                ]
+                if want.stdout != got.stdout:
+                    raise SystemExit(f"{name} {pipe=}: rows {got.stdout!r} != {want.stdout!r}")
+                if bool(want.returncode) != bool(got.returncode):
+                    raise SystemExit(f"{name} {pipe=}: exit {got.returncode} != {want.returncode}")
+    print(
+        f"extended pcap and snoop readback: {len(cases)} files, {len(piped)} of them "
+        "also on a pipe, match tshark"
+    )
 
 
 def snoop_round_trip(env):
