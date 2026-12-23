@@ -7,10 +7,10 @@ use std::io::{self, Write};
 /// The most bytes of a `multipart/*` body that are kept to find its parts.
 const MULTIPART_MAX: usize = 1 << 20;
 
-/// Where decoded bytes go: counted, the first ones kept for the MIME type.
 /// How far back deflate data can refer.
 const WINDOW: u64 = 32 * 1024;
 
+/// Where decoded bytes go: counted, the first ones kept for the MIME type.
 #[derive(Debug, Default)]
 struct Sink {
     len: u64,
