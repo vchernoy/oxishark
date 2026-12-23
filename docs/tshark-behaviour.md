@@ -758,6 +758,24 @@ for IPv4 under the `ipv6.` names, and the preference is `ipv6.defragment` (defau
 - `-2 -R` sees reassembled datagrams, also when it rejects their earlier fragments. A rejected fragment is listed in
   `ip.fragment` and `ipv6.fragment` under the number that the next accepted frame gets.
 
+### Datagrams that a rejected frame completes, with `-2 -R` (#774)
+
+Observed on 4.2.2 only (other releases run the same comparison in CI). Three UDP fragments of one datagram, the last
+one with another time to live, then its first fragment twice again; `-2 -R 'ip.ttl == 64' -T fields -e frame.number
+-e ip.fragment -e udp.srcport`:
+
+- The third accepted frame (the fourth packet) prints `3`, `1,2,3` and `5000`: the rejected frame that completed
+  the datagram had the number 3 too, and the frame that gets that number shows the datagram. The read filter itself
+  does not see this: `-R 'ip.fragment.count == 3 && ip.ttl == 64'` keeps nothing.
+- It shows only on an uncut, nonempty fragment with the same addresses, identification and (IPv4) protocol, whatever its offset.
+  An unfragmented packet with the same identification, or a fragment of another datagram, shows itself as usual.
+- With several rejected completions before one accepted frame, the last one with the same key counts.
+- The accepted fragment also starts a new datagram. If that one completes later among the packets read, the frame
+  shows no datagram (its number then belongs to the later one).
+- For IPv6 the next header of the frame that shows the datagram names the protocol, not that of the frame that completed it.
+
+`crates/oxishark-cli/tests/two_pass.rs` has these cases and `tools/oracle/ip_defrag.py` a random comparison.
+
 ## IPv6 extension protocols directly inside IPv4 (#270)
 
 `tools/oracle/ipv4_extensions.py` checks each capture and wire length

@@ -263,6 +263,34 @@ def crowd(rnd):
     return frames
 
 
+READ_FILTERS = [
+    None,
+    "udp",
+    "!udp",
+    "ip.flags.mf == 0",
+    "ip.flags.mf == 1",
+    "ip.fragment",
+    "ip.fragment.count > 2",
+    "ip.frag_offset > 0 || ipv6.fraghdr.offset > 0",
+    "ipv6",
+    "frame.number > 2",
+    "frame.number != 3",
+]
+
+
+def two_pass(rnd):
+    """Options of a two-pass run: read filter and display filter (#774)."""
+    options = ["-2"]
+    for flag, values in (
+        ("-R", READ_FILTERS),
+        ("-Y", [None, None, "udp", "ip.fragment || ipv6.fragment", "frame.number > 1"]),
+    ):
+        value = rnd.choice(values)
+        if value is not None:
+            options += [flag, value]
+    return options
+
+
 def run_file(program, path, args, env=None):
     """The rows of a run that must work, over a file (`-2` cannot read the standard input)."""
     command = [program, "-n", "-r", path, "-T", "fields", *args]
@@ -339,6 +367,17 @@ def check(count=300):
                 if run_file("tshark", path, mode) != run_file(CLI, path, mode, env):
                     bad += 1
                     print(f"IP defragmentation differs on {name}: {' '.join(mode[:6])}")
+        for seed in range(count):
+            rnd = random.Random(seed)
+            frames = [scenario(rnd, rnd.random() < 0.4, rnd.random() < 0.4) for _ in range(3)]
+            with open(path, "wb") as handle:
+                handle.write(pcap(itertools.chain(*frames)))
+            options = two_pass(rnd)
+            total += 1
+            mode = [*options, *args]
+            if run_file("tshark", path, mode) != run_file(CLI, path, mode, env):
+                bad += 1
+                print(f"IP defragmentation differs: two-pass seed {seed} {options}")
     if bad:
         raise SystemExit(f"{bad} of {total} IP defragmentation comparisons differ")
     print(f"IP defragmentation: {total} exact comparisons on {env['OXISHARK_COMPAT']}")

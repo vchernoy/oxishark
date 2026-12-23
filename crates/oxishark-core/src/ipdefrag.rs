@@ -30,6 +30,9 @@ const MAX_PIECES: usize = 512 << 10;
 /// The most room a chunk gets for further fragments.
 const MAX_CHUNK: usize = 64 << 10;
 
+/// The most datagrams of rejected frames remembered for one accepted frame.
+const MAX_REJECTED: usize = 64 << 10;
+
 /// What a table keeps at most, over all its datagrams.
 #[derive(Debug, Clone, Copy)]
 struct Limits {
@@ -107,6 +110,8 @@ struct Datagram {
     tail: Option<u32>,
     /// Its place in [`IpDefrag::order`].
     serial: u64,
+    /// See [`IpDefrag::verdict`].
+    stands_for: Option<u64>,
 }
 
 impl Datagram {
@@ -226,6 +231,13 @@ pub(crate) struct IpDefrag {
     pieces: usize,
     bytes: usize,
     limits: Limits,
+    /// The datagram of the last fragment and whether that completed it.
+    last: Option<(Key, bool)>,
+    /// First pass: the datagrams completed by rejected frames since the last accepted one, with
+    /// the records that completed them.
+    rejected: HashMap<Key, u64>,
+    /// Second pass: a datagram that the frame with this number shows (see [`IpDefrag::reject`]).
+    passed: Option<(u32, Key, Datagram)>,
 }
 
 /// What a fragment frame shows once the defragmentation has seen it.
@@ -302,13 +314,63 @@ impl IpDefrag {
         let Some((key, complete)) = self.add(frame, data, h) else {
             return note;
         };
-        if complete {
-            if let Some(done) = self.take(&key) {
-                // The fragment that completes the datagram names its protocol.
-                note.finish(&done, f, compat, h, on);
-            }
+        let done = if complete {
+            self.take(&key)
+        } else {
+            self.passed
+                .take_if(|(to, of, _)| (*to, *of) == (frame, key))
+                .map(|(_, _, d)| d)
+        };
+        // The fragment shown with the datagram names its protocol.
+        if let Some(done) = done {
+            note.finish(&done, f, compat, h, on);
         }
         note
+    }
+
+    /// First pass of a two-pass run: whether the read filter accepts the capture record `record`.
+    /// To be called for every record, after [`IpDefrag::observe`] if it is a fragment.
+    ///
+    /// A rejected frame has the number that the next accepted one gets. Observed (#774): when it
+    /// completed a datagram and the frame that gets its number is a fragment of the same addresses,
+    /// identification and protocol, the second pass shows the datagram on that frame, unless the
+    /// frame belongs to another datagram that completes later.
+    pub(crate) fn verdict(&mut self, record: u64, accepted: bool) {
+        let last = self.last.take();
+        if !accepted {
+            if let Some((key, true)) = last {
+                if self.rejected.len() >= MAX_REJECTED {
+                    self.rejected.clear();
+                }
+                self.rejected.insert(key, record);
+            }
+            return;
+        }
+        if self.rejected.is_empty() {
+            return;
+        }
+        if let Some((key, false)) = last {
+            if let (Some(d), Some(record)) = (self.map.get_mut(&key), self.rejected.get(&key)) {
+                d.stands_for = Some(*record);
+            }
+        }
+        self.rejected.clear();
+    }
+
+    /// After the first pass: the rejected records whose datagram an accepted frame shows.
+    pub(crate) fn shown_later(&self) -> impl Iterator<Item = u64> {
+        self.map.values().filter_map(|d| d.stands_for)
+    }
+
+    /// Second pass: takes a fragment that the read filter rejects, with the number `frame` of the
+    /// next accepted frame. `shown`: that one shows the datagram completed here.
+    pub(crate) fn reject(&mut self, frame: u32, data: &[u8], h: &Header, shown: bool) {
+        if let Some((key, true)) = self.add(frame, data, h) {
+            let done = self.take(&key);
+            if shown {
+                self.passed = done.map(|d| (frame, key, d));
+            }
+        }
     }
 
     /// Keeps the fragment, unless it takes no part. Returns its datagram and whether that is
@@ -344,7 +406,8 @@ impl IpDefrag {
         if !complete {
             self.evict(&key);
         }
-        Some((key, complete))
+        self.last = Some((key, complete));
+        self.last
     }
 
     fn take(&mut self, key: &Key) -> Option<Datagram> {

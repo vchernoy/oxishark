@@ -1,0 +1,96 @@
+//! `-2 -R` with IP fragments. The expected rows are what tshark 4.2.2 prints; the wider
+//! comparison is in `tools/oracle/ip_defrag.py`.
+
+#![allow(clippy::expect_used)]
+
+use std::process::Command;
+
+fn rows(file: &str, flags: &[&str], fields: &[&str]) -> Vec<String> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_oxishark"));
+    command.env("OXISHARK_COMPAT", "4.2");
+    command.args(["-n", "-2", "-r", file, "-T", "fields"]);
+    command.args(flags);
+    for field in fields {
+        command.args(["-e", field]);
+    }
+    let out = command.output().expect("run");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).expect("UTF-8");
+    text.lines()
+        .map(|l| l.trim_end().replace('\t', " "))
+        .collect()
+}
+
+fn corpus(name: &str) -> String {
+    format!(
+        "{}/../../corpus/synthetic/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    )
+}
+
+#[test]
+fn a_kept_last_fragment_shows_the_datagram_of_rejected_ones() {
+    let fields = ["frame.number", "ip.fragment.count", "udp.srcport"];
+    let file = corpus("ipv4_fragments.pcap");
+    let got = rows(&file, &["-R", "ip.flags.mf==0"], &fields);
+    assert_eq!(got, ["1 4 5000"]);
+}
+
+/// A capture of UDP fragments over IPv4: time to live (the filter keeps 64), identification,
+/// offset and "more fragments"; every fragment has 16 bytes.
+fn capture(name: &str, fragments: &[(u8, u8, u8, bool)]) -> String {
+    let mut pcap = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0];
+    pcap.extend([0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0, 0]);
+    for &(ttl, id, offset, more) in fragments {
+        let mut frame = vec![2; 12];
+        let word = if more { 0x20 } else { 0 };
+        frame.extend([8, 0, 0x45, 0, 0, 36, 0, id, word, offset / 8, ttl, 17, 0, 0]);
+        frame.extend([10, 0, 0, 1, 10, 0, 0, 2]);
+        frame.extend([0x13, 0x88, 0x17, 0x70, 0, 48, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
+        let len = u32::try_from(frame.len()).expect("length").to_le_bytes();
+        pcap.extend([0; 8]);
+        pcap.extend(len);
+        pcap.extend(len);
+        pcap.extend(frame);
+    }
+    let path = format!("{}/{name}.pcap", env!("CARGO_TARGET_TMPDIR"));
+    std::fs::write(&path, pcap).expect("write");
+    path
+}
+
+#[test]
+fn a_fragment_with_the_number_of_a_rejected_last_one_shows_its_datagram() {
+    let fields = ["frame.number", "ip.fragment", "udp.srcport"];
+    let run = |name: &str, more: &[(u8, u8, u8, bool)]| {
+        let mut fragments = vec![(64, 1, 0, true), (64, 1, 16, true), (9, 1, 32, false)];
+        fragments.extend(more);
+        rows(&capture(name, &fragments), &["-R", "ip.ttl == 64"], &fields)
+    };
+    // The third frame kept is number 3, as the rejected one that completes the datagram was.
+    let first = (64, 1, 0, true);
+    assert_eq!(
+        run("same", &[first, first]),
+        ["1", "2", "3 1,2,3 5000", "4"]
+    );
+    // Another pair like that, of another datagram, changes nothing.
+    let more = [
+        first,
+        (64, 2, 0, true),
+        (9, 2, 16, true),
+        (9, 2, 32, false),
+        (64, 1, 16, true),
+    ];
+    let expected = ["1", "2", "3 1,2,3 5000", "4", "5"];
+    assert_eq!(run("two", &more), expected);
+    // Not when it is of another datagram, or of one that completes later.
+    assert_eq!(
+        run("other", &[(64, 2, 0, true), first]),
+        ["1", "2", "3", "4"]
+    );
+    let whole = [first, (64, 1, 16, true), (64, 1, 32, false)];
+    assert_eq!(run("later", &whole), ["1", "2", "3", "4", "5 3,4,5 5000"]);
+}
