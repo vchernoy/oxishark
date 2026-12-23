@@ -469,7 +469,7 @@ fn awaited(d: &[u8], start: usize, reply: Reply) -> Option<(Need, usize)> {
     }
     if let Some(n) = length.get() {
         if length.negative {
-            return Some((Need::Nothing, body));
+            return Some((Need::Nothing, 0)); // hides the message, but is no exception
         }
         let end = body.saturating_add(usize::try_from(n).unwrap_or(usize::MAX));
         return (end > d.len()).then_some((Need::Bytes(end.saturating_sub(start)), body));
@@ -581,13 +581,19 @@ pub(crate) enum Chunks {
 pub(crate) struct Walk {
     /// What comes after it is the next message.
     pub(crate) end: usize,
-    /// The packet is malformed: nothing more is read.
+    /// The packet is malformed (see [`Walk::is_malformed`]): nothing more is read.
     pub(crate) broken: bool,
     /// It is so because the data of a chunk is not all there: there is no body.
     pub(crate) lost: bool,
 }
 
 impl Walk {
+    /// Whether tshark takes the packet for malformed. A last chunk with nothing (or a lone CR)
+    /// behind it is an error up to 4.2 only (observed on 4.2.2, 4.4.7 and 4.6.4).
+    pub(crate) fn is_malformed(self, compat: Compat) -> bool {
+        self.broken && (self.lost || compat.is_40_or_42())
+    }
+
     fn at(end: usize) -> Self {
         Self {
             end,
@@ -706,9 +712,10 @@ fn chunk_walk(d: &[u8], start: usize, more: bool) -> Walk {
             return lost;
         };
         if size == 0 {
+            let end = trailers(d, next);
             return Walk {
-                broken: next >= d.len(),
-                ..Walk::at(trailers(d, next))
+                broken: next >= d.len() || d.get(end..) == Some(b"\r"),
+                ..Walk::at(end)
             };
         }
         let end = next.saturating_add(size);
@@ -931,7 +938,7 @@ fn body_step(
     f: &mut Fields,
 ) -> Step {
     let walked = |walk: Walk, f: &mut Fields| {
-        f.7.broken |= walk.broken;
+        f.7.broken |= walk.is_malformed(f.compat());
         f.7.lost |= walk.lost;
         Step::Done(walk.end)
     };
@@ -1071,7 +1078,8 @@ pub(crate) fn extent(d: &[u8], reply: Reply, f: &mut Fields) -> (Extent, usize, 
             f.6.truncate(raw);
             f.7 = before;
             let need = awaited(d, start, reply);
-            if let Some((need @ (Need::OneMore | Need::Nothing), _)) = need {
+            if let Some((need @ (Need::OneMore | Need::Nothing), body)) = need {
+                f.7.broken = body > 0;
                 return (Extent::More(need), start, start);
             }
             f.7.differs = true;

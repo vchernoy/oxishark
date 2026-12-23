@@ -224,6 +224,34 @@ def conversations():
         yield from conversation("ntp", 123, client, [("c", payload)])
 
 
+def messages():
+    """What data from the other side is while a message waits, and messages with an error in them."""
+    client = 50000
+    data = b"\0\1\2"
+    response = b"HTTP/1.1 200 OK\r\nContent-Length: 30\r\n\r\n" + b"y" * 30
+    chunks = b"Transfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+    reply = b"HTTP/1.1 200 OK\r\n" + chunks
+    endless = b"HTTP/1.1 200 OK\r\n\r\nbody"
+    lines = b"POST /a HTTP/1.1\r\n"
+    for port in (80, 5001):
+        for label, steps in (
+            ("response waits", [("s", response[:-10]), ("c", data), ("s", response[-10:])]),
+            ("request waits", [("c", POST[:-10]), ("s", data), ("c", POST[-10:])]),
+            ("cut headers", [("s", response[:20]), ("c", data), ("s", response[20:-10])]),
+            ("cut chunks", [("s", reply[:-20]), ("c", data), ("s", reply[-20:])]),
+            ("until FIN", [("s", endless), ("c", data)]),
+            ("second waits", [("s", OK + response[:-5])]),
+            ("cut line", [("c", GET[:10]), ("s", data), ("c", GET[10:])]),
+            ("two requests", [("c", lines + GET)]),
+            ("two responses", [("s", b"HTTP/1.1 404 No\r\n" + OK)]),
+            ("bad end", [("c", lines + chunks[:-1])]),
+            ("bad trailer", [("c", lines + chunks[:-2] + b"A: b\r")]),
+            ("negative", [("c", lines + b"Content-Length: 2\r\nContent-Length: -1\r\n\r\n")]),
+        ):
+            client += 1
+            yield from conversation(label, port, client, [*steps, ("c", data), ("s", data)])
+
+
 def chains(command, data, numbers, options):
     """The table of every frame, as printed."""
     args = [command, "-n", "-q", "-r", "-", *options]
@@ -271,10 +299,11 @@ def check(name, cases, options=()):
 
 def main():
     differ = 0
-    for part in (quoted, cuts, tags, fragments, conversations):
+    for part in (quoted, cuts, tags, fragments, conversations, messages):
         differ += check(part.__name__, part())
     off = ["-o", "tcp.desegment_tcp_streams:FALSE"]
     differ += check("HTTP without reassembly", (c for c in cuts() if c[0].startswith("http")), off)
+    differ += check("messages without reassembly", messages(), off)
     if differ and tshark_table.version() in OBSERVED:
         sys.exit(f"{differ} chains differ on {tshark_table.version()}")
 

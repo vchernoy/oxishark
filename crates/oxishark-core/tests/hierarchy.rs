@@ -58,11 +58,15 @@ fn chains(packets: &[(Vec<u8>, usize)]) -> Vec<String> {
     old
 }
 
-/// The table's path of every raw IP packet; `cut`: the bytes captured of it.
 fn chains_as(compat: Compat, packets: &[(Vec<u8>, usize)]) -> Vec<String> {
+    chains_with(compat, true, packets)
+}
+
+/// The table's path of every raw IP packet; `cut`: the bytes captured of it.
+fn chains_with(compat: Compat, desegment: bool, packets: &[(Vec<u8>, usize)]) -> Vec<String> {
     let mut flows = Flows::new(
         Prefs {
-            desegment: true,
+            desegment,
             ..Prefs::default()
         },
         Limits::default(),
@@ -294,6 +298,39 @@ fn a_response_that_waits_for_its_body_does_not_count_yet() {
             "ip:tcp:http",
         ];
         assert_eq!(got, want, "{port}");
+    }
+}
+
+#[test]
+fn a_header_section_is_one_layer_and_an_error_ends_it() {
+    let request = |rest: &[u8]| {
+        let payload = [b"POST /a HTTP/1.1\r\n", rest].concat();
+        whole(ip(1, 2, 6, false, &tcp((40100, 80), 1, 1, 100, &payload)))
+    };
+    assert_eq!(chains(&[request(GET)]), ["ip:tcp:http"]);
+    // A lone CR behind the last chunk: nothing of the message is shown.
+    let bad = request(b"Transfer-Encoding: chunked\r\n\r\n0\r\n\r");
+    assert_eq!(chains(&[bad]), ["ip:tcp:_ws.malformed"]);
+    // A negative length hides the message too, without an exception.
+    let negative = request(b"Content-Length: 2\r\nContent-Length: -1\r\n\r\n");
+    assert_eq!(chains(&[negative]), ["ip:tcp"]);
+    // Without reassembly what is missing is in other segments. A last chunk with nothing behind it
+    // is an error up to 4.2 only.
+    let cut = request(b"Transfer-Encoding: chunked\r\n\r\n5\r\nab");
+    let last = request(b"Transfer-Encoding: chunked\r\n\r\n0\r\n");
+    for (compat, want) in [
+        (Compat::V42, "ip:tcp:http:_ws.unreassembled"),
+        (Compat::V44, "ip:tcp:http"),
+        (Compat::V46Early, "ip:tcp:http"),
+    ] {
+        assert_eq!(
+            chains_with(compat, false, std::slice::from_ref(&cut)),
+            ["ip:tcp:http:_ws.unreassembled"]
+        );
+        assert_eq!(
+            chains_with(compat, false, std::slice::from_ref(&last)),
+            [want]
+        );
     }
 }
 

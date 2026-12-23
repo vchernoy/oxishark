@@ -269,7 +269,7 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
   - Body: 1xx/204/304 have none, whatever the headers say. Otherwise `Transfer-Encoding: chunked` takes precedence over
     `Content-Length`: the chunk size is the leading hexadecimal digits (no digits means 0); after the zero chunk
     come trailers up to an empty line, and an empty line instead of a size eats the remainder. Chunk data that runs past the
-    segment, and a last chunk with nothing behind its size line, make the packet malformed: the message keeps its fields and
+    segment, and (**[4.2]**) a last chunk with nothing behind its size line, make the packet malformed: the message keeps its fields and
     nothing after it is read. Then `Content-Length` bytes.
     With no length: a request has no body; for a response, for a "foreign" message and for NOTIFY/SUBSCRIBE/UNSUBSCRIBE the body runs to the end of
     the data. The next message starts right after the body. In a truncated frame (`orig_len` greater than captured),
@@ -465,8 +465,8 @@ observed, not necessarily its intent.
   shows no `tcp.reassembled.*` and no `tcp.segments`, and nothing behind that point is read or waited for:
   - `0\r\n\r` at the end of a chunked body (a trailer line that is a lone CR): the message shows nothing at all, and the `\n` that
     follows completes nothing. The same for a finished trailer line without its LF (`0\r\nA: b\r`);
-  - a chunk with missing data, or a last chunk with nothing behind it, where nobody waits for it: behind a response to HEAD, and in
-    header lines with no start line;
+  - a chunk with missing data, or (4.2.2, not 4.4.7 and 4.6.4) a last chunk with nothing or a lone CR behind it, where nobody waits for it:
+    behind a response to HEAD, in header lines with no start line, and without reassembly;
   - data that ends right behind the method or in a header line with no colon yet, where nobody waits for the rest.
 - **A chunk of any size** (4.2.2, #810). One chunk of 300 KB, 5 MB and 60 MB in a response, and several chunks of more than 256 KiB in a row, are one
   message: `http.response.code`, `tcp.reassembled.length` and `tcp.segment.count` on the segment with the last chunk.
@@ -1036,7 +1036,7 @@ tunnel (GRE with protocol 0x6558) is a second hit; we do not dissect tunnels yet
   An IPv6 extension header cut short throws on every release. With a loose or strict source route the
   destination is the last address of the route, which is also the destination TCP and UDP see.
 - An IPv6 routing header with segments left changes the destination TCP, UDP and ICMPv6 see, not the one of the IP tables
-  (#671; 4.2.2, `-z conv,udp`, `conv,tcp`, `endpoints,udp`, `udp.stream`; segments left 1, 2, 3 and 9): types 0 and 3 give the last address of the
+  (#671; 4.2.2, 4.4.7 and 4.6.4, `-z conv,udp`, `conv,tcp`, `endpoints,udp`, `udp.stream`; segments left 1, 2, 3 and 9): types 0 and 3 give the last address of the
   header (type 3 with the prefix its shortened address leaves out taken from `ipv6.dst`), types 2 and 4 the first. Types 1,
   5, 43 and 253, no segments left and a header in an ICMPv6 quote keep `ipv6.dst`. `conv,ipv6`, `ipv6_dests,tree` and the
   fields always show `ipv6.dst`.
@@ -1051,8 +1051,7 @@ tunnel (GRE with protocol 0x6558) is a second hit; we do not dissect tunnels yet
   that one is listed first. If the error quotes the probe but the reply is the first packet of the conversation in the file,
   the row runs from the replying host. A conversation or host that is only quoted has no row; an error quoted in an error
   adds nothing either, and neither does a quote cut to 8 bytes of UDP or by the snapshot length. `tools/oracle/quoted.py` compares
-  these cases and seeded random captures of nested and cut quotes. #649 reports the unchanged duration on 4.6.4 as well; the
-  order and direction of rows after an early error were observed on 4.2.2 only.
+  these cases and seeded random captures of nested and cut quotes; 4.4.7 and 4.6.4 print the same rows.
 
 **IPv4 hierarchy entry (#265).** On TShark 4.0.17, 4.2.2, 4.2.6,
 4.4.19 and 4.6.10, `-q -z io,phs,frame.number==223` on
@@ -2297,12 +2296,12 @@ whole segment belongs to the message `tcp.segments` comes last, also with more m
 `corpus/http_cuts`); on a FIN with no data that ends a response it comes first and `http` below it. See the
 next paragraph for probes.
 
-**The chain of single frames (#650, #658, #659).** Observed on 4.2.2 only, with `-q -z io,phs,frame.number==N`
-per frame on hand-made captures; `python3 tools/oracle/hierarchy.py` compares about 2000 of them and
-says on other releases how many differ.
+**The chain of single frames (#650, #658, #659).** Observed on 4.2.2, 4.4.7 and 4.6.4, with `-q -z io,phs,frame.number==N`
+per frame on hand-made captures; `python3 tools/oracle/hierarchy.py` compares about 2400 of them. The releases agree
+except where a version is named.
 - *Quotes in ICMP and ICMPv6 errors.* A quoted packet that ends before its lengths say
   (`udp.length` 40 with the header alone) is no exception, in the tree or for `-Y _ws.malformed`. A quoted datagram still
-  shows its application protocol (`icmp:dns`); a quoted TCP segment shows none, although `http.*`, `dns.*` and
+  shows its application protocol up to 4.4 (`icmp:dns`), **[4.6]** none (`icmp`); a quoted TCP segment shows none, although `http.*`, `dns.*` and
   `tls.*` fields are there. A quote the capture cut keeps the frame out of the tap (as for `io,stat`); a protocol
   number without a dissector needs only the IP header, ESP eight bytes.
 - *Keep-alive probes.* The repeated byte is `data` on every port (80, 443, 53, 22, 5001), but nothing when it belongs to a
@@ -2317,12 +2316,18 @@ says on other releases how many differ.
   malformed also when the capture cuts the message later.
 - *TCP header.* It is read up to bytes 8, 12, 13, 14, 16, 18 and 20. The first read that does not fit gives `_ws.malformed`
   if it ends past the segment, else `_ws.short`: a segment of 10 bytes cut at 5 is short, cut at 9 malformed. With a header
-  length below 20 the reads stop at 16, without an exception. A header that ends in its options is an
-  exception only if an option needs the missing bytes. A segment with Riverbed's option 78 shows its payload as `data`.
+  length below 20 the reads stop at 16 (**[4.6]** at 14), without an exception. A header that ends in its options is an
+  exception only if an option needs the missing bytes. Of an unclaimed payload of two or three bytes one is enough for `data`; a
+  longer one needs four, else `_ws.short`. A segment with Riverbed's option 78 shows its payload as `data`.
 - *HTTP.* A segment on an HTTP port whose end was not captured ends in `_ws.short`, unless it starts with a byte that is not
-  text. Once a request (any method but NOTIFY, SUBSCRIBE and UNSUBSCRIBE) or a status line was read in a conversation, on an HTTP port or by the heuristic, every later
-  segment with data is `http` in both directions (`00 01 02` too), except one that waits for the rest of a message. Bytes
-  that a complete message leaves of its segment are one more `http` node, unless they start another message that waits.
+  text. Once a request (any method but NOTIFY, SUBSCRIBE and UNSUBSCRIBE) or a response was read in a conversation, on an HTTP port or by the heuristic, every later
+  segment with data is `http` in both directions (`00 01 02` too), except one that waits for the rest of a message. A message
+  counts from the segment that completes it: while a response waits for its body or for the FIN, what the other side sends shows
+  only `tcp`. Bytes that a complete message leaves of its segment are one more `http` node, unless they start another message that waits.
+  Several start lines in one header section are one node. A message that ends in an error (`0\r\n\r` behind the last chunk, see
+  "Malformed ends" above) is followed by `_ws.malformed`, or by `_ws.unreassembled` with `-o tcp.desegment_tcp_streams:FALSE`,
+  where that is also what a message cut by the end of its segment in the headers or in a chunk shows (`HTTP/1.1` alone). A
+  negative `Content-Length` adds no such node.
 - *802.1ad.* Two tags in a row are one `ieee8021ad` node, a third one starts another. `vlan` tags have a node each.
 - An unknown EtherType of which nothing was captured adds nothing.
 - TCP ports 30013 and 30015 are `saphdb` for a payload of 14 bytes, or of 32 and more with zeros at offset 23 and 28 to 31;

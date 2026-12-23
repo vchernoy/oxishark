@@ -80,19 +80,19 @@ PHS_CASES = [
     ["-Y", "udp", "-z", "io,phs"],
 ]
 PHS_MIN = {
-    "synthetic": 73.0,
+    "synthetic": 88.0,
     "loopback": 100.0,
-    "reasm": 93.0,
-    "reasm_edge": 53.0,
-    "generated": 48.0,
-    "detect": 17.0,
+    "reasm": 100.0,
+    "reasm_edge": 90.0,
+    "generated": 50.0,
+    "detect": 24.0,
 }
-# What 4.2 reaches: the rules of tools/oracle/hierarchy.py were observed there (#650, #658, #659).
+# What 4.2 reaches (#650, #658, #659).
 PHS_MIN_42 = {
     "synthetic": 93.0,
     "loopback": 100.0,
     "reasm": 100.0,
-    "reasm_edge": 47.0,
+    "reasm_edge": 92.0,
     "generated": 73.0,
     "detect": 27.0,
 }

@@ -622,7 +622,7 @@ pub(crate) fn feed(
                             whole = Some(p.contig);
                             again = true;
                             walked = walk.end;
-                            out.broken = walk.broken;
+                            out.broken = walk.is_malformed(mode.0);
                         }
                         Chunks::More => {
                             if !p.shrink() {
