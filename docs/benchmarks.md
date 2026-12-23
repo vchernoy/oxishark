@@ -149,8 +149,72 @@ Three oxishark binaries on the same machine and capture, sessions on, median of 
 | release 0.0.2, built from source (glibc) | 0.37 s (0.36-0.38) |
 | `0b496a3`, built from source (glibc) | 0.46 s (0.45-0.56) |
 
-`main` got slower after 0.0.2 ([#313](https://github.com/vchernoy/oxishark/issues/313)), and the published Linux binary is
-about half as fast as a source build ([#767](https://github.com/vchernoy/oxishark/issues/767)).
+`main` was slower than 0.0.2 at `0b496a3`; [#790](https://github.com/vchernoy/oxishark/pull/790) fixed that
+([#313](https://github.com/vchernoy/oxishark/issues/313)), see the next section. The published Linux binary is about half
+as fast as a source build ([#767](https://github.com/vchernoy/oxishark/issues/767)).
+
+### Linux and macOS, 2026-12-23
+
+Commit `2f824d81` (#790), the manual `Benchmark (manual)` workflow
+([run](https://github.com/vchernoy/oxishark/actions/runs/51300347915)):
+`python3 tools/bench/repro.py --captures gen100,gen500,bigflows --no-trimmed --released PATH`. Same captures, fields and
+options on both; the median of 5 runs (3 over 200 MB). The machines and the tshark releases differ, so compare the two
+tools on one system, not one system with the other.
+
+| | Linux | macOS |
+|---|---|---|
+| machine | GitHub `ubuntu-24.04`: AMD EPYC 7763, 4 logical CPUs, 16 GB | GitHub `macos-15`: Apple M1 (virtual), 3 logical CPUs, 7 GB, macOS 15.8.3 |
+| tshark | 4.2.2 (Ubuntu package) | 5.0.0 (Homebrew) |
+| oxishark, source build | `cargo build --release`, rustc 1.100.1, x86_64-unknown-linux-gnu | the same, aarch64-apple-darwin |
+| oxishark, released | 0.0.2, x86_64-unknown-linux-musl | 0.0.2, aarch64-apple-darwin |
+
+Wall time, median s (min-max).
+
+| system | capture | MB | mode | tshark | oxishark, source build | speedup | released 0.0.2 | speedup |
+|---|---|---:|---|---|---|---:|---|---:|
+| Linux | gen100 | 100 | sessions-on | 4.32 (4.28-4.41) | 0.37 (0.37-0.37) | 11.7x | 0.67 (0.67-0.67) | 6.4x |
+| Linux | gen100 | 100 | sessions-off | 4.20 (4.15-4.27) | 0.29 (0.28-0.29) | 14.6x | 0.53 (0.52-0.53) | 8.0x |
+| Linux | gen500 | 500 | sessions-on | 21.38 (21.38-21.44) | 1.84 (1.84-1.91) | 11.6x | 3.31 (3.30-3.31) | 6.5x |
+| Linux | gen500 | 500 | sessions-off | 20.95 (20.93-21.11) | 1.41 (1.41-1.42) | 14.9x | 2.62 (2.61-2.64) | 8.0x |
+| Linux | bigflows | 107 | sessions-on | 7.09 (7.06-7.14) | 0.51 (0.51-0.51) | 14.0x | 1.10 (0.95-1.11) | 6.5x |
+| Linux | bigflows | 107 | sessions-off | 5.75 (5.70-5.80) | 0.37 (0.37-0.37) | 15.5x | 0.67 (0.67-0.68) | 8.5x |
+| macOS | gen100 | 100 | sessions-on | 3.42 (3.09-3.76) | 0.33 (0.27-0.35) | 10.3x | 0.40 (0.37-0.46) | 8.6x |
+| macOS | gen100 | 100 | sessions-off | 2.57 (2.44-2.82) | 0.20 (0.19-0.20) | 13.1x | 0.30 (0.29-0.32) | 8.6x |
+| macOS | gen500 | 500 | sessions-on | 15.28 (15.22-17.26) | 1.29 (1.27-1.31) | 11.8x | 1.89 (1.85-2.00) | 8.1x |
+| macOS | gen500 | 500 | sessions-off | 13.10 (12.53-13.21) | 1.00 (0.99-1.17) | 13.1x | 1.40 (1.33-1.41) | 9.3x |
+| macOS | bigflows | 107 | sessions-on | 4.05 (3.91-4.18) | 0.33 (0.32-0.33) | 12.4x | 0.48 (0.47-0.49) | 8.4x |
+| macOS | bigflows | 107 | sessions-off | 3.34 (3.26-3.41) | 0.25 (0.25-0.26) | 13.2x | 0.38 (0.36-0.40) | 8.9x |
+
+Peak RSS, MiB, tshark / oxishark (source build). It includes the measuring helper, about 10 MiB on Linux.
+
+| capture | mode | Linux | macOS |
+|---|---|---:|---:|
+| gen100 | sessions-on | 303 / 10.7 | 299 / 6.6 |
+| gen100 | sessions-off | 167 / 10.8 | 152 / 5.6 |
+| gen500 | sessions-on | 929 / 16.6 | 1077 / 17.7 |
+| gen500 | sessions-off | 254 / 12.8 | 354 / 14.6 |
+| bigflows | sessions-on | 330 / 10.8 | 403 / 9.0 |
+| bigflows | sessions-off | 175 / 10.8 | 181 / 7.0 |
+
+- **Output:** on Linux byte-identical to tshark 4.2.2 in all six cells, `bigflows` with sessions on included (432 cells
+  differed on 2026-12-21). On macOS none is identical: tshark 5.0.0 is newer than the releases oxishark knows, and
+  most of the difference is in `http.request.uri` and, with sessions on, `tcp.analysis.bytes_in_flight`
+  ([#822](https://github.com/vchernoy/oxishark/issues/822)). The macOS speedups are therefore for a slightly different output.
+- **Released binary:** 1.8 to 2.2 times the time of the source build on Linux, 1.2 to 1.5 times on macOS. Part of it is the
+  older code (0.0.2 does not have #790), the rest on Linux is #767.
+
+### 516 fields, before and after #790
+
+The table above asks for 38 fields. This one asks for 516, all that `0b496a3` and tshark 4.2.2 both know, sessions on, on
+the first 150,000 frames of the public `bigFlows.pcap` (70 MB). 2026-12-23, Intel Xeon @ 2.30GHz, 4 vCPU shared container, median
+of 5 interleaved runs (min-max), stdin to `/dev/null`; oxishark built with `cargo build --release`, rustc 1.97.0,
+x86_64-unknown-linux-gnu. Outputs were not compared here.
+
+| | time | peak RSS |
+|---|---:|---:|
+| tshark 4.2.2 | 8.91 s (8.35-11.20) | 268 MiB |
+| oxishark `0b496a3` | 3.89 s (3.60-4.33) | 13 MiB |
+| oxishark `2f824d81` | 0.83 s (0.79-0.99) | 13 MiB |
 
 ## Method
 
