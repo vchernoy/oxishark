@@ -275,8 +275,8 @@ struct Live {
     generation: u32,
     /// The TCP connection has not finished or been reset (its periodic check goes on).
     active: bool,
-    /// The connection may be quiet for [`SESSION_TIMEOUT`].
-    session: bool,
+    /// How long the connection may be quiet (Zeek's inactivity timeout).
+    timeout: u64,
 }
 
 /// Timers started by a packet, for the table's queue.
@@ -545,7 +545,7 @@ impl Table {
     /// The connection carries a protocol whose sessions may be quiet for an hour.
     pub(crate) fn keep(&mut self, index: u64) {
         if let Some(Some(live)) = self.live.get_mut(place(index)) {
-            live.session = true;
+            live.timeout = SESSION_TIMEOUT;
         }
     }
 
@@ -640,7 +640,11 @@ fn begin(
         dns_done: false,
         generation: 0,
         active: true,
-        session: false,
+        timeout: if proto == Proto::Tcp {
+            TCP_TIMEOUT
+        } else {
+            OTHER_TIMEOUT
+        },
     };
     (conn, live)
 }
@@ -746,27 +750,16 @@ impl Table {
     }
 }
 
-/// How long a connection may be quiet (Zeek's inactivity timeout).
-fn timeout(conn: &Conn, live: &Live) -> u64 {
-    if live.session {
-        SESSION_TIMEOUT
-    } else if conn.proto == Proto::Tcp {
-        TCP_TIMEOUT
-    } else {
-        OTHER_TIMEOUT
-    }
-}
-
 /// Whether a connection has been quiet for longer than Zeek's inactivity timeout. A packet on its
 /// endpoints would start a new connection anyway; the extra minute leaves room for packets
 /// captured out of order.
 fn quiet(conn: &Conn, live: &Live, now: u64) -> bool {
-    now.saturating_sub(conn.last) >= timeout(conn, live).saturating_add(OTHER_TIMEOUT)
+    now.saturating_sub(conn.last) >= live.timeout.saturating_add(OTHER_TIMEOUT)
 }
 
 /// Whether `p` begins a new connection on the same endpoints instead of continuing the open one.
 fn starts_anew(conn: &Conn, live: &Live, p: &Packet) -> bool {
-    if p.ts.saturating_sub(conn.last) >= timeout(conn, live) {
+    if p.ts.saturating_sub(conn.last) >= live.timeout {
         return true;
     }
     if let Transport::Tcp {
@@ -857,7 +850,7 @@ fn update(
                 side = now;
             }
             if established && SESSION_PORTS.contains(&conn.resp.1) {
-                live.session = true;
+                live.timeout = SESSION_TIMEOUT;
             }
             if live.book.touched {
                 conn.last = p.ts;

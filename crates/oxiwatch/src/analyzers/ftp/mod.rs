@@ -595,12 +595,11 @@ impl Pia {
             head.extend_from_slice(data);
         }
         let [client, server] = &self.heads;
-        match greeting(server) {
-            Some(rest) => logged_in(rest) && login(client),
-            None => {
-                self.refuted = !maybe_greeting(server);
-                false
-            }
+        if let Some(rest) = greeting(server) {
+            logged_in(rest) && login(client)
+        } else {
+            self.refuted = !maybe_greeting(server);
+            false
         }
     }
 }
