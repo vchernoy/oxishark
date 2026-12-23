@@ -27,16 +27,18 @@ to what the table needs (`src/packet.rs`) and Zeek's log format (`src/log.rs`).
 
 ## Adding a log
 
-Every frame is dissected once; the connection table counts it and returns its connection (`Seen`:
-uid, number, endpoints, direction). Then each protocol analyzer sees the packet (`analyzer::Ctx`:
-the frame, oxishark's dissected fields, the connection, the transport payload bytes). An analyzer
-keeps state by connection number, only for connections that may still carry its protocol, and is
-told when a connection ends (`ended`): it then makes its rows (`writer::Row`, one text per row),
-drops the state and names the connection's `service` for conn.log. At the end of the capture every
-connection ends and each analyzer gives its rows in order; `writer::write_text` writes them in
-Zeek's format. An analyzer that fills two logs from the same state gives the
-second one through `other_specs` and `finish_others` (`x509.log` beside `ssl.log`). The rows of
-`files.log` come from every analyzer that sees files (`finish_files`).
+Every frame is dissected once, and only the fields listed in `packet::FIELDS` are made (making all
+of them took half of the run). A log that reads another field adds it there. The connection table
+counts it and returns its connection (`Seen`: uid, number, endpoints, direction). Then each
+protocol analyzer sees the packet (`analyzer::Ctx`: the frame, oxishark's dissected fields, the
+connection, the transport payload bytes). An analyzer keeps state by connection number, only for
+connections that may still carry its protocol, and is told when a connection ends (`ended`): it
+then makes its rows (`writer::Row`, one text per row), drops the state and names the connection's
+`service` for conn.log. At the end of the capture every connection ends and each analyzer gives its
+rows in order; `writer::write_text` writes them in Zeek's format. An analyzer that fills two logs
+from the same state gives the second one through `other_specs` and `finish_others` (`x509.log`
+beside `ssl.log`). The rows of `files.log` come from every analyzer that sees files
+(`finish_files`).
 
 A new log is one file under `crates/oxiwatch/src/analyzers/` that implements
 `analyzer::Analyzer`, plus one line in `analyzers::all()`, so work on different logs does not touch
