@@ -143,6 +143,8 @@ pub(crate) struct Options {
     pub(crate) follow: Option<crate::follow::Spec>,
     /// `--export-objects http,<dir>`.
     pub(crate) export_objects: Option<crate::objects::Spec>,
+    /// `--ox-log`, `--ox-rules`, `--ox-log-dir` and `--ox-log-format`.
+    pub(crate) ox_log: crate::ox_log::Spec,
     /// `-z` statistics in the order given (tshark prints them in the reverse order).
     pub(crate) stats: Vec<StatArg>,
     pub(crate) defrag: Defrag,
@@ -203,6 +205,7 @@ impl Default for Options {
             prefs: Prefs::default(),
             follow: None,
             export_objects: None,
+            ox_log: crate::ox_log::Spec::default(),
             stats: Vec::new(),
             defrag: Defrag::default(),
         }
@@ -1029,6 +1032,22 @@ fn export_objects(value: &str, opts: &mut Options) -> Result<(), CliError> {
     Ok(())
 }
 
+/// `--ox-log`, `--ox-rules`, `--ox-log-dir` and `--ox-log-format`, with the value inline or as the next argument.
+fn ox_log<'a>(
+    name: &str,
+    inline: Option<&'a str>,
+    it: &mut impl Iterator<Item = &'a String>,
+    opts: &mut Options,
+) -> Result<(), CliError> {
+    let value = inline
+        .or_else(|| it.next().map(String::as_str))
+        .ok_or_else(|| bad(format!("option requires an argument: {name}")))?;
+    opts.ox_log
+        .set(name, value)
+        .unwrap_or_else(|| Err(format!("unrecognized option: {name}")))
+        .map_err(bad)
+}
+
 fn long_option<'a>(
     long: &'a str,
     it: &mut impl Iterator<Item = &'a String>,
@@ -1077,6 +1096,9 @@ fn long_option<'a>(
             .ok_or_else(|| bad("option requires an argument: export-objects"))?;
         export_objects(value, opts)?;
         return Ok(None);
+    }
+    if name.starts_with("ox-log") || name == "ox-rules" {
+        return ox_log(name, inline, it, opts).map(|()| None);
     }
     if long == "temp-dir" || long.starts_with("temp-dir=") {
         let path = long
@@ -1937,6 +1959,7 @@ fn check_session(o: &Options) -> Result<(), CliError> {
 /// Cross-option validation, in the order tshark reports it.
 fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     check_session(o)?;
+    o.ox_log.check(o).map_err(bad)?;
     if o.follow.is_some()
         && (!o.stats.is_empty()
             || o.format.is_some()

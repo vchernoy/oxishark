@@ -18,6 +18,7 @@ mod live;
 mod nrb;
 mod objects;
 mod output;
+mod ox_log;
 mod pdml;
 mod radio;
 mod raw;
@@ -53,6 +54,7 @@ const USAGE: &str = "usage: oxishark -i <interface> [-f <capture filter>] [-s <l
        oxishark -r <file|-> [-Y <filter>] -x [--color] [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|a|ad|adoy|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
        oxishark -G dissector-tables|dissectors|decodes|heuristic-decodes|values\n\
        oxishark -r <file|-> --export-objects http,<dir> [-q]   (HTTP bodies to files, named as tshark names them)\n\
+       oxishark -r <file|-> [--ox-log all|<log>,...] [--ox-rules <file>]... [--ox-log-dir <dir>|-] [--ox-log-format tsv|json] [-q | -T ...]   (Zeek-style logs: conn.log, dns.log, ...; notice.log from alert rules)\n\
        oxishark --completions bash|zsh|fish\n\
        oxishark -nr <capture> -T psml [-Y <filter>]   (ARP, echo packets, UDP data and simple DNS queries)\n\
        oxishark summary <file|->   (JSON capture overview)\n\
@@ -713,6 +715,10 @@ fn run(o: &Options) -> ExitCode {
     };
     // tshark treats an empty input as a capture with no packets (header and BOM are still printed;
     // 14 with the 4.6 profile): `CaptureReader` accepts it and yields no frames.
+    let logs = match ox_log::Run::start(o) {
+        Ok(logs) => logs,
+        Err(code) => return code,
+    };
     let clock = match hex::Clock::new(o.time_format.filter(|_| o.hex_time || o.text_summary())) {
         Ok(clock) => clock,
         Err(e) => {
@@ -776,6 +782,7 @@ fn run(o: &Options) -> ExitCode {
         display_filter.as_ref(),
         clock,
         selection.as_ref(),
+        logs,
     )
 }
 
@@ -797,6 +804,7 @@ fn stream(
     display_filter: Option<&oxishark_filter::Filter>,
     mut clock: hex::Clock,
     selection: Option<&two_pass::Selection>,
+    mut logs: Option<ox_log::Run<'_>>,
 ) -> ExitCode {
     let stats = match start_stats(o, &mut reader) {
         Ok(stats) => stats,
@@ -869,12 +877,12 @@ fn stream(
     // Frames of a live capture that passed the display filter: what tshark reports as captured.
     let mut accepted = 0u64;
     let live = o.live.is_some();
-    let copy_only = live::only_saves(o);
+    let copy_only = live::only_saves(o) && logs.is_none();
     let mut export = o
         .export_objects
         .as_ref()
         .map(|spec| objects::Export::new(spec, compat));
-    while seen < limit && result.read_more(capture.is_some()) {
+    while seen < limit && result.read_more(capture.is_some() || logs.is_some()) {
         if live {
             if let Err(e) = live::settle(capture.as_mut(), &reader) {
                 return save::failure(&e);
@@ -931,6 +939,14 @@ fn stream(
                     }
                     accepted += 1;
                     continue;
+                }
+                if let Some(logs) = &mut logs {
+                    logs.frame(&fr);
+                    // Nothing else needs the frame: only logs were asked for, or the reader of the
+                    // packets is gone.
+                    if logs.alone || (capture.is_none() && matches!(result, Sink::Closed)) {
+                        continue;
+                    }
                 }
                 if let Some(opts) = resolved.as_mut().filter(|opts| opts.capture_names) {
                     if !info
@@ -1142,7 +1158,13 @@ fn stream(
     }
     match result {
         Sink::Failed(code) => return code,
-        Sink::Closed => return capture_status(compat, reader.report()),
+        // The logs are complete all the same.
+        Sink::Closed => {
+            return match logs.map_or(Ok(()), ox_log::Run::finish) {
+                Ok(()) => capture_status(compat, reader.report()),
+                Err(failed) => failed,
+            };
+        }
         Sink::Ok => {}
     }
     let mentions_frame = mentions_frame(o);
@@ -1155,7 +1177,10 @@ fn stream(
         (compat, mentions_frame),
         reader.report(),
     );
-    failure.unwrap_or(code)
+    match logs.map_or(Ok(()), ox_log::Run::finish) {
+        Ok(()) => failure.unwrap_or(code),
+        Err(failed) => failed,
+    }
 }
 
 fn finish(

@@ -4,7 +4,7 @@
 // `-z endpoints,*`, `-z io,stat`); this file only paces it and reads the frame bytes back from OPFS.
 //
 // Messages in:  {type:"stats", id, spec, filter} | {type:"stats-cancel"} |
-//               {type:"stats-notices", id, off, on, custom, library} (the Alerts tab, on a finished conn pass)
+//               {type:"stats-notices", id, off, on, custom, lists, library} (the Alerts tab, on a finished conn pass)
 // Messages out: {type:"stats-progress", id, done, total} | {type:"stats-result", id, json, ms} |
 //               {type:"stats-error", id, message, kind?, offset?} | {type:"stats-notices", id, json}
 
@@ -69,9 +69,9 @@ export function createStats(host) {
   return {
     run,
     /** The Alerts tab: oxiwatch rules on the logs of the finished Connections pass (no recount). */
-    notices(id, off, on, custom, library) {
+    notices(id, off, on, custom, lists, library) {
       const s = host.session();
-      const json = s ? s.stats_notices(off ?? "", on ?? "", custom ?? "") : JSON.stringify({ ok: false, message: "no capture" });
+      const json = s ? s.stats_notices(off ?? "", on ?? "", custom ?? "", (lists ?? []).map((l) => l.name), (lists ?? []).map((l) => l.text)) : JSON.stringify({ ok: false, message: "no capture" });
       // The rule library with what each rule gives on this capture, asked once per pass.
       host.post({ type: "stats-notices", id, json, library: s && library ? s.stats_library() : undefined });
     },

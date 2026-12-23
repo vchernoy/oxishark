@@ -22,6 +22,7 @@ lz4_flex = "0.14.2"
 oxishark-core = { workspace = true, features = ["compression"] }
 oxishark-filter.workspace = true
 oxishark-input.workspace = true
+oxiwatch.workspace = true
 tz-rs = "0.7.3"
 
 [lints]
