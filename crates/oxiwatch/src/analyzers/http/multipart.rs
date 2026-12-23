@@ -221,12 +221,29 @@ impl Parts {
             self.left = 0;
         } else {
             self.file(clock).data(data, clock.now);
-            if self.left == 0 {
-                self.end_file(clock);
-                self.at = At::Before;
-            }
+            self.end_of_piece(clock);
         }
         self.check_length(clock);
+    }
+
+    /// A part of known length may be complete.
+    fn end_of_piece(&mut self, clock: Clock) {
+        if self.left == 0 {
+            self.end_file(clock);
+            self.at = At::Before;
+        }
+    }
+
+    /// `n` missing bytes. Whether the reading goes on behind them: inside a part of known length
+    /// that has begun, as in Zeek, which counts them for the part and not for the body.
+    pub(super) fn gap(&mut self, n: u64, clock: Clock) -> bool {
+        if self.left < n || self.length.is_none_or(|all| all == self.left) {
+            return false;
+        }
+        self.file(clock).gap(n, clock.now);
+        self.left -= n;
+        self.end_of_piece(clock);
+        true
     }
 
     /// A line of a part's headers.

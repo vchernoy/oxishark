@@ -632,6 +632,10 @@ impl Conn {
         // one among the requests also ends the reply that is being read (Zeek: whether a reply has
         // a body may depend on the request).
         let begun = side.body.as_mut().is_some_and(Body::begun);
+        let parts = side.body.as_mut().and_then(Body::parts);
+        if parts.is_some_and(|p| p.gap(n, clock)) {
+            return;
+        }
         let (left, next): (u64, fn(u64) -> State) = match side.state {
             State::Length(left) if begun && left >= n => (left, State::Length),
             State::ChunkData(left) if begun && left >= n => (left, State::ChunkData),

@@ -550,6 +550,24 @@ mod tests {
     }
 
     #[test]
+    fn a_hole_in_a_part_of_known_length() {
+        let kind = Some(&b"multipart/mixed; boundary=XX"[..]);
+        let mut b = Body::new(None, kind, None, None);
+        let parts = b.parts().unwrap();
+        // Before the content and beyond its end the reading does not go on.
+        assert!(!parts.gap(1, clock()));
+        parts.push(b"--XX\r\nContent-Length: 9\r\n\r\n", clock());
+        assert!(!parts.gap(1, clock()));
+        parts.push(b"abc", clock());
+        assert!(!parts.gap(7, clock()));
+        assert!(parts.gap(4, clock()));
+        parts.push(b"hi\r\n--XX\r\n\r\nnext\r\n--XX--", clock());
+        let f = b.finish(false, clock());
+        let rows: Vec<_> = f.list.iter().map(|(n, f)| (*n, f.total)).collect();
+        assert_eq!(rows, [(1, Some(9)), (2, None)]);
+    }
+
+    #[test]
     fn multipart_parts() {
         let body = b"--XX\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\n\r\nplain words here\r\n--XX\r\nContent-Disposition: form-data; name=\"g\"\r\n\r\n{\"a\": 1}\r\n--XX--\r\n";
         let mut b = Body::new(None, Some(b"multipart/form-data; boundary=XX"), None, None);

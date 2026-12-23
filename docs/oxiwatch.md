@@ -535,7 +535,7 @@ How it works:
   `Content-Length` of its own has that many bytes.
 - `gzip`, `x-gzip` and `deflate` bodies are decoded, whichever of the three the header says. The 4096
   bytes in which damage shows are not counted, and nothing after them. A compressed `multipart/*`
-  body has no files, as in Zeek.
+  body has no files.
 - A file without data for two minutes is given up (`timedout`), and what comes later is a new row
   with the same `fuid`. Zeek looks every two minutes, at the first packet of the capture after that
   time, and so does `oxiwatch`.
@@ -562,15 +562,19 @@ The file ids in `http.log` and `ftp.log` name the same rows in all of them.
 - `mime_type`: see [http.log](#httplog), only the common signatures are implemented.
 - Replies to requests with a `Range` header are files of their own here. Zeek puts all ranges of one
   URL that a client asks for into one file, also over several connections (#829).
-- After a hole in a compressed body `seen_bytes` can be a few percent off.
+- After a hole in a compressed body `seen_bytes` can be a few percent off. When the hole is within the
+  first 32 KiB of a body that compresses badly (images, base64), Zeek decodes on for a while and
+  `oxiwatch` stops at the hole.
 - A chunked multipart body ends for Zeek at its closing delimiter, and the end of the chunks behind it
-  is no HTTP: both stop reading the connection there. Zeek may then read a short connection (up to
+  is no HTTP (nor are other bytes behind the closing delimiter): both stop reading the connection there. Zeek may then read a short connection (up to
   1024 bytes) again from its start and write its rows twice.
 - Inside a multipart body only `Content-Length`, `Content-Disposition` and `Content-Type` of a part
   count. Zeek also decodes parts in base64, quoted-printable or gzip (and such whole bodies), reads
   nested multipart bodies as more files, and takes `message/*` for a message of its own.
-- A request with a compressed multipart body in chunks, or without a length, ends for Zeek only with
-  the connection.
+- A compressed multipart body ends for Zeek only with the connection (the next message of that side
+  is lost); here with its own length. Zeek rarely finds a file in one.
+- The first part of an upload whose reply came early (while the part's headers or first line were
+  still coming) can have a file name or an entry in `http.log` more or less than in Zeek.
 - Damaged compressed data can go unnoticed when it refers to bytes before its own start.
 - When a file has been inactive for almost exactly two minutes at the check, `timedout` depends on
   the time of the next packet of the capture; `oxiwatch` knows it only for the latest packet. In a
