@@ -657,6 +657,8 @@ pub(crate) struct Taps {
     /// Source, destination, ports of every UDP header that reached its tap.
     pub(crate) udp: Vec<TapUdp>,
     pub(crate) echo: Option<crate::stats::icmp::Echo>,
+    /// The DNS messages of the frame, for the pairing of requests and responses.
+    pub(crate) dns: Vec<crate::dns_match::Tx>,
     pub(crate) fragment: Option<crate::stats::fragments::Fragment>,
     /// The IPv4 fragment this frame carries, for the defragmentation.
     pub(crate) defrag: Option<crate::ipdefrag::Header>,
@@ -671,6 +673,12 @@ pub(crate) struct Taps {
     /// The SCTP port type is known before the common header fields.
     pub(crate) sctp_destination: Option<u16>,
 }
+
+/// The most items tshark puts in the tree of one frame.
+const MAX_TREE_ITEMS: usize = 1_000_000;
+/// Tree items of a frame that are not fields (headers of subtrees, text lines): the measured
+/// difference on a frame of one question-less message of records with a hint list.
+const ITEM_SLACK: usize = 127;
 
 impl Fields {
     /// The ARP operation label is absent until all addresses are captured.
@@ -761,6 +769,13 @@ impl Fields {
     #[must_use]
     pub fn chain(&self) -> &[&'static str] {
         &self.11
+    }
+
+    /// tshark stops a frame that would put more than a million items in its tree ("possible
+    /// infinite loop"), by an exception at the item that would be one too many. The count here
+    /// is the fields set; `ITEM_SLACK` stands for the tree items that are no fields.
+    pub(crate) fn tree_full(&self) -> bool {
+        self.0.len() + ITEM_SLACK >= MAX_TREE_ITEMS
     }
 
     /// Records the exception tshark adds to the tree when a dissector reads past the data: `short`
@@ -1089,6 +1104,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     next.5.ip.clear();
     next.5.udp.clear();
     next.5.echo = None;
+    next.5.dns.clear();
     next.5.fragment = None;
     next.5.defrag = None;
     next.5.udp_hdr = None;
@@ -3671,7 +3687,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
                     5355 => "llmnr",
                     _ => "dns",
                 };
-                return dns_udp(payload, name, [src, dst].contains(&5353), f);
+                return dns_udp(payload, name, port == 5353, f);
             }
             _ if crate::ports::claimed(port, is_dst, response, reported, f.compat()) => {
                 return match crate::protoports::name(

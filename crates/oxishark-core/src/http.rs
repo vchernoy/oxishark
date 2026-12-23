@@ -240,26 +240,35 @@ enum End {
     Bogus(usize, usize),
 }
 
-/// Reads header lines from `pos` to the blank line: the offset where the message ends for a
-/// reassembling dissector (after the blank line and the `Content-Length` bytes that follow it),
-/// or `None` while the blank line is missing.
-fn blank_line(d: &[u8], mut pos: usize) -> Option<usize> {
-    let mut length = 0u64;
+/// Reads header lines from `pos` to the blank line: the offset after the blank line, the offset
+/// where the message ends for a reassembling dissector (after the blank line and the
+/// `Content-Length` bytes that follow it; `before`: the length the lines before `pos` gave), and whether a `Transfer-Encoding` line says chunked; or
+/// `None` while the blank line is missing.
+fn blank_line(d: &[u8], mut pos: usize, before: Option<u64>) -> Option<(usize, usize, bool)> {
+    let mut length = before.unwrap_or(0);
+    let mut chunked = false;
     loop {
         let (t, n) = line(d, pos).filter(|(t, n)| terminated(d, pos, t, *n))?;
         pos = n;
         if t.is_empty() {
-            return Some(pos.saturating_add(usize::try_from(length).unwrap_or(usize::MAX)));
+            let end = pos.saturating_add(usize::try_from(length).unwrap_or(usize::MAX));
+            return Some((pos, end, chunked));
         }
-        if let Some(colon) = t.iter().position(|&c| c == b':')
-            && t.get(..colon)?.eq_ignore_ascii_case(b"content-length")
-        {
+        let Some(colon) = t.iter().position(|&c| c == b':') else {
+            continue;
+        };
+        let name = t.get(..colon)?;
+        if name.eq_ignore_ascii_case(b"content-length") {
             let digits = t.get(colon + 1..)?.trim_ascii();
             length = std::str::from_utf8(digits)
                 .ok()
                 .filter(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
                 .and_then(|s| s.parse::<u64>().ok())
                 .unwrap_or(0);
+        } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
+            chunked |= String::from_utf8_lossy(t.get(colon + 1..)?)
+                .to_ascii_lowercase()
+                .contains("chunked");
         }
     }
 }
@@ -298,8 +307,14 @@ fn headers(
             // Not a header: the headers end here and the body starts at this very line. With
             // reassembly the message is not complete before a blank line (observed).
             if desegment {
-                return match blank_line(d, pos) {
-                    Some(end) => (length, chunked, End::Bogus(start, end)),
+                return match blank_line(d, pos, length) {
+                    // Observed on 4.2.2 (#88): a `Transfer-Encoding: chunked` line, before or after
+                    // the bad line, still makes the body chunked, and it starts after the blank
+                    // line.
+                    Some((blank, _, later)) if chunked || later => {
+                        (length, true, End::Blank(blank))
+                    }
+                    Some((_, end, _)) => (length, chunked, End::Bogus(start, end)),
                     None => (length, chunked, End::Stop),
                 };
             }
