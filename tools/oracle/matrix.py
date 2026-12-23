@@ -9,7 +9,7 @@ is excluded as a known difference and nothing is gated: the page shows the count
   matrix.py [--dir DIR] [--json PATH] [--md PATH] [--only VERSION ...]
   matrix.py --from-json PATH ... --md PATH    render the page from earlier runs, one per release set
 
-Releases are the system `tshark` plus <DIR>/<version>/root made by fetch_tshark.py (see versions.py).
+Releases are the system `tshark` plus <DIR>/<version>/root made by fetch_tshark.py.
 The `tshark versions (manual)` workflow runs this and uploads the page and the JSON.
 """
 
@@ -31,6 +31,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import filters
 import metrics
 from fields import MODES
+from matrix_page import group, render
 from versions import OURS, ROOT, discover, vkey
 
 SEP = "\x1f"  # no value in the inputs contains it, so rows always split into their columns
@@ -75,15 +76,6 @@ def registry(kind="F"):
     return [ln.split("\t")[2] for ln in out.splitlines() if ln.startswith(kind + "\t")]
 
 
-def group(name):
-    """The row of the per-protocol tables that a field belongs to."""
-    if name.startswith("tcp.analysis."):
-        return "tcp.analysis"
-    if name.startswith(("tcp.segment", "tcp.reassembled")):
-        return "tcp.segment, tcp.reassembled"
-    return name.split(".")[0]
-
-
 class Release:
     """One tshark and oxishark imitating it."""
 
@@ -114,7 +106,6 @@ class Release:
         if rc != got.returncode:
             raise RuntimeError((self.name, path.name, args[:4], rc, got.returncode, err[-300:]))
         return ref, got.stdout
-
 
     def each(self, pool, check, paths):
         """`check` over the captures; one that fails is listed on the page, not counted."""
@@ -193,8 +184,8 @@ def compare_json(release, path, fmt):
 
 
 def compare_protocols(release, path):
-    """Per protocol, in how many frames tshark finds it and on how many of all frames the two
-    disagree about it. tshark prints them as columns, oxishark is asked with one filter each."""
+    """Per protocol, in how many frames tshark finds it, in how many either program does, and on
+    how many they disagree. tshark prints them as columns, oxishark is asked with one filter each."""
     names = registry("P")
     data = path.read_bytes()
     args = ["-n", "-T", "fields", "-E", f"separator={SEP}", "-e", "frame.protocols"]
@@ -205,17 +196,19 @@ def compare_protocols(release, path):
     others = Counter()
     for row in rows:
         others.update({p.decode() for p in row[0].split(b":")} - set(names))
-    result = {"frames": len(rows), "seen": Counter(), "wrong": Counter()}
-    result |= {"others": others, "refused": Counter()}
+    result = {"frames": len(rows), "seen": Counter(), "either": Counter()}
+    result |= {"wrong": Counter(), "others": others, "refused": Counter()}
     for column, name in enumerate(names, 1):
         want = {i for i, row in enumerate(rows, 1) if row[column]}
         cmd = [OURS, "-r", "-", "-n", "-Y", name, "-T", "fields", "-e", "frame.number"]
         run = subprocess.run(cmd, input=data, env=release.env, capture_output=True, check=False)
+        have = {int(n) for n in run.stdout.split()}
         result["seen"][name] = len(want)
+        result["either"][name] = len(want | have)
         if run.returncode:
             result["refused"][name] += 1
         else:
-            result["wrong"][name] = len(want ^ {int(n) for n in run.stdout.split()})
+            result["wrong"][name] = len(want ^ have)
     return result
 
 
@@ -252,7 +245,7 @@ def measure(release, pool, shim):
         zero = {"files": 0, "exact": 0, "packets": 0, "same": 0}
         result["json"][fmt] = add(zero, ("present", "wrong"), parts)
     parts = release.each(pool, compare_protocols, inputs(PROTOCOL_INPUTS))
-    counters = ("seen", "wrong", "others", "refused")
+    counters = ("seen", "either", "wrong", "others", "refused")
     result["protocols"] = add({"files": 0, "frames": 0}, counters, parts)
     result["filters"] = compare_filters(release, shim)
     result["failures"] = sorted(release.failures)
@@ -329,8 +322,6 @@ def main():
     data = json.loads(json.dumps(data))
     data["releases"] = dict(sorted(data["releases"].items(), key=lambda kv: vkey(kv[0])))
     if a.md:
-        from matrix_page import render
-
         Path(a.md).write_text(render(data))
 
 

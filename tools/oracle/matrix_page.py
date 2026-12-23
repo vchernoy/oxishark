@@ -16,6 +16,15 @@ KNOWN = []
 OUT_OF_SCOPE = []
 
 
+def group(name):
+    """The row of the per-protocol tables that a field belongs to."""
+    if name.startswith("tcp.analysis."):
+        return "tcp.analysis"
+    if name.startswith(("tcp.segment", "tcp.reassembled")):
+        return "tcp.segment, tcp.reassembled"
+    return name.split(".")[0]
+
+
 def share(wrong, of):
     """The share that agrees, never rounded up to 100%."""
     if not of:
@@ -65,10 +74,9 @@ def summary(releases):
 
     def protocols(r, exceptions):
         p = r["protocols"]
-        chosen = [n for n in p["seen"] if (n in EXCEPTIONS) == exceptions]
+        chosen = [n for n in p["either"] if (n in EXCEPTIONS) == exceptions]
         chosen = [n for n in chosen if n not in p["refused"]]
-        wrong = sum(p["wrong"].get(n, 0) for n in chosen)
-        return wrong, sum(p["seen"][n] for n in chosen)
+        return sum(p["wrong"].get(n, 0) for n in chosen), sum(p["either"][n] for n in chosen)
 
     def cells(x):
         return sum(x["wrong"].values()), sum(x["cells"].values())
@@ -108,17 +116,17 @@ def summary(releases):
     return table(["", *releases], rows)
 
 
-def protocol_table(releases):
+def protocol_table(data):
+    releases = data["releases"]
     rows = []
-    first = next(iter(releases.values()))["protocols"]["seen"]
-    for name in first:
+    for name in data["protocols"]:
         row = [f"`{name}`"]
         for r in releases.values():
             p = r["protocols"]
-            seen = p["seen"].get(name, 0)
+            either = p["either"].get(name, 0)
             refused = p["refused"].get(name)
-            row.append("not a filter" if refused else differing(p["wrong"].get(name, 0), seen))
-        if any(c != "no example" for c in row[1:]):
+            row.append("not a filter" if refused else differing(p["wrong"].get(name, 0), either))
+        if any(r["protocols"]["either"].get(name) for r in releases.values()):
             rows.append(row)
     return table(["Protocol", *releases], rows)
 
@@ -163,7 +171,9 @@ def untested(data):
             seen |= {n for n, c in x["seen"].items() if c}
     silent = [n for n in data["registry"] if n not in seen]
     quiet = [
-        n for n in data["protocols"] if not any(r["protocols"]["seen"][n] for r in releases.values())
+        n
+        for n in data["protocols"]
+        if not any(r["protocols"]["seen"].get(n) for r in releases.values())
     ]
     others = Counter()
     for r in releases.values():
@@ -175,80 +185,114 @@ def untested(data):
     return silent, quiet, others
 
 
-def render(data):
-    from matrix import group
+def field_section(releases):
+    def counts(r):
+        x = r["fields"]["Default preferences"]
+        return by_group(x["cells"], x["wrong"], group)
 
+    return group_table("Protocol", releases, counts)
+
+
+def json_section(releases):
+    def counts(r):
+        x = r["json"]["json"]
+        return {n: [x["wrong"].get(n, 0), c] for n, c in x["present"].items()}
+
+    same = [
+        f"{r['json']['json']['exact']} of {r['json']['json']['files']} ({v})"
+        for v, r in releases.items()
+    ]
+    text = f"Files whose whole JSON output is the same byte for byte: {', '.join(same)}."
+    return group_table("Protocol", releases, counts), text
+
+
+def gaps(data):
+    """The list of what was not tried."""
     releases = data["releases"]
     silent, quiet, others = untested(data)
-    revision = data["revision"]
-    fields = len(data["registry"])
-    first = next(iter(releases.values()))
-    files = first["fields"]["Default preferences"]["files"]
-    frames = first["fields"]["Default preferences"]["rows"]
     refused = sorted({n for r in releases.values() for n in r["protocols"]["refused"]})
-    failures = [f"- tshark {v}: {f}" for v, r in releases.items() for f in r["failures"]]
-    skipped = [
-        f"- tshark {v} does not know {names(r['unregistered'])}."
-        for v, r in releases.items()
-        if r["unregistered"]
+    others = [n for n, _ in sorted(others.items(), key=lambda x: (-x[1], x[0]))]
+    out = [
+        f"**Fields without an example.** tshark never printed these {len(silent)} fields, so this "
+        f"page says nothing about them: {names(silent)}.",
+        f"**Protocols without an example:** {names(quiet)}. `make oracle` compares them on "
+        "packets built in memory.",
+        f"**Listed, but not accepted as a filter:** {names(refused)} ({issues([797])}).",
+        "**Not decoded.** tshark also found these in the same captures, oxishark does not know "
+        f"them: {names(others)}.",
+        *OUT_OF_SCOPE,
     ]
-    known = [f"- {text} ({issues(numbers)})" for text, numbers in KNOWN]
-    unfiltered = len(data["unfiltered"])
+    for v, r in releases.items():
+        if r["unregistered"]:
+            out.append(f"tshark {v} does not have {names(r['unregistered'])}; left out there.")
+        out += [f"tshark {v}, capture not compared: {f}" for f in r["failures"]]
+    return "\n".join(f"- {line}" for line in out)
+
+
+def render(data):
+    releases = data["releases"]
+    revision, inputs = data["revision"], data["inputs"]
+    count, unused = len(data["registry"]), len(data["unfiltered"])
+    first = next(iter(releases.values()))
+    default = first["fields"]["Default preferences"]
+    json_table, json_text = json_section(releases)
+    known = "\n".join(f"- {text} ({issues(numbers)})" for text, numbers in KNOWN)
     return f"""# Compatibility matrix
 
 <!-- generated by tools/oracle/matrix.py (make oracle-matrix); edit tools/oracle/matrix_page.py -->
 
 How closely oxishark follows tshark, measured on {data["date"]} at
-[{revision[:7]}]({REPO}/commit/{revision}) with tshark {", ".join(releases)}.
-Both programs get the same capture and the same arguments, and their output is compared.
-oxishark imitates each release in turn (`OXISHARK_COMPAT=<version>`).
+[{revision[:7]}]({REPO}/commit/{revision})
+with tshark {", ".join(releases)}. Both programs get the same
+capture and the same arguments, and their output is compared. oxishark imitates each release in
+turn (`OXISHARK_COMPAT=<version>`).
 
-The captures are made for this project: {data["inputs"]["files"]} files, both tidy conversations and seeded
-random and damaged packets, so the shares below say how much of a hard test agrees, not how much
-of your traffic. Results on other people's captures are in [blind-checks.md](blind-checks.md).
+The {inputs["files"]} captures are made for this project: tidy conversations, and seeded random and
+damaged packets. So a share below tells how much of a hard test agrees, not how much of your
+traffic. Results on other people's captures are in [blind-checks.md](blind-checks.md).
 
 ## At a glance
 
-Each cell is the share that agrees, then how many differ out of how many compared. Nothing is
-left out as a known difference.
+Each cell is the share that agrees, then how many differ out of how many compared. No known
+difference is left out.
 
 {summary(releases)}
 
 - **Each packet on its own** is without TCP analysis, TCP reassembly and IP defragmentation.
-- **TCP analysis and reassembly** adds both, still without IP defragmentation.
+- **TCP analysis and reassembly** adds these two, still without IP defragmentation.
 - **Default preferences** is what a plain command does in both programs.
 
 ## Parsing
 
-In how many frames the two programs disagree about a protocol, out of the frames where tshark
+In how many frames the two programs disagree about a protocol, out of the frames where either
 finds it (`-Y <protocol>`, default preferences, {first["protocols"]["frames"]:,} frames).
 
-{protocol_table(releases)}
+{protocol_table(data)}
 
 ## Filters
 
-{data["filter_expressions"]} fixed display filters, some of them invalid on purpose (both programs must refuse those), on
-three sets of captures. The filters name {fields - unfiltered} of the {fields} fields; the other {unfiltered} are not tried in a
-filter here.
+{data["filter_expressions"]} fixed display filters on three sets of captures. Some are invalid on
+purpose, and both programs must refuse those. The filters name {count - unused} of the {count}
+fields; the other {unused} are not tried in a filter here.
 
 {filter_table(releases)}
 
 ## Fields
 
-`-T fields` with all {fields} fields oxishark has, default preferences, {files} captures, {frames:,} frames.
-Each cell: differing values out of the values printed by either program.
+`-T fields` with all {count} fields of oxishark, default preferences, {default["files"]} captures,
+{default["rows"]:,} frames. Each cell: differing values out of the values printed by either program.
 
-{group_table("Protocol", releases, lambda r: by_group(r["fields"]["Default preferences"]["cells"], r["fields"]["Default preferences"]["wrong"], group))}
+{field_section(releases)}
 
 ## JSON
 
 `-T json` with the same fields. Each cell: packets where a value of the protocol differs, out of
-the packets that have one. `-T ek` gives the same picture, see the first table.
+the packets that have one. The first table has the totals for `-T ek` too.
 
-{group_table("Protocol", releases, lambda r: {n: [r["json"]["json"]["wrong"].get(n, 0), c] for n, c in r["json"]["json"]["present"].items()})}
+{json_table}
 
-Files whose JSON output is the same byte for byte: {", ".join(f"{r['json']['json']['exact']} of {r['json']['json']['files']} ({v})" for v, r in releases.items())}.
-JSON without `-e` (the full packet tree) is not supported yet.
+{json_text}
+JSON without `-e`, the full packet tree, is not supported yet.
 
 ## Reassembly
 
@@ -258,11 +302,11 @@ fields of all frames of the scenario.
 {reassembly_table(releases)}
 
 oxishark keeps a limited amount of TCP history. [tcp-history.md](tcp-history.md) shows how to see
-that a capture did not fit and which fields that affects.
+that a capture did not fit, and which fields that affects.
 
 ## Known differences
 
-{chr(10).join(known)}
+{known}
 
 <details>
 <summary>Differing values by field</summary>
@@ -273,15 +317,7 @@ that a capture did not fit and which fields that affects.
 
 ## Not tested here
 
-- **No example in the captures.** tshark never printed these {len(silent)} fields, so nothing is known about
-  them from this page: {names(silent)}.
-- **Protocols without an example:** {names(quiet)}. `make oracle` checks them on packets built in memory.
-- **Listed but not accepted as a filter:** {names(refused)}.
-- **Not decoded.** tshark also found these protocols in the same captures, oxishark does not know
-  them: {names(n for n, _ in sorted(others.items(), key=lambda x: (-x[1], x[0])))}.
-{chr(10).join(f"- {text}" for text in OUT_OF_SCOPE)}
-{chr(10).join(skipped)}
-{chr(10).join(["- **Captures that could not be compared:**", *failures]) if failures else ""}
+{gaps(data)}
 
 ## Repeat the measurement
 
@@ -290,11 +326,11 @@ make corpus           # the seeded captures
 make oracle-matrix    # downloads the tshark releases into target/ and rewrites this page
 ```
 
-The [`tshark versions (manual)`](../.github/workflows/tshark-versions.yml) workflow does the same on
-GitHub. The page is a snapshot: it is refreshed for a release, not on every change. What CI checks
-on every change is in [testing.md](testing.md), and older counts per field are in
-[tshark-versions.md](tshark-versions.md). Captures used: SHA-256 of all bytes in order
-`{data["inputs"]["sha256"]}`.
+The [tshark versions workflow](../.github/workflows/tshark-versions.yml) does the same on GitHub.
+The page is a snapshot, refreshed for a release and not on every change. What CI checks on every
+change is in [testing.md](testing.md); older counts per field are in
+[tshark-versions.md](tshark-versions.md). SHA-256 of the captures, in order:
+`{inputs["sha256"]}`.
 """
 
 

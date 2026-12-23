@@ -48,7 +48,8 @@ Compare elapsed wall time (`real` on macOS) and maximum resident set size
 (KiB on Linux, bytes on macOS). Startup dominates this five-frame file.
 See the [benchmarks](benchmarks.md) for repeated runs on larger captures.
 
-If output differs, check [version-specific behavior](tshark-behaviour.md)
-and [known differences](tshark-versions.md#compatibility-counts).
+If output differs, check the [compatibility matrix](compatibility.md) with its
+known differences and [version-specific behavior](tshark-behaviour.md). For a
+very large capture, check that its [TCP history fitted](tcp-history.md).
 [Report an unexplained difference](https://github.com/vchernoy/oxishark/issues/new)
 with both versions, both commands, the diff and a minimal, sanitized capture.
