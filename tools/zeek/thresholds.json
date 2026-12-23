@@ -38,6 +38,7 @@
     "corpus_synthetic_http_reassembly.pcap": {"conn": {"cells": 100.0, "rows": 100.0}, "files": {"cells": 100.0, "rows": 100.0}, "http": {"cells": 100.0, "rows": 100.0}},
     "corpus_synthetic_icmp_ping_traceroute.pcap": {"conn": {"cells": 100.0, "rows": 100.0}},
     "corpus_synthetic_icmp_types.pcap": {"conn": {"cells": 100.0, "rows": 90.9}},
+    "corpus_synthetic_icmpv6_mld.pcap": {"conn": {"cells": 100.0, "rows": 27.27}},
     "corpus_synthetic_icmpv6_types.pcap": {"conn": {"cells": 100.0, "rows": 57.14}},
     "corpus_synthetic_ip_fields.pcap": {"conn": {"cells": 100.0, "rows": 100.0}},
     "corpus_synthetic_ip_fragments.pcap": {"conn": {"cells": 100.0, "rows": 100.0}},

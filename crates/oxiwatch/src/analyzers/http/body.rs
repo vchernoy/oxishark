@@ -1,7 +1,7 @@
 //! A message body: its length after transfer and content decoding, and the types and names of
 //! the files in it.
 use super::super::files::Transfer;
-use super::inflate::{Damaged, Inflate};
+use super::inflate::Inflate;
 use super::magic;
 use super::multipart::Parts;
 use crate::analyzer::Clock;
@@ -21,14 +21,17 @@ struct Sink {
     given_up: Vec<Transfer>,
     /// The files of a `multipart/*` body, in place of `file`.
     parts: Option<Box<Parts>>,
+    /// Observed with Zeek 9.0.2: a compressed `multipart/*` body has no files.
+    no_files: bool,
 }
 
 impl Sink {
     /// The file being received, or a new one.
     fn file(&mut self) -> &mut Transfer {
         if let Some(mut old) = self.file.take() {
-            if old.is_over(self.clock) {
-                old.timed_out = true;
+            old.timed_out = old.is_over(self.clock);
+            // Bytes beyond the announced length are another file too.
+            if old.timed_out || old.complete() {
                 old.judge(true);
                 self.given_up.push(old);
             } else {
@@ -36,7 +39,13 @@ impl Sink {
             }
         }
         let now = self.clock.now;
-        self.file.get_or_insert_with(|| Transfer::new(now))
+        // Only the first file is told its length.
+        let total = self.total.filter(|_| self.given_up.is_empty());
+        self.file.get_or_insert_with(|| {
+            let mut file = Transfer::new(now);
+            file.total = total;
+            file
+        })
     }
 
     /// Decoded bytes.
@@ -45,9 +54,7 @@ impl Sink {
             return;
         }
         self.len += data.len() as u64;
-        if let Some(parts) = &mut self.parts {
-            let _ = parts.push(data, self.clock);
-        } else {
+        if !self.no_files {
             let now = self.clock.now;
             self.file().data(data, now);
         }
@@ -55,25 +62,19 @@ impl Sink {
 
     /// `n` bytes that are missing.
     fn gap(&mut self, n: u64) {
-        let now = self.clock.now;
-        self.file().gap(n, now);
+        if !self.no_files {
+            let now = self.clock.now;
+            self.file().gap(n, now);
+        }
     }
 
     /// `n` more bytes of a line too long to be kept.
     fn more(&mut self, n: u64) {
         if n > 0 {
             self.len += n;
-            self.file().more(n);
-        }
-    }
-
-    /// An empty sink for the same body.
-    fn again(&self) -> Self {
-        Self {
-            clock: self.clock,
-            total: self.total,
-            parts: self.parts.as_ref().map(|p| Box::new(p.again())),
-            ..Self::default()
+            if !self.no_files {
+                self.file().more(n);
+            }
         }
     }
 }
@@ -82,13 +83,7 @@ impl Sink {
 #[derive(Debug)]
 enum Coding {
     Identity,
-    Gzip(Box<Inflate>),
-    /// `deflate`: a zlib stream, or a raw deflate stream when the first bytes are no zlib
-    /// header.
-    Zlib(Box<Inflate>),
-    Deflate(Box<Inflate>),
-    /// The decoder failed; what it gave before stays counted.
-    Failed,
+    Compressed(Box<Inflate>),
 }
 
 /// What the end of a body reports.
@@ -168,22 +163,26 @@ impl Body {
         name: Option<Vec<u8>>,
         length: Option<u64>,
     ) -> Body {
-        let parts = content_type
-            .filter(|v| multipart(v))
-            .map(|v| Box::new(Parts::new(param(v, b"boundary").as_deref(), length)));
-        let coding = encoding.map(|e| trim(e).to_ascii_lowercase());
+        let boundary = content_type.and_then(boundary);
+        let coding = encoding
+            .and_then(token)
+            .map(|(name, _)| name.to_ascii_lowercase());
         let coding = match coding.as_deref() {
-            Some(b"gzip" | b"x-gzip") => Coding::Gzip(Box::new(Inflate::gzip())),
-            Some(b"deflate") => Coding::Zlib(Box::new(Inflate::zlib())),
+            Some(b"gzip" | b"x-gzip" | b"deflate") => Coding::Compressed(Box::new(Inflate::new())),
             _ => Coding::Identity,
         };
         // The length of a compressed body is that of the compressed data.
-        let plain = parts.is_none() && matches!(coding, Coding::Identity);
+        let plain = boundary.is_none() && matches!(coding, Coding::Identity);
+        let (parts, no_files) = match (&coding, boundary) {
+            (Coding::Identity, Some(b)) => (Some(Box::new(Parts::new(&b, length))), false),
+            (_, b) => (None, b.is_some()),
+        };
         Body {
             coding,
             sink: Sink {
                 total: length.filter(|n| *n > 0 && plain),
                 parts,
+                no_files,
                 ..Sink::default()
             },
             name,
@@ -193,10 +192,7 @@ impl Body {
 
     /// The parts of a body that is taken by its own lines, whatever its framing says.
     pub(super) fn parts(&mut self) -> Option<&mut Parts> {
-        match self.coding {
-            Coding::Identity => self.sink.parts.as_deref_mut(),
-            _ => None,
-        }
+        self.sink.parts.as_deref_mut()
     }
 
     /// Measures the body line by line (see [`Lines`]); only for a body without content coding.
@@ -213,33 +209,12 @@ impl Body {
         }
         let sink = &mut self.sink;
         sink.clock = clock;
-        let pushed = match &mut self.coding {
-            Coding::Identity => {
-                match &mut self.lines {
-                    Some(lines) => lines.push(data, sink),
-                    None => sink.write(data),
-                }
-                Ok(())
-            }
-            Coding::Gzip(d) | Coding::Deflate(d) => d.push(data, |out| sink.write(out)),
-            Coding::Zlib(d) => {
-                let fresh = d.fresh();
-                let pushed = d.push(data, |out| sink.write(out));
-                if pushed.is_err() && fresh {
-                    // Not a zlib stream: try raw deflate from the start.
-                    *sink = sink.again();
-                    let mut raw = Box::new(Inflate::raw());
-                    let pushed = raw.push(data, |out| sink.write(out));
-                    self.coding = Coding::Deflate(raw);
-                    pushed
-                } else {
-                    pushed
-                }
-            }
-            Coding::Failed => Ok(()),
-        };
-        if let Err(Damaged) = pushed {
-            self.coding = Coding::Failed;
+        match &mut self.coding {
+            Coding::Identity => match &mut self.lines {
+                Some(lines) => lines.push(data, sink),
+                None => sink.write(data),
+            },
+            Coding::Compressed(d) => d.push(data, |out| sink.write(out)),
         }
     }
 
@@ -250,8 +225,10 @@ impl Body {
     pub(super) fn gap(&mut self, n: u64, clock: Clock) {
         let sink = &mut self.sink;
         sink.clock = clock;
-        if !matches!(self.coding, Coding::Identity) && sink.len < WINDOW {
-            self.coding = Coding::Failed;
+        if let Coding::Compressed(d) = &mut self.coding {
+            if sink.len < WINDOW {
+                d.damaged();
+            }
         }
         sink.len += n;
         sink.gap(n);
@@ -306,17 +283,17 @@ impl Body {
         if let Some(l) = self.lines.as_mut().filter(|l| !reset && l.len > 0) {
             l.end(&mut self.sink);
         }
-        let by_lines = self.parts().is_some();
-        let complete = !matches!(self.coding, Coding::Failed);
+        let complete = match &self.coding {
+            Coding::Identity => true,
+            Coding::Compressed(d) => d.whole(),
+        };
         let mut sink = self.sink;
         let mut files = Files {
             len: sink.len,
             list: Vec::new(),
         };
         if let Some(parts) = sink.parts.take() {
-            if by_lines {
-                files.len = parts.total();
-            }
+            files.len = parts.total();
             files.list = parts.finish(clock);
             return files;
         }
@@ -324,10 +301,6 @@ impl Body {
         if let Some(file) = &mut sink.file {
             file.timed_out = file.is_over(clock);
             file.judge(whole);
-        }
-        // Only the first file is told its length.
-        if let Some(first) = sink.given_up.first_mut().or(sink.file.as_mut()) {
-            first.total = sink.total;
         }
         for mut file in sink.given_up.into_iter().chain(sink.file) {
             file.name.clone_from(&self.name);
@@ -350,73 +323,127 @@ pub(super) fn trim(b: &[u8]) -> &[u8] {
     rest.get(..end).unwrap_or_default()
 }
 
-/// The value of parameter `name` in a header value such as `form-data; name="f"; filename=a`.
-fn param(value: &[u8], name: &[u8]) -> Option<Vec<u8>> {
-    for piece in value.split(|c| *c == b';').skip(1) {
-        let piece = trim(piece);
-        let Some(eq) = piece.iter().position(|c| *c == b'=') else {
-            continue;
-        };
-        let (key, val) = (trim(piece.get(..eq)?), trim(piece.get(eq + 1..)?));
-        if !key.eq_ignore_ascii_case(name) {
-            continue;
-        }
-        let val = match val.strip_prefix(b"\"") {
-            Some(q) => q.split(|c| *c == b'"').next().unwrap_or_default(),
-            None => val,
-        };
-        return Some(val.to_vec());
-    }
-    None
+/// The value of `Content-Length`; one that is no number or too large counts as 0.
+pub(super) fn length(value: &[u8]) -> u64 {
+    let value = trim(value);
+    let n = value.iter().take_while(|c| c.is_ascii_digit()).count();
+    std::str::from_utf8(value.get(..n).unwrap_or_default())
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|n| i64::try_from(*n).is_ok())
+        .unwrap_or(0)
 }
+
+/// The token, or the text in quotes, that a header value begins with, and what follows it; `None`
+/// without either.
+fn token(value: &[u8]) -> Option<(&[u8], &[u8])> {
+    let value = value.trim_ascii_start();
+    if let Some(quoted) = value.strip_prefix(b"\"") {
+        let end = quoted.iter().position(|c| *c == b'"')?;
+        return Some((quoted.get(..end)?, quoted.get(end + 1..)?));
+    }
+    let in_token = |c: &&u8| c.is_ascii_graphic() && !b"()<>@,;:\\\"/[]?=".contains(c);
+    let len = value.iter().take_while(in_token).count();
+    value.split_at_checked(len).filter(|_| len > 0)
+}
+
+/// The longest file name that is kept (a file system allows 255 bytes).
+const MAX_NAME: usize = 1024;
 
 /// The file name that a header gives, as Zeek's script `base/protocols/http/entities.zeek` takes it:
 /// what follows the last `name=`.
 pub(super) fn filename(field: &[u8], value: &[u8]) -> Option<Vec<u8>> {
-    let word: &[u8] = if field.eq_ignore_ascii_case(b"content-disposition") {
-        b"filename"
-    } else if field.eq_ignore_ascii_case(b"content-type") {
-        b"name"
-    } else {
+    let disposition = field.eq_ignore_ascii_case(b"content-disposition");
+    if !disposition && !field.eq_ignore_ascii_case(b"content-type") {
         return None;
-    };
+    }
     let blanks = |b: &[u8]| b.iter().take_while(|c| matches!(c, b' ' | b'\t')).count();
-    // The value of `word` that begins at `at`, if one does.
-    let after = |word: &[u8], star: bool, at: usize| {
-        let rest = value.get(at..)?;
-        let (head, rest) = rest.split_at_checked(word.len())?;
+    // The value of `name` where that word begins at `at`, and whether `*` stands before its `=`.
+    let after = |at: usize| {
+        let (word, rest) = value.get(at..)?.split_at_checked(4)?;
+        if !word.eq_ignore_ascii_case(b"name") {
+            return None;
+        }
         let rest = rest.get(blanks(rest)..)?;
-        let rest = match rest.strip_prefix(b"*") {
-            Some(rest) if star => rest,
-            _ => rest,
-        };
-        head.eq_ignore_ascii_case(word)
-            .then(|| rest.strip_prefix(b"="))?
+        let starred = rest.strip_prefix(b"*");
+        Some((
+            starred.unwrap_or(rest).strip_prefix(b"=")?,
+            starred.is_some(),
+        ))
     };
-    let disposition = word.len() > 4;
-    (0..value.len()).find(|&at| after(word, disposition, at).is_some())?;
-    let name = (0..value.len())
-        .rev()
-        .find_map(|at| after(b"name", true, at))?;
-    let name = trim(name);
+    let mut names = (0..value.len()).filter_map(|at| Some((at, after(at)?)));
+    let counts = |&(at, (_, starred)): &(usize, (&[u8], bool))| {
+        let file = |at: usize| value.get(at.checked_sub(4)?..at);
+        if disposition {
+            file(at).is_some_and(|w| w.eq_ignore_ascii_case(b"file"))
+        } else {
+            !starred
+        }
+    };
+    let first = names.next()?;
+    let mut last = first;
+    let mut counted = counts(&first);
+    for name in names {
+        counted |= counts(&name);
+        last = name;
+    }
+    if !counted {
+        return None;
+    }
+    let name = trim(last.1.0);
     let name = match name.strip_prefix(b"\"") {
         Some(quoted) => quoted.split(|c| *c == b'"').next().unwrap_or_default(),
         None => name,
     };
-    // Character set and language (RFC 5987).
-    let mut quotes = name.iter().enumerate().filter(|(_, c)| **c == b'\'');
-    let start = match (quotes.next(), quotes.next_back()) {
-        (Some((first, _)), Some((last, _))) if first > 0 => last + 1,
-        _ => 0,
+    // Character set and language (RFC 5987) before two apostrophes.
+    let plain = |c: &u8| {
+        c.is_ascii_alphanumeric()
+            || matches!(c, b'!' | b'#'..=b'&' | b'+'..=b'`' | b'{' | b'}' | b'~')
     };
-    Some(super::unescape(name.get(start..).unwrap_or_default()))
+    let mut words = name.split(|c| *c == b'\'');
+    let charset = words
+        .next()
+        .is_some_and(|w| !w.is_empty() && w.iter().all(plain));
+    let language = words.next().is_some_and(|w| w.iter().all(plain));
+    let start = if charset && language && words.next().is_some() {
+        name.iter().rposition(|c| *c == b'\'').map_or(0, |i| i + 1)
+    } else {
+        0
+    };
+    let mut name = super::unescape(name.get(start..).unwrap_or_default());
+    name.truncate(MAX_NAME);
+    Some(name)
 }
 
-/// Whether a `Content-Type` is `multipart/*`.
-fn multipart(content_type: &[u8]) -> bool {
-    trim(content_type)
-        .get(..10)
-        .is_some_and(|p| p.eq_ignore_ascii_case(b"multipart/"))
+/// The boundary of a `multipart/*` body. `None` when the header is malformed before it: as in Zeek
+/// that body is then an ordinary one.
+fn boundary(content_type: &[u8]) -> Option<Vec<u8>> {
+    let (kind, rest) = content_type.trim_ascii_start().split_at_checked(10)?;
+    if !kind.eq_ignore_ascii_case(b"multipart/") {
+        return None;
+    }
+    let (_, mut rest) = token(rest)?;
+    loop {
+        rest = rest.trim_ascii_start().strip_prefix(b";")?;
+        let Some((name, after)) = token(rest) else {
+            continue;
+        };
+        rest = after;
+        let Some(value) = rest.trim_ascii_start().strip_prefix(b"=") else {
+            continue;
+        };
+        let value = value.trim_ascii_start();
+        if !name.eq_ignore_ascii_case(b"boundary") {
+            (_, rest) = token(value)?;
+        } else if value.starts_with(b"\"") {
+            return token(value).map(|(quoted, _)| quoted.to_vec());
+        } else {
+            // Observed with Zeek 9.0.2: up to a blank, a semicolon included.
+            let end = value.iter().position(u8::is_ascii_whitespace);
+            let value = value.get(..end.unwrap_or(value.len()))?;
+            return (!value.is_empty()).then(|| value.to_vec());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -470,13 +497,63 @@ mod tests {
         );
         assert_eq!(name("content-type", "text/plain; charset=x"), None);
         assert_eq!(name("x", "name=t"), None);
+        for (value, want) in [
+            ("name=utf-8'en'a'b", "b"),
+            ("name=''a", "''a"),
+            ("name=a(b'c'd", "a(b'c'd"),
+        ] {
+            assert_eq!(name("content-type", value).as_deref(), Some(want));
+        }
+        let long = format!("filename={}", "x".repeat(5000));
+        assert_eq!(disposition(&long).map(|n| n.len()), Some(MAX_NAME));
+    }
+
+    #[test]
+    fn boundaries() {
+        for (rest, want) in [
+            ("mixed; boundary=b", Some("b")),
+            ("mixed ; a=\"x;y\"; Boundary = \"b c\"; d", Some("b c")),
+            ("mixed; boundary=b(c;; d=e", Some("b(c;;")),
+            ("mixed;; x; boundary=\"\"", Some("")),
+            ("mixed; boundary=", None),
+            ("mixed; boundary=\"b", None),
+            ("mixed x; boundary=b", None),
+            ("; boundary=b", None),
+        ] {
+            let got = boundary(format!("multipart/{rest}").as_bytes());
+            assert_eq!(got.as_deref(), want.map(str::as_bytes), "{rest}");
+        }
+        assert_eq!(boundary(b"text/plain; boundary=b"), None);
+    }
+
+    #[test]
+    fn a_compressed_multipart_body_has_only_a_length() {
+        let mut z = GzEncoderHelper::new();
+        z.push(b"--XX\r\n\r\nplain words here\r\n--XX--\r\n");
+        let kind = Some(&b"multipart/form-data; boundary=XX"[..]);
+        let mut b = Body::new(Some(b"gzip"), kind, None, None);
+        b.feed(&z.done(), clock());
+        let f = b.finish(false, clock());
+        assert_eq!((f.len, f.list.len()), (34, 0));
+    }
+
+    #[test]
+    fn parts_of_a_known_length() {
+        let body = b"--XX\r\nContent-Length : 3\r\n\r\nabcdef\r\n--XX\r\nContent-Disposition: x;\r\n filename=n\r\nContent-Length: 0\r\n\r\nabc\r\n--XX--\r\n";
+        let mut b = Body::new(None, Some(b"multipart/mixed; boundary=XX"), None, None);
+        assert_eq!(b.parts().unwrap().push(body, clock()), b"\n");
+        let f = b.finish(false, clock());
+        let row = |(part, f): &(usize, Transfer)| (*part, f.total);
+        let rows: Vec<_> = f.list.iter().map(row).collect();
+        assert_eq!(rows, [(1, Some(3))]);
+        assert_eq!(f.len, body.len() as u64);
     }
 
     #[test]
     fn multipart_parts() {
         let body = b"--XX\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\n\r\nplain words here\r\n--XX\r\nContent-Disposition: form-data; name=\"g\"\r\n\r\n{\"a\": 1}\r\n--XX--\r\n";
         let mut b = Body::new(None, Some(b"multipart/form-data; boundary=XX"), None, None);
-        b.feed(body, clock());
+        assert!(b.parts().unwrap().push(body, clock()).is_empty());
         let f = b.finish(false, clock());
         assert_eq!(f.len, body.len() as u64);
         let want = (vec!["text/plain", "text/json"], vec!["a.txt".to_string()]);

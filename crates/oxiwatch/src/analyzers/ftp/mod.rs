@@ -655,11 +655,13 @@ impl Ftp {
                 self.files.push(over.row(side == 0, id, &old));
             }
         }
-        if file.transfer.is_none() {
-            // Zeek asks for each piece whether the connection is still one that was announced.
-            file.control = self.expected.control(to, now);
+        // Zeek asks for each piece whether the connection is still one that was announced, which
+        // also keeps it announced.
+        let control = self.expected.control(to, now);
+        let named = control.is_some();
+        if named || file.transfer.is_none() {
+            file.control = control;
         }
-        let named = file.control.is_some();
         if named && file.transfer.is_none() {
             started = Some((file.control, id));
         }

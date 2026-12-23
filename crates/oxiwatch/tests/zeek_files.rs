@@ -16,7 +16,7 @@ const DATA: &str = "crates/oxiwatch/tests/data";
 
 /// Name of the Zeek logs and the capture's file, with the rows of `files.log`.
 const CASES: [(&str, &str, usize); 5] = [
-    ("http_files.pcap", "http_files.pcap.gz", 257),
+    ("http_files.pcap", "http_files.pcap.gz", 340),
     ("http_cases.pcap", "http_cases.pcap", 51),
     ("holes.pcap", "holes.pcap.gz", 258),
     ("http_odd.pcap", "http_odd.pcap.gz", 6),
@@ -38,8 +38,8 @@ fn http_and_conn_logs_match_zeek() {
         let capture = format!("{DATA}/http_files.pcap.gz");
         small::same_rows_of("http_files.pcap", &capture, log, skip)
     };
-    assert_eq!(same("http", &["orig_fuids", "resp_fuids"]), 170);
-    assert_eq!(same("conn", &[]), 133);
+    assert_eq!(same("http", &["orig_fuids", "resp_fuids"]), 224);
+    assert_eq!(same("conn", &[]), 185);
 }
 
 /// The rows of a log as maps from column to cell.

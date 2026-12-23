@@ -16,7 +16,7 @@ use crate::analyzer::{Analyzer, ByConn, Clock, Ctx};
 use crate::conn::{Seen, Uid};
 use crate::log::seconds;
 use crate::writer::{Builder, EMPTY, LogSpec, Row, UNSET};
-use body::{Body, trim};
+use body::{Body, length, trim};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::net::IpAddr;
@@ -963,15 +963,7 @@ impl Conn {
                 .map(|(_, v)| v.as_slice())
         };
         let txi = self.side(d).tx;
-        // A length that is not a number counts as 0.
-        let length = get(b"CONTENT-LENGTH").map(|v| {
-            let v = trim(v);
-            let n = v.iter().take_while(|c| c.is_ascii_digit()).count();
-            std::str::from_utf8(v.get(..n).unwrap_or_default())
-                .ok()
-                .and_then(|s| s.parse::<u64>().ok())
-                .unwrap_or(0)
-        });
+        let length = get(b"CONTENT-LENGTH").map(length);
         let chunked = get(b"TRANSFER-ENCODING")
             .is_some_and(|v| v.to_ascii_lowercase().windows(7).any(|w| w == b"chunked"));
         if let Some(n) = length {
@@ -1122,7 +1114,9 @@ impl Conn {
             .collect();
         let chunk = std::str::from_utf8(&digits)
             .ok()
-            .and_then(|s| u64::from_str_radix(s, 16).ok());
+            .and_then(|s| u64::from_str_radix(s, 16).ok())
+            // As in Zeek, a size that is negative as a signed number is the last chunk's.
+            .map(|n| if i64::try_from(n).is_ok() { n } else { 0 });
         let side = self.side(d);
         side.state = match chunk {
             Some(0) => State::Trailers,
@@ -1150,7 +1144,7 @@ impl Conn {
             }
         }
         let side = self.side(d);
-        let body = side.body.take();
+        let mut body = side.body.take();
         let txi = side.tx.take();
         side.headers.clear();
         if let Some(i) = txi {
@@ -1167,23 +1161,33 @@ impl Conn {
             side.state = State::Start;
         }
         let (reset, clock) = (self.reset, self.clock);
+        let since = body
+            .as_mut()
+            .and_then(Body::parts)
+            .and_then(|p| p.first_watched());
         let files = body.map(|b| b.finish(reset, clock));
-        // The row of a request whose reply was over before it is written already: as in Zeek its
-        // end begins another row, with nothing but the body's length, which takes the next reply.
+        let depth = txi.and_then(|i| self.txs.get(i)).map_or(0, |tx| tx.depth);
+        let over = self.over();
+        // The row of a request whose reply was over before it is written already: as in Zeek the
+        // next part of its body, or its end, begins another row, with nothing but the body's length
+        // and the files since then. That row takes the next reply.
         let late = d == 0 && self.tx(txi).is_some_and(|tx| tx.done);
         if late {
-            let i = self.new_tx(clock.now);
+            let (ts, first) = since.unwrap_or((clock.now, usize::MAX));
+            let i = self.new_tx(ts);
             self.touched = i;
             self.waiting.push_back(i);
-            if let Some(tx) = self.txs.get_mut(i) {
-                tx.carried[0].len = files.as_ref().map_or(0, |f| f.len);
+            if let (Some(tx), Some(files)) = (self.txs.get_mut(i), &files) {
+                let list = files.list.iter().filter(|(part, _)| *part >= first);
+                tx.carried[0] = Carried::new(list.map(|(part, file)| (*part, file)), |part| {
+                    over.id(true, depth, part)
+                });
+                tx.carried[0].len = files.len;
             }
         }
         let Some(files) = files else {
             return;
         };
-        let depth = txi.and_then(|i| self.txs.get(i)).map_or(0, |tx| tx.depth);
-        let over = self.over();
         if files.len > 0 {
             let last = files.list.last();
             self.side(d).past = Some(Past {
@@ -1221,6 +1225,9 @@ impl Conn {
             tx.carried[0] = Carried::new(body.begun_files().into_iter(), |part| {
                 over.id(true, depth, part)
             });
+        }
+        if let Some(parts) = body.parts() {
+            parts.watch();
         }
     }
 

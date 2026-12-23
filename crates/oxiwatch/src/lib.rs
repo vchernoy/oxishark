@@ -122,7 +122,9 @@ impl Logs {
                 return;
             };
             let clock = analyzer::Clock {
-                now: self.now,
+                // The first packet after that moment; when it was not this one, its time is not
+                // known.
+                now: if self.before < at { self.now } else { at },
                 before: self.before,
                 due: at,
             };

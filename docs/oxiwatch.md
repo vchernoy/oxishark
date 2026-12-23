@@ -526,18 +526,22 @@ How it works:
   clock does not go back: a packet older than the one before it counts at the time of that one.
 - `seen_bytes` counts the bytes after content decoding, `missing_bytes` the holes (see
   [Packets missing from the capture](#packets-missing-from-the-capture)). `total_bytes` is the
-  `Content-Length` of a body that is neither compressed nor multipart.
+  `Content-Length` of a body that is neither compressed nor multipart, or of the part.
 - `mime_type` is judged by the first 4096 bytes, or by what came before a hole or the end, with the
   signatures of `http.log`. `filename` comes from the last `Content-Disposition` or `Content-Type`
   header that has one.
 - A `multipart/*` body is read by its lines as they come, also when it is chunked, and ends with the
-  closing delimiter or with the line that reaches its `Content-Length`.
+  closing delimiter or with the line that reaches its `Content-Length`. A part with a
+  `Content-Length` of its own has that many bytes.
+- `gzip`, `x-gzip` and `deflate` bodies are decoded, whichever of the three the header says. The 4096
+  bytes in which damage shows are not counted, and nothing after them. A compressed `multipart/*`
+  body has no files, as in Zeek.
 - A file without data for two minutes is given up (`timedout`), and what comes later is a new row
   with the same `fuid`. Zeek looks every two minutes, at the first packet of the capture after that
   time, and so does `oxiwatch`.
 - When packets that would have followed a body are missing, Zeek takes them for a file too: a row with
   `seen_bytes` 0.
-- Per file, up to 4096 first bytes are kept, until its type is judged.
+- Per file, up to 4096 first bytes are kept, until its type is judged, and 1024 bytes of its name.
 
 ### Agreement with Zeek (files.log)
 
@@ -545,7 +549,7 @@ Reference: Zeek 9.0.2 (`zeek -C -r in.pcap`). On 2026-12-23:
 
 | captures | Zeek rows | rows matched | cells equal |
 |---|---|---|---|
-| the captures in the repository (22 with files) | 533 | 533 | all |
+| the captures in the repository (all with files) | 741 | 741 | all |
 | `web/examples/varied.pcap` repeated to about 11,000 connections, 2% of the packets removed | 11331 | 11331 | all |
 | the same, 10% removed | 8800 | 8800 | all |
 
@@ -562,9 +566,15 @@ The file ids in `http.log` and `ftp.log` name the same rows in all of them.
 - A chunked multipart body ends for Zeek at its closing delimiter, and the end of the chunks behind it
   is no HTTP: both stop reading the connection there. Zeek may then read a short connection (up to
   1024 bytes) again from its start and write its rows twice.
-- The parts of a compressed multipart body can differ.
+- Inside a multipart body only `Content-Length`, `Content-Disposition` and `Content-Type` of a part
+  count. Zeek also decodes parts in base64, quoted-printable or gzip (and such whole bodies), reads
+  nested multipart bodies as more files, and takes `message/*` for a message of its own.
+- A request with a compressed multipart body in chunks, or without a length, ends for Zeek only with
+  the connection.
+- Damaged compressed data can go unnoticed when it refers to bytes before its own start.
 - When a file has been inactive for almost exactly two minutes at the check, `timedout` depends on
-  the time of the next packet of the capture; `oxiwatch` knows it only for the latest packet.
+  the time of the next packet of the capture; `oxiwatch` knows it only for the latest packet. In a
+  capture with long silences this window is as wide as they are.
 - Hashes (`md5`, `sha1`, `sha256`), extraction and `analyzers` are never set: Zeek does not compute
   them by default either. Zeek's `files.log` also has files of other protocols (SMTP, SMB, Kerberos
   and more), which `oxiwatch` does not read.
@@ -572,7 +582,7 @@ The file ids in `http.log` and `ftp.log` name the same rows in all of them.
 Zeek source read: the scripts `base/frameworks/files/main.zeek`, `base/protocols/http/{main,files,
 entities}.zeek` and `base/protocols/ftp/files.zeek`; where they are silent (inactive files, gaps, bytes
 after a body), `src/file_analysis/{Manager,File,FileTimer}.cc`, `src/analyzer/protocol/file/File.cc`,
-`src/analyzer/protocol/http/HTTP.cc` and `src/analyzer/protocol/mime/MIME.cc`, for the behaviour only.
+`src/analyzer/protocol/{http/HTTP,mime/MIME,zip/ZIP,tcp/ContentLine}.cc`, for the behaviour only.
 
 ## Packets missing from the capture
 

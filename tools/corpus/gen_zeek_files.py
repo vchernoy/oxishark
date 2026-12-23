@@ -9,6 +9,8 @@ Stdlib only (no scapy). Each connection has its own client port:
 - file names in `Content-Disposition` and `Content-Type`, in the message and in the parts of a
   `multipart/form-data` body that comes in many packets;
 - multipart bodies that end early, late or not at all, and one in chunks;
+- parts with their own `Content-Length`, with headers over two lines, and boundaries in every form;
+- compressed bodies under every name of the coding, with damage and with bytes behind their end;
 - replies that come before their request is complete;
 - a reply whose packets carry times that go back.
 
@@ -23,6 +25,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import os
+import zlib
 
 from gen_zeek_ftp import ACK, Capture, Tcp
 from gen_zeek_holes import CLIENT, DATA, SERVER, get, gzipped, reply, save, split, text
@@ -124,6 +127,91 @@ def early(cap: Capture) -> None:
         connection(cap, steps, 0)
 
 
+def shapes(cap: Capture) -> None:
+    """Multipart bodies with unusual headers, whole and in packets of one byte."""
+    ok = b"".join(reply("length", b"ok"))
+    pad = "X-Pad: " + "p" * 1100
+    for fields in (
+        "Content-Length: 2",
+        "Content-Length: 0",
+        "Content-Length : 9",
+        "Content-Disposition: form-data;\r\n\tfilename=folded.txt",
+        "Content-Disposition : form-data; filename*=UTF-8'en'%41%20b",
+        "Content-Type: text/plain; name=a@b'c'd\r\nno colon",
+    ):
+        part = f"--b\r\n{fields}\r\n\r\nabcdef\r\ngh\r\n".encode()
+        data = head(
+            "POST /s HTTP/1.1",
+            part * 2 + b"--b--\r\n",
+            pad,
+            "Content-Type: multipart/x; boundary=b",
+        )
+        for size in (1400, 1):
+            start = len(data) - 2 * len(part) - 20
+            steps: list[Step] = [(0, 0, data[:start])]
+            connection(cap, steps + [(0, 0, p) for p in split(data[start:], size)] + [(0, 1, ok)])
+    for kind, boundary in (
+        ('mixed; boundary="b"; c', b"b"),
+        ('mixed; boundary="b', b"b"),
+        ("mixed; boundary=b x", b"b"),
+        ("mixed; boundary=b(c;d; e=f", b"b(c;d;"),
+        ("mixed;; x; a=b; BOUNDARY = b", b"b"),
+        ("mixed; boundary=", b""),
+        ('mixed; boundary=""', b""),
+        ("mixed x; boundary=b", b"b"),
+        ("; boundary=b", b"b"),
+    ):
+        body = b"--%s\r\n\r\nabc\r\n--%s--\r\n" % (boundary, boundary)
+        data = head("POST /b HTTP/1.1", body, pad, "Content-Type: multipart/" + kind)
+        connection(cap, [(0, 0, data), (0, 1, ok)])
+
+
+def codings(cap: Capture) -> None:
+    whole = gzipped(BODY)
+    packed = zlib.compress(BODY)
+    form = gzipped(b"--b\r\n\r\nabc\r\n--b--\r\n")
+    for field, body in (
+        ("gzip;q=1", whole),
+        ('"X-GZIP"', whole),
+        ("deflate, gzip", whole),
+        ("identity, gzip", whole),
+        ("gzip", packed),
+        ("deflate", packed),
+        ("deflate", packed + b"\n"),
+        ("deflate", packed[2:-4]),
+        ("deflate", packed[:-4] + b"none"),
+        ("gzip", whole + b"\r\n"),
+        ("gzip", whole[:-8] + b"12345678"),
+        ("gzip", whole[:-8] + b"12"),
+        ("gzip", whole[:3] + b"\x02" + whole[4:10] + b"no" + whole[10:]),
+    ):
+        data = head("HTTP/1.1 200 OK", body, "Content-Encoding: " + field)
+        for size in (1400, 97):
+            connection(cap, [(0, 0, get("/z")), *((0, 1, p) for p in split(data, size))])
+    kind = "Content-Type: multipart/mixed; boundary=b"
+    data = head("HTTP/1.1 200 OK", form, "Content-Encoding: gzip", kind)
+    connection(cap, [(0, 0, get("/zm")), (0, 1, data)])
+    chunks = b"5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"
+    for length in (5, 8, 2**64):
+        fields = f"Transfer-Encoding: chunked\r\nContent-Length: {length}\r\n\r\n"
+        data = b"HTTP/1.1 200 OK\r\n" + fields.encode() + chunks
+        connection(cap, [(0, 0, get("/t")), (0, 1, data)])
+
+
+def late_parts(cap: Capture) -> None:
+    ok = b"".join(reply("length", b"ok"))
+    one, two = (
+        f"--b\r\nContent-Disposition: form-data; filename={n}\r\n\r\npart {n}\r\n".encode()
+        for n in ("one", "two")
+    )
+    kind = "Content-Type: multipart/form-data; boundary=b"
+    data = head("POST /l HTTP/1.1", one + two * 2 + b"--b--\r\n", kind)
+    start = data.index(two)
+    pieces = data[start : start + 20], data[start + 20 : start + len(two)], data[start + len(two) :]
+    steps: list[Step] = [(0, 0, data[:start]), (0, 1, ok), *((0.1, 0, p) for p in pieces)]
+    connection(cap, [*steps, (0, 0, get("/n")), (0, 1, ok)], 0)
+
+
 def back(cap: Capture) -> None:
     """The second reply's packets are older than what came before them."""
     answer = b"".join(reply("length", BODY))
@@ -142,6 +230,9 @@ def main() -> None:
     forms(cap)
     early(cap)
     pauses(cap)
+    shapes(cap)
+    codings(cap)
+    late_parts(cap)
     save(cap, opts.out)
 
 
