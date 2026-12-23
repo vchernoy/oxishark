@@ -142,6 +142,9 @@ pub fn needs(e: &Expr) -> Needs {
     n.protocols.sort_unstable();
     n.protocols.dedup();
     n.flows |= n.fields.iter().any(|f| oxishark_core::depends_on_flows(f));
+    // An exception (`_ws.short`, `_ws.malformed`) can come from a protocol that needs the
+    // conversation table (DNS over TCP reassembled across segments).
+    n.flows |= n.protocols.iter().any(|p| p.starts_with("_ws."));
     n
 }
 

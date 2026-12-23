@@ -201,6 +201,17 @@ impl crate::Fields {
     }
 }
 
+impl crate::Fields {
+    /// The two ends of the conversation a DNS message of the frame travels in.
+    fn dns_ends(&self) -> Option<crate::dns_match::Conv> {
+        if let Some(h) = self.5.udp_hdr {
+            return Some(((h.src, h.dst), false));
+        }
+        let seg = self.segment()?;
+        Some((((seg.src, seg.sport), (seg.dst, seg.dport)), true))
+    }
+}
+
 /// What the dissector learned about one TCP segment: the input of [`Flows::annotate`].
 #[derive(Debug, Clone, Default)]
 pub struct TcpSeg {
@@ -568,6 +579,8 @@ pub struct Annotation {
 struct Datagram {
     defrag: Option<crate::ipdefrag::Note>,
     udp: Option<crate::udpconv::Note>,
+    /// The fields of the DNS request and response matching.
+    pairs: Vec<(&'static str, String)>,
 }
 
 /// What the reassembly adds to the frame that ends a message.
@@ -582,10 +595,25 @@ struct ReasmNote {
     /// A DNS over TCP segment that takes part in a message of other segments: the DNS fields of
     /// the plain dissection are replaced by these.
     dns: Option<Vec<(&'static str, String)>>,
+    /// The messages behind `dns`, for the request and response matching.
+    txs: Vec<crate::dns_match::Tx>,
+    /// The fields of the DNS request and response matching of a TCP frame.
+    pairs: Vec<(&'static str, String)>,
     /// The segment is flagged by the analysis, yet its DNS fields stay (tshark 4.6.10).
     show_dns: bool,
     /// The protocols of the messages, as the chain shows them.
     chain: Vec<&'static str>,
+}
+
+impl ReasmNote {
+    /// The note carries nothing but the request and response matching.
+    fn only_pairs(&self) -> bool {
+        self.tcp.is_empty()
+            && self.http.is_empty()
+            && self.dns.is_none()
+            && !self.show_dns
+            && self.chain.is_empty()
+    }
 }
 
 /// The part of [`Ta`] that is shown.
@@ -657,12 +685,16 @@ impl Annotation {
             if let Some(note) = &d.udp {
                 note.apply(f);
             }
+            f.0.extend(d.pairs.iter().cloned());
             return;
         }
         if let Some(reply) = Reply::from_parts(self.echo, self.stream, self.initial_rtt) {
             reply.apply(f);
             return;
         }
+        let pairs: &[(&'static str, String)] = self.reasm.as_ref().map_or(&[], |r| &r.pairs);
+        // A note that only carries the matching fields is not a reassembly.
+        let reasm = self.reasm.as_deref().filter(|r| !r.only_pairs());
         let mut out: Vec<(&'static str, String)> = Vec::with_capacity(6);
         out.push(("tcp.stream", self.stream.to_string()));
         if self.show_seq {
@@ -677,7 +709,7 @@ impl Annotation {
         if self.analyze && self.show_analysis && self.ta.exists {
             self.analysis_fields(&mut out);
         }
-        if let Some(r) = &self.reasm {
+        if let Some(r) = reasm {
             out.extend(r.tcp.iter().cloned());
         }
         // Right after the TCP fields: where the dissector said they end.
@@ -689,13 +721,9 @@ impl Annotation {
         if self.bound_chain && !self.drop_chain {
             f.11.truncate(chain_at);
             f.11.push("http");
-        } else if self.drop_chain || self.strip_http || self.reasm.is_some() {
+        } else if self.drop_chain || self.strip_http || reasm.is_some() {
             f.11.truncate(chain_at);
-            if let Some(r) = self
-                .reasm
-                .as_ref()
-                .filter(|r| !self.drop_chain || r.show_dns)
-            {
+            if let Some(r) = reasm.filter(|r| !self.drop_chain || r.show_dns) {
                 f.11.extend(r.chain.iter().copied());
             }
         }
@@ -704,10 +732,10 @@ impl Annotation {
                 *last = "tls";
             }
         }
-        let show_dns = self.reasm.as_ref().is_some_and(|r| r.show_dns);
+        let show_dns = reasm.is_some_and(|r| r.show_dns);
         if self.drop_payload {
             f.0.truncate(at);
-        } else if self.reasm.as_ref().is_some_and(|r| r.dns.is_some()) {
+        } else if reasm.is_some_and(|r| r.dns.is_some()) {
             let mut i = 0;
             f.0.retain(|(name, _)| {
                 i += 1;
@@ -730,14 +758,15 @@ impl Annotation {
             let keep: Vec<_> = t.iter().filter(|(n, _)| f.wants(n)).cloned().collect();
             f.0.extend(keep);
         }
-        if let Some(r) = self.reasm.as_ref().filter(|_| !self.drop_payload) {
+        if let Some(r) = reasm.filter(|_| !self.drop_payload) {
             f.0.extend(r.http.iter().cloned());
         }
         if !self.drop_payload {
             f.0.extend(self.bound_http.iter().cloned());
         }
         if !self.drop_payload || show_dns {
-            if let Some(dns) = self.reasm.as_ref().and_then(|r| r.dns.as_ref()) {
+            f.0.extend(pairs.iter().cloned());
+            if let Some(dns) = reasm.and_then(|r| r.dns.as_ref()) {
                 f.0.extend(dns.iter().cloned());
             }
         }
@@ -886,6 +915,8 @@ pub struct Flows {
     map: HashMap<Key, Box<Conv>, BuildHasherDefault<Fx>>,
     /// Echo requests waiting for their replies.
     echoes: crate::stats::icmp::Pairs,
+    /// DNS requests waiting for their responses.
+    dns: crate::dns_match::Pairs,
     /// Streams numbered so far (also those since dropped).
     streams: u32,
     /// Unacknowledged segments held over all conversations.
@@ -924,6 +955,7 @@ impl Flows {
             prefs,
             limits,
             echoes: crate::stats::icmp::Pairs::new(limits.max_flows),
+            dns: crate::dns_match::Pairs::new(limits.max_flows),
             map: HashMap::default(),
             streams: 0,
             segments: 0,
@@ -972,6 +1004,7 @@ impl Flows {
                 datagram: Some(Datagram {
                     defrag: Some(note),
                     udp,
+                    pairs: Vec::new(),
                 }),
                 ..ReasmNote::default()
             })),
@@ -1073,6 +1106,11 @@ impl Flows {
                     ..Annotation::default()
                 });
         }
+        let dns_ends = f.dns_ends();
+        let dns_now = |this: &mut Self, txs: &[crate::dns_match::Tx]| match dns_ends {
+            Some(ends) if !txs.is_empty() => this.dns.observe(fr, (txs, f), ends),
+            _ => Vec::new(),
+        };
         // HTTP/2 on SSDP allocates TCP conversation data once per UDP conversation,
         // without displaying tcp.stream. Share the table's eviction and numbering.
         if let (Some((sport, dport)), Some((src, dst))) = (f.4, f.3) {
@@ -1091,16 +1129,27 @@ impl Flows {
                     datagram: Some(Datagram {
                         defrag: None,
                         udp: Some(self.udp.observe(&h, Self::nanos(fr))),
+                        pairs: dns_now(self, &f.5.dns),
                     }),
                     ..ReasmNote::default()
                 })),
                 ..Annotation::default()
             });
         }
-        if f.4.is_some() {
-            return None;
-        }
-        let seg = f.segment()?;
+        let seg = f.segment().filter(|_| f.4.is_none());
+        let Some(seg) = seg else {
+            let pairs = dns_now(self, &f.5.dns);
+            return (!pairs.is_empty()).then(|| Annotation {
+                reasm: Some(Box::new(ReasmNote {
+                    datagram: Some(Datagram {
+                        pairs,
+                        ..Datagram::default()
+                    }),
+                    ..ReasmNote::default()
+                })),
+                ..Annotation::default()
+            });
+        };
         let payload = seg
             .payload_at
             .checked_add(seg.payload_len)
@@ -1112,7 +1161,19 @@ impl Flows {
             .checked_add(seg.payload_len)
             .filter(|_| seg.app && seg.cut && !seg.in_error)
             .and_then(|end| fr.data.get(seg.payload_at..end));
-        Some(self.process(fr.number, fr.ts_sec, fr.ts_nsec, seg, (payload, whole)))
+        let mut ann = self.process(fr.number, fr.ts_sec, fr.ts_nsec, seg, (payload, whole));
+        // The messages the frame shows: the ones of the reassembly when it replaced the plain
+        // dissection, none when the segment shows no DNS.
+        let txs = match ann.reasm.as_deref() {
+            Some(r) if r.dns.is_some() => r.txs.clone(),
+            _ if ann.drop_payload => Vec::new(),
+            _ => f.5.dns.clone(),
+        };
+        let pairs = dns_now(self, &txs);
+        if !pairs.is_empty() {
+            ann.reasm.get_or_insert_with(Box::default).pairs = pairs;
+        }
+        Some(ann)
     }
 
     /// Dissects `fr` like [`dissect_as`] and adds the conversation fields.
@@ -1372,6 +1433,8 @@ impl Conv {
                         tcp: o.tcp,
                         http: o.http,
                         dns: None,
+                        txs: Vec::new(),
+                        pairs: Vec::new(),
                         show_dns: false,
                         chain: o.chain,
                     }));
@@ -1452,12 +1515,17 @@ impl Conv {
         let mut held = None;
         let mut frames = Vec::new();
         let mut joined: Vec<u8>;
+        let mut shown = None;
+        let short_header = pend.as_ref().is_some_and(|p| p.0.len() < 5);
         let (data, done): (&[u8], Option<usize>) = if let Some(p) = pend {
             let (buf, mut fr) = *p;
+            // With fewer than 5 bytes held the dissector asks for one more segment, and the
+            // reassembled data is all of it, whatever records follow (issue #617).
             joined = buf;
             joined.extend_from_slice(payload);
             fr.push(frame);
             let need = crate::tls::record_size(&joined);
+            shown = short_header.then_some(joined.len());
             if need.is_none_or(|n| joined.len() < n) && joined.len() < MAX_RECORD {
                 // Still not complete: this segment shows nothing of TLS.
                 self.pair(dir).0.tls = Some(Box::new((joined, fr)));
@@ -1465,7 +1533,7 @@ impl Conv {
                 // While the header is not complete the frame still shows TLS.
                 ann.reasm = Some(Box::new(ReasmNote {
                     datagram: None,
-                    chain: if need.is_none() {
+                    chain: if need.is_none() || short_header {
                         vec!["tls"]
                     } else {
                         Vec::new()
@@ -1487,12 +1555,15 @@ impl Conv {
         }
         if let Some(n) = done {
             let mut tcp = vec![
-                ("tcp.reassembled.length", n.to_string()),
+                (
+                    "tcp.reassembled.length",
+                    shown.unwrap_or(n).max(n).to_string(),
+                ),
                 ("tcp.segment.count", frames.len().to_string()),
             ];
             tcp.extend(frames.iter().map(|n| ("tcp.segment", n.to_string())));
             tcp.push(("tcp.segments", "1".to_string()));
-            let rest = data.len() > n;
+            let rest = data.len() > shown.unwrap_or(n).max(n);
             ann.reasm = Some(Box::new(ReasmNote {
                 datagram: None,
                 tcp,
@@ -1542,6 +1613,7 @@ impl Conv {
             if prefs.desegment && v46 && truncated {
                 crate::dns::dissect_tcp(payload, 0, seg.mdns, &mut scratch);
                 note.chain.clone_from(&scratch.11);
+                note.txs = std::mem::take(&mut scratch.5.dns);
                 note.dns = Some(scratch.0);
                 note.show_dns = true;
                 ann.reasm = Some(Box::new(note));
@@ -1561,6 +1633,7 @@ impl Conv {
             st.need = crate::dns::dissect_tcp(payload, skip, seg.mdns, &mut scratch);
             if skip > 0 {
                 note.chain.clone_from(&scratch.11);
+                note.txs = std::mem::take(&mut scratch.5.dns);
                 note.dns = Some(scratch.0);
                 ann.reasm = Some(Box::new(note));
             }
@@ -1621,6 +1694,7 @@ impl Conv {
             note.chain.push("tcp.segments");
         }
         note.show_dns = flagged && seg.compat == Compat::V46;
+        note.txs = std::mem::take(&mut scratch.5.dns);
         note.dns = Some(scratch.0);
         ann.reasm = Some(Box::new(note));
     }
