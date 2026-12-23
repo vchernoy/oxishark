@@ -24,9 +24,11 @@ pub(crate) struct State {
     v13: bool,
     /// A `ChangeCipherSpec` was sent in this direction: its handshake records are encrypted.
     ccs: [bool; 2],
-    /// A segment of the conversation went to TLS by the heuristic: from then on a segment that
-    /// starts with a TLS record (of any type) is TLS too.
+    /// A segment of the conversation went to TLS by the heuristic: from then on every segment that
+    /// is not text is TLS's (see [`is_text`]).
     pub(crate) bound: bool,
+    /// A whole record with a known version was read: from then on any version is taken.
+    pub(crate) seen: bool,
     /// A `HelloRetryRequest` was seen: the next `ClientHello` shows its random as one value.
     hrr: bool,
     /// The `session_id` of the last `ClientHello` (a `ServerHello` that repeats it resumes).
@@ -117,14 +119,25 @@ fn be24(d: &[u8], at: usize) -> Option<usize> {
     Some(usize::from(*d.get(at)?) << 16 | usize::from(be16(d, at + 1)?))
 }
 
-/// The record header of a TLS port: any known content type with a version from SSL 3.0 to TLS 1.3.
-fn record_ok(ty: u8, version: u16) -> bool {
-    (20..=25).contains(&ty) && (0x0300..=0x0304).contains(&version)
+fn version_ok(version: u16) -> bool {
+    (0x0300..=0x0304).contains(&version)
 }
 
-/// Whether the segment starts with a record of a known type and version.
-pub(crate) fn starts_record(d: &[u8]) -> bool {
-    matches!((d.first(), be16(d, 1)), (Some(&t), Some(v)) if record_ok(t, v))
+/// The record header of a TLS port: any known content type with a version from SSL 3.0 to TLS 1.3.
+/// Once the conversation has `seen` such a header the version is not looked at.
+fn record_ok(ty: u8, version: u16, seen: bool) -> bool {
+    (20..=25).contains(&ty) && (seen || version_ok(version))
+}
+
+/// Whether the bytes start with a record of a known type and version.
+pub(crate) fn starts_record(d: &[u8], seen: bool) -> bool {
+    matches!((d.first(), be16(d, 1)), (Some(&t), Some(v)) if record_ok(t, v, seen))
+}
+
+/// Whether the payload is text to tshark, which TLS leaves alone: it starts with four printable
+/// ASCII characters (and has more than the four bytes TLS waits with).
+pub(crate) fn is_text(d: &[u8]) -> bool {
+    d.len() > 4 && d.iter().take(4).all(|b| b.is_ascii_graphic() || *b == b' ')
 }
 
 /// tshark's heuristic for ports of no TLS dissector: the first record of a segment is a handshake
@@ -146,24 +159,17 @@ pub(crate) fn record_size(d: &[u8]) -> Option<usize> {
 /// Where the complete records at the start of `d` end (`d` starts at a record). The rest is
 /// `None` when it is empty or no record (the segment carries something else), or a record that
 /// is cut off: `Some` of its start.
-pub(crate) fn complete_end(d: &[u8]) -> (usize, bool) {
+pub(crate) fn complete_end(d: &[u8], seen: bool) -> (usize, bool) {
     let mut at = 0;
     loop {
         let Some(rest) = d.get(at..).filter(|r| !r.is_empty()) else {
             return (at, false);
         };
-        // A cut-off header of a record type TLS knows is also waited for.
-        let valid = match (rest.first(), be16(rest, 1)) {
-            (Some(&t), Some(v)) => record_ok(t, v),
-            (Some(&t), None) => (20..=25).contains(&t),
-            _ => false,
-        };
-        if !valid {
-            return (at, false);
-        }
         match record_size(rest) {
+            Some(_) if !starts_record(rest, seen) => return (at, false),
             Some(n) if n <= rest.len() => at += n,
-            _ => return (at, true),
+            // A record that is cut, or fewer bytes than a header, whatever they are.
+            Some(_) | None => return (at, true),
         }
     }
 }
@@ -175,7 +181,7 @@ pub(crate) fn dissect(d: &[u8], registered: bool, st: &mut State, dir: usize, ou
     let mut at = 0;
     while let (Some(&ty), Some(version), Some(len)) = (d.get(at), be16(d, at + 1), be16(d, at + 3))
     {
-        if !record_ok(ty, version) {
+        if !record_ok(ty, version, st.seen) {
             return;
         }
         let len = usize::from(len);
@@ -186,6 +192,7 @@ pub(crate) fn dissect(d: &[u8], registered: bool, st: &mut State, dir: usize, ou
             }
             return;
         };
+        st.seen |= version_ok(version);
         let opaque = ty == 23 && st.v13;
         out.put(
             if opaque {
