@@ -42,9 +42,12 @@ def main():
     env = dict(tshark_table.our_env(), TZ="UTC")
     count = 0
     for query, downloads, expected in examples(section[1]):
-        args = [str(downloads.get(word, word)) for word in query]
+        # On standard input, because a packaged tshark may be denied files under the checkout.
+        capture = next(downloads[word] for word in query if word in downloads)
+        args = ["-" if word == capture.name else word for word in query]
         for tool in ("tshark", CLI):
-            rows = subprocess.check_output([tool, *args], env=env, text=True)
+            with capture.open("rb") as stdin:
+                rows = subprocess.check_output([tool, *args], stdin=stdin, env=env, text=True)
             if rows != expected:
                 raise SystemExit(f"README: {tool} {shlex.join(query)}\n{rows}expected:\n{expected}")
         count += 1

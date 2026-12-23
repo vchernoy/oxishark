@@ -84,7 +84,7 @@ marked † are new or much wider than in release 0.0.2. To have them in the CLI 
 | Link layers | Ethernet with VLAN and QinQ tags †, Linux cooked v1 and v2, BSD null and loopback, PPP, raw IP, radiotap with basic 802.11 headers |
 | Network | ARP †, IPv4 with defragmentation †, IPv6 with extension headers †, ICMP and ICMPv6 †, tunnels (IP in IP, GRE, VXLAN up to the inner Ethernet header) |
 | Transport | UDP; TCP with streams, relative numbers, `tcp.analysis.*` and reassembly |
-| Applications | DNS over UDP and TCP, mDNS and LLMNR (record contents †), HTTP/1.x main fields, TLS handshake without decryption (server name, ALPN, versions, ciphers, JA3 and JA4) †, DHCPv4 † |
+| Applications | DNS over UDP and TCP, mDNS and LLMNR (record contents, EDNS, DNSSEC and SVCB †), HTTP/1.x main fields, TLS handshake without decryption (server name, ALPN, versions, ciphers, JA3 and JA4) †, DHCPv4 † |
 | First fields only | NTP, DHCPv6, SSDP, IGMP, OSPF, VRRP, SCTP, DCCP, MPLS, LLDP, AH, ESP |
 | tshark flags | `-r`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, `--export-objects http` †, and `-z` for conversations, endpoints, I/O, address trees, following a stream (TCP †) and the protocol hierarchy (partial, [#199](../../issues/199)). Choose columns with `-e`: plain `oxishark -r file` has no summary output yet |
 | Browser | the same dissectors and nearly all the same filters, offline, with statistics, connections and alerts |
@@ -106,18 +106,19 @@ How this is checked. Every change is compared with tshark in CI, and the results
 - **IPv6 defragmentation** ([#689](../../issues/689)).
 - **HTTP:** loss, reordering and odd segment sizes ([#87](../../issues/87), [#88](../../issues/88)),
   `tcp.reassembled_in` ([#89](../../issues/89)), the filters `http.request` and `http.response` ([#757](../../issues/757)).
-- **DNS:** EDNS options ([#675](../../issues/675)), DNSSEC and SVCB/HTTPS records ([#674](../../issues/674)).
 - **TLS:** the rest of the handshake ([#567](../../issues/567)), then decryption with a key log file ([#49](../../issues/49)).
 - **Output:** the default summary lines for every protocol and `-V` trees ([#61](../../issues/61)), full JSON trees ([#77](../../issues/77)).
 - **One release for every program**, `oxiwatch` included ([#609](../../issues/609)).
+- **Live capture** that starts an installed `dumpcap` or `tcpdump` ([#51](../../issues/51)). Until then, pipe their
+  output in: [`tcpdump -U -w - | oxishark -r - ...`](#live-input-and-flush-policy).
 - **WebAssembly plugins** shared by the CLI and the browser ([#613](../../issues/613), design stage).
 
-The order and the finished steps are in the [roadmap](ROADMAP.md); the first two milestones are in [#339](../../issues/339).
+The order and the finished steps are in the [roadmap](ROADMAP.md); the milestones are in [#339](../../issues/339).
 
 ### Out of scope
 
-- **Capturing from a network interface.** It needs elevated privileges, and tcpdump and dumpcap do it
-  well. Pipe their output in: [`tcpdump -U -w - | oxishark -r - ...`](#live-input-and-flush-policy).
+- **A capture engine of its own.** Reading a network interface needs elevated privileges, and `dumpcap` and
+  `tcpdump` already do it well.
 - **Editing packets.** oxishark reads captures and saves selected packets; it does not change their contents.
 - **Lua plugins.** Plugins will be WebAssembly, so that one file runs in the CLI and in the browser.
 
@@ -1070,7 +1071,7 @@ Each filter applies only to its own table.
   covers filters on frame, IPv4 and UDP headers, keeps no payload and stops with a
   diagnostic at more than 4096 pending datagrams. Overlapping conflicting
   content and reuse of an ID before completion are outside this model.
-- DNS: the contents of DNSSEC and SVCB/HTTPS records ([#674](../../issues/674)) and EDNS options ([#675](../../issues/675)) are not dissected; the ports claimed by other UDP dissectors come from a scan (`tools/oracle/scan_ports.py`), not from
+- DNS: the contents of the ECH parameter in SVCB/HTTPS records are not dissected ([#730](../../issues/730)); the ports claimed by other UDP dissectors come from a scan (`tools/oracle/scan_ports.py`), not from
   their code; port 5000 with 4 bytes of data is not modeled.
 - TCP options: MP_JOIN (MPTCP subtype 2) with length 4 or more throws a data-dependent exception, not modeled.
 - Not verified on real traffic: IPv6 (the development environment had no IPv6 on `lo`), packet loss and reordering.

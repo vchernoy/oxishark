@@ -11,7 +11,8 @@ recorded in `docs/tshark-behaviour.md`). The agreement threshold in `make oracle
 - **Embedded packets in ICMP/ICMPv6 errors** and fields with several values (`4|12`).
   100% on `corpus/generated` (which includes the errors carrying an embedded packet).
 - **DNS** (UDP/TCP on 53, mDNS, LLMNR): `dns.id/flags/count.*/qry.name/qry.type/a`. 100% on `corpus/generated`. DNS over TCP, including a message split over several segments.
-  After release 0.0.2 (not in it yet): the contents of the common record types ([#674](../../issues/674) lists the rest).
+  After release 0.0.2 (not in it yet): record contents including DNSSEC and SVCB/HTTPS ([#674](../../issues/674)), EDNS
+  options ([#675](../../issues/675)) and request/response matching ([#677](../../issues/677)).
 - **HTTP/1.x** within a single segment (`http.request.method/uri/version`, `http.response.code`, `http.host`,
   `http.content_length`): several messages in a segment, chunked, guessing on any port. 100% on the HTTP segments of
   `corpus/generated` (on 4.2.2 and 4.6.10).
@@ -52,7 +53,6 @@ recorded in `docs/tshark-behaviour.md`). The agreement threshold in `make oracle
 1. **Stage 1: HTTP/1.1**, the rest of reassembly (`tcp.reassembled_in`, loss, reordering and random segment sizes: #87-#90). The conversation table, TCP reassembly of HTTP and `-z conv,tcp` exist now (#31, #27).
 2. IPv6 defragmentation ([#689](../../issues/689)).
 3. The rest of the TLS handshake ([#567](../../issues/567)), then decryption with a key log file ([#49](../../issues/49)).
-4. DNS: EDNS options, DNSSEC and SVCB/HTTPS records ([#674](../../issues/674), [#675](../../issues/675)).
 
 ## tshark-compatible flags and output formats
 
@@ -90,11 +90,12 @@ text and compare nested fields named like `protocol.field`.
 
 - A differential fuzzing mode against tshark (the `cargo-fuzz` targets for the dissectors and file readers exist, see `CONTRIBUTING.md`).
 - An MCP server for agents (open a file, summary, list of streams, search by filter, show a packet).
+- Live capture through an installed `dumpcap` or `tcpdump` ([#51](../../issues/51)).
 - WebAssembly plugins shared by the CLI and the browser ([#613](../../issues/613), design stage).
 
 ## Out of scope
 
-Capturing from a network interface, editing packets and Lua plugins; the reasons are in the
+A capture engine of its own, editing packets and Lua plugins; the reasons are in the
 [README](README.md#out-of-scope).
 
 ## Work plan (GitHub issues)
