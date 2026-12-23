@@ -262,8 +262,9 @@ fn version() {
             .output()
             .unwrap();
         assert!(out.status.success(), "{flag}");
-        let want = concat!("oxiwatch ", env!("CARGO_PKG_VERSION"), "\n");
-        assert_eq!(String::from_utf8_lossy(&out.stdout), want, "{flag}");
+        let text = String::from_utf8_lossy(&out.stdout);
+        let want = concat!("oxiwatch ", env!("CARGO_PKG_VERSION"), " (");
+        assert!(text.starts_with(want) && text.ends_with(")\n"), "{text:?}");
     }
 }
 

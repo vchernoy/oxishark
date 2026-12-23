@@ -7,7 +7,8 @@ Used by .github/workflows/release.yml once per target. Steps:
    Windows);
 2. write ``oxishark-<target>.tar.gz`` (``.zip`` on Windows) with both executables, both
    licence files and the README, plus ``<archive>.sha256`` in ``sha256sum`` format;
-3. unpack the archive into an empty directory and run ``--version`` of both programs, the
+3. unpack the archive into an empty directory and run ``--version`` of both programs
+   (version and commit), the
    README DNS query and ``oxiwatch``'s dns.log on both sample captures, with an environment that
    holds nothing but the unpacked files.
 """
@@ -184,6 +185,8 @@ def log_column(log: str, name: str) -> list[str]:
 
 
 def smoke(archive: Path, version: str) -> None:
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    commit = head[:12]
     windows = archive.suffix == ".zip"
     executables = executable_names(windows)
     with tempfile.TemporaryDirectory() as tmp:
@@ -212,8 +215,8 @@ def smoke(archive: Path, version: str) -> None:
 
         for name, program in zip(PROGRAMS, (cli, watch), strict=True):
             reported = run(program, "--version").decode().strip()
-            if reported != f"{name} {version}":
-                fail(f"--version printed {reported!r}, expected '{name} {version}'")
+            if reported != f"{name} {version} ({commit})":
+                fail(f"--version printed {reported!r}, expected '{name} {version} ({commit})'")
             print(reported)
         for sample in SAMPLES:
             rows = run(cli, "-r", sample.name, *QUERY)

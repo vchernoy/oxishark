@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Print the install block that opens the notes of a GitHub release.
-# Usage: notes.sh TAG PRERELEASE   (PRERELEASE is true or false)
+# Usage: notes.sh TAG PRERELEASE COMMIT   (PRERELEASE is true or false)
 # The official commands are the same as in the README; a pre-release pins its own version,
 # because the "latest" links and the installers' default point at the last official release.
 set -euo pipefail
 tag=$1
 prerelease=$2
+commit=$3
 version=${tag#v}
 repo=https://github.com/vchernoy/oxishark
 
@@ -56,6 +57,8 @@ brew install vchernoy/oxishark/oxishark
 Archives for each platform and \`SHA256SUMS\` are under **Assets** at the bottom of this page.
 NOTES
 fi
+echo
+echo "Built from commit [\`${commit:0:12}\`]($repo/commit/$commit), which \`--version\` of both programs prints."
 echo
 echo "---"
 echo

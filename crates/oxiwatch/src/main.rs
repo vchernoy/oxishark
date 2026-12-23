@@ -8,6 +8,14 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// The version and the commit it was built from (`build.rs`).
+const VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " (",
+    env!("OXISHARK_COMMIT"),
+    ")"
+);
+
 const USAGE: &str =
     "usage: oxiwatch -r <capture|-> [-d <directory>] [--stdout [--log <name>]] [--json] [--checksums]
                 [--rules <file>]
@@ -28,7 +36,7 @@ and writes Zeek-style logs in Zeek's tab-separated format: conn.log, and each pr
                      host often carry checksums the network card fills in later)
   --rules <file>     evaluate the threshold rules in <file> on the logs and write the
                      notices to notice.log (format: docs/oxiwatch.md; may be repeated)
-  -v, --version      print the version
+  -v, --version      print the version and the commit it was built from
   -h, --help         show this help";
 
 enum Command {
@@ -121,7 +129,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Ok(Command::Version) => {
-            println!("oxiwatch {}", env!("CARGO_PKG_VERSION"));
+            println!("oxiwatch {VERSION}");
             return ExitCode::SUCCESS;
         }
         Err(e) => {

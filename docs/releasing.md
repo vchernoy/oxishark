@@ -34,6 +34,12 @@ archive must print the expected `--version` of both programs, answer the README 
 write the expected `dns.log` queries on both sample captures with an empty environment. The macOS
 Intel build is compiled on Apple Silicon and smoke-tested there under Rosetta 2.
 
+`oxishark --version` and `oxiwatch --version` print the version and the commit the program was
+built from, for example `oxishark 0.0.3 (7004405f839a)`, and the release notes link that commit.
+The commit comes from each crate's `build.rs`: from git in a checkout (with `-modified` when the
+sources differ from the commit), from the commit cargo recorded at publishing for
+`cargo install`, and `unknown commit` when neither is there.
+
 Archive names carry no version, so `https://github.com/vchernoy/oxishark/releases/latest/download/<file>`
 always points at the newest full release.
 

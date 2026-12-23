@@ -44,10 +44,10 @@ class Oxishark < Formula
   end
 
   test do
-    # A pre-release (0.1.0-rc.1) reports the plain crate version.
+    # A pre-release (0.1.0-rc.1) reports the plain crate version; the commit follows it.
     %w[oxishark oxiwatch].each do |program|
-      output = shell_output("#{bin}/#{program} --version").strip
-      assert_equal "#{program} #{version.major_minor_patch}", output
+      output = shell_output("#{bin}/#{program} --version")
+      assert_match "#{program} #{version.major_minor_patch} (", output
     end
   end
 end
