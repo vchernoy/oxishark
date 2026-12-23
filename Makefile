@@ -110,6 +110,7 @@ oracle:
 	@if [ -d corpus/generated ]; then echo "random HTTP with reassembly (reported, #88):"; python3 tools/oracle/run_all.py compare generated --mode reasm --min 99; fi
 	@# TLS records split over several segments, with reassembly (#566): frames, fields and hierarchy.
 	python3 tools/oracle/run_all.py compare tls_reasm --mode reasm --min 100
+	python3 tools/oracle/run_all.py compare tls_reasm --mode flows --min 100
 	@# Protocol detection (#32): HTTP and DNS where tshark picks them by heuristics and conversation, on
 	@# ports of other dissectors and free ones, with and without reassembly (the two seeds of the corpus).
 	@if [ -d corpus/detect ]; then python3 tools/oracle/run_all.py compare detect --mode flows --min 100; fi

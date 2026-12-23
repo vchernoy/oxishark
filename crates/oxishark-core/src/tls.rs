@@ -42,6 +42,10 @@ pub(crate) struct State {
     pub(crate) app_port: u16,
     /// Absolute times are shown in the ISO 8601 form of tshark 4.6.
     pub(crate) iso_time: bool,
+    /// Without reassembly on a port the heuristic took: the `ClientHello` record did not end in its
+    /// segment and no whole `ClientHello` followed. The server's handshake records after the client's
+    /// `ChangeCipherSpec` then show as encrypted (a `NewSessionTicket`, issue #617).
+    hello_cut: bool,
     /// The behaviour of the JA3/JA4 fingerprints (`Compat::ja_level`).
     ja: u8,
 }
@@ -172,7 +176,11 @@ pub(crate) fn dissect(d: &[u8], registered: bool, st: &mut State, dir: usize, ou
         }
         let len = usize::from(len);
         let Some(body) = d.get(at + 5..at + 5 + len) else {
-            return; // the rest of the record is in another segment
+            // the rest of the record is in another segment
+            if ty == 22 && d.get(at + 5) == Some(&1) && !registered {
+                st.hello_cut = true;
+            }
+            return;
         };
         let opaque = ty == 23 && st.v13;
         out.put(
@@ -186,6 +194,8 @@ pub(crate) fn dissect(d: &[u8], registered: bool, st: &mut State, dir: usize, ou
         out.put("tls.record.version", || format!("0x{version:04x}"));
         out.put("tls.record.length", || len.to_string());
         let encrypted = st.ccs.get(dir).copied().unwrap_or(false);
+        let client_ccs = st.ccs.first().copied().unwrap_or(false);
+        let after_cut_hello = st.hello_cut && dir == 1 && client_ccs;
         match ty {
             20 => {
                 out.put("tls.change_cipher_spec", || "1".to_string());
@@ -195,7 +205,7 @@ pub(crate) fn dissect(d: &[u8], registered: bool, st: &mut State, dir: usize, ou
                 }
             }
             21 => alert(body, encrypted, out),
-            22 if !encrypted => handshake(body, st, out),
+            22 if !encrypted && !after_cut_hello => handshake(body, st, out),
             23 => {
                 out.put("tls.app_data", || hex(body));
                 let alpn = match st.alpn_app {
@@ -236,7 +246,10 @@ fn handshake(b: &[u8], st: &mut State, out: &mut Sink<'_>) {
         out.put("tls.handshake.type", || t.to_string());
         out.put("tls.handshake.length", || len.to_string());
         match t {
-            1 => hello(body, false, st, out),
+            1 => {
+                st.hello_cut = false;
+                hello(body, false, st, out);
+            }
             2 => hello(body, true, st, out),
             4 => new_session_ticket(body, out),
             11 if !st.v13 => certificates(body, out),
