@@ -27,9 +27,9 @@ KNOWN = [
         [43, 264, 88],
     ),
     (
-        "`tls`: data on port 443 that is not TLS, and what follows a segment lost in the middle of "
-        "a record",
-        [796, 819],
+        "`tls`: an SSL 2 header at the start of a conversation, and rare cases after repeated or "
+        "late segments",
+        [796, 836],
     ),
     ("`_ws.malformed` and `_ws.short`: which damaged or cut-short packets are marked", [726]),
     ("HTTP messages with lost, repeated or reordered segments", [87, 720]),

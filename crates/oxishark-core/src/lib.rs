@@ -35,6 +35,7 @@ mod text;
 mod tls;
 mod tls_hash;
 mod tls_ja;
+mod tls_reasm;
 mod udpconv;
 
 pub use capture::{
