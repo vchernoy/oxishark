@@ -150,8 +150,10 @@ fn a_segment_that_starts_with_a_line_feed_starts_no_message() {
     let r = run(Prefs::default(), &stream(true, &[after_lf, get]), names);
     assert_eq!([row(&r[0]), row(&r[1])], ["", "GET"]);
     // A CRLF is skipped.
-    let after_crlf = b"\r\nPOST /a HTTP/1.1\r\nContent-Length: 2\r\n\r\nx";
-    let segs = stream(true, &[after_crlf, b"x", get]);
+    let segs = stream(
+        true,
+        &[b"\r\nPOST /a HTTP/1.1\r\nHo", b"st: x\r\n\r\n", get],
+    );
     let r = run(Prefs::default(), &segs, names);
     assert_eq!([row(&r[0]), row(&r[1]), row(&r[2])], ["", "POST", "GET"]);
 }
