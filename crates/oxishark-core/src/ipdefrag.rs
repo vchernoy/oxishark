@@ -1,4 +1,5 @@
-//! IPv4 defragmentation (`ip.defragment`): the state that goes with the dissector.
+//! IPv4 and IPv6 defragmentation (`ip.defragment`, `ipv6.defragment`): the state that goes with
+//! the dissector.
 //!
 //! The dissector in [`crate::dissect`] notes the header of every IPv4 fragment (a [`Header`]).
 //! [`IpDefrag::observe`] keeps the fragments of the datagrams not finished yet and returns a
@@ -21,9 +22,12 @@ const MAX_BYTES: usize = 32 << 20;
 /// What the IPv4 layer of a fragment tells the defragmentation.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Header {
-    pub(crate) src: [u8; 4],
-    pub(crate) dst: [u8; 4],
-    pub(crate) id: u16,
+    /// The addresses, an IPv4 one in the first four bytes.
+    pub(crate) src: [u8; 16],
+    pub(crate) dst: [u8; 16],
+    pub(crate) v6: bool,
+    pub(crate) id: u32,
+    /// The protocol above the IPv4 header, or the next header of the fragment header.
     pub(crate) proto: u8,
     /// Fragment offset in bytes.
     pub(crate) offset: usize,
@@ -38,7 +42,8 @@ pub(crate) struct Header {
     pub(crate) chain_len: usize,
 }
 
-type Key = ([u8; 4], [u8; 4], u16, u8);
+/// IPv6 fragments of a datagram may differ in the next header: it is not part of the key.
+type Key = (bool, [u8; 16], [u8; 16], u32, u8);
 
 #[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)]
@@ -118,7 +123,11 @@ impl IpDefrag {
     ) -> Option<Note> {
         // A fragment the capture cut short takes no part: the frame is dissected as it stands.
         if h.cap != h.rep {
-            return None;
+            // An IPv4 one is dissected as it stands; an IPv6 one is plain data all the same.
+            return h.v6.then(|| Note {
+                data: (h.cap, h.rep),
+                ..Note::default()
+            });
         }
         let mut note = Note {
             data: (h.cap, h.rep),
@@ -132,7 +141,7 @@ impl IpDefrag {
         else {
             return Some(note);
         };
-        let key = (h.src, h.dst, h.id, h.proto);
+        let key = (h.v6, h.src, h.dst, h.id, if h.v6 { 0 } else { h.proto });
         let start = h.offset;
         let entry = self.map.entry(key).or_insert_with(|| Datagram {
             first: frame,
@@ -162,7 +171,8 @@ impl IpDefrag {
             if let Some(done) = self.map.remove(&key) {
                 self.bytes = self.bytes.saturating_sub(done.bytes);
                 let mut pieces = done.pieces;
-                note.finish(&mut pieces, &bytes, f, compat, h.proto);
+                // The fragment that completes the datagram names its protocol.
+                note.finish(&mut pieces, &bytes, f, compat, (h.v6, h.proto));
             }
         } else if self.map.len() > MAX_DATAGRAMS || self.bytes > MAX_BYTES {
             self.evict(key);
@@ -228,6 +238,30 @@ fn complete(pieces: &[Piece]) -> Option<Vec<u8>> {
     covered.iter().all(|c| *c).then_some(data)
 }
 
+/// The name of an IP defragmentation field: `ip.*` for IPv4, `ipv6.*` for IPv6.
+fn name(v6: bool, tail: &'static str) -> &'static str {
+    macro_rules! pick {
+        ($($t:literal),*) => {
+            match (v6, tail) {
+                $((false, $t) => concat!("ip.", $t), (true, $t) => concat!("ipv6.", $t),)*
+                _ => "",
+            }
+        };
+    }
+    pick!(
+        "fragments",
+        "fragment",
+        "fragment.error",
+        "fragment.overlap",
+        "fragment.overlap.conflict",
+        "fragment.multipletails",
+        "fragment.toolongfragment",
+        "fragment.count",
+        "reassembled.length",
+        "reassembled.data"
+    )
+}
+
 fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(bytes.len() * 2);
@@ -244,7 +278,7 @@ impl Note {
         bytes: &[u8],
         f: &Fields,
         compat: Compat,
-        proto: u8,
+        (v6, proto): (bool, u8),
     ) {
         // Walk the fragments by offset (equal offsets in arrival order): one that starts before
         // the furthest end seen so far overlaps, and conflicts if its bytes differ from the ones
@@ -264,21 +298,24 @@ impl Note {
         }
         let order: Vec<&Piece> = pieces.iter().collect();
         self.done = true;
-        self.ip.push(("ip.fragments", hex(bytes)));
+        // IPv4 shows the bytes here; the IPv6 field has no value of its own.
+        let whole = if v6 { "1".to_owned() } else { hex(bytes) };
+        self.ip.push((name(v6, "fragments"), whole));
         let end = bytes.len();
         for p in &order {
             let long = p.start + p.data.len() > end;
             if p.conflict || p.tails || long {
-                self.ip.push(("ip.fragment.error", p.frame.to_string()));
+                self.ip
+                    .push((name(v6, "fragment.error"), p.frame.to_string()));
             } else {
-                self.ip.push(("ip.fragment", p.frame.to_string()));
+                self.ip.push((name(v6, "fragment"), p.frame.to_string()));
             }
             let yes = if compat == Compat::V40 { "1" } else { "True" };
             for (on, name) in [
-                (p.overlap, "ip.fragment.overlap"),
-                (p.conflict, "ip.fragment.overlap.conflict"),
-                (p.tails, "ip.fragment.multipletails"),
-                (long, "ip.fragment.toolongfragment"),
+                (p.overlap, name(v6, "fragment.overlap")),
+                (p.conflict, name(v6, "fragment.overlap.conflict")),
+                (p.tails, name(v6, "fragment.multipletails")),
+                (long, name(v6, "fragment.toolongfragment")),
             ] {
                 if on {
                     self.ip.push((name, yes.to_owned()));
@@ -286,11 +323,11 @@ impl Note {
             }
         }
         self.ip
-            .push(("ip.fragment.count", pieces.len().to_string()));
+            .push((name(v6, "fragment.count"), pieces.len().to_string()));
         self.ip
-            .push(("ip.reassembled.length", bytes.len().to_string()));
-        self.ip.push(("ip.reassembled.data", hex(bytes)));
-        let upper = crate::dissect::dissect_reassembled(f, proto, bytes);
+            .push((name(v6, "reassembled.length"), bytes.len().to_string()));
+        self.ip.push((name(v6, "reassembled.data"), hex(bytes)));
+        let upper = crate::dissect::dissect_reassembled(f, proto, v6, bytes);
         self.upper = upper.0;
         self.chain = upper.1;
         self.udp = upper.2;

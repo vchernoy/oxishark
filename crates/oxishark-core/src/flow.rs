@@ -894,8 +894,10 @@ pub struct Flows {
     reasm_bytes: usize,
     /// Conversations dropped to stay within [`Limits`].
     evicted: u64,
-    /// IPv4 defragmentation, when switched on.
+    /// IPv4 and IPv6 defragmentation, when switched on.
     defrag: Option<Box<crate::ipdefrag::IpDefrag>>,
+    defrag_v4: bool,
+    defrag_v6: bool,
     /// UDP conversations, for `udp.stream` and the times.
     udp: crate::udpconv::UdpConvs,
     /// Keep a copy of what the HTTP reassembly is fed (for the object export).
@@ -932,6 +934,8 @@ impl Flows {
             http_tap: false,
             http_last: None,
             defrag: None,
+            defrag_v4: false,
+            defrag_v6: false,
             udp: crate::udpconv::UdpConvs::default(),
         }
     }
@@ -947,14 +951,28 @@ impl Flows {
         self.http_last.take()
     }
 
-    /// Switches IPv4 defragmentation (`ip.defragment`) on or off; off by default.
+    /// Switches IP defragmentation (`ip.defragment` and `ipv6.defragment`) on or off; off by default.
     pub fn set_ip_defrag(&mut self, on: bool) {
-        self.defrag = on.then(Box::default);
+        self.defrag_v4 = on;
+        self.set_ipv6_defrag(on);
+    }
+
+    /// Switches IPv6 defragmentation (`ipv6.defragment`) on or off, whatever IPv4's is.
+    pub fn set_ipv6_defrag(&mut self, on: bool) {
+        self.defrag_v6 = on;
+        if self.defrag.is_none() && (on || self.defrag_v4) {
+            self.defrag = Some(Box::default());
+        }
+        if !on && !self.defrag_v4 {
+            self.defrag = None;
+        }
     }
 
     /// What the IPv4 defragmentation adds to a frame, without the TCP conversation table.
     pub fn defrag(&mut self, fr: &Frame<'_>, f: &Fields) -> Option<Annotation> {
-        let h = f.5.defrag?;
+        let h =
+            f.5.defrag
+                .filter(|h| if h.v6 { self.defrag_v6 } else { self.defrag_v4 })?;
         let table = self.defrag.as_mut()?;
         let note = table.observe(
             u32::try_from(fr.number).unwrap_or(u32::MAX),

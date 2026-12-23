@@ -2450,10 +2450,16 @@ fn ipv4_layer<'a>(
             slice(d, 16, 4).and_then(|s| <[u8; 4]>::try_from(s).ok()),
         ) {
             let end = (total as usize).min(rem).min(d.len());
+            let wide = |a: [u8; 4]| {
+                let mut w = [0u8; 16];
+                w[..4].copy_from_slice(&a);
+                w
+            };
             f.5.defrag = Some(crate::ipdefrag::Header {
-                src,
-                dst,
-                id,
+                src: wide(src),
+                dst: wide(dst),
+                v6: false,
+                id: u32::from(id),
                 proto,
                 offset: usize::from(frag.unwrap_or(0)) * 8,
                 more: more_fragments,
@@ -2515,6 +2521,7 @@ fn ipv4_layer<'a>(
 pub(crate) fn dissect_reassembled(
     like: &Fields,
     proto: u8,
+    v6: bool,
     data: &[u8],
 ) -> (
     Vec<(&'static str, String)>,
@@ -2525,14 +2532,26 @@ pub(crate) fn dissect_reassembled(
     f.10.clone_from(&like.10);
     f.3 = like.3;
     f.5.disabled = true;
-    if let Some((d, rem, v6)) = ipv4_upper(
-        proto,
-        data,
-        Some(data.len()),
-        (true, false, true, false),
-        false,
-        &mut f,
-    ) {
+    let next = if v6 {
+        ipv6_upper(
+            proto,
+            data,
+            Some(data.len()),
+            (false, false, false),
+            false,
+            &mut f,
+        )
+    } else {
+        ipv4_upper(
+            proto,
+            data,
+            Some(data.len()),
+            (true, false, true, false),
+            false,
+            &mut f,
+        )
+    };
+    if let Some((d, rem, v6)) = next {
         ip_layers(d, rem, v6, false, &mut f);
     }
     (
@@ -2821,6 +2840,31 @@ fn ip_other(proto: u8, cap: usize, rep: usize, f: &mut Fields) {
 }
 
 #[allow(clippy::too_many_lines)]
+/// What the IPv6 defragmentation needs to know of the fragment whose header is at `off`.
+fn ipv6_fragment(
+    d: &[u8],
+    (off, end, plen): (usize, usize, usize),
+    word: u16,
+    f: &Fields,
+) -> Option<crate::ipdefrag::Header> {
+    Some(crate::ipdefrag::Header {
+        src: slice(d, 8, 16)?.try_into().ok()?,
+        dst: slice(d, 24, 16)?.try_into().ok()?,
+        v6: true,
+        id: be32(d, off + 4)?,
+        proto: byte(d, off)?,
+        offset: usize::from(word >> 3) * 8,
+        more: word & 1 != 0,
+        data_at: d.get(off + 8..).map_or(0, |p| p.as_ptr() as usize),
+        cap: end.saturating_sub(off + 8),
+        // A length beyond the frame makes the fragment unfit for reassembly.
+        rep: (40 + plen).saturating_sub(off + 8),
+        fields_len: f.0.len(),
+        chain_len: f.11.len(),
+    })
+}
+
+#[allow(clippy::too_many_lines)]
 fn ipv6_layer<'a>(
     d: &'a [u8],
     rem: usize,
@@ -2886,6 +2930,7 @@ fn ipv6_layer<'a>(
     // Walk extension headers (hop-by-hop, routing, destination options, fragment).
     let (mut off, mut ext) = (40usize, 0usize);
     let mut options_only = true;
+    let mut first_fragment = false;
     loop {
         let step = match nh {
             0 | 43 | 60 => {
@@ -2918,6 +2963,9 @@ fn ipv6_layer<'a>(
                 let word = be16(d, off + 2)?;
                 ipv6_fraghdr_fields(d.get(off..).unwrap_or_default(), f);
                 if word & 0xfff9 != 0 {
+                    if !quoted && f.5.defrag.is_none() && usize::from(plen) > ext + 8 {
+                        f.5.defrag = ipv6_fragment(d, (off, end, usize::from(plen)), word, f);
+                    }
                     // RFC 8200 section 4.5. A cut initial fragment can still
                     // supply UDP bytes when IPv6 defragmentation is off.
                     if !quoted && !f.5.disabled && options_only && byte(d, off) == Some(17) {
@@ -2931,14 +2979,20 @@ fn ipv6_layer<'a>(
                             len: body.len() as u16,
                         });
                     }
-                    if !quoted {
-                        if usize::from(plen) == ext + 8 {
-                            f.exception(false);
-                        } else if end > off + 8 {
-                            f.proto("data");
+                    // Without statistics the first fragment is dissected as a whole: the
+                    // defragmentation then replaces the upper layers (as it does for IPv4).
+                    let first = word & 0xfff8 == 0 && word & 1 != 0;
+                    first_fragment = first && !quoted && f.5.disabled && f.5.defrag.is_some();
+                    if !first_fragment {
+                        if !quoted {
+                            if usize::from(plen) == ext + 8 {
+                                f.exception(false);
+                            } else if end > off + 8 {
+                                f.proto("data");
+                            }
                         }
+                        return None;
                     }
-                    return None;
                 }
                 8
             }
@@ -2956,6 +3010,34 @@ fn ipv6_layer<'a>(
     }
     let payload = d.get(off..end).unwrap_or(&[]);
     let reported = claimed.checked_sub(40 + ext);
+    // A complete header can select ICMPv6 before even the type byte arrives. Limit extension
+    // handling to the observed case of one destination header filled with a single PadN option.
+    let icmp_presence = payload.is_empty()
+        && off == end
+        && (ext == 0
+            || (nxt == Some(60)
+                && byte(d, 40) == Some(58)
+                && byte(d, 42) == Some(1)
+                && byte(d, 43).is_some_and(|n| usize::from(n) + 4 == ext)));
+    ipv6_upper(
+        nh,
+        payload,
+        reported,
+        (quoted, off > end, first_fragment),
+        icmp_presence,
+        f,
+    )
+}
+
+/// The protocol after the IPv6 headers: `payload` is what the capture holds of it.
+fn ipv6_upper<'a>(
+    nh: u8,
+    payload: &'a [u8],
+    reported: Option<usize>,
+    (quoted, past_end, fragmented): (bool, bool, bool),
+    icmp_presence: bool,
+    f: &mut Fields,
+) -> Option<(&'a [u8], usize, bool)> {
     match nh {
         4 | 41 => return Some((payload, reported?, nh == 41)),
         47 => {
@@ -2970,7 +3052,7 @@ fn ipv6_layer<'a>(
             }
             authentication_header(payload, f);
         }
-        50 if off <= end => {
+        50 if !past_end => {
             if !quoted {
                 f.proto("esp");
             }
@@ -2979,25 +3061,16 @@ fn ipv6_layer<'a>(
         6 => tcp(
             payload,
             reported,
-            false,
+            fragmented,
             if quoted { Quote::InV6 } else { Quote::No },
             f,
         ),
         17 => udp(payload, reported, (true, quoted), f),
         58 => {
-            // A complete header can select ICMPv6 before even the type
-            // byte arrives. Limit extension handling to the observed case
-            // of one destination header filled with a single PadN option.
-            if payload.is_empty() && off == end {
-                let padded = nxt == Some(60)
-                    && byte(d, 40) == Some(58)
-                    && byte(d, 42) == Some(1)
-                    && byte(d, 43).is_some_and(|n| usize::from(n) + 4 == ext);
-                if ext == 0 || padded {
-                    f.9.mark(HeaderPresence::ICMPV6);
-                }
+            if icmp_presence {
+                f.9.mark(HeaderPresence::ICMPV6);
             }
-            icmp(payload, reported, (quoted, false), f, true);
+            icmp(payload, reported, (quoted, fragmented), f, true);
         }
         33 => dccp_header(payload, quoted, f),
         89 => ospf_header(payload, quoted, f),

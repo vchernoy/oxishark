@@ -1,4 +1,4 @@
-//! IPv4 defragmentation on the committed fragment captures. The expected values are observations
+//! IPv4 and IPv6 defragmentation on the committed fragment captures. The expected values are observations
 //! of tshark 4.2.2 (see "IPv4 defragmentation" in `docs/tshark-behaviour.md`); the exhaustive
 //! comparison is `tools/oracle/ip_defrag.py`.
 
@@ -81,4 +81,23 @@ fn udp_conversations_are_numbered_apart_from_each_other() {
     assert_eq!(frames[1].get("udp.time_delta"), Some("1.001000000"));
     assert_eq!(frames[8].get("udp.stream"), Some("1"));
     assert_eq!(frames[8].get("udp.time_relative"), Some("0.000000000"));
+}
+
+#[test]
+fn ipv6_fragments_complete_on_the_last_frame_to_arrive() {
+    let frames = run("ipv6_fragments.pcap", true);
+    for f in &frames[..3] {
+        assert_eq!(f.get("udp.srcport"), None);
+        assert_eq!(f.get("ipv6.fragment"), None);
+        assert_eq!(f.chain(), ["eth", "ipv6", "data"]);
+    }
+    let last = &frames[3];
+    assert_eq!(
+        last.get_all("ipv6.fragment").collect::<Vec<_>>(),
+        ["1", "3", "4", "2"]
+    );
+    assert_eq!(last.get("ipv6.fragment.count"), Some("4"));
+    assert_eq!(last.get("ipv6.reassembled.length"), Some("3008"));
+    assert_eq!(last.get("udp.length"), Some("3008"));
+    assert_eq!(last.get("udp.stream"), Some("0"));
 }

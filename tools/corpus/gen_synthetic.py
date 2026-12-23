@@ -17,8 +17,10 @@ from scapy.all import (
     Ether,
     ICMPv6EchoRequest,
     IPv6,
+    IPv6ExtHdrFragment,
     Raw,
     fragment,
+    fragment6,
     wrpcap,
 )
 
@@ -120,6 +122,17 @@ frags = fragment(
     E / IP(src=C, dst=D, id=777) / UDP(sport=5000, dport=6000) / Raw(b"A" * 3000), fragsize=1000
 )
 save("ipv4_fragments", list(frags))
+
+# 6b. IPv6 fragmentation (UDP 3000 bytes, the last fragment arriving before the middle ones)
+frags6 = fragment6(
+    E
+    / IPv6(src="2001:db8::1", dst="2001:db8::2")
+    / IPv6ExtHdrFragment(id=777)
+    / UDP(sport=5000, dport=6000)
+    / Raw(b"A" * 3000),
+    1000,
+)
+save("ipv6_fragments", [frags6[0], frags6[-1], *frags6[1:-1]])
 
 # 7. Corrupted/truncated frames -- the parser must not panic
 good = bytes(E / IP(src=C, dst=D) / TCP(sport=1, dport=2, flags="S"))
