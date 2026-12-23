@@ -403,6 +403,31 @@ fn sql_injection_attempts() {
     }
 }
 
+/// The combined examples go with the examples; alone, one of them names a rule that is not there.
+#[test]
+fn rules_over_the_alerts_of_another_file() {
+    let run = |files: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_oxiwatch"));
+        c.arg("-r").arg(common::root().join(CAPTURE));
+        for f in files {
+            c.arg("--rules")
+                .arg(common::root().join("crates/oxiwatch/rules").join(f));
+        }
+        c.args(["--stdout", "--log", "notice"]).output().unwrap()
+    };
+    let (alone, both) = (
+        run(&["examples.rules"]),
+        run(&["combined.rules", "examples.rules"]),
+    );
+    assert!(both.status.success() && both.stderr.is_empty());
+    let rows = |out: &std::process::Output| body(&String::from_utf8_lossy(&out.stdout), None).len();
+    assert_eq!(rows(&alone), rows(&both));
+    let out = run(&["combined.rules"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let want = "note: rule SSH::Login_By_Password_Guesser: there is no rule SSH::Password_Guessing";
+    assert!(out.status.success() && stderr.contains(want), "{stderr}");
+}
+
 #[test]
 fn lists_from_files() {
     let dir = std::env::temp_dir().join(format!("oxiwatch-lists-{}", std::process::id()));

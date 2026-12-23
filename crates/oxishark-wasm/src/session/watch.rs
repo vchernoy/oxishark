@@ -665,6 +665,19 @@ mod tests {
             1,
             "only listed: {got}"
         );
+        // A rule over the two alerts of the scan shows the packets behind them.
+        let over = "rule My::Both { log notice; group src; count distinct note; above 1 }";
+        let got = s.stats_notices("", "", over);
+        assert!(got.contains("\"triggers\":[6,6,2]"), "{got}");
+        assert_eq!(got.matches("tcp.port == 54321").count(), 18, "{got}");
+        let wrong = "rule My::X { log notice; where note == Flood::X; group src; above 1 }";
+        assert!(s.stats_notices("", "", wrong).contains("\"ok\":true"));
+        let wrong = format!("{over}\nrule My::X {{ log notice; where note == My::Both; above 1 }}");
+        let got = s.stats_notices("", "", &wrong);
+        assert!(
+            got.contains("your rules: rule My::X: My::Both reads"),
+            "{got}"
+        );
         let bad = s.stats_notices("", "", "rule A {");
         assert!(
             bad.starts_with("{\"ok\":false,\"message\":\"your rules: line"),
