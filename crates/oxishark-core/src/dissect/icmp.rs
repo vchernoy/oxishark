@@ -3,7 +3,7 @@
 //! A field is shown once every byte it covers is captured, in the order of the message, whatever
 //! the reported length says; behaviour observed on tshark 4.2.2 (see `docs/tshark-behaviour.md`).
 
-use super::{Fields, be16, be32, byte, ipv4_addr, ipv6_addr, slice};
+use super::{Fields, be16, be32, byte, ipv4_addr, ipv6_addr, mac, slice};
 
 /// Lowercase hexadecimal digits of `bytes`, as `-T fields` prints a byte string.
 fn hex(bytes: &[u8]) -> String {
@@ -410,6 +410,284 @@ pub(super) fn message_v6(d: &[u8], reported: usize, context: (bool, bool), f: &m
             f.set("icmpv6.echo.sequence_number", seq);
         }
     }
+    neighbor_message(kind, d, f);
+    error_word(kind, d, f);
+}
+
+/// The word after the checksum of an `ICMPv6` error: the path MTU, the pointer, or reserved bytes.
+fn error_word(kind: u8, d: &[u8], f: &mut Fields) {
+    match kind {
+        1 | 3 => {
+            if let Some(r) = slice(d, 4, 4) {
+                f.set_text("icmpv6.reserved", || hex(r));
+            }
+        }
+        2 => {
+            if let Some(v) = be32(d, 4) {
+                f.set("icmpv6.mtu", v);
+            }
+        }
+        4 => {
+            if let Some(v) = be32(d, 4) {
+                f.set("icmpv6.pointer", v);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn ipv6_at(d: &[u8], at: usize) -> Option<String> {
+    slice(d, at, 16).map(ipv6_addr)
+}
+
+fn boolean(f: &Fields, set: bool) -> &'static str {
+    super::bool_text(set, f.compat())
+}
+
+/// Neighbor discovery (RFC 4861): the fixed part of router solicitation, router advertisement,
+/// neighbor solicitation and advertisement, and redirect, in message order.
+fn neighbor_message(kind: u8, d: &[u8], f: &mut Fields) {
+    match kind {
+        133 | 135 | 137 => {
+            if let Some(r) = slice(d, 4, 4) {
+                f.set_text("icmpv6.reserved", || hex(r));
+            }
+        }
+        _ => {}
+    }
+    match kind {
+        134 => {
+            if let Some(hops) = byte(d, 4) {
+                f.set("icmpv6.nd.ra.cur_hop_limit", hops);
+            }
+            if let Some(v) = byte(d, 5) {
+                f.set_text("icmpv6.nd.ra.flag", || format!("0x{v:02x}"));
+                f.set("icmpv6.nd.ra.flag.m", boolean(f, v & 0x80 != 0));
+                f.set("icmpv6.nd.ra.flag.o", boolean(f, v & 0x40 != 0));
+                f.set("icmpv6.nd.ra.flag.h", boolean(f, v & 0x20 != 0));
+                f.set("icmpv6.nd.ra.flag.prf", (v >> 3) & 3);
+                f.set("icmpv6.nd.ra.flag.p", boolean(f, v & 4 != 0));
+                if f.compat().is_46() {
+                    f.set("icmpv6.nd.ra.flag.s", boolean(f, v & 2 != 0));
+                    f.set("icmpv6.nd.ra.flag.rsv", v & 1);
+                } else {
+                    f.set("icmpv6.nd.ra.flag.rsv", v & 3);
+                }
+            }
+            if let Some(v) = be16(d, 6) {
+                f.set("icmpv6.nd.ra.router_lifetime", v);
+            }
+            if let Some(v) = be32(d, 8) {
+                f.set("icmpv6.nd.ra.reachable_time", v);
+            }
+            if let Some(v) = be32(d, 12) {
+                f.set("icmpv6.nd.ra.retrans_timer", v);
+            }
+        }
+        135 => {
+            if let Some(a) = ipv6_at(d, 8) {
+                f.set("icmpv6.nd.ns.target_address", a);
+            }
+        }
+        136 => {
+            if let Some(v) = be32(d, 4) {
+                f.set_text("icmpv6.nd.na.flag", || format!("0x{v:08x}"));
+                f.set("icmpv6.nd.na.flag.r", boolean(f, v & 0x8000_0000 != 0));
+                f.set("icmpv6.nd.na.flag.s", boolean(f, v & 0x4000_0000 != 0));
+                f.set("icmpv6.nd.na.flag.o", boolean(f, v & 0x2000_0000 != 0));
+                f.set("icmpv6.nd.na.flag.rsv", v & 0x1fff_ffff);
+            }
+            if let Some(a) = ipv6_at(d, 8) {
+                f.set("icmpv6.nd.na.target_address", a);
+            }
+        }
+        137 => {
+            if let Some(a) = ipv6_at(d, 8) {
+                f.set("icmpv6.nd.rd.target_address", a);
+            }
+            if let Some(a) = ipv6_at(d, 24) {
+                f.set("icmpv6.rd.na.destination_address", a);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Where the options of a neighbor discovery message start.
+pub(super) fn options_start(kind: u8) -> Option<usize> {
+    match kind {
+        133 => Some(8),
+        134 => Some(16),
+        135 | 136 => Some(24),
+        137 => Some(40),
+        _ => None,
+    }
+}
+
+/// The options of a neighbor discovery message (RFC 4861 section 4.6, RFC 8106, RFC 4191), shown
+/// as far as captured. A zero length cannot advance to the next option.
+pub(super) fn neighbor_options(d: &[u8], reported: usize, kind: u8, f: &mut Fields) {
+    let Some(start) = options_start(kind) else {
+        return;
+    };
+    let sizes = (d.len(), reported);
+    let mut at = start;
+    if !f.check(sizes, at) {
+        return;
+    }
+    while at < reported && f.check(sizes, at + 2) {
+        let (Some(ty), Some(units)) = (byte(d, at), byte(d, at + 1)) else {
+            return;
+        };
+        // An option of length zero is only shown when its eight bytes are captured.
+        if units == 0 && d.len() < at + 8 {
+            return;
+        }
+        f.set("icmpv6.opt", 1);
+        f.set("icmpv6.opt.type", ty);
+        f.set("icmpv6.opt.length", units);
+        if units == 0 {
+            return;
+        }
+        let end = at + usize::from(units) * 8;
+        option_fields(ty, units, d.get(at..).unwrap_or_default(), f);
+        at = end;
+        if !f.check(sizes, at) {
+            return;
+        }
+    }
+}
+
+/// Prefix information (type 3): the fields at fixed offsets, whatever the option's length.
+fn prefix_information(o: &[u8], f: &mut Fields) {
+    if let Some(v) = byte(o, 2) {
+        f.set("icmpv6.opt.prefix.length", v);
+    }
+    if let Some(v) = byte(o, 3) {
+        f.set_text("icmpv6.opt.prefix.flag", || format!("0x{v:02x}"));
+        f.set("icmpv6.opt.prefix.flag.l", boolean(f, v & 0x80 != 0));
+        f.set("icmpv6.opt.prefix.flag.a", boolean(f, v & 0x40 != 0));
+        f.set("icmpv6.opt.prefix.flag.r", boolean(f, v & 0x20 != 0));
+        if f.compat().is_46() {
+            f.set("icmpv6.opt.prefix.flag.p", boolean(f, v & 0x10 != 0));
+            f.set("icmpv6.opt.prefix.flag.reserved", v & 0xf);
+        } else {
+            f.set("icmpv6.opt.prefix.flag.reserved", v & 0x1f);
+        }
+    }
+    if let Some(v) = be32(o, 4) {
+        f.set("icmpv6.opt.prefix.valid_lifetime", v);
+    }
+    if let Some(v) = be32(o, 8) {
+        f.set("icmpv6.opt.prefix.preferred_lifetime", v);
+    }
+    if o.len() >= 12 {
+        f.set("icmpv6.opt.reserved", 1);
+    }
+    if let Some(a) = ipv6_at(o, 16) {
+        f.set("icmpv6.opt.prefix", a);
+    }
+}
+
+/// The fields of one option. `o` is the message from the start of the option to the end of what
+/// is captured: fields sit at fixed offsets, and a field is shown when its bytes are captured,
+/// also past the length the option announces (observed on tshark 4.2.2).
+fn option_fields(ty: u8, units: u8, o: &[u8], f: &mut Fields) {
+    let length = usize::from(units) * 8;
+    // What the dissector understood of the option; the rest is "unknown data".
+    let consumed = match ty {
+        3 => 32,
+        5 | 7 => 8,
+        24 => 8 + if units <= 3 { (length - 8).min(16) } else { 0 },
+        1 | 2 | 25 => length,
+        _ => 0,
+    };
+    // A reserved field is shown once the bytes before it are captured, even if it is not.
+    let reserved = |f: &mut Fields, start: usize| {
+        if o.len() >= start {
+            f.set("icmpv6.opt.reserved", 1);
+        }
+    };
+    match ty {
+        1 | 2 => {
+            let name = if ty == 1 {
+                "icmpv6.opt.src_linkaddr"
+            } else {
+                "icmpv6.opt.target_linkaddr"
+            };
+            if let Some(a) = slice(o, 2, length - 2) {
+                // Only the usual six bytes are shown as a MAC address. Two units show the first
+                // eight bytes when the last six are zero.
+                let a = match a.split_last_chunk::<6>() {
+                    Some((head, [0, 0, 0, 0, 0, 0])) if units == 2 => head,
+                    _ => a,
+                };
+                let text = |a: &[u8]| if units == 1 { mac(a) } else { hex(a) };
+                f.set_text("icmpv6.opt.linkaddr", || text(a));
+                f.set_text(name, || text(a));
+            }
+        }
+        3 => prefix_information(o, f),
+        5 | 7 => {
+            reserved(f, 2);
+            if let Some(v) = be32(o, 4) {
+                f.set(
+                    if ty == 5 {
+                        "icmpv6.opt.mtu"
+                    } else {
+                        "icmpv6.opt.advertisement_interval"
+                    },
+                    v,
+                );
+            }
+        }
+        24 => {
+            if let Some(v) = byte(o, 2) {
+                f.set("icmpv6.opt.prefix.length", v);
+            }
+            if let Some(v) = byte(o, 3) {
+                f.set_text("icmpv6.opt.route_info.flag", || format!("0x{v:02x}"));
+                f.set("icmpv6.opt.route_info.flag.route_preference", (v >> 3) & 3);
+                f.set("icmpv6.opt.route_info.flag.reserved", v & 0xe7);
+            }
+            if let Some(v) = be32(o, 4) {
+                f.set("icmpv6.opt.route_lifetime", v);
+            }
+            let size = consumed - 8;
+            if size > 0 {
+                if let Some(p) = slice(o, 8, size) {
+                    let mut full = [0u8; 16];
+                    if let Some(head) = full.get_mut(..size) {
+                        head.copy_from_slice(p);
+                    }
+                    f.set("icmpv6.opt.prefix", ipv6_addr(&full));
+                }
+            }
+        }
+        25 => {
+            reserved(f, 2);
+            if let Some(v) = be32(o, 4) {
+                f.set("icmpv6.opt.rdnss.lifetime", v);
+            }
+            for at in (8..length).step_by(16) {
+                let Some(a) = ipv6_at(o, at) else { break };
+                f.set("icmpv6.opt.rdnss", a);
+            }
+        }
+        _ => {}
+    }
+    let decoded = matches!(ty, 1..=3 | 5 | 7 | 24 | 25);
+    if !decoded && undecoded(ty, f.compat()) {
+        f.set("icmpv6.undecoded.option", 1);
+    } else if decoded && length > consumed && o.len() >= length && ty != 25 {
+        f.set("icmpv6.unknown_data.expert", 1);
+    }
+}
+
+/// Option types that tshark leaves undecoded (21 is decoded from 4.4 on).
+fn undecoded(ty: u8, compat: super::Compat) -> bool {
+    matches!(ty, 0 | 22 | 39..)
+        || (ty == 21 && matches!(compat, super::Compat::V40 | super::Compat::V42))
 }
 
 fn v6_checksum_holds(src: &[u8], dst: &[u8], d: &[u8]) -> bool {

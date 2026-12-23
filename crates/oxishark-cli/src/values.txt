@@ -1415,6 +1415,77 @@
 *|V|icmpv6.checksum.status|2|Unverified
 *|V|icmpv6.checksum.status|3|Not present
 *|V|icmpv6.checksum.status|4|Illegal
+*|T|icmpv6.nd.ra.flag.m|Set|Not set
+*|T|icmpv6.nd.ra.flag.o|Set|Not set
+*|T|icmpv6.nd.ra.flag.h|Set|Not set
+*|V|icmpv6.nd.ra.flag.prf|0|Medium
+*|V|icmpv6.nd.ra.flag.prf|1|High
+*|V|icmpv6.nd.ra.flag.prf|2|Reserved
+*|V|icmpv6.nd.ra.flag.prf|3|Low
+*|T|icmpv6.nd.ra.flag.p|Set|Not set
+4.6|T|icmpv6.nd.ra.flag.s|Set|Not set
+*|T|icmpv6.nd.na.flag.r|Set|Not set
+*|T|icmpv6.nd.na.flag.s|Set|Not set
+*|T|icmpv6.nd.na.flag.o|Set|Not set
+*|V|icmpv6.opt.type|1|Source link-layer address
+*|V|icmpv6.opt.type|2|Target link-layer address
+*|V|icmpv6.opt.type|3|Prefix information
+*|V|icmpv6.opt.type|4|Redirected header
+*|V|icmpv6.opt.type|5|MTU
+*|V|icmpv6.opt.type|6|NBMA Shortcut Limit Option
+*|V|icmpv6.opt.type|7|Advertisement Interval
+*|V|icmpv6.opt.type|8|Home Agent Information
+*|V|icmpv6.opt.type|9|Source Address List
+*|V|icmpv6.opt.type|10|Target Address List
+*|V|icmpv6.opt.type|11|CGA
+*|V|icmpv6.opt.type|12|RSA Signature
+*|V|icmpv6.opt.type|13|Timestamp
+*|V|icmpv6.opt.type|14|Nonce
+*|V|icmpv6.opt.type|15|Trust Anchor
+*|V|icmpv6.opt.type|16|Certificate
+*|V|icmpv6.opt.type|17|IP Address/Prefix Option
+*|V|icmpv6.opt.type|18|New Router Prefix Information
+*|V|icmpv6.opt.type|19|Link-layer Address
+*|V|icmpv6.opt.type|20|Neighbor Advertisement Acknowledgment
+4.4,4.6|V|icmpv6.opt.type|21|PvD ID
+*|V|icmpv6.opt.type|23|MAP
+*|V|icmpv6.opt.type|24|Route Information
+*|V|icmpv6.opt.type|25|Recursive DNS Server
+*|V|icmpv6.opt.type|26|RA Flags Extension
+*|V|icmpv6.opt.type|27|Handover Key Request
+*|V|icmpv6.opt.type|28|Handover Key Reply
+*|V|icmpv6.opt.type|29|Handover Assist Information
+*|V|icmpv6.opt.type|30|Mobile Node Identifier Option
+*|V|icmpv6.opt.type|31|DNS Search List Option
+*|V|icmpv6.opt.type|32|Proxy Signature (PS)
+*|V|icmpv6.opt.type|33|Address Registration Option
+*|V|icmpv6.opt.type|34|6LoWPAN Context Option
+*|V|icmpv6.opt.type|35|Authoritative Border Router
+*|V|icmpv6.opt.type|36|6LoWPAN Capability Indication Option
+*|V|icmpv6.opt.type|37|DHCP Captive-Portal
+*|V|icmpv6.opt.type|38|PREF64 Option
+4.6|V|icmpv6.opt.type|39|Crypto-ID Parameters Option (CIPO)
+4.6|V|icmpv6.opt.type|40|NDP Signature Option (NDPSO)
+4.6|V|icmpv6.opt.type|41|Resource Directory Address Option
+4.6|V|icmpv6.opt.type|42|Consistent Uptime Option
+*|V|icmpv6.opt.type|138|CARD Request
+*|V|icmpv6.opt.type|139|CARD Reply
+4.6|V|icmpv6.opt.type|144|Encrypted DNS Option
+*|V|icmpv6.opt.type|253|RFC3692-style Experiment 1
+*|V|icmpv6.opt.type|254|RFC3692-style Experiment 2
+*|T|icmpv6.opt.prefix.flag.l|Set|Not set
+*|T|icmpv6.opt.prefix.flag.a|Set|Not set
+*|T|icmpv6.opt.prefix.flag.r|Set|Not set
+4.6|T|icmpv6.opt.prefix.flag.p|Set|Not set
+*|V|icmpv6.opt.prefix.valid_lifetime|4294967295|Infinity
+*|V|icmpv6.opt.prefix.preferred_lifetime|4294967295|Infinity
+*|V|icmpv6.opt.route_info.flag.route_preference|0|Medium
+*|V|icmpv6.opt.route_info.flag.route_preference|1|High
+*|V|icmpv6.opt.route_info.flag.route_preference|2|Reserved
+*|V|icmpv6.opt.route_info.flag.route_preference|3|Low
+*|V|icmpv6.opt.route_lifetime|4294967295|Infinity
+*|V|icmpv6.opt.rdnss.lifetime|0|RDNSS address MUST no longer be used
+*|V|icmpv6.opt.rdnss.lifetime|4294967295|Infinity
 *|V|wlan.fc.type|0|Management frame
 *|V|wlan.fc.type|1|Control frame
 *|V|wlan.fc.type|2|Data frame

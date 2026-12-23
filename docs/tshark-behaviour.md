@@ -3401,7 +3401,30 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   significant digits and no trailing zeros, with an exponent below `1e-4`: `1e-06`, `1.5e-05`, `0.0001`, `123456.789012`, `-1e-06`.
   `resp_in` and `no_resp` (on the request) appear only with `-2`; they are not produced.
 - Not done: `icmp.data_time*`, Mobile IP advertisements (`icmp.mip.*`), extended echo (types 42 and 43),
-  unknown address families in interface objects, messages cut on the wire inside an interface object, and the ICMPv6 options.
+  unknown address families in interface objects, messages cut on the wire inside an interface object, and the ICMPv6 options
+  other than those below.
+- ICMPv6 neighbor discovery (#627; 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, every cut of `icmpv6_types.pcap` as above). Fields in
+  message order: types 133, 135 and 137 start with `icmpv6.reserved` (four bytes, hex without separators); 135 `icmpv6.nd.ns.target_address`;
+  136 `icmpv6.nd.na.flag` (`0x%08x`, then `.r`, `.s`, `.o`, `.rsv` = the low 29 bits) and `icmpv6.nd.na.target_address`; 134
+  `icmpv6.nd.ra.cur_hop_limit`, `.flag` (`0x%02x`, then `.m`, `.o`, `.h`, `.prf`, `.p`, `.rsv`), `.router_lifetime`, `.reachable_time`,
+  `.retrans_timer`; 137 `icmpv6.nd.rd.target_address` and `icmpv6.rd.na.destination_address`. **[4.6.10]** adds `.flag.s` (0x2) to the
+  router flags and narrows `.rsv` to one bit, and adds `icmpv6.opt.prefix.flag.p` (0x10) with a four-bit `.reserved`. Booleans print
+  1 and 0 on 4.0. 4.6.0 to 4.6.9 are assumed to behave like 4.6.10 (not verified).
+- Options (after the fixed part, from byte 8, 16, 24 or 40): every option shows `icmpv6.opt` (one per option, value 1), `icmpv6.opt.type`
+  and `icmpv6.opt.length`; an option of length zero stops the list and is only shown when all of its eight bytes are captured.
+  Fields sit at fixed offsets from the start of the option and are shown when their bytes are captured, even past the length the option
+  announces; `icmpv6.unknown_data.expert` appears when the option is longer than what the dissector reads and all of it is captured.
+  Types 1 and 2: `icmpv6.opt.linkaddr` and `.src_linkaddr`/`.target_linkaddr` (colon-separated for one unit, plain hex of `8 * length - 2`
+  bytes otherwise; for two units the last six bytes are left out when they are all zero). Type 3: `.prefix.length`, `.prefix.flag` and its
+  bits, `.prefix.valid_lifetime`, `.prefix.preferred_lifetime`, `icmpv6.opt.reserved` (a field of no value; shown as soon as the bytes before it are
+  captured), `.prefix` (16 bytes from offset 16, whatever the option length). Types 5 and 7: `icmpv6.opt.reserved` and `.mtu` or
+  `.advertisement_interval`. Type 24: `.prefix.length`, `.route_info.flag` with `.route_preference` and `.reserved`, `.route_lifetime`
+  and `.prefix` of 8 (two units) or 16 bytes (three units), none for one unit or four and more. Type 25: `icmpv6.opt.reserved`,
+  `.rdnss.lifetime` and one `.rdnss` for every 16 bytes from offset 8 while the offset is inside the option (the last may run into
+  the next option). Types 0, 22 and 39 and above (21 up to 4.2) show `icmpv6.undecoded.option`.
+  Not done: other option types (4, 8, 9, 10, 11 and so on beyond 25: only the type and length are shown) and the redirected header.
+  **[4.6.4]** (observed; 4.6.0 to 4.6.9 are not verified) an option of type 21 followed by more options shows every option after it twice
+  (`21|22|77` becomes `21|22|77|22|77` in `icmpv6.opt.type`); 4.4.19 and 4.6.10 do not. Not reproduced; the corpus has no type 21.
 
 ## DNS over TCP: flagged segments (#245)
 
