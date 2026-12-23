@@ -328,6 +328,51 @@ fn fired(log: &str, rows: &[&[(&str, &str)]], rules: &Rules) -> Vec<String> {
     notes.collect()
 }
 
+/// The example rule `name`, raising an alert at the first row.
+fn eager(name: &str) -> Rules {
+    let start = EXAMPLES.find(&format!("rule {name} ")).unwrap();
+    let rule = EXAMPLES[start..].split("\n}").next().unwrap();
+    let lines = rule.lines().map(|l| {
+        if l.trim().starts_with("above") {
+            "above 0"
+        } else {
+            l
+        }
+    });
+    let rule: Vec<&str> = lines.collect();
+    Rules::parse(&format!("{}\n}}", rule.join("\n"))).unwrap()
+}
+
+#[test]
+fn logins_that_do_not_get_through() {
+    let rules = eager("SSH::Password_Guessing");
+    let kex = ("kex_alg", "curve25519-sha256");
+    for (row, want) in [
+        (&[kex][..], true),
+        (&[kex, ("auth_success", "F")], true),
+        (&[kex, ("auth_success", "T")], false),
+        // No key exchange: a connection that only read the banner.
+        (&[("server", "SSH-2.0-x")], false),
+    ] {
+        assert_eq!(!fired("ssh", &[row], &rules).is_empty(), want, "{row:?}");
+    }
+}
+
+#[test]
+fn long_names() {
+    let rules = eager("DNS::Many_Long_Names");
+    let long = format!("{}.t.example", "a1".repeat(30));
+    let reverse = format!("{}ip6.arpa", "0.".repeat(32));
+    for (query, want) in [
+        (long.as_str(), true),
+        (&reverse, false),
+        ("www.example.com", false),
+    ] {
+        let got = fired("dns", &[&[("query", query)]], &rules);
+        assert_eq!(!got.is_empty(), want, "{query}");
+    }
+}
+
 #[test]
 fn sql_injection_attempts() {
     let start = EXAMPLES.find("rule HTTP::SQL_Injection").unwrap();
@@ -340,6 +385,11 @@ fn sql_injection_attempts() {
     for (uri, want) in [
         ("/item?id=1' or '1'='1", true),
         ("/item?id=1%27%20OR%201=1", true),
+        // As the log shows it: decoded.
+        ("/q?name=red shoe' or 1=1-- ", true),
+        ("/q?name=x') and sleep(5)--", true),
+        ("/odata?$filter=type+eq+'order'", false),
+        ("/odata?$filter=a eq 'x' and b eq 'y'&$top=1", false),
         ("/q?a=b&name=x'+UNION+SELECT+user", true),
         ("/q?name=x'/**/and/**/1=1", true),
         ("/q?name=O'Brien", false),

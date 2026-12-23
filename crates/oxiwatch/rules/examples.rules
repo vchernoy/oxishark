@@ -98,10 +98,10 @@ rule Exfil::Large_Upload {
 }
 
 # A client with more than 50 requests in 5 minutes whose address has SQL in a parameter, after a
-# quote: attempts at SQL injection.
+# quote (`' or 1=1`, `' union select`): attempts at SQL injection.
 rule HTTP::SQL_Injection_Attacker {
     log      http
-    where    uri matches "[?&][^= ]+=[^& ]*('|%27)([ +]|%20|/[*][^*]*[*]/)*(or|and|union|select|insert|update|delete|drop|having|order)\b"
+    where    uri matches "[?&][^=&]+=[^&]*('|%27)([ +)]|%20|/[*][^*]*[*]/)+((or|and)\b[^&]*(=|<|>|\blike\b|\(|%3d)|(union|select|insert|update|delete|drop|having|order)\b)"
     group    id.orig_h
     above    50
     window   5m
@@ -124,10 +124,11 @@ rule SSH::Password_Guessing {
 }
 
 # A client that asks for more than 50 different names of more than 60 characters in 5 minutes: data
-# may be leaving in DNS questions (a tunnel).
+# may be leaving in DNS questions (a tunnel). The names of reverse lookups are left out: an IPv6
+# address makes one of 72 characters.
 rule DNS::Many_Long_Names {
     log      dns
-    where    len(query) > 60
+    where    len(query) > 60 and not query endswith .arpa
     group    id.orig_h
     count    distinct query
     above    50

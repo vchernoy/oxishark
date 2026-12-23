@@ -7,6 +7,9 @@ use std::net::IpAddr;
 /// The most entries that the lists of one rules file have together.
 pub(super) const MAX_ENTRIES: usize = 1_000_000;
 
+/// The longest entry, in bytes.
+const MAX_ENTRY: usize = 8192;
+
 /// What the entries of a list are, and so how a cell is compared with them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -104,6 +107,9 @@ impl List {
 
     /// Adds one entry.
     pub(super) fn add(&mut self, entry: &str) -> Result<(), String> {
+        if entry.len() > MAX_ENTRY {
+            return Err(format!("an entry of more than {MAX_ENTRY} bytes"));
+        }
         self.len += 1;
         match self.kind {
             Kind::Addr => {
@@ -151,6 +157,7 @@ impl List {
         // Where the Intel columns `indicator` and `indicator_type` are.
         let mut intel: Option<(usize, usize)> = None;
         let mut skipped = 0;
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         for (at, line) in text.lines().enumerate() {
             let at = at + 1;
             if let Some(fields) = line.strip_prefix("#fields") {
@@ -162,7 +169,7 @@ impl List {
                 intel = Some(columns.ok_or_else(|| (at, missing.to_string()))?);
                 continue;
             }
-            if line.starts_with('#') || line.trim().is_empty() {
+            if line.trim_start().starts_with('#') || line.trim().is_empty() {
                 continue;
             }
             let entry = if let Some((indicator, kind)) = intel {
@@ -285,6 +292,11 @@ mod tests {
         assert_eq!(l.add_file(text), Ok(0));
         assert!(l.has("10.0.0.1") && l.has("192.0.2.200"));
         assert_eq!(l.len(), 2);
+        // A byte order mark, and a comment after spaces.
+        let mut l = List::new(Kind::Text);
+        assert_eq!(l.add_file("\u{feff}one\n  # two\n"), Ok(0));
+        assert!(l.has("one") && l.len() == 1);
+        assert!(l.add_file(&"x".repeat(MAX_ENTRY + 1)).is_err());
         let wrong = List::new(Kind::Addr).add_file("10.0.0.1\nnope\n");
         assert_eq!(wrong.unwrap_err().0, 2);
         let mut texts = List::new(Kind::Text);

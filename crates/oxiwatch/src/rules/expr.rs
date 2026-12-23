@@ -374,6 +374,12 @@ impl Parser<'_> {
             .ok_or_else(|| format!("unknown column '{name}'"))
     }
 
+    /// Whether the cells of a column are lists.
+    fn is_list(&self, at: usize) -> bool {
+        let ty = self.names.columns.get(at).map_or("", |(_, ty)| *ty);
+        ty.starts_with("set[") || ty.starts_with("vector[")
+    }
+
     /// `any(column)` or `len(column)`, with `(` next.
     fn function(&mut self, name: &str) -> Result<Operand, String> {
         self.pos += 1;
@@ -384,8 +390,7 @@ impl Parser<'_> {
         if self.next() != Some(Tok::Sym(")")) {
             return Err(format!("expected ')' after {name}({column}"));
         }
-        let ty = self.names.columns.get(at).map_or("", |(_, ty)| *ty);
-        let list = ty.starts_with("set[") || ty.starts_with("vector[");
+        let list = self.is_list(at);
         match name {
             "any" if list => Ok(Operand::Any(at)),
             "any" => Err(format!(
@@ -457,6 +462,14 @@ impl Parser<'_> {
             Some(Tok::List(name)) => {
                 let list = self.names.lists.get(name).cloned();
                 let list = list.ok_or_else(|| format!("there is no list ${name}"))?;
+                let column = |i: usize| self.names.columns.get(i).map_or("", |(n, _)| *n);
+                let wrong = match operand {
+                    Operand::Cell(at) if self.is_list(at) => Some(column(at)),
+                    _ => None,
+                };
+                if let Some(c) = wrong {
+                    return Err(format!("{c} is a list itself: write any({c}) in ${name}"));
+                }
                 self.pos += 1;
                 return Ok(Expr::Listed(operand, list));
             }
@@ -595,7 +608,6 @@ mod tests {
         for (src, want) in [
             ("id.orig_h in $inside", true),
             ("not id.orig_h in $inside", false),
-            ("answers in $inside", false),
             ("any(answers) in $inside", true),
             ("any(answers) == 192.0.2.1", true),
             ("any(answers) in {192.0.2.0/30, x}", true),
@@ -625,6 +637,7 @@ mod tests {
         }
         for (src, text) in [
             ("query in $inside_", "no list $inside_"),
+            ("answers in $inside", "write any(answers)"),
             ("query == $inside", "after 'in'"),
             ("$inside", "after 'in'"),
             ("query matches x", "in quotes"),

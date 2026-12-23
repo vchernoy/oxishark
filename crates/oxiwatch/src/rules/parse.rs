@@ -352,8 +352,13 @@ fn set(
         if path.is_empty() {
             return Err(usage.into());
         }
-        let path = unquote(path)?;
-        let file = load(&path).map_err(|e| format!("{path}: {e}"))?;
+        // As it stands: a backslash is a part of a Windows path.
+        let path = match path.strip_prefix('"') {
+            Some(p) => p.strip_suffix('"').filter(|p| !p.contains('"')),
+            None => Some(path),
+        };
+        let path = path.ok_or(usage)?;
+        let file = load(path).map_err(|e| format!("{path}: {e}"))?;
         let skipped = list
             .add_file(&file)
             .map_err(|(line, m)| format!("{path}: line {line}: {m}"))?;
@@ -474,7 +479,8 @@ fn take_lists(
             "{" => inside = true,
             "}" => inside = false,
             text if !inside => {
-                if let Some(text) = text.strip_prefix("set ") {
+                let set_text = text.strip_prefix("set");
+                if let Some(text) = set_text.filter(|t| t.starts_with(char::is_whitespace)) {
                     set(text, &mut lists, load, notes).map_err(|message| RuleError {
                         line: s.line,
                         message,
@@ -546,6 +552,12 @@ pub(super) fn parse(src: &str, load: &mut Load<'_>) -> Result<Rules, RuleError> 
                 "sub" => &mut b.sub,
                 "rule" => {
                     return Err(err(st.line, format!("rule {name} is not closed with '}}'")));
+                }
+                "set" => {
+                    return Err(err(
+                        st.line,
+                        format!("a list stands outside the rules: close rule {name} with '}}'"),
+                    ));
                 }
                 other => {
                     return Err(err(
@@ -632,7 +644,19 @@ mod tests {
                 1,
                 "no list $b",
             ),
-            ("rule A {\n set a text {x}\n above 0 }", 2, "unknown key"),
+            (
+                "rule A {\n set a text {x}\n above 0 }",
+                2,
+                "outside the rules",
+            ),
+            // A path stands as it is.
+            (
+                r#"set a addr from "C:\temp\new.txt""#,
+                1,
+                r"C:\temp\new.txt: no files",
+            ),
+            ("set\ta\taddr {x}", 1, "no address"),
+            ("set a addr from \"a\" b", 1, "use 'set"),
         ] {
             let e = parse(text).unwrap_err();
             assert!(e.line == line && e.message.contains(want), "{text}: {e}");

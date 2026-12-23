@@ -700,8 +700,8 @@ rule Scan::Port_Scan {
   it, in the syntax of oxishark's display filters (any case unless the pattern has `(?-i)`; time
   grows linearly with the text for every pattern). Backslashes in the pattern stand as they are.
 - `any(<column>)` in a condition tests each element of a list column (`any(answers) in
-  10.0.0.0/8`); `len(<column>)` is the number of characters of a text or of elements of a list, 0
-  when unset (`len(query) > 60`). `matches`, `any()` and `in $list` do not hold for an unset cell,
+  10.0.0.0/8`), and `in $list` needs it for such a column; `len(<column>)` is the number of characters of a text or of elements of a list, 0
+  when unset (`len(query) > 60`); a byte that the log writes as `\x80` counts as four. `matches`, `any()` and `in $list` do not hold for an unset cell,
   so `any(answers) != x` means "there is an answer other than x".
 - `in $<name>` in a condition tests a named list, see [Lists](#lists).
 - `group` (optional): columns separated by commas or spaces; without it the whole log is one
@@ -757,7 +757,9 @@ rule DNS::External_Name {     # a name of others that points at an address of ou
 | `hash` | the hexadecimal digest, in any case, with or without colons |
 | `text` | that text, exactly |
 
-- A list file has one entry on each line; lines that begin with `#` and empty lines do not count.
+- A list in `{..}` stands on one line; longer ones go into a file.
+- A list file has one entry on each line; lines that begin with `#`, empty lines and what follows
+  a `#` do not count (a `text` entry may contain a `#`, though not begin with one).
 - A file with a `#fields` line is read as Zeek's
   [Intel format](https://docs.zeek.org/en/current/frameworks/intel.html): columns with tabs between,
   of which `indicator` and `indicator_type` are used. `addr` takes `Intel::ADDR` and
@@ -766,7 +768,11 @@ rule DNS::External_Name {     # a name of others that points at an address of ou
   error.
 - Paths are relative to the rules file. An entry that does not fit the kind stops `oxiwatch` with
   the file and line, as other mistakes do. Limits: 64 MiB for a file, 1,000,000 entries in all
-  lists of a rules file.
+  lists of a rules file, 8192 bytes for an entry.
+- A list belongs to its rules file: another `--rules` file does not see it.
+- Cells are compared as they stand in the log: an element of a list column has `\x2c` for a comma,
+  the IPv4-mapped `::ffff:10.0.0.9` is not in `10.0.0.0/8`, and `host` in http.log has the port
+  when the client sent one, and is then no `domain` or `zone`.
 - The web page reads lists in `{..}` only.
 - No list comes with `oxiwatch`: feeds go stale and have licences of their own.
 
