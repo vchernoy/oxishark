@@ -185,7 +185,8 @@ handling):
 - a **Log** picker for the protocol logs of the same pass (`dns.log`, `http.log`, `ssl.log`,
   `x509.log`, `ssh.log`, `dhcp.log`, the NTP logs): Zeek's columns, sorting, a download of the same text as
   `oxiwatch --stdout --log <name>`, and a click on a row filters the packets of its connection
-  (by `uid`, or every connection of a `dhcp.log` row's `uids`; `x509.log` rows name none). The rows come from
+  (by `uid`, or every connection of a `dhcp.log` row's `uids`; an `x509.log` row names none and leads to the
+  first connection whose chain in `ssl.log` lists its fingerprint). The rows come from
   `Logs::finish_with_conns`, so they are the ones `oxiwatch` writes at the end of the capture.
 
 ## dns.log
