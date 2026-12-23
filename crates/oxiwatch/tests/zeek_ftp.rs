@@ -13,7 +13,7 @@ mod small;
 
 #[test]
 fn ftp_log_matches_zeek() {
-    // The file ids are left out: they belong to files.log, which oxiwatch does not write.
+    // File ids are random in Zeek; `tests/zeek_files.rs` checks which files they name.
     assert_eq!(small::same_rows("ftp_cases.pcap", "ftp", &["fuid"]), 170);
 }
 
