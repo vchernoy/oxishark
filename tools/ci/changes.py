@@ -43,8 +43,9 @@ RULES = [
     # A directory here without a manifest breaks every cargo command, whatever file made it.
     (r"crates/.*\.md", {"rust"}),
     (r".*\.md", set()),
-    # The browser checks compare oxiwatch with the page. Manifests and build scripts run everything.
-    (r"crates/(oxiwatch|oxishark-wasm)/(src|tests|rules)/.*", {"rust", "site", "browser"}),
+    # `oxishark --ox-log` and the page use oxiwatch, so that crate runs everything, like the shared
+    # ones. Manifests and build scripts do too.
+    (r"crates/oxishark-wasm/(src|tests)/.*", {"rust", "site", "browser"}),
     (r"tools/wasm/.*\.(mjs|js|py)", {"python", "site", "browser"}),
     # tools/wasm/check.mjs takes filters and captures from the oracle's modules.
     (r"tools/oracle/.*\.py", {"python", "site", "browser", "oracle"}),

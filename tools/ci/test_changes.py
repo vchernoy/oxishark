@@ -38,8 +38,8 @@ EXAMPLES = {
     "tools/wasm/package-lock.json": ALL,
     "tools/wasm/build.sh": ALL,
     # Programs.
-    "crates/oxiwatch/src/conn.rs": WEB | {"rust"},
-    "crates/oxiwatch/tests/data/holes.pcap.gz": WEB | {"rust"},
+    "crates/oxiwatch/src/conn.rs": ALL,
+    "crates/oxiwatch/tests/data/holes.pcap.gz": ALL,
     "crates/oxiwatch/Cargo.toml": ALL,
     "crates/oxiwatch/build.rs": ALL,
     "crates/oxishark-wasm/src/session.rs": WEB | {"rust"},
@@ -156,16 +156,11 @@ class SkippedCode(unittest.TestCase):
         self.assert_only(r'(?:"|\.\./)tools/[\w./-]*', r"^$", rust)
         self.assert_only(r"[\w./-]+\.md\b", r"^docs/oxiwatch\.md$", rust)  # named in --help
 
-    def test_oxishark_tests_do_not_need_oxiwatch(self):
-        for name in ("cli", "core", "filter", "input"):
-            code = self.strings(f"crates/oxishark-{name}/**/*.rs", skip=("build.rs", "version.rs"))
-            self.assert_only(r"crates/oxiwatch\S*|\.\./oxiwatch\S*", r"^$", code)
-
     def test_oracle(self):
         oracle = [*self.strings("tools/oracle/*.py"), *self.strings("tools/*.py")]
         self.assertGreater(len(oracle), 5_000)
         self.assert_only(r"\bweb/[\w./*-]*", r"^web/(examples|legend\.mjs)", oracle)
-        self.assert_only(r"crates/(?:oxiwatch|oxishark-wasm)\S*", r"^$", oracle)
+        self.assert_only(r"crates/oxishark-wasm\S*", r"^$", oracle)
         self.assert_only(r"tools/(?!oracle|corpus)[a-z]+/", r"^tools/wasm/$", oracle)
 
     def test_native_and_browser_checks(self):
