@@ -6,6 +6,7 @@
 //! requests in order). Bodies are measured after transfer and content decoding (gzip, deflate),
 //! as Zeek measures them. See `docs/oxiwatch.md` for what Zeek does that is not done here.
 mod body;
+mod inflate;
 pub(super) mod magic;
 mod multipart;
 pub(super) mod stream;
@@ -14,7 +15,7 @@ use super::files::{Over, Transfer};
 use crate::analyzer::{Analyzer, ByConn, Clock, Ctx};
 use crate::conn::{Seen, Uid};
 use crate::log::seconds;
-use crate::writer::{LogSpec, Row, UNSET};
+use crate::writer::{Builder, EMPTY, LogSpec, Row, UNSET};
 use body::{Body, trim};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
@@ -419,7 +420,7 @@ impl Analyzer for Http {
         self.rows.extend(
             c.txs
                 .iter()
-                .map(|tx| ((tx.ts, c.index, tx.depth), c.cells(tx).into())),
+                .map(|tx| ((tx.ts, c.index, tx.depth), c.row(tx))),
         );
         c.service()
     }
@@ -1223,63 +1224,45 @@ impl Conn {
         }
     }
 
-    fn cells(&self, tx: &Tx) -> Vec<String> {
-        let opt = |v: &Option<Vec<u8>>| v.as_deref().map_or_else(|| UNSET.to_string(), text);
-        let code = |v: &Option<(u16, Vec<u8>)>| {
-            v.as_ref()
-                .map_or_else(|| UNSET.to_string(), |(c, _)| c.to_string())
-        };
-        let msg = |v: &Option<(u16, Vec<u8>)>| {
-            v.as_ref()
-                .map_or_else(|| UNSET.to_string(), |(_, m)| text(m))
-        };
+    fn row(&self, tx: &Tx) -> Row {
+        let opt = |v: &Option<Vec<u8>>| v.as_deref().map(text);
+        let code = |v: &Option<(u16, Vec<u8>)>| v.as_ref().map(|(c, _)| *c);
+        let msg = |v: &Option<(u16, Vec<u8>)>| v.as_ref().map(|(_, m)| text(m));
         let mut proxied: Vec<String> = tx.proxied.iter().map(|p| element(p)).collect();
         proxied.sort();
         proxied.dedup();
-        let list = |items: &[String]| {
-            if items.is_empty() {
-                UNSET.to_string()
-            } else {
-                items.join(",")
-            }
-        };
-        let mimes =
-            |c: &Carried| list(&c.mimes.iter().map(|m| (*m).to_string()).collect::<Vec<_>>());
-        let names = |c: &Carried| list(&c.names.iter().map(|n| element(n)).collect::<Vec<_>>());
-        let ids = |c: &Carried| list(&c.ids.iter().map(Uid::to_string).collect::<Vec<_>>());
         let [orig, resp] = &tx.carried;
-        vec![
-            seconds(tx.ts),
-            self.uid.to_string(),
-            self.orig.0.to_string(),
-            self.orig.1.to_string(),
-            self.resp.0.to_string(),
-            self.resp.1.to_string(),
-            tx.depth.to_string(),
-            opt(&tx.method),
-            opt(&tx.host),
-            opt(&tx.uri),
-            opt(&tx.referrer),
-            opt(&tx.version),
-            opt(&tx.user_agent),
-            opt(&tx.origin),
-            orig.len.to_string(),
-            resp.len.to_string(),
-            code(&tx.status),
-            msg(&tx.status),
-            code(&tx.info),
-            msg(&tx.info),
-            "(empty)".to_string(),
-            opt(&tx.username),
-            UNSET.to_string(),
-            list(&proxied),
-            ids(orig),
-            names(orig),
-            mimes(orig),
-            ids(resp),
-            names(resp),
-            mimes(resp),
-        ]
+        let mut row = Builder::with_capacity(320);
+        row.cell(seconds(tx.ts))
+            .cell(self.uid)
+            .cell(self.orig.0)
+            .cell(self.orig.1)
+            .cell(self.resp.0)
+            .cell(self.resp.1)
+            .cell(tx.depth)
+            .opt(opt(&tx.method))
+            .opt(opt(&tx.host))
+            .opt(opt(&tx.uri))
+            .opt(opt(&tx.referrer))
+            .opt(opt(&tx.version))
+            .opt(opt(&tx.user_agent))
+            .opt(opt(&tx.origin))
+            .cell(orig.len)
+            .cell(resp.len)
+            .opt(code(&tx.status))
+            .opt(msg(&tx.status))
+            .opt(code(&tx.info))
+            .opt(msg(&tx.info))
+            .cell(EMPTY)
+            .opt(opt(&tx.username))
+            .cell(UNSET)
+            .list(proxied);
+        for side in [orig, resp] {
+            row.list(&side.ids)
+                .list(side.names.iter().map(|n| element(n)))
+                .list(&side.mimes);
+        }
+        row.row()
     }
 }
 

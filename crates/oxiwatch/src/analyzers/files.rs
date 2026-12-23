@@ -10,7 +10,7 @@ use super::text::{flag, string};
 use crate::analyzer::Clock;
 use crate::conn::Uid;
 use crate::log::{interval, is_local, random_id, seconds};
-use crate::writer::{LogSpec, Row, UNSET};
+use crate::writer::{Builder, EMPTY, LogSpec, Row, UNSET};
 use std::net::IpAddr;
 
 /// Zeek 9's default `files.log` columns.
@@ -176,39 +176,32 @@ impl Over {
 
     /// The file's row, with its time.
     pub(super) fn row(&self, is_orig: bool, id: Uid, file: &Transfer) -> (u64, Row) {
-        let unset = || UNSET.to_string();
         let sender = if is_orig { self.orig.0 } else { self.resp.0 };
-        let cells = vec![
-            seconds(file.first),
-            id.to_string(),
-            self.uid.to_string(),
-            self.orig.0.to_string(),
-            self.orig.1.to_string(),
-            self.resp.0.to_string(),
-            self.resp.1.to_string(),
-            self.source.to_string(),
-            "0".to_string(),
-            "(empty)".to_string(),
-            file.mime.map_or_else(unset, str::to_string),
-            file.name
-                .as_deref()
-                .map_or_else(unset, |n| string(n, false)),
-            interval(file.first, file.last),
-            flag(is_local(sender)),
-            flag(is_orig),
-            file.seen.to_string(),
-            file.total.map_or_else(unset, |t| t.to_string()),
-            file.missing.to_string(),
-            "0".to_string(),
-            flag(file.timed_out),
-            unset(),
-            unset(),
-            unset(),
-            unset(),
-            unset(),
-            unset(),
-            unset(),
-        ];
-        (file.first, cells.into())
+        let mut row = Builder::with_capacity(256);
+        row.cell(seconds(file.first))
+            .cell(id)
+            .cell(self.uid)
+            .cell(self.orig.0)
+            .cell(self.orig.1)
+            .cell(self.resp.0)
+            .cell(self.resp.1)
+            .cell(self.source)
+            .cell("0")
+            .cell(EMPTY)
+            .opt(file.mime)
+            .opt(file.name.as_deref().map(|n| string(n, false)))
+            .cell(interval(file.first, file.last))
+            .cell(flag(is_local(sender)))
+            .cell(flag(is_orig))
+            .cell(file.seen)
+            .opt(file.total)
+            .cell(file.missing)
+            .cell("0")
+            .cell(flag(file.timed_out));
+        // parent_fuid, the three hashes and the three columns of an extracted file.
+        for _ in 0..7 {
+            row.cell(UNSET);
+        }
+        (file.first, row.row())
     }
 }

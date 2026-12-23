@@ -1,11 +1,10 @@
 //! A message body: its length after transfer and content decoding, and the types and names of
 //! the files in it.
 use super::super::files::Transfer;
+use super::inflate::{Damaged, Inflate};
 use super::magic;
 use super::multipart::Parts;
 use crate::analyzer::Clock;
-use flate2::write::{DeflateDecoder, GzDecoder, ZlibDecoder};
-use std::io::{self, Write};
 
 /// How far back deflate data can refer.
 const WINDOW: u64 = 32 * 1024;
@@ -40,6 +39,20 @@ impl Sink {
         self.file.get_or_insert_with(|| Transfer::new(now))
     }
 
+    /// Decoded bytes.
+    fn write(&mut self, data: &[u8]) {
+        if data.is_empty() {
+            return;
+        }
+        self.len += data.len() as u64;
+        if let Some(parts) = &mut self.parts {
+            let _ = parts.push(data, self.clock);
+        } else {
+            let now = self.clock.now;
+            self.file().data(data, now);
+        }
+    }
+
     /// `n` bytes that are missing.
     fn gap(&mut self, n: u64) {
         let now = self.clock.now;
@@ -65,42 +78,17 @@ impl Sink {
     }
 }
 
-impl Write for Sink {
-    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        if data.is_empty() {
-            return Ok(0);
-        }
-        self.len += data.len() as u64;
-        if let Some(parts) = &mut self.parts {
-            let _ = parts.push(data, self.clock);
-        } else {
-            let now = self.clock.now;
-            self.file().data(data, now);
-        }
-        Ok(data.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
 /// The content coding of the body (`Content-Encoding`).
-enum Decoder {
-    Identity(Sink),
-    Gzip(Box<GzDecoder<Sink>>),
+#[derive(Debug)]
+enum Coding {
+    Identity,
+    Gzip(Box<Inflate>),
     /// `deflate`: a zlib stream, or a raw deflate stream when the first bytes are no zlib
     /// header.
-    Zlib(Box<ZlibDecoder<Sink>>),
-    Deflate(Box<DeflateDecoder<Sink>>),
+    Zlib(Box<Inflate>),
+    Deflate(Box<Inflate>),
     /// The decoder failed; what it gave before stays counted.
-    Failed(Sink),
-}
-
-impl std::fmt::Debug for Decoder {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Decoder")
-    }
+    Failed,
 }
 
 /// What the end of a body reports.
@@ -115,7 +103,8 @@ pub(super) struct Files {
 /// A body being received.
 #[derive(Debug)]
 pub(super) struct Body {
-    decoder: Decoder,
+    coding: Coding,
+    sink: Sink,
     /// The file name from the message's `Content-Disposition`.
     name: Option<Vec<u8>>,
     /// Line counting for a body that runs to the end of the connection, if on.
@@ -162,32 +151,11 @@ impl Lines {
 
     /// The current line is complete.
     fn end(&mut self, sink: &mut Sink) {
-        let _ = sink.write_all(&self.line);
+        sink.write(&self.line);
         sink.more(self.len - self.line.len() as u64);
-        let _ = sink.write_all(b"\r\n");
+        sink.write(b"\r\n");
         self.line.clear();
         self.len = 0;
-    }
-}
-
-impl Decoder {
-    fn sink(&mut self) -> &mut Sink {
-        match self {
-            Decoder::Identity(s) | Decoder::Failed(s) => s,
-            Decoder::Gzip(d) => d.get_mut(),
-            Decoder::Zlib(d) => d.get_mut(),
-            Decoder::Deflate(d) => d.get_mut(),
-        }
-    }
-
-    /// Has what is decoded so far written to the sink. An error shows up at the next bytes too.
-    fn flush(&mut self) {
-        let _ = match self {
-            Decoder::Identity(_) | Decoder::Failed(_) => Ok(()),
-            Decoder::Gzip(d) => d.flush(),
-            Decoder::Zlib(d) => d.flush(),
-            Decoder::Deflate(d) => d.flush(),
-        };
     }
 }
 
@@ -203,23 +171,21 @@ impl Body {
         let parts = content_type
             .filter(|v| multipart(v))
             .map(|v| Box::new(Parts::new(param(v, b"boundary").as_deref(), length)));
-        let mut sink = Sink {
-            total: length.filter(|n| *n > 0 && parts.is_none()),
-            parts,
-            ..Sink::default()
-        };
         let coding = encoding.map(|e| trim(e).to_ascii_lowercase());
-        if matches!(coding.as_deref(), Some(b"gzip" | b"x-gzip" | b"deflate")) {
-            // The length is that of the compressed data.
-            sink.total = None;
-        }
-        let decoder = match coding.as_deref() {
-            Some(b"gzip" | b"x-gzip") => Decoder::Gzip(Box::new(GzDecoder::new(sink))),
-            Some(b"deflate") => Decoder::Zlib(Box::new(ZlibDecoder::new(sink))),
-            _ => Decoder::Identity(sink),
+        let coding = match coding.as_deref() {
+            Some(b"gzip" | b"x-gzip") => Coding::Gzip(Box::new(Inflate::gzip())),
+            Some(b"deflate") => Coding::Zlib(Box::new(Inflate::zlib())),
+            _ => Coding::Identity,
         };
+        // The length of a compressed body is that of the compressed data.
+        let plain = parts.is_none() && matches!(coding, Coding::Identity);
         Body {
-            decoder,
+            coding,
+            sink: Sink {
+                total: length.filter(|n| *n > 0 && plain),
+                parts,
+                ..Sink::default()
+            },
             name,
             lines: None,
         }
@@ -227,15 +193,15 @@ impl Body {
 
     /// The parts of a body that is taken by its own lines, whatever its framing says.
     pub(super) fn parts(&mut self) -> Option<&mut Parts> {
-        match &mut self.decoder {
-            Decoder::Identity(sink) => sink.parts.as_deref_mut(),
+        match self.coding {
+            Coding::Identity => self.sink.parts.as_deref_mut(),
             _ => None,
         }
     }
 
     /// Measures the body line by line (see [`Lines`]); only for a body without content coding.
     pub(super) fn by_lines(&mut self) {
-        if matches!(self.decoder, Decoder::Identity(_)) {
+        if matches!(self.coding, Coding::Identity) {
             self.lines = Some(Lines::default());
         }
     }
@@ -245,44 +211,36 @@ impl Body {
         if data.is_empty() {
             return;
         }
-        self.decoder.sink().clock = clock;
-        if let (Some(l), Decoder::Identity(sink)) = (&mut self.lines, &mut self.decoder) {
-            l.push(data, sink);
-            return;
-        }
-        let decoder = std::mem::replace(&mut self.decoder, Decoder::Failed(Sink::default()));
-        self.decoder = match decoder {
-            Decoder::Identity(mut s) => {
-                let _ = s.write_all(data);
-                Decoder::Identity(s)
+        let sink = &mut self.sink;
+        sink.clock = clock;
+        let pushed = match &mut self.coding {
+            Coding::Identity => {
+                match &mut self.lines {
+                    Some(lines) => lines.push(data, sink),
+                    None => sink.write(data),
+                }
+                Ok(())
             }
-            Decoder::Gzip(mut d) => match d.write_all(data) {
-                Ok(()) => Decoder::Gzip(d),
-                Err(_) => Decoder::Failed(rest(d.flush(), d.get_mut())),
-            },
-            Decoder::Zlib(mut d) => {
-                let fresh = d.total_in() == 0 && d.get_ref().len == 0;
-                match d.write_all(data) {
-                    Ok(()) => Decoder::Zlib(d),
+            Coding::Gzip(d) | Coding::Deflate(d) => d.push(data, |out| sink.write(out)),
+            Coding::Zlib(d) => {
+                let fresh = d.fresh();
+                let pushed = d.push(data, |out| sink.write(out));
+                if pushed.is_err() && fresh {
                     // Not a zlib stream: try raw deflate from the start.
-                    Err(_) if fresh => {
-                        let mut raw = Box::new(DeflateDecoder::new(d.get_ref().again()));
-                        match raw.write_all(data) {
-                            Ok(()) => Decoder::Deflate(raw),
-                            Err(_) => Decoder::Failed(rest(raw.flush(), raw.get_mut())),
-                        }
-                    }
-                    Err(_) => Decoder::Failed(rest(d.flush(), d.get_mut())),
+                    *sink = sink.again();
+                    let mut raw = Box::new(Inflate::raw());
+                    let pushed = raw.push(data, |out| sink.write(out));
+                    self.coding = Coding::Deflate(raw);
+                    pushed
+                } else {
+                    pushed
                 }
             }
-            Decoder::Deflate(mut d) => match d.write_all(data) {
-                Ok(()) => Decoder::Deflate(d),
-                Err(_) => Decoder::Failed(rest(d.flush(), d.get_mut())),
-            },
-            Decoder::Failed(s) => Decoder::Failed(s),
+            Coding::Failed => Ok(()),
         };
-        // What came out belongs to this packet's time.
-        self.decoder.flush();
+        if let Err(Damaged) = pushed {
+            self.coding = Coding::Failed;
+        }
     }
 
     /// `n` bytes of the body were never captured: they count toward its length. As in Zeek a
@@ -290,28 +248,18 @@ impl Body {
     /// (Zeek's zlib checks it, the decoder here does not) as long as less than its window has
     /// come out: what follows soon refers to bytes from before the start.
     pub(super) fn gap(&mut self, n: u64, clock: Clock) {
-        self.decoder.sink().clock = clock;
-        let decoder = std::mem::replace(&mut self.decoder, Decoder::Failed(Sink::default()));
-        self.decoder = match decoder {
-            Decoder::Gzip(mut d) if d.get_ref().len < WINDOW => {
-                Decoder::Failed(rest(d.flush(), d.get_mut()))
-            }
-            Decoder::Zlib(mut d) if d.get_ref().len < WINDOW => {
-                Decoder::Failed(rest(d.flush(), d.get_mut()))
-            }
-            Decoder::Deflate(mut d) if d.get_ref().len < WINDOW => {
-                Decoder::Failed(rest(d.flush(), d.get_mut()))
-            }
-            d => d,
-        };
-        let sink = self.decoder.sink();
+        let sink = &mut self.sink;
+        sink.clock = clock;
+        if !matches!(self.coding, Coding::Identity) && sink.len < WINDOW {
+            self.coding = Coding::Failed;
+        }
         sink.len += n;
         sink.gap(n);
     }
 
     /// `n` missing bytes that end the reading of the body: Zeek only counts them for the file.
     pub(super) fn lost(&mut self, n: u64, clock: Clock) {
-        let sink = self.decoder.sink();
+        let sink = &mut self.sink;
         sink.clock = clock;
         if let Some(parts) = &mut sink.parts {
             parts.lost(n, clock);
@@ -323,7 +271,7 @@ impl Body {
     /// Whether anything of the body, decoded, has come. The parts of a `multipart/*` body are read
     /// one by one: it never counts as begun.
     pub(super) fn begun(&mut self) -> bool {
-        let sink = self.decoder.sink();
+        let sink = &mut self.sink;
         sink.parts.is_none() && sink.len > 0
     }
 
@@ -335,7 +283,7 @@ impl Body {
     /// The files of the body so far, each with the number of its part.
     pub(super) fn begun_files(&mut self) -> Vec<(usize, &Transfer)> {
         let name = &self.name;
-        let sink = self.decoder.sink();
+        let sink = &mut self.sink;
         if let Some(parts) = &sink.parts {
             return parts.files();
         }
@@ -354,20 +302,13 @@ impl Body {
 
     /// Ends the body (complete or cut short; `reset`: by a TCP reset).
     pub(super) fn finish(mut self, reset: bool, clock: Clock) -> Files {
-        self.decoder.sink().clock = clock;
-        if let (Some(l), Decoder::Identity(sink)) = (&mut self.lines, &mut self.decoder) {
-            if !reset && l.len > 0 {
-                l.end(sink);
-            }
+        self.sink.clock = clock;
+        if let Some(l) = self.lines.as_mut().filter(|l| !reset && l.len > 0) {
+            l.end(&mut self.sink);
         }
         let by_lines = self.parts().is_some();
-        let (mut sink, complete) = match self.decoder {
-            Decoder::Identity(s) => (s, true),
-            Decoder::Gzip(mut d) => (rest(d.try_finish(), d.get_mut()), true),
-            Decoder::Zlib(mut d) => (rest(d.try_finish(), d.get_mut()), true),
-            Decoder::Deflate(mut d) => (rest(d.try_finish(), d.get_mut()), true),
-            Decoder::Failed(s) => (s, false),
-        };
+        let complete = !matches!(self.coding, Coding::Failed);
+        let mut sink = self.sink;
         let mut files = Files {
             len: sink.len,
             list: Vec::new(),
@@ -394,12 +335,6 @@ impl Body {
         }
         files
     }
-}
-
-/// What a decoder has given so far. An error means that the data is damaged or cut short: what
-/// came out before it still counts.
-fn rest(_flushed: std::io::Result<()>, sink: &mut Sink) -> Sink {
-    std::mem::take(sink)
 }
 
 /// Leading and trailing spaces and tabs removed.
@@ -487,6 +422,7 @@ fn multipart(content_type: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write as _;
 
     fn clock() -> Clock {
         Clock {

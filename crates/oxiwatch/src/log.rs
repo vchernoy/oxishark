@@ -3,6 +3,7 @@ use crate::conn::{Conn, Uid};
 use crate::writer::{Builder, Row, UNSET};
 use std::io::{self, Write};
 use std::net::IpAddr;
+use std::sync::OnceLock;
 
 /// The columns of `conn.log`, for [`crate::writer`].
 pub static SPEC: crate::writer::LogSpec = crate::writer::LogSpec {
@@ -96,21 +97,19 @@ fn bits(a: IpAddr) -> (u128, u32) {
 /// Whether `a` is in Zeek's default private address space.
 #[must_use]
 pub fn is_local(a: IpAddr) -> bool {
+    /// The networks of [`PRIVATE`]: base address, address width and the bits after the prefix.
+    static NETS: OnceLock<Vec<(u128, u32, u32)>> = OnceLock::new();
     let (value, width) = bits(a);
-    PRIVATE.iter().any(|net| {
-        let Some((addr, len)) = net.split_once('/') else {
-            return false;
+    let nets = NETS.get_or_init(|| {
+        let net = |net: &&str| {
+            let (addr, len) = net.split_once('/')?;
+            let (base, width) = bits(addr.parse().ok()?);
+            Some((base, width, width.checked_sub(len.parse().ok()?)?))
         };
-        let (Ok(addr), Ok(len)) = (addr.parse::<IpAddr>(), len.parse::<u32>()) else {
-            return false;
-        };
-        let (base, w) = bits(addr);
-        if w != width || len > w {
-            return false;
-        }
-        let shift = w - len;
-        shift >= w || (value >> shift) == (base >> shift)
-    })
+        PRIVATE.iter().filter_map(net).collect()
+    });
+    nets.iter()
+        .any(|&(base, w, shift)| w == width && (shift >= w || (value >> shift) == (base >> shift)))
 }
 
 /// A time in nanoseconds as the double-precision seconds Zeek computes with.
