@@ -20,6 +20,7 @@ EXAMPLES = {
     # Documentation.
     "CLAUDE.md": set(),
     "tools/oracle/README.md": set(),
+    "crates/new-crate/README.md": {"rust"},
     "docs/oxiwatch.md": {"site"},
     "docs/research/plugins.md": {"site"},
     "docs/images/fields.svg": {"site"},
@@ -117,6 +118,17 @@ class Classify(unittest.TestCase):
             with self.subTest(page):
                 self.assertEqual(select(paths, [HEAD, page]), WEB)
         self.assertEqual(select([*paths, "web/app.js"], [HEAD, WITH_TAGS]), WEB)
+
+
+class Preview(unittest.TestCase):
+    """No other check reads the picture that link previews show."""
+
+    def test_pictures_exist(self):
+        page = (ROOT / changes.PAGE).read_text(encoding="utf-8")
+        found = re.findall(r'(?:og|twitter):image" content="https://oxishark\.org/([^"]*)"', page)
+        self.assertEqual(len(found), 2)
+        for name in found:
+            self.assertTrue((ROOT / "web" / name).is_file(), name)
 
 
 class SkippedCode(unittest.TestCase):

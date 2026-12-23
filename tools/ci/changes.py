@@ -40,6 +40,8 @@ RULES = [
     (r"docs/tshark-versions\.md", {"site", "oracle"}),
     # The HTML documentation. docs.mjs escapes raw HTML, so a page can break links, not layout.
     (r"docs/.*\.md|docs/images/.*\.(png|svg)", {"site"}),
+    # A directory here without a manifest breaks every cargo command, whatever file made it.
+    (r"crates/.*\.md", {"rust"}),
     (r".*\.md", set()),
     # The browser checks compare oxiwatch with the page. Manifests and build scripts run everything.
     (r"crates/(oxiwatch|oxishark-wasm)/(src|tests|rules)/.*", {"rust", "site", "browser"}),

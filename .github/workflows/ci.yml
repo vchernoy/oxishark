@@ -42,8 +42,10 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          TARGET: ${{ github.event.pull_request.base.ref }}
         run: |
-          if [ "$EVENT" = pull_request ]; then set -- "$BASE" "$HEAD"; fi
+          # A pull request on top of another one can be retargeted to main without a new run.
+          if [ "$EVENT" = pull_request ] && [ "$TARGET" = main ]; then set -- "$BASE" "$HEAD"; fi
           # Not through a pipe, which would hide a failure and leave every group off.
           python3 tools/ci/changes.py "$@" > groups.txt
           tee -a "$GITHUB_OUTPUT" < groups.txt
