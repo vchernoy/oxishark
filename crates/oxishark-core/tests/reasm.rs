@@ -117,6 +117,48 @@ fn a_request_split_over_two_segments_shows_up_on_the_second() {
 }
 
 #[test]
+fn the_kind_of_a_message_is_on_the_segment_that_completes_it() {
+    let names = &["http.request", "http.response"];
+    let get = stream(true, &[b"GET /a HTTP/1.1\r\nHo", b"st: x\r\n\r\nGET /b HT"]);
+    let r = run(Prefs::default(), &get, names);
+    assert_eq!([row(&r[0]), row(&r[1])], [",", "True,"]);
+    let ok = stream(
+        false,
+        &[
+            b"HTTP/1.1 20",
+            b"0 OK\r\nContent-Length: 4\r\n\r\nab",
+            b"cd",
+        ],
+    );
+    let r = run(Prefs::default(), &ok, names);
+    assert_eq!([row(&r[0]), row(&r[1]), row(&r[2])], [",", ",", ",True"]);
+    // Without reassembly the pieces are read one by one; the header name cut short hides the kind.
+    let off = Prefs {
+        desegment: false,
+        ..Prefs::default()
+    };
+    assert_eq!(row(&run(off, &get, names)[0]), ",");
+    assert_eq!(row(&run(off, &ok, names)[0]), ",True");
+}
+
+#[test]
+fn a_segment_that_starts_with_a_line_feed_starts_no_message() {
+    let names = &["http.request.method"];
+    let get = b"GET /b HTTP/1.1\r\n\r\n";
+    // Its missing body is not waited for: the next segment is read as a message of its own.
+    let after_lf = b"\nPOST /a HTTP/1.1\r\nContent-Length: 2\r\n\r\nx";
+    let r = run(Prefs::default(), &stream(true, &[after_lf, get]), names);
+    assert_eq!([row(&r[0]), row(&r[1])], ["", "GET"]);
+    // A CRLF is skipped.
+    let segs = stream(
+        true,
+        &[b"\r\nPOST /a HTTP/1.1\r\nHo", b"st: x\r\n\r\n", get],
+    );
+    let r = run(Prefs::default(), &segs, names);
+    assert_eq!([row(&r[0]), row(&r[1]), row(&r[2])], ["", "POST", "GET"]);
+}
+
+#[test]
 fn a_body_with_content_length_is_waited_for() {
     let segs = stream(
         false,
@@ -296,6 +338,14 @@ fn one_byte_overlap_after_a_reassembled_message() {
 
 /// Packets `(from_client, seq, ack, flags, payload)` -> the values of `names` per frame.
 fn run_acked(packets: &[(bool, u32, u32, u8, &[u8])], names: &[&str]) -> Vec<Vec<String>> {
+    run_acked_as(Compat::V46, packets, names)
+}
+
+fn run_acked_as(
+    compat: Compat,
+    packets: &[(bool, u32, u32, u8, &[u8])],
+    names: &[&str],
+) -> Vec<Vec<String>> {
     let mut flows = Flows::new(Prefs::default(), Limits::default());
     packets
         .iter()
@@ -310,7 +360,7 @@ fn run_acked(packets: &[(bool, u32, u32, u8, &[u8])], names: &[&str]) -> Vec<Vec
                 linktype: 1,
                 data: &data,
             };
-            let f = flows.dissect(&fr, Compat::V46);
+            let f = flows.dissect(&fr, compat);
             names
                 .iter()
                 .map(|n| f.get_all(n).collect::<Vec<_>>().join("|"))
@@ -450,4 +500,177 @@ fn the_segment_after_a_retransmission_is_listed_twice() {
     let r = run(Prefs::default(), &segs, NAMES);
     assert_eq!(row(&r[4]), ",,,,,");
     assert_eq!(row(&r[5]), format!("GET,,{},7,1|2|3|4|4|5|6,1", data.len()));
+}
+
+#[test]
+fn a_message_behind_a_blank_line_or_another_start_line_has_the_right_length() {
+    // #853: the second segment completes the message, the third is one of its own.
+    let get = b"GET /a HTTP/1.1\r\n\r\n";
+    let post = b"\r\nPOST /b HTTP/1.1\r\nContent-Length: 4\r\n\r\nxx";
+    let r = run(Prefs::default(), &stream(true, &[post, b"xx", get]), NAMES);
+    assert_eq!(row(&r[0]), ",,,,,");
+    assert_eq!(row(&r[1]), "POST,,43,2,1|2,1");
+    assert_eq!(row(&r[2]), "GET,,,,,");
+    // The message starts at the first of several start lines.
+    let two = b"GET /x HTTP/1.1\r\nPOST /b HTTP/1.1\r\nContent-Length: 4\r\n\r\nxx";
+    let r = run(Prefs::default(), &stream(true, &[two, b"xx", get]), NAMES);
+    assert_eq!(row(&r[1]), "GET|POST,,60,2,1|2,1");
+    assert_eq!(row(&r[2]), "GET,,,,,");
+}
+
+#[test]
+fn a_start_line_cut_behind_a_blank_line_is_waited_for() {
+    // #854
+    let r = run(
+        Prefs::default(),
+        &stream(true, &[b"\r\nGET /a HT", b"TP/1.1\r\n\r\n"]),
+        NAMES,
+    );
+    assert_eq!([row(&r[0]), row(&r[1])], [",,,,,", "GET,,19,2,1|2,1"]);
+    let names = &["http.response", "http.response.code"];
+    let parts: &[&[u8]] = &[b"\r\nHTTP/1.1", b" 200 OK\r\nContent-Length: 0\r\n\r\n"];
+    let r = run(Prefs::default(), &stream(false, parts), names);
+    assert_eq!([row(&r[0]), row(&r[1])], [",", "True,200"]);
+    // Not a single byte.
+    let segs = stream(true, &[b"\r\nG", b"ET /a HTTP/1.1\r\n\r\n"]);
+    let r = run(Prefs::default(), &segs, NAMES);
+    assert_eq!([row(&r[0]), row(&r[1])], [",,,,,", ",,,,,"]);
+}
+
+#[test]
+fn the_first_line_says_what_is_waited_for() {
+    // A 304 has no body, whatever start line follows; a 200 runs to the FIN.
+    let next = b"HTTP/1.1 201 C\r\nContent-Length: 0\r\n\r\n";
+    let first = b"HTTP/1.1 304 N\r\nHTTP/1.1 200 OK\r\n\r\n";
+    let r = run(Prefs::default(), &stream(false, &[first, next]), NAMES);
+    assert_eq!([row(&r[0]), row(&r[1])], [",304|200,,,,", ",201,,,,"]);
+    let first = b"HTTP/1.1 200 OK\r\nHTTP/1.1 304 N\r\n\r\n";
+    let r = run(Prefs::default(), &stream(false, &[first, next]), NAMES);
+    assert_eq!([row(&r[0]), row(&r[1])], [",,,,,", ",,,,,"]);
+}
+
+#[test]
+fn lengths_that_are_no_plain_number() {
+    // #88: behind a good length a value that is no number is 0, a huge one never ends (and a
+    // negative one is malformed); alone neither is a length. A plus sign is fine.
+    let after = |head: &'static [u8]| {
+        let r = run(Prefs::default(), &stream(true, &[head, b"yyyyy"]), NAMES);
+        [row(&r[0]), row(&r[1])]
+    };
+    let now = ["POST,,,,,", ",,,,,"];
+    let never = [",,,,,", ",,,,,"];
+    assert_eq!(
+        after(b"POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: abc\r\n\r\n"),
+        now
+    );
+    assert_eq!(
+        after(b"POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 4294967301\r\n\r\n"),
+        never
+    );
+    assert_eq!(
+        after(b"POST / HTTP/1.1\r\nContent-Length: 2147483648\r\n\r\n"),
+        now
+    );
+    assert_eq!(
+        after(b"POST / HTTP/1.1\r\nContent-Length: +5\r\n\r\n"),
+        [",,,,,", "POST,,44,2,1|2,1"]
+    );
+    // Negative behind a good one: the message is not shown, and the next segment is read.
+    let parts: &[&[u8]] = &[
+        b"POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: -1\r\n\r\n",
+        b"GET /a HTTP/1.1\r\n\r\n",
+    ];
+    let r = run(Prefs::default(), &stream(true, parts), NAMES);
+    assert_eq!([row(&r[0]), row(&r[1])], [",,,,,", "GET,,,,,"]);
+}
+
+#[test]
+fn a_malformed_message_shows_no_reassembly_and_waits_for_nothing() {
+    let get = b"GET /a HTTP/1.1\r\n\r\n";
+    let post = b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r";
+    let r = run(Prefs::default(), &stream(true, &[post, b"\n", get]), NAMES);
+    assert_eq!(
+        [row(&r[0]), row(&r[1]), row(&r[2])],
+        [",,,,,", ",,,,,", "GET,,,,,"]
+    );
+    let parts: &[&[u8]] = &[b"GET /a HT", b"TP/1.1\r\n\r\nabc: d\r\nHEA", get];
+    let r = run(Prefs::default(), &stream(true, parts), NAMES);
+    assert_eq!([row(&r[1]), row(&r[2])], ["GET,,,,,", "GET,,,,,"]);
+}
+
+/// One direction of a chunked response with the given chunk sizes, in segments of `mss` bytes.
+fn chunked(sizes: &[usize], mss: usize, tail: &[u8]) -> Vec<Vec<u8>> {
+    let mut data = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+    for &n in sizes {
+        data.extend(format!("{n:x}\r\n").as_bytes());
+        data.resize(data.len() + n, b'z');
+        data.extend(b"\r\n");
+    }
+    data.extend(b"0\r\n\r\n");
+    data.extend(tail);
+    data.chunks(mss).map(<[u8]>::to_vec).collect()
+}
+
+#[test]
+fn chunks_of_any_size_are_read_and_little_is_held() {
+    // #810: more than 256 KiB in one chunk, with the end of the chunk cut in all places.
+    for (sizes, mss) in [
+        (&[300_000usize][..], 1400),
+        (&[270_000, 270_001, 5, 400_000], 1399),
+        (&[262_144], 1021),
+        (&[2_000_000], 60_000),
+    ] {
+        let parts = chunked(sizes, mss, b"HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n");
+        let mut flows = Flows::new(Prefs::default(), Limits::default());
+        let (mut seq, mut held, mut last) = (0, 0, String::new());
+        for (i, p) in parts.iter().enumerate() {
+            let data = segment(false, 1000 + seq, ACK | PSH, p);
+            seq += u32::try_from(p.len()).unwrap();
+            let fr = Frame {
+                number: i as u64 + 1,
+                ts_sec: 1000 + i as u64,
+                ts_nsec: 0,
+                orig_len: u32::try_from(data.len()).unwrap(),
+                linktype: 1,
+                data: &data,
+            };
+            let f = flows.dissect(&fr, Compat::V42);
+            last = f
+                .get_all("http.response.code")
+                .collect::<Vec<_>>()
+                .join("|");
+            assert_eq!(
+                last.is_empty(),
+                i + 1 < parts.len(),
+                "{sizes:?} segment {i}"
+            );
+            held = held.max(flows.reasm_bytes());
+        }
+        assert_eq!(last, "200|404", "{sizes:?}");
+        // The limit, plus what growing a vector may reserve and the list of frames.
+        assert!(held < 1 << 20, "{sizes:?}: {held}");
+    }
+}
+
+#[test]
+fn a_spurious_retransmission_that_completes_a_body_shows_the_message() {
+    // #87: the body's middle comes last, after the client acknowledged it.
+    let head: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n";
+    let at = u32::try_from(head.len()).unwrap();
+    let names = &[
+        "tcp.analysis.spurious_retransmission",
+        "http.response.code",
+        "tcp.segment.count",
+    ];
+    let pk = [
+        (false, 0, 0, ACK | PSH, head),
+        (false, at + 3, 0, ACK | PSH, b"defghi" as &[u8]),
+        (true, 0, at + 9, ACK, b""),
+        (false, at, 0, ACK | PSH, b"abc"),
+    ];
+    let r = run_acked_as(Compat::V42, &pk, names);
+    assert_eq!([row(&r[1]), row(&r[3])], [",,", "1,200,3"]);
+    // 4.6 shows neither the message nor its reassembly on a flagged segment.
+    let r = run_acked_as(Compat::V46, &pk, names);
+    assert_eq!(row(&r[3]), "1,,");
 }

@@ -25,6 +25,8 @@ cli = ["dep:oxishark-input"]
 
 [dependencies]
 oxishark-core.workspace = true
+# The regular expressions of `matches` in rules.
+oxishark-filter.workspace = true
 oxishark-input = { workspace = true, optional = true }
 # Bodies with `Content-Encoding: gzip` or `deflate` are measured after decoding, as Zeek does.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }

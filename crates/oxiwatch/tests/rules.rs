@@ -84,8 +84,8 @@ fn ours() -> Vec<Output> {
 #[test]
 fn examples_parse() {
     let rules = Rules::parse(EXAMPLES).unwrap();
-    assert_eq!(rules.len(), 8);
-    assert_eq!(rules.logs(), ["conn", "dns", "http"]);
+    assert_eq!(rules.len(), 11);
+    assert_eq!(rules.logs(), ["conn", "dns", "http", "ssh"]);
 }
 
 #[test]
@@ -147,6 +147,115 @@ fn rules_on_zeek_logs() {
         ),
     ];
     assert_eq!(rules.notices(&theirs).rows, rules.notices(&ours()).rows);
+}
+
+fn oxiwatch(args: &[&str]) -> (Option<i32>, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_oxiwatch"));
+    let out = { out }.args(args).output().unwrap();
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    (out.status.code(), text(&out.stdout), text(&out.stderr))
+}
+
+/// `--logs`: the rules on logs in files, written by oxiwatch and by Zeek.
+#[test]
+fn rules_on_a_directory_of_logs() {
+    let dir = std::env::temp_dir().join(format!("oxiwatch-logs-{}", std::process::id()));
+    let (ours, theirs) = (dir.join("ours"), dir.join("zeek"));
+    std::fs::create_dir_all(&ours).unwrap();
+    std::fs::create_dir_all(&theirs).unwrap();
+    let path = |p: &std::path::Path| p.to_str().unwrap().to_owned();
+    let (capture, examples) = (common::root().join(CAPTURE), dir.join("ex.rules"));
+    std::fs::write(&examples, EXAMPLES).unwrap();
+    let (capture, rules, ours_dir) = (path(&capture), path(&examples), path(&ours));
+    let run = |args: &[&str]| oxiwatch(&[&["--rules", &rules], args].concat());
+    assert_eq!(oxiwatch(&["-r", &capture, "-d", &ours_dir]).0, Some(0));
+    for log in ["conn", "dns"] {
+        let zeek = data(&format!("rules_events.pcap.zeek-{log}.log"));
+        std::fs::write(theirs.join(format!("{log}.log")), zeek).unwrap();
+    }
+    let want = body(
+        &run(&["-r", &capture, "--stdout", "--log", "notice"]).1,
+        None,
+    );
+    assert_eq!(want.len(), 6);
+    let (code, text, stderr) = run(&["--logs", &ours_dir, "--stdout"]);
+    assert_eq!((code, body(&text, None)), (Some(0), want.clone()));
+    assert_eq!(stderr.lines().count(), 1, "only no http.log: {stderr}");
+    // Into the same directory: notice.log and nothing else; then it is in the way.
+    let before = std::fs::read(ours.join("conn.log")).unwrap();
+    assert_eq!(run(&["--logs", &ours_dir, "-d", &ours_dir]).0, Some(0));
+    let notice = std::fs::read_to_string(ours.join("notice.log")).unwrap();
+    assert_eq!(body(&notice, None), want);
+    assert_eq!(std::fs::read(ours.join("conn.log")).unwrap(), before);
+    let (code, _, stderr) = run(&["--logs", &ours_dir, "-d", &ours_dir]);
+    assert!(
+        code == Some(2) && stderr.contains("is there already"),
+        "{stderr}"
+    );
+    assert_eq!(
+        body(&run(&["--logs", &path(&theirs), "--stdout"]).1, None),
+        want
+    );
+
+    // Nor through a link.
+    #[cfg(unix)]
+    {
+        let link = dir.join("notice.log");
+        std::os::unix::fs::symlink(ours.join("notice.log"), &link).unwrap();
+        assert_eq!(run(&["--logs", &ours_dir, "-d", &path(&dir)]).0, Some(2));
+        std::fs::remove_file(link).unwrap();
+    }
+
+    // The alerts of the notice.log that is there count for rules over alerts.
+    let over = dir.join("over.rules");
+    let text = "rule M::Any { log notice; where note == Conn::Many_Rejected; group src; above 0 }";
+    std::fs::write(&over, text).unwrap();
+    let args = [
+        "--logs",
+        &ours_dir,
+        "--rules",
+        &path(&over),
+        "--stdout",
+        "--json",
+    ];
+    let (_, text, stderr) = oxiwatch(&args);
+    assert_eq!(text.lines().count(), 1, "{text}{stderr}");
+    assert!(
+        text.contains("\"note\":\"M::Any\"") && text.contains("10.9.0.66"),
+        "{text}"
+    );
+
+    // Those of the same rules are not counted twice.
+    let text = "rule M::Two { log notice; group src, note; above 1 }";
+    std::fs::write(&over, text).unwrap();
+    let more = ["--rules", &path(&over), "--logs", &ours_dir, "--stdout"];
+    assert_eq!(body(&run(&more).1, None), want);
+
+    for (args, code, want) in [
+        (&["--logs", "."][..], 1, "needs --rules"),
+        (
+            &["--logs", ".", "-r", "x", "--rules", &rules],
+            1,
+            "do not go together",
+        ),
+        (
+            &["--logs", ".", "--rules", &rules, "--stdout", "--log", "dns"],
+            1,
+            "only the log notice",
+        ),
+        (
+            &["--logs", "no/such", "--rules", &rules],
+            2,
+            "no conn.log, dns.log",
+        ),
+    ] {
+        let (got, _, stderr) = oxiwatch(args);
+        assert!(
+            got == Some(code) && stderr.contains(want),
+            "{args:?}: {stderr}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// notice.log's header and a notice with a port, as Zeek 9.0.2 writes them.
@@ -300,4 +409,186 @@ fn builtin_rules_on_web_examples() {
             .collect();
         assert_eq!(notes, want, "{capture}");
     }
+}
+
+/// The names of the rules that fire on `rows` (their set columns) of the log `log`.
+fn fired(log: &str, rows: &[&[(&str, &str)]], rules: &Rules) -> Vec<String> {
+    let specs = oxiwatch::analyzers::specs();
+    let spec = specs.iter().find(|s| s.path == log).unwrap();
+    let row = |(k, cells): (usize, &&[(&str, &str)])| {
+        let ts = format!("{}.000000", 1_700_000_000 + k);
+        let cell = |(name, _): &(&str, &str)| {
+            let set = cells.iter().find(|(n, _)| n == name).map(|(_, v)| *v);
+            set.map_or(
+                if *name == "ts" {
+                    ts.clone()
+                } else {
+                    "-".into()
+                },
+                str::to_owned,
+            )
+        };
+        spec.fields.iter().map(cell).collect::<Vec<_>>().into()
+    };
+    let rows = rows.iter().enumerate().map(row).collect();
+    let notices = rules.notices(&[Output { spec, rows }]);
+    let note = SPEC.fields.iter().position(|(n, _)| *n == "note").unwrap();
+    let notes = notices.rows.iter().map(|r| r.get(note).unwrap().to_owned());
+    notes.collect()
+}
+
+/// The example rule `name`, raising an alert at the first row.
+fn eager(name: &str) -> Rules {
+    let start = EXAMPLES.find(&format!("rule {name} ")).unwrap();
+    let rule = EXAMPLES[start..].split("\n}").next().unwrap();
+    let lines = rule.lines().map(|l| {
+        if l.trim().starts_with("above") {
+            "above 0"
+        } else {
+            l
+        }
+    });
+    let rule: Vec<&str> = lines.collect();
+    Rules::parse(&format!("{}\n}}", rule.join("\n"))).unwrap()
+}
+
+#[test]
+fn logins_that_do_not_get_through() {
+    let rules = eager("SSH::Password_Guessing");
+    let kex = ("kex_alg", "curve25519-sha256");
+    for (row, want) in [
+        (&[kex][..], true),
+        (&[kex, ("auth_success", "F")], true),
+        (&[kex, ("auth_success", "T")], false),
+        // No key exchange: a connection that only read the banner.
+        (&[("server", "SSH-2.0-x")], false),
+    ] {
+        assert_eq!(!fired("ssh", &[row], &rules).is_empty(), want, "{row:?}");
+    }
+}
+
+#[test]
+fn long_names() {
+    let rules = eager("DNS::Many_Long_Names");
+    let long = format!("{}.t.example", "a1".repeat(30));
+    let reverse = format!("{}ip6.arpa", "0.".repeat(32));
+    for (query, want) in [
+        (long.as_str(), true),
+        (&reverse, false),
+        ("www.example.com", false),
+    ] {
+        let got = fired("dns", &[&[("query", query)]], &rules);
+        assert_eq!(!got.is_empty(), want, "{query}");
+    }
+}
+
+#[test]
+fn sql_injection_attempts() {
+    let start = EXAMPLES.find("rule HTTP::SQL_Injection").unwrap();
+    let rule = EXAMPLES[start..]
+        .split("\n}")
+        .next()
+        .unwrap()
+        .replace("above    50", "above 0");
+    let rules = Rules::parse(&format!("{rule}\n}}")).unwrap();
+    for (uri, want) in [
+        ("/item?id=1' or '1'='1", true),
+        ("/item?id=1%27%20OR%201=1", true),
+        // As the log shows it: decoded.
+        ("/q?name=red shoe' or 1=1-- ", true),
+        ("/q?name=x') and sleep(5)--", true),
+        ("/odata?$filter=type+eq+'order'", false),
+        ("/odata?$filter=a eq 'x' and b eq 'y'&$top=1", false),
+        ("/q?a=b&name=x'+UNION+SELECT+user", true),
+        ("/q?name=x'/**/and/**/1=1", true),
+        ("/q?name=O'Brien", false),
+        ("/q?name=O'Orlando", false),
+        ("/search?q=select+a+dress+or+two", false),
+        ("/it's or not", false),
+        ("/", false),
+    ] {
+        let got = fired("http", &[&[("uri", uri)]], &rules);
+        assert_eq!(!got.is_empty(), want, "{uri}");
+    }
+}
+
+/// The combined examples go with the examples; alone, one of them names a rule that is not there.
+#[test]
+fn rules_over_the_alerts_of_another_file() {
+    let run = |files: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_oxiwatch"));
+        c.arg("-r").arg(common::root().join(CAPTURE));
+        for f in files {
+            c.arg("--rules")
+                .arg(common::root().join("crates/oxiwatch/rules").join(f));
+        }
+        c.args(["--stdout", "--log", "notice"]).output().unwrap()
+    };
+    let (alone, both) = (
+        run(&["examples.rules"]),
+        run(&["combined.rules", "examples.rules"]),
+    );
+    assert!(both.status.success() && both.stderr.is_empty());
+    let rows = |out: &std::process::Output| body(&String::from_utf8_lossy(&out.stdout), None).len();
+    assert_eq!(rows(&alone), rows(&both));
+    let out = run(&["combined.rules"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let want = "note: rule SSH::Login_By_Password_Guesser: there is no rule SSH::Password_Guessing in these files";
+    assert!(out.status.success() && stderr.contains(want), "{stderr}");
+}
+
+#[test]
+fn lists_from_files() {
+    let dir = std::env::temp_dir().join(format!("oxiwatch-lists-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("intel")).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    // Paths are relative to the rules file, not to the current directory.
+    write(
+        "my.rules",
+        "set names zone from \"intel/feed.dat\"
+         rule A::Name { log dns; where query in $names; group query; above 0; msg \"{query}\" }",
+    );
+    let feed = "#fields\tindicator\tindicator_type\tmeta.source\n";
+    let nets = "10.0.0.0/8\tIntel::SUBNET\tx\n";
+    write(
+        "intel/feed.dat",
+        &format!("{feed}example\tIntel::DOMAIN\tx\n{nets}"),
+    );
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_oxiwatch"))
+            .arg("-r")
+            .arg(common::root().join(CAPTURE))
+            .arg("--rules")
+            .arg(dir.join("my.rules"))
+            .args(["--stdout", "--log", "notice"])
+            .output()
+            .unwrap()
+    };
+    let out = run();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("1 entries of other types"), "{stderr}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let rows = body(&text, None);
+    assert!(
+        !rows.is_empty() && rows.iter().all(|r| r.contains(".example\t")),
+        "{text}"
+    );
+    for (feed, want) in [
+        (Some("a.test\nb test\n"), "feed.dat: line 2"),
+        (None, "feed.dat: "),
+    ] {
+        match feed {
+            Some(text) => write("intel/feed.dat", text),
+            None => std::fs::remove_file(dir.join("intel/feed.dat")).unwrap(),
+        }
+        let out = run();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(
+            stderr.contains("my.rules: line 1: ") && stderr.contains(want),
+            "{stderr}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -414,6 +414,63 @@ def udp(cap: Capture) -> None:
     datagram(1900, 50003, b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nSSDP", b, a)
 
 
+def odd_lines(p: Ports) -> None:
+    """Continuation lines among the headers (#759) and a lone line feed before a message (#301)."""
+    typed = b"Host: h.example\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello"
+    c = p.conn()
+    c.send(0, b"POST /fold-first HTTP/1.1\r\n\tx: 1\r\n" + typed)
+    c.send(1, b"HTTP/1.1 200 OK\r\nX: 1\r\n y: 2\r\n" + typed)
+    c.send(0, b"POST /fold-type HTTP/1.1\r\nA: 1\r\n Content-Type: text/html\r\n" + typed)
+    c.close()
+    c = p.conn()
+    c.send(0, b"\nPOST /lf HTTP/1.1\r\n" + typed)
+    c.send(0, b"POST /then-lf HTTP/1.1\r\n" + typed + b"\nPOST /not-read HTTP/1.1\r\n" + typed)
+    c.send(0, b"\r\nPOST /crlf HTTP/1.1\r\n" + typed)
+    c.close()
+    # The body's coding stands behind the continuation line.
+    c = p.conn()
+    fold = b" HTTP/1.1\r\n\tx: 1\r\nHost: h.example\r\n"
+    chunks = b"5\r\nhello\r\n0\r\n\r\n"
+    c.send(0, b"POST /fold-chunked" + fold + b"Transfer-Encoding: chunked\r\n\r\n" + chunks)
+    packed = gzip.compress(b"hello hello", mtime=0)
+    length = b"Content-Length: %d\r\n\r\n" % len(packed)
+    c.send(0, b"POST /fold-gzip" + fold + b"Content-Encoding: gzip\r\n" + length + packed)
+    c.close()
+    # No tunnel starts at a reply behind a line feed.
+    c = p.conn()
+    c.send(0, b"CONNECT lf.example:1 HTTP/1.1\r\n\r\n")
+    c.send(1, b"\nHTTP/1.1 200 OK\r\n\r\n")
+    c.send(0, b"POST /no-tunnel HTTP/1.1\r\n" + typed)
+    c.close()
+
+
+def cuts_and_tunnels(p: Ports) -> None:
+    """Messages cut behind a blank line (#853, #854), malformed chunks and what is posted
+    inside a CONNECT tunnel (#304)."""
+    head = b" HTTP/1.1\r\nHost: h.example\r\nContent-Length: 6\r\n\r\n"
+    c = p.conn()
+    c.send(0, b"\r\nPOST /blank" + head + b"abc")
+    c.send(0, b"def")
+    c.send(0, b"POST /after-blank" + head + b"ghijkl")
+    c.send(0, b"\r\nPOST /cut-line HT")
+    c.send(0, b"TP/1.1\r\nContent-Length: 2\r\n\r\nmn")
+    c.close()
+    chunked = b" HTTP/1.1\r\nHost: h.example\r\nTransfer-Encoding: chunked\r\n\r\n"
+    c = p.conn()
+    c.send(0, b"POST /lost-cr" + chunked + b"3\r\nabc\r\n0\r\n\r")
+    c.send(0, b"\n")
+    c.send(0, b"POST /no-size" + chunked + b"3\r\nabc\r\nzz\r\n")
+    c.close()
+    for port in (1, 80):
+        c = p.conn(sport=3128)
+        c.send(0, req("CONNECT", f"inner.example:{port}", H))
+        c.send(1, resp("200 OK", []))
+        c.send(0, b"POST /inside-%d" % port + head + b"inside")
+        c.send(1, ok(b"reply"))
+        c.send(0, b"POST /second-%d" % port + head + b"second")
+        c.close()
+
+
 def scenarios(cap: Capture) -> None:
     p = Ports(cap)
     names(p)
@@ -424,6 +481,8 @@ def scenarios(cap: Capture) -> None:
     tcp(p)
     switches(p)
     udp(cap)
+    odd_lines(p)
+    cuts_and_tunnels(p)
 
 
 def main() -> None:

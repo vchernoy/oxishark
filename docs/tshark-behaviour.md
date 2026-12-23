@@ -229,17 +229,48 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
   - Response line: starts with `HTTP/` (not `HTTPS/`) or `ICY`; the code is three characters after the first space (spaces
     are skipped) parsed by `strtoul`: `abc` gives 0, `2a0` gives 2, `-20` gives 4294967276; if one of the three characters is a space
     (`20 `), there is no code, but the message is still a response and the headers are read.
+  - Kind of a message (#757, 4.2.2): `http.request` and `http.response` are boolean fields that exist only when true:
+    `-T fields`, `json` and `ek` print `True` (`-E occurrence` and the aggregator apply as to any field),
+    `http.request == 0` matches no frame and `http.request != 1` none either. A frame has one value per message, so three
+    requests pipelined in one segment give `True,True,True` (`web/examples/httppipe.pcap`, frame 4). They were probed
+    with one TCP segment per case to port 80, `-T fields -e http.request -e http.response`, reassembly off and on:
+    - every status line gives `http.response`, also one with no code (`HTTP/1.1 2`, `HTTP/`, `ICY 200`) and, with
+      reassembly off, one cut before its line end (`HTTP/1.1 20`);
+    - a request line gives `http.request`, except `NOTIFY`, `SUBSCRIBE` and `UNSUBSCRIBE`, which give neither (tshark has
+      `http.notification` for them, not implemented); header lines with no start line give neither;
+    - the value belongs to the header section, not to the start line: a second start line among the headers changes
+      the kind, and only the last one shows (`GET /a`, `Host: h`, `GET /b`, blank line: two `http.request.method`, one
+      `http.request`; `GET /a`, `HTTP/1.1 200 OK`, blank line: `http.response` only; `GET /a`, `NOTIFY /n`: neither);
+    - data that ends in the method (`GET`, `GET `) or in a header line with no colon yet (`GET /a HTTP/1.1`, then `Ho`)
+      shows the other fields and no kind; `GET /`, `Host:` and a finished line with no colon have it. This is what
+      a request cut inside a header name looks like with reassembly off;
+    - with reassembly on, the segment that completes the message has the value, like the other fields.
   - Headers: the name is case-insensitive, with the colon immediately after the name (`Host :` and `Host\t:` do not match). `Host`
-    has spaces and tabs trimmed on the left. `Content-Length` only from digits (trailing spaces are fine), the last
+    has spaces and tabs trimmed on the left. `Content-Length` only from digits (a `+` in front and white space
+    with anything behind it are fine: `+5`, `5 5`, and also `-0`; `5abc`, `0x10`, `-1` and an empty value are not) up to 9223372036854775807; the last
     value wins, a bad value cancels the earlier one (and gives no field). A line starting with a space or tab
-    is a continuation: no headers are output after it. A request or response line in the middle of the headers starts a new
-    message. A line without a colon ends the headers, and the body starts with that line itself.
+    is a continuation and no header itself (` Host: q` gives no `http.host`, `\tContent-Length: 2` no length). The header lines
+    after it are read as usual, whether it follows the request line, the status line or another header, and also after two
+    of them: `GET /a`, `\tfoo: 1`, `Host: h` gives `http.host` `h`; `Host: h`, ` a: b`, `Host: j` gives `h,j`; a `Content-Length`
+    or `Transfer-Encoding` after it counts for the body (#759; 4.2.2, 47 payloads to port 80 and UDP 1900, reassembly off and
+    on). A continuation line with no colon ends the headers like any line with no colon. A request or response line in the
+    middle of the headers starts a new message. A line without a colon ends the headers, and the body starts with that line itself.
   - A message with no request/response line: the first line must be a header (`name:` made of letters, digits and
-    `!#$%&*+-.\^_`|~`, non-empty), then the headers are read, and the body is the entire remainder. A single empty line feed
-    before the message is skipped, two are not. A line ends at the first CR or LF.
+    `!#$%&*+-.\^_`|~`, non-empty), then the headers are read, and the body is the entire remainder. One empty line (CRLF)
+    before the message is skipped, two are not. Only CRLF: a segment, a UDP datagram or the rest of a segment behind a
+    complete message that starts with a lone LF or a lone CR shows no `http.*` field, whatever follows (`\nPOST /a HTTP/1.1`, `\nHTTP/1.1 200
+    OK`, `\nHost: h`; #301), and the messages behind it in the same segment are not read either. The next segment is. The
+    same with reassembly on, where such a segment does not start a reassembly (4.2.2, 41 cases on ports 80, 8080, 1900 and a
+    free one; the issue saw it on 4.4.19 and 4.6.10 too). A line ends at the first CR or LF.
+  - Data that starts no message is still `http` in `-z io,phs` and for `-Y http`, without fields, when the payload goes to HTTP:
+    from the first segment of the conversation that held a request or a response on (a `NOTIFY` does not count), also behind a
+    message in the same segment (`http:http`), with reassembly on and off (#264; `corpus/http_cuts`). `-Y http` is not there yet
+    in oxishark for such a segment (#43).
   - Body: 1xx/204/304 have none, whatever the headers say. Otherwise `Transfer-Encoding: chunked` takes precedence over
     `Content-Length`: the chunk size is the leading hexadecimal digits (no digits means 0); after the zero chunk
-    come trailers up to an empty line, and an empty line instead of a size eats the remainder. Then `Content-Length` bytes.
+    come trailers up to an empty line, and an empty line instead of a size eats the remainder. Chunk data that runs past the
+    segment, and a last chunk with nothing behind its size line, make the packet malformed: the message keeps its fields and
+    nothing after it is read. Then `Content-Length` bytes.
     With no length: a request has no body; for a response, for a "foreign" message and for NOTIFY/SUBSCRIBE/UNSUBSCRIBE the body runs to the end of
     the data. The next message starts right after the body. In a truncated frame (`orig_len` greater than captured),
     a chunked body eats the remainder, and a request line cut off at a CR at the end of the data does not count as a message.
@@ -247,8 +278,8 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     are written as escape sequences, other control characters as they are.
   - **Versions:** 4.6 adds to a response frame an `http.request.uri` taken from the request (4.2 does not). The oracle
     (`tools/oracle/tshark_table.py`) removes this field from responses with no request in the same frame; the generator does not put
-    requests and responses in one frame. Other inaccuracies (known gaps): `Transfer-Encoding` and `Host` after
-    a header line continuation are sometimes still output by tshark, and the stream state of the guess is not replicated.
+    requests and responses in one frame. Another inaccuracy (known gap): the stream state of the guess is not
+    replicated.
 - **`tshark` 4.6 doubles the backslash** in `-T fields` output (`\\032` instead of `\032`). The oracle
   (`tools/oracle/tshark_table.py`) checks this with a probe packet and normalizes the output to the 4.2 form.
 - For comparison `-T fields` is better than JSON: the values are strings anyway, and JSON has duplicate keys
@@ -398,6 +429,25 @@ observed, not necessarily its intent.
 - The headers are cut (no blank line yet), or the last line is unterminated: one more segment is awaited, and the
   segment that completes the headers joins the message whole, so `tcp.reassembled.length` counts all bytes received in
   order up to its end.
+- **Where a message starts** (4.2.2, `corpus/tcp_cases` and `corpus/http_cuts`, #853, #854). One blank line (CRLF) in front of the first
+  line belongs to what came before: the bytes a `Content-Length` promises are counted from the end of the headers, and
+  `tcp.reassembled.length` leaves the blank line out. Example, port 80: `\r\nPOST /b HTTP/1.1\r\nContent-Length: 4\r\n\r\nxx`, then `xx`,
+  then a `GET`: the second frame shows the `POST`, the third the `GET`. Of several start lines in one header section
+  the message starts at the first one (its length counts all of them). When the segment cuts the start line behind the
+  blank line (`\r\nGET /a HT`, `\r\nHTTP/1.1`, or behind a complete message `...\r\n\r\n\r\nGET /a HT`), the line is waited for if its first
+  byte is printable ASCII and the segment with the rest shows the message; except when exactly one byte follows the blank
+  line (`\r\nG`, then `ET /a HTTP/1.1...`): it is not waited for and the second segment is read on its own.
+- **What is waited for and what is shown are read separately** (4.2.2, `corpus/tcp_cases`, `corpus/http_cuts`, #88, #853). What is waited for goes by the
+  first line only: it says whether the message is a request or a response and with which code. Every line up to the blank
+  one is a header line for this purpose, a second start line and a line with no colon included, and the last
+  `Content-Length` and any `Transfer-Encoding: chunked` among them count. The fields begin anew at every further start line
+  and stop at a line with no colon. So `HTTP/1.1 200 OK`, `HTTP/1.1 304 NM`, blank line in one segment runs to the FIN (the first line has a
+  body), and the other way round it is complete at the blank line. The rest of the segment behind the message is read by the last start line.
+- **Values of `Content-Length`** (4.2.2, `LENGTH_CASES` in `gen_tcp_cases.py`, #88). A value the fields accept and that is below 2147483648 is waited
+  for. Any other value counts as if the header were not there, unless a good value came before it: then a value that is no
+  number (`5 5` is none here) means a body of 0 bytes, one from 2147483648 on or down to -2147483648 and below is a body that never
+  ends, and a negative one in between makes the packet malformed: it shows nothing, nothing is waited for and the next
+  segment is read on its own.
 - A chunked body waits for the last chunk (`0` and the trailer). With a `Content-Length` the body is waited for
   exactly; the length is then exact and bytes after it start a new message. A response without length runs to the
   FIN: the frame with the FIN completes it (a FIN that arrives when the headers were completed by a later segment and
@@ -411,9 +461,19 @@ observed, not necessarily its intent.
   size up to `80000000` with the data missing. After a chunk an empty size line ends the body there (a `GET` behind it is read). After the
   chunk data anything but CRLF or LF ends the body (`5\r\nhelloXX0\r\n`), a lone CR at the end is waited for. After the last chunk (`0`)
   one finished trailer line is enough, with no blank line; a blank line ends the body there; with nothing after `0\r\n` it waits.
+- **Malformed ends** (4.2.2, `MALFORMED_CASES`, #88). A packet that tshark takes for malformed keeps the fields read so far, but the frame
+  shows no `tcp.reassembled.*` and no `tcp.segments`, and nothing behind that point is read or waited for:
+  - `0\r\n\r` at the end of a chunked body (a trailer line that is a lone CR): the message shows nothing at all, and the `\n` that
+    follows completes nothing. The same for a finished trailer line without its LF (`0\r\nA: b\r`);
+  - a chunk with missing data, or a last chunk with nothing behind it, where nobody waits for it: behind a response to HEAD, and in
+    header lines with no start line;
+  - data that ends right behind the method or in a header line with no colon yet, where nobody waits for the rest.
+- **A chunk of any size** (4.2.2, #810). One chunk of 300 KB, 5 MB and 60 MB in a response, and several chunks of more than 256 KiB in a row, are one
+  message: `http.response.code`, `tcp.reassembled.length` and `tcp.segment.count` on the segment with the last chunk.
 - Observed on 4.2.2 (`corpus/tcp_cases`, `bad_line_*`, `length_*`, #88): a header line with no colon does not stop tshark from reading the
   headers that follow it: a `Transfer-Encoding: chunked` line before or after it makes the body chunked (a missing chunk is waited for, `0\r\n\r\n`
   completes the request), a `Content-Length` before it counts unless another one follows it (the last one wins).
+  Without a second one the body starts at the bad line for the fields, so nothing behind the message is read in that segment.
 - Observed on 4.2.2 (`corpus/tcp_cases`, #87): header lines with no request or status line (`User-Agent: ...` with a `Content-Length`
   bigger than the data, in the first segment seen of a stream) do not start a reassembly, with or without a blank line in front;
   the following segments show no reassembly fields.
@@ -428,9 +488,13 @@ observed, not necessarily its intent.
   so a second response in the same segment starts after them; with no length at all the rest of the segment belongs to it
   and a cut second response is never completed (`corpus/tcp_cases`, `head_reply_*`; found on `reasm_edge` frame 1052 of
   the #86 pipeline reproduction; 4.2.2, 4.4.19, 4.6.10). Not so for 1xx, 204 and 304, which keep ending at their headers.
+  A `1xx` response in front of the answer leaves the HEAD to the next one: `100 Continue` and then two responses with a
+  `Content-Length` are all complete at their headers, the one after them is not. Behind the first answer a `1xx` is one of the
+  two (4.2.2, `HEAD_CASES`; other versions not looked at). A response to HEAD that says it is chunked is complete at its headers, and the
+  chunks that follow in the same segment are its body; the message behind them is read.
 - Port 80 and the heuristic: on port 80 any unterminated first line is waited for. Elsewhere tshark's heuristic must
   recognise the first segment; once it did the conversation is bound to HTTP and every later segment of it goes to
-  the HTTP dissector, a partial first line included. Port 443 goes to TLS and behaves differently; it is not covered.
+  the HTTP dissector, a partial first line included.
 - A segment that is flagged by the analysis as retransmission, out of order or keep-alive shows no `http.*`, but a
   flagged segment that completes a message keeps its `tcp.reassembled.*` fields. A retransmission of the first segment
   does not join the message unless it brings more bytes than are held (see below); one in the middle is listed in
@@ -487,7 +551,8 @@ observed, not necessarily its intent.
   two `Connection` headers change nothing (synthetic captures with each variation match).
 - **Spurious retransmissions and reassembly** (issue #556, same capture, frames 1301, 5124, ...): a segment the analysis
   calls a spurious retransmission (data that was acknowledged and is sent again) shows no `http.*` fields when TCP reassembly
-  is on, also when it holds a whole message (`http.response.code`, `http.content_length` empty). With reassembly off the
+  is on, also when it holds a whole message (`http.response.code`, `http.content_length` empty). One exception (4.2.2, #87): when it
+  brings the last missing bytes of a `Content-Length` body, the message is shown on it. With reassembly off the
   same frame shows them on 4.2.2 and 4.4.19; **[4.6]** (4.6.4 and 4.6.10) shows none there either. Seen for responses and requests, in one segment or several, and in the middle of a message in the
   making.
 - **A segment that overlaps the end of a finished message by one byte** (issue #202; identical on 4.2.2, 4.4.19 and 4.6.10; probe
@@ -508,11 +573,12 @@ observed, not necessarily its intent.
   Checked on `corpus/overlap` (`tools/corpus/gen_overlap.py`, 100% on 4.2.2 and 4.6.10 in `make oracle`; 4.4.19 agrees on the
   `http.*` and `tcp.*reassembled*`/`tcp.segment*` cells). On 4.6.10 a *flagged* segment (overlap of two bytes or more) that completes
   a message shows `http.*`, on 4.2.2 and 4.4.19 it does not; that part is #93 and stays out of the corpus.
-  Also seen, not modelled (separate issues): a segment that starts with a line feed is not HTTP on port 80, whatever
-  came before.
+  A segment that starts with a line feed (a message cut between CR and LF, then repeated bytes) shows no `http.*`, whatever
+  came before (#301).
 
 **Bounds.** A message in the making holds its bytes only while its headers or chunks are incomplete (at most 256 KiB
-per message, then it is given up and its segments show no `http.*`); a `Content-Length` or FIN-ended body keeps only
+per message, then it is given up and its segments show no `http.*`); a `Content-Length` or FIN-ended body and the data of
+a chunk that is longer than that keep only
 the offsets and the list of frame numbers (at most 65,536 listed, the count keeps going). All held bytes over all
 conversations are limited by `Limits::max_reasm_bytes` (64 MiB, `OXISHARK_MAX_REASM_BYTES`, 0 = no bound): past it the
 conversations seen longest ago are dropped. Numbers in `docs/benchmarks.md`.
@@ -520,8 +586,51 @@ conversations seen longest ago are dropped. Numbers in `docs/benchmarks.md`.
 **Known differences** (all on `corpus/reasm_edge/`; each is one GitHub issue with a reproduction):
 pipelined messages: the part after the first complete message is handled differently by tshark (#86); loss,
 reordering and repeated segments: hole completion, head state and duplicate frame numbers in `tcp.segment` (#87); the
-random HTTP segments of `corpus/generated` with reassembly on (#88); flagged segments on `web/examples/bad.pcap` (#93); `tcp.reassembled_in` (#89); port 443 (#90);
-tshark 4.6.0 to 4.6.9 not verified here (#91).
+segments of `corpus/generated` with reassembly on that belong to other dissectors (#88); flagged segments on `web/examples/bad.pcap` (#93); `tcp.reassembled_in` (#89); port 443 (#90);
+tshark 4.6.0 to 4.6.9 not verified here (#91). A second chunked message that starts in the segment that ends a chunked one,
+when that one had taken more than one segment and at least one whole chunk was passed before the last of them: 4.2.2 begins
+its walk over the second one's chunks at a wrong place, so the message is lost, late or complete too early; oxishark shows it.
+
+### CONNECT tunnels (#304)
+
+Observed on tshark 4.2.2 only: whether other releases do the same is not known. The cases are `CONNECT_CASES` in
+`tools/corpus/gen_tcp_cases.py` and the random `connect_seed*` captures of `tools/corpus/gen_http_cuts.py` (`corpus/http_cuts`), compared with
+reassembly on and off. The proxy ports tried are 80, 3128, 8080 and free ones; everything below holds for all of them unless noted.
+
+**The reply.** When the newest request is a `CONNECT`, a response with a `2xx` code is complete at its headers, whatever they
+promise: `CONNECT h:443 HTTP/1.1` and then `HTTP/1.1 200 OK`, blank line shows `http.response.code` 200 on the reply (with no rule
+like this the message, which has no length, would run to the FIN). Like HEAD this holds for two responses, and `NOTIFY` in between does
+not count. Any other code (`403`, `407`) has a body and waits for it as usual. A newer request, `GET` or `HEAD`, ends the state.
+
+**Which reply opens the tunnel.** Only code 200, and only as the last final response of its segment; a `100` in front of
+it changes nothing, and a request line behind it in the same segment leaves the conversation HTTP. After `201`, `204`, `299` and all others the conversation stays HTTP: a `407`, a new `CONNECT` with credentials and its
+200 on the same connection open the tunnel at the second reply. What follows the headers of the 200 in the same segment is
+the reply's body as long as it promises none (`http:data`). From the next segment on, in both directions, the payload is in the tunnel.
+
+**The port.** What reads the tunnel goes by the port in the URI of the `CONNECT`, the digits behind the *first* colon: `h:443` is 443;
+`h:x`, `[::1]:443` and `http://h:443` count as 0. With no colon at all (`CONNECT h HTTP/1.1`) nothing reads the segments, and they
+are not even `http` in `-z io,phs`.
+
+**Who reads the payload.**
+- A port of HTTP's (80, 8080, 3128 ...): nobody. A `GET` in a tunnel to port 80 shows no fields, `frame.protocols` ends in `http:data`.
+- Any other port: the payload is dissected like a TCP segment between that port and the source port of the first segment in the
+  tunnel, a conversation of its own: the lower port first, then the higher one, then the heuristics. So `h:443` shows `tls.*`, `h:22` is
+  SSH, `h:53` DNS, and on a free port (`h:31001`) TLS and HTTP are found by their heuristics. The chain in `-z io,phs` is that of the inner dissector
+  below `http` (`eth:ip:tcp:http:tls`).
+- The *source port of the first segment* matters when the server speaks first: with a proxy on port 80 and `h:443` the ports are 80 and 443,
+  the lower one is HTTP's, and the TLS in the tunnel is not shown at all. With a proxy on 8080 it is (443 is lower).
+  Retransmissions and empty segments are not such a first segment.
+- HTTP found by the heuristic shows the message of that segment, and every later segment of the tunnel is `data`. A request cut
+  in two shows only `tcp.reassembled.*` on the second one. If the client speaks first and the port in the URI is the proxy's own port, everything
+  is `data` once the conversation outside went to HTTP by the heuristic.
+
+**Reassembly.** TLS records cut over several segments of the tunnel are put together as outside (`tcp.reassembled.*`), and a segment that
+arrives before the reply was seen is read as HTTP: a TLS record there shows nothing and is not read again later.
+
+`--export-objects` follows the same rules: HTTP in a tunnel is a file only where the heuristic shows it, and the `CONNECT` and its
+200 have none. `-z follow,http` is not supported by oxishark.
+
+Not modelled: a `CONNECT` inside a tunnel, and protocols that put segments together themselves (SMTP, IRC, DNS over TCP) inside one.
 
 ## Export objects: `--export-objects http,<dir>` (#50)
 
@@ -573,8 +682,8 @@ directory, including `.` and `..` and files that were there before, gets `(1)`, 
 (`big(1).html`, `a.tar(1).gz`, `(1).hidden`, `.(1).` for `..`), the name before the counter cut so that the whole stays
 within 255 bytes. So nothing is ever written outside the directory.
 
-**Conversations.** After a `CONNECT` and a `2xx` response the conversation is a tunnel (nothing after it is HTTP,
-#304); after a `101` with `Upgrade` or the HTTP/2 preface, likewise. A response to HEAD that says it is chunked has
+**Conversations.** After a `CONNECT` and a `200` the conversation is a tunnel (see "CONNECT tunnels" above: HTTP in it is
+read only where its heuristic finds it); after a `101` with `Upgrade` or the HTTP/2 preface nothing is HTTP any more. A response to HEAD that says it is chunked has
 no body for the reassembly, but tshark walks chunks in the bytes after it: when they end in a chunk of size 0 they
 are its body (a file, empty with `JUNK\r\n` after it) and are used up; when a size line or a chunk runs past the
 segment, the packet is malformed and nothing more in it is read.
@@ -615,7 +724,9 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
 - **The HTTP heuristic** needs no method. The first line of the segment (up to the first CR or LF; a CR that is the last byte does
   not count, the line must be terminated) is taken when it ends in `HTTP/1.` and one more character (any case, anything before it, but
   more than just that), or starts with `HTTP/1.` (any case). `FETCH /p HTTP/1.1`, `get / http/1.1`, `X HTTP/1.0`, `AHTTP/1.9` and
-  `http/1.1 200 OK` match; `HTTP/1.1` alone, `GET / HTTP/2.0`, `GET / HTTP/1.11`, `ICY 200 OK` and an empty first line do not. Whether
+  `http/1.1 200 OK` match; `HTTP/1.1` alone, `GET / HTTP/2.0`, `GET / HTTP/1.11` and `ICY 200 OK` do not. Behind an empty first line
+  (`\r\n...`) it is the end of the *segment* that counts: it matches when its last 8 bytes are `HTTP/1.` and one more character, so
+  `\r\nPOST /b HTTP/1.1` is taken and the same with its CRLF is not (4.2.2, #854). Whether
   the match leads to HTTP fields is the dissector's business (an unknown method gives none), but **the conversation is bound anyway**.
 - **A bound conversation**: every later segment of it goes to HTTP, whatever it looks like, so a segment of header lines only
   (`Host: a`, no request line) gives `http.host`. This holds with TCP reassembly off too (`Flows` keeps it; `oxishark table` without
@@ -647,8 +758,7 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
     HTTP whatever 500 or 199 would take (client port 40002, port 199: `GET` then `DELETE` shows both methods, `DELETE` then `GET` shows only the second).
   Checked on `corpus/payload_ports` (`tools/corpus/gen_payload_ports.py`: eight seeds of 400 streams of one to three segments, methods of every first
   letter, lengths around 28, both roles, the other port free, HTTP's or owned; `make oracle`, 100% on 4.2.2 and 4.6.10 with and without
-  reassembly, and on 4.4.19 except two `tcp.analysis` fields the 4.4 profile does not fill). Left out: `CONNECT`, after which tshark treats the rest
-  of the stream with a 200 as a tunnel (oxishark does not).
+  reassembly, and on 4.4.19 except two `tcp.analysis` fields the 4.4 profile does not fill). `CONNECT` was added later (4.2.2 only, #304).
 - **HART-IP on TCP port 5094 takes binary segments from HTTP** (found with the oracle, identical on 4.2.2, 4.4.19, 4.6.4 and 4.6.10; #98).
   Only the effect on HTTP is modelled, not the HART-IP fields. The port counts when no lower port of the segment is HTTP's, DNS's or another
   dissector's (80 with 5094: HTTP first; 8080 or a free port with 5094: HART-IP first, and what it does not take goes on to HTTP). A message has an
@@ -1157,7 +1267,7 @@ each with a verified license.
 
 The rules for "malformed" frames were tuned against divergences on `generated` and `edge`; an honest test of generalization is fresh
 seeds (`python3 tools/corpus/gen_random.py corpus/gen3 7`, `gen_edge.py <directory> N`). On the fresh seeds `edge_seed11..26` and
-`gen_random` 7 and 8 there are no divergences, apart from a remainder in HTTP (see README: frames with header line continuation and an empty `Host`).
+`gen_random` 7 and 8 there are no divergences, apart from a remainder in HTTP (frames with an empty `Host`; the header line continuations of that list are done, #759).
 
 ## Differences between tshark versions
 
@@ -1302,7 +1412,8 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   `-Y icmpv6` matches a complete 40-byte IPv6 header without any ICMPv6 bytes. This also
   holds after a complete destination options header containing a single PadN option
   (8 and 16 bytes tested), but not after the same length of Pad1 bytes. Other extension
-  chains and fieldless HTTP continuations remain outside this rule (#43).
+  chains remain outside this rule, and so does an HTTP segment that starts no message: `-Y http` matches it in tshark and not in
+  oxishark, though `-z io,phs` counts it as `http` in both (#43, #264).
 - **DNS-like protocol names:** the fields are always `dns.*`, but the bare name depends on the UDP ports: 53 is `dns`,
   5353 `mdns`, 5355 `llmnr`; when a datagram has two known ports the lower one wins. `llmnr` has no
   `dns.flags.recdesired/authoritative/recavail`; `rcode`, `authoritative`, `recavail` exist only in responses
@@ -2181,8 +2292,10 @@ pim 103, lwl4 106, ipcomp 108, vrrp 112, pgm 113, l2tp 115, sctp 132, udplite 13
 **TCP analysis and reassembly.** A retransmission, out-of-order or spurious retransmission frame has no
 application layer. The pending segments of a reassembled PDU show only `tcp`; the last one shows the
 message chain (`http`, then `data-text-lines` for a `text/*` body or `data` otherwise when the body
-came in separate segments), then `tcp.segments` (4.2 and 4.4), then any remaining messages. When a FIN
-without data ends the message, `tcp.segments` comes first. See the next paragraph for probes.
+came in separate segments), then `tcp.segments` (4.2 and 4.4), then any remaining messages. When the
+whole segment belongs to the message `tcp.segments` comes last, also with more messages in the segment (4.2.2,
+`corpus/http_cuts`); on a FIN with no data that ends a response it comes first and `http` below it. See the
+next paragraph for probes.
 
 **The chain of single frames (#650, #658, #659).** Observed on 4.2.2 only, with `-q -z io,phs,frame.number==N`
 per frame on hand-made captures; `python3 tools/oracle/hierarchy.py` compares about 2000 of them and

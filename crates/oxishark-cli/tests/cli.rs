@@ -378,6 +378,46 @@ fn tshark_44_has_the_46_field_names_and_the_42_exit_code() {
     assert_eq!((rc, out.as_str()), (Some(2), "1\n"));
 }
 
+/// `http.request` and `http.response` (#757): values and frames as tshark 4.2.2 prints them.
+#[test]
+fn http_message_kinds() {
+    let cap = include_bytes!("../../../web/examples/httppipe.pcap");
+    let frames = |expr: &str| {
+        let args = ["-r-", "-Y", expr, "-Tfields", "-eframe.number"];
+        let (rc, out, err) = run_as("4.2.2", &args, cap);
+        assert_eq!(rc, Some(0), "{expr}: {err}");
+        out.replace('\n', " ")
+    };
+    for expr in ["http.request", "http.request == 1", "http.request == True"] {
+        assert_eq!(frames(expr), "4 13 20 ", "{expr}");
+    }
+    assert_eq!(frames("http.request == 0"), "");
+    assert_eq!(frames("http.response"), "6 8 11 16 21 ");
+    assert_eq!(frames("http.request && http.response"), "");
+    assert_eq!(frames("!http.request && http"), frames("http.response"));
+
+    let kinds = [
+        "-r-",
+        "-Y",
+        "frame.number in {4, 6}",
+        "-ehttp.request",
+        "-ehttp.response",
+    ];
+    let shown = |version: &str, more: &[&str]| run_as(version, &[&kinds, more].concat(), cap).1;
+    assert_eq!(shown("4.2.2", &["-Tfields"]), "True,True,True\t\n\tTrue\n");
+    assert_eq!(shown("4.0.17", &["-Tfields"]), "1,1,1\t\n\t1\n");
+    assert_eq!(
+        shown("4.2.2", &["-Tfields", "-Eoccurrence=l"]),
+        "True\t\n\tTrue\n"
+    );
+    let json = shown("4.2.2", &["-Tjson"]).replace(char::is_whitespace, "");
+    assert!(json.contains(r#""http.request":["True","True","True"]"#));
+    assert!(json.contains(r#""http.response":["True"]"#));
+    let ek = shown("4.2.2", &["-Tek"]);
+    assert!(ek.contains(r#""http_request":["True","True","True"]"#));
+    assert!(shown("4.2.2", &["-Tpdml"]).contains(r#"<field name="http.response" value="True"/>"#));
+}
+
 #[test]
 fn selected_json_and_bulk_records() {
     let cap = sample_pcap();
@@ -1486,6 +1526,70 @@ fn tcp_record(client: bool, seq: u32, ack: u32, flags: u8, data: &[u8], usec: u3
     }
     record.extend_from_slice(&frame);
     record
+}
+
+/// Segments (from the client, flags, payload) and the expected lines.
+type PhsCase<'a> = (&'a [(bool, u8, &'a [u8])], &'a [&'a str]);
+
+/// The lines of `-z io,phs` below `tcp` (tshark 4.2.2): split messages, data that starts no message
+/// (#264) and CONNECT tunnels (#304).
+#[test]
+fn io_phs_of_http_over_several_segments() {
+    let get: &[u8] = b"GET /a HTTP/1.1\r\nHost: h\r\n\r\n";
+    let ok: &[u8] = b"HTTP/1.1 200 OK\r\n\r\n";
+    let tls: &[u8] = b"\x17\x03\x03\x00\x04abcd";
+    let cases: [PhsCase<'_>; 5] = [
+        (
+            &[(true, 0x18, &get[..20]), (true, 0x18, &get[20..])],
+            &["http 1", "  tcp.segments 1"],
+        ),
+        (
+            &[(true, 0x18, get), (true, 0x18, b"no message\r\n")],
+            &["http 2"],
+        ),
+        (
+            &[(false, 0x18, ok), (false, 0x11, b"")],
+            &["tcp.segments 1", "  http 1"],
+        ),
+        (
+            &[
+                (true, 0x18, b"CONNECT h:443 HTTP/1.1\r\n\r\n"),
+                (false, 0x18, ok),
+                (true, 0x18, tls),
+            ],
+            &["http 3", "  tls 1"],
+        ),
+        (
+            &[
+                (true, 0x18, b"CONNECT h:80 HTTP/1.1\r\n\r\n"),
+                (false, 0x18, ok),
+                (true, 0x18, get),
+            ],
+            &["http 3", "  data 1"],
+        ),
+    ];
+    for (segments, want) in cases {
+        let mut data = sample_pcap();
+        data.truncate(24);
+        let mut seq = [1u32, 1];
+        for &(client, flags, payload) in segments {
+            let d = usize::from(!client);
+            let usec = u32::try_from(data.len()).unwrap();
+            data.extend(tcp_record(client, seq[d], seq[1 - d], flags, payload, usec));
+            seq[d] += u32::try_from(payload.len()).unwrap();
+        }
+        let (code, out, err) = run(&["-r", "-", "-q", "-z", "io,phs"], &data);
+        assert_eq!(code, Some(0), "{err}");
+        let below: Vec<String> = out
+            .lines()
+            .filter_map(|l| l.strip_prefix("      "))
+            .map(|l| {
+                let (name, rest) = l.split_once("frames:").unwrap();
+                format!("{} {}", name.trim_end(), rest.split_once(' ').unwrap().0)
+            })
+            .collect();
+        assert_eq!(below, want);
+    }
 }
 
 /// A handshake, `AAAA`, `CCCC` after a four-byte hole, then a server ACK past the hole: the

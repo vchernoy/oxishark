@@ -89,7 +89,7 @@ The released programs can be behind it; for changes made since the latest releas
 | First fields only | NTP, DHCPv6, SSDP, IGMP, OSPF, VRRP, SCTP, DCCP, MPLS, LLDP, AH, ESP |
 | tshark flags | `-r`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, `--export-objects http`, and `-z` for conversations, endpoints, I/O, address trees, following a stream (TCP and UDP) and the protocol hierarchy (partial, [#199](../../issues/199)). Choose columns with `-e`: plain `oxishark -r file` has no summary output yet |
 | Browser | the same dissectors and nearly all the same filters, offline, with statistics, connections and alerts |
-| Zeek-style logs | a second program, [`oxiwatch`](docs/oxiwatch.md), installed together with `oxishark` |
+| Zeek-style logs | [`--ox-log`](#zeek-style-logs-in-the-same-run), and a second program, [`oxiwatch`](docs/oxiwatch.md), installed together with `oxishark` |
 
 How this is checked. Every change is compared with tshark in CI, and the results are published:
 
@@ -107,7 +107,7 @@ How this is checked. Every change is compared with tshark in CI, and the results
 ### Planned next
 
 - **HTTP:** loss, reordering and odd segment sizes ([#87](../../issues/87), [#88](../../issues/88)),
-  `tcp.reassembled_in` ([#89](../../issues/89)), the filters `http.request` and `http.response` ([#757](../../issues/757)).
+  `tcp.reassembled_in` ([#89](../../issues/89)).
 - **TLS:** the rest of the handshake ([#567](../../issues/567)), then decryption with a key log file ([#49](../../issues/49)).
 - **Output:** the default summary lines for every protocol and `-V` trees ([#61](../../issues/61)), full JSON trees ([#77](../../issues/77)).
 - **Live capture** that starts an installed `dumpcap` or `tcpdump` ([#51](../../issues/51)). Until then, pipe their
@@ -685,6 +685,41 @@ to reject other capture formats. The other accepted reader names are
 detected format after decompression, before creating a destination.
 Other extensions, including scripts, are unsupported.
 
+### Zeek-style logs in the same run
+
+```sh
+oxishark -r input.pcap -T fields -e ip.src -e tcp.port --ox-log conn,dns --ox-log-dir logs
+oxishark -r input.pcap -q --ox-log all --ox-log-format json --ox-log-dir logs
+oxishark -r input.pcap -q --ox-rules my.rules --ox-log-dir -
+```
+
+`--ox-log` writes the logs of [`oxiwatch`](docs/oxiwatch.md) (`conn.log`,
+`dns.log`, `http.log`, ...) next to the packet output. tshark has no such
+option; without it nothing changes.
+
+- `--ox-log all`, or a list of names; a log without rows gives no file
+  (`conn.log` always does).
+- `--ox-rules <file>`: `notice.log`, the alerts of the
+  [rules](docs/oxiwatch.md#rules-and-noticelog) in the file (port scans, too
+  many failed answers, names of a list, ...). It may be repeated, and needs no
+  `--ox-log`; rules read their logs also when these are not written.
+- `--ox-log-dir <dir>`: an existing directory, by default the current one.
+  Log files that are there are replaced (one from an earlier run stays
+  when this run has no rows for it). With `-q` alone, `--ox-log-dir -`
+  prints the logs, after any `-z` statistics.
+- `--ox-log-format tsv|json`: Zeek's text format (default) or JSON lines.
+- The logs cover every frame that is read, up to `-c` and after `-R`. They
+  follow Zeek, so `-Y`, `-d`, `-o` and `-n` do not change them: a
+  connection's state needs all of its packets.
+- When a log cannot be written, that is a warning if there is other
+  output, and exit code 2 if there is none. A run that fails before the end
+  of the capture writes no logs and says so. A capture that is cut short is
+  no such failure.
+
+The logs dissect each frame on their own, so a run with both takes about as
+long as `oxishark` and `oxiwatch` one after the other, or up to a quarter
+longer.
+
 ### Export HTTP objects
 
 ```sh
@@ -1027,7 +1062,7 @@ Each filter applies only to its own table.
 
 ### Known gaps
 - HTTP: TCP reassembly covers the common cases (see `docs/tshark-behaviour.md`; `tcp.reassembled_in` is not produced, [#89](../../issues/89); loss, reordering and random segment sizes differ in rare cases, [#87](../../issues/87), [#88](../../issues/88)); tshark "remembers" port guessing
-  per stream, we do not; headers after a line that starts with a tab directly below the request line are not shown ([#759](../../issues/759)); HTTP/2 is not dissected, and TLS is not decrypted ([#49](../../issues/49)), so HTTPS shows its handshake only. On fresh seeds of
+  per stream, we do not; HTTP/2 is not dissected, and TLS is not decrypted ([#49](../../issues/49)), so HTTPS shows its handshake only. On fresh seeds of
   `gen_random` this affects a handful of cells.
 - Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z ipv6_ptype,tree`, `-z hosts`, `-z icmp,srt`, `-z icmpv6,srt`, `-z ip_hosts,tree`, `-z ipv6_hosts,tree`, `-z ip_srcdst,tree`, `-z ipv6_srcdst,tree`, `-z ip_ttl,tree`, `-z ipv6_hop,tree`, `-z dests,tree`, `-z ipv6_dests,tree` and `-z plen,tree`, `-z follow,tcp` and `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TLS, HTTP, HTTP/2 and QUIC and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
 - `-q -z follow,tcp,ascii,0` (or `raw`, `hex`, `yaml`) prints the payload of

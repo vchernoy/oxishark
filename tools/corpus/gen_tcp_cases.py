@@ -425,6 +425,197 @@ def length_after_bad_line_wins(c):
     _bad_line(c, b"Content-Length: 10\r\nbad line\r\nContent-Length: 2\r\n\r\nab")
 
 
+def _sent(*parts):
+    """A case that sends `parts` in order: bytes from the client, `(bytes,)` from the server."""
+
+    def case(c):
+        c.handshake()
+        for p in parts:
+            if isinstance(p, tuple):
+                c.response(p[0])
+            else:
+                c.request(p)
+
+    return case
+
+
+LINE_A, LINE_B = b"GET /a HTTP/1.1\r\n", b"GET /b HTTP/1.1\r\n"
+HOST, OK, END = b"Host: h\r\n", b"HTTP/1.1 200 OK\r\n", b"\r\n"
+NO_BODY = b"Content-Length: 0\r\n\r\n"
+
+# Where `http.request` and `http.response` appear (#757): one kind per message, after its headers.
+# Not here, because oxishark reads the message differently with reassembly on (all http.* fields,
+# not only the kind): a status line behind a request line, and the reverse.
+KIND_CASES = [
+    _sent(LINE_A + HOST + END, (OK + NO_BODY,)),
+    _sent(LINE_A + END + LINE_B + END, (OK + NO_BODY + OK + NO_BODY,)),
+    _sent(LINE_A + HOST + LINE_B + END),  # one message with two request lines
+    _sent(HOST + LINE_A + END),
+    _sent(HOST + END),
+    _sent(LINE_A + b"NOTIFY /n HTTP/1.1\r\n" + END),
+    _sent(b"NOTIFY /n HTTP/1.1\r\n" + LINE_A + END),
+    _sent(b"SUBSCRIBE /n HTTP/1.1\r\n" + END),
+    _sent(b"UNSUBSCRIBE /n HTTP/1.1\r\n" + END),
+    _sent(b"M-SEARCH * HTTP/1.1\r\n" + END),
+    _sent((b"HTTP/1.1 2\r\n" + NO_BODY,)),
+    _sent((b"ICY 200 OK\r\n" + NO_BODY,)),
+    _sent((b"HTTP/\r\n" + NO_BODY,)),
+    # Cut in the start line, in a header name, behind its colon and in the body.
+    _sent(b"GET", b" /a HTTP/1.1\r\n\r\n"),
+    _sent(b"GET /a HT", b"TP/1.1\r\n\r\n"),
+    _sent((b"HTTP/1.1 20",), (b"0 OK\r\n" + NO_BODY,)),
+    _sent(LINE_A + b"Ho", b"st: h\r\n\r\n"),
+    _sent(LINE_A + b"Host:", b" h\r\n\r\n"),
+    _sent((OK + b"Conte",), (b"nt-Length: 0\r\n\r\n",)),
+    _sent(b"POST /a HTTP/1.1\r\nContent-Length: 4\r\n\r\nab", b"cd" + LINE_B + END),
+    _sent(LINE_A + b"bad line\r\n" + HOST + END),
+]
+
+CL2, FOLD = b"Content-Length: 2\r\n", b"\tfoo: 1\r\n"
+POST = b"POST /b HTTP/1.1\r\n"
+
+# The lines after a continuation line are headers like any others (#759).
+FOLD_CASES = [
+    _sent(LINE_A + FOLD + HOST + END),
+    _sent(LINE_A + b"  foo: 1\r\n" + FOLD + HOST + END),
+    _sent(LINE_A + HOST + FOLD + b"Host: i\r\n" + END),
+    _sent(LINE_A + b" Host: q\r\n" + END),  # no header itself
+    _sent(LINE_A + b"\tfoo\r\n" + HOST + END),  # no colon: ends the headers
+    _sent(POST + FOLD + CL2 + END + b"xx" + LINE_A + END),
+    _sent(POST + HOST + b"\tContent-Length: 2\r\n" + END + b"xx" + LINE_A + END),
+    _sent(POST + FOLD + b"Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n" + LINE_A + END),
+    _sent(POST + CL2 + FOLD + HOST + END + b"x", b"x" + LINE_A + END),
+    _sent((OK + FOLD + NO_BODY + OK + NO_BODY,)),
+    _sent(HOST + FOLD + b"Host: i\r\n" + END),
+    _sent(LINE_A + FOLD, HOST + END),
+]
+
+LF = b"\n"
+# Only a CRLF is skipped in front of a message: what follows a lone line feed or a lone CR is no
+# HTTP (#301).
+BLANK_CASES = [
+    _sent(LF + LINE_A + HOST + END, LINE_B + END),
+    _sent(END + LINE_A + HOST + END),
+    _sent(b"\r" + LINE_A + END),
+    _sent(END + LF + LINE_A + END),
+    _sent(LF + CL2 + END + b"xx"),
+    _sent((LF + OK + NO_BODY,), (OK + NO_BODY,)),
+    _sent(LINE_A + END + LF + LINE_B + END + LINE_B + END, LINE_A + END),
+    _sent(POST + CL2 + END + b"xx" + LF + LINE_A + END),
+    _sent(POST + CL2 + END + b"x", b"x" + LF + LINE_A + END),
+    _sent(POST + CL2 + END + b"x", b"x", LF + LINE_A + END),
+    _sent(LF + POST + CL2 + END + b"x", b"x", LINE_A + END),
+    _sent(LF + POST + CL2 + END + b"x", LINE_A + END),
+    _sent(LF + LINE_A + b"Ho", b"st: h\r\n\r\n", LINE_B + END),
+    _sent(LF, LINE_A + END),
+]
+
+CHUNKED, L0, L4 = (
+    b"Transfer-Encoding: chunked\r\n",
+    b"Content-Length: 0\r\n",
+    b"Content-Length: 4\r\n",
+)
+NM, NEXT = b"HTTP/1.1 304 Not Modified\r\n", b"HTTP/1.1 201 C\r\nContent-Length: 0\r\n\r\n"
+HEAD = b"HEAD /h HTTP/1.1\r\n\r\n"
+
+# The message a segment holds the start of begins behind a blank line, but in front of all its
+# start lines (#853); one that is cut is waited for (#854), except for a single byte behind the
+# blank line.
+START_CASES = [
+    _sent(END + POST + L4 + END + b"xx", b"xx", LINE_A + HOST + END),
+    _sent(LINE_A + POST + L4 + END + b"xx", b"xx", LINE_A + END),
+    _sent(LINE_A + END + END + POST + L4 + END + b"xx", b"xx", LINE_A + END),
+    _sent(END + POST + b"Content-Le", b"ngth: 4\r\n\r\nxx", b"xx", LINE_A + END),
+    _sent(END + b"GET /a HT", b"TP/1.1\r\n\r\n"),
+    _sent((END + b"HTTP/1.1",), (b" 200 OK\r\n" + NO_BODY,)),
+    _sent(END + b"abc", b"def\r\n" + LINE_A + END),
+    _sent(END + b"G", b"ET /a HTTP/1.1\r\n\r\n", LINE_A + END),
+    _sent(END + LINE_A[:-1], b"\n\r\n"),
+]
+
+# What the reassembly waits for goes by the first line and every line up to the blank one; the
+# fields begin anew at a second start line and stop at a line with no colon.
+ODD_HEADER_CASES = [
+    _sent((OK + NM + END,), (NEXT,)),
+    _sent((NM + OK + END,), (NEXT,)),
+    _sent((NM + OK + L4 + END + b"xy",), (NEXT,)),
+    _sent((OK + L4 + NM + END + b"xy",), (b"zzz" + NEXT,)),
+    _sent((LINE_A + OK + END + NEXT,), (NEXT,)),
+    _sent((OK + LINE_A + L4 + END + b"xy",), (NEXT,)),
+    _sent((NM + CHUNKED + OK + END + b"3\r\nab",), (NEXT,)),
+    _sent((OK + CHUNKED + NM + END + b"2\r\nab\r\n0\r\n\r\n",), (NEXT,)),
+    _sent((OK + b"bad line\r\n" + CL2 + END + b"ab",), (NEXT,)),
+    _sent((OK + b"bad line\r\n" + L4 + END + b"ab",), (NEXT,)),
+    _sent((NM + b"bad line\r\n" + L4 + END + b"ab",), (NEXT,)),
+]
+
+# Values of `Content-Length` that are no plain number, alone and behind a good one (#88).
+LENGTH_CASES = [
+    _sent(kind(first + b"Content-Length: " + value + END + END), kind(b"yyyyy"), kind(b"yyyyy"))
+    for kind, first in ((bytes, POST), (lambda d: (d,), OK + CL2))
+    for value in (b"abc", b"0x10", b"5abc", b"-1", b"-0", b"-2147483648", b"- 5", b"+5", b"5 5",
+                  b"", b"99999999999999999999", b"2147483647", b"2147483648",
+                  b"9223372036854775808")
+]  # fmt: skip
+
+# Chunks and header lines that end where tshark takes the packet for malformed: nothing is waited
+# for, and a frame that completes a message shows no `tcp.reassembled` fields.
+MALFORMED_CASES = [
+    _sent(POST + CHUNKED + END + b"0\r\n\r", b"\n", LINE_A + END),
+    _sent(POST + CHUNKED + END + b"0\r\nA: b\r", b"\n\r\n", LINE_A + END),
+    _sent(LINE_A[:9], LINE_A[9:] + END + b"abc: d\r\nHEA", b"D /h HTTP/1.1\r\n\r\n"),
+    _sent(b"abc: d\r\n" + CHUNKED + END + b"4", b"\r\nabcd", LINE_A + END),
+    _sent(HEAD, (OK[:9],), (OK[9:] + CHUNKED + END + b"5\r\nab",), (NEXT,)),
+    _sent(HEAD, (OK[:9],), (OK[9:] + CHUNKED + END + b"2\r\nab\r\n0\r\n\r\n" + NEXT,)),
+    _sent((OK[:9],), (OK[9:] + CHUNKED + END + b"2\r\nab\r\nzz\r\n",), (NEXT,)),
+    _sent((OK[:9],), (OK[9:] + CHUNKED + END + b"0\r\nfoo\r\nbar",), (NEXT,)),
+]
+
+# A 1xx response leaves the HEAD request to the next response (#304).
+INTERIM = b"HTTP/1.1 100 Continue\r\n\r\n"
+HEAD_CASES = [
+    _sent(HEAD, (INTERIM,), (OK + L4 + END,), (OK + L4 + END,), (OK + L4 + END,), (NEXT,)),
+    _sent(HEAD, (OK + L4 + END,), (INTERIM,), (OK + L4 + END,), (NEXT,)),
+]
+
+
+def _connect(port, *parts):
+    line = b"CONNECT h.example" + port + b" HTTP/1.1\r\nHost: h.example\r\n\r\n"
+    return _sent(line, *parts)
+
+
+TLS_HELLO = bytes.fromhex(
+    "16030300450100004103030001020304050607 08090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    "0000041301c02f0100001400000010000e00000b6578616d706c652e636f6d"
+)
+TLS_DATA = b"\x17\x03\x03\x00\x04abcd"
+GRANT = (OK + END,)
+
+# CONNECT (#304): the reply is complete at its headers when the code is 2xx, a 200 opens a tunnel,
+# and the segments in it are dissected by the port in the URI.
+CONNECT_CASES = [
+    _connect(b":443", GRANT, TLS_HELLO, (TLS_DATA,), TLS_DATA),
+    _connect(b":443", (OK[:9],), (OK[9:] + END,), TLS_HELLO[:30], TLS_HELLO[30:], (TLS_DATA,)),
+    _connect(b":443", (OK + L4 + END,), (b"body",), TLS_HELLO),
+    _connect(b":443", (OK + CHUNKED + END,), TLS_HELLO, (TLS_DATA,)),
+    _connect(b":443", (INTERIM + OK + END,), TLS_HELLO, (TLS_DATA,)),
+    _connect(b":443", GRANT, (TLS_DATA,), TLS_HELLO, (TLS_DATA,)),  # the server first
+    _connect(b":31000", GRANT, TLS_HELLO, (TLS_DATA,), LINE_A + END, (NEXT,)),
+    _connect(b":31000", GRANT, LINE_A + HOST + END, (NEXT,), LINE_A + END, (NEXT,)),
+    _connect(b":31000", GRANT, LINE_A + b"Ho", b"st: h\r\n\r\n", (NEXT,)),
+    _connect(b":80", GRANT, LINE_A + HOST + END, (NEXT,)),
+    _connect(b":22", GRANT, (b"SSH-2.0-x\r\n",), b"SSH-2.0-y\r\n"),
+    _connect(b"", GRANT, LINE_A + END, (NEXT,), TLS_HELLO),
+    _connect(b":443", (b"HTTP/1.1 201 C\r\n\r\n",), (NEXT,), TLS_HELLO, LINE_A + END),
+    _connect(b":443", (b"HTTP/1.1 403 F\r\n" + L4 + END + b"nope",), LINE_A + END, (NEXT,)),
+    _connect(b":443", (b"HTTP/1.1 407 P\r\n" + L4 + END + b"no",), (b"pe",), LINE_A + END, (NEXT,)),
+    _connect(b":443", LINE_A + END, GRANT, (NEXT,), TLS_HELLO),  # not the newest request
+    _connect(b":443", b"NOTIFY /n HTTP/1.1\r\n\r\n", GRANT, TLS_HELLO),
+    # A request behind the 200 in its segment: no tunnel.
+    _connect(b":443", (OK + b"Content-Length: 0\r\n\r\n" + LINE_A + END,), TLS_HELLO, (NEXT,)),
+]
+
+
 CASES = [
     spurious_one_segment,
     retransmitted_then_spurious,
@@ -465,6 +656,15 @@ CASES = [
     repeat_before_ack,
     repeat_of_old_segment_after_ack,
     repeat_of_old_segment_before_ack,
+    *KIND_CASES,
+    *FOLD_CASES,
+    *BLANK_CASES,
+    *START_CASES,
+    *ODD_HEADER_CASES,
+    *LENGTH_CASES,
+    *MALFORMED_CASES,
+    *HEAD_CASES,
+    *CONNECT_CASES,
 ]
 
 

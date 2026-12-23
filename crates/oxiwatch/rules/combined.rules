@@ -1,0 +1,27 @@
+# Example rules over the alerts of other rules and over sequences. They need rules/examples.rules:
+#
+#   oxiwatch -r capture.pcap --rules rules/examples.rules --rules rules/combined.rules
+#
+# The format is described in docs/oxiwatch.md.
+
+# More than two kinds of alerts about one host within 2 hours.
+rule Multi::Several_Alerts {
+    log      notice
+    group    src
+    count    distinct note
+    above    2
+    window   2h
+    msg      "{src} raised {n} kinds of alerts in {window}"
+    sub      "last {note}: {msg}"
+}
+
+# A login by a client that guessed passwords not more than 30 minutes before: the guess may have
+# been right. A connection that was open before the alert does not count.
+rule SSH::Login_By_Password_Guesser {
+    first    notice where note == SSH::Password_Guessing
+    then     ssh where auth_success == T
+    by       src = id.orig_h
+    within   30m
+    msg      "{first.src} logged in to {then.id.resp_h} after guessing passwords"
+    sub      "{first.msg}"
+}
