@@ -17,7 +17,7 @@ const cli = join(root, "target/release/oxishark");
 const BUILTIN = new Set(CHIPS.map((c) => c.name));
 
 const run = (args) => execFileSync(cli, args, { encoding: "utf8", maxBuffer: 1 << 28 });
-const table = (file) => run(["table", file]).split("\n").filter(Boolean).map((l) => l.split("\t"));
+const table = (file) => run(["table", file, "-o", "ip.defragment:TRUE"]).split("\n").filter(Boolean).map((l) => l.split("\t"));
 
 /** The cells of every frame for `names`, as `-T fields` prints them (repeated values joined with `|`). */
 function cliCells(file, names) {

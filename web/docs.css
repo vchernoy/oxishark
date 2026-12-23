@@ -2,6 +2,7 @@ body { max-width: 72rem; margin: auto; padding: 1rem; color: #202936; font: 16px
 nav { padding-bottom: 1rem; border-bottom: 1px solid #ccd3dc; }
 a { color: #124e89; }
 h1, h2, h3 { line-height: 1.25; margin-top: 1.6em; }
+img { max-width: 100%; height: auto; }
 pre, table { display: block; overflow-x: auto; }
 pre, code, th { background: #f1f5fa; }
 pre { padding: 1rem; }

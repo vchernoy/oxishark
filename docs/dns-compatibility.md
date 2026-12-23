@@ -33,6 +33,14 @@ contain the same three Ethernet frames.
   TShark byte for byte. The test also parses the JSON array or EK lines
   and verifies the frame numbers and names as arrays of strings.
 
+## The DNS header of frame 1
+
+The layout follows [RFC 6895](https://www.rfc-editor.org/rfc/rfc6895#section-2). Each field has its name
+for `-e` and the value printed for this query (TShark 4.0.17 prints 0 and 1 for False and True). Four
+flags are printed for responses only.
+
+![DNS header of frame 1, 12 bytes from offset 42: dns.id 0x04d2, flags with only RD set, one question, no answer, authority or additional records](images/dns-header.svg)
+
 ## Repeat the checks
 
 Use a checkout containing the [comparison script](../tools/oracle/first_dns.py).

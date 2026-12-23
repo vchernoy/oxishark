@@ -211,7 +211,7 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
   (20 bytes of frame with `ip.len`=40) still gives `ip.version`, `ip.len`. With an invalid header
   length (`ip.hdr_len`=8) the `ip.len` field is empty. With `ip.len`=65535, larger than the frame, TCP is still
   dissected. The analyzer will have to replicate this "partial" logic.
-- **IPv4 fragments** without defragmentation: UDP fields are present only in the first fragment.
+- **IPv4 fragments** without defragmentation (`-o ip.defragment:FALSE`): UDP fields are present only in the first fragment.
 - **HTTP** with reassembly disabled: `http.response.code` and `http.content_length` only on the frame
   with the headers, not on the following body segments.
 - **loopback** on Linux comes as Ethernet with zero MAC addresses, so `eth.*` is present but empty.
@@ -287,6 +287,11 @@ zero-window probe's byte was taken); retransmission family; the unacknowledged-s
   highest sequence number seen); **[4.6]** one: the time since the last segment seen from the other side, and fast
   retransmission is also recognised when SACK blocks show the segment was not received (at least two duplicate ACKs, within 20 ms).
   A segment already in the unacknowledged list is never out-of-order in 4.6 and is marked for Karn's rule.
+- **[4.2, 4.4]** two more rules 4.4.19 shares with 4.2 (#662; `tools/corpus/gen_flows.py` seeds 1 and 2, `corpus/synthetic/edge_seed100.pcap`, compared with
+  `tcp.analyze_sequence_numbers:TRUE`): the first data segments of a stream captured without its handshake already carry
+  `tcp.analysis.bytes_in_flight` and `push_bytes_sent` (**[4.6]** prints them only after an ACK from the peer), and a segment that
+  fills a gap left by a lost one is `out_of_order` (**[4.6]**: `retransmission` with `rto`). The ACK of a segment never seen
+  still follows the **[4.6]** rule on 4.4.19.
 - **[4.2, 4.4]** a time base that is negative (the capture's timestamps go backwards) never satisfies the time-window tests.
   Observed with `corpus/synthetic/tcp_back_ooo.pcap` (generator `tools/corpus/gen_backts.py`; handshake, then seq 201 stamped
   +100 ms and seq 101 stamped +90 ms): 4.2.2 and 4.4.19 report frame 5 as plain retransmission, `rto` -0.010000000,
@@ -570,6 +575,36 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
   HTTP request and status line) is modelled: the direction is held for good. A short binary message, after which HTTP shows again, is not.
 - **Differences, each with an issue**: port 443 (TLS) is not owned in our table: DNS on 53/5353 against 443 is
   read as DNS where tshark gives it to TLS (#90).
+
+## IPv4 defragmentation (`ip.defragment`, #624)
+
+Observed with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 on `tools/oracle/ip_defrag.py` (seeded random
+fragmentation compared field by field through `-T fields`). With the default preference:
+
+- A fragment is plain data (`frame.protocols` ends in `ip:data`) with no upper-layer fields, the first
+  one included. The frame that completes the datagram carries `ip.fragments`, one `ip.fragment` per fragment
+  (frame numbers, ordered by fragment offset, equal offsets in arrival order), `ip.fragment.count`,
+  `ip.reassembled.length`, `ip.reassembled.data` and the fields of the protocols above IP, dissected from the
+  reassembled bytes. Earlier frames do not show `ip.reassembled_in` without `-2` (not implemented yet).
+- Datagrams are told apart by source, destination, identification and protocol. After a datagram completes, the
+  next fragment with the same four values starts a new one (a duplicate of a completed fragment never completes).
+- The first fragment seen with `MF` clear (the tail) fixes the length. A later tail that ends elsewhere is flagged
+  `ip.fragment.multipletails`; a fragment that extends past the end is flagged `ip.fragment.toolongfragment`.
+  Flagged ones are listed under `ip.fragment.error` instead of `ip.fragment`, and still count in
+  `ip.fragment.count`. The reassembled length is the one of the first tail.
+- Overlap: walking the fragments by offset, a fragment that starts before the furthest end seen so far gets
+  `ip.fragment.overlap`; fragments that start at or past the datagram end are not checked. Where the bytes of an
+  overlapping part differ from the ones that came first in that order, `ip.fragment.overlap.conflict` is set (and
+  the fragment goes under `ip.fragment.error`). In the reassembled data the earlier bytes win.
+- A fragment whose capture is cut short, or whose `ip.len` exceeds the frame, takes no part: the frame is
+  dissected as it stands (a cut first fragment still shows its UDP fields). `ip.len` 0 reads as the frame length.
+- A datagram whose upper layer disagrees with its length (`udp.length` beyond the reassembled data) is shown
+  with the fields that could be read and a malformed note, as for an unfragmented datagram.
+- Booleans print `True` and `False` (`1` and `0` in 4.0).
+
+`-o ip.defragment:FALSE` keeps the stage 0 dissection (fragments one by one, UDP in the first one). Not done yet:
+`ip.reassembled_in` on the earlier fragments (`-2`), IPv6 (`ipv6.fragment*`), TCP over fragmented datagrams
+(no conversation analysis for them), and the statistics tables still use their own UDP fragment tracking.
 
 ## IPv6 extension protocols directly inside IPv4 (#270)
 
@@ -2066,6 +2101,42 @@ print `src.test:49153` and leave the unmapped destination numeric.
 to the same name keep separate endpoint rows. Compared with network
 calls blocked, on IPv4 and IPv6, including TCP and UDP tables.
 
+## Default MAC and port names (#52)
+
+Observed with TShark 4.2.2 and outbound DNS blocked (`unshare -rn`):
+
+- `tshark -r corpus/synthetic/link_fields.pcap -c3 -T fields -e eth -e eth.dst_resolved`
+  prints `Ethernet II, Src: aa:bb:cc:00:00:01 (aa:bb:cc:00:00:01), Dst: IPv4mcast_fb
+  (01:00:5e:00:00:fb)` and `IPv4mcast_fb` on the second frame and `Broadcast` for
+  `ff:ff:ff:ff:ff:ff` on the third: MAC names are on by default. Unresolved addresses repeat
+  in parentheses. With `-n` the label is `Src: aa:bb:cc:00:00:01, Dst: 01:00:5e:00:00:fb`
+  and the resolved fields are numeric. `-N m` gives the default output, `-N t` the numeric
+  MAC output.
+- On `corpus/synthetic/arp_icmp.pcap` the default text summary shows
+  `aa:bb:cc:00:00:01 → Broadcast` for the ARP request; `-n` shows `ff:ff:ff:ff:ff:ff`. The
+  ARP reply Info `10.0.0.1 is at aa:bb:cc:00:00:02` stays numeric with a vendor MAC too.
+- `-q -z conv,eth -z endpoints,eth` on the same capture shows `Broadcast`,
+  `IPv4mcast_fb` and `00:00:00_00:00:00` by default.
+- `33:33:00:00:00:02` is `IPv6mcast_02`, `33:33:ff:00:00:0a` is `IPv6mcast_ff:00:00:0a`,
+  `33:33:00:01:00:03` is `IPv6mcast_01:00:03`, `01:00:5e:00:01:02` is `IPv4mcast_01:02` and
+  `01:00:5e:7f:ff:fa` is `IPv4mcast_7f:ff:fa`: the group bytes without leading zero bytes.
+- A vendor block prints a label and the last three bytes for MA-L, MA-M, MA-S and IAB
+  blocks alike (`VMware_ab:cd:ef`, `IOGProducts_b1:23:45`, `Teleplatform_f2:f1:23`). The
+  group bit is ignored (`01:50:56:00:00:01` is `VMware_00:00:01`); a locally administered
+  address (`02:50:56:00:00:01`) and a private MA-M block (`74:1a:e0:91:23:45`) stay numeric.
+  `eth.src.oui_resolved` gives the full organization name even with `-n`.
+- Port names are off by default: `42230 → 8080` in a TCP summary and
+  `Src Port: 1000, Dst Port: 2000` in the UDP label. With `-N t` the label shows
+  `cadlock2 (1000)` and `cisco-sccp (2000)`, an SCTP label `m3ua (2905)` and
+  `diameter (3868)` (without `-N t` SCTP prints `2905 (2905)`), and the Info column of TCP
+  and UDP summaries stays numeric.
+- `-N x` exits with status 1 and lists the letters `d g m n N t v`; `-N N`, `-N v` and
+  `-N g` alone change nothing in these outputs.
+
+The vendor labels and port names themselves come from tshark's data files, which
+OxiShark does not use; see [name-resolution.md](name-resolution.md) for the IEEE and IANA
+tables and the measured differences. Reproduce with `tools/oracle/name_resolution.py`.
+
 ## Radiotap hierarchy (#277)
 
 Run `tshark -n -r corpus/synthetic/radiotap.pcap -q -z io,phs,frame.number==47`.
@@ -3341,7 +3412,30 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   significant digits and no trailing zeros, with an exponent below `1e-4`: `1e-06`, `1.5e-05`, `0.0001`, `123456.789012`, `-1e-06`.
   `resp_in` and `no_resp` (on the request) appear only with `-2`; they are not produced.
 - Not done: `icmp.data_time*`, Mobile IP advertisements (`icmp.mip.*`), extended echo (types 42 and 43),
-  unknown address families in interface objects, messages cut on the wire inside an interface object, and the ICMPv6 options.
+  unknown address families in interface objects, messages cut on the wire inside an interface object, and the ICMPv6 options
+  other than those below.
+- ICMPv6 neighbor discovery (#627; 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, every cut of `icmpv6_types.pcap` as above). Fields in
+  message order: types 133, 135 and 137 start with `icmpv6.reserved` (four bytes, hex without separators); 135 `icmpv6.nd.ns.target_address`;
+  136 `icmpv6.nd.na.flag` (`0x%08x`, then `.r`, `.s`, `.o`, `.rsv` = the low 29 bits) and `icmpv6.nd.na.target_address`; 134
+  `icmpv6.nd.ra.cur_hop_limit`, `.flag` (`0x%02x`, then `.m`, `.o`, `.h`, `.prf`, `.p`, `.rsv`), `.router_lifetime`, `.reachable_time`,
+  `.retrans_timer`; 137 `icmpv6.nd.rd.target_address` and `icmpv6.rd.na.destination_address`. **[4.6.10]** adds `.flag.s` (0x2) to the
+  router flags and narrows `.rsv` to one bit, and adds `icmpv6.opt.prefix.flag.p` (0x10) with a four-bit `.reserved`. Booleans print
+  1 and 0 on 4.0. 4.6.0 to 4.6.9 are assumed to behave like 4.6.10 (not verified).
+- Options (after the fixed part, from byte 8, 16, 24 or 40): every option shows `icmpv6.opt` (one per option, value 1), `icmpv6.opt.type`
+  and `icmpv6.opt.length`; an option of length zero stops the list and is only shown when all of its eight bytes are captured.
+  Fields sit at fixed offsets from the start of the option and are shown when their bytes are captured, even past the length the option
+  announces; `icmpv6.unknown_data.expert` appears when the option is longer than what the dissector reads and all of it is captured.
+  Types 1 and 2: `icmpv6.opt.linkaddr` and `.src_linkaddr`/`.target_linkaddr` (colon-separated for one unit, plain hex of `8 * length - 2`
+  bytes otherwise; for two units the last six bytes are left out when they are all zero). Type 3: `.prefix.length`, `.prefix.flag` and its
+  bits, `.prefix.valid_lifetime`, `.prefix.preferred_lifetime`, `icmpv6.opt.reserved` (a field of no value; shown as soon as the bytes before it are
+  captured), `.prefix` (16 bytes from offset 16, whatever the option length). Types 5 and 7: `icmpv6.opt.reserved` and `.mtu` or
+  `.advertisement_interval`. Type 24: `.prefix.length`, `.route_info.flag` with `.route_preference` and `.reserved`, `.route_lifetime`
+  and `.prefix` of 8 (two units) or 16 bytes (three units), none for one unit or four and more. Type 25: `icmpv6.opt.reserved`,
+  `.rdnss.lifetime` and one `.rdnss` for every 16 bytes from offset 8 while the offset is inside the option (the last may run into
+  the next option). Types 0, 22 and 39 and above (21 up to 4.2) show `icmpv6.undecoded.option`.
+  Not done: other option types (4, 8, 9, 10, 11 and so on beyond 25: only the type and length are shown) and the redirected header.
+  **[4.6.4]** (observed; 4.6.0 to 4.6.9 are not verified) an option of type 21 followed by more options shows every option after it twice
+  (`21|22|77` becomes `21|22|77|22|77` in `icmpv6.opt.type`); 4.4.19 and 4.6.10 do not. Not reproduced; the corpus has no type 21.
 
 ## DNS over TCP: flagged segments (#245)
 
@@ -3401,6 +3495,33 @@ Limits:
 - Unsupported syntax (back-references, look-around, possessive quantifiers, Unicode classes) is rejected when
   the filter is parsed. The worst case for one frame is bounded by the program size times the bytes of all
   values of the field.
+
+## UDP conversation fields (#622)
+
+Observed with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 on the synthetic and generated corpus
+(`-T fields -e udp.stream -e udp.time_relative -e udp.time_delta -e udp.payload`).
+
+- `udp.stream` numbers the UDP conversations from 0 in the order they appear, apart from the TCP
+  numbering. A conversation is an address pair and a port pair; either direction is the same one.
+- `udp.time_relative` is the time since the first datagram of the conversation, `udp.time_delta` the
+  time since the previous one, both with nine decimals (`0.000000000` for the first).
+- A UDP header quoted in an ICMP error looks the conversation up and creates it when it is new, and
+  shows `udp.stream`, but shows neither time and does not move the conversation's clock.
+- A datagram reassembled from IPv4 fragments is counted once, on the frame that completes it.
+- `udp.payload` is every byte after the 8-byte header that the packet holds (not only the
+  `udp.length` part). It is absent when there are none.
+- The two times are absent when `udp.length` is 8 in 4.0 and 4.2 (a datagram without data); 4.4 and 4.6
+  show them anyway. A zero length in IPv6 (a jumbogram) shows them.
+
+## `-z dests,tree` and a quoted TCP header (#659)
+
+Input: `corpus/generated/edge_seed1.pcap` and `-q -z dests,tree` with 4.0.17 and 4.2.x. An ICMPv4 error
+quotes an IPv4 packet whose TCP header is shorter than 8 bytes (no sequence number). `-z ptype,tree`
+counts the quote as TCP in every case. `-z dests,tree` counts it as `NONE` when the run has a filter
+anywhere (a filter on that table or another one, or `-Y`), and as TCP when there is none: the TCP
+row is 737 without a filter and 727 with `frame.number>1`. An IPv6 packet quoted in an ICMPv6 error
+or in an ICMPv4 error is always TCP. 4.4 and 4.6 give the same `dests` and `ptype` rows with and
+without a filter.
 
 ### JSON: a slash after `<`
 
@@ -3489,3 +3610,11 @@ key exchange, resumption with a ticket in TLS 1.2 and 1.3, a HelloRetryRequest, 
 Input: `corpus/synthetic/tlsf_12_clientcert.pcap` (real openssl handshake, TLS 1.2, a certificate in each direction).
 Command: `tshark -r tlsf_12_clientcert.pcap -Y tls.handshake.type==11 -T fields -e tls.handshake.certificates_length -e tls.handshake.certificates -e tls.handshake.certificate_length -e tls.handshake.certificate -E occurrence=a`
 Output: `394`, `1`, `391` and the 391 DER bytes as hex, in that order. The list length is the sum of the 3-byte length fields and the certificates (394 = 3 + 391). With several certificates the pair `certificate_length`, `certificate` repeats once per certificate. `tls.handshake.certificates` is a field without a value (prints `1`). The X.509 subtree under each certificate (`x509af.*`, `x509sat.*`, `x509ce.*`, `pkcs1.*`) and the extra protocol names in `frame.protocols` are not implemented yet.
+
+## Port names at the ends of registry ranges (#748)
+
+Observed with tshark 4.2.2 (`-Nt -T fields -e udp -e tcp -e sctp`) on a capture with one packet per
+destination port 1-65535 for UDP, TCP and SCTP: the IANA registry lists x11 on the range 6000-6063 and
+ircu on 6665-6669. tshark names only the two end ports of such a range: `Dst Port: x11 (6000)` and
+`x11 (6063)` for UDP and TCP, `ircu (6665)` and `ircu (6669)` for TCP only. Ports inside the range
+(6001, 6062, 6666-6668), the end ports on SCTP and UDP for ircu, and 6062 stay numeric (6064 is a separate registration, ndl-ahp-svc).

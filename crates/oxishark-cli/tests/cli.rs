@@ -511,8 +511,19 @@ fn shell_completion() {
             filter_only.push(name);
         }
     }
-    // A DCCP protocol label needs relative sequence numbers.
-    assert_eq!(filter_only, ["dccp", "mpls", "dhcp", "dhcpv6"]);
+    // A DCCP protocol label needs relative sequence numbers. The exception protocols are filter
+    // tests only.
+    assert_eq!(
+        filter_only,
+        [
+            "dccp",
+            "mpls",
+            "dhcp",
+            "dhcpv6",
+            "_ws.malformed",
+            "_ws.short"
+        ]
+    );
     let (code, _, err) = run(&args, &sample_pcap());
     assert_eq!(code, Some(0), "{err}");
     let (_, output, _) = run(&["--list-output-fields", "tcp."], &[]);
@@ -1375,7 +1386,12 @@ fn offline_hosts_only_change_selected_host_fields() {
         run_as("4.6", &[base.as_slice(), &["-N", "n"]].concat(), &pcap).1,
         numeric
     );
-    for bad in [["-N", "N"], ["-H", "tests/missing-hosts"]] {
+    // N without n changes nothing: no external resolver is ever used.
+    assert_eq!(
+        run_as("4.6", &[base.as_slice(), &["-N", "N"]].concat(), &pcap).1,
+        numeric
+    );
+    for bad in [["-N", "x"], ["-H", "tests/missing-hosts"]] {
         assert_ne!(
             run_as("4.6", &[base.as_slice(), &bad].concat(), &pcap).0,
             Some(0)
@@ -1572,4 +1588,27 @@ fn selected_time_fields_track_filtered_frames() {
         assert_eq!(code, Some(0), "{err}");
         assert_eq!(out, format!("1.000000000\t1.000000000\t{displayed}\n"));
     }
+}
+
+#[test]
+fn udp_conversation_fields_survive_a_display_filter() {
+    // The conversation of a frame counts the frames the filter rejects (#622).
+    let data = include_bytes!("../../../corpus/synthetic/dns_basic.pcap");
+    let args = [
+        "-r",
+        "-",
+        "-T",
+        "fields",
+        "-e",
+        "frame.number",
+        "-e",
+        "udp.stream",
+        "-e",
+        "udp.time_delta",
+        "-Y",
+        "frame.number == 2",
+    ];
+    let (code, out, err) = run(&args, data);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(out, "2\t0\t0.010000000\n");
 }
