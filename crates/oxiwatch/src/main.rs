@@ -1,7 +1,7 @@
 //! `oxiwatch -r <capture|->`: writes Zeek-style logs (`conn.log` and the protocol logs) for a capture.
 
 use oxishark_core::Compat;
-use oxishark_input::{OpenFailure, open_capture, read_error};
+use oxishark_input::{OpenFailure, open_capture_variants, read_error};
 use oxiwatch::{Logs, Output, log, rules::Rules, writer};
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
@@ -148,7 +148,7 @@ fn main() -> ExitCode {
         }
     };
     let opened = now();
-    let mut reader = match open_capture(&o.input, true, Compat::default()) {
+    let mut reader = match open_capture_variants(&o.input, true, Compat::default()) {
         Ok(r) => r,
         Err((e, OpenFailure::Format)) => {
             eprintln!(

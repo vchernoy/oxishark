@@ -27,12 +27,11 @@ fn pipe(args: &[&str], data: &[u8]) -> std::process::Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn");
-    child
-        .stdin
-        .take()
-        .expect("pipe")
-        .write_all(data)
-        .expect("input");
+    let sent = child.stdin.take().expect("pipe").write_all(data);
+    // A capture that is refused is not read to its end.
+    if let Err(e) = sent {
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+    }
     child.wait_with_output().expect("child")
 }
 
@@ -483,5 +482,23 @@ fn a_damaged_capture_leaves_a_complete_copy_of_what_was_read() {
         assert_eq!(result.stdout, want, "{message}");
         let error = String::from_utf8_lossy(&result.stderr);
         assert!(error.contains(message), "{error}");
+    }
+}
+
+/// Statistics wait for the end of the copy, so a capture must not be able to pile them up.
+#[test]
+fn statistics_after_a_packet_have_a_limit() {
+    let mut body = vec![1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0xf0, 0xff];
+    body.resize(16 + 0xfff0, b'x');
+    body.extend([0; 4]);
+    let long = block(5, &body);
+    let start = [section(), interface(), packet(0, 1), interface()].concat();
+    let blocks = 16 * 1024 * 1024 / long.len();
+    for (n, code) in [(blocks, 0), (blocks + 1, 2)] {
+        let input = [&start[..], &long.repeat(n)].concat();
+        let result = pipe(&["-n", "-r-", "-w-"], &input);
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(code), "{n} blocks: {error}");
+        assert_eq!(error.contains("statistics exceed 16 MiB"), code != 0);
     }
 }

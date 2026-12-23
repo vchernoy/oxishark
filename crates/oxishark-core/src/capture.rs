@@ -1064,13 +1064,15 @@ pub struct CopyBlocks {
     /// The first output interface described since the last packet, where its description starts in
     /// `interfaces`, and the number of packets read before it.
     recent: (u32, usize, u64),
+    /// Bytes added to `statistics`, which are held until the end of the copy.
+    statistics_len: usize,
 }
 
 impl CopyBlocks {
     /// Bytes held.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.pending() + self.statistics.values().map(Vec::len).sum::<usize>()
+        self.pending() + self.statistics_len
     }
 
     /// Whether there is nothing to write.
@@ -1112,6 +1114,7 @@ impl CopyBlocks {
         if before == packets {
             self.interfaces.truncate(at);
             self.statistics.retain(|&id, _| id < first);
+            self.statistics_len = self.statistics.values().map(Vec::len).sum();
         }
     }
 
@@ -1149,6 +1152,7 @@ impl CopyBlocks {
                 let group = self.statistics.entry(id).or_default();
                 let start = group.len();
                 group.extend_from_slice(block);
+                self.statistics_len += block.len();
                 let id = if r.le {
                     id.to_le_bytes()
                 } else {
@@ -1666,6 +1670,10 @@ impl<R: Read> CaptureReader<R> {
                 let kind = kind.unwrap_or_default();
                 io::Error::other(format!("bad or unsupported pcapng block of type {kind:#x}"))
             })?;
+        // The other groups are written before the next packet; these wait for the end.
+        if blocks.statistics_len > MAX_COPIED {
+            return Err(other("pcapng interface statistics exceed 16 MiB"));
+        }
         self.p.pos += n;
         Ok(true)
     }

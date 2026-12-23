@@ -1647,11 +1647,16 @@ fn red_hat_records_are_recognised_in_a_file_and_not_on_a_pipe() {
     let mut input = child.stdin.take().unwrap();
     input.write_all(&data[..68]).unwrap();
     input.flush().unwrap();
-    let mut row = String::new();
-    std::io::BufReader::new(child.stdout.take().unwrap())
-        .read_line(&mut row)
-        .unwrap();
-    assert_eq!(row, "ee:ee:ee:ee:ee:ee\n");
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut row = String::new();
+        let _ = std::io::BufReader::new(stdout).read_line(&mut row);
+        let _ = tx.send(row);
+    });
+    // A reader that waits for more must fail the test, not hang it.
+    let row = rx.recv_timeout(std::time::Duration::from_secs(60));
     drop(input);
     child.wait().unwrap();
+    assert_eq!(row.as_deref(), Ok("ee:ee:ee:ee:ee:ee\n"));
 }

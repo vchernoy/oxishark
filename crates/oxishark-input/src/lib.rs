@@ -254,6 +254,20 @@ pub fn open_capture(
     decode(path, read_only, src, compat, sequential)
 }
 
+/// [`open_capture`] that recognises the variants of pcap on a pipe too, which tshark does not: on
+/// a pipe the first frame of a pcap capture waits until three records or the end have arrived.
+///
+/// # Errors
+/// The message and the kind of failure.
+pub fn open_capture_variants(
+    path: &str,
+    read_only: bool,
+    compat: Compat,
+) -> Result<Reader, (String, OpenFailure)> {
+    let (src, _) = open_input(path).map_err(|e| (e, OpenFailure::Io))?;
+    decode(path, read_only, src, compat, false)
+}
+
 /// Decodes an already opened file: decompression by magic, then the capture header.
 ///
 /// # Errors

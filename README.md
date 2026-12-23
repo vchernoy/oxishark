@@ -766,7 +766,8 @@ those `dumpcap` writes after the last packet, and blocks of unknown types.
 interface statistics, including counts for unselected traffic.** Use
 `-F pcap` to keep the packets only. Custom Blocks, which TShark counts as
 packets, are refused.
-The blocks before the first packet must fit in 16 MiB. The 4.4 and 4.6 profiles
+The blocks before the first packet must fit in 16 MiB, and so must each
+later block and all the interface statistics together. The 4.4 and 4.6 profiles
 combine sections of the same byte order into one output section when
 later section headers have no options. Filters see the original section
 and interface numbers. In the output, interface IDs count from zero
