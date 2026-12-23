@@ -81,6 +81,10 @@ lines (`#open`/`#close` are the current UTC time, as Zeek writes the local time)
 | `missed_bytes` | bytes of the content gaps. `tunnel_parents` is always `-`. |
 | `ip_proto` | the IP protocol number. |
 
+The first connection of `corpus/synthetic/tcp_teardown.pcap`, and the letter each frame adds to `history`:
+
+![Ten frames between 10.0.0.5 and 10.0.0.9: SYN, SYN+ACK, ACK, request, ACK, response, then FIN and ACK from each side. History grows from S to ShADadFf, conn_state is SF](images/tcp-history.svg)
+
 Connections on the same endpoints are split as Zeek removes them:
 
 - after the inactivity timeouts (TCP 5 min, UDP/ICMP/other 1 min);
