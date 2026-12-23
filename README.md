@@ -756,15 +756,18 @@ on input are included. When filtering, select an IPv4 field too. The 4.2
 profile ignores host files. External lookups are unavailable.
 
 For pcapng to pcapng, use `oxishark -r in.pcapng -Y udp -w out.pcapng`.
-Each section must start with one or more Interface Description Blocks,
-followed by Enhanced Packet Blocks. In the first section, Interface
-Statistics Blocks (ISBs) for known interfaces may also occur before
-the first packet. Only standard timestamp and counter options are
-supported. The output appends these ISBs in interface order after
-the selected packets. **Even an empty selection retains the original
-interface statistics, including counts for unselected traffic.**
-ISBs after packets or in subsequent sections remain unsupported.
-The headers and initial statistics together must fit in 16 MiB per section. The 4.4 and 4.6 profiles
+Each section must have an Interface Description Block and hold its packets
+in Enhanced Packet Blocks. Like TShark, a copy keeps interface descriptions,
+name resolution and decryption secrets wherever they are, and Interface
+Statistics Blocks (ISBs) that come before the first packet, which move to the
+end. It leaves out later ISBs, such as those `dumpcap` writes after the last packet,
+and blocks of unknown types.
+**A copy of a file with TLS or other keys still holds the keys**, and
+**even an empty selection retains keys, names and the original
+interface statistics, including counts for unselected traffic.** Use
+`-F pcap` to keep the packets only. Custom Blocks, which TShark counts as
+packets, are refused.
+The blocks before the first packet must fit in 16 MiB. The 4.4 and 4.6 profiles
 combine sections of the same byte order into one output section when
 later section headers have no options. Filters see the original section
 and interface numbers. In the output, interface IDs count from zero
@@ -775,7 +778,9 @@ blocks with their comments, padding and options. Even an empty selection
 can disclose interface names and section metadata. The output section
 length is unknown. Repeat `--capture-comment` to append section comments.
 The header limit includes the new comments.
-A later unsupported block stops the copy. Discard partial output.
+An unsupported block before the first packet is refused without creating
+a file. A later one, or a damaged input, stops the copy with an error; the
+output then holds what was read before it.
 
 For pcapng to classic pcap, choose `-F pcap` or `-F nsecpcap`. The initial
 interfaces must share one link type. Ethernet (1), raw IP (101, 228, 229)

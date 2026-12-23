@@ -2485,8 +2485,58 @@ interfaces 1, 1, 0 become 0, 1, 1 with each interface's input order
 preserved. The original received count of 120 survives both `-c1`
 and an empty selection. See `copy_statistics` in `tools/oracle/save.py`.
 Moving the blocks after the first packet removes them from TShark
-output. OxiShark still rejects later statistics on copy to avoid
-silently discarding metadata.
+output, and OxiShark leaves them out too (#773).
+
+## Other blocks in a pcapng copy (#773)
+
+Observed with `tshark -n -r in.pcapng -w out.pcapng` 4.2.2, from a file
+and from a pipe, with and without `-Y`, `-c` and `-F pcap`, on files
+built block by block (850 random orders of the blocks below), a loopback
+capture by `dumpcap -c 4`, and `editcap --inject-secrets tls,keys.log`.
+Only 4.2.2 was available: nothing here is confirmed for other releases
+except the statistics above. `tools/oracle/copy_blocks.py` compares a
+seeded set of such files.
+
+- `dumpcap` writes an Interface Statistics Block after the last packet.
+  It is absent from the copy, as is any statistics block after the first
+  packet of the input, whether that packet is selected or not. Those before
+  it (also when the capture has no packets) go to the end. Their comments
+  and custom options (2988, 2989) are kept.
+- Decryption Secrets Blocks are kept wherever they are, with every
+  selection, even when it is empty: **the copy still holds the keys**.
+  Their contents and type are unchanged, their options are dropped.
+- Name Resolution Blocks are kept in the same way, also with `-n` and
+  without `-W n`. TShark reverses the order of the records and writes one
+  record per name; OxiShark copies the block unchanged. Names added by
+  `-W n` follow at the end, before the statistics.
+- Interface Description Blocks between packets are kept in place.
+- What was read since the last written packet is written before the next
+  one, or at the end: first the interfaces, then the secrets, then the
+  names, each in file order. So a file that begins with secrets, then an
+  interface, is saved with the interface first. With `-c 1` nothing after
+  the first packet is read or kept.
+- Blocks of unknown types (0, 7, 8, 11, 12, 0x80000001 and 140 others
+  tried) are dropped without a message.
+- Custom Blocks (0xbad, 0x40000bad), systemd journal entries (9) and
+  system calls (0x204, 0x216, 0x221) are records with a frame number of
+  their own, subject to `-Y` and `-c`. `-w` copies them except 0x40000bad,
+  `-F pcap` fails at the first one with status 2. OxiShark has no such
+  rows, so it refuses them with an error on a pcapng copy and leaves them
+  out of a conversion.
+- `-F pcap` and `-F nsecpcap` drop everything but the packets, also when
+  secrets or names come before the first interface. All interfaces
+  described before the first packet must share a link type.
+
+An input that is cut or damaged after the first packet leaves an output
+file with everything read before the damage, complete with the names,
+secrets and statistics, and exit status 2. When the damage is before
+the first packet the status is 3 and no file is created. OxiShark does the
+same (with status 2 before the first packet, and the status of its other
+commands for a cut capture after it).
+
+Known differences: a statistics block that names an interface which is not
+described is dropped by TShark and refused by OxiShark, as are Simple and
+obsolete Packet Blocks, which TShark rewrites as Enhanced ones.
 
 ## Short Custom Blocks (#55)
 

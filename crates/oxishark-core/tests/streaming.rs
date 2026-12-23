@@ -4,6 +4,7 @@
 
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
+use oxishark_core::capture::CopyBlocks;
 use oxishark_core::{CaptureReader, ChunkParser, Frame, OpenError, Poll, read_capture};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -758,15 +759,20 @@ fn copy_sections_in_one_byte_reads_preserves_input_ids() {
         interrupt: true,
     })
     .unwrap();
-    assert_eq!(reader.prepare_pcapng_copy().unwrap(), section[..48]);
+    let mut blocks = CopyBlocks::default();
+    let header = reader.prepare_pcapng_copy(&[], true, &mut blocks).unwrap();
+    assert_eq!(header, section[..28]);
     for id in 0..3u32 {
         if id > 0 {
-            assert_eq!(
-                reader.next_copy_interfaces().unwrap().unwrap(),
-                section[28..48]
-            );
+            // The section header, which adds nothing, and its interface.
+            assert!(reader.next_copy_block(&mut blocks).unwrap());
+            assert!(blocks.is_empty());
+            assert!(reader.next_copy_block(&mut blocks).unwrap());
         }
-        assert!(reader.next_copy_interfaces().unwrap().is_none());
+        assert_eq!(blocks.interfaces, section[28..48]);
+        assert_eq!(blocks.len(), 20);
+        blocks.interfaces.clear();
+        assert!(!reader.next_copy_block(&mut blocks).unwrap());
         let (frame, record) = reader.next_record().unwrap().unwrap();
         assert_eq!(frame.data, &[0xaa]);
         assert_eq!(record.interface.section_number, id + 1);
@@ -775,8 +781,70 @@ fn copy_sections_in_one_byte_reads_preserves_input_ids() {
         expected[8..12].copy_from_slice(&id.to_le_bytes());
         assert_eq!(record.packet_block.unwrap(), expected);
     }
-    assert!(reader.next_copy_interfaces().unwrap().is_none());
+    assert!(!reader.next_copy_block(&mut blocks).unwrap());
     assert!(reader.next_record().unwrap().is_none());
+}
+
+#[test]
+fn copy_blocks_in_small_reads_keep_their_kind_and_interface() {
+    fn block(kind: u32, body: &[u8]) -> Vec<u8> {
+        let size = u32::try_from(body.len() + 12).unwrap().to_le_bytes();
+        [&kind.to_le_bytes()[..], &size, body, &size].concat()
+    }
+    let section = tiny_section();
+    let secrets = block(10, b"KSLT\x04\0\0\0key\n");
+    let names = block(4, &[0; 4]);
+    let statistics = block(5, &[0; 12]);
+    // A first section without packets: the statistics of the second are still before any packet
+    // and belong to the second interface of the output.
+    let input = [
+        &section[..48],
+        &statistics,
+        &section[..28],
+        &secrets,
+        &section[28..48],
+        &statistics,
+        &names,
+        &section[48..],
+        &statistics,
+        &secrets,
+    ]
+    .concat();
+    for sizes in PATTERNS {
+        let mut reader = CaptureReader::new(Pieces {
+            bytes: &input,
+            sizes,
+            n: 0,
+            interrupt: true,
+        })
+        .unwrap();
+        let mut blocks = CopyBlocks::default();
+        let comments = ["note".to_owned()];
+        let header = reader.prepare_pcapng_copy(&comments, true, &mut blocks);
+        assert_eq!(header.unwrap().len(), 28 + 12);
+        assert_eq!(blocks.interfaces, section[28..48].repeat(2));
+        assert_eq!(blocks.secrets, secrets);
+        assert_eq!(blocks.names, names);
+        let mut second = statistics.clone();
+        second[8] = 1;
+        let expected = [(0, statistics.clone()), (1, second)];
+        assert!(blocks.statistics.clone().into_iter().eq(expected));
+        let mut pending = Vec::new();
+        blocks.write_pending(&mut pending).unwrap();
+        assert_eq!(pending.len(), 40 + secrets.len() + names.len());
+        assert_eq!(blocks.pending(), 0);
+        let (_, record) = reader.next_record().unwrap().unwrap();
+        assert_eq!(record.packet_block.unwrap()[8], 1);
+        while reader.next_copy_block(&mut blocks).unwrap() {}
+        assert_eq!(blocks.secrets, secrets);
+        assert_eq!(blocks.len(), secrets.len() + 2 * statistics.len());
+        assert!(reader.next_record().unwrap().is_none());
+        assert!(reader.warning().is_none());
+    }
+    // A second section is refused where the caller cannot flatten it.
+    let mut reader = CaptureReader::new(&input[..]).unwrap();
+    let refused = reader.prepare_pcapng_copy(&[], false, &mut CopyBlocks::default());
+    assert!(refused.is_err());
 }
 
 #[test]

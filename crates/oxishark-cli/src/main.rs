@@ -439,10 +439,12 @@ fn prepare_output(o: &Options, reader: &mut Reader) -> std::io::Result<Option<sa
     if let (Some(path), None, None | Some("pcapng")) =
         (&o.destination, header, o.capture_format.as_deref())
     {
-        let (prefix, statistics) = reader
+        let mut blocks = oxishark_core::capture::CopyBlocks::default();
+        let sections = !compat().legacy_cli();
+        let header = reader
             .inner
-            .prepare_pcapng_copy_with_statistics(&o.comments)?;
-        return save::copy(path, &prefix, statistics, o.compression.unwrap_or_default()).map(Some);
+            .prepare_pcapng_copy(&o.comments, sections, &mut blocks)?;
+        return save::copy(path, &header, blocks, o.compression.unwrap_or_default()).map(Some);
     }
     save::open(o, header)
 }
@@ -775,13 +777,6 @@ fn stream(
     mut clock: hex::Clock,
     selection: Option<&two_pass::Selection>,
 ) -> ExitCode {
-    let mut capture = match prepare_output(o, &mut reader) {
-        Ok(writer) => writer,
-        Err(e) => {
-            eprintln!("oxishark: cannot prepare output: {e}");
-            return ExitCode::from(2);
-        }
-    };
     let stats = match start_stats(o, &mut reader) {
         Ok(stats) => stats,
         Err(code) => return code,
@@ -789,6 +784,14 @@ fn stream(
     let mut tables = match stat_tables(o) {
         Ok(tables) => tables,
         Err(code) => return code,
+    };
+    // Last, so that no other error leaves a file behind.
+    let mut capture = match prepare_output(o, &mut reader) {
+        Ok(writer) => writer,
+        Err(e) => {
+            eprintln!("oxishark: cannot prepare output: {e}");
+            return ExitCode::from(2);
+        }
     };
     let compat = compat();
     select_io_columns(&mut tables, o, display_filter, compat);
@@ -847,12 +850,12 @@ fn stream(
         .as_ref()
         .map(|spec| objects::Export::new(spec, compat));
     while seen < limit && result.read_more(capture.is_some()) {
-        if let Some(writer) = capture.as_mut().filter(|_| !compat.legacy_cli()) {
-            if let Err(error) = writer.interfaces(&mut reader.inner) {
-                return save::failure(&error);
-            }
-        }
-        match reader.next_record() {
+        let blocks = capture.as_mut().map_or(Ok(()), |w| w.blocks(&mut reader));
+        let next = match blocks {
+            Ok(()) => reader.next_record(),
+            Err(e) => Err(e),
+        };
+        match next {
             Ok(Some((mut fr, info))) => {
                 if let Some(export) = &mut export {
                     export.frame(&fr);
@@ -1056,6 +1059,10 @@ fn stream(
             Err(e) => {
                 let _ = out.flush();
                 eprintln!("oxishark: {}", read_error(path, &e));
+                // As tshark does, keep what was read so far as a complete file.
+                if let Some(Err(e)) = capture.map(|w| w.finish(None, &o.hosts)) {
+                    return save::failure(&e);
+                }
                 return ExitCode::from(2);
             }
         }

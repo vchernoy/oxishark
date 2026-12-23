@@ -11,6 +11,7 @@ mod snapshot;
 
 pub use snapshot::{SnapshotConfig, Stats};
 
+use oxishark_core::capture::CopyBlocks;
 use oxishark_core::{CaptureReader, Compat, OpenError};
 use std::io::Read;
 
@@ -65,6 +66,24 @@ enum End {
     /// Corrupt compressed data (bad data, failed CRC or checksum): the frames before it are kept,
     /// and the exit code is that of a damaged capture (tshark 4.6.4 gives 14, as for a cut record).
     Corrupt(String),
+    /// A signal stopped the reading of a pipe: the end of the capture, nothing to report.
+    #[cfg(unix)]
+    Stopped,
+}
+
+impl End {
+    /// The end of the capture that a read error means, or the error itself.
+    fn of(e: std::io::Error) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        if matches!(e.get_ref(), Some(cause) if cause.is::<pipe::Stopped>()) {
+            return Ok(Self::Stopped);
+        }
+        match e.kind() {
+            std::io::ErrorKind::UnexpectedEof => Ok(Self::CutShort(e.to_string())),
+            std::io::ErrorKind::InvalidData => Ok(Self::Corrupt(e.to_string())),
+            _ => Err(e),
+        }
+    }
 }
 
 /// A capture being read: the frames before a compression problem are kept and the problem is a
@@ -110,6 +129,9 @@ impl Reader {
             oxishark_core::capture::RecordInfo<'_>,
         )>,
     > {
+        if self.end.is_some() {
+            return Ok(None);
+        }
         match self.inner.next_record() {
             Ok(Some((frame, info))) => {
                 if let Some(stats) = &self.stats {
@@ -117,18 +139,27 @@ impl Reader {
                 }
                 Ok(Some((frame, info)))
             }
-            #[cfg(unix)]
-            Err(e) if matches!(e.get_ref(), Some(cause) if cause.is::<pipe::Stopped>()) => Ok(None),
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                self.end = Some(End::CutShort(e.to_string()));
+            Ok(None) => Ok(None),
+            Err(e) => {
+                self.end = Some(End::of(e)?);
                 Ok(None)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-                self.end = Some(End::Corrupt(e.to_string()));
-                Ok(None)
-            }
-            r => r,
         }
+    }
+
+    /// For a pcapng copy: takes the next block that is not a packet into `blocks`, see
+    /// [`CaptureReader::next_copy_block`]. `false` when a packet or the end comes next.
+    ///
+    /// # Errors
+    /// A block that cannot be copied, or a read error other than a cut-short or corrupt capture.
+    pub fn next_copy_block(&mut self, blocks: &mut CopyBlocks) -> std::io::Result<bool> {
+        if self.end.is_some() {
+            return Ok(false);
+        }
+        self.inner.next_copy_block(blocks).or_else(|e| {
+            self.end = Some(End::of(e)?);
+            Ok(false)
+        })
     }
 
     /// Whether the input held no bytes at all.
@@ -148,7 +179,7 @@ impl Reader {
     pub fn warning(&self) -> Option<&str> {
         self.inner.warning().or(match &self.end {
             Some(End::CutShort(w) | End::Corrupt(w)) => Some(w.as_str()),
-            None => None,
+            _ => None,
         })
     }
 
