@@ -69,7 +69,7 @@ impl Operand {
     }
 }
 
-fn is_set(cell: &str) -> bool {
+pub(super) fn is_set(cell: &str) -> bool {
     !matches!(cell, "-" | "(empty)")
 }
 
@@ -171,6 +171,24 @@ impl Expr {
             Expr::In(o, _) | Expr::Cmp(o, _, _) | Expr::Listed(o, _) | Expr::Matches(o, _) => {
                 take(o.column());
             }
+        }
+    }
+
+    /// Gives `take` the texts that the cell of `column` is compared with for equality, except under
+    /// a `not`.
+    pub(crate) fn wanted(&self, column: usize, take: &mut impl FnMut(&str)) {
+        match self {
+            Expr::And(a, b) | Expr::Or(a, b) => {
+                a.wanted(column, take);
+                b.wanted(column, take);
+            }
+            Expr::In(Operand::Cell(i), values) if *i == column => {
+                for v in values {
+                    take(&v.text);
+                }
+            }
+            Expr::Cmp(Operand::Cell(i), Op::Eq, v) if *i == column => take(&v.text),
+            _ => {}
         }
     }
 

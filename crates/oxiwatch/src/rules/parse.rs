@@ -1,6 +1,7 @@
 //! The rules file: `rule <Name> { ... }` blocks of `key value` statements.
 use super::list::{Kind, List, MAX_ENTRIES};
-use super::{Agg, Part, Rule, Rules, Window, column, expr};
+use super::sequence::{Sequence, Step};
+use super::{Agg, Entry, Part, Rule, Rules, Window, column, expr};
 use crate::writer::LogSpec;
 use std::collections::HashMap;
 use std::fmt;
@@ -23,19 +24,21 @@ impl fmt::Display for RuleError {
 
 impl std::error::Error for RuleError {}
 
-/// A log rules can read, by name: `conn` and every protocol log.
+/// A log rules can read, by name: `conn`, every protocol log, and `notice`.
 fn log_spec(name: &str) -> Option<&'static LogSpec> {
-    if name == crate::log::SPEC.path {
-        return Some(&crate::log::SPEC);
-    }
-    crate::analyzers::specs()
+    [&crate::log::SPEC, &super::SPEC]
         .into_iter()
+        .chain(crate::analyzers::specs())
         .find(|s| s.path == name)
 }
+
+/// The quiet time after an alert when the rule has no `suppress`: 1 h, as Zeek.
+const SUPPRESS: i64 = 3_600_000_000;
 
 fn log_names() -> String {
     let mut names = vec![crate::log::SPEC.path];
     names.extend(crate::analyzers::specs().iter().map(|s| s.path));
+    names.push(super::SPEC.path);
     names.join(", ")
 }
 
@@ -200,8 +203,11 @@ fn unquote(text: &str) -> Result<String, String> {
 }
 
 /// A `msg`/`sub` template: text with `{n}`, `{threshold}`, `{window}`, `{group}`, `{rule}` and
-/// `{<column>}`; `{{` and `}}` are literal braces.
-fn template(text: &str, spec: &LogSpec) -> Result<Vec<Part>, String> {
+/// `{<column>}`, which `placeholder` looks up; `{{` and `}}` are literal braces.
+fn template(
+    text: &str,
+    placeholder: &dyn Fn(&str) -> Result<Part, String>,
+) -> Result<Vec<Part>, String> {
     let text = unquote(text)?;
     let mut parts = Vec::new();
     let mut lit = String::new();
@@ -228,20 +234,7 @@ fn template(text: &str, spec: &LogSpec) -> Result<Vec<Part>, String> {
                 if !lit.is_empty() {
                     parts.push(Part::Text(std::mem::take(&mut lit)));
                 }
-                parts.push(match name.trim() {
-                    "n" => Part::N,
-                    "threshold" => Part::Threshold,
-                    "window" => Part::Window,
-                    "group" => Part::Group,
-                    "rule" => Part::Rule,
-                    col => Part::Column(column(spec, col).ok_or_else(|| {
-                        format!(
-                            "unknown placeholder '{{{col}}}' (use n, threshold, window, group, \
-                             rule or a column of {}.log)",
-                            spec.path
-                        )
-                    })?),
-                });
+                parts.push(placeholder(name.trim())?);
             }
             _ => lit.push(c),
         }
@@ -250,6 +243,45 @@ fn template(text: &str, spec: &LogSpec) -> Result<Vec<Part>, String> {
         parts.push(Part::Text(lit));
     }
     Ok(parts)
+}
+
+/// The placeholders of a rule with a threshold.
+fn count_part(name: &str, spec: &LogSpec) -> Result<Part, String> {
+    Ok(match name {
+        "n" => Part::N,
+        "threshold" => Part::Threshold,
+        "window" => Part::Window,
+        "group" => Part::Group,
+        "rule" => Part::Rule,
+        col => Part::Column(column(spec, col).ok_or_else(|| {
+            format!(
+                "unknown placeholder '{{{col}}}' (use n, threshold, window, group, rule or a \
+                 column of {}.log)",
+                spec.path
+            )
+        })?),
+    })
+}
+
+/// The placeholders of a rule with `first` and `then`.
+fn step_part(name: &str, first: &LogSpec, then: &LogSpec) -> Result<Part, String> {
+    let known = match name.split_once('.') {
+        Some(("first", col)) => column(first, col).map(Part::First),
+        Some(("then", col)) => column(then, col).map(Part::Column),
+        _ => match name {
+            "within" => Some(Part::Window),
+            "group" => Some(Part::Group),
+            "rule" => Some(Part::Rule),
+            _ => None,
+        },
+    };
+    known.ok_or_else(|| {
+        format!(
+            "unknown placeholder '{{{name}}}' (use within, group, rule, first.<column of {}.log> \
+             or then.<column of {}.log>)",
+            first.path, then.path
+        )
+    })
 }
 
 /// The statements of one block, gathered before the log is known.
@@ -261,9 +293,34 @@ struct Block {
     count: Option<(usize, String)>,
     above: Option<(usize, String)>,
     window: Option<(usize, String)>,
+    first: Option<(usize, String)>,
+    then: Option<(usize, String)>,
+    by: Option<(usize, String)>,
+    within: Option<(usize, String)>,
     suppress: Option<(usize, String)>,
     msg: Option<(usize, String)>,
     sub: Option<(usize, String)>,
+}
+
+impl Block {
+    /// Where the value of `key` goes.
+    fn slot(&mut self, key: &str) -> Option<&mut Option<(usize, String)>> {
+        Some(match key {
+            "log" => &mut self.log,
+            "group" => &mut self.group,
+            "count" | "sum" => &mut self.count,
+            "above" => &mut self.above,
+            "window" => &mut self.window,
+            "first" => &mut self.first,
+            "then" => &mut self.then,
+            "by" => &mut self.by,
+            "within" => &mut self.within,
+            "suppress" => &mut self.suppress,
+            "msg" => &mut self.msg,
+            "sub" => &mut self.sub,
+            _ => return None,
+        })
+    }
 }
 
 type ColumnOf<'a> = dyn Fn(usize, &str) -> Result<usize, RuleError> + 'a;
@@ -385,7 +442,11 @@ fn set(
     Ok(())
 }
 
-fn build(name: String, line: usize, b: Block, lists: &Lists) -> Result<Rule, RuleError> {
+fn build(name: String, line: usize, b: Block, lists: &Lists) -> Result<Entry, RuleError> {
+    if b.first.is_some() || b.then.is_some() || b.by.is_some() || b.within.is_some() {
+        let rule = sequence(name, line, b, lists)?;
+        return Ok(Entry::Sequence(Box::new(rule)));
+    }
     let err = |line: usize, message: String| RuleError { line, message };
     let (log_line, log_name) = b.log.unwrap_or((line, "conn".into()));
     let log = log_spec(&log_name).ok_or_else(|| {
@@ -438,18 +499,18 @@ fn build(name: String, line: usize, b: Block, lists: &Lists) -> Result<Rule, Rul
         .map(|(at, text)| window(&text).map_err(|m| err(at, m)))
         .transpose()?;
     let suppress = match b.suppress {
-        None => 3_600_000_000,
+        None => SUPPRESS,
         Some((at, text)) => duration(&text).map_err(|m| err(at, m))?,
     };
     let msg = b
         .msg
-        .map(|(at, t)| template(&t, log).map_err(|m| err(at, m)))
+        .map(|(at, t)| template(&t, &|p| count_part(p, log)).map_err(|m| err(at, m)))
         .transpose()?;
     let sub = b
         .sub
-        .map(|(at, t)| template(&t, log).map_err(|m| err(at, m)))
+        .map(|(at, t)| template(&t, &|p| count_part(p, log)).map_err(|m| err(at, m)))
         .transpose()?;
-    Ok(Rule {
+    Ok(Entry::Count(Box::new(Rule {
         name,
         log,
         cond,
@@ -458,6 +519,83 @@ fn build(name: String, line: usize, b: Block, lists: &Lists) -> Result<Rule, Rul
         above,
         above_text,
         window,
+        suppress,
+        msg,
+        sub,
+    })))
+}
+
+/// `first`/`then <log> [where <condition>]`.
+fn step(text: &str, lists: &Lists) -> Result<Step, String> {
+    let (name, rest) = text
+        .split_once(char::is_whitespace)
+        .map_or((text, ""), |(name, rest)| (name, rest.trim()));
+    let log = log_spec(name)
+        .ok_or_else(|| format!("unknown log '{name}' (rules read: {})", log_names()))?;
+    if rest.is_empty() {
+        return Ok(Step { log, cond: None });
+    }
+    let cond = rest
+        .strip_prefix("where")
+        .filter(|c| c.starts_with([' ', '\t', '(']))
+        .ok_or("use '<log>' or '<log> where <condition>'")?;
+    let columns = log.fields;
+    let cond = expr::parse(cond, expr::Names { columns, lists })
+        .map_err(|m| format!("in where: {m} ({}.log)", log.path))?;
+    let cond = Some(cond);
+    Ok(Step { log, cond })
+}
+
+/// A rule with `first` and `then`.
+fn sequence(name: String, line: usize, b: Block, lists: &Lists) -> Result<Sequence, RuleError> {
+    let err = |line: usize, message: String| RuleError { line, message };
+    let other = [&b.log, &b.group, &b.count, &b.above, &b.window];
+    let other = other.into_iter().flatten().map(|(at, _)| *at);
+    if let Some(at) = other.chain(b.wheres.iter().map(|(at, _)| *at)).min() {
+        let keys = "a rule with 'first' and 'then' has only by, within, suppress, msg and sub \
+                    besides them (conditions stand behind the log: 'then ssh where ..')";
+        return Err(err(at, keys.into()));
+    }
+    let need = |key: &str, slot: Option<(usize, String)>| {
+        slot.ok_or_else(|| {
+            let all = "first, then, by and within belong together";
+            err(line, format!("rule {name} has no '{key}' ({all})"))
+        })
+    };
+    let (at, text) = need("first", b.first)?;
+    let first = step(&text, lists).map_err(|m| err(at, format!("in first: {m}")))?;
+    let (at, text) = need("then", b.then)?;
+    let then = step(&text, lists).map_err(|m| err(at, format!("in then: {m}")))?;
+    let (at, text) = need("by", b.by)?;
+    let mut by = Vec::new();
+    for pair in text.split(',') {
+        let (a, b) = pair.split_once('=').unwrap_or((pair, pair));
+        let col = |log: &LogSpec, name: &str| {
+            let name = name.trim();
+            column(log, name)
+                .ok_or_else(|| err(at, format!("unknown column '{name}' in {}.log", log.path)))
+        };
+        by.push((col(first.log, a)?, col(then.log, b)?));
+    }
+    let (at, within_text) = need("within", b.within)?;
+    let within = duration(&within_text).map_err(|m| err(at, m))?;
+    let suppress = match b.suppress {
+        None => SUPPRESS,
+        Some((at, text)) => duration(&text).map_err(|m| err(at, m))?,
+    };
+    let text = |slot: Option<(usize, String)>| {
+        let part = |p: &str| step_part(p, first.log, then.log);
+        slot.map(|(at, t)| template(&t, &part).map_err(|m| err(at, m)))
+            .transpose()
+    };
+    let (msg, sub) = (text(b.msg)?, text(b.sub)?);
+    Ok(Sequence {
+        name,
+        first,
+        then,
+        by,
+        within,
+        within_text,
         suppress,
         msg,
         sub,
@@ -519,7 +657,7 @@ pub(super) fn parse(src: &str, load: &mut Load<'_>) -> Result<Rules, RuleError> 
                 ),
             ));
         }
-        if rules.iter().any(|r: &Rule| r.name == name) {
+        if rules.iter().any(|r: &Entry| r.name() == name) {
             return Err(err(s.line, format!("rule {name} is defined twice")));
         }
         match stmts.next() {
@@ -542,14 +680,6 @@ pub(super) fn parse(src: &str, load: &mut Load<'_>) -> Result<Rules, RuleError> 
                     b.wheres.push((st.line, value.to_string()));
                     continue;
                 }
-                "log" => &mut b.log,
-                "group" => &mut b.group,
-                "count" | "sum" => &mut b.count,
-                "above" => &mut b.above,
-                "window" => &mut b.window,
-                "suppress" => &mut b.suppress,
-                "msg" => &mut b.msg,
-                "sub" => &mut b.sub,
                 "rule" => {
                     return Err(err(st.line, format!("rule {name} is not closed with '}}'")));
                 }
@@ -559,15 +689,15 @@ pub(super) fn parse(src: &str, load: &mut Load<'_>) -> Result<Rules, RuleError> 
                         format!("a list stands outside the rules: close rule {name} with '}}'"),
                     ));
                 }
-                other => {
-                    return Err(err(
+                other => b.slot(other).ok_or_else(|| {
+                    err(
                         st.line,
                         format!(
                             "unknown key '{other}' (keys: log, where, group, count, above, \
-                             window, suppress, msg, sub)"
+                             window, suppress, msg, sub; or first, then, by, within)"
                         ),
-                    ));
-                }
+                    )
+                })?,
             };
             if slot.is_some() {
                 let what = if matches!(key, "count" | "sum") {
@@ -632,6 +762,37 @@ mod tests {
         let note = "hosts.txt: 1 entries of other types are not in the list hosts (1 are)";
         assert_eq!(r.notes(), [note]);
         for (text, line, want) in [
+            (
+                "rule A { first dns; then conn; by id.orig_h }",
+                1,
+                "no 'within'",
+            ),
+            ("rule A {\nfirst dns\nabove 1 }", 3, "besides them"),
+            (
+                "rule A { first dns if x; then conn; by uid; within 1s }",
+                1,
+                "in first: use",
+            ),
+            (
+                "rule A { first dns; then conn where y; by uid; within 1s }",
+                1,
+                "in then: in where",
+            ),
+            (
+                "rule A { first dns; then conn; by query = uid, x; within 1s }",
+                1,
+                "'x' in dns.log",
+            ),
+            (
+                "rule A { first dns; then conn; by uid; within 1s; msg {n} }",
+                1,
+                "placeholder",
+            ),
+            (
+                "rule A { first dns; then conn; by uid; within 1s; msg {first.service} }",
+                1,
+                "placeholder",
+            ),
             ("set a addr {1.2.3.4}\nset a addr {::1}", 2, "defined twice"),
             ("set a addr {1.2.3.4, x}", 1, "no address"),
             ("set a addr {1.2.3.4", 1, "expected '}'"),

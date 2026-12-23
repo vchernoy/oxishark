@@ -145,27 +145,25 @@ impl Watch {
             if k > 0 {
                 out.push(',');
             }
-            let uids = f
-                .outputs
-                .iter()
-                .find(|o| o.spec.path == t.log)
-                .map(|o| {
+            // An alert over alerts stands for the rows behind those.
+            let over = t.iter().filter(|t| t.log == rules::SPEC.path);
+            let below = over.flat_map(|t| t.rows.iter().filter_map(|&k| triggers.get(k)));
+            let mut uids: Vec<&str> = Vec::new();
+            for t in t.iter().chain(below.flatten()) {
+                if let Some(o) = f.outputs.iter().find(|o| o.spec.path == t.log) {
                     let col = uid_column(o.spec);
-                    t.rows
-                        .iter()
-                        .filter_map(|&r| o.rows.get(r)?.get(col?))
-                        .collect::<Vec<_>>()
-                        .join(",")
-                })
-                .unwrap_or_default();
-            push_json_str(out, &selector(&uids, &f.by_uid));
+                    uids.extend(t.rows.iter().filter_map(|&r| o.rows.get(r)?.get(col?)));
+                }
+            }
+            push_json_str(out, &selector(&uids.join(","), &f.by_uid));
         }
         out.push_str("],\"triggers\":[");
         for (k, t) in triggers.iter().enumerate() {
             if k > 0 {
                 out.push(',');
             }
-            out.push_str(&t.rows.len().to_string());
+            let rows: usize = t.iter().map(|t| t.rows.len()).sum();
+            out.push_str(&rows.to_string());
         }
         out.push_str("],\"log\":");
         if notice.rows.is_empty() {
@@ -234,7 +232,7 @@ impl Session {
                 format!("rule {name} is on above already: switch it off or rename yours")
             })
         });
-        if let Err(e) = custom {
+        if let Err(e) = custom.and_then(|()| rules.check()) {
             return failure(&format!("your rules: {e}"));
         }
         out.push_str("],");
