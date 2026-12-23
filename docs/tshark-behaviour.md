@@ -411,6 +411,9 @@ observed, not necessarily its intent.
   size up to `80000000` with the data missing. After a chunk an empty size line ends the body there (a `GET` behind it is read). After the
   chunk data anything but CRLF or LF ends the body (`5\r\nhelloXX0\r\n`), a lone CR at the end is waited for. After the last chunk (`0`)
   one finished trailer line is enough, with no blank line; a blank line ends the body there; with nothing after `0\r\n` it waits.
+- Observed on 4.2.2 (`corpus/tcp_cases`, `bad_line_*`, `length_*`, #88): a header line with no colon does not stop tshark from reading the
+  headers that follow it: a `Transfer-Encoding: chunked` line before or after it makes the body chunked (a missing chunk is waited for, `0\r\n\r\n`
+  completes the request), a `Content-Length` before it counts unless another one follows it (the last one wins).
 - Observed on 4.2.2 (`corpus/tcp_cases`, #87): header lines with no request or status line (`User-Agent: ...` with a `Content-Length`
   bigger than the data, in the first segment seen of a stream) do not start a reassembly, with or without a blank line in front;
   the following segments show no reassembly fields.
