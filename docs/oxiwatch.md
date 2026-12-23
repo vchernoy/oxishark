@@ -25,6 +25,10 @@ with it, and mixing the two would make flags collide. Both binaries share the li
 `oxiwatch` itself is only the connection table (`src/conn.rs`), the reduction of a dissected frame
 to what the table needs (`src/packet.rs`) and Zeek's log format (`src/log.rs`).
 
+For one run that gives both, `oxishark --ox-log <names|all>` writes these logs next to its packet
+output (`crates/oxishark-cli/src/ox_log.rs`, #612; the options are in the README). A log added here
+appears there by itself. `--checksums` and `--rules` exist only in `oxiwatch` for now.
+
 ## Adding a log
 
 Every frame is dissected once; the connection table counts it and returns its connection (`Seen`:

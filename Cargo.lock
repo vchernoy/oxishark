@@ -172,6 +172,7 @@ dependencies = [
  "oxishark-core",
  "oxishark-filter",
  "oxishark-input",
+ "oxiwatch",
  "rustix",
  "tz-rs",
 ]

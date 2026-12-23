@@ -89,7 +89,7 @@ marked † are new or much wider than in release 0.0.2. To have them in the CLI 
 | First fields only | NTP, DHCPv6, SSDP, IGMP, OSPF, VRRP, SCTP, DCCP, MPLS, LLDP, AH, ESP |
 | tshark flags | `-r`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, `--export-objects http` †, and `-z` for conversations, endpoints, I/O, address trees, following a stream (TCP †) and the protocol hierarchy (partial, [#199](../../issues/199)). Choose columns with `-e`: plain `oxishark -r file` has no summary output yet |
 | Browser | the same dissectors and nearly all the same filters, offline, with statistics, connections and alerts |
-| Zeek-style logs | a second program, [`oxiwatch`](docs/oxiwatch.md), for now installed with Rust: `cargo install oxiwatch` |
+| Zeek-style logs | [`--ox-log`](#zeek-style-logs-in-the-same-run), and a second program, [`oxiwatch`](docs/oxiwatch.md), for now installed with Rust: `cargo install oxiwatch` |
 
 How this is checked. Every change is compared with tshark in CI, and the results are published:
 
@@ -684,6 +684,33 @@ to reject other capture formats. The other accepted reader names are
 (Ethernet snoop v2 only). The first selector wins. The CLI checks the
 detected format after decompression, before creating a destination.
 Other extensions, including scripts, are unsupported.
+
+### Zeek-style logs in the same run
+
+```sh
+oxishark -r input.pcap -T fields -e ip.src -e tcp.port --ox-log conn,dns --ox-log-dir logs
+oxishark -r input.pcap -q --ox-log all --ox-log-format json --ox-log-dir logs
+```
+
+`--ox-log` writes the logs of [`oxiwatch`](docs/oxiwatch.md) (`conn.log`,
+`dns.log`, `http.log`, ...) next to the packet output. tshark has no such
+option; without it nothing changes.
+
+- `--ox-log all`, or a list of names; a log without rows gives no file
+  (`conn.log` always does).
+- `--ox-log-dir <dir>`: an existing directory, by default the current one.
+  Log files that are there are replaced. With `-q` alone, `--ox-log-dir -`
+  prints the logs, after any `-z` statistics.
+- `--ox-log-format tsv|json`: Zeek's text format (default) or JSON lines.
+- The logs cover every frame that is read, up to `-c` and after `-R`. They
+  follow Zeek, so `-Y`, `-d`, `-o` and `-n` do not change them: a
+  connection's state needs all of its packets.
+- When the logs cannot be written, that is a warning if there is other
+  output, and exit code 2 if there is none.
+
+The logs dissect each frame on their own, so a run with both takes about as
+long as `oxishark` and `oxiwatch` one after the other, or up to a fifth
+longer.
 
 ### Export HTTP objects
 

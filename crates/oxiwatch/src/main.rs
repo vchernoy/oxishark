@@ -2,11 +2,10 @@
 
 use oxishark_core::Compat;
 use oxishark_input::{OpenFailure, open_capture, read_error};
-use oxiwatch::{Logs, Output, log, rules::Rules, writer};
-use std::io::{BufWriter, Write};
+use oxiwatch::{Logs, rules::Rules, save};
+use std::io::BufWriter;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The version and the commit it was built from (`build.rs`).
 const VERSION: &str = concat!(
@@ -90,22 +89,6 @@ fn parse(args: &[String]) -> Result<Command, String> {
     }))
 }
 
-fn now() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    log::stamp(secs)
-}
-
-fn write(out: &mut impl Write, o: &Output, opened: &str, json: bool) -> std::io::Result<()> {
-    if json {
-        writer::write_json(out, o.spec, &o.rows)?;
-    } else {
-        writer::write_text(out, o.spec, &o.rows, opened, now)?;
-    }
-    out.flush()
-}
-
 /// The rules of every `--rules` file, in order.
 fn load_rules(paths: &[PathBuf]) -> Result<Rules, String> {
     let mut rules = Rules::default();
@@ -143,7 +126,7 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let opened = now();
+    let opened = save::now();
     let mut reader = match open_capture(&o.input, true, Compat::default()) {
         Ok(r) => r,
         Err((e, OpenFailure::Format)) => {
@@ -185,30 +168,23 @@ fn main() -> ExitCode {
     }
     let result = if o.stdout {
         match outputs.iter().find(|out| out.spec.path == o.log) {
-            Some(out) => write(
+            Some(out) => out.write(
                 &mut BufWriter::new(std::io::stdout().lock()),
-                out,
                 &opened,
                 o.json,
             ),
-            None if o.log == log::SPEC.path || o.log == oxiwatch::rules::SPEC.path => Ok(()),
             // A known log with no rows prints nothing; an unknown name is an error.
+            None if o.log == oxiwatch::rules::SPEC.path => Ok(()),
+            None if save::names().contains(&o.log.as_str()) => Ok(()),
             None => {
-                if oxiwatch::analyzers::specs().iter().any(|s| s.path == o.log) {
-                    Ok(())
-                } else {
-                    eprintln!("oxiwatch: unknown log: {}", o.log);
-                    return ExitCode::from(1);
-                }
+                eprintln!("oxiwatch: unknown log: {}", o.log);
+                return ExitCode::from(1);
             }
         }
     } else {
-        outputs.iter().try_for_each(|out| {
-            let path = o.dir.join(format!("{}.log", out.spec.path));
-            std::fs::File::create(&path)
-                .and_then(|f| write(&mut BufWriter::new(f), out, &opened, o.json))
-                .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))
-        })
+        outputs
+            .iter()
+            .try_for_each(|out| out.save(&o.dir, &opened, o.json))
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
