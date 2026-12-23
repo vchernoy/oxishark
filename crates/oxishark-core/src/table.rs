@@ -785,7 +785,9 @@ pub fn is_endpoint(name: &str) -> bool {
     ENDPOINTS.iter().any(|&(alias, _, _)| alias == name)
 }
 
-fn sources(name: &str) -> (&str, &str) {
+/// The fields whose values `name` shows: two for `ip.addr` and the like, else twice the same.
+#[must_use]
+pub fn sources(name: &str) -> (&str, &str) {
     ENDPOINTS
         .iter()
         .find(|&&(alias, _, _)| alias == name)

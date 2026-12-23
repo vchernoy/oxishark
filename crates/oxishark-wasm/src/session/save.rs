@@ -150,7 +150,7 @@ impl Session {
                     let fr = self
                         .save_frame(i, bytes, base)
                         .ok_or_else(|| format!("frame {} is missing from the spool", i + 1))?;
-                    self.pass_with(f, job.probe, i, &fr)
+                    self.pass_with(f, &job.probe, i, &fr)
                 };
             }
             if pass {

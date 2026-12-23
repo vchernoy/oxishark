@@ -2,7 +2,8 @@
 
 use crate::args::{FieldSpec, Occurrence, Options, Quote, field_spec};
 use oxishark_core::names::Transport;
-use oxishark_core::table::{field_layer_iter, field_layer_values, field_values};
+use oxishark_core::nametable::NameTable;
+use oxishark_core::table::{field_layer_iter, field_layer_values, field_values, sources};
 use oxishark_core::{Compat, Fields, Frame};
 
 /// Appends the `-T fields` preamble (BOM, header row) to `out`.
@@ -50,70 +51,246 @@ fn flag_values(spec: &FieldSpec<'_>, fr: &Frame<'_>, fields: &Fields) -> Option<
     )
 }
 
-/// Render borrowed values directly into the reusable row buffer.
-pub(crate) fn push_row(
+/// How one column finds its values.
+#[derive(Clone, Copy)]
+enum Column {
+    /// Always empty.
+    Blank,
+    /// Values of up to two fields (numbers in [`Rows::names`]), copied as they are.
+    Direct(usize, usize),
+    /// The same, escaped and quoted as asked.
+    Cell(usize, usize),
+    /// The same, unless names are resolved for this field.
+    Named(usize, usize),
+    /// Computed from a flags field: empty when the frame does not have that field.
+    Flags(usize),
+    /// Anything else, looked up without the index.
+    Other,
+}
+
+/// No value (in the lists of [`Rows`]).
+const NONE: u32 = u32::MAX;
+
+/// Lays out `-T fields` rows. The fields of a frame are sorted into the columns in one pass, so a
+/// row costs the columns plus the fields, not one search through all the fields per column.
+pub(crate) struct Rows<'s> {
+    selectors: &'s [Selector<'s>],
+    columns: Vec<Column>,
+    /// The fields the columns read.
+    names: NameTable,
+    /// For each of `names`, the first and last value of the current frame (positions in its
+    /// field list).
+    ends: Vec<(u32, u32)>,
+    /// For each field of the current frame, the next one with the same name.
+    next: Vec<u32>,
+}
+
+/// The values of one or two fields in dissection order.
+struct Values<'a> {
+    fields: &'a Fields,
+    next: &'a [u32],
+    a: u32,
+    b: u32,
+}
+
+impl<'a> Iterator for Values<'a> {
+    type Item = &'a str;
+
+    fn next(&mut self) -> Option<&'a str> {
+        let at = self.a.min(self.b) as usize;
+        let after = *self.next.get(at)?;
+        if self.a <= self.b {
+            self.a = after;
+        } else {
+            self.b = after;
+        }
+        self.fields.0.get(at).map(|(_, v)| v.as_str())
+    }
+}
+
+impl<'s> Rows<'s> {
+    pub(crate) fn new(selectors: &'s [Selector<'s>]) -> Self {
+        let kinds = || selectors.iter().map(|e| e.as_ref().map(|(_, spec)| spec));
+        let indexed = |spec: &FieldSpec<'_>| {
+            spec.nth.is_none() && !matches!(spec.name, "" | "frame.number" | crate::args::COMMENT)
+        };
+        // The field a flags column cannot do without comes first among its dependencies.
+        let flags_base = |spec: &FieldSpec<'_>| {
+            let mut base = None;
+            if let Some((def, _)) = spec.bits {
+                def.each_dependency(|name| {
+                    base.get_or_insert(name);
+                });
+            }
+            base
+        };
+        let names = NameTable::new(kinds().flatten().filter(|s| indexed(s)).flat_map(|spec| {
+            let (a, b) = flags_base(spec).map_or_else(|| sources(spec.name), |base| (base, base));
+            [a, b]
+        }));
+        let number = |name: &str| names.number(name).unwrap_or(usize::MAX);
+        let columns = kinds()
+            .map(|spec| {
+                let Some(spec) = spec.filter(|s| !s.name.is_empty()) else {
+                    return Column::Blank;
+                };
+                if !indexed(spec) {
+                    return Column::Other;
+                }
+                if spec.bits.is_some() {
+                    return flags_base(spec).map_or(Column::Other, |n| Column::Flags(number(n)));
+                }
+                let (a, b) = sources(spec.name);
+                // One list is enough when both names are the same.
+                let (a, b) = (number(a), if a == b { usize::MAX } else { number(b) });
+                if spec.direct_tsv {
+                    Column::Direct(a, b)
+                } else if spec.name.ends_with("host") || spec.name.ends_with("_resolved") {
+                    Column::Named(a, b)
+                } else {
+                    Column::Cell(a, b)
+                }
+            })
+            .collect();
+        Self {
+            selectors,
+            columns,
+            ends: vec![(NONE, NONE); names.len()],
+            names,
+            next: Vec::new(),
+        }
+    }
+
+    /// Sorts the fields of a frame into the lists.
+    fn index(&mut self, fields: &Fields) {
+        self.ends.fill((NONE, NONE));
+        self.next.clear();
+        self.next.resize(fields.0.len(), NONE);
+        for (at, (name, _)) in (0u32..).zip(&fields.0) {
+            let Some(ends) = self.names.number(name).and_then(|n| self.ends.get_mut(n)) else {
+                continue;
+            };
+            match self.next.get_mut(ends.1 as usize) {
+                Some(last) => *last = at,
+                None => ends.0 = at,
+            }
+            ends.1 = at;
+        }
+    }
+
+    fn values<'a>(&'a self, a: usize, b: usize, fields: &'a Fields) -> Values<'a> {
+        let first = |n: usize| self.ends.get(n).map_or(NONE, |e| e.0);
+        Values {
+            fields,
+            next: &self.next,
+            a: first(a),
+            b: first(b),
+        }
+    }
+
+    /// Renders borrowed values directly into the reusable row buffer.
+    pub(crate) fn push(
+        &mut self,
+        out: &mut Vec<u8>,
+        fr: &Frame<'_>,
+        dissected: &Fields,
+        o: &Options,
+        compat: Compat,
+    ) {
+        self.index(dissected);
+        for (i, (entry, column)) in self.selectors.iter().zip(&self.columns).enumerate() {
+            if i > 0 {
+                out.push(o.separator);
+            }
+            match *column {
+                Column::Blank => {}
+                Column::Direct(a, b) => {
+                    let mut values = self.values(a, b, dissected);
+                    if let Some(first) = values.next() {
+                        out.extend_from_slice(first.as_bytes());
+                        for next in values {
+                            append(out, &[o.aggregator], o, compat);
+                            out.extend_from_slice(next.as_bytes());
+                        }
+                    }
+                }
+                Column::Cell(a, b) => {
+                    let mut values = self.values(a, b, dissected).peekable();
+                    if values.peek().is_some() {
+                        cell(out, values, o, compat);
+                    }
+                }
+                Column::Named(a, b) => {
+                    let mut values = self.values(a, b, dissected).peekable();
+                    let Some((_, spec)) = entry.as_ref().filter(|_| values.peek().is_some()) else {
+                        continue;
+                    };
+                    if o.hosts.applies(spec.name) || mac_resolved(o, spec.name) {
+                        let values = selected_values(fr, dissected, spec, o);
+                        cell(out, values.iter().map(String::as_str), o, compat);
+                    } else {
+                        cell(out, values, o, compat);
+                    }
+                }
+                Column::Flags(base) => {
+                    if self.values(base, usize::MAX, dissected).next().is_none() {
+                        continue;
+                    }
+                    let values = entry
+                        .as_ref()
+                        .and_then(|(_, spec)| flag_values(spec, fr, dissected));
+                    if let Some(values) = values {
+                        cell(out, values.iter().map(String::as_str), o, compat);
+                    }
+                }
+                Column::Other => {
+                    if let Some((_, spec)) = entry {
+                        push_other(out, fr, dissected, o, compat, spec);
+                    }
+                }
+            }
+        }
+        out.push(b'\n');
+    }
+}
+
+/// A column the index does not serve: the frame number, comments and `field#N`.
+fn push_other(
     out: &mut Vec<u8>,
     fr: &Frame<'_>,
     dissected: &Fields,
     o: &Options,
     compat: Compat,
-    selectors: &[Selector<'_>],
+    spec: &FieldSpec<'_>,
 ) {
-    for (i, entry) in selectors.iter().enumerate() {
-        if i > 0 {
-            out.push(o.separator);
-        }
-        let Some((_, spec)) = entry else { continue };
-        if spec.direct_tsv {
-            let mut values = dissected.get_all(spec.name);
-            if let Some(first) = values.next() {
-                out.extend_from_slice(first.as_bytes());
-                for next in values {
-                    append(out, &[o.aggregator], o, compat);
-                    out.extend_from_slice(next.as_bytes());
-                }
-            }
-            continue;
-        }
-        if spec.nth.is_some() && crate::args::is_output_protocol(spec.name) {
-            continue;
-        }
-        if spec.name == "frame.number" {
-            if spec.nth.unwrap_or(1) == 1 {
-                // Decimal digits need no escaping unless one is the separator.
-                if o.quote == Quote::None && !o.separator.is_ascii_digit() {
-                    use std::io::Write as _;
-                    let _ = write!(out, "{}", fr.number);
-                } else {
-                    let number = fr.number.to_string();
-                    cell(out, std::iter::once(number.as_str()), o, compat);
-                }
-            }
-        } else if spec.name == crate::args::COMMENT {
-            if spec.nth.unwrap_or(1) == 1 {
-                cell_with(out, dissected.get_all(spec.name), o, compat, comment_text);
-            }
-        } else if spec.bits.is_some() {
-            if let Some(values) = flag_values(spec, fr, dissected) {
-                cell(out, values.iter().map(String::as_str), o, compat);
-            }
-        } else if o.hosts.applies(spec.name) || mac_resolved(o, spec.name) {
-            let values = selected_values(fr, dissected, spec, o);
-            cell(out, values.iter().map(String::as_str), o, compat);
-        } else if let Some(n) = spec.nth {
-            cell(out, field_layer_iter(dissected, spec.name, n), o, compat);
-        } else if spec.endpoint {
-            cell(
-                out,
-                oxishark_core::table::output_values(dissected, spec.name),
-                o,
-                compat,
-            );
-        } else if !spec.name.is_empty() {
-            cell(out, dissected.get_all(spec.name), o, compat);
-        }
+    if spec.nth.is_some() && crate::args::is_output_protocol(spec.name) {
+        return;
     }
-    out.push(b'\n');
+    if spec.name == "frame.number" {
+        if spec.nth.unwrap_or(1) == 1 {
+            // Decimal digits need no escaping unless one is the separator.
+            if o.quote == Quote::None && !o.separator.is_ascii_digit() {
+                use std::io::Write as _;
+                let _ = write!(out, "{}", fr.number);
+            } else {
+                let number = fr.number.to_string();
+                cell(out, std::iter::once(number.as_str()), o, compat);
+            }
+        }
+    } else if spec.name == crate::args::COMMENT {
+        if spec.nth.unwrap_or(1) == 1 {
+            cell_with(out, dissected.get_all(spec.name), o, compat, comment_text);
+        }
+    } else if spec.bits.is_some() {
+        if let Some(values) = flag_values(spec, fr, dissected) {
+            cell(out, values.iter().map(String::as_str), o, compat);
+        }
+    } else if o.hosts.applies(spec.name) || mac_resolved(o, spec.name) {
+        let values = selected_values(fr, dissected, spec, o);
+        cell(out, values.iter().map(String::as_str), o, compat);
+    } else if let Some(n) = spec.nth {
+        cell(out, field_layer_iter(dissected, spec.name, n), o, compat);
+    }
 }
 
 /// 4.6 escapes the joined cell, including the aggregator itself.
@@ -671,7 +848,7 @@ mod tests {
             let (mut plan, _) = resolve(&options, compat);
             let mut fast = Vec::new();
             let mut reference = Vec::new();
-            push_row(&mut fast, &frame, &fields, &options, compat, &plan);
+            Rows::new(&plan).push(&mut fast, &frame, &fields, &options, compat);
             for (_, spec) in plan.iter_mut().flatten() {
                 assert_eq!(
                     spec.direct_tsv,
@@ -679,7 +856,7 @@ mod tests {
                 );
                 spec.direct_tsv = false;
             }
-            push_row(&mut reference, &frame, &fields, &options, compat, &plan);
+            Rows::new(&plan).push(&mut reference, &frame, &fields, &options, compat);
             assert_eq!(fast, reference);
         }
     }

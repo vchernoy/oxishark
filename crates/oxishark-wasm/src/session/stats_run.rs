@@ -107,7 +107,7 @@ fn push_f64(out: &mut String, v: f64) {
 /// The fields of frame `i` with what the statistics taps see (dissected completely, as the CLI does
 /// for `-z`), plus what its conversation adds.
 fn taps_fields(store: &Store, i: usize, fr: &Frame<'_>) -> Fields {
-    store.dissect_record(FieldPlan::default(), i, fr, true)
+    store.dissect_record(&FieldPlan::default(), i, fr, true)
 }
 
 fn push_hierarchy(out: &mut String, tree: &Hierarchy) {

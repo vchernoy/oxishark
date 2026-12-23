@@ -800,6 +800,14 @@ mod tests {
         assert!(f.0.len() < 1_000_100, "{} fields", f.0.len());
         assert!(f.0.len() > 900_000);
         assert_eq!(f.11.last(), Some(&"_ws.malformed"));
+
+        // The limit does not depend on the fields asked for.
+        let plan = crate::dissect::FieldPlan::new(["dns.id"].into_iter());
+        let mut few = Fields::scratch_for(crate::Compat::V46, &plan);
+        few.12 = d.len();
+        assert!(!parse(&d, (false, false), &mut few));
+        assert_eq!(few.0, [("dns.id", "0x0001".to_string())]);
+        assert_eq!(few.11.last(), Some(&"_ws.malformed"));
     }
 
     #[test]

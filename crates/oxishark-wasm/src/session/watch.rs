@@ -14,6 +14,7 @@ use oxiwatch::rules::{self, Rules};
 use oxiwatch::{Conn, Logs, Output, log, writer};
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
 
 /// The logs of a pass: being filled, then finished.
@@ -29,7 +30,8 @@ pub(super) struct Finished {
     conns: Vec<Conn>,
     /// `conn.log`, then each protocol log that has rows (the order of `oxiwatch`'s files).
     outputs: Vec<Output>,
-    /// The display filter of each connection, by uid.
+    /// The display filter of each connection, by uid, and for each certificate the filter of the
+    /// first connection that showed it, by fingerprint (a row of x509.log names no connection).
     by_uid: HashMap<String, String>,
 }
 
@@ -57,13 +59,14 @@ impl Watch {
         self.done.get_or_init(|| {
             let logs = std::mem::take(&mut *self.logs.borrow_mut());
             let (conns, outputs) = logs.finish_with_conns();
-            let by_uid = outputs
+            let mut by_uid: HashMap<String, String> = outputs
                 .first()
                 .map_or(&[][..], |o| &o.rows[..])
                 .iter()
                 .zip(&conns)
                 .filter_map(|(row, c)| Some((row.get(1)?.clone(), log::selector(c))))
                 .collect();
+            by_certificate(&outputs, &mut by_uid);
             Finished {
                 conns,
                 outputs,
@@ -95,8 +98,7 @@ impl Watch {
             &writer::text(&log::SPEC, conn, &self.stamp, &self.stamp),
         );
         out.push_str(",\"logs\":[");
-        for (k, a) in oxiwatch::analyzers::all().iter().enumerate() {
-            let spec = a.spec();
+        for (k, spec) in oxiwatch::analyzers::specs().into_iter().enumerate() {
             if k > 0 {
                 out.push(',');
             }
@@ -108,6 +110,23 @@ impl Watch {
             push_log(out, spec, rows, by_uid, &self.stamp);
         }
         out.push(']');
+    }
+
+    /// What `rules` (one rule) gives on the finished logs: the log it reads, whether that log has
+    /// rows, and how many notices it raises alone.
+    fn hint(&self, rules: &Rules) -> (String, bool, usize) {
+        let f = self.finished();
+        let log = rules.logs().first().copied().unwrap_or_default();
+        let reads = f
+            .outputs
+            .iter()
+            .any(|o| o.spec.path == log && !o.rows.is_empty());
+        let alerts = if reads {
+            rules.notices(&f.outputs).rows.len()
+        } else {
+            0
+        };
+        (log.to_owned(), reads, alerts)
     }
 
     /// `"fields":[..],"rows":[[notice.log cells],..],"selectors":[..],"triggers":[..],"log":".."`:
@@ -163,19 +182,22 @@ impl Watch {
 #[wasm_bindgen]
 impl Session {
     /// The Alerts tab: the notices of the built-in rules (`crates/oxiwatch/rules/builtin.rules`)
-    /// except those named in `off` (one name per line), then of the rules in `custom` (the format
-    /// of `oxiwatch --rules`, `docs/oxiwatch.md`), on the logs of the finished Connections pass
-    /// (`stats_begin("conn,..")`).
+    /// except those named in `off` (one name per line), of the example rules
+    /// (`crates/oxiwatch/rules/examples.rules`) whose key is in `on` (one `Example::Name` per line),
+    /// then of the rules in `custom` (the format of `oxiwatch --rules`, `docs/oxiwatch.md`), on
+    /// the logs of the finished Connections pass (`stats_begin("conn,..")`). An example rule runs
+    /// as `Example::Name`, so it never clashes with a built-in rule of the same name.
     ///
     /// Returns `{"ok":true,"builtin":[{"name","about","on"},..],` and the notices (see
     /// `Watch::push_notices`) `}`, or `{"ok":false,"message":".."}` when `custom` does not parse
     /// (`your rules: line N: ..`) or no Connections pass is finished.
     #[must_use]
-    pub fn stats_notices(&self, off: &str, custom: &str) -> String {
+    pub fn stats_notices(&self, off: &str, on: &str, custom: &str) -> String {
         let Some(watch) = self.stats.as_ref().and_then(|r| r.watch()) else {
             return failure("no finished Connections pass");
         };
         let off: Vec<&str> = off.lines().map(str::trim).collect();
+        let on: Vec<&str> = on.lines().map(str::trim).collect();
         let builtin = blocks(rules::BUILTIN);
         let mut rules = Rules::default();
         let mut out = String::from("{\"ok\":true,\"builtin\":[");
@@ -200,6 +222,14 @@ impl Session {
                 ",\"on\":false}"
             });
         }
+        for e in library() {
+            if e.source == "example" && on.contains(&e.key.as_str()) {
+                match Rules::parse(&e.running()) {
+                    Ok(r) => rules.extend(r),
+                    Err(err) => return failure(&format!("{}: {err}", e.key)),
+                }
+            }
+        }
         match Rules::parse(custom) {
             Ok(r) => rules.extend(r),
             Err(e) => return failure(&format!("your rules: {e}")),
@@ -209,6 +239,44 @@ impl Session {
         out.push('}');
         out
     }
+
+    /// The rule library of the Alerts tab, for the finished Connections pass: every ready-made
+    /// rule (the built-in ones, then the examples) with what it gives on this capture.
+    ///
+    /// Returns `{"ok":true,"rules":[{"source":"built-in"|"example","key","name","about","text",
+    /// "log","reads","alerts"},..]}`: `key` is the name the rule has in
+    /// the saved switches (`Example::Name` for an example), `reads` whether the log the rule reads
+    /// has rows in this capture, `alerts` how many notices the rule alone gives. Or
+    /// `{"ok":false,"message":".."}` when no Connections pass is finished.
+    #[must_use]
+    pub fn stats_library(&self) -> String {
+        let Some(watch) = self.stats.as_ref().and_then(|r| r.watch()) else {
+            return failure("no finished Connections pass");
+        };
+        let mut out = String::from("{\"ok\":true,\"rules\":[");
+        for (k, e) in library().iter().enumerate() {
+            if k > 0 {
+                out.push(',');
+            }
+            let (log, reads, alerts) = match Rules::parse(&e.running()) {
+                Ok(r) => watch.hint(&r),
+                Err(_) => (String::new(), false, 0),
+            };
+            let _ = write!(out, "{{\"source\":\"{}\",\"key\":", e.source);
+            push_json_str(&mut out, &e.key);
+            out.push_str(",\"name\":");
+            push_json_str(&mut out, e.name);
+            out.push_str(",\"about\":");
+            push_json_str(&mut out, &e.about);
+            out.push_str(",\"text\":");
+            push_json_str(&mut out, &e.text);
+            out.push_str(",\"log\":");
+            push_json_str(&mut out, &log);
+            let _ = write!(out, ",\"reads\":{reads},\"alerts\":{alerts}}}");
+        }
+        out.push_str("]}");
+        out
+    }
 }
 
 /// `{"ok":false,"message":".."}`.
@@ -216,6 +284,60 @@ fn failure(message: &str) -> String {
     let mut out = String::from("{\"ok\":false,\"message\":");
     push_json_str(&mut out, message);
     out.push('}');
+    out
+}
+
+/// The example rules (`crates/oxiwatch/rules/examples.rules`, read only): the page offers them
+/// next to the built-in ones.
+const EXAMPLES: &str = include_str!("../../../oxiwatch/rules/examples.rules");
+
+/// A ready-made rule of the library.
+struct Entry<'a> {
+    /// `built-in` or `example`.
+    source: &'static str,
+    /// The name in the saved switches: the rule name, `Example::Name` for an example (two files
+    /// have rules of the same name with different thresholds).
+    key: String,
+    name: &'a str,
+    about: String,
+    /// The rule's text as in its file.
+    text: String,
+}
+
+impl Entry<'_> {
+    /// The text the rule runs with: an example under its key, so its notices say where it is from.
+    fn running(&self) -> String {
+        if self.source == "example" {
+            self.text.replacen(
+                &format!("rule {}", self.name),
+                &format!("rule {}", self.key),
+                1,
+            )
+        } else {
+            self.text.clone()
+        }
+    }
+}
+
+/// Every ready-made rule: the built-in ones, then the examples.
+fn library() -> Vec<Entry<'static>> {
+    let mut out = Vec::new();
+    for (source, file) in [("built-in", rules::BUILTIN), ("example", EXAMPLES)] {
+        for b in blocks(file) {
+            let key = if source == "example" {
+                format!("Example::{}", b.name)
+            } else {
+                b.name.to_owned()
+            };
+            out.push(Entry {
+                source,
+                key,
+                name: b.name,
+                about: b.about,
+                text: b.text,
+            });
+        }
+    }
     out
 }
 
@@ -261,11 +383,38 @@ fn blocks(file: &str) -> Vec<Block<'_>> {
     out
 }
 
-/// The column of a log that names its connection: `uid`, or `uids` (a set, in dhcp.log).
+/// Adds the filter of the first connection in ssl.log whose certificate chains list each
+/// fingerprint.
+fn by_certificate(outputs: &[Output], filters: &mut HashMap<String, String>) {
+    let Some(ssl) = outputs.iter().find(|o| o.spec.path == "ssl") else {
+        return;
+    };
+    let chains: Vec<usize> = (0..)
+        .zip(ssl.spec.fields)
+        .filter(|(_, (name, _))| name.ends_with("cert_chain_fps"))
+        .map(|(i, _)| i)
+        .collect();
+    let uid = uid_column(ssl.spec);
+    for row in &ssl.rows {
+        let Some(filter) = uid.and_then(|i| filters.get(row.get(i)?)).cloned() else {
+            continue;
+        };
+        for fingerprint in chains.iter().filter_map(|&i| row.get(i)) {
+            for f in fingerprint.split(',') {
+                if ![writer::UNSET, writer::EMPTY].contains(&f) && !filters.contains_key(f) {
+                    filters.insert(f.to_string(), filter.clone());
+                }
+            }
+        }
+    }
+}
+
+/// The column of a log that leads to its connection: `uid`, `uids` (a set, in dhcp.log) or a
+/// certificate's `fingerprint` (x509.log).
 fn uid_column(spec: &writer::LogSpec) -> Option<usize> {
     spec.fields
         .iter()
-        .position(|(n, _)| *n == "uid" || *n == "uids")
+        .position(|(n, _)| matches!(*n, "uid" | "uids" | "fingerprint"))
 }
 
 /// The rows as JSON arrays of the cells the tab-separated log shows.
@@ -447,7 +596,7 @@ mod tests {
             .join(format!("../../web/examples/{name}"));
         let bytes = std::fs::read(path).unwrap_or_default();
         let mut s = Session::from_bytes(&bytes).unwrap_or_else(|_| unreachable!());
-        assert!(s.stats_notices("", "").contains("no finished"));
+        assert!(s.stats_notices("", "", "").contains("no finished"));
         assert!(s.stats_begin("conn,0", "").starts_with("{\"ok\":true"));
         while s.stats_progress()[2] == 0.0 {
             assert!(s.stats_step(5) > 0);
@@ -471,7 +620,7 @@ mod tests {
             }
             let want = rules.notices(&logs.finish());
             assert_eq!(want.rows.len(), fired, "{capture}");
-            let got = s.stats_notices("", "");
+            let got = s.stats_notices("", "", "");
             let mut log = String::from("\"log\":");
             if want.rows.is_empty() {
                 log.push_str("\"\"");
@@ -489,13 +638,14 @@ mod tests {
         }
         // The port scan fired at its 6th failed port: six connections.
         let (s, _) = pass("portscan.pcap");
-        let got = s.stats_notices("", "");
+        let got = s.stats_notices("", "", "");
         assert!(got.contains("\"triggers\":[6,6]"), "{got}");
         assert_eq!(got.matches("tcp.port == 54321").count(), 12, "{got}");
         assert!(got.starts_with("{\"ok\":true,\"builtin\":[{\"name\":\"Scan::Port_Scan\""));
         // A rule turned off, and a rule of the user's.
         let got = s.stats_notices(
             "Conn::Repeated_Failures\nScan::Port_Scan",
+            "",
             "rule My::Rejects { where conn_state == REJ; above 4 }",
         );
         assert!(got.contains("\"on\":false"), "{got}");
@@ -506,11 +656,43 @@ mod tests {
             1,
             "only listed: {got}"
         );
-        let bad = s.stats_notices("", "rule A {");
+        let bad = s.stats_notices("", "", "rule A {");
         assert!(
             bad.starts_with("{\"ok\":false,\"message\":\"your rules: line"),
             "{bad}"
         );
+    }
+
+    #[test]
+    fn library_hints_and_example_names() {
+        let (s, _) = pass("portscan.pcap");
+        let lib = s.stats_library();
+        assert!(lib.starts_with("{\"ok\":true,\"rules\":["), "{lib}");
+        // 3 built-in and 8 example rules; the same names are told apart by their keys.
+        assert_eq!(lib.matches("\"source\":\"built-in\"").count(), 3, "{lib}");
+        assert_eq!(lib.matches("\"source\":\"example\"").count(), 8, "{lib}");
+        assert!(
+            lib.contains("\"key\":\"Example::Scan::Port_Scan\""),
+            "{lib}"
+        );
+        assert!(
+            lib.contains("\"key\":\"Scan::Port_Scan\",\"name\":\"Scan::Port_Scan\""),
+            "{lib}"
+        );
+        // The scan gives 2 alerts the two conn rules give 1 alert each; the examples have high thresholds; the dns log is empty here.
+        assert!(
+            lib.contains("\"log\":\"conn\",\"reads\":true,\"alerts\":1"),
+            "{lib}"
+        );
+        assert!(
+            lib.contains("\"log\":\"dns\",\"reads\":false,\"alerts\":0"),
+            "{lib}"
+        );
+        // An example rule runs next to the built-in rule of its name.
+        let got = s.stats_notices("", "Example::Scan::Port_Scan", "");
+        assert!(got.starts_with("{\"ok\":true"), "{got}");
+        let bad = s.stats_notices("", "Example::Nope", "");
+        assert!(bad.starts_with("{\"ok\":true"), "{bad}");
     }
 
     #[test]
@@ -528,5 +710,33 @@ mod tests {
         );
         assert_eq!(selector("-", &by_uid), "");
         assert_eq!(selector("", &by_uid), "");
+    }
+
+    #[test]
+    fn certificates_lead_to_their_first_connection() {
+        let mut ssl = vec![writer::UNSET.to_string(); 18];
+        let mut row = |uid: &str, server: &str, client: &str| {
+            ssl[1] = uid.into();
+            ssl[15] = server.into();
+            ssl[16] = client.into();
+            ssl.clone()
+        };
+        let rows = vec![
+            row("Ca", "aa,bb", "(empty)"),
+            row("Cb", "-", "-"),
+            row("Cb", "bb,cc", "dd"),
+        ];
+        let spec = oxiwatch::analyzers::specs()
+            .into_iter()
+            .find(|s| s.path == "ssl")
+            .unwrap();
+        assert_eq!(spec.fields[15].0, "cert_chain_fps");
+        let mut filters: HashMap<String, String> = [("Ca", "a"), ("Cb", "b")]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .into();
+        by_certificate(&[Output { spec, rows }], &mut filters);
+        let mut got: Vec<_> = filters.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        got.sort();
+        assert_eq!(got, ["Ca=a", "Cb=b", "aa=a", "bb=a", "cc=b", "dd=b"]);
     }
 }

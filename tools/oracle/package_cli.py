@@ -120,7 +120,9 @@ def main():
     arch = platform.machine().lower().replace("amd64", "x86_64")
     dest = ROOT / "target/packages"
     dest.mkdir(parents=True, exist_ok=True)
-    archive = dest / f"{version.decode().replace(' ', '-')}-{SYSTEM}-{arch}.zip"
+    # "oxishark 0.0.3 (7004405f839a)": the file name leaves the commit out.
+    name = "-".join(version.decode().split()[:2])
+    archive = dest / f"{name}-{SYSTEM}-{arch}.zip"
     with ZipFile(archive, "w", ZIP_DEFLATED) as bundle:
         bundle.write(cli, BINARY)
         for name in ("LICENSE-APACHE", "LICENSE-MIT"):

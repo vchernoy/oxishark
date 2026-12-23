@@ -3738,8 +3738,22 @@ scapy (`tools/corpus/gen_tls_dissect.py`); command `-r f -o tcp.desegment_tcp_st
   `tcp.segment` for every frame and `tcp.segments`, the fields of the record and of the records after it. Its
   hierarchy is `tls`, `tcp.segments`, and a second `tls` when bytes follow the reassembled record (4.6 has no
   `tcp.segments` row). Observed identical on 4.2.2 and 4.6.10 for segment sizes of 50 bytes and more.
-- Without reassembly, a segment that begins in the middle of a record is shown as "Ignored Unknown Record" and later
-  segments of the conversation can be misread; this is not modelled (see the issue for split records without reassembly).
+- Without reassembly (`-o tcp.desegment_tcp_streams:FALSE`), a segment that begins in the middle of a record is shown as
+  "Ignored Unknown Record" in the Info column and has no TLS fields. One effect on later segments was found (#617) with
+  `corpus/tls_reasm/tls12_9443_split*.pcap` (port 9443, taken by the heuristic) on 4.2.2 and 4.6.x: when the ClientHello
+  record is cut by the end of its segment, the server's handshake records after the client's ChangeCipherSpec (the
+  NewSessionTicket) show as an encrypted handshake message (no `tls.handshake.type`), although the same ticket is
+  decoded when the ClientHello is whole (segments of 210 bytes and more) and on port 443. Sweeping segment sizes 40 to
+  720 on seven captures found no other difference on 4.2.2. Not modelled: (1) a segment that starts with the text
+  `http/` (a mid-ClientHello ALPN name, `corpus` capture `tlsf_12_ecdhe_rsa.pcap` cut at 161 bytes) is shown as plain TCP
+  on port 443, and from 19 bytes of such data on every later segment of the conversation too; (2) after a
+  ChangeCipherSpec of one direction a later Hello of that direction (a second handshake on the same connection) is
+  decoded, oxishark shows it encrypted.
+- With reassembly, when fewer than 5 bytes of a record header were held at the end of a segment, `tcp.reassembled.length`
+  of the completing segment is the held bytes plus the whole segment (the next records included), not just the record
+  (`tls12_9443_split194.pcap`, frame 12: 51, not 6) and that frame has no second `tls` layer in `frame.protocols`; the
+  segment after a held header of fewer than 5 bytes also keeps the `tls` layer even when its bytes complete the header
+  (`tls13_443_split5.pcap`, frame 84). Segments of 3, 5, 7 and 13 bytes match on 4.2.2 and 4.6.10 in fields and `-z io,phs`.
 - The Elasticsearch mapping of `tls.handshake.session_id_length` is `short` although its glossary type is FT_UINT16.
 
 ### TLS hello extensions, alerts, application data and key exchange messages (#618)

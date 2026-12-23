@@ -12,7 +12,7 @@ counter only advances, while time filters compare actual timestamps.
 ## Verify local processing
 
 1. Open the [hosted page](https://oxishark.org/) in a clean browser profile over HTTPS.
-   Wait for **Works offline**. The service worker caches the app, including the three public examples.
+   Wait for **Works offline**. The service worker caches the app, including the built-in examples.
    Disconnect Wi-Fi or choose **Offline** in DevTools → Network and reload the page.
 2. Clear the Network log, pick a capture and enter `frame.number == 1`. Try the examples too.
    Expect no network traffic. A `blob:` worker URL refers to bytes in the tab.
@@ -106,13 +106,14 @@ release commit, extract this artifact, verify the pair and attach both files.
 To compare with Pages, download [SHA256SUMS](https://oxishark.org/pkg/SHA256SUMS)
 to a separate location. In a clean checkout of the revision in its header, use the listed
 Rust, Clang, wasm-bindgen and Node versions and the same Linux build environment as Pages.
-Run `make wasm` and compare the hashes for the Wasm and standalone HTML. For the whole site,
-reproduce the deployment URL stamping **on a copy**:
+Run `make wasm` and compare the hash of the Wasm. For the whole site and the offline HTML,
+reproduce the deployment stamping (asset URLs and the build line) **on a copy**, with `build` set
+to the number after `# Build:` in that header:
 
 ```sh
 site=$(mktemp -d)
 cp -R web/. "$site/"
-python3 tools/wasm/stamp.py "$site" "$(git rev-parse HEAD)"
+python3 tools/wasm/stamp.py "$site" "$(git rev-parse HEAD)" "$build"
 (cd "$site" && sha256sum -c /path/to/downloaded/SHA256SUMS)
 ```
 
@@ -121,6 +122,12 @@ The browser build maps the local Cargo registry source directory to
 is checked for the original path before bundling. To check independence from
 the build directory, repeat the build with a different absolute `CARGO_HOME`
 and compare the two sets of checksums at the same revision.
+
+The page names its build at the bottom of the start page and under **Help**, for example
+"OxiShark 0.0.3, build 426, commit 7004405f839a". The build number is the run number of the Pages
+workflow, so it grows with every new run; the offline HTML downloaded from the site carries the
+same line. A local or CI
+build says "Development build". Stamping needs Python 3.11 or newer.
 
 The versions in the header help reproduce a given build. Different compilers can produce
 different bytes. For an independent check, use a trusted source revision.
@@ -134,7 +141,7 @@ and pass them to the same Worker as a file the user picks. The files are in git 
 | File | Size | Contents | Source |
 |---|---|---|---|
 | `small.pcap` | 518 B, 5 frames | TCP handshake, HTTP GET and a 200 response: a convenient place to start | copy of `corpus/synthetic/tcp_http.pcap` (`gen_synthetic.py`) |
-| `reassembly.pcap` | 5.5 KB, 28 frames | one HTTP connection with a GET and a POST whose requests and responses are cut into several TCP segments (inside header names and inside the body), so they can only be read after reassembly; `http.request` and `http.response` appear on the last segment of each message, as in tshark | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/http_reassembly.pcap`, so the tshark comparison covers it |
+| `reassembly.pcap` | 5.5 KB, 28 frames | one HTTP connection with a GET and a POST whose requests and responses are cut into several TCP segments (inside header names and inside the body), so they can only be read after reassembly; `http.request.method` and `http.response.code` appear on the last segment of each message, as in tshark | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/http_reassembly.pcap`, so the tshark comparison covers it |
 | `retransmission.pcap` | 10.7 KB, 23 frames | a TCP download in which the second of seven segments is lost: three duplicate ACKs, a fast retransmission, and later a retransmission after a timeout (250 ms); rows with `tcp.analysis.flags` get the Warning color (legend chip `! Truncated or flagged by TCP analysis`) | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/tcp_retransmission.pcap` |
 | `nxdomain.pcap` | 1.9 KB, 16 frames | eight DNS queries over UDP: normal answers, "no data" (empty answer, NOERROR), NXDOMAIN (three times, with the SOA of the zone), SERVFAIL and REFUSED; filter with `dns.flags.rcode == 3` | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/dns_nxdomain.pcap` |
 | `arp.pcap` | 778 B, 13 frames | ARP: two who-has / is-at resolutions, a unicast refresh, two probes (sender 0.0.0.0) and an announcement, a gratuitous reply, and a request asked three times without an answer; filter with `arp.opcode == 1` | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/arp_resolution.pcap` |
@@ -281,12 +288,13 @@ saves the same text as `oxiwatch -r <capture> --stdout` (only the `#open`/`#clos
 of the page restricts the frames counted, like the other tabs. The Wasm spec is `conn,<unix seconds>`; the seconds
 are the page's clock for the `#open`/`#close` lines.
 
-The **Log** picker of the tab shows the other logs of the same pass: `dns.log`, `http.log`, `ssl.log`, `ssh.log`,
+The **Log** picker of the tab shows the other logs of the same pass: `dns.log`, `http.log`, `ssl.log`, `x509.log`, `ssh.log`,
 `dhcp.log` and the three NTP logs (`ntp.log`, `ntp_control.log`, `ntp_private.log`), each with its row count (a
 log without rows cannot be picked). A protocol log is shown with Zeek's own column names and cells, sortable
 (numeric columns by value), with a download button (**Download dns.log** and so on) for the text of `oxiwatch -r <capture> --stdout --log
 <name>`. A click on a row sets the display filter of its connection (found by the row's `uid`; a `dhcp.log` row,
-whose `uids` can name several connections, selects them all). `tools/wasm/connections.mjs` checks every log
+whose `uids` can name several connections, selects them all; an `x509.log` row, which names no connection, selects
+the first one whose chain in `ssl.log` lists its fingerprint). `tools/wasm/connections.mjs` checks every log
 against `oxiwatch` on every capture of `web/examples` and on captures with SSL, SSH, DHCP and NTP traffic, in
 Chromium and WebKit, on a desktop and a 390 px phone screen.
 
