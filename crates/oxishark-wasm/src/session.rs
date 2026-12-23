@@ -13,10 +13,11 @@ mod save;
 
 use crate::summary::{FrameInfo, Need, Summary, resolve};
 use crate::{push_json_row, push_json_str};
+use notes::{Blocks, NoteRef, Notes};
 use oxishark_core::capture::PacketInterface;
 use oxishark_core::dissect::{Compat, FieldPlan, Fields};
 use oxishark_core::table::COLUMNS;
-use oxishark_core::{Annotation, ChunkParser, Flows, Frame, Limits, Poll, Prefs};
+use oxishark_core::{ChunkParser, Flows, Frame, Limits, Note, Poll, Prefs};
 use oxishark_filter::{ErrorKind, Filter};
 use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -26,6 +27,7 @@ mod follow_run;
 mod legend;
 mod more_stats;
 pub(crate) mod names;
+mod notes;
 mod objects;
 mod packet;
 mod problems;
@@ -78,11 +80,9 @@ struct Meta {
     /// frames back to back.
     off: u64,
     len: u32,
-    /// Index into `Store::notes` of what the frame's TCP conversation adds, or `NO_NOTE`.
-    note: u32,
+    /// Where `Store::notes` has what the frame's conversation adds.
+    note: NoteRef,
 }
-
-const NO_NOTE: u32 = u32::MAX;
 
 impl Meta {
     fn info(&self) -> FrameInfo {
@@ -150,15 +150,14 @@ fn le32(b: &[u8], at: usize) -> Option<u32> {
 struct Store {
     packets: packet::Index,
     first_timed: Option<usize>,
-    metas: Vec<Meta>,
+    metas: Blocks<Meta>,
     segs: Vec<Vec<u8>>,
     /// Spooled mode: the captured bytes not yet taken by the page.
     spool: Option<Spool>,
-    /// The conversation fields of the TCP frames, worked out once when the frame arrived (the
-    /// conversation state cannot be replayed for a single frame).
-    notes: Vec<Annotation>,
+    /// What the conversations add to the frames.
+    notes: Notes,
     /// What filters can use without dissecting the frame (see [`crate::summary`]): one per frame.
-    summaries: Vec<Summary>,
+    summaries: Blocks<Summary>,
     /// IPv6 address pairs the summaries point to.
     v6: Vec<[u8; 32]>,
     /// Frames passing the page's legend filters, counted as the frames are indexed.
@@ -179,7 +178,7 @@ impl Store {
         fr: &Frame<'_>,
         interface: PacketInterface,
         precision: Option<u8>,
-        note: Option<Annotation>,
+        note: Option<Note>,
         summary: Summary,
         packet: PacketMetadata,
     ) {
@@ -240,7 +239,7 @@ impl Store {
         off: u64,
         interface: PacketInterface,
         precision: Option<u8>,
-        note: Option<Annotation>,
+        note: Option<Note>,
         summary: Summary,
     ) {
         self.push_meta(fr, off, interface, precision, note, summary);
@@ -252,14 +251,11 @@ impl Store {
         off: u64,
         interface: PacketInterface,
         precision: Option<u8>,
-        note: Option<Annotation>,
+        note: Option<Note>,
         summary: Summary,
     ) {
         self.summaries.push(summary);
-        let note = note.map_or(NO_NOTE, |a| {
-            self.notes.push(a);
-            u32::try_from(self.notes.len() - 1).unwrap_or(NO_NOTE)
-        });
+        let note = self.notes.push(note);
         if self.first_timed.is_none() && precision != Some(NO_TIME) {
             self.first_timed = Some(self.metas.len());
         }
@@ -301,7 +297,7 @@ impl Store {
         if let Some(a) = self
             .metas
             .get(i)
-            .and_then(|m| self.notes.get(m.note as usize))
+            .and_then(|m| self.notes.get(m.note))
             .filter(|a| !(taps && a.is_datagram()))
         {
             a.apply(&mut f);
@@ -484,8 +480,8 @@ impl Session {
     }
 
     fn summary_bytes_inner(&self) -> u64 {
-        (self.store.summaries.capacity() * std::mem::size_of::<Summary>()
-            + self.store.v6.capacity() * std::mem::size_of::<[u8; 32]>()) as u64
+        (self.store.summaries.bytes() + self.store.v6.capacity() * std::mem::size_of::<[u8; 32]>())
+            as u64
     }
 
     /// The frame's final fields as the dissector gives them (conversation fields applied), the
@@ -1158,9 +1154,7 @@ impl Session {
     #[must_use]
     pub fn index_bytes(&self) -> f64 {
         js_num(
-            (self.store.metas.capacity() * std::mem::size_of::<Meta>()
-                + self.store.notes.capacity() * std::mem::size_of::<Annotation>())
-                as u64
+            (self.store.metas.bytes() + self.store.notes.bytes()) as u64
                 + self.summary_bytes_inner(),
         )
     }
@@ -1984,7 +1978,7 @@ mod tests {
             r.finish_restore(orig.warning.clone()).unwrap();
             assert_eq!(r.info_json(), orig.info_json(), "piece {piece}");
             assert_eq!(r.store.len(), orig.store.len());
-            for (a, b) in r.store.metas.iter().zip(&orig.store.metas) {
+            for (a, b) in r.store.metas.iter().zip(orig.store.metas.iter()) {
                 assert_eq!(
                     (a.interface, a.ts_sec, a.ts_nsec, a.orig_len),
                     (b.interface, b.ts_sec, b.ts_nsec, b.orig_len)
@@ -2188,7 +2182,7 @@ mod tests {
                 let _ = m;
                 let fr = s.store.frame(i).unwrap();
                 let f = s.store.fields(i, &fr);
-                let view = s.store.summaries[i].view(&[]);
+                let view = s.store.summaries.get(i).expect("a summary").view(&[]);
                 for p in oxishark_filter::registry::PROTOCOLS {
                     assert_eq!(
                         oxishark_filter::partial::View::protocol(&view, p),
