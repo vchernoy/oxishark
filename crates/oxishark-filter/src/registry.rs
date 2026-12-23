@@ -3607,6 +3607,16 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("http.content_length"),
     },
     FieldDef {
+        name: "http.request",
+        ty: FieldType::Bool,
+        source: Source::Direct("http.request"),
+    },
+    FieldDef {
+        name: "http.response",
+        ty: FieldType::Bool,
+        source: Source::Direct("http.response"),
+    },
+    FieldDef {
         name: "eth.addr",
         ty: FieldType::Mac,
         source: Source::Union(&["eth.src", "eth.dst"]),

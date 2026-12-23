@@ -378,6 +378,46 @@ fn tshark_44_has_the_46_field_names_and_the_42_exit_code() {
     assert_eq!((rc, out.as_str()), (Some(2), "1\n"));
 }
 
+/// `http.request` and `http.response` (#757): values and frames as tshark 4.2.2 prints them.
+#[test]
+fn http_message_kinds() {
+    let cap = include_bytes!("../../../web/examples/httppipe.pcap");
+    let frames = |expr: &str| {
+        let args = ["-r-", "-Y", expr, "-Tfields", "-eframe.number"];
+        let (rc, out, err) = run_as("4.2.2", &args, cap);
+        assert_eq!(rc, Some(0), "{expr}: {err}");
+        out.replace('\n', " ")
+    };
+    for expr in ["http.request", "http.request == 1", "http.request == True"] {
+        assert_eq!(frames(expr), "4 13 20 ", "{expr}");
+    }
+    assert_eq!(frames("http.request == 0"), "");
+    assert_eq!(frames("http.response"), "6 8 11 16 21 ");
+    assert_eq!(frames("http.request && http.response"), "");
+    assert_eq!(frames("!http.request && http"), frames("http.response"));
+
+    let kinds = [
+        "-r-",
+        "-Y",
+        "frame.number in {4, 6}",
+        "-ehttp.request",
+        "-ehttp.response",
+    ];
+    let shown = |version: &str, more: &[&str]| run_as(version, &[&kinds, more].concat(), cap).1;
+    assert_eq!(shown("4.2.2", &["-Tfields"]), "True,True,True\t\n\tTrue\n");
+    assert_eq!(shown("4.0.17", &["-Tfields"]), "1,1,1\t\n\t1\n");
+    assert_eq!(
+        shown("4.2.2", &["-Tfields", "-Eoccurrence=l"]),
+        "True\t\n\tTrue\n"
+    );
+    let json = shown("4.2.2", &["-Tjson"]).replace(char::is_whitespace, "");
+    assert!(json.contains(r#""http.request":["True","True","True"]"#));
+    assert!(json.contains(r#""http.response":["True"]"#));
+    let ek = shown("4.2.2", &["-Tek"]);
+    assert!(ek.contains(r#""http_request":["True","True","True"]"#));
+    assert!(shown("4.2.2", &["-Tpdml"]).contains(r#"<field name="http.response" value="True"/>"#));
+}
+
 #[test]
 fn selected_json_and_bulk_records() {
     let cap = sample_pcap();
