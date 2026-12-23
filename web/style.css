@@ -618,7 +618,6 @@ main { flex-direction:column; }
 /* Alerts tab: rule switches and the user's own rules. */
 #stats .rules { flex-wrap: wrap; }
 #alert-custom { width: 100%; box-sizing: border-box; font: 12px ui-monospace, monospace; }
-#alert-about { margin: 6px 0; padding-left: 18px; }
 
 /* Follow stream (follow.mjs): one stream's payload, the two directions in two colors. */
 :root { --peer0:#a3112e; --peer0-bg:#fbeaee; --peer1:#0b4f9c; --peer1-bg:#e8f0fb; }
@@ -659,3 +658,9 @@ main { flex-direction:column; }
   #names summary, #names .names-option { min-height: 44px; display: flex; align-items: center; gap: 6px; }
   #names input[type=checkbox] { width: 24px; height: 24px; }
 }
+/* Alerts tab: the rule library and My rules. */
+#alert-rules .rule { flex: 1 1 100%; margin: 2px 0; }
+#alert-rules .rule.idle > label { opacity: .7; }
+#alert-rules .alert-about { margin: 0 0 4px 22px; }
+#alert-mine .rule { margin: 4px 0; }
+#alert-mine input[type=text] { font: 12px ui-monospace, monospace; }
