@@ -584,12 +584,11 @@ impl Decoder {
         };
         let mut r = *state_r;
         if input.len() < 12 {
-            // Fewer than a block header's worth of trailing bytes is not an error.
-            if eof {
+            if eof && input.is_empty() {
                 self.state = State::Done;
                 return Step::End;
             }
-            return Step::More(12);
+            return self.incomplete_block(eof, 12);
         }
         let btype = r.u32(input, 0).unwrap_or(0);
         let section = btype == 0x0a0d_0d0a;
@@ -1062,6 +1061,9 @@ pub struct CopyBlocks {
     pub names: Vec<u8>,
     /// Interface Statistics Blocks by output interface.
     pub statistics: BTreeMap<u32, Vec<u8>>,
+    /// The first output interface described since the last packet, where its description starts in
+    /// `interfaces`, and the number of packets read before it.
+    recent: (u32, usize, u64),
 }
 
 impl CopyBlocks {
@@ -1099,24 +1101,51 @@ impl CopyBlocks {
                 group.clear();
             }
         }
+        self.recent.1 = 0;
         Ok(())
     }
 
-    /// Adds one complete block. `base` is the output number of the first interface of its section
-    /// and `count` the number of interfaces described there so far. `None` if it is malformed.
+    /// Call when reading ended early, after `packets` packets: forgets the interfaces described
+    /// after the last of them, and their statistics (as observed with tshark 4.2.2).
+    pub fn end_early(&mut self, packets: u64) {
+        let (first, at, before) = self.recent;
+        if before == packets {
+            self.interfaces.truncate(at);
+            self.statistics.retain(|&id, _| id < first);
+        }
+    }
+
+    /// Adds one complete block, read after `packets` packets. `base` is the output number of the
+    /// first interface of its section and `count` the number of interfaces described there so
+    /// far. `None` if it is malformed.
     fn add(
         &mut self,
         r: Rd,
         block: &[u8],
         (base, count): (u32, usize),
-        before_packets: bool,
+        packets: u64,
     ) -> Option<()> {
         match r.u32(block, 0)? {
-            1 if block.len() >= 20 => self.interfaces.extend_from_slice(block),
+            1 if block.len() >= 20 => {
+                if self.recent.2 != packets {
+                    let id = base.checked_add(u32::try_from(count).ok()?)?;
+                    self.recent = (id, self.interfaces.len(), packets);
+                }
+                self.interfaces.extend_from_slice(block);
+            }
             4 if names_are_sound(block, r) => self.names.extend_from_slice(block),
             1 | 4 => return None,
-            5 if before_packets => {
-                let id = base.checked_add(statistics_interface(block, r, count)?)?;
+            // Statistics count only until the first packet after their interface, or when they
+            // describe an interface at all.
+            5 => {
+                let id = r.u32(block, 8)?;
+                if packets != self.recent.2
+                    || usize::try_from(id).is_ok_and(|id| id >= count)
+                    || base.checked_add(id)? < self.recent.0
+                {
+                    return Some(());
+                }
+                let id = base.checked_add(statistics_interface(block, r)?)?;
                 let group = self.statistics.entry(id).or_default();
                 let start = group.len();
                 group.extend_from_slice(block);
@@ -1528,9 +1557,15 @@ impl<R: Read> CaptureReader<R> {
             return Err(io::Error::other(reason.to_owned()));
         }
         self.check_copy_block()?;
-        // A packet needs an interface; fewer bytes than a block header are no packet to keep.
-        let bare = matches!(&self.p.dec.state, State::Pcapng { ifaces, .. } if ifaces.is_empty());
-        if bare || matches!(self.p.end - self.p.pos, 1..12) {
+        // What is left must be a packet, though it may be cut, and a packet needs an interface.
+        let State::Pcapng { r, ifaces, .. } = &self.p.dec.state else {
+            return Err(invalid());
+        };
+        let left = self.p.buf.get(self.p.pos..self.p.end).unwrap_or_default();
+        if !left.is_empty() && (left.len() < 8 || r.u32(left, 0) != Some(6)) {
+            return Err(io::Error::other("cut short before the first packet"));
+        }
+        if !left.is_empty() && ifaces.is_empty() {
             return Err(invalid());
         }
         Ok(header)
@@ -1541,8 +1576,8 @@ impl<R: Read> CaptureReader<R> {
     /// blocks change, never the input metadata used for filtering.
     ///
     /// As observed with tshark 4.2.2, interface descriptions, decryption secrets and name
-    /// resolution records are kept wherever they are, interface statistics only before the first
-    /// packet, and blocks of unknown types not at all.
+    /// resolution records are kept wherever they are, interface statistics only when no packet came
+    /// since their interface was described, and blocks of unknown types not at all.
     ///
     /// # Errors
     ///
@@ -1571,10 +1606,11 @@ impl<R: Read> CaptureReader<R> {
         let input = self.p.buf.get(self.p.pos..self.p.end).unwrap_or_default();
         let kind = r.u32(input, 0).filter(|_| input.len() >= 12);
         let interfaces = ifaces.len();
-        if matches!(kind, None | Some(SECTION)) && interfaces == 0 {
+        // A capture with no interface at all has no packets either, and tshark copies it.
+        let base = self.copy_base;
+        if interfaces == 0 && (kind == Some(SECTION) || kind.is_none() && base > 0) {
             return Err(other("expected a pcapng section with interfaces"));
         }
-        let base = self.copy_base;
         match kind {
             // The packets and what `next_record` reports: the end, or a few stray bytes.
             None | Some(2 | 3 | 6) => return Ok(false),
@@ -1620,13 +1656,12 @@ impl<R: Read> CaptureReader<R> {
         let State::Pcapng { r, .. } = self.p.dec.state else {
             return Err(other("bad pcapng block"));
         };
-        let before_packets = self.p.dec.count == 0;
         let block = self.p.buf.get(self.p.pos..self.p.pos + n);
         let block = block
             .filter(|b| r.u32(b, n - 4) == u32::try_from(n).ok())
             .ok_or_else(|| other("bad pcapng block length"))?;
         blocks
-            .add(r, block, (base, interfaces), before_packets)
+            .add(r, block, (base, interfaces), self.p.dec.count)
             .ok_or_else(|| {
                 let kind = kind.unwrap_or_default();
                 io::Error::other(format!("bad or unsupported pcapng block of type {kind:#x}"))
@@ -1686,14 +1721,15 @@ impl<R: Read> CaptureReader<R> {
                 return Err(invalid());
             };
             let input = self.p.buf.get(self.p.pos..self.p.end).unwrap_or_default();
-            if input.len() < 4 && !self.p.eof {
+            if input.len() < 8 && !self.p.eof {
                 self.fill()?;
                 continue;
             }
             // Everything before the first packet counts, also behind names, secrets or statistics.
-            let kind = r.u32(input, 0);
+            let kind = r.u32(input, 0).filter(|_| input.len() >= 8);
             if interface.section_number != 0
-                && (matches!(kind, None | Some(2 | 3 | 6))
+                && (input.is_empty()
+                    || matches!(kind, Some(2 | 3 | 6))
                     || kind == Some(SECTION) && !ifaces.is_empty())
             {
                 let link = ifaces.first().ok_or_else(invalid)?.linktype;
@@ -1705,6 +1741,7 @@ impl<R: Read> CaptureReader<R> {
             match self.p.dec.step(input, self.p.eof).map_err(|_| invalid())? {
                 Step::Skip(n) => self.p.pos += n,
                 Step::More(_) => self.fill()?,
+                Step::Warn(reason) => return Err(io::Error::other(reason)),
                 _ => return Err(invalid()),
             }
         }
@@ -1779,6 +1816,12 @@ impl<R: Read> CaptureReader<R> {
     #[must_use]
     pub fn packets_before_metadata_error(&self) -> Option<u64> {
         matches!(self.p.dec.state, State::InvalidMetadata { .. }).then_some(self.p.dec.count)
+    }
+
+    /// Number of packets read so far, whatever was selected of them.
+    #[must_use]
+    pub fn packets_read(&self) -> u64 {
+        self.p.dec.count
     }
 
     /// Whether the input failed while reading initial metadata, before record processing.
@@ -1940,13 +1983,7 @@ impl<R: Read> CaptureReader<R> {
                         self.p.finish();
                     }
                 }
-                Ok(Poll::End) | Err(_) => {
-                    // Reading ignores a few stray bytes at the end; a copy reports them.
-                    if self.copy_packets && self.p.pos != self.p.end && self.p.warning().is_none() {
-                        self.p.warning = Some("incomplete pcapng block at the end".into());
-                    }
-                    self.done = true;
-                }
+                Ok(Poll::End) | Err(_) => self.done = true,
             }
         }
         match self.deferred.take() {
@@ -1978,11 +2015,8 @@ fn check_isb(r: Rd, body: &[u8]) -> Result<(), String> {
 
 // Accept comments, timestamps, counters and the custom options meant to be copied.
 // Never copy unknown metadata, malformed option lengths or data after the end marker.
-fn statistics_interface(block: &[u8], r: Rd, count: usize) -> Option<u32> {
+fn statistics_interface(block: &[u8], r: Rd) -> Option<u32> {
     let id = r.u32(block, 8)?;
-    if usize::try_from(id).ok()? >= count {
-        return None;
-    }
     let mut options = block.get(20..block.len().checked_sub(4)?)?;
     while !options.is_empty() && options != [0; 4] {
         let len = usize::from(r.u16(options, 2)?);

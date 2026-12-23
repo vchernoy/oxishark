@@ -442,7 +442,16 @@ def copy_statistics(env):
                 [CLI, *fields], input=ref, env=env
             ):
                 raise SystemExit(f"ISB readback differs for {order} {extra}")
-        for invalid in (block(2, 1), block(0, 1, received[:4]), b[:-4] + bytes(4)):
+        # Statistics of an interface that is not described are left out.
+        ref, got = [
+            subprocess.check_output(
+                [exe, "-nr-", "-w-"], input=prefix + block(2, 1) + packets, env=env
+            )
+            for exe in ("tshark", CLI)
+        ]
+        if got != source or order == "<" and deterministic(ref, "pcapng") != got[28:]:
+            raise SystemExit(f"statistics of an unknown interface differ for {order}")
+        for invalid in (block(0, 1, received[:4]), b[:-4] + bytes(4)):
             result = subprocess.run(
                 [CLI, "-nr-", "-w-"],
                 input=prefix + invalid + packets,

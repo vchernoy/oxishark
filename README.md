@@ -756,12 +756,12 @@ on input are included. When filtering, select an IPv4 field too. The 4.2
 profile ignores host files. External lookups are unavailable.
 
 For pcapng to pcapng, use `oxishark -r in.pcapng -Y udp -w out.pcapng`.
-Each section must have an Interface Description Block and hold its packets
-in Enhanced Packet Blocks. Like TShark, a copy keeps interface descriptions,
+Packets must be in Enhanced Packet Blocks, and each further section must have
+an Interface Description Block. Like TShark, a copy keeps interface descriptions,
 name resolution and decryption secrets wherever they are, and Interface
-Statistics Blocks (ISBs) that come before the first packet, which move to the
-end. It leaves out later ISBs, such as those `dumpcap` writes after the last packet,
-and blocks of unknown types.
+Statistics Blocks (ISBs) that come before the first packet after their
+interface is described, which move to the end. It leaves out later ISBs, such as
+those `dumpcap` writes after the last packet, and blocks of unknown types.
 **A copy of a file with TLS or other keys still holds the keys**, and
 **even an empty selection retains keys, names and the original
 interface statistics, including counts for unselected traffic.** Use
@@ -780,7 +780,7 @@ length is unknown. Repeat `--capture-comment` to append section comments.
 The header limit includes the new comments.
 An unsupported block before the first packet is refused without creating
 a file. A later one, or a damaged input, stops the copy with an error; the
-output then holds what was read before it.
+output then holds what was read before it, as with TShark.
 
 For pcapng to classic pcap, choose `-F pcap` or `-F nsecpcap`. The initial
 interfaces must share one link type. Ethernet (1), raw IP (101, 228, 229)

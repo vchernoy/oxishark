@@ -324,6 +324,71 @@ fn statistics_after_the_first_packet_are_left_out_of_a_copy() {
     assert_eq!(copied(&["-Yframe.number==2"], &input), plain);
 }
 
+/// Statistics for the given interface, with the fields of `statistics`.
+fn statistics_of(interface: u8, received: u8) -> Vec<u8> {
+    let mut block = statistics(received);
+    block[8] = interface;
+    block
+}
+
+#[test]
+fn statistics_of_a_later_interface_count_until_the_next_packet() {
+    let (s, i, a) = (section(), interface(), packet(0, 1));
+    let input = [
+        s.clone(),
+        i.clone(),
+        statistics(1),
+        a.clone(),
+        i.clone(),
+        statistics(2), // interface 0 is not new any more
+        statistics_of(1, 3),
+        statistics_of(2, 4), // not described yet
+        packet(1, 2),
+        statistics_of(1, 5),
+    ];
+    let want = [
+        &s[..],
+        &i,
+        &a,
+        &i,
+        &packet(1, 2),
+        &statistics(1),
+        &statistics_of(1, 3),
+    ];
+    assert_eq!(copied(&[], &input), want.concat());
+    let want = [&s[..], &i, &i, &statistics(1), &statistics_of(1, 3)].concat();
+    assert_eq!(copied(&["-Yframe.number==0"], &input), want);
+}
+
+#[test]
+fn a_capture_without_interfaces_is_copied() {
+    let input = [section(), secrets(&[]), statistics(1), names()];
+    let want = [section(), secrets(&[]), names()].concat();
+    assert_eq!(copied(&[], &input), want);
+}
+
+#[test]
+fn a_cut_capture_loses_the_interfaces_after_its_last_packet() {
+    let (s, i, a, key) = (section(), interface(), packet(0, 1), secrets(&[]));
+    let new = [&i[..], &statistics_of(1, 2), &key].concat();
+    let start = [&s[..], &i, &statistics(1), &a, &new].concat();
+    let want = [&s[..], &i, &a, &key, &statistics(1)].concat();
+    for tail in [&packet(1, 2)[..30], &[6, 0, 0]] {
+        let result = pipe(&["-n", "-r-", "-w-"], &[&start[..], tail].concat());
+        assert!(!result.status.success());
+        assert_eq!(result.stdout, want);
+    }
+    // The first packet is cut: no interface at all.
+    let input = [&s[..], &i, &statistics(1), &key, &a[..20]].concat();
+    let result = pipe(&["-n", "-r-", "-w-"], &input);
+    assert!(!result.status.success());
+    assert_eq!(result.stdout, [&s[..], &key].concat());
+    // Not cut, but nothing read after the packet that `-c` stops at.
+    let result = pipe(&["-n", "-r-", "-c1", "-w-"], &[&start[..], &[6]].concat());
+    assert!(result.status.success());
+    assert_eq!(result.stdout, [&s[..], &i, &a, &statistics(1)].concat());
+}
+
 #[test]
 fn secrets_and_names_go_before_the_next_selected_packet() {
     let (s, i, a, b) = (section(), interface(), packet(0, 1), packet(1, 2));
@@ -368,9 +433,9 @@ fn errors_known_before_the_first_packet_leave_no_file() {
         ("custom block", custom),
         ("simple packet", simple),
         ("name without an end", bad_name),
-        ("statistics of no interface", block(5, &[9; 12])),
         ("cut block", secrets(&[])[..20].to_vec()),
         ("stray bytes", vec![6, 0, 0]),
+        ("cut block type", vec![6, 0, 0, 0, 64, 0, 0]),
     ] {
         let mut input = [&s[..], &i, &block].concat();
         if block.len() > 20 {
@@ -382,6 +447,13 @@ fn errors_known_before_the_first_packet_leave_no_file() {
     }
     let result = pipe(&["-n", "-r-", "-w", dest], &[&s[..], &a].concat());
     assert_eq!(result.status.code(), Some(2), "packet without an interface");
+    assert!(!path.exists());
+    // The conversion does not start on a capture that is cut there either.
+    let result = pipe(
+        &["-n", "-r-", "-Fpcap", "-w", dest],
+        &[&s[..], &i, &[6, 0]].concat(),
+    );
+    assert_eq!(result.status.code(), Some(2), "cut before a conversion");
     assert!(!path.exists());
     // An error outside the capture.
     let result = pipe(

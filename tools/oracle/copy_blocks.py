@@ -50,10 +50,12 @@ def packet(rng, interfaces):
 def metadata(rng, interfaces):
     """One block that is not a packet."""
     kind = rng.choice((STATISTICS, SECRETS, NAMES, 0x80000001))
-    if kind == STATISTICS and interfaces:
+    if kind == STATISTICS and (interfaces or rng.random() < 0.3):
         count = option(4, struct.pack("<Q", rng.randrange(1 << 40)))
         options = rng.choice((b"", count + END, option(1, b"by dumpcap") + count + END))
-        return block(kind, struct.pack("<3I", rng.randrange(interfaces), 0, 7) + options)
+        # Sometimes of an interface that is not described, or not yet.
+        number = rng.randrange(interfaces + (rng.random() < 0.2 or not interfaces))
+        return block(kind, struct.pack("<3I", number, 0, 7) + options)
     if kind == SECRETS:
         key = rng.choice((b"", b"CLIENT_RANDOM 00 11\n", b"LOCAL_STATIC_PRIVATE_KEY = AA=\n"))
         options = rng.choice((b"", option(1, b"secret") + END))
@@ -80,9 +82,11 @@ def capture(rng):
     for _ in range(rng.randint(0, 5)):
         for _ in range(rng.choice((0, 0, 1, 2))):
             data += metadata(rng, count)
-        if rng.random() < 0.15:
+        if rng.random() < 0.25:
             data += interface(count)
             count += 1
+            for _ in range(rng.choice((0, 1, 2))):
+                data += metadata(rng, count)
         data += packet(rng, count)
     for _ in range(rng.randint(0, 2)):
         data += metadata(rng, count)
@@ -91,6 +95,8 @@ def capture(rng):
 
 def comparable(data):
     """The blocks after the section header, with the records of a name block sorted."""
+    if data is None:
+        return None
     if not data.startswith(struct.pack("<I", SECTION)):
         return data
     rows = []
@@ -111,14 +117,15 @@ def comparable(data):
 
 
 def save(tool, data, extra, pipe, env):
+    """The saved file, or `None` if there is none, and whether the tool succeeded."""
     with tempfile.TemporaryDirectory() as tmp:
         source, dest = Path(tmp) / "in.pcapng", Path(tmp) / "out"
         source.write_bytes(data)
         args = [tool, "-nr", "-" if pipe else source, *extra, "-w", dest]
-        subprocess.run(
-            args, input=data if pipe else None, check=True, stderr=subprocess.DEVNULL, env=env
+        result = subprocess.run(
+            args, input=data if pipe else None, check=False, stderr=subprocess.DEVNULL, env=env
         )
-        return dest.read_bytes()
+        return dest.read_bytes() if dest.exists() else None, result.returncode == 0
 
 
 def injected():
@@ -145,12 +152,21 @@ def check():
     ]
     cases = [(injected(), extra) for extra in selections]
     cases += [(capture(rng), selections[i % len(selections)]) for i in range(140)]
+    whole = len(cases)
+    # Captures cut anywhere after the section header: what is saved, or that nothing is.
+    for i in range(140):
+        data = capture(rng)
+        cases.append((data[: rng.randint(29, len(data) - 1)], selections[i % len(selections)]))
     for number, (data, extra) in enumerate(cases):
         pipe = number % 3 == 0
-        want, got = [comparable(save(tool, data, extra, pipe, env)) for tool in ("tshark", CLI)]
-        if want != got:
+        results = [save(tool, data, extra, pipe, env) for tool in ("tshark", CLI)]
+        want, got = [(comparable(saved), success) for saved, success in results]
+        if want != got or number < whole and not want[1]:
             raise SystemExit(f"copy {number} {extra} {pipe=} differs:\n{want}\n{got}\n{data.hex()}")
-    print(f"pcapng copies with other blocks: {len(cases)} match tshark {env['OXISHARK_COMPAT']}")
+    print(
+        f"pcapng copies with other blocks: {len(cases)}, {len(cases) - whole} of them cut, "
+        f"match tshark {env['OXISHARK_COMPAT']}"
+    )
 
 
 if __name__ == "__main__":

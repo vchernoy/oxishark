@@ -1060,8 +1060,11 @@ fn stream(
                 let _ = out.flush();
                 eprintln!("oxishark: {}", read_error(path, &e));
                 // As tshark does, keep what was read so far as a complete file.
-                if let Some(Err(e)) = capture.map(|w| w.finish(None, &o.hosts)) {
-                    return save::failure(&e);
+                if let Some(mut writer) = capture {
+                    writer.end_early(&reader);
+                    if let Err(e) = writer.finish(None, &o.hosts) {
+                        return save::failure(&e);
+                    }
                 }
                 return ExitCode::from(2);
             }
@@ -1071,7 +1074,10 @@ fn stream(
     if let Some(export) = &mut export {
         export.finish();
     }
-    if let Some(writer) = capture {
+    if let Some(mut writer) = capture {
+        if reader.report().is_some() {
+            writer.end_early(&reader);
+        }
         if let Err(e) = writer.finish(names, &resolved.as_ref().unwrap_or(o).hosts) {
             return save::failure(&e);
         }

@@ -152,6 +152,11 @@ impl Writer {
         format.packet(&mut self.out, frame)
     }
 
+    /// Call before [`Self::finish`] when the capture is damaged or cut short.
+    pub(crate) fn end_early(&mut self, reader: &oxishark_input::Reader) {
+        self.blocks.end_early(reader.inner.packets_read());
+    }
+
     pub(crate) fn finish(
         mut self,
         names: Option<crate::nrb::Names>,

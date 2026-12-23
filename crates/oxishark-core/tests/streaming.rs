@@ -540,6 +540,26 @@ fn hostile_classic_records_read_the_same_however_they_are_split() {
 }
 
 #[test]
+fn stray_bytes_after_a_pcapng_capture_are_reported() {
+    // A section header, an interface and no packet, then 1 to 11 bytes: fewer than any block has.
+    let mut file = vec![0x0a, 0x0d, 0x0d, 0x0a, 28, 0, 0, 0, 0x4d, 0x3c, 0x2b, 0x1a];
+    file.extend([1, 0, 0, 0]);
+    file.extend([0xff; 8]);
+    file.extend([28, 0, 0, 0, 1, 0, 0, 0, 20, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+    file.extend([20, 0, 0, 0]);
+    assert_eq!(same_however_split(&file, "whole"), Ok((Vec::new(), None)));
+    for n in 1..12 {
+        let cut = [&file[..], &vec![6; n]].concat();
+        let (_, warning) = same_however_split(&cut, "stray bytes").unwrap();
+        assert_eq!(
+            warning.as_deref(),
+            Some("bad or truncated pcapng block at byte 48"),
+            "{n} bytes"
+        );
+    }
+}
+
+#[test]
 fn sequential_readers_return_a_record_as_soon_as_it_is_there() {
     let data = [0x02; 44];
     let records = [(1, &data[..]), (2, &data[..])];
