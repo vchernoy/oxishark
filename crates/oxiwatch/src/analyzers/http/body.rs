@@ -77,7 +77,6 @@ pub(super) struct Body {
     name: Option<Vec<u8>>,
     /// Line counting for a body that runs to the end of the connection, if on.
     lines: Option<Lines>,
-    begun: bool,
 }
 
 /// Observed with Zeek 9.0.2: a reply body without `Content-Length` or chunking (it ends with the
@@ -151,7 +150,6 @@ impl Body {
             boundary,
             name: disposition.and_then(filename),
             lines: None,
-            begun: false,
         }
     }
 
@@ -167,7 +165,6 @@ impl Body {
         if data.is_empty() {
             return;
         }
-        self.begun = true;
         if let (Some(l), Decoder::Identity(sink)) = (&mut self.lines, &mut self.decoder) {
             l.push(data, sink);
             return;
@@ -225,9 +222,26 @@ impl Body {
         }
     }
 
-    /// Whether any byte of the body has come.
-    pub(super) fn begun(&self) -> bool {
-        self.begun
+    /// Whether anything of the body, decoded, has come. The parts of a `multipart/*` body are read
+    /// one by one: it never counts as begun.
+    pub(super) fn begun(&mut self) -> bool {
+        // A decoder may still hold what it has decoded; an error shows up at the next bytes too.
+        let sink = match &mut self.decoder {
+            Decoder::Identity(s) | Decoder::Failed(s) => s,
+            Decoder::Gzip(d) => {
+                let _ = d.flush();
+                d.get_mut()
+            }
+            Decoder::Zlib(d) => {
+                let _ = d.flush();
+                d.get_mut()
+            }
+            Decoder::Deflate(d) => {
+                let _ = d.flush();
+                d.get_mut()
+            }
+        };
+        self.boundary.is_none() && sink.len > 0
     }
 
     /// The rest of the body is lost. A line begun is not counted (see [`Lines`]).

@@ -14,6 +14,7 @@ use crate::conn::{Seen, Uid};
 use crate::log::seconds;
 use crate::writer::{LogSpec, Row, UNSET};
 use body::{Body, Files, trim};
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::net::IpAddr;
 use stream::{Delivery, Stream};
@@ -71,6 +72,8 @@ const PROXY_HEADERS: [&[u8]; 7] = [
 
 /// A header or start line longer than this stops the parsing of that direction.
 const MAX_LINE: usize = 64 * 1024;
+/// Zeek's `HTTP::max_pending_requests`: requests waiting for a reply.
+const MAX_WAITING: usize = 100;
 /// Bytes held after a hole in one direction, until the hole is filled or acknowledged (as long as
 /// a large TCP window).
 const MAX_HELD: usize = 4 * 1024 * 1024;
@@ -111,8 +114,6 @@ enum Verdict {
 struct Tx {
     ts: u64,
     depth: u32,
-    /// A request was seen (a reply without one makes a row of its own).
-    request: bool,
     /// The final (non-1xx) reply was seen.
     replied: bool,
     /// An HTTP/0.9 request (no version, no headers).
@@ -229,6 +230,13 @@ struct Conn {
     half: bool,
     sides: [Side; 2],
     txs: Vec<Tx>,
+    /// The requests (in `txs`) still without a final reply, oldest first.
+    waiting: VecDeque<usize>,
+    /// A request was read, and one without a version (HTTP/0.9).
+    requested: bool,
+    v09: bool,
+    /// Bytes are missing in either direction.
+    holes: bool,
     depth: u32,
     /// Time of the latest packet.
     last: u64,
@@ -276,16 +284,32 @@ impl Analyzer for Http {
         let ts = ctx.ts();
         conn.last = ts;
         conn.reset |= flags & TCP_RST != 0;
-        if let Some(ack) = ctx.ack() {
-            let delivery = conn.streams.get_mut(1 - d).map(|s| s.acked(ack));
-            if let Some(delivery) = delivery {
-                conn.skipped(1 - d, delivery, ts);
-            }
-        }
         conn.synack |= d == 1 && flags & TCP_SYN != 0;
+        if conn.half {
+            return;
+        }
         // Observed: without the responder's SYN its data is not read, nor is what the originator
         // sends after its first packet.
-        conn.half |= d == 1 && !conn.synack;
+        conn.half = d == 1 && !conn.synack;
+        if flags & TCP_RST != 0 {
+            // As in Zeek, a reset ends the messages being read; what it acknowledges is no hole.
+            for d in [0, 1] {
+                if conn.side(d).tx.is_some() {
+                    conn.interrupt(d);
+                    conn.stop(d);
+                }
+            }
+        } else if let Some(ack) = ctx.ack() {
+            let mut delivery = conn
+                .streams
+                .get_mut(1 - d)
+                .map(|s| s.acked(ack))
+                .unwrap_or_default();
+            if conn.half {
+                delivery.data.clear();
+            }
+            conn.skipped(1 - d, delivery, ts);
+        }
         if conn.half {
             return;
         }
@@ -360,6 +384,10 @@ impl Conn {
             half: false,
             sides: [Side::default(), Side::default()],
             txs: Vec::new(),
+            waiting: VecDeque::new(),
+            requested: false,
+            v09: false,
+            holes: false,
             depth: 0,
             last: 0,
             reset: false,
@@ -369,8 +397,7 @@ impl Conn {
     }
 
     fn service(&self) -> Option<&'static str> {
-        (self.verdict == Verdict::Yes && !self.failed && self.txs.iter().any(|t| t.request))
-            .then_some("http")
+        (self.verdict == Verdict::Yes && !self.failed && self.requested).then_some("http")
     }
 
     fn side(&mut self, d: usize) -> &mut Side {
@@ -435,30 +462,18 @@ impl Conn {
             && self.sides[1].ended
             && self.txs.last().is_some_and(|t| t.v09)
         {
-            self.new_tx(ts, false);
+            self.new_tx(ts);
         }
     }
 
-    /// The end of the connection: bytes behind holes are delivered (the holes are skipped) and
-    /// messages still open end.
+    /// The end of the connection: messages still open end. Observed with Zeek 9.0.2: bytes behind a
+    /// hole that was never acknowledged are not read.
     fn close(&mut self) {
         if self.verdict == Verdict::No {
             return;
         }
-        for d in 0..2 {
-            let deliveries = self
-                .streams
-                .get_mut(d)
-                .map(Stream::flush)
-                .unwrap_or_default();
-            for delivery in deliveries {
-                self.skipped(d, delivery, self.last);
-            }
-        }
-        if self.verdict != Verdict::No {
-            self.end_message(0);
-            self.end_message(1);
-        }
+        self.interrupt(0);
+        self.interrupt(1);
     }
 
     /// What follows a hole that will not be filled.
@@ -480,6 +495,7 @@ impl Conn {
         if n == 0 {
             return;
         }
+        self.holes = true;
         // Content detection starts over after a hole.
         let detecting = self.verdict == Verdict::Unknown && !self.known_port;
         let side = self.side(d);
@@ -487,18 +503,21 @@ impl Conn {
         if detecting && matches!(side.state, State::Start) {
             return;
         }
-        // Observed with Zeek 9.0.2: a hole inside a body of known length counts toward the body's
-        // length, unless the body's first bytes are missing.
-        let begun = side.body.as_ref().is_some_and(Body::begun);
+        // As in Zeek, a hole inside a body of known length counts toward the body's length, unless
+        // nothing of the body has come yet. Any other hole ends the reading of the direction, and
+        // one among the requests also ends the reply that is being read (Zeek: whether a reply has
+        // a body may depend on the request).
+        let begun = side.body.as_mut().is_some_and(Body::begun);
         let (left, next): (u64, fn(u64) -> State) = match side.state {
             State::Length(left) if begun && left >= n => (left, State::Length),
             State::ChunkData(left) if begun && left >= n => (left, State::ChunkData),
             _ => {
-                if let Some(b) = &mut side.body {
-                    b.cut();
+                self.interrupt(d);
+                self.stop(d);
+                if d == 0 && self.sides[1].tx.is_some() {
+                    self.interrupt(1);
+                    self.stop(1);
                 }
-                side.state = State::Stop;
-                self.end_message(d);
                 return;
             }
         };
@@ -511,12 +530,19 @@ impl Conn {
         }
     }
 
-    fn new_tx(&mut self, ts: u64, request: bool) -> usize {
+    /// The message being read in direction `d` ends before its time.
+    fn interrupt(&mut self, d: usize) {
+        if let Some(b) = &mut self.side(d).body {
+            b.cut();
+        }
+        self.end_message(d);
+    }
+
+    fn new_tx(&mut self, ts: u64) -> usize {
         self.depth += 1;
         self.txs.push(Tx {
             ts,
             depth: self.depth,
-            request,
             ..Tx::default()
         });
         self.txs.len() - 1
@@ -577,6 +603,10 @@ impl Conn {
     /// (`DPD::ignore_violations_after`), within the first 10 KiB of the connection the whole
     /// analysis stops: rows already started are still logged, and `service` is not reported.
     fn violation(&mut self, d: usize) -> bool {
+        if self.holes {
+            // As in Zeek, a connection with holes is not given up.
+            return self.stop(d);
+        }
         let size = self.streams[0].offset() + self.streams[1].offset();
         if size > 10 * 1024 {
             return self.stop(d);
@@ -623,7 +653,15 @@ impl Conn {
             return self.violation(0);
         };
         self.verdict = Verdict::Yes;
-        let i = self.new_tx(ts, true);
+        let i = self.new_tx(ts);
+        self.requested = true;
+        self.v09 |= r.v09;
+        self.waiting.push_back(i);
+        if self.waiting.len() >= MAX_WAITING {
+            // As in Zeek, replies are not matched to requests any more.
+            self.waiting.clear();
+            self.stop(1);
+        }
         if let Some(tx) = self.txs.get_mut(i) {
             tx.method = Some(r.method);
             tx.uri = Some(unescape(&r.uri));
@@ -652,11 +690,11 @@ impl Conn {
         let is_status = buf
             .get(..5)
             .is_some_and(|p| p.eq_ignore_ascii_case(b"HTTP/"));
-        let pending = self.txs.iter().position(|t| t.request && !t.replied);
+        let pending = self.waiting.front().copied();
         // Observed with Zeek 9.0.2: once a request without a version (HTTP/0.9) was seen, the
         // reply has no status line, even if it starts like one; the whole rest of the connection
         // is its body, with status 0, for the oldest request still waiting.
-        let latest_v09 = self.txs.iter().any(|t| t.request && t.v09);
+        let latest_v09 = self.v09;
         if latest_v09 || !is_status {
             let Some(i) = pending.filter(|_| latest_v09) else {
                 // A line that is not a status line is a protocol violation (empty lines are
@@ -667,6 +705,7 @@ impl Conn {
                     Line::Partial => false,
                 };
             };
+            self.waiting.pop_front();
             if let Some(tx) = self.txs.get_mut(i) {
                 tx.replied = true;
                 tx.status = Some((0, b"<empty>".to_vec()));
@@ -693,7 +732,7 @@ impl Conn {
         };
         let i = match pending {
             Some(i) => i,
-            None => self.new_tx(ts, false),
+            None => self.new_tx(ts),
         };
         if let Some(tx) = self.txs.get_mut(i) {
             tx.version = Some(version);
@@ -703,6 +742,7 @@ impl Conn {
             if !(100..200).contains(&code) || code == 101 {
                 tx.status = Some((code, reason));
                 tx.replied = true;
+                self.waiting.pop_front();
             }
         }
         let side = &mut self.sides[1];
@@ -899,6 +939,17 @@ impl Conn {
 
     /// The current message of direction `d` is complete (or cut short).
     fn end_message(&mut self, d: usize) {
+        let side = self.side(d);
+        if d == 0 && matches!(side.state, State::Headers) {
+            // The headers read before the request was cut short count.
+            let headers = std::mem::take(&mut side.headers);
+            let txi = side.tx;
+            if let Some(tx) = self.tx(txi) {
+                for (name, value) in &headers {
+                    request_header(tx, name, value);
+                }
+            }
+        }
         let side = self.side(d);
         let body = side.body.take();
         let txi = side.tx.take();

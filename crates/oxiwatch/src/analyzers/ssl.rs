@@ -270,6 +270,8 @@ struct Session {
     server_names: Option<x509::Names>,
     /// A `ClientHello` or `ServerHello` was read (Zeek confirms the protocol).
     confirmed: bool,
+    /// A `ClientHello` was read: without one Zeek does not name the service.
+    client_hello: bool,
 }
 
 impl Session {
@@ -455,32 +457,33 @@ impl Conn {
 
     /// Reads every whole record of direction `side`.
     fn records(&mut self, side: usize, ts: u64, certs: &mut Certificates) {
-        loop {
-            if self.mode != Mode::Active || self.hello_only() {
-                return;
-            }
-            let Some(data) = self.data.get_mut(side) else {
-                return;
+        let Some(data) = self.data.get_mut(side).map(std::mem::take) else {
+            return;
+        };
+        let mut rest = data.as_slice();
+        while self.mode == Mode::Active && !self.hello_only() {
+            let Some((&[ctype, major, _, l0, l1], after)) = rest.split_first_chunk() else {
+                break;
             };
-            let (Some(&ctype), Some(&major), Some(len)) = (
-                data.first(),
-                data.get(1),
-                Reader(data.get(3..5).unwrap_or_default()).u16(),
-            ) else {
-                return;
+            let len = usize::from(u16::from_be_bytes([l0, l1]));
+            let Some((body, after)) = after.split_at_checked(len) else {
+                break;
             };
-            let total = 5 + usize::from(len);
-            if data.len() < total {
-                return;
-            }
-            let body = data.get(5..total).unwrap_or_default().to_vec();
-            data.drain(..total);
             if !(20..=24).contains(&ctype) || major != 3 {
                 // Not a TLS record: Zeek reports a protocol violation and stops.
                 self.stop();
                 return;
             }
-            self.record(side, ctype, &body, ts, certs);
+            rest = after;
+            self.record(side, ctype, body, ts, certs);
+        }
+        if self.mode == Mode::Stopped {
+            return;
+        }
+        let read = data.len() - rest.len();
+        if let Some(d) = self.data.get_mut(side) {
+            *d = data;
+            d.drain(..read);
         }
     }
 
@@ -650,6 +653,7 @@ fn client_hello(s: &mut Session, msg: &[u8]) -> Option<()> {
         s.offered_id = Some(session_id.to_vec());
         s.client_ticket_empty_session_seen = false;
     }
+    s.client_hello = true;
     s.confirmed = true;
     Some(())
 }
@@ -843,7 +847,7 @@ impl Analyzer for Ssl {
         let session = c.session.as_ref()?;
         self.rows
             .push(((session.ts, c.index), row(&c, session).into()));
-        session.confirmed.then_some("ssl")
+        session.client_hello.then_some("ssl")
     }
 
     fn decides_service(&self) -> Option<&'static str> {
@@ -869,7 +873,7 @@ impl Analyzer for Ssl {
 
     fn service(&self, conn: u64) -> Option<&'static str> {
         let c = self.conns.get(&conn)?;
-        c.session.as_ref()?.confirmed.then_some("ssl")
+        c.session.as_ref()?.client_hello.then_some("ssl")
     }
 }
 

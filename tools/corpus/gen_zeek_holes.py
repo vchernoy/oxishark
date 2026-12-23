@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """TCP connections with packets missing from the capture, for comparing oxiwatch with Zeek.
 
-Stdlib only (no scapy). Two parts, each connection on its own client port:
+Stdlib only (no scapy). Three parts, each connection on its own client port:
 
 - HTTP exchanges (bodies by length, chunked, compressed and until the close; keep-alive and
   pipelined requests), repeated with each packet that carries data left out in turn, and with a
   handshake packet left out;
 - the first connections of the TLS and SSH captures beside this one in the tests' data, repeated
-  the same way.
+  the same way, TLS also on a port that is not a TLS port;
+- all of them once more without loss, every packet cut to 300 bytes as by a snap length.
 
 The capture is written to `crates/oxiwatch/tests/data/holes.pcap.gz` unless another path is given
 (compressed when its name ends with `.gz`).
@@ -24,7 +25,7 @@ import struct
 import zlib
 from collections.abc import Iterable
 
-from gen_zeek_ftp import ACK, ROOT, SYN, Capture, Tcp
+from gen_zeek_ftp import ACK, ROOT, RST, SYN, Capture, Tcp
 
 DATA = os.path.join(ROOT, "crates", "oxiwatch", "tests", "data")
 DEFAULT_OUT = os.path.join(DATA, "holes.pcap.gz")
@@ -103,8 +104,50 @@ def exchanges() -> Iterable[tuple[int, list[Turn]]]:
         ],
     )
 
+    # A request sent while the reply to the one before is under way, its headers in two packets.
+    for framing in ("length", "chunked", "close"):
+        head, data = reply(framing, text(100))
+        whole = head + data
+        first, second = get(f"/busy-{framing}"), get("/next")
+        yield (
+            80,
+            [
+                (0, [first[:40], first[40:]]),
+                (1, [whole[:600]]),
+                (0, [second]),
+                (1, [whole[600:1500], whole[1500:]] + ([h + b] if framing != "close" else [])),
+            ],
+        )
+    # A line that is no reply, after a body.
+    head, data = reply("length", text(100))
+    yield (
+        80,
+        [
+            (0, [get("/a")]),
+            (1, [head + data[:500], data[500:1000], data[1000:]]),
+            (0, [get("/b")]),
+            (1, [b"not a reply\r\n"]),
+            (0, [get("/c")]),
+            (1, [h + b]),
+        ],
+    )
 
-def http(cap: Capture) -> None:
+
+class Cut(Capture):
+    """A capture whose packets from number `first` on are cut to 300 bytes when saved."""
+
+    first = 0
+
+    def save(self, path: str) -> None:
+        with open(path, "wb") as f:
+            f.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 262144, 1))
+            for i, (t, pkt) in enumerate(self.records):
+                kept = pkt[:300] if i >= self.first else pkt
+                sec, usec = divmod(round(t * 1e6), 1_000_000)
+                f.write(struct.pack("<IIII", sec, usec, len(kept), len(pkt)) + kept)
+
+
+def http(cap: Capture, lossy: bool = True) -> None:
     for port, turns in exchanges():
         packets = sum(len(p) for _, p in turns)
         # Handshake packets are numbered below zero: SYN, SYN-ACK. Not on other ports: Zeek
@@ -112,7 +155,7 @@ def http(cap: Capture) -> None:
         handshake = [-2, -1] if port == 80 else []
         # Nor without the first reply when the server speaks first: what is left of it is not HTTP.
         first = 0 if turns[0][0] == 0 else 1
-        for lost in [None, *handshake, *range(first, packets)]:
+        for lost in [None, *handshake, *range(first, packets)] if lossy else [None]:
             tcp = Tcp(cap, (CLIENT, cap.port()), (SERVER, port))
             if lost in (-2, -1):
                 del cap.records[{-2: -3, -1: -2}[lost]]
@@ -125,7 +168,10 @@ def http(cap: Capture) -> None:
                         cap.records.pop()
                     n += 1
                 tcp.pkt(1 - side, ACK)
-            tcp.close(1)
+            if packets % 2:
+                tcp.close(1)
+            else:
+                tcp.pkt(0, RST | ACK)
 
 
 def connections(path: str) -> list[list[tuple[float, bytes]]]:
@@ -146,8 +192,9 @@ def connections(path: str) -> list[list[tuple[float, bytes]]]:
     return list(order.values())
 
 
-def recorded(cap: Capture, path: str, count: int, first: int) -> None:
-    """The first `count` connections of a capture, without one of their `first` data packets."""
+def recorded(cap: Capture, path: str, count: int, first: int, server: int | None = None) -> None:
+    """The first `count` connections of a capture, without one of their `first` data packets, on
+    the server's port or `server`."""
     for packets in connections(path)[:count]:
         first_frame = packets[0][1]
         l4 = 14 + (first_frame[14] & 15) * 4
@@ -165,7 +212,11 @@ def recorded(cap: Capture, path: str, count: int, first: int) -> None:
                 where = l4 if sent else l4 + 2
                 if i != lost:
                     cap.t = start + t - packets[0][0]
-                    cap.records.append((cap.t, frame[:where] + port + frame[where + 2 :]))
+                    moved = frame[:where] + port + frame[where + 2 :]
+                    if server:
+                        there = l4 + 2 if sent else l4
+                        moved = moved[:there] + server.to_bytes(2, "big") + moved[there + 2 :]
+                    cap.records.append((cap.t, moved))
 
 
 def main() -> None:
@@ -173,12 +224,20 @@ def main() -> None:
     args.add_argument("out", nargs="?", default=DEFAULT_OUT)
     args.add_argument("--only", choices=("http", "recorded"))
     opts = args.parse_args()
-    cap = Capture()
+    cap = Cut()
+    tls, ssh = os.path.join(DATA, "tls", "tls_misc.pcap"), os.path.join(DATA, "zeek_ssh.pcap")
     if opts.only != "recorded":
         http(cap)
     if opts.only != "http":
-        recorded(cap, os.path.join(DATA, "tls", "tls_misc.pcap"), 3, 12)
-        recorded(cap, os.path.join(DATA, "zeek_ssh.pcap"), 3, 16)
+        recorded(cap, tls, 3, 12)
+        recorded(cap, tls, 1, 12, 4433)
+        recorded(cap, ssh, 3, 16)
+    cap.first = len(cap.records)
+    if opts.only != "recorded":
+        http(cap, lossy=False)
+    if opts.only != "http":
+        recorded(cap, tls, 3, 0)
+        recorded(cap, ssh, 3, 0)
     plain = opts.out.removesuffix(".gz")
     cap.save(plain)
     if plain != opts.out:
