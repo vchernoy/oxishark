@@ -141,6 +141,30 @@ V6 = [
     "icmpv6.undecoded.option",
     "icmpv6.mtu",
     "icmpv6.pointer",
+    "icmpv6.mld.maximum_response_delay",
+    "icmpv6.mld.multicast_address",
+    "icmpv6.mld.maximum_response_code",
+    "icmpv6.mld.flag",
+    "icmpv6.mld.flag.s",
+    "icmpv6.mld.flag.qrv",
+    "icmpv6.mld.flag.reserved",
+    "icmpv6.mld.qqi",
+    "icmpv6.mld.nb_sources",
+    "icmpv6.mld.source_address",
+    "icmpv6.mldr.nb_mcast_records",
+    "icmpv6.mldr.mar",
+    "icmpv6.mldr.mar.record_type",
+    "icmpv6.mldr.mar.aux_data_len",
+    "icmpv6.mldr.mar.nb_sources",
+    "icmpv6.mldr.mar.multicast_address",
+    "icmpv6.mldr.mar.source_address",
+    "icmpv6.mldr.mar.auxiliary_data",
+    "icmpv6.opt.home_agent_preference",
+    "icmpv6.opt.home_agent_lifetime",
+    "icmpv6.opt.captive_portal",
+    "icmpv6.opt.pref64.scaled_lifetime",
+    "icmpv6.opt.pref64.plc",
+    "icmpv6.opt.pref64.prefix",
 ]
 
 FILTERS = ["icmp", "icmpv6", "icmp.type == 8", "icmp.ext", "icmp.checksum_bad"]
@@ -211,4 +235,4 @@ def check(label, frames, v6, fields):
 if __name__ == "__main__":
     check("ICMP", gen_icmp.v4(), False, V4)
     if hasattr(gen_icmp, "v6"):
-        check("ICMPv6", gen_icmp.v6(), True, V6)
+        check("ICMPv6", gen_icmp.v6() + gen_icmp.v6_options(), True, V6)
