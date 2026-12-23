@@ -13,6 +13,7 @@ mod oids;
 mod sha256;
 mod x509;
 
+use super::http::stream::Stream;
 use super::text::flag;
 use crate::Output;
 use crate::analyzer::{Analyzer, ByConn, Ctx};
@@ -20,7 +21,7 @@ use crate::conn::{Proto, Uid};
 use crate::log::seconds;
 use crate::packet::{TCP_ACK, TCP_SYN};
 use crate::writer::{EMPTY, LogSpec, Row, UNSET, escape};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::net::IpAddr;
 
 /// The columns of Zeek 9's default `ssl.log`.
@@ -167,80 +168,6 @@ fn extensions(r: &mut Reader<'_>) -> Option<Vec<(u16, Vec<u8>)>> {
     Some(out)
 }
 
-/// One direction of a TCP connection put back in sequence order.
-#[derive(Debug, Default)]
-struct Stream {
-    /// Sequence number of the first data byte.
-    base: Option<u32>,
-    /// Offset of the next byte expected, from `base`.
-    next: i64,
-    /// Segments that arrived ahead of `next`, by offset.
-    ahead: BTreeMap<i64, Vec<u8>>,
-    ahead_bytes: usize,
-    /// Bytes delivered in order and not yet consumed.
-    data: Vec<u8>,
-    /// A hole that will not be filled (data cut by the snap length, too much out of order).
-    broken: bool,
-}
-
-impl Stream {
-    fn segment(&mut self, seq: u32, syn: bool, payload: &[u8], announced: usize) {
-        let data_seq = if syn { seq.wrapping_add(1) } else { seq };
-        let base = *self.base.get_or_insert(data_seq);
-        if self.broken || payload.is_empty() {
-            return;
-        }
-        // Offsets are signed: a segment from before the first one seen lies behind the base.
-        let start = i64::from(i32::from_ne_bytes(
-            data_seq.wrapping_sub(base).to_ne_bytes(),
-        ));
-        let end = start + i64::try_from(payload.len()).unwrap_or(i64::MAX);
-        if end <= self.next {
-            return;
-        }
-        if start > self.next {
-            if self.ahead_bytes + payload.len() > MAX_BUFFER {
-                self.broken = true;
-            } else {
-                self.ahead_bytes += payload.len();
-                self.ahead.insert(start, payload.to_vec());
-            }
-            return;
-        }
-        self.append(start, payload);
-        if announced > payload.len() {
-            // The rest of the segment was not captured.
-            self.broken = true;
-            return;
-        }
-        while let Some(entry) = self.ahead.first_entry() {
-            if *entry.key() > self.next {
-                break;
-            }
-            let (at, bytes) = entry.remove_entry();
-            self.ahead_bytes -= bytes.len();
-            self.append(at, &bytes);
-        }
-    }
-
-    fn append(&mut self, start: i64, payload: &[u8]) {
-        let skip = usize::try_from(self.next - start).unwrap_or(0);
-        if let Some(fresh) = payload.get(skip..) {
-            self.data.extend_from_slice(fresh);
-            self.next = start + i64::try_from(payload.len()).unwrap_or(0);
-        }
-        if self.data.len() > MAX_BUFFER {
-            self.broken = true;
-        }
-    }
-
-    fn release(&mut self) {
-        self.data = Vec::new();
-        self.ahead = BTreeMap::new();
-        self.ahead_bytes = 0;
-    }
-}
-
 /// Whether the start of a direction looks like a TLS hello (Zeek's `dpd_tls_client` and
 /// `dpd_tls_server` signatures); `None` while too few bytes have arrived to tell.
 fn hello_signature(data: &[u8]) -> Option<bool> {
@@ -302,7 +229,7 @@ impl Certificates {
     ) {
         let key = (fingerprint.to_string(), host, client);
         if let Some(logged) = self.known.get(&key) {
-            if ts.saturating_sub(*logged) < RELOG_AFTER {
+            if ts.saturating_sub(*logged) <= RELOG_AFTER {
                 return;
             }
         }
@@ -373,6 +300,10 @@ struct Conn {
     syn: [bool; 2],
     synack: [bool; 2],
     streams: [Stream; 2],
+    /// Bytes of each direction delivered in order and not yet consumed.
+    data: [Vec<u8>; 2],
+    /// Directions not read any further (cut by the snap length, or too much data).
+    broken: [bool; 2],
     /// Handshake bytes of each direction not yet forming a whole message.
     pending: [Vec<u8>; 2],
     /// Each direction has started encrypting.
@@ -411,17 +342,13 @@ impl Conn {
 
     /// Starts reading records when either direction begins with a hello, or gives up.
     fn probe(&mut self, ts: u64, certs: &mut Certificates) {
-        let looks: Vec<Option<bool>> = self
-            .streams
-            .iter()
-            .map(|s| {
-                if s.data.is_empty() {
-                    None
-                } else {
-                    hello_signature(&s.data)
-                }
-            })
-            .collect();
+        let looks = self.data.each_ref().map(|d| {
+            if d.is_empty() {
+                None
+            } else {
+                hello_signature(d)
+            }
+        });
         if looks.contains(&Some(true)) {
             self.mode = Mode::Active;
             self.records(0, ts, certs);
@@ -430,14 +357,74 @@ impl Conn {
         }
         let given_up = |i: usize| {
             looks.get(i) == Some(&Some(false))
-                || self
-                    .streams
-                    .get(i)
-                    .is_some_and(|s| s.data.len() > PROBE_BYTES)
+                || self.data.get(i).is_some_and(|d| d.len() > PROBE_BYTES)
         };
         if given_up(0) && given_up(1) {
             self.stop();
         }
+    }
+
+    /// Reads what direction `side` has gained.
+    fn read(&mut self, side: usize, ts: u64, certs: &mut Certificates) {
+        if self.mode == Mode::Probe {
+            self.probe(ts, certs);
+        } else {
+            self.records(side, ts, certs);
+            if self.broken.get(side) == Some(&true) {
+                if let Some(data) = self.data.get_mut(side) {
+                    *data = Vec::new();
+                }
+            }
+        }
+    }
+
+    /// Adds one segment of direction `side`, of which `announced` bytes were sent.
+    fn segment(&mut self, side: usize, flags: u16, seq: u32, payload: &[u8], announced: usize) {
+        let (Some(stream), Some(data), Some(broken)) = (
+            self.streams.get_mut(side),
+            self.data.get_mut(side),
+            self.broken.get_mut(side),
+        ) else {
+            return;
+        };
+        if *broken {
+            return;
+        }
+        let before = stream.offset();
+        for piece in stream.segment(flags, seq, payload) {
+            data.extend_from_slice(&piece);
+        }
+        *broken =
+            data.len() > MAX_BUFFER || (announced > payload.len() && stream.offset() > before);
+    }
+
+    /// Direction `side` is acknowledged up to `ack`: bytes missing before that never come.
+    /// Observed with Zeek 9.0.2: once a connection is read as TLS (because of its port or of a
+    /// hello), a hole ends the reading of both directions; before that, the hello may come after
+    /// the hole.
+    fn acked(&mut self, side: usize, ack: u32, ts: u64, certs: &mut Certificates) {
+        if self.mode == Mode::Stopped || self.broken.get(side) != Some(&false) {
+            return;
+        }
+        let skipped = self
+            .streams
+            .get_mut(side)
+            .map(|s| s.acked(ack))
+            .unwrap_or_default();
+        if skipped.gap == 0 {
+            return;
+        }
+        if self.mode == Mode::Active {
+            self.stop();
+            return;
+        }
+        if let Some(data) = self.data.get_mut(side) {
+            data.clear();
+            for piece in skipped.data {
+                data.extend_from_slice(&piece);
+            }
+        }
+        self.read(side, ts, certs);
     }
 
     /// The index of the originator's endpoint.
@@ -461,9 +448,8 @@ impl Conn {
 
     fn stop(&mut self) {
         self.mode = Mode::Stopped;
-        for s in &mut self.streams {
-            s.release();
-        }
+        self.streams = [Stream::default(), Stream::default()];
+        self.data = [Vec::new(), Vec::new()];
         self.pending = [Vec::new(), Vec::new()];
     }
 
@@ -473,10 +459,9 @@ impl Conn {
             if self.mode != Mode::Active || self.hello_only() {
                 return;
             }
-            let Some(stream) = self.streams.get_mut(side) else {
+            let Some(data) = self.data.get_mut(side) else {
                 return;
             };
-            let data = &stream.data;
             let (Some(&ctype), Some(&major), Some(len)) = (
                 data.first(),
                 data.get(1),
@@ -489,7 +474,7 @@ impl Conn {
                 return;
             }
             let body = data.get(5..total).unwrap_or_default().to_vec();
-            stream.data.drain(..total);
+            data.drain(..total);
             if !(20..=24).contains(&ctype) || major != 3 {
                 // Not a TLS record: Zeek reports a protocol violation and stops.
                 self.stop();
@@ -802,7 +787,9 @@ impl Analyzer for Ssl {
                 ends: [sender, receiver],
                 syn: [false; 2],
                 synack: [false; 2],
-                streams: [Stream::default(), Stream::default()],
+                streams: [Stream::holding(MAX_BUFFER), Stream::holding(MAX_BUFFER)],
+                data: [Vec::new(), Vec::new()],
+                broken: [false; 2],
                 pending: [Vec::new(), Vec::new()],
                 encrypted: [false; 2],
                 mode: if ssl_port { Mode::Active } else { Mode::Probe },
@@ -841,20 +828,11 @@ impl Analyzer for Ssl {
             .field("tcp.len")
             .and_then(|l| l.parse::<usize>().ok())
             .unwrap_or(payload.len());
-        let Some(stream) = conn.streams.get_mut(side) else {
-            return;
-        };
-        stream.segment(seq, syn, payload, announced);
-        if conn.mode == Mode::Probe {
-            conn.probe(ctx.ts(), &mut self.certs);
-        } else {
-            conn.records(side, ctx.ts(), &mut self.certs);
-            if let Some(stream) = conn.streams.get_mut(side) {
-                if stream.broken {
-                    stream.release();
-                }
-            }
+        if let Some(ack) = ctx.ack() {
+            conn.acked(1 - side, ack, ctx.ts(), &mut self.certs);
         }
+        conn.segment(side, flags, seq, payload, announced);
+        conn.read(side, ctx.ts(), &mut self.certs);
         if conn.mode == Mode::Stopped && conn.session.is_none() {
             self.conns.remove(&ctx.conn.index);
         }
@@ -866,6 +844,10 @@ impl Analyzer for Ssl {
         self.rows
             .push(((session.ts, c.index), row(&c, session).into()));
         session.confirmed.then_some("ssl")
+    }
+
+    fn decides_service(&self) -> Option<&'static str> {
+        Some("ssl")
     }
 
     fn finish(&mut self) -> Vec<Row> {
@@ -944,7 +926,7 @@ fn row(c: &Conn, s: &Session) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Stream, hello_signature, lookup, names, version_name};
+    use super::{hello_signature, lookup, names, version_name};
 
     #[test]
     fn names_as_zeek_writes_them() {
@@ -971,17 +953,5 @@ mod tests {
             hello_signature(b"GET / HTTP/1.1\r\nHost: x\r\n"),
             Some(false)
         );
-    }
-
-    #[test]
-    fn stream_reorders_and_drops_repeats() {
-        let mut s = Stream::default();
-        s.segment(99, true, b"", 0);
-        s.segment(104, false, b"world", 5);
-        s.segment(100, false, b"hell", 4);
-        s.segment(100, false, b"hell", 4);
-        s.segment(103, false, b"lo w", 4);
-        assert_eq!(s.data, b"hellworld");
-        assert!(!s.broken);
     }
 }

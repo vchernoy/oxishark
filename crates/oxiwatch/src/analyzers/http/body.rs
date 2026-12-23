@@ -77,6 +77,7 @@ pub(super) struct Body {
     name: Option<Vec<u8>>,
     /// Line counting for a body that runs to the end of the connection, if on.
     lines: Option<Lines>,
+    begun: bool,
 }
 
 /// Observed with Zeek 9.0.2: a reply body without `Content-Length` or chunking (it ends with the
@@ -150,6 +151,7 @@ impl Body {
             boundary,
             name: disposition.and_then(filename),
             lines: None,
+            begun: false,
         }
     }
 
@@ -165,6 +167,7 @@ impl Body {
         if data.is_empty() {
             return;
         }
+        self.begun = true;
         if let (Some(l), Decoder::Identity(sink)) = (&mut self.lines, &mut self.decoder) {
             l.push(data, sink);
             return;
@@ -177,7 +180,7 @@ impl Body {
             }
             Decoder::Gzip(mut d) => match d.write_all(data) {
                 Ok(()) => Decoder::Gzip(d),
-                Err(_) => Decoder::Failed(d.finish().unwrap_or_default()),
+                Err(_) => Decoder::Failed(rest(d.flush(), d.get_mut())),
             },
             Decoder::Zlib(mut d) => {
                 let fresh = d.total_in() == 0 && d.get_ref().len == 0;
@@ -192,28 +195,44 @@ impl Body {
                         let mut raw = Box::new(DeflateDecoder::new(sink));
                         match raw.write_all(data) {
                             Ok(()) => Decoder::Deflate(raw),
-                            Err(_) => Decoder::Failed(raw.finish().unwrap_or_default()),
+                            Err(_) => Decoder::Failed(rest(raw.flush(), raw.get_mut())),
                         }
                     }
-                    Err(_) => Decoder::Failed(d.finish().unwrap_or_default()),
+                    Err(_) => Decoder::Failed(rest(d.flush(), d.get_mut())),
                 }
             }
             Decoder::Deflate(mut d) => match d.write_all(data) {
                 Ok(()) => Decoder::Deflate(d),
-                Err(_) => Decoder::Failed(d.finish().unwrap_or_default()),
+                Err(_) => Decoder::Failed(rest(d.flush(), d.get_mut())),
             },
             Decoder::Failed(s) => Decoder::Failed(s),
         };
     }
 
-    /// `n` bytes of the body were never captured: they count toward its length.
+    /// `n` bytes of the body were never captured: they count toward its length. Observed with
+    /// Zeek 9.0.2: what follows in a compressed body does not count, its decoder finds it damaged.
     pub(super) fn gap(&mut self, n: u64) {
-        match &mut self.decoder {
-            Decoder::Identity(s) | Decoder::Failed(s) => s.len += n,
-            Decoder::Gzip(d) => d.get_mut().len += n,
-            Decoder::Zlib(d) => d.get_mut().len += n,
-            Decoder::Deflate(d) => d.get_mut().len += n,
+        let decoder = std::mem::replace(&mut self.decoder, Decoder::Failed(Sink::default()));
+        self.decoder = match decoder {
+            Decoder::Identity(s) => Decoder::Identity(s),
+            Decoder::Gzip(mut d) => Decoder::Failed(rest(d.flush(), d.get_mut())),
+            Decoder::Zlib(mut d) => Decoder::Failed(rest(d.flush(), d.get_mut())),
+            Decoder::Deflate(mut d) => Decoder::Failed(rest(d.flush(), d.get_mut())),
+            Decoder::Failed(s) => Decoder::Failed(s),
+        };
+        if let Decoder::Identity(s) | Decoder::Failed(s) = &mut self.decoder {
+            s.len += n;
         }
+    }
+
+    /// Whether any byte of the body has come.
+    pub(super) fn begun(&self) -> bool {
+        self.begun
+    }
+
+    /// The rest of the body is lost. A line begun is not counted (see [`Lines`]).
+    pub(super) fn cut(&mut self) {
+        self.lines = None;
     }
 
     /// Ends the body (complete or cut short; `reset`: by a TCP reset).
@@ -225,9 +244,9 @@ impl Body {
         }
         let (sink, complete) = match self.decoder {
             Decoder::Identity(s) => (s, true),
-            Decoder::Gzip(d) => (d.finish().unwrap_or_default(), true),
-            Decoder::Zlib(d) => (d.finish().unwrap_or_default(), true),
-            Decoder::Deflate(d) => (d.finish().unwrap_or_default(), true),
+            Decoder::Gzip(mut d) => (rest(d.try_finish(), d.get_mut()), true),
+            Decoder::Zlib(mut d) => (rest(d.try_finish(), d.get_mut()), true),
+            Decoder::Deflate(mut d) => (rest(d.try_finish(), d.get_mut()), true),
             Decoder::Failed(s) => (s, false),
         };
         let mut files = Files {
@@ -253,6 +272,12 @@ impl Body {
         files.names.extend(self.name);
         files
     }
+}
+
+/// What a decoder has given so far. An error means that the data is damaged or cut short: what
+/// came out before it still counts.
+fn rest(_flushed: std::io::Result<()>, sink: &mut Sink) -> Sink {
+    std::mem::take(sink)
 }
 
 /// Leading and trailing spaces and tabs removed.

@@ -112,7 +112,7 @@ ICMP message cut by the snap length counts its bytes but not the packet.
 
 `oxiwatch --checksums` checks IPv4 header, TCP, UDP and ICMP checksums as Zeek does without `-C`:
 a bad IPv4 header is dropped, a bad TCP or UDP segment is recorded as `C`/`c` and otherwise
-ignored (so its data later shows as a gap). By default checksums are ignored, like `zeek -C`,
+ignored (its data later shows as a gap, and the protocol analyzers do not get it). By default checksums are ignored, like `zeek -C`,
 because captures taken on the sending host often carry checksums the network card fills in later.
 
 Rows are written sorted by start time. Zeek writes a row when the connection is removed, so its
@@ -417,12 +417,13 @@ default columns and order (`ts` … `resp_mime_types`, 30 columns).
 How it works:
 
 - Each direction of a TCP connection is put back in sequence order (retransmitted and overlapping
-  bytes once, out-of-order segments held until the hole is filled; holes still open at the end of
-  the capture are skipped). Every segment's data is handed on as one delivery, as Zeek does, because
+  bytes once, out-of-order segments held until the hole is filled or the other side acknowledges
+  the missing bytes, see [Packets missing from the capture](#packets-missing-from-the-capture)). Every segment's data is handed on as one delivery, as Zeek does, because
   some of Zeek's line handling depends on where segments end.
 - A connection is followed only from the originator's SYN (Zeek ignores partial connections). It is
   HTTP on Zeek's HTTP ports (80, 81, 631, 1080, 3128, 8000, 8080, 8888) or, on any other port, when
-  the client's first line is a request line with an upper-case method and an `HTTP/` version.
+  the client's first line is a request line with an upper-case method and an `HTTP/` version, or
+  the server's first line is a status line.
 - Requests and status lines, headers (continuation lines joined), bodies by `Content-Length`,
   chunked coding or to the end of the connection, keep-alive and pipelining: replies are matched to
   the oldest request still waiting; a reply without a request gets a row of its own. 1xx replies
@@ -502,11 +503,37 @@ any difference; it also runs every capture in the repository through the analyze
 - After a protocol violation, Zeek's DPD can attach a new HTTP analyzer later in the connection
   (when a reply matches its signature) and replay the start of the stream: it then logs some
   requests a second time. oxiwatch does not (the missing rows in the random runs).
-- Holes that are never filled are only skipped at the end of the capture (Zeek resolves them
-  earlier, from acknowledgements), so a row after a hole can get a later `ts`.
+- Holes: see [Packets missing from the capture](#packets-missing-from-the-capture).
 - Partial-content (206) bodies, `multipart/byteranges` and the `tags` added by optional scripts are
   not handled; `tags` is always `(empty)`.
 - Policy scripts (`password` logging, `HTTP::default_capture_password`) are not modelled.
+
+## Packets missing from the capture
+
+A capture often misses packets that the connection had. The analyzers wait for the missing bytes
+only until the other side acknowledges them: from then on they are a hole, as in Zeek. What is held
+behind a hole is bounded per direction (4 MiB for HTTP, 1 MiB for TLS, 256 KiB for SSH and FTP
+control connections). Observed with Zeek 9.0.2 and done the same way:
+
+- HTTP: a hole inside a body of known length (`Content-Length` or a chunk) counts toward the body's
+  length and the direction is read on. A hole anywhere else (a request or status line, headers, the
+  first bytes of a body, a body that ends with the connection) ends the reading of that direction;
+  the other goes on. After a hole a compressed body is not decoded any further.
+- TLS and SSH: a hole in either direction ends the reading of both; the row has what was seen.
+- FTP: the session goes on at the next line, see [ftp.log](#ftplog).
+- On a port where the protocol has to be recognised first, recognition starts over after the hole.
+- Without the responder's SYN-ACK nothing of the responder is read, and of the originator only what
+  it sends before the responder's first packet.
+- `service` is `http` only when a request was read, not for replies alone.
+
+`tools/corpus/gen_zeek_holes.py` writes 205 connections that each lack one packet (HTTP exchanges in
+all framings, recorded TLS and SSH sessions): `conn.log`, `http.log`, `ssl.log`, `x509.log` and
+`ssh.log` (542 rows) equal Zeek's (`tests/zeek_holes.rs`). With `web/examples/varied.pcap`
+repeated to about 11,000 connections and 2% or 10% of the packets removed at random, 9516 of 9516
+and 8531 of 8533 `http.log` rows are equal.
+Two differences are known, both on ports that are not HTTP ports: when the client's SYN is missing,
+Zeek recognises HTTP a packet or two later, which shows in the `ts` of the first row; and when the
+server speaks first and the start of what it says is missing, Zeek may still find HTTP later on.
 
 ## Name and publishing
 
@@ -907,8 +934,8 @@ starts its own `sshd`, so it is meant for a throwaway container.
 ### Known differences
 
 - `conn.log` lacks Zeek's `X` history letter when the SSH parser hits one of its limits (#645).
-- Not compared with Zeek: GSS and RSA key exchanges, connections with content gaps (the analysis
-  stops at a gap, as Zeek's does), protocol detection that sees packets before reassembly.
+- Not compared with Zeek: GSS and RSA key exchanges, protocol detection that sees packets before
+  reassembly.
 - Zeek's base scripts give no fingerprint for SSH 1 host keys; neither does oxiwatch.
 
 ### Zeek source read

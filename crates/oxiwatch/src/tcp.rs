@@ -10,6 +10,7 @@
 //! a reimplementation of those rules, not a translation of the code.
 use crate::packet::{TCP_ACK, TCP_FIN, TCP_RST, TCP_SYN};
 use std::collections::BTreeMap;
+use std::ops::Bound::{self, Unbounded};
 
 /// A sequence jump this large on a SYN or RST is not trusted.
 const TOO_LARGE_SEQ_DELTA: i32 = 1_048_576;
@@ -77,6 +78,8 @@ struct Reasm {
     trim: u64,
     /// Ranges received and not yet acknowledged: start -> end. Ranges never overlap.
     blocks: BTreeMap<u64, u64>,
+    /// Bytes in `blocks`.
+    held: u64,
     /// Stopped following the stream (a reassembly limit was reached).
     skip: bool,
 }
@@ -87,23 +90,43 @@ impl Default for Reasm {
             next: 1,
             trim: 1,
             blocks: BTreeMap::new(),
+            held: 0,
             skip: false,
         }
     }
 }
 
 impl Reasm {
-    /// Bytes held above a hole.
-    fn undelivered(&self) -> u64 {
-        self.blocks
-            .iter()
-            .filter(|&(&s, _)| s > self.next)
-            .map(|(s, e)| e - s)
-            .sum()
+    /// The ranges above a hole.
+    fn above_hole(&self) -> impl Iterator<Item = (&u64, &u64)> {
+        self.blocks.range((Bound::Excluded(self.next), Unbounded))
     }
 
-    fn held(&self) -> u64 {
-        self.blocks.iter().map(|(s, e)| e - s).sum()
+    /// More than `limit` bytes are held above a hole.
+    fn above_hole_exceeds(&self, limit: u64) -> bool {
+        // The sum is only taken when it can matter: a capture may have a range per byte.
+        self.held > limit && self.above_hole().map(|(s, e)| e - s).sum::<u64>() > limit
+    }
+
+    fn add(&mut self, start: u64, end: u64) {
+        self.held += end - start;
+        if let Some(old) = self.blocks.insert(start, end) {
+            self.held -= old - start;
+        }
+    }
+
+    /// Forgets the ranges below `seq`.
+    fn forget(&mut self, seq: u64) {
+        while let Some(first) = self.blocks.first_entry() {
+            if *first.key() >= seq {
+                return;
+            }
+            let (start, end) = first.remove_entry();
+            self.held -= end - start;
+            if end > seq {
+                self.add(seq, end);
+            }
+        }
     }
 
     /// Adds the range `[seq, end)`, keeping only the parts not already held; then delivers what is
@@ -115,13 +138,15 @@ impl Reasm {
         seq = seq.max(self.trim);
         let mut pieces = Vec::new();
         let mut at = seq;
+        // The ranges do not overlap: their ends are in the order of their starts.
         let overlapping: Vec<(u64, u64)> = self
             .blocks
             .range(..end)
-            .filter(|&(_, &e)| e > seq)
+            .rev()
+            .take_while(|&(_, &e)| e > seq)
             .map(|(&s, &e)| (s, e))
             .collect();
-        for (s, e) in overlapping {
+        for (s, e) in overlapping.into_iter().rev() {
             if s > at {
                 pieces.push((at, s));
             }
@@ -131,22 +156,19 @@ impl Reasm {
             pieces.push((at, end));
         }
         for (s, e) in pieces {
-            self.blocks.insert(s, e);
+            self.add(s, e);
         }
         self.deliver();
     }
 
     /// Moves `next` over the blocks that are now in order.
     fn deliver(&mut self) {
-        loop {
-            let Some((_, &e)) = self
-                .blocks
-                .range(..=self.next)
-                .find(|&(_, &e)| e > self.next)
-            else {
+        // Of the ranges that start at or before `next` only the last can reach beyond it.
+        while let Some((_, &end)) = self.blocks.range(..=self.next).next_back() {
+            if end <= self.next {
                 return;
-            };
-            self.next = e;
+            }
+            self.next = end;
         }
     }
 }
@@ -269,7 +291,7 @@ impl End {
         if delivered != last.wrapping_sub(1) && delivered != last {
             return true;
         }
-        self.state != State::Reset && peer.reasm.undelivered() > 0
+        self.state != State::Reset && peer.reasm.above_hole().next().is_some()
     }
 }
 
@@ -714,14 +736,7 @@ fn ack_received(
         undelivered(end, peer, seq, side, partial, h);
     }
     // Forget acknowledged ranges.
-    let keys: Vec<u64> = end.reasm.blocks.range(..seq).map(|(&k, _)| k).collect();
-    for k in keys {
-        if let Some(e) = end.reasm.blocks.remove(&k) {
-            if e > seq {
-                end.reasm.blocks.insert(seq, e);
-            }
-        }
-    }
+    end.reasm.forget(seq);
     end.reasm.trim = seq;
     end.reasm.deliver();
     check_eof(end, peer, sig);
@@ -775,11 +790,12 @@ fn data_sent(end: &mut End, peer: &End, mut seq: u64, len: u64, h: &mut impl His
         seq = ack;
     }
     end.reasm.insert(seq, upper);
-    let limit = (end.no_data_acked() && end.reasm.undelivered() > MAX_ABOVE_HOLE_WITHOUT_ACKS)
-        || end.reasm.held() > EXCESSIVE_DATA_WITHOUT_ACKS
+    let limit = (end.no_data_acked() && end.reasm.above_hole_exceeds(MAX_ABOVE_HOLE_WITHOUT_ACKS))
+        || end.reasm.held > EXCESSIVE_DATA_WITHOUT_ACKS
         || end.reasm.blocks.len() > MAX_REASSEMBLER_BLOCKS;
     if limit {
         end.reasm.blocks.clear();
+        end.reasm.held = 0;
         end.reasm.skip = true;
         h.limit();
         return;
@@ -787,14 +803,7 @@ fn data_sent(end: &mut End, peer: &End, mut seq: u64, len: u64, h: &mut impl His
     // Data that is never acknowledged is not held for long.
     if end.no_data_acked() && end.size(peer) > MAX_INITIAL_WINDOW {
         let next = end.reasm.next;
-        let keys: Vec<u64> = end.reasm.blocks.range(..next).map(|(&k, _)| k).collect();
-        for k in keys {
-            if let Some(e) = end.reasm.blocks.remove(&k) {
-                if e > next {
-                    end.reasm.blocks.insert(next, e);
-                }
-            }
-        }
+        end.reasm.forget(next);
         end.reasm.trim = end.reasm.trim.max(next);
     }
 }
@@ -827,5 +836,25 @@ fn connection_closed(end: &mut End, peer: &End, sig: &mut Signals) {
         sig.done = true;
     } else if end.prev != State::Inactive {
         sig.half = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Reasm;
+
+    #[test]
+    fn ranges_are_held_once_and_forgotten() {
+        let mut r = Reasm::default();
+        r.insert(5, 8);
+        r.insert(10, 12);
+        r.insert(6, 14);
+        assert_eq!((r.next, r.held), (1, 9));
+        assert!(r.above_hole_exceeds(8) && !r.above_hole_exceeds(9));
+        r.insert(1, 6);
+        assert_eq!((r.next, r.held), (14, 13));
+        assert!(!r.above_hole_exceeds(0));
+        r.forget(7);
+        assert_eq!((r.blocks.first_key_value(), r.held), (Some((&7, &8)), 7));
     }
 }
