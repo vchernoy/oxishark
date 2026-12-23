@@ -3520,7 +3520,7 @@ Compared with `-T fields` on `corpus/synthetic/ip_fields.pcap` and the generated
 ## ICMP and ICMPv6 fields
 
 Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message of
-`corpus/synthetic/icmp_types.pcap` and `icmpv6_types.pcap` whole, cut by the snapshot length at every byte, and cut on the wire
+`corpus/synthetic/icmp_types.pcap`, `icmpv6_types.pcap` and `icmpv6_mld.pcap` whole, cut by the snapshot length at every byte, and cut on the wire
 (the IP length shrinks with it), `-T fields` rows and a few `-Y` selections compared.
 
 - A field is shown once all its bytes are captured. `icmp.checksum.status` is 1 or 0 only when the whole message is captured;

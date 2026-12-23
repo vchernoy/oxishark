@@ -191,20 +191,6 @@ def neighbor_discovery():
         v6_message(134, bytes([0, 0x10]) + struct.pack(">HII", 0, 0, 0)),
         v6_message(
             134,
-            bytes(12)
-            + option(8, struct.pack(">HHH", 0, 10, 3600))
-            + option(37, b"https://example.com/portal")
-            + b"".join(
-                option(38, struct.pack(">H", (100 << 3) | code) + addr("64:ff9b::1:2:3")[:12])
-                for code in range(8)
-            )
-            + option(8, struct.pack(">HHH", 0, 1, 2) + bytes(8))
-            + bytes([37, 1])
-            + bytes(6)
-            + option(37, "caf\u00e9".encode() + bytes(1)),
-        ),
-        v6_message(
-            134,
             bytes([32, 0xFF])
             + struct.pack(">HII", 65535, 4294967295, 4294967295)
             + option(
@@ -245,6 +231,26 @@ def v6_errors():
         v6_message(4, struct.pack(">I", 6) + quote, code=1),
         v6_message(1, bytes(4) + quote, code=4),
         v6_message(3, bytes(4) + quote),
+    ]
+
+
+def router_options():
+    """A router advertisement with the interval, captive portal and PREF64 options."""
+    return [
+        v6_message(
+            134,
+            bytes(12)
+            + option(8, struct.pack(">HHH", 0, 10, 3600))
+            + option(37, b"https://example.com/portal")
+            + b"".join(
+                option(38, struct.pack(">H", (100 << 3) | code) + addr("64:ff9b::1:2:3")[:12])
+                for code in range(8)
+            )
+            + option(8, struct.pack(">HHH", 0, 1, 2) + bytes(8))
+            + bytes([37, 1])
+            + bytes(6)
+            + option(37, "caf\u00e9".encode() + bytes(1)),
+        ),
     ]
 
 
@@ -290,6 +296,11 @@ def multicast_listener():
     ]
 
 
+def v6_options():
+    """Frames of `icmpv6_mld.pcap`: later router options and multicast listener discovery."""
+    return router_options() + multicast_listener()
+
+
 def v6():
     """ICMPv6 echo messages, one with a wrong checksum, and neighbor discovery."""
     a, b = "2001:db8::1", "2001:db8::2"
@@ -306,7 +317,7 @@ def v6():
     bad = bytearray(out[0])
     bad[56:58] = b"\xbe\xef"
     out.append(bytes(bad))
-    return out + neighbor_discovery() + v6_errors() + multicast_listener()
+    return out + neighbor_discovery() + v6_errors()
 
 
 if __name__ == "__main__":
@@ -314,3 +325,4 @@ if __name__ == "__main__":
     os.makedirs(out, exist_ok=True)
     (out / "icmp_types.pcap").write_bytes(pcap_bytes(1, v4(), t0=1700000000))
     (out / "icmpv6_types.pcap").write_bytes(pcap_bytes(1, v6(), t0=1700000000))
+    (out / "icmpv6_mld.pcap").write_bytes(pcap_bytes(1, v6_options(), t0=1700000000))
