@@ -1,5 +1,6 @@
 //! Zeek's tab-separated log format, for `conn.log`.
-use crate::conn::Conn;
+use crate::conn::{Conn, Uid};
+use crate::writer::{Builder, Row, UNSET};
 use std::io::{self, Write};
 use std::net::IpAddr;
 
@@ -165,7 +166,7 @@ pub fn stamp(unix: u64) -> String {
 /// A connection id in Zeek's style (`C` and 17 base-62 characters). It is derived from the
 /// connection itself, so the same capture always gives the same ids; Zeek's own ids are random.
 #[must_use]
-pub fn uid(c: &Conn) -> String {
+pub fn uid(c: &Conn) -> Uid {
     const ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut feed = |bytes: &[u8]| {
@@ -186,13 +187,12 @@ pub fn uid(c: &Conn) -> String {
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         z ^ (z >> 31)
     };
-    let mut out = String::with_capacity(18);
-    out.push('C');
-    for _ in 0..17 {
+    let mut out = [b'C'; 18];
+    for c in out.iter_mut().skip(1) {
         let i = usize::try_from(next() % 62).unwrap_or(0);
-        out.push(char::from(*ALPHABET.get(i).unwrap_or(&b'0')));
+        *c = *ALPHABET.get(i).unwrap_or(&b'0');
     }
-    out
+    Uid(out)
 }
 
 fn flag(b: bool) -> &'static str {
@@ -224,55 +224,51 @@ pub fn footer(out: &mut impl Write, closed: &str) -> io::Result<()> {
 #[must_use]
 pub fn cells(c: &Conn) -> Vec<String> {
     crate::writer::ascii(&SPEC, &values(c))
+        .map(std::borrow::Cow::into_owned)
+        .collect()
 }
 
-/// The cells of one `conn.log` row for [`crate::writer`] (times with all their digits).
+/// One `conn.log` row for [`crate::writer`] (times with all their digits).
 #[must_use]
-pub fn values(c: &Conn) -> Vec<String> {
+pub fn values(c: &Conn) -> Row {
+    row_in(&mut Builder::default(), c)
+}
+
+/// [`values`], with a builder to use again for the next row.
+pub(crate) fn row_in(row: &mut Builder, c: &Conn) -> Row {
+    row.cell(seconds(c.first))
+        .cell(c.uid)
+        .cell(c.orig.0)
+        .cell(c.orig.1)
+        .cell(c.resp.0)
+        .cell(c.resp.1)
+        .cell(c.proto.name())
+        .cell(c.service.unwrap_or(UNSET));
     // Zeek leaves duration and byte counts unset when the duration is zero (a single packet,
     // or packets all with the same time).
-    let (duration, ob, rb) = if c.last <= c.first {
-        ("-".to_string(), "-".to_string(), "-".to_string())
+    if c.last <= c.first {
+        row.cell(UNSET).cell(UNSET).cell(UNSET);
     } else {
-        (
-            interval(c.first, c.last),
-            c.bytes[0].to_string(),
-            c.bytes[1].to_string(),
-        )
-    };
-    let history = if c.history.is_empty() {
-        "-".to_string()
-    } else {
-        c.history.clone()
-    };
-    vec![
-        seconds(c.first),
-        if c.uid.is_empty() {
-            uid(c)
+        row.cell(interval(c.first, c.last))
+            .cell(c.bytes[0])
+            .cell(c.bytes[1]);
+    }
+    row.cell(c.state)
+        .cell(flag(is_local(c.orig.0)))
+        .cell(flag(is_local(c.resp.0)))
+        .cell(c.missed)
+        .cell(if c.history.is_empty() {
+            UNSET
         } else {
-            c.uid.clone()
-        },
-        c.orig.0.to_string(),
-        c.orig.1.to_string(),
-        c.resp.0.to_string(),
-        c.resp.1.to_string(),
-        c.proto.name().to_string(),
-        c.service.unwrap_or("-").to_string(),
-        duration,
-        ob,
-        rb,
-        c.state.to_string(),
-        flag(is_local(c.orig.0)).to_string(),
-        flag(is_local(c.resp.0)).to_string(),
-        c.missed.to_string(),
-        history,
-        c.pkts[0].to_string(),
-        c.ip_bytes[0].to_string(),
-        c.pkts[1].to_string(),
-        c.ip_bytes[1].to_string(),
-        "-".to_string(),
-        c.ip_proto.to_string(),
-    ]
+            &c.history
+        })
+        .cell(c.pkts[0])
+        .cell(c.ip_bytes[0])
+        .cell(c.pkts[1])
+        .cell(c.ip_bytes[1])
+        .cell(UNSET)
+        .cell(c.ip_proto)
+        .row()
 }
 
 /// Writes one `conn.log` row.
@@ -310,8 +306,8 @@ pub fn selector(c: &Conn) -> String {
 /// stamps.
 #[must_use]
 pub fn text(rows: &[Conn], opened: &str, closed: &str) -> String {
-    let cells: Vec<Vec<String>> = rows.iter().map(values).collect();
-    crate::writer::text(&SPEC, &cells, opened, closed)
+    let rows: Vec<Row> = rows.iter().map(values).collect();
+    crate::writer::text(&SPEC, &rows, opened, closed)
 }
 
 #[cfg(test)]

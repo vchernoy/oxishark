@@ -6,7 +6,8 @@
 //! (`1797748113.374405`, `0.0007929801940917969`), and the tab-separated writer rounds it to six
 //! decimals as Zeek does, while the JSON writer prints all of it as Zeek does there.
 use std::borrow::Cow;
-use std::fmt::Write as _;
+use std::fmt::{Display, Write as _};
+use std::io;
 
 /// A log's file name (without `.log`) and its columns as (name, Zeek type).
 #[derive(Debug)]
@@ -15,6 +16,69 @@ pub struct LogSpec {
     pub path: &'static str,
     /// The `#fields` and `#types` lines.
     pub fields: &'static [(&'static str, &'static str)],
+}
+
+/// One row of a log: its cells in one text, joined with tabs. A cell never holds a tab itself
+/// (Zeek's writers escape it as `\x09`, and so does every analyzer). A log can have a great many
+/// rows, so they take one allocation each instead of one per cell.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Row(Box<str>);
+
+impl Row {
+    /// The cells, in the order of the log's columns.
+    #[must_use]
+    pub fn cells(&self) -> std::str::Split<'_, char> {
+        self.0.split('\t')
+    }
+
+    /// The cell of column `i`.
+    #[must_use]
+    pub fn get(&self, i: usize) -> Option<&str> {
+        self.cells().nth(i)
+    }
+}
+
+/// The cells must not hold a tab: it would start another cell.
+impl<S: AsRef<str>> From<Vec<S>> for Row {
+    fn from(cells: Vec<S>) -> Self {
+        debug_assert!(cells.iter().all(|c| !c.as_ref().contains('\t')));
+        let mut text =
+            String::with_capacity(cells.iter().map(|c| c.as_ref().len() + 1).sum::<usize>());
+        for (i, c) in cells.iter().enumerate() {
+            if i > 0 {
+                text.push('\t');
+            }
+            text.push_str(c.as_ref());
+        }
+        Row(text.into())
+    }
+}
+
+/// Builds a [`Row`] cell by cell.
+#[derive(Debug, Default)]
+pub(crate) struct Builder {
+    text: String,
+    started: bool,
+}
+
+impl Builder {
+    /// Adds a cell (which must not hold a tab).
+    pub(crate) fn cell(&mut self, value: impl Display) -> &mut Self {
+        if self.started {
+            self.text.push('\t');
+        }
+        self.started = true;
+        let _ = write!(self.text, "{value}");
+        self
+    }
+
+    /// Ends the row; the builder can then take the next one.
+    pub(crate) fn row(&mut self) -> Row {
+        let row = Row(self.text.as_str().into());
+        self.text.clear();
+        self.started = false;
+        row
+    }
 }
 
 /// Zeek's text for an unset value and for an empty set or string.
@@ -73,49 +137,80 @@ pub fn ascii_cell<'a>(ty: &str, cell: &'a str) -> Cow<'a, str> {
 }
 
 /// A row's cells as Zeek's tab-separated writer prints them.
-#[must_use]
-pub fn ascii(spec: &LogSpec, row: &[String]) -> Vec<String> {
+pub fn ascii<'a>(spec: &LogSpec, row: &'a Row) -> impl Iterator<Item = Cow<'a, str>> {
     spec.fields
         .iter()
-        .zip(row)
-        .map(|((_, ty), cell)| ascii_cell(ty, cell).into_owned())
-        .collect()
+        .zip(row.cells())
+        .map(|((_, ty), cell)| ascii_cell(ty, cell))
 }
 
 /// The whole log text: header, rows and `#close`.
 #[must_use]
-pub fn text(spec: &LogSpec, rows: &[Vec<String>], opened: &str, closed: &str) -> String {
+pub fn text(spec: &LogSpec, rows: &[Row], opened: &str, closed: &str) -> String {
+    let mut out = Vec::new();
+    // Writing to memory does not fail.
+    let _ = write_text(&mut out, spec, rows, opened, || closed.to_string());
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// Writes the whole log text row by row; `closed` gives the `#close` stamp once the rows are
+/// written.
+///
+/// # Errors
+/// Any write error.
+pub fn write_text(
+    out: &mut impl io::Write,
+    spec: &LogSpec,
+    rows: &[Row],
+    opened: &str,
+    closed: impl FnOnce() -> String,
+) -> io::Result<()> {
     let names: Vec<&str> = spec.fields.iter().map(|(n, _)| *n).collect();
     let types: Vec<&str> = spec.fields.iter().map(|(_, t)| *t).collect();
-    let mut out = format!(
+    write!(
+        out,
         "#separator \\x09\n#set_separator\t,\n#empty_field\t(empty)\n#unset_field\t-\n#path\t{}\n#open\t{opened}\n#fields\t{}\n#types\t{}\n",
         spec.path,
         names.join("\t"),
         types.join("\t")
-    );
+    )?;
     for row in rows {
-        for (i, ((_, ty), cell)) in spec.fields.iter().zip(row).enumerate() {
+        for (i, cell) in ascii(spec, row).enumerate() {
             if i > 0 {
-                out.push('\t');
+                out.write_all(b"\t")?;
             }
-            out.push_str(&ascii_cell(ty, cell));
+            out.write_all(cell.as_bytes())?;
         }
-        out.push('\n');
+        out.write_all(b"\n")?;
     }
-    let _ = writeln!(out, "#close\t{closed}");
-    out
+    writeln!(out, "#close\t{}", closed())
 }
 
 /// The whole log as JSON lines, one object per row, as Zeek writes it with
 /// `LogAscii::use_json=T`: no header, columns in the log's order, unset columns left out.
 #[must_use]
-pub fn json(spec: &LogSpec, rows: &[Vec<String>]) -> String {
+pub fn json(spec: &LogSpec, rows: &[Row]) -> String {
     let mut out = String::new();
     for row in rows {
         json_row(&mut out, spec, row);
         out.push('\n');
     }
     out
+}
+
+/// Writes the whole log as JSON lines, row by row (see [`json`]).
+///
+/// # Errors
+/// Any write error.
+pub fn write_json(out: &mut impl io::Write, spec: &LogSpec, rows: &[Row]) -> io::Result<()> {
+    let mut line = String::new();
+    for row in rows {
+        line.clear();
+        json_row(&mut line, spec, row);
+        line.push('\n');
+        out.write_all(line.as_bytes())?;
+    }
+    Ok(())
 }
 
 /// Appends one row as a JSON object (without the newline), as Zeek writes it with
@@ -136,10 +231,10 @@ pub fn json(spec: &LogSpec, rows: &[Vec<String>]) -> String {
 ///   byte outside printable ASCII escaped. The tab-separated writer judges each element of a set
 ///   or vector between its `,` separators on its own and the JSON writer the whole element, so an
 ///   element with such an escape has all its non-ASCII text escaped here too.
-pub fn json_row(out: &mut String, spec: &LogSpec, row: &[String]) {
+pub fn json_row(out: &mut String, spec: &LogSpec, row: &Row) {
     out.push('{');
     let mut first = true;
-    for ((name, ty), cell) in spec.fields.iter().zip(row) {
+    for ((name, ty), cell) in spec.fields.iter().zip(row.cells()) {
         if cell == UNSET {
             continue;
         }
@@ -283,8 +378,8 @@ mod tests {
         ],
     };
 
-    fn row(cells: &[&str]) -> Vec<String> {
-        cells.iter().map(|c| (*c).to_string()).collect()
+    fn row(cells: &[&str]) -> Row {
+        cells.to_vec().into()
     }
 
     /// Rows that Zeek 9.0.2 wrote in both formats from one script (`Log::write` of the same
@@ -377,6 +472,17 @@ mod tests {
     }
 
     #[test]
+    fn rows_keep_their_cells() {
+        let cells = ["", "a b", "-", ""];
+        let row = Row::from(cells.to_vec());
+        assert_eq!(row.cells().collect::<Vec<_>>(), cells);
+        assert_eq!((row.get(1), row.get(4)), (Some("a b"), None));
+        let mut b = Builder::default();
+        assert_eq!(b.cell("").cell("a b").cell(UNSET).cell("").row(), row);
+        assert_eq!(b.cell(7).row(), Row::from(vec!["7"]));
+    }
+
+    #[test]
     fn ascii_rounds_seconds() {
         let cells = row(&[
             "x",
@@ -391,7 +497,7 @@ mod tests {
             "-",
             "300.0,0.5",
         ]);
-        let ascii = ascii(&SPEC, &cells);
+        let ascii: Vec<_> = ascii(&SPEC, &cells).collect();
         assert_eq!(ascii[1], "1.000000");
         assert_eq!(ascii[2], "0.000793");
         assert_eq!(ascii[10], "300.000000,0.500000");

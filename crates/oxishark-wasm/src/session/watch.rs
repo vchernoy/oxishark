@@ -64,7 +64,7 @@ impl Watch {
                 .map_or(&[][..], |o| &o.rows[..])
                 .iter()
                 .zip(&conns)
-                .filter_map(|(row, c)| Some((row.get(1)?.clone(), log::selector(c))))
+                .filter_map(|(row, c)| Some((row.get(1)?.to_string(), log::selector(c))))
                 .collect();
             by_certificate(&outputs, &mut by_uid);
             Finished {
@@ -153,7 +153,7 @@ impl Watch {
                     let col = uid_column(o.spec);
                     t.rows
                         .iter()
-                        .filter_map(|&r| o.rows.get(r)?.get(col?).cloned())
+                        .filter_map(|&r| o.rows.get(r)?.get(col?))
                         .collect::<Vec<_>>()
                         .join(",")
                 })
@@ -418,17 +418,17 @@ fn uid_column(spec: &writer::LogSpec) -> Option<usize> {
 }
 
 /// The rows as JSON arrays of the cells the tab-separated log shows.
-fn push_rows(out: &mut String, spec: &writer::LogSpec, rows: &[Vec<String>]) {
+fn push_rows(out: &mut String, spec: &writer::LogSpec, rows: &[writer::Row]) {
     for (k, row) in rows.iter().enumerate() {
         if k > 0 {
             out.push(',');
         }
         out.push('[');
-        for (j, cell) in writer::ascii(spec, row).iter().enumerate() {
+        for (j, cell) in writer::ascii(spec, row).enumerate() {
             if j > 0 {
                 out.push(',');
             }
-            push_json_str(out, cell);
+            push_json_str(out, &cell);
         }
         out.push(']');
     }
@@ -447,7 +447,7 @@ fn push_names(out: &mut String, names: impl Iterator<Item = &'static str>) {
 fn push_log(
     out: &mut String,
     spec: &writer::LogSpec,
-    rows: &[Vec<String>],
+    rows: &[writer::Row],
     by_uid: &HashMap<String, String>,
     stamp: &str,
 ) {
@@ -465,7 +465,7 @@ fn push_log(
         if k > 0 {
             out.push(',');
         }
-        let cell = uid.and_then(|i| row.get(i)).map_or("", String::as_str);
+        let cell = uid.and_then(|i| row.get(i)).unwrap_or_default();
         push_json_str(out, &selector(cell, by_uid));
     }
     out.push_str("],\"log\":");
@@ -734,7 +734,13 @@ mod tests {
         let mut filters: HashMap<String, String> = [("Ca", "a"), ("Cb", "b")]
             .map(|(k, v)| (k.to_owned(), v.to_owned()))
             .into();
-        by_certificate(&[Output { spec, rows }], &mut filters);
+        by_certificate(
+            &[Output {
+                spec,
+                rows: rows.into_iter().map(writer::Row::from).collect(),
+            }],
+            &mut filters,
+        );
         let mut got: Vec<_> = filters.iter().map(|(k, v)| format!("{k}={v}")).collect();
         got.sort();
         assert_eq!(got, ["Ca=a", "Cb=b", "aa=a", "bb=a", "cc=b", "dd=b"]);

@@ -98,12 +98,11 @@ fn now() -> String {
 }
 
 fn write(out: &mut impl Write, o: &Output, opened: &str, json: bool) -> std::io::Result<()> {
-    let text = if json {
-        writer::json(o.spec, &o.rows)
+    if json {
+        writer::write_json(out, o.spec, &o.rows)?;
     } else {
-        writer::text(o.spec, &o.rows, opened, &now())
-    };
-    out.write_all(text.as_bytes())?;
+        writer::write_text(out, o.spec, &o.rows, opened, now)?;
+    }
     out.flush()
 }
 

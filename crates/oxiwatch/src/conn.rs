@@ -6,7 +6,7 @@
 //! (see `docs/oxiwatch.md`); the TCP details are in [`crate::tcp`].
 use crate::frag::Defrag;
 use crate::packet::{Packet, TCP_ACK, TCP_SYN, Transport};
-use crate::tcp::{History, Scaled, Segment, State, Tcp};
+use crate::tcp::{History, Scaled, Segment, Signals, State, Tcp};
 use std::collections::HashMap;
 use std::net::IpAddr;
 
@@ -146,14 +146,43 @@ pub struct Conn {
     pub index: u64,
     /// The connection id (`uid` column), fixed when the connection is created so that the rows
     /// of other logs can name it.
-    pub uid: String,
+    pub uid: Uid,
+}
+
+/// A connection id: `C` and 17 base-62 characters (see [`crate::log::uid`]).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Uid(pub(crate) [u8; 18]);
+
+impl Uid {
+    /// The id's text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.0).unwrap_or_default()
+    }
+}
+
+impl std::fmt::Display for Uid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::fmt::Debug for Uid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// What the connection table tells about one packet it has just counted.
 #[derive(Debug, Clone)]
 pub struct Seen {
     /// The connection's id.
-    pub uid: String,
+    pub uid: Uid,
+    /// The connection's number, in the order of creation ([`Conn::index`]): the key an analyzer
+    /// keeps its state under.
+    pub index: u64,
+    /// This packet created the connection.
+    pub new: bool,
     /// The connection's originator and responder.
     pub orig: (IpAddr, u16),
     /// The responder.
@@ -223,10 +252,11 @@ impl History for Book {
     }
 }
 
+/// What is kept about an open connection beside its row; dropped when the connection ends.
 #[derive(Debug, Clone)]
 struct Live {
-    conn: Conn,
-    tcp: Tcp,
+    /// Both endpoints' TCP state (only for TCP).
+    tcp: Option<Box<Tcp>>,
     book: Book,
     /// UDP payload length announced by each side (Zeek's request and reply lengths); `None`
     /// before the side's first valid packet. A side is active when its length is not negative.
@@ -237,13 +267,14 @@ struct Live {
     dns_seen: bool,
     /// The DNS analyzer gave up on the connection.
     dns_done: bool,
-    /// Timers started by the latest packet, for the table's queue.
-    pending: Vec<(u64, Timer)>,
     /// Bumped when the connection's TCP timers are cancelled.
     generation: u32,
     /// The TCP connection has not finished or been reset (its periodic check goes on).
     active: bool,
 }
+
+/// Timers started by a packet, for the table's queue.
+type Timers = Vec<(u64, Timer)>;
 
 /// Map of ICMP request types to their reply types (`ICMPv4`, then `ICMPv6`).
 const ICMP4_PAIRS: [(u8, u8); 4] = [(8, 0), (13, 14), (15, 16), (17, 18)];
@@ -295,21 +326,49 @@ fn flipped_at_start(p: &Packet, sport: u16, dport: u16) -> bool {
     }
 }
 
-/// Connections being tracked, and the ones already finished.
-#[derive(Debug, Default)]
+/// Open connections are looked through for quiet ones when there are this many, and again when
+/// their number has doubled since.
+const SWEEP_OPEN: usize = 1024;
+
+/// Every connection of the capture: a row each, and the state of the open ones.
+#[derive(Debug)]
 pub struct Table {
-    live: HashMap<Key, Live>,
-    done: Vec<Conn>,
-    created: u64,
+    /// The rows, in the order of creation: connection number `n` is at `n - 1`.
+    conns: Vec<Conn>,
+    /// The state of each connection, `None` once it has ended.
+    live: Vec<Option<Box<Live>>>,
+    /// The number of the open connection of each pair of endpoints.
+    open: HashMap<Key, u64>,
+    /// The connections ended by the latest packet.
+    ended: Vec<u64>,
     defrag: Defrag,
     /// Check TCP and UDP checksums (as Zeek does without `-C`).
     checksums: bool,
-    /// Timers of the live connections, earliest first.
+    /// Timers of the open connections, earliest first.
     queue: std::collections::BinaryHeap<std::cmp::Reverse<Due>>,
     /// Timers queued so far (ties keep their order).
     order: u64,
-    /// The key of each live connection, by creation number.
-    keys: HashMap<u64, Key>,
+    /// The timers of the packet at hand (kept to reuse its memory).
+    timers: Timers,
+    /// Look for quiet connections when this many are open.
+    sweep_open: usize,
+}
+
+impl Default for Table {
+    fn default() -> Self {
+        Table {
+            conns: Vec::new(),
+            live: Vec::new(),
+            open: HashMap::new(),
+            ended: Vec::new(),
+            defrag: Defrag::default(),
+            checksums: false,
+            queue: std::collections::BinaryHeap::new(),
+            order: 0,
+            timers: Vec::new(),
+            sweep_open: SWEEP_OPEN,
+        }
+    }
 }
 
 impl Table {
@@ -349,104 +408,163 @@ impl Table {
             }
             Transport::Other => (Proto::Unknown, (p.src, 0), (p.dst, 0), false),
         };
-        let key = Key::new(proto, p.ip_proto, sender, receiver);
+        self.ended.clear();
         self.advance(p.ts);
-        if let Some(live) = self.live.get(&key) {
-            if starts_anew(live, p) {
-                if let Some(old) = self.live.remove(&key) {
-                    self.keys.remove(&old.conn.index);
-                    self.done.push(finish(old));
-                }
+        self.sweep(p.ts);
+        let key = Key::new(proto, p.ip_proto, sender, receiver);
+        let mut found = self.open.get(&key).copied();
+        if let Some(index) = found {
+            if self.at(index).is_some_and(|(c, l)| starts_anew(c, l, p)) {
+                self.end(index);
+                found = None;
             }
         }
-        let created = &mut self.created;
-        let live = self.live.entry(key.clone()).or_insert_with(|| {
-            *created += 1;
+        let new = found.is_none();
+        let index = found.unwrap_or_else(|| {
+            let index = self.conns.len() as u64 + 1;
             let flipped = reply || flipped_at_start(p, sender.1, receiver.1);
             let (orig, resp) = if flipped {
                 (receiver, sender)
             } else {
                 (sender, receiver)
             };
-            let mut book = Book::default();
-            if flipped && proto != Proto::Icmp {
-                book.history.push('^');
+            let (conn, live) = begin(p, proto, orig, resp, flipped, index);
+            match proto {
+                Proto::Tcp => self
+                    .timers
+                    .push((p.ts.saturating_add(SECONDS_5), Timer::Expire)),
+                Proto::Udp if DNS_PORTS.contains(&resp.1) => self
+                    .timers
+                    .push((p.ts.saturating_add(DNS_SESSION), Timer::Dns)),
+                _ => {}
             }
-            Live {
-                conn: Conn {
-                    first: p.ts,
-                    last: p.ts,
-                    orig,
-                    resp,
-                    proto,
-                    ip_proto: p.ip_proto,
-                    service: None,
-                    pkts: [0; 2],
-                    ip_bytes: [0; 2],
-                    bytes: [0; 2],
-                    state: "OTH",
-                    history: String::new(),
-                    missed: 0,
-                    index: *created,
-                    uid: String::new(),
-                },
-                tcp: Tcp::default(),
-                book,
-                udp_len: [None; 2],
-                udp_chk: [Scaled::default(); 2],
-                dns_seen: false,
-                dns_done: false,
-                pending: match proto {
-                    Proto::Tcp => vec![(p.ts.saturating_add(SECONDS_5), Timer::Expire)],
-                    Proto::Udp if DNS_PORTS.contains(&resp.1) => {
-                        vec![(p.ts.saturating_add(DNS_SESSION), Timer::Dns)]
-                    }
-                    _ => Vec::new(),
-                },
-                generation: 0,
-                active: true,
-            }
+            self.conns.push(conn);
+            self.live.push(Some(Box::new(live)));
+            self.open.insert(key, index);
+            index
         });
-        if live.conn.uid.is_empty() {
-            live.conn.uid = crate::log::uid(&live.conn);
-        }
-        let side = usize::from(sender != live.conn.orig);
-        let side = update(live, side, p, self.checksums);
-        for (at, timer) in live.pending.drain(..) {
+        let at = place(index);
+        let (Some(conn), Some(Some(live))) = (self.conns.get_mut(at), self.live.get_mut(at)) else {
+            // Not reached: an open connection has both.
+            return Seen {
+                uid: Uid([b'0'; 18]),
+                index,
+                new,
+                orig: sender,
+                resp: receiver,
+                proto,
+                from_orig: true,
+                pkts: 0,
+            };
+        };
+        let side = usize::from(sender != conn.orig);
+        let side = update(conn, live, &mut self.timers, side, p, self.checksums);
+        for (at, timer) in self.timers.drain(..) {
             self.order += 1;
             self.queue.push(std::cmp::Reverse(Due {
                 at,
                 order: self.order,
-                index: live.conn.index,
+                index,
                 generation: live.generation,
                 timer,
             }));
         }
-        let c = &live.conn;
-        self.keys.insert(c.index, key);
         Seen {
-            uid: c.uid.clone(),
-            orig: c.orig,
-            resp: c.resp,
-            proto: c.proto,
+            uid: conn.uid,
+            index,
+            new,
+            orig: conn.orig,
+            resp: conn.resp,
+            proto: conn.proto,
             from_orig: side == 0,
-            pkts: c.pkts[0] + c.pkts[1],
+            pkts: conn.pkts[0] + conn.pkts[1],
         }
+    }
+
+    /// An open connection's row and state.
+    fn at(&self, index: u64) -> Option<(&Conn, &Live)> {
+        let at = place(index);
+        Some((self.conns.get(at)?, self.live.get(at)?.as_deref()?))
+    }
+
+    /// Ends a connection: its row is completed and its state dropped.
+    fn end(&mut self, index: u64) {
+        let at = place(index);
+        let (Some(conn), Some(live)) = (
+            self.conns.get_mut(at),
+            self.live.get_mut(at).and_then(Option::take),
+        ) else {
+            return;
+        };
+        // The key does not depend on the roles, which may have changed since.
+        self.open
+            .remove(&Key::new(conn.proto, conn.ip_proto, conn.orig, conn.resp));
+        settle(conn, *live);
+        self.ended.push(index);
+    }
+
+    /// Ends the [`quiet`] connections, so that the memory follows the open connections.
+    fn sweep(&mut self, now: u64) {
+        if self.open.len() < self.sweep_open {
+            return;
+        }
+        let mut quiet: Vec<u64> = self
+            .open
+            .values()
+            .copied()
+            .filter(|&i| self.conns.get(place(i)).is_some_and(|c| quiet(c, now)))
+            .collect();
+        quiet.sort_unstable();
+        for index in quiet {
+            self.end(index);
+        }
+        self.sweep_open = SWEEP_OPEN.max(self.open.len().saturating_mul(2));
+    }
+
+    /// The connections that ended with the latest packet (their rows are final).
+    pub(crate) fn ended(&self) -> &[u64] {
+        &self.ended
+    }
+
+    /// Ends every connection still open.
+    pub(crate) fn end_all(&mut self) {
+        self.ended.clear();
+        let mut open: Vec<u64> = self.open.values().copied().collect();
+        open.sort_unstable();
+        for index in open {
+            self.end(index);
+        }
+    }
+
+    /// The row of a connection.
+    pub(crate) fn row_mut(&mut self, index: u64) -> Option<&mut Conn> {
+        self.conns.get_mut(place(index))
     }
 
     /// Ends every connection still open and returns all rows, ordered by start time.
     #[must_use]
     pub fn finish(mut self) -> Vec<Conn> {
-        self.done.extend(self.live.into_values().map(finish));
-        self.done.sort_by_key(|c| (c.first, c.index));
-        self.done
+        self.end_all();
+        let mut rows = self.conns;
+        rows.sort_by_key(|c| (c.first, c.index));
+        rows
     }
 
     /// The rows [`Table::finish`] would give now, leaving the table as it is.
     #[must_use]
     pub fn snapshot(&self) -> Vec<Conn> {
-        let mut rows = self.done.clone();
-        rows.extend(self.live.values().cloned().map(finish));
+        self.snapshot_with(|_| {})
+    }
+
+    /// [`Table::snapshot`], calling `each` on the row of every open connection.
+    pub(crate) fn snapshot_with(&self, mut each: impl FnMut(&mut Conn)) -> Vec<Conn> {
+        let mut rows = self.conns.clone();
+        for (c, live) in rows.iter_mut().zip(&self.live) {
+            if let Some(live) = live {
+                settle(c, Live::clone(live));
+                each(c);
+            }
+        }
         rows.sort_by_key(|c| (c.first, c.index));
         rows
     }
@@ -454,7 +572,7 @@ impl Table {
     /// Connections seen so far (open and finished).
     #[must_use]
     pub fn len(&self) -> usize {
-        self.live.len() + self.done.len()
+        self.conns.len()
     }
 
     /// Whether no connection was seen.
@@ -464,24 +582,68 @@ impl Table {
     }
 }
 
+/// Where connection number `index` is in the table.
+fn place(index: u64) -> usize {
+    usize::try_from(index.saturating_sub(1)).unwrap_or(usize::MAX)
+}
+
+/// The row and the state of a new connection, before its first packet is counted.
+fn begin(
+    p: &Packet,
+    proto: Proto,
+    orig: Endpoint,
+    resp: Endpoint,
+    flipped: bool,
+    index: u64,
+) -> (Conn, Live) {
+    let mut conn = Conn {
+        first: p.ts,
+        last: p.ts,
+        orig,
+        resp,
+        proto,
+        ip_proto: p.ip_proto,
+        service: None,
+        pkts: [0; 2],
+        ip_bytes: [0; 2],
+        bytes: [0; 2],
+        state: "OTH",
+        history: String::new(),
+        missed: 0,
+        index,
+        uid: Uid([b'0'; 18]),
+    };
+    conn.uid = crate::log::uid(&conn);
+    let mut book = Book::default();
+    if flipped && proto != Proto::Icmp {
+        book.history.push('^');
+    }
+    let live = Live {
+        tcp: (proto == Proto::Tcp).then(Box::default),
+        book,
+        udp_len: [None; 2],
+        udp_chk: [Scaled::default(); 2],
+        dns_seen: false,
+        dns_done: false,
+        generation: 0,
+        active: true,
+    };
+    (conn, live)
+}
+
 /// Adds the TCP timers the latest segment started.
-fn schedule(live: &mut Live, now: u64) {
-    let sig = live.tcp.signals;
-    let last = live.conn.last;
+fn schedule(live: &mut Live, sig: Signals, last: u64, now: u64, timers: &mut Timers) {
     if sig.attempt {
-        live.pending
-            .push((now.saturating_add(SECONDS_5), Timer::Attempt));
+        timers.push((now.saturating_add(SECONDS_5), Timer::Attempt));
     }
     if sig.half {
-        live.pending
-            .push((last.saturating_add(SESSION_TIMER), Timer::Expire));
+        timers.push((last.saturating_add(SESSION_TIMER), Timer::Expire));
     }
     if sig.complete {
         // The TCP timers are cancelled; only the removal is left.
         live.generation = live.generation.wrapping_add(1);
-        live.pending.retain(|(_, t)| *t == Timer::Dns);
-        live.pending
-            .push((last.saturating_add(SECONDS_5), Timer::Delete));
+        timers.clear();
+        timers.push((last.saturating_add(SECONDS_5), Timer::Delete));
     }
     if sig.done {
         live.active = false;
@@ -491,11 +653,11 @@ fn schedule(live: &mut Live, now: u64) {
 /// What a timer does when Zeek's packet time reaches `now` (timers run with the time of the
 /// packet that moved the clock, not the time they were set for): `None` removes the
 /// connection, `Some` gives the next time of a timer that repeats.
-fn fire(live: &Live, timer: Timer, now: u64) -> Result<Option<u64>, ()> {
-    let [o, r] = &live.tcp.ends;
-    match timer {
-        Timer::Delete => Err(()),
-        Timer::Attempt => {
+fn fire(conn: &Conn, live: &Live, timer: Timer, now: u64) -> Result<Option<u64>, ()> {
+    let ends = live.tcp.as_deref().map(|t| &t.ends);
+    match (timer, ends) {
+        (Timer::Delete, _) => Err(()),
+        (Timer::Attempt, Some([o, r])) => {
             if live.active
                 && matches!(o.state, State::SynSent | State::SynAckSent)
                 && r.state == State::Inactive
@@ -505,11 +667,14 @@ fn fire(live: &Live, timer: Timer, now: u64) -> Result<Option<u64>, ()> {
                 Ok(None)
             }
         }
-        Timer::Expire => {
+        (Timer::Expire, Some([o, r])) => {
             if !live.active {
                 return Ok(None);
             }
-            if live.conn.last.saturating_add(SECONDS_5) < now {
+            if quiet(conn, now) {
+                return Err(());
+            }
+            if conn.last.saturating_add(SECONDS_5) < now {
                 let closed = o.did_close || r.did_close;
                 let over = (o.did_close && r.did_close)
                     || o.state == State::Reset
@@ -522,10 +687,12 @@ fn fire(live: &Live, timer: Timer, now: u64) -> Result<Option<u64>, ()> {
             }
             Ok(Some(now.saturating_add(SESSION_TIMER)))
         }
-        Timer::Dns => {
+        // The TCP timers run on TCP connections only.
+        (Timer::Attempt | Timer::Expire, None) => Ok(None),
+        (Timer::Dns, _) => {
             if live.dns_done {
                 Ok(None)
-            } else if now.saturating_sub(live.conn.last) >= DNS_SESSION - 1_000_000_000 {
+            } else if now.saturating_sub(conn.last) >= DNS_SESSION - 1_000_000_000 {
                 Err(())
             } else {
                 Ok(Some(now.saturating_add(DNS_SESSION)))
@@ -542,23 +709,15 @@ impl Table {
                 return;
             }
             self.queue.pop();
-            let Some(key) = self.keys.get(&due.index).cloned() else {
-                continue;
-            };
-            let Some(live) = self.live.get(&key).filter(|l| l.conn.index == due.index) else {
+            let Some((conn, live)) = self.at(due.index) else {
                 continue;
             };
             let tcp_timer = matches!(due.timer, Timer::Expire | Timer::Attempt);
             if tcp_timer && due.generation != live.generation {
                 continue;
             }
-            match fire(live, due.timer, now) {
-                Err(()) => {
-                    self.keys.remove(&due.index);
-                    if let Some(old) = self.live.remove(&key) {
-                        self.done.push(finish(old));
-                    }
-                }
+            match fire(conn, live, due.timer, now) {
+                Err(()) => self.end(due.index),
                 Ok(Some(at)) => {
                     self.order += 1;
                     self.queue.push(std::cmp::Reverse(Due {
@@ -573,14 +732,25 @@ impl Table {
     }
 }
 
-/// Whether `p` begins a new connection on the same endpoints instead of continuing `live`.
-fn starts_anew(live: &Live, p: &Packet) -> bool {
-    let timeout = if live.conn.proto == Proto::Tcp {
+/// How long a connection may be quiet (Zeek's inactivity timeout).
+fn timeout(proto: Proto) -> u64 {
+    if proto == Proto::Tcp {
         TCP_TIMEOUT
     } else {
         OTHER_TIMEOUT
-    };
-    if p.ts.saturating_sub(live.conn.last) >= timeout {
+    }
+}
+
+/// Whether a connection has been quiet for longer than Zeek's inactivity timeout. A packet on its
+/// endpoints would start a new connection anyway; the extra minute leaves room for packets
+/// captured out of order.
+fn quiet(conn: &Conn, now: u64) -> bool {
+    now.saturating_sub(conn.last) >= timeout(conn.proto).saturating_add(OTHER_TIMEOUT)
+}
+
+/// Whether `p` begins a new connection on the same endpoints instead of continuing the open one.
+fn starts_anew(conn: &Conn, live: &Live, p: &Packet) -> bool {
+    if p.ts.saturating_sub(conn.last) >= timeout(conn.proto) {
         return true;
     }
     if let Transport::Tcp {
@@ -590,7 +760,7 @@ fn starts_anew(live: &Live, p: &Packet) -> bool {
         ..
     } = p.transport
     {
-        return live.tcp.is_reuse(flags, seq);
+        return live.tcp.as_ref().is_some_and(|t| t.is_reuse(flags, seq));
     }
     false
 }
@@ -611,9 +781,9 @@ fn count(c: &mut Conn, side: usize, p: &Packet) {
 
 /// Records a bad checksum (`C`/`c`, logarithmically).
 fn bad_checksum(live: &mut Live, side: usize) {
-    let hit = match live.conn.proto {
-        Proto::Tcp => live.tcp.ends.get_mut(side).is_some_and(|e| e.chk.hit()),
-        _ => live.udp_chk.get_mut(side).is_some_and(Scaled::hit),
+    let hit = match &mut live.tcp {
+        Some(tcp) => tcp.ends.get_mut(side).is_some_and(|e| e.chk.hit()),
+        None => live.udp_chk.get_mut(side).is_some_and(Scaled::hit),
     };
     if hit {
         live.book.add(side, b'C');
@@ -621,9 +791,16 @@ fn bad_checksum(live: &mut Live, side: usize) {
 }
 
 /// Counts one packet; returns the side that sent it (after any flip).
-fn update(live: &mut Live, mut side: usize, p: &Packet, checksums: bool) -> usize {
-    if live.conn.service.is_none() {
-        live.conn.service = p.service;
+fn update(
+    conn: &mut Conn,
+    live: &mut Live,
+    timers: &mut Timers,
+    mut side: usize,
+    p: &Packet,
+    checksums: bool,
+) -> usize {
+    if conn.service.is_none() {
+        conn.service = p.service;
     }
     match p.transport {
         Transport::Tcp {
@@ -653,24 +830,28 @@ fn update(live: &mut Live, mut side: usize, p: &Packet, checksums: bool) -> usiz
                 captured,
             };
             live.book.touched = false;
-            let now = live.tcp.segment(side, s, &mut live.book);
+            let Some(tcp) = &mut live.tcp else {
+                return side;
+            };
+            let now = tcp.segment(side, s, &mut live.book);
+            let signals = tcp.signals;
             if now != side {
-                swap_roles(&mut live.conn);
+                swap_roles(conn);
                 side = now;
             }
             if live.book.touched {
-                live.conn.last = p.ts;
+                conn.last = p.ts;
             }
-            schedule(live, p.ts);
-            count(&mut live.conn, side, p);
+            schedule(live, signals, conn.last, p.ts, timers);
+            count(conn, side, p);
         }
         Transport::Udp { payload, ulen, .. } => {
             if checksums && p.bad_checksum {
                 bad_checksum(live, side);
                 return side;
             }
-            live.conn.last = p.ts;
-            count(&mut live.conn, side, p);
+            conn.last = p.ts;
+            count(conn, side, p);
             let announced = ulen.map_or_else(
                 || i64::try_from(payload).unwrap_or(i64::MAX),
                 |l| i64::from(l) - 8,
@@ -679,7 +860,7 @@ fn update(live: &mut Live, mut side: usize, p: &Packet, checksums: bool) -> usiz
                 *n = Some(n.map_or(announced, |v| v.saturating_add(announced)));
             }
             live.book.once(side, b'D');
-            dns_flip(live, side, p);
+            dns_flip(conn, live, side, p);
         }
         Transport::Icmp {
             payload, captured, ..
@@ -687,18 +868,18 @@ fn update(live: &mut Live, mut side: usize, p: &Packet, checksums: bool) -> usiz
             if checksums && p.bad_checksum {
                 return side;
             }
-            live.conn.last = p.ts;
+            conn.last = p.ts;
             // Zeek counts an ICMP packet only when the whole message was captured.
             if captured {
-                count(&mut live.conn, side, p);
+                count(conn, side, p);
             }
-            if let Some(b) = live.conn.bytes.get_mut(side) {
+            if let Some(b) = conn.bytes.get_mut(side) {
                 *b += payload;
             }
         }
         Transport::Other => {
-            live.conn.last = p.ts;
-            count(&mut live.conn, side, p);
+            conn.last = p.ts;
+            count(conn, side, p);
         }
     }
     side
@@ -708,21 +889,21 @@ fn update(live: &mut Live, mut side: usize, p: &Packet, checksums: bool) -> usiz
 /// originator, is a response (unless the responder is a multicast address). Only the addresses
 /// move: the counters and the letters already recorded stay with the roles. A message with more
 /// than 25 questions (`dns_max_queries`) is a reassembly-style limit (`X`) and ends the analysis.
-fn dns_flip(live: &mut Live, side: usize, p: &Packet) {
-    if live.dns_done || !DNS_PORTS.contains(&live.conn.resp.1) {
+fn dns_flip(conn: &mut Conn, live: &mut Live, side: usize, p: &Packet) {
+    if live.dns_done || !DNS_PORTS.contains(&conn.resp.1) {
         return;
     }
     let Some((flags, questions)) = p.dns_head else {
         return;
     };
     let opcode = (flags >> 11) & 0xf;
-    if live.conn.resp.1 != 137 && !matches!(opcode, 0 | 4 | 5) {
+    if conn.resp.1 != 137 && !matches!(opcode, 0 | 4 | 5) {
         return;
     }
     if !live.dns_seen {
         live.dns_seen = true;
-        if side == 0 && flags & 0x8000 != 0 && !live.conn.resp.0.is_multicast() {
-            std::mem::swap(&mut live.conn.orig, &mut live.conn.resp);
+        if side == 0 && flags & 0x8000 != 0 && !conn.resp.0.is_multicast() {
+            std::mem::swap(&mut conn.orig, &mut conn.resp);
             live.book.history.push('^');
         }
     }
@@ -732,11 +913,11 @@ fn dns_flip(live: &mut Live, side: usize, p: &Packet) {
     }
 }
 
-fn finish(mut live: Live) -> Conn {
-    let c = &mut live.conn;
-    c.state = match c.proto {
-        Proto::Tcp => {
-            let [o, r] = &live.tcp.ends;
+/// Completes the row of a connection from its last state.
+fn settle(c: &mut Conn, live: Live) {
+    c.state = match (c.proto, &live.tcp) {
+        (Proto::Tcp, Some(tcp)) => {
+            let [o, r] = &tcp.ends;
             // Observed with Zeek 9.0.2: an application protocol is only reported for a TCP
             // connection whose handshake was seen.
             let [o_seen, r_seen] = live.book.seen;
@@ -746,7 +927,7 @@ fn finish(mut live: Live) -> Conn {
             c.bytes = [o.size(r), r.size(o)];
             tcp_state(o.state, r.state, c.bytes, &live.book.history)
         }
-        Proto::Udp => {
+        (Proto::Udp, _) => {
             let active = |n: Option<i64>| n.is_some_and(|v| v >= 0);
             for (b, n) in c.bytes.iter_mut().zip(live.udp_len) {
                 *b = n.map_or(0, |v| u64::try_from(v).unwrap_or(0));
@@ -758,11 +939,10 @@ fn finish(mut live: Live) -> Conn {
                 (false, false) => "OTH",
             }
         }
-        Proto::Icmp | Proto::Unknown => "OTH",
+        _ => "OTH",
     };
     c.history = live.book.history;
     c.missed = live.book.missed;
-    live.conn
 }
 
 /// The `conn_state` value, as Zeek's `conn_state` script function derives it from the two
@@ -839,6 +1019,62 @@ mod tests {
         assert_eq!(tcp_state(Reset, Established, [1, 1], "ShADR"), "RSTO");
         assert_eq!(tcp_state(Established, Reset, [1, 1], "ShADr"), "RSTR");
         assert_eq!(tcp_state(SynAckSent, Reset, [0, 0], "Hr"), "REJ");
+    }
+
+    fn datagram(at: u64, client: u32) -> Packet {
+        Packet {
+            ts: at * 1_000_000_000,
+            src: IpAddr::from((0x0a00_0000 + client).to_be_bytes()),
+            dst: IpAddr::from([192, 168, 0, 1]),
+            ip_bytes: 32,
+            ip_proto: 17,
+            transport: Transport::Udp {
+                sport: 40_000,
+                dport: 9999,
+                payload: 4,
+                ulen: Some(12),
+                bad: false,
+            },
+            service: None,
+            payload: 0..0,
+            bad_checksum: false,
+            bad_ip_checksum: false,
+            dns_head: None,
+            frag: None,
+            data: None,
+        }
+    }
+
+    #[test]
+    fn quiet_connections_are_ended() {
+        let mut t = Table::default();
+        for client in 0..3000 {
+            assert!(t.add(&datagram(10, client)).new);
+        }
+        // The first 100 stay busy.
+        for client in 0..100 {
+            assert!(!t.add(&datagram(60, client)).new);
+        }
+        assert_eq!(t.open.len(), 3000);
+        t.sweep_open = SWEEP_OPEN;
+        assert!(
+            !t.add(&datagram(119, 0)).new,
+            "quiet for less than two minutes"
+        );
+        assert_eq!((t.open.len(), t.ended().len()), (3000, 0));
+        t.sweep_open = SWEEP_OPEN;
+        assert!(!t.add(&datagram(130, 0)).new);
+        assert_eq!((t.open.len(), t.ended().len()), (100, 2900));
+        // Endpoints seen again start a connection, as they would have without the sweep.
+        assert!(t.add(&datagram(131, 2999)).new);
+        assert_eq!(t.len(), 3001);
+        let snapshot = t.snapshot();
+        let rows = t.finish();
+        assert_eq!(rows.len(), 3001);
+        assert!(rows.iter().all(|c| c.state == "S0" && c.history == "D"));
+        assert_eq!(rows.first().map(|c| c.pkts), Some([4, 0]));
+        assert_eq!(rows.last().map(|c| c.index), Some(3001));
+        assert_eq!(format!("{snapshot:?}"), format!("{rows:?}"));
     }
 
     #[test]

@@ -13,12 +13,11 @@
 //! Zeek keeps the last message of each kind on the connection and writes it again for every
 //! later message of the connection, whatever its kind; this is reproduced.
 use super::text::{double, flag, opt_string, string};
-use crate::analyzer::{Analyzer, Ctx};
+use crate::analyzer::{Analyzer, ByConn, Ctx};
 use crate::conn::Proto;
 use crate::log::seconds;
 use crate::packet::Transport;
-use crate::writer::{LogSpec, UNSET};
-use std::collections::{HashMap, HashSet};
+use crate::writer::{LogSpec, Row, UNSET};
 use std::net::Ipv4Addr;
 
 /// Zeek 9's default `ntp.log` columns.
@@ -114,9 +113,9 @@ enum Kind {
 #[derive(Debug)]
 pub(super) struct Ntp {
     kind: Kind,
-    conns: HashMap<String, Conn>,
-    rows: Vec<(u64, Vec<String>)>,
-    confirmed: HashSet<String>,
+    /// The open connections on the NTP port that no violation has stopped.
+    conns: ByConn<Box<Conn>>,
+    rows: Vec<(u64, Row)>,
 }
 
 impl Ntp {
@@ -135,19 +134,18 @@ impl Ntp {
     fn new(kind: Kind) -> Self {
         Ntp {
             kind,
-            conns: HashMap::new(),
+            conns: ByConn::default(),
             rows: Vec::new(),
-            confirmed: HashSet::new(),
         }
     }
 }
 
 #[derive(Debug, Default)]
 struct Conn {
-    /// The analyzer runs on this connection (attached by port, not stopped by a violation).
-    attached: bool,
     /// Payload bytes of both sides (for `DPD::ignore_violations_after`).
     bytes: u64,
+    /// A message was decoded: `ntp` is in the connection's `service`.
+    confirmed: bool,
     /// Zeek's NTP analyzer has turned the connection around (an odd number of times) relative
     /// to the connection table.
     swapped: bool,
@@ -222,24 +220,22 @@ impl Analyzer for Ntp {
         let Transport::Udp { payload, .. } = ctx.packet.transport else {
             return;
         };
-        let conn = self.conns.entry(seen.uid.clone()).or_insert_with(|| Conn {
-            attached: seen.proto == Proto::Udp && seen.resp.1 == PORT,
-            ..Conn::default()
-        });
-        conn.bytes += payload;
-        if !conn.attached {
-            return;
+        if seen.new && seen.proto == Proto::Udp && seen.resp.1 == PORT {
+            self.conns.insert(seen.index, Box::default());
         }
+        let Some(conn) = self.conns.get_mut(&seen.index) else {
+            return;
+        };
+        conn.bytes += payload;
         let Some(msg) = parse(ctx.payload()) else {
             // A protocol violation: Zeek's DPD stops the analyzer and withdraws the service,
             // unless the connection has already carried more than 10 KiB.
             if conn.bytes <= IGNORE_VIOLATIONS_AFTER {
-                conn.attached = false;
-                self.confirmed.remove(&seen.uid);
+                self.conns.remove(&seen.index);
             }
             return;
         };
-        self.confirmed.insert(seen.uid.clone());
+        conn.confirmed = true;
         // Observed (and in Zeek's parser): a server message from the originator, or a client
         // message from the responder, turns the connection around, once per side. The
         // connection table does not follow this yet (#FLIP), so the rows carry Zeek's roles.
@@ -278,26 +274,32 @@ impl Analyzer for Ntp {
         if let Some((at, cells)) = &conn.last {
             let mut row = vec![
                 seconds(*at),
-                seen.uid.clone(),
+                seen.uid.to_string(),
                 orig.0.to_string(),
                 orig.1.to_string(),
                 resp.0.to_string(),
                 resp.1.to_string(),
             ];
             row.extend(cells.iter().cloned());
-            self.rows.push((*at, row));
+            self.rows.push((*at, row.into()));
         }
     }
 
-    fn finish(&mut self) -> Vec<Vec<String>> {
+    fn ended(&mut self, conn: u64) -> Option<&'static str> {
+        let service = self.service(conn);
+        self.conns.remove(&conn);
+        service
+    }
+
+    fn finish(&mut self) -> Vec<Row> {
         let mut rows = std::mem::take(&mut self.rows);
         // Zeek writes rows as messages arrive; a stable sort keeps that order for equal times.
         rows.sort_by_key(|(ts, _)| *ts);
         rows.into_iter().map(|(_, row)| row).collect()
     }
 
-    fn service(&self, uid: &str) -> Option<&'static str> {
-        (self.kind == Kind::Standard && self.confirmed.contains(uid)).then_some("ntp")
+    fn service(&self, conn: u64) -> Option<&'static str> {
+        (self.kind == Kind::Standard && self.conns.get(&conn)?.confirmed).then_some("ntp")
     }
 
     fn decides_service(&self) -> Option<&'static str> {

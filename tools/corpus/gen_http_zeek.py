@@ -631,6 +631,24 @@ def more_scenarios(cap: Capture) -> None:
     c.seq[1] += 1
     c.send(0, req("GET", "/onesided", h), ack=False)
     c.close()
+    # The SYN-ACK was captured before the SYN, on ports that do not tell the server: the connection
+    # turns round once the SYN is seen, but whether its port is one of HTTP's (a request line
+    # without a version is then enough) was decided at the first packet.
+    swapped = [
+        (42081, 5556, req("GET", "/swapped-handshake", h)),
+        (80, 2222, b"FOO /from-port-80\r\n\r\n"),
+        (22, 8080, b"FOO /to-port-8080\r\n\r\n"),
+    ]
+    for cport, sport, request in swapped:
+        c = Conn(cap, cport, sport=sport, handshake=False)
+        c.seq[0] += 1
+        c.pkt(1, SYN | ACK, b"")
+        c.pkt(0, SYN, b"", seq=c.seq[0] - 1)
+        c.seq[1] += 1
+        c.pkt(0, ACK, b"")
+        c.send(0, request)
+        c.send(1, ok0)
+        c.close()
 
 
 def random_conversations(cap: Capture, seed: int, count: int) -> None:
