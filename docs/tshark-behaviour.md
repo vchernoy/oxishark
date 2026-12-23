@@ -3599,3 +3599,11 @@ key exchange, resumption with a ticket in TLS 1.2 and 1.3, a HelloRetryRequest, 
 Input: `corpus/synthetic/tlsf_12_clientcert.pcap` (real openssl handshake, TLS 1.2, a certificate in each direction).
 Command: `tshark -r tlsf_12_clientcert.pcap -Y tls.handshake.type==11 -T fields -e tls.handshake.certificates_length -e tls.handshake.certificates -e tls.handshake.certificate_length -e tls.handshake.certificate -E occurrence=a`
 Output: `394`, `1`, `391` and the 391 DER bytes as hex, in that order. The list length is the sum of the 3-byte length fields and the certificates (394 = 3 + 391). With several certificates the pair `certificate_length`, `certificate` repeats once per certificate. `tls.handshake.certificates` is a field without a value (prints `1`). The X.509 subtree under each certificate (`x509af.*`, `x509sat.*`, `x509ce.*`, `pkcs1.*`) and the extra protocol names in `frame.protocols` are not implemented yet.
+
+## Port names at the ends of registry ranges (#748)
+
+Observed with tshark 4.2.2 (`-Nt -T fields -e udp -e tcp -e sctp`) on a capture with one packet per
+destination port 1-65535 for UDP, TCP and SCTP: the IANA registry lists x11 on the range 6000-6063 and
+ircu on 6665-6669. tshark names only the two end ports of such a range: `Dst Port: x11 (6000)` and
+`x11 (6063)` for UDP and TCP, `ircu (6665)` and `ircu (6669)` for TCP only. Ports inside the range
+(6001, 6062, 6666-6668), the end ports on SCTP and UDP for ircu, and 6062 stay numeric (6064 is a separate registration, ndl-ahp-svc).

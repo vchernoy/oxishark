@@ -210,9 +210,26 @@ fn services() -> &'static Services {
     })
 }
 
-/// The IANA service name of `port` on `transport`, if the registry names that single port.
+/// Names tshark prints for the two end ports of a registry range, observed with `-N t` on
+/// tshark 4.2.2 and 4.6.4 (docs/tshark-behaviour.md): `(port, transport bits, name)`. The
+/// ports inside a range stay numeric and so do the other transports.
+const RANGE_ENDS: &[(u16, u8, &str)] = &[
+    (6000, 1 | 2, "x11"),
+    (6063, 1 | 2, "x11"),
+    (6665, 1, "ircu"),
+    (6669, 1, "ircu"),
+];
+
+/// The IANA service name of `port` on `transport`, if the registry names that single port
+/// (or `port` is an end of a range that tshark names).
 #[must_use]
 pub fn service_name(transport: Transport, port: u16) -> Option<&'static str> {
+    if let Some(&(_, _, name)) = RANGE_ENDS
+        .iter()
+        .find(|&&(p, mask, _)| p == port && mask & transport.bit() != 0)
+    {
+        return Some(name);
+    }
     let s = services();
     let start = s.ports.partition_point(|&(p, _, _)| p < port);
     s.ports
@@ -303,5 +320,16 @@ mod tests {
         assert_eq!(service_name(Transport::Sctp, 3868), Some("diameter"));
         assert_eq!(service_name(Transport::Udp, 65000), None);
         assert_eq!(service_name(Transport::Tcp, 0), None);
+    }
+
+    #[test]
+    fn range_ends_named_by_tshark() {
+        assert_eq!(service_name(Transport::Udp, 6000), Some("x11"));
+        assert_eq!(service_name(Transport::Tcp, 6063), Some("x11"));
+        assert_eq!(service_name(Transport::Tcp, 6665), Some("ircu"));
+        assert_eq!(service_name(Transport::Udp, 6665), None);
+        assert_eq!(service_name(Transport::Sctp, 6000), None);
+        assert_eq!(service_name(Transport::Tcp, 6001), None);
+        assert_eq!(service_name(Transport::Tcp, 6062), None);
     }
 }
