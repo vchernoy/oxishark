@@ -279,15 +279,15 @@ impl Store {
     /// The fields of frame `i` (whose bytes are in `fr`): dissected, plus what its conversation
     /// adds.
     fn fields(&self, i: usize, fr: &Frame<'_>) -> Fields {
-        self.fields_with(FieldPlan::default(), i, fr)
+        self.fields_with(&FieldPlan::default(), i, fr)
     }
 
     /// Like [`Store::fields`], keeping only what `plan` asks for (lazy dissection, issue #35).
-    fn fields_with(&self, plan: FieldPlan, i: usize, fr: &Frame<'_>) -> Fields {
+    fn fields_with(&self, plan: &FieldPlan, i: usize, fr: &Frame<'_>) -> Fields {
         self.dissect_record(plan, i, fr, false)
     }
 
-    fn dissect_record(&self, plan: FieldPlan, i: usize, fr: &Frame<'_>, taps: bool) -> Fields {
+    fn dissect_record(&self, plan: &FieldPlan, i: usize, fr: &Frame<'_>, taps: bool) -> Fields {
         let packet = self.packets.get(i).unwrap_or_default();
         let mut f = Fields::default();
         plan.extract_with_flags(
@@ -793,11 +793,11 @@ impl Session {
     fn full_pass(&self, i: usize, fr: &Frame<'_>) -> bool {
         self.filter
             .as_ref()
-            .is_none_or(|f| self.pass_with(f, self.probe, i, fr))
+            .is_none_or(|f| self.pass_with(f, &self.probe, i, fr))
     }
 
     /// Does the frame `fr` (index `i`) pass `f`, dissected as `plan` (what `f` needs) says?
-    fn pass_with(&self, f: &Filter, plan: FieldPlan, i: usize, fr: &Frame<'_>) -> bool {
+    fn pass_with(&self, f: &Filter, plan: &FieldPlan, i: usize, fr: &Frame<'_>) -> bool {
         f.matches(fr.number, &self.store.fields_with(plan, i, fr))
     }
 
