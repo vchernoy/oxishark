@@ -74,14 +74,15 @@ impl Compat {
     }
 
     /// How the JA3/JA4 fingerprints behave: 0 for 4.0 (no JA4), 1 for 4.2, 2 for 4.4 (an empty
-    /// list hashes to zeros), 3 from 4.6 (GREASE is dropped from the signature algorithms).
+    /// list hashes to zeros), 3 from 4.6.10 (GREASE is dropped from the signature algorithms; 4.6.4 is still level 2).
     #[must_use]
     pub(crate) fn ja_level(self) -> u8 {
         match self {
             Self::V40 => 0,
             Self::V42 => 1,
             Self::V44 => 2,
-            Self::V46 | Self::V46Early => 3,
+            Self::V46Early => 2,
+            Self::V46 => 3,
         }
     }
 
