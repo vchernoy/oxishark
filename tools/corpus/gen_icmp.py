@@ -191,6 +191,19 @@ def neighbor_discovery():
         v6_message(134, bytes([0, 0x10]) + struct.pack(">HII", 0, 0, 0)),
         v6_message(
             134,
+            bytes(12)
+            + option(8, struct.pack(">HHH", 0, 10, 3600))
+            + option(37, b"https://example.com/portal")
+            + b"".join(
+                option(38, struct.pack(">H", (100 << 3) | code) + addr("64:ff9b::1:2:3")[:12])
+                for code in range(8)
+            )
+            + option(8, struct.pack(">HHH", 0, 1, 2) + bytes(8))
+            + bytes([37, 1])
+            + bytes(6),
+        ),
+        v6_message(
+            134,
             bytes([32, 0xFF])
             + struct.pack(">HII", 65535, 4294967295, 4294967295)
             + option(
@@ -234,6 +247,41 @@ def v6_errors():
     ]
 
 
+def multicast_listener():
+    """Multicast listener discovery (RFC 2710 and 3810)."""
+    group = addr("ff02::1:ff00:1")
+    src = addr("2001:db8::1")
+
+    def record(kind, sources, aux=b""):
+        body = bytes([kind, len(aux) // 4]) + struct.pack(">H", len(sources)) + group
+        return body + b"".join(addr(a) for a in sources) + aux
+
+    return [
+        v6_message(130, struct.pack(">H", 10000) + bytes(2) + bytes(16)),
+        v6_message(130, struct.pack(">H", 1000) + bytes(2) + group, dst="ff02::1:ff00:1"),
+        v6_message(131, bytes(4) + group, dst="ff02::1:ff00:1"),
+        v6_message(132, bytes(4) + group, dst="ff02::2"),
+        v6_message(130, struct.pack(">H", 0x8005) + bytes(2) + group + bytes([0x0A, 0x7D, 0, 0])),
+        v6_message(
+            130,
+            struct.pack(">H", 1000)
+            + bytes(2)
+            + bytes(16)
+            + bytes([0xFA, 0x7D, 0, 2])
+            + src
+            + addr("2001:db8::9"),
+        ),
+        v6_message(
+            143,
+            bytes(2)
+            + struct.pack(">H", 2)
+            + record(4, ["2001:db8::1", "2001:db8::2"])
+            + record(2, [], b"\x01\x02\x03\x04"),
+            dst="ff02::16",
+        ),
+    ]
+
+
 def v6():
     """ICMPv6 echo messages, one with a wrong checksum, and neighbor discovery."""
     a, b = "2001:db8::1", "2001:db8::2"
@@ -250,7 +298,7 @@ def v6():
     bad = bytearray(out[0])
     bad[56:58] = b"\xbe\xef"
     out.append(bytes(bad))
-    return out + neighbor_discovery() + v6_errors()
+    return out + neighbor_discovery() + v6_errors() + multicast_listener()
 
 
 if __name__ == "__main__":
