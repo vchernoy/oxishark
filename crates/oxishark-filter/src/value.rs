@@ -322,7 +322,11 @@ pub fn parse_field_text(ty: FieldType, text: &str) -> Option<Value> {
             );
             t.map(Value::Uint)
         }
-        FieldType::Bool => None,
+        FieldType::Bool => match text {
+            "1" | "True" => Some(Value::Bool(true)),
+            "0" | "False" => Some(Value::Bool(false)),
+            _ => None,
+        },
         FieldType::Time => parse_time(text).map(Value::Time),
         FieldType::Ipv4 => Ipv4Addr::from_str(text)
             .ok()
@@ -346,7 +350,11 @@ pub(crate) fn parse_field_val(ty: FieldType, text: &str) -> Option<Val<'_>> {
                 |h| u64::from_str_radix(h, 16).ok(),
             )
             .map(Val::Uint),
-        FieldType::Bool => None,
+        FieldType::Bool => match text {
+            "1" | "True" => Some(Val::Bool(true)),
+            "0" | "False" => Some(Val::Bool(false)),
+            _ => None,
+        },
         FieldType::Time => parse_time(text).map(Val::Time),
         FieldType::Ipv4 => Ipv4Addr::from_str(text)
             .ok()

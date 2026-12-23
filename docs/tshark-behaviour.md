@@ -166,6 +166,52 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
       shows as `a` and one U+FFFD. Control characters in the value are escaped as in names.
     - String fields of NAPTR and HINFO and the CAA tag: a NUL ends the text, each byte from 0x80 up is one U+FFFD, controls stay as
       they are.
+  - **DNSSEC records** (#674, `corpus/synthetic/dns_dnssec.pcap`, `tools/corpus/gen_dns_types.py dnssec`; byte for byte on 4.0.17,
+    4.2.6, 4.4.19 and 4.6.10, fields and `io,phs`). Like the other record readers they follow the message, and a field is shown when it
+    has been read. What is left of the data (`rdlen` minus what was read) is the size of a signature, key, digest or type bit
+    map; a size of -1 takes the rest of the message, a smaller one is malformed, and 0 gives an empty field.
+    - RRSIG (46): type covered, algorithm, labels, original TTL, expiration and inception (UTC, whole seconds: `May 18, 2033
+      03:33:20.000000000 UTC` up to 4.4, `2033-05-18T03:33:20.000000000+0000` on 4.6), key tag, signer's name, signature (hex).
+    - CDS (59) and CDNSKEY (60) are read like DS and DNSKEY and fill the same `dns.ds.*` and `dns.dnskey.*` fields (observed on
+      `corpus/detect/detect_seed1.pcap` frame 56, a CDNSKEY record on 4.6.4; the generated DNSSEC capture has both).
+    - DNSKEY (48): flags as `0x%04x` with `zone_key` (0x100), `key_revoked` (0x80), `secure_entry_point` (0x1) and `reserved`
+      (`(flags & 0xfe7e) >> 1`, `0x%04x`; these two are not registered here, see #729), protocol, algorithm, `key_id` (the key tag of RFC 4034 appendix B over the data, the
+      algorithm 1 variant included) and the key as hex. A data length under 4 shows `dns.key_id_buffer_too_short` instead of the
+      key tag. An empty key reads `<MISSING>`, as do an empty DS digest and an empty NSEC3 salt (an empty signature reads empty).
+    - DS (43): key tag `0x%04x`, algorithm, digest type, digest. NSEC (47): next name, then the type bit map.
+    - NSEC3 (50): algorithm, flags (decimal, `opt_out` is 0x01), iterations, salt length and salt, hash length and the hash in base 32
+      with the extended hex alphabet in lower case without padding (a last group that is not full needs one more byte in the message,
+      or the record is malformed and the hash is not shown), then the type bit map.
+    - Type bit maps: each type is one more `dns.resp.type`, so the column of an NSEC record reads `47,1,15,46,47`. A block is read
+      to its end, and only after that found to be longer than the data, which makes the record malformed with its types shown.
+      When the data is shorter than what was read before the bit map, blocks are read until the message ends.
+  - **SVCB and HTTPS records** (#674, `corpus/synthetic/dns_svcb.pcap`, `tools/corpus/gen_dns_types.py svcb`; byte for byte on 4.0.17,
+    4.2.6, 4.4.19 and 4.6.x, fields and `io,phs`). `dns.svcb.svcpriority`, `dns.svcb.targetname`, then parameters while the position is
+    before the end of the data (on 4.4 and later the end of the message, if that is earlier). Each parameter adds `dns.svcb.svcparam`
+    (shown as 1; it is there as soon as the parameter starts, also when its key cannot be read), `.key` and `.value.length`.
+    A parameter takes what its kind reads from the message and the next one starts there, whatever its value length says:
+    a port parameter with a length of 4 reads two bytes and the other two start the next parameter. Kinds: 0 mandatory keys
+    (2 bytes each, while inside the value), 1 ALPN (length byte and text, repeated; a zero length shows an empty text), 2 no default
+    ALPN (reads nothing), 3 port (one 2-byte read), 4 and 6 address hints (4 and 16 bytes each, repeated), 7 DoH path (4.2 and
+    later: text, a NUL ends it), 32769 ODoH config (hex, `<MISSING>` when empty); every other kind shows its bytes as
+    `dns.svcb.svcparam.value` (nothing when empty). Kind 5 (ECH) is not read yet (4.0 shows `dns.svcb.svcparam.echconfig`; 4.2 and
+    later hand the bytes to the TLS dissector and are malformed on plain bytes).
+  - **EDNS options** (#675, `corpus/synthetic/dns_edns.pcap`, `tools/corpus/gen_dns_edns.py`; byte for byte on 4.0.17, 4.2.6, 4.4.19,
+    4.6.4 and 4.6.10, fields and `io,phs`). The data of an OPT record (type 41) is read as options: `dns.opt` (shown as 1), `dns.opt.code`,
+    `dns.opt.len` and `dns.opt.data` (hex; `<MISSING>` when the option is empty) for every option, set once the 4-byte header can be
+    read. The next option starts where the last one was read to (not where it says it ends) while that is before the end of the
+    data, which is the end of the message if that is earlier. Kinds: 5, 6 and 7 (DAU, DHU, N3U) one `dns.opt.dau`/`dhu`/`n3u`
+    per byte; 8 and 20730 (client subnet) `family` (2 bytes), `netmask`, `scope`, then the rest of the option as `dns.opt.client.addr4`
+    (family 1, padded with zeros to 4 bytes) or `addr6` (family 2, 16 bytes) or, for any other family, `addr` (hex, `<MISSING>`
+    when empty); 10 (cookie) `client` (8 bytes read from the message, so an option under 8 bytes runs into what follows it) and `server`
+    (the rest of the option, `<MISSING>` when none); 11 `edns_tcp_keepalive.timeout` (only for a length of 2); 12 `padding` (hex,
+    `<MISSING>` when empty); 13 `chain.fqdn` (the option bytes as text); 15 `ext_error.info_code` and `extra_text` (text up to a NUL);
+    18 `agent_domain` (a name; 4.4 and later); 19 zone version (4.6 only): label count and type, then for type 0 the SOA serial
+    (4 bytes read from the message, so the next option starts 6 bytes in) or for any other type the rest as `version`.
+    Data too short for the information code of an extended error (or the label count and type of a zone version) reads
+    nothing and does not move the position, so the data is read again as the next option. A record whose options end exactly
+    at its length is fine; a read past the message is malformed with what was read so far shown. The version differences are only
+    in which fields exist (see the glossary exceptions in `crates/oxishark-cli/tests/reports.rs`).
   - **Extraneous data**: bytes after the last record of a complete message give `dns.extraneous` (shows as `1`),
     `dns.extraneous.length` and `dns.extraneous.data` (hex without separators). A message cut by the snapshot or still
     waiting for its end in TCP shows the exception instead, not extraneous data.
@@ -365,6 +411,9 @@ observed, not necessarily its intent.
   size up to `80000000` with the data missing. After a chunk an empty size line ends the body there (a `GET` behind it is read). After the
   chunk data anything but CRLF or LF ends the body (`5\r\nhelloXX0\r\n`), a lone CR at the end is waited for. After the last chunk (`0`)
   one finished trailer line is enough, with no blank line; a blank line ends the body there; with nothing after `0\r\n` it waits.
+- Observed on 4.2.2 (`corpus/tcp_cases`, `bad_line_*`, `length_*`, #88): a header line with no colon does not stop tshark from reading the
+  headers that follow it: a `Transfer-Encoding: chunked` line before or after it makes the body chunked (a missing chunk is waited for, `0\r\n\r\n`
+  completes the request), a `Content-Length` before it counts unless another one follows it (the last one wins).
 - Observed on 4.2.2 (`corpus/tcp_cases`, #87): header lines with no request or status line (`User-Agent: ...` with a `Content-Length`
   bigger than the data, in the first segment seen of a stream) do not start a reassembly, with or without a blank line in front;
   the following segments show no reassembly fields.
@@ -1814,7 +1863,7 @@ have no column padding. An empty selection keeps the structure
 and closing tag. In `tools/oracle/text_summary.py` only the creator
 attribute is normalized, since it identifies the producing tool.
 
-## Echo request summaries (#61)
+## Echo summaries (#61)
 
 With `-nr corpus/synthetic/arp_icmp.pcap -T text`, the last two rows
 show ICMP and ICMPv6 echo requests. The IPv4 information column has
@@ -1822,6 +1871,13 @@ two spaces before `id=` and ends with `seq=0/0, ttl=64`. The IPv6 row
 has one space there and ends with `seq=0, hop limit=64`. With identifier
 0xabcd and sequence bytes 12 35 in `tools/oracle/text_summary.py`,
 4.0.17 through 4.6.10 show 4661/13586 on IPv4 and 4661 on IPv6.
+
+On the same releases a reply has four spaces before `id=` for IPv4
+and one for IPv6. With a request checksum of 0x1234 and the addresses
+reversed, replies with 0x1a34 (IPv4) or 0x1134 (IPv6) append
+` (request in N)`. Two identical requests select the second frame.
+Repeating the reply gives no suffix. Neither does a pair with both
+checksums set to zero. See `echo_replies` in `tools/oracle/text_summary.py`.
 
 ## ARP text and tab summaries (#61)
 
@@ -3535,6 +3591,41 @@ preferences (reassembly and sequence analysis on).
   of the name text plus one, so a dot inside a label counts) and `dns.qry.class`. A name of one character shows length 0 and 0 labels
   (observed for `a`, `b`, `1`, `_`, `A`; `ab` shows 2 and 1). The root shows `<Root>` with length 6 and 1 label, and the other
   placeholder names (`<Unknown extended label>`, ...) show their own text length and 1.
+- mDNS bits (#676, `corpus/synthetic/dns_mdns.pcap`, `tools/corpus/gen_dns_mdns.py`; the same on 4.0.17, 4.2.6, 4.4.19, 4.6.4 and 4.6.10,
+  fields and `io,phs`; 4.0 prints 1 and 0 where the others print `True` and `False`). On a datagram dissected as `mdns` (the lower of
+  the two registered ports is 5353; a datagram between ports 53 and 5353 is plain `dns`) every question adds `dns.qry.qu`
+  (the top bit of the class) and every record, an OPT record too, adds `dns.resp.cache_flush` (the top bit of the class, which for
+  an OPT record is the top bit of the payload size). Both are shown for `False` as well, and the class is shown without that bit. Over TCP (plain `dns` even on port 5353) neither is
+  shown and the class keeps its top bit. `dns.flags.conflict` (flags & 0x400) and `dns.flags.tentative` (flags & 0x100) are shown for every `llmnr` message,
+  queries and responses, with any flag value, and for no other. They are bit fields of `dns.flags` like `dns.flags.z`, so the
+  registry gets them as header bits that exist for LLMNR only.
+- Request and response matching (#677, `corpus/synthetic/dns_match.pcap`, `tools/corpus/gen_dns_match.py`; fields and `io,phs` the same on
+  4.0.17, 4.2.6, 4.4.19, 4.6.4 and 4.6.10; 4.0 prints 1 where the others print `True`). One pass, in file order, no `dns.response_in`
+  (that one needs a second pass). The key is the conversation (the two address and port pairs, unordered, UDP and TCP apart) and the
+  transaction id; LLMNR (4.6 only) is the exception, a response has to travel the other way than its request. A request without an open
+  entry opens one (it replaces a finished one silently). A request that finds an entry with no response yet and comes less than five
+  seconds after the first one is a retransmission: `dns.retransmission`, `dns.retransmit_request_in` (the first frame) and
+  `dns.retransmit_request` (=1); five seconds or more later it starts a new transaction (observed from 4.999999 to 5.0 s). The
+  content, flags and names do not matter. The first response gives `dns.response_to` (the request frame) and `dns.time` (nine digits,
+  `secs.nanos`). A later response of the same entry, at any time, gives `dns.retransmission`, `dns.retransmit_response_in` (the first
+  response) and `dns.retransmit_response` (=1). A response with no entry gives `dns.unsolicited` (a message with QR=1 counts as a
+  response); it opens no entry. The state is updated for every message whose id and flags are readable, but the fields show only when
+  every record of the message was read, so a message that is malformed or cut inside its records shows none of them (over TCP a
+  length prefix larger than the segment still shows them: the bound error comes after the records). Over TCP `dns.length` (the length
+  prefix) comes first, whenever id and flags are readable. A segment that shows no DNS (an unfinished message) takes no part.
+- LLMNR matching (4.6 only; observed with multicast queries in `dns_match.pcap`): the conversation is the asker's address and
+  port plus the server's port, the server's address is any. So an answer sent to the asker matches a query sent to the group, an
+  answer to the group from the asker's own address matches nothing, and neither does an answer to another port of the asker.
+- tshark stops a frame that would put more than a million items in its tree (the frame shows an exception); records whose lists
+  overlap (SVCB `ipv4hint` values that run to the end of the message in 2900 records of seven bytes) hit it: on 4.6.4 and 4.2.x
+  999156 addresses are listed, 4.6.10 lists fewer and 4.4 other counts, and `io,phs` shows `_ws.dissector_bug` for the frame
+  on 4.4 and 4.6. oxishark stops at the same count as 4.6.4 for that input (`tree_full`, an approximation, not in the corpus)
+  and ends the message malformed.
+- A `URI` record needs six bytes of the message after the weight (`dns.srv.weight`) whatever its target is (#680): with fewer the
+  message is malformed after `dns.srv.weight`; a data length under four is malformed too (4.0 has no `URI` code). The target shows
+  when it is printable ASCII.
+- An `SPF` record (99) is read like `TXT`, with `dns.spf.length` and `dns.spf` in place of `dns.txt.length` and `dns.txt`; a string
+  that runs past the data is malformed after its length (observed on all five versions).
 - `dns.rr.udp_payload_size` of an OPT record is the class, decimal, except on UDP port 5353 where it is `0x`-prefixed hex of
   class & 0x7fff. An OPT record has no `dns.resp.class` and `dns.resp.ttl`; the TTL shows as `dns.resp.ext_rcode` (hex, two digits),
   `dns.resp.edns0_version`, `dns.resp.z` (hex, four digits), `dns.resp.z.do` and `dns.resp.z.reserved` (hex, z & 0x7fff).
