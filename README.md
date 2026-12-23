@@ -143,7 +143,7 @@ On Linux the output is byte-identical to tshark's on both captures. On macOS som
 installs tshark 5.0.0, oxishark follows 4.0 to 4.6 so far, and the differences are not analysed yet ([#822](../../issues/822)).
 
 With 516 fields in place of 38, a 70 MB part of bigFlows takes 0.83 s against 8.91 s for tshark (Linux). The slowdown that `main` had on
-2026-12-22 (3.89 s in the same run) is fixed by [#790](../../pull/790); [#313](../../issues/313) stays open until the nightly check
+2026-12-22 (3.89 s in the same run) is fixed by [#790](https://github.com/vchernoy/oxishark/pull/790); [#313](../../issues/313) stays open until the nightly check
 confirms it.
 
 **Agreement:** on a public capture that was never used for development, at commit `0b496a3`, 99.52% of the non-empty
