@@ -717,7 +717,8 @@ option; without it nothing changes.
   no such failure.
 
 The logs dissect each frame on their own, so a run with both takes about as
-long as `oxishark` and `oxiwatch` one after the other.
+long as `oxishark` and `oxiwatch` one after the other, or up to a quarter
+longer.
 
 ### Export HTTP objects
 
