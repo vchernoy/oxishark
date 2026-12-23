@@ -1003,6 +1003,9 @@ impl Flows {
 
     /// What the IP defragmentation adds to a frame, without the TCP conversation table.
     pub fn defrag(&mut self, fr: &Frame<'_>, f: &Fields) -> Option<Annotation> {
+        if matches!(f.5.defrag, [None, None]) {
+            return None;
+        }
         let table = self.defrag.as_mut()?;
         let h = crate::ipdefrag::outermost(f, self.defrag_on)?;
         let note = table.observe(

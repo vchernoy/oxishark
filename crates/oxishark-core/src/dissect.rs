@@ -664,7 +664,8 @@ pub(crate) struct Taps {
     pub(crate) dns: Vec<crate::dns_match::Tx>,
     pub(crate) fragment: Option<crate::stats::fragments::Fragment>,
     /// The outermost IPv4 and IPv6 fragments this frame carries, for the defragmentation.
-    pub(crate) defrag: [Option<crate::ipdefrag::Header>; 2],
+    /// Boxed: few frames have any, and every frame moves this struct.
+    pub(crate) defrag: [Option<Box<crate::ipdefrag::Header>>; 2],
     /// The UDP header of this frame, for the UDP conversation table.
     pub(crate) udp_hdr: Option<crate::udpconv::Header>,
     pub(crate) pending_extension: Option<usize>,
@@ -1131,7 +1132,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     next.5.echo = None;
     next.5.dns.clear();
     next.5.fragment = None;
-    next.5.defrag = [None; 2];
+    next.5.defrag = [None, None];
     next.5.udp_hdr = None;
     next.5.pending_extension = None;
     next.5.eth.clear();
@@ -2584,7 +2585,7 @@ fn ipv4_layer<'a>(
                 chain_len: f.11.len(),
             };
             // A fragment the capture cut short takes no part: it is dissected as it stands.
-            f.5.defrag[0] = (h.cap == h.rep).then_some(h);
+            f.5.defrag[0] = (h.cap == h.rep).then(|| Box::new(h));
         }
     }
     if frag != Some(0) {
@@ -3089,7 +3090,8 @@ fn ipv6_layer<'a>(
                 ipv6_fraghdr_fields(d.get(off..).unwrap_or_default(), f);
                 if word & 0xfff9 != 0 {
                     if !quoted && f.5.defrag[1].is_none() && usize::from(plen) > ext + 8 {
-                        f.5.defrag[1] = ipv6_fragment(d, (off, end, usize::from(plen)), word, f);
+                        f.5.defrag[1] =
+                            ipv6_fragment(d, (off, end, usize::from(plen)), word, f).map(Box::new);
                     }
                     // RFC 8200 section 4.5. A cut initial fragment can still
                     // supply UDP bytes when IPv6 defragmentation is off.

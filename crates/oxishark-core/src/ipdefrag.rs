@@ -110,8 +110,8 @@ impl Note {
     /// complete here.
     pub(crate) fn apply(&self, f: &mut Fields) {
         // The lengths are those of this dissection: a plan that keeps fewer fields has fewer.
-        let [v4, v6] = f.5.defrag;
-        let Some(h) = (if self.v6 { v6 } else { v4 }) else {
+        let [v4, v6] = &f.5.defrag;
+        let Some(h) = (if self.v6 { v6 } else { v4 }).as_deref().copied() else {
             return;
         };
         f.0.truncate(h.fields_len);
@@ -214,7 +214,9 @@ impl IpDefrag {
 /// The fragment of the frame to reassemble: the outermost one whose IP version is switched `on`.
 pub(crate) fn outermost(f: &Fields, on: [bool; 2]) -> Option<Header> {
     let enabled = f.5.defrag.iter().zip(on).filter(|(_, on)| *on);
-    enabled.filter_map(|(h, _)| *h).min_by_key(|h| h.data_at)
+    enabled
+        .filter_map(|(h, _)| h.as_deref().copied())
+        .min_by_key(|h| h.data_at)
 }
 
 /// The reassembled bytes when the pieces cover everything up to the tail.
