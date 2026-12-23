@@ -25,6 +25,11 @@ with it, and mixing the two would make flags collide. Both binaries share the li
 `oxiwatch` itself is only the connection table (`src/conn.rs`), the reduction of a dissected frame
 to what the table needs (`src/packet.rs`) and Zeek's log format (`src/log.rs`).
 
+For one run that gives both, `oxishark --ox-log <names|all>` writes these logs next to its packet
+output (`crates/oxishark-cli/src/ox_log.rs`, #612; the options are in the README). A log added here
+appears there by itself. `--rules` is called `--ox-rules` there;
+`--checksums` exists only in `oxiwatch`.
+
 ## Adding a log
 
 Every frame is dissected once, and only the fields listed in `packet::FIELDS` are made (making all
@@ -666,6 +671,22 @@ together). A mistake in a file stops
 oxiwatch before it reads the capture, with the file, line and what is wrong
 (`my.rules: line 4: unknown column 'state' in conn.log`), exit status 1.
 
+`oxiwatch --logs <dir> --rules <file>` evaluates the rules on logs that are there already, from Zeek
+or from `oxiwatch`, instead of a capture, and writes only the new notices:
+
+```
+oxiwatch --logs /opt/zeek/logs/current --rules my.rules --stdout
+```
+
+- It reads the `<name>.log` files that the rules need, in Zeek's tab-separated format with its default
+  separators and times (no JSON, no compressed files). For a day that ZeekControl has put away in
+  parts, join them first: `zcat 2026-12-23/conn.*.log.gz > day/conn.log`. Columns are found by their names; others are left out, and
+  a column that the file does not have is unset.
+- Alerts in a `notice.log` there count for [rules over alerts](#rules-over-alerts), each at its own
+  `ts` only: the file does not show what was suppressed. Alerts of the rules that run now are left
+  out, as they are raised again.
+- A `notice.log` in the directory is not replaced: use `-d` or `--stdout`.
+
 ### Rule file format
 
 ```
@@ -686,7 +707,8 @@ rule Scan::Port_Scan {
 - A file is a list of `rule <Name> { ... }` blocks. The name becomes the notice's `note`
   (`Module::Name`, letters, digits, `_`). Inside, one `key value` statement per line (or several
   separated by `;`: `rule A { group id.orig_h; above 5 }`). `#` starts a comment outside quotes.
-- `log`: `conn`, `dns`, `http`, `ssl`, `x509`, ... (any log oxiwatch writes). Columns are named as in that
+- `log`: `conn`, `dns`, `http`, `ssl`, `x509`, ... (any log oxiwatch writes), or `notice`, see
+  [Rules over alerts](#rules-over-alerts). Columns are named as in that
   log's `#fields` line, and every name is checked when the file is read.
 - `where` (optional, may be repeated: all must hold): a condition over the row's columns, in the
   style of oxishark's display filters: `==`, `!=`, `<`, `<=`, `>`, `>=`, `contains`, `startswith`,
@@ -696,6 +718,14 @@ rule Scan::Port_Scan {
   unset `-` is never a number), as address ranges when the value is a CIDR block
   (`id.orig_h in 10.0.0.0/8`, `id.resp_h == 192.168.0.0/16`), as addresses when both are
   addresses, and otherwise as text (`conn_state == REJ`, `local_orig == T`).
+- `matches "<pattern>"` in a condition: the cell has a match of the regular expression anywhere in
+  it, in the syntax of oxishark's display filters (any case unless the pattern has `(?-i)`; time
+  grows linearly with the text for every pattern). Backslashes in the pattern stand as they are.
+- `any(<column>)` in a condition tests each element of a list column (`any(answers) in
+  10.0.0.0/8`), and `in $list` needs it for such a column; `len(<column>)` is the number of characters of a text or of elements of a list, 0
+  when unset (`len(query) > 60`); a byte that the log writes as `\x80` counts as four. `matches`, `any()` and `in $list` do not hold for an unset cell,
+  so `any(answers) != x` means "there is an answer other than x".
+- `in $<name>` in a condition tests a named list, see [Lists](#lists).
 - `group` (optional): columns separated by commas or spaces; without it the whole log is one
   group.
 - `count` (the default) counts matching rows; `count distinct <column>` counts the distinct set
@@ -713,6 +743,122 @@ rule Scan::Port_Scan {
   row that crossed the threshold (`{{`/`}}` for literal braces). The default `msg` says
   what was counted, the value, the threshold, the group and the window. `sub` is `-` when not
   given.
+
+### Lists
+
+A list has a name, a kind and its entries, in the rules file or in a file of its own. It stands
+outside the rules, above or below them:
+
+```
+set local_zones zone {corp.example, example.net}
+set bad_hosts   addr from "intel/hosts.txt"
+set bad_names   domain from "intel/zeek-feed.dat"
+
+rule Intel::DNS_Name {
+    log      dns
+    where    query in $bad_names or any(answers) in $bad_hosts
+    group    id.orig_h, query
+    above    0
+    suppress 1d
+    msg      "{id.orig_h} asked for {query}"
+}
+
+rule DNS::External_Name {     # a name of others that points at an address of ours
+    log      dns
+    where    any(answers) in 10.0.0.0/8 and not query in $local_zones
+    group    query
+    above    0
+}
+```
+
+| kind | an entry matches |
+|---|---|
+| `addr` | the address, or every address of the network (IPv4 and IPv6) |
+| `domain` | that name, in any case |
+| `zone` | that name and every name under it |
+| `hash` | the hexadecimal digest, in any case, with or without colons |
+| `text` | that text, exactly |
+
+- A list in `{..}` stands on one line; longer ones go into a file.
+- A list file has one entry on each line; lines that begin with `#`, empty lines and what follows
+  a `#` do not count (a `text` entry may contain a `#`, though not begin with one).
+- A file with a `#fields` line is read as Zeek's
+  [Intel format](https://docs.zeek.org/en/current/frameworks/intel.html): columns with tabs between,
+  of which `indicator` and `indicator_type` are used. `addr` takes `Intel::ADDR` and
+  `Intel::SUBNET`, `domain` and `zone` take `Intel::DOMAIN`, `hash` the `.._HASH` types, `text`
+  the others. Entries of other types are left out, and their number is written to the standard
+  error.
+- Paths are relative to the rules file. An entry that does not fit the kind stops `oxiwatch` with
+  the file and line, as other mistakes do. Limits: 64 MiB for a file, 1,000,000 entries in all
+  lists of a rules file, 8192 bytes for an entry.
+- A list belongs to its rules file: another `--rules` file does not see it.
+- Cells are compared as they stand in the log: an element of a list column has `\x2c` for a comma,
+  the IPv4-mapped `::ffff:10.0.0.9` is not in `10.0.0.0/8`, and `host` in http.log has the port
+  when the client sent one, and is then no `domain` or `zone`.
+- In the web page, a list file is picked under **List files** in My rules; it is matched by its
+  name without the folder (two files of one name are an error) and stays in the page. The page
+  forgets the files when it is closed; My rules then wait until they are picked again.
+- No list comes with `oxiwatch`: feeds go stale and have licences of their own.
+
+### Rules over alerts
+
+A rule with `log notice` counts the alerts of the other rules:
+
+```
+rule Multi::Several_Alerts {     # more than two kinds of alerts about one host
+    log      notice
+    group    src
+    count    distinct note
+    above    2
+    window   2h
+    msg      "{src} raised {n} kinds of alerts in {window}"
+}
+```
+
+- There are two layers: the rules over other logs run first, and those that read `notice` see only
+  the alerts of the first layer, from all `--rules` files.
+- An alert during the quiet time (`suppress`) of its rule is not written, but the last alert that
+  was written **counts again** whenever its rule goes over the threshold once more (at most once a
+  second). So an activity that lasts for hours is still seen at its end, and the number of alerts
+  is still the number in `notice.log`. Such a time can raise the combined alert too, and is then
+  its `ts`, but only if at least one alert of the group was written since the last combined one.
+- An alert without one of the columns in `group` does not count: `src` is set only by rules that
+  group by `id.orig_h` or `uid`, `dst` by `id.resp_h` or `uid`.
+- The new notice takes `src`, `dst` and `p` from the last alert when the rule groups by them.
+- A condition may name rules: `where note in {Scan::Port_Scan, SSH::Password_Guessing}`. It is an
+  error when a named rule reads alerts itself or its alerts never have a column in `group` (or
+  `by`), and a remark on the standard error when no rule has the name.
+
+### Sequences
+
+A rule with `first` and `then` looks for a row of one log after a row of the same or another log:
+
+```
+rule SSH::Login_By_Password_Guesser {
+    first    notice where note == SSH::Password_Guessing
+    then     ssh where auth_success == T
+    by       src = id.orig_h
+    within   30m
+    msg      "{first.src} logged in to {then.id.resp_h} after guessing passwords"
+}
+```
+
+- `by` gives the pairs of columns, `<of first> = <of then>`, that have to be equal as text and set;
+  one name is enough for a column that both have (`by id.orig_h, uid`).
+- The order goes by `ts`, and `then` has to be later than `first`, by not more than `within`. For
+  conn.log `ts` is the start: "a scan, then a connection" means a connection that started after the
+  alert. Of several `first` rows, the newest counts; an alert counts again as above.
+- The notice has the `ts`, `uid`, `id.*`, `src`, `dst` and `p` of the `then` row, and no `n`.
+  `suppress` (1h unless given) works for each value of `by`.
+- The only other statements are `msg`, `sub` and `suppress`. The texts can have
+  `{first.<column>}`, `{then.<column>}`, `{within}`, `{group}` and `{rule}`.
+- A sequence of two ordinary logs belongs to the first layer, so rules over alerts see its notices.
+
+`crates/oxiwatch/rules/combined.rules` holds these two examples; they go with `examples.rules`:
+
+```
+oxiwatch -r capture.pcap --rules rules/examples.rules --rules rules/combined.rules
+```
 
 ### Semantics
 
@@ -732,7 +878,8 @@ rule Scan::Port_Scan {
 - Suppression is per rule and group, like Zeek's notice identifiers: for `suppress` after a
   notice, the group raises no new notice; rows keep counting meanwhile, so the first row after
   the interval that still has the group above the threshold fires again.
-- Several notices at the same time are written in the order of the rules in the file.
+- Several notices at the same time are written in the order of the rules in the file, those of
+  rules over alerts last.
 - The cells of a log are made once for all rules that read it, so rules that do not match cost
   little: on 80,000 connections, 50 such rules add 40 to 60% to the run (they were 10 times the run,
   #777).
@@ -770,6 +917,9 @@ rule fired, as Zeek does.
 | `SSH::Many_Connections` | conn | connections to port 22 per client and server, above 20 in 60 s (an approximation of Zeek's `SSH::Password_Guessing`, which needs ssh.log) |
 | `HTTP::Many_Not_Found` | http | 404 answers per client, above 30 in 60 s |
 | `Exfil::Large_Upload` | conn | `sum orig_bytes` from a local to a non-local host, above 1 GB in 1 h |
+| `HTTP::SQL_Injection_Attacker` | http | requests with SQL behind a quote in a parameter per client, above 50 in 5 min |
+| `SSH::Password_Guessing` | ssh | connections that reached the key exchange and did not log in per client, above 30 in 30 min (broader than Zeek's rule of this name, see the comment in the file) |
+| `DNS::Many_Long_Names` | dns | distinct names of more than 60 characters per client, above 50 in 5 min |
 
 `tools/corpus/gen_rules.py` writes `tests/data/rules_events.pcap`: a fast and a slow port scan, a
 SYN flood, an address scan, NXDOMAIN storms with many names and with one name, repeated SSH
@@ -807,6 +957,11 @@ pass (so the page's display filter applies), with the same code (`Rules::notices
   and how many log rows it counted); a click shows the packets of the connections of the rows
   that the group had in its window when the rule fired (for a `count distinct`, every counted
   row, repeated values too);
+- an alert over other alerts or of a sequence has a **combined** button: it lists the alerts, or
+  the rows of each step, behind it, and a click on one shows its packets;
+- the examples of `rules/combined.rules` are in the list too, all off; one that is switched on
+  while the example it needs is off says so. Its number of alerts is for all rules on (the built-in
+  port scan and the example count as two kinds of alerts);
 - "Download notice.log": the same text as `oxiwatch --rules` with the same rules (only the
   `#open`/`#close` times differ). `tools/wasm/alerts.mjs` checks this in Chromium and WebKit on
   `portscan.pcap`, `nxdomain.pcap`, `varied.pcap`, `small.pcap` and `tests/data/rules_events.pcap`,
@@ -831,8 +986,8 @@ attached connection, and duplicates with the same identifier dropped while suppr
 ### Not done yet
 
 - Rules run at the end of the capture, not while reading (streaming, for `-l` live input).
-- A rule reads one log; joins across logs (an `http.log` row with its `conn.log` row) and
-  sequences ("a scan followed by a successful connection") are not expressed.
+- Sequences of more than two steps, and "`then` did not happen".
+- In the web page an example that is switched on is called `Example::<name>`, also in `note == ..`.
 - Zeek's other notice actions (e-mail, `ACTION_ALARM` to `notice_alarm.log`, dropping) and
   `remote_location` (GeoIP) are not modelled.
 

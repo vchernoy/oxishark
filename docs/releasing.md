@@ -140,8 +140,8 @@ still published. Pre-releases never update the tap. To enable it:
 
 ## crates.io
 
-An official release publishes `oxishark-core`, `oxishark-filter`, `oxishark-input`, `oxishark`
-and `oxiwatch` at the workspace version, in that order, and skips any crate whose version is
+An official release publishes `oxishark-core`, `oxishark-filter`, `oxishark-input`, `oxiwatch`
+and `oxishark` at the workspace version, in that order (`oxishark` uses `oxiwatch`), and skips any crate whose version is
 already on crates.io. Pre-releases do not publish crates: crates.io versions cannot be deleted.
 
 The job uses crates.io Trusted Publishing, so the repository stores no crates.io token. Once per
