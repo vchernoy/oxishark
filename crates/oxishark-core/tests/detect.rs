@@ -93,6 +93,13 @@ fn the_heuristic_needs_no_method_but_a_terminated_line_ending_in_http_1() {
     assert!(bound(b"http/1.1 200 OK\r\n"));
     assert!(bound(b"HTTP/2 x HTTP/1.1\r\n"));
     assert!(!bound(b"HTTP/1.1\r\n")); // a bare version is neither
+    // Behind an empty first line the last eight bytes of the segment are looked at, behind one of
+    // a single byte the last seven.
+    assert!(bound(b"\r\nPOST /b HTTP/1.1"));
+    assert!(bound(b"\nabc HTTP/1.1"));
+    assert!(bound(b"a\r\nabc HTTP/1."));
+    assert!(!bound(b"\r\nPOST /b HTTP/1.1\r\n"));
+    assert!(!bound(b"ab\r\nabc HTTP/1.1"));
     assert!(!bound(b"GET /p HTTP/1.1")); // not terminated
     assert!(!bound(b"GET /p HTTP/1.1\r")); // a lone CR may be half of CRLF
     assert!(!bound(b"GET / HTTP/2.0\r\n"));
