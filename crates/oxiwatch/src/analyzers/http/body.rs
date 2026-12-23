@@ -571,7 +571,7 @@ mod tests {
     fn multipart_parts() {
         let body = b"--XX\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\n\r\nplain words here\r\n--XX\r\nContent-Disposition: form-data; name=\"g\"\r\n\r\n{\"a\": 1}\r\n--XX--\r\n";
         let mut b = Body::new(None, Some(b"multipart/form-data; boundary=XX"), None, None);
-        assert!(b.parts().unwrap().push(body, clock()).is_empty());
+        assert_eq!(b.parts().unwrap().push(body, clock()), b"");
         let f = b.finish(false, clock());
         assert_eq!(f.len, body.len() as u64);
         let want = (vec!["text/plain", "text/json"], vec!["a.txt".to_string()]);
