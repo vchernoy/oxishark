@@ -62,7 +62,7 @@ impl Watch {
                 .map_or(&[][..], |o| &o.rows[..])
                 .iter()
                 .zip(&conns)
-                .filter_map(|(row, c)| Some((row.get(1)?.clone(), log::selector(c))))
+                .filter_map(|(row, c)| Some((row.get(1)?.to_string(), log::selector(c))))
                 .collect();
             Finished {
                 conns,
@@ -133,7 +133,7 @@ impl Watch {
                     let col = uid_column(o.spec);
                     t.rows
                         .iter()
-                        .filter_map(|&r| o.rows.get(r)?.get(col?).cloned())
+                        .filter_map(|&r| o.rows.get(r)?.get(col?))
                         .collect::<Vec<_>>()
                         .join(",")
                 })
@@ -268,17 +268,17 @@ fn uid_column(spec: &writer::LogSpec) -> Option<usize> {
 }
 
 /// The rows as JSON arrays of the cells the tab-separated log shows.
-fn push_rows(out: &mut String, spec: &writer::LogSpec, rows: &[Vec<String>]) {
+fn push_rows(out: &mut String, spec: &writer::LogSpec, rows: &[writer::Row]) {
     for (k, row) in rows.iter().enumerate() {
         if k > 0 {
             out.push(',');
         }
         out.push('[');
-        for (j, cell) in writer::ascii(spec, row).iter().enumerate() {
+        for (j, cell) in writer::ascii(spec, row).enumerate() {
             if j > 0 {
                 out.push(',');
             }
-            push_json_str(out, cell);
+            push_json_str(out, &cell);
         }
         out.push(']');
     }
@@ -297,7 +297,7 @@ fn push_names(out: &mut String, names: impl Iterator<Item = &'static str>) {
 fn push_log(
     out: &mut String,
     spec: &writer::LogSpec,
-    rows: &[Vec<String>],
+    rows: &[writer::Row],
     by_uid: &HashMap<String, String>,
     stamp: &str,
 ) {
@@ -315,7 +315,7 @@ fn push_log(
         if k > 0 {
             out.push(',');
         }
-        let cell = uid.and_then(|i| row.get(i)).map_or("", String::as_str);
+        let cell = uid.and_then(|i| row.get(i)).unwrap_or_default();
         push_json_str(out, &selector(cell, by_uid));
     }
     out.push_str("],\"log\":");

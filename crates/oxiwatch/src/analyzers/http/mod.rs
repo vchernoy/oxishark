@@ -9,12 +9,11 @@ mod body;
 mod magic;
 mod stream;
 
-use crate::analyzer::{Analyzer, Ctx};
-use crate::conn::Seen;
+use crate::analyzer::{Analyzer, ByConn, Ctx};
+use crate::conn::{Seen, Uid};
 use crate::log::seconds;
-use crate::writer::{LogSpec, UNSET};
+use crate::writer::{LogSpec, Row, UNSET};
 use body::{Body, Files, trim};
-use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::net::IpAddr;
 use stream::Stream;
@@ -80,8 +79,11 @@ const TCP_RST: u16 = 0x04;
 /// The `http.log` analyzer.
 #[derive(Debug, Default)]
 pub(super) struct Http {
-    conns: HashMap<String, Conn>,
-    created: u64,
+    /// The open TCP connections that may carry HTTP: `None` until the originator's SYN is seen,
+    /// since Zeek follows the payload only from there.
+    conns: ByConn<Option<Box<Conn>>>,
+    /// The rows of the connections that have ended: time, connection number, `trans_depth`.
+    rows: Vec<((u64, u64, u32), Row)>,
 }
 
 /// Whether a connection carries HTTP.
@@ -198,12 +200,10 @@ impl Side {
 #[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)] // independent facts about one connection
 struct Conn {
-    created: u64,
-    uid: String,
+    index: u64,
+    uid: Uid,
     orig: (IpAddr, u16),
     resp: (IpAddr, u16),
-    /// The originator's SYN was seen: Zeek follows the payload only from there.
-    syn: bool,
     verdict: Verdict,
     /// After `CONNECT` or `101 Switching Protocols`: the rest is not HTTP.
     tunnel: bool,
@@ -231,18 +231,21 @@ impl Analyzer for Http {
         let Some((flags, seq)) = ctx.tcp() else {
             return;
         };
-        let created = &mut self.created;
-        let conn = self.conns.entry(ctx.conn.uid.clone()).or_insert_with(|| {
-            *created += 1;
-            Conn::new(ctx.conn, *created)
-        });
-        let d = usize::from(!ctx.conn.from_orig);
-        if d == 0 && flags & (TCP_SYN | TCP_ACK) == TCP_SYN {
-            conn.syn = true;
+        let index = ctx.conn.index;
+        if ctx.conn.new {
+            self.conns.insert(index, None);
         }
-        if !conn.syn || conn.tunnel || conn.verdict == Verdict::No {
+        let Some(slot) = self.conns.get_mut(&index) else {
+            // Not HTTP.
             return;
+        };
+        let d = usize::from(!ctx.conn.from_orig);
+        if slot.is_none() && d == 0 && flags & (TCP_SYN | TCP_ACK) == TCP_SYN {
+            *slot = Some(Box::new(Conn::new(ctx.conn)));
         }
+        let Some(conn) = slot.as_mut().filter(|c| !c.tunnel) else {
+            return;
+        };
         let ts = ctx.ts();
         conn.last = ts;
         conn.reset |= flags & TCP_RST != 0;
@@ -257,39 +260,45 @@ impl Analyzer for Http {
         if ended {
             conn.end(d, ts);
         }
+        if conn.verdict == Verdict::No {
+            self.conns.remove(&index);
+        } else if conn.tunnel {
+            conn.streams = [Stream::default(), Stream::default()];
+        }
     }
 
-    fn finish(&mut self) -> Vec<Vec<String>> {
-        let mut rows = Vec::new();
-        for conn in self.conns.values_mut() {
-            conn.close();
-            if conn.verdict != Verdict::Yes {
-                continue;
-            }
-            for tx in &conn.txs {
-                rows.push(((tx.ts, conn.created, tx.depth), conn.cells(tx)));
-            }
+    fn ended(&mut self, conn: u64) -> Option<&'static str> {
+        let mut c = self.conns.remove(&conn)??;
+        c.close();
+        if c.verdict != Verdict::Yes {
+            return None;
         }
+        self.rows.extend(
+            c.txs
+                .iter()
+                .map(|tx| ((tx.ts, c.index, tx.depth), c.cells(tx).into())),
+        );
+        c.service()
+    }
+
+    fn finish(&mut self) -> Vec<Row> {
+        let mut rows = std::mem::take(&mut self.rows);
         rows.sort_by_key(|r| r.0);
         rows.into_iter().map(|(_, r)| r).collect()
     }
 
-    fn service(&self, uid: &str) -> Option<&'static str> {
-        self.conns
-            .get(uid)
-            .filter(|c| c.verdict == Verdict::Yes && !c.failed && !c.txs.is_empty())
-            .map(|_| "http")
+    fn service(&self, conn: u64) -> Option<&'static str> {
+        self.conns.get(&conn)?.as_ref()?.service()
     }
 }
 
 impl Conn {
-    fn new(seen: &Seen, created: u64) -> Conn {
+    fn new(seen: &Seen) -> Conn {
         Conn {
-            created,
-            uid: seen.uid.clone(),
+            index: seen.index,
+            uid: seen.uid,
             orig: seen.orig,
             resp: seen.resp,
-            syn: false,
             verdict: Verdict::Unknown,
             tunnel: false,
             streams: [Stream::default(), Stream::default()],
@@ -301,6 +310,10 @@ impl Conn {
             failed: false,
             close: false,
         }
+    }
+
+    fn service(&self) -> Option<&'static str> {
+        (self.verdict == Verdict::Yes && !self.failed && !self.txs.is_empty()).then_some("http")
     }
 
     fn side(&mut self, d: usize) -> &mut Side {
@@ -369,10 +382,10 @@ impl Conn {
         }
     }
 
-    /// The end of the capture: bytes behind holes are delivered (the holes are skipped) and
+    /// The end of the connection: bytes behind holes are delivered (the holes are skipped) and
     /// messages still open end.
     fn close(&mut self) {
-        if self.verdict == Verdict::No || !self.syn {
+        if self.verdict == Verdict::No {
             return;
         }
         for d in 0..2 {
@@ -839,7 +852,7 @@ impl Conn {
         let names = |f: &Files| list(&f.names.iter().map(|n| element(n)).collect::<Vec<_>>());
         vec![
             seconds(tx.ts),
-            self.uid.clone(),
+            self.uid.to_string(),
             self.orig.0.to_string(),
             self.orig.1.to_string(),
             self.resp.0.to_string(),

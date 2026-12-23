@@ -10,12 +10,11 @@
 //! first and Zeek's parser (`src/analyzer/protocol/dhcp/*.pac`), `fmt_mac` and the table expiry
 //! were read; the behaviour is reimplemented, not copied (see `docs/oxiwatch.md`).
 use super::text::{double, opt_string, string};
-use crate::analyzer::{Analyzer, Ctx};
-use crate::conn::Proto;
+use crate::analyzer::{Analyzer, ByConn, Ctx};
+use crate::conn::{Proto, Uid};
 use crate::log::{interval, seconds};
 use crate::packet::Transport;
-use crate::writer::{LogSpec, UNSET};
-use std::collections::{HashMap, HashSet};
+use crate::writer::{LogSpec, Row, UNSET};
 use std::net::{IpAddr, Ipv4Addr};
 
 /// Zeek 9's default `dhcp.log` columns.
@@ -97,11 +96,11 @@ const MESSAGE_TYPES: [&str; 18] = [
 /// `dhcp.log`.
 #[derive(Debug, Default)]
 pub(super) struct Dhcp {
-    conns: HashMap<String, Conn>,
+    /// The open UDP connections that carry DHCP or still may.
+    conns: ByConn<Box<Conn>>,
     /// Transactions not yet written (`join_data`), in the order they started.
     join: Vec<Info>,
-    rows: Vec<(u64, Vec<String>)>,
-    confirmed: HashSet<String>,
+    rows: Vec<(u64, Row)>,
     /// When the table is next looked at (the first packet starts the clock).
     next_sweep: Option<u64>,
 }
@@ -109,6 +108,8 @@ pub(super) struct Dhcp {
 #[derive(Debug, Default)]
 struct Conn {
     attached: bool,
+    /// A message was decoded: `dhcp` is in the connection's `service`.
+    confirmed: bool,
     bytes: u64,
     /// Zeek's relay agent sub-option parser sums sub-option lengths per direction and never
     /// starts again from zero (observed with several relayed messages on one connection).
@@ -116,13 +117,57 @@ struct Conn {
     /// Dynamic protocol detection: the packets buffered so far (direction, payload), their
     /// size, whether the signature has matched in each direction, and whether buffering and
     /// matching have stopped.
-    buffer: Vec<(bool, Vec<u8>)>,
-    buffered: usize,
+    buffer: Buffer,
     fired: [bool; 2],
     skipping: bool,
 }
 
+/// The first packets of a connection, in one allocation (every UDP connection has them).
+#[derive(Debug, Default)]
+struct Buffer {
+    /// Each packet: 1 if the originator sent it, its length (4 bytes, big-endian), its payload.
+    data: Vec<u8>,
+    packets: usize,
+}
+
+impl Buffer {
+    const HEAD: usize = 5;
+
+    fn push(&mut self, is_orig: bool, payload: &[u8]) {
+        let len = u32::try_from(payload.len()).unwrap_or(u32::MAX);
+        self.data.reserve_exact(Self::HEAD + payload.len());
+        self.data.push(u8::from(is_orig));
+        self.data.extend_from_slice(&len.to_be_bytes());
+        self.data.extend_from_slice(payload);
+        self.packets += 1;
+    }
+
+    /// More was buffered than Zeek keeps.
+    fn full(&self) -> bool {
+        self.packets > DPD_MAX_PACKETS
+            || self.data.len() - self.packets * Self::HEAD > DPD_BUFFER_SIZE
+    }
+
+    fn packets(&self) -> impl Iterator<Item = (bool, &[u8])> {
+        let mut rest = self.data.as_slice();
+        std::iter::from_fn(move || {
+            let (head, tail) = rest.split_first_chunk::<{ Self::HEAD }>()?;
+            let [orig, a, b, c, d] = *head;
+            let len = usize::try_from(u32::from_be_bytes([a, b, c, d])).ok()?;
+            let (payload, after) = tail.split_at_checked(len)?;
+            rest = after;
+            Some((orig == 1, payload))
+        })
+    }
+}
+
 impl Conn {
+    /// Nothing that follows on the connection can matter: the analyzer does not run and the
+    /// signature can no longer attach it.
+    fn over(&self) -> bool {
+        !self.attached && (self.skipping || self.fired == [true, true])
+    }
+
     fn relay_sum(&mut self, is_orig: bool) -> &mut u8 {
         let [orig, resp] = &mut self.relay_sums;
         if is_orig { orig } else { resp }
@@ -137,7 +182,7 @@ struct Info {
     last: u64,
     /// When the expiry may next look at this transaction (it does when the clock is past it).
     eligible: u64,
-    uids: Vec<String>,
+    uids: Vec<Uid>,
     client_addr: Option<IpAddr>,
     server_addr: Option<IpAddr>,
     mac: Option<Vec<u8>>,
@@ -183,10 +228,16 @@ impl Analyzer for Dhcp {
         let Transport::Udp { sport, payload, .. } = ctx.packet.transport else {
             return;
         };
-        let conn = self.conns.entry(seen.uid.clone()).or_insert_with(|| Conn {
-            attached: seen.proto == Proto::Udp && PORTS.contains(&seen.resp.1),
-            ..Conn::default()
-        });
+        if seen.new {
+            let conn = Conn {
+                attached: seen.proto == Proto::Udp && PORTS.contains(&seen.resp.1),
+                ..Conn::default()
+            };
+            self.conns.insert(seen.index, Box::new(conn));
+        }
+        let Some(conn) = self.conns.get_mut(&seen.index) else {
+            return;
+        };
         conn.bytes += payload;
         let data = ctx.payload();
         let is_orig = ctx.addrs().0 == seen.orig.0 && sport == seen.orig.1;
@@ -206,9 +257,8 @@ impl Analyzer for Dhcp {
         if !conn.skipping {
             let mut skip = false;
             if !data.is_empty() {
-                conn.buffer.push((is_orig, data.to_vec()));
-                conn.buffered += data.len();
-                skip = conn.buffered > DPD_BUFFER_SIZE || conn.buffer.len() > DPD_MAX_PACKETS;
+                conn.buffer.push(is_orig, data);
+                skip = conn.buffer.full();
             }
             let dir = usize::from(!is_orig);
             let fired = conn.fired.get(dir).copied().unwrap_or(true);
@@ -219,18 +269,19 @@ impl Analyzer for Dhcp {
                 if !conn.attached {
                     conn.attached = true;
                     conn.relay_sums = [0, 0];
-                    for (o, d) in std::mem::take(&mut conn.buffer) {
-                        match parse(&d, conn.relay_sum(o)) {
+                    let buffer = std::mem::take(&mut conn.buffer);
+                    for (o, d) in buffer.packets() {
+                        match parse(d, conn.relay_sum(o)) {
                             Some(m) => msgs.push((o, m)),
                             None => violated = true,
                         }
-                        conn.buffer.push((o, d));
                     }
+                    conn.buffer = buffer;
                 }
             }
             if skip {
                 conn.skipping = true;
-                conn.buffer = Vec::new();
+                conn.buffer = Buffer::default();
             }
         }
         // "no DHCP message type option" is a violation, but the message is still logged.
@@ -239,16 +290,23 @@ impl Analyzer for Dhcp {
             // DPD stops the analyzer and withdraws the service (also one confirmed by a message
             // of this packet: the confirmation is handled before the failure).
             conn.attached = false;
-            self.confirmed.remove(&seen.uid);
+            conn.confirmed = false;
         } else if !msgs.is_empty() {
-            self.confirmed.insert(seen.uid.clone());
+            conn.confirmed = true;
+        }
+        if conn.over() {
+            self.conns.remove(&seen.index);
         }
         for (o, m) in msgs {
             self.aggregate(ts, ctx, o, &m);
         }
     }
 
-    fn finish(&mut self) -> Vec<Vec<String>> {
+    fn ended(&mut self, conn: u64) -> Option<&'static str> {
+        self.conns.remove(&conn)?.confirmed.then_some("dhcp")
+    }
+
+    fn finish(&mut self) -> Vec<Row> {
         // Zeek writes what is left when it terminates.
         for info in std::mem::take(&mut self.join) {
             self.write(&info, true);
@@ -258,8 +316,8 @@ impl Analyzer for Dhcp {
         rows.into_iter().map(|(_, row)| row).collect()
     }
 
-    fn service(&self, uid: &str) -> Option<&'static str> {
-        self.confirmed.contains(uid).then_some("dhcp")
+    fn service(&self, conn: u64) -> Option<&'static str> {
+        self.conns.get(&conn)?.confirmed.then_some("dhcp")
     }
 
     fn decides_service(&self) -> Option<&'static str> {
@@ -304,7 +362,7 @@ impl Dhcp {
                 xid: msg.xid,
                 ts,
                 eligible: ts + CREATE_EXPIRE,
-                uids: vec![seen.uid.clone()],
+                uids: vec![seen.uid],
                 ..Info::default()
             });
             self.join.len() - 1
@@ -314,7 +372,7 @@ impl Dhcp {
         };
         info.last = ts;
         if !info.uids.contains(&seen.uid) {
-            info.uids.push(seen.uid.clone());
+            info.uids.push(seen.uid);
         }
         info.msg_types.push(message_type(msg.m_type));
         let (orig, resp) = (seen.orig, seen.resp);
@@ -382,8 +440,8 @@ impl Dhcp {
         });
         let addr = |a: Option<IpAddr>| a.map_or_else(|| UNSET.to_string(), |a| a.to_string());
         let addr4 = |a: Option<Ipv4Addr>| a.map_or_else(|| UNSET.to_string(), |a| a.to_string());
-        let mut uids = info.uids.clone();
-        uids.sort();
+        let mut uids: Vec<&str> = info.uids.iter().map(Uid::as_str).collect();
+        uids.sort_unstable();
         let row = vec![
             seconds(info.ts),
             uids.join(","),
@@ -410,7 +468,7 @@ impl Dhcp {
             },
             interval(info.ts, info.last),
         ];
-        self.rows.push((info.ts, row));
+        self.rows.push((info.ts, row.into()));
     }
 }
 

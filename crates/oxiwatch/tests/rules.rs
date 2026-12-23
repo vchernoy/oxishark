@@ -51,15 +51,15 @@ fn output(text: &str, spec: &'static writer::LogSpec) -> Output {
             fields = rest.split('\t').collect();
         } else if !line.starts_with('#') {
             let cells: Vec<&str> = line.split('\t').collect();
-            rows.push(
-                spec.fields
-                    .iter()
-                    .map(|(name, _)| {
-                        let i = fields.iter().position(|f| f == name).expect("column");
-                        cells[i].to_string()
-                    })
-                    .collect(),
-            );
+            let row: Vec<&str> = spec
+                .fields
+                .iter()
+                .map(|(name, _)| {
+                    let i = fields.iter().position(|f| f == name).expect("column");
+                    cells[i]
+                })
+                .collect();
+            rows.push(row.into());
         }
     }
     Output { spec, rows }
@@ -97,7 +97,7 @@ fn example_rules_on_generated_traffic() {
         body(&text, None),
         body(&data("rules_events.pcap.notice.log"), None)
     );
-    let notes: Vec<&str> = notices.rows.iter().map(|r| r[10].as_str()).collect();
+    let notes: Vec<&str> = notices.rows.iter().filter_map(|r| r.get(10)).collect();
     assert_eq!(
         notes,
         [
@@ -187,14 +187,15 @@ fn notice_format_matches_zeek() {
         .collect();
     let conn = Output {
         spec: &oxiwatch::log::SPEC,
-        rows: vec![row],
+        rows: vec![row.into()],
     };
     let rules = Rules::parse(
         "rule Test::Plain { group id.orig_h id.resp_h id.resp_p; above 0; suppress 0s; msg plain {id.orig_h} }",
     )
     .unwrap();
-    let mut row = rules.notices(&[conn]).rows.remove(0);
-    row[16] = "7".into();
+    let notice = rules.notices(&[conn]).rows.remove(0);
+    let mut row: Vec<&str> = notice.cells().collect();
+    row[16] = "7";
     assert_eq!(row.join("\t"), theirs);
 }
 

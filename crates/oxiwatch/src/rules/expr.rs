@@ -5,6 +5,7 @@
 //! Cells are Zeek's text (`-` unset, `(empty)` empty, sets joined by `,`), so values are compared
 //! as text, as numbers when both sides read as numbers, and as address ranges when the value is a
 //! CIDR block.
+use std::borrow::Cow;
 use std::net::IpAddr;
 
 /// A parsed condition.
@@ -99,8 +100,8 @@ fn in_net(a: IpAddr, net: IpAddr, len: u32) -> bool {
 
 impl Expr {
     /// Whether the condition holds for a row (cells in the order of the log's columns).
-    pub(crate) fn matches(&self, row: &[String]) -> bool {
-        let cell = |i: usize| row.get(i).map_or("-", String::as_str);
+    pub(crate) fn matches(&self, row: &[Cow<'_, str>]) -> bool {
+        let cell = |i: usize| row.get(i).map_or("-", Cow::as_ref);
         match self {
             Expr::And(a, b) => a.matches(row) && b.matches(row),
             Expr::Or(a, b) => a.matches(row) || b.matches(row),
@@ -332,8 +333,8 @@ mod tests {
         ("duration", "interval"),
     ];
 
-    fn row(cells: &[&str]) -> Vec<String> {
-        cells.iter().map(|s| (*s).to_string()).collect()
+    fn row<'a>(cells: &[&'a str]) -> Vec<Cow<'a, str>> {
+        cells.iter().map(|s| Cow::Borrowed(*s)).collect()
     }
 
     fn check(src: &str, cells: &[&str]) -> bool {

@@ -631,6 +631,17 @@ def more_scenarios(cap: Capture) -> None:
     c.seq[1] += 1
     c.send(0, req("GET", "/onesided", h), ack=False)
     c.close()
+    # The SYN-ACK was captured before the SYN, on a port that does not tell the server: the
+    # connection turns round once the SYN is seen.
+    c = Conn(cap, 42081, sport=5556, handshake=False)
+    c.seq[0] += 1
+    c.pkt(1, SYN | ACK, b"")
+    c.pkt(0, SYN, b"", seq=c.seq[0] - 1)
+    c.seq[1] += 1
+    c.pkt(0, ACK, b"")
+    c.send(0, req("GET", "/swapped-handshake", h))
+    c.send(1, ok0)
+    c.close()
 
 
 def random_conversations(cap: Capture, seed: int, count: int) -> None:

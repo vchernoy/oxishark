@@ -15,7 +15,7 @@ pub mod rules;
 mod tcp;
 pub mod writer;
 
-pub use conn::{Conn, Proto, Seen, Table};
+pub use conn::{Conn, Proto, Seen, Table, Uid};
 use oxishark_core::{Compat, Fields, Frame, dissect_as};
 
 /// Every log of a capture: the connection table and the protocol analyzers.
@@ -23,14 +23,13 @@ pub struct Logs {
     /// The connection table behind `conn.log`.
     pub conn: Table,
     analyzers: Vec<Box<dyn analyzer::Analyzer>>,
+    /// The services that only their analyzer decides ([`analyzer::Analyzer::decides_service`]).
+    decided: Vec<&'static str>,
 }
 
 impl Default for Logs {
     fn default() -> Self {
-        Logs {
-            conn: Table::default(),
-            analyzers: analyzers::all(),
-        }
+        Logs::with(Table::default())
     }
 }
 
@@ -39,7 +38,7 @@ pub struct Output {
     /// The log's columns and file name.
     pub spec: &'static writer::LogSpec,
     /// The rows, cells in the order of `spec.fields`.
-    pub rows: Vec<Vec<String>>,
+    pub rows: Vec<writer::Row>,
 }
 
 impl Logs {
@@ -47,9 +46,18 @@ impl Logs {
     /// [`Table::checking_checksums`]).
     #[must_use]
     pub fn checking_checksums() -> Self {
+        Logs::with(Table::checking_checksums())
+    }
+
+    fn with(conn: Table) -> Self {
+        let analyzers = analyzers::all();
         Logs {
-            conn: Table::checking_checksums(),
-            analyzers: analyzers::all(),
+            conn,
+            decided: analyzers
+                .iter()
+                .filter_map(|a| a.decides_service())
+                .collect(),
+            analyzers,
         }
     }
 
@@ -65,6 +73,7 @@ impl Logs {
             return;
         };
         let seen = self.conn.add(&p);
+        self.ended();
         let ctx = analyzer::Ctx {
             frame,
             fields,
@@ -79,9 +88,27 @@ impl Logs {
     /// The connections so far, as `conn.log` would list them now (the browser's Connections tab).
     #[must_use]
     pub fn conns(&self) -> Vec<Conn> {
-        let mut conns = self.conn.snapshot();
-        services(&self.analyzers, &mut conns);
-        conns
+        self.conn.snapshot_with(|c| {
+            let found = self.analyzers.iter().find_map(|a| a.service(c.index));
+            service(&self.decided, c, found);
+        })
+    }
+
+    /// Tells the analyzers which connections have ended, and completes their `service`.
+    fn ended(&mut self) {
+        for i in 0..self.conn.ended().len() {
+            let Some(&index) = self.conn.ended().get(i) else {
+                return;
+            };
+            let mut found = None;
+            for a in &mut self.analyzers {
+                let service = a.ended(index);
+                found = found.or(service);
+            }
+            if let Some(c) = self.conn.row_mut(index) {
+                service(&self.decided, c, found);
+            }
+        }
     }
 
     /// Connections seen so far (open and finished).
@@ -106,40 +133,35 @@ impl Logs {
     /// display filter for each, see [`log::selector`]).
     #[must_use]
     pub fn finish_with_conns(mut self) -> (Vec<Conn>, Vec<Output>) {
-        let mut conns = self.conn.finish();
-        let mut out = Vec::new();
+        self.conn.end_all();
+        self.ended();
         let mut logs = Vec::new();
-        for a in &mut self.analyzers {
+        for mut a in self.analyzers {
             logs.push(Output {
                 spec: a.spec(),
                 rows: a.finish(),
             });
             logs.extend(a.finish_others());
         }
-        services(&self.analyzers, &mut conns);
-        out.push(Output {
+        let conns = self.conn.finish();
+        let mut row = writer::Builder::default();
+        let mut out = vec![Output {
             spec: &log::SPEC,
-            rows: conns.iter().map(log::values).collect(),
-        });
+            rows: conns.iter().map(|c| log::row_in(&mut row, c)).collect(),
+        }];
         out.extend(logs.into_iter().filter(|o| !o.rows.is_empty()));
         (conns, out)
     }
 }
 
-/// The `service` of each connection: an analyzer that decides a service alone replaces what
-/// oxishark's dissection found, and analyzers fill the connections that have none.
-fn services(analyzers: &[Box<dyn analyzer::Analyzer>], conns: &mut [Conn]) {
-    for c in conns {
-        if analyzers
-            .iter()
-            .any(|a| a.decides_service().is_some_and(|s| c.service == Some(s)))
-        {
-            c.service = None;
-        }
-        if c.service.is_none() {
-            c.service = analyzers.iter().find_map(|a| a.service(&c.uid));
-        }
+/// Completes the `service` of a connection: an analyzer that decides a service alone (`decided`
+/// lists those services) replaces what oxishark's dissection found, and the first service that an
+/// analyzer `found` fills a connection that has none.
+fn service(decided: &[&'static str], c: &mut Conn, found: Option<&'static str>) {
+    if c.service.is_some_and(|s| decided.contains(&s)) {
+        c.service = None;
     }
+    c.service = c.service.or(found);
 }
 
 impl Table {

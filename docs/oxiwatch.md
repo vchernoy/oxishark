@@ -28,10 +28,13 @@ to what the table needs (`src/packet.rs`) and Zeek's log format (`src/log.rs`).
 ## Adding a log
 
 Every frame is dissected once; the connection table counts it and returns its connection (`Seen`:
-uid, endpoints, direction). Then each protocol analyzer sees the packet (`analyzer::Ctx`: the
-frame, oxishark's dissected fields, the connection, the transport payload bytes). At the end each
-analyzer gives its rows; `writer::text` writes them in Zeek's format and an analyzer can name the
-connection's `service` for conn.log. An analyzer that fills two logs from the same state gives the
+uid, number, endpoints, direction). Then each protocol analyzer sees the packet (`analyzer::Ctx`:
+the frame, oxishark's dissected fields, the connection, the transport payload bytes). An analyzer
+keeps state by connection number, only for connections that may still carry its protocol, and is
+told when a connection ends (`ended`): it then makes its rows (`writer::Row`, one text per row),
+drops the state and names the connection's `service` for conn.log. At the end of the capture every
+connection ends and each analyzer gives its rows in order; `writer::write_text` writes them in
+Zeek's format. An analyzer that fills two logs from the same state gives the
 second one through `other_specs` and `finish_others` (`x509.log` beside `ssl.log`).
 
 A new log is one file under `crates/oxiwatch/src/analyzers/` that implements
@@ -829,11 +832,12 @@ Reading the table:
   of oxishark's dissectors, so traffic of many protocols costs it more than it costs Zeek's
   analyzers, which only look at what their scripts load.
 - `--json` costs nothing measurable.
-- Memory: oxiwatch uses far less on small and medium captures, but its peak grows with the number
-  of connections because it keeps every row until the end of the capture (Zeek writes a row when
-  the connection is removed): on the whole bigFlows.pcap it is 179 MiB, between `zeek-minimal`
-  (171 MiB) and `zeek` (208 MiB). Writing rows as connections end is issue
-  [#636](https://github.com/vchernoy/oxishark/issues/636).
+- Memory: since [#636](https://github.com/vchernoy/oxishark/issues/636) (2026-12-23, after the table
+  above) oxiwatch keeps the state of a connection only while it is open and only in the analyzers
+  whose protocol it may carry, and a finished row takes one small text. Rows still wait for the end
+  of the capture, because they are written in time order (Zeek writes a row when the connection is
+  removed). Peak RSS of oxiwatch before and after: gen100 41 to 13 MB, bigflows 64 to 13 MB, the
+  whole bigFlows.pcap 216 to 28 MB, 300,000 UDP connections of one packet 829 to 180 MB.
 
 ## ssh.log
 
