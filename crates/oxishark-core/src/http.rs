@@ -150,9 +150,12 @@ fn is_start(l: &[u8]) -> bool {
 
 /// Request line `METHOD SP URI SP VERSION`; the fields are split at the first two spaces and the
 /// URI can be present and empty even when there is no version field.
-/// Whether the payload begins with a request or a status line.
+/// Whether the payload begins with a request or a status line that makes the conversation HTTP's:
+/// NOTIFY, SUBSCRIBE and UNSUBSCRIBE do not (swept over every method on 4.2.2).
 pub(crate) fn starts_message(d: &[u8]) -> bool {
-    line(d, 0).is_some_and(|(l, _)| is_start(l))
+    line(d, 0).is_some_and(|(l, _)| {
+        is_start(l) && !matches!(method(l), Some(b"NOTIFY" | b"SUBSCRIBE" | b"UNSUBSCRIBE"))
+    })
 }
 
 fn request_line(l: &[u8], truncated: bool, f: &mut Fields) -> bool {
@@ -618,6 +621,7 @@ fn skip_blank(d: &[u8], pos: usize) -> usize {
 /// `cut`: the capture ends before the end of the payload (snaplen).
 pub(crate) fn dissect(d: &[u8], single: bool, cut: bool, f: &mut Fields) {
     let mut pos = 0usize;
+    let mut read = false;
     while pos < d.len() {
         pos = skip_blank(d, pos);
         if d.get(pos..).is_some_and(|r| h2_start(r, f.compat())) {
@@ -626,12 +630,20 @@ pub(crate) fn dissect(d: &[u8], single: bool, cut: bool, f: &mut Fields) {
         }
         // A chunked body cut short by the capture is not walked: the body takes the rest.
         match message(d, pos, (cut, false, false, false), f) {
-            Step::NotMessage | Step::Rest { .. } | Step::Incomplete(_) => return,
+            Step::NotMessage => {
+                // HTTP reads what a message leaves of the segment, though it shows no field.
+                if read && !cut {
+                    f.proto("http");
+                }
+                return;
+            }
+            Step::Rest { .. } | Step::Incomplete(_) => return,
             Step::Next(at) => pos = at,
             Step::Done(end) => {
                 if single {
                     return;
                 }
+                read = true;
                 pos = end;
             }
         }

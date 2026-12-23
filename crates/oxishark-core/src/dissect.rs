@@ -3293,7 +3293,8 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
         let name = if v6 { "icmpv6" } else { "icmp" };
         // Messages with a fixed body are read to its end.
         let need = match (v6, byte(d, 0)) {
-            (false, Some(13 | 14)) => 20,
+            // (three times of four bytes, one after the other)
+            (false, Some(13 | 14)) => (d.len() / 4 * 4 + 4).clamp(12, 20),
             (false, Some(17 | 18)) => 12,
             (true, Some(130..=132)) => 24,
             _ => 8,
@@ -3919,6 +3920,12 @@ fn dns_udp(payload: &[u8], name: &'static str, mdns: bool, f: &mut Fields) {
     }
 }
 
+/// Whether the dissector of ports 30013 and 30015 takes a payload: 14 bytes, or a header of 32 with
+/// zeros at 23 and from 28 on (swept byte by byte on 4.2.2).
+fn saphdb_takes(d: &[u8]) -> bool {
+    d.len() == 14 || (d.len() >= 32 && byte(d, 23) == Some(0) && be32(d, 28) == Some(0))
+}
+
 /// The protocol the first port of a segment that has one selects, if a port selects any: a port
 /// that another dissector owns without a known name ends the search.
 /// Hands a TCP payload to TLS; the flow table redoes this with the conversation's state.
@@ -4358,6 +4365,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
                         tls_payload(&[], true, (src, dst), f);
                         f.proto("data");
                     }
+                    Some("saphdb") if !saphdb_takes(payload) => f.proto("data"),
                     Some(name) => {
                         f.proto(name);
                         if name == "tls" {

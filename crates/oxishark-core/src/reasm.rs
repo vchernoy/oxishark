@@ -280,7 +280,13 @@ fn scan(
         let head = response && heads.front();
         let (ext, start) = http::extent(rest, head, &mut tmp);
         match ext {
-            Extent::NotMessage => break,
+            Extent::NotMessage => {
+                // HTTP reads what a message leaves of the segment, though it shows no field.
+                if !out.chain.is_empty() {
+                    out.chain.push("http");
+                }
+                break;
+            }
             Extent::Complete(e) => {
                 if response {
                     heads.pop();

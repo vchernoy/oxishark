@@ -378,18 +378,40 @@ struct Dir {
     reasm_stash: Option<Box<crate::reasm::Stash>>,
     /// The sequence range of the last message the reassembly put together from several segments.
     reasm_done: Option<(u32, u32)>,
-    /// Reassembly on: `AllJoyn` took a segment of this direction (port 9955), and keeps it.
-    alljoyn: bool,
+    marks: Marks,
     /// DNS over TCP in this direction (see [`DnsTcp`]).
     dns: Option<Box<DnsTcp>>,
     /// The TLS records that continue in later segments (with reassembly).
     tls: Option<Box<crate::tls_reasm::Held>>,
     /// What HART-IP is reading in this direction (see `hart::feed`).
     hart: Option<Box<crate::hart::State>>,
-    /// With reassembly: the last segment with data is part of a message of several segments.
-    joined: bool,
+}
+
+/// Facts about one direction, a bit each (`Dir` is kept small).
+#[derive(Debug, Clone, Copy, Default)]
+struct Marks(u8);
+
+impl Marks {
+    /// Reassembly on: `AllJoyn` took a segment of this direction (port 9955), and keeps it.
+    const ALLJOYN: u8 = 1;
+    /// Reassembly on: the last segment with data is part of a message of several segments.
+    const JOINED: u8 = 1 << 1;
     /// The HTTP message being reassembled began with a request or status line.
-    http_start: bool,
+    const HTTP_START: u8 = 1 << 2;
+    /// HTTP read a message of this direction, by the port or by the heuristic.
+    const HTTP_SEEN: u8 = 1 << 3;
+
+    fn has(self, mark: u8) -> bool {
+        self.0 & mark != 0
+    }
+
+    fn set(&mut self, mark: u8, on: bool) {
+        if on {
+            self.0 |= mark;
+        } else {
+            self.0 &= !mark;
+        }
+    }
 }
 
 impl Dir {
@@ -419,12 +441,10 @@ impl Dir {
             reasm: None,
             reasm_stash: None,
             reasm_done: None,
-            alljoyn: false,
+            marks: Marks::default(),
             dns: None,
             tls: None,
             hart: None,
-            joined: false,
-            http_start: false,
         }
     }
 }
@@ -448,8 +468,6 @@ struct Conv {
     tls: crate::tls::State,
     /// tshark's heuristic took the conversation for HTTP: every segment of it goes to HTTP.
     http_bound: bool,
-    /// HTTP read a message in this conversation, by its port or by the heuristic.
-    http_seen: bool,
     /// The HTTP dissector handed the conversation to HTTP/2 or an upgraded protocol: no more
     /// HTTP fields in it.
     http_upgraded: bool,
@@ -556,9 +574,6 @@ pub struct Annotation {
     /// The protocols above TCP are not in the chain: `drop_payload`, or a retransmission seen as
     /// spurious, which tshark does not hand to the application either.
     drop_chain: bool,
-    /// The byte of a keep-alive probe: `data` in the chain, whatever the port (#658), unless it
-    /// belongs to a message of several segments.
-    probe_data: bool,
     /// The analysis flags of the segment (`flag::*`), 0 when the analysis is off.
     ta_flags: u16,
     /// The conversation is HTTP's and this segment has a payload that no message of the
@@ -583,7 +598,7 @@ pub struct Annotation {
     tls_chain: bool,
 }
 
-/// The hierarchy of a segment HTTP reads because of an earlier one.
+/// The hierarchy of a segment that depends on earlier ones.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Bound {
     /// The conversation is not HTTP's: what the segment shows by itself stays.
@@ -593,6 +608,9 @@ enum Bound {
     Http,
     /// The heuristic took the conversation for HTTP, but no message was read yet: nothing.
     Nothing,
+    /// The byte of a keep-alive probe: `data` whatever the port (#658), unless it belongs to a
+    /// message of several segments.
+    Probe,
 }
 
 /// What a frame without TCP fields gets, kept in the `reasm` box of the annotation (a frame never
@@ -745,32 +763,7 @@ impl Annotation {
             .segment()
             .map_or(f.11.len(), |s| s.chain_at)
             .min(f.11.len());
-        if self.bound_chain != Bound::No && !self.drop_chain {
-            if f.11.get(chain_at) != Some(&"http") {
-                f.11.truncate(chain_at);
-                if self.bound_chain == Bound::Http {
-                    f.11.push("http");
-                }
-            }
-        } else if self.drop_chain || self.strip_http || reasm.is_some() {
-            f.11.truncate(chain_at);
-            match reasm {
-                Some(r) if !self.drop_chain || r.show_flagged => {
-                    f.11.extend(r.chain.iter().copied());
-                }
-                // A flagged segment that completes a message is dissected by no protocol above.
-                Some(r) if !r.tcp.is_empty() => f.proto("tcp.segments"),
-                _ => {}
-            }
-            if self.probe_data {
-                f.proto("data");
-            }
-        }
-        if self.tls_chain && !self.drop_payload {
-            if let Some(last) = f.11.iter_mut().skip(chain_at).rfind(|p| **p == "data") {
-                *last = "tls";
-            }
-        }
+        self.apply_chain(f, chain_at, reasm);
         let show_flagged = reasm.is_some_and(|r| r.show_flagged);
         if self.drop_payload {
             f.0.truncate(at);
@@ -810,6 +803,36 @@ impl Annotation {
             add_wanted(f, pairs);
             if let Some(dns) = reasm.and_then(|r| r.dns.as_ref()) {
                 add_wanted(f, dns);
+            }
+        }
+    }
+
+    /// The protocols above TCP, which start at `chain_at`, as the conversation has them.
+    fn apply_chain(&self, f: &mut Fields, chain_at: usize, reasm: Option<&ReasmNote>) {
+        if matches!(self.bound_chain, Bound::Http | Bound::Nothing) && !self.drop_chain {
+            if f.11.get(chain_at) != Some(&"http") {
+                f.11.truncate(chain_at);
+                if self.bound_chain == Bound::Http {
+                    f.11.push("http");
+                }
+            }
+        } else if self.drop_chain || self.strip_http || reasm.is_some() {
+            f.11.truncate(chain_at);
+            match reasm {
+                Some(r) if !self.drop_chain || r.show_flagged => {
+                    f.11.extend(r.chain.iter().copied());
+                }
+                // A flagged segment that completes a message is dissected by no protocol above.
+                Some(r) if !r.tcp.is_empty() => f.proto("tcp.segments"),
+                _ => {}
+            }
+            if self.bound_chain == Bound::Probe {
+                f.proto("data");
+            }
+        }
+        if self.tls_chain && !self.drop_payload {
+            if let Some(last) = f.11.iter_mut().skip(chain_at).rfind(|p| **p == "data") {
+                *last = "tls";
             }
         }
     }
@@ -1370,13 +1393,16 @@ impl Conv {
     /// of several segments, tshark leaves the probe to the reassembly and shows no `data`.
     fn note_joined(&mut self, dir: usize, ann: &mut Annotation) {
         let (d, _) = self.pair(dir);
-        if ann.probe_data {
-            ann.probe_data = !d.joined;
+        if ann.bound_chain == Bound::Probe {
+            if d.marks.has(Marks::JOINED) {
+                ann.bound_chain = Bound::No;
+            }
         } else if !ann.drop_payload {
-            d.joined = d.reasm.is_some()
+            let joined = d.reasm.is_some()
                 || d.dns.as_ref().is_some_and(|dns| !dns.buf.is_empty())
                 || d.tls.as_ref().is_some_and(|tls| tls.waiting())
                 || ann.reasm.as_ref().is_some_and(|r| !r.tcp.is_empty());
+            d.marks.set(Marks::JOINED, joined);
         }
     }
 
@@ -1457,8 +1483,10 @@ impl Conv {
             // or the conversation went on to do.
             let bound = self.http_bound;
             let (fwd, _) = self.pair(dir);
-            fwd.alljoyn |= seg.alljoyn && !bound && rest_at.is_none();
-            if fwd.alljoyn {
+            if seg.alljoyn && !bound && rest_at.is_none() {
+                fwd.marks.set(Marks::ALLJOYN, true);
+            }
+            if fwd.marks.has(Marks::ALLJOYN) {
                 ann.strip_http |= seg.http_candidate;
                 return;
             }
@@ -1506,7 +1534,7 @@ impl Conv {
                 &mut heads,
             );
             self.heads = heads;
-            if self.http_seen && !ann.drop_chain && o.chain == ["tcp.segments"] {
+            if o.chain == ["tcp.segments"] && !ann.drop_chain && self.http_seen() {
                 // The segments held no message, HTTP read them all the same.
                 o.chain.insert(0, "http");
             }
@@ -1517,20 +1545,24 @@ impl Conv {
             // bound to HTTP: the plain dissection saw no message in it, the reassembly did.
             let found_in_bound = (!candidate || rest_at.is_some()) && o.found;
             self.http_bound |= candidate && crate::http::by_heuristic(seg.sport, seg.dport);
-            if !o.touched && !found_in_bound {
+            if !o.touched && !found_in_bound && ann.bound_chain != Bound::Probe {
                 ann.bound_chain = self.http_binding(payload);
             }
             // (a message still in the making does not count yet)
             let (fwd, _) = self.pair(dir);
             if o.touched && !http_pending {
-                fwd.http_start = crate::http::starts_message(payload);
+                fwd.marks
+                    .set(Marks::HTTP_START, crate::http::starts_message(payload));
             }
-            let start = fwd.http_start;
-            self.http_seen |= if o.touched {
+            let start = fwd.marks.has(Marks::HTTP_START);
+            let seen = if o.touched {
                 start && o.chain.contains(&"http")
             } else {
                 candidate && !ann.drop_chain && crate::http::starts_message(payload)
             };
+            if seen {
+                self.pair(dir).0.marks.set(Marks::HTTP_SEEN, true);
+            }
             if o.touched || found_in_bound {
                 ann.strip_http = true;
                 if !o.tcp.is_empty() || !o.http.is_empty() || o.found {
@@ -1576,19 +1608,27 @@ impl Conv {
                 ann.bound_http = scratch.0;
             }
             if let Some(payload) = payload.filter(|p| !p.is_empty()) {
-                ann.bound_chain = self.http_binding(payload);
-                self.http_seen |=
-                    candidate && !ann.drop_chain && crate::http::starts_message(payload);
+                if ann.bound_chain != Bound::Probe {
+                    ann.bound_chain = self.http_binding(payload);
+                }
+                if candidate && !ann.drop_chain && crate::http::starts_message(payload) {
+                    self.pair(dir).0.marks.set(Marks::HTTP_SEEN, true);
+                }
             }
             self.http_bound |= candidate && crate::http::by_heuristic(seg.sport, seg.dport);
         }
     }
 
+    /// Whether HTTP has read a message in either direction.
+    fn http_seen(&self) -> bool {
+        self.dirs.iter().any(|d| d.marks.has(Marks::HTTP_SEEN))
+    }
+
     /// What HTTP makes of a segment that is in no message of the reassembly.
     fn http_binding(&self, payload: &[u8]) -> Bound {
-        if payload.is_empty() || !(self.http_seen || self.http_bound) {
+        if payload.is_empty() || !(self.http_seen() || self.http_bound) {
             Bound::No
-        } else if self.http_seen {
+        } else if self.http_seen() {
             Bound::Http
         } else {
             Bound::Nothing
@@ -1874,7 +1914,6 @@ impl Conv {
                 compat.ja_level(),
             ),
             http_bound: false,
-            http_seen: false,
             http_upgraded: false,
             handshake_rtt: 0,
             last_syn_ts: 0,
@@ -1980,7 +2019,6 @@ impl Conv {
             show_analysis: false,
             drop_payload: false,
             drop_chain: false,
-            probe_data: false,
             ta_flags: 0,
             bound_chain: Bound::No,
             ta: TaOut::default(),
@@ -2026,9 +2064,12 @@ impl Conv {
         };
         out.drop_chain = out.drop_payload
             || prefs.analyze && ta.is_some_and(|t| t.flags & flag::SPURIOUS_RETRANSMISSION != 0);
-        out.probe_data = prefs.analyze
+        if prefs.analyze
             && seglen.is_some_and(|n| n > 0)
-            && ta.is_some_and(|t| t.flags & flag::KEEP_ALIVE != 0);
+            && ta.is_some_and(|t| t.flags & flag::KEEP_ALIVE != 0)
+        {
+            out.bound_chain = Bound::Probe;
+        }
         out.initial_rtt = self.handshake_rtt;
         if let Some(t) = ta {
             out.ta = TaOut {

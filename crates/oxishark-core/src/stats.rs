@@ -273,8 +273,8 @@ impl Table {
     }
 
     /// The packets of `f` the tables count: every IP header, TCP and UDP once per segment or
-    /// datagram. A packet quoted in an ICMP or ICMPv6 error is not one of its conversation: tshark
-    /// gives it no row and it moves neither the counts nor the times (#649, #731).
+    /// datagram. A packet quoted in an ICMP or `ICMPv6` error is not one of its conversation:
+    /// tshark gives it no row and it moves neither the counts nor the times (#649, #731).
     fn hits(&self, f: &Fields) -> Vec<Hit> {
         let plain = |p: &TapIp| Hit {
             src: p.src,

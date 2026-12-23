@@ -216,7 +216,7 @@ fn raw_ip_rows(spec: &str, packets: &[(u64, &[u8])]) -> Vec<String> {
 }
 
 /// #649, #731: the time, the direction and the place of a conversation come from its own packets,
-/// never from an ICMP or ICMPv6 error that quotes one. The rows are what tshark 4.2.2 prints.
+/// never from an ICMP or `ICMPv6` error that quotes one. The rows are what tshark 4.2.2 prints.
 #[test]
 fn quoted_packets_do_not_touch_their_conversation() {
     for (v6, tables, a, b, r, bytes, error_bytes) in [
@@ -274,6 +274,43 @@ fn quoted_packets_do_not_touch_their_conversation() {
         assert_eq!(
             raw_ip_rows(&format!("endpoints,{tables}"), &[(0, &nested)]).len(),
             2
+        );
+    }
+}
+
+/// #671: behind a routing header with segments left the conversation is with an address of that
+/// header, the IP tables keep the destination of the IPv6 header (tshark 4.2.2).
+#[test]
+fn a_routing_header_names_the_other_end() {
+    let datagram = [0x03, 0xe8, 0x07, 0xd0, 0, 8, 0, 0]; // 1000 -> 2000
+    for (kind, left, host) in [
+        (0, 1, 0x11),
+        (2, 1, 0x10),
+        (3, 1, 0x11),
+        (4, 2, 0x10),
+        (0, 0, 2),
+        (253, 1, 2),
+    ] {
+        let mut header = vec![17, 4, kind, left, 0, 0, 0, 0];
+        for address in [0x10, 0x11] {
+            header.extend([
+                0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, address,
+            ]);
+        }
+        header.extend(datagram);
+        let packet = ip_packet(true, 1, 2, 43, &header);
+        let packets: [(u64, &[u8]); 1] = [(0, &packet)];
+        let udp = raw_ip_rows("conv,udp", &packets);
+        let want = format!("2001:db8::1:1000 <-> 2001:db8::{host:x}:2000 ");
+        assert!(
+            udp.iter().all(|row| row.starts_with(&want)),
+            "{kind} {udp:?}"
+        );
+        assert_eq!(udp.len(), 1);
+        let ip = raw_ip_rows("conv,ipv6", &packets);
+        assert!(
+            ip.iter()
+                .all(|row| row.starts_with("2001:db8::1 <-> 2001:db8::2 "))
         );
     }
 }

@@ -925,6 +925,11 @@ tunnel (GRE with protocol 0x6558) is a second hit; we do not dissect tunnels yet
   an exception. For an IPv4 header cut short inside its options see "Cut-short IPv4 headers with options" below.
   An IPv6 extension header cut short throws on every release. With a loose or strict source route the
   destination is the last address of the route, which is also the destination TCP and UDP see.
+- An IPv6 routing header with segments left changes the destination TCP, UDP and ICMPv6 see, not the one of the IP tables
+  (#671; 4.2.2, `-z conv,udp`, `conv,tcp`, `endpoints,udp`, `udp.stream`; segments left 1, 2, 3 and 9): types 0 and 3 give the last address of the
+  header (type 3 with the prefix its shortened address leaves out taken from `ipv6.dst`), types 2 and 4 the first. Types 1,
+  5, 43 and 253, no segments left and a header in an ICMPv6 quote keep `ipv6.dst`. `conv,ipv6`, `ipv6_dests,tree` and the
+  fields always show `ipv6.dst`.
 - TCP: a conversation is a `tcp.stream`, so a reused port pair is two rows. **[4.2]** a segment reaches the tap only if
   its options were read without an exception, **[4.4, 4.6]** as soon as the header length is at least 20. A bogus
   header length never does.
@@ -2114,10 +2119,10 @@ is the only item. After it is entered, `need > rep` adds `_ws.malformed`, else `
 | vlan tag | 2 | 4 |
 | ip | 1 | max(20, ihl*4) |
 | ipv6 | 0 | 40 |
-| tcp | 4 | 20 (+options) |
+| tcp | 4 | 20, 16 with a header length below 20 (see "The chain of single frames") |
 | udp | 4 | 6 to read length, then 8 for a valid length |
-| icmp | 6 | 8 |
-| icmpv6 | 0 | 8 |
+| icmp | 6 | 8, types 13 and 14: 20, types 17 and 18: 12 |
+| icmpv6 | 0 | 8, types 130 to 132: 24 |
 | arp | 2 | 8 + 2*(hln+pln) |
 | raw | 0 | 8 |
 | null | 4 | 4 |
@@ -2173,11 +2178,42 @@ swipe 53, nhrp 54, mipv6 62/135, clnp 80, vines_frp 83, eigrp 88, ospf 89, ax25 
 pim 103, lwl4 106, ipcomp 108, vrrp 112, pgm 113, l2tp 115, sctp 132, udplite 136, mpls 137, hip
 139, shim6 140, eth 143, ax4000 173, ncs 224 (4.6 also nsh 145, ple 147). Others are `data`.
 
-**TCP analysis and reassembly.** A retransmission, out-of-order, keep-alive, spurious
-retransmission or zero-window-probe frame has no application layer. The pending segments of a
-reassembled PDU show only `tcp`; the last one shows the message chain (`http`, then
-`data-text-lines` for a `text/*` body or `data` otherwise when the body came in separate
-segments), then `tcp.segments` (4.2 and 4.4), then any remaining messages.
+**TCP analysis and reassembly.** A retransmission, out-of-order or spurious retransmission frame has no
+application layer. The pending segments of a reassembled PDU show only `tcp`; the last one shows the
+message chain (`http`, then `data-text-lines` for a `text/*` body or `data` otherwise when the body
+came in separate segments), then `tcp.segments` (4.2 and 4.4), then any remaining messages. When a FIN
+without data ends the message, `tcp.segments` comes first. See the next paragraph for probes.
+
+**The chain of single frames (#650, #658, #659).** Observed on 4.2.2 only, with `-q -z io,phs,frame.number==N`
+per frame on hand-made captures; `python3 tools/oracle/hierarchy.py` compares about 2000 of them and
+says on other releases how many differ.
+- *Quotes in ICMP and ICMPv6 errors.* A quoted packet that ends before its lengths say
+  (`udp.length` 40 with the header alone) is no exception, in the tree or for `-Y _ws.malformed`. A quoted datagram still
+  shows its application protocol (`icmp:dns`); a quoted TCP segment shows none, although `http.*`, `dns.*` and
+  `tls.*` fields are there. A quote the capture cut keeps the frame out of the tap (as for `io,stat`); a protocol
+  number without a dissector needs only the IP header, ESP eight bytes.
+- *Keep-alive probes.* The repeated byte is `data` on every port (80, 443, 53, 22, 5001), but nothing when it belongs to a
+  message of several segments, finished or not.
+- *Zero window probes* are new data and go to the protocol of the port or the conversation.
+- *Missing data is `_ws.unreassembled`* instead of `_ws.malformed` in a first IPv4 fragment (`-o ip.defragment:FALSE`)
+  once the IP header is complete, and for a DNS message over TCP that runs past a segment which is not put together: an IP
+  fragment, a cut segment, or `-o tcp.desegment_tcp_streams:FALSE`. `_ws.short` stays when the read that fails ends inside
+  the segment.
+- *DNS over TCP.* As over UDP the `dns` node needs the identifier and the flags (six bytes with the length). A malformed
+  message does not stop the next one in the segment: `dns:_ws.malformed:dns`. A name that reaches a reserved label or a pointer past the message is
+  malformed also when the capture cuts the message later.
+- *TCP header.* It is read up to bytes 8, 12, 13, 14, 16, 18 and 20. The first read that does not fit gives `_ws.malformed`
+  if it ends past the segment, else `_ws.short`: a segment of 10 bytes cut at 5 is short, cut at 9 malformed. With a header
+  length below 20 the reads stop at 16, without an exception. A header that ends in its options is an
+  exception only if an option needs the missing bytes. A segment with Riverbed's option 78 shows its payload as `data`.
+- *HTTP.* A segment on an HTTP port whose end was not captured ends in `_ws.short`, unless it starts with a byte that is not
+  text. Once a request (any method but NOTIFY, SUBSCRIBE and UNSUBSCRIBE) or a status line was read in a conversation, on an HTTP port or by the heuristic, every later
+  segment with data is `http` in both directions (`00 01 02` too), except one that waits for the rest of a message. Bytes
+  that a complete message leaves of its segment are one more `http` node, unless they start another message that waits.
+- *802.1ad.* Two tags in a row are one `ieee8021ad` node, a third one starts another. `vlan` tags have a node each.
+- An unknown EtherType of which nothing was captured adds nothing.
+- TCP ports 30013 and 30015 are `saphdb` for a payload of 14 bytes, or of 32 and more with zeros at offset 23 and 28 to 31;
+  any other payload is `data`.
 
 **Memory.** OxiShark accumulates counts per path in a tree, so memory depends on the number of
 distinct chains, not on the frames.
@@ -2193,8 +2229,10 @@ An unclaimed TCP payload in the quoted packet adds no `data` node.
 The unclaimed UDP control in `tools/oracle/quoted.py` adds `data` on
 4.0.17 through 4.4.19 but omits it on 4.6.10. Quoted ports remain visible.
 
-**Known differences** (each has an issue; the oracle counts the `io,phs` runs apart, by matching lines, with the floor per corpus in `PHS_MIN` of `tools/oracle/stats.py`):
-see the issues labelled `io,phs` linked from #199.
+**Known differences** (the oracle counts the `io,phs` runs apart, by matching lines, with the floor per corpus in `PHS_MIN` and,
+for 4.2, `PHS_MIN_42` of `tools/oracle/stats.py`): see the issues labelled `io,phs` linked from #199. Left on the generated
+captures with 4.2.2: LLC and STP behind an 802.3 length, exceptions inside OpenVPN, CLDAP and some NTP messages, a second
+`http` node for some messages with contradictory lengths, and HTTP conversations with lost segments.
 
 ## Offline file permissions (#59)
 
