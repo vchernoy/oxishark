@@ -518,8 +518,8 @@ a hole that is never acknowledged are not read. What is held behind a hole is bo
 bytes more than its data). Done as Zeek 9.0.2 does:
 
 - HTTP: a hole inside a body of known length (`Content-Length` or a chunk) counts toward the body's
-  length and the direction is read on; a compressed body is not decoded after it. A hole anywhere
-  else (a request or status line, headers, before the first byte of a body, a body that ends with
+  length and the direction is read on; a compressed body is decoded until its decoder finds it
+  damaged. A hole anywhere else (a request or status line, headers, before the first byte of a body, a body that ends with
   the connection) ends the reading of that direction. Among the requests it also ends the reply that
   is being read then; replies are otherwise read on. Request headers read before the hole count.
 - A line that is no request or reply makes Zeek give up a connection, but not one with holes.
@@ -543,6 +543,8 @@ Known differences:
 - On a port that is not an HTTP port, a connection that lacks its first packets can be recognised a
   packet or two later by Zeek, or by only one of the two (about 6% of random exchanges with one to
   three packets lost).
+- After a hole in a compressed body of which more than 32 KiB had come out, the length can be a few
+  percent off: Zeek and oxiwatch do not notice the damage at the same byte.
 - After a hole in a `multipart/*` body the length counts what came before the hole; Zeek counts less.
 - The reply to a lost `HEAD` request is read as if it had a body, by both, but garbage in it is not
   always measured alike.

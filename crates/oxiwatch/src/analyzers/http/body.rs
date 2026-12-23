@@ -8,6 +8,9 @@ use std::io::{self, Write};
 const MULTIPART_MAX: usize = 1 << 20;
 
 /// Where decoded bytes go: counted, the first ones kept for the MIME type.
+/// How far back deflate data can refer.
+const WINDOW: u64 = 32 * 1024;
+
 #[derive(Debug, Default)]
 struct Sink {
     len: u64,
@@ -206,19 +209,29 @@ impl Body {
         };
     }
 
-    /// `n` bytes of the body were never captured: they count toward its length. Observed with
-    /// Zeek 9.0.2: what follows in a compressed body does not count, its decoder finds it damaged.
+    /// `n` bytes of the body were never captured: they count toward its length. As in Zeek a
+    /// compressed body is decoded on, until the decoder finds it damaged. That happens at once
+    /// (Zeek's zlib checks it, the decoder here does not) as long as less than its window has
+    /// come out: what follows soon refers to bytes from before the start.
     pub(super) fn gap(&mut self, n: u64) {
         let decoder = std::mem::replace(&mut self.decoder, Decoder::Failed(Sink::default()));
         self.decoder = match decoder {
-            Decoder::Identity(s) => Decoder::Identity(s),
-            Decoder::Gzip(mut d) => Decoder::Failed(rest(d.flush(), d.get_mut())),
-            Decoder::Zlib(mut d) => Decoder::Failed(rest(d.flush(), d.get_mut())),
-            Decoder::Deflate(mut d) => Decoder::Failed(rest(d.flush(), d.get_mut())),
-            Decoder::Failed(s) => Decoder::Failed(s),
+            Decoder::Gzip(mut d) if d.get_ref().len < WINDOW => {
+                Decoder::Failed(rest(d.flush(), d.get_mut()))
+            }
+            Decoder::Zlib(mut d) if d.get_ref().len < WINDOW => {
+                Decoder::Failed(rest(d.flush(), d.get_mut()))
+            }
+            Decoder::Deflate(mut d) if d.get_ref().len < WINDOW => {
+                Decoder::Failed(rest(d.flush(), d.get_mut()))
+            }
+            d => d,
         };
-        if let Decoder::Identity(s) | Decoder::Failed(s) = &mut self.decoder {
-            s.len += n;
+        match &mut self.decoder {
+            Decoder::Identity(s) | Decoder::Failed(s) => s.len += n,
+            Decoder::Gzip(d) => d.get_mut().len += n,
+            Decoder::Zlib(d) => d.get_mut().len += n,
+            Decoder::Deflate(d) => d.get_mut().len += n,
         }
     }
 

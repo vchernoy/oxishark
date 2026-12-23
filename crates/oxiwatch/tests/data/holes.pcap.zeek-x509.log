@@ -3,8 +3,8 @@
 #empty_field	(empty)
 #unset_field	-
 #path	x509
-#open	2026-12-23-10-59-59
+#open	2026-12-23-11-12-02
 #fields	ts	fingerprint	certificate.version	certificate.serial	certificate.subject	certificate.issuer	certificate.not_valid_before	certificate.not_valid_after	certificate.key_alg	certificate.sig_alg	certificate.key_type	certificate.key_length	certificate.exponent	certificate.curve	san.dns	san.uri	san.email	san.ip	basic_constraints.ca	basic_constraints.path_len	host_cert	client_cert
 #types	time	string	count	string	string	string	time	time	string	string	string	count	string	string	vector[string]	vector[string]	vector[string]	vector[addr]	bool	count	bool	bool
 1770000003.694422	d1f03e449fe37d7d5701f0bd588566dba09425e51b27bb675cc8000e9ea8a554	3	3068132C520A0DC55BF8DA508431FBDF2A371813	CN=example.com	CN=example.com	1797919576.000000	1798092376.000000	id-ecPublicKey	ecdsa-with-SHA256	ecdsa	256	-	prime256v1	www.example.com	-	-	-	T	-	T	F
-#close	2026-12-23-10-59-59
+#close	2026-12-23-11-12-02

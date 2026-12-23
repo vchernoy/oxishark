@@ -27,6 +27,18 @@ fn http_log_matches_zeek() {
     assert_eq!(rows("http", &["orig_fuids", "resp_fuids"]), 374);
 }
 
+/// Resets that carry text, a FIN before the end, and about 100 requests waiting for a reply
+/// (`gen_zeek_holes.py --only odd`).
+#[test]
+fn odd_http_matches_zeek() {
+    let capture = "crates/oxiwatch/tests/data/http_odd.pcap.gz";
+    let skip = ["orig_fuids", "resp_fuids"];
+    assert_eq!(
+        small::same_rows_of("http_odd.pcap", capture, "http", &skip),
+        309
+    );
+}
+
 #[test]
 fn ssl_and_x509_logs_match_zeek() {
     assert_eq!(rows("ssl", &[]), 44);

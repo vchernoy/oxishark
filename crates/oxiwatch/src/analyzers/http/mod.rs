@@ -165,6 +165,8 @@ struct Side {
     /// The transaction (index into `Conn::txs`) of the current message.
     tx: Option<usize>,
     ended: bool,
+    /// ... and what was still open then is done with.
+    closed: bool,
     /// The last line ended with a CR at the end of the data: an LF that comes next belongs to it.
     skip_lf: bool,
     /// Zeek's "delivery size": set from `Content-Length` at the end of the headers (also when no
@@ -232,6 +234,8 @@ struct Conn {
     txs: Vec<Tx>,
     /// The requests (in `txs`) still without a final reply, oldest first.
     waiting: VecDeque<usize>,
+    /// The row of a 1xx reply that no request was waiting for.
+    interim: Option<usize>,
     /// A request was read, and one without a version (HTTP/0.9).
     requested: bool,
     v09: bool,
@@ -385,6 +389,7 @@ impl Conn {
             sides: [Side::default(), Side::default()],
             txs: Vec::new(),
             waiting: VecDeque::new(),
+            interim: None,
             requested: false,
             v09: false,
             holes: false,
@@ -455,6 +460,7 @@ impl Conn {
             self.feed(d, b"\n", ts);
         }
         self.end_message(d);
+        self.side(d).closed = true;
         // Observed with Zeek 9.0.2: when the client closes after an HTTP/0.9 request whose reply
         // has ended, Zeek logs one more row with nothing but its time.
         if d == 0
@@ -603,8 +609,8 @@ impl Conn {
     /// (`DPD::ignore_violations_after`), within the first 10 KiB of the connection the whole
     /// analysis stops: rows already started are still logged, and `service` is not reported.
     fn violation(&mut self, d: usize) -> bool {
-        if self.holes {
-            // As in Zeek, a connection with holes is not given up.
+        if self.holes || self.side(d).closed {
+            // As in Zeek, a connection with holes is not given up, nor one whose side has closed.
             return self.stop(d);
         }
         let size = self.streams[0].offset() + self.streams[1].offset();
@@ -660,7 +666,9 @@ impl Conn {
         if self.waiting.len() >= MAX_WAITING {
             // As in Zeek, replies are not matched to requests any more.
             self.waiting.clear();
-            self.stop(1);
+            if !self.v09 {
+                self.stop(1);
+            }
         }
         if let Some(tx) = self.txs.get_mut(i) {
             tx.method = Some(r.method);
@@ -730,17 +738,20 @@ impl Conn {
         let Some((version, code, reason)) = status_line(&line) else {
             return self.violation(1);
         };
-        let i = match pending {
+        let i = match pending.or(self.interim) {
             Some(i) => i,
             None => self.new_tx(ts),
         };
+        // A 1xx reply without a request shares its row with the final reply.
+        self.interim = (pending.is_none() && (100..200).contains(&code)).then_some(i);
         if let Some(tx) = self.txs.get_mut(i) {
             tx.version = Some(version);
             if (100..200).contains(&code) {
                 tx.info = Some((code, reason.clone()));
             }
+            // The final reply takes the place of a 1xx one.
+            tx.status = Some((code, reason));
             if !(100..200).contains(&code) || code == 101 {
-                tx.status = Some((code, reason));
                 tx.replied = true;
                 self.waiting.pop_front();
             }

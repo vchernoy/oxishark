@@ -6,7 +6,7 @@
 //! [`crate::analyzers::all`], so work on different logs does not touch the same code.
 use crate::Output;
 use crate::conn::Seen;
-use crate::packet::{Packet, Transport};
+use crate::packet::{Packet, TCP_RST, Transport};
 use crate::writer::{LogSpec, Row};
 use oxishark_core::{Fields, Frame};
 use std::cell::Cell;
@@ -43,10 +43,13 @@ impl Ctx<'_> {
 
     /// The transport payload in the captured bytes (TCP or UDP data, the ICMP body after its
     /// 8-byte header); shorter than announced when the frame was cut by the snap length. A TCP
-    /// segment cut like that has none: Zeek does not read it, its data becomes a hole.
+    /// segment cut like that has none: Zeek does not read it, its data becomes a hole. Nor does it
+    /// read what a reset carries.
     #[must_use]
     pub fn payload(&self) -> &[u8] {
-        if self.cut() {
+        let reset =
+            matches!(self.packet.transport, Transport::Tcp { flags, .. } if flags & TCP_RST != 0);
+        if reset || self.cut() {
             return &[];
         }
         self.packet.payload_bytes(self.frame.data)

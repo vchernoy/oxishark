@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """TCP connections with packets missing from the capture, for comparing oxiwatch with Zeek.
 
-Stdlib only (no scapy). Three parts, each connection on its own client port:
+Stdlib only (no scapy). Several parts, each connection on its own client port:
 
 - HTTP exchanges (bodies by length, chunked, compressed and until the close; keep-alive and
   pipelined requests), repeated with each packet that carries data left out in turn, and with a
@@ -10,10 +10,13 @@ Stdlib only (no scapy). Three parts, each connection on its own client port:
   the same way, TLS also on a port that is not a TLS port;
 - all of them once more without loss, every packet cut to 300 bytes as by a snap length.
 
+With `--only odd` (kept as `http_odd.pcap.gz`): HTTP connections with a reset that carries text, an
+early FIN, and about 100 requests waiting for a reply.
+
 The capture is written to `crates/oxiwatch/tests/data/holes.pcap.gz` unless another path is given
 (compressed when its name ends with `.gz`).
 
-Usage: gen_zeek_holes.py [out.pcap[.gz]] [--only http|recorded]
+Usage: gen_zeek_holes.py [out.pcap[.gz]] [--only http|recorded|odd]
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ import struct
 import zlib
 from collections.abc import Iterable
 
-from gen_zeek_ftp import ACK, ROOT, RST, SYN, Capture, Tcp
+from gen_zeek_ftp import ACK, FIN, ROOT, RST, SYN, Capture, Tcp
 
 DATA = os.path.join(ROOT, "crates", "oxiwatch", "tests", "data")
 DEFAULT_OUT = os.path.join(DATA, "holes.pcap.gz")
@@ -174,6 +177,35 @@ def http(cap: Capture, lossy: bool = True) -> None:
                 tcp.pkt(0, RST | ACK)
 
 
+def odd(cap: Capture) -> None:
+    """Resets that carry text, a FIN before the end, and replies that nobody waits for."""
+    head, data = reply("length", b"0123456789")
+
+    def exchange(tcp: Tcp, path: str) -> None:
+        for side, piece in ((0, get(path)), (1, head + data)):
+            tcp.pkt(side, ACK, piece)
+            tcp.seq[side] += len(piece)
+            tcp.pkt(1 - side, ACK)
+
+    for side in (0, 1):
+        tcp = Tcp(cap, (CLIENT, cap.port()), (SERVER, 80))
+        exchange(tcp, "/reset")
+        tcp.pkt(side, RST | ACK, b"Connection reset by peer\r\n")
+        tcp = Tcp(cap, (CLIENT, cap.port()), (SERVER, 80))
+        exchange(tcp, "/fin")
+        tcp.pkt(side, FIN | ACK)
+        exchange(tcp, "/after-fin")
+        tcp.close(1)
+    for waiting in (99, 100, 101):
+        tcp = Tcp(cap, (CLIENT, cap.port()), (SERVER, 80))
+        for i in range(waiting):
+            piece = get(f"/w{i}")
+            tcp.pkt(0, ACK, piece)
+            tcp.seq[0] += len(piece)
+        exchange(tcp, "/last")
+        tcp.close(1)
+
+
 def connections(path: str) -> list[list[tuple[float, bytes]]]:
     """The TCP connections of a little-endian Ethernet capture without fragments, over IPv4."""
     with open(path, "rb") as f:
@@ -222,20 +254,22 @@ def recorded(cap: Capture, path: str, count: int, first: int, server: int | None
 def main() -> None:
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("out", nargs="?", default=DEFAULT_OUT)
-    args.add_argument("--only", choices=("http", "recorded"))
+    args.add_argument("--only", choices=("http", "recorded", "odd"))
     opts = args.parse_args()
     cap = Cut()
     tls, ssh = os.path.join(DATA, "tls", "tls_misc.pcap"), os.path.join(DATA, "zeek_ssh.pcap")
-    if opts.only != "recorded":
+    if opts.only in (None, "http"):
         http(cap)
-    if opts.only != "http":
+    if opts.only in (None, "recorded"):
         recorded(cap, tls, 3, 12)
         recorded(cap, tls, 1, 12, 4433)
         recorded(cap, ssh, 3, 16)
+    if opts.only == "odd":
+        odd(cap)
     cap.first = len(cap.records)
-    if opts.only != "recorded":
+    if opts.only in (None, "http"):
         http(cap, lossy=False)
-    if opts.only != "http":
+    if opts.only in (None, "recorded"):
         recorded(cap, tls, 3, 0)
         recorded(cap, ssh, 3, 0)
     plain = opts.out.removesuffix(".gz")

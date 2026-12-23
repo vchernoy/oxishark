@@ -63,10 +63,6 @@ impl Stream {
         seq: u32,
         payload: &[u8],
     ) -> Vec<Vec<u8>> {
-        if self.ended {
-            // Nothing comes after the FIN.
-            return Vec::new();
-        }
         let mut seq = seq;
         if flags & SYN != 0 {
             if self.base.is_none() {
