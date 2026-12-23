@@ -27,7 +27,7 @@ Notes on the runs:
 - **2026-12-22:** most reasm differences are TCP reassembly fields on TLS ports (84 of 98, see
   #90 and #566), HTTP on spurious retransmissions (#556), DHCP option 61 (#554) and IGMPv3 group
   records (#555). The run also found the Rust 1.97 build failure (#553).
-- **2026-12-22, second run (`0b496a3`):** aggregates only by design; the capture's identity was not recorded.
-  515 fields were compared, against 174 for `24bc3ab`. On those 174 fields this capture gives 100%, 100% and
-  99.96% (`24bc3ab` on the same capture: 99.99%, 99.99% and 99.88%), so the lower totals come from fields
-  added since then.
+- **2026-12-22, second run (`0b496a3`):** aggregates only by design; the capture's identity was not
+  recorded. 515 fields were compared, against 174 for `24bc3ab`. On those 174 fields this capture
+  gives 100%, 100% and 99.96% (`24bc3ab` on the same capture: 99.99%, 99.99% and 99.88%), so the
+  lower totals come almost entirely from fields added since then.
