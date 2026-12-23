@@ -471,6 +471,45 @@ KIND_CASES = [
     _sent(LINE_A + b"bad line\r\n" + HOST + END),
 ]
 
+CL2, FOLD = b"Content-Length: 2\r\n", b"\tfoo: 1\r\n"
+POST = b"POST /b HTTP/1.1\r\n"
+
+# The lines after a continuation line are headers like any others (#759).
+FOLD_CASES = [
+    _sent(LINE_A + FOLD + HOST + END),
+    _sent(LINE_A + b"  foo: 1\r\n" + FOLD + HOST + END),
+    _sent(LINE_A + HOST + FOLD + b"Host: i\r\n" + END),
+    _sent(LINE_A + b" Host: q\r\n" + END),  # no header itself
+    _sent(LINE_A + b"\tfoo\r\n" + HOST + END),  # no colon: ends the headers
+    _sent(POST + FOLD + CL2 + END + b"xx" + LINE_A + END),
+    _sent(POST + HOST + b"\tContent-Length: 2\r\n" + END + b"xx" + LINE_A + END),
+    _sent(POST + FOLD + b"Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n" + LINE_A + END),
+    _sent(POST + CL2 + FOLD + HOST + END + b"x", b"x" + LINE_A + END),
+    _sent((OK + FOLD + NO_BODY + OK + NO_BODY,)),
+    _sent(HOST + FOLD + b"Host: i\r\n" + END),
+    _sent(LINE_A + FOLD, HOST + END),
+]
+
+LF = b"\n"
+# Only a CRLF is skipped in front of a message: what follows a lone line feed or a lone CR is no
+# HTTP (#301).
+BLANK_CASES = [
+    _sent(LF + LINE_A + HOST + END, LINE_B + END),
+    _sent(END + LINE_A + HOST + END),
+    _sent(b"\r" + LINE_A + END),
+    _sent(END + LF + LINE_A + END),
+    _sent(LF + CL2 + END + b"xx"),
+    _sent((LF + OK + NO_BODY,), (OK + NO_BODY,)),
+    _sent(LINE_A + END + LF + LINE_B + END + LINE_B + END, LINE_A + END),
+    _sent(POST + CL2 + END + b"xx" + LF + LINE_A + END),
+    _sent(POST + CL2 + END + b"x", b"x" + LF + LINE_A + END),
+    _sent(POST + CL2 + END + b"x", b"x", LF + LINE_A + END),
+    _sent(LF + POST + CL2 + END + b"x", b"x", LINE_A + END),
+    _sent(LF + POST + CL2 + END + b"x", LINE_A + END),
+    _sent(LF + LINE_A + b"Ho", b"st: h\r\n\r\n", LINE_B + END),
+    _sent(LF, LINE_A + END),
+]
+
 
 CASES = [
     spurious_one_segment,
@@ -513,6 +552,8 @@ CASES = [
     repeat_of_old_segment_after_ack,
     repeat_of_old_segment_before_ack,
     *KIND_CASES,
+    *FOLD_CASES,
+    *BLANK_CASES,
 ]
 
 

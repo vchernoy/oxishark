@@ -1028,7 +1028,7 @@ Each filter applies only to its own table.
 
 ### Known gaps
 - HTTP: TCP reassembly covers the common cases (see `docs/tshark-behaviour.md`; `tcp.reassembled_in` is not produced, [#89](../../issues/89); loss, reordering and random segment sizes differ in rare cases, [#87](../../issues/87), [#88](../../issues/88)); tshark "remembers" port guessing
-  per stream, we do not; headers after a line that starts with a tab directly below the request line are not shown ([#759](../../issues/759)); HTTP/2 is not dissected, and TLS is not decrypted ([#49](../../issues/49)), so HTTPS shows its handshake only. On fresh seeds of
+  per stream, we do not; HTTP/2 is not dissected, and TLS is not decrypted ([#49](../../issues/49)), so HTTPS shows its handshake only. On fresh seeds of
   `gen_random` this affects a handful of cells.
 - Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z ipv6_ptype,tree`, `-z hosts`, `-z icmp,srt`, `-z icmpv6,srt`, `-z ip_hosts,tree`, `-z ipv6_hosts,tree`, `-z ip_srcdst,tree`, `-z ipv6_srcdst,tree`, `-z ip_ttl,tree`, `-z ipv6_hop,tree`, `-z dests,tree`, `-z ipv6_dests,tree` and `-z plen,tree`, `-z follow,tcp` and `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TLS, HTTP, HTTP/2 and QUIC and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
 - `-q -z follow,tcp,ascii,0` (or `raw`, `hex`, `yaml`) prints the payload of

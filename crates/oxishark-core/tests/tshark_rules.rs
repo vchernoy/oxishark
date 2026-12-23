@@ -557,3 +557,67 @@ fn every_http_message_has_one_kind() {
         );
     }
 }
+
+#[test]
+fn a_line_feed_in_front_of_a_message_is_not_http() {
+    let get = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n";
+    let post = "POST /b HTTP/1.1\r\nContent-Length: 2\r\n\r\nxx";
+    for (front, hosts) in [("", 1), ("\r\n", 1), ("\n", 0), ("\r", 0), ("\r\n\n", 0)] {
+        // At the start of the segment, and after another message.
+        for (before, methods) in [("", vec![]), (post, vec!["POST"])] {
+            let mut segment = tcp(5, 20);
+            segment.extend(format!("{before}{front}{get}").bytes());
+            let fields = run(&eth([8, 0], &ipv4(6, &[], &segment)), Compat::V42);
+            let mut want = methods;
+            want.extend(["GET"].iter().take(hosts));
+            assert_eq!(all(&fields, "http.request.method"), want, "{front:?}");
+            assert_eq!(all(&fields, "http.host").len(), hosts, "{front:?}");
+        }
+    }
+    let mut segment = tcp(5, 20);
+    segment.extend(b"\nContent-Length: 2\r\n\r\nxx");
+    let fields = run(&eth([8, 0], &ipv4(6, &[], &segment)), Compat::V42);
+    assert_eq!(fields.get("http.content_length"), None);
+}
+
+#[test]
+fn headers_after_a_continuation_line_are_read() {
+    let post = "POST /b HTTP/1.1\r\n\r\n";
+    // (header lines and body, hosts, length, whether the message after it is found)
+    let cases: &[(&str, &[&str], Option<&str>, bool)] = &[
+        ("\tfoo: 1\r\nHost: h\r\n\r\n", &["h"], None, true),
+        (" foo: 1\r\n\tbar: 2\r\nHost: h\r\n\r\n", &["h"], None, true),
+        (
+            "Host: h\r\n a: b\r\nHost: j\r\n\r\n",
+            &["h", "j"],
+            None,
+            true,
+        ),
+        // The continuation line itself is no header.
+        (" Host: q\r\n\r\n", &[], None, true),
+        ("Host: h\r\n Content-Length: 2\r\n\r\n", &["h"], None, true),
+        (
+            "\tx: 1\r\nContent-Length: 2\r\n\r\nxx",
+            &[],
+            Some("2"),
+            true,
+        ),
+        (
+            "\tx: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+            &[],
+            None,
+            true,
+        ),
+        // With no colon it ends the headers, as any line does.
+        ("\tfoo\r\nHost: h\r\n\r\n", &[], None, false),
+    ];
+    for &(rest, hosts, length, next) in cases {
+        let mut segment = tcp(5, 20);
+        segment.extend(format!("GET /a HTTP/1.1\r\n{rest}{post}").bytes());
+        let fields = run(&eth([8, 0], &ipv4(6, &[], &segment)), Compat::V42);
+        assert_eq!(all(&fields, "http.host"), hosts, "{rest:?}");
+        assert_eq!(fields.get("http.content_length"), length, "{rest:?}");
+        let methods = all(&fields, "http.request.method");
+        assert_eq!(methods.contains(&"POST"), next, "{rest:?}");
+    }
+}

@@ -414,6 +414,21 @@ def udp(cap: Capture) -> None:
     datagram(1900, 50003, b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nSSDP", b, a)
 
 
+def odd_lines(p: Ports) -> None:
+    """Continuation lines among the headers (#759) and a lone line feed before a message (#301)."""
+    typed = b"Host: h.example\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello"
+    c = p.conn()
+    c.send(0, b"POST /fold-first HTTP/1.1\r\n\tx: 1\r\n" + typed)
+    c.send(1, b"HTTP/1.1 200 OK\r\nX: 1\r\n y: 2\r\n" + typed)
+    c.send(0, b"POST /fold-type HTTP/1.1\r\nA: 1\r\n Content-Type: text/html\r\n" + typed)
+    c.close()
+    c = p.conn()
+    c.send(0, b"\nPOST /lf HTTP/1.1\r\n" + typed)
+    c.send(0, b"POST /then-lf HTTP/1.1\r\n" + typed + b"\nPOST /not-read HTTP/1.1\r\n" + typed)
+    c.send(0, b"\r\nPOST /crlf HTTP/1.1\r\n" + typed)
+    c.close()
+
+
 def scenarios(cap: Capture) -> None:
     p = Ports(cap)
     names(p)
@@ -424,6 +439,7 @@ def scenarios(cap: Capture) -> None:
     tcp(p)
     switches(p)
     udp(cap)
+    odd_lines(p)
 
 
 def main() -> None:

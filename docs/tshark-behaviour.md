@@ -248,11 +248,19 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
   - Headers: the name is case-insensitive, with the colon immediately after the name (`Host :` and `Host\t:` do not match). `Host`
     has spaces and tabs trimmed on the left. `Content-Length` only from digits (trailing spaces are fine), the last
     value wins, a bad value cancels the earlier one (and gives no field). A line starting with a space or tab
-    is a continuation: no headers are output after it. A request or response line in the middle of the headers starts a new
-    message. A line without a colon ends the headers, and the body starts with that line itself.
+    is a continuation and no header itself (` Host: q` gives no `http.host`, `\tContent-Length: 2` no length). The header lines
+    after it are read as usual, whether it follows the request line, the status line or another header, and also after two
+    of them: `GET /a`, `\tfoo: 1`, `Host: h` gives `http.host` `h`; `Host: h`, ` a: b`, `Host: j` gives `h,j`; a `Content-Length`
+    or `Transfer-Encoding` after it counts for the body (#759; 4.2.2, 47 payloads to port 80 and UDP 1900, reassembly off and
+    on). A continuation line with no colon ends the headers like any line with no colon. A request or response line in the
+    middle of the headers starts a new message. A line without a colon ends the headers, and the body starts with that line itself.
   - A message with no request/response line: the first line must be a header (`name:` made of letters, digits and
-    `!#$%&*+-.\^_`|~`, non-empty), then the headers are read, and the body is the entire remainder. A single empty line feed
-    before the message is skipped, two are not. A line ends at the first CR or LF.
+    `!#$%&*+-.\^_`|~`, non-empty), then the headers are read, and the body is the entire remainder. One empty line (CRLF)
+    before the message is skipped, two are not. Only CRLF: a segment, a UDP datagram or the rest of a segment behind a
+    complete message that starts with a lone LF or a lone CR is no HTTP, whatever follows (`\nPOST /a HTTP/1.1`, `\nHTTP/1.1 200
+    OK`, `\nHost: h`; #301), and the messages behind it in the same segment are not read either. The next segment is. The
+    same with reassembly on, where such a segment does not start a reassembly (4.2.2, 41 cases on ports 80, 8080, 1900 and a
+    free one; the issue saw it on 4.4.19 and 4.6.10 too). A line ends at the first CR or LF.
   - Body: 1xx/204/304 have none, whatever the headers say. Otherwise `Transfer-Encoding: chunked` takes precedence over
     `Content-Length`: the chunk size is the leading hexadecimal digits (no digits means 0); after the zero chunk
     come trailers up to an empty line, and an empty line instead of a size eats the remainder. Then `Content-Length` bytes.
@@ -263,8 +271,8 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     are written as escape sequences, other control characters as they are.
   - **Versions:** 4.6 adds to a response frame an `http.request.uri` taken from the request (4.2 does not). The oracle
     (`tools/oracle/tshark_table.py`) removes this field from responses with no request in the same frame; the generator does not put
-    requests and responses in one frame. Other inaccuracies (known gaps): `Transfer-Encoding` and `Host` after
-    a header line continuation are sometimes still output by tshark, and the stream state of the guess is not replicated.
+    requests and responses in one frame. Another inaccuracy (known gap): the stream state of the guess is not
+    replicated.
 - **`tshark` 4.6 doubles the backslash** in `-T fields` output (`\\032` instead of `\032`). The oracle
   (`tools/oracle/tshark_table.py`) checks this with a probe packet and normalizes the output to the 4.2 form.
 - For comparison `-T fields` is better than JSON: the values are strings anyway, and JSON has duplicate keys
@@ -524,8 +532,8 @@ observed, not necessarily its intent.
   Checked on `corpus/overlap` (`tools/corpus/gen_overlap.py`, 100% on 4.2.2 and 4.6.10 in `make oracle`; 4.4.19 agrees on the
   `http.*` and `tcp.*reassembled*`/`tcp.segment*` cells). On 4.6.10 a *flagged* segment (overlap of two bytes or more) that completes
   a message shows `http.*`, on 4.2.2 and 4.4.19 it does not; that part is #93 and stays out of the corpus.
-  Also seen, not modelled (separate issues): a segment that starts with a line feed is not HTTP on port 80, whatever
-  came before.
+  A segment that starts with a line feed (a message cut between CR and LF, then repeated bytes) is not HTTP, whatever came
+  before (#301).
 
 **Bounds.** A message in the making holds its bytes only while its headers or chunks are incomplete (at most 256 KiB
 per message, then it is given up and its segments show no `http.*`); a `Content-Length` or FIN-ended body keeps only
