@@ -446,6 +446,21 @@ def cases(w: Writer) -> None:
     one(key=explicit.replace(generator, explicit[-65:]))
     one(key=seq(seq(oid(ec), oid("1.2.3.4")), der(3, b"\0\x04" + b"\1" * 64)))
     one(key=seq(seq(oid(ec)), der(3, b"\0\x04" + b"\1" * 64)))
+    one(key=seq(seq(oid(rsa), b"\5\0"), der(3, b"\0" + seq(der(2, b"\0\0\5"), integer(3)))))
+    one(key=seq(seq(oid(rsa), b"\5\0"), der(3, b"\0" + seq(integer(5), integer(2**14000)))))
+    # Long identifiers and numbers, cut or not converted.
+    long_oid = "1.2." + ".".join(str(n) for n in range(200, 300))
+    one(subject=name(attr(long_oid, "x")), key=seq(seq(oid(long_oid)), der(3, b"\0abc")))
+    for size in (586, 587):
+        arc = der(6, b"\x2a" + b"\x81" * (size - 2) + b"\1")
+        one(subject=name(seq(arc, der(UTF8, b"x"))))
+        one(inner=seq(arc))
+        one(key=seq(seq(arc), der(3, b"\0abc")))
+    one(serial=integer(2**9000))
+    # Unused bits that are set in the signature.
+    dirty = bytearray(cert(subject=cn("dirty bits")))
+    dirty[-17] = 3
+    w.conn(chain(bytes(dirty)))
     # Signature algorithms: the outer one against the inner one, unknown and without parameters.
     one(outer=seq(oid("1.2.840.10045.4.3.2")))
     for a in (
@@ -465,6 +480,7 @@ def cases(w: Writer) -> None:
     for e in [
         san(dns("a.test"), uri("https://a.test/x?y,z"), email("a@a.test"), ip(v4), ip(v6)),
         san(ip(v4), ip(b"\1\2\3"), ip(v6 + v6)),
+        san(ip(b"\1\2\3")),
         san(other, directory, der(0x88, oid("1.2.3")[2:])),
         san(dns("only.test"), other, critical=CRITICAL),
         san(),

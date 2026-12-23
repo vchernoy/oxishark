@@ -36,8 +36,16 @@ const MAX_NAMES: usize = 500;
 const MAX_ALL_NAMES: usize = 1500;
 /// Zeek's `Log::default_max_field_string_bytes`.
 const MAX_STRING: usize = 4096;
-/// Characters of a subject or issuer that Zeek writes (observed: a longer one is cut here).
-const MAX_DN: usize = 2047;
+/// Characters Zeek writes (observed: longer texts are cut here) of a subject or issuer, of a
+/// serial number, of an unknown attribute's identifier and of an unknown key algorithm's.
+const MAX_LINE: usize = 2047;
+const MAX_SERIAL: usize = 2048;
+const MAX_ATTRIBUTE: usize = 79;
+const MAX_ALGORITHM: usize = 254;
+/// Bytes of an object identifier that OpenSSL converts (observed: a longer one has no text).
+const MAX_OID: usize = 586;
+/// Bytes of an RSA exponent written in decimal, which takes quadratic time: no real one is longer.
+const MAX_EXPONENT: usize = 2048;
 
 /// One DER element.
 #[derive(Debug, Clone, Copy)]
@@ -91,6 +99,11 @@ impl<'a> Der<'a> {
         self.take(INTEGER).filter(|b| is_integer(b))
     }
 
+    /// An integer of a public key, which OpenSSL reads with redundant leading bytes too.
+    fn key_integer(&mut self) -> Option<&'a [u8]> {
+        self.take(INTEGER).filter(|b| !b.is_empty())
+    }
+
     fn oid(&mut self) -> Option<&'a [u8]> {
         self.take(OID).filter(|b| is_oid(b))
     }
@@ -140,9 +153,12 @@ fn is_oid(b: &[u8]) -> bool {
     !b.is_empty() && start
 }
 
-/// An object identifier in dotted form.
+/// An object identifier in dotted form; empty for one that is too long.
 fn dotted(b: &[u8]) -> String {
     let mut out = String::new();
+    if b.len() > MAX_OID {
+        return out;
+    }
     let mut digits: Vec<u8> = Vec::new();
     for &d in b {
         digits.push(d & 0x7f);
@@ -341,18 +357,16 @@ impl<'a> Dn<'a> {
             out.push_str(joint);
             let oid = dotted(a.oid);
             let name = name_of(oids::ATTRIBUTES, &oid);
-            match (name, &a.value) {
-                (Some(name), Value::Text(s)) => {
-                    let _ = write!(out, "{name}=");
-                    escape_2253(&mut out, s);
-                }
-                _ => {
-                    let _ = write!(out, "{}=#{}", name.unwrap_or(&oid), hex(&a.raw));
-                }
+            if let (Some(name), Value::Text(s)) = (name, &a.value) {
+                let _ = write!(out, "{name}=");
+                escape_2253(&mut out, s);
+            } else {
+                let name = name.unwrap_or(oid.get(..MAX_ATTRIBUTE).unwrap_or(&oid));
+                let _ = write!(out, "{name}=#{}", hex(&a.raw));
             }
             joint = if *first { "," } else { "+" };
         }
-        out.truncate(MAX_DN); // ASCII only: everything else is escaped
+        out.truncate(MAX_LINE); // ASCII only: everything else is escaped
         out
     }
 }
@@ -401,9 +415,15 @@ fn serial(b: &[u8]) -> String {
     let digits = magnitude
         .get(zeros.min(magnitude.len().saturating_sub(1))..)
         .unwrap_or_default();
-    let lines: Vec<String> = digits.chunks(35).map(hex).collect();
+    let lines: Vec<String> = digits
+        .chunks(35)
+        .take(MAX_SERIAL / 70 + 1)
+        .map(hex)
+        .collect();
     let sign = if negative { "-" } else { "" };
-    format!("{sign}{}", lines.join("\\\n"))
+    let mut out = format!("{sign}{}", lines.join("\\\n"));
+    out.truncate(MAX_SERIAL);
+    out
 }
 
 /// An integer as C's `long`, -1 when it does not fit (OpenSSL's `ASN1_INTEGER_get`).
@@ -560,29 +580,33 @@ impl Key {
         match algorithm {
             "1.2.840.113549.1.1.1" | "1.2.840.113549.1.1.10" => {
                 let mut k = Der(Der(key).take(SEQUENCE)?);
-                let (n, e) = (k.integer()?, k.integer()?);
+                let (n, e) = (k.key_integer()?, k.key_integer()?);
                 k.end()?;
                 out.bits = bit_length(n);
                 if algorithm.ends_with("10") {
                     out.kind = Some("RSA-PSS");
                 } else {
                     out.kind = Some("rsa");
-                    out.exponent = Some(decimal(trim(e), 8, 0));
+                    out.exponent = Some(trim(e)).filter(|e| e.len() <= MAX_EXPONENT).map(|e| {
+                        let mut text = decimal(e, 8, 0);
+                        text.truncate(MAX_STRING);
+                        text
+                    });
                 }
             }
             "1.2.840.10040.4.1" => {
                 let mut p = Der(numbers?);
-                out.bits = bit_length(p.integer()?);
-                p.integer()?;
-                p.integer()?;
-                Der(key).integer()?;
+                out.bits = bit_length(p.key_integer()?);
+                p.key_integer()?;
+                p.key_integer()?;
+                Der(key).key_integer()?;
                 out.kind = Some("dsa");
             }
             "1.2.840.113549.1.3.1" => {
                 let mut p = Der(numbers?);
-                out.bits = bit_length(p.integer()?);
-                p.integer()?;
-                Der(key).integer()?;
+                out.bits = bit_length(p.key_integer()?);
+                p.key_integer()?;
+                Der(key).key_integer()?;
                 out.kind = Some("DH");
             }
             "1.2.840.10045.2.1" => {
@@ -657,6 +681,8 @@ struct AltNames<'a> {
     uri: Vec<&'a [u8]>,
     email: Vec<&'a [u8]>,
     ip: Vec<IpAddr>,
+    /// There was an address, perhaps one of a wrong length, which is left out.
+    any_ip: bool,
 }
 
 impl<'a> AltNames<'a> {
@@ -670,6 +696,7 @@ impl<'a> AltNames<'a> {
                 0x82 => out.dns.push(e.body),
                 0x86 => out.uri.push(e.body),
                 0x87 => {
+                    out.any_ip = true;
                     if let Ok(v4) = <[u8; 4]>::try_from(e.body) {
                         out.ip.push(IpAddr::from(v4));
                     } else if let Ok(v6) = <[u8; 16]>::try_from(e.body) {
@@ -717,7 +744,11 @@ impl<'a> AltNames<'a> {
             list(strings(&self.dns)),
             list(strings(&self.uri)),
             list(strings(&self.email)),
-            list(self.ip.iter().map(ToString::to_string).collect()),
+            if self.any_ip && self.ip.is_empty() {
+                EMPTY.to_string()
+            } else {
+                list(self.ip.iter().map(ToString::to_string).collect())
+            },
         ]
     }
 }
@@ -792,7 +823,11 @@ impl<'a> Certificate<'a> {
         let mut cert = Der(whole.body);
         let mut tbs = Der(cert.take(SEQUENCE)?);
         // Zeek shows the outer signature algorithm, not the one that is signed.
+        let signed = whole.body.get(..whole.body.len() - cert.0.len())?;
+        let mut outer = cert;
         let (signature, _) = algorithm(&mut cert)?;
+        let outer_algorithm = outer.next()?.raw;
+        let value = outer.next()?;
         cert.bits()?;
         cert.end()?;
 
@@ -813,6 +848,9 @@ impl<'a> Certificate<'a> {
         let subject = Dn::parse(tbs.take(SEQUENCE)?)?;
         let mut info = Der(tbs.take(SEQUENCE)?);
         let (key_algorithm, key_parameters) = algorithm(&mut info)?;
+        if key_algorithm.len() > MAX_OID {
+            return None;
+        }
         let (key, key_unused) = info.bits()?;
         info.end()?;
         // Issuer and subject unique identifiers.
@@ -839,10 +877,13 @@ impl<'a> Certificate<'a> {
         tbs.end()?;
         Some(Certificate {
             // Zeek hashes the certificate as OpenSSL writes it again.
-            der: if is_shortest(&whole) {
-                Cow::Borrowed(whole.raw)
-            } else {
-                Cow::Owned(element(SEQUENCE, whole.body))
+            der: match rewritten(&value) {
+                Cow::Owned(v) if v != value.raw => Cow::Owned(element(
+                    SEQUENCE,
+                    &[signed, outer_algorithm, v.as_slice()].concat(),
+                )),
+                _ if is_shortest(&whole) => Cow::Borrowed(whole.raw),
+                _ => Cow::Owned(element(SEQUENCE, whole.body)),
             },
             version,
             serial,
@@ -909,7 +950,10 @@ impl<'a> Certificate<'a> {
             string(&self.issuer.text()),
             time(&self.validity[0]),
             time(&self.validity[1]),
-            string(name_of(oids::ALGORITHMS, &algorithm).unwrap_or(&algorithm)),
+            string(
+                name_of(oids::ALGORITHMS, &algorithm)
+                    .unwrap_or(algorithm.get(..MAX_ALGORITHM).unwrap_or(&algorithm)),
+            ),
             string(name_of(oids::ALGORITHMS, &dotted(self.signature)).unwrap_or_default()),
             key.kind.unwrap_or(UNSET).to_string(),
             if key.bits == 0 {
