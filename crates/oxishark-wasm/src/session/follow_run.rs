@@ -166,7 +166,7 @@ impl FollowRun {
                 };
                 let fields = session
                     .store
-                    .dissect_record(FieldPlan::default(), i, fr, false);
+                    .dissect_record(&FieldPlan::default(), i, fr, false);
                 let Some(seg) = Segment::of(fr, &fields, note) else {
                     return;
                 };
@@ -187,7 +187,7 @@ impl FollowRun {
             Follower::Udp(follow) => {
                 let mut fields = session
                     .store
-                    .dissect_record(FieldPlan::default(), i, fr, true);
+                    .dissect_record(&FieldPlan::default(), i, fr, true);
                 if let Err(e) = follow.push(fr, &mut fields, |event| taken.push(owned(event))) {
                     self.error = Some(e.to_owned());
                 }

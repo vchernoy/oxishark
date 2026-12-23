@@ -110,7 +110,7 @@ impl Session {
                 let Some(fr) = self.count_frame(i as usize, bytes, base) else {
                     break;
                 };
-                if self.pass_with(&r.filter, r.plan, i as usize, &fr) {
+                if self.pass_with(&r.filter, &r.plan, i as usize, &fr) {
                     job.hits += 1;
                 }
                 job.done += 1;

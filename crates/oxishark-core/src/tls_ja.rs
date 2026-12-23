@@ -83,11 +83,7 @@ fn join<T: Copy + ToString>(v: impl Iterator<Item = T>) -> String {
 }
 
 fn hex(b: &[u8]) -> String {
-    use std::fmt::Write;
-    b.iter().fold(String::new(), |mut s, c| {
-        let _ = write!(s, "{c:02x}");
-        s
-    })
+    crate::dissect::hex_text(b)
 }
 
 fn hex4(v: &[u16]) -> String {
