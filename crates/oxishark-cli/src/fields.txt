@@ -462,12 +462,70 @@
 *|F|Code|icmpv6.code|FT_UINT8|icmpv6|BASE_DEC|0x0|Depends on the message type.  It is used to create an additional level of message granularity
 *|F|Checksum|icmpv6.checksum|FT_UINT16|icmpv6|BASE_HEX|0x0|Used to detect data corruption in the ICMPv6 message and parts of the IPv6 header
 *|F|Checksum Status|icmpv6.checksum.status|FT_UINT8|icmpv6|BASE_NONE|0x0|
+*|F|Reserved|icmpv6.reserved|FT_BYTES|icmpv6||0x0|Must be Zero
+*|F|MTU|icmpv6.mtu|FT_UINT32|icmpv6|BASE_DEC|0x0|The Maximum Transmission Unit of the next-hop link
+*|F|Pointer|icmpv6.pointer|FT_UINT32|icmpv6|BASE_DEC|0x0|Identifies the octet offset within the invoking packet where the error was detected
 *|F|Identifier|icmpv6.echo.identifier|FT_UINT16|icmpv6|BASE_HEX|0x0|An identifier to aid in matching with Request and Reply
 *|F|Sequence|icmpv6.echo.sequence_number|FT_UINT16|icmpv6|BASE_DEC|0x0|A sequence number to aid in matching Echo Replies to this Echo Request
+*|F|Cur hop limit|icmpv6.nd.ra.cur_hop_limit|FT_UINT8|icmpv6|BASE_DEC|0x0|The default value that should be placed in the Hop Count field of the IP header for outgoing IP packets
+*|F|Flags|icmpv6.nd.ra.flag|FT_UINT8|icmpv6|BASE_HEX|0x0|
+*|F|Managed address configuration|icmpv6.nd.ra.flag.m|FT_BOOLEAN|icmpv6|8|0x80|When set, it indicates that addresses are available via DHCPv6
+*|F|Other configuration|icmpv6.nd.ra.flag.o|FT_BOOLEAN|icmpv6|8|0x40|When set, it indicates that other configuration information is available via DHCPv6
+*|F|Home Agent|icmpv6.nd.ra.flag.h|FT_BOOLEAN|icmpv6|8|0x20|When set, it indicate that the router sending this Router Advertisement is also functioning as a Mobile IPv6 home agent on this link
+*|F|Prf (Default Router Preference)|icmpv6.nd.ra.flag.prf|FT_UINT8|icmpv6|BASE_DEC|0x18|Indicates whether to prefer this router over other default routers
+4.0|F|Proxy|icmpv6.nd.ra.flag.p|FT_BOOLEAN|icmpv6|8|0x4|
+4.2,4.4,4.6|F|ND Proxy|icmpv6.nd.ra.flag.p|FT_BOOLEAN|icmpv6|8|0x4|Neighbor Discovery Proxy (Experimental - RFC4389)
+4.6|F|SNAC Router|icmpv6.nd.ra.flag.s|FT_BOOLEAN|icmpv6|8|0x2|Indicates whether the router operates as Stub Network Auto-Configuring (SNAC) router
+4.0,4.2,4.4|F|Reserved|icmpv6.nd.ra.flag.rsv|FT_UINT8|icmpv6|BASE_DEC|0x3|Must be Zero
+4.6|F|Reserved|icmpv6.nd.ra.flag.rsv|FT_UINT8|icmpv6|BASE_DEC|0x1|Must be Zero
+*|F|Router lifetime (s)|icmpv6.nd.ra.router_lifetime|FT_UINT16|icmpv6|BASE_DEC|0x0|The lifetime associated with the default router
+*|F|Reachable time (ms)|icmpv6.nd.ra.reachable_time|FT_UINT32|icmpv6|BASE_DEC|0x0|The time that a node assumes a neighbor is reachable after having received a reachability confirmation
+*|F|Retrans timer (ms)|icmpv6.nd.ra.retrans_timer|FT_UINT32|icmpv6|BASE_DEC|0x0|The time between retransmitted Neighbor Solicitation messages
+*|F|Target Address|icmpv6.nd.ns.target_address|FT_IPv6|icmpv6||0x0|The IP address of the target of the solicitation
+*|F|Flags|icmpv6.nd.na.flag|FT_UINT32|icmpv6|BASE_HEX|0x0|
+*|F|Router|icmpv6.nd.na.flag.r|FT_BOOLEAN|icmpv6|32|0x80000000|When set, it indicates that the sender is a router
+*|F|Solicited|icmpv6.nd.na.flag.s|FT_BOOLEAN|icmpv6|32|0x40000000|When set, it indicates that the advertisement was sent in response to a Neighbor Solicitation from the Destination address
+*|F|Override|icmpv6.nd.na.flag.o|FT_BOOLEAN|icmpv6|32|0x20000000|When set, it indicates that the advertisement should override an existing cache entry and update the cached link-layer address
+*|F|Reserved|icmpv6.nd.na.flag.rsv|FT_UINT32|icmpv6|BASE_DEC|0x1fffffff|Must be Zero
+*|F|Target Address|icmpv6.nd.na.target_address|FT_IPv6|icmpv6||0x0|the Target Address field in the Neighbor Solicitation message that prompted this advertisement
+*|F|Target Address|icmpv6.nd.rd.target_address|FT_IPv6|icmpv6||0x0|An IP address that is a better first hop to use for the ICMP Destination Address
+*|F|Destination Address|icmpv6.rd.na.destination_address|FT_IPv6|icmpv6||0x0|The IP address of the destination that is redirected to the target
+4.0,4.2|F|ICMPv6 Option|icmpv6.opt|FT_NONE|icmpv6||0x0|Option
+4.4,4.6|F|ICMPv6 Option|icmpv6.opt|FT_NONE|icmpv6||0x0|
+*|F|Type|icmpv6.opt.type|FT_UINT8|icmpv6|BASE_DEC|0x0|Options type
+*|F|Length|icmpv6.opt.length|FT_UINT8|icmpv6|BASE_DEC|0x0|The length (in units of 8 bytes) of the option (including the Type and Length fields)
+*|F|Reserved|icmpv6.opt.reserved|FT_NONE|icmpv6||0x0|Reserved (Must be 0)
+*|F|Link-layer address|icmpv6.opt.linkaddr|FT_BYTES|icmpv6||0x0|
+*|F|Source Link-layer address|icmpv6.opt.src_linkaddr|FT_BYTES|icmpv6||0x0|
+*|F|Target Link-layer address|icmpv6.opt.target_linkaddr|FT_BYTES|icmpv6||0x0|
+*|F|Prefix Length|icmpv6.opt.prefix.length|FT_UINT8|icmpv6|BASE_DEC|0x0|The number of leading bits in the Prefix that are valid
+*|F|Flag|icmpv6.opt.prefix.flag|FT_UINT8|icmpv6|BASE_HEX|0x0|
+4.0,4.2,4.4|F|On-link flag(L)|icmpv6.opt.prefix.flag.l|FT_BOOLEAN|icmpv6|8|0x80|When set, indicates that this prefix can be used for on-link determination
+4.6|F|On-link Flag (L)|icmpv6.opt.prefix.flag.l|FT_BOOLEAN|icmpv6|8|0x80|When set, indicates that this prefix can be used for on-link determination, and traffic to those destinations is sent directly (not via routers)
+4.0,4.2,4.4|F|Autonomous address-configuration flag(A)|icmpv6.opt.prefix.flag.a|FT_BOOLEAN|icmpv6|8|0x40|When set indicates that this prefix can be used for stateless address configuration
+4.6|F|Autonomous Address Configuration Flag (A)|icmpv6.opt.prefix.flag.a|FT_BOOLEAN|icmpv6|8|0x40|When set, indicates that this prefix can be used for stateless address configuration
+4.0,4.2,4.4|F|Router address flag(R)|icmpv6.opt.prefix.flag.r|FT_BOOLEAN|icmpv6|8|0x20|When set indicates that the Prefix field contains a complete IP address assigned to the sending router
+4.6|F|Router Address Flag (R)|icmpv6.opt.prefix.flag.r|FT_BOOLEAN|icmpv6|8|0x20|When set, indicates that the Prefix field contains a complete IP address assigned to the sending router
+4.6|F|DHCPv6-PD Preferred Flag (P)|icmpv6.opt.prefix.flag.p|FT_BOOLEAN|icmpv6|8|0x10|When set, indicates that the network prefers that clients use Prefix Delegation (PD) instead of acquiring individual addresses via SLAAC or DHCPv6 address assignment.
+4.0,4.2,4.4|F|Reserved|icmpv6.opt.prefix.flag.reserved|FT_UINT8|icmpv6|BASE_DEC|0x1f|
+4.6|F|Reserved|icmpv6.opt.prefix.flag.reserved|FT_UINT8|icmpv6|BASE_DEC|0xf|
+*|F|Valid Lifetime|icmpv6.opt.prefix.valid_lifetime|FT_UINT32|icmpv6|BASE_DEC|0x0|The length of time in seconds that the prefix is valid for the purpose of on-link determination
+*|F|Preferred Lifetime|icmpv6.opt.prefix.preferred_lifetime|FT_UINT32|icmpv6|BASE_DEC|0x0|The length of time in seconds that addresses generated from the prefix via stateless address autoconfiguration remain preferred
+*|F|Prefix|icmpv6.opt.prefix|FT_IPv6|icmpv6||0x0|An IP address or a prefix of an IP address
+*|F|Flag|icmpv6.opt.route_info.flag|FT_UINT8|icmpv6|BASE_HEX|0x0|
+*|F|Route Preference|icmpv6.opt.route_info.flag.route_preference|FT_UINT8|icmpv6|BASE_DEC|0x18|The Route Preference indicates whether to prefer the router associated with this prefix over others
+*|F|Reserved|icmpv6.opt.route_info.flag.reserved|FT_UINT8|icmpv6|BASE_DEC|0xe7|Must be 0
+*|F|Route Lifetime|icmpv6.opt.route_lifetime|FT_UINT32|icmpv6|BASE_DEC|0x0|The length of time in seconds that the prefix is valid for the purpose of route determination
+*|F|MTU|icmpv6.opt.mtu|FT_UINT32|icmpv6|BASE_DEC|0x0|The recommended MTU for the link
+*|F|Advertisement Interval|icmpv6.opt.advertisement_interval|FT_UINT32|icmpv6|BASE_DEC|0x0|The maximum time (in milliseconds) between successive unsolicited Router Advertisement messages sent by this router on this network interface
+*|F|Lifetime|icmpv6.opt.rdnss.lifetime|FT_UINT32|icmpv6|BASE_DEC|0x0|
+*|F|Recursive DNS Servers|icmpv6.opt.rdnss|FT_IPv6|icmpv6||0x0|
 *|F|Response In|icmpv6.resp_in|FT_FRAMENUM|icmpv6||0x0|The response to this request is in this frame
 *|F|No response seen|icmpv6.no_resp|FT_NONE|icmpv6||0x0|No corresponding response frame was seen
 *|F|Response To|icmpv6.resp_to|FT_FRAMENUM|icmpv6||0x0|This is the response to the request in this frame
 *|F|Response Time|icmpv6.resptime|FT_DOUBLE|icmpv6||0x0|The time between the request and the response, in ms.
+*|F|Undecoded option|icmpv6.undecoded.option|FT_NONE|icmpv6||0x0|
+*|F|Unknown Data (not interpreted)|icmpv6.unknown_data.expert|FT_NONE|icmpv6||0x0|
 *|F|Bad checksum|icmpv6.checksum_bad.expert|FT_NONE|icmpv6||0x0|
 *|P|IEEE 802.11 wireless LAN|wlan
 *|F|Type|wlan.fc.type|FT_UINT8|wlan|BASE_DEC|0xc|Frame type

@@ -65,7 +65,9 @@ fn reports_follow_the_profile_and_registry() {
                 | "dns.opt.zoneversion.labelcount"
                 | "dns.opt.zoneversion.type"
                 | "dns.opt.zoneversion.soa"
-                | "dns.opt.zoneversion.version" => version == "4.6",
+                | "dns.opt.zoneversion.version"
+                | "icmpv6.nd.ra.flag.s"
+                | "icmpv6.opt.prefix.flag.p" => version == "4.6",
                 "tcp.analysis.partial_ack" => matches!(version, "4.4" | "4.6"),
                 "dns.srv.instance"
                 | "dns.svcb.svcparam.dohpath"
