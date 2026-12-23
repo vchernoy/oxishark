@@ -39,7 +39,8 @@ told when a connection ends (`ended`): it then makes its rows (`writer::Row`, on
 drops the state and names the connection's `service` for conn.log. At the end of the capture every
 connection ends and each analyzer gives its rows in order; `writer::write_text` writes them in
 Zeek's format. An analyzer that fills two logs from the same state gives the
-second one through `other_specs` and `finish_others` (`x509.log` beside `ssl.log`).
+second one through `other_specs` and `finish_others` (`x509.log` beside `ssl.log`). The rows of
+`files.log` come from every analyzer that sees files (`finish_files`).
 
 A new log is one file under `crates/oxiwatch/src/analyzers/` that implements
 `analyzer::Analyzer`, plus one line in `analyzers::all()`, so work on different logs does not touch
@@ -189,7 +190,7 @@ handling):
   connections split by timeouts on the same ports are not told apart yet);
 - a "Download conn.log" button that saves the exact text `oxiwatch` writes, for Zeek tooling;
 - a **Log** picker for the protocol logs of the same pass (`dns.log`, `http.log`, `ssl.log`,
-  `x509.log`, `ftp.log`, `ssh.log`, `dhcp.log`, the NTP logs): Zeek's columns, sorting, a download of the same text as
+  `x509.log`, `files.log`, `ftp.log`, `ssh.log`, `dhcp.log`, the NTP logs): Zeek's columns, sorting, a download of the same text as
   `oxiwatch --stdout --log <name>`, and a click on a row filters the packets of its connection
   (by `uid`, or every connection of a `dhcp.log` row's `uids`; an `x509.log` row names none and leads to the
   first connection whose chain in `ssl.log` lists its fingerprint). The rows come from
@@ -338,7 +339,7 @@ equal. The four sweeps (71424 synthetic handshakes) agree in every cell of `ssl.
 - SSL 2.0 `ClientHello` records are not read.
 - The client is always the originator. Zeek has a `^` letter for a `ClientHello` sent by the
   responder (seen with DTLS); this was not reproduced over TCP.
-- `files.log` is not written. `sni_matches_cert` does not consider IP addresses or partial
+- `sni_matches_cert` does not consider IP addresses or partial
   wildcards (`w*.example.com`).
 - Not verified against Zeek: TLS 1.3 early data, record types other than 20 to 24 (oxiwatch stops
   reading the connection), and a `HelloRetryRequest` that ends the connection (oxiwatch reports its
@@ -500,8 +501,8 @@ any difference; it also runs every capture in the repository through the analyze
 
 ### Known differences (http.log)
 
-- `orig_fuids`/`resp_fuids` are always `-`: oxiwatch writes no `files.log` yet, and Zeek's file ids
-  are random anyway. `orig_filenames`, `*_mime_types` are filled.
+- The file ids in `orig_fuids`/`resp_fuids` differ, as Zeek's are random; they name the same rows of
+  [files.log](#fileslog).
 - MIME types: only the signatures for `text/html`, `text/plain`, `text/json`, `text/ini`,
   `application/xml`, PNG, GIF, JPEG, WebP, PDF, ZIP, gzip and `MZ` executables are implemented;
   Zeek knows hundreds more and may name a more specific type.
@@ -509,9 +510,87 @@ any difference; it also runs every capture in the repository through the analyze
   (when a reply matches its signature) and replay the start of the stream: it then logs some
   requests a second time. oxiwatch does not (the missing rows in the random runs).
 - Holes: see [Packets missing from the capture](#packets-missing-from-the-capture).
-- Partial-content (206) bodies, `multipart/byteranges` and the `tags` added by optional scripts are
+- Partial-content (206) bodies (#829) and the `tags` added by optional scripts are
   not handled; `tags` is always `(empty)`.
 - Policy scripts (`password` logging, `HTTP::default_capture_password`) are not modelled.
+
+## files.log
+
+`files.log` has one row per file that went over a connection, with Zeek 9's 27 default columns: the
+bodies of HTTP requests and replies, each part of a `multipart/*` body, and what each side sends on
+an FTP data connection. The rows are sorted by `ts`. `src/analyzers/files.rs` follows a file and
+writes its row; the HTTP and FTP analyzers feed it.
+
+How it works:
+
+- `fuid` (`F` and 17 characters) is made from the connection's `uid`, the direction, the number of
+  the transaction and the part of the body, so it is the same on every run. `http.log`
+  (`orig_fuids`, `resp_fuids`, at most 15 each) and `ftp.log` (`fuid`) name the row by it.
+- `ts` and `duration` span the first and the last bytes that came, after content decoding. Zeek's
+  clock does not go back: a packet older than the one before it counts at the time of that one.
+- `seen_bytes` counts the bytes after content decoding, `missing_bytes` the holes (see
+  [Packets missing from the capture](#packets-missing-from-the-capture)). `total_bytes` is the
+  `Content-Length` of a body that is neither compressed nor multipart, or of the part.
+- `mime_type` is judged by the first 4096 bytes, or by what came before a hole or the end, with the
+  signatures of `http.log`. `filename` comes from the last `Content-Disposition` or `Content-Type`
+  header that has one.
+- A `multipart/*` body is read by its lines as they come, also when it is chunked, and ends with the
+  closing delimiter or with the line that reaches its `Content-Length`. A part with a
+  `Content-Length` of its own has that many bytes.
+- `gzip`, `x-gzip` and `deflate` bodies are decoded, whichever of the three the header says. The 4096
+  bytes in which damage shows are not counted, and nothing after them. A compressed `multipart/*`
+  body has no files.
+- A file without data for two minutes is given up (`timedout`), and what comes later is a new row
+  with the same `fuid`. Zeek looks every two minutes, at the first packet of the capture after that
+  time, and so does `oxiwatch`.
+- When packets that would have followed a body are missing, Zeek takes them for a file too: a row with
+  `seen_bytes` 0.
+- Per file, up to 4096 first bytes are kept, until its type is judged, and 1024 bytes of its name.
+
+### Agreement with Zeek (files.log)
+
+Reference: Zeek 9.0.2 (`zeek -C -r in.pcap`). On 2026-12-23:
+
+| captures | Zeek rows | rows matched | cells equal |
+|---|---|---|---|
+| the captures in the repository (all with files) | 741 | 741 | all |
+| `web/examples/varied.pcap` repeated to about 11,000 connections, 2% of the packets removed | 11331 | 11331 | all |
+| the same, 10% removed | 8800 | 8800 | all |
+
+The file ids in `http.log` and `ftp.log` name the same rows in all of them.
+`tools/corpus/gen_zeek_files.py` writes the capture with pauses, names and multipart bodies;
+`tests/zeek_files.rs` keeps Zeek's logs of it and of the HTTP, FTP and lossy captures.
+
+### Known differences (files.log)
+
+- `mime_type`: see [http.log](#httplog), only the common signatures are implemented.
+- Replies to requests with a `Range` header are files of their own here. Zeek puts all ranges of one
+  URL that a client asks for into one file, also over several connections (#829).
+- After a hole in a compressed body `seen_bytes` can be a few percent off. When the hole is within the
+  first 32 KiB of a body that compresses badly (images, base64), Zeek decodes on for a while and
+  `oxiwatch` stops at the hole.
+- A chunked multipart body ends for Zeek at its closing delimiter, and the end of the chunks behind it
+  is no HTTP (nor are other bytes behind the closing delimiter): both stop reading the connection there. Zeek may then read a short connection (up to
+  1024 bytes) again from its start and write its rows twice.
+- Inside a multipart body only `Content-Length`, `Content-Disposition` and `Content-Type` of a part
+  count. Zeek also decodes parts in base64, quoted-printable or gzip (and such whole bodies), reads
+  nested multipart bodies as more files, and takes `message/*` for a message of its own.
+- A compressed multipart body ends for Zeek only with the connection (the next message of that side
+  is lost); here with its own length. Zeek rarely finds a file in one.
+- The first part of an upload whose reply came early (while the part's headers or first line were
+  still coming) can have a file name or an entry in `http.log` more or less than in Zeek.
+- Damaged compressed data can go unnoticed when it refers to bytes before its own start.
+- When a file has been inactive for almost exactly two minutes at the check, `timedout` depends on
+  the time of the next packet of the capture; `oxiwatch` knows it only for the latest packet. In a
+  capture with long silences this window is as wide as they are.
+- Hashes (`md5`, `sha1`, `sha256`), extraction and `analyzers` are never set: Zeek does not compute
+  them by default either. Zeek's `files.log` also has files of other protocols (SMTP, SMB, Kerberos
+  and more), which `oxiwatch` does not read.
+
+Zeek source read: the scripts `base/frameworks/files/main.zeek`, `base/protocols/http/{main,files,
+entities}.zeek` and `base/protocols/ftp/files.zeek`; where they are silent (inactive files, gaps, bytes
+after a body), `src/file_analysis/{Manager,File,FileTimer}.cc`, `src/analyzer/protocol/file/File.cc`,
+`src/analyzer/protocol/{http/HTTP,mime/MIME,zip/ZIP,tcp/ContentLine}.cc`, for the behaviour only.
 
 ## Packets missing from the capture
 
@@ -550,6 +629,7 @@ Known differences:
 - After a hole in a compressed body of which more than 32 KiB had come out, the length can be a few
   percent off: Zeek and oxiwatch do not notice the damage at the same byte.
 - After a hole in a `multipart/*` body the length counts what came before the hole; Zeek counts less.
+  Only inside a part with a `Content-Length` of its own do both read on.
 - The reply to a lost `HEAD` request is read as if it had a body, by both, but garbage in it is not
   always measured alike.
 - An acknowledgement almost 2^31 bytes ahead skips the stream; Zeek ignores it.
@@ -1020,7 +1100,8 @@ cells differ, all of them `mime_type`.
 - When a connection ends with several commands still unanswered, Zeek goes through them in the
   order of a hash table, which changes from run to run; it decides which of them the session's only
   row shows, and which row gets a `mime_type`. `oxiwatch` takes them in the order they were sent.
-- `fuid` is unset: it names a row of `files.log`, which `oxiwatch` does not write yet (#814).
+- The file id in `fuid` differs, as Zeek's are random; it names the same row of
+  [files.log](#fileslog).
 - After a successful `AUTH TLS` or `AUTH SSL` Zeek reads the rest of the control connection as TLS
   (rows in `ssl.log` and `x509.log`, `service` `ftp,ssl`); `oxiwatch` stops there (#813).
 - An HTTP request on an FTP port, after the server's greeting, makes a row in Zeek's `http.log` and

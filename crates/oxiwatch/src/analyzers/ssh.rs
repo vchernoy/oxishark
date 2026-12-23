@@ -13,7 +13,7 @@
 //! reimplemented, not copied (see `docs/oxiwatch.md`).
 use super::http::stream::Stream;
 use super::text::{flag, opt_string};
-use crate::analyzer::{Analyzer, ByConn, Ctx};
+use crate::analyzer::{Analyzer, ByConn, Clock, Ctx};
 use crate::conn::{Proto, Uid};
 use crate::log::{is_local, seconds};
 use crate::packet::{TCP_ACK, TCP_SYN, Transport};
@@ -274,7 +274,7 @@ impl Analyzer for Ssh {
         }
     }
 
-    fn ended(&mut self, conn: u64) -> Option<&'static str> {
+    fn ended(&mut self, conn: u64, _clock: Clock) -> Option<&'static str> {
         let c = self.conns.remove(&conn)?;
         // Zeek's `finalize_ssh`: a row not written at a successful login is written when the
         // connection is removed.

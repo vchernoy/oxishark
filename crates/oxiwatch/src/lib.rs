@@ -26,6 +26,11 @@ pub struct Logs {
     analyzers: Vec<Box<dyn analyzer::Analyzer>>,
     /// The services that only their analyzer decides ([`analyzer::Analyzer::decides_service`]).
     decided: Vec<&'static str>,
+    /// The time of the packet being read, or of a later one before it (Zeek's clock does not go
+    /// back).
+    now: u64,
+    /// The time of the packet before it.
+    before: u64,
 }
 
 impl Default for Logs {
@@ -59,6 +64,8 @@ impl Logs {
                 .filter_map(|a| a.decides_service())
                 .collect(),
             analyzers,
+            now: 0,
+            before: 0,
         }
     }
 
@@ -74,6 +81,8 @@ impl Logs {
             return;
         };
         let seen = self.conn.add(&p);
+        self.before = self.now;
+        self.now = self.now.max(p.ts);
         self.ended();
         if seen.ignored {
             return;
@@ -83,6 +92,11 @@ impl Logs {
             fields,
             conn: &seen,
             packet: &p,
+            clock: analyzer::Clock {
+                now: self.now,
+                before: self.before,
+                due: self.now,
+            },
             keep: std::cell::Cell::new(false),
         };
         for a in &mut self.analyzers {
@@ -105,12 +119,19 @@ impl Logs {
     /// Tells the analyzers which connections have ended, and completes their `service`.
     fn ended(&mut self) {
         for i in 0..self.conn.ended().len() {
-            let Some(&index) = self.conn.ended().get(i) else {
+            let Some(&(index, at)) = self.conn.ended().get(i) else {
                 return;
+            };
+            let clock = analyzer::Clock {
+                // The first packet after that moment; when it was not this one, its time is not
+                // known.
+                now: if self.before < at { self.now } else { at },
+                before: self.before,
+                due: at,
             };
             let mut found = None;
             for a in &mut self.analyzers {
-                let service = a.ended(index);
+                let service = a.ended(index, clock);
                 found = found.or(service);
             }
             if let Some(c) = self.conn.row_mut(index) {
@@ -141,16 +162,24 @@ impl Logs {
     /// display filter for each, see [`log::selector`]).
     #[must_use]
     pub fn finish_with_conns(mut self) -> (Vec<Conn>, Vec<Output>) {
-        self.conn.end_all();
+        self.before = self.now;
+        self.conn.end_all(self.now);
         self.ended();
         let mut logs = Vec::new();
+        let mut files = Vec::new();
         for mut a in self.analyzers {
             logs.push(Output {
                 spec: a.spec(),
                 rows: a.finish(),
             });
             logs.extend(a.finish_others());
+            files.extend(a.finish_files());
         }
+        files.sort_by_key(|(ts, _)| *ts);
+        logs.push(Output {
+            spec: &analyzers::files::SPEC,
+            rows: files.into_iter().map(|(_, row)| row).collect(),
+        });
         let conns = self.conn.finish();
         let mut row = writer::Builder::default();
         let mut out = vec![Output {

@@ -14,6 +14,18 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::net::IpAddr;
 
+/// The time as Zeek's timers see it: a timer that is due runs at the next packet, whichever
+/// connection it belongs to, and takes that packet's time for the present.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Clock {
+    /// The time of the packet being read.
+    pub(crate) now: u64,
+    /// The time of the packet before it in the capture.
+    pub(crate) before: u64,
+    /// Only timers due by then have run: `now`, or earlier for a connection that a timer ended.
+    pub(crate) due: u64,
+}
+
 /// One packet as an analyzer sees it.
 pub struct Ctx<'a> {
     /// The frame (its bytes, number and capture time).
@@ -23,16 +35,18 @@ pub struct Ctx<'a> {
     /// The connection the packet belongs to.
     pub conn: &'a Seen,
     pub(crate) packet: &'a Packet,
+    pub(crate) clock: Clock,
     /// Set by an analyzer that has just recognised SSH or FTP: Zeek lets such a connection be
     /// quiet for an hour before it takes the next packet for a new one.
     pub(crate) keep: Cell<bool>,
 }
 
 impl Ctx<'_> {
-    /// Capture time in nanoseconds since the Unix epoch, cut to microseconds as Zeek reads it.
+    /// Capture time in nanoseconds since the Unix epoch, cut to microseconds as Zeek reads it. Like
+    /// Zeek's clock it never goes back: for a packet older than one before it, the time of that one.
     #[must_use]
     pub fn ts(&self) -> u64 {
-        self.packet.ts
+        self.clock.now
     }
 
     /// Sender and receiver addresses.
@@ -112,10 +126,10 @@ pub trait Analyzer {
     fn spec(&self) -> &'static LogSpec;
     /// Sees one packet.
     fn packet(&mut self, ctx: &Ctx<'_>);
-    /// Connection number `conn` has ended: no packet of it will follow. The analyzer turns what it
+    /// Connection number `conn` has ended (`clock.due` says when): no packet of it will follow. The analyzer turns what it
     /// kept about it into rows, drops the rest, and gives the service it recognised (what
     /// [`Analyzer::service`] would say). Every connection ends before [`Analyzer::finish`].
-    fn ended(&mut self, conn: u64) -> Option<&'static str>;
+    fn ended(&mut self, conn: u64, clock: Clock) -> Option<&'static str>;
     /// Ends the capture: the rows of the log, cells in the order of [`LogSpec::fields`], sorted as
     /// the log should be written.
     fn finish(&mut self) -> Vec<Row>;
@@ -126,6 +140,11 @@ pub trait Analyzer {
     }
     /// The rows of the logs of [`Analyzer::other_specs`], called after [`Analyzer::finish`].
     fn finish_others(&mut self) -> Vec<Output> {
+        Vec::new()
+    }
+    /// The rows of `files.log` for the files this analyzer saw, with their times, called after
+    /// [`Analyzer::finish`]. The rows of all analyzers make one log.
+    fn finish_files(&mut self) -> Vec<(u64, Row)> {
         Vec::new()
     }
     /// An application protocol that this analyzer has recognised so far in an open connection,

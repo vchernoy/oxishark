@@ -11,7 +11,7 @@
 //! The DNS messages are parsed here from the transport payload, not taken from oxishark's DNS
 //! dissection: Zeek decodes them its own way (names in lower case, which damaged messages still
 //! give a row) and only on its DNS ports.
-use crate::analyzer::{Analyzer, ByConn, Ctx};
+use crate::analyzer::{Analyzer, ByConn, Clock, Ctx};
 use crate::conn::{Proto, Uid};
 use crate::log::{seconds, signed_interval};
 use crate::packet::{TCP_SYN, Transport};
@@ -312,7 +312,7 @@ impl Analyzer for Dns {
         }
     }
 
-    fn ended(&mut self, conn: u64) -> Option<&'static str> {
+    fn ended(&mut self, conn: u64, _clock: Clock) -> Option<&'static str> {
         let mut c = self.conns.remove(&conn)?;
         // Rows still waiting for their other half are written as they are.
         let mut logged = std::mem::take(&mut c.logged);
