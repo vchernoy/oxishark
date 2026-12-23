@@ -165,6 +165,16 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   let rulesOff = stored("oxishark.alerts.off").split("\n").filter(Boolean);
   let rulesOn = stored("oxishark.alerts.on").split("\n").filter(Boolean); // example rules turned on (keys)
   let customRules = stored("oxishark.alerts.custom");
+  /** Files for `set .. from "<file>"` in My rules: {name, text}. They stay in this page. */
+  let listFiles = [];
+  /** Why picked files were not taken, for the page. */
+  let listErrors = [];
+  /** The reading of picked files: one pick after the other, so the last one wins. */
+  let listReading = Promise.resolve();
+  /** The text in the My rules box when it differs from the applied one. */
+  let draft = null;
+  /** The combined alerts that are open, by their cells. */
+  const openParts = new Set();
   let noticeSeq = 0; // id of the last notices request
   let timer = 0;
 
@@ -565,7 +575,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   /** Asks the worker for the notices of the rules that are on (the pass is finished). */
   function askNotices() {
     shown.notices = null;
-    send({ type: "stats-notices", id: ++noticeSeq, off: rulesOff.join("\n"), on: rulesOn.join("\n"), custom: customRules, library: !shown.library });
+    send({ type: "stats-notices", id: ++noticeSeq, off: rulesOff.join("\n"), on: rulesOn.join("\n"), custom: customRules, lists: listFiles.filter((f) => customRules.includes(f.name)), library: !shown.library });
   }
 
   /**
@@ -600,21 +610,27 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       const edit = el("button", { type: "button", className: "alert-edit", textContent: "Edit", title: "Copy this rule to My rules and change the copy; the original stays as it is" });
       edit.dataset.key = r.key;
       edit.addEventListener("click", () => copyRule(r));
-      const hint = r.reads ? `${r.alerts.toLocaleString("en-US")} alert${r.alerts === 1 ? "" : "s"} on this file` : `no ${r.log}.log rows in this file`;
+      const count = `${r.alerts.toLocaleString("en-US")} alert${r.alerts === 1 ? "" : "s"}`;
+      const over = r.log === "notice"; // counts the alerts of other rules
+      const missing = r.needs.filter((n) => !rulesOn.includes(n)).map((n) => n.replace(/^Example::/, ""));
+      const hint = over ? (r.reads ? `${count} with all rules on` : "no alerts to combine")
+        : r.reads ? `${count} on this file` : `no ${r.log}.log rows in this file`;
       rules.append(el("div", { className: `rule${r.reads ? "" : " idle"}` },
         el("label", { title: r.about }, box, ` ${r.source} / ${r.name}`), " ",
         el("span", { className: "hint alert-count", textContent: hint }), " ", edit,
+        on && missing.length ? el("div", { className: "err alert-needs", textContent: `Needs the example ${missing.join(", ")}, which is off.` }) : "",
         el("div", { className: "hint alert-about", textContent: r.about })));
     }
-    const text = el("textarea", { id: "alert-custom", rows: 6, spellcheck: false, value: customRules, placeholder: "rule My::Many_Rejected {\n    where conn_state == REJ\n    group id.orig_h\n    above 3\n}", "aria-label": "Your rules" });
+    const text = el("textarea", { id: "alert-custom", rows: 6, spellcheck: false, value: draft ?? customRules, placeholder: "rule My::Many_Rejected {\n    where conn_state == REJ\n    group id.orig_h\n    above 3\n}", "aria-label": "Your rules" });
     const apply = el("button", { type: "button", id: "alert-apply", textContent: "Apply" });
+    text.addEventListener("input", () => { draft = text.value; });
     apply.addEventListener("click", () => {
-      customRules = text.value;
-      store("oxishark.alerts.custom", customRules);
+      draft = text.value;
+      takeDraft();
       askNotices();
     });
-    const own = el("details", { id: "alert-own", open: Boolean(customRules.trim()) || !result.ok },
-      el("summary", { textContent: "My rules (the oxiwatch --rules format, docs/oxiwatch.md)" }), mineCards(), text, el("p", { className: "bar" }, apply));
+    const own = el("details", { id: "alert-own", open: Boolean((draft ?? customRules).trim()) || listFiles.length > 0 || listErrors.length > 0 || !result.ok },
+      el("summary", { textContent: "My rules (the oxiwatch --rules format, docs/oxiwatch.md)" }), mineCards(), text, el("p", { className: "bar" }, apply, " ", listPicker()));
     const head = el("div", {}, rules, own);
     if (!result.ok) {
       note.textContent = result.message;
@@ -623,7 +639,9 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       return;
     }
     const view = noticeView(result);
+    const noteAt = NOTICE_COLUMNS.findIndex(([, name]) => name === "note");
     note.textContent = result.rows.length ? `${result.rows.length.toLocaleString("en-US")} alerts from ${shown.data.rows.length.toLocaleString("en-US")} connections in ${time}` : "No alerts.";
+    if (result.remark) note.textContent += ` Note: ${result.remark}.`;
     const idx = order(view);
     const tbody = el("tbody");
     const upto = Math.min(idx.length, limit);
@@ -638,11 +656,12 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       }
       view.rows[i].forEach((v, c) => tr.append(el("td", { textContent: v, className: view.keys[i][c] !== null ? "num" : "" })));
       tbody.append(tr);
+      if (result.parts[i]) tr.children[noteAt]?.append(" ", behind(result, view, i, tr));
     }
-    tbody.addEventListener("click", (e) => { const r = e.target.closest("tr"); if (r?.dataset.filter) select(r.dataset.filter); });
+    tbody.addEventListener("click", (e) => { const r = e.target.closest("tr"); if (r?.dataset.filter && !e.target.closest("button")) select(r.dataset.filter); });
     tbody.addEventListener("keydown", (e) => {
       const r = e.target.closest("tr");
-      if (r?.dataset.filter && e.key === "Enter") { select(r.dataset.filter); e.preventDefault(); }
+      if (r?.dataset.filter && e.key === "Enter" && !e.target.closest("button")) { select(r.dataset.filter); e.preventDefault(); }
     });
     const title = "Alerts (Zeek notice.log)";
     const caption = el("caption", { textContent: `${title}${shown.filter.trim() ? ` (filter: ${shown.filter.trim()})` : ""}` });
@@ -660,6 +679,97 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     const bar = el("p", { className: "bar" }, download, " ", el("span", { className: "hint", textContent: "Rules run on the logs of the Connections tab (crates/oxiwatch/rules/builtin.rules, the same file oxiwatch --rules reads). Click an alert to show the packets it counted." }));
     const wrap = el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": title }, table);
     body.replaceChildren(head, bar, wrap, more(idx.length, upto, draw) ?? "");
+  }
+
+  /** The "combined" button of an alert over others or of a sequence: shows what is behind it, under it. */
+  function behind(result, view, i, tr) {
+    const MOST = 50;
+    const button = el("button", { type: "button", className: "alert-parts", textContent: "combined", title: "Show what is behind this alert" });
+    const at = (name) => result.fields.indexOf(name);
+    const cells = result.rows[i].join("\t");
+    const key = `${result.rows.slice(0, i).filter((r) => r[0] === result.rows[i][0] && r.join("\t") === cells).length}\t${cells}`;
+    button.setAttribute("aria-label", `combined: what is behind ${result.rows[i][at("note")]} at ${result.rows[i][at("ts")]}, ${result.rows[i][at("msg")]}`);
+    let open = [];
+    const line = (text, filter) => {
+      const row = el("tr", { className: "alert-part" }, el("td", { colSpan: view.columns.length, textContent: text }));
+      if (filter) {
+        row.tabIndex = 0;
+        row.title = "Show its packets";
+        row.dataset.filter = filter;
+      }
+      return row;
+    };
+    const show = () => {
+      for (const r of open) r.remove();
+      open = [];
+      if (openParts.has(key)) {
+        for (const p of result.parts[i]) {
+          if (p.alerts) {
+            for (const k of p.alerts.slice(0, MOST)) open.push(line(`${result.rows[k][at("note")]}: ${result.rows[k][at("msg")]}`, result.selectors[k]));
+            if (p.alerts.length > MOST) open.push(line(`and ${(p.alerts.length - MOST).toLocaleString("en-US")} more alerts`));
+          } else {
+            open.push(line(`${p.rows.toLocaleString("en-US")} row${p.rows === 1 ? "" : "s"} of ${p.log}.log`, p.selector));
+          }
+        }
+        tr.after(...open);
+      }
+      button.setAttribute("aria-expanded", String(open.length > 0));
+    };
+    button.addEventListener("click", () => {
+      if (!openParts.delete(key)) openParts.add(key);
+      show();
+    });
+    show();
+    return button;
+  }
+
+  /** What is in the My rules box becomes the rules, so nothing typed there is lost. */
+  function takeDraft() {
+    if (draft === null) return;
+    customRules = draft;
+    draft = null;
+    store("oxishark.alerts.custom", customRules);
+  }
+
+  /** The text of a list file, under the same conditions as in oxiwatch (`rules/load.rs`). */
+  async function listText(file) {
+    if (file.size > 64 * 1024 * 1024) throw new Error("the file is larger than 64 MiB");
+    const bytes = await file.arrayBuffer();
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      throw new Error("the file is no UTF-8 text");
+    }
+  }
+
+  /** Picks the files that My rules name in `set .. from "<file>"`; they are read here and go nowhere. */
+  function listPicker() {
+    const input = el("input", { type: "file", id: "alert-lists", multiple: true });
+    const take = async (files) => {
+      const errors = [];
+      const read = await Promise.all(files.map(async (f) => {
+        try {
+          return { name: f.name, text: await listText(f) };
+        } catch (e) {
+          errors.push(`${f.name}: ${e.message}`);
+          return null;
+        }
+      }));
+      const names = new Set(files.map((f) => f.name));
+      listFiles = [...listFiles.filter((f) => !names.has(f.name)), ...read.filter(Boolean)];
+      listErrors = errors;
+      if (shown) askNotices();
+    };
+    input.addEventListener("change", () => {
+      const files = [...input.files];
+      takeDraft();
+      listReading = listReading.then(() => take(files));
+    });
+    const names = listFiles.map((f) => f.name).join(", ");
+    return el("span", {},
+      el("label", { title: 'For rules with set <name> <kind> from "<file>". The files stay in this page.' }, "List files ", input),
+      names ? el("span", { className: "hint", textContent: ` ${names}` }) : "",
+      listErrors.length ? el("span", { className: "err alert-list-errors", textContent: ` ${listErrors.join("; ")}` }) : "");
   }
 
   /** The rule library, the rules that read this file's logs first (then by alerts, then file order). */
@@ -689,27 +799,37 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   /** The value after `key` in a rule's text, or null. */
   const ruleValue = (t, key) => new RegExp(`\\b${key}[ \\t]+([^\\s;}]+)`).exec(t)?.[1] ?? null;
 
-  /** Change the threshold or the window of the nth rule of the user's text. */
-  function setRuleValue(n, key, value) {
-    const b = ruleBlocks(customRules)[n];
-    if (!b) return;
-    const t = customRules.slice(b.start, b.end).replace(new RegExp(`(\\b${key}[ \\t]+)[^\\s;}]+`), (_, k) => k + value.trim());
-    customRules = customRules.slice(0, b.start) + t + customRules.slice(b.end);
+  /** My rules were changed by a button or a field: show, keep and run the new text. */
+  function mineChanged() {
+    const text = document.getElementById("alert-custom");
+    if (text) text.value = customRules; // typing goes on in the new text while the worker answers
     store("oxishark.alerts.custom", customRules);
     askNotices();
+  }
+
+  /** Change the threshold or the window of the user's `nth` rule called `name`. */
+  function setRuleValue(name, nth, key, value) {
+    takeDraft();
+    const b = ruleBlocks(customRules).filter((r) => r.name === name)[nth];
+    if (!b) return mineChanged(); // renamed meanwhile: only the typed text counts
+    const t = customRules.slice(b.start, b.end).replace(new RegExp(`(\\b${key}[ \\t]+)[^\\s;}]+`), (_, k) => k + value.trim());
+    customRules = customRules.slice(0, b.start) + t + customRules.slice(b.end);
+    mineChanged();
   }
 
   /** One card per rule of My rules: threshold and window in fields. */
   function mineCards() {
     const list = el("div", { id: "alert-mine" });
-    ruleBlocks(customRules).forEach((b, n) => {
+    const blocks = ruleBlocks(customRules);
+    blocks.forEach((b, n) => {
+      const nth = blocks.slice(0, n).filter((r) => r.name === b.name).length;
       const t = customRules.slice(b.start, b.end);
       const card = el("div", { className: "rule my" }, el("strong", { textContent: b.name }), " ");
       for (const [key, label] of [["above", "Threshold"], ["window", "Window"]]) {
         const v = ruleValue(t, key);
         const input = el("input", { type: "text", size: 8, value: v ?? "", disabled: v === null, placeholder: v === null ? "none" : "", "aria-label": `${label} of ${b.name}` });
         input.dataset.key = key;
-        input.addEventListener("change", () => { if (input.value.trim()) setRuleValue(n, key, input.value); });
+        input.addEventListener("change", () => { if (input.value.trim()) setRuleValue(b.name, nth, key, input.value); });
         card.append(el("label", {}, `${label} `, input), " ");
       }
       list.append(card);
@@ -719,13 +839,15 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
 
   /** Edit: a copy of a library rule goes to My rules (as My::Name); the original stays. */
   function copyRule(r) {
+    takeDraft();
     const taken = new Set(ruleBlocks(customRules).map((b) => b.name));
     let name = `My::${r.name}`;
     for (let k = 2; taken.has(name); k++) name = `My::${r.name}_${k}`;
-    const text = r.text.replace(/^([ \t]*rule[ \t]+)\S+/m, `$1${name}`).trimEnd();
+    let text = r.text.replace(/^([ \t]*rule[ \t]+)\S+/m, `$1${name}`).trimEnd();
+    // The alerts of an example have its name as it runs here.
+    for (const n of r.needs) text = text.replaceAll(`== ${n.replace(/^Example::/, "")}`, `== ${n}`);
     customRules = `${customRules.trimEnd()}${customRules.trim() ? "\n\n" : ""}${text}\n`;
-    store("oxishark.alerts.custom", customRules);
-    askNotices();
+    mineChanged();
   }
 
   function drawIo(data) {
