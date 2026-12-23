@@ -12,14 +12,14 @@ import os
 import pathlib
 import sys
 
-import tomllib
-
 REPO = pathlib.Path(__file__).resolve().parents[2]
 UNSTAMPED = '<span class="build">Development build</span>'
 
 
 def build_line(commit: str, build: str) -> str:
     """What the page shows, for example: OxiShark 0.0.3, build 426, commit 7004405f839a."""
+    import tomllib  # noqa: PLC0415 - Python 3.11; local builds run on older versions too
+
     cargo = tomllib.loads((REPO / "Cargo.toml").read_text(encoding="utf-8"))
     version = cargo["workspace"]["package"]["version"]
     number = f", build {int(build)}" if build else ""

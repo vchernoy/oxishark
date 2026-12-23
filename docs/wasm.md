@@ -125,8 +125,9 @@ and compare the two sets of checksums at the same revision.
 
 The page names its build at the bottom of the start page and under **Help**, for example
 "OxiShark 0.0.3, build 426, commit 7004405f839a". The build number is the run number of the Pages
-workflow, so it grows with every deploy; the offline HTML downloaded from the site carries the
-same line. A copy built locally says "Development build".
+workflow, so it grows with every new run; the offline HTML downloaded from the site carries the
+same line. A local or CI
+build says "Development build". Stamping needs Python 3.11 or newer.
 
 The versions in the header help reproduce a given build. Different compilers can produce
 different bytes. For an independent check, use a trusted source revision.
