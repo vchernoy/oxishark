@@ -1088,7 +1088,11 @@ impl CopyBlocks {
     /// # Errors
     ///
     /// The sink's error.
+    #[inline]
     pub fn write_pending(&mut self, out: &mut impl io::Write) -> io::Result<()> {
+        if self.pending() == 0 {
+            return Ok(());
+        }
         for group in [&mut self.interfaces, &mut self.secrets, &mut self.names] {
             if !group.is_empty() {
                 out.write_all(group)?;
@@ -1524,8 +1528,9 @@ impl<R: Read> CaptureReader<R> {
             return Err(io::Error::other(reason.to_owned()));
         }
         self.check_copy_block()?;
-        // Fewer bytes than a block header, and no packet to keep.
-        if matches!(self.p.end - self.p.pos, 1..12) {
+        // A packet needs an interface; fewer bytes than a block header are no packet to keep.
+        let bare = matches!(&self.p.dec.state, State::Pcapng { ifaces, .. } if ifaces.is_empty());
+        if bare || matches!(self.p.end - self.p.pos, 1..12) {
             return Err(invalid());
         }
         Ok(header)
@@ -1548,6 +1553,14 @@ impl<R: Read> CaptureReader<R> {
         let other = |s: &str| io::Error::other(s.to_owned());
         if !self.copy_packets || self.done {
             return Ok(false);
+        }
+        // Nearly always a packet comes next; its header is checked when it is read.
+        if let (State::Pcapng { r, .. }, Some(input)) =
+            (&self.p.dec.state, self.p.buf.get(self.p.pos..self.p.end))
+        {
+            if input.len() >= 12 && r.u32(input, 0) == Some(6) {
+                return Ok(false);
+            }
         }
         while self.p.end - self.p.pos < 12 && !self.p.eof {
             self.fill()?;

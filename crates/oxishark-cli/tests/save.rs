@@ -380,6 +380,9 @@ fn errors_known_before_the_first_packet_leave_no_file() {
         assert_eq!(result.status.code(), Some(2), "{what}");
         assert!(!path.exists(), "{what}");
     }
+    let result = pipe(&["-n", "-r-", "-w", dest], &[&s[..], &a].concat());
+    assert_eq!(result.status.code(), Some(2), "packet without an interface");
+    assert!(!path.exists());
     // An error outside the capture.
     let result = pipe(
         &["-n", "-r-", "-w", dest, "--stats-file", "/nonexistent/x"],
