@@ -9,7 +9,7 @@
 //! Safe Rust only; every read is bounds-checked and a short or malformed record yields the fields
 //! that could be read before the data ran out.
 
-use crate::dissect::Fields;
+use crate::dissect::{FieldPlan, Fields};
 
 /// The handshake message types tshark names (the others show an empty handshake node).
 fn known_handshake(t: u8) -> bool {
@@ -93,14 +93,18 @@ pub(crate) fn port_app(port: u16) -> Option<&'static str> {
 /// Where the fields go: a frame's list (which keeps only the fields asked for), or a plain list.
 pub(crate) enum Sink<'a> {
     Frame(&'a mut Fields),
-    List(&'a mut Vec<(&'static str, String)>),
+    List(&'a mut Vec<(&'static str, String)>, &'a FieldPlan),
 }
 
 impl Sink<'_> {
     fn put(&mut self, name: &'static str, value: impl FnOnce() -> String) {
         match self {
             Self::Frame(f) => f.set_text(name, value),
-            Self::List(v) => v.push((name, value())),
+            Self::List(v, plan) => {
+                if plan.wants(name) {
+                    v.push((name, value()));
+                }
+            }
         }
     }
 }
@@ -555,12 +559,7 @@ fn sid_hash(b: &[u8]) -> u32 {
 }
 
 fn hex(b: &[u8]) -> String {
-    use std::fmt::Write;
-    b.iter()
-        .fold(String::with_capacity(b.len() * 2), |mut s, c| {
-            let _ = write!(s, "{c:02x}");
-            s
-        })
+    crate::dissect::hex_text(b)
 }
 
 /// A `ClientHello` (`server` false) or `ServerHello` body.
@@ -968,7 +967,13 @@ mod tests {
 
     fn run(d: &[u8], registered: bool, st: &mut State, dir: usize) -> Vec<(&'static str, String)> {
         let mut v = Vec::new();
-        dissect(d, registered, st, dir, &mut Sink::List(&mut v));
+        dissect(
+            d,
+            registered,
+            st,
+            dir,
+            &mut Sink::List(&mut v, &FieldPlan::default()),
+        );
         v
     }
 

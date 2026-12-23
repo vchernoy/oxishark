@@ -235,12 +235,17 @@ pub(crate) struct Outcome {
     pub tcp: Pairs,
     /// The HTTP fields of the messages that end in this segment.
     pub http: Pairs,
+    /// A message that begins and ends in this segment has HTTP fields, kept by the plan or not.
+    pub found: bool,
     /// The protocols tshark shows for them, `tcp.segments` where the reassembly ends.
     pub chain: Vec<&'static str>,
 }
 
-fn scratch(compat: crate::dissect::Compat) -> Fields {
-    Fields::scratch(compat)
+/// The release to follow and the fields to keep.
+type Mode<'a> = (Compat, &'a crate::dissect::FieldPlan);
+
+fn scratch((compat, plan): Mode<'_>) -> Fields {
+    Fields::scratch_for(compat, plan)
 }
 
 /// Queues the requests in `fields`: whether each was a HEAD one (its response has no body).
@@ -263,14 +268,14 @@ fn scan(
     data: &[u8],
     seq: u32,
     frame: u32,
-    compat: crate::dissect::Compat,
+    mode: Mode<'_>,
     heads: &mut Heads,
     out: &mut Outcome,
     fin: bool,
 ) {
     let mut off = 0usize;
     while let Some(rest) = data.get(off..).filter(|r| !r.is_empty()) {
-        let mut tmp = scratch(compat);
+        let mut tmp = scratch(mode);
         let response = is_response(rest.trim_ascii_start());
         let head = response && heads.front();
         let (ext, start) = http::extent(rest, head, &mut tmp);
@@ -282,6 +287,7 @@ fn scan(
                 }
                 note_methods(&tmp.0, heads);
                 out.chain.extend(tmp.11.iter().copied());
+                out.found |= tmp.7.found;
                 out.http.extend(tmp.0);
                 off += e.max(1);
             }
@@ -292,6 +298,7 @@ fn scan(
                 }
                 note_methods(&tmp.0, heads);
                 out.chain.extend(tmp.11.iter().copied());
+                out.found |= tmp.7.found;
                 out.http.extend(tmp.0);
                 break;
             }
@@ -339,7 +346,7 @@ pub(crate) fn feed(
     stash: &mut Vec<Pending>,
     done: &mut Option<(u32, u32)>,
     i: &Input<'_>,
-    compat: crate::dissect::Compat,
+    mode: Mode<'_>,
     heads: &mut Heads,
 ) -> Outcome {
     let mut out = Outcome::default();
@@ -488,7 +495,7 @@ pub(crate) fn feed(
                         }
                     }
                 } else if p.contig > before {
-                    let mut tmp = scratch(compat);
+                    let mut tmp = scratch(mode);
                     // Whether it is a response (and so what the last request was) shows only
                     // once enough of the first line is here.
                     p.response = is_response(p.held.trim_ascii_start());
@@ -548,7 +555,7 @@ pub(crate) fn feed(
         }
         let Some(p) = slot.take() else { return out };
         let length = whole.or(end).unwrap_or(p.contig);
-        if i.flagged && matches!(compat, Compat::V46 | Compat::V46Early) {
+        if i.flagged && matches!(mode.0, Compat::V46 | Compat::V46Early) {
             // 4.6 puts the message together at a flagged segment too but shows no reassembly
             // fields there.
             *done = None;
@@ -600,7 +607,7 @@ pub(crate) fn feed(
                     rest,
                     p.start.wrapping_add(at),
                     i.frame,
-                    compat,
+                    mode,
                     heads,
                     &mut out,
                     false,
@@ -608,7 +615,7 @@ pub(crate) fn feed(
                 return out;
             }
             scan(
-                slot, &p.held, p.start, i.frame, compat, heads, &mut out, false,
+                slot, &p.held, p.start, i.frame, mode, heads, &mut out, false,
             );
             return out;
         }
@@ -620,7 +627,7 @@ pub(crate) fn feed(
         seq = i.seq.wrapping_add(u32::try_from(cut).unwrap_or(0));
     }
     if bound {
-        scan(slot, payload, seq, i.frame, compat, heads, &mut out, i.fin);
+        scan(slot, payload, seq, i.frame, mode, heads, &mut out, i.fin);
     }
     out
 }
