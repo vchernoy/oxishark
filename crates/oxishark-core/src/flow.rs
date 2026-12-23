@@ -1631,7 +1631,11 @@ impl Conv {
             dirs: [Dir::new(compat), Dir::new(compat)],
             completeness: 0,
             heads: crate::reasm::Heads::default(),
-            tls: crate::tls::State::on_port(0, !compat.is_40_or_42() && compat != Compat::V44),
+            tls: crate::tls::State::on_port(
+                0,
+                !compat.is_40_or_42() && compat != Compat::V44,
+                compat.ja_level(),
+            ),
             http_bound: false,
             http_upgraded: false,
             handshake_rtt: 0,

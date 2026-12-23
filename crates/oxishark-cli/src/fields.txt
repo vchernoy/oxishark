@@ -746,6 +746,12 @@
 *|F|Session Ticket|tls.handshake.session_ticket|FT_BYTES|tls||0x0|New Session Ticket
 *|F|Signature length|tls.handshake.client_cert_vrfy.sig_len|FT_UINT16|tls|BASE_DEC|0x0|Length of CertificateVerify's signature
 *|F|Signature|tls.handshake.client_cert_vrfy.sig|FT_BYTES|tls||0x0|CertificateVerify's signature
+*|F|JA3 Fullstring|tls.handshake.ja3_full|FT_STRING|tls||0x0|
+*|F|JA3|tls.handshake.ja3|FT_STRING|tls||0x0|
+*|F|JA3S Fullstring|tls.handshake.ja3s_full|FT_STRING|tls||0x0|
+*|F|JA3S|tls.handshake.ja3s|FT_STRING|tls||0x0|
+4.2,4.4,4.6|F|JA4|tls.handshake.ja4|FT_STRING|tls||0x0|
+4.2,4.4,4.6|F|JA4_r|tls.handshake.ja4_r|FT_STRING|tls||0x0|
 *|F|PSK Key Exchange Modes Length|tls.extension.psk_ke_modes_length|FT_UINT8|tls|BASE_DEC|0x0|
 *|F|PSK Key Exchange Mode|tls.extension.psk_ke_mode|FT_UINT8|tls|BASE_DEC|0x0|Key exchange modes where the client supports use of PSKs
 *|F|This session reuses previously negotiated keys (Session resumption)|tls.resumed|FT_NONE|tls||0x0|
