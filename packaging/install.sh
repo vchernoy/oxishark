@@ -91,9 +91,13 @@ for program in $programs; do
 done
 for program in $programs; do
   mv -f "$dir/.$program.new" "$dir/$program"
-  say "installed $("$dir/$program" --version) to $dir/$program"
+  version=$("$dir/$program" --version) || die "$dir/$program does not run"
+  say "installed $version to $dir/$program"
 done
-[ "$programs" != oxishark ] || say "this release has no oxiwatch; it comes with releases after 0.0.2"
+if [ "$programs" = oxishark ]; then
+  say "this release has no oxiwatch (releases after 0.0.2 do)"
+  [ ! -e "$dir/oxiwatch" ] || say "the oxiwatch already in $dir was left unchanged"
+fi
 case ":$PATH:" in
   *":$dir:"*) ;;
   *) say "$dir is not on your PATH; add it, for example: export PATH=\"$dir:\$PATH\"" ;;

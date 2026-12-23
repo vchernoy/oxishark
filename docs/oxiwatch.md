@@ -444,10 +444,9 @@ when given all three):
 cargo publish -p oxishark-core -p oxishark-input -p oxiwatch
 ```
 
-`oxishark-core` is at 0.0.2 because 0.0.1 on crates.io predates the API that `oxishark-input` and
-`oxiwatch` use; the workspace version, which drives CLI releases, is unchanged. Releases
-after 0.0.2 ship `oxiwatch` in the same archive as `oxishark`, and the install scripts and the
-Homebrew formula install both ([releasing.md](releasing.md)).
+All crates share the workspace version. Releases after 0.0.2 ship `oxiwatch` in the same archive
+as `oxishark`, and the install scripts and the Homebrew formula install both
+([releasing.md](releasing.md)).
 
 ## Rules and notice.log
 

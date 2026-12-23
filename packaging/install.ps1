@@ -79,10 +79,14 @@
     foreach ($program in $programs) {
         $exe = Join-Path $dir $program
         $version = & $exe --version
+        if ($LASTEXITCODE -ne 0) { throw "oxishark installer: $exe does not run" }
         Write-Host "oxishark installer: installed $version to $exe"
     }
     if ($programs -notcontains 'oxiwatch.exe') {
-        Write-Host 'oxishark installer: this release has no oxiwatch; it comes with releases after 0.0.2'
+        Write-Host 'oxishark installer: this release has no oxiwatch (releases after 0.0.2 do)'
+        if (Test-Path (Join-Path $dir 'oxiwatch.exe')) {
+            Write-Host "oxishark installer: the oxiwatch.exe already in $dir was left unchanged"
+        }
     }
 
     if ($env:OXISHARK_NO_MODIFY_PATH -ne '1') {
