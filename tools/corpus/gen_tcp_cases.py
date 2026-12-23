@@ -398,6 +398,33 @@ def chunk_empty_size_line_after_a_chunk(c):
     _chunked_body(c, b"5\r\nhello\r\n\r\nGET /b HTTP/1.1\r\n\r\n")
 
 
+def _bad_line(c, head):
+    c.handshake()
+    c.request(b"POST /a HTTP/1.1\r\n" + head)
+
+
+def bad_line_then_chunked_waits(c):
+    """A line with no colon, then `Transfer-Encoding: chunked`: the body is chunked, an unfinished
+    chunk is waited for."""
+    _bad_line(c, b"bad line\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nab")
+
+
+def chunked_then_bad_line_completes(c):
+    """The same lines the other way round, with the last chunk: the request is complete."""
+    _bad_line(c, b"Transfer-Encoding: chunked\r\nbad line\r\n\r\n0\r\n\r\n")
+
+
+def length_before_bad_line_waits(c):
+    """A `Content-Length` before the bad line counts when none follows it: the missing body is
+    waited for."""
+    _bad_line(c, b"Content-Length: 10\r\nbad line\r\n\r\nab")
+
+
+def length_after_bad_line_wins(c):
+    """A second `Content-Length` after the bad line wins: the request is complete."""
+    _bad_line(c, b"Content-Length: 10\r\nbad line\r\nContent-Length: 2\r\n\r\nab")
+
+
 CASES = [
     spurious_one_segment,
     retransmitted_then_spurious,
@@ -425,6 +452,10 @@ CASES = [
     chunk_last_chunk_alone,
     chunk_data_followed_by_junk,
     chunk_empty_size_line_after_a_chunk,
+    bad_line_then_chunked_waits,
+    chunked_then_bad_line_completes,
+    length_before_bad_line_waits,
+    length_after_bad_line_wins,
     retransmit_then_more_pieces,
     retransmit_then_last_piece,
     retransmit_then_one_byte,

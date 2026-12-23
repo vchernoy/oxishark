@@ -15,7 +15,7 @@
 
 mod data;
 pub(crate) mod icmp;
-pub use icmp::IcmpSrt;
+pub use icmp::{EchoHistory, IcmpSrt};
 pub(crate) mod fragments;
 mod hosts;
 use crate::capture::Frame;

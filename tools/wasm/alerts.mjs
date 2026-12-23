@@ -4,7 +4,8 @@
 // line (except the #open/#close clock lines), the table must have one row per notice, and a click on
 // an alert must set a display filter that shows exactly the packets `oxishark -Y <filter>` selects.
 // Turning a rule off removes its alerts (and is remembered), the user's own rules add theirs, a
-// mistake in them is reported, and the tab fits a 390 px phone screen.
+// mistake in them is reported, the rule library (built-in and example rules, hints from the open
+// file, Edit makes a copy in My rules) works, and the tab fits a 390 px phone screen.
 // Usage: node tools/wasm/alerts.mjs [chromium|webkit] [file.pcap ...]
 // Needs `playwright` with the browser, target/release/oxishark and target/release/oxiwatch.
 import assert from "node:assert/strict";
@@ -126,6 +127,67 @@ async function checkSwitches(page, file) {
   console.log(`[${browserName}] switches: a rule off removes its alerts and is remembered; own rules equal oxiwatch; mistakes reported`);
 }
 
+/** The rule library: all ready-made rules, built-in on, examples off, rules with rows first, Edit copies. */
+async function checkLibrary(page, file) {
+  await page.evaluate(() => { localStorage.clear(); });
+  await page.reload();
+  await open(page, file);
+  await alerts(page);
+  const list = await page.$$eval("#alert-rules .rule", (rs) => rs.map((r) => ({
+    label: r.querySelector("label").textContent.trim(),
+    key: r.querySelector("input").value,
+    on: r.querySelector("input").checked,
+    idle: r.classList.contains("idle"),
+    count: r.querySelector(".alert-count").textContent,
+    about: r.querySelector(".alert-about").textContent,
+  })));
+  assert.equal(list.length, 11, "3 built-in and 8 example rules");
+  assert.equal(new Set(list.map((r) => r.key)).size, 11, "the keys are unique");
+  assert.equal(list.filter((r) => r.label.startsWith("built-in / ")).length, 3);
+  assert.equal(list.filter((r) => r.label.startsWith("example / ")).length, 8);
+  assert.deepEqual(list.filter((r) => r.on).map((r) => r.label).sort(),
+    ["built-in / Conn::Repeated_Failures", "built-in / DNS::NXDOMAIN_Storm", "built-in / Scan::Port_Scan"], "only the built-in rules are on");
+  assert.ok(list.every((r) => r.about.length > 20), "every rule has a description");
+  assert.ok(list.some((r) => r.label === "built-in / Scan::Port_Scan") && list.some((r) => r.label === "example / Scan::Port_Scan"), "same name, two sources");
+  // Rules whose log has rows in this file come first; each says how many alerts it gives here.
+  const firstIdle = list.findIndex((r) => r.idle);
+  assert.ok(firstIdle > 0 && list.slice(firstIdle).every((r) => r.idle), "rules with rows first");
+  assert.ok(list.slice(0, firstIdle).every((r) => /alerts? on this file/.test(r.count)), "alert counts");
+  assert.equal(list.find((r) => r.key === "Scan::Port_Scan").count, "1 alert on this file");
+  assert.match(list.find((r) => r.key === "DNS::NXDOMAIN_Storm").count, /no dns\.log rows/);
+  // Turning an example on runs it under its own name, next to the built-in rule of that name.
+  await redrawn(page, () => page.check("#alert-rules input[value='Example::Scan::Port_Scan']"));
+  assert.match(await page.$eval("#stats-note", (n) => n.textContent), /alerts|No alerts/, "an example rule runs");
+  await redrawn(page, () => page.uncheck("#alert-rules input[value='Example::Scan::Port_Scan']"));
+  // Edit copies the example to My rules; the threshold is a field, the whole text is in the box.
+  await page.click("#alert-rules button[data-key='Example::Scan::Port_Scan']");
+  await page.waitForSelector("#alert-mine .rule");
+  assert.equal(await page.$eval("#alert-mine strong", (n) => n.textContent), "My::Scan::Port_Scan");
+  assert.equal(await page.inputValue("#alert-mine input[data-key=above]"), "50");
+  assert.equal(await page.inputValue("#alert-mine input[data-key=window]"), "60s");
+  assert.match(await page.inputValue("#alert-custom"), /rule My::Scan::Port_Scan \{[\s\S]*above\s+50/);
+  await redrawn(page, async () => { await page.fill("#alert-mine input[data-key=above]", "3"); await page.press("#alert-mine input[data-key=above]", "Tab"); });
+  const mine = await page.inputValue("#alert-custom");
+  assert.match(mine, /above\s+3\n/);
+  const own = join(root, "target/alerts-copy.rules");
+  writeFileSync(own, mine);
+  assert.deepEqual(body(await downloaded(page)), body(notices(file, [builtin, own])), "the copy differs from oxiwatch");
+  assert.ok((await rowsOf(page)).some(([n]) => n === "My::Scan::Port_Scan"), "the copy fired");
+  // The original is unchanged: a second copy starts from 50 again, and the example is still off.
+  await page.click("#alert-rules button[data-key='Example::Scan::Port_Scan']");
+  await page.waitForFunction(() => document.querySelectorAll("#alert-mine .rule").length === 2);
+  assert.equal(await page.inputValue("#alert-mine .rule:nth-child(2) input[data-key=above]"), "50");
+  assert.equal(await page.isChecked("#alert-rules input[value='Example::Scan::Port_Scan']"), false);
+  // Saved values keep working: the copy and the switches survive a reload.
+  await page.reload();
+  await open(page, file);
+  await alerts(page);
+  assert.equal(await page.$$eval("#alert-mine .rule", (r) => r.length), 2, "My rules are remembered");
+  await page.fill("#alert-custom", "");
+  await redrawn(page, () => page.click("#alert-apply"));
+  console.log(`[${browserName}] library: 3 built-in + 8 example rules, hints first, Edit copies and the original stays`);
+}
+
 async function checkPhone(browser, file) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   page.on("pageerror", (e) => fail("page error", String(e)));
@@ -161,6 +223,7 @@ try {
   await checkClick(page, join(root, "web/examples/portscan.pcap"));
   await checkClick(page, join(root, "web/examples/nxdomain.pcap"));
   await checkSwitches(page, join(root, "web/examples/portscan.pcap"));
+  await checkLibrary(page, join(root, "web/examples/portscan.pcap"));
   await page.close();
   await checkPhone(browser, join(root, "web/examples/portscan.pcap"));
 } finally {

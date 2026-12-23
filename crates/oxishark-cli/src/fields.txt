@@ -143,12 +143,15 @@
 *|P|Domain Name System|dns
 *|P|Multicast Domain Name System|mdns
 *|P|Link-local Multicast Name Resolution|llmnr
+*|F|Length|dns.length|FT_UINT16|dns|BASE_DEC|0x0|Length of DNS-over-TCP request or response
 *|F|Flags|dns.flags|FT_UINT16|dns|BASE_HEX|0x0|
 *|F|Response|dns.flags.response|FT_BOOLEAN|dns|16|0x8000|Is the message a response?
 *|F|Opcode|dns.flags.opcode|FT_UINT16|dns|BASE_DEC|0x7800|Operation code
 *|F|Authoritative|dns.flags.authoritative|FT_BOOLEAN|dns|16|0x400|Is the server is an authority for the domain?
+*|F|Conflict|dns.flags.conflict|FT_BOOLEAN|dns|16|0x400|Did we receive multiple responses to a query?
 *|F|Truncated|dns.flags.truncated|FT_BOOLEAN|dns|16|0x200|Is the message truncated?
 *|F|Recursion desired|dns.flags.recdesired|FT_BOOLEAN|dns|16|0x100|Do query recursively?
+*|F|Tentative|dns.flags.tentative|FT_BOOLEAN|dns|16|0x100|Is the responder authoritative for the name, but not yet verified the uniqueness?
 *|F|Recursion available|dns.flags.recavail|FT_BOOLEAN|dns|16|0x80|Can the server do recursive queries?
 *|F|Z|dns.flags.z|FT_BOOLEAN|dns|16|0x40|Z flag
 *|F|Answer authenticated|dns.flags.authenticated|FT_BOOLEAN|dns|16|0x20|Was the reply data authenticated by the server?
@@ -157,11 +160,13 @@
 *|F|Transaction ID|dns.id|FT_UINT16|dns|BASE_HEX|0x0|Identification of transaction
 *|F|Type|dns.qry.type|FT_UINT16|dns|BASE_DEC|0x0|Query Type
 *|F|Class|dns.qry.class|FT_UINT16|dns|BASE_HEX|0x0|Query Class
+*|F|"QU" question|dns.qry.qu|FT_BOOLEAN|dns|16|0x8000|QU flag
 *|F|Name|dns.qry.name|FT_STRING|dns||0x0|Query Name
 *|F|Name Length|dns.qry.name.len|FT_UINT16|dns|BASE_DEC|0x0|Query Name Len
 *|F|Label Count|dns.count.labels|FT_UINT16|dns|BASE_DEC|0x0|Query Label Count
 *|F|Type|dns.resp.type|FT_UINT16|dns|BASE_DEC|0x0|Response Type
 *|F|Class|dns.resp.class|FT_UINT16|dns|BASE_HEX|0x0|Response Class
+*|F|Cache flush|dns.resp.cache_flush|FT_BOOLEAN|dns|16|0x8000|Cache flush flag
 *|F|Higher bits in extended RCODE|dns.resp.ext_rcode|FT_UINT8|dns|BASE_HEX|0x0|
 *|F|EDNS0 version|dns.resp.edns0_version|FT_UINT8|dns|BASE_DEC|0x0|
 *|F|Z|dns.resp.z|FT_UINT16|dns|BASE_HEX|0x0|
@@ -220,15 +225,92 @@
 *|F|Mail Exchange|dns.mx.mail_exchange|FT_STRING|dns||0x0|
 *|F|TXT Length|dns.txt.length|FT_UINT8|dns|BASE_DEC|0x0|
 *|F|TXT|dns.txt|FT_STRING|dns||0x0|
+*|F|SvcPriority|dns.svcb.svcpriority|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|TargetName|dns.svcb.targetname|FT_STRING|dns||0x0|
+*|F|SvcParamKey|dns.svcb.svcparam.key|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|SvcParamValue length|dns.svcb.svcparam.value.length|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|SvcParamValue|dns.svcb.svcparam.value|FT_BYTES|dns||0x0|
+*|F|SvcParam|dns.svcb.svcparam|FT_NONE|dns||0x0|
+*|F|Mandatory key|dns.svcb.svcparam.mandatory.key|FT_UINT16|dns|BASE_DEC|0x0|Mandatory keys in this RR
+*|F|ALPN length|dns.svcb.svcparam.alpn.length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|ALPN|dns.svcb.svcparam.alpn|FT_STRING|dns||0x0|Additional supported protocols
+*|F|Port|dns.svcb.svcparam.port|FT_UINT16|dns|BASE_DEC|0x0|Port for alternative endpoint
+*|F|IP|dns.svcb.svcparam.ipv4hint.ip|FT_IPv4|dns||0x0|IPv4 address hints
+4.0|F|ECHConfig|dns.svcb.svcparam.echconfig|FT_BYTES|dns||0x0|Encrypted ClientHello (ECH) infos
+*|F|IP|dns.svcb.svcparam.ipv6hint.ip|FT_IPv6|dns||0x0|IPv6 address hints
+4.2,4.4,4.6|F|DoH path|dns.svcb.svcparam.dohpath|FT_STRING|dns||0x0|DoH URI template
+*|F|ODoHConfig|dns.svcb.svcparam.odohconfig|FT_BYTES|dns||0x0|Oblivious DoH keys
+*|F|SPF Length|dns.spf.length|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|SPF|dns.spf|FT_STRING|dns||0x0|
+*|F|Type Covered|dns.rrsig.type_covered|FT_UINT16|dns|BASE_DEC|0x0|Identifies the type of the RRset that is covered by this RRSIG record
+*|F|Algorithm|dns.rrsig.algorithm|FT_UINT8|dns|BASE_DEC|0x0|Identifies the cryptographic algorithm used to create the signature
+*|F|Labels|dns.rrsig.labels|FT_UINT8|dns|BASE_DEC|0x0|Specifies the number of labels in the original RRSIG RR owner name
+*|F|Original TTL|dns.rrsig.original_ttl|FT_UINT32|dns|BASE_DEC|0x0|Specifies the TTL of the covered RRset as it appears in the authoritative zone
+*|F|Signature Expiration|dns.rrsig.signature_expiration|FT_ABSOLUTE_TIME|dns||0x0|Specify a validity period for the signature
+*|F|Signature Inception|dns.rrsig.signature_inception|FT_ABSOLUTE_TIME|dns||0x0|Specify a validity period for the signature
+*|F|Key Tag|dns.rrsig.key_tag|FT_UINT16|dns|BASE_DEC|0x0|Contains the key tag value of the DNSKEY RR that validates this signature
+*|F|Signer's name|dns.rrsig.signers_name|FT_STRING|dns||0x0|Identifies the owner name of the DNSKEY RR that a validator is supposed to use to validate this signature
+*|F|Signature|dns.rrsig.signature|FT_BYTES|dns||0x0|Contains the cryptographic signature that covers the RRSIG RDATA
+*|F|Flags|dns.dnskey.flags|FT_UINT16|dns|BASE_HEX|0x0|
+*|F|Zone Key|dns.dnskey.flags.zone_key|FT_BOOLEAN|dns|16|0x100|
+*|F|Key Revoked|dns.dnskey.flags.key_revoked|FT_BOOLEAN|dns|16|0x80|
+*|F|Protocol|dns.dnskey.protocol|FT_UINT8|dns|BASE_DEC|0x0|Must be 3
+*|F|Algorithm|dns.dnskey.algorithm|FT_UINT8|dns|BASE_DEC|0x0|Identifies the public key's cryptographic algorithm and determines the format of the Public Key field
+*|F|Key id|dns.dnskey.key_id|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Public Key|dns.dnskey.public_key|FT_BYTES|dns||0x0|
 *|F|Dname|dns.dname|FT_STRING|dns||0x0|
+*|F|Next Domain Name|dns.nsec.next_domain_name|FT_STRING|dns||0x0|
 *|F|Name Server|dns.ns|FT_STRING|dns||0x0|
+*|F|Option|dns.opt|FT_NONE|dns||0x0|
+*|F|Option Code|dns.opt.code|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Option Length|dns.opt.len|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Option Data|dns.opt.data|FT_BYTES|dns||0x0|
+*|F|DAU|dns.opt.dau|FT_UINT8|dns|BASE_DEC|0x0|DNSSEC Algorithm Understood
+*|F|DHU|dns.opt.dhu|FT_UINT8|dns|BASE_DEC|0x0|DS Hash Understood
+*|F|N3U|dns.opt.n3u|FT_UINT8|dns|BASE_DEC|0x0|NSEC3 Hash Understood
+*|F|Family|dns.opt.client.family|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Source Netmask|dns.opt.client.netmask|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Scope Netmask|dns.opt.client.scope|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Client Subnet|dns.opt.client.addr|FT_BYTES|dns||0x0|
+*|F|Client Subnet|dns.opt.client.addr4|FT_IPv4|dns||0x0|
+*|F|Client Subnet|dns.opt.client.addr6|FT_IPv6|dns||0x0|
+*|F|Client Cookie|dns.opt.cookie.client|FT_BYTES|dns||0x0|
+*|F|Server Cookie|dns.opt.cookie.server|FT_BYTES|dns||0x0|
+*|F|Timeout|dns.opt.edns_tcp_keepalive.timeout|FT_UINT16|dns|BASE_DEC|0x0|an idle timeout value for the TCP connection, specified in units of 100 milliseconds
+*|F|Padding|dns.opt.padding|FT_BYTES|dns||0x0|The PADDING octets SHOULD be set to 0x00
+*|F|Closest Trust Point|dns.opt.chain.fqdn|FT_STRING|dns||0x0|A variable length Fully Qualified Domain Name (FQDN) in DNS wire format of the requested start point of the chain
+*|F|Info Code|dns.opt.ext_error.info_code|FT_UINT16|dns|BASE_DEC|0x0|
+*|F|Extra Text|dns.opt.ext_error.extra_text|FT_STRING|dns||0x0|
+4.4,4.6|F|Agent Domain|dns.opt.agent_domain|FT_STRING|dns||0x0|
+4.6|F|Labelcount|dns.opt.zoneversion.labelcount|FT_UINT8|dns|BASE_DEC|0x0|
+4.6|F|Type|dns.opt.zoneversion.type|FT_UINT8|dns|BASE_DEC|0x0|
+4.6|F|SOA-SERIAL|dns.opt.zoneversion.soa|FT_UINT32|dns|BASE_DEC|0x0|
+4.6|F|Version|dns.opt.zoneversion.version|FT_BYTES|dns||0x0|
 *|F|Questions|dns.count.queries|FT_UINT16|dns|BASE_DEC|0x0|Number of queries in packet
 *|F|Zones|dns.count.zones|FT_UINT16|dns|BASE_DEC|0x0|Number of zones in packet
 *|F|Answer RRs|dns.count.answers|FT_UINT16|dns|BASE_DEC|0x0|Number of answers in packet
 *|F|Prerequisites|dns.count.prerequisites|FT_UINT16|dns|BASE_DEC|0x0|Number of prerequisites in packet
 *|F|Authority RRs|dns.count.auth_rr|FT_UINT16|dns|BASE_DEC|0x0|Number of authoritative records in packet
 *|F|Updates|dns.count.updates|FT_UINT16|dns|BASE_DEC|0x0|Number of updates records in packet
+*|F|Hash algorithm|dns.nsec3.algo|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|NSEC3 flags|dns.nsec3.flags|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|NSEC3 Opt-out flag|dns.nsec3.flags.opt_out|FT_BOOLEAN|dns|8|0x1|
+*|F|NSEC3 iterations|dns.nsec3.iterations|FT_UINT16|dns|BASE_DEC|0x0|Number of hashing iterations
+*|F|Salt length|dns.nsec3.salt_length|FT_UINT8|dns|BASE_DEC|0x0|Length of salt in bytes
+*|F|Salt value|dns.nsec3.salt_value|FT_BYTES|dns||0x0|
+*|F|Hash length|dns.nsec3.hash_length|FT_UINT8|dns|BASE_DEC|0x0|Length in bytes of next hashed owner
+*|F|Next hashed owner|dns.nsec3.hash_value|FT_STRING|dns||0x0|
+*|F|Request In|dns.response_to|FT_FRAMENUM|dns||0x0|This is a response to the DNS query in this frame
+*|F|Retransmission|dns.retransmission|FT_BOOLEAN|dns|0|0x0|This is a retransmission
+*|F|Retransmitted request. Original request in|dns.retransmit_request_in|FT_FRAMENUM|dns||0x0|This is a retransmitted DNS query
+*|F|Retransmitted response. Original response in|dns.retransmit_response_in|FT_FRAMENUM|dns||0x0|This is a retransmitted DNS response
+*|F|Time|dns.time|FT_RELATIVE_TIME|dns||0x0|The time between the Query and the Response
+*|F|Unsolicited|dns.unsolicited|FT_BOOLEAN|dns|0|0x0|This is an unsolicited response
 *|F|Additional RRs|dns.count.add_rr|FT_UINT16|dns|BASE_DEC|0x0|Number of additional records in packet
+*|F|Key id|dns.ds.key_id|FT_UINT16|dns|BASE_HEX|0x0|
+*|F|Algorithm|dns.ds.algorithm|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Digest Type|dns.ds.digest_type|FT_UINT8|dns|BASE_DEC|0x0|
+*|F|Digest|dns.ds.digest|FT_BYTES|dns||0x0|
 *|F|CAA Flags|dns.caa.flags|FT_UINT8|dns|BASE_HEX|0x0|
 *|F|Issuer Critical|dns.caa.flags.issuer_critical|FT_BOOLEAN|dns|8|0x80|Other CAs must not issue certificates
 *|F|Issue|dns.caa.issue|FT_STRING|dns||0x0|CA which is allowed to issue certificates
@@ -240,6 +322,9 @@
 *|F|Value|dns.caa.value|FT_STRING|dns||0x0|
 *|F|Extraneous Data Bytes|dns.extraneous.data|FT_BYTES|dns||0x0|
 *|F|Extraneous Data Length|dns.extraneous.length|FT_INT32|dns|BASE_DEC|0x0|
+*|F|Buffer too short to compute a key id|dns.key_id_buffer_too_short|FT_NONE|dns||0x0|
+*|F|DNS query retransmission|dns.retransmit_request|FT_NONE|dns||0x0|
+*|F|DNS response retransmission|dns.retransmit_response|FT_NONE|dns||0x0|
 *|F|Extraneous data|dns.extraneous|FT_NONE|dns||0x0|
 *|P|Ethernet|eth
 *|F|Destination|eth.dst|FT_ETHER|eth||0x0|Destination Hardware Address

@@ -637,7 +637,7 @@ async function checkStorage(browser, base, file) {
   // 5. The deployed copy: pages.yml stamps every asset URL (?v=<commit>); the stamped page must work.
   const stamped = mkdtempSync(join(tmpdir(), "oxishark-stamped-"));
   cpSync(join(root, "web"), stamped, { recursive: true });
-  execFileSync("python3", [join(root, "tools/wasm/stamp.py"), stamped, "0123456789abcdef"], { stdio: "ignore" });
+  execFileSync("python3", [join(root, "tools/wasm/stamp.py"), stamped, "0123456789abcdef", "42"], { stdio: "ignore" });
   const srv = await serve(0, stamped);
   const c = await browser.newContext({ viewport: { width: 1280, height: 700 } });
   const urls = [];
@@ -645,6 +645,15 @@ async function checkStorage(browser, base, file) {
   const p = await c.newPage();
   p.on("pageerror", (e) => fail("[stamped] page error", String(e)));
   await p.goto(`http://127.0.0.1:${srv.address().port}/`);
+  // The build line: on the start page, under Help, and in the offline HTML of the same deploy.
+  const buildLine = /^OxiShark \d+\.\d+\.\d+, build 42, commit 0123456789ab$/;
+  const start = p.locator("#welcome .build");
+  if (!await start.isVisible() || (await p.locator(".build").allTextContents()).some((t) => !buildLine.test(t)) ||
+      !(await start.locator("a").getAttribute("href")).endsWith("/commit/0123456789abcdef") ||
+      readFileSync(join(stamped, "pkg/oxishark.html"), "utf8").split(", build 42, commit ").length !== 3 ||
+      !readFileSync(join(root, "web/pkg/oxishark.html"), "utf8").includes("Development build")) {
+    fail("[stamped] wrong build line", await p.locator(".build").allTextContents());
+  }
   await p.click('button[data-example="varied.pcap"]');
   await p.waitForFunction(() => /frames parsed|error/.test(document.getElementById("status").textContent), null, { timeout: 30000 });
   const guide = await browser.newPage();
