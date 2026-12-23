@@ -76,7 +76,8 @@ old conversations are forgotten: [how to notice it](docs/tcp-history.md).
 ### Works today
 
 This page describes the `main` branch, which [oxishark.org](https://oxishark.org/) runs too.
-The CLI has what the latest release had; for changes made since then, [build from source](#install-the-cli).
+The released programs can be behind it; for changes made since the latest release,
+[build from source](#install-the-cli).
 
 | Area | Supported |
 | --- | --- |
@@ -147,9 +148,9 @@ confirms it.
 values of 515 fields equal those of tshark 4.2.2 packet by packet, 99.56% with TCP analysis on and 99.45% with TCP
 reassembly on. Nearly all of the differences are in fields added the same day: the 174 older ones match at 100%, 100% and 99.96%.
 
-The Linux binary of release 0.0.2, which the install script downloads, takes about twice as long as a source build of
-`main`: 3.31 s on the 500 MB capture, still about 6.5 times faster than tshark ([#767](../../issues/767)). The macOS binary is
-8.1 to 8.6 times faster than tshark.
+The published Linux binary of release 0.0.2 took about twice as long as a source build of `main`: 3.31 s on the 500 MB
+capture, still about 6.5 times faster than tshark. Release 0.0.3 has a change for this ([#767](../../issues/767)); it is
+not measured here yet. The macOS binary of 0.0.2 was 8.1 to 8.6 times faster than tshark.
 
 Methods and earlier runs: [blind checks](docs/blind-checks.md), [speed history](docs/speed-history.md) and
 [benchmarks](docs/benchmarks.md#linux-and-macos-2026-12-23). Results on different captures are not comparable with each other.
@@ -177,8 +178,8 @@ and [SHA-256 checksums](https://oxishark.org/pkg/SHA256SUMS).
 Prebuilt binaries for Linux (x86_64 and arm64, static), macOS (Apple Silicon and Intel) and
 Windows (x64 and ARM64) are attached to every
 [GitHub release](https://github.com/vchernoy/oxishark/releases) with a `SHA256SUMS` file. No Rust
-is needed. Every archive and installer has two programs: `oxishark` and
-[`oxiwatch`](docs/oxiwatch.md), which writes Zeek-style logs. On Linux or macOS, this installs both
+is needed. Since release 0.0.3 every archive, both install scripts and the Homebrew formula have two
+programs: `oxishark` and [`oxiwatch`](docs/oxiwatch.md), which writes Zeek-style logs. On Linux or macOS, this installs both
 from the latest release into `~/.local/bin` after checking the SHA-256, and says so if that folder
 is not on your `PATH` (set `OXISHARK_VERSION` to install another release):
 
@@ -220,7 +221,7 @@ oxishark --help
 Or build the current `main` branch, which can be ahead of the release:
 
 ```bash
-cargo install --locked --git https://github.com/vchernoy/oxishark oxishark
+cargo install --locked --git https://github.com/vchernoy/oxishark oxishark oxiwatch
 ```
 
 ## Run from a checkout
