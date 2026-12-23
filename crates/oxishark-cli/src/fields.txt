@@ -632,6 +632,16 @@
 *|F|Length|ipv6.opt.length|FT_UINT8|ipv6|BASE_DEC|0x0|Option length in octets
 *|F|Router Alert|ipv6.opt.router_alert|FT_UINT16|ipv6|BASE_DEC|0x0|Router Alert Option
 *|F|Payload Length|ipv6.opt.jumbo|FT_UINT32|ipv6|BASE_DEC|0x0|IPv6 (Jumbo) Payload Length
+*|F|IPv6 Fragment|ipv6.fragment|FT_FRAMENUM|ipv6||0x0|
+*|F|Fragment overlap|ipv6.fragment.overlap|FT_BOOLEAN|ipv6|0|0x0|Fragment overlaps with other fragments
+*|F|Conflicting data in fragment overlap|ipv6.fragment.overlap.conflict|FT_BOOLEAN|ipv6|0|0x0|Overlapping fragments contained conflicting data
+*|F|Multiple tail fragments found|ipv6.fragment.multipletails|FT_BOOLEAN|ipv6|0|0x0|Several tails were found when defragmenting the packet
+*|F|Fragment too long|ipv6.fragment.toolongfragment|FT_BOOLEAN|ipv6|0|0x0|Fragment contained data past end of packet
+*|F|Defragmentation error|ipv6.fragment.error|FT_FRAMENUM|ipv6||0x0|Defragmentation error due to illegal fragments
+*|F|Fragment count|ipv6.fragment.count|FT_UINT32|ipv6|BASE_DEC|0x0|
+*|F|IPv6 Fragments|ipv6.fragments|FT_NONE|ipv6||0x0|
+*|F|Reassembled IPv6 length|ipv6.reassembled.length|FT_UINT32|ipv6|BASE_DEC|0x0|The total length of the reassembled payload
+*|F|Reassembled IPv6 data|ipv6.reassembled.data|FT_BYTES|ipv6||0x0|The reassembled payload
 *|P|IPv6 Hop-by-Hop Option|ipv6.hopopts
 *|F|Next Header|ipv6.hopopts.nxt|FT_UINT8|ipv6.hopopts|BASE_DEC|0x0|
 *|F|Length|ipv6.hopopts.len|FT_UINT8|ipv6.hopopts|BASE_DEC|0x0|Extension header length in 8-octet words (minus 1)

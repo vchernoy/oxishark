@@ -19,7 +19,7 @@ pub enum Note {
     Light(LightNote),
     /// DNS messages of a frame that is not TCP, after what the UDP conversation adds.
     Dns(DnsNote),
-    /// An IPv4 fragment that took part in the defragmentation.
+    /// An IP fragment that took part in the defragmentation.
     Fragment(Box<Fragment>),
 }
 
@@ -30,7 +30,7 @@ pub struct DnsNote {
     matches: Vec<dns_match::Match>,
 }
 
-/// An IPv4 fragment, see [`Note::Fragment`]: what replaces everything above IP, and the UDP
+/// An IP fragment, see [`Note::Fragment`]: what replaces everything above IP, and the UDP
 /// conversation when the datagram is complete here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fragment {
@@ -111,7 +111,7 @@ impl Note {
         }
     }
 
-    /// The note holds IPv4 defragmentation, UDP conversation or DNS matching fields (no TCP or
+    /// The note holds IP defragmentation, UDP conversation or DNS matching fields (no TCP or
     /// ICMP ones). The statistics taps leave it out: they keep their own handling of fragments.
     #[must_use]
     pub fn is_datagram(&self) -> bool {
@@ -122,7 +122,7 @@ impl Note {
         }
     }
 
-    /// The frame carries an IPv4 fragment that took part in the defragmentation: what the index
+    /// The frame carries an IP fragment that took part in the defragmentation: what the index
     /// holds about it is not what the statistics taps see.
     #[must_use]
     pub fn is_fragment(&self) -> bool {

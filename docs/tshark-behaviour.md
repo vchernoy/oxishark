@@ -728,8 +728,35 @@ fragmentation compared field by field through `-T fields`). With the default pre
 - Booleans print `True` and `False` (`1` and `0` in 4.0).
 
 `-o ip.defragment:FALSE` keeps the stage 0 dissection (fragments one by one, UDP in the first one). Not done yet:
-`ip.reassembled_in` on the earlier fragments (`-2`), IPv6 (`ipv6.fragment*`), TCP over fragmented datagrams
-(no conversation analysis for them), and the statistics tables still use their own UDP fragment tracking.
+`ip.reassembled_in` on the earlier fragments (`-2`), TCP over fragmented datagrams (no conversation analysis for
+them), and the statistics tables still use their own UDP fragment tracking. IPv6 is the next section.
+
+## IPv6 defragmentation (`ipv6.defragment`, #689)
+
+Same method and versions as above (`tools/oracle/ip_defrag.py` with an IPv6 mode: UDP, ICMPv6 echo, TCP-like and
+opaque payloads, one fragment header right after the base header). The completing frame shows the same things as
+for IPv4 under the `ipv6.` names, and the preference is `ipv6.defragment` (default on):
+
+- A fragment (the first one too) is `eth:ethertype:ipv6:ipv6.fraghdr:data` with no upper-layer fields. The frame
+  that completes the datagram carries `ipv6.fragments`, one `ipv6.fragment` (or `ipv6.fragment.error`) per fragment,
+  `ipv6.fragment.count`, `ipv6.reassembled.length`, `ipv6.reassembled.data` and the upper layers dissected from the
+  reassembled bytes. `-T fields` prints `ipv6.fragments` (a field without a value) as `1`, where `ip.fragments`
+  prints the bytes.
+- Datagrams are told apart by source, destination and the identification of the fragment header only, not by the
+  next header. The protocol of the reassembled data is the next header of the fragment that completes the datagram
+  (not the first fragment's). Overlap, conflict, multiple tails and too-long fragments are flagged like IPv4's.
+- A fragment cut by the capture, or whose `ipv6.plen` exceeds the frame, is not reassembled and shows as `data`
+  (unlike IPv4, where such a first fragment keeps its UDP fields).
+- With `-o ipv6.defragment:FALSE` the first fragment (offset 0) is dissected as a whole datagram: its UDP or
+  ICMPv6 fields show, the others are `data`.
+- Not done: extension headers inside the fragmented part (a reassembled datagram whose next header is hop-by-hop,
+  routing, destination options or another fragment header is shown as the data it is without them), and the
+  statistics tables still use their own UDP fragment tracking.
+- Fragments inside fragments (a tunnel): the outer datagram is reassembled first and a fragment found inside it is
+  data. A fragment inside one that is not reassembled (cut IPv4, or its preference is off) is handled as if it were
+  the outer one. tshark also reassembles the inner datagram once all of its fragments came; not done here.
+- `-2 -R` sees reassembled datagrams, also when it rejects their earlier fragments. A rejected fragment is listed in
+  `ip.fragment` and `ipv6.fragment` under the number that the next accepted frame gets.
 
 ## IPv6 extension protocols directly inside IPv4 (#270)
 

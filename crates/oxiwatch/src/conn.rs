@@ -393,7 +393,7 @@ pub struct Table {
     /// The number of the open connection of each pair of endpoints.
     open: HashMap<Key, u64>,
     /// The connections ended by the latest packet.
-    ended: Vec<u64>,
+    ended: Vec<(u64, u64)>,
     defrag: Defrag,
     /// Check TCP and UDP checksums (as Zeek does without `-C`).
     checksums: bool,
@@ -467,8 +467,12 @@ impl Table {
         let key = Key::new(proto, p.ip_proto, sender, receiver);
         let mut found = self.open.get(&key).copied();
         if let Some(index) = found {
-            if self.at(index).is_some_and(|(c, l)| starts_anew(c, l, p)) {
-                self.end(index);
+            let over = self
+                .at(index)
+                .filter(|(c, l)| starts_anew(c, l, p))
+                .map(|(c, l)| p.ts.min(c.last.saturating_add(l.timeout)));
+            if let Some(at) = over {
+                self.end(index, at);
                 found = None;
             }
         }
@@ -546,7 +550,7 @@ impl Table {
     }
 
     /// Ends a connection: its row is completed and its state dropped.
-    fn end(&mut self, index: u64) {
+    fn end(&mut self, index: u64, when: u64) {
         let at = place(index);
         let (Some(conn), Some(live)) = (
             self.conns.get_mut(at),
@@ -558,7 +562,7 @@ impl Table {
         self.open
             .remove(&Key::new(conn.proto, conn.ip_proto, conn.orig, conn.resp));
         settle(conn, *live);
-        self.ended.push(index);
+        self.ended.push((index, when));
     }
 
     /// Ends the [`quiet`] connections, so that the memory follows the open connections.
@@ -574,23 +578,26 @@ impl Table {
             .collect();
         quiet.sort_unstable();
         for index in quiet {
-            self.end(index);
+            let at = self
+                .at(index)
+                .map(|(c, l)| c.last.saturating_add(l.timeout));
+            self.end(index, at.unwrap_or(now).min(now));
         }
         self.sweep_open = SWEEP_OPEN.max(self.open.len().saturating_mul(2));
     }
 
-    /// The connections that ended with the latest packet (their rows are final).
-    pub(crate) fn ended(&self) -> &[u64] {
+    /// The connections that ended with the latest packet (their rows are final), and when.
+    pub(crate) fn ended(&self) -> &[(u64, u64)] {
         &self.ended
     }
 
     /// Ends every connection still open.
-    pub(crate) fn end_all(&mut self) {
+    pub(crate) fn end_all(&mut self, now: u64) {
         self.ended.clear();
         let mut open: Vec<u64> = self.open.values().copied().collect();
         open.sort_unstable();
         for index in open {
-            self.end(index);
+            self.end(index, now);
         }
     }
 
@@ -609,7 +616,7 @@ impl Table {
     /// Ends every connection still open and returns all rows, ordered by start time.
     #[must_use]
     pub fn finish(mut self) -> Vec<Conn> {
-        self.end_all();
+        self.end_all(0);
         let mut rows = self.conns;
         rows.sort_by_key(|c| (c.first, c.index));
         rows
@@ -784,7 +791,15 @@ impl Table {
                 continue;
             }
             match fire(conn, live, due.timer, now) {
-                Err(()) => self.end(due.index),
+                Err(()) => {
+                    // Zeek has a timer of its own for quiet connections.
+                    let at = if matches!(due.timer, Timer::Expire) && quiet(conn, live, now) {
+                        now.min(conn.last.saturating_add(live.timeout))
+                    } else {
+                        due.at
+                    };
+                    self.end(due.index, at);
+                }
                 // At the end of the time range the timer cannot move on: it is dropped.
                 Ok(Some(at)) if at > now => {
                     self.order += 1;
