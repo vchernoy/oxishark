@@ -1,12 +1,12 @@
 # Compatibility matrix
 
 How closely oxishark follows tshark, measured on 2026-12-23 at
-[9e214dc](https://github.com/vchernoy/oxishark/commit/9e214dc164d72330f5349ced2fe8b11acedc3814)
+[75fe924](https://github.com/vchernoy/oxishark/commit/75fe924a7b5e7fac7f18b4d40f24b38c2ccd1242)
 with tshark 4.2.2, 4.4.7, 4.6.4.
 Both programs get the same capture and the same arguments, and their output is compared. oxishark
 imitates each release in turn (`OXISHARK_COMPAT=<version>`).
 
-The 124 captures are made for this project: tidy conversations, and seeded random and
+The 125 captures are made for this project: tidy conversations, and seeded random and
 damaged packets. So a share below tells how much of a hard test agrees, not how much of your
 traffic. Results on other people's captures are in [blind-checks.md](blind-checks.md).
 
@@ -17,14 +17,14 @@ difference is left out.
 
 |  | 4.2.2 | 4.4.7 | 4.6.4 |
 |---|---:|---:|---:|
-| Parsing: frames of each protocol | 98.93% (2,352 of 218,943) | 98.93% (2,352 of 218,958) | 98.89% (2,425 of 218,997) |
-| Parsing: frames marked malformed or cut short | 77.52% (2,664 of 11,852) | 76.96% (2,749 of 11,933) | 76.34% (2,847 of 12,034) |
+| Parsing: frames of each protocol | 98.93% (2,334 of 218,977) | 98.93% (2,334 of 218,992) | 98.90% (2,405 of 219,031) |
+| Parsing: frames marked malformed or cut short | 77.51% (2,666 of 11,854) | 76.95% (2,751 of 11,935) | 76.33% (2,849 of 12,036) |
 | Filters: expressions that select the same frames | 99.80% (5 of 2,534) | 99.61% (10 of 2,534) | 99.61% (10 of 2,534) |
-| Fields: Each packet on its own | >99.99% (89 of 2,149,939) | 99.99% (214 of 2,152,894) | 99.99% (214 of 2,154,493) |
-| Fields: TCP analysis and reassembly | 99.98% (377 of 2,174,364) | 99.98% (508 of 2,177,142) | 99.95% (1,072 of 2,162,797) |
-| Fields: Default preferences | 99.95% (1,100 of 2,166,085) | 99.94% (1,234 of 2,168,837) | 99.92% (1,807 of 2,154,492) |
-| JSON: equal packets | 99.32% (486 of 71,054) | 98.64% (965 of 71,054) | 98.53% (1,043 of 71,054) |
-| EK (Elasticsearch JSON): equal packets | 99.32% (486 of 71,054) | 98.64% (965 of 71,054) | 98.53% (1,043 of 71,054) |
+| Fields: Each packet on its own | >99.99% (89 of 2,150,638) | 99.99% (214 of 2,153,593) | 99.99% (214 of 2,155,191) |
+| Fields: TCP analysis and reassembly | 99.99% (277 of 2,175,063) | 99.98% (396 of 2,177,841) | 99.96% (960 of 2,163,495) |
+| Fields: Default preferences | 99.95% (1,000 of 2,166,784) | 99.95% (1,122 of 2,169,536) | 99.92% (1,695 of 2,155,190) |
+| JSON: equal packets | 99.35% (461 of 71,068) | 98.68% (937 of 71,068) | 98.57% (1,015 of 71,068) |
+| EK (Elasticsearch JSON): equal packets | 99.35% (461 of 71,068) | 98.68% (937 of 71,068) | 98.57% (1,015 of 71,068) |
 | Reassembly: all scenarios without loss | 100% (0 of 20,460) | 98.70% (269 of 20,717) | 98.70% (267 of 20,516) |
 | Reassembly: pipelining, loss, reordering | 97.94% (59 of 2,866) | 93.85% (184 of 2,991) | 93.14% (204 of 2,975) |
 
@@ -35,29 +35,29 @@ difference is left out.
 ## Parsing
 
 In how many frames the two programs disagree about a protocol, out of the frames where either
-finds it (`-Y <protocol>`, default preferences, 71,054 frames).
+finds it (`-Y <protocol>`, default preferences, 71,068 frames).
 "Refused" means that oxishark does not accept the name as a filter; all its frames count as
 differing.
 
 | Protocol | 4.2.2 | 4.4.7 | 4.6.4 |
 |---|---:|---:|---:|
 | `_ws.short` | 599 / 5,169 | 608 / 5,162 | 689 / 5,245 |
-| `_ws.malformed` | 2,065 / 6,683 | 2,141 / 6,771 | 2,158 / 6,789 |
+| `_ws.malformed` | 2,067 / 6,685 | 2,143 / 6,773 | 2,160 / 6,791 |
 | `arp` | 0 / 663 | 0 / 663 | 0 / 663 |
 | `dhcp` | 0 / 11 | 0 / 11 | 0 / 11 |
 | `dns` | 0 / 5,270 | 0 / 5,270 | 18 / 5,295 |
 | `mdns` | 0 / 841 | 0 / 841 | 0 / 841 |
 | `llmnr` | 0 / 484 | 0 / 484 | 0 / 484 |
-| `eth` | 0 / 66,049 | 0 / 66,049 | 0 / 66,049 |
-| `frame` | 0 / 71,054 | 0 / 71,054 | 0 / 71,054 |
+| `eth` | 0 / 66,063 | 0 / 66,063 | 0 / 66,063 |
+| `frame` | 0 / 71,068 | 0 / 71,068 | 0 / 71,068 |
 | `http` | 1,282 / 9,063 | 1,282 / 9,057 | 1,334 / 9,069 |
 | `ssdp` | 0 / 129 | 0 / 129 | 0 / 129 |
 | `icmp` | 0 / 2,079 | 0 / 2,079 | 0 / 2,079 |
-| `icmpv6` | 0 / 2,150 | 0 / 2,150 | 0 / 2,150 |
+| `icmpv6` | 0 / 2,164 | 0 / 2,164 | 0 / 2,164 |
 | `wlan` | 0 / 37 | 0 / 37 | 0 / 37 |
 | `ieee8021ad` | 0 / 592 | 0 / 592 | 0 / 592 |
 | `ip` | 0 / 57,519 | 0 / 57,519 | 0 / 57,519 |
-| `ipv6` | 0 / 12,154 | 0 / 12,154 | 0 / 12,154 |
+| `ipv6` | 0 / 12,168 | 0 / 12,168 | 0 / 12,168 |
 | `ipv6.hopopts` | 470 / 470 (refused) | 470 / 470 (refused) | 470 / 470 (refused) |
 | `ipv6.routing` | 1 / 1 (refused) | 1 / 1 (refused) | 1 / 1 (refused) |
 | `ipv6.fraghdr` | 222 / 222 (refused) | 222 / 222 (refused) | 222 / 222 (refused) |
@@ -68,15 +68,15 @@ differing.
 | `radiotap` | 0 / 47 | 0 / 47 | 0 / 47 |
 | `sll` | 0 / 46 | 0 / 46 | 0 / 46 |
 | `tcp` | 19 / 48,209 | 19 / 48,209 | 19 / 48,209 |
-| `tls` | 30 / 690 | 30 / 711 | 33 / 713 |
+| `tls` | 12 / 682 | 12 / 703 | 13 / 705 |
 | `udp` | 11 / 10,284 | 11 / 10,284 | 11 / 10,284 |
 | `vlan` | 0 / 1,177 | 0 / 1,177 | 0 / 1,177 |
 
 ## Filters
 
 362 fixed display filters on three sets of captures. Some are invalid on
-purpose, and both programs must refuse those. The filters name 174 of the 795
-fields; the other 621 are not tried in a filter here. TCP reassembly and IP defragmentation are
+purpose, and both programs must refuse those. The filters name 174 of the 819
+fields; the other 645 are not tried in a filter here. TCP reassembly and IP defragmentation are
 off, and of the generated captures five are used, each with all expressions.
 
 | Captures | 4.2.2 | 4.4.7 | 4.6.4 |
@@ -87,29 +87,29 @@ off, and of the generated captures five are used, each with all expressions.
 
 ## Fields
 
-`-T fields` with all 795 fields of oxishark, default preferences, 101 captures,
-37,605 frames. Each cell: differing values out of the values printed by either program.
+`-T fields` with all 819 fields of oxishark, default preferences, 102 captures,
+37,619 frames. Each cell: differing values out of the values printed by either program.
 
 | Protocol | 4.2.2 | 4.4.7 | 4.6.4 |
 |---|---:|---:|---:|
 | `arp` | 0 / 5,924 | 0 / 5,924 | 0 / 5,924 |
 | `dhcp` | 11 / 255 | 11 / 255 | 11 / 255 |
 | `dns` | 1 / 160,747 | 0 / 161,619 | 418 / 162,246 |
-| `eth` | 4 / 522,563 | 104 / 522,560 | 104 / 522,560 |
-| `frame` | 0 / 266,067 | 0 / 266,067 | 0 / 265,865 |
+| `eth` | 4 / 522,787 | 104 / 522,784 | 104 / 522,784 |
+| `frame` | 0 / 266,165 | 0 / 266,165 | 0 / 265,961 |
 | `http` | 48 / 17,577 | 60 / 17,589 | 174 / 17,703 |
 | `icmp` | 74 / 13,170 | 74 / 13,170 | 74 / 13,170 |
-| `icmpv6` | 0 / 11,804 | 0 / 11,804 | 0 / 11,813 |
+| `icmpv6` | 0 / 11,971 | 0 / 11,971 | 0 / 11,981 |
 | `ieee8021ad` | 73 / 1,773 | 73 / 1,773 | 73 / 1,773 |
-| `ip` | 0 / 572,648 | 0 / 572,656 | 0 / 572,656 |
-| `ipv6` | 0 / 127,408 | 0 / 127,408 | 0 / 127,408 |
+| `ip` | 0 / 572,662 | 0 / 572,670 | 0 / 572,670 |
+| `ipv6` | 0 / 127,604 | 0 / 127,604 | 0 / 127,604 |
 | `ntp` | 0 / 1,715 | 0 / 1,715 | 0 / 1,715 |
 | `null` | 0 / 38 | 0 / 38 | 0 / 38 |
 | `ppp` | 0 / 24 | 0 / 24 | 0 / 24 |
 | `radiotap` | 0 / 95 | 0 / 95 | 0 / 95 |
 | `sll` | 0 / 215 | 0 / 215 | 0 / 215 |
 | `tcp.analysis` | 0 / 32,965 | 0 / 32,779 | 0 / 16,315 |
-| `tcp.segment, tcp.reassembled` | 125 / 500 | 133 / 508 | 165 / 496 |
+| `tcp.segment, tcp.reassembled` | 25 / 500 | 21 / 508 | 53 / 496 |
 | `tcp` | 583 / 330,869 | 583 / 330,869 | 592 / 332,452 |
 | `tls` | 0 / 2,557 | 0 / 2,557 | 0 / 2,557 |
 | `udp` | 181 / 92,133 | 181 / 94,175 | 181 / 94,175 |
@@ -126,28 +126,28 @@ the packets that have one. The first table has the totals for `-T ek` too.
 | `arp` | 0 / 663 | 0 / 663 | 0 / 663 |
 | `dhcp` | 11 / 11 | 11 / 11 | 11 / 11 |
 | `dns` | 0 / 6,595 | 0 / 6,595 | 18 / 6,620 |
-| `eth` | 1 / 66,049 | 61 / 66,049 | 61 / 66,049 |
-| `frame` | 0 / 71,054 | 0 / 71,054 | 0 / 71,054 |
+| `eth` | 1 / 66,063 | 61 / 66,063 | 61 / 66,063 |
+| `frame` | 0 / 71,068 | 0 / 71,068 | 0 / 71,068 |
 | `http` | 25 / 7,930 | 427 / 7,924 | 469 / 7,928 |
 | `icmp` | 10 / 2,079 | 10 / 2,079 | 10 / 2,079 |
-| `icmpv6` | 0 / 2,135 | 0 / 2,135 | 0 / 2,135 |
+| `icmpv6` | 0 / 2,149 | 0 / 2,149 | 0 / 2,149 |
 | `ieee8021ad` | 73 / 591 | 73 / 591 | 73 / 591 |
-| `ip` | 0 / 69,320 | 0 / 69,320 | 0 / 69,320 |
-| `ipv6` | 0 / 12,250 | 0 / 12,250 | 0 / 12,250 |
+| `ip` | 0 / 69,334 | 0 / 69,334 | 0 / 69,334 |
+| `ipv6` | 0 / 12,264 | 0 / 12,264 | 0 / 12,264 |
 | `ntp` | 0 / 389 | 0 / 389 | 0 / 389 |
 | `null` | 0 / 38 | 0 / 38 | 0 / 38 |
 | `ppp` | 0 / 12 | 0 / 12 | 0 / 12 |
 | `radiotap` | 0 / 47 | 0 / 47 | 0 / 47 |
 | `sll` | 0 / 46 | 0 / 46 | 0 / 46 |
 | `tcp.analysis` | 0 / 44,640 | 0 / 44,735 | 0 / 29,938 |
-| `tcp.segment, tcp.reassembled` | 44 / 1,541 | 46 / 1,543 | 59 / 1,535 |
+| `tcp.segment, tcp.reassembled` | 19 / 1,541 | 18 / 1,543 | 31 / 1,535 |
 | `tcp` | 212 / 48,209 | 212 / 48,209 | 221 / 48,209 |
 | `tls` | 0 / 276 | 0 / 276 | 0 / 276 |
 | `udp` | 111 / 10,284 | 111 / 10,284 | 111 / 10,284 |
 | `vlan` | 0 / 1,177 | 15 / 1,177 | 15 / 1,177 |
 | `wlan` | 0 / 37 | 0 / 37 | 0 / 37 |
 
-Files whose whole JSON output is the same byte for byte: 110 of 124 (4.2.2), 92 of 124 (4.4.7), 88 of 124 (4.6.4).
+Files whose whole JSON output is the same byte for byte: 111 of 125 (4.2.2), 93 of 125 (4.4.7), 89 of 125 (4.6.4).
 JSON without `-e`, the full packet tree, is not supported yet.
 
 ## Reassembly
@@ -174,7 +174,7 @@ that a capture did not fit, and which fields that affects.
 The causes found so far:
 
 - **Filters by protocol name.** Field values agree far better than the names `http`, `tls`, `_ws.malformed` and `_ws.short` do, so filter on a field where you can, for example `tls.record.content_type`. `http`: a segment that only continues a body, or holds bytes that are hardly HTTP ([#43](https://github.com/vchernoy/oxishark/issues/43), [#264](https://github.com/vchernoy/oxishark/issues/264), [#88](https://github.com/vchernoy/oxishark/issues/88)).
-- `tls`: data on port 443 that is not TLS, and what follows a segment lost in the middle of a record ([#796](https://github.com/vchernoy/oxishark/issues/796), [#819](https://github.com/vchernoy/oxishark/issues/819)).
+- `tls`: an SSL 2 header at the start of a conversation, and rare cases after repeated or late segments ([#796](https://github.com/vchernoy/oxishark/issues/796), [#836](https://github.com/vchernoy/oxishark/issues/836)).
 - `_ws.malformed` and `_ws.short`: which damaged or cut-short packets are marked ([#726](https://github.com/vchernoy/oxishark/issues/726)).
 - HTTP messages with lost, repeated or reordered segments ([#87](https://github.com/vchernoy/oxishark/issues/87), [#720](https://github.com/vchernoy/oxishark/issues/720)).
 - tshark 4.4 and 4.6 repeat `http.request.uri` on the response. In captures without loss this is the only reassembly difference ([#64](https://github.com/vchernoy/oxishark/issues/64)).
@@ -213,27 +213,27 @@ The page is written by `tools/oracle/matrix_page.py`, so edit the text there. It
 refreshed for a release and not on every change. What CI checks on every
 change is in [testing.md](testing.md); older counts per field are in
 [tshark-versions.md](tshark-versions.md). SHA-256 of the captures, in order:
-`c211ff27dc8d6d42deca3e6efb40838be04c403c61b91e29af99e7d5b07022c4`.
+`6901cb8377aa2c194d02abbd05eba0e5a28495010ead7c1c9dd3a20040c93d7b`.
 
 ## Differing values by field
 
 | tshark | Check | Differing cells by field |
 |---|---|---|
 | 4.2.2 | Each packet on its own | `ieee8021ad.id` 73, `dhcp.flags.reserved` 11, `dns.opt.chain.fqdn` 1, `eth.padding` 1, `eth.trailer` 1, `eth.fcs` 1, `eth.fcs.status` 1 |
-| 4.2.2 | TCP analysis and reassembly | `ieee8021ad.id` 73, `tcp.segment` 32, `tcp.segment.count` 31, `tcp.segments` 31, `tcp.reassembled.length` 31, `http.content_length` 12, `dhcp.flags.reserved` 11, `http.host` 11 and 26 more fields |
-| 4.2.2 | Default preferences | `tcp.stream` 212, `udp.stream` 111, `ieee8021ad.id` 73, `tcp.segment` 32, `tcp.segment.count` 31, `tcp.segments` 31, `tcp.reassembled.length` 31, `tcp.srcport` 19 and 49 more fields |
+| 4.2.2 | TCP analysis and reassembly | `ieee8021ad.id` 73, `http.content_length` 12, `dhcp.flags.reserved` 11, `http.host` 11, `http.response.code` 10, `dns.flags` 8, `dns.flags.response` 8, `dns.flags.opcode` 8 and 26 more fields |
+| 4.2.2 | Default preferences | `tcp.stream` 212, `udp.stream` 111, `ieee8021ad.id` 73, `tcp.srcport` 19, `tcp.dstport` 19, `tcp.port` 19, `tcp.seq` 19, `tcp.ack` 19 and 49 more fields |
 | 4.2.2 | HTTP with pipelining, loss, reordering, repeats, tiny segments | `tcp.segment.count` 12, `tcp.segment` 12, `tcp.segments` 12, `tcp.reassembled.length` 12, `http.host` 3, `http.request.method` 2, `http.request.uri` 2, `http.request.version` 2 and 2 more fields |
 | 4.4.7 | Each packet on its own | `ieee8021ad.id` 73, `eth.trailer` 61, `eth.fcs` 21, `eth.fcs.status` 21, `vlan.trailer` 15, `dhcp.flags.reserved` 11, `http.request.uri` 11, `eth.padding` 1 |
-| 4.4.7 | TCP analysis and reassembly | `ieee8021ad.id` 73, `eth.trailer` 61, `tcp.segment` 34, `tcp.segment.count` 33, `tcp.segments` 33, `tcp.reassembled.length` 33, `eth.fcs` 21, `eth.fcs.status` 21 and 26 more fields |
-| 4.4.7 | Default preferences | `tcp.stream` 212, `udp.stream` 111, `ieee8021ad.id` 73, `eth.trailer` 61, `tcp.segment` 34, `tcp.segment.count` 33, `tcp.segments` 33, `tcp.reassembled.length` 33 and 49 more fields |
+| 4.4.7 | TCP analysis and reassembly | `ieee8021ad.id` 73, `eth.trailer` 61, `eth.fcs` 21, `eth.fcs.status` 21, `http.request.uri` 17, `vlan.trailer` 15, `http.content_length` 12, `dhcp.flags.reserved` 11 and 26 more fields |
+| 4.4.7 | Default preferences | `tcp.stream` 212, `udp.stream` 111, `ieee8021ad.id` 73, `eth.trailer` 61, `eth.fcs` 21, `eth.fcs.status` 21, `tcp.srcport` 19, `tcp.dstport` 19 and 49 more fields |
 | 4.4.7 | HTTP over several segments, no loss | `http.request.uri` 160 |
 | 4.4.7 | HTTP with pipelining, loss, reordering, repeats, tiny segments | `http.request.uri` 127, `tcp.segment.count` 12, `tcp.segment` 12, `tcp.segments` 12, `tcp.reassembled.length` 12, `http.host` 3, `http.request.method` 2, `http.request.version` 2 and 2 more fields |
 | 4.4.7 | Header ends, FIN placement, long chunked bodies | `http.request.uri` 70 |
 | 4.4.7 | HTTP and DNS found by content, ports of other protocols | `http.request.uri` 35 |
 | 4.4.7 | HTTP on a real loopback connection | `http.request.uri` 4 |
 | 4.6.4 | Each packet on its own | `ieee8021ad.id` 73, `eth.trailer` 61, `eth.fcs` 21, `eth.fcs.status` 21, `vlan.trailer` 15, `dhcp.flags.reserved` 11, `http.request.uri` 11, `eth.padding` 1 |
-| 4.6.4 | TCP analysis and reassembly | `ieee8021ad.id` 73, `eth.trailer` 61, `http.request.uri` 55, `http.request.method` 49, `tcp.segment` 42, `tcp.segment.count` 41, `tcp.segments` 41, `tcp.reassembled.length` 41 and 41 more fields |
-| 4.6.4 | Default preferences | `tcp.stream` 221, `udp.stream` 111, `ieee8021ad.id` 73, `eth.trailer` 61, `http.request.uri` 55, `http.request.method` 49, `tcp.segment` 42, `tcp.segment.count` 41 and 81 more fields |
+| 4.6.4 | TCP analysis and reassembly | `ieee8021ad.id` 73, `eth.trailer` 61, `http.request.uri` 55, `http.request.method` 49, `http.request.version` 37, `dns.length` 26, `dns.flags` 26, `dns.flags.response` 26 and 41 more fields |
+| 4.6.4 | Default preferences | `tcp.stream` 221, `udp.stream` 111, `ieee8021ad.id` 73, `eth.trailer` 61, `http.request.uri` 55, `http.request.method` 49, `http.request.version` 37, `eth.fcs` 21 and 81 more fields |
 | 4.6.4 | HTTP over several segments, no loss | `http.request.uri` 160 |
 | 4.6.4 | HTTP with pipelining, loss, reordering, repeats, tiny segments | `http.request.uri` 127, `tcp.segment.count` 17, `tcp.segment` 17, `tcp.segments` 17, `tcp.reassembled.length` 17, `http.host` 3, `http.request.method` 2, `http.request.version` 2 and 2 more fields |
 | 4.6.4 | Header ends, FIN placement, long chunked bodies | `http.request.uri` 70 |

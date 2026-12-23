@@ -382,9 +382,8 @@ struct Dir {
     alljoyn: bool,
     /// DNS over TCP in this direction (see [`DnsTcp`]).
     dns: Option<Box<DnsTcp>>,
-    /// A TLS record that continues in the next segment (with reassembly): its bytes so far and
-    /// the frames they came in.
-    tls: Option<Box<(Vec<u8>, Vec<u32>)>>,
+    /// The TLS records that continue in later segments (with reassembly).
+    tls: Option<Box<crate::tls_reasm::Held>>,
     /// What HART-IP is reading in this direction (see `hart::feed`).
     hart: Option<Box<crate::hart::State>>,
 }
@@ -584,8 +583,9 @@ struct ReasmNote {
     txs: Vec<crate::dns_match::Tx>,
     /// The DNS request and response matching of a TCP frame.
     pairs: Vec<crate::dns_match::Match>,
-    /// The segment is flagged by the analysis, yet its DNS fields stay (tshark 4.6.10).
-    show_dns: bool,
+    /// The segment is flagged by the analysis, yet its fields stay (DNS on tshark 4.6.10, TLS on
+    /// tshark 4.6).
+    show_flagged: bool,
     /// The protocols of the messages, as the chain shows them. They replace those of the plain
     /// dissection, also when empty: a segment that only waits for the rest shows none above TCP.
     chain: Vec<&'static str>,
@@ -680,7 +680,7 @@ impl Annotation {
             f.11.push("http");
         } else if self.drop_chain || self.strip_http || reasm.is_some() {
             f.11.truncate(chain_at);
-            if let Some(r) = reasm.filter(|r| !self.drop_chain || r.show_dns) {
+            if let Some(r) = reasm.filter(|r| !self.drop_chain || r.show_flagged) {
                 f.11.extend(r.chain.iter().copied());
             }
         }
@@ -689,7 +689,7 @@ impl Annotation {
                 *last = "tls";
             }
         }
-        let show_dns = reasm.is_some_and(|r| r.show_dns);
+        let show_flagged = reasm.is_some_and(|r| r.show_flagged);
         if self.drop_payload {
             f.0.truncate(at);
         } else if reasm.is_some_and(|r| r.dns.is_some()) {
@@ -706,7 +706,11 @@ impl Annotation {
             });
         }
         f.0.splice(at..at, out);
-        if let Some(t) = self.tls.as_ref().filter(|_| !self.drop_payload) {
+        if let Some(t) = self
+            .tls
+            .as_ref()
+            .filter(|_| !self.drop_payload || show_flagged)
+        {
             let mut i = 0;
             f.0.retain(|(name, _)| {
                 i += 1;
@@ -720,7 +724,7 @@ impl Annotation {
         if !self.drop_payload {
             add_wanted(f, &self.bound_http);
         }
-        if !self.drop_payload || show_dns {
+        if !self.drop_payload || show_flagged {
             for m in pairs {
                 m.apply(f);
             }
@@ -1218,14 +1222,17 @@ impl Flows {
             None
         };
         let plan = &self.plan;
-        conv.http(
-            seg,
-            dir,
-            (frame, payload),
-            (prefs.desegment, tap),
-            plan,
-            &mut ann,
-        );
+        // The middle of a TLS record is not looked at by HTTP, whatever its bytes spell.
+        if !(prefs.desegment && conv.tls_waits(seg, dir, payload)) {
+            conv.http(
+                seg,
+                dir,
+                (frame, payload),
+                (prefs.desegment, tap),
+                plan,
+                &mut ann,
+            );
+        }
         conv.dns(seg, dir, (frame, payload, whole), prefs, plan, &mut ann);
         conv.tls(seg, dir, (frame, payload), prefs.desegment, plan, &mut ann);
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
@@ -1391,7 +1398,7 @@ impl Conv {
                         dns: None,
                         txs: Vec::new(),
                         pairs: Vec::new(),
-                        show_dns: false,
+                        show_flagged: false,
                         chain: o.chain,
                         only_pairs: false,
                     }));
@@ -1428,9 +1435,21 @@ impl Conv {
         }
     }
 
+    /// Whether a TLS record of this direction waits for the segment.
+    fn tls_waits(&self, seg: &TcpSeg, dir: usize, payload: Option<&[u8]>) -> bool {
+        (self.tls.bound || !self.http_bound)
+            && self
+                .dirs
+                .get(dir)
+                .and_then(|d| d.tls.as_deref())
+                .zip(payload)
+                .is_some_and(|(held, p)| held.waits(seg.seq, p.len()))
+    }
+
     /// TLS: the records of the segment, read with the conversation's state. With reassembly a
     /// record that runs past the end of a segment is held until its last byte, and the frame that
     /// completes it shows it.
+    #[allow(clippy::too_many_lines)]
     fn tls(
         &mut self,
         seg: &TcpSeg,
@@ -1440,98 +1459,123 @@ impl Conv {
         plan: &FieldPlan,
         ann: &mut Annotation,
     ) {
-        /// A record that needs more than this is not held.
-        const MAX_RECORD: usize = 70_000;
-        let Some(payload) = payload.filter(|p| !ann.drop_payload && !p.is_empty()) else {
+        use crate::tls_reasm::{Mark, Step};
+        let flagged = ann.drop_payload;
+        let Some(payload) = payload.filter(|p| !p.is_empty()) else {
             return;
         };
-        let pend = if desegment {
-            self.pair(dir).0.tls.take()
-        } else {
-            None
-        };
-        if seg.tls == Some(false) && self.http_bound && !self.tls.bound {
-            // The heuristic already bound the conversation to HTTP: TLS is not tried again.
+        if self.http_bound && !self.tls.bound {
+            // The heuristic bound the conversation to HTTP, also on a port TLS owns: TLS is not
+            // tried again.
             ann.tls = Some(Box::default());
             return;
         }
-        let late = pend.is_none()
-            && seg.tls_data
-            && self.tls.bound
-            && !ann.drop_chain
-            && crate::tls::starts_record(payload);
-        ann.tls_chain = late;
-        let Some(registered) = seg.tls.or((late || pend.is_some()).then_some(true)) else {
-            return;
+        let mark = Mark::new(flagged, ann.ta_flags, seg.compat);
+        let seen = self.tls.seen;
+        let step = match self.pair(dir).0.tls.as_deref_mut().filter(|_| desegment) {
+            Some(held) => held.feed((seg.seq, payload, frame), mark, seen),
+            None if mark == Mark::Plain && (desegment || !flagged) => Step::Alone { skip: 0 },
+            None => Step::Dropped,
         };
+        let mut note = ReasmNote {
+            show_flagged: ann.drop_chain && mark != Mark::Flagged { read: false },
+            ..ReasmNote::default()
+        };
+        // The bytes TLS reads and their sequence number.
+        let joined: Vec<u8>;
+        let (data, start) = match step {
+            Step::Dropped => {
+                if !flagged {
+                    ann.tls = Some(Box::default());
+                    ann.reasm = Some(Box::new(note));
+                }
+                return;
+            }
+            Step::Alone { skip } => {
+                let data = payload.get(skip..).unwrap_or(&[]);
+                let text = crate::tls::is_text(data);
+                // (without reassembly what HART-IP leaves on its port stays without a protocol)
+                let hart = !desegment && !matches!(seg.hart, crate::http::Hart::No);
+                let bound = seg.tls_data && self.tls.bound && !text && !hart;
+                ann.tls_chain = bound;
+                if seg.tls.is_none() && !bound {
+                    return;
+                }
+                if ann.drop_chain || skip > 0 {
+                    note.chain.push(if text { "data" } else { "tls" });
+                }
+                if text {
+                    ann.tls = Some(Box::default());
+                    if !note.chain.is_empty() {
+                        ann.reasm = Some(Box::new(note));
+                    }
+                    return;
+                }
+                #[allow(clippy::cast_possible_truncation)]
+                let start = seg.seq.wrapping_add(skip as u32);
+                (data, start)
+            }
+            Step::Waits { header, tail: None } => {
+                if header {
+                    note.chain.push("tls");
+                }
+                ann.tls = Some(Box::default());
+                ann.reasm = Some(Box::new(note));
+                return;
+            }
+            Step::Waits {
+                tail: Some(tail), ..
+            } => {
+                let rest = payload.get(tail..).unwrap_or(&[]);
+                if crate::tls::is_text(rest) {
+                    ann.tls = Some(Box::default());
+                    ann.reasm = Some(Box::new(note));
+                    return;
+                }
+                note.chain.push("tls");
+                #[allow(clippy::cast_possible_truncation)]
+                let start = seg.seq.wrapping_add(tail as u32);
+                (rest, start)
+            }
+            Step::Ends {
+                data,
+                start,
+                length,
+                tcp,
+            } => {
+                joined = data;
+                note.tcp = tcp;
+                if mark == (Mark::Flagged { read: false }) || crate::tls::is_text(&joined) {
+                    ann.tls = Some(Box::default());
+                    ann.reasm = Some(Box::new(note));
+                    return;
+                }
+                note.chain.extend(["tls", "tcp.segments"]);
+                if joined.len() > length {
+                    note.chain.push("tls");
+                }
+                (&joined[..], start)
+            }
+        };
+        let registered = seg.tls.unwrap_or(true);
         if registered && self.tls.app_port == 0 {
             self.tls.app_port = seg.tls_app;
         }
         let mut list = Vec::new();
         let mut sink = crate::tls::Sink::List(&mut list, plan);
-        let mut held = None;
-        let mut frames = Vec::new();
-        let mut joined: Vec<u8>;
-        let mut shown = None;
-        let short_header = pend.as_ref().is_some_and(|p| p.0.len() < 5);
-        let (data, done): (&[u8], Option<usize>) = if let Some(p) = pend {
-            let (buf, mut fr) = *p;
-            // With fewer than 5 bytes held the dissector asks for one more segment, and the
-            // reassembled data is all of it, whatever records follow (issue #617).
-            joined = buf;
-            joined.extend_from_slice(payload);
-            fr.push(frame);
-            let need = crate::tls::record_size(&joined);
-            shown = short_header.then_some(joined.len());
-            if need.is_none_or(|n| joined.len() < n) && joined.len() < MAX_RECORD {
-                // Still not complete: this segment shows nothing of TLS.
-                self.pair(dir).0.tls = Some(Box::new((joined, fr)));
-                ann.tls = Some(Box::default());
-                // While the header is not complete the frame still shows TLS.
-                ann.reasm = Some(Box::new(ReasmNote {
-                    chain: if need.is_none() || short_header {
-                        vec!["tls"]
-                    } else {
-                        Vec::new()
-                    },
-                    ..ReasmNote::default()
-                }));
-                return;
-            }
-            frames = fr;
-            (&joined, need)
-        } else {
-            (payload, None)
-        };
         crate::tls::dissect(data, registered, &mut self.tls, dir, &mut sink);
-        let start = done.unwrap_or(0);
-        let (end, cut) = crate::tls::complete_end(data.get(start..).unwrap_or_default());
-        if cut && data.len() - start - end < MAX_RECORD {
-            held = Some(data.get(start + end..).unwrap_or_default().to_vec());
+        if desegment && !matches!(mark, Mark::Flagged { .. }) {
+            let seen = self.tls.seen;
+            let (end, cut) = crate::tls::complete_end(data, seen);
+            if let Some(rest) = data.get(end..).filter(|_| cut) {
+                #[allow(clippy::cast_possible_truncation)]
+                let start = start.wrapping_add(end as u32);
+                let held = self.pair(dir).0.tls.get_or_insert_with(Box::default);
+                held.hold(start, rest.to_vec(), frame, seen);
+            }
         }
-        if let Some(n) = done {
-            let mut tcp = vec![
-                (
-                    "tcp.reassembled.length",
-                    shown.unwrap_or(n).max(n).to_string(),
-                ),
-                ("tcp.segment.count", frames.len().to_string()),
-            ];
-            tcp.extend(frames.iter().map(|n| ("tcp.segment", n.to_string())));
-            tcp.push(("tcp.segments", "1".to_string()));
-            let rest = data.len() > shown.unwrap_or(n).max(n);
-            ann.reasm = Some(Box::new(ReasmNote {
-                tcp,
-                chain: if rest {
-                    vec!["tls", "tcp.segments", "tls"]
-                } else {
-                    vec!["tls", "tcp.segments"]
-                },
-                ..ReasmNote::default()
-            }));
-        }
-        if let Some(buf) = held {
-            self.pair(dir).0.tls = Some(Box::new((buf, vec![frame])));
+        if !note.chain.is_empty() {
+            ann.reasm = Some(Box::new(note));
         }
         ann.tls = Some(Box::new(list));
     }
@@ -1571,7 +1615,7 @@ impl Conv {
                 note.chain.clone_from(&scratch.11);
                 note.txs = std::mem::take(&mut scratch.5.dns);
                 note.dns = Some(scratch.0);
-                note.show_dns = true;
+                note.show_flagged = true;
                 ann.reasm = Some(Box::new(note));
                 return;
             }
@@ -1649,7 +1693,7 @@ impl Conv {
         if length.is_some() {
             note.chain.push("tcp.segments");
         }
-        note.show_dns = flagged && seg.compat == Compat::V46;
+        note.show_flagged = flagged && seg.compat == Compat::V46;
         note.txs = std::mem::take(&mut scratch.5.dns);
         note.dns = Some(scratch.0);
         ann.reasm = Some(Box::new(note));
@@ -1680,6 +1724,7 @@ impl Conv {
             .iter()
             .map(|d| {
                 d.reasm.as_deref().map_or(0, crate::reasm::Pending::size)
+                    + d.tls.as_deref().map_or(0, crate::tls_reasm::Held::size)
                     + d.reasm_stash.as_deref().map_or(0, |s| {
                         s.0.iter().map(crate::reasm::Pending::size).sum::<usize>()
                     })

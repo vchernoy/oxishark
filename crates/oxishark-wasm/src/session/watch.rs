@@ -204,9 +204,8 @@ impl Session {
         for (k, b) in builtin.iter().enumerate() {
             let on = !off.contains(&b.name);
             if on {
-                match Rules::parse(&b.text) {
-                    Ok(r) => rules.extend(r),
-                    Err(e) => return failure(&format!("{}: {e}", b.name)),
+                if let Err(e) = add(&mut rules, &b.text) {
+                    return failure(&format!("{}: {e}", b.name));
                 }
             }
             if k > 0 {
@@ -224,15 +223,19 @@ impl Session {
         }
         for e in library() {
             if e.source == "example" && on.contains(&e.key.as_str()) {
-                match Rules::parse(&e.running()) {
-                    Ok(r) => rules.extend(r),
-                    Err(err) => return failure(&format!("{}: {err}", e.key)),
+                if let Err(err) = add(&mut rules, &e.running()) {
+                    return failure(&format!("{}: {err}", e.key));
                 }
             }
         }
-        match Rules::parse(custom) {
-            Ok(r) => rules.extend(r),
-            Err(e) => return failure(&format!("your rules: {e}")),
+        let custom = Rules::parse(custom).map_err(|e| e.to_string());
+        let custom = custom.and_then(|r| {
+            rules.extend(r).map_err(|name| {
+                format!("rule {name} is on above already: switch it off or rename yours")
+            })
+        });
+        if let Err(e) = custom {
+            return failure(&format!("your rules: {e}"));
         }
         out.push_str("],");
         watch.push_notices(&mut out, &rules);
@@ -348,6 +351,14 @@ struct Block<'a> {
     about: String,
     /// The rule's text, from `rule` to its closing brace.
     text: String,
+}
+
+/// Adds the rules in `text`.
+fn add(rules: &mut Rules, text: &str) -> Result<(), String> {
+    let new = Rules::parse(text).map_err(|e| e.to_string())?;
+    rules
+        .extend(new)
+        .map_err(|name| format!("rule {name} is there already"))
 }
 
 /// Splits a rules file into its rules (each `rule Name {` block ends at a line that is only `}`).

@@ -210,7 +210,8 @@ mod tests {
     /// Issue #804: a UDP datagram took a TCP-sized note (128 bytes, and a box beside it).
     #[test]
     fn a_udp_frame_takes_little_index() {
-        const FRAMES: usize = 4000;
+        // Just past a power of two, where a doubling `Vec` holds nearly twice what it needs.
+        const FRAMES: usize = 4200;
         // Raise a bound only on purpose: each byte is there for every frame of an open capture.
         assert!(size_of::<Meta>() <= 48);
         assert!(size_of::<Summary>() <= 40);

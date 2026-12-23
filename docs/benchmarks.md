@@ -424,15 +424,16 @@ tcp.desegment_tcp_streams:FALSE -T fields -e frame.number -e tcp.stream -e tcp.s
 
 Browser index and memory, 20,000 generated frames (200,000 in the last two rows), `tools/bench/wasm_node.mjs`, before and
 after the compact UDP notes and the blocks (issue #804). The baseline of the nightly check from before UDP conversation
-fields had 4,521,984 and 31,064,064 for the first row. "UDP" is datagrams of 200 conversations, "DNS" pairs of a query and
-its response, "TCP" the captures of `gen_flows.py`; the mixed ones come from `gen.py`.
+fields had 4,521,984 and 31,064,064 for the first row. The mixed captures come from `gen.py`, "TCP"
+from `gen_flows.py out.pcap 20000 200`. "UDP" (datagrams of 200 conversations) and "DNS" (pairs of a query and its response)
+were made for this comparison and are not in the repository.
 
 | capture | `index_bytes` before | after | memory after open, before | after |
 |---|---:|---:|---:|---:|
 | mixed 20k | 6,619,136 | 3,572,720 | 35,323,904 | 26,345,472 |
 | UDP 20k | 6,553,600 | 2,294,912 | 41,222,144 | 23,396,352 |
 | DNS 20k | 6,553,600 | 2,540,672 | 21,954,560 | 12,517,376 |
-| TCP 20k | 6,553,600 | 4,097,152 | 41,549,824 | 37,814,272 |
+| TCP 20k | 6,553,600 | 4,097,152 | 47,054,848 | 41,680,896 |
 | mixed 200k | 53,477,376 | 35,391,232 | 264,372,224 | 224,788,480 |
 | UDP 200k | 52,428,800 | 22,488,064 | 345,374,720 | 211,746,816 |
 

@@ -30,7 +30,8 @@ pub struct Clock {
 pub struct Ctx<'a> {
     /// The frame (its bytes, number and capture time).
     pub frame: &'a Frame<'a>,
-    /// What oxishark dissected in the frame (the field names of `oxishark -T fields -e`).
+    /// What oxishark dissected in the frame (the field names of `oxishark -T fields -e`): the fields
+    /// that the logs read (`packet::FIELDS`), for speed. A new one has to be added there.
     pub fields: &'a Fields,
     /// The connection the packet belongs to.
     pub conn: &'a Seen,
@@ -100,22 +101,17 @@ impl Ctx<'_> {
         }
     }
 
-    /// The first value of a dissected field (`dns.qry.name`, `http.host`, ...).
+    /// The first value of a dissected field.
     #[must_use]
     pub fn field(&self, name: &str) -> Option<&str> {
+        debug_assert!(
+            crate::packet::FIELDS.contains(&name),
+            "{name} is not in FIELDS"
+        );
         self.fields
             .0
             .iter()
             .find(|(n, _)| *n == name)
-            .map(|(_, v)| v.as_str())
-    }
-
-    /// Every value of a dissected field, in frame order.
-    pub fn fields_named<'s>(&'s self, name: &'s str) -> impl Iterator<Item = &'s str> + 's {
-        self.fields
-            .0
-            .iter()
-            .filter(move |(n, _)| *n == name)
             .map(|(_, v)| v.as_str())
     }
 }
