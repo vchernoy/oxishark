@@ -54,8 +54,9 @@ REASSEMBLY = [
     ("TLS records split over segments", ["tls_reasm"]),
     ("HTTP on a real loopback connection", ["loopback"]),
 ]
-JSON_INPUTS = ["synthetic", "loopback", "generated", "reasm", "tls_reasm"]
-PROTOCOL_INPUTS = JSON_INPUTS
+# Every capture above, for the checks that make no such distinction.
+ALL_INPUTS = list(dict.fromkeys(n for c in [*FIELD_CHECKS, *REASSEMBLY] for n in c[1]))
+REFUSED = 4  # exit status of oxishark for a filter it does not accept
 
 
 def inputs(names):
@@ -205,10 +206,10 @@ def compare_protocols(release, path):
         have = {int(n) for n in run.stdout.split()}
         result["seen"][name] = len(want)
         result["either"][name] = len(want | have)
-        if run.returncode:
-            result["refused"][name] += 1
-        else:
-            result["wrong"][name] = len(want ^ have)
+        if run.returncode not in (0, REFUSED):
+            raise RuntimeError((release.name, path.name, name, run.returncode, run.stderr[-300:]))
+        result["refused"][name] = int(run.returncode == REFUSED)
+        result["wrong"][name] = len(want ^ have)
     return result
 
 
@@ -241,10 +242,10 @@ def measure(release, pool, shim):
     result["reassembly"] = {title: fields(names, DEFAULTS) for title, names in REASSEMBLY}
     result["json"] = {}
     for fmt in ("json", "ek"):
-        parts = release.each(pool, lambda r, p, f=fmt: compare_json(r, p, f), inputs(JSON_INPUTS))
+        parts = release.each(pool, lambda r, p, f=fmt: compare_json(r, p, f), inputs(ALL_INPUTS))
         zero = {"files": 0, "exact": 0, "packets": 0, "same": 0}
         result["json"][fmt] = add(zero, ("present", "wrong"), parts)
-    parts = release.each(pool, compare_protocols, inputs(PROTOCOL_INPUTS))
+    parts = release.each(pool, compare_protocols, inputs(ALL_INPUTS))
     counters = ("seen", "either", "wrong", "others", "refused")
     result["protocols"] = add({"files": 0, "frames": 0}, counters, parts)
     result["filters"] = compare_filters(release, shim)
@@ -269,10 +270,8 @@ def make_shim(directory, release):
 
 
 def fingerprint():
-    names = {n for _, group_, _ in FIELD_CHECKS for n in group_}
-    names |= {n for _, group_ in REASSEMBLY for n in group_} | set(JSON_INPUTS)
     h = hashlib.sha256()
-    paths = inputs(sorted(names))
+    paths = inputs(sorted(ALL_INPUTS))
     for p in paths:
         h.update(p.read_bytes())
     return len(paths), h.hexdigest()
@@ -285,7 +284,7 @@ def main():
     ap.add_argument("--json", default=f"{ROOT}/target/oracle/matrix.json")
     ap.add_argument("--md", help="write the page here (docs/compatibility.md)")
     ap.add_argument("--only", nargs="*", help="these releases only")
-    ap.add_argument("--from-json", nargs="*", help="render from these files instead of running")
+    ap.add_argument("--from-json", nargs="+", help="render from these files instead of running")
     a = ap.parse_args()
     if a.from_json:
         data = json.loads(Path(a.from_json[0]).read_text())
@@ -303,6 +302,9 @@ def main():
         # The last commit that changed the program, not the one that changed this script.
         git = ["git", "-C", ROOT, "log", "-1", "--format=%H", "--", "crates", "Cargo.lock"]
         files, digest = fingerprint()
+        changed = ["git", "-C", ROOT, "status", "--porcelain", "--", "crates", "Cargo.lock"]
+        if subprocess.check_output(changed):
+            sys.exit("crates/ has uncommitted changes: the page would name the wrong revision")
         data = {
             "revision": subprocess.check_output(git, text=True).strip(),
             "date": datetime.datetime.now(datetime.timezone.utc).date().isoformat(),

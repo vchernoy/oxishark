@@ -6,6 +6,8 @@ every difference names its issue.
 
 from collections import Counter
 
+from fetch_tshark import DEFAULT_VERSIONS
+
 REPO = "https://github.com/vchernoy/oxishark"
 EXCEPTIONS = ("_ws.short", "_ws.malformed")
 LOSSY = "HTTP with pipelining, loss, reordering, repeats, tiny segments"
@@ -13,6 +15,9 @@ LOSSY = "HTTP with pipelining, loss, reordering, repeats, tiny segments"
 MESSAGE = ("http", "dns", "tls", "tcp.segment, tcp.reassembled")
 
 # (what differs, issues)
+# Where the releases of the present snapshot come from, if not from fetch_tshark.py.
+ORIGIN = "Here 4.2.2, 4.4.7 and 4.6.4 are the Ubuntu packages of 24.04, 25.10 and 26.04."
+
 KNOWN = [
     (
         "Which damaged or cut-short packets are marked `_ws.malformed` and `_ws.short`. This is "
@@ -37,7 +42,11 @@ KNOWN = [
         "numbers of the capture",
         [693, 775, 691],
     ),
-    ("Data on port 443 that is not TLS", [796]),
+    (
+        "TLS: a segment that waits for the rest of a record counts as `tls` in oxishark and not in "
+        "tshark, which matters for the filter `tls`. Data on port 443 that is not TLS differs too",
+        [809, 796],
+    ),
     ("Two 802.1ad tags in one frame", [792]),
     ("The reserved DHCP flags are printed as `0`, not `0x0000`", [793]),
     (
@@ -121,8 +130,8 @@ def summary(releases):
 
     def protocols(r, exceptions):
         p = r["protocols"]
-        chosen = [n for n in p["either"] if (n in EXCEPTIONS) == exceptions]
-        chosen = [n for n in chosen if n not in p["refused"]]
+        # Every packet is a `frame`, which would only dilute the share.
+        chosen = [n for n in p["either"] if (n in EXCEPTIONS) == exceptions and n != "frame"]
         return sum(p["wrong"].get(n, 0) for n in chosen), sum(p["either"][n] for n in chosen)
 
     def cells(x):
@@ -173,8 +182,8 @@ def protocol_table(data):
         for r in releases.values():
             p = r["protocols"]
             either = p["either"].get(name, 0)
-            refused = p["refused"].get(name)
-            row.append("not a filter" if refused else differing(p["wrong"].get(name, 0), either))
+            cell = differing(p["wrong"].get(name, 0), either)
+            row.append(cell + " (refused)" if p["refused"].get(name) else cell)
         if any(r["protocols"]["either"].get(name) for r in releases.values()):
             rows.append(row)
     return table(["Protocol", *releases], rows)
@@ -272,6 +281,13 @@ def gaps(data):
         f"them: {names(others)}.",
         *OUT_OF_SCOPE,
     ]
+    absent = [v for v in DEFAULT_VERSIONS if v not in releases]
+    if absent:
+        out.append(
+            f"**Other releases.** tshark {', '.join(sorted(absent))} are not in this snapshot. The "
+            "[tshark versions workflow](../.github/workflows/tshark-versions.yml) measures them "
+            "and shows the page with them in its summary."
+        )
     for v, r in releases.items():
         if r["unregistered"]:
             out.append(f"tshark {v} does not have {names(r['unregistered'])}; left out there.")
@@ -313,7 +329,8 @@ difference is left out.
 ## Parsing
 
 In how many frames the two programs disagree about a protocol, out of the frames where either
-finds it (`-Y <protocol>`, default preferences, {first["protocols"]["frames"]:,} frames).
+finds it (`-Y <protocol>`, default preferences, {first["protocols"]["frames"]:,} frames). "Refused"
+means that oxishark does not accept the name as a filter; all its frames count as differing.
 
 {protocol_table(data)}
 
@@ -321,7 +338,8 @@ finds it (`-Y <protocol>`, default preferences, {first["protocols"]["frames"]:,}
 
 {data["filter_expressions"]} fixed display filters on three sets of captures. Some are invalid on
 purpose, and both programs must refuse those. The filters name {count - unused} of the {count}
-fields; the other {unused} are not tried in a filter here.
+fields; the other {unused} are not tried in a filter here. TCP reassembly and IP defragmentation are
+off, and of the generated captures five are used, each with all expressions.
 
 {filter_table(releases)}
 
@@ -368,10 +386,11 @@ The fields behind these counts are [at the end](#differing-values-by-field) of t
 
 ```sh
 make corpus           # the seeded captures
-make oracle-matrix    # downloads the tshark releases into target/ and rewrites this page
+make oracle-matrix    # the installed tshark and four downloaded ones; rewrites this page
 ```
 
-The [tshark versions workflow](../.github/workflows/tshark-versions.yml) does the same on GitHub.
+`fetch_tshark.py` downloads {", ".join(sorted(DEFAULT_VERSIONS))}. Any other release is measured too when it
+is unpacked as `target/tshark-versions/<version>/root`. {ORIGIN}
 The page is written by `tools/oracle/matrix_page.py`, so edit the text there. It is a snapshot,
 refreshed for a release and not on every change. What CI checks on every
 change is in [testing.md](testing.md); older counts per field are in

@@ -192,6 +192,7 @@ The fields behind these counts are [at the end](#differing-values-by-field) of t
 - **Other output.** Text, PDML, hex dumps, `-z` statistics, saved captures, `-2`, name resolution and Decode As are compared by `make oracle`, not here.
 - **Other systems.** Everything here ran on Linux. The macOS and Windows programs are only checked on the small DNS samples ([dns-compatibility.md](dns-compatibility.md)).
 - **Encrypted content.** Decryption is not supported ([#49](https://github.com/vchernoy/oxishark/issues/49)).
+- **Other releases.** tshark 4.0.17, 4.2.6, 4.4.19, 4.6.10 are not in this snapshot. The [tshark versions workflow](../.github/workflows/tshark-versions.yml) measures them and shows the same page in its summary.
 - tshark 4.2.2 does not have `icmpv6.nd.ra.flag.s`, `icmpv6.opt.prefix.flag.p`, `tcp.analysis.partial_ack`, `tcp.analysis.ambiguous_ack`; left out there.
 - tshark 4.4.7 does not have `icmpv6.nd.ra.flag.s`, `icmpv6.opt.prefix.flag.p`, `tcp.analysis.ambiguous_ack`; left out there.
 

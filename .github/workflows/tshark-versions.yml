@@ -43,6 +43,11 @@ jobs:
         if: inputs.report != 'versions'
       - run: cat docs/tshark-versions.md >> "$GITHUB_STEP_SUMMARY"
         if: inputs.report != 'matrix'
+      # A page that was not made in this run is only the committed copy: leave it out.
+      - run: git diff --quiet docs/compatibility.md && rm -f docs/compatibility.md || true
+        if: always()
+      - run: git diff --quiet docs/tshark-versions.md && rm -f docs/tshark-versions.md || true
+        if: always()
       - uses: actions/upload-artifact@v7
         if: always()
         with:

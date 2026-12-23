@@ -13,7 +13,7 @@ An export does not say that this happened: its rows and exit status look normal.
 oxishark summary big.pcap | jq .flow_evictions
 ```
 
-- `0`: nothing was forgotten. The limits had no effect on the export.
+- `0`: no TCP conversation was forgotten.
 - Anything else: the export can differ from tshark's in the fields listed below. Run both commands
   again with more room.
 
@@ -23,7 +23,7 @@ export OXISHARK_MAX_SEGMENTS=20000000   # unacknowledged segments in all of them
 export OXISHARK_MAX_REASM_BYTES=1073741824  # bytes of unfinished messages; default 64 MiB
 ```
 
-`0` removes a limit, as in tshark; memory then grows with the capture. What a conversation costs is
+`0` removes one of these three limits; memory then grows with the capture, as in tshark. What a conversation costs is
 in [benchmarks.md](benchmarks.md).
 
 The number counts forgotten conversations, not changed rows. A conversation that sends nothing more
@@ -81,10 +81,17 @@ Everything read from the packet alone stays the same: `frame.*`, addresses, port
 
 ## Limits of the counter
 
-`flow_evictions` covers TCP conversations. Three smaller memories also have limits and are not
-counted yet: UDP conversations (`udp.stream`), pings waiting for a reply (`icmp.resp_to`) and
-unfinished IP fragments. The web page uses the default limits and does not show the counter.
-See [#799](https://github.com/vchernoy/oxishark/issues/799).
+`flow_evictions` covers TCP conversations. Other memories have limits too, and nothing counts them yet
+([#799](https://github.com/vchernoy/oxishark/issues/799)):
+
+- **Pairs of packets:** pings and DNS queries that wait for an answer (`icmp.resp_to`,
+  `dns.response_to`). `OXISHARK_MAX_FLOWS` limits each of the two.
+- **UDP conversations** (`udp.stream`): about a million, fixed.
+- **Unfinished IPv4 fragments:** 4,096 datagrams or 32 MiB, fixed.
+- **One HTTP message:** headers or a chunk line longer than 256 KiB are given up, and `tcp.segment`
+  lists at most 65,536 segments. Both are fixed.
+
+The web page uses the default limits and does not show the counter.
 
 `python3 tools/oracle/eviction.py` checks this page's example, including the comparison with tshark;
 CI runs it on every change.
