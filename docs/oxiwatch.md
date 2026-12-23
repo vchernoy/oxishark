@@ -795,7 +795,9 @@ rule DNS::External_Name {     # a name of others that points at an address of ou
 - Cells are compared as they stand in the log: an element of a list column has `\x2c` for a comma,
   the IPv4-mapped `::ffff:10.0.0.9` is not in `10.0.0.0/8`, and `host` in http.log has the port
   when the client sent one, and is then no `domain` or `zone`.
-- The web page reads lists in `{..}` only.
+- In the web page, a list file is picked under **List files** in My rules; it is matched by its
+  name without the folder (two files of one name are an error) and stays in the page. The page
+  forgets the files when it is closed; My rules then wait until they are picked again.
 - No list comes with `oxiwatch`: feeds go stale and have licences of their own.
 
 ### Rules over alerts
@@ -955,6 +957,11 @@ pass (so the page's display filter applies), with the same code (`Rules::notices
   and how many log rows it counted); a click shows the packets of the connections of the rows
   that the group had in its window when the rule fired (for a `count distinct`, every counted
   row, repeated values too);
+- an alert over other alerts or of a sequence has a **combined** button: it lists the alerts, or
+  the rows of each step, behind it, and a click on one shows its packets;
+- the examples of `rules/combined.rules` are in the list too, all off; one that is switched on
+  while the example it needs is off says so. Its number of alerts is for all rules on (the built-in
+  port scan and the example count as two kinds of alerts);
 - "Download notice.log": the same text as `oxiwatch --rules` with the same rules (only the
   `#open`/`#close` times differ). `tools/wasm/alerts.mjs` checks this in Chromium and WebKit on
   `portscan.pcap`, `nxdomain.pcap`, `varied.pcap`, `small.pcap` and `tests/data/rules_events.pcap`,
@@ -980,8 +987,7 @@ attached connection, and duplicates with the same identifier dropped while suppr
 
 - Rules run at the end of the capture, not while reading (streaming, for `-l` live input).
 - Sequences of more than two steps, and "`then` did not happen".
-- The web page has no mark for alerts over alerts: such an alert shows the packets of all rows
-  behind it. An example that is switched on there is called `Example::<name>`, also in `note == ..`.
+- In the web page an example that is switched on is called `Example::<name>`, also in `note == ..`.
 - Zeek's other notice actions (e-mail, `ACTION_ALARM` to `notice_alarm.log`, dropping) and
   `remote_location` (GeoIP) are not modelled.
 
