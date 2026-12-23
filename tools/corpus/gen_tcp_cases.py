@@ -359,7 +359,7 @@ def _chunked_body(c, body):
 
 
 def chunk_size_line_is_no_number(c):
-    """A finished chunk size line that is no number ends the body (and takes the rest of the data)."""
+    """A finished chunk size line that is no number ends the body and takes the rest of the data."""
     _chunked_body(c, b"zz\r\nGET /b HTTP/1.1\r\n\r\n")
 
 
