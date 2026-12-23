@@ -109,6 +109,7 @@ fn key(log: &str) -> &'static [&'static str] {
         "conn" => &["proto", ID[0], ID[1], ID[2], ID[3], "ts"],
         "dns" => &["ts", ID[0], ID[1], ID[2], ID[3], "trans_id"],
         "http" => &["ts", ID[0], ID[1], ID[2], ID[3], "trans_depth"],
+        "ftp" => &["ts", ID[0], ID[1], ID[2], ID[3], "command"],
         "x509" => &["ts", "fingerprint", "host_cert", "client_cert"],
         _ => &[ID[0], ID[1], ID[2], ID[3], "ts"],
     }
@@ -259,7 +260,7 @@ fn json_logs_match_zeek() {
     }
     assert_eq!(
         logs.into_iter().collect::<Vec<_>>(),
-        ["conn", "dns", "http", "ssl", "x509"],
+        ["conn", "dns", "ftp", "http", "ssl", "x509"],
         "a log without a JSON reference"
     );
     assert!(compared > 18_000, "only {compared} values compared");
