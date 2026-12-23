@@ -318,13 +318,11 @@ fn uri(d: &[u8], at: usize, rdlen: usize, f: &mut Fields) -> bool {
         f.exception(false);
         return false;
     };
-    if left > 0 {
-        let Some(target) = slice(d, at + 4, left) else {
-            return f.check((d.len(), f.12), at + rdlen);
-        };
-        if target.iter().all(|b| (0x20..0x7f).contains(b)) {
-            f.set("dns.srv.target", String::from_utf8_lossy(target));
-        }
+    let Some(target) = slice(d, at + 4, left) else {
+        return f.check((d.len(), f.12), at + rdlen);
+    };
+    if target.iter().all(|b| (0x20..0x7f).contains(b)) {
+        f.set("dns.srv.target", String::from_utf8_lossy(target));
     }
     true
 }

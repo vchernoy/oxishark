@@ -111,7 +111,10 @@ fn rrsig(d: &[u8], (at, rdlen): (usize, usize), f: &mut Fields) -> bool {
     let Some(signature) = tail(d, after, rdlen, after - at, f) else {
         return false;
     };
-    f.set("dns.rrsig.signature", hex(signature));
+    // An empty byte string is no field at all.
+    if !signature.is_empty() {
+        f.set("dns.rrsig.signature", hex(signature));
+    }
     true
 }
 
@@ -288,7 +291,9 @@ fn nsec3(d: &[u8], (at, rdlen): (usize, usize), f: &mut Fields) -> bool {
     let Some(text) = base32hex(hash, d.len() > after) else {
         return false;
     };
-    f.set("dns.nsec3.hash_value", text);
+    if !text.is_empty() {
+        f.set("dns.nsec3.hash_value", text);
+    }
     bitmap(d, after, bitmap_end(at, after, rdlen), f)
 }
 

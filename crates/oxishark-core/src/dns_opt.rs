@@ -53,7 +53,12 @@ fn known(d: &[u8], (at, len): (usize, usize), code: u16, f: &mut Fields) -> Opti
             }
         }
         12 => f.set("dns.opt.padding", bytes(data)),
-        13 => f.set("dns.opt.chain.fqdn", text(data)),
+        13 => {
+            // An empty name is no field at all.
+            if !data.is_empty() {
+                f.set("dns.opt.chain.fqdn", text(data));
+            }
+        }
         15 => {
             // Data shorter than the code reads nothing and is not skipped.
             let Some(info) = be16(data, 0) else {
