@@ -82,12 +82,13 @@ The released programs can be behind it; for changes made since the latest releas
 | Area | Supported |
 | --- | --- |
 | Files | pcap, pcapng and Ethernet snoop, plain or compressed with gzip, LZ4 or Zstandard, from a file, standard input or a named pipe |
+| Live capture | `-i` with tshark's options, through an installed `dumpcap` or `tcpdump` ([details](#live-capture)) |
 | Link layers | Ethernet with VLAN and QinQ tags, Linux cooked v1 and v2, BSD null and loopback, PPP, raw IP, radiotap with basic 802.11 headers |
 | Network | ARP, IPv4 with defragmentation, IPv6 with extension headers and defragmentation, ICMP and ICMPv6, tunnels (IP in IP, GRE, VXLAN up to the inner Ethernet header) |
 | Transport | UDP; TCP with streams, relative numbers, `tcp.analysis.*` and reassembly |
 | Applications | DNS over UDP and TCP, mDNS and LLMNR (record contents, EDNS, DNSSEC and SVCB), HTTP/1.x main fields, TLS handshake without decryption (server name, ALPN, versions, ciphers, JA3 and JA4), DHCPv4 |
 | First fields only | NTP, DHCPv6, SSDP, IGMP, OSPF, VRRP, SCTP, DCCP, MPLS, LLDP, AH, ESP |
-| tshark flags | `-r`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, `--export-objects http`, and `-z` for conversations, endpoints, I/O, address trees, following a stream (TCP and UDP) and the protocol hierarchy (partial, [#199](../../issues/199)). Choose columns with `-e`: plain `oxishark -r file` has no summary output yet |
+| tshark flags | `-r`, `-i` with `-f`, `-s`, `-p`, `-I`, `-B`, `-y`, `-a`, `-b`, `-D` and `-L`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, `--export-objects http`, and `-z` for conversations, endpoints, I/O, address trees, following a stream (TCP and UDP) and the protocol hierarchy (partial, [#199](../../issues/199)). Choose columns with `-e`: plain `oxishark -r file` has no summary output yet |
 | Browser | the same dissectors and nearly all the same filters, offline, with statistics, connections and alerts |
 | Zeek-style logs | a second program, [`oxiwatch`](docs/oxiwatch.md), installed together with `oxishark` |
 
@@ -110,8 +111,8 @@ How this is checked. Every change is compared with tshark in CI, and the results
   `tcp.reassembled_in` ([#89](../../issues/89)), the filters `http.request` and `http.response` ([#757](../../issues/757)).
 - **TLS:** the rest of the handshake ([#567](../../issues/567)), then decryption with a key log file ([#49](../../issues/49)).
 - **Output:** the default summary lines for every protocol and `-V` trees ([#61](../../issues/61)), full JSON trees ([#77](../../issues/77)).
-- **Live capture** that starts an installed `dumpcap` or `tcpdump` ([#51](../../issues/51)). Until then, pipe their
-  output in: [`tcpdump -U -w - | oxishark -r - ...`](#live-input-and-flush-policy).
+- **Live capture in `oxiwatch`**, as `oxishark -i` has it ([#51](../../issues/51)). Until then, pipe a capture in:
+  `tcpdump -U -w - | oxiwatch -r - ...`.
 - **WebAssembly plugins** shared by the CLI and the browser ([#613](../../issues/613), design stage).
 
 The order and the finished steps are in the [roadmap](ROADMAP.md); the milestones are in [#339](../../issues/339).
@@ -119,7 +120,7 @@ The order and the finished steps are in the [roadmap](ROADMAP.md); the milestone
 ### Out of scope
 
 - **A capture engine of its own.** Reading a network interface needs elevated privileges, and `dumpcap` and
-  `tcpdump` already do it well.
+  `tcpdump` already do it well: [`oxishark -i`](#live-capture) starts one of them.
 - **Editing packets.** oxishark reads captures and saves selected packets; it does not change their contents.
 - **Lua plugins.** Plugins will be WebAssembly, so that one file runs in the CLI and in the browser.
 
@@ -1100,6 +1101,43 @@ Each filter applies only to its own table.
 object with capture totals, UDP conversations, TCP streams and analysis flags linked to frame
 numbers. See the [v1 contract and limits](docs/summary.md).
 
+## Live capture
+
+```sh
+oxishark -D                                                      # the interfaces
+oxishark -i eth0 -f "tcp port 80" -T fields -e ip.src -e http.host
+oxishark -i lo -a duration:10 -q -z conv,tcp                     # statistics after 10 seconds
+oxishark -i eth0 -b filesize:10000 -b files:5 -w ring.pcapng     # the last 5 files of 10 MB
+```
+
+oxishark does not open the interface itself. It starts an installed `dumpcap` (part of Wireshark) or, if there is
+none, `tcpdump`, and reads the packets from a pipe, so only that small program needs the right to capture. It is
+looked up on `PATH` and in the usual directories for such programs, never in the current directory, and started
+without a shell. If neither is installed, or the right is missing, the message says what to do.
+
+| Option | Meaning | With `tcpdump` only |
+| --- | --- | --- |
+| `-i <interface>` | a name, a number from `-D`, or `-` for a capture on standard input; several `-i` are possible | one interface, not `-` |
+| `-f <filter>` | capture filter; also as the last arguments, `oxishark -i lo ... tcp port 80` | yes |
+| `-s <length>`, `-p`, `-I`, `-B <MiB>`, `-y <type>` | snapshot length, no promiscuous mode, monitor mode, kernel buffer, link type | yes |
+| `-c <n>`, `-a packets:<n>` | stop after so many packets | yes |
+| `-a duration:<s>`, `-a filesize:<kB>` | stop after a time or, with `-w`, a size | no |
+| `-b filesize:`, `duration:`, `interval:`, `packets:`, `files:` | several files with `-w`, `-a files:<n>` to stop | no |
+| `-D`, `-L` | list the interfaces, or the link types of `-i` | yes |
+
+- Options, messages and exit codes are those of tshark 4.2.2 ([compared with it](docs/tshark-behaviour.md#live-capture-51)).
+  An option before the first `-i` is the default for all interfaces.
+- Rows, statistics, `-Y`, `-w` with `-P` and the other output options work as with `-r`. The default text output is
+  still missing, so choose columns with `-T fields -e ...`.
+- Ctrl+C, SIGTERM, SIGHUP, a closed output pipe and `-c` end the capture program too, and what it had already captured is
+  still printed or saved. The number of packets that the system dropped is reported at the end.
+- `-w` writes a new file and refuses an existing one. Its packets are written out before oxishark waits for more, so
+  the file can be read at any moment. With `--compress` that holds only at the end.
+- `-b` leaves the files to `dumpcap`, so it cannot be combined with `-P`, `-T` or `-z`.
+- Not supported: `-i` without a value for the first interface, tshark's extcap interfaces (`sshdump`, `randpkt` and
+  so on), `-Y` together with `-w` (tshark refuses it as well), `--time-stamp-type`. Live capture has not been
+  tried on Windows and macOS yet; on Windows Ctrl+C ends oxishark without its closing statistics.
+
 ## Live input and flush policy
 
 For a capture that never ends (`tcpdump -U -w - | oxishark -r - ...`, a FIFO), the output
@@ -1117,7 +1155,7 @@ tcpdump -U -w - -i eth0 | oxishark -r - --flush-lines 10 --flush-interval 200ms 
   Give both to flush on whichever comes first. The time limit also fires when the input goes quiet,
   so a lone packet still appears within T.
 - Without any of these options, input that is not a regular file (pipe, FIFO, socket) is flushed
-  every 200 ms, and a regular file stays block-buffered. tshark without `-l` waits for the end of
+  every 200 ms, as is a [live capture](#live-capture), and a regular file stays block-buffered. tshark without `-l` waits for the end of
   the input; the output content is the same.
 
 ### Statistics snapshots of a long run
@@ -1178,7 +1216,7 @@ helper, against 300 to 930 MiB), because it reads the capture as a stream. The r
 ```
 crates/oxishark-core   library: pcap/pcapng reading, dissectors, TSV output
 crates/oxishark-filter display filter language (`-Y`): parser, field registry, reference and optimized evaluators; no dependencies
-crates/oxishark-input  capture input shared by the tools: files, standard input, FIFOs, compressed captures, stop on signal
+crates/oxishark-input  capture input shared by the tools: files, standard input, FIFOs, compressed captures, stop on signal, live capture through dumpcap or tcpdump
 crates/oxishark-cli    the `oxishark` binary
 crates/oxiwatch        the `oxiwatch` binary: Zeek-style logs from a capture (docs/oxiwatch.md)
 crates/oxishark-wasm   browser wrapper (wasm-bindgen): file bytes -> table JSON

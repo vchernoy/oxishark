@@ -3993,3 +3993,52 @@ destination port 1-65535 for UDP, TCP and SCTP: the IANA registry lists x11 on t
 ircu on 6665-6669. tshark names only the two end ports of such a range: `Dst Port: x11 (6000)` and
 `x11 (6063)` for UDP and TCP, `ircu (6665)` and `ircu (6669)` for TCP only. Ports inside the range
 (6001, 6062, 6666-6668), the end ports on SCTP and UDP for ircu, and 6062 stay numeric (6064 is a separate registration, ndl-ahp-svc).
+
+## Live capture (#51)
+
+Observed with tshark and dumpcap 4.2.2 on Linux, as root, on `lo` and `eth0`, with UDP datagrams sent to one port and
+`-f "udp port N"`; `tools/oracle/live.py` repeats most of it. Other releases were not tried.
+
+**Messages.** All on standard error, after a warning about root:
+
+- `Capturing on 'Loopback: lo'` at the start; two interfaces are `'Loopback: lo' and 'any'`, standard input is `'-'`.
+- `N packets captured` (`1 packet captured`) at the end, also with `-q`. With `-Q` neither line is printed. With `-Y` the
+  number is that of the packets which pass the filter: `-c 5 -Y "frame.number==1"` says `1 packet captured`.
+- `N packets dropped from lo` before it, once per interface that lost packets. dumpcap reports the same as
+  `Packets received/dropped on interface 'Loopback: lo': 13/2 (...)`. On `lo` a lost packet counts twice.
+- A failure has dumpcap's text with `tshark:` in front (`There is no device named "nosuch".`, then
+  `(No such device exists)`), `0 packets captured`, and exit code 1. The header of `-E header=y` and the `[]` of `-T json`
+  are still printed, and `-w` leaves no file. A wrong interface number (`There is no interface with that adapter
+  index`) or `-y` name (`The specified data link type "NOPE" isn't valid`) comes before all other lines.
+- tshark exits with 255 and `Child dumpcap process died: Killed` when dumpcap is killed with SIGKILL, and with 0 when
+  dumpcap gets SIGTERM or SIGINT.
+
+**Options.**
+
+- `-i` takes the next argument as its value even when that starts with a dash (`-i -a`: no device named `-a`).
+- A first argument that is no option starts the capture filter, and everything after it belongs to it
+  (`udp port 9 -e frame.len` is one invalid filter). Together with `-f`: exit code 1.
+- `-f`, `-s` and so on before the first `-i` are the default for every interface; after an `-i` they belong to it
+  (`-i lo -i any -f X` filters only `any`). A filter at the end of the line applies to all interfaces.
+- `-a packets:N` is a second `-c`: the smaller number ends the capture, and of several `-a packets` the last one counts.
+  It works with `-r` too. `-a duration:` takes decimals; `x` counts as 0 and `5x` as 5, which oxishark refuses.
+- `-b` with an unknown name is ignored by tshark; oxishark refuses it.
+- Exit code 1 with a message of its own: `-2`; `-Y` with `-w`; `-w` in a format other than pcap and pcapng; `-a filesize`,
+  `-a files` or `-b` without `-w`; `-b` with `-w -`; `-b files` without another condition.
+- With `-r`: `-i`, `-s`, `-p`, `-I`, `-B`, `-y` and `-a filesize` are ignored; `-f`, `-L`, `-b`, `-a files` and
+  `-a duration` give exit code 1.
+- Without `-i` tshark captures on the first interface that is not loopback. oxishark asks for `-i` instead.
+- `-D` lists dumpcap's interfaces and then tshark's own extcap programs. `-L` lists the default interface without
+  `-i`; an interface that cannot be opened gives exit code 5.
+
+**End of the capture.** SIGINT, SIGTERM and SIGHUP end it with exit code 0, and all packets up to then are printed.
+SIGUSR1 kills tshark. When the reader of its output goes away, tshark notices at the next row, exits with code 2,
+and its dumpcap stays until the next packet that passes the capture filter; oxishark stops both at once. If
+the front end itself is killed with SIGKILL, dumpcap ends at its next packet for both programs.
+An interface that goes down during the capture ends nothing.
+
+**Files.** With `-w` the Interface Statistics Block that dumpcap writes at the end is in the file, while `tshark -r file -w
+copy` drops it. The mode is 0600, or 0640 with `-g`. Files of `-b` are `name_00001_YYYYMMDDhhmmss.ext`.
+
+**Time to the first row.** A single datagram on a quiet `lo` appears 120 ms after it was sent, in `tshark -l` as in
+`oxishark -l`; without `-l` oxishark adds its 200 ms output window.
