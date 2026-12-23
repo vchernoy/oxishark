@@ -1624,8 +1624,10 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     {
         return Err(unsupported("follow requires standalone -q output"));
     }
-    if o.defrag.v6.is_some() && o.follow.is_none() {
-        return Err(unsupported("ipv6.defragment requires UDP follow"));
+    if o.defrag.v6.is_some() && o.follow.is_none() && !o.stats.is_empty() {
+        return Err(unsupported(
+            "ipv6.defragment with statistics requires UDP follow",
+        ));
     }
     if o.defrag.v4 == Some(true) && !o.stats.is_empty() && o.follow.is_none() && !o.udp_fragments()
     {
@@ -1907,7 +1909,19 @@ mod tests {
         assert!(matches!(p(&["-r", "x", "-q"]), Ok(Command::Run(_))));
         assert_eq!(p(&["-h"]), Ok(Command::Help));
         assert!(p(&["-r", "x", "-q", "-o", "ip.defragment:FALSE"]).is_ok());
-        assert!(p(&["-r", "x", "-q", "-o", "ipv6.defragment:FALSE"]).is_err());
+        assert!(p(&["-r", "x", "-q", "-o", "ipv6.defragment:FALSE"]).is_ok());
+        assert!(
+            p(&[
+                "-r",
+                "x",
+                "-q",
+                "-z",
+                "io,phs",
+                "-o",
+                "ipv6.defragment:FALSE"
+            ])
+            .is_err()
+        );
         assert_eq!(
             p(&["-r", "x", "-q", "-z", "io,phs", "-o", "ip.defragment:TRUE"])
                 .unwrap_err()
