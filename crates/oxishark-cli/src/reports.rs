@@ -59,22 +59,32 @@ fn versioned(out: &mut impl Write, version: &str, rows: &str) -> io::Result<()> 
     Ok(())
 }
 
-// The report prefix selects dissector bindings, not service availability.
-// In particular 4.2 knows otv even without a VXLAN binding for 8472.
-pub(crate) type Services = std::collections::HashMap<(bool, u16), &'static str>;
+/// Port names for `-N t` (IANA registry, `oxishark_core::names`). The 4.0 profile keeps the
+/// numbers: its labels repeat the port in both places.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Services {
+    names: bool,
+}
 
-pub(crate) fn service_names() -> Services {
-    include_str!("services.txt")
-        .lines()
-        .filter_map(|line| line.split_once('|').map(|(_, row)| row))
-        .filter_map(|row| {
-            let mut parts = row.split('|');
-            let name = parts.next()?;
-            let port = parts.next()?.parse().ok()?;
-            Some(((parts.next()? == "tcp", port), name))
-        })
-        .chain([((true, 40000), "safetynetp")])
-        .collect()
+impl Services {
+    /// Numbers only: a label that always shows the number twice.
+    pub(crate) const NONE: Self = Self { names: false };
+
+    pub(crate) fn for_profile(compat: oxishark_core::Compat) -> Self {
+        Self {
+            names: compat != oxishark_core::Compat::V40,
+        }
+    }
+
+    pub(crate) fn get(
+        self,
+        transport: oxishark_core::names::Transport,
+        port: u16,
+    ) -> Option<&'static str> {
+        self.names
+            .then(|| oxishark_core::names::service_name(transport, port))
+            .flatten()
+    }
 }
 
 fn column_formats(out: &mut impl Write, version: &str) -> io::Result<()> {

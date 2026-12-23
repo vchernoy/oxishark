@@ -153,11 +153,25 @@ pub(crate) fn packet(
     time: &str,
     format: &str,
     conflict: Option<std::net::Ipv4Addr>,
+    mac_names: bool,
 ) -> Option<()> {
     if frame.linktype != 1 || frame.data.len() != usize::try_from(frame.orig_len).ok()? {
         return None;
     }
     let (src, dst, protocol, mut info) = summary(frame, fields)?;
+    // Only ARP rows show link-layer addresses; with MAC names on they show the names.
+    let (src, dst) = if mac_names && protocol == "ARP" {
+        (
+            oxishark_core::names::resolve_mac_text(src).into(),
+            oxishark_core::names::resolve_mac_text(dst).into(),
+        )
+    } else {
+        (
+            std::borrow::Cow::Borrowed(src),
+            std::borrow::Cow::Borrowed(dst),
+        )
+    };
+    let (src, dst) = (src.as_ref(), dst.as_ref());
     if let Some(ip) = conflict {
         use std::fmt::Write as _;
         let _ = write!(info, " (duplicate use of {ip} detected!)");

@@ -179,6 +179,12 @@ impl Addr {
     pub fn is_v4(&self) -> bool {
         self.len == 4
     }
+
+    /// Whether this is an Ethernet (MAC) address.
+    #[must_use]
+    pub fn is_mac(&self) -> bool {
+        self.len == 6
+    }
 }
 
 impl crate::Fields {
@@ -555,9 +561,20 @@ pub struct Annotation {
     tls_chain: bool,
 }
 
+/// What a frame without TCP fields gets, kept in the `reasm` box of the annotation (a frame never
+/// has both): the IPv4 fragment it carries, which replaces everything above IP, and the UDP
+/// conversation of its datagram.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Datagram {
+    defrag: Option<crate::ipdefrag::Note>,
+    udp: Option<crate::udpconv::Note>,
+}
+
 /// What the reassembly adds to the frame that ends a message.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct ReasmNote {
+    /// Set for a frame that is not TCP: nothing else of the note is used then.
+    datagram: Option<Datagram>,
     /// `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments`.
     tcp: Vec<(&'static str, String)>,
     /// The HTTP fields of the finished messages.
@@ -596,6 +613,23 @@ fn rel_time(ns: Ns) -> String {
 }
 
 impl Annotation {
+    /// The note holds IPv4 defragmentation or UDP conversation fields (no TCP ones). The
+    /// statistics taps leave it out: they keep their own handling of fragments.
+    #[must_use]
+    pub fn is_datagram(&self) -> bool {
+        self.reasm.as_ref().is_some_and(|r| r.datagram.is_some())
+    }
+
+    /// The frame carries an IPv4 fragment that took part in the defragmentation: what the index
+    /// holds about it is not what the statistics taps see.
+    #[must_use]
+    pub fn is_fragment(&self) -> bool {
+        self.reasm
+            .as_ref()
+            .and_then(|r| r.datagram.as_ref())
+            .is_some_and(|d| d.defrag.is_some())
+    }
+
     /// `tcp.stream`.
     #[must_use]
     pub fn stream_number(&self) -> u32 {
@@ -616,6 +650,15 @@ impl Annotation {
 
     /// Adds the fields to a frame's list, right after its TCP fields.
     pub fn apply(&self, f: &mut Fields) {
+        if let Some(d) = self.reasm.as_ref().and_then(|r| r.datagram.as_ref()) {
+            if let Some(note) = &d.defrag {
+                note.apply(f);
+            }
+            if let Some(note) = &d.udp {
+                note.apply(f);
+            }
+            return;
+        }
         if let Some(reply) = Reply::from_parts(self.echo, self.stream, self.initial_rtt) {
             reply.apply(f);
             return;
@@ -805,8 +848,16 @@ impl Annotation {
 /// filter, which may use any) can leave the table out.
 #[must_use]
 pub fn depends_on_flows(name: &str) -> bool {
-    matches!(name, "tcp.stream" | "tcp.seq" | "tcp.ack" | "tcp.nxtseq")
-        || name.starts_with("tcp.analysis.")
+    matches!(
+        name,
+        "tcp.stream"
+            | "tcp.seq"
+            | "tcp.ack"
+            | "tcp.nxtseq"
+            | "udp.stream"
+            | "udp.time_relative"
+            | "udp.time_delta"
+    ) || name.starts_with("tcp.analysis.")
         || name.starts_with("tcp.reassembled.")
         || name.starts_with("tcp.segment")
         || name.starts_with("http.")
@@ -843,6 +894,10 @@ pub struct Flows {
     reasm_bytes: usize,
     /// Conversations dropped to stay within [`Limits`].
     evicted: u64,
+    /// IPv4 defragmentation, when switched on.
+    defrag: Option<Box<crate::ipdefrag::IpDefrag>>,
+    /// UDP conversations, for `udp.stream` and the times.
+    udp: crate::udpconv::UdpConvs,
 }
 
 impl Flows {
@@ -858,7 +913,48 @@ impl Flows {
             segments: 0,
             reasm_bytes: 0,
             evicted: 0,
+            defrag: None,
+            udp: crate::udpconv::UdpConvs::default(),
         }
+    }
+
+    /// Switches IPv4 defragmentation (`ip.defragment`) on or off; off by default.
+    pub fn set_ip_defrag(&mut self, on: bool) {
+        self.defrag = on.then(Box::default);
+    }
+
+    /// What the IPv4 defragmentation adds to a frame, without the TCP conversation table.
+    pub fn defrag(&mut self, fr: &Frame<'_>, f: &Fields) -> Option<Annotation> {
+        let h = f.5.defrag?;
+        let table = self.defrag.as_mut()?;
+        let note = table.observe(
+            u32::try_from(fr.number).unwrap_or(u32::MAX),
+            fr.data,
+            &h,
+            f,
+            f.compat(),
+        )?;
+        let udp = note
+            .udp
+            .filter(|_| note.is_done())
+            .map(|h| self.udp.observe(&h, Self::nanos(fr)));
+        Some(Annotation {
+            reasm: Some(Box::new(ReasmNote {
+                datagram: Some(Datagram {
+                    defrag: Some(note),
+                    udp,
+                }),
+                ..ReasmNote::default()
+            })),
+            ..Annotation::default()
+        })
+    }
+
+    fn nanos(fr: &Frame<'_>) -> i64 {
+        i64::try_from(fr.ts_sec)
+            .unwrap_or(i64::MAX / 2_000_000_000)
+            .saturating_mul(1_000_000_000)
+            .saturating_add(i64::from(fr.ts_nsec))
     }
 
     /// The preferences the table runs with.
@@ -933,6 +1029,9 @@ impl Flows {
     /// Takes the next frame (in file order), already dissected into `f`, and returns what its
     /// conversation adds to it; `None` when the frame has no TCP segment with a conversation.
     pub fn annotate(&mut self, fr: &Frame<'_>, f: &Fields) -> Option<Annotation> {
+        if let Some(note) = self.defrag(fr, f) {
+            return Some(note);
+        }
         if let Some(echo) = &f.5.echo {
             return self
                 .echoes
@@ -955,6 +1054,20 @@ impl Flows {
             });
             conv.last_frame = u32::try_from(fr.number).unwrap_or(u32::MAX);
             self.enforce_limits();
+        }
+        if let Some(h) = f.5.udp_hdr {
+            return Some(Annotation {
+                reasm: Some(Box::new(ReasmNote {
+                    datagram: Some(Datagram {
+                        defrag: None,
+                        udp: Some(self.udp.observe(&h, Self::nanos(fr))),
+                    }),
+                    ..ReasmNote::default()
+                })),
+                ..Annotation::default()
+            });
+        }
+        if f.4.is_some() {
             return None;
         }
         let seg = f.segment()?;
@@ -1121,6 +1234,7 @@ impl Conv {
                     ann.strip_http |= seg.http_candidate;
                     if !hart_tcp.is_empty() {
                         ann.reasm = Some(Box::new(ReasmNote {
+                            datagram: None,
                             tcp: hart_tcp,
                             ..ReasmNote::default()
                         }));
@@ -1209,6 +1323,7 @@ impl Conv {
                 ann.strip_http = true;
                 if !o.tcp.is_empty() || !o.http.is_empty() {
                     ann.reasm = Some(Box::new(ReasmNote {
+                        datagram: None,
                         tcp: o.tcp,
                         http: o.http,
                         dns: None,
@@ -1228,6 +1343,7 @@ impl Conv {
                     .collect();
             } else {
                 ann.reasm = Some(Box::new(ReasmNote {
+                    datagram: None,
                     tcp: hart_tcp,
                     ..ReasmNote::default()
                 }));
@@ -1303,6 +1419,7 @@ impl Conv {
                 ann.tls = Some(Box::default());
                 // While the header is not complete the frame still shows TLS.
                 ann.reasm = Some(Box::new(ReasmNote {
+                    datagram: None,
                     chain: if need.is_none() {
                         vec!["tls"]
                     } else {
@@ -1332,6 +1449,7 @@ impl Conv {
             tcp.push(("tcp.segments", "1".to_string()));
             let rest = data.len() > n;
             ann.reasm = Some(Box::new(ReasmNote {
+                datagram: None,
                 tcp,
                 chain: if rest {
                     vec!["tls", "tcp.segments", "tls"]
