@@ -231,17 +231,53 @@ fn expected() -> Vec<(String, Vec<String>)> {
     out
 }
 
+/// The recorded files as this system can hold them. They were recorded on Linux. The usual macOS file
+/// system refuses names that are not UTF-8 (the program reports it), and takes names that differ
+/// only in case for the same one, so the later file gets a number like any second file of a name.
+#[cfg(unix)]
+fn on_this_system(want: Vec<String>) -> Vec<String> {
+    if !cfg!(target_os = "macos") {
+        return want;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut files: Vec<(String, String)> = want
+        .iter()
+        .filter_map(|line| line.split_once("  "))
+        .filter(|(_, name)| String::from_utf8(unescape(name)).is_ok())
+        .map(|(hash, name)| {
+            let free = seen.insert(name.to_lowercase());
+            let number = if free { "" } else { "(1)" };
+            (format!("{name}{number}"), hash.to_owned())
+        })
+        .collect();
+    files.sort_by_key(|(name, _)| unescape(name));
+    let line = |(name, hash)| format!("{hash}  {name}");
+    files.into_iter().map(line).collect()
+}
+
+/// The bytes that `escape` wrote.
+#[cfg(unix)]
+fn unescape(name: &str) -> Vec<u8> {
+    let mut parts = name.split("\\x");
+    let mut out = parts.next().unwrap_or_default().as_bytes().to_vec();
+    for part in parts {
+        out.push(u8::from_str_radix(&part[..2], 16).unwrap());
+        out.extend(part[2..].bytes());
+    }
+    out
+}
+
 #[cfg(unix)]
 #[test]
 fn files_match_tshark() {
     let cases = expected();
     assert!(cases.len() >= 10);
-    for (i, (capture, want)) in cases.iter().enumerate() {
+    for (i, (capture, want)) in cases.into_iter().enumerate() {
         let dir = scratch(&format!("match{i}"));
         let out = dir.join("objects");
-        let (code, err) = export(&Path::new(ROOT).join(capture), &out);
+        let (code, err) = export(&Path::new(ROOT).join(&capture), &out);
         assert_eq!(code, Some(0), "{capture}: {err}");
-        assert_eq!(&listing(&out), want, "{capture}");
+        assert_eq!(listing(&out), on_this_system(want), "{capture}");
         fs::remove_dir_all(&dir).unwrap();
     }
 }
