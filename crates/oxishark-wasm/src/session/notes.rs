@@ -178,7 +178,7 @@ mod tests {
             (list.len(), list.get(0), list.iter_from(3).next()),
             (0, None, None)
         );
-        let all: Vec<usize> = (0..BLOCK * 3 + 1).collect();
+        let all: Vec<usize> = (0..=BLOCK * 3).collect();
         for (n, &i) in all.iter().enumerate() {
             assert_eq!(list.len(), n);
             list.push(i);
@@ -224,7 +224,7 @@ mod tests {
         let limit = FRAMES * (size_of::<Meta>() + size_of::<Summary>() + 24);
         // The lists of blocks: small next to the entries, though the blocks of a test are tiny.
         let limit = limit + 3 * 2 * size_of::<Vec<u8>>() * FRAMES / BLOCK;
-        let held = s.index_bytes() as usize;
+        let held = s.store.index_bytes();
         assert!(
             held <= limit,
             "{held} bytes of index, at most {limit} expected"

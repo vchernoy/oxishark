@@ -44,6 +44,10 @@ pub(crate) fn parse_filter(text: &str) -> Result<Filter, oxishark_filter::Filter
 /// Segment size of the frame arena; a larger frame gets a segment of its own.
 const SEGMENT: usize = if cfg!(test) { 200 } else { 1024 * 1024 };
 
+/// The smallest and the largest step in which the memory is grown ahead of its use.
+const GROW_MIN: usize = 512 * 1024;
+const GROW_MAX: usize = 32 * 1024 * 1024;
+
 /// A byte offset or count as a JS number: exact below 2^53, far above any file the page can hold.
 #[allow(clippy::cast_precision_loss)]
 fn js_num(x: u64) -> f64 {
@@ -150,6 +154,8 @@ fn le32(b: &[u8], at: usize) -> Option<u32> {
 struct Store {
     packets: packet::Index,
     first_timed: Option<usize>,
+    /// The frame count at which the memory is grown again (see [`Store::grow_ahead`]).
+    grow_at: usize,
     metas: Blocks<Meta>,
     segs: Vec<Vec<u8>>,
     /// Spooled mode: the captured bytes not yet taken by the page.
@@ -214,7 +220,15 @@ impl Store {
             .last()
             .is_some_and(|s| s.len() + fr.data.len() <= SEGMENT);
         if !fits {
-            self.segs.push(Vec::new());
+            // As for the index, only the first segment grows by copying. A huge frame may have the
+            // segment to itself, so it gets its own size.
+            let small = fr.data.len() <= SEGMENT / 4;
+            let room = if small && !self.segs.is_empty() {
+                SEGMENT
+            } else {
+                0
+            };
+            self.segs.push(Vec::with_capacity(room));
         }
         let seg = self.segs.len() - 1;
         let start = self.segs.last().map_or(0, Vec::len);
@@ -254,6 +268,9 @@ impl Store {
         note: Option<Note>,
         summary: Summary,
     ) {
+        if self.metas.len() >= self.grow_at {
+            self.grow_ahead();
+        }
         self.summaries.push(summary);
         let note = self.notes.push(note);
         if self.first_timed.is_none() && precision != Some(NO_TIME) {
@@ -270,6 +287,33 @@ impl Store {
             len: fr.data.len() as u32,
             note,
         });
+    }
+
+    /// Makes room for the next eighth of the frames in one step. The index and the data grow in
+    /// small blocks, and each time the allocator asks for a few more pages the browser's own
+    /// garbage collector may run: hundreds of steps were a tenth of the time to open a capture (issue #804).
+    fn grow_ahead(&mut self) {
+        let frames = self.metas.len();
+        self.grow_at = frames + (frames / 8).max(1024);
+        let held = self.segs.len() * SEGMENT + self.index_bytes();
+        let ahead = held / 8;
+        if ahead >= GROW_MIN {
+            // Freed at once: the allocator keeps the pages and serves the next blocks from them.
+            // When there is not so much memory left, the blocks have to ask for themselves.
+            let mut room = Vec::<u8>::new();
+            let _ = room.try_reserve_exact(ahead.min(GROW_MAX));
+            drop(std::hint::black_box(room));
+        }
+    }
+
+    /// Bytes of the per-frame index.
+    fn index_bytes(&self) -> usize {
+        self.metas.bytes() + self.notes.bytes() + self.summary_bytes()
+    }
+
+    /// Bytes of the per-frame summaries, a part of it.
+    fn summary_bytes(&self) -> usize {
+        self.summaries.bytes() + self.v6.capacity() * size_of::<[u8; 32]>()
     }
 
     /// The fields of frame `i` (whose bytes are in `fr`): dissected, plus what its conversation
@@ -477,11 +521,6 @@ impl Session {
             digits_seen: None,
             time_digits: None,
         }
-    }
-
-    fn summary_bytes_inner(&self) -> u64 {
-        (self.store.summaries.bytes() + self.store.v6.capacity() * std::mem::size_of::<[u8; 32]>())
-            as u64
     }
 
     /// The frame's final fields as the dissector gives them (conversation fields applied), the
@@ -1153,16 +1192,13 @@ impl Session {
     /// Bytes the index holds in Wasm memory: per-frame metadata, summaries, conversation notes.
     #[must_use]
     pub fn index_bytes(&self) -> f64 {
-        js_num(
-            (self.store.metas.bytes() + self.store.notes.bytes()) as u64
-                + self.summary_bytes_inner(),
-        )
+        js_num(self.store.index_bytes() as u64)
     }
 
     /// Bytes of the per-frame summaries (part of [`Session::index_bytes`]).
     #[must_use]
     pub fn summary_bytes(&self) -> f64 {
-        js_num(self.summary_bytes_inner())
+        js_num(self.store.summary_bytes() as u64)
     }
 
     /// Turns the use of the summaries on (the default) or off: off, every scan dissects every
