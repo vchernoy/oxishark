@@ -106,13 +106,14 @@ release commit, extract this artifact, verify the pair and attach both files.
 To compare with Pages, download [SHA256SUMS](https://oxishark.org/pkg/SHA256SUMS)
 to a separate location. In a clean checkout of the revision in its header, use the listed
 Rust, Clang, wasm-bindgen and Node versions and the same Linux build environment as Pages.
-Run `make wasm` and compare the hashes for the Wasm and standalone HTML. For the whole site,
-reproduce the deployment URL stamping **on a copy**:
+Run `make wasm` and compare the hash of the Wasm. For the whole site and the offline HTML,
+reproduce the deployment stamping (asset URLs and the build line) **on a copy**, with `build` set
+to the number after `# Build:` in that header:
 
 ```sh
 site=$(mktemp -d)
 cp -R web/. "$site/"
-python3 tools/wasm/stamp.py "$site" "$(git rev-parse HEAD)"
+python3 tools/wasm/stamp.py "$site" "$(git rev-parse HEAD)" "$build"
 (cd "$site" && sha256sum -c /path/to/downloaded/SHA256SUMS)
 ```
 
@@ -121,6 +122,11 @@ The browser build maps the local Cargo registry source directory to
 is checked for the original path before bundling. To check independence from
 the build directory, repeat the build with a different absolute `CARGO_HOME`
 and compare the two sets of checksums at the same revision.
+
+The page names its build at the bottom of the start page and under **Help**, for example
+"OxiShark 0.0.3, build 426, commit 7004405f839a". The build number is the run number of the Pages
+workflow, so it grows with every deploy; the offline HTML downloaded from the site carries the
+same line. A copy built locally says "Development build".
 
 The versions in the header help reproduce a given build. Different compilers can produce
 different bytes. For an independent check, use a trusted source revision.
