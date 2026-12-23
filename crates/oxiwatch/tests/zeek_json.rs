@@ -75,6 +75,9 @@ fn object(line: &str) -> Vec<(String, Value)> {
 fn key_text(v: Option<&Value>) -> String {
     match v {
         Some(Value::Scalar(s)) if s.starts_with('"') => s.trim_matches('"').to_string(),
+        Some(Value::Scalar(s)) if s == "true" || s == "false" => {
+            s[..1].replace('t', "T").replace('f', "F")
+        }
         Some(Value::Scalar(s)) if s.contains(['.', 'e']) => {
             format!("{:.6}", s.parse::<f64>().unwrap_or_default())
         }
@@ -106,6 +109,7 @@ fn key(log: &str) -> &'static [&'static str] {
         "conn" => &["proto", ID[0], ID[1], ID[2], ID[3], "ts"],
         "dns" => &["ts", ID[0], ID[1], ID[2], ID[3], "trans_id"],
         "http" => &["ts", ID[0], ID[1], ID[2], ID[3], "trans_depth"],
+        "x509" => &["ts", "fingerprint", "host_cert", "client_cert"],
         _ => &[ID[0], ID[1], ID[2], ID[3], "ts"],
     }
 }
@@ -255,7 +259,7 @@ fn json_logs_match_zeek() {
     }
     assert_eq!(
         logs.into_iter().collect::<Vec<_>>(),
-        ["conn", "dns", "http", "ssl"],
+        ["conn", "dns", "http", "ssl", "x509"],
         "a log without a JSON reference"
     );
     assert!(compared > 18_000, "only {compared} values compared");

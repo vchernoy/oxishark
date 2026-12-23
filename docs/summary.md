@@ -52,5 +52,6 @@ strings of nanoseconds to avoid precision loss in JavaScript.
 - `truncated` indicates any list exceeded its budget. It says nothing
   about the capture snap length. `flow_evictions` separately reports
   evictions from the existing bounded flow tracker. Evictions can split
-  streams or affect analysis. The summary keeps counting retained IDs
+  streams or affect analysis: [tcp-history.md](tcp-history.md) has an example,
+  the fields concerned and how to give it more room. The summary keeps counting retained IDs
   and capture totals after reaching the list limits.

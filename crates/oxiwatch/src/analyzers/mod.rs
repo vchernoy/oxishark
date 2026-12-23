@@ -1,5 +1,6 @@
 //! The protocol logs. Each lives in its own file; add one line to [`all`] for a new log.
 use crate::analyzer::Analyzer;
+use crate::writer::LogSpec;
 
 mod dhcp;
 mod dns;
@@ -25,4 +26,14 @@ pub fn all() -> Vec<Box<dyn Analyzer>> {
     list.push(Box::new(ntp::Ntp::control()));
     list.push(Box::new(ntp::Ntp::private()));
     list
+}
+
+/// Every protocol log `oxiwatch` can write (all but `conn.log` and `notice.log`), in the order
+/// they are written.
+#[must_use]
+pub fn specs() -> Vec<&'static LogSpec> {
+    all()
+        .iter()
+        .flat_map(|a| std::iter::once(a.spec()).chain(a.other_specs()))
+        .collect()
 }

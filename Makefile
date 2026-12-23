@@ -88,6 +88,7 @@ oracle:
 	python3 tools/oracle/save.py
 	python3 tools/oracle/lz4_input.py
 	python3 tools/oracle/first_dns.py
+	python3 tools/oracle/readme_examples.py
 	python3 tools/oracle/dns_hierarchy.py
 	python3 tools/oracle/hex_dump.py
 	python3 tools/oracle/text_summary.py
@@ -95,6 +96,7 @@ oracle:
 	python3 tools/oracle/snoop.py
 	python3 tools/oracle/read_format.py
 	python3 tools/oracle/summary.py
+	python3 tools/oracle/eviction.py
 	python3 tools/oracle/run_all.py flags loopback --min 100
 	@# generated (random + edge cases + nested ICMP errors + DNS + HTTP): 100% on tshark 4.2.2 and 4.6.10
 	@# (CI has 4.6.x). oxishark imitates the release it is compared with (OXISHARK_COMPAT, set by the
@@ -110,6 +112,7 @@ oracle:
 	@if [ -d corpus/generated ]; then echo "random HTTP with reassembly (reported, #88):"; python3 tools/oracle/run_all.py compare generated --mode reasm --min 99; fi
 	@# TLS records split over several segments, with reassembly (#566): frames, fields and hierarchy.
 	python3 tools/oracle/run_all.py compare tls_reasm --mode reasm --min 100
+	python3 tools/oracle/run_all.py compare tls_reasm --mode flows --min 100
 	@# Protocol detection (#32): HTTP and DNS where tshark picks them by heuristics and conversation, on
 	@# ports of other dissectors and free ones, with and without reassembly (the two seeds of the corpus).
 	@if [ -d corpus/detect ]; then python3 tools/oracle/run_all.py compare detect --mode flows --min 100; fi
@@ -168,6 +171,14 @@ oracle-versions:
 	cargo build --release
 	python3 -I tools/oracle/fetch_tshark.py
 	python3 tools/oracle/versions.py --md docs/tshark-versions.md
+
+# The compatibility matrix, docs/compatibility.md (#330): parsing, filters, fields, JSON and
+# reassembly on the same tshark versions. Needs `make corpus`; slow, not in `make ci`.
+.PHONY: oracle-matrix
+oracle-matrix:
+	cargo build --release
+	python3 -I tools/oracle/fetch_tshark.py
+	python3 tools/oracle/matrix.py --md docs/compatibility.md
 
 # Benchmarks vs tshark (slow and noisy, not run in CI). Generated captures go to bench-data/ (ignored).
 bench:

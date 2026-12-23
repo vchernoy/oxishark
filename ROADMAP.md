@@ -11,6 +11,8 @@ recorded in `docs/tshark-behaviour.md`). The agreement threshold in `make oracle
 - **Embedded packets in ICMP/ICMPv6 errors** and fields with several values (`4|12`).
   100% on `corpus/generated` (which includes the errors carrying an embedded packet).
 - **DNS** (UDP/TCP on 53, mDNS, LLMNR): `dns.id/flags/count.*/qry.name/qry.type/a`. 100% on `corpus/generated`. DNS over TCP, including a message split over several segments.
+  After release 0.0.2 (not in it yet): record contents including DNSSEC and SVCB/HTTPS ([#674](../../issues/674)), EDNS
+  options ([#675](../../issues/675)) and request/response matching ([#677](../../issues/677)).
 - **HTTP/1.x** within a single segment (`http.request.method/uri/version`, `http.response.code`, `http.host`,
   `http.content_length`): several messages in a segment, chunked, guessing on any port. 100% on the HTTP segments of
   `corpus/generated` (on 4.2.2 and 4.6.10).
@@ -39,10 +41,18 @@ recorded in `docs/tshark-behaviour.md`). The agreement threshold in `make oracle
   `-T ek` for selected `-e` fields, `-T jsonraw -j frame` (a subset), `-x` hex dumps with `-t`, `-u` and `-S`, `-w` with `-F pcapng|pcap|nsecpcap|snoop`,
   `-G` reports, `-d` Decode As for DNS and NTP, offline `-N n -H`, `-l`/`-Q`, `-z conv,*`, `endpoints,*`, `io,stat`, `plen,tree`, `ptype,tree` and `ip_hosts,tree`.
 
+- **IPv4 defragmentation** ([#624](../../issues/624)): `ip.fragment*`, `ip.reassembled.length` and the upper layers on the completing frame.
+- **TLS handshake without decryption, first part** ([#566](../../issues/566), [#618](../../issues/618)): records, ClientHello and ServerHello with
+  server name, ALPN, versions, ciphers and extensions, alerts, JA3 and JA4, with reassembly of split records.
+- **DHCPv4 options, ICMP and ICMPv6 messages** ([#554](../../issues/554), [#626](../../issues/626), [#627](../../issues/627)). How many of tshark's
+  fields each protocol has: [`docs/protocol-coverage.md`](docs/protocol-coverage.md).
+- **Releases** ([#562](../../issues/562)): binaries for Linux, macOS and Windows (x64 and ARM64), install scripts, Homebrew, crates.io.
+
 ## Next: parsing coverage
 
-1. **Stage 1: HTTP/1.1**, the rest of reassembly (`tcp.reassembled_in`, pipelined messages, loss and reordering: #86-#90, and IP fragments outside the UDP statistics). The conversation table, TCP reassembly of HTTP and `-z conv,tcp` exist now (#31, #27).
-2. TLS handshake without decryption (version, SNI, ciphers, certificate fields).
+1. **Stage 1: HTTP/1.1**, the rest of reassembly (`tcp.reassembled_in`, loss, reordering and random segment sizes: #87-#90). The conversation table, TCP reassembly of HTTP and `-z conv,tcp` exist now (#31, #27).
+2. IPv6 defragmentation ([#689](../../issues/689)).
+3. The rest of the TLS handshake ([#567](../../issues/567)), then decryption with a key log file ([#49](../../issues/49)).
 
 ## tshark-compatible flags and output formats
 
@@ -62,7 +72,7 @@ to complex. For every step the check is a comparison with `tshark` on the whole 
 | 8 (selected fields and a `jsonraw` subset done, [#77](../../issues/77)) | `-T ek` (and `-T jsonraw`) | same | fields renamed (`dns_dns_qry_name`), real boolean values, an extra `text` field |
 | 9 (not done) | default output (a summary line per frame) | text comparison | the Info column is built per protocol, which is separate work for every protocol |
 | 10 (`-x` done, `-V` not) | `-V` (verbose tree), `-x` (hex dump) | text comparison | the heaviest step: a tree with human-readable labels |
-| 11 (in progress) | `-z` (statistics): `conv,eth\|ip\|ipv6\|tcp\|udp`, `endpoints,*`, `io,stat` (frames, bytes, `COUNT` and numeric aggregates), `plen,tree`, `ptype,tree` and `ip_hosts,tree` done ([#27](../../issues/27)); `io,phs` done except the mismatches filed under [#199](../../issues/199); `expert`, `follow,udp` is done, `follow,tcp` next | text comparison (`tools/oracle/stats.py`) | after the stream table |
+| 11 (in progress) | `-z` (statistics): `conv,eth\|ip\|ipv6\|tcp\|udp`, `endpoints,*`, `io,stat` (frames, bytes, `COUNT` and numeric aggregates), `plen,tree`, `ptype,tree` and `ip_hosts,tree` done ([#27](../../issues/27)); `io,phs` done except the mismatches filed under [#199](../../issues/199); `follow,udp` and `follow,tcp` done; `expert` next | text comparison (`tools/oracle/stats.py`) | after the stream table |
 
 **Normalization for JSON/EK.** Read with a hook that preserves duplicate keys (the standard parser
 silently drops all but the last); bring numeric strings to one form; skip keys with free
@@ -80,7 +90,13 @@ text and compare nested fields named like `protocol.field`.
 
 - A differential fuzzing mode against tshark (the `cargo-fuzz` targets for the dissectors and file readers exist, see `CONTRIBUTING.md`).
 - An MCP server for agents (open a file, summary, list of streams, search by filter, show a packet).
-- Live capture (a separate crate; needs the `CAP_NET_RAW` capability).
+- Live capture through an installed `dumpcap` or `tcpdump` ([#51](../../issues/51)).
+- WebAssembly plugins shared by the CLI and the browser ([#613](../../issues/613), design stage).
+
+## Out of scope
+
+A capture engine of its own, editing packets and Lua plugins; the reasons are in the
+[README](README.md#out-of-scope).
 
 ## Work plan (GitHub issues)
 

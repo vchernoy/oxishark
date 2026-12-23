@@ -3,8 +3,6 @@
 //! added when it is read, a read that leaves the message ends the dissection (`None`), and most
 //! fields do not look at the data length at all.
 
-use std::fmt::Write;
-
 use crate::dissect::{Fields, be16, byte, slice};
 use crate::dns::{name_labels, push_char};
 
@@ -40,11 +38,7 @@ fn caa_text(raw: &[u8]) -> String {
 
 /// Lower case hex without separators, the way `-T fields` shows a byte string.
 pub(crate) fn hex(raw: &[u8]) -> String {
-    let mut out = String::with_capacity(raw.len() * 2);
-    for b in raw {
-        let _ = write!(out, "{b:02x}");
-    }
-    out
+    crate::dissect::hex_text(raw)
 }
 
 /// Bytes after the last record are shown as extraneous data; a message cut short by the capture

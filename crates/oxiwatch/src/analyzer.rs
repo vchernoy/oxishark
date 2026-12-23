@@ -4,6 +4,7 @@
 //! packet with its connection. An analyzer keeps its own state and, at the end, gives the rows of
 //! its log. Adding a log means adding a file under `src/analyzers/` and one line in
 //! [`crate::analyzers::all`], so work on different logs does not touch the same code.
+use crate::Output;
 use crate::conn::Seen;
 use crate::packet::{Packet, Transport};
 use crate::writer::LogSpec;
@@ -79,6 +80,15 @@ pub trait Analyzer {
     /// Ends the capture: the rows of the log, one `Vec` of cells per row, in the order of
     /// [`LogSpec::fields`], sorted as the log should be written.
     fn finish(&mut self) -> Vec<Vec<String>>;
+    /// Further logs this analyzer writes from the same state (`x509.log` beside `ssl.log`), in the
+    /// order of [`Analyzer::finish_others`].
+    fn other_specs(&self) -> Vec<&'static LogSpec> {
+        Vec::new()
+    }
+    /// The rows of the logs of [`Analyzer::other_specs`], called after [`Analyzer::finish`].
+    fn finish_others(&mut self) -> Vec<Output> {
+        Vec::new()
+    }
     /// An application protocol that this analyzer recognised in a connection, for the `service`
     /// column of `conn.log` (Zeek's names: `dns`, `http`, `ssl`, ...). Called at the end.
     fn service(&self, _uid: &str) -> Option<&'static str> {

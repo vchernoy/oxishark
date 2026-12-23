@@ -77,8 +77,6 @@ These samples contain one DNS question per query. They do not test
 repeated fields, truncated payloads or full JSON trees. See
 [#77](https://github.com/vchernoy/oxishark/issues/77) for JSON differences
 and the [corpus comparison](tshark-versions.md) for broader field coverage.
-There is no TCP or TLS traffic in these samples. Reassembly remains
-unverified here, including [pipelining](https://github.com/vchernoy/oxishark/issues/86)
-and [loss and reordering](https://github.com/vchernoy/oxishark/issues/87).
+There is no TCP or TLS traffic in these samples. Other protocols, TCP
+reassembly and JSON beyond DNS are in the [compatibility matrix](compatibility.md).
 See [release readiness](https://github.com/vchernoy/oxishark/issues/330).
-TLS SNI and ALPN are pending.

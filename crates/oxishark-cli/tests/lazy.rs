@@ -55,6 +55,8 @@ const FILTERS: &[&str] = &[
     "udp.dstport == 53 or udp.srcport == 53",
     "ip.flags.mf == 1 or ip.frag_offset > 0",
     "frame.time_epoch > 1000000000",
+    "_ws.short",
+    "_ws.malformed",
 ];
 
 /// Output arguments: a few columns, none that the filter reads, and every kind of format.

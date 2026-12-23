@@ -263,12 +263,7 @@ fn name(v6: bool, tail: &'static str) -> &'static str {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        let _ = write!(out, "{b:02x}");
-    }
-    out
+    crate::dissect::hex_text(bytes)
 }
 
 impl Note {

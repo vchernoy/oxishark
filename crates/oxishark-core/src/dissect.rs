@@ -7,6 +7,8 @@
 
 use crate::capture::Frame;
 use crate::flow::{Addr, TcpSeg};
+use crate::nametable::{NameTable, name_hash};
+use std::sync::Arc;
 
 mod icmp;
 
@@ -127,29 +129,54 @@ impl Compat {
     }
 }
 
-/// A formatting hint for independent, single-frame field extraction.
-/// A collision only keeps an extra field. Callers must still select by name.
-/// The default keeps everything.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct FieldPlan {
-    skip: u128,
+/// The fields to keep of each frame: a value no one reads is not rendered. The default keeps
+/// everything. Cheap to clone.
+#[derive(Clone, Debug, Default)]
+pub struct FieldPlan(Option<Arc<Selection>>);
+
+/// The names behind a [`FieldPlan`].
+#[derive(Debug)]
+struct Selection {
+    fields: NameTable,
     /// Protocol names (the part before the first dot) whose fields are all kept, for a display
-    /// filter that tests a bare protocol; 0 for none.
-    keep_protocols: u128,
+    /// filter that tests a bare protocol.
+    protocols: NameTable,
+    /// One bit for each hash of `fields`: settles nearly every field that is not kept.
+    bits: [u64; 64],
+}
+
+impl Selection {
+    fn new(fields: NameTable, protocols: NameTable) -> Self {
+        let mut bits = [0; 64];
+        for name in fields.iter() {
+            let hash = name_hash(name);
+            if let Some(word) = bits.get_mut((hash >> 6 & 63) as usize) {
+                *word |= 1 << (hash & 63);
+            }
+        }
+        Self {
+            fields,
+            protocols,
+            bits,
+        }
+    }
+
+    fn keeps(&self, hash: u32, name: &str) -> bool {
+        self.fields.find(hash, name).is_some()
+            || (!self.protocols.is_empty()
+                && self
+                    .protocols
+                    .number(name.split('.').next().unwrap_or(name))
+                    .is_some())
+    }
 }
 
 impl FieldPlan {
-    /// Compile once for all frames of a capture. Keep the response code used
-    /// internally to detect HTTP protocol switching.
+    /// Compile once for all frames of a capture. Keeps the request method and the response code
+    /// too: the HTTP dissector and the reassembly read them back.
     #[must_use]
     pub fn new<'a>(names: impl Iterator<Item = &'a str>) -> Self {
-        let keep = names.fold(Self::bit("http.response.code"), |bits, name| {
-            bits | Self::bit(name)
-        });
-        Self {
-            skip: !keep,
-            keep_protocols: 0,
-        }
+        Self::with_protocols(names, std::iter::empty())
     }
 
     /// Like [`FieldPlan::new`], and also keeps every field of the protocols in `protocols`
@@ -160,31 +187,63 @@ impl FieldPlan {
         names: impl Iterator<Item = &'a str>,
         protocols: impl Iterator<Item = &'a str>,
     ) -> Self {
-        let mut plan = Self::new(names);
-        plan.keep_protocols = protocols.fold(0, |bits, p| bits | Self::bit(p));
-        plan
+        let internal = ["http.request.method", "http.response.code"];
+        Self(Some(Arc::new(Selection::new(
+            NameTable::new(names.chain(internal)),
+            NameTable::new(protocols),
+        ))))
+    }
+
+    /// Keeps what either plan keeps.
+    #[must_use]
+    pub fn union(&self, other: &Self) -> Self {
+        let (Some(a), Some(b)) = (&self.0, &other.0) else {
+            return Self::default();
+        };
+        Self::with_protocols(
+            a.fields.iter().chain(b.fields.iter()),
+            a.protocols.iter().chain(b.protocols.iter()),
+        )
+    }
+
+    /// False only for a field that is not kept. With a literal name this is a test of one bit.
+    #[inline(always)]
+    #[allow(clippy::inline_always)] // the hash of a literal is computed at compile time
+    fn may_want(&self, hash: u32) -> bool {
+        match &self.0 {
+            None => true,
+            Some(s) => {
+                !s.protocols.is_empty()
+                    || s.bits
+                        .get((hash >> 6 & 63) as usize)
+                        .is_some_and(|word| word >> (hash & 63) & 1 != 0)
+            }
+        }
+    }
+
+    fn keeps(&self, hash: u32, name: &str) -> bool {
+        self.0.as_ref().is_none_or(|s| s.keeps(hash, name))
     }
 
     #[inline]
-    fn bit(name: &str) -> u128 {
-        let hash = name
-            .bytes()
-            .fold(0u8, |h, b| h.wrapping_mul(31).wrapping_add(b));
-        1u128 << (hash & 127)
+    pub(crate) fn wants(&self, name: &str) -> bool {
+        let hash = name_hash(name);
+        self.may_want(hash) && self.keeps(hash, name)
     }
 
-    #[inline]
-    fn wants(self, name: &str) -> bool {
-        self.skip == 0
-            || self.skip & Self::bit(name) == 0
-            || (self.keep_protocols != 0
-                && self.keep_protocols & Self::bit(name.split('.').next().unwrap_or(name)) != 0)
+    /// Whether both are the same plan object (or keep everything).
+    fn same(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
     }
 
     /// Extract only for plain named columns. Layer selectors, filters,
     /// conversation analysis and taps require complete dissection.
     pub fn extract(
-        self,
+        &self,
         frame: &Frame<'_>,
         compat: Compat,
         fields: &mut Fields,
@@ -196,7 +255,7 @@ impl FieldPlan {
     /// Extract fields with an optional UDP Decode As override for DNS.
     /// Applies to either endpoint, before static assignments and heuristics.
     pub fn extract_with_dns_port(
-        self,
+        &self,
         frame: &Frame<'_>,
         compat: Compat,
         fields: &mut Fields,
@@ -214,7 +273,7 @@ impl FieldPlan {
 
     /// Apply a set of UDP Decode As overrides to either endpoint.
     pub fn extract_with_dns_ports(
-        self,
+        &self,
         frame: &Frame<'_>,
         compat: Compat,
         fields: &mut Fields,
@@ -226,7 +285,7 @@ impl FieldPlan {
 
     /// Apply a set of UDP Decode As overrides to either endpoint.
     pub fn extract_with_udp_ports(
-        self,
+        &self,
         frame: &Frame<'_>,
         compat: Compat,
         fields: &mut Fields,
@@ -239,7 +298,7 @@ impl FieldPlan {
     /// Use the packet flags to bound Ethernet payloads while preserving
     /// the original bytes and lengths for frame fields, taps and saving.
     pub fn extract_record(
-        self,
+        &self,
         frame: &Frame<'_>,
         compat: Compat,
         fields: &mut Fields,
@@ -260,7 +319,7 @@ impl FieldPlan {
     /// Dissect with a decoded pcapng packet flags word (zero when absent).
     /// This also works after the original packet block has been discarded.
     pub fn extract_with_flags(
-        self,
+        &self,
         frame: &Frame<'_>,
         compat: Compat,
         fields: &mut Fields,
@@ -273,8 +332,11 @@ impl FieldPlan {
             ports,
             matched: None,
         });
-        if !collect_stats {
-            fields.8 = self;
+        // The plan stays in the buffer from frame to frame.
+        if collect_stats {
+            fields.8 = Self::default();
+        } else if !fields.8.same(self) {
+            fields.8 = self.clone();
         }
         fill(frame, fields, ((flags >> 5) & 15) as usize);
     }
@@ -308,6 +370,8 @@ pub struct Fields(
     /// Only allocated when rendering IP protocol columns.
     Option<Box<IpLabels>>,
     Option<ArpOperation>,
+    /// How many fields the plan left out: they still count for `tree_full`.
+    usize,
 );
 
 /// Operation shown for a complete ARP packet, including RFC 5227 cases.
@@ -711,9 +775,9 @@ impl Fields {
 
     /// tshark stops a frame that would put more than a million items in its tree ("possible
     /// infinite loop"), by an exception at the item that would be one too many. The count here
-    /// is the fields set; `ITEM_SLACK` stands for the tree items that are no fields.
+    /// is the fields set, asked for or not; `ITEM_SLACK` stands for the tree items that are no fields.
     pub(crate) fn tree_full(&self) -> bool {
-        self.0.len() + ITEM_SLACK >= MAX_TREE_ITEMS
+        self.0.len() + self.15 + ITEM_SLACK >= MAX_TREE_ITEMS
     }
 
     /// Records the exception tshark adds to the tree when a dissector reads past the data: `short`
@@ -824,6 +888,13 @@ impl Fields {
     }
     /// The TCP segment found in this frame, if any.
     /// An empty list for a dissection of a piece of a payload (the reassembly's).
+    /// The same for the fields `plan` keeps.
+    pub(crate) fn scratch_for(compat: Compat, plan: &FieldPlan) -> Self {
+        Self {
+            8: plan.clone(),
+            ..Self::scratch(compat)
+        }
+    }
     pub(crate) fn scratch(compat: Compat) -> Self {
         Self(
             Vec::new(),
@@ -841,6 +912,7 @@ impl Fields {
             0,
             None,
             None,
+            0,
         )
     }
     pub(crate) fn segment(&self) -> Option<&TcpSeg> {
@@ -863,18 +935,35 @@ impl Fields {
             });
         }
     }
-    #[allow(clippy::needless_pass_by_value)] // callers pass plain integers
+    #[inline(always)]
+    #[allow(clippy::inline_always, clippy::needless_pass_by_value)] // see `FieldPlan::may_want`
     pub(crate) fn set(&mut self, name: &'static str, value: impl ToString) {
-        if self.8.wants(name) {
-            self.0.push((name, value.to_string()));
+        let hash = name_hash(name);
+        if self.8.may_want(hash) {
+            self.put(name, hash, || value.to_string());
+        } else {
+            self.15 += 1;
         }
     }
     pub(crate) fn wants(&self, name: &str) -> bool {
         self.8.wants(name)
     }
+    #[inline(always)]
+    #[allow(clippy::inline_always)] // see `FieldPlan::may_want`
     pub(crate) fn set_text(&mut self, name: &'static str, render: impl FnOnce() -> String) {
-        if self.8.wants(name) {
+        let hash = name_hash(name);
+        if self.8.may_want(hash) {
+            self.put(name, hash, render);
+        } else {
+            self.15 += 1;
+        }
+    }
+    #[inline(never)]
+    fn put(&mut self, name: &'static str, hash: u32, render: impl FnOnce() -> String) {
+        if self.8.keeps(hash, name) {
             self.0.push((name, render()));
+        } else {
+            self.15 += 1;
         }
     }
     /// First value recorded under `name`, if any.
@@ -1019,6 +1108,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     let mut next = Fields::scratch(compat);
     std::mem::swap(&mut next.0, &mut fields.0);
     std::mem::swap(&mut next.5, &mut fields.5);
+    std::mem::swap(&mut next.8, &mut fields.8);
     next.0.clear();
     next.5.ip.clear();
     next.5.udp.clear();
@@ -1269,7 +1359,7 @@ fn eth_trailer(
     let left = total - padding;
     if padding > 0 {
         f.set_text("eth.padding", || {
-            hex_bytes(seen.get(..padding).unwrap_or(seen))
+            hex_text(seen.get(..padding).unwrap_or(seen))
         });
     }
     // The last four bytes are an FCS when declared, or on a plain frame of 64 bytes or more;
@@ -1295,8 +1385,8 @@ fn eth_trailer(
         return;
     }
     match tag {
-        Tag::None => f.set_text("eth.trailer", || hex_bytes(rest)),
-        Tag::Vlan => f.set_text("vlan.trailer", || hex_bytes(rest)),
+        Tag::None => f.set_text("eth.trailer", || hex_text(rest)),
+        Tag::Vlan => f.set_text("vlan.trailer", || hex_text(rest)),
         Tag::Ad => {}
     }
 }
@@ -1860,7 +1950,7 @@ fn arp(d: &[u8], rem: usize, f: &mut Fields) {
                 if mac_hw {
                     f.set_text(name_mac, || mac(a));
                 } else {
-                    f.set_text(name_raw, || hex_bytes(a));
+                    f.set_text(name_raw, || hex_text(a));
                 }
             }
         }
@@ -1872,20 +1962,11 @@ fn arp(d: &[u8], rem: usize, f: &mut Fields) {
                 if ipv4 {
                     f.set_text(name_ip, || ipv4_addr(a));
                 } else {
-                    f.set_text(name_raw, || hex_bytes(a));
+                    f.set_text(name_raw, || hex_text(a));
                 }
             }
         }
     }
-}
-
-/// Bytes as plain lowercase hex, the way `-T fields` prints a byte-string field.
-fn hex_bytes(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::new(), |mut out, b| {
-        let _ = write!(out, "{b:02x}");
-        out
-    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -3325,13 +3406,24 @@ fn transport_min(proto: u8) -> usize {
 
 /// `v6`: the enclosing packet is IPv6, where a length of 0 means "up to the end of the packet"
 /// (jumbogram).
-fn hex_text(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        let _ = write!(out, "{b:02x}");
+/// Bytes as plain lowercase hex, the way `-T fields` prints a byte-string field.
+pub(crate) fn hex_text(bytes: &[u8]) -> String {
+    const PAIRS: [[u8; 2]; 256] = {
+        let digits = b"0123456789abcdef";
+        let mut pairs = [[0; 2]; 256];
+        let mut i = 0;
+        #[allow(clippy::indexing_slicing)] // evaluated at compile time
+        while i < 256 {
+            pairs[i] = [digits[i >> 4], digits[i & 15]];
+            i += 1;
+        }
+        pairs
+    };
+    let mut out = Vec::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.extend_from_slice(PAIRS.get(usize::from(b)).unwrap_or(&[b'0'; 2]));
     }
-    out
+    String::from_utf8(out).unwrap_or_default()
 }
 
 fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fields) {
