@@ -601,8 +601,8 @@ struct ReasmNote {
     pairs: Vec<(&'static str, String)>,
     /// The segment is flagged by the analysis, yet its DNS fields stay (tshark 4.6.10).
     show_dns: bool,
-    /// The protocols of the messages, as the chain shows them. Empty when the segment only waits
-    /// for the rest of a message: the frame then shows no protocol above TCP.
+    /// The protocols of the messages, as the chain shows them. They replace those of the plain
+    /// dissection, also when empty: a segment that only waits for the rest shows none above TCP.
     chain: Vec<&'static str>,
     /// The note was made for `pairs` alone: the frame took no part in a reassembly, and the
     /// protocols and fields of the plain dissection stay.
