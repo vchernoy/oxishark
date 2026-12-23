@@ -124,17 +124,15 @@ jobs:
           if [ "$RUNNER_OS" = Linux ]; then
             export "CC_$(echo "$TARGET" | tr '-' '_')=musl-gcc"
           fi
-          cargo build --locked --release -p oxishark --target "$TARGET"
+          cargo build --locked --release -p oxishark -p oxiwatch --target "$TARGET"
       - name: Package and smoke-test
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          exe=oxishark
-          [ "$RUNNER_OS" = Windows ] && exe=oxishark.exe
           python tools/release/package.py --target "$TARGET" --version "$VERSION" \
-            --binary "target/$TARGET/release/$exe" --out dist
+            --bin-dir "target/$TARGET/release" --out dist
       - uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.target }}
@@ -203,9 +201,11 @@ jobs:
         if: runner.os != 'Windows'
         env:
           OXISHARK_DOWNLOAD_BASE: http://127.0.0.1:8765
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           OXISHARK_INSTALL_DIR="$RUNNER_TEMP/bin" sh assets/install.sh
-          "$RUNNER_TEMP/bin/oxishark" --version
+          test "$("$RUNNER_TEMP/bin/oxishark" --version)" = "oxishark $VERSION"
+          test "$("$RUNNER_TEMP/bin/oxiwatch" --version)" = "oxiwatch $VERSION"
           # A corrupted SHA256SUMS must stop the installer before anything is written.
           mkdir bad
           # (Replace each whole hash: changing one digit can leave it unchanged.)
@@ -217,29 +217,49 @@ jobs:
             echo "::error::install.sh accepted a wrong checksum"; exit 1
           fi
           test ! -e "$RUNNER_TEMP/bad-bin/oxishark"
+          test ! -e "$RUNNER_TEMP/bad-bin/oxiwatch"
+          # Release 0.0.2 was published without oxiwatch and must still install.
+          env -u OXISHARK_DOWNLOAD_BASE OXISHARK_VERSION=0.0.2 \
+            OXISHARK_INSTALL_DIR="$RUNNER_TEMP/old-bin" sh assets/install.sh
+          test "$("$RUNNER_TEMP/old-bin/oxishark" --version)" = "oxishark 0.0.2"
+          test ! -e "$RUNNER_TEMP/old-bin/oxiwatch"
       - name: install.ps1 (Windows PowerShell 5.1, as with irm | iex)
         if: runner.os == 'Windows'
         shell: powershell
         env:
           OXISHARK_DOWNLOAD_BASE: http://127.0.0.1:8765
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           Get-Content -Raw assets\install.ps1 | Invoke-Expression
-          $exe = Join-Path $env:LOCALAPPDATA 'oxishark\bin\oxishark.exe'
-          & $exe --version
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $bin = Join-Path $env:LOCALAPPDATA 'oxishark\bin'
+          foreach ($program in 'oxishark', 'oxiwatch') {
+            $reported = & (Join-Path $bin "$program.exe") --version
+            if ($reported -ne "$program $env:VERSION") { throw "$program --version printed '$reported'" }
+          }
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-          if (($userPath -split ';') -notcontains (Split-Path $exe)) { throw 'user PATH was not updated' }
+          if (($userPath -split ';') -notcontains $bin) { throw 'user PATH was not updated' }
       - name: install.ps1 (PowerShell 7, custom folder, PATH untouched)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           OXISHARK_DOWNLOAD_BASE: http://127.0.0.1:8765
           OXISHARK_NO_MODIFY_PATH: '1'
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           $env:OXISHARK_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'bin'
           Get-Content -Raw assets\install.ps1 | Invoke-Expression
-          & (Join-Path $env:OXISHARK_INSTALL_DIR 'oxishark.exe') --version
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          foreach ($program in 'oxishark', 'oxiwatch') {
+            $reported = & (Join-Path $env:OXISHARK_INSTALL_DIR "$program.exe") --version
+            if ($reported -ne "$program $env:VERSION") { throw "$program --version printed '$reported'" }
+          }
+          # Release 0.0.2 was published without oxiwatch and must still install.
+          $env:OXISHARK_DOWNLOAD_BASE = ''
+          $env:OXISHARK_VERSION = '0.0.2'
+          $env:OXISHARK_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'old-bin'
+          Get-Content -Raw assets\install.ps1 | Invoke-Expression
+          $reported = & (Join-Path $env:OXISHARK_INSTALL_DIR 'oxishark.exe') --version
+          if ($reported -ne 'oxishark 0.0.2') { throw "oxishark --version printed '$reported'" }
+          if (Test-Path (Join-Path $env:OXISHARK_INSTALL_DIR 'oxiwatch.exe')) { throw 'unexpected oxiwatch.exe' }
       - name: Homebrew formula (audit, then install from the local archives)
         if: runner.os == 'macOS' || matrix.os == 'ubuntu-24.04'
         env:
@@ -266,6 +286,7 @@ jobs:
           brew install --formula local/oxishark-check/oxishark
           brew test local/oxishark-check/oxishark
           "$(brew --prefix)/bin/oxishark" --version
+          "$(brew --prefix)/bin/oxiwatch" --version
 
   # ---- Extra checks for an official release only (pre-releases stay fast) ------------------------
 
@@ -478,6 +499,7 @@ jobs:
           curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/install.sh" \
             | OXISHARK_VERSION="$TAG" OXISHARK_INSTALL_DIR="$RUNNER_TEMP/bin" sh
           "$RUNNER_TEMP/bin/oxishark" --version
+          "$RUNNER_TEMP/bin/oxiwatch" --version
       - name: install.ps1 from the release
         if: runner.os == 'Windows'
         shell: powershell
@@ -486,5 +508,7 @@ jobs:
         run: |
           $env:OXISHARK_VERSION = $env:TAG
           irm "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/install.ps1" | iex
-          & (Join-Path $env:LOCALAPPDATA 'oxishark\bin\oxishark.exe') --version
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          foreach ($program in 'oxishark', 'oxiwatch') {
+            & (Join-Path $env:LOCALAPPDATA "oxishark\bin\$program.exe") --version
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }

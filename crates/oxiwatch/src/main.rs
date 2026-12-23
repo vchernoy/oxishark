@@ -28,7 +28,14 @@ and writes Zeek-style logs in Zeek's tab-separated format: conn.log, and each pr
                      host often carry checksums the network card fills in later)
   --rules <file>     evaluate the threshold rules in <file> on the logs and write the
                      notices to notice.log (format: docs/oxiwatch.md; may be repeated)
+  -v, --version      print the version
   -h, --help         show this help";
+
+enum Command {
+    Help,
+    Version,
+    Run(Options),
+}
 
 struct Options {
     input: String,
@@ -40,7 +47,7 @@ struct Options {
     rules: Vec<PathBuf>,
 }
 
-fn parse(args: &[String]) -> Result<Option<Options>, String> {
+fn parse(args: &[String]) -> Result<Command, String> {
     let mut input = None;
     let mut dir = PathBuf::from(".");
     let mut stdout = false;
@@ -51,7 +58,8 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "-h" | "--help" => return Ok(None),
+            "-h" | "--help" => return Ok(Command::Help),
+            "-v" | "--version" => return Ok(Command::Version),
             "-r" => input = Some(it.next().ok_or("-r needs a capture file")?.clone()),
             "-d" => dir = PathBuf::from(it.next().ok_or("-d needs a directory")?),
             "--stdout" => stdout = true,
@@ -63,7 +71,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         }
     }
     let input = input.ok_or("no capture given (use -r <capture|->)")?;
-    Ok(Some(Options {
+    Ok(Command::Run(Options {
         input,
         dir,
         stdout,
@@ -107,9 +115,13 @@ fn load_rules(paths: &[PathBuf]) -> Result<Rules, String> {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let o = match parse(&args) {
-        Ok(Some(o)) => o,
-        Ok(None) => {
+        Ok(Command::Run(o)) => o,
+        Ok(Command::Help) => {
             println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Ok(Command::Version) => {
+            println!("oxiwatch {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
         Err(e) => {

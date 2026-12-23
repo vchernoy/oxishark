@@ -1,14 +1,15 @@
-"""Package one release build of the oxishark CLI and smoke-test the unpacked archive.
+"""Package one release build of oxishark and oxiwatch and smoke-test the unpacked archive.
 
 Used by .github/workflows/release.yml once per target. Steps:
 
-1. check that the executable really is a self-contained build for the requested target (static
+1. check that each executable really is a self-contained build for the requested target (static
    on Linux musl, no libzstd or non-system libraries on macOS, no MSVC runtime or zstd DLL on
    Windows);
-2. write ``oxishark-<target>.tar.gz`` (``.zip`` on Windows) with the executable, both licence
-   files and the README, plus ``<archive>.sha256`` in ``sha256sum`` format;
-3. unpack the archive into an empty directory and run ``--version`` and the README DNS query on
-   both sample captures, with an environment that holds nothing but the unpacked files.
+2. write ``oxishark-<target>.tar.gz`` (``.zip`` on Windows) with both executables, both
+   licence files and the README, plus ``<archive>.sha256`` in ``sha256sum`` format;
+3. unpack the archive into an empty directory and run ``--version`` of both programs, the
+   README DNS query and ``oxiwatch``'s dns.log on both sample captures, with an environment that
+   holds nothing but the unpacked files.
 """
 
 from __future__ import annotations
@@ -29,8 +30,11 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLES = [ROOT / "docs/samples/dns_basic.pcap", ROOT / "docs/samples/dns_basic.pcapng"]
 EXPECTED = b"1\talpha.example\n3\tbeta.example\n"
+PROGRAMS = ["oxishark", "oxiwatch"]
 EXTRA_FILES = ["LICENSE-APACHE", "LICENSE-MIT", "README.md"]
 QUERY = ["-Y", "dns", "-T", "fields", "-e", "frame.number", "-e", "dns.qry.name"]
+# The query column of the dns.log that oxiwatch writes for the same captures.
+EXPECTED_DNS_LOG = ["alpha.example", "beta.example"]
 
 
 def fail(message: str) -> None:
@@ -132,14 +136,19 @@ def check_windows(binary: Path, target: str) -> None:
 # Packaging
 
 
-def package(binary: Path, target: str, out: Path) -> Path:
+def executable_names(windows: bool) -> list[str]:
+    return [f"{name}.exe" if windows else name for name in PROGRAMS]
+
+
+def package(binaries: list[Path], target: str, out: Path) -> Path:
     windows = "windows" in target
-    exe = "oxishark.exe" if windows else "oxishark"
+    executables = [binary.name for binary in binaries]
     out.mkdir(parents=True, exist_ok=True)
     if windows:
         archive = out / f"oxishark-{target}.zip"
         with ZipFile(archive, "w", ZIP_DEFLATED) as bundle:
-            bundle.write(binary, exe)
+            for binary in binaries:
+                bundle.write(binary, binary.name)
             for name in EXTRA_FILES:
                 bundle.write(ROOT / name, name)
     else:
@@ -148,11 +157,12 @@ def package(binary: Path, target: str, out: Path) -> Path:
         def entry(info: tarfile.TarInfo) -> tarfile.TarInfo:
             info.uid = info.gid = 0
             info.uname = info.gname = ""
-            info.mode = 0o755 if info.name == exe else 0o644
+            info.mode = 0o755 if info.name in executables else 0o644
             return info
 
         with tarfile.open(archive, "w:gz") as bundle:
-            bundle.add(binary, exe, filter=entry)
+            for binary in binaries:
+                bundle.add(binary, binary.name, filter=entry)
             for name in EXTRA_FILES:
                 bundle.add(ROOT / name, name, filter=entry)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -162,9 +172,20 @@ def package(binary: Path, target: str, out: Path) -> Path:
     return archive
 
 
+def log_column(log: str, name: str) -> list[str]:
+    """One column of a Zeek-style tab-separated log."""
+    lines = log.splitlines()
+    header = next((line for line in lines if line.startswith("#fields\t")), "")
+    fields = header.split("\t")[1:]
+    if name not in fields:
+        fail(f"oxiwatch wrote no {name} column: {log!r}")
+    index = fields.index(name)
+    return [line.split("\t")[index] for line in lines if line and not line.startswith("#")]
+
+
 def smoke(archive: Path, version: str) -> None:
     windows = archive.suffix == ".zip"
-    exe = "oxishark.exe" if windows else "oxishark"
+    executables = executable_names(windows)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp).resolve()
         if windows:
@@ -175,51 +196,64 @@ def smoke(archive: Path, version: str) -> None:
             with tarfile.open(archive) as bundle:
                 names = sorted(bundle.getnames())
                 bundle.extractall(work, filter="data")
-        if names != sorted([exe, *EXTRA_FILES]):
+        if names != sorted([*executables, *EXTRA_FILES]):
             fail(f"unexpected archive contents: {names}")
         for sample in SAMPLES:
             shutil.copyfile(sample, work / sample.name)
-        cli = work / exe
+        cli, watch = (work / name for name in executables)
         # Nothing from the builder: no toolchain on PATH, no library paths, no Cargo config.
         # Windows cannot start a process without SystemRoot.
         env = {"PATH": str(work), "HOME": str(work)}
         if os.name == "nt":
             env["SystemRoot"] = os.environ["SYSTEMROOT"]
 
-        def run(*args: str) -> bytes:
-            return subprocess.check_output([str(cli), *args], cwd=work, env=env, timeout=60)
+        def run(program: Path, *args: str) -> bytes:
+            return subprocess.check_output([str(program), *args], cwd=work, env=env, timeout=60)
 
-        reported = run("--version").decode().strip()
-        if reported != f"oxishark {version}":
-            fail(f"--version printed {reported!r}, expected 'oxishark {version}'")
-        print(reported)
+        for name, program in zip(PROGRAMS, (cli, watch), strict=True):
+            reported = run(program, "--version").decode().strip()
+            if reported != f"{name} {version}":
+                fail(f"--version printed {reported!r}, expected '{name} {version}'")
+            print(reported)
         for sample in SAMPLES:
-            rows = run("-r", sample.name, *QUERY)
+            rows = run(cli, "-r", sample.name, *QUERY)
             if rows != EXPECTED:
                 fail(f"unexpected output for {sample.name}: {rows!r}")
             print(sample.name, rows.decode().strip(), sep="\n")
+            log = run(watch, "-r", sample.name, "--stdout", "--log", "dns").decode()
+            queries = log_column(log, "query")
+            if queries != EXPECTED_DNS_LOG:
+                fail(f"unexpected dns.log queries for {sample.name}: {queries!r}")
+            print(f"oxiwatch dns.log: {', '.join(queries)}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--target", required=True, help="Rust target triple of the build")
-    parser.add_argument("--binary", type=Path, required=True, help="the built executable")
+    parser.add_argument(
+        "--bin-dir", type=Path, required=True, help="the folder with both built executables"
+    )
     parser.add_argument("--version", required=True, help="expected version, without the 'v'")
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
     parser.add_argument(
-        "--no-smoke", action="store_true", help="skip running the binary (cross builds)"
+        "--no-smoke", action="store_true", help="skip running the programs (cross builds)"
     )
     args = parser.parse_args()
     target = args.target
     if "linux" in target:
-        check_linux(args.binary, target)
+        check = check_linux
     elif "apple" in target:
-        check_macos(args.binary, target)
+        check = check_macos
     elif "windows" in target:
-        check_windows(args.binary, target)
+        check = check_windows
     else:
         fail(f"unsupported target {target}")
-    archive = package(args.binary, target, args.out)
+    binaries = [args.bin_dir / name for name in executable_names("windows" in target)]
+    for binary in binaries:
+        print(f"{binary.name}: {binary.stat().st_size} bytes")
+        check(binary, target)
+    archive = package(binaries, target, args.out)
+    print(f"{archive.name}: {archive.stat().st_size} bytes")
     if args.no_smoke:
         print(f"smoke test skipped on {platform.machine()}", file=sys.stderr)
     else:

@@ -1,13 +1,15 @@
-# Install the oxishark CLI on Windows from a GitHub release, without admin rights.
+# Install the oxishark and oxiwatch command-line programs on Windows from a GitHub release,
+# without admin rights.
 #
 #   irm https://github.com/vchernoy/oxishark/releases/latest/download/install.ps1 | iex
 #
 # Picks the x64 or ARM64 build, downloads it with SHA256SUMS from the release, checks the
-# SHA-256, installs oxishark.exe into %LOCALAPPDATA%\oxishark\bin and adds that folder to the
-# user PATH. Works in Windows PowerShell 5.1 and PowerShell 7. Settings, all optional:
+# SHA-256, installs oxishark.exe and oxiwatch.exe into %LOCALAPPDATA%\oxishark\bin and adds that
+# folder to the user PATH. Releases up to 0.0.2 hold only oxishark.exe; then only that one is
+# installed. Works in Windows PowerShell 5.1 and PowerShell 7. Settings, all optional:
 #
 #   $env:OXISHARK_VERSION        release to install, for example 0.1.0 (default: the latest)
-#   $env:OXISHARK_INSTALL_DIR    where to put oxishark.exe (default: %LOCALAPPDATA%\oxishark\bin)
+#   $env:OXISHARK_INSTALL_DIR    where to put the programs (default: %LOCALAPPDATA%\oxishark\bin)
 #   $env:OXISHARK_DOWNLOAD_BASE  URL of the directory that holds the archives (default: release)
 #   $env:OXISHARK_NO_MODIFY_PATH set to 1 to leave the user PATH unchanged
 
@@ -64,14 +66,24 @@
         $unpacked = Join-Path $tmp 'unpacked'
         Expand-Archive -Path (Join-Path $tmp $archive) -DestinationPath $unpacked
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
-        $exe = Join-Path $dir 'oxishark.exe'
-        Copy-Item -Force (Join-Path $unpacked 'oxishark.exe') $exe
+        # Releases up to 0.0.2 were published without oxiwatch.
+        $programs = @('oxishark.exe')
+        if (Test-Path (Join-Path $unpacked 'oxiwatch.exe')) { $programs += 'oxiwatch.exe' }
+        foreach ($program in $programs) {
+            Copy-Item -Force (Join-Path $unpacked $program) (Join-Path $dir $program)
+        }
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
     }
 
-    $version = & $exe --version
-    Write-Host "oxishark installer: installed $version to $exe"
+    foreach ($program in $programs) {
+        $exe = Join-Path $dir $program
+        $version = & $exe --version
+        Write-Host "oxishark installer: installed $version to $exe"
+    }
+    if ($programs -notcontains 'oxiwatch.exe') {
+        Write-Host 'oxishark installer: this release has no oxiwatch; it comes with releases after 0.0.2'
+    }
 
     if ($env:OXISHARK_NO_MODIFY_PATH -ne '1') {
         $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')

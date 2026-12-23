@@ -1,4 +1,4 @@
-# Homebrew formula for the oxishark CLI.
+# Homebrew formula for the oxishark and oxiwatch command-line programs.
 #
 # This file is a template. The release workflow (.github/workflows/release.yml) replaces the
 # {{...}} placeholders with the release version (the tag without its v) and the SHA-256 of each
@@ -40,12 +40,14 @@ class Oxishark < Formula
   end
 
   def install
-    bin.install "oxishark"
+    bin.install "oxishark", "oxiwatch"
   end
 
   test do
     # A pre-release (0.1.0-rc.1) reports the plain crate version.
-    output = shell_output("#{bin}/oxishark --version").strip
-    assert_equal "oxishark #{version.major_minor_patch}", output
+    %w[oxishark oxiwatch].each do |program|
+      output = shell_output("#{bin}/#{program} --version").strip
+      assert_equal "#{program} #{version.major_minor_patch}", output
+    end
   end
 end

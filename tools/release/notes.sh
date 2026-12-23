@@ -15,13 +15,13 @@ if [ "$prerelease" = true ]; then
 
 This is a pre-release for testing. To install exactly this version:
 
-Linux and macOS (installs \`oxishark\` into \`~/.local/bin\` after checking the SHA-256):
+Linux and macOS (installs \`oxishark\` and \`oxiwatch\` into \`~/.local/bin\` after checking the SHA-256):
 
 \`\`\`sh
 curl -fsSL $repo/releases/download/$tag/install.sh | OXISHARK_VERSION=$version sh
 \`\`\`
 
-Windows (PowerShell, no admin rights; installs into \`%LOCALAPPDATA%\\oxishark\\bin\` and adds it to your user \`PATH\`):
+Windows (PowerShell, no admin rights; installs both into \`%LOCALAPPDATA%\\oxishark\\bin\` and adds it to your user \`PATH\`):
 
 \`\`\`powershell
 \$env:OXISHARK_VERSION = '$version'; irm $repo/releases/download/$tag/install.ps1 | iex
@@ -35,13 +35,13 @@ else
   cat <<NOTES
 ## Install
 
-Linux and macOS (installs \`oxishark\` into \`~/.local/bin\` after checking the SHA-256):
+Linux and macOS (installs \`oxishark\` and \`oxiwatch\` into \`~/.local/bin\` after checking the SHA-256):
 
 \`\`\`sh
 curl -fsSL $repo/releases/latest/download/install.sh | sh
 \`\`\`
 
-Windows (PowerShell, no admin rights; installs into \`%LOCALAPPDATA%\\oxishark\\bin\` and adds it to your user \`PATH\`):
+Windows (PowerShell, no admin rights; installs both into \`%LOCALAPPDATA%\\oxishark\\bin\` and adds it to your user \`PATH\`):
 
 \`\`\`powershell
 irm $repo/releases/latest/download/install.ps1 | iex

@@ -1,6 +1,7 @@
 # Releasing
 
-Pushing a version tag publishes ready-to-run CLI binaries on a GitHub Release. The workflow is
+Pushing a version tag publishes ready-to-run binaries of both programs, `oxishark` and
+`oxiwatch`, on a GitHub Release. The workflow is
 [`.github/workflows/release.yml`](../.github/workflows/release.yml).
 
 ## What a release contains
@@ -21,14 +22,17 @@ The release notes open with an **Install** block (`tools/release/notes.sh`): the
 `install.sh`, `install.ps1` and Homebrew commands as the README for an official release, and for a
 pre-release commands pinned to that version. GitHub's list of changes follows it.
 
-Each archive holds the `oxishark` executable, both licence files and the README. libzstd is
+Each archive holds both executables, `oxishark` and `oxiwatch` (same version, one archive per
+platform), both licence files and the README. The installers and the Homebrew formula install
+both. Releases up to 0.0.2 hold only `oxishark`; the installers still accept them through
+`OXISHARK_VERSION` and then install that one program. libzstd is
 compiled from the bundled sources and linked statically on every target, and no build needs a
 runtime that is not part of the OS: before packaging, CI checks `file` (static on Linux),
 `otool -L` (system libraries only on macOS) and the PE import table (no `vcruntime`, `ucrtbase`
 or zstd DLL on Windows). Every target builds on a runner with its own CPU, and the unpacked
-archive must print the expected `--version` and answer the README DNS query on both sample
-captures with an empty environment. The macOS Intel build is compiled on Apple Silicon and
-smoke-tested there under Rosetta 2.
+archive must print the expected `--version` of both programs, answer the README DNS query and
+write the expected `dns.log` queries on both sample captures with an empty environment. The macOS
+Intel build is compiled on Apple Silicon and smoke-tested there under Rosetta 2.
 
 Archive names carry no version, so `https://github.com/vchernoy/oxishark/releases/latest/download/<file>`
 always points at the newest full release.

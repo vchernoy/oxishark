@@ -1,14 +1,15 @@
 #!/bin/sh
-# Install the oxishark CLI from a GitHub release.
+# Install the oxishark and oxiwatch command-line programs from a GitHub release.
 #
 #   curl -fsSL https://github.com/vchernoy/oxishark/releases/latest/download/install.sh | sh
 #
 # Detects the OS (Linux or macOS) and CPU (x86_64 or arm64), downloads the matching archive and
-# SHA256SUMS from the release, checks the SHA-256 and installs `oxishark` into ~/.local/bin.
+# SHA256SUMS from the release, checks the SHA-256 and installs `oxishark` and `oxiwatch` into
+# ~/.local/bin. Releases up to 0.0.2 hold only `oxishark`; then only that one is installed.
 # No root access is needed. Settings, all optional:
 #
 #   OXISHARK_VERSION        release to install, for example 0.1.0 (default: the latest release)
-#   OXISHARK_INSTALL_DIR    where to put the executable (default: $HOME/.local/bin)
+#   OXISHARK_INSTALL_DIR    where to put the programs (default: $HOME/.local/bin)
 #   OXISHARK_DOWNLOAD_BASE  URL of the directory that holds the archives (default: the release)
 #
 # Example: curl -fsSL .../install.sh | OXISHARK_VERSION=0.1.0 sh
@@ -77,14 +78,22 @@ actual=$(sha256 "$tmp/$archive")
 [ "$actual" = "$expected" ] || die "checksum mismatch for $archive (expected $expected, got $actual)"
 
 mkdir -p "$tmp/unpacked"
-tar -xzf "$tmp/$archive" -C "$tmp/unpacked" oxishark
+tar -xzf "$tmp/$archive" -C "$tmp/unpacked"
+[ -f "$tmp/unpacked/oxishark" ] || die "$archive holds no oxishark executable"
+# Releases up to 0.0.2 were published without oxiwatch.
+programs=oxishark
+[ ! -f "$tmp/unpacked/oxiwatch" ] || programs="oxishark oxiwatch"
 mkdir -p "$dir"
 # Write next to the target, then rename, so a running copy is never half-overwritten.
-cp "$tmp/unpacked/oxishark" "$dir/.oxishark.new"
-chmod 755 "$dir/.oxishark.new"
-mv -f "$dir/.oxishark.new" "$dir/oxishark"
-
-say "installed $("$dir/oxishark" --version) to $dir/oxishark"
+for program in $programs; do
+  cp "$tmp/unpacked/$program" "$dir/.$program.new"
+  chmod 755 "$dir/.$program.new"
+done
+for program in $programs; do
+  mv -f "$dir/.$program.new" "$dir/$program"
+  say "installed $("$dir/$program" --version) to $dir/$program"
+done
+[ "$programs" != oxishark ] || say "this release has no oxiwatch; it comes with releases after 0.0.2"
 case ":$PATH:" in
   *":$dir:"*) ;;
   *) say "$dir is not on your PATH; add it, for example: export PATH=\"$dir:\$PATH\"" ;;
