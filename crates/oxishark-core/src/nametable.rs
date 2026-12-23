@@ -18,6 +18,27 @@ pub(crate) fn name_hash(name: &str) -> u32 {
     (mix.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as u32
 }
 
+/// Text equality in words of eight bytes: names are short, and a call to `memcmp` for each costs
+/// more than the comparison (musl's goes byte by byte).
+#[inline]
+fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let word = |w: &[u8]| w.first_chunk::<8>().map(|w| u64::from_ne_bytes(*w));
+    match (a.last_chunk::<8>(), b.last_chunk::<8>()) {
+        // The last word covers what is left over after the whole ones.
+        (Some(x), Some(y)) => {
+            u64::from_ne_bytes(*x) == u64::from_ne_bytes(*y)
+                && a.chunks_exact(8)
+                    .zip(b.chunks_exact(8))
+                    .all(|(x, y)| word(x) == word(y))
+        }
+        _ => a.iter().zip(b).all(|(x, y)| x == y),
+    }
+}
+
 /// The names of a selection, numbered from 0 in the order they were given (a repeated name keeps
 /// its first number).
 #[derive(Debug, Clone, Default)]
@@ -86,7 +107,7 @@ impl NameTable {
         loop {
             let &(h, number) = self.cells.get(at)?;
             let number = (number as usize).checked_sub(1)?;
-            if h == hash && self.names.get(number).is_some_and(|n| **n == *name) {
+            if h == hash && self.names.get(number).is_some_and(|n| same(n, name)) {
                 return Some(number);
             }
             at = (at + 1) & mask;
@@ -118,6 +139,32 @@ mod tests {
         }
         assert!(NameTable::default().is_empty());
         assert_eq!(NameTable::default().number("ip.src"), None);
+    }
+
+    #[test]
+    fn same_is_text_equality() {
+        let texts = [
+            "",
+            "a",
+            "b",
+            "ab",
+            "abcdefgh",
+            "abcdefgi",
+            "bbcdefgh",
+            "abcdefghi",
+        ];
+        let long = [
+            "abcdefghijklmnop",
+            "abcdefghijklmnoq",
+            "abcdefgXijklmnop",
+            "abcdefghijXlmnopqr",
+        ];
+        let all: Vec<&str> = texts.into_iter().chain(long).collect();
+        for a in &all {
+            for b in &all {
+                assert_eq!(same(a, b), a == b, "{a} {b}");
+            }
+        }
     }
 
     #[test]
