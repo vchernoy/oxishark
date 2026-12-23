@@ -26,6 +26,8 @@ def examples(section):
             continue
         for line in body.splitlines():
             words = shlex.split(line)
+            if not words:
+                continue
             if words[0] == "oxishark":
                 queries.append(words[1:])
             elif words[-1].startswith(RAW):

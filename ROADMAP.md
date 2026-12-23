@@ -11,7 +11,7 @@ recorded in `docs/tshark-behaviour.md`). The agreement threshold in `make oracle
 - **Embedded packets in ICMP/ICMPv6 errors** and fields with several values (`4|12`).
   100% on `corpus/generated` (which includes the errors carrying an embedded packet).
 - **DNS** (UDP/TCP on 53, mDNS, LLMNR): `dns.id/flags/count.*/qry.name/qry.type/a`. 100% on `corpus/generated`. DNS over TCP, including a message split over several segments.
-  Since release 0.0.2 also the contents of the common record types ([#674](../../issues/674) lists the rest).
+  After release 0.0.2 (not in it yet): the contents of the common record types ([#674](../../issues/674) lists the rest).
 - **HTTP/1.x** within a single segment (`http.request.method/uri/version`, `http.response.code`, `http.host`,
   `http.content_length`): several messages in a segment, chunked, guessing on any port. 100% on the HTTP segments of
   `corpus/generated` (on 4.2.2 and 4.6.10).

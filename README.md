@@ -31,6 +31,8 @@ curl.exe -fsSLO https://raw.githubusercontent.com/vchernoy/oxishark/main/docs/sa
 oxishark -r dns_basic.pcap -Y dns -T fields -e frame.number -e dns.qry.name
 ```
 
+The `export` line lasts until you close the terminal; add it to your shell startup file to keep it.
+
 Expected output, with one tab between the columns:
 
 ```text
@@ -80,13 +82,13 @@ marked † are new or much wider than in release 0.0.2. To have them in the CLI 
 | --- | --- |
 | Files | pcap, pcapng and Ethernet snoop, plain or compressed with gzip, LZ4 or Zstandard, from a file, standard input or a named pipe |
 | Link layers | Ethernet with VLAN and QinQ tags †, Linux cooked v1 and v2, BSD null and loopback, PPP, raw IP, radiotap with basic 802.11 headers |
-| Network | ARP, IPv4 with defragmentation †, IPv6 with extension headers †, ICMP and ICMPv6 †, tunnels (IP in IP, GRE, VXLAN up to the inner Ethernet header) |
+| Network | ARP †, IPv4 with defragmentation †, IPv6 with extension headers †, ICMP and ICMPv6 †, tunnels (IP in IP, GRE, VXLAN up to the inner Ethernet header) |
 | Transport | UDP; TCP with streams, relative numbers, `tcp.analysis.*` and reassembly |
 | Applications | DNS over UDP and TCP, mDNS and LLMNR (record contents †), HTTP/1.x main fields, TLS handshake without decryption (server name, ALPN, versions, ciphers, JA3 and JA4) †, DHCPv4 † |
 | First fields only | NTP, DHCPv6, SSDP, IGMP, OSPF, VRRP, SCTP, DCCP, MPLS, LLDP, AH, ESP |
-| tshark flags | `-r`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, and `-z` for conversations, endpoints, I/O, protocol hierarchy, address trees and following a stream (TCP †) |
-| Browser | the same dissectors and filters, offline, with statistics, connections and alerts |
-| Zeek-style logs | a second program, [`oxiwatch`](docs/oxiwatch.md) |
+| tshark flags | `-r`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, `--export-objects http` †, and `-z` for conversations, endpoints, I/O, address trees, following a stream (TCP †) and the protocol hierarchy (partial, [#199](../../issues/199)). Choose columns with `-e`: plain `oxishark -r file` has no summary output yet |
+| Browser | the same dissectors and nearly all the same filters, offline, with statistics, connections and alerts |
+| Zeek-style logs | a second program, [`oxiwatch`](docs/oxiwatch.md), for now installed with Rust: `cargo install oxiwatch` |
 
 How this is checked. Every change is compared with tshark in CI, and the results are published:
 
@@ -95,6 +97,8 @@ How this is checked. Every change is compared with tshark in CI, and the results
 - [Several tshark versions](docs/tshark-versions.md#compatibility-counts): the same captures against
   tshark 4.0 to 4.6.
 - [Blind checks](docs/blind-checks.md): captures that were never used for development.
+- The first two pages compare packets one by one. TCP reassembly and IPv4 defragmentation have their
+  own comparisons in CI (`make oracle`, [results and known differences](docs/tshark-behaviour.md#tcp-reassembly-of-http-issue-31-step-3)).
 - [How to check your own capture](docs/testing.md).
 
 ### Planned next
@@ -688,7 +692,8 @@ error. Packet bytes include the original payload, even when filtered.
 For Ethernet output, two pcap variants store microsecond timestamps
 and zero-filled extensions in each packet header. They drop comments
 and interface metadata. Use a regular file for TShark readback because
-the reader needs to seek. OxiShark reads both variants back.
+the reader needs to seek. OxiShark reads both variants back,
+except a Red Hat 6.1 file with a single packet ([#669](../../issues/669)).
 
 | Output option | Bytes added per packet |
 | --- | ---: |
@@ -818,7 +823,7 @@ headers. A short header may show only the protocol name or IPv4 source.
 Use `-e tcp` for the ports, sequence number, acknowledgment (when flagged)
 and payload length as available. `-e http` prints `http` per decoded HTTP layer.
 Use `-e udp` for the port pair, including a UDP header quoted by ICMP.
-This follows the individual packet fields with IP defragmentation off.
+For a fragmented datagram the label appears on the frame that completes it.
 For separate columns use `-e udp.srcport -e udp.dstport`.
 For example, `-T fields -e frame` includes the reported and captured lengths
 and, for pcapng, the interface name and ID. Both lists include
@@ -987,8 +992,7 @@ Each filter applies only to its own table.
 
 ### Known gaps
 - HTTP: TCP reassembly covers the common cases (see `docs/tshark-behaviour.md`; `tcp.reassembled_in` is not produced, [#89](../../issues/89); loss, reordering and random segment sizes differ in rare cases, [#87](../../issues/87), [#88](../../issues/88)); tshark "remembers" port guessing
-  per stream, we do not; header line continuation (`\t` at the start of a line), an empty `Host:`, and a body with
-  `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 is not dissected, and TLS is not decrypted ([#49](../../issues/49)), so HTTPS shows its handshake only. On fresh seeds of
+  per stream, we do not; headers after a line that starts with a tab directly below the request line are not shown ([#759](../../issues/759)); HTTP/2 is not dissected, and TLS is not decrypted ([#49](../../issues/49)), so HTTPS shows its handshake only. On fresh seeds of
   `gen_random` this affects a handful of cells.
 - Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z ipv6_ptype,tree`, `-z hosts`, `-z icmp,srt`, `-z icmpv6,srt`, `-z ip_hosts,tree`, `-z ipv6_hosts,tree`, `-z ip_srcdst,tree`, `-z ipv6_srcdst,tree`, `-z ip_ttl,tree`, `-z ipv6_hop,tree`, `-z dests,tree`, `-z ipv6_dests,tree` and `-z plen,tree`, `-z follow,tcp` and `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TLS, HTTP, HTTP/2 and QUIC and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
 - `-q -z follow,tcp,ascii,0` (or `raw`, `hex`, `yaml`) prints the payload of
