@@ -18,7 +18,7 @@ _oxishark() {
         --log-level) compadd error critical warning message info debug noisy ;;
         --log-domains) compadd Capture ;;
         --export-objects) compadd -S '' http, ;;
-        --ox-log) compadd -- all conn dns http ssl x509 ssh dhcp ntp ntp_control ntp_private ftp ;;
+        --ox-log) compadd -- all conn dns http ssl x509 ssh dhcp ntp ntp_control ntp_private ftp files ;;
         --ox-log-format) compadd -- tsv json ;;
         --temp-dir|--ox-log-dir) _files -/ ;;
         -r|-w|-H|--log-file|table|summary) _files ;;

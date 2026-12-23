@@ -50,7 +50,7 @@ _oxishark() {
         --log-level) choices='error critical warning message info debug noisy' ;;
         --log-domains) choices='Capture' ;;
         --export-objects) choices='http,' ;;
-        --ox-log) choices='all conn dns http ssl x509 ssh dhcp ntp ntp_control ntp_private ftp' ;;
+        --ox-log) choices='all conn dns http ssl x509 ssh dhcp ntp ntp_control ntp_private ftp files' ;;
         --ox-log-format) choices='tsv json' ;;
         --temp-dir|--ox-log-dir)
             compopt -o filenames 2>/dev/null
