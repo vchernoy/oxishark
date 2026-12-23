@@ -359,6 +359,12 @@ observed, not necessarily its intent.
 - Observed on 4.2.2 (`corpus/tcp_cases`, #87): a request whose body is still missing (a `PUT` with `Content-Length: 400` and 100 bytes
   sent) is not yet the newest request: a `HEAD` before it still makes the next response bodyless. The request counts once its
   message is complete (the segments that finish its body).
+- Observed on 4.2.2 (`corpus/tcp_cases`, `chunk_*`, #88): where a chunked body ends, one request per stream, `-o tcp.desegment_tcp_streams:TRUE`:
+  a finished chunk size line that is no number (`zz`, `G`, an empty one at the start, `-1`, a size of `ffffffff` or more) ends the body
+  and the rest of the data belongs to it (a `GET` behind it is not read); the same line without its line end is waited for, as is a
+  size up to `80000000` with the data missing. After a chunk an empty size line ends the body there (a `GET` behind it is read). After the
+  chunk data anything but CRLF or LF ends the body (`5\r\nhelloXX0\r\n`), a lone CR at the end is waited for. After the last chunk (`0`)
+  one finished trailer line is enough, with no blank line; a blank line ends the body there; with nothing after `0\r\n` it waits.
 - Observed on 4.2.2 (`corpus/tcp_cases`, #87): header lines with no request or status line (`User-Agent: ...` with a `Content-Length`
   bigger than the data, in the first segment seen of a stream) do not start a reassembly, with or without a blank line in front;
   the following segments show no reassembly fields.
