@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 /// overlapping bytes are delivered once (the first copy counts); bytes after a hole wait until
 /// the hole is filled or the capture ends.
 #[derive(Debug, Default)]
-pub(super) struct Stream {
+pub(in crate::analyzers) struct Stream {
     /// Sequence number of the byte at offset 0 (the one after the SYN).
     base: Option<u32>,
     /// Offset of the next byte to deliver.
@@ -15,26 +15,31 @@ pub(super) struct Stream {
     /// Offset of the FIN, once seen.
     fin: Option<u64>,
     /// The FIN has been delivered (every byte before it was).
-    pub(super) ended: bool,
+    pub(in crate::analyzers) ended: bool,
 }
 
 /// What became deliverable at the end of the capture, after a hole.
 #[derive(Debug, Default)]
-pub(super) struct Delivery {
+pub(in crate::analyzers) struct Delivery {
     /// Bytes skipped because they were never captured (a hole before `data`).
-    pub(super) gap: u64,
+    pub(in crate::analyzers) gap: u64,
     /// Bytes now in order, one piece per segment.
-    pub(super) data: Vec<Vec<u8>>,
+    pub(in crate::analyzers) data: Vec<Vec<u8>>,
 }
 
 /// TCP flag bits used here.
-pub(super) const SYN: u16 = 0x02;
-pub(super) const FIN: u16 = 0x01;
+pub(in crate::analyzers) const SYN: u16 = 0x02;
+pub(in crate::analyzers) const FIN: u16 = 0x01;
 
 impl Stream {
     /// Adds one segment; returns the bytes that are now in order (possibly none), one piece per
     /// segment: the receiver sees each segment's data as one delivery.
-    pub(super) fn segment(&mut self, flags: u16, seq: u32, payload: &[u8]) -> Vec<Vec<u8>> {
+    pub(in crate::analyzers) fn segment(
+        &mut self,
+        flags: u16,
+        seq: u32,
+        payload: &[u8],
+    ) -> Vec<Vec<u8>> {
         let mut seq = seq;
         if flags & SYN != 0 {
             if self.base.is_none() {
@@ -105,13 +110,13 @@ impl Stream {
     }
 
     /// Bytes delivered so far.
-    pub(super) fn offset(&self) -> u64 {
+    pub(in crate::analyzers) fn offset(&self) -> u64 {
         self.next
     }
 
     /// At the end of the capture: the segments still waiting behind holes, one delivery per
     /// hole, in order.
-    pub(super) fn flush(&mut self) -> Vec<Delivery> {
+    pub(in crate::analyzers) fn flush(&mut self) -> Vec<Delivery> {
         let mut out = Vec::new();
         while let Some((&at, _)) = self.pending.first_key_value() {
             let gap = at.saturating_sub(self.next);

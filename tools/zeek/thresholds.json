@@ -11,7 +11,8 @@
     "dhcp",
     "ntp",
     "ntp_control",
-    "ntp_private"
+    "ntp_private",
+    "ftp"
   ],
   "captures": {
     "corpus_loopback_dns_loopback.pcap": {"conn": {"cells": 100.0, "rows": 100.0}, "dns": {"cells": 100.0, "rows": 100.0}},

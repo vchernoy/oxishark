@@ -4,6 +4,7 @@ use crate::writer::LogSpec;
 
 mod dhcp;
 mod dns;
+mod ftp;
 mod http;
 mod ntp;
 mod ssh;
@@ -25,6 +26,7 @@ pub fn all() -> Vec<Box<dyn Analyzer>> {
     list.push(Box::new(ntp::Ntp::standard()));
     list.push(Box::new(ntp::Ntp::control()));
     list.push(Box::new(ntp::Ntp::private()));
+    list.push(Box::new(ftp::Ftp::default()));
     list
 }
 

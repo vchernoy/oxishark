@@ -13,6 +13,10 @@ use std::net::IpAddr;
 /// Zeek's default inactivity timeouts, in nanoseconds.
 const TCP_TIMEOUT: u64 = 300_000_000_000;
 const OTHER_TIMEOUT: u64 = 60_000_000_000;
+/// Zeek's `Conn::analyzer_inactivity_timeouts` (FTP and SSH) and `Conn::port_inactivity_timeouts`:
+/// sessions that people leave idle may be quiet for an hour.
+const SESSION_TIMEOUT: u64 = 3_600_000_000_000;
+const SESSION_PORTS: [u16; 4] = [21, 22, 23, 513];
 /// Zeek's TCP timers (`zeek -e 'print tcp_SYN_timeout, ...'`), in nanoseconds:
 /// `tcp_SYN_timeout`, `tcp_attempt_delay`, `tcp_close_delay` and `tcp_connection_linger` are
 /// 5 s, `tcp_session_timer` is 6 s.
@@ -271,6 +275,8 @@ struct Live {
     generation: u32,
     /// The TCP connection has not finished or been reset (its periodic check goes on).
     active: bool,
+    /// The connection may be quiet for [`SESSION_TIMEOUT`].
+    session: bool,
 }
 
 /// Timers started by a packet, for the table's queue.
@@ -512,7 +518,7 @@ impl Table {
             .open
             .values()
             .copied()
-            .filter(|&i| self.conns.get(place(i)).is_some_and(|c| quiet(c, now)))
+            .filter(|&i| self.at(i).is_some_and(|(c, l)| quiet(c, l, now)))
             .collect();
         quiet.sort_unstable();
         for index in quiet {
@@ -533,6 +539,13 @@ impl Table {
         open.sort_unstable();
         for index in open {
             self.end(index);
+        }
+    }
+
+    /// The connection carries a protocol whose sessions may be quiet for an hour.
+    pub(crate) fn keep(&mut self, index: u64) {
+        if let Some(Some(live)) = self.live.get_mut(place(index)) {
+            live.session = true;
         }
     }
 
@@ -627,6 +640,7 @@ fn begin(
         dns_done: false,
         generation: 0,
         active: true,
+        session: false,
     };
     (conn, live)
 }
@@ -671,7 +685,7 @@ fn fire(conn: &Conn, live: &Live, timer: Timer, now: u64) -> Result<Option<u64>,
             if !live.active {
                 return Ok(None);
             }
-            if quiet(conn, now) {
+            if quiet(conn, live, now) {
                 return Err(());
             }
             if conn.last.saturating_add(SECONDS_5) < now {
@@ -733,8 +747,10 @@ impl Table {
 }
 
 /// How long a connection may be quiet (Zeek's inactivity timeout).
-fn timeout(proto: Proto) -> u64 {
-    if proto == Proto::Tcp {
+fn timeout(conn: &Conn, live: &Live) -> u64 {
+    if live.session {
+        SESSION_TIMEOUT
+    } else if conn.proto == Proto::Tcp {
         TCP_TIMEOUT
     } else {
         OTHER_TIMEOUT
@@ -744,13 +760,13 @@ fn timeout(proto: Proto) -> u64 {
 /// Whether a connection has been quiet for longer than Zeek's inactivity timeout. A packet on its
 /// endpoints would start a new connection anyway; the extra minute leaves room for packets
 /// captured out of order.
-fn quiet(conn: &Conn, now: u64) -> bool {
-    now.saturating_sub(conn.last) >= timeout(conn.proto).saturating_add(OTHER_TIMEOUT)
+fn quiet(conn: &Conn, live: &Live, now: u64) -> bool {
+    now.saturating_sub(conn.last) >= timeout(conn, live).saturating_add(OTHER_TIMEOUT)
 }
 
 /// Whether `p` begins a new connection on the same endpoints instead of continuing the open one.
 fn starts_anew(conn: &Conn, live: &Live, p: &Packet) -> bool {
-    if p.ts.saturating_sub(conn.last) >= timeout(conn.proto) {
+    if p.ts.saturating_sub(conn.last) >= timeout(conn, live) {
         return true;
     }
     if let Transport::Tcp {
@@ -835,9 +851,13 @@ fn update(
             };
             let now = tcp.segment(side, s, &mut live.book);
             let signals = tcp.signals;
+            let established = tcp.ends.iter().all(|e| e.state == State::Established);
             if now != side {
                 swap_roles(conn);
                 side = now;
+            }
+            if established && SESSION_PORTS.contains(&conn.resp.1) {
+                live.session = true;
             }
             if live.book.touched {
                 conn.last = p.ts;
