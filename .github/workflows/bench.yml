@@ -44,7 +44,6 @@ jobs:
           else
             sudo apt-get update -q && sudo apt-get install -y -q tshark
           fi
-      - run: cargo build --release --locked
       - name: Download the latest release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -61,7 +60,7 @@ jobs:
         run: |
           set -o pipefail
           released=$(find "$PWD/released" -type f -name oxishark | head -1)
-          python3 tools/bench/repro.py --captures "$CAPTURES" --released "$released" |
+          python3 tools/bench/repro.py --captures "$CAPTURES" --no-trimmed --released "$released" |
             tee -a "$GITHUB_STEP_SUMMARY"
 
   mawi:
@@ -79,5 +78,8 @@ jobs:
           path: bench-data/mawi
           key: mawi-201604011400
       - run: cargo build --release
-      - run: python3 tools/bench/bench.py speed --mawi ${{ inputs.mawi_mb }} --repeats 3
-      - run: python3 tools/bench/bench.py mem --mawi ${{ inputs.mawi_mb }} --repeats 2
+      - run: |
+          python3 tools/bench/bench.py speed --mawi "$MAWI_MB" --repeats 3
+          python3 tools/bench/bench.py mem --mawi "$MAWI_MB" --repeats 2
+        env:
+          MAWI_MB: ${{ inputs.mawi_mb }}
