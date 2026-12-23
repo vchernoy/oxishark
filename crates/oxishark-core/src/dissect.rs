@@ -80,8 +80,7 @@ impl Compat {
         match self {
             Self::V40 => 0,
             Self::V42 => 1,
-            Self::V44 => 2,
-            Self::V46Early => 2,
+            Self::V44 | Self::V46Early => 2,
             Self::V46 => 3,
         }
     }
