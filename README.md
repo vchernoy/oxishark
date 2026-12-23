@@ -131,17 +131,20 @@ public capture that was never used for development:
 
 | | oxishark | tshark |
 | --- | ---: | ---: |
-| Values equal to tshark's, 515 fields: no reassembly / TCP analysis / reassembly | 99.52% / 99.56% / 99.45% | |
-| Time, 515 fields, reassembly on | 0.71 s | 1.75 s |
+| Time, 515 fields | 0.71 s | 1.75 s |
 | Peak memory, same run | 6 MiB | 199 MiB |
-| Time, the 174 fields that existed a day earlier | 0.33 s (a day earlier: 0.20 s) | 1.47 s |
+| Time, only the 174 fields that existed a day earlier | 0.33 s (a day earlier: 0.20 s) | 1.47 s |
 
-Nearly all of the differences are in fields added during that day: the 174 older fields match at
-100%, 100% and 99.96%. Release 0.0.2, which the install commands give you, is faster
-than `main`: 0.36 s against 0.45 s on a generated 100 MB capture that takes tshark 3.3 s.
+Of the non-empty values of those 515 fields, 99.52% equal tshark's packet by packet, 99.56% with TCP
+analysis on and 99.45% with TCP reassembly on. Nearly all of the differences are in fields added during
+that day: the 174 older ones match at 100%, 100% and 99.96%.
 
-Every run is recorded, with its machine and method, in [blind checks](docs/blind-checks.md) and
-[speed history](docs/speed-history.md). Results on different captures are not comparable with each other.
+These times are for oxishark built from source. The Linux binary of release 0.0.2, which the install
+script downloads, is about half as fast as the same version built from source
+([#767](../../issues/767)): 0.76 s against 0.37 s on a generated 100 MB capture that takes tshark 3.3 s.
+
+Methods and earlier runs: [blind checks](docs/blind-checks.md), [speed history](docs/speed-history.md) and
+[benchmarks](docs/benchmarks.md#rerun-on-2026-12-23). Results on different captures are not comparable with each other.
 
 ## The idea
 
@@ -1144,11 +1147,12 @@ aggregate percentages that are safe to paste into a bug report. Method and repro
 ## Benchmarks
 
 `make bench-repro` (the claim below), `make bench`, `make bench-mem`, `make bench-mawi` compare speed and memory with tshark on the same
-`-T fields` arguments; results and conclusions are in [docs/benchmarks.md](docs/benchmarks.md). In brief: with the same `-T fields` output and TCP sessions on in both, on 2026-12-21 oxishark was 9.8 to 11.9 times faster than
-tshark 4.2.2 on captures of 100 to 500 MB and used 24 to 66 times less memory (about
-13 MiB against 300 to 930 MiB), because it reads the capture as a stream. The current `main` is slower: on the 100 MB
-capture of that set it is about 7 times faster than tshark ([#313](../../issues/313), [latest results](#latest-test-results)). Reproduce: `make bench-repro`
-([method, captures and conditions](docs/benchmarks.md#reproduce-same-output-tcp-sessions-on-in-both)).
+`-T fields` arguments; results and conclusions are in [docs/benchmarks.md](docs/benchmarks.md). In brief: with the same `-T fields` output and TCP sessions on in both, in the
+`make bench-repro` run of 2026-12-21 oxishark, built from source, was 9.8 to 11.9 times faster than tshark 4.2.2 on
+captures of 100 to 500 MB and used 24 to 66 times less memory (about 13 MiB, 10 of them the measuring
+helper, against 300 to 930 MiB), because it reads the capture as a stream. The current `main` is slower: about 7 times
+faster than tshark on the 100 MB capture, 9.9 times before ([rerun](docs/benchmarks.md#rerun-on-2026-12-23), [#313](../../issues/313)).
+[Method, captures and conditions](docs/benchmarks.md#reproduce-same-output-tcp-sessions-on-in-both).
 
 ## Structure
 

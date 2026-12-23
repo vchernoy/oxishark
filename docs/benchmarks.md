@@ -123,6 +123,27 @@ Reading the results:
 - The generated captures are synthetic: every conversation is clean, with no loss or reordering, and
   they repeat the same few request shapes. Real traffic (bigFlows) gives a speedup of the same order.
 
+### Rerun on 2026-12-23
+
+`python3 tools/bench/repro.py --captures gen100 --repeats 3` at `0b496a3`, on another machine (Intel Xeon @ 2.30GHz,
+4 vCPU cloud container), tshark 4.2.2. Output identical to tshark's in both modes.
+
+| capture | mode | tshark | oxishark | speedup | peak RSS tshark / oxishark |
+|---|---|---:|---:|---:|---:|
+| gen100 | sessions-on | 3.34 s | 0.47 s | 7.1x | 301 / 10.5 MiB |
+| gen100 | sessions-off | 3.46 s | 0.36 s | 9.7x | 165 / 10.4 MiB |
+
+Three oxishark binaries on the same machine and capture, sessions on, median of 9 interleaved runs (min-max):
+
+| binary | time |
+|---|---:|
+| release 0.0.2, the published static musl build | 0.76 s (0.74-0.77) |
+| release 0.0.2, built from source (glibc) | 0.37 s (0.36-0.38) |
+| `0b496a3`, built from source (glibc) | 0.46 s (0.45-0.56) |
+
+`main` got slower after 0.0.2 ([#313](https://github.com/vchernoy/oxishark/issues/313)), and the published Linux binary is
+about half as fast as a source build ([#767](https://github.com/vchernoy/oxishark/issues/767)).
+
 ## Method
 
 - Both tools get **the same** command line (the conversation table has its own section below):
