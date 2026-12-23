@@ -518,8 +518,32 @@
 *|F|Route Lifetime|icmpv6.opt.route_lifetime|FT_UINT32|icmpv6|BASE_DEC|0x0|The length of time in seconds that the prefix is valid for the purpose of route determination
 *|F|MTU|icmpv6.opt.mtu|FT_UINT32|icmpv6|BASE_DEC|0x0|The recommended MTU for the link
 *|F|Advertisement Interval|icmpv6.opt.advertisement_interval|FT_UINT32|icmpv6|BASE_DEC|0x0|The maximum time (in milliseconds) between successive unsolicited Router Advertisement messages sent by this router on this network interface
+*|F|Home Agent Preference|icmpv6.opt.home_agent_preference|FT_UINT16|icmpv6|BASE_DEC|0x0|The preference for the home agent sending this Router Advertisement
+*|F|Home Agent Preference|icmpv6.opt.home_agent_lifetime|FT_UINT16|icmpv6|BASE_DEC|0x0|The lifetime associated with the home agent in units of seconds.
 *|F|Lifetime|icmpv6.opt.rdnss.lifetime|FT_UINT32|icmpv6|BASE_DEC|0x0|
 *|F|Recursive DNS Servers|icmpv6.opt.rdnss|FT_IPv6|icmpv6||0x0|
+*|F|Captive Portal|icmpv6.opt.captive_portal|FT_STRING|icmpv6||0x0|The contact URI for the captive portal that the user should connect to
+*|F|Scaled Lifetime|icmpv6.opt.pref64.scaled_lifetime|FT_UINT16|icmpv6|BASE_DEC|0xfff8|The maximum time in units of 8 seconds over which this NAT64 prefix MAY be used
+*|F|PLC (Prefix Length Code)|icmpv6.opt.pref64.plc|FT_UINT16|icmpv6|BASE_HEX|0x7|This field encodes the NAT64 Prefix Length
+*|F|Prefix|icmpv6.opt.pref64.prefix|FT_IPv6|icmpv6||0x0|NAT64 Prefix
+*|F|Maximum Response Delay [ms]|icmpv6.mld.maximum_response_delay|FT_UINT16|icmpv6|BASE_DEC|0x0|Specifies the maximum allowed delay before sending a responding Report, in units of milliseconds
+*|F|Multicast Address|icmpv6.mld.multicast_address|FT_IPv6|icmpv6||0x0|Specific IPv6 multicast address
+*|F|Maximum Response Code|icmpv6.mld.maximum_response_code|FT_UINT16|icmpv6|BASE_DEC|0x0|Specifies the maximum allowed delay before sending a responding Report
+*|F|Flags|icmpv6.mld.flag|FT_UINT8|icmpv6|BASE_HEX|0x0|
+*|F|Suppress Router-Side Processing|icmpv6.mld.flag.s|FT_BOOLEAN|icmpv6|8|0x8|Indicates to any receiving multicast routers that they have to suppress the normal timer updates they perform upon hearing a Query
+*|F|QRV (Querier's Robustness Variable)|icmpv6.mld.flag.qrv|FT_UINT8|icmpv6|BASE_DEC|0x7|Contains the RV (Robustness Variable) value used by the Querier
+*|F|Reserved|icmpv6.mld.flag.reserved|FT_UINT8|icmpv6|BASE_DEC|0xf0|Must Be Zero
+*|F|QQIC (Querier's Query Interval Code)|icmpv6.mld.qqi|FT_UINT8|icmpv6|BASE_DEC|0x0|Specifies the QI (Query Interval) used by the Querier
+*|F|Number of Sources|icmpv6.mld.nb_sources|FT_UINT16|icmpv6|BASE_DEC|0x0|Specifies how many source addresses are present in the Query
+*|F|Source Address|icmpv6.mld.source_address|FT_IPv6|icmpv6||0x0|The Source Address fields are a vector of unicast addresses
+*|F|Number of Multicast Address Records|icmpv6.mldr.nb_mcast_records|FT_UINT16|icmpv6|BASE_DEC|0x0|Specifies how many Multicast Address Records are present in this Report
+*|F|Multicast Address Record|icmpv6.mldr.mar|FT_NONE|icmpv6||0x0|Each Multicast Address Record is a block of fields that contain information on the sender listening to a single multicast address on the interface from which the Report is sent
+*|F|Record Type|icmpv6.mldr.mar.record_type|FT_UINT8|icmpv6|BASE_DEC|0x0|It specifies the type of the Multicast Address Record
+*|F|Aux Data Len|icmpv6.mldr.mar.aux_data_len|FT_UINT8|icmpv6|BASE_DEC|0x0|The Aux Data Len field contains the length (in units of 32-bit words) of the Auxiliary Data Field in this Multicast Address Record
+*|F|Number of Sources|icmpv6.mldr.mar.nb_sources|FT_UINT16|icmpv6|BASE_DEC|0x0|The Number of Sources field specifies how many source addresses are present in this Multicast Address Record
+*|F|Multicast Address|icmpv6.mldr.mar.multicast_address|FT_IPv6|icmpv6||0x0|The Multicast Address field contains the multicast address to which this Multicast Address Record pertains
+*|F|Source Address|icmpv6.mldr.mar.source_address|FT_IPv6|icmpv6||0x0|The Source Address fields are a vector of unicast addresses
+*|F|Auxiliary Data|icmpv6.mldr.mar.auxiliary_data|FT_BYTES|icmpv6||0x0|Contains additional information that pertain to this Multicast Address Record
 *|F|Response In|icmpv6.resp_in|FT_FRAMENUM|icmpv6||0x0|The response to this request is in this frame
 *|F|No response seen|icmpv6.no_resp|FT_NONE|icmpv6||0x0|No corresponding response frame was seen
 *|F|Response To|icmpv6.resp_to|FT_FRAMENUM|icmpv6||0x0|This is the response to the request in this frame

@@ -412,6 +412,110 @@ pub(super) fn message_v6(d: &[u8], reported: usize, context: (bool, bool), f: &m
     }
     neighbor_message(kind, d, f);
     error_word(kind, d, f);
+    multicast_listener(kind, d, f);
+}
+
+/// Multicast Listener Discovery: version 1 queries, reports and done messages (RFC 2710), version 2
+/// queries and reports (RFC 3810). A query of 28 bytes or more is version 2.
+fn multicast_listener(kind: u8, d: &[u8], f: &mut Fields) {
+    let v2_query = kind == 130 && d.len() >= 28;
+    match kind {
+        130..=132 => {
+            if let Some(v) = be16(d, 4) {
+                if v2_query {
+                    // RFC 3810 section 5.1.3: a code from 0x8000 is a floating-point delay.
+                    let delay = if v < 0x8000 {
+                        u32::from(v)
+                    } else {
+                        (u32::from(v & 0xfff) | 0x1000) << (((v >> 12) & 7) + 3)
+                    };
+                    f.set("icmpv6.mld.maximum_response_code", delay);
+                } else {
+                    f.set("icmpv6.mld.maximum_response_delay", v);
+                }
+            }
+            if let Some(r) = slice(d, 6, 2) {
+                f.set_text("icmpv6.reserved", || hex(r));
+            }
+            if let Some(a) = ipv6_at(d, 8) {
+                f.set("icmpv6.mld.multicast_address", a);
+            }
+        }
+        143 => {
+            if let Some(r) = slice(d, 4, 2) {
+                f.set_text("icmpv6.reserved", || hex(r));
+            }
+            if let Some(n) = be16(d, 6) {
+                f.set("icmpv6.mldr.nb_mcast_records", n);
+                address_records(d, usize::from(n), f);
+            }
+        }
+        _ => {}
+    }
+    if v2_query {
+        query_v2(d, f);
+    }
+}
+
+fn query_v2(d: &[u8], f: &mut Fields) {
+    if let Some(v) = byte(d, 24) {
+        f.set_text("icmpv6.mld.flag", || format!("0x{v:02x}"));
+        f.set("icmpv6.mld.flag.s", boolean(f, v & 8 != 0));
+        f.set("icmpv6.mld.flag.qrv", v & 7);
+        f.set("icmpv6.mld.flag.reserved", v >> 4);
+    }
+    if let Some(v) = byte(d, 25) {
+        f.set("icmpv6.mld.qqi", v);
+    }
+    if let Some(n) = be16(d, 26) {
+        f.set("icmpv6.mld.nb_sources", n);
+        for i in 0..usize::from(n) {
+            let Some(a) = ipv6_at(d, 28 + 16 * i) else {
+                break;
+            };
+            f.set("icmpv6.mld.source_address", a);
+        }
+    }
+}
+
+/// The multicast address records of an `MLDv2` report.
+fn address_records(d: &[u8], count: usize, f: &mut Fields) {
+    let mut at = 8;
+    for _ in 0..count {
+        let Some(record_type) = byte(d, at) else {
+            return;
+        };
+        f.set("icmpv6.mldr.mar", 1);
+        f.set("icmpv6.mldr.mar.record_type", record_type);
+        let Some(aux) = byte(d, at + 1) else {
+            return;
+        };
+        f.set("icmpv6.mldr.mar.aux_data_len", aux);
+        let Some(sources) = be16(d, at + 2) else {
+            return;
+        };
+        f.set("icmpv6.mldr.mar.nb_sources", sources);
+        let Some(group) = ipv6_at(d, at + 4) else {
+            return;
+        };
+        f.set("icmpv6.mldr.mar.multicast_address", group);
+        at += 20;
+        for _ in 0..sources {
+            let Some(a) = ipv6_at(d, at) else {
+                return;
+            };
+            f.set("icmpv6.mldr.mar.source_address", a);
+            at += 16;
+        }
+        let aux = usize::from(aux) * 4;
+        if aux > 0 {
+            let Some(data) = slice(d, at, aux) else {
+                return;
+            };
+            f.set_text("icmpv6.mldr.mar.auxiliary_data", || hex(data));
+        }
+        at += aux;
+    }
 }
 
 /// The word after the checksum of an `ICMPv6` error: the path MTU, the pointer, or reserved bytes.
@@ -592,14 +696,15 @@ fn prefix_information(o: &[u8], f: &mut Fields) {
 /// The fields of one option. `o` is the message from the start of the option to the end of what
 /// is captured: fields sit at fixed offsets, and a field is shown when its bytes are captured,
 /// also past the length the option announces (observed on tshark 4.2.2).
+#[allow(clippy::too_many_lines)] // one arm per option type
 fn option_fields(ty: u8, units: u8, o: &[u8], f: &mut Fields) {
     let length = usize::from(units) * 8;
     // What the dissector understood of the option; the rest is "unknown data".
     let consumed = match ty {
         3 => 32,
-        5 | 7 => 8,
+        5 | 7 | 8 => 8,
         24 => 8 + if units <= 3 { (length - 8).min(16) } else { 0 },
-        1 | 2 | 25 => length,
+        1 | 2 | 25 | 37 | 38 => length,
         _ => 0,
     };
     // A reserved field is shown once the bytes before it are captured, even if it is not.
@@ -664,6 +769,26 @@ fn option_fields(ty: u8, units: u8, o: &[u8], f: &mut Fields) {
                 }
             }
         }
+        8 => {
+            reserved(f, 2);
+            if let Some(v) = be16(o, 4) {
+                f.set("icmpv6.opt.home_agent_preference", v);
+            }
+            if let Some(v) = be16(o, 6) {
+                f.set("icmpv6.opt.home_agent_lifetime", v);
+            }
+        }
+        37 => {
+            let end = length.min(o.len());
+            let text = o.get(2..end).unwrap_or_default();
+            let text = text.split(|&b| b == 0).next().unwrap_or_default();
+            if end >= length && text.is_ascii() {
+                f.set_text("icmpv6.opt.captive_portal", || {
+                    text.iter().map(|&b| char::from(b)).collect()
+                });
+            }
+        }
+        38 => pref64(o, f),
         25 => {
             reserved(f, 2);
             if let Some(v) = be32(o, 4) {
@@ -676,11 +801,34 @@ fn option_fields(ty: u8, units: u8, o: &[u8], f: &mut Fields) {
         }
         _ => {}
     }
-    let decoded = matches!(ty, 1..=3 | 5 | 7 | 24 | 25);
+    let decoded = matches!(ty, 1..=3 | 5 | 7 | 8 | 24 | 25 | 37 | 38);
     if !decoded && undecoded(ty, f.compat()) {
         f.set("icmpv6.undecoded.option", 1);
     } else if decoded && length > consumed && o.len() >= length && ty != 25 {
         f.set("icmpv6.unknown_data.expert", 1);
+    }
+}
+
+/// RFC 8781: the scaled lifetime, the prefix length code and the prefix of a NAT64 option.
+fn pref64(o: &[u8], f: &mut Fields) {
+    let Some(word) = be16(o, 2) else { return };
+    f.set("icmpv6.opt.pref64.scaled_lifetime", word >> 3);
+    f.set_text("icmpv6.opt.pref64.plc", || format!("0x{:04x}", word & 7));
+    let bytes = match word & 7 {
+        0 => 12,
+        1 => 8,
+        2 => 7,
+        3 => 6,
+        4 => 5,
+        5 => 4,
+        _ => return,
+    };
+    if let Some(p) = slice(o, 4, bytes) {
+        let mut full = [0u8; 16];
+        if let Some(head) = full.get_mut(..bytes) {
+            head.copy_from_slice(p);
+        }
+        f.set("icmpv6.opt.pref64.prefix", ipv6_addr(&full));
     }
 }
 

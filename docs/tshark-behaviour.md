@@ -3587,7 +3587,15 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   and `.prefix` of 8 (two units) or 16 bytes (three units), none for one unit or four and more. Type 25: `icmpv6.opt.reserved`,
   `.rdnss.lifetime` and one `.rdnss` for every 16 bytes from offset 8 while the offset is inside the option (the last may run into
   the next option). Types 0, 22 and 39 and above (21 up to 4.2) show `icmpv6.undecoded.option`.
-  Not done: other option types (4, 8, 9, 10, 11 and so on beyond 25: only the type and length are shown) and the redirected header.
+  Not done: other option types (4, 6, 9, 10, 11 and so on beyond 25 except 8, 37 and 38: only the type and length are shown) and the redirected header.
+- Multicast listener discovery (#627; 4.0.17 to 4.6.10 alike, every cut as above). Types 130 (a query of up to 27 captured bytes),
+  131 and 132 show `icmpv6.mld.maximum_response_delay`, `icmpv6.reserved` (two bytes, hex) and `icmpv6.mld.multicast_address`. A query
+  with 28 or more captured bytes is version 2: `icmpv6.mld.maximum_response_code` (a code from 0x8000 is shown decoded, `(mantissa |
+  0x1000) << (exponent + 3)`), the same two fields, `icmpv6.mld.flag` (`0x%02x`) with `.s`, `.qrv` and `.reserved` (the high nibble),
+  `icmpv6.mld.qqi`, `icmpv6.mld.nb_sources` and one `icmpv6.mld.source_address` per source captured. Type 143 shows `icmpv6.reserved`
+  (two bytes), `icmpv6.mldr.nb_mcast_records` and per record `icmpv6.mldr.mar` (a field of no value), `.record_type`, `.aux_data_len`,
+  `.nb_sources`, `.multicast_address`, a `.source_address` per source and `.auxiliary_data` (hex, four bytes per length unit).
+- ICMPv6 errors: type 1 and 3 show `icmpv6.reserved` (four bytes, hex), type 2 `icmpv6.mtu` and type 4 `icmpv6.pointer`, before the quoted packet.
   **[4.6.4]** (observed; 4.6.0 to 4.6.9 are not verified) an option of type 21 followed by more options shows every option after it twice
   (`21|22|77` becomes `21|22|77|22|77` in `icmpv6.opt.type`); 4.4.19 and 4.6.10 do not. Not reproduced; the corpus has no type 21.
 

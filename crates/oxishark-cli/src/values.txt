@@ -1868,6 +1868,18 @@
 *|V|icmpv6.opt.route_lifetime|4294967295|Infinity
 *|V|icmpv6.opt.rdnss.lifetime|0|RDNSS address MUST no longer be used
 *|V|icmpv6.opt.rdnss.lifetime|4294967295|Infinity
+*|V|icmpv6.opt.pref64.plc|0x0|96 bits prefix length
+*|V|icmpv6.opt.pref64.plc|0x1|64 bits prefix length
+*|V|icmpv6.opt.pref64.plc|0x2|56 bits prefix length
+*|V|icmpv6.opt.pref64.plc|0x3|48 bits prefix length
+*|V|icmpv6.opt.pref64.plc|0x4|40 bits prefix length
+*|V|icmpv6.opt.pref64.plc|0x5|32 bits prefix length
+*|V|icmpv6.mldr.mar.record_type|1|Include
+*|V|icmpv6.mldr.mar.record_type|2|Exclude
+*|V|icmpv6.mldr.mar.record_type|3|Changed to include
+*|V|icmpv6.mldr.mar.record_type|4|Changed to exclude
+*|V|icmpv6.mldr.mar.record_type|5|Allow new sources
+*|V|icmpv6.mldr.mar.record_type|6|Block old sources
 *|V|wlan.fc.type|0|Management frame
 *|V|wlan.fc.type|1|Control frame
 *|V|wlan.fc.type|2|Data frame
