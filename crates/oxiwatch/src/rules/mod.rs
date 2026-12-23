@@ -160,8 +160,7 @@ struct Counted {
     fresh: bool,
 }
 
-/// The state of one group of one rule.
-#[derive(Default)]
+/// The state of one group of one rule. There can be a million, so it is kept small.
 struct Group {
     /// Rows in the window: time, the value they add (a distinct value or a number) and the row's
     /// index in the log.
@@ -169,8 +168,8 @@ struct Group {
     distinct: HashMap<String, usize>,
     sum: f64,
     epoch: i64,
-    /// The end of the quiet time after the last notice, and which notice of the rule that was.
-    fired: Option<(i64, usize)>,
+    /// The end of the quiet time after the last notice.
+    quiet_until: i64,
     /// Of a rule over alerts.
     alerts: Option<Box<Counted>>,
 }
@@ -179,6 +178,19 @@ enum Item {
     None,
     Value(String),
     Number(f64),
+}
+
+impl Default for Group {
+    fn default() -> Self {
+        Self {
+            events: VecDeque::new(),
+            distinct: HashMap::new(),
+            sum: 0.0,
+            epoch: 0,
+            quiet_until: i64::MIN,
+            alerts: None,
+        }
+    }
 }
 
 impl Group {
@@ -555,6 +567,8 @@ impl Rule {
         let mut row = Vec::new();
         let mut groups: HashMap<Vec<String>, Group> = HashMap::new();
         let mut out: Vec<Fired> = Vec::new();
+        // With `keep`: the last notice of each group that has one.
+        let mut latest: HashMap<Vec<String>, usize> = HashMap::new();
         for (t, index) in log.matched(matching) {
             log.cells(index, &shown, &mut row);
             // Alerts without the address they are grouped by have nothing in common.
@@ -615,14 +629,18 @@ impl Rule {
             if value <= self.above || group.alerts.as_ref().is_some_and(|a| !a.fresh) {
                 continue;
             }
-            if let Some((_, k)) = group.fired.filter(|(quiet, _)| t < *quiet) {
-                if keep {
-                    alerts::again(&mut out, k, t);
+            let key = || -> Vec<String> { self.group.iter().map(cell).collect() };
+            if t < group.quiet_until {
+                if let Some(k) = keep.then(|| latest.get(&key())).flatten() {
+                    alerts::again(&mut out, *k, t);
                 }
                 continue;
             }
+            if keep {
+                latest.insert(key(), out.len());
+            }
             log.cells(index, &vec![true; shown.len()], &mut row);
-            group.fired = Some((t.saturating_add(self.suppress), out.len()));
+            group.quiet_until = t.saturating_add(self.suppress);
             out.push(Fired {
                 t,
                 again: Vec::new(),
