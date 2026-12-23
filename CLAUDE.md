@@ -41,6 +41,15 @@ Several agents (Claude, Codex, others) work in this repository in parallel. To a
 
 Every GitHub comment ends with the footer required by the project rules.
 
+## Merging pull requests (mandatory)
+
+Merge a pull request once both of these hold for its latest commit; there is no need to ask the maintainer first:
+
+1. **Green:** every check has finished and passed. Checks that are queued, running or failed are not green.
+2. **Reviewed:** an independent review has passed, by a person or an agent that did not write the change, and its findings are fixed or answered in the pull request.
+
+If the branch conflicts with `main`, merge `main` into it and resolve the conflicts first, then wait for green checks again.
+
 ## Releases (mandatory)
 
 Pre-releases are automatic: merging a change to the `version` in `Cargo.toml` into `main` publishes `vX.Y.Z-rc.1` (see [docs/releasing.md](docs/releasing.md)). Do not push release tags yourself. Start an **official** release (Actions → Release → Run workflow, kind `official`) only when the maintainer asks for an official release in their own words; change the version in `Cargo.toml` only on the maintainer's request too.
