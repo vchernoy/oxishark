@@ -222,6 +222,8 @@ struct Dissection<'f> {
     plan: oxishark_core::dissect::FieldPlan,
     lazy: Option<filter::Lazy<'f>>,
     use_flows: bool,
+    /// What the conversation table is asked to render.
+    flow_plan: oxishark_core::dissect::FieldPlan,
     taps: bool,
     ssdp: Option<oxishark_core::hierarchy::SsdpConversations>,
     metadata: FilterMetadata,
@@ -276,25 +278,33 @@ impl<'f> Dissection<'f> {
         let plan = if track_ssdp
             || o.capture_dns
             || o.write_names
+            || o.udp_fragments()
             || (filter.is_some() && lazy_filter.is_none())
         {
             oxishark_core::dissect::FieldPlan::default()
         } else {
-            field_plan(format, use_flows, selectors)
+            field_plan(format, selectors)
         };
         let lazy = lazy_filter.map(|f| {
             filter::Lazy::new(
                 f,
-                plan,
+                plan.clone(),
                 output_flows,
                 format.is_some() || saving,
                 format.is_some() && o.hex.is_none(),
             )
         });
+        let flow_plan = if taps {
+            oxishark_core::dissect::FieldPlan::default()
+        } else {
+            lazy.as_ref()
+                .map_or_else(|| plan.clone(), filter::Lazy::flow_plan)
+        };
         Self {
             plan,
             lazy,
             use_flows,
+            flow_plan,
             taps,
             ssdp: track_ssdp.then(oxishark_core::hierarchy::SsdpConversations::default),
             metadata: FilterMetadata { interface, packet },
@@ -335,41 +345,29 @@ impl<'f> Dissection<'f> {
 
 fn field_plan(
     format: Option<&str>,
-    use_flows: bool,
     selectors: &[output::Selector<'_>],
 ) -> oxishark_core::dissect::FieldPlan {
-    // A layer number counts runs of protocol names, including fields
-    // outside the requested columns. Preserve those boundaries in full.
+    // A layer number counts runs of protocol names, and a protocol is shown from its fields:
+    // both read fields outside the requested columns.
     let plain = format == Some("fields")
-        && !use_flows
         && selectors.iter().flatten().all(|(_, spec)| {
             spec.nth.is_none()
-                && spec.bits.is_none()
-                && !matches!(
-                    spec.name,
-                    "udp"
-                        | "eth"
-                        | "icmp"
-                        | "icmpv6"
-                        | "ah"
-                        | "esp"
-                        | "dns"
-                        | "mdns"
-                        | "llmnr"
-                        | "wlan"
-                        | "radiotap"
-                        | "ntp"
-                )
-                && !spec.endpoint
-                && !oxishark_core::depends_on_flows(spec.name)
+                && (matches!(spec.name, "frame" | "ip" | "ipv6")
+                    || !args::is_output_protocol(spec.name))
         });
-    if plain {
-        oxishark_core::dissect::FieldPlan::new(
-            selectors.iter().flatten().map(|(_, spec)| spec.name),
-        )
-    } else {
-        oxishark_core::dissect::FieldPlan::default()
+    if !plain {
+        return oxishark_core::dissect::FieldPlan::default();
     }
+    let mut names = Vec::new();
+    for (_, spec) in selectors.iter().flatten() {
+        if let Some((def, _)) = spec.bits {
+            def.each_dependency(|name| names.push(name));
+        } else {
+            let (a, b) = oxishark_core::table::sources(spec.name);
+            names.extend([a, b]);
+        }
+    }
+    oxishark_core::dissect::FieldPlan::new(names.into_iter())
 }
 
 impl Sink {
@@ -815,6 +813,7 @@ fn stream(
     let mut arp = summary.then(text::ArpHistory::default);
     let mut history = json::History::default();
     let mut dissection = Dissection::new(o, display_filter, &tables, capture.is_some(), &selectors);
+    flows.set_plan(dissection.flow_plan.clone());
     let track_udp = o.udp_fragments();
     let mut fragments = oxishark_core::stats::UdpFragments::default();
     let limit = o.count.map_or(u64::MAX, u64::from);
@@ -863,6 +862,7 @@ fn stream(
                     if seen != 0 && fr.number == 1 {
                         eprintln!("resetting session.");
                         flows = new_flows(o, limits);
+                        flows.set_plan(dissection.flow_plan.clone());
                         if let Some(ssdp) = &mut dissection.ssdp {
                             *ssdp = oxishark_core::hierarchy::SsdpConversations::default();
                         }

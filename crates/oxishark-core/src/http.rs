@@ -24,6 +24,7 @@ fn h2_start(d: &[u8], compat: Compat) -> bool {
 /// an `Upgrade` header to the protocol named there (`h2c`, `websocket`; for any other value
 /// nothing dissects it). Either way HTTP fields stop for the rest of the conversation.
 #[derive(Debug, Default, Clone, Copy)]
+#[allow(clippy::struct_excessive_bools)] // independent facts about the conversation
 pub(crate) struct Switch {
     /// The last `Upgrade` header of the message being read has a value.
     upgrade: bool,
@@ -35,6 +36,8 @@ pub(crate) struct Switch {
     pub(crate) body: usize,
     /// A UDP datagram was handed to HTTP (SSDP), for the HTTP object export.
     pub(crate) udp: bool,
+    /// A field was found, whether or not the plan keeps it.
+    pub(crate) found: bool,
 }
 
 /// Request methods tshark recognises (identical on 4.2 and 4.6).
@@ -82,6 +85,10 @@ const METHODS: &[&str] = &[
 /// A value as tshark shows an ASCII string: cut at a NUL, the C escapes for `\a \b \t \n \v \f \r`
 /// (other control characters stay as they are), bytes above 0x7f become U+FFFD.
 pub(crate) fn ascii(f: &mut Fields, name: &'static str, b: &[u8]) {
+    f.7.found = true;
+    if !f.wants(name) {
+        return;
+    }
     let mut escaped = false;
     let mut out = String::new();
     for &c in b.iter().take_while(|&&c| c != 0) {
@@ -195,6 +202,7 @@ pub(crate) fn status_line(l: &[u8], f: &mut Fields) -> Option<bool> {
     } else {
         value
     };
+    f.7.found = true;
     f.set("http.response.code", code);
     Some((100..200).contains(&code) || code == 204 || code == 304)
 }
@@ -316,6 +324,7 @@ fn headers(
                 .filter(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
                 .and_then(|s| s.parse::<u64>().ok());
             if let Some(n) = parsed {
+                f.7.found = true;
                 f.set("http.content_length", n);
             }
             length = parsed; // a bad value cancels an earlier good one

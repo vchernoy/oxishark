@@ -25,7 +25,7 @@
 )]
 
 use crate::capture::Frame;
-use crate::dissect::{Compat, Fields, dissect_as};
+use crate::dissect::{Compat, FieldPlan, Fields, dissect_as};
 use crate::stats::icmp::Reply;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -612,6 +612,15 @@ fn rel_time(ns: Ns) -> String {
     format!("{sign}{}.{:09}", a / 1_000_000_000, a % 1_000_000_000)
 }
 
+/// Appends the pairs the plan of `f` keeps.
+fn add_wanted(f: &mut Fields, pairs: &[(&'static str, String)]) {
+    for (name, value) in pairs {
+        if f.wants(name) {
+            f.0.push((name, value.clone()));
+        }
+    }
+}
+
 impl Annotation {
     /// The note holds IPv4 defragmentation or UDP conversation fields (no TCP ones). The
     /// statistics taps leave it out: they keep their own handling of fragments.
@@ -680,6 +689,7 @@ impl Annotation {
         if let Some(r) = &self.reasm {
             out.extend(r.tcp.iter().cloned());
         }
+        out.retain(|(name, _)| f.wants(name));
         // Right after the TCP fields: where the dissector said they end.
         let at = f.segment().map_or(f.0.len(), |s| s.at).min(f.0.len());
         let chain_at = f
@@ -727,18 +737,17 @@ impl Annotation {
                 i += 1;
                 i <= at || !name.starts_with("tls.")
             });
-            let keep: Vec<_> = t.iter().filter(|(n, _)| f.wants(n)).cloned().collect();
-            f.0.extend(keep);
+            add_wanted(f, t);
         }
         if let Some(r) = self.reasm.as_ref().filter(|_| !self.drop_payload) {
-            f.0.extend(r.http.iter().cloned());
+            add_wanted(f, &r.http);
         }
         if !self.drop_payload {
-            f.0.extend(self.bound_http.iter().cloned());
+            add_wanted(f, &self.bound_http);
         }
         if !self.drop_payload || show_dns {
             if let Some(dns) = self.reasm.as_ref().and_then(|r| r.dns.as_ref()) {
-                f.0.extend(dns.iter().cloned());
+                add_wanted(f, dns);
             }
         }
     }
@@ -880,6 +889,8 @@ pub fn depends_on_flows(name: &str) -> bool {
 #[derive(Debug)]
 pub struct Flows {
     prefs: Prefs,
+    /// The fields the annotations are asked for.
+    plan: FieldPlan,
     limits: Limits,
     // Boxed: a `Conv` is large (two `Dir`s), and growing the table moves every entry, so the
     // peak of a rehash is old table plus new table of whole entries.
@@ -922,6 +933,7 @@ impl Flows {
     pub fn new(prefs: Prefs, limits: Limits) -> Self {
         Self {
             prefs,
+            plan: FieldPlan::default(),
             limits,
             echoes: crate::stats::icmp::Pairs::new(limits.max_flows),
             map: HashMap::default(),
@@ -945,6 +957,12 @@ impl Flows {
     /// What the HTTP reassembly was fed by the frame annotated last, if anything.
     pub(crate) fn take_http_input(&mut self) -> Option<HttpInput> {
         self.http_last.take()
+    }
+
+    /// The fields the annotations will be asked for: the others need not be rendered. Everything by
+    /// default. It must keep all that any plan an annotation is applied under keeps.
+    pub fn set_plan(&mut self, plan: FieldPlan) {
+        self.plan = plan;
     }
 
     /// Switches IPv4 defragmentation (`ip.defragment`) on or off; off by default.
@@ -1207,9 +1225,17 @@ impl Flows {
         } else {
             None
         };
-        conv.http(seg, dir, (frame, payload), (prefs.desegment, tap), &mut ann);
-        conv.dns(seg, dir, (frame, payload, whole), prefs, &mut ann);
-        conv.tls(seg, dir, (frame, payload), prefs.desegment, &mut ann);
+        let plan = &self.plan;
+        conv.http(
+            seg,
+            dir,
+            (frame, payload),
+            (prefs.desegment, tap),
+            plan,
+            &mut ann,
+        );
+        conv.dns(seg, dir, (frame, payload, whole), prefs, plan, &mut ann);
+        conv.tls(seg, dir, (frame, payload), prefs.desegment, plan, &mut ann);
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let after_reasm = conv.reasm_size();
         self.segments = (self.segments + after).saturating_sub(before);
@@ -1235,6 +1261,7 @@ impl Conv {
         dir: usize,
         (frame, payload): (u32, Option<&[u8]>),
         (desegment, tap): (bool, Option<&mut Option<HttpInput>>),
+        plan: &FieldPlan,
         ann: &mut Annotation,
     ) {
         let mut rest_at = None;
@@ -1346,7 +1373,7 @@ impl Conv {
                 &mut fwd.reasm_stash.get_or_insert_with(Default::default).0,
                 &mut fwd.reasm_done,
                 &input,
-                seg.compat,
+                (seg.compat, plan),
                 &mut heads,
             );
             self.heads = heads;
@@ -1355,7 +1382,7 @@ impl Conv {
             }
             // A segment that does not look like HTTP by itself, in a conversation the heuristic
             // bound to HTTP: the plain dissection saw no message in it, the reassembly did.
-            let found_in_bound = (!candidate || rest_at.is_some()) && !o.http.is_empty();
+            let found_in_bound = (!candidate || rest_at.is_some()) && o.found;
             self.http_bound |= candidate && crate::http::by_heuristic(seg.sport, seg.dport);
             ann.bound_chain = !o.touched
                 && !found_in_bound
@@ -1366,7 +1393,7 @@ impl Conv {
                 && self.http_bound;
             if o.touched || found_in_bound {
                 ann.strip_http = true;
-                if !o.tcp.is_empty() || !o.http.is_empty() {
+                if !o.tcp.is_empty() || !o.http.is_empty() || o.found {
                     ann.reasm = Some(Box::new(ReasmNote {
                         datagram: None,
                         tcp: o.tcp,
@@ -1400,7 +1427,7 @@ impl Conv {
             if let Some(payload) = payload
                 .filter(|_| (self.http_bound && !candidate) || (rest_at.is_some() && candidate))
             {
-                let mut scratch = crate::dissect::Fields::scratch(seg.compat);
+                let mut scratch = crate::dissect::Fields::scratch_for(seg.compat, plan);
                 crate::http::dissect(payload, false, false, &mut scratch);
                 self.http_upgraded |= scratch.7.switched;
                 ann.bound_http = scratch.0;
@@ -1418,6 +1445,7 @@ impl Conv {
         dir: usize,
         (frame, payload): (u32, Option<&[u8]>),
         desegment: bool,
+        plan: &FieldPlan,
         ann: &mut Annotation,
     ) {
         /// A record that needs more than this is not held.
@@ -1448,7 +1476,7 @@ impl Conv {
             self.tls.app_port = seg.tls_app;
         }
         let mut list = Vec::new();
-        let mut sink = crate::tls::Sink::List(&mut list);
+        let mut sink = crate::tls::Sink::List(&mut list, plan);
         let mut held = None;
         let mut frames = Vec::new();
         let mut joined: Vec<u8>;
@@ -1520,6 +1548,7 @@ impl Conv {
         dir: usize,
         (frame, payload, whole): (u32, Option<&[u8]>, Option<&[u8]>),
         prefs: Prefs,
+        plan: &FieldPlan,
         ann: &mut Annotation,
     ) {
         let payload = payload.or(whole.filter(|_| ann.drop_payload));
@@ -1529,7 +1558,7 @@ impl Conv {
         let flagged = ann.drop_payload;
         let (fwd, _) = self.pair(dir);
         let st = fwd.dns.get_or_insert_with(Box::default);
-        let mut scratch = crate::dissect::Fields::scratch(seg.compat);
+        let mut scratch = crate::dissect::Fields::scratch_for(seg.compat, plan);
         let mut note = ReasmNote::default();
         if flagged {
             // A segment the analysis flagged (retransmission, out of order, keep-alive) shows no

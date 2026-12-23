@@ -58,6 +58,10 @@ impl NameTable {
         Self { names: kept, cells }
     }
 
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &str> {
+        self.names.iter().map(|n| &**n)
+    }
+
     /// How many different names there are.
     #[must_use]
     pub fn len(&self) -> usize {
