@@ -663,8 +663,8 @@ pub(crate) struct Taps {
     /// The DNS messages of the frame, for the pairing of requests and responses.
     pub(crate) dns: Vec<crate::dns_match::Tx>,
     pub(crate) fragment: Option<crate::stats::fragments::Fragment>,
-    /// The IPv4 fragment this frame carries, for the defragmentation.
-    pub(crate) defrag: Option<crate::ipdefrag::Header>,
+    /// The outermost IPv4 and IPv6 fragments this frame carries, for the defragmentation.
+    pub(crate) defrag: [Option<crate::ipdefrag::Header>; 2],
     /// The UDP header of this frame, for the UDP conversation table.
     pub(crate) udp_hdr: Option<crate::udpconv::Header>,
     pub(crate) pending_extension: Option<usize>,
@@ -1131,7 +1131,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     next.5.echo = None;
     next.5.dns.clear();
     next.5.fragment = None;
-    next.5.defrag = None;
+    next.5.defrag = [None; 2];
     next.5.udp_hdr = None;
     next.5.pending_extension = None;
     next.5.eth.clear();
@@ -1202,7 +1202,7 @@ fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize) {
     if let Some(fragment) = &mut f.5.fragment {
         fragment.at = fragment.at.wrapping_sub(frame.data.as_ptr() as usize);
     }
-    if let Some(h) = &mut f.5.defrag {
+    for h in f.5.defrag.iter_mut().flatten() {
         h.data_at = h.data_at.wrapping_sub(frame.data.as_ptr() as usize);
     }
     for udp in &mut f.5.udp {
@@ -2549,7 +2549,7 @@ fn ipv4_layer<'a>(
     if cut {
         return None;
     }
-    if !quoted && (frag != Some(0) || more_fragments) && f.5.defrag.is_none() {
+    if !quoted && (frag != Some(0) || more_fragments) && f.5.defrag[0].is_none() {
         if let (Some(total), Some(id), Some(proto), Some(src), Some(dst)) = (
             total,
             be16(d, 4),
@@ -2563,7 +2563,7 @@ fn ipv4_layer<'a>(
                 w[..4].copy_from_slice(&a);
                 w
             };
-            f.5.defrag = Some(crate::ipdefrag::Header {
+            let h = crate::ipdefrag::Header {
                 src: wide(src),
                 dst: wide(dst),
                 v6: false,
@@ -2582,7 +2582,9 @@ fn ipv4_layer<'a>(
                 labels_len: f.labels_len(),
                 fields_len: f.0.len(),
                 chain_len: f.11.len(),
-            });
+            };
+            // A fragment the capture cut short takes no part: it is dissected as it stands.
+            f.5.defrag[0] = (h.cap == h.rep).then_some(h);
         }
     }
     if frag != Some(0) {
@@ -2634,7 +2636,13 @@ pub(crate) struct Reassembled {
 }
 
 /// Dissects the payload of a reassembled IP datagram: its fields and its protocol chain.
-pub(crate) fn dissect_reassembled(like: &Fields, proto: u8, v6: bool, data: &[u8]) -> Reassembled {
+/// `on`: which of IPv4 and IPv6 defragmentation is switched on.
+pub(crate) fn dissect_reassembled(
+    like: &Fields,
+    (proto, v6): (u8, bool),
+    on: [bool; 2],
+    data: &[u8],
+) -> Reassembled {
     let mut f = Fields::scratch(like.1);
     f.13 = like.13.as_ref().map(|_| Box::default());
     f.10.clone_from(&like.10);
@@ -2663,7 +2671,7 @@ pub(crate) fn dissect_reassembled(like: &Fields, proto: u8, v6: bool, data: &[u8
         ip_layers(d, rem, v6, false, &mut f);
     }
     // A fragment inside: its own datagram is not reassembled, so nothing above it is known.
-    if let Some(note) = crate::ipdefrag::Note::inner(&f) {
+    if let Some(note) = crate::ipdefrag::Note::inner(&f, on) {
         f.5.udp_hdr = None;
         note.apply(&mut f);
     }
@@ -3080,8 +3088,8 @@ fn ipv6_layer<'a>(
                 let word = be16(d, off + 2)?;
                 ipv6_fraghdr_fields(d.get(off..).unwrap_or_default(), f);
                 if word & 0xfff9 != 0 {
-                    if !quoted && f.5.defrag.is_none() && usize::from(plen) > ext + 8 {
-                        f.5.defrag = ipv6_fragment(d, (off, end, usize::from(plen)), word, f);
+                    if !quoted && f.5.defrag[1].is_none() && usize::from(plen) > ext + 8 {
+                        f.5.defrag[1] = ipv6_fragment(d, (off, end, usize::from(plen)), word, f);
                     }
                     // RFC 8200 section 4.5. A cut initial fragment can still
                     // supply UDP bytes when IPv6 defragmentation is off.
@@ -3099,7 +3107,7 @@ fn ipv6_layer<'a>(
                     // Without statistics the first fragment is dissected as a whole: the
                     // defragmentation then replaces the upper layers (as it does for IPv4).
                     let first = word & 0xfff8 == 0 && word & 1 != 0;
-                    first_fragment = first && !quoted && f.5.disabled && f.5.defrag.is_some();
+                    first_fragment = first && !quoted && f.5.disabled && f.5.defrag[1].is_some();
                     if !first_fragment {
                         if !quoted {
                             if usize::from(plen) == ext + 8 {

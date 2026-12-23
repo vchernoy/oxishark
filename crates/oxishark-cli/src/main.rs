@@ -868,6 +868,20 @@ fn stream(
                         clock.observe_origin(&fr, info.precision.is_some());
                     }
                     if !keep.contains(fr.number) {
+                        if keep.is_rejected_fragment(fr.number) {
+                            // It counts as the frame that would come next.
+                            fr.number = seen + 1;
+                            let plan = oxishark_core::dissect::FieldPlan::default();
+                            plan.extract_record(
+                                &fr,
+                                compat,
+                                &mut dissected,
+                                false,
+                                None,
+                                Some(&info),
+                            );
+                            flows.defrag(&fr, &dissected);
+                        }
                         continue;
                     }
                     fr.number = seen + 1;

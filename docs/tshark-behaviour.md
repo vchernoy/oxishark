@@ -752,6 +752,11 @@ for IPv4 under the `ipv6.` names, and the preference is `ipv6.defragment` (defau
 - Not done: extension headers inside the fragmented part (a reassembled datagram whose next header is hop-by-hop,
   routing, destination options or another fragment header is shown as the data it is without them), and the
   statistics tables still use their own UDP fragment tracking.
+- Fragments inside fragments (a tunnel): the outer datagram is reassembled first and a fragment found inside it is
+  data. A fragment inside one that is not reassembled (cut IPv4, or its preference is off) is handled as if it were
+  the outer one. tshark also reassembles the inner datagram once all of its fragments came; not done here.
+- `-2 -R` sees reassembled datagrams, also when it rejects their earlier fragments. A rejected fragment is listed in
+  `ip.fragment` and `ipv6.fragment` under the number that the next accepted frame gets.
 
 ## IPv6 extension protocols directly inside IPv4 (#270)
 

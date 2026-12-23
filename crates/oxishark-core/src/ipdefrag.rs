@@ -84,18 +84,20 @@ pub(crate) struct Note {
     upper: Vec<(&'static str, String)>,
     chain: Vec<&'static str>,
     labels: Option<Box<crate::dissect::IpLabels>>,
+    /// Which of the frame's fragment headers this is about.
+    v6: bool,
     done: bool,
     /// The UDP header of the reassembled datagram.
     pub(crate) udp: Option<crate::udpconv::Header>,
 }
 
 impl Note {
-    /// For a fragment found inside a reassembled datagram: it shows as plain data. An IPv4 one cut
-    /// short is dissected as it stands, as in [`IpDefrag::observe`].
-    pub(crate) fn inner(f: &Fields) -> Option<Self> {
-        let h = f.5.defrag.filter(|h| h.v6 || h.cap == h.rep)?;
+    /// For a fragment found inside a reassembled datagram: it shows as plain data.
+    pub(crate) fn inner(f: &Fields, on: [bool; 2]) -> Option<Self> {
+        let h = outermost(f, on)?;
         Some(Self {
             data: (h.cap, h.rep),
+            v6: h.v6,
             ..Self::default()
         })
     }
@@ -108,7 +110,10 @@ impl Note {
     /// complete here.
     pub(crate) fn apply(&self, f: &mut Fields) {
         // The lengths are those of this dissection: a plan that keeps fewer fields has fewer.
-        let Some(h) = f.5.defrag else { return };
+        let [v4, v6] = f.5.defrag;
+        let Some(h) = (if self.v6 { v6 } else { v4 }) else {
+            return;
+        };
         f.0.truncate(h.fields_len);
         f.truncate_chain(h.chain_len);
         f.splice_labels(h.labels_len, self.labels.as_deref());
@@ -133,26 +138,21 @@ impl IpDefrag {
         h: &Header,
         f: &Fields,
         compat: Compat,
-    ) -> Option<Note> {
-        // A fragment the capture cut short takes no part: the frame is dissected as it stands.
-        if h.cap != h.rep {
-            // An IPv4 one is dissected as it stands; an IPv6 one is plain data all the same.
-            return h.v6.then(|| Note {
-                data: (h.cap, h.rep),
-                ..Note::default()
-            });
-        }
+        on: [bool; 2],
+    ) -> Note {
         let mut note = Note {
             data: (h.cap, h.rep),
+            v6: h.v6,
             ..Note::default()
         };
         let Some(payload) = h
             .data_at
             .checked_add(h.cap)
             .and_then(|end| data.get(h.data_at..end))
-            .filter(|_| h.cap == h.rep && !payload_empty(h))
+            // An IPv6 fragment the capture cut short is plain data and takes no part.
+            .filter(|_| h.cap == h.rep && h.rep != 0)
         else {
-            return Some(note);
+            return note;
         };
         let key = (h.v6, h.src, h.dst, h.id, if h.v6 { 0 } else { h.proto });
         let start = h.offset;
@@ -185,12 +185,12 @@ impl IpDefrag {
                 self.bytes = self.bytes.saturating_sub(done.bytes);
                 let mut pieces = done.pieces;
                 // The fragment that completes the datagram names its protocol.
-                note.finish(&mut pieces, &bytes, f, compat, (h.v6, h.proto));
+                note.finish(&mut pieces, &bytes, f, compat, h, on);
             }
         } else if self.map.len() > MAX_DATAGRAMS || self.bytes > MAX_BYTES {
             self.evict(key);
         }
-        Some(note)
+        note
     }
 
     fn evict(&mut self, keep: Key) {
@@ -211,8 +211,10 @@ impl IpDefrag {
     }
 }
 
-fn payload_empty(h: &Header) -> bool {
-    h.rep == 0
+/// The fragment of the frame to reassemble: the outermost one whose IP version is switched `on`.
+pub(crate) fn outermost(f: &Fields, on: [bool; 2]) -> Option<Header> {
+    let enabled = f.5.defrag.iter().zip(on).filter(|(_, on)| *on);
+    enabled.filter_map(|(h, _)| *h).min_by_key(|h| h.data_at)
 }
 
 /// The reassembled bytes when the pieces cover everything up to the tail.
@@ -286,8 +288,10 @@ impl Note {
         bytes: &[u8],
         f: &Fields,
         compat: Compat,
-        (v6, proto): (bool, u8),
+        h: &Header,
+        on: [bool; 2],
     ) {
+        let v6 = h.v6;
         // Walk the fragments by offset (equal offsets in arrival order): one that starts before
         // the furthest end seen so far overlaps, and conflicts if its bytes differ from the ones
         // that came first.
@@ -335,7 +339,7 @@ impl Note {
         self.ip
             .push((name(v6, "reassembled.length"), bytes.len().to_string()));
         self.ip.push((name(v6, "reassembled.data"), hex(bytes)));
-        let upper = crate::dissect::dissect_reassembled(f, proto, v6, bytes);
+        let upper = crate::dissect::dissect_reassembled(f, (h.proto, v6), on, bytes);
         self.upper = upper.fields;
         self.chain = upper.chain;
         self.udp = upper.udp;

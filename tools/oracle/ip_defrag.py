@@ -11,6 +11,7 @@ import random
 import struct
 import subprocess
 import sys
+import tempfile
 
 import tshark_table
 
@@ -222,12 +223,23 @@ def pcap(frames):
     return out
 
 
-def nested(v6):
-    """A fragment tunnelled in a datagram that is itself fragmented: reassembly happens once."""
-    make = fragment6 if v6 else fragment
-    inner = make(body(17, 64)[:48], 0, True, 0x55)[0][14:]
-    proto = 41 if v6 else 4
-    return [make(inner[:40], 0, True, 0x66, proto), make(inner[40:], 40, False, 0x66, proto)]
+def nested(outer, inner, cut=False):
+    """A fragment tunnelled in a fragmented datagram (or, `cut`, in a fragment that the capture cut
+    short). The rest of the inner datagram never comes: with all of its fragments tshark
+    reassembles it too, which is not done here."""
+    make = fragment6 if outer else fragment
+    data = (fragment6 if inner else fragment)(body(17, 64)[:48], 0, True, 0x55)[0][14:]
+    proto = 41 if inner else 4
+    if cut:
+        data += bytes(200)
+        return [make(data, 0, True, 0x66, proto, cut=54 + len(data) - 80)]
+    return [make(data[:40], 0, True, 0x66, proto), make(data[40:], 40, False, 0x66, proto)]
+
+
+def run_file(program, path, args, env=None):
+    """The rows of a run that must work, over a file (`-2` cannot read the standard input)."""
+    command = [program, "-n", "-r", path, "-T", "fields", *args]
+    return subprocess.run(command, capture_output=True, env=env, check=True).stdout
 
 
 def run(program, data, args, env=None):
@@ -263,19 +275,37 @@ def check(count=300):
                         f"IP defragmentation differs: seed {seed} simple={simple} v6={v6} {flags}"
                     )
     corpus = os.path.join(ROOT, "corpus/synthetic")
-    captures = {f"nested v6={v6}": pcap(nested(v6)) for v6 in (False, True)}
+    captures = {
+        f"nested {flags}": pcap(nested(*flags)) for flags in itertools.product((0, 1), repeat=3)
+    }
+    for seed in range(8):
+        captures[f"seed {seed}"] = pcap(scenario(random.Random(seed), False, bool(seed % 2)))
     for name in ("ipv4_fragments.pcap", "ip_fragments.pcap", "ipv6_fragments.pcap"):
         with open(os.path.join(corpus, name), "rb") as handle:
             captures[name] = handle.read()
-    # The read filter of two-pass mode sees whole datagrams, and `-e ip` labels belong to the frame
-    # that completes one.
+    # The read filter of two-pass mode sees whole datagrams, whose first fragments it may reject,
+    # and `-e ip` labels belong to the frame that completes one.
     short = ["-e", "frame.number", "-e", "udp.dstport"]
-    modes = (args, ["-2", "-R", "udp", *short], [*short, "-e", "ip", "-e", "ipv6"])
-    for (name, data), mode in itertools.product(captures.items(), modes):
-        total += 1
-        if run("tshark", data, mode) != run(CLI, data, mode, env):
-            bad += 1
-            print(f"IP defragmentation differs on {name}: {' '.join(mode[:6])}")
+    modes = (
+        args,
+        ["-2", "-R", "udp", *args],
+        ["-2", "-R", "ip.fragment || ipv6.fragment", "-Y", "udp", *args],
+        [*short, "-e", "ip", "-e", "ipv6"],
+        ["-Y", "udp", *short],
+        ["-o", "ip.defragment:FALSE", *args],
+        ["-o", "ipv6.defragment:FALSE", *args],
+        ["-o", "ip.defragment:FALSE", "-2", "-R", "udp", *short],
+    )
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "case.pcap")
+        for name, data in captures.items():
+            with open(path, "wb") as handle:
+                handle.write(data)
+            for mode in modes:
+                total += 1
+                if run_file("tshark", path, mode) != run_file(CLI, path, mode, env):
+                    bad += 1
+                    print(f"IP defragmentation differs on {name}: {' '.join(mode[:6])}")
     if bad:
         raise SystemExit(f"{bad} of {total} IP defragmentation comparisons differ")
     print(f"IP defragmentation: {total} exact comparisons on {env['OXISHARK_COMPAT']}")
