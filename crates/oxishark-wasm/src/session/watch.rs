@@ -679,9 +679,9 @@ mod tests {
         let (s, _) = pass("portscan.pcap");
         let lib = s.stats_library();
         assert!(lib.starts_with("{\"ok\":true,\"rules\":["), "{lib}");
-        // 3 built-in and 8 example rules; the same names are told apart by their keys.
+        // 3 built-in and 11 example rules; the same names are told apart by their keys.
         assert_eq!(lib.matches("\"source\":\"built-in\"").count(), 3, "{lib}");
-        assert_eq!(lib.matches("\"source\":\"example\"").count(), 8, "{lib}");
+        assert_eq!(lib.matches("\"source\":\"example\"").count(), 11, "{lib}");
         assert!(
             lib.contains("\"key\":\"Example::Scan::Port_Scan\""),
             "{lib}"
