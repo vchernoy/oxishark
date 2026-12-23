@@ -14,6 +14,7 @@ use oxiwatch::rules::{self, Rules};
 use oxiwatch::{Conn, Logs, Output, log, writer};
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
 
 /// The logs of a pass: being filled, then finished.
@@ -110,6 +111,23 @@ impl Watch {
         out.push(']');
     }
 
+    /// What `rules` (one rule) gives on the finished logs: the log it reads, whether that log has
+    /// rows, and how many notices it raises alone.
+    fn hint(&self, rules: &Rules) -> (String, bool, usize) {
+        let f = self.finished();
+        let log = rules.logs().first().copied().unwrap_or_default();
+        let reads = f
+            .outputs
+            .iter()
+            .any(|o| o.spec.path == log && !o.rows.is_empty());
+        let alerts = if reads {
+            rules.notices(&f.outputs).rows.len()
+        } else {
+            0
+        };
+        (log.to_owned(), reads, alerts)
+    }
+
     /// `"fields":[..],"rows":[[notice.log cells],..],"selectors":[..],"triggers":[..],"log":".."`:
     /// the notices of `rules` on the finished logs, as `oxiwatch --rules` writes them (`log` is
     /// empty when no rule fired), with, for each notice, a display filter for the connections of
@@ -163,19 +181,22 @@ impl Watch {
 #[wasm_bindgen]
 impl Session {
     /// The Alerts tab: the notices of the built-in rules (`crates/oxiwatch/rules/builtin.rules`)
-    /// except those named in `off` (one name per line), then of the rules in `custom` (the format
-    /// of `oxiwatch --rules`, `docs/oxiwatch.md`), on the logs of the finished Connections pass
-    /// (`stats_begin("conn,..")`).
+    /// except those named in `off` (one name per line), of the example rules
+    /// (`crates/oxiwatch/rules/examples.rules`) whose key is in `on` (one `Example::Name` per line),
+    /// then of the rules in `custom` (the format of `oxiwatch --rules`, `docs/oxiwatch.md`), on
+    /// the logs of the finished Connections pass (`stats_begin("conn,..")`). An example rule runs
+    /// as `Example::Name`, so it never clashes with a built-in rule of the same name.
     ///
     /// Returns `{"ok":true,"builtin":[{"name","about","on"},..],` and the notices (see
     /// `Watch::push_notices`) `}`, or `{"ok":false,"message":".."}` when `custom` does not parse
     /// (`your rules: line N: ..`) or no Connections pass is finished.
     #[must_use]
-    pub fn stats_notices(&self, off: &str, custom: &str) -> String {
+    pub fn stats_notices(&self, off: &str, on: &str, custom: &str) -> String {
         let Some(watch) = self.stats.as_ref().and_then(|r| r.watch()) else {
             return failure("no finished Connections pass");
         };
         let off: Vec<&str> = off.lines().map(str::trim).collect();
+        let on: Vec<&str> = on.lines().map(str::trim).collect();
         let builtin = blocks(rules::BUILTIN);
         let mut rules = Rules::default();
         let mut out = String::from("{\"ok\":true,\"builtin\":[");
@@ -200,6 +221,14 @@ impl Session {
                 ",\"on\":false}"
             });
         }
+        for e in library() {
+            if e.source == "example" && on.contains(&e.key.as_str()) {
+                match Rules::parse(&e.running()) {
+                    Ok(r) => rules.extend(r),
+                    Err(err) => return failure(&format!("{}: {err}", e.key)),
+                }
+            }
+        }
         match Rules::parse(custom) {
             Ok(r) => rules.extend(r),
             Err(e) => return failure(&format!("your rules: {e}")),
@@ -209,6 +238,44 @@ impl Session {
         out.push('}');
         out
     }
+
+    /// The rule library of the Alerts tab, for the finished Connections pass: every ready-made
+    /// rule (the built-in ones, then the examples) with what it gives on this capture.
+    ///
+    /// Returns `{"ok":true,"rules":[{"source":"built-in"|"example","key","name","about","text",
+    /// "log","reads","alerts"},..]}`: `key` is the name the rule has in
+    /// the saved switches (`Example::Name` for an example), `reads` whether the log the rule reads
+    /// has rows in this capture, `alerts` how many notices the rule alone gives. Or
+    /// `{"ok":false,"message":".."}` when no Connections pass is finished.
+    #[must_use]
+    pub fn stats_library(&self) -> String {
+        let Some(watch) = self.stats.as_ref().and_then(|r| r.watch()) else {
+            return failure("no finished Connections pass");
+        };
+        let mut out = String::from("{\"ok\":true,\"rules\":[");
+        for (k, e) in library().iter().enumerate() {
+            if k > 0 {
+                out.push(',');
+            }
+            let (log, reads, alerts) = match Rules::parse(&e.running()) {
+                Ok(r) => watch.hint(&r),
+                Err(_) => (String::new(), false, 0),
+            };
+            let _ = write!(out, "{{\"source\":\"{}\",\"key\":", e.source);
+            push_json_str(&mut out, &e.key);
+            out.push_str(",\"name\":");
+            push_json_str(&mut out, e.name);
+            out.push_str(",\"about\":");
+            push_json_str(&mut out, &e.about);
+            out.push_str(",\"text\":");
+            push_json_str(&mut out, &e.text);
+            out.push_str(",\"log\":");
+            push_json_str(&mut out, &log);
+            let _ = write!(out, ",\"reads\":{reads},\"alerts\":{alerts}}}");
+        }
+        out.push_str("]}");
+        out
+    }
 }
 
 /// `{"ok":false,"message":".."}`.
@@ -216,6 +283,60 @@ fn failure(message: &str) -> String {
     let mut out = String::from("{\"ok\":false,\"message\":");
     push_json_str(&mut out, message);
     out.push('}');
+    out
+}
+
+/// The example rules (`crates/oxiwatch/rules/examples.rules`, read only): the page offers them
+/// next to the built-in ones.
+const EXAMPLES: &str = include_str!("../../../oxiwatch/rules/examples.rules");
+
+/// A ready-made rule of the library.
+struct Entry<'a> {
+    /// `built-in` or `example`.
+    source: &'static str,
+    /// The name in the saved switches: the rule name, `Example::Name` for an example (two files
+    /// have rules of the same name with different thresholds).
+    key: String,
+    name: &'a str,
+    about: String,
+    /// The rule's text as in its file.
+    text: String,
+}
+
+impl Entry<'_> {
+    /// The text the rule runs with: an example under its key, so its notices say where it is from.
+    fn running(&self) -> String {
+        if self.source == "example" {
+            self.text.replacen(
+                &format!("rule {}", self.name),
+                &format!("rule {}", self.key),
+                1,
+            )
+        } else {
+            self.text.clone()
+        }
+    }
+}
+
+/// Every ready-made rule: the built-in ones, then the examples.
+fn library() -> Vec<Entry<'static>> {
+    let mut out = Vec::new();
+    for (source, file) in [("built-in", rules::BUILTIN), ("example", EXAMPLES)] {
+        for b in blocks(file) {
+            let key = if source == "example" {
+                format!("Example::{}", b.name)
+            } else {
+                b.name.to_owned()
+            };
+            out.push(Entry {
+                source,
+                key,
+                name: b.name,
+                about: b.about,
+                text: b.text,
+            });
+        }
+    }
     out
 }
 
@@ -447,7 +568,7 @@ mod tests {
             .join(format!("../../web/examples/{name}"));
         let bytes = std::fs::read(path).unwrap_or_default();
         let mut s = Session::from_bytes(&bytes).unwrap_or_else(|_| unreachable!());
-        assert!(s.stats_notices("", "").contains("no finished"));
+        assert!(s.stats_notices("", "", "").contains("no finished"));
         assert!(s.stats_begin("conn,0", "").starts_with("{\"ok\":true"));
         while s.stats_progress()[2] == 0.0 {
             assert!(s.stats_step(5) > 0);
@@ -471,7 +592,7 @@ mod tests {
             }
             let want = rules.notices(&logs.finish());
             assert_eq!(want.rows.len(), fired, "{capture}");
-            let got = s.stats_notices("", "");
+            let got = s.stats_notices("", "", "");
             let mut log = String::from("\"log\":");
             if want.rows.is_empty() {
                 log.push_str("\"\"");
@@ -489,13 +610,14 @@ mod tests {
         }
         // The port scan fired at its 6th failed port: six connections.
         let (s, _) = pass("portscan.pcap");
-        let got = s.stats_notices("", "");
+        let got = s.stats_notices("", "", "");
         assert!(got.contains("\"triggers\":[6,6]"), "{got}");
         assert_eq!(got.matches("tcp.port == 54321").count(), 12, "{got}");
         assert!(got.starts_with("{\"ok\":true,\"builtin\":[{\"name\":\"Scan::Port_Scan\""));
         // A rule turned off, and a rule of the user's.
         let got = s.stats_notices(
             "Conn::Repeated_Failures\nScan::Port_Scan",
+            "",
             "rule My::Rejects { where conn_state == REJ; above 4 }",
         );
         assert!(got.contains("\"on\":false"), "{got}");
@@ -506,11 +628,43 @@ mod tests {
             1,
             "only listed: {got}"
         );
-        let bad = s.stats_notices("", "rule A {");
+        let bad = s.stats_notices("", "", "rule A {");
         assert!(
             bad.starts_with("{\"ok\":false,\"message\":\"your rules: line"),
             "{bad}"
         );
+    }
+
+    #[test]
+    fn library_hints_and_example_names() {
+        let (s, _) = pass("portscan.pcap");
+        let lib = s.stats_library();
+        assert!(lib.starts_with("{\"ok\":true,\"rules\":["), "{lib}");
+        // 3 built-in and 8 example rules; the same names are told apart by their keys.
+        assert_eq!(lib.matches("\"source\":\"built-in\"").count(), 3, "{lib}");
+        assert_eq!(lib.matches("\"source\":\"example\"").count(), 8, "{lib}");
+        assert!(
+            lib.contains("\"key\":\"Example::Scan::Port_Scan\""),
+            "{lib}"
+        );
+        assert!(
+            lib.contains("\"key\":\"Scan::Port_Scan\",\"name\":\"Scan::Port_Scan\""),
+            "{lib}"
+        );
+        // The scan gives 2 alerts the two conn rules give 1 alert each; the examples have high thresholds; the dns log is empty here.
+        assert!(
+            lib.contains("\"log\":\"conn\",\"reads\":true,\"alerts\":1"),
+            "{lib}"
+        );
+        assert!(
+            lib.contains("\"log\":\"dns\",\"reads\":false,\"alerts\":0"),
+            "{lib}"
+        );
+        // An example rule runs next to the built-in rule of its name.
+        let got = s.stats_notices("", "Example::Scan::Port_Scan", "");
+        assert!(got.starts_with("{\"ok\":true"), "{got}");
+        let bad = s.stats_notices("", "Example::Nope", "");
+        assert!(bad.starts_with("{\"ok\":true"), "{bad}");
     }
 
     #[test]

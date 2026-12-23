@@ -6,7 +6,8 @@ It shows whether accuracy holds on data the code has not seen, which the tracked
 ([protocol coverage](protocol-coverage.md)) cannot show.
 
 **Each new blind check appends one row** to the table below (newest last) and links the issues it
-filed. Keep private captures out of the repository: name a public capture only if naming it does
+filed. It names the commit that was tested, as a SHA, and the build: `cargo build --release` with the
+`rustc --version`, or the version and asset of a downloaded release. Keep private captures out of the repository: name a public capture only if naming it does
 not defeat the purpose, otherwise describe it.
 
 Modes, as in `tools/oracle`: **stage-0** (no reassembly, no sequence analysis), **flows**
