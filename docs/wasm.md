@@ -303,7 +303,9 @@ the two tabs does not count again): the built-in rules of `crates/oxiwatch/rules
 NXDOMAIN storm, repeated failed connections), each with a switch that the browser remembers, and rules of the user's
 in the `oxiwatch --rules` format. A click on an alert sets a display filter for the connections of the log rows it
 counted; **Download notice.log** saves the same text as `oxiwatch -r <capture> --rules <file> --stdout --log notice`.
-The Wasm call is `Session::stats_notices(off, custom)` after a finished `conn` pass. `tools/wasm/alerts.mjs` checks it
+An alert over other alerts, or of a sequence, has a **combined** button that lists what is behind it. **List files**
+picks the files that the user's rules name in `set .. from "<file>"`; they are read in the page and sent nowhere.
+The Wasm call is `Session::stats_notices(off, on, custom, list_names, lists)` after a finished `conn` pass. `tools/wasm/alerts.mjs` checks it
 against `oxiwatch` in Chromium and WebKit (see "Built-in rules" in `docs/oxiwatch.md`).
 
 **Problems** is an expert-info style summary: one pass counts, among the frames that pass the display filter,
@@ -566,7 +568,7 @@ each complete frame depends on the storage mode, which the page shows under the 
 |---|---|---|
 | Wasm API | `Session.spooled()` | `Session.streaming()` |
 | frame bytes | spooled to a file in the Origin Private File System | copied once into 1 MiB arena segments in Wasm memory |
-| Wasm memory | the index only: one 48-byte `Meta` per frame (number, timestamp, original length, link type, offset, length, conversation note), a 40-byte summary, plus 112 bytes of conversation fields for each TCP and UDP frame, ICMP echo reply and IPv4 fragment | the index plus the bytes of all frames |
+| Wasm memory | the index only: one 48-byte `Meta` per frame (number, timestamp, original length, link type, offset, length, conversation note) and a 40-byte summary, plus conversation fields: 112 bytes for each TCP frame, 24 for a UDP datagram or an echo reply | the index plus the bytes of all frames |
 | scan / rows | the worker reads the bytes back from OPFS and hands them to Wasm, which dissects them again | dissect straight from the arena |
 | limit | storage quota, and 8 388 608 frames (`MAX_FRAMES`) | 3 GiB (`MAX_BYTES`, Wasm linear memory is 4 GiB) |
 
@@ -598,11 +600,11 @@ growth slack of the vector). It has no protocol summary: the table cells are pro
 exactly as in memory mode, so rows and filters are identical in both modes by construction (`browser.mjs` runs the same comparisons with `-Y` in both).
 The fields that depend on the conversation (`tcp.stream`, relative `tcp.seq`/`tcp.ack`, `tcp.analysis.*`) cannot be
 worked out by dissecting one frame again: the history of the whole flow is needed. They are computed once, as the frames
-arrive (the same conversation table as the CLI, bounded the same way), and kept as an `Annotation` for each
-TCP frame (`Store::notes`, an index from `Meta`): 112 bytes in Wasm, 128 in a 64-bit program. UDP frames, ICMP echo replies and IPv4 fragments have one too; dissecting the frame again applies it. The frame that completes an HTTP message (TCP reassembly) also keeps the
+arrive (the same conversation table as the CLI, bounded the same way), and kept as an `Annotation` of 112 bytes for each
+TCP frame (`Store::notes`, an index from `Meta`); dissecting the frame again applies it. The frame that completes an HTTP message (TCP reassembly) also keeps the
 `tcp.reassembled.*` / `tcp.segment*` values and the message's `http.*` values in a box, so those frames cost more; the
 frames before it keep a flag that hides their `http.*` fields. A capture of only TCP frames
-so costs 160 bytes per frame in Wasm memory, plus 40 for the summary below, which is why `MAX_FRAMES` is now 8 388 608 (about 1.7 GB at most; the
+so costs 160 bytes per frame in Wasm memory, 200 with the summary below, which is why `MAX_FRAMES` is now 8 388 608 (about 1.7 GB at most; the
 limit was 16 777 216 when the index was 40 bytes per frame).
 A filter is therefore still a full pass over the capture (re-dissecting every frame), not a lookup in the index; the
 index only makes that pass possible without the frame bytes in memory.
@@ -740,7 +742,7 @@ Hit counts are identical in both columns (601 547 / 0 / 250 986 / 0 / 0 at 4 M; 
 the summary decides is limited by decoding it (about 1 - 1.5 us per frame: the decoded field list is evaluated by the reference tests),
 no longer by dissection or the OPFS read. Costs:
 
-- **Memory** (measured when the summary took 36 bytes and the conversation note 96; they take 40 and 112 now): 36 bytes per frame for the summary (41.9 B/frame as allocated, with the growth slack of the vector and the IPv6 side
+- **Memory** (measured when the summary took 36 bytes and the note of a TCP frame 96; now 40 and 112): 36 bytes per frame for the summary (41.9 B/frame as allocated, with the growth slack of the vector and the IPv6 side
   table; 160 MiB at 4 M, 320 MiB at 8 M). The whole index as reported by `index_bytes()` is now 184.5 B/frame on this capture
   (48 B `Meta`, 36 B summary, 96 B conversation note per TCP frame, slack): 704 MiB at 4 M and 1408 MiB at 8 M (the earlier
   "48 B/frame" figure counted `Meta` only). Peak memory of all browser processes at 8 M was 2.8 GiB (2.45 GiB before).
@@ -756,7 +758,7 @@ write to disk while parsing (about 1.2x to 2.3x the memory-mode open time here; 
 reached 150 - 190 MB/s in this container) and the same dissection cost per scan as before (the extra read is a
 sequential read of the spool, which the OS caches). The 3 GiB file is the largest measured; the `MAX_BYTES` limit is
 gone in OPFS mode because memory no longer depends on the file size. The remaining limits are the browser's storage quota
-and `MAX_FRAMES = 8 388 608` (index and conversation fields at most 1.2 GB, within the 4 GiB of Wasm memory with room for
+and `MAX_FRAMES = 8 388 608` (index and conversation fields about 1.7 GB for TCP frames, within the 4 GiB of Wasm memory with room for
 the vectors' growth copies); the measurements here were made at 41.9 bytes of index per frame at 1, 4 and 8 M, before the
 conversation fields were added (48 bytes, and 96 more for a TCP frame; not re-measured in a browser).
 

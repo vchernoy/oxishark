@@ -252,6 +252,8 @@ body.stats-open #legend, body.stats-open #range, body.stats-open #scanbar { disp
 .rule input[type=text], .rule select { box-sizing: border-box; padding: 3px 5px; border: 1px solid #9299a5; border-radius: 3px; }
 .rule .invalid { outline: 2px solid #b00020; }
 .rule button { cursor: pointer; }
+#stats-table .alert-part td { padding-left: 2.5em; }
+.alert-parts { font: inherit; font-size: 12px; padding: 0 6px; }
 .rule-count { font-variant-numeric: tabular-nums; color: #555; }
 .rule-err { flex: 1 0 100%; font: 12px ui-monospace, monospace; }
 #rules-list .rule-on { display: inline-flex; align-items: center; justify-content: center; }

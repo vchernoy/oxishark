@@ -24,6 +24,7 @@ mod ipdefrag;
 pub mod lengths;
 pub mod names;
 pub mod nametable;
+mod note;
 pub mod objects;
 mod ports;
 mod protoports;
@@ -44,3 +45,4 @@ pub use capture::{
 pub use dissect::{Compat, Fields, dissect, dissect_as};
 pub use dns::dns_addresses;
 pub use flow::{Annotation, Flows, Limits, Prefs, depends_on_flows};
+pub use note::{DnsNote, Fragment, LightNote, Note};

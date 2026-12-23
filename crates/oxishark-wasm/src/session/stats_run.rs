@@ -151,8 +151,8 @@ impl StatRun {
         if session
             .store
             .notes
-            .get(meta.note as usize)
-            .is_some_and(oxishark_core::Annotation::is_fragment)
+            .get(meta.note)
+            .is_some_and(super::notes::Stored::is_fragment)
         {
             return false;
         }

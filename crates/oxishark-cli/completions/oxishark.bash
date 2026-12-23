@@ -50,11 +50,13 @@ _oxishark() {
         --log-level) choices='error critical warning message info debug noisy' ;;
         --log-domains) choices='Capture' ;;
         --export-objects) choices='http,' ;;
-        --temp-dir)
+        --ox-log) choices='all conn dns http ssl x509 ssh dhcp ntp ntp_control ntp_private ftp files' ;;
+        --ox-log-format) choices='tsv json' ;;
+        --temp-dir|--ox-log-dir)
             compopt -o filenames 2>/dev/null
             while IFS= read -r name; do COMPREPLY+=("$name"); done < <(compgen -d -- "$cur")
             return ;;
-        -r|-w|-H|--log-file|table|summary)
+        -r|-w|-H|--log-file|--ox-rules|table|summary)
             compopt -o filenames 2>/dev/null
             while IFS= read -r name; do COMPREPLY+=("$name"); done < <(compgen -f -- "$cur")
             return ;;
@@ -75,7 +77,7 @@ _oxishark() {
         -E) choices='header=y header=n quote=d quote=s quote=n occurrence=f occurrence=l occurrence=a bom=y bom=n separator= aggregator=' ;;
         -z) choices='conv,eth conv,ip conv,ipv6 conv,tcp conv,udp endpoints,eth endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp io,stat,0 io,stat,1 plen,tree ptype,tree ipv6_ptype,tree icmp,srt icmpv6,srt ip_hosts,tree ipv6_hosts,tree ip_srcdst,tree ipv6_srcdst,tree ip_ttl,tree ipv6_hop,tree dests,tree ipv6_dests,tree dns,tree hosts hosts,ipv4 hosts,ipv6 io,phs follow,tcp,raw,0 follow,tcp,ascii,0 follow,tcp,hex,0 follow,tcp,yaml,0 follow,udp,raw,0 follow,udp,ascii,0 follow,udp,hex,0 follow,udp,yaml,0' ;;
         --completions) choices='bash zsh fish' ;;
-        *) choices='-r -w -W --compress --capture-comment --disable-protocol --enable-protocol --disable-heuristic --enable-heuristic -F -G -d -x -S -t -u --color --hexdump --temp-dir --export-objects --log-level --log-domains --log-file -Y -T -e -E -c -M -2 -R -n -N -H -g -P -q -Q -l -z -o -h -v --help --version --reference --flush-lines --flush-interval --stats-interval --stats-file --index-offset --completions'
+        *) choices='-r -w -W --compress --capture-comment --disable-protocol --enable-protocol --disable-heuristic --enable-heuristic -F -G -d -x -S -t -u --color --hexdump --temp-dir --export-objects --ox-log --ox-rules --ox-log-dir --ox-log-format --log-level --log-domains --log-file -Y -T -e -E -c -M -2 -R -n -N -H -g -P -q -Q -l -z -o -h -v --help --version --reference --flush-lines --flush-interval --stats-interval --stats-file --index-offset --completions'
            if (( COMP_CWORD == 1 )); then choices+=' table summary'; fi ;;
     esac
     while IFS= read -r name; do
