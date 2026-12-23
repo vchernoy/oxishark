@@ -573,6 +573,12 @@ pub(crate) fn feed(
         out.tcp
             .extend(p.frames.iter().map(|(_, n)| ("tcp.segment", n.to_string())));
         out.tcp.push(("tcp.segments", "1".to_string()));
+        // What HTTP read in the reassembled data comes before the reassembly in the hierarchy,
+        // unless a FIN without data ended the message.
+        let first = i.payload.is_empty();
+        if first {
+            out.chain.push("tcp.segments");
+        }
         if !again {
             out.chain.extend(p.chain.iter().copied());
             // A body that came in other segments than the headers is dissected on its own.
@@ -582,7 +588,9 @@ pub(crate) fn feed(
                 _ => {}
             }
         }
-        out.chain.push("tcp.segments");
+        if !first && (!again || i.flagged) {
+            out.chain.push("tcp.segments");
+        }
         bound = true;
         if i.flagged {
             // A flagged segment is no subdissector's: the message ends here for the reassembly,
@@ -612,11 +620,14 @@ pub(crate) fn feed(
                     &mut out,
                     false,
                 );
-                return out;
+            } else {
+                scan(
+                    slot, &p.held, p.start, i.frame, mode, heads, &mut out, false,
+                );
             }
-            scan(
-                slot, &p.held, p.start, i.frame, mode, heads, &mut out, false,
-            );
+            if !first {
+                out.chain.push("tcp.segments");
+            }
             return out;
         }
         note_methods(&p.fields, heads);

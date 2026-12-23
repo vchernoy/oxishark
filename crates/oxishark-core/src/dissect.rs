@@ -4285,8 +4285,11 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
                 sg.http_switch = f.7.switched;
             }
         }
-        if owner == crate::http::Owner::Ntp {
-            ntp_header(payload, f);
+        if owner == crate::http::Owner::Ntp && !payload.is_empty() {
+            let wire = reported
+                .and_then(|r| r.checked_sub(hl))
+                .unwrap_or(payload.len());
+            ntp_udp(payload, wire, f);
         }
         if owner == crate::http::Owner::Dns {
             let wire = reported
