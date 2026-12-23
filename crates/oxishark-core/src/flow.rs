@@ -27,6 +27,7 @@
 use crate::capture::Frame;
 use crate::dissect::{Compat, FieldPlan, Fields, dissect_as};
 use crate::stats::icmp::Reply;
+use crate::text::Text as _;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -601,19 +602,12 @@ struct ReasmNote {
     pairs: Vec<(&'static str, String)>,
     /// The segment is flagged by the analysis, yet its DNS fields stay (tshark 4.6.10).
     show_dns: bool,
-    /// The protocols of the messages, as the chain shows them.
+    /// The protocols of the messages, as the chain shows them. They replace those of the plain
+    /// dissection, also when empty: a segment that only waits for the rest shows none above TCP.
     chain: Vec<&'static str>,
-}
-
-impl ReasmNote {
-    /// The note carries nothing but the request and response matching.
-    fn only_pairs(&self) -> bool {
-        self.tcp.is_empty()
-            && self.http.is_empty()
-            && self.dns.is_none()
-            && !self.show_dns
-            && self.chain.is_empty()
-    }
+    /// The note was made for `pairs` alone: the frame took no part in a reassembly, and the
+    /// protocols and fields of the plain dissection stay.
+    only_pairs: bool,
 }
 
 /// The part of [`Ta`] that is shown.
@@ -703,17 +697,17 @@ impl Annotation {
         }
         let pairs: &[(&'static str, String)] = self.reasm.as_ref().map_or(&[], |r| &r.pairs);
         // A note that only carries the matching fields is not a reassembly.
-        let reasm = self.reasm.as_deref().filter(|r| !r.only_pairs());
+        let reasm = self.reasm.as_deref().filter(|r| !r.only_pairs);
         let mut out: Vec<(&'static str, String)> = Vec::with_capacity(6);
-        out.push(("tcp.stream", self.stream.to_string()));
+        out.push(("tcp.stream", self.stream.text()));
         if self.show_seq {
-            out.push(("tcp.seq", self.seq.to_string()));
+            out.push(("tcp.seq", self.seq.text()));
         }
         if let Some(n) = self.nxtseq {
-            out.push(("tcp.nxtseq", n.to_string()));
+            out.push(("tcp.nxtseq", n.text()));
         }
         if self.show_ack {
-            out.push(("tcp.ack", self.ack.to_string()));
+            out.push(("tcp.ack", self.ack.text()));
         }
         if self.analyze && self.show_analysis && self.ta.exists {
             self.analysis_fields(&mut out);
@@ -790,7 +784,7 @@ impl Annotation {
         let ta = &self.ta;
         let one = || "1".to_string();
         if ta.frame_acked != 0 {
-            out.push(("tcp.analysis.acks_frame", ta.frame_acked.to_string()));
+            out.push(("tcp.analysis.acks_frame", ta.frame_acked.text()));
             if ta.partial {
                 out.push(("tcp.analysis.partial_ack", one()));
             }
@@ -805,14 +799,8 @@ impl Annotation {
             out.push(("tcp.analysis.initial_rtt", rel_time(self.initial_rtt)));
         }
         if ta.bytes_in_flight != 0 {
-            out.push((
-                "tcp.analysis.bytes_in_flight",
-                ta.bytes_in_flight.to_string(),
-            ));
-            out.push((
-                "tcp.analysis.push_bytes_sent",
-                ta.push_bytes_sent.to_string(),
-            ));
+            out.push(("tcp.analysis.bytes_in_flight", ta.bytes_in_flight.text()));
+            out.push(("tcp.analysis.push_bytes_sent", ta.push_bytes_sent.text()));
         }
         if ta.flags == 0 {
             return;
@@ -825,7 +813,7 @@ impl Annotation {
             out.push(("tcp.analysis.retransmission", one()));
             if ta.rto != 0 {
                 out.push(("tcp.analysis.rto", rel_time(ta.rto)));
-                out.push(("tcp.analysis.rto_frame", ta.rto_frame.to_string()));
+                out.push(("tcp.analysis.rto_frame", ta.rto_frame.text()));
             }
         }
         if ta.flags & FAST_RETRANSMISSION != 0 {
@@ -861,11 +849,8 @@ impl Annotation {
             if ta.flags & DUPLICATE_ACK != 0 {
                 out.push(("tcp.analysis.duplicate_ack", one()));
             }
-            out.push(("tcp.analysis.duplicate_ack_num", ta.dupack_num.to_string()));
-            out.push((
-                "tcp.analysis.duplicate_ack_frame",
-                ta.dupack_frame.to_string(),
-            ));
+            out.push(("tcp.analysis.duplicate_ack_num", ta.dupack_num.text()));
+            out.push(("tcp.analysis.duplicate_ack_frame", ta.dupack_frame.text()));
             out.push(("tcp.analysis.duplicate_ack", one()));
         }
         if ta.flags & ZERO_WINDOW_PROBE != 0 {
@@ -1189,7 +1174,13 @@ impl Flows {
         };
         let pairs = dns_now(self, &txs);
         if !pairs.is_empty() {
-            ann.reasm.get_or_insert_with(Box::default).pairs = pairs;
+            let note = ann.reasm.get_or_insert_with(|| {
+                Box::new(ReasmNote {
+                    only_pairs: true,
+                    ..ReasmNote::default()
+                })
+            });
+            note.pairs = pairs;
         }
         Some(ann)
     }
@@ -1464,6 +1455,7 @@ impl Conv {
                         pairs: Vec::new(),
                         show_dns: false,
                         chain: o.chain,
+                        only_pairs: false,
                     }));
                 }
             }
