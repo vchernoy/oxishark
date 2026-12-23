@@ -1,7 +1,7 @@
 //! `HTTP/1.x` messages inside one TCP segment (no stream reassembly, like tshark with
 //! `tcp.desegment_tcp_streams` off): request line, status code, `Host` and `Content-Length`.
 
-use crate::dissect::{Compat, Fields};
+use crate::dissect::{Compat, Fields, bool_text};
 
 /// The start of every HTTP/2 connection, sent in the clear (RFC 9113, section 3.4).
 const H2_MAGIC: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
@@ -234,6 +234,8 @@ enum End {
     Next(usize),
     /// A line that is no header, or the end of the data.
     Stop,
+    /// The data ends in a line that has neither a terminator nor a colon.
+    Cut,
     /// A line with no colon: the body starts at this offset (dissection stops reading headers).
     /// A reassembling dissector reads on to the blank line, and the second number is where the
     /// message ends for it (the blank line plus the last `Content-Length` after the bad line).
@@ -317,6 +319,9 @@ fn headers(
                     Some((_, end, _)) => (length, chunked, End::Bogus(start, end)),
                     None => (length, chunked, End::Stop),
                 };
+            }
+            if next == start + text.len() {
+                return (length, chunked, End::Cut);
             }
             return (length, chunked, End::Blank(start));
         };
@@ -544,10 +549,25 @@ fn message(
         headers(d, after_first, Some(first), desegment, f)
     };
     f.7.switched |= switching && f.7.upgrade;
+    // Observed (#757): tshark names the kind of a message after its headers, once per header
+    // section: a start line among the headers changes the kind (`End::Next`, the flag comes with
+    // that line), and `NOTIFY` and its like are neither. A message whose data ends in the method
+    // or in a header line with no colon yet gets no flag.
+    let in_method = method(first).is_some_and(|m| first.len() <= m.len() + 1);
+    let cut_short = matches!(end, End::Cut) || in_method && pos + first.len() == d.len();
+    if !cut_short && !matches!(end, End::Next(_)) {
+        if kind_response {
+            f.set("http.response", bool_text(true, f.compat()));
+        } else if kind_request && !notify {
+            f.set("http.request", bool_text(true, f.compat()));
+        }
+    }
     let body = match end {
         // Header lines with no request or status line before them are not waited for.
         End::Stop if desegment && !(kind_request || kind_response) => return Step::Done(d.len()),
         End::Stop => return Step::Incomplete(Need::OneMore),
+        // Only without reassembly: the body starts at that line and holds nothing else.
+        End::Cut => return Step::Done(d.len()),
         End::Next(at) => return Step::Next(at),
         // The message is not complete before the bytes the length after the bad line promises.
         End::Bogus(_, end) if end > d.len() => return Step::Done(end),

@@ -469,6 +469,8 @@ PROTOCOLS = {
         "http.response.code",
         "http.host",
         "http.content_length",
+        "http.request",
+        "http.response",
     ],
     "tls": [
         "tls.record.content_type",

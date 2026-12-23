@@ -229,6 +229,22 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
   - Response line: starts with `HTTP/` (not `HTTPS/`) or `ICY`; the code is three characters after the first space (spaces
     are skipped) parsed by `strtoul`: `abc` gives 0, `2a0` gives 2, `-20` gives 4294967276; if one of the three characters is a space
     (`20 `), there is no code, but the message is still a response and the headers are read.
+  - Kind of a message (#757, 4.2.2): `http.request` and `http.response` are boolean fields that exist only when true:
+    `-T fields`, `json` and `ek` print `True` (`-E occurrence` and the aggregator apply as to any field),
+    `http.request == 0` matches no frame and `http.request != 1` none either. A frame has one value per message, so three
+    requests pipelined in one segment give `True,True,True` (`web/examples/httppipe.pcap`, frame 4). They were probed
+    with one TCP segment per case to port 80, `-T fields -e http.request -e http.response`, reassembly off and on:
+    - every status line gives `http.response`, also one with no code (`HTTP/1.1 2`, `HTTP/`, `ICY 200`) and, with
+      reassembly off, one cut before its line end (`HTTP/1.1 20`);
+    - a request line gives `http.request`, except `NOTIFY`, `SUBSCRIBE` and `UNSUBSCRIBE`, which give neither (tshark has
+      `http.notification` for them, not implemented); header lines with no start line give neither;
+    - the value belongs to the header section, not to the start line: a second start line among the headers changes
+      the kind, and only the last one shows (`GET /a`, `Host: h`, `GET /b`, blank line: two `http.request.method`, one
+      `http.request`; `GET /a`, `HTTP/1.1 200 OK`, blank line: `http.response` only; `GET /a`, `NOTIFY /n`: neither);
+    - data that ends in the method (`GET`, `GET `) or in a header line with no colon yet (`GET /a HTTP/1.1`, then `Ho`)
+      shows the other fields and no kind; `GET /`, `Host:` and a finished line with no colon have it. This is what
+      a request cut inside a header name looks like with reassembly off;
+    - with reassembly on, the segment that completes the message has the value, like the other fields.
   - Headers: the name is case-insensitive, with the colon immediately after the name (`Host :` and `Host\t:` do not match). `Host`
     has spaces and tabs trimmed on the left. `Content-Length` only from digits (trailing spaces are fine), the last
     value wins, a bad value cancels the earlier one (and gives no field). A line starting with a space or tab

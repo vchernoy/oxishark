@@ -952,6 +952,8 @@ try {
       // 3 pipelined requests share frame 4; five responses end on frames 6, 8, 11, 16 (chunked) and 21
       await checkFrames(page, c.file, setFilter, tsv.length - 1, {
         "http.request.method": [4, 13, 20],
+        "http.request": [4, 13, 20],
+        "http.response == 1": [6, 8, 11, 16, 21],
         "http.response.code == 200": [6, 8, 11, 16],
         "http.response.code == 201": [21],
         'http.request.uri contains "/static/"': [4],

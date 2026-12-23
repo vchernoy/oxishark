@@ -117,6 +117,31 @@ fn a_request_split_over_two_segments_shows_up_on_the_second() {
 }
 
 #[test]
+fn the_kind_of_a_message_is_on_the_segment_that_completes_it() {
+    let names = &["http.request", "http.response"];
+    let get = stream(true, &[b"GET /a HTTP/1.1\r\nHo", b"st: x\r\n\r\nGET /b HT"]);
+    let r = run(Prefs::default(), &get, names);
+    assert_eq!([row(&r[0]), row(&r[1])], [",", "True,"]);
+    let ok = stream(
+        false,
+        &[
+            b"HTTP/1.1 20",
+            b"0 OK\r\nContent-Length: 4\r\n\r\nab",
+            b"cd",
+        ],
+    );
+    let r = run(Prefs::default(), &ok, names);
+    assert_eq!([row(&r[0]), row(&r[1]), row(&r[2])], [",", ",", ",True"]);
+    // Without reassembly the pieces are read one by one; the header name cut short hides the kind.
+    let off = Prefs {
+        desegment: false,
+        ..Prefs::default()
+    };
+    assert_eq!(row(&run(off, &get, names)[0]), ",");
+    assert_eq!(row(&run(off, &ok, names)[0]), ",True");
+}
+
+#[test]
 fn a_body_with_content_length_is_waited_for() {
     let segs = stream(
         false,
