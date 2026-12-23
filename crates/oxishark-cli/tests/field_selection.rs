@@ -86,3 +86,31 @@ fn a_column_does_not_depend_on_the_others() {
     }
     assert!(filled > 10_000, "{filled}");
 }
+
+/// A protocol column is shown from the protocol's fields, which nobody asked for by name.
+#[test]
+fn a_protocol_column_works_alone() {
+    let igmp = {
+        let mut ip = vec![0x45, 0, 0, 28, 0, 1, 0, 0, 1, 2, 0, 0, 10, 0, 0, 1];
+        ip.extend([224, 0, 0, 1, 0x11, 0x64, 0xee, 0x9b, 0, 0, 0, 0]);
+        let mut frame = vec![1, 0, 0x5e, 0, 0, 1, 2, 0, 0, 0, 0, 1, 8, 0];
+        frame.extend(ip);
+        frame
+    };
+    let mut pcap = Vec::new();
+    for word in [0xa1b2_c3d4_u32, 0x0004_0002, 0, 0, 65535, 1] {
+        pcap.extend(word.to_le_bytes());
+    }
+    let len = u32::try_from(igmp.len()).unwrap();
+    for word in [1, 0, len, len] {
+        pcap.extend(word.to_le_bytes());
+    }
+    pcap.extend(igmp);
+    let file = std::env::temp_dir().join(format!("oxishark-igmp-{}.pcap", std::process::id()));
+    std::fs::write(&file, pcap).unwrap();
+    let alone = rows(&file, "4.2", &[], &["igmp"]);
+    let with_flows = rows(&file, "4.2", &[], &["igmp", "tcp.seq"]);
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(alone, [["igmp"]]);
+    assert_eq!(with_flows, [["igmp", ""]]);
+}
