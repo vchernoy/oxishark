@@ -734,7 +734,13 @@ mod tests {
         let mut filters: HashMap<String, String> = [("Ca", "a"), ("Cb", "b")]
             .map(|(k, v)| (k.to_owned(), v.to_owned()))
             .into();
-        by_certificate(&[Output { spec, rows }], &mut filters);
+        by_certificate(
+            &[Output {
+                spec,
+                rows: rows.into_iter().map(writer::Row::from).collect(),
+            }],
+            &mut filters,
+        );
         let mut got: Vec<_> = filters.iter().map(|(k, v)| format!("{k}={v}")).collect();
         got.sort();
         assert_eq!(got, ["Ca=a", "Cb=b", "aa=a", "bb=a", "cc=b", "dd=b"]);
