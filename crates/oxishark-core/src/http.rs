@@ -230,9 +230,18 @@ pub(crate) fn line(d: &[u8], at: usize) -> Option<(&[u8], usize)> {
     Some((text, at + next))
 }
 
+/// At least the length of every entry of [`METHODS`] (a test checks it).
+const LONGEST_METHOD: usize = 32;
+
 /// Request method of a request line: the token before the first space (or the whole line).
 pub(crate) fn method(l: &[u8]) -> Option<&[u8]> {
-    let m = l.split(|&c| c == b' ').next().unwrap_or(&[]);
+    // (a body may be one long line: only its start can hold a method)
+    let head = l.get(..=LONGEST_METHOD).unwrap_or(l);
+    let m = match head.iter().position(|&c| c == b' ') {
+        Some(end) => l.get(..end)?,
+        None if l.len() <= LONGEST_METHOD => l,
+        None => return None,
+    };
     METHODS.iter().any(|k| k.as_bytes() == m).then_some(m)
 }
 
@@ -263,11 +272,15 @@ fn request_line(l: &[u8], truncated: bool, f: &mut Fields) -> bool {
 /// (spaces skipped), and a space among them (a code shorter than three digits) means no code field.
 pub(crate) fn status_line(l: &[u8], f: &mut Fields) -> Option<bool> {
     let code = status_code(l)?;
+    set_code(code, f);
+    Some(code.is_some_and(no_body))
+}
+
+fn set_code(code: Option<u32>, f: &mut Fields) {
     if let Some(code) = code {
         f.7.found = true;
         f.set("http.response.code", code);
     }
-    Some(code.is_some_and(no_body))
 }
 
 /// Whether a response with this code has no body.
@@ -316,7 +329,7 @@ fn status_code(l: &[u8]) -> Option<Option<u32>> {
 /// The first line of a message with no request or status line: `name:` with a non-empty name of
 /// the characters tshark accepts in header names.
 fn valid_header_start(l: &[u8]) -> bool {
-    let Some(colon) = l.iter().position(|&c| c == b':') else {
+    let Some(colon) = memchr::memchr(b':', l) else {
         return false;
     };
     colon > 0
@@ -802,16 +815,15 @@ fn message(
     f.7.upgrade = false;
     f.7.ctype = 0;
     let fields_before = f.0.len();
-    let (kind_request, status) = (
-        request_line(first, pos + first.len() == d.len(), f),
-        status_line(first, f),
-    );
+    let kind_request = request_line(first, pos + first.len() == d.len(), f);
+    let status = status_code(first);
     let kind_response = status.is_some();
-    f.7.read.interim = status_code(first).is_some_and(|c| c.unwrap_or(0) < 200);
+    let code = status.flatten();
+    set_code(code, f);
+    f.7.read.interim = status.is_some_and(|c| c.unwrap_or(0) < 200);
     let switching =
         f.0.get(fields_before)
             .is_some_and(|(n, v)| *n == "http.response.code" && v == "101");
-    let code = status_code(first).flatten();
     if kind_response && !f.7.read.interim {
         f.7.read.finals = f.7.read.finals.saturating_add(1);
         f.7.read.ok = code == Some(200);
@@ -824,7 +836,7 @@ fn message(
     // A response to a HEAD request has no body whatever its headers say, nor has one that grants
     // a CONNECT request.
     let head_reply = kind_response && reply.no_body(code);
-    let no_body = status == Some(true);
+    let no_body = code.is_some_and(no_body);
     let notify = kind_request
         && matches!(
             method(first),
@@ -873,7 +885,13 @@ fn message(
             f.7.broken = true;
             return Step::Done(d.len());
         }
-        End::Next(at) => return Step::Next(at),
+        End::Next(at) => {
+            // One header section is one layer, however many start lines it has.
+            if f.11.last() == Some(&"http") {
+                f.11.pop();
+            }
+            return Step::Next(at);
+        }
         End::Odd => return Step::Odd,
         End::Blank(body) => body,
     };
@@ -947,7 +965,10 @@ fn body_step(
         }
         return match chunked_end(d, body, WalkFrom::Start) {
             Chunks::More => Step::Incomplete(Need::Chunks),
-            Chunks::Broken => Step::Incomplete(Need::Nothing),
+            Chunks::Broken => {
+                f.7.broken = true;
+                Step::Incomplete(Need::Nothing)
+            }
             Chunks::End(walk) => walked(walk, f),
         };
     }
@@ -993,6 +1014,9 @@ pub(crate) fn dissect(d: &[u8], single: bool, cut: bool, f: &mut Fields) {
             Step::Done(end) => {
                 if single {
                     return;
+                }
+                if f.7.broken {
+                    return f.exception(cut);
                 }
                 pos = end;
             }
@@ -1302,6 +1326,18 @@ fn heuristic(d: &[u8]) -> bool {
 #[cfg(test)]
 mod payload_port_tests {
     use super::*;
+
+    #[test]
+    fn every_method_is_found_at_the_start_of_a_line() {
+        for name in METHODS {
+            assert!(name.len() <= LONGEST_METHOD);
+            assert_eq!(method(name.as_bytes()), Some(name.as_bytes()));
+            let line = format!("{name} {}", "x".repeat(100));
+            assert_eq!(method(line.as_bytes()), Some(name.as_bytes()));
+        }
+        assert_eq!(method(&[b'x'; 100]), None);
+        assert_eq!(method(b"GETS / HTTP/1.1"), None);
+    }
 
     #[test]
     fn long_lines_still_use_the_first_terminator() {

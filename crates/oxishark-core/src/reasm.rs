@@ -337,11 +337,20 @@ pub(crate) struct Outcome {
 }
 
 impl Outcome {
+    /// The packet ends here with an exception.
+    fn malformed(&mut self) {
+        self.broken = true;
+        if self.chain.last() != Some(&"_ws.malformed") {
+            self.chain.push("_ws.malformed");
+        }
+    }
+
     /// The messages read from all the bytes held are done: the reassembly is shown behind them,
     /// or not at all when they turned out malformed.
     fn end_of_joined(&mut self) {
         if self.broken {
             self.tcp = Vec::new();
+            self.malformed();
         } else {
             self.chain.push("tcp.segments");
         }
@@ -398,7 +407,7 @@ fn scan(
                 out.touched |= tmp.7.differs;
                 out.http.extend(tmp.0);
                 if tmp.7.broken {
-                    out.broken = true;
+                    out.malformed();
                     break;
                 }
                 off += e.max(1);
@@ -406,6 +415,10 @@ fn scan(
             Extent::More(Need::Nothing) => {
                 out.touched = true;
                 out.broken = true;
+                // (not for a negative length, which hides the message without an exception)
+                if tmp.7.broken {
+                    out.malformed();
+                }
                 break;
             }
             // A response that runs to the FIN, and the FIN is in this very segment: it ends here.

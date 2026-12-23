@@ -665,6 +665,8 @@ enum Loose {
     /// Without reassembly: the payload ends in data that starts no message, in a conversation
     /// that had one: one more `http`.
     Tail,
+    /// Without reassembly: what the last message lacks is in the segments that follow.
+    Open,
     /// The byte of a keep-alive probe: `data` whatever the port (#658), unless it belongs to a
     /// message of several segments.
     Probe,
@@ -850,8 +852,14 @@ impl Annotation {
                 *last = "tls";
             }
         }
-        if self.loose == Loose::Tail && !self.drop_chain {
-            f.11.push("http");
+        match self.loose {
+            Loose::Tail if !self.drop_chain => f.11.push("http"),
+            Loose::Open => {
+                if let Some(last) = f.11.last_mut().filter(|p| **p == "_ws.malformed") {
+                    *last = "_ws.unreassembled";
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1825,11 +1833,18 @@ impl Conv {
                         chain,
                         ..ReasmNote::default()
                     }));
+                    if ann.loose == Loose::None {
+                        ann.loose = Loose::Open;
+                    }
                 }
             } else if candidate {
                 let seen = self.note_messages(seg.http_read);
-                if seg.http_read.rest && seen && ann.loose == Loose::None {
-                    ann.loose = Loose::Tail;
+                if ann.loose == Loose::None {
+                    ann.loose = if seg.http_read.rest && seen {
+                        Loose::Tail
+                    } else {
+                        Loose::Open
+                    };
                 }
             }
             self.http_bound |= candidate && crate::http::by_heuristic(seg.sport, seg.dport);

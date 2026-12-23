@@ -843,7 +843,14 @@ impl Fields {
     }
 
     /// Whether `need` bytes of the current layer are there; throws like [`Fields::layer`] if not.
-    pub(crate) fn check(&mut self, (cap, rep): (usize, usize), need: usize) -> bool {
+    #[inline]
+    pub(crate) fn check(&mut self, sizes: (usize, usize), need: usize) -> bool {
+        (need <= sizes.0 && need <= sizes.1) || self.lacks(sizes, need)
+    }
+
+    /// [`Fields::check`] when a byte may be missing.
+    #[cold]
+    fn lacks(&mut self, (cap, rep): (usize, usize), need: usize) -> bool {
         if self
             .16
             .is_some_and(|wire| need > wire && (wire < rep || cap < wire))
@@ -4167,10 +4174,14 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         };
         // Where the reads of the header end: the first one that does not fit tells a cut
         // capture from a segment that is too short.
-        let need = [8, 12, 13, 14, 16, 18, 20]
-            .into_iter()
-            .find(|&at| at > d.len())
-            .map_or(end, |at| at.min(end));
+        let need = if d.len() >= 20 {
+            end
+        } else {
+            [8, 12, 13, 14, 16, 18]
+                .into_iter()
+                .find(|&at| at > d.len())
+                .map_or(end, |at| at.min(end))
+        };
         f.layer("tcp", (d.len(), rep), 4, need);
     }
     if let (Some(src), Some(dst)) = (be16(d, 0), be16(d, 2)) {
