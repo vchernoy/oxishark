@@ -4,10 +4,16 @@ Reproduce the README speed claim: [Reproduce](#reproduce-same-output-tcp-session
 Results of every run over time: [speed history](speed-history.md).
 oxiwatch against Zeek (time and memory): [oxiwatch.md](oxiwatch.md#speed-and-memory-against-zeek).
 Older benchmarks: `make bench` (speed, generated files), `make bench-mem` (peak memory), `make bench-mawi` (real MAWI
-traffic, speed and memory). Not run in CI (noisy, slow); there is a manual `Benchmark (manual)` workflow for MAWI
-with a cache of the downloaded file. The deterministic regression check (`make perf-check`, nightly `Performance
+traffic, speed and memory). Not run in CI (noisy, slow); there is a manual `Benchmark (manual)` workflow, for the
+comparison below on Linux and macOS (`what: compare`) and for MAWI (`what: mawi`, with a cache of the downloaded file). The deterministic regression check (`make perf-check`, nightly `Performance
 check` workflow) is described in [Regular performance check](#regular-performance-check); profiles are in
 [profiling.md](profiling.md).
+
+**Every recorded result names what was measured**, or it cannot be compared or bisected later: the commit (short
+SHA, and whether the tree had local changes), the build (`cargo build --release` and `rustc --version`, or the
+release version and asset of a downloaded binary; musl and glibc builds differ in speed), the tshark version, the
+capture, the options, the number of runs, the date and the machine. `tools/bench/repro.py` prints all of it. What
+an older table did not record is marked "not recorded".
 
 ## Reproduce: same output, TCP sessions on in both
 
@@ -15,13 +21,14 @@ This is the benchmark behind the speed sentence in the README. One script, one c
 committed (captures go to the git-ignored `bench-data/`).
 
 ```
-cargo build --release
 python3 tools/bench/repro.py --captures gen10,gen100,gen500,loop20,loop300,bigflows
 ```
 
 `tools/bench/repro.py` prints the tables below as markdown. Needs `tshark` on `PATH` (4.2.2 here); the script sets
 `OXISHARK_COMPAT` from `tshark -v`. Options: `--repeats N`, `--tshark PATH`,
-`--oxishark PATH`. Captures:
+`--oxishark PATH`, and `--released PATH` to time a downloaded release binary next to this build. It runs on Linux
+and macOS; the manual `Benchmark (manual)` workflow runs it on a Linux x86-64 and a macOS arm64 machine.
+Without `--oxishark` the script builds the tree first, so the commit it prints is the one measured. Captures:
 
 | name | what | how it is made |
 |---|---|---|
@@ -56,7 +63,8 @@ Method:
 - The speedup is tshark time divided by oxishark time (the older tables below use the inverse ratio).
 
 Machine: Intel Xeon @ 2.10GHz, 4 logical CPUs, 16 GB RAM, Linux 6.18.44, Python 3.13; tshark 4.2.2 (Ubuntu
-package), oxishark 0.0.1 release build with `OXISHARK_COMPAT=4.2.2`. A container shared with other jobs, so
+package), oxishark 0.0.1 release build with `OXISHARK_COMPAT=4.2.2`. The commit and the rustc version were not recorded: at
+or before `44b631c6`, the parent of the first commit of #350, which brought the numbers. A container shared with other jobs, so
 there is noise: the min-max in each cell shows it.
 
 Results (run on 2026-12-21):
@@ -163,7 +171,9 @@ about half as fast as a source build ([#767](https://github.com/vchernoy/oxishar
   repeated cyclically. This tests throughput, not parsing variety. The files live in `bench-data/` (in
   .gitignore) and are not in the repository.
 - Machine: Intel Xeon @ 2.30GHz, 4 logical CPUs, 16 GB RAM, Linux 6.18; tshark 4.2.2 (Ubuntu package),
-  oxishark 0.0.1 (release). Measured in a container shared with other jobs, so there is noise; the spread is
+  oxishark 0.0.1 (release build). Commits and rustc versions were not recorded: the generated-file and MAWI
+  tables came in with `acfa8cf` (#28), "after the streaming change" with `911e8e5` (#71), and the conversation
+  table with `e4b603e` (#84). Measured in a container shared with other jobs, so there is noise; the spread is
   visible in the min-max column.
 
 ## Streaming (issue #30): before and after
