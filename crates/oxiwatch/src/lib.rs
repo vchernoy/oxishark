@@ -16,13 +16,16 @@ mod tcp;
 pub mod writer;
 
 pub use conn::{Conn, Proto, Seen, Table, Uid};
-use oxishark_core::{Compat, Fields, Frame, dissect_as};
+use oxishark_core::{Compat, Fields, Frame, dissect::FieldPlan, dissect_as};
 
 /// Every log of a capture: the connection table and the protocol analyzers.
 pub struct Logs {
     /// The connection table behind `conn.log`.
     pub conn: Table,
     analyzers: Vec<Box<dyn analyzer::Analyzer>>,
+    /// The dissected fields that the logs read, and the buffer for them.
+    plan: FieldPlan,
+    fields: Fields,
     /// The services that only their analyzer decides ([`analyzer::Analyzer::decides_service`]).
     decided: Vec<&'static str>,
     /// The time of the packet being read, or of a later one before it (Zeek's clock does not go
@@ -63,6 +66,8 @@ impl Logs {
                 .filter_map(|a| a.decides_service())
                 .collect(),
             analyzers,
+            plan: FieldPlan::new(packet::FIELDS.into_iter()),
+            fields: Fields::default(),
             now: 0,
             before: 0,
         }
@@ -70,11 +75,14 @@ impl Logs {
 
     /// Adds one captured frame.
     pub fn frame(&mut self, frame: &Frame<'_>) {
-        let fields = dissect_as(frame, Compat::default());
+        let mut fields = std::mem::take(&mut self.fields);
+        self.plan
+            .extract(frame, Compat::default(), &mut fields, false);
         self.frame_fields(frame, &fields);
+        self.fields = fields;
     }
 
-    /// Adds one frame that the caller has already dissected.
+    /// Adds one frame that the caller has already dissected, in full.
     pub fn frame_fields(&mut self, frame: &Frame<'_>, fields: &Fields) {
         let Some(p) = packet::extract(frame, fields).and_then(|p| self.conn.defrag(p)) else {
             return;
