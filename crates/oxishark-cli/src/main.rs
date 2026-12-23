@@ -117,7 +117,7 @@ fn sink(r: std::io::Result<()>) -> Sink {
     }
 }
 
-fn table(path: &str, prefs: oxishark_core::Prefs, defrag: bool) -> ExitCode {
+fn table(path: &str, prefs: oxishark_core::Prefs, defrag: args::Defrag) -> ExitCode {
     let mut reader = match open_capture(path, false) {
         Ok(r) => r,
         Err((e, OpenFailure::Format)) => {
@@ -136,7 +136,11 @@ fn table(path: &str, prefs: oxishark_core::Prefs, defrag: bool) -> ExitCode {
     }
     let compat = compat();
     let mut flows = oxishark_core::Flows::new(prefs, oxishark_core::Limits::default());
-    flows.set_ip_defrag(defrag);
+    // Off unless asked for; `ip.defragment:TRUE` alone turns on both, `ipv6.defragment` is its own.
+    flows.set_ip_defrag(defrag.v4 == Some(true));
+    if let Some(v6) = defrag.v6 {
+        flows.set_ipv6_defrag(v6);
+    }
     let mut out = BufWriter::with_capacity(OUT_BUF, std::io::stdout().lock());
     // The header is written even for a capture with no frames.
     let mut result = sink(oxishark_core::table::write_tsv_header(&mut out));
@@ -197,11 +201,13 @@ fn opened(path: &str, input: Result<Reader, (String, OpenFailure)>) -> Result<Re
     }
 }
 
-/// The conversation table, with IPv4 defragmentation unless the run asked for statistics or UDP
+/// The conversation table, with IP defragmentation unless the run asked for statistics or UDP
 /// follow, which do their own.
 fn new_flows(o: &Options, limits: oxishark_core::Limits) -> oxishark_core::Flows {
     let mut flows = oxishark_core::Flows::new(o.prefs, limits);
-    flows.set_ip_defrag(o.defrag.v4 != Some(false) && o.stats.is_empty() && o.follow.is_none());
+    let run_own = !o.stats.is_empty() || o.follow.is_some();
+    flows.set_ip_defrag(o.defrag.v4 != Some(false) && !run_own);
+    flows.set_ipv6_defrag(o.defrag.v6 != Some(false) && !run_own);
     flows
 }
 
@@ -865,6 +871,20 @@ fn stream(
                         clock.observe_origin(&fr, info.precision.is_some());
                     }
                     if !keep.contains(fr.number) {
+                        if keep.is_rejected_fragment(fr.number) {
+                            // It counts as the frame that would come next.
+                            fr.number = seen + 1;
+                            let plan = oxishark_core::dissect::FieldPlan::default();
+                            plan.extract_record(
+                                &fr,
+                                compat,
+                                &mut dissected,
+                                false,
+                                None,
+                                Some(&info),
+                            );
+                            flows.defrag(&fr, &dissected);
+                        }
                         continue;
                     }
                     fr.number = seen + 1;
@@ -1198,17 +1218,12 @@ fn main() -> ExitCode {
             // `oxishark table <file> [-o pref:value]...`
             let mut prefs = oxishark_core::Prefs::default();
             let mut it = rest.iter();
-            let mut ip_defrag = false;
+            let mut ip_defrag = args::Defrag::default();
             while let Some(a) = it.next() {
                 let ok = a == "-o"
-                    && it.next().is_some_and(|v| {
-                        let mut defrag = args::Defrag::default();
-                        let ok = args::apply_pref(&mut prefs, &mut defrag, v).is_ok()
-                            && defrag.v6.is_none();
-                        // Only IPv4 defragmentation can be asked for (the default is off).
-                        ip_defrag |= defrag.v4 == Some(true);
-                        ok
-                    });
+                    && it
+                        .next()
+                        .is_some_and(|v| args::apply_pref(&mut prefs, &mut ip_defrag, v).is_ok());
                 if !ok {
                     eprintln!("{USAGE}");
                     return ExitCode::from(2);

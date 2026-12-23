@@ -6,14 +6,17 @@
 //! requests in order). Bodies are measured after transfer and content decoding (gzip, deflate),
 //! as Zeek measures them. See `docs/oxiwatch.md` for what Zeek does that is not done here.
 mod body;
+mod inflate;
 pub(super) mod magic;
+mod multipart;
 pub(super) mod stream;
 
-use crate::analyzer::{Analyzer, ByConn, Ctx};
+use super::files::{Over, Transfer};
+use crate::analyzer::{Analyzer, ByConn, Clock, Ctx};
 use crate::conn::{Seen, Uid};
 use crate::log::seconds;
-use crate::writer::{LogSpec, Row, UNSET};
-use body::{Body, Files, trim};
+use crate::writer::{Builder, EMPTY, LogSpec, Row, UNSET};
+use body::{Body, length, trim};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::net::IpAddr;
@@ -87,6 +90,8 @@ const TCP_RST: u16 = 0x04;
 pub(super) struct Http {
     /// The open TCP connections that may carry HTTP.
     conns: ByConn<Slot>,
+    /// The rows of `files.log`.
+    files: Vec<(u64, Row)>,
     /// The rows of the connections that have ended: time, connection number, `trans_depth`.
     rows: Vec<((u64, u64, u32), Row)>,
 }
@@ -116,6 +121,8 @@ struct Tx {
     depth: u32,
     /// The final (non-1xx) reply was seen.
     replied: bool,
+    /// ... and is over: Zeek has written the row.
+    done: bool,
     /// An HTTP/0.9 request (no version, no headers).
     v09: bool,
     method: Option<Vec<u8>>,
@@ -129,8 +136,53 @@ struct Tx {
     version: Option<Vec<u8>>,
     status: Option<(u16, Vec<u8>)>,
     info: Option<(u16, Vec<u8>)>,
-    orig_files: Files,
-    resp_files: Files,
+    /// What each side's body held.
+    carried: [Carried; 2],
+}
+
+/// The files of one message, for its row of `http.log`.
+#[derive(Debug, Default)]
+struct Carried {
+    /// The body's length.
+    len: u64,
+    ids: Vec<Uid>,
+    mimes: Vec<&'static str>,
+    names: Vec<Vec<u8>>,
+}
+
+impl Carried {
+    /// What the row says of these files, each with the number of its part.
+    fn new<'a>(
+        files: impl Iterator<Item = (usize, &'a Transfer)>,
+        id: impl Fn(usize) -> Uid,
+    ) -> Self {
+        let mut out = Self::default();
+        for (part, file) in files {
+            if out.ids.len() < MAX_FILES {
+                out.ids.push(id(part));
+                out.names.extend(file.name.clone());
+            }
+            if out.mimes.len() < MAX_FILES {
+                out.mimes.extend(file.mime);
+            }
+        }
+        out
+    }
+}
+
+/// Zeek's `HTTP::max_files_orig` and `max_files_resp`: more files of one message are only listed
+/// in `files.log`.
+const MAX_FILES: usize = 15;
+
+/// The body that a direction read last.
+#[derive(Debug, Clone, Copy)]
+struct Past {
+    /// Its transaction and the number of its last file.
+    depth: u32,
+    part: usize,
+    /// More bytes would belong to that file. Otherwise it was complete, and Zeek takes them for a
+    /// file of the transaction that either side said something of last.
+    open: bool,
 }
 
 /// Where a direction's parser is.
@@ -147,6 +199,8 @@ enum State {
     /// The line break after a chunk's data.
     ChunkEnd,
     Trailers,
+    /// A `multipart/*` body, which says itself where it ends.
+    Parts,
     /// A body that ends with the connection.
     UntilClose,
     /// Nothing more is parsed in this direction.
@@ -162,6 +216,11 @@ struct Side {
     /// Headers of the current message: upper-case name and value.
     headers: Vec<(Vec<u8>, Vec<u8>)>,
     body: Option<Body>,
+    /// The latest message, when its body was not empty and no other has begun since.
+    past: Option<Past>,
+    /// Bytes that went missing after that body: Zeek takes them for a file. Its id is that of
+    /// `past`.
+    lost: Option<Transfer>,
     /// The transaction (index into `Conn::txs`) of the current message.
     tx: Option<usize>,
     ended: bool,
@@ -178,6 +237,14 @@ struct Side {
 }
 
 impl Side {
+    /// Whether a line has begun and not ended.
+    fn line_open(&mut self) -> bool {
+        match self.body.as_mut().and_then(Body::parts) {
+            Some(parts) => parts.in_line(),
+            None => self.in_line() && !self.buf.is_empty(),
+        }
+    }
+
     /// Whether the parser is reading lines (not body bytes).
     fn in_line(&self) -> bool {
         matches!(
@@ -242,8 +309,12 @@ struct Conn {
     /// Bytes are missing in either direction.
     holes: bool,
     depth: u32,
+    /// The transaction (index into `txs`) that either side last said something of.
+    touched: usize,
     /// Time of the latest packet.
-    last: u64,
+    clock: Clock,
+    /// The rows of `files.log` so far.
+    files: Vec<(u64, Row)>,
     /// A TCP reset was seen.
     reset: bool,
     /// The analysis was given up after a protocol violation.
@@ -286,15 +357,12 @@ impl Analyzer for Http {
             return;
         }
         let ts = ctx.ts();
-        conn.last = ts;
+        conn.clock = ctx.clock;
         conn.reset |= flags & TCP_RST != 0;
         conn.synack |= d == 1 && flags & TCP_SYN != 0;
-        if conn.half {
-            return;
-        }
         // Observed: without the responder's SYN its data is not read, nor is what the originator
         // sends after its first packet.
-        conn.half = d == 1 && !conn.synack;
+        conn.half |= d == 1 && !conn.synack;
         if flags & TCP_RST != 0 {
             // As in Zeek, a reset ends the messages being read; what it acknowledges is no hole.
             for d in [0, 1] {
@@ -314,12 +382,16 @@ impl Analyzer for Http {
             }
             conn.skipped(1 - d, delivery, ts);
         }
-        if conn.half {
-            return;
-        }
         let Some(s) = conn.streams.get_mut(d) else {
             return;
         };
+        if conn.half {
+            // Only holes among the requests are still noticed.
+            if d == 0 {
+                s.segment(flags, seq, ctx.payload());
+            }
+            return;
+        }
         let pieces = s.segment(flags, seq, ctx.payload());
         let ended = s.ended;
         for piece in pieces {
@@ -335,24 +407,30 @@ impl Analyzer for Http {
         }
     }
 
-    fn ended(&mut self, conn: u64) -> Option<&'static str> {
+    fn ended(&mut self, conn: u64, clock: Clock) -> Option<&'static str> {
         let Slot::Open(mut c) = self.conns.remove(&conn)? else {
             return None;
         };
+        c.clock = clock;
         c.close();
+        self.files.append(&mut c.files);
         if c.verdict != Verdict::Yes {
             return None;
         }
         self.rows.extend(
             c.txs
                 .iter()
-                .map(|tx| ((tx.ts, c.index, tx.depth), c.cells(tx).into())),
+                .map(|tx| ((tx.ts, c.index, tx.depth), c.row(tx))),
         );
         c.service()
     }
 
     fn decides_service(&self) -> Option<&'static str> {
         Some("http")
+    }
+
+    fn finish_files(&mut self) -> Vec<(u64, Row)> {
+        std::mem::take(&mut self.files)
     }
 
     fn finish(&mut self) -> Vec<Row> {
@@ -393,8 +471,10 @@ impl Conn {
             requested: false,
             v09: false,
             holes: false,
+            files: Vec::new(),
             depth: 0,
-            last: 0,
+            touched: 0,
+            clock: Clock::default(),
             reset: false,
             failed: false,
             close: false,
@@ -420,6 +500,9 @@ impl Conn {
     /// New in-order bytes from direction `d` (0: originator).
     fn feed(&mut self, d: usize, data: &[u8], ts: u64) {
         let side = self.side(d);
+        if let Some(n) = side.delivery.filter(|n| *n > 0) {
+            side.delivery = Some(n - i64::try_from(data.len()).unwrap_or(i64::MAX));
+        }
         let mut data = data;
         if side.skip_lf && !data.is_empty() {
             side.skip_lf = false;
@@ -427,14 +510,11 @@ impl Conn {
                 data = rest;
             }
         }
-        if let Some(n) = side.delivery.filter(|n| *n > 0) {
-            side.delivery = Some(n - i64::try_from(data.len()).unwrap_or(i64::MAX));
-        }
         side.buf.extend_from_slice(data);
         self.parse(d, ts);
         let side = self.side(d);
         if side.delivery == Some(0) {
-            if side.in_line() && !side.buf.is_empty() {
+            if side.line_open() {
                 side.buf.extend_from_slice(b"\r\n");
                 self.parse(d, ts);
             }
@@ -456,7 +536,7 @@ impl Conn {
         self.side(d).ended = true;
         // As in Zeek, a line still open at the end of the stream is ended by a line break.
         let side = self.side(d);
-        if side.in_line() && !side.buf.is_empty() {
+        if side.line_open() {
             self.feed(d, b"\n", ts);
         }
         self.end_message(d);
@@ -480,6 +560,43 @@ impl Conn {
         }
         self.interrupt(0);
         self.interrupt(1);
+        self.lost(0);
+        self.lost(1);
+    }
+
+    /// The row for bytes that went missing after a body. Zeek ends such a file of the originator with
+    /// the connection; one of the responder is left until it times out.
+    fn lost(&mut self, d: usize) {
+        let Some(past) = self.side(d).past else {
+            return;
+        };
+        let latest = self.latest(past);
+        if let Some(mut file) = self.side(d).lost.take() {
+            let other = (latest.depth, latest.part) != (past.depth, past.part);
+            file.timed_out = file.is_over(self.clock) || d == 1 || other;
+            let over = self.over();
+            let id = over.id(d == 0, past.depth, past.part);
+            self.files.push(over.row(d == 0, id, &file));
+        }
+    }
+
+    /// The body of the transaction that either side said something of last.
+    fn latest(&self, past: Past) -> Past {
+        let depth = self.txs.get(self.touched).map_or(0, |tx| tx.depth);
+        Past {
+            depth,
+            part: if depth == past.depth { past.part } else { 0 },
+            open: true,
+        }
+    }
+
+    fn over(&self) -> Over {
+        Over {
+            uid: self.uid,
+            orig: self.orig,
+            resp: self.resp,
+            source: "HTTP",
+        }
     }
 
     /// What follows a hole that will not be filled.
@@ -502,6 +619,7 @@ impl Conn {
             return;
         }
         self.holes = true;
+        let clock = self.clock;
         // Content detection starts over after a hole.
         let detecting = self.verdict == Verdict::Unknown && !self.known_port;
         let side = self.side(d);
@@ -514,10 +632,15 @@ impl Conn {
         // one among the requests also ends the reply that is being read (Zeek: whether a reply has
         // a body may depend on the request).
         let begun = side.body.as_mut().is_some_and(Body::begun);
+        let parts = side.body.as_mut().and_then(Body::parts);
+        if parts.is_some_and(|p| p.gap(n, clock)) {
+            return;
+        }
         let (left, next): (u64, fn(u64) -> State) = match side.state {
             State::Length(left) if begun && left >= n => (left, State::Length),
             State::ChunkData(left) if begun && left >= n => (left, State::ChunkData),
             _ => {
+                self.gap_file(d, n);
                 self.interrupt(d);
                 self.stop(d);
                 if d == 0 && self.sides[1].tx.is_some() {
@@ -528,12 +651,43 @@ impl Conn {
             }
         };
         if let Some(b) = &mut side.body {
-            b.gap(n);
+            b.gap(n, clock);
         }
         side.state = next(left - n);
         if left == n {
             self.body_end(d);
         }
+    }
+
+    /// A hole that ends the reading of direction `d` also counts for the file being read, or, after
+    /// a body, as a file of its own.
+    fn gap_file(&mut self, d: usize, n: u64) {
+        let clock = self.clock;
+        if let Some(b) = &mut self.side(d).body {
+            b.lost(n, clock);
+            return;
+        }
+        let Some(past) = self.side(d).past else {
+            return;
+        };
+        if self.side(d).lost.as_mut().is_some_and(|f| f.is_over(clock)) {
+            self.lost(d);
+        }
+        if self.side(d).lost.is_none() {
+            let past = if past.open { past } else { self.latest(past) };
+            self.side(d).past = Some(past);
+            // The row being written then lists the file.
+            let id = self.over().id(d == 0, past.depth, past.part);
+            let slot = self.txs.get_mut(self.touched).filter(|tx| !tx.done);
+            if let Some(slot) = slot.and_then(|tx| tx.carried.get_mut(d)) {
+                if slot.ids.len() < MAX_FILES {
+                    slot.ids.push(id);
+                }
+            }
+        }
+        let new = || Transfer::new(clock.now);
+        let file = self.side(d).lost.get_or_insert_with(new);
+        file.gap(n, clock.now);
     }
 
     /// The message being read in direction `d` ends before its time.
@@ -585,11 +739,13 @@ impl Conn {
                     Line::Partial => false,
                     Line::TooLong => self.stop(d),
                 },
+                State::Parts => self.parts(d),
                 State::UntilClose => {
+                    let clock = self.clock;
                     let side = self.side(d);
                     let data = std::mem::take(&mut side.buf);
                     if let Some(b) = &mut side.body {
-                        b.feed(&data);
+                        b.feed(&data, clock);
                     }
                     false
                 }
@@ -660,6 +816,7 @@ impl Conn {
         };
         self.verdict = Verdict::Yes;
         let i = self.new_tx(ts);
+        self.touched = i;
         self.requested = true;
         self.v09 |= r.v09;
         self.waiting.push_back(i);
@@ -680,6 +837,7 @@ impl Conn {
         side.tx = Some(i);
         side.headers.clear();
         side.state = State::Headers;
+        side.past = None;
         true
     }
 
@@ -714,6 +872,7 @@ impl Conn {
                 };
             };
             self.waiting.pop_front();
+            self.touched = i;
             if let Some(tx) = self.txs.get_mut(i) {
                 tx.replied = true;
                 tx.status = Some((0, b"<empty>".to_vec()));
@@ -722,7 +881,7 @@ impl Conn {
             self.close = true;
             let side = &mut self.sides[1];
             side.tx = Some(i);
-            side.body = Some(Body::new(None, None, None));
+            side.body = Some(Body::new(None, None, None, None));
             side.state = State::UntilClose;
             return true;
         }
@@ -742,6 +901,7 @@ impl Conn {
             Some(i) => i,
             None => self.new_tx(ts),
         };
+        self.touched = i;
         // A 1xx reply without a request shares its row with the final reply.
         self.interim = (pending.is_none() && (100..200).contains(&code)).then_some(i);
         if let Some(tx) = self.txs.get_mut(i) {
@@ -760,6 +920,7 @@ impl Conn {
         side.tx = Some(i);
         side.headers.clear();
         side.state = State::Headers;
+        side.past = None;
         true
     }
 
@@ -774,6 +935,7 @@ impl Conn {
             self.end_headers(d);
             return true;
         }
+        self.touched = self.side(d).tx.unwrap_or(self.touched);
         let side = self.side(d);
         if matches!(line.first(), Some(b' ' | b'\t')) {
             // A continuation line belongs to the previous header.
@@ -805,15 +967,7 @@ impl Conn {
                 .map(|(_, v)| v.as_slice())
         };
         let txi = self.side(d).tx;
-        // A length that is not a number counts as 0.
-        let length = get(b"CONTENT-LENGTH").map(|v| {
-            let v = trim(v);
-            let n = v.iter().take_while(|c| c.is_ascii_digit()).count();
-            std::str::from_utf8(v.get(..n).unwrap_or_default())
-                .ok()
-                .and_then(|s| s.parse::<u64>().ok())
-                .unwrap_or(0)
-        });
+        let length = get(b"CONTENT-LENGTH").map(length);
         let chunked = get(b"TRANSFER-ENCODING")
             .is_some_and(|v| v.to_ascii_lowercase().windows(7).any(|w| w == b"chunked"));
         if let Some(n) = length {
@@ -822,15 +976,20 @@ impl Conn {
         let mut body = Body::new(
             get(b"CONTENT-ENCODING"),
             get(b"CONTENT-TYPE"),
-            get(b"CONTENT-DISPOSITION"),
+            headers
+                .iter()
+                .rev()
+                .find_map(|(field, value)| body::filename(field, value)),
+            length,
         );
+        let by_parts = body.parts().is_some();
         let has_body = if d == 0 {
             if let Some(tx) = self.tx(txi) {
                 for (name, value) in &headers {
                     request_header(tx, name, value);
                 }
             }
-            chunked || length.is_some_and(|n| n > 0)
+            chunked || length.map_or(by_parts, |n| n > 0)
         } else {
             if let Some(v) = get(b"CONNECTION") {
                 let v = trim(v);
@@ -872,7 +1031,9 @@ impl Conn {
             self.end_message(d);
             return;
         }
-        let state = if chunked {
+        let state = if by_parts {
+            State::Parts
+        } else if chunked {
             State::ChunkSize
         } else if let Some(n) = length {
             State::Length(n)
@@ -887,8 +1048,31 @@ impl Conn {
         side.body = Some(body);
     }
 
+    /// Bytes of a `multipart/*` body.
+    fn parts(&mut self, d: usize) -> bool {
+        let clock = self.clock;
+        let side = self.side(d);
+        let data = std::mem::take(&mut side.buf);
+        let Some(parts) = side.body.as_mut().and_then(Body::parts) else {
+            return false;
+        };
+        let rest = parts.push(&data, clock);
+        if !parts.over() {
+            return false;
+        }
+        side.skip_lf = rest.is_empty() && data.ends_with(b"\r");
+        side.buf = rest
+            .strip_prefix(b"\n")
+            .filter(|_| parts.after_cr())
+            .unwrap_or(rest)
+            .to_vec();
+        self.end_message(d);
+        true
+    }
+
     /// Body bytes of a known count (`left` still expected).
     fn body_bytes(&mut self, d: usize, left: u64, next: fn(u64) -> State) -> bool {
+        let clock = self.clock;
         let side = self.side(d);
         if side.buf.is_empty() {
             return false;
@@ -899,7 +1083,7 @@ impl Conn {
         let rest = side.buf.split_off(n);
         let data = std::mem::replace(&mut side.buf, rest);
         if let Some(b) = &mut side.body {
-            b.feed(&data);
+            b.feed(&data, clock);
         }
         let left = left - n as u64;
         if left > 0 {
@@ -934,7 +1118,9 @@ impl Conn {
             .collect();
         let chunk = std::str::from_utf8(&digits)
             .ok()
-            .and_then(|s| u64::from_str_radix(s, 16).ok());
+            .and_then(|s| u64::from_str_radix(s, 16).ok())
+            // As in Zeek, a size that is negative as a signed number is the last chunk's.
+            .map(|n| if i64::try_from(n).is_ok() { n } else { 0 });
         let side = self.side(d);
         side.state = match chunk {
             Some(0) => State::Trailers,
@@ -962,78 +1148,132 @@ impl Conn {
             }
         }
         let side = self.side(d);
-        let body = side.body.take();
+        let mut body = side.body.take();
         let txi = side.tx.take();
         side.headers.clear();
+        if let Some(i) = txi {
+            self.touched = i;
+            if let Some(tx) = self.txs.get_mut(i) {
+                if d == 1 && tx.replied {
+                    tx.done = true;
+                    self.unfinished_request(i);
+                }
+            }
+        }
+        let side = self.side(d);
         if !matches!(side.state, State::Stop) {
             side.state = State::Start;
         }
-        let reset = self.reset;
-        let files = body.map(|b| b.finish(reset)).unwrap_or_default();
-        if let Some(tx) = self.tx(txi) {
-            if d == 0 {
-                tx.orig_files = files;
-            } else {
-                tx.resp_files = files;
+        let (reset, clock) = (self.reset, self.clock);
+        let since = body
+            .as_mut()
+            .and_then(Body::parts)
+            .and_then(|p| p.first_watched());
+        let files = body.map(|b| b.finish(reset, clock));
+        let depth = txi.and_then(|i| self.txs.get(i)).map_or(0, |tx| tx.depth);
+        let over = self.over();
+        // The row of a request whose reply was over before it is written already: as in Zeek the
+        // next part of its body, or its end, begins another row, with nothing but the body's length
+        // and the files since then. That row takes the next reply.
+        let late = d == 0 && self.tx(txi).is_some_and(|tx| tx.done);
+        if late {
+            let (ts, first) = since.unwrap_or((clock.now, usize::MAX));
+            let i = self.new_tx(ts);
+            self.touched = i;
+            self.waiting.push_back(i);
+            if let (Some(tx), Some(files)) = (self.txs.get_mut(i), &files) {
+                let list = files.list.iter().filter(|(part, _)| *part >= first);
+                tx.carried[0] = Carried::new(list.map(|(part, file)| (*part, file)), |part| {
+                    over.id(true, depth, part)
+                });
+                tx.carried[0].len = files.len;
+            }
+        }
+        let Some(files) = files else {
+            return;
+        };
+        if files.len > 0 {
+            let last = files.list.last();
+            self.side(d).past = Some(Past {
+                depth,
+                part: last.map_or(0, |(part, _)| *part),
+                open: last.is_some_and(|(part, file)| *part == 0 && !file.complete()),
+            });
+        }
+        let list = || files.list.iter().map(|(part, file)| (*part, file));
+        let mut carried = Carried::new(list(), |part| over.id(d == 0, depth, part));
+        carried.len = files.len;
+        for (part, file) in list() {
+            let id = over.id(d == 0, depth, part);
+            self.files.push(over.row(d == 0, id, file));
+        }
+        if let Some(slot) = self.tx(txi).filter(|_| !late) {
+            if let Some(slot) = slot.carried.get_mut(d) {
+                *slot = carried;
             }
         }
     }
 
-    fn cells(&self, tx: &Tx) -> Vec<String> {
-        let opt = |v: &Option<Vec<u8>>| v.as_deref().map_or_else(|| UNSET.to_string(), text);
-        let code = |v: &Option<(u16, Vec<u8>)>| {
-            v.as_ref()
-                .map_or_else(|| UNSET.to_string(), |(c, _)| c.to_string())
+    /// The row of transaction `i` is written. If its request is still being read, the row has the
+    /// files seen so far, and no length.
+    fn unfinished_request(&mut self, i: usize) {
+        let over = self.over();
+        let Some(body) = self.sides[0].body.as_mut() else {
+            return;
         };
-        let msg = |v: &Option<(u16, Vec<u8>)>| {
-            v.as_ref()
-                .map_or_else(|| UNSET.to_string(), |(_, m)| text(m))
-        };
+        if self.sides[0].tx != Some(i) {
+            return;
+        }
+        if let Some(tx) = self.txs.get_mut(i) {
+            let depth = tx.depth;
+            tx.carried[0] = Carried::new(body.begun_files().into_iter(), |part| {
+                over.id(true, depth, part)
+            });
+        }
+        if let Some(parts) = body.parts() {
+            parts.watch();
+        }
+    }
+
+    fn row(&self, tx: &Tx) -> Row {
+        let opt = |v: &Option<Vec<u8>>| v.as_deref().map(text);
+        let code = |v: &Option<(u16, Vec<u8>)>| v.as_ref().map(|(c, _)| *c);
+        let msg = |v: &Option<(u16, Vec<u8>)>| v.as_ref().map(|(_, m)| text(m));
         let mut proxied: Vec<String> = tx.proxied.iter().map(|p| element(p)).collect();
         proxied.sort();
         proxied.dedup();
-        let list = |items: &[String]| {
-            if items.is_empty() {
-                UNSET.to_string()
-            } else {
-                items.join(",")
-            }
-        };
-        let mimes = |f: &Files| list(&f.mimes.iter().map(|m| (*m).to_string()).collect::<Vec<_>>());
-        let names = |f: &Files| list(&f.names.iter().map(|n| element(n)).collect::<Vec<_>>());
-        vec![
-            seconds(tx.ts),
-            self.uid.to_string(),
-            self.orig.0.to_string(),
-            self.orig.1.to_string(),
-            self.resp.0.to_string(),
-            self.resp.1.to_string(),
-            tx.depth.to_string(),
-            opt(&tx.method),
-            opt(&tx.host),
-            opt(&tx.uri),
-            opt(&tx.referrer),
-            opt(&tx.version),
-            opt(&tx.user_agent),
-            opt(&tx.origin),
-            tx.orig_files.len.to_string(),
-            tx.resp_files.len.to_string(),
-            code(&tx.status),
-            msg(&tx.status),
-            code(&tx.info),
-            msg(&tx.info),
-            "(empty)".to_string(),
-            opt(&tx.username),
-            UNSET.to_string(),
-            list(&proxied),
-            // File ids belong to files.log, which oxiwatch does not write yet.
-            UNSET.to_string(),
-            names(&tx.orig_files),
-            mimes(&tx.orig_files),
-            UNSET.to_string(),
-            names(&tx.resp_files),
-            mimes(&tx.resp_files),
-        ]
+        let [orig, resp] = &tx.carried;
+        let mut row = Builder::with_capacity(320);
+        row.cell(seconds(tx.ts))
+            .cell(self.uid)
+            .cell(self.orig.0)
+            .cell(self.orig.1)
+            .cell(self.resp.0)
+            .cell(self.resp.1)
+            .cell(tx.depth)
+            .opt(opt(&tx.method))
+            .opt(opt(&tx.host))
+            .opt(opt(&tx.uri))
+            .opt(opt(&tx.referrer))
+            .opt(opt(&tx.version))
+            .opt(opt(&tx.user_agent))
+            .opt(opt(&tx.origin))
+            .cell(orig.len)
+            .cell(resp.len)
+            .opt(code(&tx.status))
+            .opt(msg(&tx.status))
+            .opt(code(&tx.info))
+            .opt(msg(&tx.info))
+            .cell(EMPTY)
+            .opt(opt(&tx.username))
+            .cell(UNSET)
+            .list(proxied);
+        for side in [orig, resp] {
+            row.list(&side.ids)
+                .list(side.names.iter().map(|n| element(n)))
+                .list(&side.mimes);
+        }
+        row.row()
     }
 }
 

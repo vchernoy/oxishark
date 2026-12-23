@@ -17,8 +17,10 @@ from scapy.all import (
     Ether,
     ICMPv6EchoRequest,
     IPv6,
+    IPv6ExtHdrFragment,
     Raw,
     fragment,
+    fragment6,
     wrpcap,
 )
 
@@ -30,10 +32,10 @@ C, S, D = "10.0.0.5", "93.184.216.34", "10.0.0.1"
 E, R = Ether(src=M1, dst=M2), Ether(src=M2, dst=M1)
 
 
-def save(name, pkts, t0=1700000000.0):
+def save(name, pkts, t0=1700000000.0, folder=OUT):
     for i, p in enumerate(pkts):
         p.time = t0 + i * 0.01
-    wrpcap(os.path.join(OUT, name + ".pcap"), pkts)
+    wrpcap(os.path.join(folder, name + ".pcap"), pkts)
 
 
 # 1. DNS: query/response
@@ -120,6 +122,22 @@ frags = fragment(
     E / IP(src=C, dst=D, id=777) / UDP(sport=5000, dport=6000) / Raw(b"A" * 3000), fragsize=1000
 )
 save("ipv4_fragments", list(frags))
+
+# 6b. IPv6 fragmentation (UDP 3000 bytes, the last fragment arriving before the middle ones). Not in
+# the corpus until the statistics tables count such datagrams (#800).
+frags6 = fragment6(
+    E
+    / IPv6(src="2001:db8::1", dst="2001:db8::2")
+    / IPv6ExtHdrFragment(id=777)
+    / UDP(sport=5000, dport=6000)
+    / Raw(b"A" * 3000),
+    1000,
+)
+save(
+    "ipv6_fragments",
+    [frags6[0], frags6[-1], *frags6[1:-1]],
+    folder=os.path.join(ROOT, "crates/oxishark-core/tests/data"),
+)
 
 # 7. Corrupted/truncated frames -- the parser must not panic
 good = bytes(E / IP(src=C, dst=D) / TCP(sport=1, dport=2, flags="S"))

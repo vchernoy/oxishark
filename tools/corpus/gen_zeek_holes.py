@@ -251,6 +251,18 @@ def recorded(cap: Capture, path: str, count: int, first: int, server: int | None
                     cap.records.append((cap.t, moved))
 
 
+def save(cap: Capture, path: str) -> None:
+    """Writes the capture, compressed when its name ends with `.gz`."""
+    plain = path.removesuffix(".gz")
+    cap.save(plain)
+    if plain != path:
+        with open(plain, "rb") as f:
+            data = f.read()
+        os.remove(plain)
+        with open(path, "wb") as f:
+            f.write(gzip.compress(data, mtime=0))
+
+
 def main() -> None:
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("out", nargs="?", default=DEFAULT_OUT)
@@ -272,14 +284,7 @@ def main() -> None:
     if opts.only in (None, "recorded"):
         recorded(cap, tls, 3, 0)
         recorded(cap, ssh, 3, 0)
-    plain = opts.out.removesuffix(".gz")
-    cap.save(plain)
-    if plain != opts.out:
-        with open(plain, "rb") as f:
-            data = f.read()
-        os.remove(plain)
-        with open(opts.out, "wb") as f:
-            f.write(gzip.compress(data, mtime=0))
+    save(cap, opts.out)
 
 
 if __name__ == "__main__":

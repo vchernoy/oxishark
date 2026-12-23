@@ -150,8 +150,8 @@ Three oxishark binaries on the same machine and capture, sessions on, median of 
 | `0b496a3`, built from source (glibc) | 0.46 s (0.45-0.56) |
 
 `main` was slower than 0.0.2 at `0b496a3`; [#790](https://github.com/vchernoy/oxishark/pull/790) fixed that
-([#313](https://github.com/vchernoy/oxishark/issues/313)), see the next section. The published Linux binary is about half
-as fast as a source build ([#767](https://github.com/vchernoy/oxishark/issues/767)).
+([#313](https://github.com/vchernoy/oxishark/issues/313)), see the next section. The published Linux binary of 0.0.2 is
+about half as fast as a source build ([#767](https://github.com/vchernoy/oxishark/issues/767)).
 
 ### Linux and macOS, 2026-12-23
 

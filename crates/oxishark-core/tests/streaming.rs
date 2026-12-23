@@ -580,10 +580,11 @@ fn sequential_readers_return_a_record_as_soon_as_it_is_there() {
 
 #[test]
 fn projected_fields_preserve_values_and_order() {
-    use oxishark_core::dissect::{Compat, FieldPlan, Fields, dissect_as};
+    use oxishark_core::dissect::{Compat, FieldPlan, Fields, dissect_into};
     use oxishark_core::table::COLUMNS;
 
     let mut result = Fields::default();
+    let mut all = Fields::default();
     let mut skipped = false;
     for (path, bytes) in corpus_files() {
         if !path
@@ -596,7 +597,8 @@ fn projected_fields_preserve_values_and_order() {
         for names in COLUMNS.chunks(13) {
             let plan = FieldPlan::new(names.iter().copied());
             for frame in &capture.frames {
-                let all = dissect_as(frame, Compat::default());
+                // Both without statistics: with them the first fragment of an IPv6 datagram stays data.
+                dissect_into(frame, Compat::default(), &mut all, false);
                 plan.extract(frame, Compat::default(), &mut result, false);
                 skipped |= result.0.len() < all.0.len();
                 let selected = |(name, _): &&(&str, String)| names.contains(name);

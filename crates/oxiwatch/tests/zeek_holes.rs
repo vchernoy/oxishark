@@ -23,7 +23,7 @@ fn conn_log_matches_zeek() {
 
 #[test]
 fn http_log_matches_zeek() {
-    // The file ids belong to files.log, which oxiwatch does not write.
+    // File ids are random in Zeek; `tests/zeek_files.rs` checks which files they name.
     assert_eq!(rows("http", &["orig_fuids", "resp_fuids"]), 374);
 }
 
