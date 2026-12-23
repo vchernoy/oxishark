@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="560" height="804" viewBox="0 0 440 632" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="dns-header-title dns-header-desc" id="dns-header-root">
+<title id="dns-header-title">DNS header of the first query</title>
+<desc id="dns-header-desc">The 12-byte DNS header of frame 1 in dns_basic.pcap, with the bit width, oxishark field name and value of every field.</desc>
+<defs><style>
+@media (prefers-color-scheme: dark) {
+  [fill="#f6f9fb"] { fill: #181b22; }
+  [fill="#122b3f"] { fill: #f1f7ff; }
+  [fill="#506579"] { fill: #b7c9d7; }
+  [stroke="#506579"] { stroke: #b7c9d7; }
+  [fill="#006d68"] { fill: #71dfcb; }
+  [stroke="#c3d0d8"] { stroke: #3e5162; }
+  [fill="#e3f1f0"] { fill: #1c3a3b; }
+  [fill="#ffffff"] { fill: #232833; }
+}
+</style><marker id="dns-header-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#506579"/>
+</marker><marker id="dns-header-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#006d68"/>
+</marker></defs>
+<rect width="100%" height="100%" fill="#f6f9fb"/>
+<text x="16" y="28" fill="#122b3f" font-size="14" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">Frame 1 of dns_basic.pcap, bytes 42 to 53 (from 0)</text>
+<text x="16" y="48" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">One row is 16 bits. Numbers above are bit positions.</text>
+<text x="52.0" y="76" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">0</text>
+<text x="76.0" y="76" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">1</text>
+<text x="172.0" y="76" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">5</text>
+<text x="196.0" y="76" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">6</text>
+<text x="220.0" y="76" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">7</text>
+<text x="244.0" y="76" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">8</text>
+<text x="268.0" y="76" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">9</text>
+<text x="292.0" y="76" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">10</text>
+<text x="316.0" y="76" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">11</text>
+<text x="340.0" y="76" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">12</text>
+<text x="412.0" y="76" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">15</text>
+<text x="16" y="113" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">42</text>
+<text x="16" y="161" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">44</text>
+<text x="16" y="209" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">46</text>
+<text x="16" y="257" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">48</text>
+<text x="16" y="305" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">50</text>
+<text x="16" y="353" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">52</text>
+<rect x="40" y="84" width="384" height="48" rx="0" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="52" y="104" fill="#122b3f" font-size="14" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">Transaction ID</text>
+<text x="52" y="122" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">dns.id</text>
+<text x="412" y="114" fill="#122b3f" font-size="14" font-weight="500" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end">0x04d2</text>
+<rect x="40" y="132" width="24" height="48" rx="0" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="52.0" y="152" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">QR</text>
+<text x="52.0" y="170" fill="#122b3f" font-size="14" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">0</text>
+<rect x="64" y="132" width="96" height="48" rx="0" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="112.0" y="152" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Opcode</text>
+<text x="112.0" y="170" fill="#122b3f" font-size="14" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">0000</text>
+<rect x="160" y="132" width="24" height="48" rx="0" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="172.0" y="152" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">AA</text>
+<text x="172.0" y="170" fill="#122b3f" font-size="14" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">0</text>
+<rect x="184" y="132" width="24" height="48" rx="0" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="196.0" y="152" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">TC</text>
+<text x="196.0" y="170" fill="#122b3f" font-size="14" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">0</text>
+<rect x="208" y="132" width="24" height="48" rx="0" fill="#e3f1f0" stroke="#506579" stroke-width="1"/>
+<text x="220.0" y="152" fill="#006d68" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">RD</text>
+<text x="220.0" y="170" fill="#006d68" font-size="14" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">1</text>
+<rect x="232" y="132" width="24" height="48" rx="0" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="244.0" y="152" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">RA</text>
+<text x="244.0" y="170" fill="#122b3f" font-size="14" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">0</text>
+<rect x="256" y="132" width="24" height="48" rx="0" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="268.0" y="152" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Z</text>
+<text x="268.0" y="170" fill="#122b3f" font-size="14" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">0</text>
+<rect x="280" y="132" width="24" height="48" rx="0" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="292.0" y="152" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">AD</text>
+<text x="292.0" y="170" fill="#122b3f" font-size="14" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">0</text>
+<rect x="304" y="132" width="24" height="48" rx="0" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="316.0" y="152" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">CD</text>
+<text x="316.0" y="170" fill="#122b3f" font-size="14" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">0</text>
+<rect x="328" y="132" width="96" height="48" rx="0" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="376.0" y="152" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">RCODE</text>
+<text x="376.0" y="170" fill="#122b3f" font-size="14" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">0000</text>
+<rect x="40" y="180" width="384" height="48" rx="0" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="52" y="200" fill="#122b3f" font-size="14" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">Questions</text>
+<text x="52" y="218" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">dns.count.queries</text>
+<text x="412" y="210" fill="#122b3f" font-size="14" font-weight="500" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end">1</text>
+<rect x="40" y="228" width="384" height="48" rx="0" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="52" y="248" fill="#122b3f" font-size="14" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">Answers</text>
+<text x="52" y="266" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">dns.count.answers</text>
+<text x="412" y="258" fill="#122b3f" font-size="14" font-weight="500" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end">0</text>
+<rect x="40" y="276" width="384" height="48" rx="0" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="52" y="296" fill="#122b3f" font-size="14" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">Authority records</text>
+<text x="52" y="314" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">dns.count.auth_rr</text>
+<text x="412" y="306" fill="#122b3f" font-size="14" font-weight="500" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end">0</text>
+<rect x="40" y="324" width="384" height="48" rx="0" fill="#ffffff" stroke="#506579" stroke-width="1"/>
+<text x="52" y="344" fill="#122b3f" font-size="14" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">Additional records</text>
+<text x="52" y="362" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">dns.count.add_rr</text>
+<text x="412" y="354" fill="#122b3f" font-size="14" font-weight="500" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end">0</text>
+<text x="16" y="404" fill="#122b3f" font-size="14" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">Flags</text>
+<text x="424" y="404" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="end">printed for this query</text>
+<line x1="16" y1="414" x2="424" y2="414" stroke="#c3d0d8" stroke-width="1"/>
+<text x="16" y="434" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">QR</text>
+<text x="72" y="434" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">dns.flags.response</text>
+<text x="424" y="434" fill="#122b3f" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end">False</text>
+<text x="16" y="454" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">Opcode</text>
+<text x="72" y="454" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">dns.flags.opcode</text>
+<text x="424" y="454" fill="#122b3f" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end">0</text>
+<text x="16" y="474" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">AA</text>
+<text x="72" y="474" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">dns.flags.authoritative</text>
+<text x="424" y="474" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="end">responses only</text>
+<text x="16" y="494" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">TC</text>
+<text x="72" y="494" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">dns.flags.truncated</text>
+<text x="424" y="494" fill="#122b3f" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end">False</text>
+<text x="16" y="514" fill="#006d68" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">RD</text>
+<text x="72" y="514" fill="#006d68" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">dns.flags.recdesired</text>
+<text x="424" y="514" fill="#006d68" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end">True</text>
+<text x="16" y="534" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">RA</text>
+<text x="72" y="534" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">dns.flags.recavail</text>
+<text x="424" y="534" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="end">responses only</text>
+<text x="16" y="554" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">Z</text>
+<text x="72" y="554" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">dns.flags.z</text>
+<text x="424" y="554" fill="#122b3f" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end">False</text>
+<text x="16" y="574" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">AD</text>
+<text x="72" y="574" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">dns.flags.authenticated</text>
+<text x="424" y="574" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="end">responses only</text>
+<text x="16" y="594" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">CD</text>
+<text x="72" y="594" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">dns.flags.checkdisable</text>
+<text x="424" y="594" fill="#122b3f" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="end">False</text>
+<text x="16" y="614" fill="#122b3f" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="start">RCODE</text>
+<text x="72" y="614" fill="#506579" font-size="12" font-weight="400" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="start">dns.flags.rcode</text>
+<text x="424" y="614" fill="#506579" font-size="12" font-weight="400" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="end">responses only</text>
+</svg>

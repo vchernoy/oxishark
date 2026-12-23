@@ -5,6 +5,7 @@ Usage: gen_icmp.py [out_dir]  (default corpus/synthetic). Deterministic: fixed a
 identifiers, payloads and timestamps. A few frames carry a deliberately wrong checksum.
 """
 
+import ipaddress
 import os
 import struct
 import sys
@@ -139,8 +140,102 @@ def v4():
     return out
 
 
+def v6_message(kind, body, src="fe80::1", dst="ff02::1", code=0):
+    """An ICMPv6 message with a valid checksum, inside an Ethernet and IPv6 header."""
+    msg = bytes([kind, code, 0, 0]) + body
+    pseudo = addr(src) + addr(dst) + struct.pack(">I", len(msg)) + b"\0\0\0\x3a"
+    msg = msg[:2] + struct.pack(">H", csum(pseudo + msg)) + msg[4:]
+    return bytes(
+        Ether(src=M1, dst=M2, type=0x86DD)
+        / IPv6(src=src, dst=dst, hlim=255, nh=58, plen=len(msg))
+        / Raw(msg)
+    )
+
+
+def option(kind, body):
+    """A neighbor discovery option: type, length in units of 8 bytes, then the body padded."""
+    body = body + bytes(-(len(body) + 2) % 8)
+    return bytes([kind, (len(body) + 2) // 8]) + body
+
+
+def addr(text):
+    return ipaddress.ip_address(text).packed
+
+
+def neighbor_discovery():
+    """Neighbor and router discovery messages (RFC 4861) with the common options."""
+    lla = bytes.fromhex("020000000001")
+    target = addr("2001:db8::1")
+    prefix = option(
+        3,
+        bytes([64, 0xC0]) + struct.pack(">II", 2592000, 604800) + bytes(4) + addr("2001:db8:1::"),
+    )
+    return [
+        v6_message(135, bytes(4) + target + option(1, lla)),
+        v6_message(135, bytes(4) + target),
+        v6_message(136, struct.pack(">I", 0xE0000000) + target + option(2, lla), dst="fe80::2"),
+        v6_message(136, struct.pack(">I", 0x20000000) + target),
+        v6_message(133, bytes(4) + option(1, lla)),
+        v6_message(133, bytes(4)),
+        v6_message(
+            134,
+            bytes([64, 0x88])
+            + struct.pack(">HII", 1800, 30000, 1000)
+            + option(1, lla)
+            + option(5, bytes(2) + struct.pack(">I", 1500))
+            + prefix
+            + option(24, bytes([48, 0x08]) + struct.pack(">I", 3600) + addr("2001:db8:2::")[:6])
+            + option(25, bytes(2) + struct.pack(">I", 600) + addr("2001:db8::53"))
+            + option(7, bytes(2) + struct.pack(">I", 60000)),
+        ),
+        v6_message(134, bytes([0, 0x10]) + struct.pack(">HII", 0, 0, 0)),
+        v6_message(
+            134,
+            bytes([32, 0xFF])
+            + struct.pack(">HII", 65535, 4294967295, 4294967295)
+            + option(
+                25, bytes(2) + struct.pack(">I", 4294967295) + addr("2001:db8::53") + addr("::1")
+            )
+            + option(24, bytes([0, 0x18]) + struct.pack(">I", 0))
+            + option(
+                24, bytes([128, 0x10]) + struct.pack(">I", 7) + addr("2001:db8:3::") + bytes(8)
+            )
+            + option(99, bytes(6)),
+        ),
+        v6_message(
+            134,
+            bytes(12)
+            + option(5, bytes(2) + struct.pack(">I", 1280) + bytes(8))
+            + option(1, lla + bytes(8))
+            + option(25, bytes(2) + struct.pack(">I", 5) + addr("2001:db8::53") + bytes(8))
+            + bytes([99, 0, 0, 0, 0, 0, 0, 0]),
+        ),
+        v6_message(135, bytes(4) + target + option(14, bytes(6)) + option(1, lla)),
+        v6_message(
+            135,
+            bytes(4) + target + option(22, bytes(6)) + option(77, bytes(14)),
+        ),
+        v6_message(137, bytes(4) + target + addr("2001:db8:9::9") + option(2, lla), dst="fe80::2"),
+    ]
+
+
+def v6_errors():
+    """ICMPv6 errors with a word after the checksum (reserved, path MTU, pointer)."""
+    quote = bytes(
+        IPv6(src="2001:db8:5::2", dst="2001:db8:5::1", hlim=7)
+        / UDP(sport=33434, dport=53)
+        / Raw(b"hello")
+    )
+    return [
+        v6_message(2, struct.pack(">I", 1280) + quote),
+        v6_message(4, struct.pack(">I", 6) + quote, code=1),
+        v6_message(1, bytes(4) + quote, code=4),
+        v6_message(3, bytes(4) + quote),
+    ]
+
+
 def v6():
-    """ICMPv6 echo messages, one with a wrong checksum."""
+    """ICMPv6 echo messages, one with a wrong checksum, and neighbor discovery."""
     a, b = "2001:db8::1", "2001:db8::2"
     out = []
     for seq, kind in enumerate([ICMPv6EchoRequest, ICMPv6EchoReply, ICMPv6EchoRequest], 1):
@@ -155,7 +250,7 @@ def v6():
     bad = bytearray(out[0])
     bad[56:58] = b"\xbe\xef"
     out.append(bytes(bad))
-    return out
+    return out + neighbor_discovery() + v6_errors()
 
 
 if __name__ == "__main__":
