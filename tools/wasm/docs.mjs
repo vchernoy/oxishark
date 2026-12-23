@@ -1,5 +1,5 @@
 // Build static pages only. No Markdown renderer or external resources in the browser.
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path/posix";
 import { Marked } from "marked";
 
@@ -25,12 +25,21 @@ function link(source, href) {
   return repo + (path.endsWith("/") ? "/tree/main/" : "/blob/main/") + path + (anchor ? "#" + anchor : "");
 }
 
+// Pictures are served from our own origin (the page's CSP allows nothing else), so only docs/images/ is accepted.
+function image(source, href) {
+  const path = join(dirname(source), href);
+  if (!/^docs\/images\/[\w-]+\.(svg|png)$/.test(path)) throw Error(`${source}: image outside docs/images/: ${href}`);
+  mkdirSync("web/docs/images", { recursive: true });
+  copyFileSync(path, "web/" + path);
+  return path.slice("docs/".length);
+}
+
 mkdirSync("web/docs", { recursive: true });
 for (const [source, output] of pages) {
   const ids = new Set();
   const markdown = new Marked({ renderer: {
     html({ text }) { return escape(text); },
-    image({ text }) { return escape(text); },
+    image({ href, text }) { return `<img src="${escape(image(source, href))}" alt="${escape(text)}">`; },
     link({ href, tokens }) {
       if (href.startsWith("mailto:")) return this.parser.parseInline(tokens);
       return `<a href="${escape(link(source, href))}">${this.parser.parseInline(tokens)}</a>`;
