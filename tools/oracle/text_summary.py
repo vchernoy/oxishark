@@ -132,7 +132,7 @@ def check():
                     raise SystemExit(f"summary {ext} {args}: {ref[:110]!r} != {got[:110]!r}")
                 count += 1
     count += arp(env)
-    count += echo(env)
+    count += echo(env) + echo_replies(env)
     tcp = (ROOT / "corpus/synthetic/tcp_http.pcap").read_bytes()
     result = subprocess.run(
         [CLI, "-nr-", "-Ttabs"], input=tcp, env=env, check=False, capture_output=True
@@ -140,6 +140,56 @@ def check():
     if result.returncode != 2 or result.stdout or b"frame 1" not in result.stderr:
         raise SystemExit("unsupported summary must identify its frame")
     print(f"Text summaries: {count} exact outputs on {env['OXISHARK_COMPAT']}")
+
+
+def echo_replies(env):
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    for v6 in (False, True):
+        matched = 0x1134 if v6 else 0x1A34
+        for reply, seq, cs in [
+            (1, 3, 0),
+            (0, 4, 0),
+            (1, 4, 0),
+            (0, 5, 0x1234),
+            (1, 5, matched),
+            (1, 5, matched),
+            (0, 7, 0x1234),
+            (0, 7, 0x1234),
+            (1, 7, matched),
+        ]:
+            pkt = struct.pack(">BBHHH", (128 + reply if v6 else 8 - 8 * reply), 0, cs, 0x1234, seq)
+            record = bytearray(ah.record(v6, 58 if v6 else 1, pkt, len(pkt)))
+            if reply:
+                start, n = (38, 16) if v6 else (42, 4)
+                record[start : start + 2 * n] = (
+                    record[start + n : start + 2 * n] + record[start : start + n]
+                )
+            data += record
+
+    count = 0
+    for fmt in ("-Ttext", "-Ttabs", "-Tpsml"):
+        for flags in ([], ["-Yicmp.type == 0"], ["-Yicmpv6.type == 129"], ["-Yframe.number > 4"]):
+            args = ["-nr-", fmt, *flags]
+            want, got = [
+                normalized(subprocess.check_output([exe, *args], input=data, env=env))
+                for exe in ("tshark", CLI)
+            ]
+            if want != got:
+                for a, b in zip(want.splitlines(), got.splitlines(), strict=False):
+                    if a != b:
+                        raise SystemExit(f"echo reply {args}: {a!r} != {b!r}")
+                raise SystemExit(f"echo reply length {args}")
+            count += 1
+    result = subprocess.run(
+        [CLI, "-nr-", "-Ttext", "-Yicmp.type == 0"],
+        input=data,
+        env=dict(env, OXISHARK_MAX_FLOWS="1"),
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 2 or b"too many pending echo requests" not in result.stderr:
+        raise SystemExit("missing pending echo limit")
+    return count
 
 
 def echo(env):

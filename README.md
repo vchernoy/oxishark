@@ -256,9 +256,11 @@ or statistics. Discard partial XML if the command exits with an error.
 ### ARP, ICMP and UDP packet summaries
 
 `oxishark -nr corpus/synthetic/arp_icmp.pcap -T text` shows the ARP
-exchange and both ping requests. Echo requests require complete
+exchange and both ping requests. Echo requests and replies require complete
 Ethernet packets with ordinary IPv4 or IPv6 headers and code zero.
-Replies and fragmented packets are unsupported in these summaries.
+Replies identify the most recent matching request, even when hidden by
+a display filter. The table holds up to `OXISHARK_MAX_FLOWS` pending
+requests. Fragmented packets are unsupported in these summaries.
 
 `oxishark -nr corpus/synthetic/arp_icmp.pcap -Y arp -T tabs` shows
 Ethernet MAC addresses, the IPv4 address being queried and the reply.
