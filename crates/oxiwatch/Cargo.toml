@@ -1,6 +1,6 @@
 [package]
 name = "oxiwatch"
-description = "Zeek-compatible network logs (conn, dns, http, ssl, ssh, dhcp, ntp, notice) from pcap/pcapng captures, in safe Rust on the oxishark core"
+description = "Zeek-compatible network logs (conn, dns, http, ssl, x509, ssh, dhcp, ntp, notice) from pcap/pcapng captures, in safe Rust on the oxishark core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

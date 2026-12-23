@@ -31,7 +31,8 @@ Every frame is dissected once; the connection table counts it and returns its co
 uid, endpoints, direction). Then each protocol analyzer sees the packet (`analyzer::Ctx`: the
 frame, oxishark's dissected fields, the connection, the transport payload bytes). At the end each
 analyzer gives its rows; `writer::text` writes them in Zeek's format and an analyzer can name the
-connection's `service` for conn.log.
+connection's `service` for conn.log. An analyzer that fills two logs from the same state gives the
+second one through `other_specs` and `finish_others` (`x509.log` beside `ssl.log`).
 
 A new log is one file under `crates/oxiwatch/src/analyzers/` that implements
 `analyzer::Analyzer`, plus one line in `analyzers::all()`, so work on different logs does not touch
@@ -179,9 +180,9 @@ handling):
   connections split by timeouts on the same ports are not told apart yet);
 - a "Download conn.log" button that saves the exact text `oxiwatch` writes, for Zeek tooling;
 - a **Log** picker for the protocol logs of the same pass (`dns.log`, `http.log`, `ssl.log`,
-  `ssh.log`, `dhcp.log`, the NTP logs): Zeek's columns, sorting, a download of the same text as
+  `x509.log`, `ssh.log`, `dhcp.log`, the NTP logs): Zeek's columns, sorting, a download of the same text as
   `oxiwatch --stdout --log <name>`, and a click on a row filters the packets of its connection
-  (by `uid`, or every connection of a `dhcp.log` row's `uids`). The rows come from
+  (by `uid`, or every connection of a `dhcp.log` row's `uids`; `x509.log` rows name none). The rows come from
   `Logs::finish_with_conns`, so they are the ones `oxiwatch` writes at the end of the capture.
 
 ## dns.log
@@ -327,12 +328,81 @@ equal. The four sweeps (71424 synthetic handshakes) agree in every cell of `ssl.
 - SSL 2.0 `ClientHello` records are not read.
 - The client is always the originator. Zeek has a `^` letter for a `ClientHello` sent by the
   responder (seen with DTLS); this was not reproduced over TCP.
-- `x509.log` and `files.log` are not written. A certificate gets a fingerprint when a small DER
-  reader accepts it (Zeek uses OpenSSL's parser); `sni_matches_cert` does not consider IP
-  addresses or partial wildcards (`w*.example.com`).
+- `files.log` is not written. `sni_matches_cert` does not consider IP addresses or partial
+  wildcards (`w*.example.com`).
 - Not verified against Zeek: TLS 1.3 early data, record types other than 20 to 24 (oxiwatch stops
   reading the connection), and a `HelloRetryRequest` that ends the connection (oxiwatch reports its
   group as `curve`).
+
+## x509.log
+
+`x509.log` has one row per certificate seen in a TLS handshake, with Zeek 9's 22 default columns.
+The `ssl.log` analyzer hands every certificate of a `Certificate` message to
+`src/analyzers/ssl/x509.rs`; there is no second pass over the packets. In TLS 1.3 certificates are
+encrypted, so they appear in neither tool's log.
+
+| column | how it is filled |
+|---|---|
+| `ts` | the packet that completed the `Certificate` message |
+| `fingerprint` | SHA-256 of the certificate, the value in `ssl.log`'s `cert_chain_fps` |
+| `certificate.version`, `.serial` | the version number (3 for X.509v3); the serial number in hexadecimal, negative ones with `-`, a `\` and a line break after every 35 bytes, as OpenSSL prints it |
+| `certificate.subject`, `.issuer` | the name as OpenSSL writes it for RFC 2253: last part first, `,` between and `+` inside parts, special characters escaped with `\`, control and non-ASCII bytes as `\XX`; an unknown attribute by its dotted identifier and `#` with the value's bytes; at most 2047 characters |
+| `certificate.not_valid_before`, `.not_valid_after` | the validity dates |
+| `certificate.key_alg`, `.sig_alg` | OpenSSL's long names; an unknown key algorithm by its dotted identifier, an unknown signature algorithm as `(empty)` |
+| `certificate.key_type`, `.key_length` | `rsa`, `dsa`, `ecdsa`, or OpenSSL's name (`ED25519`, `RSA-PSS`, `ML-DSA-65`, ...), and the size in bits (for a curve, of its order); `-` for a key that does not decode |
+| `certificate.exponent`, `.curve` | the RSA exponent in decimal; the name of the elliptic curve |
+| `san.dns`, `.uri`, `.email`, `.ip` | the names of the `subjectAltName` extension, at most 500 of a kind and 1500 in all |
+| `basic_constraints.ca`, `.path_len` | the `basicConstraints` extension |
+| `host_cert`, `client_cert` | whether it is the first certificate of its message; whether the client sent it |
+
+A certificate is logged the first time it is seen, and again only a day later or in another role
+(`host_cert`, `client_cert`), as Zeek does (`X509::relog_known_certificates_after`). For that
+`oxiwatch` keeps one key per certificate, at most 1,000,000 (Zeek's
+`X509::known_log_certs_maximum_size`).
+
+A curve that a key spells out instead of naming is named only when its generator is the standard
+one, so a certificate made for CVE-2020-0601 shows `ecdsa` with an unset `certificate.curve`.
+
+What counts as a certificate is OpenSSL's decision in Zeek, and `oxiwatch` follows what it was
+seen to accept: exact structure and types, whole numbers in the shortest form, name strings that
+decode. The dates are not checked beyond their length, and odd ones come out as in Zeek: digits
+are not validated, a year up to 1900 counts from 1900, a UTCTime with a time zone is `0`, and a
+GeneralizedTime with a zone `+HHMM` moves by HHMM taken as minutes and seconds (the first digit
+counting ten).
+
+The names come from Zeek's output: `tools/corpus/gen_x509.py --oids` writes a certificate per
+object identifier that OpenSSL lists, and `tools/zeek/x509_names.py` turns Zeek's log into
+`src/analyzers/ssl/oids.rs`; the curves are in `src/analyzers/ssl/curves.rs`.
+
+Zeek source read: the scripts `base/files/x509/main.zeek`, `certificate-event-cache.zeek` and
+`log-ocsp.zeek` (columns, the roles, when a certificate is logged again, the limits). Zeek's C++
+code was not read.
+
+### Agreement (x509.log)
+
+On 2026-12-22, Zeek 9.0.2: all 179 rows in the repository's captures found and all their cells
+equal, 158 of them from `tools/corpus/gen_x509.py` (`tests/data/tls/x509_cases.pcap.gz`: names with
+every string type and escape, serial numbers, dates, 17 kinds of keys, extensions, damaged
+certificates, chains, client certificates, repeats). `gen_x509.py --random` with seeds 1 to 4
+(12,000 connections, one certificate in seven with a flipped bit): all 7399 rows found, 99.78% of
+the cells equal; all but two of the others are the first point below.
+
+### Known differences (x509.log)
+
+- A public key that is not a point on its curve is not noticed: Zeek leaves `key_type`,
+  `key_length` and `curve` unset.
+- Certificates in other places than TLS handshakes (HTTP bodies of type `application/pkix-cert`)
+  are not logged.
+- Object identifiers that are neither name attributes nor algorithms are not in the name tables;
+  curves spelled out in a key are recognised only for P-224, P-256, P-384, P-521 and secp256k1.
+- An RSA exponent of more than 2048 bytes is left unset (Zeek writes its first 4096 digits).
+- Zeek also limits all the text of a row to about 256,000 bytes; `oxiwatch` does not.
+- Zeek hashes a certificate after writing it again: one whose signature algorithm is not in the
+  shortest encoding gets another `fingerprint`.
+- Certificates with indefinite lengths or a constructed signature are not read. A single empty `subjectAltName` entry is an
+  empty list with `--json`.
+- Zeek's `validate-certs`, `log-hostcerts-only` and other policy scripts are not modelled: there
+  is no `validation_status`.
 
 ## http.log
 
@@ -485,7 +555,7 @@ rule Scan::Port_Scan {
 - A file is a list of `rule <Name> { ... }` blocks. The name becomes the notice's `note`
   (`Module::Name`, letters, digits, `_`). Inside, one `key value` statement per line (or several
   separated by `;`: `rule A { group id.orig_h; above 5 }`). `#` starts a comment outside quotes.
-- `log`: `conn`, `dns`, `http` or `ssl` (any log oxiwatch writes). Columns are named as in that
+- `log`: `conn`, `dns`, `http`, `ssl`, `x509`, ... (any log oxiwatch writes). Columns are named as in that
   log's `#fields` line, and every name is checked when the file is read.
 - `where` (optional, may be repeated: all must hold): a condition over the row's columns, in the
   style of oxishark's display filters: `==`, `!=`, `<`, `<=`, `>`, `>=`, `contains`, `startswith`,

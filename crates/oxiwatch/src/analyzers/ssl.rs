@@ -5,10 +5,16 @@
 //! Each direction of a TCP connection is put back in sequence order, cut into TLS records, and the
 //! handshake messages are read until both sides encrypt: then the session counts as established
 //! and, like Zeek, nothing later is looked at.
+//!
+//! `x509.log` comes from the same handshakes: one row per certificate, see [`Certificates`].
+mod curves;
 mod names;
+mod oids;
 mod sha256;
 mod x509;
 
+use super::text::flag;
+use crate::Output;
 use crate::analyzer::{Analyzer, Ctx};
 use crate::conn::Proto;
 use crate::log::seconds;
@@ -41,6 +47,40 @@ pub(crate) static SPEC: LogSpec = LogSpec {
         ("sni_matches_cert", "bool"),
     ],
 };
+
+/// The columns of Zeek 9's default `x509.log`.
+pub(crate) static X509_SPEC: LogSpec = LogSpec {
+    path: "x509",
+    fields: &[
+        ("ts", "time"),
+        ("fingerprint", "string"),
+        ("certificate.version", "count"),
+        ("certificate.serial", "string"),
+        ("certificate.subject", "string"),
+        ("certificate.issuer", "string"),
+        ("certificate.not_valid_before", "time"),
+        ("certificate.not_valid_after", "time"),
+        ("certificate.key_alg", "string"),
+        ("certificate.sig_alg", "string"),
+        ("certificate.key_type", "string"),
+        ("certificate.key_length", "count"),
+        ("certificate.exponent", "string"),
+        ("certificate.curve", "string"),
+        ("san.dns", "vector[string]"),
+        ("san.uri", "vector[string]"),
+        ("san.email", "vector[string]"),
+        ("san.ip", "vector[addr]"),
+        ("basic_constraints.ca", "bool"),
+        ("basic_constraints.path_len", "count"),
+        ("host_cert", "bool"),
+        ("client_cert", "bool"),
+    ],
+};
+
+/// Zeek's `X509::relog_known_certificates_after`, in nanoseconds.
+const RELOG_AFTER: u64 = 86_400 * 1_000_000_000;
+/// Zeek's `X509::known_log_certs_maximum_size`.
+const MAX_KNOWN: usize = 1_000_000;
 
 /// Zeek's default `SSL::ssl_ports`: TLS is looked for on these even without a recognised hello.
 const SSL_PORTS: [u16; 12] = [443, 465, 563, 585, 614, 636, 989, 990, 992, 993, 995, 5223];
@@ -242,11 +282,39 @@ enum Mode {
     Stopped,
 }
 
-/// A certificate seen in a `Certificate` message.
-#[derive(Debug)]
-struct Cert {
-    fingerprint: String,
-    names: x509::Names,
+/// The rows of `x509.log`: a certificate is logged when it is first seen as a host or a chain
+/// certificate, from a server or a client, and again only a day later.
+#[derive(Debug, Default)]
+struct Certificates {
+    /// When each (fingerprint, `host_cert`, `client_cert`) was last logged.
+    known: HashMap<(String, bool, bool), u64>,
+    rows: Vec<Vec<String>>,
+}
+
+impl Certificates {
+    fn seen(
+        &mut self,
+        ts: u64,
+        cert: &x509::Certificate<'_>,
+        fingerprint: &str,
+        host: bool,
+        client: bool,
+    ) {
+        let key = (fingerprint.to_string(), host, client);
+        if let Some(logged) = self.known.get(&key) {
+            if ts.saturating_sub(*logged) < RELOG_AFTER {
+                return;
+            }
+        }
+        if self.known.len() < MAX_KNOWN || self.known.contains_key(&key) {
+            self.known.insert(key, ts);
+        }
+        let mut row = vec![seconds(ts), fingerprint.to_string()];
+        row.extend(cert.cells());
+        row.push(flag(host));
+        row.push(flag(client));
+        self.rows.push(row);
+    }
 }
 
 /// What `ssl.log` reports for a connection (Zeek's `SSL::Info`).
@@ -269,8 +337,10 @@ struct Session {
     established: bool,
     hrr_seen: bool,
     history: String,
-    /// Certificates of the server and of the client, once any certificate was seen.
-    chains: Option<[Vec<Cert>; 2]>,
+    /// Fingerprints of the server's and of the client's certificates, once any was seen.
+    chains: Option<[Vec<String>; 2]>,
+    /// The host names of the server's first certificate.
+    server_names: Option<x509::Names>,
     /// A `ClientHello` or `ServerHello` was read (Zeek confirms the protocol).
     confirmed: bool,
 }
@@ -338,7 +408,7 @@ impl Conn {
     }
 
     /// Starts reading records when either direction begins with a hello, or gives up.
-    fn probe(&mut self, ts: u64) {
+    fn probe(&mut self, ts: u64, certs: &mut Certificates) {
         let looks: Vec<Option<bool>> = self
             .streams
             .iter()
@@ -352,8 +422,8 @@ impl Conn {
             .collect();
         if looks.contains(&Some(true)) {
             self.mode = Mode::Active;
-            self.records(0, ts);
-            self.records(1, ts);
+            self.records(0, ts, certs);
+            self.records(1, ts, certs);
             return;
         }
         let given_up = |i: usize| {
@@ -396,7 +466,7 @@ impl Conn {
     }
 
     /// Reads every whole record of direction `side`.
-    fn records(&mut self, side: usize, ts: u64) {
+    fn records(&mut self, side: usize, ts: u64, certs: &mut Certificates) {
         loop {
             if self.mode != Mode::Active || self.hello_only() {
                 return;
@@ -423,11 +493,11 @@ impl Conn {
                 self.stop();
                 return;
             }
-            self.record(side, ctype, &body, ts);
+            self.record(side, ctype, &body, ts, certs);
         }
     }
 
-    fn record(&mut self, side: usize, ctype: u8, body: &[u8], ts: u64) {
+    fn record(&mut self, side: usize, ctype: u8, body: &[u8], ts: u64, certs: &mut Certificates) {
         let is_client = side == self.orig_index();
         let encrypted = self.encrypted.get(side).copied().unwrap_or(false);
         let tls13 = self.tls13();
@@ -483,7 +553,10 @@ impl Conn {
                         return;
                     };
                     pending.drain(..4 + len);
-                    if self.handshake_message(is_client, kind, &msg).is_none() {
+                    if self
+                        .handshake_message(is_client, kind, &msg, ts, certs)
+                        .is_none()
+                    {
                         self.stop();
                         return;
                     }
@@ -501,7 +574,14 @@ impl Conn {
     }
 
     /// One handshake message; `None` when it does not decode.
-    fn handshake_message(&mut self, is_client: bool, kind: u8, msg: &[u8]) -> Option<()> {
+    fn handshake_message(
+        &mut self,
+        is_client: bool,
+        kind: u8,
+        msg: &[u8],
+        ts: u64,
+        certs: &mut Certificates,
+    ) -> Option<()> {
         let tls13 = self.tls13();
         let s = self.session.as_mut()?;
         let letter = match kind {
@@ -524,7 +604,7 @@ impl Conn {
             6 => 'j',
             8 => 'o',
             11 => {
-                certificates(s, is_client, tls13, msg);
+                certificates(s, is_client, tls13, msg, ts, certs);
                 'x'
             }
             12 => {
@@ -630,7 +710,14 @@ fn server_hello(s: &mut Session, msg: &[u8]) -> Option<()> {
     Some(())
 }
 
-fn certificates(s: &mut Session, is_client: bool, tls13: bool, msg: &[u8]) {
+fn certificates(
+    s: &mut Session,
+    is_client: bool,
+    tls13: bool,
+    msg: &[u8],
+    ts: u64,
+    log: &mut Certificates,
+) {
     let mut r = Reader(msg);
     if tls13 && r.vec(1).is_none() {
         return;
@@ -643,20 +730,23 @@ fn certificates(s: &mut Session, is_client: bool, tls13: bool, msg: &[u8]) {
         }
         certs.push(der);
     }
-    if certs.is_empty() {
+    if certs.iter().all(|c| c.is_empty()) {
         return;
     }
     let chains = s.chains.get_or_insert_with(|| [Vec::new(), Vec::new()]);
     let Some(chain) = chains.get_mut(usize::from(is_client)) else {
         return;
     };
-    for der in certs {
-        if let Some(names) = x509::names(der) {
-            chain.push(Cert {
-                fingerprint: sha256::hex(der),
-                names,
-            });
+    for (i, der) in certs.into_iter().enumerate() {
+        let Some(cert) = x509::Certificate::parse(der) else {
+            continue;
+        };
+        let fingerprint = cert.fingerprint();
+        log.seen(ts, &cert, &fingerprint, i == 0, is_client);
+        if !is_client && chain.is_empty() {
+            s.server_names = Some(cert.names());
         }
+        chain.push(fingerprint);
     }
 }
 
@@ -678,6 +768,7 @@ fn server_key_exchange(s: &mut Session, msg: &[u8]) {
 pub(crate) struct Ssl {
     conns: HashMap<String, Conn>,
     created: u64,
+    certs: Certificates,
 }
 
 impl Analyzer for Ssl {
@@ -748,10 +839,10 @@ impl Analyzer for Ssl {
         };
         stream.segment(seq, syn, payload, announced);
         if conn.mode == Mode::Probe {
-            conn.probe(ctx.ts());
+            conn.probe(ctx.ts(), &mut self.certs);
             return;
         }
-        conn.records(side, ctx.ts());
+        conn.records(side, ctx.ts(), &mut self.certs);
         if let Some(stream) = conn.streams.get_mut(side) {
             if stream.broken {
                 stream.release();
@@ -771,6 +862,17 @@ impl Analyzer for Ssl {
             .collect()
     }
 
+    fn other_specs(&self) -> Vec<&'static LogSpec> {
+        vec![&X509_SPEC]
+    }
+
+    fn finish_others(&mut self) -> Vec<Output> {
+        vec![Output {
+            spec: &X509_SPEC,
+            rows: std::mem::take(&mut self.certs.rows),
+        }]
+    }
+
     fn service(&self, uid: &str) -> Option<&'static str> {
         let c = self.conns.get(uid)?;
         c.session.as_ref()?.confirmed.then_some("ssl")
@@ -781,10 +883,6 @@ fn opt(value: Option<String>) -> String {
     value.map_or_else(|| UNSET.to_string(), |v| escape(&v))
 }
 
-fn flag(b: bool) -> String {
-    (if b { "T" } else { "F" }).to_string()
-}
-
 fn row(c: &Conn, s: &Session) -> Vec<String> {
     let chain = |i: usize| -> String {
         match &s.chains {
@@ -792,7 +890,7 @@ fn row(c: &Conn, s: &Session) -> Vec<String> {
             Some(chains) => {
                 let fps: Vec<&str> = chains
                     .get(i)
-                    .map(|v| v.iter().map(|c| c.fingerprint.as_str()).collect())
+                    .map(|v| v.iter().map(String::as_str).collect())
                     .unwrap_or_default();
                 if fps.is_empty() {
                     EMPTY.to_string()
@@ -803,10 +901,9 @@ fn row(c: &Conn, s: &Session) -> Vec<String> {
         }
     };
     let sni_matches = s
-        .chains
+        .server_names
         .as_ref()
-        .and_then(|chains| chains.first()?.first())
-        .and_then(|cert| Some(x509::matches(&cert.names, s.server_name.as_deref()?)));
+        .and_then(|names| Some(x509::matches(names, s.server_name.as_deref()?)));
     vec![
         seconds(s.ts),
         c.uid.clone(),

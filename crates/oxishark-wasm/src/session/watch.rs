@@ -30,7 +30,8 @@ pub(super) struct Finished {
     conns: Vec<Conn>,
     /// `conn.log`, then each protocol log that has rows (the order of `oxiwatch`'s files).
     outputs: Vec<Output>,
-    /// The display filter of each connection, by uid.
+    /// The display filter of each connection, by uid, and for each certificate the filter of the
+    /// first connection that showed it, by fingerprint (a row of x509.log names no connection).
     by_uid: HashMap<String, String>,
 }
 
@@ -58,13 +59,14 @@ impl Watch {
         self.done.get_or_init(|| {
             let logs = std::mem::take(&mut *self.logs.borrow_mut());
             let (conns, outputs) = logs.finish_with_conns();
-            let by_uid = outputs
+            let mut by_uid: HashMap<String, String> = outputs
                 .first()
                 .map_or(&[][..], |o| &o.rows[..])
                 .iter()
                 .zip(&conns)
                 .filter_map(|(row, c)| Some((row.get(1)?.clone(), log::selector(c))))
                 .collect();
+            by_certificate(&outputs, &mut by_uid);
             Finished {
                 conns,
                 outputs,
@@ -96,8 +98,7 @@ impl Watch {
             &writer::text(&log::SPEC, conn, &self.stamp, &self.stamp),
         );
         out.push_str(",\"logs\":[");
-        for (k, a) in oxiwatch::analyzers::all().iter().enumerate() {
-            let spec = a.spec();
+        for (k, spec) in oxiwatch::analyzers::specs().into_iter().enumerate() {
             if k > 0 {
                 out.push(',');
             }
@@ -382,11 +383,38 @@ fn blocks(file: &str) -> Vec<Block<'_>> {
     out
 }
 
-/// The column of a log that names its connection: `uid`, or `uids` (a set, in dhcp.log).
+/// Adds the filter of the first connection in ssl.log whose certificate chains list each
+/// fingerprint.
+fn by_certificate(outputs: &[Output], filters: &mut HashMap<String, String>) {
+    let Some(ssl) = outputs.iter().find(|o| o.spec.path == "ssl") else {
+        return;
+    };
+    let chains: Vec<usize> = (0..)
+        .zip(ssl.spec.fields)
+        .filter(|(_, (name, _))| name.ends_with("cert_chain_fps"))
+        .map(|(i, _)| i)
+        .collect();
+    let uid = uid_column(ssl.spec);
+    for row in &ssl.rows {
+        let Some(filter) = uid.and_then(|i| filters.get(row.get(i)?)).cloned() else {
+            continue;
+        };
+        for fingerprint in chains.iter().filter_map(|&i| row.get(i)) {
+            for f in fingerprint.split(',') {
+                if ![writer::UNSET, writer::EMPTY].contains(&f) && !filters.contains_key(f) {
+                    filters.insert(f.to_string(), filter.clone());
+                }
+            }
+        }
+    }
+}
+
+/// The column of a log that leads to its connection: `uid`, `uids` (a set, in dhcp.log) or a
+/// certificate's `fingerprint` (x509.log).
 fn uid_column(spec: &writer::LogSpec) -> Option<usize> {
     spec.fields
         .iter()
-        .position(|(n, _)| *n == "uid" || *n == "uids")
+        .position(|(n, _)| matches!(*n, "uid" | "uids" | "fingerprint"))
 }
 
 /// The rows as JSON arrays of the cells the tab-separated log shows.
@@ -682,5 +710,33 @@ mod tests {
         );
         assert_eq!(selector("-", &by_uid), "");
         assert_eq!(selector("", &by_uid), "");
+    }
+
+    #[test]
+    fn certificates_lead_to_their_first_connection() {
+        let mut ssl = vec![writer::UNSET.to_string(); 18];
+        let mut row = |uid: &str, server: &str, client: &str| {
+            ssl[1] = uid.into();
+            ssl[15] = server.into();
+            ssl[16] = client.into();
+            ssl.clone()
+        };
+        let rows = vec![
+            row("Ca", "aa,bb", "(empty)"),
+            row("Cb", "-", "-"),
+            row("Cb", "bb,cc", "dd"),
+        ];
+        let spec = oxiwatch::analyzers::specs()
+            .into_iter()
+            .find(|s| s.path == "ssl")
+            .unwrap();
+        assert_eq!(spec.fields[15].0, "cert_chain_fps");
+        let mut filters: HashMap<String, String> = [("Ca", "a"), ("Cb", "b")]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .into();
+        by_certificate(&[Output { spec, rows }], &mut filters);
+        let mut got: Vec<_> = filters.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        got.sort();
+        assert_eq!(got, ["Ca=a", "Cb=b", "aa=a", "bb=a", "cc=b", "dd=b"]);
     }
 }

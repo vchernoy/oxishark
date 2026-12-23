@@ -288,12 +288,13 @@ saves the same text as `oxiwatch -r <capture> --stdout` (only the `#open`/`#clos
 of the page restricts the frames counted, like the other tabs. The Wasm spec is `conn,<unix seconds>`; the seconds
 are the page's clock for the `#open`/`#close` lines.
 
-The **Log** picker of the tab shows the other logs of the same pass: `dns.log`, `http.log`, `ssl.log`, `ssh.log`,
+The **Log** picker of the tab shows the other logs of the same pass: `dns.log`, `http.log`, `ssl.log`, `x509.log`, `ssh.log`,
 `dhcp.log` and the three NTP logs (`ntp.log`, `ntp_control.log`, `ntp_private.log`), each with its row count (a
 log without rows cannot be picked). A protocol log is shown with Zeek's own column names and cells, sortable
 (numeric columns by value), with a download button (**Download dns.log** and so on) for the text of `oxiwatch -r <capture> --stdout --log
 <name>`. A click on a row sets the display filter of its connection (found by the row's `uid`; a `dhcp.log` row,
-whose `uids` can name several connections, selects them all). `tools/wasm/connections.mjs` checks every log
+whose `uids` can name several connections, selects them all; an `x509.log` row, which names no connection, selects
+the first one whose chain in `ssl.log` lists its fingerprint). `tools/wasm/connections.mjs` checks every log
 against `oxiwatch` on every capture of `web/examples` and on captures with SSL, SSH, DHCP and NTP traffic, in
 Chromium and WebKit, on a desktop and a 390 px phone screen.
 

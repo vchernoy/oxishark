@@ -195,10 +195,7 @@ fn main() -> ExitCode {
             None if o.log == log::SPEC.path || o.log == oxiwatch::rules::SPEC.path => Ok(()),
             // A known log with no rows prints nothing; an unknown name is an error.
             None => {
-                if oxiwatch::analyzers::all()
-                    .iter()
-                    .any(|a| a.spec().path == o.log)
-                {
+                if oxiwatch::analyzers::specs().iter().any(|s| s.path == o.log) {
                     Ok(())
                 } else {
                     eprintln!("oxiwatch: unknown log: {}", o.log);

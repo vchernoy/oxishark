@@ -57,6 +57,7 @@ KEYS = {
     "conn": ("proto", *ID, "ts"),
     "dns": ("ts", *ID, "trans_id"),
     "ssl": (*ID, "ts"),
+    "x509": ("ts", "fingerprint", "host_cert", "client_cert"),
     "http": ("ts", *ID, "trans_depth"),
     "dhcp": ("ts", "msg_types"),
     "ssh": (*ID, "ts"),
