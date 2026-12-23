@@ -293,7 +293,8 @@ The **Log** picker of the tab shows the other logs of the same pass: `dns.log`, 
 log without rows cannot be picked). A protocol log is shown with Zeek's own column names and cells, sortable
 (numeric columns by value), with a download button (**Download dns.log** and so on) for the text of `oxiwatch -r <capture> --stdout --log
 <name>`. A click on a row sets the display filter of its connection (found by the row's `uid`; a `dhcp.log` row,
-whose `uids` can name several connections, selects them all). `tools/wasm/connections.mjs` checks every log
+whose `uids` can name several connections, selects them all; an `x509.log` row, which names no connection, selects
+the first one whose chain in `ssl.log` lists its fingerprint). `tools/wasm/connections.mjs` checks every log
 against `oxiwatch` on every capture of `web/examples` and on captures with SSL, SSH, DHCP and NTP traffic, in
 Chromium and WebKit, on a desktop and a 390 px phone screen.
 
