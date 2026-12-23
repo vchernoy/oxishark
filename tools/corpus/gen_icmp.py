@@ -200,7 +200,8 @@ def neighbor_discovery():
             )
             + option(8, struct.pack(">HHH", 0, 1, 2) + bytes(8))
             + bytes([37, 1])
-            + bytes(6),
+            + bytes(6)
+            + option(37, "caf\u00e9".encode() + bytes(1)),
         ),
         v6_message(
             134,
@@ -279,6 +280,13 @@ def multicast_listener():
             + record(2, [], b"\x01\x02\x03\x04"),
             dst="ff02::16",
         ),
+        # Interval codes from 128 are floating point; a report shows its records past the count.
+        *(
+            v6_message(130, bytes([0, 100, 0, 0]) + group + bytes([2, qqic, 0, 0]))
+            for qqic in (0x80, 0x81, 0x90, 0xFF)
+        ),
+        v6_message(143, bytes(2) + struct.pack(">H", 1) + record(4, []) + record(3, [])),
+        v6_message(143, bytes(4) + b"z" * 12),
     ]
 
 
