@@ -12,7 +12,7 @@ counter only advances, while time filters compare actual timestamps.
 ## Verify local processing
 
 1. Open the [hosted page](https://oxishark.org/) in a clean browser profile over HTTPS.
-   Wait for **Works offline**. The service worker caches the app, including the three public examples.
+   Wait for **Works offline**. The service worker caches the app, including the built-in examples.
    Disconnect Wi-Fi or choose **Offline** in DevTools → Network and reload the page.
 2. Clear the Network log, pick a capture and enter `frame.number == 1`. Try the examples too.
    Expect no network traffic. A `blob:` worker URL refers to bytes in the tab.
@@ -134,7 +134,7 @@ and pass them to the same Worker as a file the user picks. The files are in git 
 | File | Size | Contents | Source |
 |---|---|---|---|
 | `small.pcap` | 518 B, 5 frames | TCP handshake, HTTP GET and a 200 response: a convenient place to start | copy of `corpus/synthetic/tcp_http.pcap` (`gen_synthetic.py`) |
-| `reassembly.pcap` | 5.5 KB, 28 frames | one HTTP connection with a GET and a POST whose requests and responses are cut into several TCP segments (inside header names and inside the body), so they can only be read after reassembly; `http.request` and `http.response` appear on the last segment of each message, as in tshark | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/http_reassembly.pcap`, so the tshark comparison covers it |
+| `reassembly.pcap` | 5.5 KB, 28 frames | one HTTP connection with a GET and a POST whose requests and responses are cut into several TCP segments (inside header names and inside the body), so they can only be read after reassembly; `http.request.method` and `http.response.code` appear on the last segment of each message, as in tshark | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/http_reassembly.pcap`, so the tshark comparison covers it |
 | `retransmission.pcap` | 10.7 KB, 23 frames | a TCP download in which the second of seven segments is lost: three duplicate ACKs, a fast retransmission, and later a retransmission after a timeout (250 ms); rows with `tcp.analysis.flags` get the Warning color (legend chip `! Truncated or flagged by TCP analysis`) | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/tcp_retransmission.pcap` |
 | `nxdomain.pcap` | 1.9 KB, 16 frames | eight DNS queries over UDP: normal answers, "no data" (empty answer, NOERROR), NXDOMAIN (three times, with the SOA of the zone), SERVFAIL and REFUSED; filter with `dns.flags.rcode == 3` | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/dns_nxdomain.pcap` |
 | `arp.pcap` | 778 B, 13 frames | ARP: two who-has / is-at resolutions, a unicast refresh, two probes (sender 0.0.0.0) and an announcement, a gratuitous reply, and a request asked three times without an answer; filter with `arp.opcode == 1` | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/arp_resolution.pcap` |

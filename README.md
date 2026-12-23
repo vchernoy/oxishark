@@ -1,46 +1,123 @@
 # oxishark
 
-## Which frames contain DNS names?
+A packet analyzer in safe Rust that takes tshark's flags and is checked against tshark field by
+field. It runs on the command line and, without a server, in your browser.
 
-Download the synthetic [dns_basic.pcap](https://raw.githubusercontent.com/vchernoy/oxishark/main/docs/samples/dns_basic.pcap)
-or the [same packets in pcapng](https://raw.githubusercontent.com/vchernoy/oxishark/main/docs/samples/dns_basic.pcapng).
-Frame 1 asks for an IPv4 address, frame 2 contains unrelated UDP data and
-frame 3 asks for an IPv6 address.
+## First result in under a minute
 
-**Offline browser** — Save [oxishark.html](https://oxishark.org/pkg/oxishark.html),
-disconnect, open the HTML and choose the sample. Enter `dns` in the filter.
-Read the frame numbers on the left and scroll across to `dns.qry.name`.
-Export the filtered rows as JSON to see both fields together.
-[Watch the offline check](docs/samples/dns-offline.mp4) for both files.
+**Question:** which DNS names are in this capture, and which frames ask for them?
 
-**CLI** — With stable Rust installed, run `cargo install oxishark`. From the
-download directory, run the command below. For pcapng, change the filename.
+**In the browser** (nothing to install):
+
+1. Save the sample [dns_basic.pcap](https://raw.githubusercontent.com/vchernoy/oxishark/main/docs/samples/dns_basic.pcap).
+2. Open [oxishark.org](https://oxishark.org/), press **Open capture** and choose the file. It stays on your device.
+3. Type `dns` in the filter. Frame 1 asks for `alpha.example` and frame 3 for `beta.example`.
+
+**In a terminal on Linux or macOS** (no Rust, no root; or install with
+`brew install vchernoy/oxishark/oxishark` and skip the first two lines):
 
 ```sh
+curl -fsSL https://github.com/vchernoy/oxishark/releases/latest/download/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+curl -fsSLO https://raw.githubusercontent.com/vchernoy/oxishark/main/docs/samples/dns_basic.pcap
 oxishark -r dns_basic.pcap -Y dns -T fields -e frame.number -e dns.qry.name
 ```
 
-Expected output in both formats, with one tab between columns:
+**In PowerShell on Windows** (no admin rights):
+
+```powershell
+irm https://github.com/vchernoy/oxishark/releases/latest/download/install.ps1 | iex
+curl.exe -fsSLO https://raw.githubusercontent.com/vchernoy/oxishark/main/docs/samples/dns_basic.pcap
+oxishark -r dns_basic.pcap -Y dns -T fields -e frame.number -e dns.qry.name
+```
+
+Expected output, with one tab between the columns:
 
 ```text
 1	alpha.example
 3	beta.example
 ```
 
-To verify, repeat the command with `tshark` in place of `oxishark`.
-[Compare the results on five TShark versions](docs/dns-compatibility.md).
+Frame 2 is unrelated UDP traffic, so the filter leaves it out. The
+[same packets in pcapng](https://raw.githubusercontent.com/vchernoy/oxishark/main/docs/samples/dns_basic.pcapng)
+give the same rows. To verify, repeat the last command with `tshark` in place of `oxishark`:
+[five TShark versions agree](docs/dns-compatibility.md).
+
 Found a difference from tshark? [Open an issue](https://github.com/vchernoy/oxishark/issues/new?template=mismatch.yml)
 using synthetic data. Keep private captures on your device.
 
-## Overview
+### An HTTP request split over several TCP segments
 
-A network traffic analyzer in Rust, every field of which is checked against tshark.
-*A packet analyzer in safe Rust whose every dissected field is checked against tshark's output.*
+One HTTP message often arrives in several packets. Which frame completes it, and which frames carried it?
 
-**Status: stage 0 and the start of stage 1 (TCP conversations, HTTP reassembly).** Reads `pcap`, `pcapng` and Ethernet `snoop` version 2 (RFC 1761), plain or gzip/LZ4/zstd compressed in the CLI (recognised by content, streamed), dissects raw IP, Linux cooked (SLL and SLL2), BSD null and loopback, PPP, radiotap with basic 802.11 headers and unprotected SNAP data, Ethernet (+802.1Q/QinQ), ARP, IPv4, IPv6
-(with extension headers), IPv4/IPv6 tunnels (IP in IP, GRE version 0, and the inner Ethernet header of GRE 0x6558 and VXLAN), ICMP, ICMPv6, IGMP membership headers, VRRP advertisement headers, OSPFv2/v3 common fields, SCTP common headers, the Authentication Header and the fixed ESP header, TCP (ports, seq/ack, flags, window, MSS/WScale/Timestamp options, stream numbers, relative seq/ack, tshark's sequence analysis: `tcp.stream`, `tcp.analysis.*`, and reassembly of HTTP messages over several segments), UDP, DNS
-(UDP/TCP: header, questions, A addresses; a TCP message may span segments), NTP (flags, version, mode, stratum, poll and precision), HTTP/1.x (method, URI, version, code, `Host`, `Content-Length`, also when a message spans TCP segments). The CLI depends only on the compression libraries (flate2, lz4_flex and libzstd) and, on Unix, `signal-hook` and `rustix` (stopping a pipe capture); the browser build depends on libzstd, lz4_flex and `wasm-bindgen`. No `unsafe` in the CLI and the libraries. Not supported yet: `tcp.reassembled_in`, IP fragment reassembly (outside the UDP statistics), TLS and HTTP/2,
-802.11 aggregation and encrypted payloads. Supported link types are 0, 1, 9, 12, 14, 101, 108, 113, 127, 228, 229 and 276.
+```sh
+curl -fsSLO https://raw.githubusercontent.com/vchernoy/oxishark/main/web/examples/reassembly.pcap
+oxishark -r reassembly.pcap -Y http.request.method -T fields -e frame.number -e tcp.segment -e http.request.method -e http.request.uri
+```
+
+```text
+7	4,5,7	GET	/reports/summary.html
+21	18,19,21	POST	/reports/archive
+```
+
+The GET request is cut into frames 4, 5 and 7. As in tshark, its HTTP fields appear on frame 7, the
+one that completes it. In the browser, the same capture is the sample **Split HTTP messages**.
+
+Limits of reassembly: with lost or reordered segments some cells still differ from tshark
+([#87](../../issues/87), [#88](../../issues/88)), the earlier segments do not point forward to the
+completing frame ([#89](../../issues/89)), and at most 64 MiB of waiting data is held
+([details](docs/tshark-behaviour.md#tcp-reassembly-of-http-issue-31-step-3)).
+
+## What works, what is next, what is out of scope
+
+### Works today
+
+This page describes the `main` branch, which [oxishark.org](https://oxishark.org/) runs too. Items
+marked † are new or much wider than in release 0.0.2. To have them in the CLI before the next release,
+[build from source](#install-the-cli).
+
+| Area | Supported |
+| --- | --- |
+| Files | pcap, pcapng and Ethernet snoop, plain or compressed with gzip, LZ4 or Zstandard, from a file, standard input or a named pipe |
+| Link layers | Ethernet with VLAN and QinQ tags †, Linux cooked v1 and v2, BSD null and loopback, PPP, raw IP, radiotap with basic 802.11 headers |
+| Network | ARP, IPv4 with defragmentation †, IPv6 with extension headers †, ICMP and ICMPv6 †, tunnels (IP in IP, GRE, VXLAN up to the inner Ethernet header) |
+| Transport | UDP; TCP with streams, relative numbers, `tcp.analysis.*` and reassembly |
+| Applications | DNS over UDP and TCP, mDNS and LLMNR (record contents †), HTTP/1.x main fields, TLS handshake without decryption (server name, ALPN, versions, ciphers, JA3 and JA4) †, DHCPv4 † |
+| First fields only | NTP, DHCPv6, SSDP, IGMP, OSPF, VRRP, SCTP, DCCP, MPLS, LLDP, AH, ESP |
+| tshark flags | `-r`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, and `-z` for conversations, endpoints, I/O, protocol hierarchy, address trees and following a stream (TCP †) |
+| Browser | the same dissectors and filters, offline, with statistics, connections and alerts |
+| Zeek-style logs | a second program, [`oxiwatch`](docs/oxiwatch.md) |
+
+How this is checked. Every change is compared with tshark in CI, and the results are published:
+
+- [Protocol coverage](docs/protocol-coverage.md): for each protocol, how many of tshark's fields
+  oxishark has and how many of the compared values agree.
+- [Several tshark versions](docs/tshark-versions.md#compatibility-counts): the same captures against
+  tshark 4.0 to 4.6.
+- [Blind checks](docs/blind-checks.md): captures that were never used for development.
+- [How to check your own capture](docs/testing.md).
+
+### Planned next
+
+- **IPv6 defragmentation** ([#689](../../issues/689)).
+- **HTTP:** loss, reordering and odd segment sizes ([#87](../../issues/87), [#88](../../issues/88)),
+  `tcp.reassembled_in` ([#89](../../issues/89)), the filters `http.request` and `http.response` ([#757](../../issues/757)).
+- **DNS:** EDNS options ([#675](../../issues/675)), DNSSEC and SVCB/HTTPS records ([#674](../../issues/674)).
+- **TLS:** the rest of the handshake ([#567](../../issues/567)), then decryption with a key log file ([#49](../../issues/49)).
+- **Output:** the default summary lines for every protocol and `-V` trees ([#61](../../issues/61)), full JSON trees ([#77](../../issues/77)).
+- **One release for every program**, `oxiwatch` included ([#609](../../issues/609)).
+- **WebAssembly plugins** shared by the CLI and the browser ([#613](../../issues/613), design stage).
+
+The order and the finished steps are in the [roadmap](ROADMAP.md); the first two milestones are in [#339](../../issues/339).
+
+### Out of scope
+
+- **Capturing from a network interface.** It needs elevated privileges, and tcpdump and dumpcap do it
+  well. Pipe their output in: [`tcpdump -U -w - | oxishark -r - ...`](#live-input-and-flush-policy).
+- **Editing packets.** oxishark reads captures and saves selected packets; it does not change their contents.
+- **Lua plugins.** Plugins will be WebAssembly, so that one file runs in the CLI and in the browser.
+
+The precise limits of each feature are described with it below and under [Known gaps](#known-gaps).
 
 ## The idea
 
@@ -56,7 +133,7 @@ Use the [browser analyzer](https://oxishark.org/) or download
 [oxishark.html](https://oxishark.org/pkg/oxishark.html) and open it offline.
 The analyzer parses and filters captures on your device. Wait for **Works offline**, disconnect,
 reload and choose a file. In DevTools → Network, opening and filtering the file should make
-no network requests. The hosted app can keep a local copy for your next visit. The standalone
+no network requests ([watch the offline check](docs/samples/dns-offline.mp4)). The hosted app can keep a local copy for your next visit. The standalone
 file runs in memory. See [verification and build instructions](docs/wasm.md#verify-local-processing)
 and [SHA-256 checksums](https://oxishark.org/pkg/SHA256SUMS).
 
@@ -64,11 +141,10 @@ and [SHA-256 checksums](https://oxishark.org/pkg/SHA256SUMS).
 
 Prebuilt binaries for Linux (x86_64 and arm64, static), macOS (Apple Silicon and Intel) and
 Windows (x64 and ARM64) are attached to every
-[GitHub release](https://github.com/vchernoy/oxishark/releases) with a `SHA256SUMS` file. The
-first official release is not published yet: until then, set `OXISHARK_VERSION` to a
-pre-release (for example `0.0.1-rc.1`) for the install scripts below; the direct download links
-start working with the first official release. No Rust is needed. On Linux or macOS, this installs
-`oxishark` into `~/.local/bin` after checking the SHA-256:
+[GitHub release](https://github.com/vchernoy/oxishark/releases) with a `SHA256SUMS` file. No Rust
+is needed. On Linux or macOS, this installs the latest release of `oxishark` into `~/.local/bin`
+after checking the SHA-256, and says so if that folder is not on your `PATH` (set `OXISHARK_VERSION`
+to install another release):
 
 ```sh
 curl -fsSL https://github.com/vchernoy/oxishark/releases/latest/download/install.sh | sh
@@ -105,18 +181,17 @@ cargo install oxishark
 oxishark --help
 ```
 
-Or build from source:
+Or build the current `main` branch, which can be ahead of the release:
+
+```bash
+cargo install --locked --git https://github.com/vchernoy/oxishark oxishark
+```
+
+## Run from a checkout
 
 ```bash
 git clone https://github.com/vchernoy/oxishark.git
 cd oxishark
-cargo install --locked --path crates/oxishark-cli
-oxishark table corpus/synthetic/tcp_http.pcap
-```
-
-## Quick start
-
-```bash
 cargo build --release
 target/release/oxishark table corpus/synthetic/tcp_http.pcap   # TSV: one column per field
 target/release/oxishark -r corpus/synthetic/tcp_http.pcap -T fields -e frame.number -e ip.src -E header=y   # like tshark
@@ -613,7 +688,7 @@ error. Packet bytes include the original payload, even when filtered.
 For Ethernet output, two pcap variants store microsecond timestamps
 and zero-filled extensions in each packet header. They drop comments
 and interface metadata. Use a regular file for TShark readback because
-the reader needs to seek. OxiShark does not yet read these variants.
+the reader needs to seek. OxiShark reads both variants back.
 
 | Output option | Bytes added per packet |
 | --- | ---: |
@@ -911,9 +986,9 @@ or address tree, for example `-z 'plen,tree,udp' -z 'ip_hosts,tree,frame.number 
 Each filter applies only to its own table.
 
 ### Known gaps
-- HTTP: TCP reassembly covers the common cases (see `docs/tshark-behaviour.md`; `tcp.reassembled_in` is not produced, pipelined messages, loss and reordering differ in rare cases, [#86](../../issues/86), [#87](../../issues/87)); tshark "remembers" port guessing
+- HTTP: TCP reassembly covers the common cases (see `docs/tshark-behaviour.md`; `tcp.reassembled_in` is not produced, [#89](../../issues/89); loss, reordering and random segment sizes differ in rare cases, [#87](../../issues/87), [#88](../../issues/88)); tshark "remembers" port guessing
   per stream, we do not; header line continuation (`\t` at the start of a line), an empty `Host:`, and a body with
-  `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 and HTTPS are not dissected. On fresh seeds of
+  `Transfer-Encoding: chunked` that is followed by another message; HTTP/2 is not dissected, and TLS is not decrypted ([#49](../../issues/49)), so HTTPS shows its handshake only. On fresh seeds of
   `gen_random` this affects a handful of cells.
 - Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z ipv6_ptype,tree`, `-z hosts`, `-z icmp,srt`, `-z icmpv6,srt`, `-z ip_hosts,tree`, `-z ipv6_hosts,tree`, `-z ip_srcdst,tree`, `-z ipv6_srcdst,tree`, `-z ip_ttl,tree`, `-z ipv6_hop,tree`, `-z dests,tree`, `-z ipv6_dests,tree` and `-z plen,tree`, `-z follow,tcp` and `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TLS, HTTP, HTTP/2 and QUIC and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
 - `-q -z follow,tcp,ascii,0` (or `raw`, `hex`, `yaml`) prints the payload of
@@ -961,16 +1036,14 @@ Each filter applies only to its own table.
   keep each individual frame. A UDP header filter on either type of table
   sees the same completing frame, even when the request only includes
   IPv4 tables (for example, `-z 'conv,ip,udp.port == 6000'`). Use
-  `-o ip.defragment:FALSE` to retain the first-fragment view. Explicit TRUE
-  is limited to UDP follow and these statistics, including tables filtered on frame,
-  IPv4 or UDP headers (`-z 'conv,udp,udp.port == 6000'`). The supported
-  subset uses symbolic comparisons and Boolean operators. Application
-  filters, other output and mixed modes still
-  see individual fragments. The tracker keeps no payload and stops with a
+  `-o ip.defragment:FALSE` to retain the first-fragment view. Packet output
+  (`-T`, `-Y`) also shows the upper layers of a reassembled IPv4 datagram on the
+  completing frame ([details](docs/tshark-behaviour.md#ipv4-defragmentation-ipdefragment-624)).
+  These tables still use their own fragment tracker ([#692](../../issues/692)): it
+  covers filters on frame, IPv4 and UDP headers, keeps no payload and stops with a
   diagnostic at more than 4096 pending datagrams. Overlapping conflicting
   content and reuse of an ID before completion are outside this model.
-- DNS: record types with their own dissection in tshark (SRV, NAPTR, DNSKEY ...) are checked only for the absence of exceptions
-  based on the total length; the ports claimed by other UDP dissectors come from a scan (`tools/oracle/scan_ports.py`), not from
+- DNS: the contents of DNSSEC and SVCB/HTTPS records ([#674](../../issues/674)) and EDNS options ([#675](../../issues/675)) are not dissected; the ports claimed by other UDP dissectors come from a scan (`tools/oracle/scan_ports.py`), not from
   their code; port 5000 with 4 bytes of data is not modeled.
 - TCP options: MP_JOIN (MPTCP subtype 2) with length 4 or more throws a data-dependent exception, not modeled.
 - Not verified on real traffic: IPv6 (the development environment had no IPv6 on `lo`), packet loss and reordering.
@@ -1059,7 +1132,7 @@ crates/oxishark-core   library: pcap/pcapng reading, dissectors, TSV output
 crates/oxishark-filter display filter language (`-Y`): parser, field registry, reference and optimized evaluators; no dependencies
 crates/oxishark-input  capture input shared by the tools: files, standard input, FIFOs, compressed captures, stop on signal
 crates/oxishark-cli    the `oxishark` binary
-crates/oxiwatch   the `oxiwatch` binary: Zeek-style conn.log from a capture (docs/oxiwatch.md)
+crates/oxiwatch        the `oxiwatch` binary: Zeek-style logs from a capture (docs/oxiwatch.md)
 crates/oxishark-wasm   browser wrapper (wasm-bindgen): file bytes -> table JSON
 web/                   static page: parse pcap in the browser, filter it with display filters (same engine as `-Y`) in a virtual-scrolling table, the file never leaves the machine (docs/wasm.md); `web/examples/` - sixteen examples for the buttons on the page (`tools/corpus/gen_examples.py`)
 tools/oracle           comparison with tshark (Python): fields.py, tshark_table.py, compare.py, run_all.py, flags.py (CLI flags), filters.py (`-Y`), stats.py (`-z`), and the other checks listed in `make oracle`
@@ -1083,12 +1156,7 @@ docs/                  notes on tshark behavior, benchmarks, profiling, the brow
 
 ## Plans
 
-In detail: [`ROADMAP.md`](ROADMAP.md). In brief:
-
-1. Stage 1: the rest of HTTP/1.1 reassembly (`tcp.reassembled_in`, pipelining, loss and reordering) and TLS handshake fields (DNS, HTTP/1.1, TCP conversations and conversation tables are already there).
-2. tshark-compatible flags and output formats (`-r`, `-T fields -e`, `-Y`, `-T json`, `-T ek` and so on),
-   each checked by running tshark with the same flags and comparing the output.
-3. An MCP server for agents. Done: `cargo-fuzz` targets (`fuzz/`), a WASM build (`docs/wasm.md`, the `web/` page).
+See [Planned next](#planned-next) and, in detail, [`ROADMAP.md`](ROADMAP.md).
 
 ## License
 
