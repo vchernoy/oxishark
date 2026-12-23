@@ -1,6 +1,6 @@
 //! The protocol chain of single frames (`-z io,phs`): quoted, cut, tagged and repeated packets.
-//! The expected chains are what tshark 4.2.2 prints; `tools/oracle/hierarchy.py` compares many more
-//! of these cases (#650, #658, #659).
+//! The expected chains are what tshark 4.2.2, 4.4.7 and 4.6.4 print; `tools/oracle/hierarchy.py`
+//! compares many more of these cases (#650, #658, #659).
 
 #![allow(clippy::expect_used)]
 
@@ -48,8 +48,18 @@ fn time_exceeded(quote: &[u8]) -> Vec<u8> {
     ip(3, 1, 1, false, &icmp)
 }
 
-/// The table's path of every raw IP packet; `cut`: the bytes captured of it.
+/// The table's path of every raw IP packet, the same on all releases but for `tcp.segments`, which
+/// 4.6 does not have.
 fn chains(packets: &[(Vec<u8>, usize)]) -> Vec<String> {
+    let old = chains_as(Compat::V42, packets);
+    assert_eq!(chains_as(Compat::V44, packets), old);
+    let new: Vec<String> = old.iter().map(|c| c.replace(":tcp.segments", "")).collect();
+    assert_eq!(chains_as(Compat::V46Early, packets), new);
+    old
+}
+
+/// The table's path of every raw IP packet; `cut`: the bytes captured of it.
+fn chains_as(compat: Compat, packets: &[(Vec<u8>, usize)]) -> Vec<String> {
     let mut flows = Flows::new(
         Prefs {
             desegment: true,
@@ -67,12 +77,15 @@ fn chains(packets: &[(Vec<u8>, usize)]) -> Vec<String> {
             orig_len: u32::try_from(packet.len()).expect("small"),
             data: packet.get(..*cut).expect("cut"),
         };
-        let fields = flows.dissect(&frame, Compat::V42);
+        let fields = flows.dissect(&frame, compat);
         let mut table = Hierarchy::new(None).first_fragments(true);
-        table.add_frame(&fields, frame.orig_len, Compat::V42);
+        table.add_frame(&fields, frame.orig_len, compat);
         let mut path = Vec::new();
-        table.visit(Compat::V42, false, |_, name, _, _| {
-            path.push(name.to_owned());
+        table.visit(compat, false, |_, name, _, _| {
+            // (4.6 has a node for the link layer here)
+            if name != "raw" {
+                path.push(name.to_owned());
+            }
         });
         out.push(path.join(":"));
     }
@@ -95,7 +108,14 @@ fn a_quote_that_ends_early_is_not_malformed() {
     let short = ip(1, 2, 17, false, &udp(33434, 40, &[]));
     assert_eq!(one(time_exceeded(&short)), "ip:icmp");
     let dns = ip(1, 2, 17, false, &udp(53, 40, &[0, 1, 1, 0]));
-    assert_eq!(one(time_exceeded(&dns)), "ip:icmp:dns");
+    // The protocol in the quoted datagram has a node up to 4.4, not on 4.6.
+    for (compat, want) in [
+        (Compat::V42, "ip:icmp:dns"),
+        (Compat::V44, "ip:icmp:dns"),
+        (Compat::V46Early, "ip:icmp"),
+    ] {
+        assert_eq!(chains_as(compat, &[whole(time_exceeded(&dns))]), [want]);
+    }
     // The payload of a quoted segment has no node, the fields stay.
     let request = ip(1, 2, 6, false, &tcp((40100, 80), 1, 1, 100, GET));
     assert_eq!(one(time_exceeded(&request)), "ip:icmp");
@@ -134,6 +154,30 @@ fn a_header_is_short_or_malformed_where_the_read_that_fails_ends() {
         *words = 0x20;
     }
     assert_eq!(one(ip(1, 2, 6, false, &bogus)), "ip:tcp");
+    // Up to 4.4 the window is read before that, 4.6 stops at the flags.
+    for (compat, want) in [
+        (Compat::V42, "ip:tcp:_ws.short"),
+        (Compat::V44, "ip:tcp:_ws.short"),
+        (Compat::V46Early, "ip:tcp"),
+    ] {
+        let cut = (ip(1, 2, 6, false, &bogus), 20 + 15);
+        assert_eq!(chains_as(compat, &[cut]), [want]);
+    }
+}
+
+#[test]
+fn a_small_payload_is_data_when_a_part_of_it_was_captured() {
+    for (size, cut, want) in [
+        (2, 1, "ip:tcp:data"),
+        (3, 2, "ip:tcp:data"),
+        (4, 3, "ip:tcp:_ws.short"),
+        (5, 4, "ip:tcp:data"),
+    ] {
+        let payload = [0; 5];
+        let content = tcp((40100, 5001), 1, 1, 100, payload.get(..size).expect("size"));
+        let packet = ip(1, 2, 6, false, &content);
+        assert_eq!(chains(&[(packet, 40 + cut)]), [want], "{size} {cut}");
+    }
 }
 
 #[test]
@@ -225,6 +269,32 @@ fn http_reads_every_segment_after_its_first_message() {
     }
     assert_eq!(talk(80, 9000, &[(true, 1, binary)]), ["ip:tcp"]);
     assert_eq!(talk(5001, 9000, &[(true, 1, binary)]), ["ip:tcp:data"]);
+}
+
+#[test]
+fn a_response_that_waits_for_its_body_does_not_count_yet() {
+    let binary: &[u8] = &[0, 1, 2];
+    let head = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nab";
+    let next = u32::try_from(head.len()).expect("small") + 1;
+    for port in [80, 5001] {
+        let got = talk(
+            port,
+            9000,
+            &[
+                (false, 1, head),
+                (true, 1, binary),
+                (false, next, b"cd"),
+                (true, 4, binary),
+            ],
+        );
+        let want = [
+            "ip:tcp",
+            "ip:tcp",
+            "ip:tcp:http:tcp.segments",
+            "ip:tcp:http",
+        ];
+        assert_eq!(got, want, "{port}");
+    }
 }
 
 #[test]

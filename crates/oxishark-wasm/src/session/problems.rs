@@ -302,9 +302,9 @@ mod tests {
     }
 
     /// The browser shows the frames the CLI prints for the same filter (issue #726: the CLI
-    /// used to skip the conversation table when only `-e frame.number` was asked for). Of the
-    /// message in row 49 only half the length was captured; tshark 4.2.2 has `tcp:_ws.short` for
-    /// that frame on its own (#659).
+    /// used to skip the conversation table when only `-e frame.number` was asked for). The
+    /// rows are what tshark 4.6.4 prints for this file: frame 50, with half the length of a
+    /// message captured, included (#659).
     #[test]
     fn exceptions_agree_with_the_cli_on_dns_over_tcp() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

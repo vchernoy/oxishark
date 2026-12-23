@@ -241,8 +241,8 @@ pub(crate) struct Heads {
     left: u8,
     /// The newest request, until a response takes it.
     asked: Asked,
-    /// A request or a response was read: from then on data that starts no message is HTTP to
-    /// tshark too, with no field (observed on 4.2.2, #264).
+    /// A request or a response was read to its end: from then on data that starts no message is
+    /// HTTP to tshark too, with no field (observed on 4.2.2, 4.4.7 and 4.6.4, #264).
     pub(crate) seen: bool,
     /// The response read last opens a tunnel.
     granted: Option<Grant>,
@@ -273,7 +273,6 @@ impl Heads {
 
     /// A response (not a `1xx` one) was matched with the newest request. `ok`: its code is 200.
     pub(crate) fn pop(&mut self, ok: bool) {
-        self.seen = true;
         self.left = self.left.saturating_sub(1);
         self.granted = match std::mem::take(&mut self.asked) {
             Asked::Connect(port) if ok => Some(Grant { port }),
@@ -283,7 +282,7 @@ impl Heads {
 
     /// The messages read in `s` are complete.
     pub(crate) fn note(&mut self, s: http::Read) {
-        self.seen |= s.interim;
+        self.seen |= s.interim || s.finals > 0;
         if s.finals == 0 && s.interim && self.asked == Asked::Nothing {
             // A 1xx response leaves the request to the next one, but once a response has taken
             // the request it counts like any other.
@@ -702,6 +701,8 @@ pub(crate) fn feed(
             out.touched = true;
             return out;
         }
+        // (a flagged segment that completes the headers is not read)
+        heads.seen |= p.response && !p.chain.is_empty();
         *done = Some((
             p.start,
             p.start.wrapping_add(u32::try_from(length).unwrap_or(0)),

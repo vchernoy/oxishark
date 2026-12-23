@@ -129,7 +129,9 @@ impl Hierarchy {
         let quoted = quoted.or_else(|| {
             fields.5.udp.last().filter(|udp| v46 && udp.error)?;
             let chain = fields.chain();
-            let icmp = chain.iter().rposition(|p| matches!(*p, "icmp" | "icmpv6"))?;
+            let icmp = chain
+                .iter()
+                .rposition(|p| matches!(*p, "icmp" | "icmpv6"))?;
             chain.get(..=icmp)
         });
         // 4.6 has no tcp.segments pseudo-protocol.
