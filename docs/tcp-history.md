@@ -87,7 +87,8 @@ Everything read from the packet alone stays the same: `frame.*`, addresses, port
 - **Pairs of packets:** pings and DNS queries that wait for an answer (`icmp.resp_to`,
   `dns.response_to`). `OXISHARK_MAX_FLOWS` limits each of the two.
 - **UDP conversations** (`udp.stream`): about a million, fixed.
-- **Unfinished IPv4 fragments:** 4,096 datagrams or 32 MiB, fixed.
+- **Unfinished IP fragments** (IPv4 and IPv6): 4,096 datagrams, 32 MiB or 524,288 fragments, fixed. The datagrams
+  started first are dropped; one that alone holds over 1 MiB or 65,536 fragments goes before them.
 - **One HTTP message:** it is given up when its headers or a single chunk are longer than 256 KiB
   ([#810](https://github.com/vchernoy/oxishark/issues/810)), and `tcp.segment` lists at most 65,536
   segments. Both are fixed.

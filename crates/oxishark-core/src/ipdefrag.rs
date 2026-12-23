@@ -7,17 +7,54 @@
 //! the protocols it carries, dissected from the reassembled bytes; for every other fragment only the
 //! fact that it is plain data. [`Note::apply`] puts that into the frame's fields.
 //!
-//! Memory is bounded: a datagram is at most 64 KiB, and the table drops the datagrams started
-//! longest ago when it holds too many of them or too many bytes. That is the one place where the
-//! result can differ from tshark, which keeps everything.
+//! Memory is bounded, also for one datagram that never completes: when the table holds too many
+//! datagrams, bytes or fragments, it drops the ones started longest ago, or the one being filled if
+//! that has grown far beyond what a datagram can carry. That is the one place where the result can
+//! differ from tshark, which keeps everything.
+//!
+//! The time is close to linear in the number of fragments, whatever their order (#830): a datagram
+//! keeps the byte ranges it covers, so a fragment only has to look up its place among them, and the
+//! fragments are walked once, when the datagram is complete.
 
 use crate::dissect::{Compat, Fields};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// The most datagrams kept while they wait for fragments.
 const MAX_DATAGRAMS: usize = 4096;
 /// The most fragment bytes kept over all datagrams.
 const MAX_BYTES: usize = 32 << 20;
+/// The most fragments kept over all datagrams: tiny ones cost more than their bytes (a [`Piece`]
+/// and a range, 24 bytes).
+const MAX_PIECES: usize = 512 << 10;
+
+/// The most room a chunk gets for further fragments.
+const MAX_CHUNK: usize = 64 << 10;
+
+/// What a table keeps at most, over all its datagrams.
+#[derive(Debug, Clone, Copy)]
+struct Limits {
+    datagrams: usize,
+    bytes: usize,
+    pieces: usize,
+}
+
+impl Limits {
+    /// A datagram beyond this share of a limit is not an ordinary one that would complete if it
+    /// were kept: 1 MiB is over eight times what the offsets can address, and 64 Ki fragments are
+    /// eight times the most a datagram needs.
+    const SHARE_BYTES: usize = 32;
+    const SHARE_PIECES: usize = 8;
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            datagrams: MAX_DATAGRAMS,
+            bytes: MAX_BYTES,
+            pieces: MAX_PIECES,
+        }
+    }
+}
 
 /// What the IPv4 layer of a fragment tells the defragmentation.
 #[derive(Debug, Clone, Copy)]
@@ -46,32 +83,149 @@ pub(crate) struct Header {
 /// IPv6 fragments of a datagram may differ in the next header: it is not part of the key.
 type Key = (bool, [u8; 16], [u8; 16], u32, u8);
 
-#[derive(Debug)]
-#[allow(clippy::struct_excessive_bools)]
+/// A fragment received; its bytes are in [`Datagram::chunks`].
+#[derive(Debug, Clone, Copy)]
 struct Piece {
     frame: u32,
-    start: usize,
+    /// The bytes of the datagram it holds, `start..end`.
+    start: u32,
+    end: u32,
     more: bool,
-    data: Vec<u8>,
-    overlap: bool,
-    conflict: bool,
-    /// A second tail, ending elsewhere than the first one.
-    tails: bool,
 }
 
 #[derive(Debug, Default)]
 struct Datagram {
+    /// The fragments as they arrived.
     pieces: Vec<Piece>,
-    /// Frame that started the datagram, for the eviction order.
-    first: u32,
+    /// Their bytes in the same order. Each fragment is in one chunk; tiny ones share chunks.
+    chunks: Vec<Vec<u8>>,
     bytes: usize,
+    /// The byte ranges covered so far, by offset; they neither overlap nor touch. Each starts
+    /// at an offset that a header can hold, so there are at most 8192.
+    ranges: Vec<(u32, u32)>,
+    /// Where the datagram ends, from the first fragment without "more fragments".
+    tail: Option<u32>,
+    /// Its place in [`IpDefrag::order`].
+    serial: u64,
+}
+
+impl Datagram {
+    /// Adds a fragment, and says whether the fragments cover everything up to the tail.
+    fn push(&mut self, piece: Piece, payload: &[u8]) -> bool {
+        match self.chunks.last_mut() {
+            Some(last) if last.capacity() - last.len() >= payload.len() => {
+                last.extend_from_slice(payload);
+            }
+            _ => {
+                let more = (self.bytes / 2).min(MAX_CHUNK) / payload.len().max(1);
+                let mut chunk = Vec::with_capacity(payload.len() * more.max(1));
+                chunk.extend_from_slice(payload);
+                self.chunks.push(chunk);
+            }
+        }
+        self.bytes += payload.len();
+        self.pieces.push(piece);
+        if !piece.more && self.tail.is_none() {
+            self.tail = Some(piece.end);
+        }
+        self.cover(piece.start, piece.end);
+        match (self.tail, self.ranges.first()) {
+            (Some(tail), Some((0, reach))) => *reach >= tail,
+            _ => false,
+        }
+    }
+
+    /// Adds `start..end` to the ranges and merges it with those it overlaps or touches.
+    fn cover(&mut self, start: u32, end: u32) {
+        // Fragments mostly come in order.
+        if let Some(last) = self.ranges.last_mut() {
+            if last.0 <= start && start <= last.1 {
+                last.1 = last.1.max(end);
+                return;
+            }
+        }
+        let from = self.ranges.partition_point(|r| r.1 < start);
+        let to = self.ranges.partition_point(|r| r.0 <= end);
+        let merged = self
+            .ranges
+            .get(from..to)
+            .and_then(|hit| Some((hit.first()?.0.min(start), hit.last()?.1.max(end))));
+        self.ranges
+            .splice(from..to, [merged.unwrap_or((start, end))]);
+    }
+
+    /// The reassembled bytes of a complete datagram and its fragments by offset (equal offsets in
+    /// arrival order). A fragment that starts before the furthest end seen so far overlaps, and
+    /// conflicts if its bytes differ from the ones that came first in that order, which stay.
+    fn assemble(&self) -> (Vec<u8>, Vec<Shown>) {
+        let end = self.tail.unwrap_or(0);
+        let mut order: Vec<(Piece, &[u8])> = Vec::with_capacity(self.pieces.len());
+        let mut chunks = self.chunks.iter();
+        let mut chunk: &[u8] = &[];
+        for piece in &self.pieces {
+            if chunk.is_empty() {
+                chunk = chunks.next().map_or(&[], Vec::as_slice);
+            }
+            let len = (piece.end - piece.start) as usize;
+            let (data, rest) = chunk.split_at_checked(len).unwrap_or((chunk, &[]));
+            order.push((*piece, data));
+            chunk = rest;
+        }
+        order.sort_by_key(|(p, _)| p.start);
+        let mut bytes: Vec<u8> = Vec::with_capacity(end as usize);
+        let mut seen = 0u32;
+        let mut shown = Vec::with_capacity(order.len());
+        for (p, data) in order {
+            let mut s = Shown {
+                frame: p.frame,
+                overlap: false,
+                conflict: false,
+                tails: !p.more && p.end != end,
+                long: p.end > end,
+            };
+            // One entirely past the end is only reported as too long.
+            if p.start < end {
+                s.overlap = p.start < seen;
+                let data = data
+                    .get(..(end.min(p.end) - p.start) as usize)
+                    .unwrap_or(data);
+                let known = data.len().min(seen.saturating_sub(p.start) as usize);
+                let (old, new) = data.split_at_checked(known).unwrap_or((data, &[]));
+                let start = p.start as usize;
+                s.conflict = !old.is_empty() && bytes.get(start..start + known) != Some(old);
+                bytes.extend_from_slice(new);
+                seen = seen.max(p.end);
+            }
+            shown.push(s);
+        }
+        (bytes, shown)
+    }
+}
+
+/// How a fragment of a finished datagram is listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+struct Shown {
+    frame: u32,
+    overlap: bool,
+    conflict: bool,
+    /// A second tail, ending elsewhere than the first one.
+    tails: bool,
+    /// It goes past the end.
+    long: bool,
 }
 
 /// The state of the datagrams being reassembled.
 #[derive(Debug, Default)]
 pub(crate) struct IpDefrag {
     map: HashMap<Key, Datagram>,
+    /// The datagrams in the order they were started, for the eviction.
+    order: BTreeMap<u64, Key>,
+    started: u64,
+    /// Fragments and their bytes over all datagrams.
+    pieces: usize,
     bytes: usize,
+    limits: Limits,
 }
 
 /// What a fragment frame shows once the defragmentation has seen it.
@@ -145,67 +299,82 @@ impl IpDefrag {
             v6: h.v6,
             ..Note::default()
         };
-        let Some(payload) = h
-            .data_at
-            .checked_add(h.cap)
-            .and_then(|end| data.get(h.data_at..end))
-            // An IPv6 fragment the capture cut short is plain data and takes no part.
-            .filter(|_| h.cap == h.rep && h.rep != 0)
-        else {
+        let Some((key, complete)) = self.add(frame, data, h) else {
             return note;
         };
-        let key = (h.v6, h.src, h.dst, h.id, if h.v6 { 0 } else { h.proto });
-        let start = h.offset;
-        let entry = self.map.entry(key).or_insert_with(|| Datagram {
-            first: frame,
-            ..Datagram::default()
-        });
-        let mut piece = Piece {
-            frame,
-            start,
-            more: h.more,
-            data: payload.to_vec(),
-            overlap: false,
-            conflict: false,
-            tails: false,
-        };
-        if !piece.more {
-            let first = entry
-                .pieces
-                .iter()
-                .find(|p| !p.more)
-                .map(|p| p.start + p.data.len());
-            piece.tails = first.is_some_and(|end| end != piece.start + piece.data.len());
-        }
-        self.bytes += piece.data.len();
-        entry.bytes += piece.data.len();
-        entry.pieces.push(piece);
-        if let Some(bytes) = complete(&entry.pieces) {
-            if let Some(done) = self.map.remove(&key) {
-                self.bytes = self.bytes.saturating_sub(done.bytes);
-                let mut pieces = done.pieces;
+        if complete {
+            if let Some(done) = self.take(&key) {
                 // The fragment that completes the datagram names its protocol.
-                note.finish(&mut pieces, &bytes, f, compat, h, on);
+                note.finish(&done, f, compat, h, on);
             }
-        } else if self.map.len() > MAX_DATAGRAMS || self.bytes > MAX_BYTES {
-            self.evict(key);
         }
         note
     }
 
-    fn evict(&mut self, keep: Key) {
-        while self.map.len() > MAX_DATAGRAMS || self.bytes > MAX_BYTES {
-            let Some(oldest) = self
-                .map
-                .iter()
-                .filter(|(k, _)| **k != keep)
-                .min_by_key(|(_, d)| d.first)
-                .map(|(k, _)| *k)
-            else {
+    /// Keeps the fragment, unless it takes no part. Returns its datagram and whether that is
+    /// complete now.
+    fn add(&mut self, frame: u32, data: &[u8], h: &Header) -> Option<(Key, bool)> {
+        let payload = h
+            .data_at
+            .checked_add(h.cap)
+            .and_then(|end| data.get(h.data_at..end))
+            // An IPv6 fragment the capture cut short is plain data and takes no part.
+            .filter(|_| h.cap == h.rep && h.rep != 0)?;
+        let key = (h.v6, h.src, h.dst, h.id, if h.v6 { 0 } else { h.proto });
+        // Offsets stay below 64 KiB and frames below 4 GiB.
+        let start = u32::try_from(h.offset).ok()?;
+        let end = start.checked_add(u32::try_from(payload.len()).ok()?)?;
+        let entry = self.map.entry(key).or_insert_with(|| {
+            self.started += 1;
+            self.order.insert(self.started, key);
+            Datagram {
+                serial: self.started,
+                ..Datagram::default()
+            }
+        });
+        self.pieces += 1;
+        self.bytes += payload.len();
+        let piece = Piece {
+            frame,
+            start,
+            end,
+            more: h.more,
+        };
+        let complete = entry.push(piece, payload);
+        if !complete {
+            self.evict(&key);
+        }
+        Some((key, complete))
+    }
+
+    fn take(&mut self, key: &Key) -> Option<Datagram> {
+        let gone = self.map.remove(key)?;
+        self.order.remove(&gone.serial);
+        self.pieces = self.pieces.saturating_sub(gone.pieces.len());
+        self.bytes = self.bytes.saturating_sub(gone.bytes);
+        Some(gone)
+    }
+
+    /// Drops datagrams until the rest fits. `filled` got the last fragment.
+    fn evict(&mut self, filled: &Key) {
+        loop {
+            let full = self.bytes > self.limits.bytes || self.pieces > self.limits.pieces;
+            if !full && self.map.len() <= self.limits.datagrams {
                 break;
+            }
+            // Fragments repeated without end under one identification must not cost the others.
+            let flood = full
+                && self.map.get(filled).is_some_and(|d| {
+                    d.bytes > self.limits.bytes / Limits::SHARE_BYTES
+                        || d.pieces.len() > self.limits.pieces / Limits::SHARE_PIECES
+                });
+            let gone = if flood {
+                Some(*filled)
+            } else {
+                self.order.values().find(|k| *k != filled).copied()
             };
-            if let Some(gone) = self.map.remove(&oldest) {
-                self.bytes = self.bytes.saturating_sub(gone.bytes);
+            if gone.and_then(|k| self.take(&k)).is_none() {
+                break;
             }
         }
     }
@@ -217,42 +386,6 @@ pub(crate) fn outermost(f: &Fields, on: [bool; 2]) -> Option<Header> {
     enabled
         .filter_map(|(h, _)| h.as_deref().copied())
         .min_by_key(|h| h.data_at)
-}
-
-/// The reassembled bytes when the pieces cover everything up to the tail.
-fn complete(pieces: &[Piece]) -> Option<Vec<u8>> {
-    let end = pieces
-        .iter()
-        .find(|p| !p.more)
-        .map(|p| p.start + p.data.len())?;
-    let mut sorted: Vec<&Piece> = pieces.iter().collect();
-    sorted.sort_by_key(|p| p.start);
-    // Cheap test first: the pieces by offset leave no gap before the end.
-    let mut reach = 0;
-    for p in &sorted {
-        if p.start > reach {
-            break;
-        }
-        reach = reach.max(p.start + p.data.len());
-    }
-    if reach < end {
-        return None;
-    }
-    let mut data = vec![0u8; end];
-    let mut covered = vec![false; end];
-    for p in sorted {
-        for (i, b) in p.data.iter().enumerate().take(end.saturating_sub(p.start)) {
-            let at = p.start + i;
-            // The bytes that came first stay.
-            if let (Some(slot), Some(seen)) = (data.get_mut(at), covered.get_mut(at)) {
-                if !*seen {
-                    *slot = *b;
-                    *seen = true;
-                }
-            }
-        }
-    }
-    covered.iter().all(|c| *c).then_some(data)
 }
 
 /// The name of an IP defragmentation field: `ip.*` for IPv4, `ipv6.*` for IPv6.
@@ -284,41 +417,16 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 impl Note {
-    fn finish(
-        &mut self,
-        pieces: &mut [Piece],
-        bytes: &[u8],
-        f: &Fields,
-        compat: Compat,
-        h: &Header,
-        on: [bool; 2],
-    ) {
+    fn finish(&mut self, done: &Datagram, f: &Fields, compat: Compat, h: &Header, on: [bool; 2]) {
         let v6 = h.v6;
-        // Walk the fragments by offset (equal offsets in arrival order): one that starts before
-        // the furthest end seen so far overlaps, and conflicts if its bytes differ from the ones
-        // that came first.
-        pieces.sort_by_key(|p| p.start);
-        let mut seen = 0usize;
-        for p in pieces.iter_mut() {
-            if p.start >= bytes.len() {
-                // Entirely past the end: only reported as too long.
-                continue;
-            }
-            p.overlap = p.start < seen;
-            let take = p.data.len().min(bytes.len().saturating_sub(p.start));
-            let cut = seen.saturating_sub(p.start).min(take);
-            p.conflict = cut > 0 && p.data.get(..cut) != bytes.get(p.start..p.start + cut);
-            seen = seen.max(p.start + p.data.len());
-        }
-        let order: Vec<&Piece> = pieces.iter().collect();
+        let (bytes, order) = done.assemble();
+        let bytes = bytes.as_slice();
         self.done = true;
         // IPv4 shows the bytes here; the IPv6 field has no value of its own.
         let whole = if v6 { "1".to_owned() } else { hex(bytes) };
         self.ip.push((name(v6, "fragments"), whole));
-        let end = bytes.len();
         for p in &order {
-            let long = p.start + p.data.len() > end;
-            if p.conflict || p.tails || long {
+            if p.conflict || p.tails || p.long {
                 self.ip
                     .push((name(v6, "fragment.error"), p.frame.to_string()));
             } else {
@@ -329,7 +437,7 @@ impl Note {
                 (p.overlap, name(v6, "fragment.overlap")),
                 (p.conflict, name(v6, "fragment.overlap.conflict")),
                 (p.tails, name(v6, "fragment.multipletails")),
-                (long, name(v6, "fragment.toolongfragment")),
+                (p.long, name(v6, "fragment.toolongfragment")),
             ] {
                 if on {
                     self.ip.push((name, yes.to_owned()));
@@ -337,7 +445,7 @@ impl Note {
             }
         }
         self.ip
-            .push((name(v6, "fragment.count"), pieces.len().to_string()));
+            .push((name(v6, "fragment.count"), order.len().to_string()));
         self.ip
             .push((name(v6, "reassembled.length"), bytes.len().to_string()));
         self.ip.push((name(v6, "reassembled.data"), hex(bytes)));
@@ -346,5 +454,193 @@ impl Note {
         self.chain = upper.chain;
         self.udp = upper.udp;
         self.labels = upper.labels;
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+
+    /// The rules as they were first written down: everything is walked again for each fragment.
+    fn reference(pieces: &[(Piece, Vec<u8>)]) -> Option<(Vec<u8>, Vec<Shown>)> {
+        let tail = pieces.iter().find(|(p, _)| !p.more)?.0.end as usize;
+        let mut sorted: Vec<_> = pieces.iter().collect();
+        sorted.sort_by_key(|(p, _)| p.start);
+        let mut bytes: Vec<Option<u8>> = vec![None; tail];
+        for (p, data) in &sorted {
+            for (slot, b) in bytes.iter_mut().skip(p.start as usize).zip(data) {
+                slot.get_or_insert(*b);
+            }
+        }
+        let bytes = bytes.into_iter().collect::<Option<Vec<u8>>>()?;
+        let mut seen = 0;
+        let mut shown = Vec::new();
+        for (p, data) in sorted {
+            let (start, end) = (p.start as usize, p.end as usize);
+            let inside = start < tail;
+            let known = start..seen.min(end).min(tail).max(start);
+            shown.push(Shown {
+                frame: p.frame,
+                overlap: inside && start < seen,
+                conflict: inside && data[..known.len()] != bytes[known],
+                tails: !p.more && end != tail,
+                long: end > tail,
+            });
+            if inside {
+                seen = seen.max(end);
+            }
+        }
+        Some((bytes, shown))
+    }
+
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, n: u32) -> u32 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            u32::try_from((self.0 >> 20) % u64::from(n)).expect("below n")
+        }
+    }
+
+    #[test]
+    fn any_fragments_give_what_the_plain_rules_give() {
+        let mut rnd = Random(0x9e37_79b9_7f4a_7c15);
+        let (mut finished, mut flagged) = (0, 0);
+        for _ in 0..20_000 {
+            let mut datagram = Datagram::default();
+            let mut kept: Vec<(Piece, Vec<u8>)> = Vec::new();
+            let blocks = 2 + rnd.below(12);
+            for frame in 1..40 {
+                let start = rnd.below(blocks);
+                // Lengths that are no multiple of the offset unit occur in broken packets.
+                let most = if rnd.below(4) == 0 { 9 } else { 4 };
+                let len = 1 + rnd.below(most);
+                let piece = Piece {
+                    frame,
+                    start: start * 2,
+                    end: start * 2 + len,
+                    more: rnd.below(5) != 0,
+                };
+                let noise = u8::from(rnd.below(12) == 0);
+                let data: Vec<u8> = (piece.start..piece.end)
+                    .map(|at| u8::try_from(at).expect("small") ^ noise)
+                    .collect();
+                let done = datagram.push(piece, &data);
+                kept.push((piece, data));
+                let expected = reference(&kept);
+                assert_eq!(done, expected.is_some(), "{kept:?}");
+                if let Some(expected) = expected {
+                    assert_eq!(datagram.assemble(), expected, "{kept:?}");
+                    finished += 1;
+                    flagged += u32::from(expected.1.iter().any(|s| s.conflict && s.long));
+                    break;
+                }
+            }
+        }
+        assert!(finished > 5_000 && flagged > 100, "{finished} {flagged}");
+    }
+
+    fn header(id: u32, offset: usize, more: bool, len: usize) -> Header {
+        Header {
+            src: [1; 16],
+            dst: [2; 16],
+            v6: false,
+            id,
+            proto: 253,
+            offset,
+            more,
+            data_at: 0,
+            cap: len,
+            rep: len,
+            fields_len: 0,
+            chain_len: 0,
+            labels_len: 0,
+        }
+    }
+
+    /// Feeds one fragment and says whether it completed its datagram.
+    fn feed(table: &mut IpDefrag, h: &Header) -> bool {
+        let data = vec![7; h.cap];
+        let done = table
+            .observe(1, &data, h, &Fields::default(), Compat::V42, [true; 2])
+            .is_done();
+        let (pieces, bytes) = table
+            .map
+            .values()
+            .fold((0, 0), |(n, b), d| (n + d.pieces.len(), b + d.bytes));
+        assert_eq!((table.pieces, table.bytes), (pieces, bytes));
+        assert_eq!(table.order.len(), table.map.len());
+        assert!(table.pieces <= table.limits.pieces && table.bytes <= table.limits.bytes);
+        assert!(table.map.len() <= table.limits.datagrams);
+        done
+    }
+
+    fn small() -> IpDefrag {
+        IpDefrag {
+            limits: Limits {
+                datagrams: 8,
+                bytes: 64 << 10,
+                pieces: 1024,
+            },
+            ..IpDefrag::default()
+        }
+    }
+
+    #[test]
+    fn a_datagram_repeated_without_end_costs_no_other_one() {
+        for len in [8, 4000] {
+            let mut table = small();
+            assert!(!feed(&mut table, &header(1, 0, true, 1000)));
+            for _ in 0..3000 {
+                assert!(!feed(&mut table, &header(2, 8, true, len)));
+            }
+            assert!(feed(&mut table, &header(1, 1000, false, 1000)), "{len}");
+        }
+    }
+
+    #[test]
+    fn the_datagrams_started_first_make_room() {
+        // None is a flood: the oldest ones are dropped, never the one that
+        // the last fragment belongs to.
+        let mut table = small();
+        for id in 1..200 {
+            assert!(!feed(&mut table, &header(id, 0, true, 2000)));
+            assert!(table.map.len() <= 8);
+        }
+        assert!(!feed(&mut table, &header(1, 2000, false, 8)), "dropped");
+        assert!(feed(&mut table, &header(199, 2000, false, 8)));
+        assert!(feed(&mut table, &header(198, 2000, false, 8)));
+    }
+
+    #[test]
+    fn half_a_million_fragments_of_one_datagram_take_no_time() {
+        // Every second block, so that nothing merges, and in an order that jumps around.
+        let mut datagram = Datagram::default();
+        for n in 0..500_000u32 {
+            let start = (n * 1237 % 4096) * 16;
+            let piece = Piece {
+                frame: n,
+                start,
+                end: start + 8,
+                more: true,
+            };
+            assert!(!datagram.push(piece, &[0; 8]));
+        }
+        assert_eq!(datagram.ranges.len(), 4096);
+        // Tiny fragments fill the holes, the last one completes it.
+        for n in 0..4096u32 {
+            let piece = Piece {
+                frame: n,
+                start: n * 16 + 8,
+                end: n * 16 + 16,
+                more: n < 4095,
+            };
+            assert_eq!(datagram.push(piece, &[0; 8]), n == 4095);
+        }
+        assert_eq!(datagram.ranges, [(0, 65536)]);
+        assert_eq!(datagram.assemble().0.len(), 65536);
     }
 }

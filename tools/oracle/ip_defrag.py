@@ -236,6 +236,33 @@ def nested(outer, inner, cut=False):
     return [make(data[:40], 0, True, 0x66, proto), make(data[40:], 40, False, 0x66, proto)]
 
 
+def large(rnd, order, v6=False):
+    """One datagram in thousands of tiny fragments, some repeated, a few of them changed (#830)."""
+    make = fragment6 if v6 else fragment
+    data = body(17, 16376)
+    pieces = [(at, at + 8, at + 8 < len(data)) for at in range(0, len(data), 8)]
+    frames = [make(data[a:b], a, more) for a, b, more in pieces]
+    for a, b, more in rnd.sample(pieces[:-1], 200):
+        repeated = data[a:b] if rnd.random() < 0.8 else bytes(8)
+        frames.insert(rnd.randrange(len(frames)), make(repeated, a, more))
+    if order == "reverse":
+        frames.reverse()
+    elif order == "random":
+        rnd.shuffle(frames)
+    return frames
+
+
+def crowd(rnd):
+    """Many datagrams of a few fragments each, all of them open at the same time."""
+    data = body(17, 120)
+    frames = []
+    for at in rnd.sample(range(0, 128, 32), 4):
+        batch = [fragment(data[at : at + 32], at, at < 96, ident) for ident in range(1000)]
+        rnd.shuffle(batch)
+        frames += batch
+    return frames
+
+
 def run_file(program, path, args, env=None):
     """The rows of a run that must work, over a file (`-2` cannot read the standard input)."""
     command = [program, "-n", "-r", path, "-T", "fields", *args]
@@ -278,6 +305,10 @@ def check(count=300):
     captures = {
         f"nested {flags}": pcap(nested(*flags)) for flags in itertools.product((0, 1), repeat=3)
     }
+    for order, v6 in itertools.product(("in order", "reverse", "random"), (False, True)):
+        frames = large(random.Random(len(captures)), order, v6)
+        captures[f"many fragments {order} v6={v6}"] = pcap(frames)
+    captures["many datagrams"] = pcap(crowd(random.Random(1)))
     for seed in range(8):
         captures[f"seed {seed}"] = pcap(scenario(random.Random(seed), False, bool(seed % 2)))
     files = [os.path.join(corpus, name) for name in ("ipv4_fragments.pcap", "ip_fragments.pcap")]
