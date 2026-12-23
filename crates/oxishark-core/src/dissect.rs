@@ -4161,7 +4161,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         // header length below 20 ends the dissection before the rest of the header is read, and
         // one that is not all there is an exception only if an option needs the missing bytes.
         let end = if byte(d, 12).is_some_and(|b| b >> 4 < 5) {
-            16
+            if f.compat().is_46() { 14 } else { 16 }
         } else {
             20
         };
@@ -4393,7 +4393,8 @@ fn tcp_app(
                         f.exception(false);
                     }
                 }
-                None if payload.len() < rep.min(4) => f.exception(true),
+                // (one byte of two or three is `data` all the same)
+                None if rep >= 4 && payload.len() < 4 => f.exception(true),
                 // An unclaimed payload inside an ICMP quote is not a hierarchy node.
                 None if quote != Quote::No => {}
                 None if owner == crate::http::Owner::Other && crate::tls::heuristic(payload) => {

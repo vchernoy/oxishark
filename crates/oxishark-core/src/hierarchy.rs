@@ -124,11 +124,17 @@ impl Hierarchy {
             .segment()
             .filter(|segment| segment.in_error)
             .and_then(|segment| fields.chain().get(..segment.chain_at));
+        let v46 = compat.is_46();
+        // Nor has the one of a quoted UDP datagram on 4.6 (observed on 4.6.4 and, for `data`, 4.6.10).
+        let quoted = quoted.or_else(|| {
+            fields.5.udp.last().filter(|udp| v46 && udp.error)?;
+            let chain = fields.chain();
+            let icmp = chain.iter().rposition(|p| matches!(*p, "icmp" | "icmpv6"))?;
+            chain.get(..=icmp)
+        });
         // 4.6 has no tcp.segments pseudo-protocol.
         let chain = quoted.unwrap_or(fields.chain()).iter().copied();
-        let chain = chain.filter(|name| {
-            *name != "tcp.segments" || !matches!(compat, Compat::V46 | Compat::V46Early)
-        });
+        let chain = chain.filter(|name| !v46 || *name != "tcp.segments");
         self.count(chain, u64::from(bytes));
     }
 

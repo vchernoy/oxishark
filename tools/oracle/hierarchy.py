@@ -2,9 +2,9 @@
 """The protocol chain (`io,phs`) of single frames: quoted, cut, tagged and repeated packets.
 
 Every case is a conversation of its own, and every frame gets its own table
-(`-z io,phs,frame.number==N`), so a difference names the frame. The rules were observed on tshark
-4.2.2 (docs/tshark-behaviour.md, "The chain of single frames"): there every table has to be the
-same. On other releases the differing frames are only reported, until somebody looks at them.
+(`-z io,phs,frame.number==N`), so a difference names the frame. The rules were observed on the
+releases in `OBSERVED` (docs/tshark-behaviour.md, "The chain of single frames"): there every table
+has to be the same. On other releases the differing frames are only reported.
 
 Issues #650, #658, #659.
 """
@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CLI = os.getenv("OXISHARK", ROOT / "target/release/oxishark")
 GLOBAL = struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
 CHUNK = 250
+OBSERVED = ("4.2.2", "4.4.7", "4.6.4")
 GET = b"GET / HTTP/1.1\r\nHost: a\r\n\r\n"
 OK = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nab"
 POST = b"POST / HTTP/1.1\r\nContent-Length: 30\r\n\r\n" + b"x" * 30
@@ -93,11 +94,13 @@ def quoted():
 
 def cuts():
     """Where a cut header or message is short, and where it is malformed."""
+    port = 40000
     for words in (2, 5):
         for size in range(4, 27):
-            segment = tcp(40000 + size, 5001, 1, 0, 0x18, bytes(8), words=words)[:size]
-            frame = ethernet(ip(False, 1, 2, 6, segment))
             for cut in range(4, size + 1):
+                port += 1  # a repeated segment is another matter
+                segment = tcp(port, 5001, 1, 0, 0x18, bytes(8), words=words)[:size]
+                frame = ethernet(ip(False, 1, 2, 6, segment))
                 yield f"tcp header words {words} size {size} cut {cut}", frame, 34 + cut
     port = 20000
     for payload in (GET, OK, POST, b"hello, no message\r\nx\r\n", b"\0\1\2\3\4\5"):
@@ -272,7 +275,7 @@ def main():
         differ += check(part.__name__, part())
     off = ["-o", "tcp.desegment_tcp_streams:FALSE"]
     differ += check("HTTP without reassembly", (c for c in cuts() if c[0].startswith("http")), off)
-    if differ and tshark_table.version().startswith("4.2."):
+    if differ and tshark_table.version() in OBSERVED:
         sys.exit(f"{differ} chains differ on {tshark_table.version()}")
 
 
