@@ -74,14 +74,21 @@ impl Logs {
         };
         let seen = self.conn.add(&p);
         self.ended();
+        if seen.ignored {
+            return;
+        }
         let ctx = analyzer::Ctx {
             frame,
             fields,
             conn: &seen,
             packet: &p,
+            keep: std::cell::Cell::new(false),
         };
         for a in &mut self.analyzers {
             a.packet(&ctx);
+        }
+        if ctx.keep.get() {
+            self.conn.keep(seen.index);
         }
     }
 

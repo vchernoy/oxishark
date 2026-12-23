@@ -1,8 +1,8 @@
 // Connections tab of the page (docs/oxiwatch.md) against the `oxiwatch` command: for each capture the
 // "Download conn.log" text must equal `oxiwatch -r <capture> --stdout` line by line (except the
 // #open/#close clock lines), the table must have one row per connection, and every protocol log in
-// the tab's log picker (dns.log, http.log, ssl.log, x509.log, ssh.log, dhcp.log, ntp*.log) must have one row
-// per line of `oxiwatch -r <capture> --stdout --log <name>` and download exactly that text. A click
+// the tab's log picker (dns.log, http.log, ssl.log, x509.log, ftp.log, ssh.log, dhcp.log, ntp*.log) must have
+// one row per line of `oxiwatch -r <capture> --stdout --log <name>` and download exactly that text. A click
 // on a row (of conn.log or of a protocol log) must set its connection's display filter and show
 // exactly the packets `oxishark -Y <filter>` selects, and on a 390 px phone screen the tab strip and
 // the page must fit while the table scrolls in its own container.
@@ -19,13 +19,13 @@ import { serve } from "./serve.mjs";
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const playwright = createRequire(import.meta.url)("playwright");
 const [browserName = "chromium", ...given] = process.argv.slice(2);
-// Every capture of web/examples and captures that give the other logs (ssl, ssh, dhcp, ntp).
+// Every capture of web/examples and captures that give the other logs (ssl, ftp, ssh, dhcp, ntp).
 const examples = readdirSync(join(root, "web/examples")).filter((f) => f.endsWith(".pcap")).sort().map((f) => `web/examples/${f}`);
 const files = given.length ? given.map((f) => resolve(f)) : [
   ...examples,
   "corpus/synthetic/tcp_http.pcap", "corpus/synthetic/arp_icmp.pcap", "corpus/loopback/dns_loopback.pcap",
   "corpus/synthetic/tls12_443.pcap", "corpus/synthetic/dhcp_lease.pcap", "corpus/synthetic/edge_seed100.pcap",
-  "crates/oxiwatch/tests/data/zeek_ssh.pcap", "crates/oxiwatch/tests/data/zeek_ntp.pcap",
+  "crates/oxiwatch/tests/data/ftp_cases.pcap", "crates/oxiwatch/tests/data/zeek_ssh.pcap", "crates/oxiwatch/tests/data/zeek_ntp.pcap",
 ].map((f) => join(root, f));
 const oxishark = join(root, "target/release/oxishark");
 const oxiwatch = join(root, "target/release/oxiwatch");

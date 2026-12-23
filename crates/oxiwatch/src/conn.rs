@@ -7,12 +7,17 @@
 use crate::frag::Defrag;
 use crate::packet::{Packet, TCP_ACK, TCP_SYN, Transport};
 use crate::tcp::{History, Scaled, Segment, Signals, State, Tcp};
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::net::IpAddr;
 
 /// Zeek's default inactivity timeouts, in nanoseconds.
 const TCP_TIMEOUT: u64 = 300_000_000_000;
 const OTHER_TIMEOUT: u64 = 60_000_000_000;
+/// Zeek's `Conn::analyzer_inactivity_timeouts` (FTP and SSH) and `Conn::port_inactivity_timeouts`:
+/// sessions that people leave idle may be quiet for an hour.
+const SESSION_TIMEOUT: u64 = 3_600_000_000_000;
+const SESSION_PORTS: [u16; 4] = [21, 22, 23, 513];
 /// Zeek's TCP timers (`zeek -e 'print tcp_SYN_timeout, ...'`), in nanoseconds:
 /// `tcp_SYN_timeout`, `tcp_attempt_delay`, `tcp_close_delay` and `tcp_connection_linger` are
 /// 5 s, `tcp_session_timer` is 6 s.
@@ -46,6 +51,46 @@ struct Due {
     index: u64,
     generation: u32,
     timer: Timer,
+}
+
+/// The timers, earliest first. Each kind has one delay, so its timers are nearly always queued in
+/// the order of their times: those wait in a line of their kind, which costs the same however many
+/// connections are open; the few that come out of order go into a heap.
+#[derive(Debug, Clone, Default)]
+struct Queue {
+    lines: [VecDeque<Due>; 4],
+    rest: BinaryHeap<Reverse<Due>>,
+}
+
+impl Queue {
+    fn push(&mut self, due: Due) {
+        match self.lines.get_mut(due.timer as usize) {
+            Some(line) if line.back().is_none_or(|last| *last <= due) => line.push_back(due),
+            _ => self.rest.push(Reverse(due)),
+        }
+    }
+
+    /// Takes the first timer if it is due by `now`.
+    fn pop(&mut self, now: u64) -> Option<Due> {
+        let mut first = self.rest.peek().map(|r| (r.0, None));
+        for (i, line) in self.lines.iter().enumerate() {
+            if let Some(&due) = line.front() {
+                if first.is_none_or(|(f, _)| due < f) {
+                    first = Some((due, Some(i)));
+                }
+            }
+        }
+        let (due, line) = first.filter(|(f, _)| f.at <= now)?;
+        match line.and_then(|i| self.lines.get_mut(i)) {
+            Some(line) => {
+                line.pop_front();
+            }
+            None => {
+                self.rest.pop();
+            }
+        }
+        Some(due)
+    }
 }
 
 /// Zeek 9.0.2's default `likely_server_ports` (`zeek -e 'event zeek_init() { print
@@ -181,8 +226,11 @@ pub struct Seen {
     /// The connection's number, in the order of creation ([`Conn::index`]): the key an analyzer
     /// keeps its state under.
     pub index: u64,
-    /// This packet created the connection.
+    /// This is the connection's first packet that is not [`Seen::ignored`].
     pub new: bool,
+    /// The packet only shows in the connection's `history`: its checksum is bad, and the table
+    /// checks checksums ([`Table::checking_checksums`]). Protocol analyzers do not get it.
+    pub ignored: bool,
     /// The connection's originator and responder.
     pub orig: (IpAddr, u16),
     /// The responder.
@@ -253,6 +301,7 @@ impl History for Book {
 }
 
 /// What is kept about an open connection beside its row; dropped when the connection ends.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone)]
 struct Live {
     /// Both endpoints' TCP state (only for TCP).
@@ -263,6 +312,8 @@ struct Live {
     udp_len: [Option<i64>; 2],
     /// Bad checksums per side, for `C`/`c` on UDP (TCP keeps its own per endpoint).
     udp_chk: [Scaled; 2],
+    /// A packet that is not ignored was seen.
+    started: bool,
     /// The DNS analyzer has parsed its first message.
     dns_seen: bool,
     /// The DNS analyzer gave up on the connection.
@@ -271,6 +322,8 @@ struct Live {
     generation: u32,
     /// The TCP connection has not finished or been reset (its periodic check goes on).
     active: bool,
+    /// How long the connection may be quiet (Zeek's inactivity timeout).
+    timeout: u64,
 }
 
 /// Timers started by a packet, for the table's queue.
@@ -345,7 +398,7 @@ pub struct Table {
     /// Check TCP and UDP checksums (as Zeek does without `-C`).
     checksums: bool,
     /// Timers of the open connections, earliest first.
-    queue: std::collections::BinaryHeap<std::cmp::Reverse<Due>>,
+    queue: Queue,
     /// Timers queued so far (ties keep their order).
     order: u64,
     /// The timers of the packet at hand (kept to reuse its memory).
@@ -363,7 +416,7 @@ impl Default for Table {
             ended: Vec::new(),
             defrag: Defrag::default(),
             checksums: false,
-            queue: std::collections::BinaryHeap::new(),
+            queue: Queue::default(),
             order: 0,
             timers: Vec::new(),
             sweep_open: SWEEP_OPEN,
@@ -450,6 +503,7 @@ impl Table {
                 uid: Uid([b'0'; 18]),
                 index,
                 new,
+                ignored: false,
                 orig: sender,
                 resp: receiver,
                 proto,
@@ -461,18 +515,22 @@ impl Table {
         let side = update(conn, live, &mut self.timers, side, p, self.checksums);
         for (at, timer) in self.timers.drain(..) {
             self.order += 1;
-            self.queue.push(std::cmp::Reverse(Due {
+            self.queue.push(Due {
                 at,
                 order: self.order,
                 index,
                 generation: live.generation,
                 timer,
-            }));
+            });
         }
+        let ignored = self.checksums && p.bad_checksum;
+        let new = !ignored && !live.started;
+        live.started |= !ignored;
         Seen {
             uid: conn.uid,
             index,
             new,
+            ignored,
             orig: conn.orig,
             resp: conn.resp,
             proto: conn.proto,
@@ -512,7 +570,7 @@ impl Table {
             .open
             .values()
             .copied()
-            .filter(|&i| self.conns.get(place(i)).is_some_and(|c| quiet(c, now)))
+            .filter(|&i| self.at(i).is_some_and(|(c, l)| quiet(c, l, now)))
             .collect();
         quiet.sort_unstable();
         for index in quiet {
@@ -533,6 +591,13 @@ impl Table {
         open.sort_unstable();
         for index in open {
             self.end(index);
+        }
+    }
+
+    /// The connection carries a protocol whose sessions may be quiet for an hour.
+    pub(crate) fn keep(&mut self, index: u64) {
+        if let Some(Some(live)) = self.live.get_mut(place(index)) {
+            live.timeout = SESSION_TIMEOUT;
         }
     }
 
@@ -619,6 +684,7 @@ fn begin(
         book.history.push('^');
     }
     let live = Live {
+        started: false,
         tcp: (proto == Proto::Tcp).then(Box::default),
         book,
         udp_len: [None; 2],
@@ -627,6 +693,11 @@ fn begin(
         dns_done: false,
         generation: 0,
         active: true,
+        timeout: if proto == Proto::Tcp {
+            TCP_TIMEOUT
+        } else {
+            OTHER_TIMEOUT
+        },
     };
     (conn, live)
 }
@@ -671,7 +742,7 @@ fn fire(conn: &Conn, live: &Live, timer: Timer, now: u64) -> Result<Option<u64>,
             if !live.active {
                 return Ok(None);
             }
-            if quiet(conn, now) {
+            if quiet(conn, live, now) {
                 return Err(());
             }
             if conn.last.saturating_add(SECONDS_5) < now {
@@ -704,11 +775,7 @@ fn fire(conn: &Conn, live: &Live, timer: Timer, now: u64) -> Result<Option<u64>,
 impl Table {
     /// Runs every timer due by `now`.
     fn advance(&mut self, now: u64) {
-        while let Some(std::cmp::Reverse(due)) = self.queue.peek().copied() {
-            if due.at > now {
-                return;
-            }
-            self.queue.pop();
+        while let Some(due) = self.queue.pop(now) {
             let Some((conn, live)) = self.at(due.index) else {
                 continue;
             };
@@ -718,39 +785,31 @@ impl Table {
             }
             match fire(conn, live, due.timer, now) {
                 Err(()) => self.end(due.index),
-                Ok(Some(at)) => {
+                // At the end of the time range the timer cannot move on: it is dropped.
+                Ok(Some(at)) if at > now => {
                     self.order += 1;
-                    self.queue.push(std::cmp::Reverse(Due {
+                    self.queue.push(Due {
                         at,
                         order: self.order,
                         ..due
-                    }));
+                    });
                 }
-                Ok(None) => {}
+                Ok(_) => {}
             }
         }
-    }
-}
-
-/// How long a connection may be quiet (Zeek's inactivity timeout).
-fn timeout(proto: Proto) -> u64 {
-    if proto == Proto::Tcp {
-        TCP_TIMEOUT
-    } else {
-        OTHER_TIMEOUT
     }
 }
 
 /// Whether a connection has been quiet for longer than Zeek's inactivity timeout. A packet on its
 /// endpoints would start a new connection anyway; the extra minute leaves room for packets
 /// captured out of order.
-fn quiet(conn: &Conn, now: u64) -> bool {
-    now.saturating_sub(conn.last) >= timeout(conn.proto).saturating_add(OTHER_TIMEOUT)
+fn quiet(conn: &Conn, live: &Live, now: u64) -> bool {
+    now.saturating_sub(conn.last) >= live.timeout.saturating_add(OTHER_TIMEOUT)
 }
 
 /// Whether `p` begins a new connection on the same endpoints instead of continuing the open one.
 fn starts_anew(conn: &Conn, live: &Live, p: &Packet) -> bool {
-    if p.ts.saturating_sub(conn.last) >= timeout(conn.proto) {
+    if p.ts.saturating_sub(conn.last) >= live.timeout {
         return true;
     }
     if let Transport::Tcp {
@@ -835,9 +894,13 @@ fn update(
             };
             let now = tcp.segment(side, s, &mut live.book);
             let signals = tcp.signals;
+            let established = tcp.ends.iter().all(|e| e.state == State::Established);
             if now != side {
                 swap_roles(conn);
                 side = now;
+            }
+            if established && SESSION_PORTS.contains(&conn.resp.1) {
+                live.timeout = SESSION_TIMEOUT;
             }
             if live.book.touched {
                 conn.last = p.ts;
@@ -1075,6 +1138,40 @@ mod tests {
         assert_eq!(rows.first().map(|c| c.pkts), Some([4, 0]));
         assert_eq!(rows.last().map(|c| c.index), Some(3001));
         assert_eq!(format!("{snapshot:?}"), format!("{rows:?}"));
+    }
+
+    #[test]
+    fn timers_stop_at_the_end_of_time() {
+        // A DNS port, whose connections have a timer that is set again and again.
+        let mut p = datagram(0, 1);
+        p.transport = Transport::Udp {
+            sport: 1,
+            dport: 53,
+            payload: 4,
+            ulen: Some(12),
+            bad: false,
+        };
+        let mut t = Table::default();
+        p.ts = u64::MAX - 1;
+        t.add(&p);
+        p.ts = u64::MAX;
+        t.add(&p);
+        t.add(&p);
+        assert_eq!(t.len(), 1);
+    }
+
+    #[test]
+    fn bad_checksums_do_not_start_a_connection_for_the_analyzers() {
+        let mut t = Table::checking_checksums();
+        let mut p = datagram(1, 1);
+        p.bad_checksum = true;
+        let seen = t.add(&p);
+        assert!(seen.ignored && !seen.new);
+        p.bad_checksum = false;
+        let seen = t.add(&p);
+        assert!(!seen.ignored && seen.new);
+        assert!(!t.add(&p).new);
+        assert_eq!(t.len(), 1);
     }
 
     #[test]
