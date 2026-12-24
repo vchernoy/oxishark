@@ -1,7 +1,8 @@
 """Live capture: the same arguments to tshark and oxishark on the loopback interface.
 
 Every case captures only the datagrams that this script sends to a port of its own. Without the
-right to capture (root, or dumpcap with cap_net_raw) the script says so and checks nothing.
+right to capture (root, or dumpcap with cap_net_raw) the script says so and checks nothing, or
+fails if OXISHARK_REQUIRE_CAPTURE is set, as it is in CI.
 """
 
 import difflib
@@ -21,7 +22,20 @@ CLI = os.getenv("OXISHARK", str(ROOT / "target/release/oxishark"))
 FIELDS = ["-Tfields", "-eframe.number", "-eudp.length", "-eframe.interface_name", "-n"]
 VERSION = re.search(r"\d+\.\d+", subprocess.check_output(["tshark", "-v"], text=True))[0]
 ENV = os.environ | {"OXISHARK_COMPAT": VERSION}
+OLD = tuple(map(int, VERSION.split("."))) < (4, 3)
 PCAP = ROOT / "corpus/synthetic/tcp_http.pcap"
+
+
+# Values that are refused before anything is captured. Another name for -b is ignored by 4.2.
+STOPS = [
+    *("bogus:1", "bogus", ":1", "duration:-1", "filesize:0", "filesize:x", "filesize:-1"),
+    *("filesize:4294967296", "files:0", "files:-1", "files:2147483648", "packets:0", "packets:x"),
+]
+RINGS = [
+    *("bogus", "duration:-1", "filesize:0", "filesize:-1", "filesize:4294967296", "files:-1"),
+    *("files:0", "packets:-1", "interval:0", "interval:1.5", "nametimenum:0", "printname:"),
+    *([] if OLD else ["bogus:1"]),
+]
 
 
 class Traffic:
@@ -100,6 +114,25 @@ def until_signal(tool, args, sig):
     return proc.returncode, consecutive, said
 
 
+def with_ignored_hangup(tool, args):
+    """Whether the capture outlives a SIGHUP that was ignored when it started, as with nohup."""
+    command = ["sh", "-c", 'trap "" HUP; exec "$@"', "sh", tool, *args, "-l"]
+    with subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=ENV
+    ) as proc:
+        if not proc.stdout.readline():
+            raise SystemExit(f"no rows from {tool}")
+        proc.send_signal(signal.SIGHUP)
+        try:
+            proc.wait(1)
+            survived = False
+        except subprocess.TimeoutExpired:
+            survived = True
+            proc.send_signal(signal.SIGTERM)
+        proc.communicate(timeout=15)
+    return survived, proc.returncode
+
+
 def saved(tool, args, directory):
     """The files that a capture leaves: number, type, link type and packets of each."""
     subprocess.run(
@@ -133,6 +166,9 @@ def main():
     )
     if probe.returncode:
         reason = messages("tshark", probe.stderr).splitlines()[-3:]
+        if os.getenv("OXISHARK_REQUIRE_CAPTURE"):
+            print(f"live capture: this user cannot capture on lo {reason}")
+            return 1
         print(f"live capture: skipped, this user cannot capture on lo {reason}")
         return 0
     passed = []
@@ -171,8 +207,34 @@ def main():
             [*only, *FIELDS, "-w", f"{directory}/x", "-Y", "udp"],
             [*only, "-w", f"{directory}/x", "-F", "snoop"],
             [*only, "-w", "-", "-b", "filesize:1"],
+            [*only, "-w", f"{directory}/no/such/file"],
+            [*only, "-w", f"{directory}/no/such/file", "-F", "pcap"],
+            [*only, "-w", directory],
+            [*three, "-q", "-Y", "frame.number==2"],
+            *([*three, *FIELDS, "-a", bad] for bad in STOPS),
+            *([*three, *FIELDS, "-b", bad] for bad in RINGS),
         ]:
             passed.append(same(args))
+        # Next to a file: the filter of an interface goes unused, a default one is an error.
+        # -a filesize ends the reading at the first record that begins at this byte or later.
+        read = ["-r", str(PCAP), *FIELDS]
+        for args in [
+            ["-i", "lo", "-f", "udp", "-s", "9", "-B", "1", "-p"],
+            ["-f", "udp", "-i", "lo"],
+            ["-f", "udp"],
+            *(["-a", f"filesize:{n}"] for n in (1, 24, 25, 100, 500, 1000, 4294967295)),
+            ["-a", "filesize:500", "-a", "filesize:25"],
+            ["-a", "filesize:500", "-c", "2"],
+            ["-a", "filesize:500", "-Y", "frame.number>2"],
+            ["-2", "-a", "filesize:500"],
+            ["-2", "-R", "tcp.dstport==80", "-a", "filesize:500"],
+            ["-b", "packets:1"],
+            ["-a", "files:1"],
+            ["-a", "duration:1"],
+        ]:
+            passed.append(same([*read, *args]))
+        for path in [f"{directory}/no/such/file"]:
+            passed.append(same(["-r", str(PCAP), "-w", path]))
         # The addresses of the table are the same in both runs, the port of the sender is not.
         rows = [
             (code, len(out.splitlines()), said)
@@ -189,9 +251,18 @@ def main():
             if not passed[-1]:
                 print(f"differs: {sig!r} {ends}")
 
+        ends = [with_ignored_hangup(tool, [*only, *FIELDS]) for tool in ("tshark", CLI)]
+        passed.append(ends[0] == ends[1])
+        if not passed[-1]:
+            print(f"differs: ignored SIGHUP {ends}")
+
         for args in [
             three,
             [*three, "-F", "pcap"],
+            # pcapng, because dumpcap writes no pcap for several interfaces.
+            ["-i", "lo", *three, "-F", "pcap"],
+            *([] if OLD else [[*three, "-F", "nsecpcap"]]),
+            [*only, "-b", "packets:2", "-b", "nametimenum:2", "-c", "3"],
             [*three, "-g"],
             [*only, "-a", "filesize:1"],
             [*only, "-b", "packets:2", "-c", "5"],

@@ -1062,13 +1062,15 @@ fn list(program: &Program, args: &[OsString]) -> Result<(String, String), String
     }
     // Lines of others come before the message: warnings of the dynamic linker, for example.
     let name = program.kind.name();
-    let own = format!("{name}: ");
-    let message = match err.split_once(own.as_str()) {
-        Some((before, message)) if before.is_empty() || before.ends_with('\n') => {
-            let _ = io::stderr().write_all(before.as_bytes());
+    let text = format!("\n{err}");
+    let message = match text.split_once(&format!("\n{name}: ")) {
+        Some((before, message)) => {
+            for line in before.lines().skip(1) {
+                let _ = writeln!(io::stderr(), "{line}");
+            }
             message.trim()
         }
-        _ => err.trim(),
+        None => err.trim(),
     };
     Err(if message.is_empty() {
         format!("{name} failed ({})", output.status)

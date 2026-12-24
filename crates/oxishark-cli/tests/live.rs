@@ -365,6 +365,15 @@ fn lists_come_from_the_program() {
         fake.run(&["-L"]),
         (Some(5), String::new(), "oxishark: No.\n".into())
     );
+    // The dynamic linker names the program with its path.
+    fake.script(
+        "dumpcap",
+        "#!/bin/sh\nprintf '/bin/dumpcap: old library\\ndumpcap: No.\\n(Why)\\n' >&2; exit 2\n",
+    );
+    assert_eq!(
+        fake.run(&["-L"]).2,
+        "/bin/dumpcap: old library\noxishark: No.\n(Why)\n"
+    );
 
     let fake = Fake::new(
         "tcpdump",
