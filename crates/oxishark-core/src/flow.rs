@@ -1435,11 +1435,7 @@ impl Conv {
         let waiting = prefs.desegment && tunnel.conv.pair(dir).0.reasm.is_some();
         // tshark does not read HTTP inside HTTP: not on a port of its own, and not once the
         // heuristic took the inner conversation (the segment it took it by is shown).
-        let http = !nests
-            && crate::http::owns(port)
-            && !(prefs.desegment && tunnel.conv.tls_waits(seg, dir, payload))
-            && crate::http::tcp_owner(sport, dport, bytes, seg.compat) == crate::http::Owner::Http;
-        if http || bound && !waiting {
+        if !nests && crate::http::owns(port) || bound && !waiting {
             if !bytes.is_empty() {
                 show(vec!["http", "data"], Vec::new(), Vec::new(), false);
             }
@@ -1477,6 +1473,10 @@ impl Conv {
         );
         if let Some(Some(input)) = tap {
             input.tunnel = u8::try_from(passed.len()).unwrap_or(u8::MAX);
+        }
+        if nests && tunnel.conv.http_bound {
+            // HTTP found by the heuristic takes the conversation from TLS that was found by it.
+            tunnel.conv.tls.bound = false;
         }
         tunnel.conv.open_tunnel(seg.compat, &passed);
         if bytes.is_empty() && note.reasm.is_none() {

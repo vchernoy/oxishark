@@ -231,9 +231,18 @@ pub(crate) fn line(d: &[u8], at: usize) -> Option<(&[u8], usize)> {
     Some((text, at + next))
 }
 
+/// At least the length of every entry of [`METHODS`] (a test checks it).
+const LONGEST_METHOD: usize = 32;
+
 /// Request method of a request line: the token before the first space (or the whole line).
 pub(crate) fn method(l: &[u8]) -> Option<&[u8]> {
-    let m = l.split(|&c| c == b' ').next().unwrap_or(&[]);
+    // (a body may be one long line: only its start can hold a method)
+    let head = l.get(..=LONGEST_METHOD).unwrap_or(l);
+    let m = match head.iter().position(|&c| c == b' ') {
+        Some(end) => l.get(..end)?,
+        None if l.len() <= LONGEST_METHOD => l,
+        None => return None,
+    };
     METHODS.iter().any(|k| k.as_bytes() == m).then_some(m)
 }
 
@@ -317,7 +326,7 @@ fn status_code(l: &[u8]) -> Option<Option<u32>> {
 /// The first line of a message with no request or status line: `name:` with a non-empty name of
 /// the characters tshark accepts in header names.
 fn valid_header_start(l: &[u8]) -> bool {
-    let Some(colon) = l.iter().position(|&c| c == b':') else {
+    let Some(colon) = memchr::memchr(b':', l) else {
         return false;
     };
     colon > 0
@@ -1337,6 +1346,18 @@ fn heuristic(d: &[u8]) -> bool {
 #[cfg(test)]
 mod payload_port_tests {
     use super::*;
+
+    #[test]
+    fn every_method_is_found_at_the_start_of_a_line() {
+        for name in METHODS {
+            assert!(name.len() <= LONGEST_METHOD);
+            assert_eq!(method(name.as_bytes()), Some(name.as_bytes()));
+            let line = format!("{name} {}", "x".repeat(100));
+            assert_eq!(method(line.as_bytes()), Some(name.as_bytes()));
+        }
+        assert_eq!(method(&[b'x'; 100]), None);
+        assert_eq!(method(b"GETS / HTTP/1.1"), None);
+    }
 
     #[test]
     fn long_lines_still_use_the_first_terminator() {

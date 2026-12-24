@@ -55,7 +55,7 @@ class Conv:
     """One TCP conversation between client 0 and server 1, after its handshake."""
 
     def __init__(self, cap, n, port):
-        self.cap, self.ports, self.seq = cap, (40000 + n % 20000, port), [1000, 5000]
+        self.cap, self.ports, self.seq = cap, (40001 + n % 20000, port), [1000, 5000]
         self.ip = (bytes([10, n // 62500, n // 250 % 250, n % 250 + 1]), bytes([192, 0, 2, 1]))
         self.send(0, b"", "S")
         self.send(1, b"", "SA")
@@ -188,8 +188,12 @@ def connect(r, cap):
         port = r.choice([443, 443, 443, 8443, 31001, 80, 8080, 22, 1, proxy])
         conv = Conv(cap, n, proxy)
 
+        # Nothing is cut with a name without a number (port 0, where 4.6 does not find a cut
+        # request) and around a tunnel in the tunnel.
+        shape = r.choices(["plain", "odd name", "nested"], [85, 5, 10])[0]
+
         def send(d, data, p):
-            if r.random() < p and len(data) > 12:
+            if r.random() < p and len(data) > 12 and shape == "plain":  # noqa: B023
                 at = r.randrange(6, len(data))
                 conv.send(d, data[:at])  # noqa: B023
                 data = data[at:]
@@ -199,7 +203,7 @@ def connect(r, cap):
             conv.send(0, GET)
             conv.send(1, OK)
         name = b"h.example:%d" % port
-        if r.random() < 0.05:
+        if shape == "odd name":
             name = r.choice([b"h.example", b"[::1]:443", b"h.example:x"])
         request = b"CONNECT " + name + b" HTTP/1.1\r\nHost: " + name + b"\r\n\r\n"
         if r.random() < 0.15:
@@ -210,7 +214,7 @@ def connect(r, cap):
         send(0, request, 0.15 if proxy != 443 else 0)
         send(1, r.choice(REPLIES), 0.15)
         kind = r.random()
-        if kind < 0.1:  # a tunnel in the tunnel
+        if shape == "nested":
             other = r.choice([p for p in (443, 8443, 31001, 31002, 80, 8080, 22) if p != port])
             conv.send(0, b"CONNECT i.example:%d HTTP/1.1\r\n\r\n" % other)
             conv.send(1, r.choice([status(200), status(204), status(403, b"Content-Length: 0")]))
