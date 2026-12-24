@@ -287,7 +287,7 @@ def main():
                 print(*difflib.ndiff(*(list(map(str, f)) for f in files)), sep="\n")
 
     # tshark also lists its extcap programs, after the interfaces.
-    # Ubuntu's AppArmor profile hides RDMA devices from tshark; they come last. Some CI runners have one.
+    # Some CI runners have an RDMA device: it comes last, and AppArmor hides it from tshark.
     ours, theirs = (run(tool, ["-D"])[1].splitlines() for tool in (CLI, "tshark"))
     rdma = Path("/sys/class/infiniband")
     while ours and rdma.is_dir() and ours[-1].split(". ", 1)[1] in os.listdir(rdma):
