@@ -660,7 +660,7 @@ arrives before the reply was seen is read as HTTP: a TLS record there shows noth
 200 have none. `-z follow,http` is not supported by oxishark.
 
 Not modelled: protocols that put segments together themselves (SMTP, IRC, DNS over TCP) inside a tunnel; a server that speaks
-first, with something other than TLS, in a tunnel in a tunnel; and with reassembly off
+first in a tunnel in a tunnel (some of it is not shown by 4.6.4); and with reassembly off
 a `CONNECT` or its 200 that arrives out of order (4.2.2, 4.4.7 and 4.6.4 open no tunnel then; oxishark does).
 
 ## Export objects: `--export-objects http,<dir>` (#50)
