@@ -48,11 +48,16 @@ class Traffic:
 
 
 def messages(tool, text):
-    """What tshark says besides its warning about root, under one name."""
+    """What tshark says besides its warning about root, under one name.
+
+    An unpacked release that runs with the libraries of the system also gets warnings from the
+    dynamic linker (`...: no version information available (required by ...)`).
+    """
     lines = [
         line.replace("tshark: ", "oxishark: ", 1) if tool == "tshark" else line
         for line in text.decode().splitlines()
         if not line.startswith("Running as user")
+        and ": no version information available (required by " not in line
     ]
     # A capture filter error names the interface a little differently in dumpcap itself, and
     # the capabilities error ends with a full stop there.

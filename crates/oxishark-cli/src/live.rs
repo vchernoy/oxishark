@@ -31,6 +31,17 @@ pub(crate) fn files(o: &Options) -> Option<ExitCode> {
     })
 }
 
+/// The format of the file for `-w`. For `-F pcap` dumpcap has been asked for that format, so the
+/// file is of the kind that it delivers, as tshark's is.
+pub(crate) fn file_format(o: &Options, header: Option<(u32, u32, bool)>) -> Option<&'static str> {
+    match (o.capture_format.as_deref(), header) {
+        (Some("pcap"), Some((_, _, false))) => Some("pcap"),
+        (Some("pcap" | "nsecpcap"), Some(_)) => Some("nsecpcap"),
+        // pcapng, because pcap cannot hold it: several interfaces, for example.
+        _ => None,
+    }
+}
+
 /// Whether the packets of a live capture only go to a file. Then they are not dissected: every
 /// microsecond per packet that is saved keeps the capture from losing some.
 pub(crate) fn only_saves(o: &Options) -> bool {
@@ -57,6 +68,21 @@ pub(crate) fn end(reader: &mut Reader, accepted: u64, o: &Options) -> Option<Exi
     let end = reader.end_capture()?;
     report(&end, accepted, o);
     (end.code != 0).then(|| ExitCode::from(end.code))
+}
+
+/// Ends a capture whose output could not be prepared for the reason that `explain` prints. The
+/// messages of the start come before it.
+pub(crate) fn abandon(
+    reader: &mut Reader,
+    o: &Options,
+    explain: impl FnOnce() -> ExitCode,
+) -> ExitCode {
+    let end = reader.end_capture();
+    let code = explain();
+    if let Some(end) = end {
+        report(&end, 0, o);
+    }
+    code
 }
 
 /// Ends the capture after the packet loop, where `counted` tells that the packets of `-c` have

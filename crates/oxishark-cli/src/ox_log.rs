@@ -83,6 +83,11 @@ impl Spec {
         self.names.iter().flatten().copied().chain(notice)
     }
 
+    /// The run writes log files.
+    pub(crate) fn to_files(&self) -> bool {
+        self.on() && !self.to_stdout()
+    }
+
     /// The logs go to the standard output.
     fn to_stdout(&self) -> bool {
         self.dir.as_deref() == Some(Path::new("-"))

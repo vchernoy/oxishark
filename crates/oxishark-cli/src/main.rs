@@ -112,6 +112,15 @@ enum Sink {
     Failed(ExitCode),
 }
 
+/// The standard output for the packets or the capture bytes.
+fn stdout(o: &Options) -> Box<dyn Write + Send> {
+    if o.live.is_some() {
+        oxishark_input::live_output()
+    } else {
+        Box::new(std::io::stdout())
+    }
+}
+
 fn sink(r: std::io::Result<()>) -> Sink {
     match r {
         Ok(()) => Sink::Ok,
@@ -254,7 +263,7 @@ impl<'f> Dissection<'f> {
         o: &Options,
         filter: Option<&'f oxishark_filter::Filter>,
         tables: &[StatTable],
-        saving: bool,
+        filtering: bool,
         selectors: &[output::Selector<'_>],
     ) -> Self {
         let format = o.format.as_deref();
@@ -310,7 +319,7 @@ impl<'f> Dissection<'f> {
                 f,
                 plan.clone(),
                 output_flows,
-                format.is_some() || saving,
+                format.is_some() || filtering,
                 format.is_some() && o.hex.is_none(),
             )
         });
@@ -428,6 +437,11 @@ pub(crate) fn start_stats(
 
 fn prepare_output(o: &Options, reader: &mut Reader) -> std::io::Result<Option<save::Writer>> {
     let header = reader.output_header();
+    let format = if o.live.is_some() {
+        live::file_format(o, header)
+    } else {
+        o.capture_format.as_deref()
+    };
     if o.format.as_deref() == Some("jsonraw")
         && header.is_some_and(|(link, _, _)| !raw::supported_link(link))
     {
@@ -436,7 +450,7 @@ fn prepare_output(o: &Options, reader: &mut Reader) -> std::io::Result<Option<sa
     if o.destination.is_some()
         && header.is_none()
         && matches!(
-            o.capture_format.as_deref(),
+            format,
             Some("pcap" | "nsecpcap" | "modpcap" | "rh6_1pcap" | "snoop")
         )
     {
@@ -446,11 +460,9 @@ fn prepare_output(o: &Options, reader: &mut Reader) -> std::io::Result<Option<sa
                 "unsupported pcapng link type for conversion",
             ));
         }
-        return save::open(o, Some((link, 262_144, true)));
+        return save::open(o, Some((link, 262_144, true)), format);
     }
-    if let (Some(path), None, None | Some("pcapng")) =
-        (&o.destination, header, o.capture_format.as_deref())
-    {
+    if let (Some(path), None, None | Some("pcapng")) = (&o.destination, header, format) {
         let mut blocks = oxishark_core::capture::CopyBlocks::default();
         if o.live.is_some() {
             blocks.keep_all_statistics();
@@ -459,10 +471,9 @@ fn prepare_output(o: &Options, reader: &mut Reader) -> std::io::Result<Option<sa
         let header = reader
             .inner
             .prepare_pcapng_copy(&o.comments, sections, &mut blocks)?;
-        let codec = o.compression.unwrap_or_default();
-        return save::copy(path, &header, blocks, codec, o.group).map(Some);
+        return save::copy(o, path, &header, blocks).map(Some);
     }
-    save::open(o, header)
+    save::open(o, header, format)
 }
 
 /// One `-z` statistic being computed.
@@ -768,6 +779,8 @@ fn run(o: &Options) -> ExitCode {
             }) {
                 reader.inner.collect_interface_names(compat());
             }
+            // The first of two passes has applied it to the packets that the read filter keeps.
+            reader.stop_at_offset(o.stop_offset.filter(|_| !o.two_pass));
             reader
         }
         Err(code) => return code,
@@ -818,8 +831,7 @@ fn stream(
     let mut capture = match prepare_output(o, &mut reader) {
         Ok(writer) => writer,
         Err(e) => {
-            eprintln!("oxishark: cannot prepare output: {e}");
-            return ExitCode::from(2);
+            return live::abandon(&mut reader, o, || save::not_prepared(o, &e));
         }
     };
     let compat = compat();
@@ -853,12 +865,16 @@ fn stream(
     let mut echoes = summary.then(oxishark_core::stats::EchoHistory::default);
     let mut arp = summary.then(text::ArpHistory::default);
     let mut history = json::History::default();
-    let mut dissection = Dissection::new(o, display_filter, &tables, capture.is_some(), &selectors);
+    // A live capture counts the frames that pass the filter, whatever else is done with them.
+    let filtering = capture.is_some() || o.live.is_some();
+    let mut dissection = Dissection::new(o, display_filter, &tables, filtering, &selectors);
     flows.set_plan(dissection.flow_plan.clone());
     let track_udp = o.udp_fragments();
     let mut fragments = oxishark_core::stats::UdpFragments::default();
-    let limit = o.count.map_or(u64::MAX, u64::from);
-    let mut out = flush::Out::new(OUT_BUF, o.flush_policy(path));
+    let limit = selection
+        .and_then(|keep| keep.stopped_after)
+        .unwrap_or_else(|| o.count.map_or(u64::MAX, u64::from));
+    let mut out = flush::Out::new(OUT_BUF, o.flush_policy(path), stdout(o));
     let mut row = Vec::new();
     let mut matched: Vec<bool> = Vec::new();
     let mut result = preamble(&mut out, &mut row, o);
@@ -943,8 +959,11 @@ fn stream(
                 if let Some(logs) = &mut logs {
                     logs.frame(&fr);
                     // Nothing else needs the frame: only logs were asked for, or the reader of the
-                    // packets is gone.
-                    if logs.alone || (capture.is_none() && matches!(result, Sink::Closed)) {
+                    // packets is gone. The filter still decides which ones the count at the end
+                    // of a live capture has.
+                    let idle = logs.alone || (capture.is_none() && matches!(result, Sink::Closed));
+                    if idle && !(live && display_filter.is_some()) {
+                        accepted += 1;
                         continue;
                     }
                 }
@@ -1144,10 +1163,15 @@ fn stream(
     if let Some(export) = &mut export {
         export.finish();
     }
+    // Whether frames came or not, tshark's tables are printed. Logs of a capture that has failed
+    // before its first frame would only replace those of an earlier run.
     let failure = match live::finish(&mut reader, capture.as_mut(), (seen >= limit, accepted), o) {
         Ok(code) => code,
         Err(e) => return save::failure(&e),
     };
+    if failure.is_some() && seen == 0 {
+        logs = None;
+    }
     if let Some(mut writer) = capture {
         if reader.report().is_some() {
             writer.end_early(&reader);

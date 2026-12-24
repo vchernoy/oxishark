@@ -6,19 +6,23 @@ use std::{fs::File, io::Seek, process::ExitCode};
 
 /// For every 64 records: the ones the read filter keeps, and the rejected IP fragments.
 #[derive(Default)]
-pub(super) struct Selection(Vec<[u64; 2]>);
+pub(super) struct Selection {
+    records: Vec<[u64; 2]>,
+    /// `-a filesize` ended the first pass after this many kept records.
+    pub(super) stopped_after: Option<u64>,
+}
 
 impl Selection {
     fn push(&mut self, number: u64, keep: bool, fragment: bool) -> Result<(), ExitCode> {
         let bit = (number - 1) % 64;
         if bit == 0 {
-            if self.0.len() >= 2_097_152 || self.0.try_reserve(1).is_err() {
+            if self.records.len() >= 2_097_152 || self.records.try_reserve(1).is_err() {
                 eprintln!("oxishark: two-pass selection exceeds memory budget");
                 return Err(ExitCode::from(2));
             }
-            self.0.push([0; 2]);
+            self.records.push([0; 2]);
         }
-        if let Some([kept, fragments]) = self.0.last_mut() {
+        if let Some([kept, fragments]) = self.records.last_mut() {
             *kept |= u64::from(keep) << bit;
             *fragments |= u64::from(fragment && !keep) << bit;
         }
@@ -29,7 +33,7 @@ impl Selection {
         let index = number - 1;
         usize::try_from(index / 64)
             .ok()
-            .and_then(|i| self.0.get(i))
+            .and_then(|i| self.records.get(i))
             .map_or([false; 2], |words| {
                 words.map(|word| word & (1 << (index % 64)) != 0)
             })
@@ -135,6 +139,15 @@ pub(super) fn scan(
         }
         keep.push(physical, pass, fragment)?;
         accepted += u64::from(pass);
+        // Only a record that is kept can be the last one (observed).
+        let at = reader.inner.record_offset();
+        if pass
+            && o.stop_offset
+                .is_some_and(|stop| at.is_some_and(|at| at >= stop))
+        {
+            keep.stopped_after = Some(accepted);
+            break;
+        }
     }
     drop(reader);
     file.rewind().map_err(failure)?;

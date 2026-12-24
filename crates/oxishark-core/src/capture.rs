@@ -780,6 +780,8 @@ pub struct ChunkParser {
     empty: bool,
     /// The frame `poll` last returned, as positions in `buf`.
     last: Option<(Head, Range<usize>)>,
+    /// Where the record of that frame begins in the input.
+    record: u64,
     /// Bytes the decoder asked for at the last `NeedInput`.
     wanted: usize,
 }
@@ -803,6 +805,7 @@ impl ChunkParser {
             warning: None,
             empty: false,
             last: None,
+            record: 0,
             wanted: 0,
         }
     }
@@ -921,6 +924,7 @@ impl ChunkParser {
                 } => {
                     self.last = Some((head, self.pos + data.start..self.pos + data.end));
                     self.pos += consumed;
+                    self.record = self.dec.offset.saturating_sub(consumed as u64);
                     return Ok(Poll::Frame);
                 }
                 Step::Warn(w) => {
@@ -1837,6 +1841,13 @@ impl<R: Read> CaptureReader<R> {
     #[must_use]
     pub fn buffered(&self) -> usize {
         self.p.end.saturating_sub(self.p.pos)
+    }
+
+    /// Where the record of the last frame began: bytes from the start of the (decompressed)
+    /// capture. `None` before the first frame.
+    #[must_use]
+    pub fn record_offset(&self) -> Option<u64> {
+        (self.p.dec.count > 0).then_some(self.p.record)
     }
 
     /// Number of packets read so far, whatever was selected of them.

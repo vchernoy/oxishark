@@ -1,6 +1,6 @@
 //! Live capture (`-i`) with a stand-in for `dumpcap` or `tcpdump` on PATH, so that no capture
 //! right is needed: arguments, messages, signals and what is left behind. The last test captures
-//! on the loopback interface with the real program where that is possible.
+//! on the loopback interface with the real programs where that is possible.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -722,6 +722,21 @@ fn wrong_requests_start_nothing() {
             "The specified number of ring buffer files is zero",
         ),
         (
+            &["-a", "filesize:-1"],
+            1,
+            "The specified autostop filesize \"-1\" isn't a decimal number",
+        ),
+        (
+            &["-b", "files:4294967296"],
+            1,
+            "The specified number of ring buffer files \"4294967296\" is too large (greater than -1)",
+        ),
+        (
+            &["-b", "nametimenum:0"],
+            1,
+            "The specified file name: time before num is zero",
+        ),
+        (
             &["-b", "interval:1.5"],
             1,
             "The specified ring buffer interval \"1.5\" isn't a decimal number",
@@ -767,6 +782,11 @@ fn wrong_requests_start_nothing() {
             1,
             "Live captures can only be saved in pcap or pcapng format.",
         ),
+        (
+            &["-w", "x", "-F", "nsecpcap"],
+            1,
+            "Live captures can only be saved in pcap or pcapng format.",
+        ),
     ];
     for (extra, code, message) in table {
         let expected = (Some(*code), String::new(), format!("oxishark: {message}\n"));
@@ -778,11 +798,326 @@ fn wrong_requests_start_nothing() {
     }
     let ring = ["-i", "lo", "-w", "x", "-b", "packets:2", "-P"];
     assert_eq!(fake.run(&[&ring[..], &FIELDS].concat()).0, Some(2));
+    // dumpcap has the packets then, so what oxishark makes of them is refused, not left out.
+    let rules = fake.file("rules");
+    std::fs::write(&rules, "").unwrap();
+    for (option, value) in [
+        ("--ox-log", "conn"),
+        ("--ox-rules", &rules),
+        ("--log-file", "l"),
+        ("--stats-file", "s"),
+        ("--stats-interval", "1"),
+    ] {
+        let (code, _, err) = fake.run(&[&ring[..6], &[option, value]].concat());
+        assert_eq!(code, Some(2), "{option}");
+        assert!(err.contains("-b leaves the packets to dumpcap"), "{err}");
+    }
     // Without -i nothing is captured: tshark would take the first interface.
     let (code, _, err) = fake.run(&[&FIELDS[..], &["-f", "udp"]].concat());
     assert_eq!(code, Some(2));
     assert!(err.contains("capture with -i <interface>"), "{err}");
     assert!(!fake.dir.join("pid").exists());
+}
+
+/// What tshark 4.4 and 4.6 do differently from 4.2.
+#[test]
+fn newer_releases() {
+    let fake = Fake::new("dumpcap", STAY);
+    let run = |compat: &str, args: &[&str]| {
+        let mut command = fake.command(&[&["-i", "lo"][..], args].concat());
+        text(&command.env("OXISHARK_COMPAT", compat).output().unwrap())
+    };
+    let zero = "oxishark: The specified autostop files is zero\n";
+    let unknown = "oxishark: Invalid or unknown -a flag \"files\"\n";
+    let first = "oxishark: Live captures can only be saved in pcap or pcapng format.\n";
+    let formats = format!(
+        "{first}oxishark: The available capture file types for the \"-F\" flag are:\n\n    \
+         pcap - Wireshark/tcpdump/... - pcap\n    pcapng - Wireshark/... - pcapng\n"
+    );
+    let negative = "oxishark: The specified ring buffer packet count \"-1\" is a negative number\n";
+    for (compat, files, packets, snoop) in [
+        ("4.2", zero.to_owned(), negative.to_owned(), first),
+        ("4.4", zero.to_owned(), negative.to_owned(), &formats),
+        (
+            "4.6.4",
+            format!("{zero}{unknown}"),
+            format!("{negative}oxishark: Invalid or unknown -b arg \"packets\"\n"),
+            &formats,
+        ),
+    ] {
+        let expected = |err: &str| (Some(1), String::new(), err.to_owned());
+        assert_eq!(run(compat, &["-a", "files:0"]), expected(&files));
+        assert_eq!(run(compat, &["-b", "packets:-1"]), expected(&packets));
+        let save = ["-w", "x", "-F", "snoop"];
+        assert_eq!(run(compat, &save), expected(snoop), "{compat}");
+    }
+    assert!(!fake.dir.join("pid").exists());
+}
+
+/// `-F pcap` asks dumpcap for pcap and saves what comes: microseconds from 4.2, nanoseconds from
+/// 4.4 on, and pcapng where pcap cannot hold the capture.
+#[test]
+fn a_pcap_file_is_the_kind_that_dumpcap_writes() {
+    let fake = Fake::new(
+        "dumpcap",
+        "echo \"dumpcap: '-P' is deprecated; use '-F pcap' to set the output format to pcap.\" >&2\n\
+         echo \"Capturing on 'lo'\" >&2; /bin/cat \"$D/source\"",
+    );
+    let mut nanoseconds = pcap();
+    nanoseconds[..4].copy_from_slice(&[0x4d, 0x3c, 0xb2, 0xa1]);
+    nanoseconds[24 + 4..][..4].copy_from_slice(&123_456_789_u32.to_le_bytes());
+    // Two interfaces, the second one with raw IP packets.
+    let mut mixed = pcapng();
+    let at = mixed.len() - (12 + 20 + 44);
+    let raw = [101, 0, 0, 0, 0, 0, 4, 0];
+    mixed.splice(at..at, block(1, &raw));
+    let second = at + 12 + raw.len() + 8;
+    mixed[second] = 1;
+    let sources = [
+        ("microseconds", pcap()),
+        ("nanoseconds", nanoseconds),
+        ("mixed", mixed),
+    ];
+    for (name, source) in &sources {
+        std::fs::write(fake.dir.join("source"), source).unwrap();
+        for (compat, format) in [("4.2", "pcap"), ("4.6.4", "pcap"), ("4.6.4", "nsecpcap")] {
+            if format == "nsecpcap" && *name == "microseconds" {
+                continue; // converted
+            }
+            let file = fake.file(&format!("{name}-{compat}-{format}"));
+            let mut command = fake.command(&["-i", "lo", "-F", format, "-w", &file]);
+            let result = text(&command.env("OXISHARK_COMPAT", compat).output().unwrap());
+            let err = "Capturing on 'lo'\n2 packets captured\n";
+            assert_eq!(result, (Some(0), String::new(), err.into()), "{file}");
+            assert_eq!(fake.args().join(" "), "-q -i lo -w - -P");
+            assert_eq!(&std::fs::read(&file).unwrap(), source, "{file}");
+        }
+    }
+}
+
+#[test]
+fn a_stop_that_the_program_misses_is_repeated() {
+    // dumpcap forgets a SIGTERM that arrives while it starts.
+    let fake = Fake::new(
+        "dumpcap",
+        "trap 'n=x$n; [ $n != xx ] || exit 0' TERM; /bin/cat \"$D/two.pcapng\"\n\
+         while :; do /bin/sleep 0.05; done",
+    );
+    let mut run = fake.spawn(&[&FIELDS[..], &["-i", "lo"]].concat());
+    run.row();
+    let start = Instant::now();
+    run.signal("-TERM");
+    assert_eq!(run.finish(), (Some(0), "2\n".into(), String::new()));
+    // Not killed, which happens after 3 s.
+    assert!(start.elapsed() < Duration::from_millis(2500));
+    fake.assert_gone();
+}
+
+#[test]
+fn a_program_that_dies_of_ctrl_c_before_it_can_handle_it_was_interrupted() {
+    let args = [&FIELDS[..], &["-i", "lo"]].concat();
+    // A header that is cut short, and warnings that are no reason for a failure.
+    for output in ["", "/bin/head -c 9 \"$D/two.pcapng\"; echo warning >&2;"] {
+        for name in ["INT", "TERM", "HUP"] {
+            // The terminal sends it to both.
+            let body = format!("{output} kill -{name} $PPID; kill -{name} $$");
+            let fake = Fake::new("dumpcap", &body);
+            let (code, out, err) = fake.run(&args);
+            assert_eq!((code, out.as_str()), (Some(0), ""), "{name} {output} {err}");
+            assert_eq!(err.replace("warning\n", ""), "", "{name}");
+        }
+    }
+    // Nobody stopped this one.
+    let fake = Fake::new("dumpcap", "kill -TERM $$");
+    let (code, _, err) = fake.run(&args);
+    assert_eq!(code, Some(255));
+    assert!(err.contains("dumpcap died"), "{err}");
+}
+
+#[test]
+fn an_ignored_hangup_stays_ignored() {
+    let fake = Fake::new("dumpcap", STAY);
+    let program = env!("CARGO_BIN_EXE_oxishark");
+    for (input, ignored) in [("-i lo", true), ("-i lo", false), ("-r -", true)] {
+        let trap = if ignored { "trap '' HUP;" } else { "" };
+        let line = format!("{trap} exec {program} {input} {}", FIELDS.join(" "));
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", &line])
+            .env("PATH", &fake.dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        std::io::Write::write_all(&mut stdin, &pcap()).unwrap();
+        let rows = BufReader::new(child.stdout.take().unwrap());
+        let mut run = Running {
+            child,
+            rows: Some(rows),
+        };
+        assert_eq!((run.row(), run.row()), ("1\n".into(), "2\n".into()));
+        run.signal("-HUP");
+        if ignored {
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(run.child.try_wait().unwrap().is_none(), "{input}");
+            run.signal("-TERM");
+        }
+        assert_eq!(run.finish().0, Some(0));
+    }
+}
+
+#[test]
+fn a_second_signal_ends_a_run_whose_reader_has_stalled() {
+    let fake = Fake::new(
+        "dumpcap",
+        "while /bin/cat \"$D/many.pcapng\"; do :; done 2>/dev/null",
+    );
+    let many: Vec<u8> = std::iter::repeat_with(pcapng)
+        .take(2000)
+        .flatten()
+        .collect();
+    std::fs::write(fake.dir.join("many.pcapng"), many).unwrap();
+    // Long rows, for a pipe that is full soon.
+    let rows = [&FIELDS[..], &["-eip.src"; 100]].concat();
+    for args in [&rows[..], &["-w", "-"]] {
+        let mut command = fake.command(&[&["-i", "lo"][..], args].concat());
+        let mut child = command.env("OXISHARK_COMPAT", "4.6.4").spawn().unwrap();
+        let rows = BufReader::new(child.stdout.take().unwrap());
+        let mut run = Running {
+            child,
+            rows: Some(rows),
+        };
+        // Long enough to fill the pipe, which nobody reads.
+        std::thread::sleep(Duration::from_secs(1));
+        run.signal("-INT");
+        std::thread::sleep(Duration::from_millis(700));
+        // The reader may be a pager, and gets its time.
+        assert!(run.child.try_wait().unwrap().is_none(), "{}", args[0]);
+        run.signal("-INT");
+        let deadline = Instant::now() + PATIENCE;
+        while run.child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "{}: still waiting", args[0]);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        run.rows = None;
+        let (code, _, err) = run.finish();
+        assert_eq!(code, Some(2));
+        assert!(err.contains("nobody reads the output"), "{err}");
+        fake.assert_gone();
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_opened() {
+    let fake = Fake::new("dumpcap", STAY);
+    let dir = fake.dir.to_str().unwrap();
+    let missing = fake.file("no/such/file");
+    for format in ["pcap", "pcapng"] {
+        for (path, reason) in [
+            (missing.as_str(), "No such file or directory"),
+            (dir, "Is a directory"),
+        ] {
+            let result = fake.run(&["-i", "lo", "-F", format, "-w", path]);
+            let err = format!(
+                "Capturing on 'Loopback: lo'\noxishark: The file to which the capture would be saved \
+                 (\"{path}\") could not be opened: {reason}.\n0 packets captured\n"
+            );
+            assert_eq!(result, (Some(1), String::new(), err));
+            fake.assert_gone();
+        }
+    }
+    let file = fake.file("two.pcap");
+    for (compat, code) in [("4.2", 2), ("4.4", 2), ("4.6.4", 9)] {
+        let mut command = fake.command(&["-r", &file, "-w", &missing]);
+        let result = text(&command.env("OXISHARK_COMPAT", compat).output().unwrap());
+        let err = format!("oxishark: The path to the file \"{missing}\" doesn't exist.\n");
+        assert_eq!(result, (Some(code), String::new(), err));
+    }
+}
+
+/// A process that the program started keeps its standard error open.
+#[test]
+fn messages_do_not_wait_for_the_children_of_the_program() {
+    let body = |end: &str| {
+        format!(
+            "/bin/sleep 5 >/dev/null </dev/null &\n\
+             echo \"Capturing on 'lo'\" >&2; /bin/cat \"$D/two.pcapng\"\n\
+             echo \"Packets received/dropped on interface 'lo': 2/3 (x)\" >&2; {end}"
+        )
+    };
+    let args = [&FIELDS[..], &["-i", "lo"]].concat();
+    let fake = Fake::new("dumpcap", &body(""));
+    let start = Instant::now();
+    let mut run = fake.spawn(&args);
+    let status = run.child.wait().unwrap();
+    assert!(start.elapsed() < Duration::from_millis(900));
+    assert_eq!(status.code(), Some(0));
+    let (_, _, err) = run.finish();
+    assert_eq!(
+        err,
+        "Capturing on 'lo'\n3 packets dropped from lo\n2 packets captured\n"
+    );
+    let fake = Fake::new("dumpcap", &body("echo 'dumpcap: No.' >&2; exit 1"));
+    let mut run = fake.spawn(&args);
+    let (code, _, err) = run.finish();
+    assert_eq!(code, Some(1));
+    // Not "dumpcap failed", because it has said why.
+    assert!(err.contains("\noxishark: No.\n3 packets"), "{err}");
+}
+
+#[test]
+fn a_message_without_an_end_does_not_fill_the_memory() {
+    let fake = Fake::new(
+        "dumpcap",
+        "/usr/bin/head -c 30000000 /dev/zero >&2; echo >&2; /bin/cat \"$D/two.pcapng\"",
+    );
+    let (code, out, err) = fake.run(&[&FIELDS[..], &["-i", "lo"]].concat());
+    assert_eq!((code, out.as_str()), (Some(0), "1\n2\n"));
+    assert_eq!(err.len(), 64 * 1024 + 1);
+}
+
+/// `--ox-log` with a live capture.
+#[test]
+fn logs_of_a_live_capture() {
+    let log = ["-i", "lo", "--ox-log", "conn"];
+    let fake = Fake::new("dumpcap", STAY);
+    let dir = fake.dir.to_str().unwrap();
+    let conn = fake.dir.join("conn.log");
+    // Only logs: the packets count all the same.
+    let quiet = [&log[..], &["-q", "--ox-log-dir", dir]].concat();
+    for (extra, count) in [
+        (&[][..], "2 packets"),
+        (&["-Y", "frame.number == 2"], "1 packet"),
+    ] {
+        let (code, _, err) = fake.run(&[&quiet[..], &["-c2"], extra].concat());
+        assert_eq!(code, Some(0), "{err}");
+        assert!(err.ends_with(&format!("\n{count} captured\n")), "{err}");
+        assert!(std::fs::read_to_string(&conn).unwrap().contains("10.0.0.1"));
+    }
+    // Without a reader of the rows the logs go on, as they do for a file.
+    std::fs::remove_file(&conn).unwrap();
+    let mut run = fake.spawn(&[&FIELDS[..], &log, &["--ox-log-dir", dir]].concat());
+    run.row();
+    run.rows = None;
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(run.child.try_wait().unwrap().is_none());
+    run.signal("-INT");
+    assert_eq!(run.finish().0, Some(0));
+    assert!(std::fs::read_to_string(&conn).unwrap().contains("10.0.0.1"));
+    fake.assert_gone();
+    // Logs on the standard output end with its reader.
+    let mut run = fake.spawn(&[&log[..], &["-q", "--ox-log-dir", "-"]].concat());
+    run.rows = None;
+    assert_eq!(run.finish().0, Some(0));
+    fake.assert_gone();
+
+    // A capture that does not start leaves the logs of an earlier run alone.
+    std::fs::write(&conn, "earlier").unwrap();
+    fake.script("dumpcap", "#!/bin/sh\necho 'dumpcap: No.' >&2; exit 1\n");
+    let (code, _, err) = fake.run(&quiet);
+    assert_eq!((code, err.as_str()), (Some(1), "oxishark: No.\n"));
+    assert_eq!(std::fs::read_to_string(&conn).unwrap(), "earlier");
 }
 
 #[test]
@@ -794,14 +1129,29 @@ fn capture_options_next_to_a_file() {
     for (extra, out) in [
         (&ignored[..], "1\n2\n"),
         (&["-a", "packets:1"], "1\n"),
-        (&["-a", "filesize:1"], "1\n2\n"),
+        // The filter of an interface goes unused with the interface.
+        (&["-i", "lo", "-f", "udp"], "1\n2\n"),
+        // The first record that begins at this byte (not kilobyte) or later is the last one. The
+        // second one is at byte 24 + 16 + 42.
+        (&["-a", "filesize:24"], "1\n"),
+        (&["-a", "filesize:25"], "1\n2\n"),
+        (&["-a", "filesize:83"], "1\n2\n"),
+        (&["-a", "filesize:3000000000"], "1\n2\n"),
+        (&["-a", "filesize:99", "-a", "filesize:1"], "1\n"),
+        (&["-a", "filesize:99", "-c", "1"], "1\n"),
+        (&["-2", "-a", "filesize:1"], "1\n"),
+        // Of two passes only the packets that the read filter keeps count.
+        (
+            &["-2", "-R", "frame.time_epoch > 1", "-a", "filesize:1"],
+            "1\n",
+        ),
     ] {
         let expected = (Some(0), out.into(), String::new());
         assert_eq!(fake.run(&[&common[..], extra].concat()), expected);
     }
     for (extra, message) in [
         (
-            &["-f", ""][..],
+            &["-f", "", "-i", "lo"][..],
             "Only read filters, not capture filters, can be specified when reading a capture file.",
         ),
         (
@@ -821,11 +1171,47 @@ fn capture_options_next_to_a_file() {
         assert_eq!(fake.run(&[&common[..], extra].concat()), expected);
     }
     assert!(!fake.dir.join("pid").exists());
+    // A copy ends with the same packet, and so do statistics.
+    let copy = fake.file("copy");
+    let args = ["-r", &file, "-a", "filesize:1", "-F", "pcap", "-w", &copy];
+    assert_eq!(fake.run(&args), (Some(0), String::new(), String::new()));
+    assert_eq!(std::fs::read(&copy).unwrap(), pcap()[..24 + 16 + 42]);
+    let follow = ["-q", "-z", "follow,udp,hex,0"];
+    let (_, whole, _) = fake.run(&[&["-r", &file][..], &follow].concat());
+    let (_, first, _) = fake.run(&[&["-r", &file, "-a", "filesize:1"][..], &follow].concat());
+    assert!(whole.contains("Follow: udp") && first.contains("Follow: udp"));
 }
 
-/// The real program on the loopback interface, with packets of this test only.
+/// The installed programs on the loopback interface, with packets of this test only. A program that
+/// is missing or may not capture is passed over, unless `OXISHARK_REQUIRE_CAPTURE` names it, as it
+/// does in CI.
 #[test]
-fn loopback_with_the_installed_program() {
+fn loopback_with_the_installed_programs() {
+    let required = std::env::var("OXISHARK_REQUIRE_CAPTURE").unwrap_or_default();
+    let mut path = std::env::split_paths(&std::env::var_os("PATH").unwrap()).collect::<Vec<_>>();
+    path.extend(["/usr/sbin", "/usr/local/sbin", "/sbin"].map(PathBuf::from));
+    let fake = Fake::new("unused", "");
+    for name in ["dumpcap", "tcpdump"] {
+        let found = path.iter().map(|dir| dir.join(name)).find(|p| p.is_file());
+        let result = found
+            .ok_or_else(|| "not installed".to_owned())
+            .and_then(|program| {
+                // The only one on PATH, so that it is the one that is used.
+                let dir = fake.dir.join(name);
+                std::fs::create_dir_all(&dir).unwrap();
+                std::os::unix::fs::symlink(program, dir.join(name)).unwrap();
+                loopback(&dir)
+            });
+        if let Err(reason) = result {
+            assert!(!required.contains(name), "{name}: {reason}");
+            // Said aloud, not passed over: `cargo test -- --nocapture` shows it.
+            eprintln!("skipped {name}: {reason}");
+        }
+    }
+}
+
+/// Captures with the program in `path`. `Err` if it cannot capture.
+fn loopback(path: &std::path::Path) -> Result<(), String> {
     let interface = if cfg!(target_os = "linux") {
         "lo"
     } else {
@@ -838,6 +1224,7 @@ fn loopback_with_the_installed_program() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_oxishark"))
         .args(["-n", "-l", "-i", interface, "-f", &filter, "-c", "3"])
         .args(["-Tfields", "-eframe.number", "-eudp.dstport", "-edata.data"])
+        .env("PATH", path)
         .env("OXISHARK_COMPAT", "4.2")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -856,9 +1243,9 @@ fn loopback_with_the_installed_program() {
     }
     let (code, out, err) = text(&child.wait_with_output().unwrap());
     if code != Some(0) && out.is_empty() {
-        // Said aloud, not passed over: `cargo test -- --nocapture` shows it.
-        eprintln!("skipped: this machine cannot capture on {interface}:\n{err}");
-        return;
+        return Err(format!(
+            "this machine cannot capture on {interface}:\n{err}"
+        ));
     }
     assert_eq!(code, Some(0), "{err}");
     let rows: Vec<_> = out
@@ -867,4 +1254,5 @@ fn loopback_with_the_installed_program() {
         .collect();
     assert_eq!(rows, [["1", &port], ["2", &port], ["3", &port]], "{out}");
     assert!(err.ends_with("3 packets captured\n"), "{err}");
+    Ok(())
 }

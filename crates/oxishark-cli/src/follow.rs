@@ -109,7 +109,7 @@ impl Printer {
 
 pub(crate) fn run(spec: Spec, o: &Options, path: &str, mut reader: Reader) -> ExitCode {
     let compat = super::compat();
-    let mut out = super::flush::Out::new(super::OUT_BUF, o.flush_policy(path));
+    let mut out = super::flush::Out::new(super::OUT_BUF, o.flush_policy(path), super::stdout(o));
     let stats = match super::start_stats(o, &mut reader) {
         Ok(stats) => stats,
         Err(code) => return code,

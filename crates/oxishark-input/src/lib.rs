@@ -55,6 +55,17 @@ fn open_input(path: &str) -> Result<Input, String> {
         .map_err(|e| format!("The file \"{path}\" could not be opened: {e}."))
 }
 
+/// The standard output for a run that reads a live capture ([`open_live`]) and so catches SIGINT,
+/// SIGTERM and SIGHUP: a second signal ends a write that waits for a stalled reader.
+#[must_use]
+pub fn live_output() -> Box<dyn std::io::Write + Send> {
+    #[cfg(unix)]
+    if let Ok(output) = pipe::Output::new() {
+        return Box::new(output);
+    }
+    Box::new(std::io::stdout())
+}
+
 /// The message for an error while reading `path` (`-` is the standard input).
 #[must_use]
 pub fn read_error(path: &str, e: &std::io::Error) -> String {
@@ -106,6 +117,8 @@ pub struct Reader {
     pub inner: CaptureReader<Box<dyn Read>>,
     end: Option<End>,
     stats: Option<Stats>,
+    /// See [`Reader::stop_at_offset`].
+    stop_offset: Option<u64>,
     /// The program that captures, for a live capture. After `inner`, which reads from it.
     live: Option<live::Capturer>,
 }
@@ -122,6 +135,20 @@ impl Reader {
     /// Counts every frame read into `stats` (frames and bytes), for snapshots.
     pub fn set_stats(&mut self, stats: Stats) {
         self.stats = Some(stats);
+    }
+
+    /// Ends the capture after the first packet whose record begins at this byte of the
+    /// (decompressed) capture or later: `tshark -r file -a filesize:N`.
+    pub fn stop_at_offset(&mut self, offset: Option<u64>) {
+        self.stop_offset = offset;
+    }
+
+    /// Nothing more is read: the input has ended, or the last packet was the last one wanted.
+    fn is_done(&self) -> bool {
+        self.end.is_some()
+            || self
+                .stop_offset
+                .is_some_and(|stop| self.inner.record_offset().is_some_and(|at| at >= stop))
     }
 
     /// Ends a live capture ([`open_live`]) after the last frame: stops the program if it still
@@ -164,7 +191,7 @@ impl Reader {
             oxishark_core::capture::RecordInfo<'_>,
         )>,
     > {
-        if self.end.is_some() {
+        if self.is_done() {
             return Ok(None);
         }
         match self.inner.next_record() {
@@ -188,7 +215,7 @@ impl Reader {
     /// # Errors
     /// A block that cannot be copied, or a read error other than a cut-short or corrupt capture.
     pub fn next_copy_block(&mut self, blocks: &mut CopyBlocks) -> std::io::Result<bool> {
-        if self.end.is_some() {
+        if self.is_done() {
             return Ok(false);
         }
         self.inner.next_copy_block(blocks).or_else(|e| {
@@ -353,6 +380,7 @@ fn decode(
         inner,
         end: None,
         stats: None,
+        stop_offset: None,
         live: None,
     })
 }

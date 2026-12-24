@@ -65,18 +65,23 @@ pub(crate) struct Writer {
 /// stays bounded when a filter hides every packet.
 const PENDING: usize = 16 * 1024 * 1024;
 
-pub(crate) fn open(opts: &Options, header: Option<(u32, u32, bool)>) -> io::Result<Option<Writer>> {
+/// `-w` with a conversion to `format` (`-F`).
+pub(crate) fn open(
+    opts: &Options,
+    header: Option<(u32, u32, bool)>,
+    format: Option<&str>,
+) -> io::Result<Option<Writer>> {
     let Some(path) = &opts.destination else {
         return Ok(None);
     };
     let (link, snap, precise) = header
         .ok_or_else(|| io::Error::other("-w requires classic pcap or Ethernet snoop input"))?;
-    let format = Format::from_name(opts.capture_format.as_deref().unwrap_or("pcapng"))
+    let format = Format::from_name(format.unwrap_or("pcapng"))
         .ok_or_else(|| io::Error::other("unknown capture format"))?;
     let format = CaptureWriter::new(format, precise);
     // Check the header before the destination file is created.
     format.header(&mut io::sink(), link, snap, &opts.comments)?;
-    let mut out = destination(path, opts.compression.unwrap_or_default(), opts.group)?;
+    let mut out = destination(opts, path)?;
     format.header(&mut out, link, snap, &opts.comments)?;
     Ok(Some(Writer {
         out,
@@ -87,13 +92,12 @@ pub(crate) fn open(opts: &Options, header: Option<(u32, u32, bool)>) -> io::Resu
 }
 
 pub(crate) fn copy(
+    opts: &Options,
     path: &str,
     header: &[u8],
     blocks: CopyBlocks,
-    codec: Codec,
-    group: bool,
 ) -> io::Result<Writer> {
-    let mut out = destination(path, codec, group)?;
+    let mut out = destination(opts, path)?;
     out.write_all(header)?;
     Ok(Writer {
         out,
@@ -103,18 +107,70 @@ pub(crate) fn copy(
     })
 }
 
-#[cfg_attr(not(unix), allow(unused_variables))]
-fn destination(path: &str, codec: Codec, group: bool) -> io::Result<BufWriter<Output>> {
+/// The destination could not be opened.
+#[derive(Debug)]
+pub(crate) struct NotOpened(io::Error);
+
+impl std::fmt::Display for NotOpened {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for NotOpened {}
+
+/// Reports that no output could be prepared. For a destination that cannot be opened that is as
+/// tshark does, except that tshark replaces an existing file, and the exit code is 2 then.
+pub(crate) fn not_prepared(o: &Options, e: &io::Error) -> ExitCode {
+    let cause = e
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<NotOpened>())
+        .map(|e| &e.0);
+    let (Some(cause), Some(path)) = (cause, &o.destination) else {
+        eprintln!("oxishark: cannot prepare output: {e}");
+        return ExitCode::from(2);
+    };
+    let is_directory = std::path::Path::new(path).is_dir();
+    if o.live.is_some() {
+        // Without Rust's "(os error 2)".
+        let text = cause.to_string();
+        let text = if is_directory {
+            "Is a directory"
+        } else {
+            text.split(" (os error").next().unwrap_or_default()
+        };
+        eprintln!(
+            "oxishark: The file to which the capture would be saved (\"{path}\") could not be opened: {text}."
+        );
+        let exists = cause.kind() == io::ErrorKind::AlreadyExists && !is_directory;
+        return ExitCode::from(if exists { 2 } else { 1 });
+    }
+    if cause.kind() == io::ErrorKind::NotFound {
+        eprintln!("oxishark: The path to the file \"{path}\" doesn't exist.");
+        let compat = crate::compat();
+        return ExitCode::from(if compat.truncated_exit_code() == 2 {
+            2
+        } else {
+            9
+        });
+    }
+    eprintln!("oxishark: cannot prepare output: {cause}");
+    ExitCode::from(2)
+}
+
+fn destination(opts: &Options, path: &str) -> io::Result<BufWriter<Output>> {
+    let codec = opts.compression.unwrap_or_default();
     let handle: Box<dyn Write> = if path == "-" {
-        Box::new(io::stdout())
+        crate::stdout(opts)
     } else {
         let mut file = OpenOptions::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            file.mode(if group { 0o640 } else { 0o600 });
+            file.mode(if opts.group { 0o640 } else { 0o600 });
         }
-        Box::new(file.write(true).create_new(true).open(path)?)
+        let file = file.write(true).create_new(true).open(path);
+        Box::new(file.map_err(|e| io::Error::new(e.kind(), NotOpened(e)))?)
     };
     Ok(BufWriter::new(match codec {
         Codec::Plain => Output::Plain(handle),

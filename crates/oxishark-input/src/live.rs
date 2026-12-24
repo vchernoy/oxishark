@@ -25,7 +25,17 @@ const STOP_TOTAL: Duration = Duration::from_secs(10);
 /// A second signal this long after the first one stops at once. Sooner, both have one cause:
 /// `timeout` signals the process and then its group.
 #[cfg(unix)]
-const STOP_AGAIN: Duration = Duration::from_millis(500);
+pub(super) const STOP_AGAIN: Duration = Duration::from_millis(500);
+/// How often a program that still runs is asked to stop. dumpcap forgets a SIGTERM that arrives
+/// while it starts (observed), and would capture for ever.
+const STOP_REPEAT: Duration = Duration::from_millis(500);
+/// How long our own copy of a signal may come after the end of the program that got it too, as
+/// both do from Ctrl+C.
+#[cfg(unix)]
+const SAME_SIGNAL: Duration = Duration::from_millis(200);
+
+/// The most that is kept of a line of messages.
+const LINE_SIZE: usize = 64 * 1024;
 
 /// The most that is read at once.
 const READ_SIZE: usize = 256 * 1024;
@@ -69,8 +79,6 @@ pub struct RingFiles {
     pub path: String,
     /// The conditions for the next file, `filesize:1000` and so on.
     pub conditions: Vec<String>,
-    /// pcap files instead of pcapng.
-    pub pcap: bool,
     /// Let the group read the files (`-g`).
     pub group: bool,
     /// Comments for each file (`--capture-comment`).
@@ -86,6 +94,10 @@ pub struct CaptureOptions {
     pub count: Option<u32>,
     /// Other conditions to stop on (`-a`), `duration:10` and so on.
     pub stop: Vec<String>,
+    /// pcap instead of pcapng, with the time stamps as `dumpcap` writes them: microseconds in 4.2,
+    /// nanoseconds from 4.4 on. It stays with pcapng where pcap will not do, as for several
+    /// interfaces. `tcpdump` always writes pcap.
+    pub pcap: bool,
     /// Files written by `dumpcap`, for [`capture_files`].
     pub ring: Option<RingFiles>,
     /// End the capture when the reader of our standard output has gone away.
@@ -230,7 +242,7 @@ fn capture_args(kind: Kind, options: &CaptureOptions) -> Result<Vec<OsString>, S
                 for condition in &ring.conditions {
                     args.extend(["-b".into(), condition.into()]);
                 }
-                if ring.pcap {
+                if options.pcap {
                     args.push("-P".into());
                 }
                 if ring.group {
@@ -241,6 +253,9 @@ fn capture_args(kind: Kind, options: &CaptureOptions) -> Result<Vec<OsString>, S
                 }
             } else {
                 args.push("-".into());
+                if options.pcap {
+                    args.push("-P".into());
+                }
             }
         }
         Kind::Tcpdump => {
@@ -320,8 +335,12 @@ fn classify(kind: Kind, line: &str) -> Line<'_> {
             if line.starts_with("File: ") || line.starts_with("Packets: ") {
                 return Line::Note;
             }
-            line.strip_prefix("dumpcap: ")
-                .map_or(Line::Text(false, line), |text| Line::Text(true, text))
+            match line.strip_prefix("dumpcap: ") {
+                // Its new name is unknown to older releases.
+                Some(text) if text.starts_with("'-P' is deprecated") => Line::Note,
+                Some(text) => Line::Text(true, text),
+                None => Line::Text(false, line),
+            }
         }
         Kind::Tcpdump => {
             let (named, text) = line
@@ -366,7 +385,8 @@ struct Report {
 }
 
 /// Reads up to the end of a line, which is not kept, and returns the bytes read. A carriage return
-/// ends a line too: progress is written over itself with it, for hours without a line feed.
+/// ends a line too: progress is written over itself with it, for hours without a line feed. Of a line
+/// longer than [`LINE_SIZE`] the rest is left out.
 fn read_line(from: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<usize> {
     line.clear();
     let mut total = 0;
@@ -378,7 +398,10 @@ fn read_line(from: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<usize> {
         };
         let end = buf.iter().position(|b| matches!(b, b'\r' | b'\n'));
         let n = end.unwrap_or(buf.len());
-        line.extend(buf.iter().take(n));
+        line.extend(
+            buf.iter()
+                .take(n.min(LINE_SIZE - line.len().min(LINE_SIZE))),
+        );
         // `\r\n` is one end.
         let ends = match (buf.get(n), buf.get(n + 1)) {
             (Some(b'\r'), Some(b'\n')) => 2,
@@ -397,22 +420,58 @@ fn read_line(from: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<usize> {
     }
 }
 
+/// The standard error of the program. It ends when the program does, even if a process that the
+/// program started still holds it open.
+#[cfg(unix)]
+struct Messages {
+    stderr: ChildStderr,
+    /// Closed at the other end when the program has ended.
+    ended: std::os::unix::net::UnixStream,
+}
+
+#[cfg(unix)]
+impl Read for Messages {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        use rustix::event::{PollFd, PollFlags, poll};
+        let mut fds = [
+            PollFd::new(&self.stderr, PollFlags::IN),
+            PollFd::new(&self.ended, PollFlags::IN),
+        ];
+        rustix::io::retry_on_intr(|| poll(&mut fds, None))?;
+        let [stderr, _] = fds;
+        if stderr.revents().is_empty() {
+            return Ok(0);
+        }
+        self.stderr.read(buf)
+    }
+}
+
 /// Passes on what the program writes to its standard error.
-fn forward(kind: Kind, stderr: ChildStderr, tool: &str, silent: bool) -> Report {
-    let mut report = Report::default();
+fn forward(kind: Kind, stderr: impl Read, tool: &str, silent: bool, shared: &Mutex<Report>) {
     let mut interfaces = String::new();
     let mut stderr = BufReader::new(stderr);
     let mut line = Vec::new();
     while let Ok(1..) = read_line(&mut stderr, &mut line) {
         let line = String::from_utf8_lossy(&line);
-        match classify(kind, &line) {
+        let line = classify(kind, &line);
+        match &line {
             Line::Started(on) => {
-                report.started = true;
                 if !silent {
                     let _ = writeln!(io::stderr(), "Capturing on {on}");
                 }
-                interfaces = on;
+                interfaces.clone_from(on);
             }
+            Line::Text(true, text) => {
+                let _ = writeln!(io::stderr(), "{tool}: {text}");
+            }
+            Line::Text(false, text) => {
+                let _ = writeln!(io::stderr(), "{text}");
+            }
+            _ => {}
+        }
+        let mut report = lock(shared);
+        match line {
+            Line::Started(_) => report.started = true,
             Line::Captured(n) => report.captured = Some(n),
             Line::Dropped(0, _) | Line::Note => {}
             Line::Dropped(n, name) => {
@@ -423,16 +482,11 @@ fn forward(kind: Kind, stderr: ChildStderr, tool: &str, silent: bool) -> Report 
                 let lower = text.to_lowercase();
                 report.rights |=
                     lower.contains("permission") || lower.contains("operation not permitted");
-                let _ = if named {
-                    writeln!(io::stderr(), "{tool}: {text}")
-                } else {
-                    writeln!(io::stderr(), "{text}")
-                };
-                report.messages |= !text.is_empty();
+                // The dynamic linker has something to say sometimes, without the name.
+                report.messages |= named;
             }
         }
     }
-    report
 }
 
 /// How a live capture ended.
@@ -448,6 +502,17 @@ pub struct CaptureEnd {
     pub code: u8,
 }
 
+/// The request to stop.
+#[derive(Clone, Copy)]
+struct Stop {
+    since: Instant,
+    /// When it was last repeated.
+    asked: Instant,
+    /// When the program last wrote something.
+    #[cfg(unix)]
+    heard: Instant,
+}
+
 /// The running program, shared by the reader and by [`Capturer`].
 struct Process {
     program: Program,
@@ -460,8 +525,8 @@ struct Process {
     /// When the last read found little.
     #[cfg(unix)]
     small_read: Mutex<Option<Instant>>,
-    /// When we asked the program to stop.
-    stopped: Mutex<Option<Instant>>,
+    /// We have asked the program to stop.
+    stopped: Mutex<Option<Stop>>,
     /// It still ran then, so how it ended says nothing.
     interrupted: AtomicBool,
     #[cfg(unix)]
@@ -476,13 +541,32 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Process {
-    /// Asks the program to stop, once. It then writes out what it holds.
+    /// Asks the program to stop. It then writes out what it holds.
     fn stop(&self) {
+        let now = Instant::now();
         let mut stopped = lock(&self.stopped);
-        if stopped.is_some() {
-            return;
+        if stopped.is_none() {
+            *stopped = Some(Stop {
+                since: now,
+                asked: now,
+                #[cfg(unix)]
+                heard: now,
+            });
+            self.terminate();
         }
-        *stopped = Some(Instant::now());
+    }
+
+    /// Asks a program that has been asked to stop, and still runs, again from time to time.
+    fn repeat_stop(&self) {
+        if let Some(stop) = lock(&self.stopped).as_mut() {
+            if stop.asked.elapsed() >= STOP_REPEAT {
+                stop.asked = Instant::now();
+                self.terminate();
+            }
+        }
+    }
+
+    fn terminate(&self) {
         let mut child = lock(&self.child);
         // A finished child is not reaped before `try_wait`, so the number is still its own.
         if let Ok(None) = child.try_wait() {
@@ -499,19 +583,47 @@ impl Process {
         }
     }
 
+    fn is_stopped(&self) -> bool {
+        lock(&self.stopped).is_some()
+    }
+
     fn kill(&self) {
         let _ = lock(&self.child).kill();
     }
 
-    /// How long to wait for more from a stopped program, `None` if it was not stopped. One that
-    /// takes too long in total is killed, so that its output ends.
+    /// How long to wait for more from a stopped program before the next call, zero if it has been
+    /// silent for too long, `None` if it was not stopped. One that takes too long in total is
+    /// killed, so that its output ends.
     #[cfg(unix)]
     fn patience(&self) -> Option<Duration> {
-        let since = (*lock(&self.stopped))?;
-        if since.elapsed() > STOP_TOTAL {
+        let stop = (*lock(&self.stopped))?;
+        self.repeat_stop();
+        if stop.since.elapsed() > STOP_TOTAL {
             self.kill();
         }
-        Some(STOP_IDLE)
+        Some(
+            STOP_IDLE
+                .saturating_sub(stop.heard.elapsed())
+                .min(STOP_REPEAT),
+        )
+    }
+
+    /// Whether the program was ended by us or by a signal that this process got as well: Ctrl+C
+    /// while the program starts and does not handle it yet.
+    fn was_interrupted(&self, status: ExitStatus) -> bool {
+        if status.code().is_some() {
+            return false;
+        }
+        #[cfg(unix)]
+        let same = {
+            use std::os::unix::process::ExitStatusExt;
+            // SIGHUP, SIGINT and SIGTERM.
+            matches!(status.signal(), Some(1 | 2 | 15))
+                && (self.is_stopped() || self.signals.arrive_within(SAME_SIGNAL))
+        };
+        #[cfg(not(unix))]
+        let same = false;
+        same || self.interrupted.load(Ordering::Relaxed)
     }
 
     /// Whether the program has written something that has not been read, or has ended.
@@ -562,7 +674,10 @@ impl Process {
             let timeout = patience.and_then(|left| left.try_into().ok());
             let ready = rustix::io::retry_on_intr(|| poll(&mut fds, timeout.as_ref()))?;
             if ready == 0 {
-                return give_up();
+                if patience == Some(Duration::ZERO) {
+                    return give_up();
+                }
+                continue;
             }
             let [signal, data, output @ ..] = fds.as_slice() else {
                 return Ok(0);
@@ -574,7 +689,8 @@ impl Process {
             }
             if !signal.revents().is_empty() {
                 self.signals.clear()?;
-                let again = (*lock(&self.stopped)).is_some_and(|t| t.elapsed() >= STOP_AGAIN);
+                let again =
+                    (*lock(&self.stopped)).is_some_and(|stop| stop.since.elapsed() >= STOP_AGAIN);
                 if again {
                     return give_up();
                 }
@@ -586,6 +702,14 @@ impl Process {
             }
             let n = rustix::io::retry_on_intr(|| rustix::io::read(source, &mut *buf))?;
             self.ended.store(n == 0, Ordering::Relaxed);
+            // One that a signal ended, as Ctrl+C does before the program can handle it, may have
+            // left a record unfinished. That is no damage to report.
+            if n == 0 && self.wait().is_ok_and(|status| self.was_interrupted(status)) {
+                return Err(io::Error::other(crate::pipe::Stopped));
+            }
+            if let Some(stop) = lock(&self.stopped).as_mut() {
+                stop.heard = Instant::now();
+            }
             *lock(&self.small_read) = (1..SMALL).contains(&n).then(Instant::now);
             return Ok(n);
         }
@@ -617,6 +741,7 @@ impl Process {
             if start.elapsed() > STOP_IDLE {
                 self.stop();
             }
+            self.repeat_stop();
             std::thread::sleep(Duration::from_millis(2));
         }
     }
@@ -653,7 +778,12 @@ impl Read for Source {
 /// of a run leaves it behind.
 pub(crate) struct Capturer {
     process: Arc<Process>,
-    report: Receiver<Report>,
+    report: Arc<Mutex<Report>>,
+    /// The report is complete.
+    reported: Receiver<()>,
+    /// Closed to end the thread that reads the messages.
+    #[cfg(unix)]
+    messages: Option<std::os::unix::net::UnixStream>,
     tool: &'static str,
     /// [`Self::stop`] has been called.
     asked: Cell<bool>,
@@ -700,7 +830,14 @@ impl Capturer {
         if let Some(out) = &out {
             let _ = rustix::pipe::fcntl_setpipe_size(out, PIPE_SIZE);
         }
-        let (sender, report) = channel();
+        let (sender, reported) = channel();
+        let report = Arc::new(Mutex::new(Report::default()));
+        #[cfg(unix)]
+        let (messages, ended) = std::os::unix::net::UnixStream::pair().map_err(|e| {
+            let _ = child.kill();
+            let _ = child.wait();
+            format!("cannot make a socket: {e}")
+        })?;
         let kind = program.kind;
         let silent = options.silent;
         // From here on `Drop` ends the program.
@@ -720,15 +857,21 @@ impl Capturer {
                 #[cfg(unix)]
                 follow_output: options.follow_output && crate::pipe::is_pipe(io::stdout()),
             }),
-            report,
+            report: Arc::clone(&report),
+            reported,
+            #[cfg(unix)]
+            messages: Some(messages),
             tool,
             asked: Cell::new(false),
         };
         if let Some(stderr) = stderr {
+            #[cfg(unix)]
+            let stderr = Messages { stderr, ended };
             std::thread::Builder::new()
                 .name("capture-messages".into())
                 .spawn(move || {
-                    let _ = sender.send(forward(kind, stderr, tool, silent));
+                    forward(kind, stderr, tool, silent, &report);
+                    let _ = sender.send(());
                 })
                 .map_err(|e| format!("cannot start a thread: {e}"))?;
         }
@@ -763,7 +906,7 @@ impl Capturer {
     }
 
     /// Stops the program if it still runs, reads what is left, and tells how it went.
-    pub(crate) fn end(self) -> CaptureEnd {
+    pub(crate) fn end(mut self) -> CaptureEnd {
         if !self.asked.get() {
             self.stop(false);
         }
@@ -774,12 +917,12 @@ impl Capturer {
         }
         lock(&process.out).take();
         let status = process.wait();
-        // Everything has been written by now, unless a process that the program started still
-        // holds its standard error.
-        let report = self
-            .report
-            .recv_timeout(Duration::from_secs(1))
-            .unwrap_or_default();
+        // Everything has been written by now. The thread needs no time to speak of, unless a process
+        // that the program started keeps writing messages.
+        #[cfg(unix)]
+        drop(self.messages.take());
+        let _ = self.reported.recv_timeout(Duration::from_secs(1));
+        let report = std::mem::take(&mut *lock(&self.report));
         let interrupted = process.interrupted.load(Ordering::Relaxed);
         let name = process.program.kind.name();
         let path = process.program.path.display();
@@ -787,6 +930,8 @@ impl Capturer {
         let tool = self.tool;
         let code = match status {
             Ok(status) if status.success() => 0,
+            // Stopped in a hurry, or before it was ready for it.
+            Ok(status) if process.was_interrupted(status) => 0,
             Ok(_) if interrupted && !report.messages => 0,
             // tshark 4.2.2 exits with 255 when its dumpcap is killed.
             Ok(status) if status.code().is_none() => {
@@ -848,14 +993,17 @@ pub fn open_live(
 ) -> Result<Reader, (String, OpenFailure)> {
     let capturer = Capturer::start(options, tool).map_err(|e| (e, OpenFailure::Io))?;
     let name = capturer.process.program.kind.name();
+    let empty = || {
+        CaptureReader::sequential(Box::new(io::empty()) as Box<dyn Read>)
+            .map_err(|e| (e.to_string(), OpenFailure::Io))
+    };
     // A pipe gets the first record at once only when it is read as a sequence.
     let inner = match CaptureReader::sequential(capturer.source()) {
         Ok(inner) => inner,
         // Stopped before the capture had begun.
-        Err(OpenError::Io(e)) if crate::is_stopped(&e) => {
-            CaptureReader::sequential(Box::new(io::empty()) as Box<dyn Read>)
-                .map_err(|e| (e.to_string(), OpenFailure::Io))?
-        }
+        Err(OpenError::Io(e)) if crate::is_stopped(&e) => empty()?,
+        // Ended by the same signal as this process, in the middle of the header.
+        Err(OpenError::Format(_)) if capturer.process.is_stopped() => empty()?,
         Err(OpenError::Io(e)) => {
             return Err((format!("Error reading from {name}: {e}"), OpenFailure::Io));
         }
@@ -870,6 +1018,7 @@ pub fn open_live(
         inner,
         end: None,
         stats: None,
+        stop_offset: None,
         live: Some(capturer),
     })
 }
@@ -911,12 +1060,16 @@ fn list(program: &Program, args: &[OsString]) -> Result<(String, String), String
     if output.status.success() {
         return Ok((out, err));
     }
+    // Lines of others come before the message: warnings of the dynamic linker, for example.
     let name = program.kind.name();
-    let message = err.trim();
-    let message = message
-        .strip_prefix(name)
-        .and_then(|rest| rest.strip_prefix(": "))
-        .unwrap_or(message);
+    let own = format!("{name}: ");
+    let message = match err.split_once(own.as_str()) {
+        Some((before, message)) if before.is_empty() || before.ends_with('\n') => {
+            let _ = io::stderr().write_all(before.as_bytes());
+            message.trim()
+        }
+        _ => err.trim(),
+    };
     Err(if message.is_empty() {
         format!("{name} failed ({})", output.status)
     } else {

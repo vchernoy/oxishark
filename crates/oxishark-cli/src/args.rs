@@ -81,6 +81,9 @@ pub(crate) struct Options {
     pub(crate) input: Option<String>,
     /// Live capture (`-i`), if no file is read.
     pub(crate) live: Option<oxishark_input::CaptureOptions>,
+    /// `-a filesize:N` with `-r`: the last packet is the first one that begins at this byte of the
+    /// capture or later.
+    pub(crate) stop_offset: Option<u64>,
     /// `-Q`: no messages about a live capture.
     pub(crate) silent: bool,
     /// `-g` with a live capture: the group may read the file written with `-w`.
@@ -165,6 +168,7 @@ impl Default for Options {
             capture_dns: false,
             input: None,
             live: None,
+            stop_offset: None,
             silent: false,
             group: false,
             read_format: None,
@@ -399,6 +403,23 @@ fn positive_count(s: &str, label: &str) -> Result<u32, CliError> {
         Ok(v) if i32::try_from(v).is_ok() => Ok(v),
         _ => Err(bad(format!(
             "The specified {label} \"{s}\" is too large (greater than 2147483647)"
+        ))),
+    }
+}
+
+/// A number that tshark reads as unsigned, for sizes and numbers of files: no sign, up to
+/// 4294967295, which it calls -1 in its message.
+fn unsigned_count(s: &str, label: &str) -> Result<(), CliError> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad(format!(
+            "The specified {label} \"{s}\" isn't a decimal number"
+        )));
+    }
+    match s.parse::<u32>() {
+        Ok(0) => Err(bad(format!("The specified {label} is zero"))),
+        Ok(_) => Ok(()),
+        Err(_) => Err(bad(format!(
+            "The specified {label} \"{s}\" is too large (greater than -1)"
         ))),
     }
 }
@@ -1236,6 +1257,8 @@ struct LiveArgs<'a> {
     interfaces: Vec<oxishark_input::Interface>,
     /// The last `-a packets:N`.
     packets: Option<u32>,
+    /// The last `-a filesize:N`.
+    filesize: Option<u32>,
     stop: Vec<&'a str>,
     ring: Vec<&'a str>,
     group: bool,
@@ -1250,7 +1273,7 @@ impl<'a> LiveArgs<'a> {
         self.interfaces.last_mut().unwrap_or(&mut self.defaults)
     }
 
-    fn option(&mut self, c: char, arg: &'a str) -> Result<(), CliError> {
+    fn option(&mut self, c: char, arg: &'a str, compat: Compat) -> Result<(), CliError> {
         match c {
             'i' => self.interfaces.push(oxishark_input::Interface {
                 name: arg.to_owned(),
@@ -1267,39 +1290,36 @@ impl<'a> LiveArgs<'a> {
             }
             'B' => self.current().buffer = Some(positive_count(arg, "buffer size")?),
             'y' => self.current().link_type = Some(arg.to_owned()),
-            'a' => match condition(arg, "flag", 'a')? {
-                ("packets", n) => self.packets = Some(positive_count(n, "packet write count")?),
-                ("duration", n) => {
-                    seconds(n, "autostop duration")?;
+            'a' => {
+                let (name, n) = condition(arg, "flag", 'a')?;
+                self.stop_condition(name, n)
+                    .map_err(|e| named(e, compat, "-a flag", name))?;
+                if name != "packets" {
                     self.stop.push(arg);
                 }
-                (name @ ("filesize" | "files"), n) => {
-                    positive_count(n, &format!("autostop {name}"))?;
-                    self.stop.push(arg);
-                }
-                (name, _) => {
-                    return Err(bad(format!("Invalid or unknown -a flag \"{name}\"")));
-                }
-            },
+            }
             _ => {
-                match condition(arg, "arg", 'b')? {
-                    ("duration", n) => seconds(n, "ring buffer duration")?,
-                    ("printname", _) => {}
-                    (name, n) => {
-                        let label = match name {
-                            "files" => "number of ring buffer files",
-                            "filesize" => "ring buffer filesize",
-                            "packets" => "ring buffer packet count",
-                            "interval" => "ring buffer interval",
-                            _ => {
-                                return Err(bad(format!("Invalid or unknown -b arg \"{name}\"")));
-                            }
-                        };
-                        positive_count(n, label)?;
-                    }
-                }
+                let (name, n) = condition(arg, "arg", 'b')?;
+                ring_condition(name, n).map_err(|e| named(e, compat, "-b arg", name))?;
                 self.ring.push(arg);
             }
+        }
+        Ok(())
+    }
+
+    /// `-a name:n`.
+    fn stop_condition(&mut self, name: &str, n: &str) -> Result<(), Option<CliError>> {
+        match name {
+            "packets" => self.packets = Some(positive_count(n, "packet write count")?),
+            "duration" => seconds(n, "autostop duration")?,
+            "filesize" => {
+                unsigned_count(n, "autostop filesize")?;
+                self.filesize = n.parse().ok();
+            }
+            "files" => {
+                positive_count(n, "autostop files")?;
+            }
+            _ => return Err(None),
         }
         Ok(())
     }
@@ -1318,6 +1338,7 @@ impl<'a> LiveArgs<'a> {
         &mut self,
         arg: &'a str,
         it: &mut impl Iterator<Item = &'a String>,
+        compat: Compat,
     ) -> Result<bool, CliError> {
         let (name, inline) = arg
             .split_once('=')
@@ -1350,7 +1371,7 @@ impl<'a> LiveArgs<'a> {
                     name.trim_start_matches('-')
                 ))
             })?;
-        self.option(option, value)?;
+        self.option(option, value, compat)?;
         Ok(true)
     }
 
@@ -1361,14 +1382,15 @@ impl<'a> LiveArgs<'a> {
         }
         // For a file as well: the smaller one of -c and -a packets ends the run.
         opts.count = opts.count.into_iter().chain(self.packets).min();
-        let filtered =
-            self.defaults.filter.is_some() || self.interfaces.iter().any(|i| i.filter.is_some());
         if opts.input.is_some() {
             if self.list_link_types {
                 return Err(bad("You can't specify -L and a capture file to be read."));
             }
-            return self.unused(filtered).map(|()| None);
+            opts.stop_offset = self.filesize.map(u64::from);
+            return self.unused().map(|()| None);
         }
+        let filtered =
+            self.defaults.filter.is_some() || self.interfaces.iter().any(|i| i.filter.is_some());
         if !self.words.is_empty() && filtered {
             return Err(bad(
                 "A capture filter was specified both with \"-f\" and with additional command-line arguments.",
@@ -1435,19 +1457,22 @@ impl<'a> LiveArgs<'a> {
             ring: file.filter(|_| ring).map(|path| oxishark_input::RingFiles {
                 path: path.to_owned(),
                 conditions: own(self.ring),
-                pcap: opts.capture_format.as_deref() == Some("pcap"),
                 group: self.group,
                 comments: opts.comments.clone(),
             }),
-            follow_output: matches!(file, None | Some("-")),
+            pcap: matches!(opts.capture_format.as_deref(), Some("pcap" | "nsecpcap")),
+            // The logs of --ox-log go on without a reader of the packets, unless they are what it
+            // reads.
+            follow_output: matches!(file, None | Some("-")) && !opts.ox_log.to_files(),
             silent: opts.silent,
         });
         Ok(None)
     }
 
     /// Options of a live capture next to `-r`: tshark ignores some and refuses the others.
-    fn unused(&self, filtered: bool) -> Result<(), CliError> {
-        if filtered {
+    fn unused(&self) -> Result<(), CliError> {
+        // The filter of an interface goes unused with the interface.
+        if self.defaults.filter.is_some() {
             return Err(bad(
                 "Only read filters, not capture filters, can be specified when reading a capture file.",
             ));
@@ -1473,6 +1498,41 @@ impl<'a> LiveArgs<'a> {
     }
 }
 
+/// `-b name:n`. `None` is an unknown name.
+fn ring_condition(name: &str, n: &str) -> Result<(), Option<CliError>> {
+    match name {
+        "duration" => seconds(n, "ring buffer duration")?,
+        "printname" => {}
+        "files" => unsigned_count(n, "number of ring buffer files")?,
+        "filesize" => unsigned_count(n, "ring buffer filesize")?,
+        "packets" | "interval" | "nametimenum" => {
+            let label = match name {
+                "packets" => "ring buffer packet count",
+                "interval" => "ring buffer interval",
+                _ => "file name: time before num",
+            };
+            positive_count(n, label)?;
+        }
+        _ => return Err(None),
+    }
+    Ok(())
+}
+
+/// The message for a wrong `-a` or `-b`. tshark 4.6 says about a wrong number both what is wrong
+/// with it and that the name is unknown.
+fn named(e: Option<CliError>, compat: Compat, what: &str, name: &str) -> CliError {
+    let unknown = format!("Invalid or unknown {what} \"{name}\"");
+    match e {
+        None => bad(unknown),
+        Some(mut e) => {
+            if matches!(compat, Compat::V46 | Compat::V46Early) {
+                e.message = format!("{}\noxishark: {unknown}", e.message);
+            }
+            e
+        }
+    }
+}
+
 /// `name:value` of `-a` and `-b`.
 fn condition<'a>(arg: &'a str, what: &str, option: char) -> Result<(&'a str, &'a str), CliError> {
     arg.split_once(':')
@@ -1492,7 +1552,11 @@ fn seconds(s: &str, label: &str) -> Result<(), CliError> {
 }
 
 /// Combinations that a live capture cannot have.
-fn check_live(o: &Options, live: &oxishark_input::CaptureOptions) -> Result<(), CliError> {
+fn check_live(
+    o: &Options,
+    live: &oxishark_input::CaptureOptions,
+    compat: Compat,
+) -> Result<(), CliError> {
     if o.two_pass {
         return Err(bad("Live captures do not support two-pass analysis."));
     }
@@ -1507,9 +1571,28 @@ fn check_live(o: &Options, live: &oxishark_input::CaptureOptions) -> Result<(), 
             "Display filters aren't supported when capturing and saving the captured packets.",
         ));
     }
-    if !matches!(o.capture_format.as_deref(), None | Some("pcapng" | "pcap")) {
-        return Err(bad(
-            "Live captures can only be saved in pcap or pcapng format.",
+    if !(matches!(o.capture_format.as_deref(), None | Some("pcapng" | "pcap"))
+        || o.capture_format.as_deref() == Some("nsecpcap") && !compat.is_40_or_42())
+    {
+        let known = if compat.is_40_or_42() {
+            ""
+        } else {
+            "\noxishark: The available capture file types for the \"-F\" flag are:\n\n    \
+             pcap - Wireshark/tcpdump/... - pcap\n    \
+             pcapng - Wireshark/... - pcapng"
+        };
+        return Err(bad(format!(
+            "Live captures can only be saved in pcap or pcapng format.{known}"
+        )));
+    }
+    if live.ring.is_some()
+        && (o.ox_log.on()
+            || o.log_file.is_some()
+            || o.stats_file.is_some()
+            || o.stats_interval.is_some())
+    {
+        return Err(unsupported(
+            "-b leaves the packets to dumpcap: it cannot be combined with --ox-log, --ox-rules, --log-file, --stats-file or --stats-interval. Run oxishark -r on the finished files, or capture without -b",
         ));
     }
     let own_output = o.format.is_some()
@@ -1575,7 +1658,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             live.words.extend(it.map(String::as_str));
             break;
         }
-        if live.long_option(a, &mut it)? {
+        if live.long_option(a, &mut it, compat)? {
             continue;
         }
         if switches.apply(a, &mut it, compat, &mut opts)? {
@@ -1603,7 +1686,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                     'H' => hosts.push(arg),
                     'N' => resolve = name_flags(&mut opts, arg)?,
                     'j' | 'J' => layers.push((c, arg)),
-                    'i' | 'f' | 's' | 'B' | 'y' | 'a' | 'b' => live.option(c, arg)?,
+                    'i' | 'f' | 's' | 'B' | 'y' | 'a' | 'b' => live.option(c, arg, compat)?,
                     _ => apply(&mut opts, c, arg, compat)?,
                 }
                 break;
@@ -2048,7 +2131,7 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
         }
     }
     if let Some(live) = &o.live {
-        return check_live(o, live);
+        return check_live(o, live, compat);
     }
     if o.input.is_none() {
         return Err(unsupported(
