@@ -220,8 +220,8 @@ pub(crate) enum Sink<'a> {
 impl Sink<'_> {
     pub(crate) fn wants(&self, name: &str) -> bool {
         match self {
-            Self::Frame(f) => f.wants(name),
-            Self::List(_, plan) => plan.wants(name),
+            Self::Frame(f) => f.wants_tls() && f.wants(name),
+            Self::List(_, plan) => plan.wants_tls() && plan.wants(name),
         }
     }
 
@@ -235,9 +235,10 @@ impl Sink<'_> {
 
     pub(crate) fn put(&mut self, name: &'static str, value: impl FnOnce() -> String) {
         match self {
-            Self::Frame(f) => f.set_text(name, value),
+            Self::Frame(f) if f.wants_tls() => f.set_text(name, value),
+            Self::Frame(f) => f.skip_item(),
             Self::List(v, plan) => {
-                if plan.wants(name) {
+                if plan.wants_tls() && plan.wants(name) {
                     v.push((name, value()));
                 }
             }

@@ -137,11 +137,13 @@ impl Compat {
 pub struct FieldPlan(Option<Arc<Selection>>, Unread);
 
 /// What a [`FieldPlan`] leaves out although it keeps everything else.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Unread {
     #[default]
     Nothing,
     Certificates,
+    /// All fields of TLS, those of certificates too.
+    Tls,
 }
 
 /// The names behind a [`FieldPlan`].
@@ -153,16 +155,24 @@ struct Selection {
     protocols: NameTable,
     /// One bit for each hash of `fields`: settles nearly every field that is not kept.
     bits: [u64; 64],
-    /// Whether `fields` has one that a certificate gives.
-    certificates: bool,
+    /// The fields of TLS that none of the names needs.
+    unread: Unread,
 }
 
 impl Selection {
     fn new(fields: NameTable, protocols: NameTable) -> Self {
         let mut bits = [0; 64];
-        let mut certificates = false;
+        let mut unread = if protocols.number("tls").is_some() {
+            Unread::Certificates
+        } else {
+            Unread::Tls
+        };
         for name in fields.iter() {
-            certificates |= crate::tls::in_certificate(name);
+            if crate::tls::in_certificate(name) {
+                unread = Unread::Nothing;
+            } else if crate::tls::is_field(name) {
+                unread = unread.min(Unread::Certificates);
+            }
             let hash = name_hash(name);
             if let Some(word) = bits.get_mut((hash >> 6 & 63) as usize) {
                 *word |= 1 << (hash & 63);
@@ -172,7 +182,7 @@ impl Selection {
             fields,
             protocols,
             bits,
-            certificates,
+            unread,
         }
     }
 
@@ -253,9 +263,25 @@ impl FieldPlan {
         self.may_want(hash) && self.keeps(hash, name)
     }
 
+    /// Whether the plan has no list of the fields to keep.
+    #[must_use]
+    pub fn keeps_everything(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// The fields of TLS that the plan does not keep.
+    fn unread(&self) -> Unread {
+        self.0.as_ref().map_or(self.1, |s| s.unread)
+    }
+
     /// Whether certificates have to be read for the fields that are kept.
     pub(crate) fn wants_certificates(&self) -> bool {
-        self.1 == Unread::Nothing && self.0.as_ref().is_none_or(|s| s.certificates)
+        self.unread() == Unread::Nothing
+    }
+
+    /// Whether a field of TLS is kept.
+    pub(crate) fn wants_tls(&self) -> bool {
+        self.unread() != Unread::Tls
     }
 
     /// The plan that keeps every field but those of certificates (see
@@ -263,6 +289,15 @@ impl FieldPlan {
     #[must_use]
     pub fn without_certificates() -> Self {
         Self(None, Unread::Certificates)
+    }
+
+    /// The plan that keeps every field, those of TLS only when one of `readers` keeps any, and those
+    /// of certificates only when one of them does. For what reads other fields than the plans say,
+    /// but none of TLS (statistics do).
+    #[must_use]
+    pub fn all_but_unread(readers: impl IntoIterator<Item = Self>) -> Self {
+        let unread = readers.into_iter().map(|plan| plan.unread()).min();
+        Self(None, unread.unwrap_or(Unread::Tls))
     }
 
     /// Whether both are the same plan object (or keep everything).
@@ -944,6 +979,16 @@ impl Fields {
         if !self.thrown() {
             self.11.push(name);
         }
+    }
+
+    /// See [`FieldPlan::wants_tls`].
+    pub(crate) fn wants_tls(&self) -> bool {
+        self.8.wants_tls()
+    }
+
+    /// Counts an item of the tree whose field is not kept.
+    pub(crate) fn skip_item(&mut self) {
+        self.15 += 1;
     }
 
     /// See [`FieldPlan::wants_certificates`].
