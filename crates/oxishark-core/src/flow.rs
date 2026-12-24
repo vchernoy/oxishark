@@ -582,6 +582,8 @@ struct Ta {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Annotation {
     analyze: bool,
+    /// Reassembly is off: what a message lacks is in the segments that follow.
+    open: bool,
     show_seq: bool,
     stream: u32,
     seq: u32,
@@ -653,8 +655,6 @@ enum Loose {
     /// Without reassembly: the payload ends in data that starts no message, in a conversation
     /// that had one: one more `http`.
     Tail,
-    /// Without reassembly: what the last message lacks is in the segments that follow.
-    Open,
     /// The byte of a keep-alive probe: `data` whatever the port (#658), unless it belongs to a
     /// message of several segments.
     Probe,
@@ -811,14 +811,11 @@ impl Annotation {
                 *last = "tls";
             }
         }
-        match self.loose {
-            Loose::Tail if !self.drop_chain => f.11.push("http"),
-            Loose::Open => {
-                if let Some(last) = f.11.last_mut().filter(|p| **p == "_ws.malformed") {
-                    *last = "_ws.unreassembled";
-                }
-            }
-            _ => {}
+        if self.loose == Loose::Tail && !self.drop_chain {
+            f.11.push("http");
+        }
+        if self.open && f.segment().is_some_and(|s| s.app) {
+            f.unreassembled_from(chain_at);
         }
     }
 
@@ -1801,18 +1798,11 @@ impl Conv {
                         chain,
                         ..ReasmNote::default()
                     }));
-                    if ann.loose == Loose::None {
-                        ann.loose = Loose::Open;
-                    }
                 }
             } else if candidate {
                 let seen = self.note_messages(seg.http_read);
-                if ann.loose == Loose::None {
-                    ann.loose = if seg.http_read.rest && seen {
-                        Loose::Tail
-                    } else {
-                        Loose::Open
-                    };
+                if ann.loose == Loose::None && seg.http_read.rest && seen {
+                    ann.loose = Loose::Tail;
                 }
             }
             self.http_bound |= binds && candidate;
@@ -2077,7 +2067,8 @@ impl Conv {
             st.start_seq = first_seq.wrapping_add(tail as u32);
         }
         note.chain.clone_from(&scratch.11);
-        if length.is_some() {
+        // (behind the message itself when its length was known)
+        if length.is_some() && !known {
             note.chain.push("tcp.segments");
         }
         note.show_flagged = flagged && seg.compat == Compat::V46;
@@ -2201,6 +2192,7 @@ impl Conv {
         }
         let mut out = Annotation {
             analyze: prefs.analyze,
+            open: !prefs.desegment,
             show_seq: !s.seq_shown,
             stream: self.stream,
             seq,

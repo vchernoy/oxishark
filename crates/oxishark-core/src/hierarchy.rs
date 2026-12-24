@@ -209,17 +209,19 @@ impl Hierarchy {
         if let Some((frames, bytes)) = frame {
             emit(0, "frame", frames, bytes);
         }
-        self.lines(0, usize::from(frame.is_some()), &mut emit);
-    }
-
-    fn lines(&self, at: usize, level: usize, emit: &mut impl FnMut(usize, &str, u64, u64)) {
-        let Some(node) = self.nodes.get(at) else {
-            return;
-        };
-        for &c in &node.children {
-            if let Some(child) = self.nodes.get(c) {
-                emit(level, child.name, child.frames, child.bytes);
-                self.lines(c, level + 1, emit);
+        // A frame can hold tens of thousands of layers, too many for a recursion. Each entry is the
+        // children of one node that are still to come.
+        let children = |at: usize| self.nodes.get(at).map_or(&[][..], |n| &n.children).iter();
+        let top = usize::from(frame.is_some());
+        let mut open = vec![children(0)];
+        while let Some(rest) = open.last_mut() {
+            let Some(&at) = rest.next() else {
+                open.pop();
+                continue;
+            };
+            if let Some(node) = self.nodes.get(at) {
+                emit(top + open.len() - 1, node.name, node.frames, node.bytes);
+                open.push(children(at));
             }
         }
     }

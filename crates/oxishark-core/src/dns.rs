@@ -460,25 +460,18 @@ pub(crate) fn dissect(d: &[u8], mdns: bool, f: &mut Fields) {
 
 /// `tcp`: the message came in a TCP segment (which shows no mDNS-only formatting).
 fn dissect_in(d: &[u8], mdns: bool, tcp: bool, f: &mut Fields) {
-    if tcp && f.11.last() == Some(&"_ws.malformed") {
-        // A malformed message does not stop the one behind it in the same segment.
-        f.11.push("dns");
-    } else {
-        f.proto("dns");
-    }
+    f.proto("dns");
     if !parse(d, (mdns, tcp), f) {
         // Ran off the message: the capture ended first, or the message did, or the segment the
         // message starts in. The header is read two bytes at a time.
-        let need = if d.len() < 12 {
+        let need = if d.len() >= f.12 {
+            f.12 + 1
+        } else if d.len() < 12 {
             d.len() / 2 * 2 + 2
         } else {
             d.len() + 1
         };
-        if f.12 > d.len() && f.16.is_some_and(|wire| need > wire) {
-            f.unreassembled();
-        } else {
-            f.exception(f.12 > d.len());
-        }
+        f.check((d.len(), f.12), need);
     }
 }
 
@@ -763,36 +756,55 @@ pub(crate) fn dissect_tcp(d: &[u8], skip: usize, wire: usize, mdns: bool, f: &mu
     }
     let mut pos = skip;
     while let Some(len) = be16(d, pos) {
-        let start = pos + 2;
-        let end = start + usize::from(len);
-        if let Some(msg) = d.get(start..end.min(d.len())) {
-            f.12 = usize::from(len);
+        let (start, len) = (pos + 2, usize::from(len));
+        pos = start + len;
+        if let Some(msg) = d.get(start..pos.min(d.len())) {
             f.16 = Some(wire.saturating_sub(start));
-            // As over UDP, the identifier and the flags are read before the protocol is there.
-            if f.check((msg.len(), f.12), 2) && f.check((msg.len(), f.12), 4) {
-                dissect_in(msg, mdns, true, f);
-            } else {
-                header_fields(msg, true, f);
-            }
+            framed(msg, len, mdns, f);
             f.16 = None;
         }
-        if end > d.len() {
-            return end - d.len();
+        if pos > d.len() {
+            return pos - d.len();
         }
-        pos = end;
     }
     // The next length does not fit in the segment, or in what was captured of it.
-    if pos + 2 > wire && pos < d.len() {
-        f.unreassembled();
-    } else if pos < wire {
-        f.exception(true);
+    if pos < wire {
+        on_its_own(f, |f| {
+            if pos + 2 > wire && pos < d.len() {
+                f.unreassembled();
+            } else {
+                f.exception(true);
+            }
+        });
     }
     0
 }
 
-/// Dissects every complete length-prefixed message at the start of `d` (a message of length 0
-/// shows nothing) and returns where the unconsumed rest begins: an incomplete message, or a single
-/// byte that could be the start of a length.
+/// One message over TCP: `d` is what is there of its `len` bytes.
+fn framed(d: &[u8], len: usize, mdns: bool, f: &mut Fields) {
+    f.12 = len;
+    on_its_own(f, |f| {
+        // As over UDP, the identifier and the flags are read before the protocol is there.
+        if f.check((d.len(), len), 2) && f.check((d.len(), len), 4) {
+            dissect_in(d, mdns, true, f);
+        }
+    });
+}
+
+/// An exception in one message does not stop the next one of the same segment.
+fn on_its_own(f: &mut Fields, dissect: impl FnOnce(&mut Fields)) {
+    if !f.thrown() {
+        return dissect(f);
+    }
+    let mut before = std::mem::take(&mut f.11);
+    dissect(f);
+    before.append(&mut f.11);
+    f.11 = before;
+}
+
+/// Dissects every complete length-prefixed message at the start of `d` and returns where the
+/// unconsumed rest begins: an incomplete message, or a single byte that could be the start of a
+/// length.
 pub(crate) fn dissect_pdus(d: &[u8], mdns: bool, f: &mut Fields) -> usize {
     let mut pos = 0usize;
     while let Some(len) = be16(d, pos) {
@@ -800,8 +812,7 @@ pub(crate) fn dissect_pdus(d: &[u8], mdns: bool, f: &mut Fields) -> usize {
         let Some(msg) = d.get(pos + 2..end) else {
             break;
         };
-        f.12 = msg.len();
-        dissect_in(msg, mdns, true, f);
+        framed(msg, msg.len(), mdns, f);
         pos = end;
     }
     pos
@@ -809,11 +820,12 @@ pub(crate) fn dissect_pdus(d: &[u8], mdns: bool, f: &mut Fields) -> usize {
 
 /// `d` starts with a message that was waiting for its end. If `d` completes it, dissects it and
 /// the whole messages after it and returns the length of the first message with its two byte
-/// length, and where the unconsumed rest begins.
+/// length, and where the unconsumed rest begins. The chain gets `tcp.segments` behind the message
+/// that was put together.
 pub(crate) fn dissect_completed(d: &[u8], mdns: bool, f: &mut Fields) -> Option<(usize, usize)> {
     let need = 2 + usize::from(be16(d, 0)?);
-    f.12 = need - 2;
-    dissect_in(d.get(2..need)?, mdns, true, f);
+    framed(d.get(2..need)?, need - 2, mdns, f);
+    f.11.push("tcp.segments");
     let more = dissect_pdus(d.get(need..)?, mdns, f);
     Some((need, need + more))
 }

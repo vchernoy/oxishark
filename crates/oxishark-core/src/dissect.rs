@@ -815,6 +815,16 @@ impl Fields {
         self.proto("_ws.unreassembled");
     }
 
+    /// What is above TCP from the layer `at` on ran off its data, and no reassembly will bring the
+    /// rest: tshark calls that unreassembled whatever is wrong with the data.
+    pub(crate) fn unreassembled_from(&mut self, at: usize) {
+        for name in self.11.iter_mut().skip(at) {
+            if *name == "_ws.malformed" {
+                *name = "_ws.unreassembled";
+            }
+        }
+    }
+
     /// A dissector is called with `cap` captured and `rep` reported bytes. It shows up in the
     /// chain once `enter` bytes are captured, and throws when `need` bytes are not there: a
     /// malformed packet when the frame itself ends first, a short one when the capture does.
@@ -3798,6 +3808,14 @@ fn ntp_udp(payload: &[u8], reported: usize, f: &mut Fields) {
         _ if reported >= 52 => reported,
         _ => 48,
     };
+    // A header that ends early is short or malformed by where the field ends that is cut (swept
+    // over every length for the three layouts on 4.2.2, 4.4.7 and 4.6.4).
+    let ends: &[usize] = match payload.first().map(|b| b & 7) {
+        Some(6) => &[2, 4, 8, 10, 12],
+        Some(7) => &[2, 3, 4],
+        _ => &[1, 2, 3, 4, 8, 12, 16, 24, 32, 40, 48],
+    };
+    let need = ends.iter().copied().find(|&end| end > payload.len()).unwrap_or(need);
     f.layer("ntp", (payload.len(), reported), 1, need);
     ntp_header(payload, f);
 }
@@ -4311,7 +4329,11 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         (be16(d, 0), be16(d, 2), d.get(hl..), reset)
     {
         let rep = reported.and_then(|r| r.checked_sub(hl));
+        let above = f.11.len();
         tcp_app(payload, (src, dst), rep, quote, f);
+        if fragmented || rep.is_some_and(|rep| rep > payload.len()) {
+            f.unreassembled_from(above);
+        }
     }
 }
 
