@@ -1,7 +1,7 @@
 //! `oxiwatch -r <capture|->`: writes Zeek-style logs (`conn.log` and the protocol logs) for a capture.
 
 use oxishark_core::Compat;
-use oxishark_input::{OpenFailure, open_capture, read_error};
+use oxishark_input::{OpenFailure, open_capture_variants, read_error};
 use oxiwatch::rules::{self, Rules};
 use oxiwatch::{Logs, Output, read, save};
 use std::io::BufWriter;
@@ -119,13 +119,14 @@ fn parse(args: &[String]) -> Result<Command, String> {
 
 /// The logs of a capture.
 fn from_capture(capture: &str, checksums: bool) -> Result<Vec<Output>, String> {
-    let mut reader =
-        open_capture(capture, true, Compat::default()).map_err(|(e, kind)| match kind {
+    let mut reader = open_capture_variants(capture, true, Compat::default()).map_err(
+        |(e, kind)| match kind {
             OpenFailure::Format => {
                 format!("{capture}: not a capture file oxiwatch understands ({e})")
             }
             _ => e,
-        })?;
+        },
+    )?;
     let mut logs = if checksums {
         Logs::checking_checksums()
     } else {

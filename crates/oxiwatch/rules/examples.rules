@@ -64,8 +64,8 @@ rule DNS::NXDOMAIN_Storm {
     sub      "last name {query}"
 }
 
-# More than 20 SSH connections from one host to one server in a minute. Without an ssh.log
-# this only approximates Zeek's SSH::Password_Guessing (which looks at authentication results).
+# More than 20 SSH connections from one host to one server in a minute: possible password guessing.
+# It counts connections because ssh.log often leaves auth_success unset, not F, after a wrong password.
 rule SSH::Many_Connections {
     log      conn
     where    proto == tcp and id.resp_p == 22

@@ -488,6 +488,8 @@ pub const COLUMNS: &[&str] = &[
     "http.response.code",
     "http.host",
     "http.content_length",
+    "http.request",
+    "http.response",
     "ah.next_header",
     "ah.length",
     "ah.spi",

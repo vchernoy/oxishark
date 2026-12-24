@@ -1467,6 +1467,20 @@ mod tests {
     }
 
     #[test]
+    fn http_message_kinds_filter_frames() {
+        let data = include_bytes!("../../../web/examples/reassembly.pcap");
+        let mut session = Session::from_bytes(data).unwrap();
+        for (expr, hits) in [
+            ("http.request", vec![6, 20]),
+            ("http.response == 1", vec![15, 23]),
+            ("http.request && http.response", vec![]),
+        ] {
+            assert_eq!(session.apply_filter(expr), r#"{"ok":true}"#);
+            assert_eq!(session.scan_range(0, 28), hits, "{expr}");
+        }
+    }
+
+    #[test]
     fn ssdp_without_http_fields_survives_indexing() {
         let mut data = capture();
         // A header line selects SSDP without supplying any exported http.* fields.

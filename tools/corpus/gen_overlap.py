@@ -5,8 +5,7 @@ Each stream has its own port pair and one of a few shapes: a message put togethe
 segments (cut headers, or a body with `Content-Length`) followed by a segment that starts inside
 its last bytes; a segment that overlaps while the message is still open; a plain message followed
 by an overlap; a message and a second one in the same segment. Outside a message put together from
-several segments the overlapping bytes are made up: a segment that begins with a line end is not
-HTTP to tshark on port 80, which oxishark does not model yet. The overlap is one byte (what no
+several segments the overlapping bytes are made up. The overlap is one byte (what no
 TCP analysis flag marks) or a few bytes (flagged), the bytes repeated or conflicting, on the HTTP
 ports (80, 8080, 1900), on a port that belongs to nobody, in both directions.
 Overlaps that complete a message and are flagged are left out: tshark 4.6 shows `http.*` on them
@@ -36,10 +35,8 @@ def _msg(rnd, response):
 
 
 def _cuts(rnd, full, n):
-    """n sorted cut points inside the message, none right before a line feed (a segment that
-    begins with one is not HTTP to tshark, which oxishark does not model yet)."""
-    ok = [c for c in range(5, len(full) - 3) if full[c] != 10]
-    return sorted(rnd.sample(ok, n))
+    """n sorted cut points inside the message, also between a CR and its line feed (#301)."""
+    return sorted(rnd.sample(range(5, len(full) - 3), n))
 
 
 def _shapes(rnd, response):  # noqa: PLR0911

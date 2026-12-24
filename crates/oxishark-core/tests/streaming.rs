@@ -4,6 +4,7 @@
 
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
+use oxishark_core::capture::CopyBlocks;
 use oxishark_core::{CaptureReader, ChunkParser, Frame, OpenError, Poll, read_capture};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -353,6 +354,230 @@ fn push_parser_agrees_with_read_capture() {
     }
 }
 
+/// Everything a reader can be handed in two pieces: a pushed and a pulled read, cut at `at`.
+fn in_two(bytes: &[u8], at: usize) -> [Outcome; 2] {
+    let (head, tail) = bytes.split_at(at);
+    let mut p = ChunkParser::new();
+    let mut frames = Vec::new();
+    let mut end = Ok(());
+    for part in [Some(head), Some(tail), None] {
+        match part {
+            Some(part) => p.feed(part),
+            None => p.finish(),
+        }
+        while end.is_ok() {
+            match p.poll() {
+                Ok(Poll::Frame) => frames.push(row(&p.frame().unwrap())),
+                Ok(Poll::NeedInput | Poll::End) => break,
+                Err(e) => end = Err(e.0),
+            }
+        }
+    }
+    let pushed = end.map(|()| (frames, p.warning().map(str::to_owned)));
+    [pushed, streamed(bytes, &[at.max(1), usize::MAX], false)]
+}
+
+/// The outcome of `read_capture`, checked for every way to cut the input in two and for 1-byte
+/// pieces.
+fn same_however_split(bytes: &[u8], what: &str) -> Outcome {
+    let want = whole(bytes);
+    for at in 0..=bytes.len() {
+        for got in in_two(bytes, at) {
+            assert_eq!(got, want, "{what}: split at {at}");
+        }
+    }
+    assert_eq!(pushed(bytes, 1), want, "{what}: 1-byte pieces");
+    want
+}
+
+/// Captured lengths of the frames read.
+fn lengths(outcome: &Outcome) -> Vec<usize> {
+    let (frames, _) = outcome.as_ref().unwrap();
+    frames.iter().map(|f| f.5.len()).collect()
+}
+
+/// The captures inside the inputs of the nightly fuzz run of 2026-12-23 (#761): the first record
+/// is sound, the second is not, and with eight more bytes per record the damage starts later.
+const FUZZ_CHUNK_PARSER: &[u8] = &[
+    0xd4, 0xc3, 0xb2, 0xa1, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0xd4, 0xc3, 0xb2, 0xa1,
+    0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0xc4, 0x3e, 0x27, 0x6b, 0xb8, 0xc0, 0x02, 0x00, 0x46, 0x00, 0x00, 0x00,
+    0x46, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00, 0xc4, 0x3e, 0x27,
+    0x6b, 0xb8, 0xc0, 0x02, 0x00, 0x46, 0x00, 0x00, 0xfe, 0x38, 0xbe, 0xef, 0x01, 0x00, 0x04, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00,
+    0xc4, 0x3e, 0x27, 0x6b, 0xb8, 0xc0, 0x02, 0x00, 0x46, 0x00, 0x00, 0x00, 0x46, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00, 0xc4, 0x3e, 0x27, 0x6b, 0xb8, 0xc0, 0x02,
+    0x00, 0x46, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x0c, 0x02, 0x2f,
+];
+const FUZZ_PCAP_STRUCT: &[u8] = &[
+    0xd4, 0xc3, 0xb2, 0xa1, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x83, 0x0d, 0x00,
+    0x61, 0x00, 0x00, 0x00, 0x61, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0x23, 0xb4, 0x64, 0x37,
+    0x13, 0xf1, 0x61, 0x1b, 0x5b, 0xff, 0xff, 0x06, 0x00, 0x00, 0x00, 0x69, 0x61, 0xd0, 0x41, 0x21,
+    0x5b, 0x82, 0x17, 0x4a, 0x24, 0x17, 0xb7, 0xdb, 0x1e, 0x6e, 0x59, 0xa7, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10,
+    0x63, 0x63, 0x63, 0x63, 0x63, 0x63, 0x63, 0x69, 0x61, 0xd0, 0x41, 0x21, 0x5b, 0x82, 0x17, 0x4a,
+    0x24, 0x17, 0xb7, 0xdb, 0x1e, 0x6e, 0x59, 0xa7, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0x63, 0x63, 0x63, 0x63, 0x63, 0x00, 0x00, 0x0d, 0x6e, 0x28, 0x57, 0x76, 0xdd, 0x5b,
+    0x95, 0x66, 0x00, 0x00, 0x00, 0x66, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
+/// A little-endian classic pcap header with the plain magic, then `records` with `ext` zero
+/// bytes after each record header.
+fn classic(ext: usize, records: &[(u32, &[u8])]) -> Vec<u8> {
+    let mut d = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0];
+    d.extend([0; 8]);
+    d.extend([0xff, 0xff, 0, 0, 1, 0, 0, 0]);
+    for (sec, data) in records {
+        let len = u32::try_from(data.len()).unwrap();
+        for v in [*sec, 0, len, len] {
+            d.extend(v.to_le_bytes());
+        }
+        d.extend(vec![0; ext]);
+        d.extend_from_slice(data);
+    }
+    d
+}
+
+#[test]
+fn fuzz_inputs_read_the_same_however_they_are_split() {
+    // tshark 4.2.2 reads both as plain pcap: 1 and 0 captured bytes, 97 and 102 captured bytes.
+    let got = same_however_split(FUZZ_CHUNK_PARSER, "chunk_parser");
+    assert_eq!(lengths(&got), [1, 0]);
+    assert!(got.unwrap().1.unwrap().starts_with("truncated record"));
+    let got = same_however_split(FUZZ_PCAP_STRUCT, "pcap_struct");
+    assert_eq!(lengths(&got), [97, 102]);
+    assert!(got.unwrap().1.unwrap().starts_with("truncated record"));
+}
+
+#[test]
+fn red_hat_records_read_the_same_however_they_are_split() {
+    // The third fuzz failure: 44 bytes from `30 40 50 60`, shifted by the eight extra bytes when
+    // the first piece ends inside or right after the first record. Zeros at the end of a frame,
+    // as in padded Ethernet, look like the start of a plain record.
+    let ramp: Vec<u8> = (0..44u8).map(|i| 0x30 + i % 4 * 0x10).collect();
+    let padded = [&[0x02; 14][..], &[0; 30]].concat();
+    for data in [ramp, padded] {
+        let records = [
+            (1, &data[..]),
+            (2, &data[..]),
+            (3, &data[..]),
+            (4, &data[..]),
+        ];
+        for n in 1..=4 {
+            for ext in [0, 8] {
+                let file = classic(ext, &records[..n]);
+                let got = same_however_split(&file, "red hat");
+                let (frames, warning) = got.unwrap();
+                assert_eq!(warning, None);
+                assert_eq!(frames.len(), n);
+                assert!(frames.iter().all(|f| f.5 == data), "{n} records, {ext}");
+                // Cut in the last record: the frames before it stay.
+                for cut in 1..60 {
+                    let _ = same_however_split(&file[..file.len() - cut], "cut red hat");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn hostile_classic_records_read_the_same_however_they_are_split() {
+    // Small records whose words are sound or not under either record layout, so that the layouts
+    // compete: a plain stand-in for the `pcap_struct` fuzz target.
+    const WORDS: [u32; 16] = [
+        0,
+        0,
+        1,
+        2,
+        8,
+        24,
+        44,
+        999_999,
+        1_000_000,
+        65_536,
+        262_144,
+        262_145,
+        1 << 27,
+        1 << 28,
+        u32::MAX,
+        1_700_000_000,
+    ];
+    let mut rng = Rng(0x0761_0761_0761_0761);
+    let mut pick = |n: usize| usize::try_from(rng.next() % n as u64).unwrap();
+    for round in 0..2000 {
+        let mut file = classic(0, &[]);
+        if pick(8) == 0 {
+            file[16..20].copy_from_slice(&WORDS[pick(16)].to_le_bytes());
+        }
+        let ext = [0, 8][pick(2)];
+        for sec in 0..=u32::try_from(pick(4)).unwrap() {
+            let data: Vec<u8> = (0..12)
+                .flat_map(|_| WORDS[pick(16)].to_le_bytes())
+                .collect();
+            let data = &data[..[0, 1, 8, 16, 20, 24, 28, 44][pick(8)]];
+            let len = u32::try_from(data.len()).unwrap();
+            let mut head = [sec, 5, len, len];
+            if pick(5) == 0 {
+                head[pick(4)] = WORDS[pick(16)];
+            }
+            file.extend(head.iter().flat_map(|v| v.to_le_bytes()));
+            file.extend(vec![0; ext]);
+            file.extend_from_slice(data);
+        }
+        if pick(4) == 0 {
+            file.truncate(24 + pick(file.len() - 23));
+        }
+        let _ = same_however_split(&file, &format!("round {round}"));
+    }
+}
+
+#[test]
+fn stray_bytes_after_a_pcapng_capture_are_reported() {
+    // A section header, an interface and no packet, then 1 to 11 bytes: fewer than any block has.
+    let mut file = vec![0x0a, 0x0d, 0x0d, 0x0a, 28, 0, 0, 0, 0x4d, 0x3c, 0x2b, 0x1a];
+    file.extend([1, 0, 0, 0]);
+    file.extend([0xff; 8]);
+    file.extend([28, 0, 0, 0, 1, 0, 0, 0, 20, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+    file.extend([20, 0, 0, 0]);
+    assert_eq!(same_however_split(&file, "whole"), Ok((Vec::new(), None)));
+    for n in 1..12 {
+        let cut = [&file[..], &vec![6; n]].concat();
+        let (_, warning) = same_however_split(&cut, "stray bytes").unwrap();
+        assert_eq!(
+            warning.as_deref(),
+            Some("bad or truncated pcapng block at byte 48"),
+            "{n} bytes"
+        );
+    }
+}
+
+#[test]
+fn sequential_readers_return_a_record_as_soon_as_it_is_there() {
+    let data = [0x02; 44];
+    let records = [(1, &data[..]), (2, &data[..])];
+    for ext in [0, 8] {
+        let file = classic(ext, &records);
+        // tshark on a pipe reads both layouts as plain pcap.
+        let first = file[40..84].to_vec();
+        for at in 84..file.len() {
+            let mut p = ChunkParser::sequential();
+            p.feed(&file[..at]);
+            assert_eq!(p.poll().unwrap(), Poll::Frame, "{at} bytes");
+            assert_eq!(p.frame().unwrap().data, first);
+        }
+        let mut r = CaptureReader::sequential(&file[..84]).unwrap();
+        assert_eq!(r.next_frame().unwrap().unwrap().data, first);
+    }
+}
+
 #[test]
 fn projected_fields_preserve_values_and_order() {
     use oxishark_core::dissect::{Compat, FieldPlan, Fields, dissect_into};
@@ -556,15 +781,20 @@ fn copy_sections_in_one_byte_reads_preserves_input_ids() {
         interrupt: true,
     })
     .unwrap();
-    assert_eq!(reader.prepare_pcapng_copy().unwrap(), section[..48]);
+    let mut blocks = CopyBlocks::default();
+    let header = reader.prepare_pcapng_copy(&[], true, &mut blocks).unwrap();
+    assert_eq!(header, section[..28]);
     for id in 0..3u32 {
         if id > 0 {
-            assert_eq!(
-                reader.next_copy_interfaces().unwrap().unwrap(),
-                section[28..48]
-            );
+            // The section header, which adds nothing, and its interface.
+            assert!(reader.next_copy_block(&mut blocks).unwrap());
+            assert!(blocks.is_empty());
+            assert!(reader.next_copy_block(&mut blocks).unwrap());
         }
-        assert!(reader.next_copy_interfaces().unwrap().is_none());
+        assert_eq!(blocks.interfaces, section[28..48]);
+        assert_eq!(blocks.len(), 20);
+        blocks.interfaces.clear();
+        assert!(!reader.next_copy_block(&mut blocks).unwrap());
         let (frame, record) = reader.next_record().unwrap().unwrap();
         assert_eq!(frame.data, &[0xaa]);
         assert_eq!(record.interface.section_number, id + 1);
@@ -573,8 +803,70 @@ fn copy_sections_in_one_byte_reads_preserves_input_ids() {
         expected[8..12].copy_from_slice(&id.to_le_bytes());
         assert_eq!(record.packet_block.unwrap(), expected);
     }
-    assert!(reader.next_copy_interfaces().unwrap().is_none());
+    assert!(!reader.next_copy_block(&mut blocks).unwrap());
     assert!(reader.next_record().unwrap().is_none());
+}
+
+#[test]
+fn copy_blocks_in_small_reads_keep_their_kind_and_interface() {
+    fn block(kind: u32, body: &[u8]) -> Vec<u8> {
+        let size = u32::try_from(body.len() + 12).unwrap().to_le_bytes();
+        [&kind.to_le_bytes()[..], &size, body, &size].concat()
+    }
+    let section = tiny_section();
+    let secrets = block(10, b"KSLT\x04\0\0\0key\n");
+    let names = block(4, &[0; 4]);
+    let statistics = block(5, &[0; 12]);
+    // A first section without packets: the statistics of the second are still before any packet
+    // and belong to the second interface of the output.
+    let input = [
+        &section[..48],
+        &statistics,
+        &section[..28],
+        &secrets,
+        &section[28..48],
+        &statistics,
+        &names,
+        &section[48..],
+        &statistics,
+        &secrets,
+    ]
+    .concat();
+    for sizes in PATTERNS {
+        let mut reader = CaptureReader::new(Pieces {
+            bytes: &input,
+            sizes,
+            n: 0,
+            interrupt: true,
+        })
+        .unwrap();
+        let mut blocks = CopyBlocks::default();
+        let comments = ["note".to_owned()];
+        let header = reader.prepare_pcapng_copy(&comments, true, &mut blocks);
+        assert_eq!(header.unwrap().len(), 28 + 12);
+        assert_eq!(blocks.interfaces, section[28..48].repeat(2));
+        assert_eq!(blocks.secrets, secrets);
+        assert_eq!(blocks.names, names);
+        let mut second = statistics.clone();
+        second[8] = 1;
+        let expected = [(0, statistics.clone()), (1, second)];
+        assert!(blocks.statistics.clone().into_iter().eq(expected));
+        let mut pending = Vec::new();
+        blocks.write_pending(&mut pending).unwrap();
+        assert_eq!(pending.len(), 40 + secrets.len() + names.len());
+        assert_eq!(blocks.pending(), 0);
+        let (_, record) = reader.next_record().unwrap().unwrap();
+        assert_eq!(record.packet_block.unwrap()[8], 1);
+        while reader.next_copy_block(&mut blocks).unwrap() {}
+        assert_eq!(blocks.secrets, secrets);
+        assert_eq!(blocks.len(), secrets.len() + 2 * statistics.len());
+        assert!(reader.next_record().unwrap().is_none());
+        assert!(reader.warning().is_none());
+    }
+    // A second section is refused where the caller cannot flatten it.
+    let mut reader = CaptureReader::new(&input[..]).unwrap();
+    let refused = reader.prepare_pcapng_copy(&[], false, &mut CopyBlocks::default());
+    assert!(refused.is_err());
 }
 
 #[test]

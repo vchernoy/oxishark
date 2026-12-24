@@ -383,6 +383,10 @@
 *|F|Drop Count|frame.drop_count|FT_UINT64|frame|BASE_DEC|0x0|Number of frames lost between this frame and the preceding one on the same interface
 *|P|Hypertext Transfer Protocol|http
 *|P|Simple Service Discovery Protocol|ssdp
+4.0,4.2|F|Response|http.response|FT_BOOLEAN|http|0|0x0|TRUE if HTTP response
+4.4,4.6|F|Response|http.response|FT_BOOLEAN|http|0|0x0|true if HTTP response
+4.0,4.2|F|Request|http.request|FT_BOOLEAN|http|0|0x0|TRUE if HTTP request
+4.4,4.6|F|Request|http.request|FT_BOOLEAN|http|0|0x0|true if HTTP request
 *|F|Request Method|http.request.method|FT_STRING|http||0x0|HTTP Request Method
 *|F|Request URI|http.request.uri|FT_STRING|http||0x0|HTTP Request-URI
 *|F|Request Version|http.request.version|FT_STRING|http||0x0|HTTP Request HTTP-Version

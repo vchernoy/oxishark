@@ -27,12 +27,11 @@ fn pipe(args: &[&str], data: &[u8]) -> std::process::Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn");
-    child
-        .stdin
-        .take()
-        .expect("pipe")
-        .write_all(data)
-        .expect("input");
+    let sent = child.stdin.take().expect("pipe").write_all(data);
+    // A capture that is refused is not read to its end.
+    if let Err(e) = sent {
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+    }
     child.wait_with_output().expect("child")
 }
 
@@ -239,4 +238,267 @@ fn closed_field_pipe_keeps_saving_and_reports_truncation() {
     closed_field_pipe(false, "4.6.10", 0);
     closed_field_pipe(true, "4.6.10", 14);
     closed_field_pipe(true, "4.2.2", 2);
+}
+
+fn block(kind: u32, body: &[u8]) -> Vec<u8> {
+    let mut body = body.to_vec();
+    body.resize(body.len().next_multiple_of(4), 0);
+    let size = u32::try_from(body.len() + 12).expect("small block");
+    let mut out = kind.to_le_bytes().to_vec();
+    out.extend(size.to_le_bytes());
+    out.extend(body);
+    out.extend(size.to_le_bytes());
+    out
+}
+
+fn section() -> Vec<u8> {
+    let mut body = 0x1a2b_3c4d_u32.to_le_bytes().to_vec();
+    body.extend([1, 0, 0, 0]);
+    body.extend([0xff; 8]);
+    block(0x0a0d_0d0a, &body)
+}
+
+fn interface() -> Vec<u8> {
+    block(1, &[1, 0, 0, 0, 0, 0, 4, 0])
+}
+
+fn packet(interface: u8, second: u8) -> Vec<u8> {
+    let mut body = [u32::from(interface), 0, u32::from(second) * 1_000_000, 3, 3]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect::<Vec<_>>();
+    body.extend([second, 2, 3]);
+    block(6, &body)
+}
+
+/// Statistics of interface 0 with a comment, as some versions of dumpcap write it.
+fn statistics(received: u8) -> Vec<u8> {
+    let mut body = vec![0; 12];
+    body.extend([1, 0, 5, 0]);
+    body.extend(b"count\0\0\0");
+    body.extend([4, 0, 8, 0, received, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    block(5, &body)
+}
+
+fn secrets(options: &[u8]) -> Vec<u8> {
+    let mut body = b"KSLT\x05\0\0\0key 1\0\0\0".to_vec();
+    body.extend(options);
+    block(10, &body)
+}
+
+fn names() -> Vec<u8> {
+    block(4, b"\x01\0\x09\0\xc0\0\x02\x01host\0\0\0\0\0\0\0\0")
+}
+
+fn copied(extra: &[&str], input: &[Vec<u8>]) -> Vec<u8> {
+    let mut args = vec!["-n", "-r-", "-w-"];
+    args.extend(extra);
+    let result = pipe(&args, &input.concat());
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    result.stdout
+}
+
+#[test]
+fn statistics_after_the_first_packet_are_left_out_of_a_copy() {
+    // The layout of an ordinary dumpcap capture, then statistics in the middle.
+    let (s, i, a, b) = (section(), interface(), packet(0, 1), packet(0, 2));
+    let input = [
+        &s,
+        &i,
+        &statistics(1),
+        &a,
+        &statistics(2),
+        &b,
+        &statistics(3),
+    ]
+    .map(Clone::clone);
+    let first = [&s[..], &i, &a, &b, &statistics(1)].concat();
+    assert_eq!(copied(&[], &input), first);
+    let plain = [&s[..], &i, &b].concat();
+    let input = [s, i, a, b, statistics(3)];
+    assert_eq!(copied(&["-Yframe.number==2"], &input), plain);
+}
+
+/// Statistics for the given interface, with the fields of `statistics`.
+fn statistics_of(interface: u8, received: u8) -> Vec<u8> {
+    let mut block = statistics(received);
+    block.splice(8..9, [interface]);
+    block
+}
+
+#[test]
+fn statistics_of_a_later_interface_count_until_the_next_packet() {
+    let (s, i, a) = (section(), interface(), packet(0, 1));
+    let input = [
+        s.clone(),
+        i.clone(),
+        statistics(1),
+        a.clone(),
+        i.clone(),
+        statistics(2), // interface 0 is not new any more
+        statistics_of(1, 3),
+        statistics_of(2, 4), // not described yet
+        packet(1, 2),
+        statistics_of(1, 5),
+    ];
+    let want = [
+        &s[..],
+        &i,
+        &a,
+        &i,
+        &packet(1, 2),
+        &statistics(1),
+        &statistics_of(1, 3),
+    ];
+    assert_eq!(copied(&[], &input), want.concat());
+    let want = [&s[..], &i, &i, &statistics(1), &statistics_of(1, 3)].concat();
+    assert_eq!(copied(&["-Yframe.number==0"], &input), want);
+}
+
+#[test]
+fn a_capture_without_interfaces_is_copied() {
+    let input = [section(), secrets(&[]), statistics(1), names()];
+    let want = [section(), secrets(&[]), names()].concat();
+    assert_eq!(copied(&[], &input), want);
+}
+
+#[test]
+fn a_cut_capture_loses_the_interfaces_after_its_last_packet() {
+    let (s, i, a, key) = (section(), interface(), packet(0, 1), secrets(&[]));
+    let new = [&i[..], &statistics_of(1, 2), &key].concat();
+    let start = [&s[..], &i, &statistics(1), &a, &new].concat();
+    let want = [&s[..], &i, &a, &key, &statistics(1)].concat();
+    for tail in [&packet(1, 2)[..30], &[6, 0, 0]] {
+        let result = pipe(&["-n", "-r-", "-w-"], &[&start[..], tail].concat());
+        assert!(!result.status.success());
+        assert_eq!(result.stdout, want);
+    }
+    // The first packet is cut: no interface at all.
+    let input = [&s[..], &i, &statistics(1), &key, &a[..20]].concat();
+    let result = pipe(&["-n", "-r-", "-w-"], &input);
+    assert!(!result.status.success());
+    assert_eq!(result.stdout, [&s[..], &key].concat());
+    // Not cut, but nothing read after the packet that `-c` stops at.
+    let result = pipe(&["-n", "-r-", "-c1", "-w-"], &[&start[..], &[6]].concat());
+    assert!(result.status.success());
+    assert_eq!(result.stdout, [&s[..], &i, &a, &statistics(1)].concat());
+}
+
+#[test]
+fn secrets_and_names_go_before_the_next_selected_packet() {
+    let (s, i, a, b) = (section(), interface(), packet(0, 1), packet(1, 2));
+    let (key, name, extra) = (secrets(&[]), names(), interface());
+    let commented = secrets(&[1, 0, 2, 0, b'h', b'i', 0, 0, 0, 0, 0, 0]);
+    // Unknown types are dropped and options of secrets too.
+    let unknown = block(0x8000_0001, b"local");
+    let input = [
+        &s, &name, &commented, &i, &a, &name, &key, &unknown, &extra, &b, &key,
+    ]
+    .map(Clone::clone);
+    let all = [&s[..], &i, &key, &name, &a, &extra, &key, &name, &b, &key].concat();
+    assert_eq!(copied(&[], &input), all);
+    let second = [&s[..], &i, &extra, &key, &key, &name, &name, &b, &key].concat();
+    assert_eq!(copied(&["-Yframe.number==2"], &input), second);
+    let none = [&s[..], &i, &extra, &key, &key, &key, &name, &name].concat();
+    assert_eq!(copied(&["-Yframe.number==3"], &input), none);
+    assert_eq!(
+        copied(&["-c1"], &input),
+        [&s[..], &i, &key, &name, &a].concat()
+    );
+    // Conversion to pcap ignores them, also before the first interface.
+    let pcap = copied(&["-Fpcap"], &input);
+    assert_eq!(pcap.len(), 24 + 2 * 19);
+}
+
+#[test]
+fn errors_known_before_the_first_packet_leave_no_file() {
+    let (s, i, a) = (section(), interface(), packet(0, 1));
+    let mut lying = secrets(&[]);
+    lying.splice(12..16, 999u32.to_le_bytes());
+    let mut length = secrets(&[]);
+    length.splice(28.., 7u32.to_le_bytes());
+    let custom = block(0xbad, &[0xd9, 0x7e, 0, 0, 1, 2, 3, 4]);
+    let simple = block(3, &[3, 0, 0, 0, 1, 2, 3]);
+    let bad_name = block(4, b"\x01\0\x08\0\xc0\0\x02\x01host\0\0\0\0");
+    let path = std::env::temp_dir().join(format!("oxishark-none-{}.pcapng", std::process::id()));
+    let dest = path.to_str().expect("path");
+    for (what, block) in [
+        ("secrets longer than the block", lying),
+        ("second length", length),
+        ("custom block", custom),
+        ("simple packet", simple),
+        ("name without an end", bad_name),
+        ("cut block", secrets(&[])[..20].to_vec()),
+        ("stray bytes", vec![6, 0, 0]),
+        ("cut block type", vec![6, 0, 0, 0, 64, 0, 0]),
+    ] {
+        let mut input = [&s[..], &i, &block].concat();
+        if block.len() > 20 {
+            input.extend(&a);
+        }
+        let result = pipe(&["-n", "-r-", "-w", dest], &input);
+        assert_eq!(result.status.code(), Some(2), "{what}");
+        assert!(!path.exists(), "{what}");
+    }
+    let result = pipe(&["-n", "-r-", "-w", dest], &[&s[..], &a].concat());
+    assert_eq!(result.status.code(), Some(2), "packet without an interface");
+    assert!(!path.exists());
+    // The conversion does not start on a capture that is cut there either.
+    let result = pipe(
+        &["-n", "-r-", "-Fpcap", "-w", dest],
+        &[&s[..], &i, &[6, 0]].concat(),
+    );
+    assert_eq!(result.status.code(), Some(2), "cut before a conversion");
+    assert!(!path.exists());
+    // An error outside the capture.
+    let result = pipe(
+        &["-n", "-r-", "-w", dest, "--stats-file", "/nonexistent/x"],
+        &[&s[..], &i, &a].concat(),
+    );
+    assert_eq!(result.status.code(), Some(2));
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_damaged_capture_leaves_a_complete_copy_of_what_was_read() {
+    let (s, i, a, b) = (section(), interface(), packet(0, 1), packet(0, 2));
+    let want = [&s[..], &i, &a, &names(), &statistics(1)].concat();
+    let start = [&s[..], &i, &statistics(1), &a, &names()].concat();
+    for (tail, message) in [
+        (&b[..20], "cut short"),
+        (&b[..5], "cut short"),
+        (&block(5, &[0; 4])[..], "damaged or corrupt"),
+        (
+            &block(3, &[1, 0, 0, 0, 9])[..],
+            "requires Enhanced Packet Blocks",
+        ),
+    ] {
+        let result = pipe(&["-n", "-r-", "-w-"], &[&start[..], tail].concat());
+        assert!(!result.status.success());
+        assert_eq!(result.stdout, want, "{message}");
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(error.contains(message), "{error}");
+    }
+}
+
+/// Statistics wait for the end of the copy, so a capture must not be able to pile them up.
+#[test]
+fn statistics_after_a_packet_have_a_limit() {
+    let mut body = vec![1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0xf0, 0xff];
+    body.resize(16 + 0xfff0, b'x');
+    body.extend([0; 4]);
+    let long = block(5, &body);
+    let start = [section(), interface(), packet(0, 1), interface()].concat();
+    let blocks = 16 * 1024 * 1024 / long.len();
+    for (n, code) in [(blocks, 0), (blocks + 1, 2)] {
+        let input = [&start[..], &long.repeat(n)].concat();
+        let result = pipe(&["-n", "-r-", "-w-"], &input);
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(code), "{n} blocks: {error}");
+        assert_eq!(error.contains("statistics exceed 16 MiB"), code != 0);
+    }
 }

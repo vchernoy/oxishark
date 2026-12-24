@@ -4,7 +4,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::process::{Command, Stdio};
 
 /// Ethernet + IPv4 + UDP frame, wrapped in a classic little-endian pcap with two copies.
@@ -376,6 +376,46 @@ fn tshark_44_has_the_46_field_names_and_the_42_exit_code() {
     let args = ["-r", "-", "-T", "fields", "-e", "frame.number"];
     let (rc, out, _) = run_as("4.4.19", &args, cut);
     assert_eq!((rc, out.as_str()), (Some(2), "1\n"));
+}
+
+/// `http.request` and `http.response` (#757): values and frames as tshark 4.2.2 prints them.
+#[test]
+fn http_message_kinds() {
+    let cap = include_bytes!("../../../web/examples/httppipe.pcap");
+    let frames = |expr: &str| {
+        let args = ["-r-", "-Y", expr, "-Tfields", "-eframe.number"];
+        let (rc, out, err) = run_as("4.2.2", &args, cap);
+        assert_eq!(rc, Some(0), "{expr}: {err}");
+        out.replace('\n', " ")
+    };
+    for expr in ["http.request", "http.request == 1", "http.request == True"] {
+        assert_eq!(frames(expr), "4 13 20 ", "{expr}");
+    }
+    assert_eq!(frames("http.request == 0"), "");
+    assert_eq!(frames("http.response"), "6 8 11 16 21 ");
+    assert_eq!(frames("http.request && http.response"), "");
+    assert_eq!(frames("!http.request && http"), frames("http.response"));
+
+    let kinds = [
+        "-r-",
+        "-Y",
+        "frame.number in {4, 6}",
+        "-ehttp.request",
+        "-ehttp.response",
+    ];
+    let shown = |version: &str, more: &[&str]| run_as(version, &[&kinds, more].concat(), cap).1;
+    assert_eq!(shown("4.2.2", &["-Tfields"]), "True,True,True\t\n\tTrue\n");
+    assert_eq!(shown("4.0.17", &["-Tfields"]), "1,1,1\t\n\t1\n");
+    assert_eq!(
+        shown("4.2.2", &["-Tfields", "-Eoccurrence=l"]),
+        "True\t\n\tTrue\n"
+    );
+    let json = shown("4.2.2", &["-Tjson"]).replace(char::is_whitespace, "");
+    assert!(json.contains(r#""http.request":["True","True","True"]"#));
+    assert!(json.contains(r#""http.response":["True"]"#));
+    let ek = shown("4.2.2", &["-Tek"]);
+    assert!(ek.contains(r#""http_request":["True","True","True"]"#));
+    assert!(shown("4.2.2", &["-Tpdml"]).contains(r#"<field name="http.response" value="True"/>"#));
 }
 
 #[test]
@@ -1611,4 +1651,52 @@ fn udp_conversation_fields_survive_a_display_filter() {
     let (code, out, err) = run(&args, data);
     assert_eq!(code, Some(0), "{err}");
     assert_eq!(out, "2\t0\t0.010000000\n");
+}
+
+#[test]
+fn red_hat_records_are_recognised_in_a_file_and_not_on_a_pipe() {
+    // Two records with eight extra bytes after each header; the magic is that of plain pcap.
+    let mut data = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    data.extend([0xff, 0xff, 0, 0, 1, 0, 0, 0]);
+    for sec in [1u8, 2] {
+        data.extend([sec, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 20, 0, 0, 0]);
+        data.extend([0xee; 8]);
+        data.extend([sec; 20]);
+    }
+    let path = std::env::temp_dir().join(format!("oxishark-rh-{}.pcap", std::process::id()));
+    std::fs::write(&path, &data).unwrap();
+    let fields = ["-n", "-T", "fields", "-e", "eth.dst"];
+    let file = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+        .arg("-r")
+        .arg(&path)
+        .args(fields)
+        .output()
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert!(file.status.success());
+    assert_eq!(file.stdout, b"01:01:01:01:01:01\n02:02:02:02:02:02\n");
+
+    // A live pipe: the first record comes out although neither the next one nor the end is there.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+        .args(["-l", "-r", "-"])
+        .args(fields)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(&data[..68]).unwrap();
+    input.flush().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut row = String::new();
+        let _ = std::io::BufReader::new(stdout).read_line(&mut row);
+        let _ = tx.send(row);
+    });
+    // A reader that waits for more must fail the test, not hang it.
+    let row = rx.recv_timeout(std::time::Duration::from_secs(60));
+    drop(input);
+    child.wait().unwrap();
+    assert_eq!(row.as_deref(), Ok("ee:ee:ee:ee:ee:ee\n"));
 }

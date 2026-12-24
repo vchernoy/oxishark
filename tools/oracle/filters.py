@@ -119,6 +119,8 @@ BOOLS = [
     "ip.flags.mf",
     "dns.flags.response",
     "dns.flags.recdesired",
+    "http.request",
+    "http.response",
 ]
 DERIVED_UINT = ["dns.flags.opcode", "dns.flags.rcode"]
 MULTI = {"ip.addr": "v4", "tcp.port": "u", "udp.port": "u", "eth.addr": "mac", "ipv6.addr": "v6"}
@@ -427,6 +429,17 @@ FIXED = [
     'http.host == "example.com"',
     "http.content_length > 10",
     "http.content_length == 0",
+    "http.request",
+    "http.response",
+    "http.request or http.response",
+    "http and not http.request",
+    "http.request == 1",
+    "http.request == true",
+    "http.request == 0",
+    "http.response != 1",
+    "http.request == http.response",
+    "http.request and http.host",
+    'http.request contains "1"',
     "http and not tcp.port == 80",
     "tls",
     "tls.handshake.type == 1",
