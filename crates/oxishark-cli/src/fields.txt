@@ -706,12 +706,45 @@
 *|P|Null/Loopback|null
 *|F|Type|null.type|FT_UINT16|null|BASE_HEX|0x0|
 *|F|Family|null.family|FT_UINT32|null|BASE_DEC|0x0|
+4.2,4.4,4.6|F|ResponseType Id|ocsp.responseType.id|FT_STRING|ocsp||0x0|
+4.2,4.4,4.6|F|BasicOCSPResponse|ocsp.BasicOCSPResponse_element|FT_NONE|ocsp||0x0|
+4.2,4.4,4.6|F|ReOcspNonce|ocsp.ReOcspNonce|FT_BYTES|ocsp||0x0|
+4.2,4.4,4.6|F|version|ocsp.version|FT_INT32|ocsp|BASE_DEC|0x0|
+4.2,4.4,4.6|F|signatureAlgorithm|ocsp.signatureAlgorithm_element|FT_NONE|ocsp||0x0|AlgorithmIdentifier
+4.2,4.4,4.6|F|signature|ocsp.signature|FT_BYTES|ocsp||0x0|BIT_STRING
+4.2,4.4,4.6|F|certs|ocsp.certs|FT_UINT32|ocsp|BASE_DEC|0x0|SEQUENCE_OF_Certificate
+4.2,4.4,4.6|F|Certificate|ocsp.Certificate_element|FT_NONE|ocsp||0x0|
+4.2,4.4,4.6|F|hashAlgorithm|ocsp.hashAlgorithm_element|FT_NONE|ocsp||0x0|AlgorithmIdentifier
+4.2,4.4,4.6|F|issuerNameHash|ocsp.issuerNameHash|FT_BYTES|ocsp||0x0|OCTET_STRING
+4.2,4.4,4.6|F|issuerKeyHash|ocsp.issuerKeyHash|FT_BYTES|ocsp||0x0|OCTET_STRING
+4.2,4.4,4.6|F|serialNumber|ocsp.serialNumber|FT_BYTES|ocsp||0x0|CertificateSerialNumber
+4.2,4.4,4.6|F|responseStatus|ocsp.responseStatus|FT_UINT32|ocsp|BASE_DEC|0x0|OCSPResponseStatus
+4.2,4.4,4.6|F|responseBytes|ocsp.responseBytes_element|FT_NONE|ocsp||0x0|
+4.2,4.4,4.6|F|tbsResponseData|ocsp.tbsResponseData_element|FT_NONE|ocsp||0x0|ResponseData
+4.2,4.4,4.6|F|responderID|ocsp.responderID|FT_UINT32|ocsp|BASE_DEC|0x0|
+4.2,4.4,4.6|F|producedAt|ocsp.producedAt|FT_ABSOLUTE_TIME|ocsp||0x0|GeneralizedTime
+4.2,4.4,4.6|F|responses|ocsp.responses|FT_UINT32|ocsp|BASE_DEC|0x0|SEQUENCE_OF_SingleResponse
+4.2,4.4,4.6|F|SingleResponse|ocsp.SingleResponse_element|FT_NONE|ocsp||0x0|
+4.2,4.4,4.6|F|responseExtensions|ocsp.responseExtensions|FT_UINT32|ocsp|BASE_DEC|0x0|Extensions
+4.2,4.4,4.6|F|byName|ocsp.byName|FT_UINT32|ocsp|BASE_DEC|0x0|Name
+4.2,4.4,4.6|F|byKey|ocsp.byKey|FT_BYTES|ocsp||0x0|KeyHash
+4.2,4.4,4.6|F|certID|ocsp.certID_element|FT_NONE|ocsp||0x0|
+4.2,4.4,4.6|F|certStatus|ocsp.certStatus|FT_UINT32|ocsp|BASE_DEC|0x0|
+4.2,4.4,4.6|F|thisUpdate|ocsp.thisUpdate|FT_ABSOLUTE_TIME|ocsp||0x0|GeneralizedTime
+4.2,4.4,4.6|F|nextUpdate|ocsp.nextUpdate|FT_ABSOLUTE_TIME|ocsp||0x0|GeneralizedTime
+4.2,4.4,4.6|F|singleExtensions|ocsp.singleExtensions|FT_UINT32|ocsp|BASE_DEC|0x0|Extensions
+4.2,4.4,4.6|F|good|ocsp.good_element|FT_NONE|ocsp||0x0|
+4.2,4.4,4.6|F|revoked|ocsp.revoked_element|FT_NONE|ocsp||0x0|RevokedInfo
+4.2,4.4,4.6|F|unknown|ocsp.unknown_element|FT_NONE|ocsp||0x0|UnknownInfo
+4.2,4.4,4.6|F|revocationTime|ocsp.revocationTime|FT_ABSOLUTE_TIME|ocsp||0x0|GeneralizedTime
+4.2,4.4,4.6|F|revocationReason|ocsp.revocationReason|FT_UINT32|ocsp|BASE_DEC|0x0|CRLReason
 *|P|Open Shortest Path First|ospf
 *|F|Version|ospf.version|FT_UINT8|ospf|BASE_DEC|0x0|
 *|F|Message Type|ospf.msg|FT_UINT8|ospf|BASE_DEC|0x0|
 *|F|Packet Length|ospf.packet_length|FT_UINT16|ospf|BASE_DEC|0x0|
 *|F|Source OSPF Router|ospf.srcrouter|FT_IPv4|ospf||0x0|
 *|F|Area ID|ospf.area_id|FT_IPv4|ospf||0x0|
+4.6|F|Object Id|pkix1explicit.oid|FT_OID|pkix1explicit||0x0|Object identifier Id
 4.2,4.4|F|HashAlgorithm|pkcs1.HashAlgorithm_element|FT_NONE|pkcs-1||0x0|
 4.2,4.4|F|RSASSA-PSS-params|pkcs1.RSASSA_PSS_params_element|FT_NONE|pkcs-1||0x0|
 4.2,4.4|F|ECParameters|pkcs1.ECParameters|FT_UINT32|pkcs-1|BASE_DEC|0x0|
@@ -734,9 +767,13 @@
 4.2,4.4|F|fieldType|pkcs1.fieldType|FT_OID|pkcs-1||0x0|
 4.2,4.4|F|a|pkcs1.a|FT_BYTES|pkcs-1||0x0|FieldElement
 4.2,4.4|F|b|pkcs1.b|FT_BYTES|pkcs-1||0x0|FieldElement
+4.2,4.4|F|Id|pkix1explicit.id|FT_STRING|pkix1explicit||0x0|Object identifier Id
 4.2,4.4,4.6|F|DirectoryString|pkix1explicit.DirectoryString|FT_STRING|pkix1explicit||0x0|
 4.2,4.4,4.6|F|Features|pkix1explicit.Features|FT_UINT32|pkix1explicit|BASE_DEC|0x0|
+4.2,4.4,4.6|F|Extension|pkix1explicit.Extension_element|FT_NONE|pkix1explicit||0x0|
+4.2,4.4,4.6|F|critical|pkix1explicit.critical|FT_BOOLEAN|pkix1explicit|0|0x0|BOOLEAN
 4.2,4.4,4.6|F|Features item|pkix1explicit.Features_item|FT_UINT16|pkix1explicit|BASE_DEC|0x0|TLS Extension that MUST be supported by the server
+4.6|F|id|pkix1explicit.id|FT_INT32|pkix1explicit|BASE_DEC|0x0|ASId
 4.2,4.4,4.6|F|AuthorityInfoAccessSyntax|pkix1implicit.AuthorityInfoAccessSyntax|FT_UINT32|pkix1implicit|BASE_DEC|0x0|
 4.2,4.4,4.6|F|UserNotice|pkix1implicit.UserNotice_element|FT_NONE|pkix1implicit||0x0|
 4.2,4.4,4.6|F|AccessDescription|pkix1implicit.AccessDescription_element|FT_NONE|pkix1implicit||0x0|
@@ -1194,6 +1231,8 @@
 4.2,4.4,4.6|F|NameConstraintsSyntax|x509ce.NameConstraintsSyntax_element|FT_NONE|x509ce||0x0|
 4.2,4.4,4.6|F|PolicyConstraintsSyntax|x509ce.PolicyConstraintsSyntax_element|FT_NONE|x509ce||0x0|
 4.2,4.4,4.6|F|SkipCerts|x509ce.SkipCerts|FT_UINT64|x509ce|BASE_DEC|0x0|
+4.2,4.4,4.6|F|CRLNumber|x509ce.CRLNumber|FT_UINT64|x509ce|BASE_DEC|0x0|
+4.2,4.4,4.6|F|CRLReason|x509ce.CRLReason|FT_UINT32|x509ce|BASE_DEC|0x0|
 4.2,4.4,4.6|F|CRLDistPointsSyntax|x509ce.CRLDistPointsSyntax|FT_UINT32|x509ce|BASE_DEC|0x0|
 4.2,4.4,4.6|F|CertificateTemplate|x509ce.CertificateTemplate_element|FT_NONE|x509ce||0x0|
 4.2,4.4,4.6|F|keyIdentifier|x509ce.keyIdentifier|FT_BYTES|x509ce||0x0|

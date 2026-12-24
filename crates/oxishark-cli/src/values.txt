@@ -4771,6 +4771,30 @@
 *|V|null.family|24|IPv6
 *|V|null.family|28|IPv6
 *|V|null.family|30|IPv6
+4.2,4.4,4.6|V|ocsp.version|0|v1
+4.2,4.4,4.6|V|ocsp.version|1|v2
+4.2,4.4,4.6|V|ocsp.version|2|v3
+4.2,4.4,4.6|V|ocsp.responseStatus|0|successful
+4.2,4.4,4.6|V|ocsp.responseStatus|1|malformedRequest
+4.2,4.4,4.6|V|ocsp.responseStatus|2|internalError
+4.2,4.4,4.6|V|ocsp.responseStatus|3|tryLater
+4.2,4.4,4.6|V|ocsp.responseStatus|5|sigRequired
+4.2,4.4,4.6|V|ocsp.responseStatus|6|unauthorized
+4.2,4.4,4.6|V|ocsp.responderID|1|byName
+4.2,4.4,4.6|V|ocsp.responderID|2|byKey
+4.2,4.4,4.6|V|ocsp.certStatus|0|good
+4.2,4.4,4.6|V|ocsp.certStatus|1|revoked
+4.2,4.4,4.6|V|ocsp.certStatus|2|unknown
+4.2,4.4,4.6|V|ocsp.revocationReason|0|unspecified
+4.2,4.4,4.6|V|ocsp.revocationReason|1|keyCompromise
+4.2,4.4,4.6|V|ocsp.revocationReason|2|cACompromise
+4.2,4.4,4.6|V|ocsp.revocationReason|3|affiliationChanged
+4.2,4.4,4.6|V|ocsp.revocationReason|4|superseded
+4.2,4.4,4.6|V|ocsp.revocationReason|5|cessationOfOperation
+4.2,4.4,4.6|V|ocsp.revocationReason|6|certificateHold
+4.2,4.4,4.6|V|ocsp.revocationReason|8|removeFromCRL
+4.2,4.4,4.6|V|ocsp.revocationReason|9|privilegeWithdrawn
+4.2,4.4,4.6|V|ocsp.revocationReason|10|aaCompromise
 *|V|ospf.msg|1|Hello Packet
 *|V|ospf.msg|2|DB Description
 *|V|ospf.msg|3|LS Request
@@ -7788,6 +7812,16 @@
 4.2,4.4,4.6|V|x509af.notBefore|1|generalizedTime
 4.2,4.4,4.6|V|x509af.notAfter|0|utcTime
 4.2,4.4,4.6|V|x509af.notAfter|1|generalizedTime
+4.2,4.4,4.6|V|x509ce.CRLReason|0|unspecified
+4.2,4.4,4.6|V|x509ce.CRLReason|1|keyCompromise
+4.2,4.4,4.6|V|x509ce.CRLReason|2|cACompromise
+4.2,4.4,4.6|V|x509ce.CRLReason|3|affiliationChanged
+4.2,4.4,4.6|V|x509ce.CRLReason|4|superseded
+4.2,4.4,4.6|V|x509ce.CRLReason|5|cessationOfOperation
+4.2,4.4,4.6|V|x509ce.CRLReason|6|certificateHold
+4.2,4.4,4.6|V|x509ce.CRLReason|8|removeFromCRL
+4.2,4.4,4.6|V|x509ce.CRLReason|9|privilegeWithdrawn
+4.2,4.4,4.6|V|x509ce.CRLReason|10|aaCompromise
 4.2,4.2,4.4,4.4|V|x509af.subject|0|baseCertificateID
 4.2,4.2,4.4,4.4|V|x509af.subject|1|subjectName
 4.2,4.2,4.4,4.4|V|x509af.subject|0|baseCertificateID

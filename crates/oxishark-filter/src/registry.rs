@@ -2152,6 +2152,141 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("x509ce.cA"),
     },
     FieldDef {
+        name: "ocsp.responseStatus",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ocsp.responseStatus"),
+    },
+    FieldDef {
+        name: "ocsp.responseBytes_element",
+        ty: FieldType::Bool,
+        source: Source::Present("ocsp.responseBytes_element"),
+    },
+    FieldDef {
+        name: "ocsp.responseType.id",
+        ty: FieldType::Str,
+        source: Source::Direct("ocsp.responseType.id"),
+    },
+    FieldDef {
+        name: "ocsp.BasicOCSPResponse_element",
+        ty: FieldType::Bool,
+        source: Source::Present("ocsp.BasicOCSPResponse_element"),
+    },
+    FieldDef {
+        name: "ocsp.tbsResponseData_element",
+        ty: FieldType::Bool,
+        source: Source::Present("ocsp.tbsResponseData_element"),
+    },
+    FieldDef {
+        name: "ocsp.signatureAlgorithm_element",
+        ty: FieldType::Bool,
+        source: Source::Present("ocsp.signatureAlgorithm_element"),
+    },
+    FieldDef {
+        name: "ocsp.certs",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ocsp.certs"),
+    },
+    FieldDef {
+        name: "ocsp.Certificate_element",
+        ty: FieldType::Bool,
+        source: Source::Present("ocsp.Certificate_element"),
+    },
+    FieldDef {
+        name: "ocsp.version",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ocsp.version"),
+    },
+    FieldDef {
+        name: "ocsp.responderID",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ocsp.responderID"),
+    },
+    FieldDef {
+        name: "ocsp.byName",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ocsp.byName"),
+    },
+    FieldDef {
+        name: "ocsp.responses",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ocsp.responses"),
+    },
+    FieldDef {
+        name: "ocsp.SingleResponse_element",
+        ty: FieldType::Bool,
+        source: Source::Present("ocsp.SingleResponse_element"),
+    },
+    FieldDef {
+        name: "ocsp.responseExtensions",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ocsp.responseExtensions"),
+    },
+    FieldDef {
+        name: "ocsp.certID_element",
+        ty: FieldType::Bool,
+        source: Source::Present("ocsp.certID_element"),
+    },
+    FieldDef {
+        name: "ocsp.hashAlgorithm_element",
+        ty: FieldType::Bool,
+        source: Source::Present("ocsp.hashAlgorithm_element"),
+    },
+    FieldDef {
+        name: "ocsp.certStatus",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ocsp.certStatus"),
+    },
+    FieldDef {
+        name: "ocsp.good_element",
+        ty: FieldType::Bool,
+        source: Source::Present("ocsp.good_element"),
+    },
+    FieldDef {
+        name: "ocsp.revoked_element",
+        ty: FieldType::Bool,
+        source: Source::Present("ocsp.revoked_element"),
+    },
+    FieldDef {
+        name: "ocsp.revocationReason",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ocsp.revocationReason"),
+    },
+    FieldDef {
+        name: "ocsp.unknown_element",
+        ty: FieldType::Bool,
+        source: Source::Present("ocsp.unknown_element"),
+    },
+    FieldDef {
+        name: "ocsp.singleExtensions",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ocsp.singleExtensions"),
+    },
+    FieldDef {
+        name: "pkix1explicit.id",
+        ty: FieldType::Str,
+        source: Source::Direct("pkix1explicit.id"),
+    },
+    FieldDef {
+        name: "pkix1explicit.Extension_element",
+        ty: FieldType::Bool,
+        source: Source::Present("pkix1explicit.Extension_element"),
+    },
+    FieldDef {
+        name: "pkix1explicit.critical",
+        ty: FieldType::Bool,
+        source: Source::Direct("pkix1explicit.critical"),
+    },
+    FieldDef {
+        name: "x509ce.CRLNumber",
+        ty: FieldType::Uint(64),
+        source: Source::Direct("x509ce.CRLNumber"),
+    },
+    FieldDef {
+        name: "x509ce.CRLReason",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("x509ce.CRLReason"),
+    },
+    FieldDef {
         name: "x509ce.pathLenConstraint",
         ty: FieldType::Uint(64),
         source: Source::Direct("x509ce.pathLenConstraint"),

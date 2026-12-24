@@ -633,7 +633,7 @@ pub(crate) fn utc(secs: i64, nanos: u32, iso: bool) -> String {
     if iso {
         format!("{year:04}-{month:02}-{day:02}T{h:02}:{m:02}:{sec:02}.{nanos:09}+0000")
     } else {
-        format!("{name} {day:2}, {year:04} {h:02}:{m:02}:{sec:02}.{nanos:09} UTC")
+        format!("{name} {day:2}, {year} {h:02}:{m:02}:{sec:02}.{nanos:09} UTC")
     }
 }
 
@@ -850,7 +850,7 @@ mod tests {
 
     #[test]
     fn lengths_out_of_range_add_expert_items() {
-        let mut names = |ty: u16, body: &[u8]| {
+        let names = |ty: u16, body: &[u8]| {
             let v = run(&hello_with(ty, body), true, &mut State::default(), 0);
             let malformed = |(n, _): &&(&'static str, String)| n.starts_with("tls.malformed.");
             v.iter()

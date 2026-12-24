@@ -9,7 +9,7 @@
 use crate::dissect::Compat;
 use crate::tls::{Sink, State, be16, be24, bytes, hex, utc};
 use crate::tls_ja::{Hello, fingerprints};
-use crate::x509::Tree;
+use crate::x509::{Der, Structure, Tree};
 
 /// The data ended inside a field: nothing more of the segment is shown.
 pub(crate) struct Cut;
@@ -714,10 +714,11 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
                 }
                 2 => {
                     let len = "tls.handshake.trusted_ca.key_dname_len";
-                    let Some((_, e)) = self.vector(len, at, stop, Bounds(2, 1, 0xffff))? else {
+                    let Some((s, e)) = self.vector(len, at, stop, Bounds(2, 1, 0xffff))? else {
                         return Ok(end);
                     };
                     self.node("tls.handshake.trusted_ca.key_dname");
+                    self.tree(s, Structure::Authority)?;
                     at = e;
                 }
                 _ => {}
@@ -787,8 +788,11 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
 
     fn ocsp_response(&mut self, at: usize, end: usize) -> Read<usize> {
         let len = "tls.handshake.ocsp_response_len";
-        let v = self.vector(len, at, end, Bounds(3, 1, 0xff_ffff))?;
-        Ok(v.map_or(end, |(_, e)| e))
+        let Some((s, e)) = self.vector(len, at, end, Bounds(3, 1, 0xff_ffff))? else {
+            return Ok(end);
+        };
+        self.tree(s, Structure::Response)?;
+        Ok(e)
     }
 
     /// RFC 6091 and 7250: the certificate types a client takes.
@@ -1321,17 +1325,30 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             let Some((s, e)) = self.vector(len, at, stop, Bounds(3, 1, 0xff_ffff))? else {
                 return Ok(());
             };
-            self.put_bytes("tls.handshake.certificate", s, e - s)?;
-            if self.out.wants_certificates() {
-                let der = self.slice(s, e - s)?;
-                Tree::new(self.out, self.compat, timestamp_list).certificate(der);
-            }
+            // The bytes are those of the DER element there, whatever the length before it says.
+            let der = Der::element(self.d, s).ok_or(Cut)?;
+            self.out
+                .put("tls.handshake.certificate", || bytes(der.bytes()));
+            self.tree(s, Structure::Certificate)?;
             at = e;
             if v13 {
                 at = self.extension_list(at, stop, In::Certificate)?;
             }
         }
         Ok(())
+    }
+
+    /// Reads the DER element at `at` into the fields of certificates, if one is asked for.
+    fn tree(&mut self, at: usize, what: Structure) -> Read<()> {
+        if !self.out.wants_certificates() {
+            return Ok(());
+        }
+        let der = Der::element(self.d, at).ok_or(Cut)?;
+        if Tree::new(self.out, self.compat, timestamp_list).read(what, der) {
+            Ok(())
+        } else {
+            Err(Cut)
+        }
     }
 
     fn request_context(&mut self, at: usize, end: usize) -> Read<usize> {
@@ -1377,10 +1394,11 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         }
         while at < stop {
             let len = "tls.handshake.dname_len";
-            let Some((_, e)) = self.vector(len, at, stop, Bounds(2, 1, 0xffff))? else {
+            let Some((s, e)) = self.vector(len, at, stop, Bounds(2, 1, 0xffff))? else {
                 return Ok(end);
             };
             self.node("tls.handshake.dname");
+            self.tree(s, Structure::Authority)?;
             at = e;
         }
         Ok(at)
