@@ -260,6 +260,9 @@ jobs:
     name: tshark comparison
     runs-on: ubuntu-latest
     needs: changes
+    env:
+      # The live captures on loopback fail without these programs, instead of being skipped.
+      OXISHARK_REQUIRE_CAPTURE: dumpcap tcpdump
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -270,9 +273,12 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         run: |
           sudo DEBIAN_FRONTEND=noninteractive apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y tshark
-          # For tools/oracle/live.py, which captures its own datagrams on the loopback interface.
-          sudo setcap cap_net_raw,cap_net_admin=eip /usr/bin/dumpcap
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y tshark tcpdump
+          # For tools/oracle/live.py and the test below, which capture their own datagrams on the
+          # loopback interface.
+          for program in dumpcap tcpdump; do
+            sudo setcap cap_net_raw,cap_net_admin=eip "$(readlink -f "$(command -v $program)")"
+          done
           pip install -r tools/requirements.txt
           tshark --version | head -1
       - name: Generate the random corpus (seeded, deterministic)
@@ -283,3 +289,6 @@ jobs:
           python3 tools/corpus/gen_tcp_cases.py corpus/tcp_cases
       - run: make oracle
         if: needs.changes.outputs.code == 'true'
+      - name: Live capture on loopback with dumpcap and with tcpdump
+        if: needs.changes.outputs.code == 'true'
+        run: cargo test --release -p oxishark --test live loopback -- --nocapture

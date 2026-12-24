@@ -66,7 +66,7 @@ oracle:
 	python3 tools/oracle/ssdp.py
 	python3 tools/oracle/reports.py
 	python3 tools/oracle/pipe_stop.py
-	@# Live capture on loopback; says that it is skipped where dumpcap has no right to capture (#51).
+	@# Live capture on loopback; without the right to capture it is skipped, or fails with OXISHARK_REQUIRE_CAPTURE=1 (#51).
 	python3 tools/oracle/live.py
 	python3 tools/oracle/preferences.py
 	python3 tools/oracle/log_level.py

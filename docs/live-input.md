@@ -79,16 +79,26 @@ Implemented (issue #51): `crates/oxishark-input/src/live.rs`, used by `oxishark 
   whatever it looks like. `tcpdump` gets the filter after `--`, so it cannot become an option such as `-z`, which runs a command.
 - **Stopping.** SIGINT, SIGTERM or SIGHUP, enough packets, or a closed output (seen by `poll`, not only at the next write)
   send SIGTERM to the program. What it still writes is read to the end. A program that stays silent for 3 s, or is not done
-  after 10 s, is killed; a second signal later than half a second after the first ends at once. Every other way out drops the
+  after 10 s, is killed; a second signal later than half a second after the first ends at once. SIGTERM is repeated every 0.5 s,
+  because dumpcap can miss one while it starts. A program that a signal ends before it can handle it, as Ctrl+C does
+  early on, was interrupted and has not failed. A SIGHUP that was ignored at the start (`nohup`) stays ignored; on Linux that is read from
+  `/proc/self/status`, elsewhere a shell is asked, and that way was only tested on Linux. Every other way out drops the
   reader, which kills the program and waits for it. Only SIGKILL cannot be handled: the program then ends when it
   writes its next packet or, for `-b`, its next progress line.
+- **A stalled reader.** The standard output of a live capture waits with `poll` for the reader and for signals. One signal leaves a
+  pager its time; a second one during the same wait gives the rest of the output up (exit code 2). `oxishark -r -` does not have that yet.
+- **Logs.** `--ox-log` and `--ox-rules` keep the capture going when nobody reads the rows any more. The files are written once, at
+  the end, and not at all if the capture failed before its first packet, so those of an earlier run stay. `-b` leaves the packets to dumpcap
+  and is refused together with the logs, `--log-file`, `--stats-file` and `--stats-interval`.
 - **Messages.** A thread reads the standard error of the program: progress is dropped, the counts of lost packets are kept for the end,
-  everything else is passed on with `oxishark:` in place of the program's name.
+  everything else is passed on with `oxishark:` in place of the program's name, 64 KiB of a line at most. The thread ends with the
+  program, also when a child of the program keeps the standard error open.
 - **Speed.** The programs write every few packets on their own. Waking up for each write made dumpcap lose packets,
   so the pipe holds 1 MiB (Linux) and small reads are at least 1 ms apart. `-w` without other output does not dissect the
   packets.
 - **Files.** `-w` writes the saved packets out whenever nothing more is waiting in the pipe, and whole blocks at a time.
-  `-b` gives the file name to `dumpcap` (`capture_files`).
+  `-b` gives the file name to `dumpcap` (`capture_files`). With `-F pcap` dumpcap gets `-P`, and the file is of the kind that it
+  delivers.
 - **For `oxiwatch`:** `open_live` with `follow_output: false`, then the usual loop over the frames, then
   `Reader::end_capture` for the dropped packets and the exit code.
 
@@ -106,3 +116,5 @@ to 94%: tshark's dumpcap writes the file itself. For such rates use `-b` or `dum
 
 Not done: the default interface without `-i`, extcap interfaces, `--time-stamp-type`, a stop that keeps the last packets on
 Windows. `tcpdump` was tested only with a stand-in that prints its documented messages, and nothing was tried on macOS or Windows.
+The test `loopback_with_the_installed_programs` captures with a real `tcpdump` where one is installed, and CI installs one: there
+`OXISHARK_REQUIRE_CAPTURE` makes a missing program a failure.

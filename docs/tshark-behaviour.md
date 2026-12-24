@@ -4028,7 +4028,8 @@ ircu on 6665-6669. tshark names only the two end ports of such a range: `Dst Por
 ## Live capture (#51)
 
 Observed with tshark and dumpcap 4.2.2 on Linux, as root, on `lo` and `eth0`, with UDP datagrams sent to one port and
-`-f "udp port N"`; `tools/oracle/live.py` repeats most of it. Other releases were not tried.
+`-f "udp port N"`; `tools/oracle/live.py` repeats most of it. The script gives the same result with 4.4.7 and 4.6.4
+apart from what [differs between releases](#live-capture-between-releases).
 
 **Messages.** All on standard error, after a warning about root:
 
@@ -4053,11 +4054,19 @@ Observed with tshark and dumpcap 4.2.2 on Linux, as root, on `lo` and `eth0`, wi
   (`-i lo -i any -f X` filters only `any`). A filter at the end of the line applies to all interfaces.
 - `-a packets:N` is a second `-c`: the smaller number ends the capture, and of several `-a packets` the last one counts.
   It works with `-r` too. `-a duration:` takes decimals; `x` counts as 0 and `5x` as 5, which oxishark refuses.
-- `-b` with an unknown name is ignored by tshark; oxishark refuses it.
+- `-a filesize`, `-b filesize` and `-b files` are read as unsigned: `-1` "isn't a decimal number", 4294967295 is accepted
+  and 4294967296 "is too large (greater than -1)". The other numbers may have a sign and end at 2147483647.
+- `-b nametimenum:2` puts the time before the number in the names of the files (`x_20261224012849_00001.pcapng`). dumpcap's
+  `-h` does not list it.
 - Exit code 1 with a message of its own: `-2`; `-Y` with `-w`; `-w` in a format other than pcap and pcapng; `-a filesize`,
   `-a files` or `-b` without `-w`; `-b` with `-w -`; `-b files` without another condition.
-- With `-r`: `-i`, `-s`, `-p`, `-I`, `-B`, `-y` and `-a filesize` are ignored; `-f`, `-L`, `-b`, `-a files` and
-  `-a duration` give exit code 1.
+- With `-r`: `-i`, `-s`, `-p`, `-I`, `-B` and `-y` are ignored, and so is an `-f` after an `-i`, which belongs to that
+  interface. An `-f` before the first `-i` or without any, `-L`, `-b`, `-a files` and `-a duration` give exit code 1.
+- `-r file -a filesize:N` is not ignored: tshark stops early. N counts bytes here, not kB, and is compared with the place
+  where a packet's record begins in the (decompressed) capture. The first record that begins at byte N or later is the last one read.
+  With 60-byte packets in a pcap file (records at 24, 100, 176, ...) `filesize:24` prints 1 packet, 25 to 100 print 2, 101 to 176
+  print 3 and 1000 prints 14, also from `.gz` and from standard input. The last of several values counts, `-Y` does not
+  matter, and with `-2 -R` only packets that the read filter keeps can be the last one. The same in 4.2.2, 4.4.7 and 4.6.4.
 - Without `-i` tshark captures on the first interface that is not loopback. oxishark asks for `-i` instead.
 - `-D` lists dumpcap's interfaces and then tshark's own extcap programs. `-L` lists the default interface without
   `-i`; an interface that cannot be opened gives exit code 5.
@@ -4068,8 +4077,39 @@ and its dumpcap stays until the next packet that passes the capture filter; oxis
 the front end itself is killed with SIGKILL, dumpcap ends at its next packet for both programs.
 An interface that goes down during the capture ends nothing.
 
+- A SIGHUP that is ignored when tshark starts (`nohup`, `trap '' HUP`) stays ignored; SIGINT and SIGTERM end the
+  capture even when they were ignored.
+- dumpcap forgets a SIGTERM that arrives in a short moment of its start, and goes on capturing: 4 of 180 runs that got one signal
+  within 24 ms of their start. oxishark repeats the signal every 0.5 s until dumpcap has ended.
+- When nobody reads the output and the pipe is full, one SIGINT does not end tshark. A second one ends `-w -` with exit code 1
+  (`could not be closed: Interrupted system call`), and not a capture that prints rows. oxishark ends both at the second signal,
+  with exit code 2.
+
 **Files.** With `-w` the Interface Statistics Block that dumpcap writes at the end is in the file, while `tshark -r file -w
 copy` drops it. The mode is 0600, or 0640 with `-g`. Files of `-b` are `name_00001_YYYYMMDDhhmmss.ext`.
+
+- `-F pcap` with several interfaces (`-i lo -i lo`) or with a pcapng capture on `-i -` writes pcapng without a word.
+- `-w` to a file that cannot be made prints `Capturing on ...`, `The file to which the capture would be saved ("no/such/dir")
+  could not be opened: No such file or directory.` and `0 packets captured`, and gives exit code 1. An existing file is replaced;
+  oxishark refuses that with the same words and exit code 2.
+- With `-r`, `-w no/such/dir` says `The path to the file "no/such/dir" doesn't exist.` with exit code 2 (4.2.2, 4.4.7) or 9 (4.6.4).
+
+<a id="live-capture-between-releases"></a>
+**Differences between releases** (4.2.2, 4.4.7 and 4.6.4 on `lo`):
+
+| Command | 4.2.2 | 4.4.7 | 4.6.4 |
+| --- | --- | --- | --- |
+| `-F pcap -w x` | pcap with microseconds | pcap with nanoseconds (`nsecpcap`) | as 4.4.7 |
+| `-F nsecpcap -w x` | exit code 1, only pcap or pcapng | written | as 4.4.7 |
+| `-F snoop -w x` | `Live captures can only be saved in pcap or pcapng format.` | the same, then the list of the two formats | as 4.4.7 |
+| `-b bogus:1` | ignored (oxishark refuses it) | `Invalid or unknown -b arg "bogus"` | as 4.4.7 |
+| `-a files:0`, `-b packets:-1` and other wrong numbers | one line, what is wrong with the number | as 4.2.2 | a second line, `Invalid or unknown -a flag "files"` |
+| `-i -` | `Capturing on '-'` | `Capturing on 'Standard input'` | as 4.4.7 |
+| `dumpcap -P` | no message | `'-P' is deprecated; use '-F pcap' to set the output format to pcap.` tshark does not show it | as 4.4.7 |
+| `-w x.gz` | not compressed | `Writing to compressed output is not supported for live captures`, exit code 1 | not compressed |
+
+oxishark asks dumpcap for the format, so `-F pcap` has the time stamps that the installed dumpcap writes. It does not
+refuse `-w x.gz` with the 4.4 profile.
 
 **Time to the first row.** A single datagram on a quiet `lo` appears 120 ms after it was sent, in `tshark -l` as in
 `oxishark -l`; without `-l` oxishark adds its 200 ms output window.

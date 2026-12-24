@@ -1157,10 +1157,10 @@ without a shell. If neither is installed, or the right is missing, the message s
 | `-s <length>`, `-p`, `-I`, `-B <MiB>`, `-y <type>` | snapshot length, no promiscuous mode, monitor mode, kernel buffer, link type | yes |
 | `-c <n>`, `-a packets:<n>` | stop after so many packets | yes |
 | `-a duration:<s>`, `-a filesize:<kB>` | stop after a time or, with `-w`, a size | no |
-| `-b filesize:`, `duration:`, `interval:`, `packets:`, `files:` | several files with `-w`, `-a files:<n>` to stop | no |
+| `-b filesize:`, `duration:`, `interval:`, `packets:`, `files:`, `nametimenum:` | several files with `-w`, `-a files:<n>` to stop | no |
 | `-D`, `-L` | list the interfaces, or the link types of `-i` | yes |
 
-- Options, messages and exit codes are those of tshark 4.2.2 ([compared with it](docs/tshark-behaviour.md#live-capture-51)).
+- Options, messages and exit codes are those of tshark 4.2.2, 4.4.7 and 4.6.4 ([compared with them](docs/tshark-behaviour.md#live-capture-51)).
   An option before the first `-i` is the default for all interfaces.
 - Rows, statistics, `-Y`, `-w` with `-P` and the other output options work as with `-r`. The default text output is
   still missing, so choose columns with `-T fields -e ...`.
@@ -1168,7 +1168,14 @@ without a shell. If neither is installed, or the right is missing, the message s
   still printed or saved. The number of packets that the system dropped is reported at the end.
 - `-w` writes a new file and refuses an existing one. Its packets are written out before oxishark waits for more, so
   the file can be read at any moment. With `--compress` that holds only at the end.
-- `-b` leaves the files to `dumpcap`, so it cannot be combined with `-P`, `-T` or `-z`.
+- `-b` leaves the files to `dumpcap`, so it cannot be combined with `-P`, `-T`, `-z`, `--ox-log`, `--ox-rules`, `--log-file`
+  or `--stats-*`. Run `oxishark -r` on the finished files for those.
+- [`--ox-log` and `--ox-rules`](#zeek-style-logs-in-the-same-run) work with `-i`, but the log files are written only when the capture ends, so
+  a run that is killed (`kill -9`) leaves none. A capture that fails to start leaves the logs of an earlier run as they are.
+- Next to `-r`, `-a packets:<n>` works as `-c`, and `-a filesize:<n>` ends the reading at the first packet that begins at byte `<n>` or
+  later, as in tshark (bytes, not kB).
+- When the reader of the output has stalled, a second Ctrl+C ends the run without the rest of the output.
+- `-F pcap` gives what the installed `dumpcap` writes: microseconds from 4.2, nanoseconds from 4.4 on, and pcapng for several interfaces.
 - Not supported: `-i` without a value for the first interface, tshark's extcap interfaces (`sshdump`, `randpkt` and
   so on), `-Y` together with `-w` (tshark refuses it as well), `--time-stamp-type`. Live capture has not been
   tried on Windows and macOS yet; on Windows Ctrl+C ends oxishark without its closing statistics.
