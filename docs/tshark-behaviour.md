@@ -604,8 +604,12 @@ when that one had taken more than one segment and at least one whole chunk was p
 its walk over the second one's chunks at a wrong place, so the message is lost, late or complete too early; oxishark shows it. (4.4.7 and
 4.6.4 do the same: segments `<head>3\r\naaa\r\n2 \r\naa` and `\r\n0\r\n\r\n<head>1\r\na\r\n5\r\n`, where `<head>` is a status line and
 `Transfer-Encoding: chunked`; the second message is shown at once and not waited for.)
-On a connection between port 443 and a port of HTTP's (client port 443, server port 8080 or 80), TLS records are TLS's when 443 is the lower port;
-when the HTTP port is the lower one tshark still shows them as TLS, oxishark as nothing. The ports of a tunnel can be such a pair.
+
+**A port of TLS's against a port of HTTP's** (4.2.2, 4.4.7 and 4.6.4 alike, reassembly on and off, #304). The lower port is asked first, but a
+port of TLS's does not take text. `tshark -T fields -e http.request.method -e tls.handshake.type` on a client port of 443, 636, 993,
+4433, 8443 ... (28 ports) against a server port of 80, 591, 1900, 2869, 3128, 5985, 8080, 8088 ... (12 ports), one segment each way of a TLS handshake,
+a cut TLS header, binary junk, text or HTTP: 443 to 8080 shows the TLS handshake and also `GET`; 443 to 80 shows `GET` and no TLS, as 80 is
+the lower one. Such a pair is rare on the wire but is what a tunnel to 443 has when the proxy on 8080 speaks first.
 
 ### CONNECT tunnels (#304)
 

@@ -388,3 +388,12 @@ fn the_200_sent_again_leaves_the_tunnel_alone() {
         }
     }
 }
+
+#[test]
+fn from_4_6_on_http_takes_the_tunnel_from_tls() {
+    let talk = &[(CLIENT, TLS), (CLIENT, GET), (CLIENT, TLS), (SERVER, REPLY)];
+    for compat in V46 {
+        let r = inside_as(compat, 8080, ":31001", true, talk);
+        assert_eq!(r, [",,23,", "GET,,,", ",,,", ",200,,"]);
+    }
+}
