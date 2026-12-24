@@ -1670,11 +1670,7 @@ mod tests {
             // as the rest of a segment that ends early, behind a complete length
             let (mut fields, plan) = (Vec::new(), FieldPlan::default());
             let mut sink = Sink::List(&mut fields, &plan);
-            let one = Der {
-                data: whole.get(..n).expect("in range"),
-                at: 0,
-                end: n,
-            };
+            let one = Der::new(whole.get(..n).expect("in range"));
             assert!(
                 !Tree::new(&mut sink, Compat::V46, |_, _, _| {}).read(Structure::Certificate, one)
                     || n == 0

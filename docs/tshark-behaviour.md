@@ -4410,6 +4410,14 @@ fields), `tls_x509_bad.pcap` and `tls_ocsp.pcap` (`tools/corpus/gen_tls_x509.py`
 
 - `tls.handshake.certificate` is the DER element at the start of the certificate, header included, whatever the length before it says; if
   the segment ends inside that element nothing more of the segment is shown.
+  That holds for tags of several bytes too (`1f 05 02 61 62` shows five bytes; tags of up to seven bytes tried) and for an indefinite length, which
+  ends with the two zero bytes that belong to it (`30 80 02 01 05 00 00` shows seven bytes, nested ones likewise; without them
+  the segment ends in the element). A primitive element with length byte `80` ends the segment (probes on 4.2.2, 4.4.7 and 4.6.4).
+- **Hostile lists.** An element whose own length is longer than its entry covers the entries behind it, and each of those can do the same, so a
+  list of six-byte certificates, authority names or OCSP responses that all go on to the end of the message takes room by the square of its
+  size: for a capture of 70 KB that rule gives 2 GB of fields. In oxishark the elements of one segment may take, behind the ends of their entries,
+  as many bytes as the segment has. After that an element ends with its entry: `tls.handshake.certificate` is then shorter than
+  tshark's, and the fields of that certificate, name or response are left out.
 - An item without a value of its own ends in `_element` (`1` in `-T fields`); a `SEQUENCE OF` and a `SET OF` show how many elements they
   have (`x509if.rdnSequence`, `x509af.extensions`, `x509ce.GeneralNames`), a `CHOICE` the number of the alternative (`x509af.notBefore` 0 for
   `UTCTime` and 1 for `GeneralizedTime`, `x509ce.GeneralName` the tag number, `x509sat.DirectoryString` 0 teletex, 1 printable, 2 universal, 3

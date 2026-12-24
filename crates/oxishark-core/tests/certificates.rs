@@ -27,7 +27,7 @@ fn compare(capture: &[u8], compat: Compat) -> (usize, [usize; 2]) {
     let frames = read_capture(capture).unwrap();
     let mut whole = flows(FieldPlan::default());
     let mut later = flows(FieldPlan::certificates_later());
-    let (mut seen, mut held) = (0, [0; 2]);
+    let (mut count, mut held) = (0, [0; 2]);
     let some = FieldPlan::new(["x509sat.uTF8String", "tls.handshake.type"].into_iter());
     for fr in &frames.frames {
         let fields = |plan: &FieldPlan| {
@@ -47,9 +47,9 @@ fn compare(capture: &[u8], compat: Compat) -> (usize, [usize; 2]) {
         let what = (differs, other.len(), shown.len());
         assert!(other == shown, "frame {} {compat:?} {what:?}", fr.number);
         assert_eq!(apply(a, fields(&some)), apply(b, fields(&some)));
-        seen += shown.iter().filter(|f| f.0.starts_with("x509")).count();
+        count += shown.iter().filter(|f| f.0.starts_with("x509")).count();
     }
-    (seen, held)
+    (count, held)
 }
 
 #[test]
@@ -68,8 +68,8 @@ fn a_note_without_certificates_shows_the_same() {
         }
         assert!(total > 1000, "{total}");
         let capture = std::fs::read(format!("{CORPUS}tls_x509.pcap")).unwrap();
-        let (seen, [whole, later]) = compare(&capture, compat);
-        assert!(seen > 3000, "{seen}");
+        let (count, [whole, later]) = compare(&capture, compat);
+        assert!(count > 3000, "{count}");
         assert_eq!((whole, later), (95, 0));
     }
 }
@@ -82,7 +82,7 @@ fn the_same_when_certificates_are_damaged() {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (seed >> 8) as usize
     };
-    let mut seen = 0;
+    let mut total = 0;
     for name in ["tls_x509.pcap", "tls_x509_bad.pcap", "tls_ocsp.pcap"] {
         let whole = std::fs::read(format!("{CORPUS}{name}")).unwrap();
         // The payloads: behind the global header, the record header and those of the protocols.
@@ -101,9 +101,9 @@ fn the_same_when_certificates_are_damaged() {
                 }
             }
             for compat in [Compat::V42, Compat::V46] {
-                seen += compare(&d, compat).0;
+                total += compare(&d, compat).0;
             }
         }
     }
-    assert!(seen > 70_000, "{seen}");
+    assert!(total > 70_000, "{total}");
 }
