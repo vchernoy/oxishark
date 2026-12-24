@@ -156,7 +156,7 @@ impl Running {
 
     /// Reads the first piece of the output and then no more, until the pipe is full.
     fn stall(&mut self) {
-        assert!(!self.rows.as_mut().unwrap().fill_buf().unwrap().is_empty());
+        assert_ne!(self.rows.as_mut().unwrap().fill_buf().unwrap(), []);
         std::thread::sleep(Duration::from_secs(1));
     }
 

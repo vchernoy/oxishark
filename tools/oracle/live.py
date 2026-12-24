@@ -17,6 +17,8 @@ import tempfile
 import threading
 from pathlib import Path
 
+from export_objects import tshark_copy
+
 ROOT = Path(__file__).resolve().parents[2]
 CLI = os.getenv("OXISHARK", str(ROOT / "target/release/oxishark"))
 FIELDS = ["-Tfields", "-eframe.number", "-eudp.length", "-eframe.interface_name", "-n"]
@@ -65,13 +67,15 @@ def messages(tool, text):
     """What tshark says besides its warning about root, under one name.
 
     An unpacked release that runs with the libraries of the system also gets warnings from the
-    dynamic linker (`...: no version information available (required by ...)`).
+    dynamic linker (`...: no version information available (required by ...)`), and Ubuntu's
+    AppArmor profile keeps the libraries behind libpcap from their settings (`libibverbs: ...`).
     """
     lines = [
         line.replace("tshark: ", "oxishark: ", 1) if tool == "tshark" else line
         for line in text.decode().splitlines()
         if not line.startswith("Running as user")
         and ": no version information available (required by " not in line
+        and not line.startswith("libibverbs: Warning: ")
     ]
     # A capture filter error names the interface a little differently in dumpcap itself, and
     # the capabilities error ends with a full stop there.
@@ -83,12 +87,12 @@ def run(tool, args, **options):
     result = subprocess.run(
         [tool, *args], capture_output=True, timeout=30, check=False, env=ENV, **options
     )
-    name = "tshark" if tool == "tshark" else "oxishark"
+    name = "oxishark" if tool == CLI else "tshark"
     return result.returncode, result.stdout.decode(), messages(name, result.stderr)
 
 
-def same(args, **options):
-    expected, got = run("tshark", args, **options), run(CLI, args, **options)
+def same(args, tshark="tshark", **options):
+    expected, got = run(tshark, args, **options), run(CLI, args, **options)
     if expected != got:
         print(f"differs: {args}\n  tshark   {expected}\n  oxishark {got}")
     return expected == got
@@ -217,7 +221,9 @@ def main():
             passed.append(same(args))
         # Next to a file: the filter of an interface goes unused, a default one is an error.
         # -a filesize ends the reading at the first record that begins at this byte or later.
+        # AppArmor does not let the installed tshark read the file, and -2 reads no stdin.
         read = ["-r", str(PCAP), *FIELDS]
+        (copy,) = tshark_copy(directory)
         for args in [
             ["-i", "lo", "-f", "udp", "-s", "9", "-B", "1", "-p"],
             ["-f", "udp", "-i", "lo"],
@@ -238,9 +244,9 @@ def main():
             ),
             ["-y", "NOPE", "-b", "packets:1"],
         ]:
-            passed.append(same([*read, *args]))
+            passed.append(same([*read, *args], tshark=copy))
         for path in [f"{directory}/no/such/file"]:
-            passed.append(same(["-r", str(PCAP), "-w", path]))
+            passed.append(same(["-r", str(PCAP), "-w", path], tshark=copy))
         # The addresses of the table are the same in both runs, the port of the sender is not.
         rows = [
             (code, len(out.splitlines()), said)
