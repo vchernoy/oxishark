@@ -59,7 +59,8 @@ pub(crate) struct Switch {
 pub(crate) struct Read {
     /// The message read last is a `1xx` response or one with no code, which answers no request.
     pub(crate) interim: bool,
-    /// How many responses other than `1xx` ones were read, and whether the last one was a 200.
+    /// How many responses other than `1xx` ones were read, and whether the code of the last one
+    /// opens a tunnel when it answers a CONNECT request.
     pub(crate) finals: u8,
     pub(crate) ok: bool,
     /// The last request read.
@@ -846,7 +847,9 @@ fn message(
     let code = status_code(first).flatten();
     if kind_response && !f.7.read.interim {
         f.7.read.finals = f.7.read.finals.saturating_add(1);
-        f.7.read.ok = code == Some(200);
+        // The code that opens a tunnel: any 2xx on 4.6.4, only 200 on 4.2.2 and 4.4.7.
+        let any = f.compat().is_46();
+        f.7.read.ok = code == Some(200) || any && code.is_some_and(|c| (200..300).contains(&c));
     } else if kind_request {
         match Asked::from_line(first) {
             Asked::Nothing => {}

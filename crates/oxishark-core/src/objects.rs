@@ -216,8 +216,8 @@ fn is_response(d: &[u8]) -> bool {
 pub struct HttpObjects {
     /// The sequence analysis and the conversation numbers (`tcp.stream`).
     flows: Flows,
-    /// By `tcp.stream`, and whether the segments are the ones inside a CONNECT tunnel.
-    convs: HashMap<(u32, bool), Conv>,
+    /// By `tcp.stream`, and how many CONNECT tunnels the segments are inside of.
+    convs: HashMap<(u32, u8), Conv>,
     /// HTTP over UDP (SSDP): the request matching of each pair of endpoints.
     udp: HashMap<(Addr, u16, Addr, u16), Shared>,
     ready: VecDeque<HttpObject>,

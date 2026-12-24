@@ -460,6 +460,10 @@ struct Web {
     tunnel: Option<Tunnel>,
 }
 
+/// The most CONNECT tunnels inside one another that are followed (with `Compat::V46`, see
+/// [`Conv::tunnelled`]). tshark 4.6.4 goes on up to its limit of 500 layers.
+const MAX_NESTED: usize = 16;
+
 /// The inside of a CONNECT tunnel (#304). Observed on 4.2.2: tshark dissects its segments as those
 /// of a conversation of its own, between the port the first of them comes from and the one the
 /// URI of the request names.
@@ -935,8 +939,8 @@ pub struct Flows {
 /// export when the table is asked to (`Flows::tap_http`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct HttpInput {
-    /// The segment is inside a CONNECT tunnel, a conversation of its own.
-    pub(crate) tunnel: bool,
+    /// How many CONNECT tunnels the segment is inside of: each is a conversation of its own.
+    pub(crate) tunnel: u8,
     pub(crate) seq: u32,
     pub(crate) fin: bool,
     pub(crate) payload: Vec<u8>,
@@ -1264,7 +1268,7 @@ impl Flows {
             None
         };
         let plan = &self.plan;
-        if conv.web.as_ref().is_some_and(|w| w.tunnel.is_some()) {
+        if conv.has_tunnel() {
             conv.tunnelled(
                 seg,
                 dir,
@@ -1282,7 +1286,7 @@ impl Flows {
                 plan,
                 &mut ann,
             );
-            conv.open_tunnel(seg.compat);
+            conv.open_tunnel(seg.compat, &[]);
         }
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let after_reasm = conv.reasm_size();
@@ -1332,8 +1336,9 @@ impl Conv {
         self.tls(seg, dir, (frame, payload), prefs.desegment, plan, ann);
     }
 
-    /// Opens the tunnel if the segment just read granted a CONNECT request.
-    fn open_tunnel(&mut self, compat: Compat) {
+    /// Opens the tunnel if the segment just read granted a CONNECT request. `outer`: the ports of
+    /// the tunnels the segment came through.
+    fn open_tunnel(&mut self, compat: Compat, outer: &[u16]) {
         let stream = self.stream;
         let Some(web) = self.web.as_deref_mut() else {
             return;
@@ -1343,7 +1348,11 @@ impl Conv {
         };
         web.stash = <[Vec<_>; 2]>::default();
         web.tunnel = Some(Tunnel {
-            port: grant.port,
+            // tshark 4.6.4 runs in circles inside a tunnel to a port it came through already, and
+            // gives the segment up ("Dissector bug", no fields).
+            port: grant
+                .port
+                .filter(|p| outer.len() < MAX_NESTED && !outer.contains(p)),
             first: None,
             conv: Box::new(Self::new(stream, compat)),
         });
@@ -1352,8 +1361,14 @@ impl Conv {
         }
     }
 
+    /// Whether a CONNECT request was granted.
+    fn has_tunnel(&self) -> bool {
+        self.web.as_ref().is_some_and(|w| w.tunnel.is_some())
+    }
+
     /// A segment inside a CONNECT tunnel: its payload is read as if it had gone to the port of
-    /// the request, by a conversation of its own.
+    /// the request, by a conversation of its own. Up to 4.4 tshark does not read HTTP inside HTTP,
+    /// 4.6 does, tunnels inside tunnels included (observed on 4.2.2, 4.4.7 and 4.6.4).
     #[allow(clippy::too_many_lines)]
     fn tunnelled(
         &mut self,
@@ -1364,20 +1379,47 @@ impl Conv {
         plan: &FieldPlan,
         ann: &mut Annotation,
     ) {
-        let http_bound = self.http_bound;
-        let Some(tunnel) = self.web.as_deref_mut().and_then(|w| w.tunnel.as_mut()) else {
-            return;
-        };
+        let nests = seg.compat.is_46();
         let bytes = payload.or(whole).unwrap_or(&[]);
-        let Some(port) = tunnel.port else {
-            // No port to look at: nobody dissects the payload.
-            if !bytes.is_empty() {
-                ann.reasm = Some(Box::new(ReasmNote {
-                    tunnel: true,
-                    ..ReasmNote::default()
-                }));
+        let mut conv = self;
+        let (mut sport, mut dport) = (seg.sport, seg.dport);
+        let mut passed: Vec<u16> = Vec::new();
+        let (tunnel, port) = loop {
+            let http_bound = conv.http_bound;
+            let Some(tunnel) = conv.web.as_deref_mut().and_then(|w| w.tunnel.as_mut()) else {
+                return;
+            };
+            let Some(port) = tunnel.port else {
+                // No port to look at: nobody dissects the payload.
+                if !bytes.is_empty() {
+                    ann.reasm = Some(Box::new(ReasmNote {
+                        tunnel: true,
+                        ..ReasmNote::default()
+                    }));
+                }
+                return;
+            };
+            if tunnel.first.is_none() {
+                // (the reply sent again is not the first segment in the tunnel)
+                if bytes.is_empty() || ann.drop_payload {
+                    return;
+                }
+                // To the port the proxy itself has: the conversation is the outer one, which the
+                // heuristic bound to HTTP.
+                tunnel.conv.http_bound = !nests && http_bound && dport == port;
             }
-            return;
+            let (other, first_dir) = *tunnel.first.get_or_insert((sport, dir));
+            (sport, dport) = if dir == first_dir {
+                (other, port)
+            } else {
+                (port, other)
+            };
+            passed.push(port);
+            if tunnel.conv.has_tunnel() {
+                conv = &mut tunnel.conv;
+            } else {
+                break (tunnel, port);
+            }
         };
         let mut show = |chain: Vec<&'static str>, tcp, fields, show_flagged| {
             ann.tls = Some(Box::new(fields));
@@ -1389,31 +1431,16 @@ impl Conv {
                 ..ReasmNote::default()
             }));
         };
-        // (the reply sent again is not the first segment in the tunnel)
-        if tunnel.first.is_none() && (bytes.is_empty() || ann.drop_payload) {
-            return;
-        }
-        if tunnel.first.is_none() {
-            // To the port the proxy itself has: the conversation is the outer one, which the
-            // heuristic bound to HTTP.
-            tunnel.conv.http_bound = http_bound && seg.dport == port;
-        }
-        let (other, first_dir) = *tunnel.first.get_or_insert((seg.sport, dir));
-        let bound = tunnel.conv.http_bound;
+        let bound = !nests && tunnel.conv.http_bound;
         let waiting = prefs.desegment && tunnel.conv.pair(dir).0.reasm.is_some();
         // tshark does not read HTTP inside HTTP: not on a port of its own, and not once the
         // heuristic took the inner conversation (the segment it took it by is shown).
-        if crate::http::owns(port) || bound && !waiting {
+        if !nests && crate::http::owns(port) || bound && !waiting {
             if !bytes.is_empty() {
                 show(vec!["http", "data"], Vec::new(), Vec::new(), false);
             }
             return;
         }
-        let (sport, dport) = if dir == first_dir {
-            (other, port)
-        } else {
-            (port, other)
-        };
         let inner = TcpSeg {
             src: seg.src,
             dst: seg.dst,
@@ -1445,7 +1472,10 @@ impl Conv {
             &mut note,
         );
         if let Some(Some(input)) = tap {
-            input.tunnel = true;
+            input.tunnel = u8::try_from(passed.len()).unwrap_or(u8::MAX);
+        }
+        if nests {
+            tunnel.conv.open_tunnel(seg.compat, &passed);
         }
         if bytes.is_empty() && note.reasm.is_none() {
             return;
@@ -1460,7 +1490,7 @@ impl Conv {
                 tcp.push(pair);
             }
         }
-        let mut chain = vec!["http"];
+        let mut chain = vec!["http"; passed.len()];
         if bound {
             fields.clear();
             if !tcp.is_empty() {
@@ -1590,7 +1620,7 @@ impl Conv {
             };
             if let Some(tap) = tap {
                 *tap = Some(HttpInput {
-                    tunnel: false,
+                    tunnel: 0,
                     seq: input.seq,
                     fin: input.fin,
                     payload: input.payload.to_vec(),

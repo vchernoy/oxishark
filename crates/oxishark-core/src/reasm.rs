@@ -222,7 +222,7 @@ impl Pending {
     }
 }
 
-/// The 200 to a CONNECT request with this port in its URI.
+/// The reply that grants a CONNECT request with this port in its URI.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Grant {
     pub(crate) port: Option<u16>,
@@ -270,7 +270,8 @@ impl Heads {
         }
     }
 
-    /// A response (not a `1xx` one) was matched with the newest request. `ok`: its code is 200.
+    /// A response (not a `1xx` one) was matched with the newest request. `ok`: its code grants a
+    /// CONNECT request.
     pub(crate) fn pop(&mut self, ok: bool) {
         self.seen = true;
         self.left = self.left.saturating_sub(1);
