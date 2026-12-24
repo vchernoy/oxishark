@@ -346,12 +346,9 @@ struct DnsTcp {
     /// Without reassembly: how far the last message that did not end in its segment reaches from
     /// `start_seq`, the start of that segment.
     need: usize,
-    /// With reassembly: the bytes of an unfinished message (or a lone byte that starts a length),
-    /// the frames they came in.
-    buf: Vec<u8>,
-    frames: Vec<u32>,
-    /// With reassembly: the sequence number of the first byte of `buf`.
     start_seq: u32,
+    /// With reassembly: the messages that wait for bytes.
+    held: crate::reasm::DnsHeld,
 }
 
 impl DnsTcp {
@@ -1411,7 +1408,7 @@ impl Conv {
         } else if !ann.drop_payload {
             let joined = seg.waits == Waits::Ssh && d.ssh.feed(payload)
                 || d.reasm.is_some()
-                || d.dns.as_ref().is_some_and(|dns| !dns.buf.is_empty())
+                || d.dns.as_ref().is_some_and(|dns| dns.held.waiting())
                 || d.tls.as_ref().is_some_and(|tls| tls.waiting())
                 || ann.reasm.as_ref().is_some_and(|r| !r.tcp.is_empty());
             d.marks.set(Marks::JOINED, joined);
@@ -1453,7 +1450,7 @@ impl Conv {
                 ann,
             );
         }
-        self.dns(seg, dir, (frame, payload, whole), prefs, plan, ann);
+        self.dns(seg, dir, (frame, payload), prefs, plan, ann);
         if pending && ann.strip_http {
             // Nor is the middle of an HTTP message by TLS.
             if seg.tls.is_some() {
@@ -2035,117 +2032,46 @@ impl Conv {
         &mut self,
         seg: &TcpSeg,
         dir: usize,
-        (frame, payload, whole): (u32, Option<&[u8]>, Option<&[u8]>),
+        (frame, payload): (u32, Option<&[u8]>),
         prefs: Prefs,
         plan: &FieldPlan,
         ann: &mut Annotation,
     ) {
-        let payload = payload.or(whole.filter(|_| ann.drop_payload));
         // An IP fragment has no known segment length: it is read on its own.
         let Some(payload) = payload.filter(|p| seg.dns && !p.is_empty() && seg.seglen.is_some())
         else {
             return;
         };
-        let flagged = ann.drop_payload;
         let (fwd, _) = self.pair(dir);
         let st = fwd.dns.get_or_insert_with(Box::default);
         let mut scratch = crate::dissect::Fields::scratch_for(seg.compat, plan);
         let mut note = ReasmNote::default();
-        if flagged {
-            // A segment the analysis flagged (retransmission, out of order, keep-alive) shows no
-            // DNS, with two exceptions of tshark 4.6.10 (4.2 and 4.4 show neither, observed with
-            // `tools/corpus/gen_dns_tcp.py`): a captured part of a longer payload is dissected on
-            // its own, and a retransmission that starts where an unfinished message started and
-            // runs on past its end completes it (4.2 and 4.4 still list the segments).
-            let v46 = seg.compat == Compat::V46;
-            let truncated = seg.seglen.is_some_and(|n| payload.len() < n as usize);
-            if prefs.desegment && v46 && truncated {
-                let wire = seg.seglen.map_or(payload.len(), |n| n as usize);
-                crate::dns::dissect_tcp(payload, 0, wire, seg.mdns, &mut scratch);
-                note.chain.clone_from(&scratch.11);
-                note.txs = std::mem::take(&mut scratch.5.dns);
-                note.dns = Some(scratch.0);
-                note.show_flagged = true;
-                ann.reasm = Some(Box::new(note));
-                return;
+        if prefs.desegment {
+            let input = crate::reasm::Input {
+                frame,
+                seq: seg.seq,
+                fin: false,
+                payload,
+                candidate: true,
+                role: ann.role,
+            };
+            let (touched, tcp) = st.held.feed(&input, seg.mdns, &mut scratch);
+            if !touched {
+                return; // the plain dissection of the segment holds
             }
-            let pending = st.buf.len() >= 2 && st.start_seq == seg.seq;
-            let need = crate::dissect::be16(&st.buf, 0).map(|n| 2 + usize::from(n));
-            if !(prefs.desegment && pending && need.is_some_and(|n| payload.len() > n)) {
-                return;
-            }
-        }
-        if !prefs.desegment {
-            if !prefs.analyze {
+            note.tcp = tcp;
+            note.show_flagged = ann.role == Role::Repeat;
+        } else {
+            if ann.drop_payload || !prefs.analyze {
                 return; // tshark carries the message over only with the sequence analysis on
             }
-            let skip = st.read_alone(seg, payload, &mut scratch);
-            if skip > 0 {
-                note.chain.clone_from(&scratch.11);
-                note.txs = std::mem::take(&mut scratch.5.dns);
-                note.dns = Some(scratch.0);
-                ann.reasm = Some(Box::new(note));
+            if st.read_alone(seg, payload, &mut scratch) == 0 {
+                return;
             }
-            return;
         }
-        let had = !st.buf.is_empty();
-        let known = st.buf.len() >= 2;
-        let mut data = std::mem::take(&mut st.buf);
-        let held = data.len();
-        if flagged {
-            // The held bytes win where they overlap the segment.
-            data.extend_from_slice(payload.get(held..).unwrap_or(&[]));
-        } else {
-            data.extend_from_slice(payload);
-        }
-        let first_seq = if had { st.start_seq } else { seg.seq };
-        let mut frames = std::mem::take(&mut st.frames);
-        frames.push(frame);
-        // `length`: the length of the reassembled data; `tail`: where the rest, which starts a new
-        // unfinished message, begins.
-        let done = if !had {
-            Some((
-                None,
-                crate::dns::dissect_pdus(&data, seg.mdns, &mut scratch),
-            ))
-        } else if known {
-            crate::dns::dissect_completed(&data, seg.mdns, &mut scratch).map(|(n, t)| (Some(n), t))
-        } else {
-            Some(crate::dns::dissect_pdus(&data, seg.mdns, &mut scratch))
-                .filter(|&end| end > 0)
-                .map(|end| (Some(data.len()), end))
-        };
-        let Some((length, tail)) = done else {
-            // Still unfinished: the segment shows nothing of DNS.
-            st.buf = data;
-            st.frames = frames;
-            st.start_seq = first_seq;
-            note.dns = Some(Vec::new());
-            ann.reasm = Some(Box::new(note));
-            return;
-        };
-        if let Some(length) = length {
-            note.tcp = vec![
-                ("tcp.reassembled.length", length.to_string()),
-                ("tcp.segment.count", frames.len().to_string()),
-            ];
-            note.tcp
-                .extend(frames.iter().map(|n| ("tcp.segment", n.to_string())));
-            note.tcp.push(("tcp.segments", "1".to_string()));
-        }
-        if tail < data.len() {
-            st.buf = data.split_off(tail);
-            st.frames = vec![frame];
-            st.start_seq = first_seq.wrapping_add(tail as u32);
-        }
-        note.chain.clone_from(&scratch.11);
-        // (behind the message itself when its length was known)
-        if length.is_some() && !known {
-            note.chain.push("tcp.segments");
-        }
-        note.show_flagged = flagged && seg.compat == Compat::V46;
         note.txs = std::mem::take(&mut scratch.5.dns);
         note.dns = Some(scratch.0);
+        note.chain = scratch.11;
         ann.reasm = Some(Box::new(note));
     }
 
@@ -2175,6 +2101,7 @@ impl Conv {
             .map(|d| {
                 d.reasm.as_deref().map_or(0, crate::reasm::Pending::size)
                     + d.tls.as_deref().map_or(0, crate::tls_reasm::Held::size)
+                    + d.dns.as_deref().map_or(0, |dns| dns.held.size())
             })
             .sum::<usize>()
             + self.web.as_deref().map_or(0, |w| {

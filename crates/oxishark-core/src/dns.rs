@@ -818,18 +818,6 @@ pub(crate) fn dissect_pdus(d: &[u8], mdns: bool, f: &mut Fields) -> usize {
     pos
 }
 
-/// `d` starts with a message that was waiting for its end. If `d` completes it, dissects it and
-/// the whole messages after it and returns the length of the first message with its two byte
-/// length, and where the unconsumed rest begins. The chain gets `tcp.segments` behind the message
-/// that was put together.
-pub(crate) fn dissect_completed(d: &[u8], mdns: bool, f: &mut Fields) -> Option<(usize, usize)> {
-    let need = 2 + usize::from(be16(d, 0)?);
-    framed(d.get(2..need)?, need - 2, mdns, f);
-    f.11.push("tcp.segments");
-    let more = dissect_pdus(d.get(need..)?, mdns, f);
-    Some((need, need + more))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
