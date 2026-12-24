@@ -2806,7 +2806,7 @@ fn ipv4_extension(proto: u8, d: &[u8], reported: usize, more: bool, f: &mut Fiel
 }
 
 /// How `-T fields` prints a boolean: tshark 4.0 prints 1 and 0, later releases True and False.
-fn bool_text(v: bool, compat: Compat) -> &'static str {
+pub(crate) fn bool_text(v: bool, compat: Compat) -> &'static str {
     match (compat == Compat::V40, v) {
         (true, true) => "1",
         (true, false) => "0",

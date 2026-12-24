@@ -2,6 +2,7 @@
 //! reassembly and the text forms are `oxishark_core::follow`'s (the browser uses the same code);
 //! this file reads the capture, runs the conversation table for `tcp.stream` and prints.
 use super::{Options, Reader, Sink, sink};
+use oxishark_core::Note;
 use oxishark_core::follow::{Chunk, Event, Mode, Writer};
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -220,7 +221,7 @@ impl Follower {
                 if *defragment && oxishark_core::follow::in_ipv4_fragment(&fields) {
                     return Ok(());
                 }
-                let Some(annotation) = flows.annotate(fr, &fields) else {
+                let Some(Note::Segment(annotation)) = flows.annotate(fr, &fields) else {
                     return Ok(());
                 };
                 let Some(seg) = oxishark_core::follow::Segment::of(fr, &fields, &annotation) else {

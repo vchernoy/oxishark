@@ -229,14 +229,41 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
   - Response line: starts with `HTTP/` (not `HTTPS/`) or `ICY`; the code is three characters after the first space (spaces
     are skipped) parsed by `strtoul`: `abc` gives 0, `2a0` gives 2, `-20` gives 4294967276; if one of the three characters is a space
     (`20 `), there is no code, but the message is still a response and the headers are read.
+  - Kind of a message (#757, 4.2.2): `http.request` and `http.response` are boolean fields that exist only when true:
+    `-T fields`, `json` and `ek` print `True` (`-E occurrence` and the aggregator apply as to any field),
+    `http.request == 0` matches no frame and `http.request != 1` none either. A frame has one value per message, so three
+    requests pipelined in one segment give `True,True,True` (`web/examples/httppipe.pcap`, frame 4). They were probed
+    with one TCP segment per case to port 80, `-T fields -e http.request -e http.response`, reassembly off and on:
+    - every status line gives `http.response`, also one with no code (`HTTP/1.1 2`, `HTTP/`, `ICY 200`) and, with
+      reassembly off, one cut before its line end (`HTTP/1.1 20`);
+    - a request line gives `http.request`, except `NOTIFY`, `SUBSCRIBE` and `UNSUBSCRIBE`, which give neither (tshark has
+      `http.notification` for them, not implemented); header lines with no start line give neither;
+    - the value belongs to the header section, not to the start line: a second start line among the headers changes
+      the kind, and only the last one shows (`GET /a`, `Host: h`, `GET /b`, blank line: two `http.request.method`, one
+      `http.request`; `GET /a`, `HTTP/1.1 200 OK`, blank line: `http.response` only; `GET /a`, `NOTIFY /n`: neither);
+    - data that ends in the method (`GET`, `GET `) or in a header line with no colon yet (`GET /a HTTP/1.1`, then `Ho`)
+      shows the other fields and no kind; `GET /`, `Host:` and a finished line with no colon have it. This is what
+      a request cut inside a header name looks like with reassembly off;
+    - with reassembly on, the segment that completes the message has the value, like the other fields. Known gap: a blank line
+      and then a start line that the segment cuts gives oxishark the value too early.
   - Headers: the name is case-insensitive, with the colon immediately after the name (`Host :` and `Host\t:` do not match). `Host`
     has spaces and tabs trimmed on the left. `Content-Length` only from digits (trailing spaces are fine), the last
     value wins, a bad value cancels the earlier one (and gives no field). A line starting with a space or tab
-    is a continuation: no headers are output after it. A request or response line in the middle of the headers starts a new
-    message. A line without a colon ends the headers, and the body starts with that line itself.
+    is a continuation and no header itself (` Host: q` gives no `http.host`, `\tContent-Length: 2` no length). The header lines
+    after it are read as usual, whether it follows the request line, the status line or another header, and also after two
+    of them: `GET /a`, `\tfoo: 1`, `Host: h` gives `http.host` `h`; `Host: h`, ` a: b`, `Host: j` gives `h,j`; a `Content-Length`
+    or `Transfer-Encoding` after it counts for the body (#759; 4.2.2, 47 payloads to port 80 and UDP 1900, reassembly off and
+    on). A continuation line with no colon ends the headers like any line with no colon. A request or response line in the
+    middle of the headers starts a new message. A line without a colon ends the headers, and the body starts with that line itself.
   - A message with no request/response line: the first line must be a header (`name:` made of letters, digits and
-    `!#$%&*+-.\^_`|~`, non-empty), then the headers are read, and the body is the entire remainder. A single empty line feed
-    before the message is skipped, two are not. A line ends at the first CR or LF.
+    `!#$%&*+-.\^_`|~`, non-empty), then the headers are read, and the body is the entire remainder. One empty line (CRLF)
+    before the message is skipped, two are not. Only CRLF: a segment, a UDP datagram or the rest of a segment behind a
+    complete message that starts with a lone LF or a lone CR shows no `http.*` field, whatever follows (`\nPOST /a HTTP/1.1`, `\nHTTP/1.1 200
+    OK`, `\nHost: h`; #301), and the messages behind it in the same segment are not read either. The next segment is. The
+    same with reassembly on, where such a segment does not start a reassembly (4.2.2, 41 cases on ports 80, 8080, 1900 and a
+    free one; the issue saw it on 4.4.19 and 4.6.10 too). Once the conversation is HTTP, 4.2.2 still counts such a segment as
+    `http` (`-Y http`, `-z io,phs`); oxishark does not, as for other segments without fields (#43). A line ends at the first
+    CR or LF.
   - Body: 1xx/204/304 have none, whatever the headers say. Otherwise `Transfer-Encoding: chunked` takes precedence over
     `Content-Length`: the chunk size is the leading hexadecimal digits (no digits means 0); after the zero chunk
     come trailers up to an empty line, and an empty line instead of a size eats the remainder. Then `Content-Length` bytes.
@@ -247,8 +274,8 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     are written as escape sequences, other control characters as they are.
   - **Versions:** 4.6 adds to a response frame an `http.request.uri` taken from the request (4.2 does not). The oracle
     (`tools/oracle/tshark_table.py`) removes this field from responses with no request in the same frame; the generator does not put
-    requests and responses in one frame. Other inaccuracies (known gaps): `Transfer-Encoding` and `Host` after
-    a header line continuation are sometimes still output by tshark, and the stream state of the guess is not replicated.
+    requests and responses in one frame. Another inaccuracy (known gap): the stream state of the guess is not
+    replicated.
 - **`tshark` 4.6 doubles the backslash** in `-T fields` output (`\\032` instead of `\032`). The oracle
   (`tools/oracle/tshark_table.py`) checks this with a probe packet and normalizes the output to the 4.2 form.
 - For comparison `-T fields` is better than JSON: the values are strings anyway, and JSON has duplicate keys
@@ -364,8 +391,8 @@ numbers stay unique, but the analysis of that conversation restarts). Below the 
 the per-conversation cost is in `docs/benchmarks.md`.
 
 **Web page.** The page keeps frames and dissects them on demand; the conversation state cannot be replayed for one frame,
-so `Session` works out each TCP frame's conversation fields once when the frame arrives and stores them (an `Annotation`,
-about 100 bytes) next to the frame.
+so `Session` works out what the earlier frames add to a frame once when it arrives and stores it (a `Note`: about 110
+bytes for a TCP segment, 24 or 48 for a UDP datagram, a DNS message or an echo reply) next to the frame.
 
 Relative times in filters use decimal seconds. With tshark 4.6.10, run
 `tshark -r web/examples/varied.pcap -T fields -e frame.number -Y "tcp.analysis.ack_rtt == 0.000012000"`
@@ -508,8 +535,8 @@ observed, not necessarily its intent.
   Checked on `corpus/overlap` (`tools/corpus/gen_overlap.py`, 100% on 4.2.2 and 4.6.10 in `make oracle`; 4.4.19 agrees on the
   `http.*` and `tcp.*reassembled*`/`tcp.segment*` cells). On 4.6.10 a *flagged* segment (overlap of two bytes or more) that completes
   a message shows `http.*`, on 4.2.2 and 4.4.19 it does not; that part is #93 and stays out of the corpus.
-  Also seen, not modelled (separate issues): a segment that starts with a line feed is not HTTP on port 80, whatever
-  came before.
+  A segment that starts with a line feed (a message cut between CR and LF, then repeated bytes) shows no `http.*`, whatever
+  came before (#301).
 
 **Bounds.** A message in the making holds its bytes only while its headers or chunks are incomplete (at most 256 KiB
 per message, then it is given up and its segments show no `http.*`); a `Content-Length` or FIN-ended body keeps only
@@ -1147,7 +1174,7 @@ each with a verified license.
 
 The rules for "malformed" frames were tuned against divergences on `generated` and `edge`; an honest test of generalization is fresh
 seeds (`python3 tools/corpus/gen_random.py corpus/gen3 7`, `gen_edge.py <directory> N`). On the fresh seeds `edge_seed11..26` and
-`gen_random` 7 and 8 there are no divergences, apart from a remainder in HTTP (see README: frames with header line continuation and an empty `Host`).
+`gen_random` 7 and 8 there are no divergences, apart from a remainder in HTTP (frames with an empty `Host`; the header line continuations of that list are done, #759).
 
 ## Differences between tshark versions
 

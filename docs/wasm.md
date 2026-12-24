@@ -141,7 +141,7 @@ and pass them to the same Worker as a file the user picks. The files are in git 
 | File | Size | Contents | Source |
 |---|---|---|---|
 | `small.pcap` | 518 B, 5 frames | TCP handshake, HTTP GET and a 200 response: a convenient place to start | copy of `corpus/synthetic/tcp_http.pcap` (`gen_synthetic.py`) |
-| `reassembly.pcap` | 5.5 KB, 28 frames | one HTTP connection with a GET and a POST whose requests and responses are cut into several TCP segments (inside header names and inside the body), so they can only be read after reassembly; `http.request.method` and `http.response.code` appear on the last segment of each message, as in tshark | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/http_reassembly.pcap`, so the tshark comparison covers it |
+| `reassembly.pcap` | 5.5 KB, 28 frames | one HTTP connection with a GET and a POST whose requests and responses are cut into several TCP segments (inside header names and inside the body), so they can only be read after reassembly; `http.request` and `http.response` (and the other fields of a message) appear on its last segment, as in tshark | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/http_reassembly.pcap`, so the tshark comparison covers it |
 | `retransmission.pcap` | 10.7 KB, 23 frames | a TCP download in which the second of seven segments is lost: three duplicate ACKs, a fast retransmission, and later a retransmission after a timeout (250 ms); rows with `tcp.analysis.flags` get the Warning color (legend chip `! Truncated or flagged by TCP analysis`) | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/tcp_retransmission.pcap` |
 | `nxdomain.pcap` | 1.9 KB, 16 frames | eight DNS queries over UDP: normal answers, "no data" (empty answer, NOERROR), NXDOMAIN (three times, with the SOA of the zone), SERVFAIL and REFUSED; filter with `dns.flags.rcode == 3` | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/dns_nxdomain.pcap` |
 | `arp.pcap` | 778 B, 13 frames | ARP: two who-has / is-at resolutions, a unicast refresh, two probes (sender 0.0.0.0) and an announcement, a gratuitous reply, and a request asked three times without an answer; filter with `arp.opcode == 1` | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/arp_resolution.pcap` |
@@ -152,7 +152,7 @@ and pass them to the same Worker as a file the user picks. The files are in git 
 | `portscan.pcap` | 1.8 KB, 25 frames | a SYN scan of twelve ports from one source port: three open (SYN/ACK, then a reset), five closed (RST/ACK) and three filtered (no answer, the SYN is repeated after a second and flagged as a retransmission); filter with `tcp.flags.syn == 1 && tcp.flags.ack == 1` | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/tcp_port_scan.pcap` |
 | `teardown.pcap` | 7.6 KB, 45 frames | four connections that end in different ways: an orderly FIN close after an HTTP exchange, a half-close (the client sends FIN, the server keeps sending), a reset in the middle of a transfer, and a receiver that advertises a zero window and later sends a window update (`tcp.analysis.zero_window`, `tcp.analysis.window_update`). The one-byte window probe is left out, see #658 | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/tcp_teardown.pcap` |
 | `vlan.pcap` | 1.3 KB, 11 frames | frames in VLAN 10 and VLAN 20 (priority 5), an untagged frame, two double-tagged QinQ frames (provider tag 0x88a8 around 0x8100) and a priority tag (VLAN 0); the layers behind the tags are dissected, filter with `eth.type == 0x8100`. The `vlan.*` fields are not implemented yet (#657) | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/vlan_qinq.pcap` |
-| `httppipe.pcap` | 2.7 KB, 25 frames | one HTTP connection: three GET requests pipelined in a single segment (one frame, three `http.request.uri` values), their three answers (the last one in two segments), a chunked response (`Transfer-Encoding: chunked`, chunks cut across segments) and a POST with a chunked body; filter with `http.request.method` or `http.response.code == 201` | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/http_pipelining_chunked.pcap` |
+| `httppipe.pcap` | 2.7 KB, 25 frames | one HTTP connection: three GET requests pipelined in a single segment (one frame, three `http.request.uri` values), their three answers (the last one in two segments), a chunked response (`Transfer-Encoding: chunked`, chunks cut across segments) and a POST with a chunked body; filter with `http.request` or `http.response.code == 201` | `gen_examples.py` (scapy, deterministic); also `corpus/synthetic/http_pipelining_chunked.pcap` |
 | `tls.pcap` | 15 KB, 35 frames | two real TLS handshakes recorded against a local `openssl s_server` (self-signed certificate, no secrets): TLS 1.2 with SNI `example.com` (hello, certificate, key exchange, change cipher spec, encrypted application data, close alert) and TLS 1.3 with SNI `www.example.org`; filter with `tls.handshake.type == 1` or `tls.record.content_type == 23`. Only the plain parts are decoded, there is no decryption | built by `gen_examples.py` from `corpus/synthetic/tls12_443.pcap` and `tls13_443.pcap` (recorded by `gen_tls_dissect.py`), deterministic; also `corpus/synthetic/tls_handshakes.pcap` |
 | `varied.pcap` | about 1.1 MB, 531 frames | real loopback traffic: HTTP (keep-alive, 404, POST, JSON, large responses), DNS (A, AAAA, NXDOMAIN), UDP (echo, ICMP port unreachable), TCP: connection refused and RST, ICMP ping, TLS 1.2/1.3 (`openssl s_server` with a self-signed certificate, curl and `openssl s_client`) | recaptured by `tools/corpus/gen_examples.py` (root, dumpcap, openssl, curl, scapy); only the container's local traffic and the names example.com / localhost |
 | `bad.pcap` | about 22 KB, 182 frames | TCP retransmissions, duplicates and reordering of segments, frames truncated at various offsets, corrupted headers (IHL, lengths, TCP data offset, IP version, ethertype, a circular reference in DNS), random garbage | `gen_examples.py bad`, deterministic (scapy, seed 38) |
@@ -568,7 +568,7 @@ each complete frame depends on the storage mode, which the page shows under the 
 |---|---|---|
 | Wasm API | `Session.spooled()` | `Session.streaming()` |
 | frame bytes | spooled to a file in the Origin Private File System | copied once into 1 MiB arena segments in Wasm memory |
-| Wasm memory | the index only: one 48-byte `Meta` per frame (number, timestamp, original length, link type, offset, length, conversation note), plus 96 bytes of conversation fields for each TCP frame | the index plus the bytes of all frames |
+| Wasm memory | the index only: one 48-byte `Meta` per frame (number, timestamp, original length, link type, offset, length, conversation note) and a 40-byte summary, plus conversation fields: 112 bytes for each TCP frame, 24 for a UDP datagram or an echo reply | the index plus the bytes of all frames |
 | scan / rows | the worker reads the bytes back from OPFS and hands them to Wasm, which dissects them again | dissect straight from the arena |
 | limit | storage quota, and 8 388 608 frames (`MAX_FRAMES`) | 3 GiB (`MAX_BYTES`, Wasm linear memory is 4 GiB) |
 
@@ -600,16 +600,16 @@ growth slack of the vector). It has no protocol summary: the table cells are pro
 exactly as in memory mode, so rows and filters are identical in both modes by construction (`browser.mjs` runs the same comparisons with `-Y` in both).
 The fields that depend on the conversation (`tcp.stream`, relative `tcp.seq`/`tcp.ack`, `tcp.analysis.*`) cannot be
 worked out by dissecting one frame again: the history of the whole flow is needed. They are computed once, as the frames
-arrive (the same conversation table as the CLI, bounded the same way), and kept as an `Annotation` of 96 bytes for each
+arrive (the same conversation table as the CLI, bounded the same way), and kept as an `Annotation` of 112 bytes for each
 TCP frame (`Store::notes`, an index from `Meta`); dissecting the frame again applies it. The frame that completes an HTTP message (TCP reassembly) also keeps the
 `tcp.reassembled.*` / `tcp.segment*` values and the message's `http.*` values in a box, so those frames cost more; the
 frames before it keep a flag that hides their `http.*` fields. A capture of only TCP frames
-so costs 144 bytes per frame in Wasm memory, which is why `MAX_FRAMES` is now 8 388 608 (1.2 GB at most; the
+so costs 160 bytes per frame in Wasm memory, 200 with the summary below, which is why `MAX_FRAMES` is now 8 388 608 (about 1.7 GB at most; the
 limit was 16 777 216 when the index was 40 bytes per frame).
 A filter is therefore still a full pass over the capture (re-dissecting every frame), not a lookup in the index; the
 index only makes that pass possible without the frame bytes in memory.
 
-**Per-frame summary (issue #94).** Next to its `Meta`, every frame has a 36-byte summary (`crates/oxishark-wasm/src/summary.rs`):
+**Per-frame summary (issue #94).** Next to its `Meta`, every frame has a 40-byte summary (`crates/oxishark-wasm/src/summary.rs`):
 the protocol bits of `oxishark_filter::registry::PROTOCOLS`, `ip.src`/`ip.dst` (IPv6 pairs in a side table), ports, `tcp.flags`,
 `tcp.len`, `tcp.stream`, `ip.proto`/`ipv6.nxt`, `ip.ttl`/`ipv6.hlim`, ICMP/ICMPv6 type and code, `arp.opcode`, the 18
 `tcp.analysis.*` flags; `frame.len`, `frame.cap_len` and `frame.time_epoch` come from `Meta`. It is built from the frame's
@@ -742,7 +742,7 @@ Hit counts are identical in both columns (601 547 / 0 / 250 986 / 0 / 0 at 4 M; 
 the summary decides is limited by decoding it (about 1 - 1.5 us per frame: the decoded field list is evaluated by the reference tests),
 no longer by dissection or the OPFS read. Costs:
 
-- **Memory:** 36 bytes per frame for the summary (41.9 B/frame as allocated, with the growth slack of the vector and the IPv6 side
+- **Memory** (measured when the summary took 36 bytes and the note of a TCP frame 96; now 40 and 112): 36 bytes per frame for the summary (41.9 B/frame as allocated, with the growth slack of the vector and the IPv6 side
   table; 160 MiB at 4 M, 320 MiB at 8 M). The whole index as reported by `index_bytes()` is now 184.5 B/frame on this capture
   (48 B `Meta`, 36 B summary, 96 B conversation note per TCP frame, slack): 704 MiB at 4 M and 1408 MiB at 8 M (the earlier
   "48 B/frame" figure counted `Meta` only). Peak memory of all browser processes at 8 M was 2.8 GiB (2.45 GiB before).
@@ -758,7 +758,7 @@ write to disk while parsing (about 1.2x to 2.3x the memory-mode open time here; 
 reached 150 - 190 MB/s in this container) and the same dissection cost per scan as before (the extra read is a
 sequential read of the spool, which the OS caches). The 3 GiB file is the largest measured; the `MAX_BYTES` limit is
 gone in OPFS mode because memory no longer depends on the file size. The remaining limits are the browser's storage quota
-and `MAX_FRAMES = 8 388 608` (index and conversation fields at most 1.2 GB, within the 4 GiB of Wasm memory with room for
+and `MAX_FRAMES = 8 388 608` (index and conversation fields about 1.7 GB for TCP frames, within the 4 GiB of Wasm memory with room for
 the vectors' growth copies); the measurements here were made at 41.9 bytes of index per frame at 1, 4 and 8 M, before the
 conversation fields were added (48 bytes, and 96 more for a TCP frame; not re-measured in a browser).
 

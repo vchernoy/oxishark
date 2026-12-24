@@ -1,6 +1,6 @@
 # Live and never-ending input: design note
 
-Status: design (issues #315 and #316). Implemented so far: the flush policy (point 5 of the proposal: `-l`, `--flush-lines`, `--flush-interval`); the statistics snapshots (points 2 to 4: SIGUSR1/SIGINFO, `--stats-interval`, `--stats-file`), in `oxishark-input` (`snapshot.rs`) on top of the signal handling of #558; and live capture from an interface (issue #51, [below](#live-capture-from-an-interface)).
+Status: implemented (issues #315 and #316), except `--stats-file -` and `--messages-file`: stopping on SIGINT, SIGTERM and SIGHUP (point 1 of the proposal); the flush policy (point 5 of the proposal: `-l`, `--flush-lines`, `--flush-interval`); the statistics snapshots (points 2 to 4: SIGUSR1/SIGINFO, `--stats-interval`, `--stats-file`), in `oxishark-input` (`snapshot.rs`) on top of the signal handling of #558; and live capture from an interface (issue #51, [below](#live-capture-from-an-interface)).
 
 ## Use cases
 
@@ -11,12 +11,12 @@ Status: design (issues #315 and #316). Implemented so far: the flush policy (poi
 - A metrics or log pipeline: statistics every N seconds as machine-readable lines.
 - Interactive checks ("is anything arriving?") while a long run continues.
 
-## Observations (today)
+## Observations (before the implementation)
 
 Input: a FIFO whose writer keeps it open after sending `corpus/synthetic/tcp_http.pcap`; tshark 4.2.2 and a debug build of `main`.
 
 - Buffering. `-T fields -e frame.number`, stdout redirected to a file: without `-l` both tools print 0 lines while the writer keeps the FIFO open (the frames appear when the input ends); with `-l` both print all frames as they arrive. oxishark matches tshark; `-l` already works.
-- Signals with `-q -z conv,tcp`: tshark exits 0 and prints the table on SIGINT, SIGTERM and SIGHUP; both tools are killed by SIGUSR1 without output. oxishark is killed by all four and loses the statistics (issue #315).
+- Signals with `-q -z conv,tcp`: tshark exits 0 and prints the table on SIGINT, SIGTERM and SIGHUP; both tools are killed by SIGUSR1 without output. oxishark was killed by all four and lost the statistics (issue #315). It now ends as tshark does on the first three, and SIGUSR1 prints a snapshot while the run goes on.
 
 ## Prior art (from the manuals; verify before copying behaviour)
 
@@ -62,7 +62,7 @@ The common pattern: data on stdout, human or periodic status on stderr, an on-de
 
 ## Recommended first step
 
-Step 1 (graceful signals, #315): a bug against observed tshark behaviour, small, and the prerequisite for everything else. Then step 2 (SIGUSR1 and SIGINFO snapshot to stderr) and step 3 (`--stats-interval`) share one snapshot function; `--stats-file` follows. Implementation waits for the owner's go-ahead.
+Step 1 (graceful signals, #315): a bug against observed tshark behaviour, small, and the prerequisite for everything else. Then step 2 (SIGUSR1 and SIGINFO snapshot to stderr) and step 3 (`--stats-interval`) share one snapshot function; `--stats-file` follows. All of these are done.
 
 ## Live capture from an interface
 

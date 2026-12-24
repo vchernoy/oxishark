@@ -28,6 +28,7 @@ use crate::capture::Frame;
 use crate::dissect::{Compat, Fields};
 use crate::flow::{Addr, Flows, Limits, Prefs, flag};
 use crate::http::{self, Extent, Need};
+use crate::note::Note;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 /// The largest message kept, in bytes; a bigger one is given up (and counted, see
@@ -261,7 +262,7 @@ impl HttpObjects {
         if f.7.udp {
             self.datagram(fr, f);
         }
-        let Some(ann) = self.flows.annotate(fr, f) else {
+        let Some(Note::Segment(ann)) = self.flows.annotate(fr, f) else {
             return;
         };
         let Some(seg) = f.segment().filter(|s| !s.in_error) else {
@@ -776,18 +777,14 @@ impl Out<'_> {
     }
 }
 
-/// A 2xx response to a CONNECT request at the start of `d` (after one blank line, as
+/// A 2xx response to a CONNECT request at the start of `d` (after one CRLF, as
 /// [`http::extent`] skips), with its headers complete: where it starts and where its headers end.
 /// The conversation is a tunnel from there on (observed: nothing after it is HTTP).
 fn tunnel(sh: &Shared, d: &[u8], compat: Compat) -> Option<(usize, usize)> {
     if !sh.slot.as_ref().is_some_and(|r| r.connect) {
         return None;
     }
-    let start = if d.starts_with(b"\r\n") {
-        2
-    } else {
-        usize::from(d.starts_with(b"\n"))
-    };
+    let start = if d.starts_with(b"\r\n") { 2 } else { 0 };
     let (first, mut pos) = http::line(d, start)?;
     if !is_response(first) {
         return None;
@@ -888,7 +885,6 @@ impl Parsed {
         } else {
             pos = 0;
         }
-        let mut folded = false;
         loop {
             let Some((text, next)) = http::line(m, pos) else {
                 // No blank line: nothing after the headers.
@@ -903,10 +899,7 @@ impl Parsed {
                 break;
             };
             pos = next;
-            folded |= text.first().is_some_and(|c| *c == b' ' || *c == b'\t');
-            if folded {
-                continue;
-            }
+            // The name of a continuation line starts with its white space: no header matches it.
             let name = text.get(..colon).unwrap_or_default();
             let value = text.get(colon + 1..).unwrap_or_default();
             let lead = value

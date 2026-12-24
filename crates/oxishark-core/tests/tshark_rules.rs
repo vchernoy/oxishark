@@ -489,3 +489,135 @@ fn cooked_v2_cut_before_address_length() {
     assert_eq!(fields.get("sll.etype"), Some("0x0800"));
     assert_eq!(fields.get("sll.halen"), None);
 }
+
+/// The two flags of the message kind, `request|response`, for one HTTP payload.
+fn http_kind(payload: &[u8], compat: Compat) -> String {
+    let mut segment = tcp(5, 20);
+    segment.extend(payload);
+    let fields = run(&eth([8, 0], &ipv4(6, &[], &segment)), compat);
+    let kind = |name| all(&fields, name).join(",");
+    format!("{}|{}", kind("http.request"), kind("http.response"))
+}
+
+#[test]
+fn every_http_message_has_one_kind() {
+    let cases: &[(&[u8], &str)] = &[
+        (b"GET /a HTTP/1.1\r\nHost: h\r\n\r\n", "True|"),
+        (
+            b"GET /a HTTP/1.1\r\n\r\nGET /b HTTP/1.1\r\n\r\n",
+            "True,True|",
+        ),
+        (b"HTTP/1.1 200 OK\r\n\r\n", "|True"),
+        // Any status line, also one with no code or with no line end.
+        (b"HTTP/1.1 200 OK", "|True"),
+        (b"HTTP/1.1 2\r\n\r\n", "|True"),
+        (b"HTTP/\r\n\r\n", "|True"),
+        (b"ICY 200\r\n\r\n", "|True"),
+        // Neither a request nor a response.
+        (b"NOTIFY / HTTP/1.1\r\n\r\n", "|"),
+        (b"SUBSCRIBE / HTTP/1.1\r\n\r\n", "|"),
+        (b"UNSUBSCRIBE / HTTP/1.1\r\n\r\n", "|"),
+        (b"M-SEARCH * HTTP/1.1\r\n\r\n", "True|"),
+        (b"Host: h\r\n\r\n", "|"),
+        // A start line among the headers belongs to the same message: its last kind counts.
+        (
+            b"GET /a HTTP/1.1\r\nHost: h\r\nGET /b HTTP/1.1\r\n\r\n",
+            "True|",
+        ),
+        (
+            b"GET /a HTTP/1.1\r\nHost: h\r\nHTTP/1.1 200 OK\r\n\r\n",
+            "|True",
+        ),
+        (b"HTTP/1.1 200 OK\r\nGET /a HTTP/1.1\r\n\r\n", "True|"),
+        (b"GET /a HTTP/1.1\r\nNOTIFY / HTTP/1.1\r\n\r\n", "|"),
+        (b"Host: h\r\nGET /a HTTP/1.1\r\n\r\n", "True|"),
+        // The end of the data: not in the method, nor in a header line before its colon.
+        (b"GET", "|"),
+        (b"GET ", "|"),
+        (b"GET /", "True|"),
+        (b"GET\r\n", "True|"),
+        (b"GET /a HTTP/1.1\r\n", "True|"),
+        (b"GET /a HTTP/1.1\r\nHo", "|"),
+        (b"GET /a HTTP/1.1\r\nbad line", "|"),
+        (b"GET /a HTTP/1.1\r\nbad line\r\n", "True|"),
+        (b"GET /a HTTP/1.1\r\nHost:", "True|"),
+        (b"HTTP/1.1 200 OK\r\nHo", "|"),
+        (b"GET /a HTTP/1.1\r\n\r\nGET", "True|"),
+    ];
+    for (payload, want) in cases {
+        let text = String::from_utf8_lossy(payload);
+        for compat in [Compat::V42, Compat::V44, Compat::V46] {
+            assert_eq!(http_kind(payload, compat), *want, "{text:?} {compat:?}");
+        }
+        // 4.0 prints a boolean as a number.
+        assert_eq!(
+            http_kind(payload, Compat::V40),
+            want.replace("True", "1"),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn a_line_feed_in_front_of_a_message_is_not_http() {
+    let get = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n";
+    let post = "POST /b HTTP/1.1\r\nContent-Length: 2\r\n\r\nxx";
+    for (front, hosts) in [("", 1), ("\r\n", 1), ("\n", 0), ("\r", 0), ("\r\n\n", 0)] {
+        // At the start of the segment, and after another message.
+        for (before, methods) in [("", vec![]), (post, vec!["POST"])] {
+            let mut segment = tcp(5, 20);
+            segment.extend(format!("{before}{front}{get}").bytes());
+            let fields = run(&eth([8, 0], &ipv4(6, &[], &segment)), Compat::V42);
+            let mut want = methods;
+            want.extend(["GET"].iter().take(hosts));
+            assert_eq!(all(&fields, "http.request.method"), want, "{front:?}");
+            assert_eq!(all(&fields, "http.host").len(), hosts, "{front:?}");
+        }
+    }
+    let mut segment = tcp(5, 20);
+    segment.extend(b"\nContent-Length: 2\r\n\r\nxx");
+    let fields = run(&eth([8, 0], &ipv4(6, &[], &segment)), Compat::V42);
+    assert_eq!(fields.get("http.content_length"), None);
+}
+
+#[test]
+fn headers_after_a_continuation_line_are_read() {
+    let post = "POST /b HTTP/1.1\r\n\r\n";
+    // (header lines and body, hosts, length, whether the message after it is found)
+    let cases: &[(&str, &[&str], Option<&str>, bool)] = &[
+        ("\tfoo: 1\r\nHost: h\r\n\r\n", &["h"], None, true),
+        (" foo: 1\r\n\tbar: 2\r\nHost: h\r\n\r\n", &["h"], None, true),
+        (
+            "Host: h\r\n a: b\r\nHost: j\r\n\r\n",
+            &["h", "j"],
+            None,
+            true,
+        ),
+        // The continuation line itself is no header.
+        (" Host: q\r\n\r\n", &[], None, true),
+        ("Host: h\r\n Content-Length: 2\r\n\r\n", &["h"], None, true),
+        (
+            "\tx: 1\r\nContent-Length: 2\r\n\r\nxx",
+            &[],
+            Some("2"),
+            true,
+        ),
+        (
+            "\tx: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+            &[],
+            None,
+            true,
+        ),
+        // With no colon it ends the headers, as any line does.
+        ("\tfoo\r\nHost: h\r\n\r\n", &[], None, false),
+    ];
+    for &(rest, hosts, length, next) in cases {
+        let mut segment = tcp(5, 20);
+        segment.extend(format!("GET /a HTTP/1.1\r\n{rest}{post}").bytes());
+        let fields = run(&eth([8, 0], &ipv4(6, &[], &segment)), Compat::V42);
+        assert_eq!(all(&fields, "http.host"), hosts, "{rest:?}");
+        assert_eq!(fields.get("http.content_length"), length, "{rest:?}");
+        let methods = all(&fields, "http.request.method");
+        assert_eq!(methods.contains(&"POST"), next, "{rest:?}");
+    }
+}

@@ -95,28 +95,6 @@ pub(crate) struct Reply {
 }
 
 impl Reply {
-    /// The bits `v6` (2) and `shortest` (4) of a reply, with 1 set; 0 means no reply.
-    pub(crate) fn flags(self) -> u8 {
-        1 | u8::from(self.v6) << 1 | u8::from(self.shortest) << 2
-    }
-
-    pub(crate) fn request(self) -> u32 {
-        self.request
-    }
-
-    pub(crate) fn nanos(self) -> i64 {
-        self.nanos
-    }
-
-    pub(crate) fn from_parts(flags: u8, request: u32, nanos: i64) -> Option<Self> {
-        (flags & 1 != 0).then_some(Self {
-            request,
-            nanos,
-            v6: flags & 2 != 0,
-            shortest: flags & 4 != 0,
-        })
-    }
-
     /// Adds the fields right after the echo identifier and sequence number.
     pub(crate) fn apply(&self, f: &mut Fields) {
         let (anchor, to, time) = if self.v6 {

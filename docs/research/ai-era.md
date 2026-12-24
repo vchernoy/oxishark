@@ -5,6 +5,11 @@ Status: research (issue [#18](../../../../issues/18)), not implemented. Related 
 Date: 2026-12-20. Data about external projects comes from web search; the code of other people's repositories was not downloaded or run,
 so the state and quality of those projects was not verified.
 
+Update of 2026-12-23, where this page is out of date: a server with its own dissectors in Rust,
+[Fireshark](https://lobehub.com/mcp/hendrikreh-fireshark), exists now according to the survey in
+[#782](../../../../issues/782) (its code was not checked), and the core is no longer free of dependencies (`memchr`, and optional
+decompression crates).
+
 ## 1. Summary
 
 tshark answers the question "show me the packets". An agent, like a human analyst, asks something different: "what happened in this
@@ -93,7 +98,7 @@ Every response contains `truncated: true/false`, `next_cursor` and `schema_versi
 - Safety of agent use: read-only, no shell invocation or arbitrary arguments (with wrappers over
   tshark the arguments have to be filtered, otherwise flag injection is possible).
 
-**Who else.** Wrappers over tshark (see section 2). No native MCP on its own dissector was found.
+**Who else.** Wrappers over tshark (see section 2). No native MCP on its own dissector was found on 2026-12-20; there is one now (see the update at the top).
 
 **Effort and risks.** M for a minimal server (stdio, JSON-RPC, 5-7 tools). The main risk: the policy of
 zero dependencies. The MCP protocol is JSON-RPC over stdio, and it can be implemented by hand in ~500 lines without crates,
@@ -243,7 +248,8 @@ class of memory errors. What remains:
 - infinite loops and memory blowup (in Wireshark this is a significant part of the advisories: "infinite loop", "hang", "memory leak");
   addressed by limits on depth, number of elements and a per-file budget, plus fuzzing (#10);
 - panics: in the project they are forbidden by lints and checked by tests with mutations;
-- vulnerabilities in dependencies: there are no dependencies.
+- vulnerabilities in dependencies: the core has a few (`memchr`; the decompression crates, of which `zstd` wraps a C library); `cargo deny` checks
+  them against the advisory database in CI.
 
 The Wasm sandbox adds a second line: even if there is a bug, the process gets no access to the file system and
 network, and time and memory are limited by the host. This matters in two scenarios: (1) parsing in the browser without sending the file
