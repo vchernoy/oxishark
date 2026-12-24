@@ -4029,7 +4029,7 @@ ircu on 6665-6669. tshark names only the two end ports of such a range: `Dst Por
 
 Observed with tshark and dumpcap 4.2.2 on Linux, as root, on `lo` and `eth0`, with UDP datagrams sent to one port and
 `-f "udp port N"`; `tools/oracle/live.py` repeats most of it. The script gives the same result with 4.4.7 and 4.6.4
-apart from what [differs between releases](#live-capture-between-releases).
+apart from what [differs between releases](#live-capture-differences-between-releases).
 
 **Messages.** All on standard error, after a warning about root:
 
@@ -4094,8 +4094,12 @@ copy` drops it. The mode is 0600, or 0640 with `-g`. Files of `-b` are `name_000
   oxishark refuses that with the same words and exit code 2.
 - With `-r`, `-w no/such/dir` says `The path to the file "no/such/dir" doesn't exist.` with exit code 2 (4.2.2, 4.4.7) or 9 (4.6.4).
 
-<a id="live-capture-between-releases"></a>
-**Differences between releases** (4.2.2, 4.4.7 and 4.6.4 on `lo`):
+**Time to the first row.** A single datagram on a quiet `lo` appears 120 ms after it was sent, in `tshark -l` as in
+`oxishark -l`; without `-l` oxishark adds its 200 ms output window.
+
+### Live capture: differences between releases
+
+Observed with 4.2.2, 4.4.7 and 4.6.4 on `lo`:
 
 | Command | 4.2.2 | 4.4.7 | 4.6.4 |
 | --- | --- | --- | --- |
@@ -4110,6 +4114,3 @@ copy` drops it. The mode is 0600, or 0640 with `-g`. Files of `-b` are `name_000
 
 oxishark asks dumpcap for the format, so `-F pcap` has the time stamps that the installed dumpcap writes. It does not
 refuse `-w x.gz` with the 4.4 profile.
-
-**Time to the first row.** A single datagram on a quiet `lo` appears 120 ms after it was sent, in `tshark -l` as in
-`oxishark -l`; without `-l` oxishark adds its 200 ms output window.
