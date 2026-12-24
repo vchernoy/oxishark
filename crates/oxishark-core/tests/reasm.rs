@@ -700,8 +700,9 @@ fn chunk_body(compat: Compat, desegment: bool, body: &[u8]) -> (String, bool) {
         (false, u32::try_from(cut).unwrap(), ACK | PSH, b),
     ];
     let names = &["http.response.code", "tcp.segment.count"];
-    let r = run_as(compat, prefs, &segs, names).pop().unwrap();
-    (r[0].clone(), !r[1].is_empty())
+    let last = run_as(compat, prefs, &segs, names).pop().unwrap();
+    let [codes, count] = <[String; 2]>::try_from(last).unwrap();
+    (codes, !count.is_empty())
 }
 
 const RELEASES: [Compat; 4] = [Compat::V42, Compat::V44, Compat::V46Early, Compat::V46];
