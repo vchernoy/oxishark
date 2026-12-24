@@ -179,7 +179,7 @@ fn regex_steps(e: &Expr, number: u64, fields: &Fields) -> usize {
     }
 }
 
-/// Regex steps allowed for one frame. A step takes about 2 ns in a release build and up to 90 ns
+/// Regex steps allowed for one frame. A step takes about 6 ns in a release build and up to 90 ns
 /// here (address sanitizer and a callback for every comparison), and each of the four frames is
 /// evaluated four times: at most 4 s at the bound, within the time limit of the target. An engine
 /// that needs more steps than its bound still fails.

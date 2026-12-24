@@ -4124,8 +4124,8 @@ Limits:
 - Single repeat counts are at most 1000, groups nest at most 100 deep.
 - Unsupported syntax (back-references, look-around, possessive quantifiers, Unicode classes) is rejected when
   the filter is parsed. The worst case for one frame is bounded by the program size times the bytes of all
-  values of the field, added up over the patterns of the filter. A step takes about 2 ns: the
-  `(a?){30}a{30}b` pattern (95 instructions) needs about 35 ms for a value of 60,000 `a`.
+  values of the field, added up over the patterns of the filter. A step takes about 6 ns: the
+  `(a?){30}a{30}b` pattern (92 instructions) needs about 35 ms for a value of 60,000 `a`.
 - No budget is shared by the patterns of a filter (#886): running out of it would make the answer wrong or
   dependent on the order of evaluation. Positions where no match can begin are passed over instead, so a value
   without any byte the pattern can start with costs one look per byte.

@@ -587,18 +587,31 @@ fn step(inst: &Inst, text: &[u8], pos: usize) -> Option<usize> {
     }
 }
 
+/// The most instructions and class items that [`start_bytes`] looks at (each for 256 bytes).
+const MAX_START_WORK: usize = 4096;
+
 /// The bytes that a thread started at the beginning of `prog` can consume first, `None` if it can
 /// match without consuming any. `^` holds only with `at_start`; the other assertions are taken as
-/// true, so a byte outside the set never begins a match.
+/// true, so a byte outside the set never begins a match. `None` also for a pattern with so many ways
+/// to begin that finding them would cost more than it saves.
 fn start_bytes(prog: &[Inst], at_start: bool) -> Option<Box<[bool; 256]>> {
     let mut set = Box::new([false; 256]);
     let mut seen = Threads::new(prog.len());
     let mut stack = vec![0];
+    let mut work = 0;
     while let Some(pc) = stack.pop() {
         if !seen.first_visit(pc, 0) {
             continue;
         }
-        match prog.get(pc)? {
+        let inst = prog.get(pc)?;
+        work += match inst {
+            Inst::Class(items, ..) => 1 + items.len(),
+            _ => 1,
+        };
+        if work > MAX_START_WORK {
+            return None;
+        }
+        match inst {
             Inst::Match => return None,
             Inst::Jmp(t) => stack.push(*t),
             Inst::Split(a, b) => stack.extend([*a, *b]),
@@ -805,6 +818,16 @@ mod tests {
             assert!(!re.is_match("a".repeat(3000).as_bytes()), "{p}");
             assert!(t.elapsed().as_millis() < 2000, "{p} is linear");
         }
+    }
+
+    /// A pattern can have thousands of ways to begin; parsing it must not look at them all.
+    #[test]
+    fn start_bytes_give_up_on_a_large_pattern() {
+        let class = |items: usize| format!("(?:[{}]?){{1000}}x", "b".repeat(items));
+        assert!(Regex::new(&class(2)).unwrap().starts.is_some());
+        let large = Regex::new(&class(200)).unwrap();
+        assert!(large.starts.is_none());
+        assert!(large.is_match(b"abx") && !large.is_match(b"bba"));
     }
 
     /// Positions where no match can begin are passed over; the answer must not depend on it.
