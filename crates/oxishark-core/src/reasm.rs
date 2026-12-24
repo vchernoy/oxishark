@@ -109,10 +109,9 @@ impl Pending {
     /// Lets go of the bytes `chunked_end` need not see again. Returns whether what is left is not
     /// too much: of a big chunk only the length of its rest is kept (#810).
     fn shrink(&mut self) -> bool {
-        let line_end = match (self.from, self.held.as_slice()) {
-            (WalkFrom::DataEnd, [b'\r', b'\n', ..]) => 2,
-            (WalkFrom::DataEnd, [b'\n', ..]) => 1,
-            (WalkFrom::DataEnd, _) => return true, // nothing or a CR
+        let line_end = match (self.from, self.held.len()) {
+            (WalkFrom::DataEnd, 0 | 1) => return true,
+            (WalkFrom::DataEnd, _) => 2,
             _ => 0,
         };
         let passed = http::chunk_checkpoint(&self.held, line_end);
@@ -610,7 +609,7 @@ pub(crate) fn feed(
                             whole = Some(p.contig);
                             again = true;
                             walked = walk.end;
-                            out.broken = walk.broken;
+                            out.broken = walk.is_malformed(mode.0);
                         }
                         Chunks::More => {
                             if !p.shrink() {

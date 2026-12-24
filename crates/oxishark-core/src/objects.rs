@@ -27,7 +27,7 @@ pub mod names;
 use crate::capture::Frame;
 use crate::dissect::{Compat, Fields};
 use crate::flow::{Addr, Flows, Limits, Prefs, flag};
-use crate::http::{self, Asked, Chunks, Extent, Need, Reply, Walk, WalkFrom};
+use crate::http::{self, Asked, Chunks, Extent, Need, Reply, WalkFrom};
 use crate::note::Note;
 use crate::reasm::Heads;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -488,12 +488,8 @@ impl Out<'_> {
                     if step == Chunks::Broken {
                         return;
                     }
-                    if let Chunks::End(Walk {
-                        end: e,
-                        broken,
-                        lost,
-                    }) = step
-                    {
+                    if let Chunks::End(walk) = step {
+                        let e = walk.end;
                         ended(dir, p.data.len());
                         if i.flagged {
                             return;
@@ -505,8 +501,8 @@ impl Out<'_> {
                         }
                         let m = data.get(p.line..e).unwrap_or_default();
                         sh.heads.push(p.asked);
-                        self.message(sh, m, i.frame, (p.reply, lost));
-                        if broken || p.last {
+                        self.message(sh, m, i.frame, (p.reply, walk.lost));
+                        if walk.is_malformed(self.compat) || p.last {
                             return;
                         }
                         let rest = data.get(e..).unwrap_or_default();
@@ -727,7 +723,7 @@ impl Out<'_> {
             return;
         }
         let body = if chunked {
-            dechunk(&parsed.body)
+            http::dechunk(&parsed.body)
         } else {
             parsed.body
         };
@@ -848,34 +844,10 @@ impl Parsed {
     }
 }
 
-/// The data of a chunked body: each chunk is a size line (leading hex digits; extensions are
-/// ignored), the data and a line end, up to a chunk of size 0 (or a size line with no digits).
-fn dechunk(body: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(body.len());
-    let mut pos = 0usize;
-    while let Some((size_line, next)) = http::line(body, pos) {
-        let size = size_line
-            .iter()
-            .map_while(|&c| char::from(c).to_digit(16))
-            .try_fold(0usize, |acc, v| {
-                acc.checked_mul(16)?.checked_add(v as usize)
-            });
-        let Some(size) = size.filter(|&n| n > 0) else {
-            break;
-        };
-        let end = next.saturating_add(size).min(body.len());
-        out.extend_from_slice(body.get(next..end).unwrap_or_default());
-        pos = match http::line(body, end) {
-            Some((_, after)) => after,
-            None => break,
-        };
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http::dechunk;
 
     #[test]
     fn chunked_bodies() {
