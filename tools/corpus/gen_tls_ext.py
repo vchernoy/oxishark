@@ -115,6 +115,7 @@ CLIENT = [
     (65037, b"\x01"),
     (65037, b"\x02\x03"),
     (0xFF01, v8(b"\x01" * 12)),
+    (0xFFCE, u16(0x1301) + u16(29) + v16(bytes(32)) + v16(bytes(range(32))) + v16(bytes(80))),
     (0xFF03, b"\x01\x02"),
     (0xFFFF, b"\x01"),
 ]  # fmt: skip

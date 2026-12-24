@@ -986,6 +986,11 @@
 4.6|F|Trusted CA key hash|tls.handshake.trusted_ca.key_hash|FT_BYTES|tls||0x0|
 4.6|F|Distinguished Name Length|tls.handshake.trusted_ca.key_dname_len|FT_UINT16|tls|BASE_DEC|0x0|Length of distinguished name
 4.6|F|Distinguished Name|tls.handshake.trusted_ca.key_dname|FT_NONE|tls||0x0|Distinguished name of a CA that the client trusts
+4.2,4.4,4.6|F|Cipher Suite|tls.esni.suite|FT_UINT16|tls|BASE_HEX|0x0|Cipher suite used to encrypt the SNI
+4.2,4.4,4.6|F|Record Digest Length|tls.esni.record_digest_length|FT_UINT16|tls|BASE_DEC|0x0|
+4.2,4.4,4.6|F|Record Digest|tls.esni.record_digest|FT_BYTES|tls||0x0|Cryptographic hash of the ESNIKeys from which the ESNI key was obtained
+4.2,4.4,4.6|F|Encrypted SNI Length|tls.esni.encrypted_sni_length|FT_UINT16|tls|BASE_DEC|0x0|
+4.2,4.4,4.6|F|Encrypted SNI|tls.esni.encrypted_sni|FT_BYTES|tls||0x0|The encrypted ClientESNIInner structure
 4.2,4.4,4.6|F|ECHConfigList length|tls.ech.echconfiglist_length|FT_UINT16|tls|BASE_DEC|0x0|Encrypted ClientHello (ECH) Configurations length
 4.2,4.4,4.6|F|ECHConfig|tls.ech.echconfig|FT_NONE|tls||0x0|Encrypted ClientHello (ECH) Configuration
 4.2,4.4,4.6|F|Version|tls.ech.echconfig.version|FT_UINT16|tls|BASE_HEX|0x0|Encrypted ClientHello: ECHConfig version

@@ -295,7 +295,7 @@ fn records(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) -> Result
         // (4.4 and later also know the record type of a DTLS acknowledgement)
         let ack = ty == 26 && !st.compat.is_40_or_42() && (st.seen || version_ok(version));
         if !(record_ok(ty, version, st.seen) || ack) {
-            if st.seen && !d.get(at..).is_some_and(is_text) {
+            if st.server_version != 0 && !d.get(at..).is_some_and(is_text) {
                 out.put("tls.ignored_unknown_record", || "1".to_string());
             }
             return Ok(());
@@ -308,7 +308,8 @@ fn records(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) -> Result
             return Ok(());
         };
         st.seen |= version_ok(version);
-        if st.server_version == 0 {
+        // (the version of a `ClientHello` record says nothing about the connection)
+        if st.server_version == 0 && !(ty == 22 && body.first() == Some(&1)) {
             st.server_version = version;
         }
         out.put("tls.record", || "1".to_string());

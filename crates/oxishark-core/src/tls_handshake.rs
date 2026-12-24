@@ -283,6 +283,8 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
 
     fn put_str(&mut self, name: &'static str, at: usize, len: usize) -> Read<()> {
         let b = self.slice(at, len)?;
+        // (the text ends at the first zero)
+        let b = b.split(|&c| c == 0).next().unwrap_or_default();
         self.out
             .put(name, || String::from_utf8_lossy(b).into_owned());
         Ok(())
@@ -362,7 +364,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         let (at, id) = self.session_id(start + 34)?;
         self.st.offer_session(id);
         let len = "tls.handshake.cipher_suites_length";
-        let Some((s, e)) = self.vector(len, at, end, Bounds(2, 2, 0xfffe))? else {
+        let Some((s, e)) = self.vector(len, at, end, Bounds(2, 2, 0xffff))? else {
             return Ok(());
         };
         self.node("tls.handshake.ciphersuites");
@@ -372,6 +374,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
                 h.ciphers.push(suite);
             }
         }
+        self.finish(s + (e - s) / 2 * 2, e);
         let len = "tls.handshake.comp_methods_length";
         let Some((s, at)) = self.vector(len, e, end, Bounds(1, 1, 0xff))? else {
             return Ok(());
@@ -390,7 +393,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
     fn server_hello(&mut self, start: usize, end: usize) -> Read<()> {
         let version = self.version(start, end, In::ServerHello)?;
         let body = self.d.get(start..end).unwrap_or_default();
-        let v13 = chosen_version(body) == Some(0x0304);
+        let v13 = chosen_version(body).unwrap_or(version) == 0x0304;
         self.st.set_version(v13, version);
         self.random(start + 2, v13)?;
         let retry = v13 && self.d.get(start + 2..start + 34) == Some(&HELLO_RETRY[..]);
@@ -505,14 +508,20 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
                 self.node("tls.handshake.extension");
             }
             self.put_u16("tls.handshake.extension.type", at)?;
+            if let Some(h) = &mut self.hello {
+                h.exts.push(ty);
+            }
             let bounds = Bounds(2, 0, 0xffff);
             let Some((start, stop)) =
                 self.vector("tls.handshake.extension.len", at + 2, end, bounds)?
             else {
+                if let Some(h) = &mut self.hello {
+                    h.cut = true;
+                }
                 return Ok(end);
             };
-            if let Some(h) = &mut self.hello {
-                h.exts.push(ty);
+            if let Some(h) = self.hello.as_mut().filter(|_| ty == 0) {
+                h.sni = true;
             }
             let at_end = self.extension(ty, start, stop, msg)?;
             self.finish(at_end, stop);
@@ -555,15 +564,18 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
                 self.put_str("tls.handshake.extensions_srp_username", s, e - s)?;
                 Ok(e)
             }
-            13 | 50 => {
-                if ty == 13 {
-                    let list = self.numbers(at + 2, end);
+            13 => {
+                let at_end = self.signature_algorithms(at, end)?;
+                // (a list that does not fit is left out of JA4)
+                if be16(self.d, at).is_some_and(|n| at + 2 + usize::from(n) <= end) {
+                    let list = self.numbers(at + 2, at_end);
                     if let Some(h) = &mut self.hello {
                         h.sigalgs = list;
                     }
                 }
-                self.signature_algorithms(at, end)
+                Ok(at_end)
             }
+            50 => self.signature_algorithms(at, end),
             34 if client || asks && self.compat.is_46() => self.signature_algorithms(at, end),
             34 => self.delegated_credential(at, end),
             15 => {
@@ -629,7 +641,8 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             }
             47 => self.names(at, end),
             48 => self.oid_filters(at, end),
-            51 => self.key_share(at, end, msg),
+            // (40 in the drafts)
+            40 | 51 => self.key_share(at, end, msg),
             13172 => self.next_protocols(at, end),
             64768 if self.compat.is_46() => self.outer_extensions(at, end),
             65037 => self.encrypted_hello(at, end, msg),
@@ -644,7 +657,11 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
                 Ok(e)
             }
             // Known by name, and with nothing to show in this message.
-            0 | 5 | 9 | 14 | 17..=20 | 22..=24 | 27 | 41..=43 | 49 => Ok(at),
+            0 | 5 | 9 | 14 | 17..=20 | 22..=24 | 27 | 41..=43 | 46 | 49 | 53 | 54 => Ok(at),
+            // (QUIC's parameters have fields that are not read here)
+            57 | 65445 => Ok(end),
+            65486 if client => self.encrypted_server_name(at, end),
+            65486 => Ok(end),
             _ => self.unknown(at, end),
         }
     }
@@ -814,7 +831,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
     /// RFC 8422 `ec_point_formats`.
     fn point_formats(&mut self, at: usize, end: usize) -> Read<usize> {
         let len = "tls.handshake.extensions_ec_point_formats_length";
-        let Some((at, stop)) = self.vector(len, at, end, Bounds(1, 1, 0xff))? else {
+        let Some((at, stop)) = self.vector(len, at, end, Bounds(1, 0, 0xff))? else {
             return Ok(end);
         };
         self.node("tls.handshake.extensions_ec_point_formats");
@@ -844,7 +861,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
     /// A list of signature schemes: an extension, or part of a `CertificateRequest`.
     fn signature_algorithms(&mut self, at: usize, end: usize) -> Read<usize> {
         let len = "tls.handshake.sig_hash_alg_len";
-        let Some((mut at, stop)) = self.vector(len, at, end, Bounds(2, 2, 0xfffe))? else {
+        let Some((mut at, stop)) = self.vector(len, at, end, Bounds(2, 2, 0xffff))? else {
             return Ok(end);
         };
         self.node("tls.handshake.sig_hash_algs");
@@ -888,7 +905,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             };
             self.put_str("tls.handshake.extensions_alpn_str", s, e - s)?;
             let name = self.slice(s, e - s)?;
-            if msg == In::ServerHello {
+            if matches!(msg, In::ServerHello | In::Encrypted) {
                 self.st.chose_protocol(name);
             }
             if let Some(h) = self.hello.as_mut().filter(|h| h.alpn.is_none()) {
@@ -962,7 +979,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             return Ok(end);
         };
         if e > s {
-            self.put_bytes("tls.sct.sct_extensions", s, e - s)?;
+            self.node("tls.sct.sct_extensions");
         }
         self.signature_scheme(e)?;
         let len = "tls.sct.sct_signature_length";
@@ -1077,7 +1094,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
                 while at + 4 <= stop {
                     match self.share(at, stop)? {
                         Some(next) => at = next,
-                        None => return Ok(at),
+                        None => return Ok(stop),
                     }
                 }
                 Ok(at)
@@ -1168,6 +1185,28 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             }
             _ => Ok(at),
         }
+    }
+
+    /// Encrypted SNI, the first drafts of what became ECH.
+    fn encrypted_server_name(&mut self, at: usize, end: usize) -> Read<usize> {
+        self.put_hex16("tls.esni.suite", at)?;
+        let Some(at) = self.share(at + 2, end)? else {
+            return Ok(end);
+        };
+        let mut at = at;
+        for (len, value) in [
+            ("tls.esni.record_digest_length", "tls.esni.record_digest"),
+            ("tls.esni.encrypted_sni_length", "tls.esni.encrypted_sni"),
+        ] {
+            let Some((s, e)) = self.vector(len, at, end, Bounds(2, 0, 0xffff))? else {
+                return Ok(end);
+            };
+            if e > s {
+                self.put_bytes(value, s, e - s)?;
+            }
+            at = e;
+        }
+        Ok(at)
     }
 
     fn cipher_suite(&mut self, at: usize) -> Read<()> {

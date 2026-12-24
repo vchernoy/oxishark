@@ -24,6 +24,7 @@ pub(crate) struct Hello {
     pub(crate) versions: Vec<u16>,
     /// The first name.
     pub(crate) alpn: Option<Vec<u8>>,
+    pub(crate) sni: bool,
     /// The list of extensions was cut: the JA3 string of a client ends before the groups.
     pub(crate) cut: bool,
 }
@@ -99,7 +100,12 @@ pub(crate) fn fingerprints(h: &Hello, server: bool, level: u8) -> Vec<(&'static 
         .map(|g| join(g.iter().filter(|&&g| !grease(g))))
         .collect();
     let full = if h.cut {
-        format!("{},{},", h.version, join(ciphers.iter()))
+        format!(
+            "{},{},{}",
+            h.version,
+            join(ciphers.iter()),
+            join(exts.iter())
+        )
     } else {
         format!(
             "{},{},{},{},{}",
@@ -134,7 +140,7 @@ pub(crate) fn fingerprints(h: &Hello, server: bool, level: u8) -> Vec<(&'static 
     let alpn = alpn_code(h.alpn.as_deref());
     let a = format!(
         "t{ver}{}{:02}{:02}{alpn}",
-        if h.exts.contains(&0) { 'd' } else { 'i' },
+        if h.sni { 'd' } else { 'i' },
         ciphers.len().min(99),
         exts.len().min(99)
     );

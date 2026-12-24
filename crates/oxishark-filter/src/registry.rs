@@ -2167,6 +2167,21 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("tls.stream"),
     },
     FieldDef {
+        name: "tls.esni.suite",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.esni.suite"),
+    },
+    FieldDef {
+        name: "tls.esni.record_digest_length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.esni.record_digest_length"),
+    },
+    FieldDef {
+        name: "tls.esni.encrypted_sni_length",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("tls.esni.encrypted_sni_length"),
+    },
+    FieldDef {
         name: "tls.token_binding.key_parameter",
         ty: FieldType::Uint(8),
         source: Source::Direct("tls.token_binding.key_parameter"),
