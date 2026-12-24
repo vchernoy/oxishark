@@ -1259,6 +1259,8 @@ struct LiveArgs<'a> {
     packets: Option<u32>,
     /// The last `-a filesize:N`.
     filesize: Option<u32>,
+    /// The first `-y` that is no link type.
+    link_type: Option<&'a str>,
     stop: Vec<&'a str>,
     ring: Vec<&'a str>,
     group: bool,
@@ -1289,7 +1291,12 @@ impl<'a> LiveArgs<'a> {
                 });
             }
             'B' => self.current().buffer = Some(positive_count(arg, "buffer size")?),
-            'y' => self.current().link_type = Some(arg.to_owned()),
+            'y' => {
+                if self.link_type.is_none() && !crate::live::is_link_type(arg) {
+                    self.link_type = Some(arg);
+                }
+                self.current().link_type = Some(arg.to_owned());
+            }
             'a' => {
                 let (name, n) = condition(arg, "flag", 'a')?;
                 self.stop_condition(name, n)
@@ -1383,6 +1390,12 @@ impl<'a> LiveArgs<'a> {
         // For a file as well: the smaller one of -c and -a packets ends the run.
         opts.count = opts.count.into_iter().chain(self.packets).min();
         if opts.input.is_some() {
+            // Checked although it goes unused.
+            if let Some(name) = self.link_type {
+                return Err(bad(format!(
+                    "The specified data link type \"{name}\" isn't valid"
+                )));
+            }
             if self.list_link_types {
                 return Err(bad("You can't specify -L and a capture file to be read."));
             }

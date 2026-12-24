@@ -77,18 +77,27 @@ Implemented (issue #51): `crates/oxishark-input/src/live.rs`, used by `oxishark 
   skipped, because they mean the current directory.
 - **Arguments.** No shell. Each value is one argument after its option, where both programs take it as the value
   whatever it looks like. `tcpdump` gets the filter after `--`, so it cannot become an option such as `-z`, which runs a command.
-- **Stopping.** SIGINT, SIGTERM or SIGHUP, enough packets, or a closed output (seen by `poll`, not only at the next write)
-  send SIGTERM to the program. What it still writes is read to the end. A program that stays silent for 3 s, or is not done
+- **Stopping.** SIGINT, SIGTERM or SIGHUP, enough packets, or a closed output (seen by `poll`, not only at the next write:
+  see below) send SIGTERM to the program. What it still writes is read to the end. A program that stays silent for 3 s, or is not done
   after 10 s, is killed; a second signal later than half a second after the first ends at once. SIGTERM is repeated every 0.5 s,
   because dumpcap can miss one while it starts. A program that a signal ends before it can handle it, as Ctrl+C does
   early on, was interrupted and has not failed. A SIGHUP that was ignored at the start (`nohup`) stays ignored; on Linux that is read from
   `/proc/self/status`, elsewhere a shell is asked, and that way was only tested on Linux. Every other way out drops the
   reader, which kills the program and waits for it. Only SIGKILL cannot be handled: the program then ends when it
   writes its next packet or, for `-b`, its next progress line.
+- **A closed output.** `poll` on the standard output, if that is a pipe or a socket, reports a reader that has gone. Linux does so
+  whatever event is asked for; macOS, OpenBSD and illumos only if one is. oxishark asks for `POLLRDBAND`, which never comes on a pipe, as
+  `tail -f` of the GNU coreutils does (its `iopoll.c` names these systems, and macOS 11 as the first one where it works). Tested on
+  Linux only. Where it does not work, the capture ends at the next row instead.
 - **A stalled reader.** The standard output of a live capture waits with `poll` for the reader and for signals. One signal leaves a
-  pager its time; a second one during the same wait gives the rest of the output up (exit code 2). `oxishark -r -` does not have that yet.
+  pager its time; a second one during the same wait, at least half a second later, gives the rest of the output up (exit code 2). So
+  rows and `-w -` need two signals: the capture still runs, and the first one arrives during the wait. What is written
+  after the capture (`-q -z` tables, `--ox-log-dir -`, the names of `-b printname:stdout`) can need three, because the
+  first one ends the capture. `oxishark -r -` does not have that yet.
 - **Logs.** `--ox-log` and `--ox-rules` keep the capture going when nobody reads the rows any more. The files are written once, at
-  the end, and not at all if the capture failed before its first packet, so those of an earlier run stay. `-b` leaves the packets to dumpcap
+  the end, and not at all if the capture failed or was interrupted before it began, so those of an earlier run stay. They are also
+  written when the run ends early because its output cannot be written: the packets do not come again. If the program fails, its
+  exit code counts even when nobody reads the rows. `-b` leaves the packets to dumpcap
   and is refused together with the logs, `--log-file`, `--stats-file` and `--stats-interval`.
 - **Messages.** A thread reads the standard error of the program: progress is dropped, the counts of lost packets are kept for the end,
   everything else is passed on with `oxishark:` in place of the program's name, 64 KiB of a line at most. The thread ends with the

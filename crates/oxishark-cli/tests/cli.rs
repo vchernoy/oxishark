@@ -642,6 +642,16 @@ const BASH_PROBE: &str = r#"
             _oxishark && [[ ${COMPREPLY[*]} == duration: ]] || exit 1
             COMP_WORDS=(oxishark -b in)
             _oxishark && [[ ${COMPREPLY[*]} == interval: ]] || exit 1
+            # Names of interfaces are never run, and are quoted on the command line.
+            oxishark() { printf '%s\n' '1. $(echo run>&2)' '2. `echo run>&2`' '3. eth0' '4. et*' '5. lo (Loopback)'; }
+            COMP_WORDS=(oxishark -i ''); COMP_CWORD=2
+            [[ -z $(_oxishark 2>&1) ]] || exit 1
+            _oxishark && [[ ${#COMPREPLY[@]} == 5 && ${COMPREPLY[4]} == lo ]] || exit 1
+            eval "names=(${COMPREPLY[*]})"
+            [[ ${names[0]} == '$(echo run>&2)' && ${names[1]} == '`echo run>&2`' ]] || exit 1
+            COMP_WORDS=(oxishark -i et)
+            _oxishark && [[ ${COMPREPLY[*]} == 'eth0 et\*' ]] || exit 1
+            unset -f oxishark
             COMP_WORDS=(oxishark -T fie); COMP_CWORD=2
             _oxishark && [[ ${COMPREPLY[0]} == fields ]] || exit 1
             COMP_WORDS=(oxishark -G fty)
@@ -687,6 +697,11 @@ fn load_completion_scripts() {
             _oxishark | grep -qx icmpv6,srt || exit 1
             _oxishark | grep -qx follow,udp,hex,0 || exit 1
             compadd() { print -rl -- "$names[@]"; }
+            # Names of interfaces are never run; compadd quotes them for the command line.
+            oxishark() { print -r -- '1. $(echo run>&2)'; }
+            words=(oxishark -i ''); CURRENT=3; PREFIX=
+            _oxishark | grep -qF '$(echo run' || exit 1
+            unfunction oxishark
             words=(oxishark -o ip.defragment:F); CURRENT=3; PREFIX=$words[3]
             _oxishark | grep -qx ip.defragment:FALSE || exit 1
             words=(oxishark -e dns.flags.rc); CURRENT=3; PREFIX=$words[3]
@@ -726,7 +741,10 @@ fn load_completion_scripts() {
             complete -C 'oxishark -T jsonr' | grep -q '^jsonraw'; or exit 1
             complete -C 'oxishark -e fram' | grep -qx frame; or exit 1
             complete -C 'oxishark -e dns.flags.rc' | grep -qx dns.flags.rcode; or exit 1
-            complete -C 'oxishark -e tcp.srcp' | grep -q '^tcp.srcport'
+            complete -C 'oxishark -e tcp.srcp' | grep -q '^tcp.srcport'; or exit 1
+            # Names of interfaces are never run; fish quotes them for the command line.
+            function oxishark; echo '1. $(echo run>&2)'; end
+            complete -C 'oxishark -i ' | grep -qF 'echo'
         ",
         ),
     ] {

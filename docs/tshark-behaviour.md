@@ -4053,14 +4053,20 @@ apart from what [differs between releases](#live-capture-differences-between-rel
 - `-f`, `-s` and so on before the first `-i` are the default for every interface; after an `-i` they belong to it
   (`-i lo -i any -f X` filters only `any`). A filter at the end of the line applies to all interfaces.
 - `-a packets:N` is a second `-c`: the smaller number ends the capture, and of several `-a packets` the last one counts.
-  It works with `-r` too. `-a duration:` takes decimals; `x` counts as 0 and `5x` as 5, which oxishark refuses.
+  It works with `-r` too. `-a duration:` takes decimals; `x` counts as 0 and `5x` as 5.
+  With 4.2.2 and 4.6.4 `duration: 0.1`, `duration:0.1 ` (spaces), `duration:1:2` and `duration:0x1` end the capture after 0.1 s and 1 s,
+  and with `duration:inf` and `duration:nan` it still ran after 8 s. oxishark refuses all of these (`isn't a number`, exit code 1) and
+  takes `+1`, `.5`, `1.` and `1e0` as tshark does.
 - `-a filesize`, `-b filesize` and `-b files` are read as unsigned: `-1` "isn't a decimal number", 4294967295 is accepted
   and 4294967296 "is too large (greater than -1)". The other numbers may have a sign and end at 2147483647.
 - `-b nametimenum:2` puts the time before the number in the names of the files (`x_20261224012849_00001.pcapng`). dumpcap's
   `-h` does not list it.
 - Exit code 1 with a message of its own: `-2`; `-Y` with `-w`; `-w` in a format other than pcap and pcapng; `-a filesize`,
   `-a files` or `-b` without `-w`; `-b` with `-w -`; `-b files` without another condition.
-- With `-r`: `-i`, `-s`, `-p`, `-I`, `-B` and `-y` are ignored, and so is an `-f` after an `-i`, which belongs to that
+- `-y` takes the names that libpcap knows without `DLT_`, in any case. With libpcap 1.10.4 those are 152 (`EN10MB`, `en10mb`, `DOCSIS`);
+  `NOPE`, `DLT_EN10MB`, `USER0`, `1` and an empty name give `The specified data link type "NOPE" isn't valid` and exit code 1, also
+  with `-r`, whether the file exists or not. oxishark has that list for `-r`; with `-i` it leaves the check to dumpcap.
+- With `-r`: `-i`, `-s`, `-p`, `-I`, `-B` and a valid `-y` are ignored, and so is an `-f` after an `-i`, which belongs to that
   interface. An `-f` before the first `-i` or without any, `-L`, `-b`, `-a files` and `-a duration` give exit code 1.
 - `-r file -a filesize:N` is not ignored: tshark stops early. N counts bytes here, not kB, and is compared with the place
   where a packet's record begins in the (decompressed) capture. The first record that begins at byte N or later is the last one read.
@@ -4083,7 +4089,7 @@ An interface that goes down during the capture ends nothing.
   within 24 ms of their start. oxishark repeats the signal every 0.5 s until dumpcap has ended.
 - When nobody reads the output and the pipe is full, one SIGINT does not end tshark. A second one ends `-w -` with exit code 1
   (`could not be closed: Interrupted system call`), and not a capture that prints rows. oxishark ends both at the second signal,
-  with exit code 2.
+  with exit code 2, and tables or logs that are printed after the capture at the third one.
 
 **Files.** With `-w` the Interface Statistics Block that dumpcap writes at the end is in the file, while `tshark -r file -w
 copy` drops it. The mode is 0600, or 0640 with `-g`. Files of `-b` are `name_00001_YYYYMMDDhhmmss.ext`.

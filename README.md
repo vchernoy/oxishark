@@ -1171,11 +1171,17 @@ without a shell. If neither is installed, or the right is missing, the message s
 - `-b` leaves the files to `dumpcap`, so it cannot be combined with `-P`, `-T`, `-z`, `--ox-log`, `--ox-rules`, `--log-file`
   or `--stats-*`. Run `oxishark -r` on the finished files for those.
 - [`--ox-log` and `--ox-rules`](#zeek-style-logs-in-the-same-run) work with `-i`, but the log files are written only when the capture ends, so
-  a run that is killed (`kill -9`) leaves none. A capture that fails to start leaves the logs of an earlier run as they are.
+  a run that is killed (`kill -9`) leaves none. A capture that fails or is interrupted before it starts leaves the logs of an earlier
+  run as they are.
 - Next to `-r`, `-a packets:<n>` works as `-c`, and `-a filesize:<n>` ends the reading at the first packet that begins at byte `<n>` or
-  later, as in tshark (bytes, not kB).
-- When the reader of the output has stalled, a second Ctrl+C ends the run without the rest of the output.
+  later, as in tshark (bytes, not kB). `-s`, `-B` and `-y` go unused there, but a wrong value is
+  still an error.
+- When the reader of the output has stalled, another Ctrl+C at least half a second later ends the run without the rest of the
+  output, with exit code 2: the second one for rows and `-w -`, the third one for what is printed at the end (`-z` tables with `-q`,
+  `--ox-log-dir -`), where the first one ends the capture. Log files of `--ox-log` are written all the same.
 - `-F pcap` gives what the installed `dumpcap` writes: microseconds from 4.2, nanoseconds from 4.4 on, and pcapng for several interfaces.
+- `-a duration:` and `-b duration:` take plain numbers such as `10`, `0.5` or `1e3`. tshark also accepts `duration: 0.1` (a space), `1:2`,
+  `5x`, `0x1`, `inf` and `nan`, which oxishark refuses.
 - Not supported: `-i` without a value for the first interface, tshark's extcap interfaces (`sshdump`, `randpkt` and
   so on), `-Y` together with `-w` (tshark refuses it as well), `--time-stamp-type`. Live capture has not been
   tried on Windows and macOS yet; on Windows Ctrl+C ends oxishark without its closing statistics.

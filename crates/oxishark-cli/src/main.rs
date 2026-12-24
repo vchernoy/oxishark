@@ -1163,13 +1163,14 @@ fn stream(
     if let Some(export) = &mut export {
         export.finish();
     }
-    // Whether frames came or not, tshark's tables are printed. Logs of a capture that has failed
-    // before its first frame would only replace those of an earlier run.
-    let failure = match live::finish(&mut reader, capture.as_mut(), (seen >= limit, accepted), o) {
-        Ok(code) => code,
+    // Whether frames came or not, tshark's tables are printed. Logs of a capture that failed or was
+    // interrupted before it began would only replace those of an earlier run.
+    let counts = (seen >= limit, accepted);
+    let (failure, began) = match live::finish(&mut reader, capture.as_mut(), counts, o) {
+        Ok(end) => end,
         Err(e) => return save::failure(&e),
     };
-    if failure.is_some() && seen == 0 {
+    if !began && seen == 0 {
         logs = None;
     }
     if let Some(mut writer) = capture {
@@ -1184,8 +1185,9 @@ fn stream(
         Sink::Failed(code) => return code,
         // The logs are complete all the same.
         Sink::Closed => {
+            let code = capture_status(compat, reader.report());
             return match logs.map_or(Ok(()), ox_log::Run::finish) {
-                Ok(()) => capture_status(compat, reader.report()),
+                Ok(()) => failure.unwrap_or(code),
                 Err(failed) => failed,
             };
         }

@@ -666,15 +666,18 @@ impl Process {
         {
             std::thread::sleep(GATHER);
         }
+        let mut watch = self.follow_output;
         loop {
             let patience = self.patience();
             let mut fds = vec![
                 PollFd::new(self.signals.wake(), PollFlags::IN),
                 PollFd::new(source, PollFlags::IN),
             ];
-            if self.follow_output && patience.is_none() {
-                // No event is asked for: a reader that goes away is reported anyway.
-                fds.push(PollFd::new(&stdout, PollFlags::empty()));
+            if watch && patience.is_none() {
+                // A reader that goes away is reported whatever event is asked for, but macOS and
+                // some BSDs look at a descriptor only if one is. Of the harmless events this is the
+                // one that `tail -f` of the GNU coreutils asks for: a pipe never has it.
+                fds.push(PollFd::new(&stdout, PollFlags::RDBAND));
             }
             let timeout = patience.and_then(|left| left.try_into().ok());
             let ready = rustix::io::retry_on_intr(|| poll(&mut fds, timeout.as_ref()))?;
@@ -682,6 +685,7 @@ impl Process {
                 if patience == Some(Duration::ZERO) {
                     return give_up();
                 }
+                watch &= patience.is_some();
                 continue;
             }
             let [signal, data, output @ ..] = fds.as_slice() else {
@@ -692,6 +696,8 @@ impl Process {
                 self.stop();
                 continue;
             }
+            // Urgent data that a socket has received would end every wait from now on.
+            watch &= output.iter().all(|fd| fd.revents().is_empty());
             if !signal.revents().is_empty() {
                 self.signals.clear()?;
                 let again =
@@ -1037,16 +1043,15 @@ pub fn open_live(
 pub fn capture_files(options: &CaptureOptions, tool: &'static str) -> Result<CaptureEnd, String> {
     let capturer = Capturer::start(options, tool)?;
     // Only `-b printname:stdout` writes something here.
+    let mut out = crate::live_output();
     let mut buf = [0; 4096];
     loop {
         match capturer.process.read(&mut buf) {
             Ok(0) => break,
-            Ok(n) => {
-                let mut out = io::stdout();
-                out.write_all(buf.get(..n).unwrap_or_default())
-                    .and_then(|()| out.flush())
-                    .map_err(|e| format!("write error: {e}"))?;
-            }
+            Ok(n) => out
+                .write_all(buf.get(..n).unwrap_or_default())
+                .and_then(|()| out.flush())
+                .map_err(|e| format!("write error: {e}"))?,
             Err(e) if crate::is_stopped(&e) => break,
             Err(e) => return Err(format!("Error reading from dumpcap: {e}")),
         }

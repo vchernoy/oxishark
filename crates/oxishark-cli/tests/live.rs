@@ -154,6 +154,31 @@ impl Running {
         assert!(signal(name, &self.child.id().to_string()));
     }
 
+    /// Reads the first piece of the output and then no more, until the pipe is full.
+    fn stall(&mut self) {
+        assert!(!self.rows.as_mut().unwrap().fill_buf().unwrap().is_empty());
+        std::thread::sleep(Duration::from_secs(1));
+    }
+
+    /// The reader may be a pager, and gets its time after a signal.
+    fn stays(&mut self, what: &str) {
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(self.child.try_wait().unwrap().is_none(), "{what}");
+    }
+
+    /// The run ends although nobody reads the rest of its output.
+    fn gives_up(&mut self, what: &str) {
+        let deadline = Instant::now() + PATIENCE;
+        while self.child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "{what}: still waiting");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.rows = None;
+        let (code, _, err) = self.finish();
+        assert_eq!(code, Some(2), "{what}: {err}");
+        assert!(err.contains("nobody reads the output"), "{what}: {err}");
+    }
+
     /// The exit code, the rest of the rows and the standard error.
     fn finish(&mut self) -> (Option<i32>, String, String) {
         let deadline = Instant::now() + PATIENCE;
@@ -461,6 +486,23 @@ fn a_closed_output_ends_a_quiet_capture() {
     run.rows = None;
     assert_eq!(run.finish().0, Some(0));
     fake.assert_gone();
+
+    // A socket, whose reader may also send something.
+    let (mut ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+    let mut command = fake.command(&[&FIELDS[..], &["-i", "lo"]].concat());
+    let theirs = std::os::fd::OwnedFd::from(theirs);
+    let child = command.stdout(theirs).spawn().unwrap();
+    drop(command);
+    let mut run = Running { child, rows: None };
+    let mut rows = [0; 4];
+    ours.read_exact(&mut rows).unwrap();
+    assert_eq!(&rows, b"1\n2\n");
+    std::io::Write::write_all(&mut ours, b"thanks").unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(run.child.try_wait().unwrap().is_none());
+    drop(ours);
+    assert_eq!(run.finish().0, Some(0));
+    fake.assert_gone();
 }
 
 #[test]
@@ -525,6 +567,21 @@ fn failures_have_the_words_of_the_program_and_an_exit_code() {
     let (code, out, err) = fake.run(&args);
     assert_eq!((code, out.as_str()), (Some(255), "1\n2\n"));
     assert!(err.contains("dumpcap died"), "{err}");
+    // The same when nobody reads the rows any more, and only the logs keep the capture going.
+    let fake = Fake::new(
+        "dumpcap",
+        "/bin/cat \"$D/two.pcapng\"; while ! [ -e \"$D/closed\" ]; do /bin/sleep 0.05; done\n\
+         /bin/cat \"$D/two.pcapng\"; kill -9 $$",
+    );
+    let log = ["-l", "--ox-log", "conn", "--ox-log-dir", &fake.file("")];
+    let mut run = fake.spawn(&[&args[..], &log].concat());
+    assert_eq!((run.row(), run.row()), ("1\n".into(), "2\n".into()));
+    run.rows = None;
+    std::fs::write(fake.dir.join("closed"), "").unwrap();
+    let (code, _, err) = run.finish();
+    assert_eq!(code, Some(255), "{err}");
+    assert!(err.contains("dumpcap died"), "{err}");
+    assert!(fake.dir.join("conn.log").exists());
 
     let fake = Fake::new(
         "dumpcap",
@@ -543,7 +600,7 @@ fn no_program_is_taken_from_the_current_directory() {
     let fake = Fake::new("dumpcap", STAY);
     for path in ["", ".", ":"] {
         let out = fake
-            .command(&[&FIELDS[..], &["-i", "lo", "-c1"]].concat())
+            .command(&[&FIELDS[..], &["-i", "no-such-interface", "-c1"]].concat())
             .env("PATH", path)
             .current_dir(&fake.dir)
             .output()
@@ -935,7 +992,10 @@ fn a_stop_that_the_program_misses_is_repeated() {
 fn a_program_that_dies_of_ctrl_c_before_it_can_handle_it_was_interrupted() {
     let args = [&FIELDS[..], &["-i", "lo"]].concat();
     // A header that is cut short, and warnings that are no reason for a failure.
-    for output in ["", "/bin/head -c 9 \"$D/two.pcapng\"; echo warning >&2;"] {
+    for output in [
+        "",
+        "/usr/bin/head -c 9 \"$D/two.pcapng\"; echo warning >&2;",
+    ] {
         let names = ["INT", "TERM", "HUP"];
         for name in names.into_iter().filter(|n| *n != "HUP" || hangup_works()) {
             // The terminal sends it to both.
@@ -1001,7 +1061,9 @@ fn a_second_signal_ends_a_run_whose_reader_has_stalled() {
         .collect();
     std::fs::write(fake.dir.join("many.pcapng"), many).unwrap();
     // Long rows, for a pipe that is full soon.
-    let rows = [&FIELDS[..], &["-eip.src"; 100]].concat();
+    let log = fake.dir.join("conn.log");
+    let logs = ["--ox-log", "conn", "--ox-log-dir", &fake.file("")];
+    let rows = [&FIELDS[..], &["-eip.src"; 100], &logs].concat();
     for args in [&rows[..], &["-w", "-"]] {
         let mut command = fake.command(&[&["-i", "lo"][..], args].concat());
         let mut child = command.env("OXISHARK_COMPAT", "4.6.4").spawn().unwrap();
@@ -1010,24 +1072,62 @@ fn a_second_signal_ends_a_run_whose_reader_has_stalled() {
             child,
             rows: Some(rows),
         };
-        // Long enough to fill the pipe, which nobody reads.
+        run.stall();
+        run.signal("-INT");
+        run.stays(args[0]);
+        run.signal("-INT");
+        run.gives_up(args[0]);
+        fake.assert_gone();
+        // The packets do not come again: their log is written all the same.
+        if args[0] == FIELDS[0] {
+            assert!(std::fs::read_to_string(&log).unwrap().contains("10.0.0.1"));
+        }
+    }
+}
+
+/// What is written after the capture has ended: the first signal ends the capture, the second one
+/// leaves the reader its time, and the third one ends the wait.
+#[test]
+fn a_third_signal_ends_the_wait_for_the_reader_of_logs_and_statistics() {
+    // One frame per connection, for tables that are larger than a pipe.
+    let fake = Fake::new(
+        "dumpcap",
+        "/bin/cat \"$D/flows.pcap\"; exec /bin/sleep 1000",
+    );
+    let mut flows = pcap()[..24].to_vec();
+    let record = pcap()[24..24 + 16 + 42].to_vec();
+    for flow in 0..6000_u16 {
+        let mut record = record.clone();
+        record[16 + 34..][..2].copy_from_slice(&(10_000 + flow).to_be_bytes());
+        flows.extend(record);
+    }
+    std::fs::write(fake.dir.join("flows.pcap"), flows).unwrap();
+    let logs = ["--ox-log", "conn", "--ox-log-dir", "-"];
+    for args in [&logs[..], &["-z", "conv,udp"]] {
+        let mut run = fake.spawn(&[&["-i", "lo", "-n", "-q"][..], args].concat());
+        // Long enough to read them all. Nothing is written before the end.
         std::thread::sleep(Duration::from_secs(1));
         run.signal("-INT");
-        std::thread::sleep(Duration::from_millis(700));
-        // The reader may be a pager, and gets its time.
-        assert!(run.child.try_wait().unwrap().is_none(), "{}", args[0]);
+        run.stall();
         run.signal("-INT");
-        let deadline = Instant::now() + PATIENCE;
-        while run.child.try_wait().unwrap().is_none() {
-            assert!(Instant::now() < deadline, "{}: still waiting", args[0]);
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        run.rows = None;
-        let (code, _, err) = run.finish();
-        assert_eq!(code, Some(2));
-        assert!(err.contains("nobody reads the output"), "{err}");
+        run.stays(args[0]);
+        run.signal("-TERM");
+        run.gives_up(args[0]);
         fake.assert_gone();
     }
+    // The files of the logs do not wait for the reader of the statistics.
+    let dir = fake.file("");
+    let files = ["--ox-log", "conn", "--ox-log-dir", &dir, "-z", "conv,udp"];
+    let mut run = fake.spawn(&[&["-i", "lo", "-n", "-q"][..], &files].concat());
+    std::thread::sleep(Duration::from_secs(1));
+    run.signal("-INT");
+    run.stall();
+    run.signal("-INT");
+    run.stays("files");
+    run.signal("-INT");
+    run.gives_up("files");
+    let log = std::fs::read_to_string(fake.dir.join("conn.log")).unwrap();
+    assert!(log.lines().count() > 6000);
 }
 
 #[test]
@@ -1073,7 +1173,10 @@ fn messages_do_not_wait_for_the_children_of_the_program() {
     let start = Instant::now();
     let mut run = fake.spawn(&args);
     let status = run.child.wait().unwrap();
-    assert!(start.elapsed() < Duration::from_millis(900));
+    // Without the end of the program the wait for its last messages would take 1 s more. Elsewhere
+    // the start alone may take that long: a shell is run first, and macOS checks new programs.
+    let limit = if cfg!(target_os = "linux") { 900 } else { 4500 };
+    assert!(start.elapsed() < Duration::from_millis(limit));
     assert_eq!(status.code(), Some(0));
     let (_, _, err) = run.finish();
     assert_eq!(
@@ -1140,6 +1243,23 @@ fn logs_of_a_live_capture() {
     let (code, _, err) = fake.run(&quiet);
     assert_eq!((code, err.as_str()), (Some(1), "oxishark: No.\n"));
     assert_eq!(std::fs::read_to_string(&conn).unwrap(), "earlier");
+    // So does one that is interrupted before it has begun.
+    fake.script(
+        "dumpcap",
+        "#!/bin/sh\nkill -INT $PPID; exec /bin/sleep 1000\n",
+    );
+    let (code, _, err) = fake.run(&quiet);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert_eq!(std::fs::read_to_string(&conn).unwrap(), "earlier");
+    // One that began and got no packets has an empty log.
+    fake.script(
+        "dumpcap",
+        "#!/bin/sh\necho \"Capturing on 'lo'\" >&2; kill -INT $PPID; exec /bin/sleep 1000\n",
+    );
+    let (code, _, err) = fake.run(&quiet);
+    assert_eq!(code, Some(0), "{err}");
+    let log = std::fs::read_to_string(&conn).unwrap();
+    assert!(log.lines().all(|line| line.starts_with('#')), "{log}");
 }
 
 #[test]
@@ -1151,6 +1271,7 @@ fn capture_options_next_to_a_file() {
     for (extra, out) in [
         (&ignored[..], "1\n2\n"),
         (&["-a", "packets:1"], "1\n"),
+        (&["-y", "en10mb", "--linktype", "DOCSIS"], "1\n2\n"),
         // The filter of an interface goes unused with the interface.
         (&["-i", "lo", "-f", "udp"], "1\n2\n"),
         // The first record that begins at this byte (not kilobyte) or later is the last one. The
@@ -1188,6 +1309,15 @@ fn capture_options_next_to_a_file() {
             &["-a", "duration:1"],
             "A maximum capture time was specified, but a capture isn't being done.",
         ),
+        (
+            &["-i", "lo", "-y", "NOPE"],
+            "The specified data link type \"NOPE\" isn't valid",
+        ),
+        (
+            &["-y", "DLT_NULL", "-y", "NULL", "-b", "packets:1"],
+            "The specified data link type \"DLT_NULL\" isn't valid",
+        ),
+        (&["-y", ""], "The specified data link type \"\" isn't valid"),
     ] {
         let expected = (Some(1), String::new(), format!("oxishark: {message}\n"));
         assert_eq!(fake.run(&[&common[..], extra].concat()), expected);

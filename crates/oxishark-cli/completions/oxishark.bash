@@ -67,7 +67,13 @@ _oxishark() {
             prefix=${cur%"${cur##*[!a-zA-Z0-9_.]}"}
             while IFS= read -r name; do COMPREPLY+=("$prefix$name"); done < <(oxishark --list-fields --cli "${cur#"$prefix"}")
             return ;;
-        -i|--interface) choices="$(oxishark -D 2>/dev/null | sed 's/^[0-9]*\. //; s/ (.*//')" ;;
+        -i|--interface)
+            # Quoted, and not through `compgen -W`, which would run `$(...)` in a name.
+            while IFS= read -r name; do
+                printf -v name %q "$name"
+                [[ $name == "$cur"* ]] && COMPREPLY+=("$name")
+            done < <(oxishark -D 2>/dev/null | sed 's/^[0-9]*\. //; s/ (.*//')
+            return 0 ;;
         -a|--autostop)
             compopt -o nospace 2>/dev/null
             choices='duration: filesize: files: packets:' ;;
