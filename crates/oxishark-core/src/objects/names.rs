@@ -4,16 +4,20 @@
 //! A name is built from the request URI (or, without one, from the frame number and the content
 //! type), then made safe: every byte below 0x20 and each of `/ \ : * ? " < > |` becomes `%xx`
 //! (two lowercase hex digits), every byte above 0x7f becomes U+FFFD, and the result is cut to 255
-//! bytes keeping the extension. A name that is taken gets `(1)`, `(2)`, ... before its last dot.
+//! bytes keeping the extension. A name that is taken gets `(1)`, `(2)`, ... before its last dot, up
+//! to `(999)`: every later object of that name takes the place of that one.
 //!
 //! Names are bytes, not strings: the cut at 255 bytes can split a U+FFFD in two, as tshark's does.
 //! No name ever holds `/`, `\` or NUL, so it always stays inside the output directory; `.` and
 //! `..` are always taken, so they are numbered like any other name that exists.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 /// The longest name, in bytes (a usual file system limit).
 pub const MAX_NAME: usize = 255;
+
+/// The highest number a name gets.
+const LAST: u32 = 999;
 
 /// Bytes that are written as `%xx` besides the control characters.
 const ESCAPED: &[u8] = b"/\\:*?\"<>|";
@@ -114,7 +118,25 @@ pub fn is_safe(name: &[u8]) -> bool {
 /// The names handed out so far, to number the ones that repeat.
 #[derive(Debug, Default, Clone)]
 pub struct Names {
-    taken: HashSet<Vec<u8>>,
+    taken: HashMap<Vec<u8>, Taken>,
+}
+
+/// What is known of a name that is not free.
+#[derive(Debug, Default, Clone, Copy)]
+struct Taken {
+    /// The first number that may still be free for another object of this name.
+    next: u32,
+    /// It was handed out (and not only found to exist).
+    ours: bool,
+}
+
+/// The name of an object (see [`Names::unique`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unique {
+    /// The name.
+    pub name: Vec<u8>,
+    /// It was handed out before: the object takes the place of the one that had it.
+    pub again: bool,
 }
 
 impl Names {
@@ -127,20 +149,35 @@ impl Names {
     /// The name to use for an object proposed as `name` (from [`from_uri`] or [`from_frame`]):
     /// `name` itself if it is free, else the first free one of `name(1)`, `name(2)`, ... (the
     /// counter before the last dot). A name is taken when it was handed out before, when it is
-    /// `.` or `..`, or when `exists` says so (a file already in the output directory).
-    pub fn unique(&mut self, name: &[u8], mut exists: impl FnMut(&[u8]) -> bool) -> Vec<u8> {
-        let mut n = 0u32;
-        loop {
+    /// `.` or `..`, or when `exists` says so (a file already in the output directory). When none is
+    /// free up to `name(999)`, that one is used (again), as tshark does (observed on 4.2.2, 4.4.7
+    /// and 4.6.4), even when `exists` says it is there.
+    pub fn unique(&mut self, name: &[u8], mut exists: impl FnMut(&[u8]) -> bool) -> Unique {
+        let first = self.taken.get(name).map_or(0, |t| t.next);
+        for n in first..=LAST {
             let candidate = if n == 0 {
                 name.to_vec()
             } else {
                 compose(name, Some(n))
             };
-            if is_safe(&candidate) && !self.taken.contains(&candidate) && !exists(&candidate) {
-                self.taken.insert(candidate.clone());
-                return candidate;
+            let known = self.taken.get(&candidate).is_some_and(|t| t.ours);
+            let free = is_safe(&candidate) && !known && !exists(&candidate);
+            if free || n == LAST {
+                if free {
+                    self.taken.entry(candidate.clone()).or_default().ours = true;
+                }
+                // (the numbers up to this one are taken for good)
+                self.taken.entry(name.to_vec()).or_default().next = (n + 1).min(LAST);
+                return Unique {
+                    name: candidate,
+                    again: known,
+                };
             }
-            n = n.saturating_add(1);
+        }
+        // (the loop ends at the last number)
+        Unique {
+            name: compose(name, Some(LAST)),
+            again: true,
         }
     }
 }
@@ -232,8 +269,8 @@ mod tests {
         assert_eq!(name.len(), MAX_NAME);
         assert!(name.starts_with(b"x.eee"));
         let mut names = Names::new();
-        assert_eq!(names.unique(&name, |_| false), name);
-        let second = names.unique(&name, |_| false);
+        assert_eq!(names.unique(&name, |_| false).name, name);
+        let second = names.unique(&name, |_| false).name;
         assert_eq!(second.len(), MAX_NAME);
         assert!(second.ends_with(b"eee(1)"));
     }
@@ -241,7 +278,7 @@ mod tests {
     #[test]
     fn repeated_names_are_numbered() {
         let mut names = Names::new();
-        let mut next = |n: &[u8]| s(&names.unique(n, |_| false));
+        let mut next = |n: &[u8]| s(&names.unique(n, |_| false).name);
         assert_eq!(next(b"big.html"), "big.html");
         assert_eq!(next(b"big.html"), "big(1).html");
         assert_eq!(next(b"big.html"), "big(2).html");
@@ -263,12 +300,41 @@ mod tests {
         assert!(again.ends_with("q(1).txt"));
     }
 
+    /// Observed on 4.2.2, 4.4.7 and 4.6.4: 1000 files, then the last one is written over.
+    #[test]
+    fn numbers_end_at_999() {
+        let mut names = Names::new();
+        let mut asked = 0;
+        for n in 0..200_000 {
+            let got = names.unique(b"a.txt", |_| {
+                asked += 1;
+                false
+            });
+            let want = match n {
+                0 => "a.txt".to_string(),
+                _ => format!("a({}).txt", n.min(999)),
+            };
+            assert_eq!((s(&got.name), got.again), (want, n > 999), "{n}");
+        }
+        assert_eq!(asked, 1000, "each name is looked for once");
+        // The last name exists, but was not handed out.
+        let mut names = Names::new();
+        for _ in 0..2 {
+            let got = names.unique(b"b", |_| true);
+            assert_eq!((s(&got.name), got.again), ("b(999)".into(), false));
+        }
+        assert_eq!(
+            names.unique(b"b(999)", |n| n == b"b(999)").name,
+            b"b(999)(1)"
+        );
+    }
+
     #[test]
     fn files_already_there_are_skipped() {
         let mut names = Names::new();
         let there = [b"c".to_vec(), b"c(1)".to_vec()];
         assert_eq!(
-            names.unique(b"c", |n| there.iter().any(|t| t == n)),
+            names.unique(b"c", |n| there.iter().any(|t| t == n)).name,
             b"c(2)"
         );
     }
@@ -287,7 +353,7 @@ mod tests {
             b"/x/../",
         ] {
             let mut names = Names::new();
-            let name = names.unique(&from_uri(uri), |_| false);
+            let name = names.unique(&from_uri(uri), |_| false).name;
             assert!(is_safe(&name), "{}", s(&name));
             assert!(!name.contains(&b'/'));
         }

@@ -80,7 +80,7 @@ impl Run {
             data,
         }) = self.objects.pop()
         {
-            let name = self.names.unique(&name, |_| false);
+            let name = self.names.unique(&name, |_| false).name;
             // The CLI skips a name that could leave the directory (none does: see `names`).
             if !names::is_safe(&name) {
                 continue;
@@ -315,7 +315,7 @@ mod tests {
             };
             objects.frame(&fr);
             while let Some(o) = objects.pop() {
-                out.push((names.unique(&o.name, |_| false), o.data));
+                out.push((names.unique(&o.name, |_| false).name, o.data));
             }
         }
         out

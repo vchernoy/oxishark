@@ -20,12 +20,12 @@ const FIN: u8 = 0x01;
 /// Where the server's data is cut into pieces.
 const CUTS: [usize; 6] = [0, 30, 80, 180, 280, 330];
 
-fn dns(ident: u8, answer: bool, size: usize) -> Vec<u8> {
+fn dns(ident: u8, answer: bool, size: usize, filler: &[u8]) -> Vec<u8> {
     let flags = if answer { [0x81, 0x80] } else { [1, 0] };
     let mut m = vec![0, ident, flags[0], flags[1], 0, 1, 0, 0, 0, 0, 0, 0, 4];
     m.extend(format!("h{ident:03}").bytes());
     m.extend(b"\x04test\x00\x00\x01\x00\x01");
-    m.resize(m.len() + size, 0);
+    m.extend(filler.iter().cycle().take(size));
     let mut out = u16::try_from(m.len()).unwrap().to_be_bytes().to_vec();
     out.extend(m);
     out
@@ -50,10 +50,16 @@ fn talk(kind: &str) -> (Vec<u8>, Vec<u8>) {
         "close" => format!(
             "HTTP/1.1 200 OK\r\nServer: a.example.test\r\nConnection: close\r\n\r\n{body}{body}"
         ),
-        "dns" => {
+        "dns" | "answers" => {
+            let filler: &[u8] = match kind {
+                "dns" => &[0],
+                _ => &[0, 0x5a, 1, 9, 0],
+            };
             let sizes = [(0, 0), (1, 150), (2, 0), (3, 200), (4, 0)];
-            let data = sizes.iter().flat_map(|&(n, size)| dns(n, true, size));
-            return (dns(9, false, 0), data.collect());
+            let data = sizes
+                .iter()
+                .flat_map(|&(n, size)| dns(n, true, size, filler));
+            return (dns(9, false, 0, &[0]), data.collect());
         }
         _ => unreachable!("{kind}"),
     };
@@ -129,17 +135,24 @@ fn play(compat: Compat, kind: &str, script: &str) -> String {
     let mut t = Talk {
         flows: Flows::new(Prefs::default(), Limits::default()),
         compat,
-        port: if kind == "dns" { 53 } else { 80 },
+        port: match kind {
+            "dns" | "answers" => 53,
+            _ => 80,
+        },
         frames: 0,
         now: 0,
         seen: String::new(),
     };
-    t.send(true, (1000, 0), SYN, b"", 0);
-    t.send(false, (5000, 1001), SYN | ACK, b"", 0);
-    t.send(true, (1001, 5001), ACK, b"", 0);
-    t.send(true, (1001, 5001), ACK | PSH, &ask, usize::MAX);
-    let (c, s) = (1001 + ask.len(), 5001);
-    for step in script.split(' ') {
+    let (mut c, s) = (1001, 5001);
+    let steps = script.strip_prefix("n ").unwrap_or_else(|| {
+        t.send(true, (1000, 0), SYN, b"", 0);
+        t.send(false, (5000, 1001), SYN | ACK, b"", 0);
+        t.send(true, (1001, 5001), ACK, b"", 0);
+        t.send(true, (1001, 5001), ACK | PSH, &ask, usize::MAX);
+        c += ask.len();
+        script
+    });
+    for step in steps.split(' ') {
         let (kind, n) = step.split_at(1);
         match kind {
             "g" => t.now += 400,
@@ -153,8 +166,9 @@ fn play(compat: Compat, kind: &str, script: &str) -> String {
                 }
             }
             "k" => {
-                let at = cuts(n) - 1;
-                t.send(false, (s + at, c), ACK, &blob[at..=at], usize::MAX);
+                let at = cuts(n);
+                let byte = if at > 0 { blob[at - 1] } else { 0 };
+                t.send(false, (s + at - 1, c), ACK, &[byte], usize::MAX);
             }
             "F" => t.send(false, (s + end, c), FIN | ACK, b"", 0),
             _ => {
@@ -192,7 +206,7 @@ fn check(golden: &str, releases: &[Compat]) {
         }
         cases += 1;
     }
-    assert_eq!(cases, 188);
+    assert_eq!(cases, 313);
     assert!(wrong.is_empty(), "{wrong}");
 }
 

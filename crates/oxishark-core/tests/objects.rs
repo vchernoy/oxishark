@@ -47,7 +47,7 @@ fn export(data: &[u8], compat: Compat) -> usize {
     for fr in &cap.frames {
         objects.frame(fr);
         while let Some(o) = objects.pop() {
-            let name = names.unique(&o.name, |_| false);
+            let name = names.unique(&o.name, |_| false).name;
             assert!(oxishark_core::objects::names::is_safe(&name));
             count += 1;
         }

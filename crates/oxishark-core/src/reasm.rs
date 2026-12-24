@@ -683,6 +683,7 @@ impl Role {
 #[derive(Clone, Copy)]
 pub(crate) struct Input<'a> {
     pub frame: u32,
+    /// Relative to the first byte of the direction (see `Dir::relative` in `flow.rs`).
     pub seq: u32,
     pub fin: bool,
     pub payload: &'a [u8],
@@ -903,8 +904,7 @@ pub(crate) fn place(
     i: &mut Input<'_>,
     compat: Compat,
 ) -> Place {
-    #[allow(clippy::cast_possible_wrap)]
-    let rel_of = |p: &Pending, i: &Input<'_>| i64::from(i.seq.wrapping_sub(p.start) as i32);
+    let rel_of = |p: &Pending, i: &Input<'_>| i64::from(i.seq) - i64::from(p.start);
     let mut joins = |i: &Input<'_>| {
         // The message that starts last in front of the segment has it or none does (observed).
         let behind = |p: &Pending| usize::try_from(rel_of(p, i)).ok();
@@ -915,10 +915,9 @@ pub(crate) fn place(
                 (near, from) = (Some(rel), Some(k));
             }
         }
-        #[allow(clippy::cast_possible_wrap)]
-        let last = done.and_then(|(start, _)| {
-            usize::try_from(i64::from(i.seq.wrapping_sub(start) as i32)).ok()
-        });
+        let last = done
+            .and_then(|(start, _)| i.seq.checked_sub(start))
+            .map(|rel| rel as usize);
         if near.zip(last).is_some_and(|(n, l)| l < n) {
             return false;
         }
@@ -935,11 +934,10 @@ pub(crate) fn place(
     }
     #[allow(clippy::cast_possible_wrap)]
     let over = done.and_then(|(start, end)| {
-        let from_start = i.seq.wrapping_sub(start) as i32;
         let to_end = end.wrapping_sub(i.seq) as i32;
         usize::try_from(to_end)
             .ok()
-            .filter(|&n| from_start >= 0 && n > 0)
+            .filter(|&n| i.seq >= start && n > 0)
     });
     if let Some(over) = over {
         *i = i.after(over);
@@ -1245,9 +1243,41 @@ pub(crate) struct DnsHeld {
     slot: Option<Box<Pending>>,
     stash: Vec<Pending>,
     done: Option<(u32, u32)>,
+    /// Messages that begin in a segment the capture cut short and go on behind it: nothing of what
+    /// later segments have of them is read.
+    cut: Vec<(u32, u32)>,
 }
 
 impl DnsHeld {
+    /// Notes a message that starts and ends at these offsets from the start of the segment at `seq`,
+    /// which the capture cut short. It takes the place of another one that starts there.
+    pub(crate) fn cut_short(&mut self, seq: u32, start: usize, end: usize) {
+        let at = |offset| seq.wrapping_add(u32::try_from(offset).unwrap_or(0));
+        let (start, end) = (at(start), at(end));
+        self.forget(start);
+        if self.slot.as_deref().is_some_and(|p| p.start == start) {
+            self.slot = None;
+        }
+        self.stash.retain(|p| p.start != start);
+        if self.cut.len() >= MAX_STASH {
+            self.cut.remove(0);
+        }
+        self.cut.push((start, end));
+    }
+
+    /// Another message starts at `start`.
+    fn forget(&mut self, start: u32) {
+        self.cut.retain(|&(s, _)| s != start);
+    }
+
+    /// The message with an end that begins last in front of `seq`.
+    fn over(&self, seq: u32) -> Option<(u32, u32)> {
+        let all = self.cut.iter().chain(&self.done);
+        all.filter(|&&(start, _)| start <= seq)
+            .max_by_key(|&&(start, _)| start)
+            .copied()
+    }
+
     /// Memory the messages take, for the table's accounting.
     pub(crate) fn size(&self) -> usize {
         self.slot.as_deref().map_or(0, Pending::size)
@@ -1271,6 +1301,7 @@ impl DnsHeld {
         };
         let start = seq.wrapping_add(u32::try_from(at).unwrap_or(0));
         let next = Pending::begin(start, tail, frame, need, true);
+        self.forget(start);
         if let Some(old) = self.slot.replace(Box::new(next)) {
             stash_away(&mut self.stash, *old);
         }
@@ -1283,13 +1314,8 @@ impl DnsHeld {
         let mut out = Outcome::default();
         let mut i = *i;
         let behind = i.role.behind();
-        match place(
-            &mut self.slot,
-            &mut self.stash,
-            self.done,
-            &mut i,
-            f.compat(),
-        ) {
+        let over = self.over(i.seq);
+        match place(&mut self.slot, &mut self.stash, over, &mut i, f.compat()) {
             Place::Joins => out.joined = true,
             Place::Again => {
                 out.touched = true;

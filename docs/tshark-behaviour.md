@@ -141,9 +141,14 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
       the one that began the message) and `tcp.segments`. Whole messages after it in the same frame are shown too; an unfinished one
       at its end begins a new reassembly that starts at this frame. When only one byte (half a length) was waiting, the
       reassembly takes the whole next segment and `tcp.reassembled.length` is the size of the one byte plus that segment.
-    - **A segment cut short by the capture** (snaplen) is not reassembled, it is read by itself; a message in it that is longer than
-      the segment covers the next segments, with reassembly on too: they show nothing up to its end (4.2.2, 4.4.7 and 4.6.4, 128
-      captures of five messages with one segment cut).
+    - **A segment cut short by the capture** (snaplen) is not reassembled. With reassembly on it is read by itself **from its own first
+      byte**, whatever message it lies in (so with every segment cut to 60 bytes, the ones in the middle of a long answer show what their
+      bytes spell). A message in it that runs past the end of the segment (as it was sent, not as captured) covers the *whole* segments
+      after it: they show nothing up to its end, unless a message that begins later has them. The message waiting for bytes, the one put
+      together last and the ones begun in cut segments are looked up alike: the one that begins last in front of a segment has it or
+      none does, and of two that begin at the same byte the newer one (4.2.2, 4.4.7 and 4.6.4; 1,995 conversations with every
+      combination of six whole, cut and lost segments, and 5,000 random ones; with repeats and swapped segments on top 0.2% of the
+      conversations still differ).
   - `dns.a` is taken from the first 4 bytes of data for any data length >= 1, and the record class must be IN (1; for
     mDNS the high bit of the class is ignored). Records with names in the data (NS, CNAME, SOA, PTR, MX, SRV, ...) and OPT
     are dissected: a name or option past the end of the message ends the parsing (tshark: "Malformed Packet"), and the other records
@@ -520,7 +525,7 @@ observed, not necessarily its intent.
   recognise the first segment; once it did the conversation is bound to HTTP and every later segment of it goes to
   the HTTP dissector, a partial first line included.
 - **Lost, late and repeated segments** (issues #87, #88, #93, #349, #728; HTTP and DNS over TCP with reassembly on; 4.2.2, 4.4.7 and
-  4.6.4, probes with one conversation per case, then thousands of random conversations; 188 of them are `LOSS_CASES` in
+  4.6.4, probes with one conversation per case, then thousands of random conversations; 313 of them are `LOSS_CASES` in
   `tools/corpus/gen_tcp_cases.py`, and what tshark shows for those is in `crates/oxishark-core/tests/golden/tcp_loss_*.txt`).
   **What a segment may do** follows from its analysis flag:
 
@@ -541,6 +546,8 @@ observed, not necessarily its intent.
   - *new*: no data at or behind its first byte was read before. So with the ACK captured in front of the data it acknowledges
     (`ACK 336`, then `HTTP/1.1 200 OK ...` with bytes 0 to 336), tshark calls the data a spurious retransmission and still reads it. Only
     what follows the end of the message in such a segment is lost. Up to 4.4 a segment out of order counts as read, a retransmission does not.
+    A keep-alive in front of all data counts as read too (the byte in front of the first one, then `ACK 336` and the response: it shows
+    nothing), and a segment cut short by the capture never does.
   - A segment **cut short by the capture** (snaplen) and the **first fragment** of an IP datagram (`ip.defragment:FALSE`) are left out of
     the reassembly: they are read alone, as with reassembly off, also when they are repeats. Chunks are walked in a cut segment from 4.4 on.
 
@@ -550,6 +557,9 @@ observed, not necessarily its intent.
     if that is known, or more than one byte more than is held. Otherwise it shows nothing and is not counted.
   - A segment after a hole starts a message of its own and the one in the making stays waiting: a later segment inside the first
     joins it, one past it joins the second.
+  - "In front" goes by the relative sequence numbers, and the ones below 0 (a capture that starts in the middle, its first ACK ahead of data
+    that comes later: the ACK sets the base) count as very large. So a message that begins below 0 is in front of no segment that begins at
+    0 or above, and such a segment is read on its own (`ACK 30`, then a response in two segments of 50 bytes: it shows nothing).
   - A message whose length is known but that has a hole: the bytes of a segment behind the end of it are read as the next message at
     once (unless the segment was sent again). Lost segments so hide one message, not the ones after it.
 
@@ -758,7 +768,10 @@ U+FFFD (three bytes each, so `ï` gives two), and the name is cut to 255 bytes k
 extension of 255 bytes or more counts as part of the name); the cut may split a U+FFFD. A name that exists in the
 directory, including `.` and `..` and files that were there before, gets `(1)`, `(2)`, ... before its last dot
 (`big(1).html`, `a.tar(1).gz`, `(1).hidden`, `.(1).` for `..`), the name before the counter cut so that the whole stays
-within 255 bytes. So nothing is ever written outside the directory.
+within 255 bytes. So nothing is ever written outside the directory. The numbers end at `(999)`: every later object of the name is
+written over that file, with no message and exit code 0 (4.2.2, 4.4.7 and 4.6.4, 1005 requests with a body for `/a.txt`: 1000 files,
+the last holds the last body). tshark does that to a file that was there before the run, too; oxishark leaves such a file as it is, and
+says at the end how many objects it did not write.
 
 **Conversations.** After a `CONNECT` and a `200` the conversation is a tunnel (see "CONNECT tunnels" above for which HTTP in it is
 read); after a `101` with `Upgrade` or the HTTP/2 preface nothing is HTTP any more. A response to HEAD that says it is chunked has

@@ -744,10 +744,10 @@ AGAIN_CASES = [
 ]
 
 
-def _dns(ident, answer, size):
-    """A DNS message with its length in front (`size` bytes of zeros after the question)."""
+def _dns(ident, answer, size, filler=b"\0"):
+    """A DNS message with its length in front (`size` bytes of `filler` after the question)."""
     m = struct.pack(">HHHHHH", ident, 0x8180 if answer else 0x0100, 1, 0, 0, 0)
-    m += b"\x04h%03d\x04test\x00\x00\x01\x00\x01" % ident + bytes(size)
+    m += b"\x04h%03d\x04test\x00\x00\x01\x00\x01" % ident + (filler * size)[:size]
     return struct.pack(">H", len(m)) + m
 
 
@@ -767,13 +767,19 @@ LOSS_BLOBS = {
     + BODY
     + BODY,
     "dns": b"".join(_dns(n, True, size) for n, size in enumerate((0, 150, 0, 200, 0))),
+    # (whatever byte of the filler is taken for the start of a message, it has a length and an id)
+    "answers": b"".join(
+        _dns(n, True, size, b"\x00\x5a\x01\x09\x00")
+        for n, size in enumerate((0, 150, 0, 200, 0))
+    ),
 }
 # The pieces the server's data is cut into: in the headers, in the body, in the next message.
 CUTS = (0, 30, 80, 180, 280, 330)
 # What is sent. A number is that piece; "a3" the client's ACK for all bytes in front of piece 3 ("a"
 # for all bytes), "ddd3" three of the same; "g" a pause; "k3" a keep-alive with the byte in front of
 # piece 3; "3-4" the pieces 3 and 4 in one segment, "3+9" piece 3 without its first 9 bytes, "3.20"
-# piece 3 of which the capture has 20 bytes; "F" the FIN, "5F" the piece with the FIN.
+# piece 3 of which the capture has 20 bytes; "F" the FIN, "5F" the piece with the FIN; "n" in front:
+# the capture starts behind the handshake and the request.
 LOSS_SCRIPTS = [
     # An ACK captured in front of the data it acknowledges.
     "a 0 1 2 3 4 5 F",
@@ -831,6 +837,38 @@ LOSS_SCRIPTS = [
     "0 1 2 3 4 5F a g 5F",
     "0-1 2 F g 2F",
 ]
+# Several segments cut short: each is read from its own first byte.
+CUT_SCRIPTS = [
+    "0.20 1.20 2.20 3.20 4.20 5.20 F",
+    "0-1.20 2.20 3.20 4.20 5.20 F",
+    "0.20 1 2.20 3 4.20 5 F",
+    "0 1.20 2 3.20 4 5 F",
+    "0 1.20 2.20 3 4 5 F",
+    "0 1 2.20 3.20 4 5.20 F",
+    "0.20 1.20 3 4 5 F",
+    "0 1.20 3 5 F",
+    # Cut short, and there again: what was cut does not count as read.
+    "0.20 g 0 1 2 3 4 5 F",
+    "0 1.20 g 1 2 3 4 5 F",
+    "0 1 2 2.20 3 4 5 F",
+    "1.20 0 2 3 4 5 F",
+    "0 2.20 1 3 4 5 F",
+    "a 0.20 1 2 3 4 5 F",
+]
+# A keep-alive in front of all data counts as read; captures that start in the middle.
+START_SCRIPTS = [
+    "k0 a1 0 1 2 3 4 5 F",
+    "k0 a 0 1 2 3 4 5 F",
+    "k0 0 1 2 3 4 5 F",
+    "a k0 0 1 2 3 4 5 F",
+    "n a 0 1 2 3 4 5 F",
+    "n a 0-5 F",
+    "n a1 0 1 2 3 4 5 F",
+    "n a2 0-1 2 3 4 5 F",
+    "n 1 0 2 3 4 5 F",
+    "n k0 a1 0 1 2 3 4 5 F",
+    "n a k0 0 1 2 3 4 5 F",
+]
 
 
 def loss(kind, script):
@@ -838,16 +876,20 @@ def loss(kind, script):
     cuts = [*CUTS, len(blob)]
 
     def case(c):
-        if kind == "dns":
+        dns = kind in ("dns", "answers")
+        if dns:
             c.sp = 53
-        c.handshake()
-        c.request(_dns(9, False, 0) if kind == "dns" else GET)
+        if script.startswith("n "):
+            c.cseq, c.sseq = 1001, 5001
+        else:
+            c.handshake()
+            c.request(_dns(9, False, 0) if dns else GET)
         base, top = c.sseq, 0
 
         def ack(k):
             c.send(True, c.cseq, base + (cuts[int(k)] if k else len(blob)), "A")
 
-        for step in script.split():
+        for step in script.removeprefix("n ").split():
             if step == "g":
                 c.t += 0.4
             elif step[0] == "a":
@@ -857,7 +899,7 @@ def loss(kind, script):
                     ack(step[3:])
             elif step[0] == "k":
                 at = cuts[int(step[1:])] - 1
-                c.send(False, base + at, c.cseq, "A", blob[at : at + 1])
+                c.send(False, base + at, c.cseq, "A", blob[at : at + 1] if at >= 0 else b"\0")
             elif step == "F":
                 c.send(False, base + len(blob), c.cseq, "FA")
             else:
@@ -875,7 +917,11 @@ def loss(kind, script):
     return case
 
 
-LOSS_CASES = [loss(kind, script) for kind in LOSS_BLOBS for script in LOSS_SCRIPTS]
+LOSS_CASES = [
+    loss(kind, script)
+    for kind in LOSS_BLOBS
+    for script in (*([] if kind == "answers" else LOSS_SCRIPTS), *CUT_SCRIPTS, *START_SCRIPTS)
+]
 
 
 # `Transfer-Encoding` values: what is shown as chunked, and what the reassembly waits for.
