@@ -17,6 +17,8 @@ use std::collections::BTreeMap;
 const FRAMES_PER_FILE: usize = if cfg!(debug_assertions) { 100 } else { 400 };
 const COMBOS: usize = if cfg!(debug_assertions) { 250 } else { 1500 };
 const ATOM_STRIDE: usize = if cfg!(debug_assertions) { 3 } else { 1 };
+/// How much rarer the frames are that a filter on a rare field, which they do not have, is tried on.
+const OTHERS: usize = 4;
 
 struct Rng(u64);
 
@@ -88,6 +90,44 @@ fn frames(rng: &mut Rng) -> Vec<Fields> {
         }
     }
     out
+}
+
+/// Which frames have a field, by its name.
+struct Holders(BTreeMap<&'static str, Vec<usize>>);
+
+impl Holders {
+    fn new(frames: &[Fields]) -> Self {
+        let mut all: BTreeMap<&'static str, Vec<usize>> = BTreeMap::new();
+        for (i, f) in frames.iter().enumerate() {
+            for (name, _) in &f.0 {
+                let e = all.entry(*name).or_default();
+                if e.last() != Some(&i) {
+                    e.push(i);
+                }
+            }
+        }
+        Self(all)
+    }
+
+    /// The frames to try filter `f` on, `n` in all. A filter on fields that few frames have gets each
+    /// of those and a fixed sample of the others, any other filter every `ATOM_STRIDE`th frame.
+    fn sample(&self, f: &Filter, n: usize) -> Vec<usize> {
+        let needs = f.needs();
+        let with: Vec<&[usize]> = needs
+            .fields
+            .iter()
+            .map(|name| self.0.get(name).map_or(&[][..], Vec::as_slice))
+            .collect();
+        let count: usize = with.iter().map(|w| w.len()).sum();
+        if needs.fields.is_empty() || !needs.protocols.is_empty() || count > n / 8 {
+            return (0..n).step_by(ATOM_STRIDE).collect();
+        }
+        let mut out: Vec<usize> = with.concat();
+        out.extend((0..n).step_by(ATOM_STRIDE * OTHERS));
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
 }
 
 /// Hand-built field lists: repeated names (ICMP errors), unparsable text, hex and decimal.
@@ -314,11 +354,18 @@ fn combo(atoms: &[String], rng: &mut Rng, depth: u32) -> String {
     }
 }
 
-fn check(expr: &str, frames: &[Fields], stride: usize) -> usize {
-    let f = Filter::parse(expr).unwrap_or_else(|e| panic!("{expr}: {e}"));
+fn parse(expr: &str) -> Filter {
+    Filter::parse(expr).unwrap_or_else(|e| panic!("{expr}: {e}"))
+}
+
+fn check(
+    (expr, f): (&str, &Filter),
+    frames: &[Fields],
+    which: impl IntoIterator<Item = usize>,
+) -> usize {
     let c = f.compile_closure();
     let mut passed = 0;
-    for (i, fr) in frames.iter().enumerate().step_by(stride) {
+    for (i, fr) in which.into_iter().filter_map(|i| Some((i, frames.get(i)?))) {
         let n = i as u64 + 1;
         let want = f.matches_reference(n, fr);
         assert_eq!(
@@ -350,9 +397,12 @@ fn optimized_evaluators_agree_with_the_reference() {
     frames.extend(odd_frames(&mut rng));
     let atoms = atoms(&pool(&frames[..real]));
     assert!(atoms.len() > 500, "{} atoms", atoms.len());
+    let holders = Holders::new(&frames);
     let mut true_somewhere = 0;
     for a in &atoms {
-        true_somewhere += usize::from(check(a, &frames, ATOM_STRIDE) > 0);
+        let f = parse(a);
+        let which = holders.sample(&f, frames.len());
+        true_somewhere += usize::from(check((a, &f), &frames, which) > 0);
     }
     // The comparison is only worth something if many atoms pass on some frames and fail on others.
     assert!(
@@ -362,8 +412,8 @@ fn optimized_evaluators_agree_with_the_reference() {
     );
     for _ in 0..COMBOS {
         let e = combo(&atoms, &mut rng, 4);
-        if Filter::parse(&e).is_ok() {
-            check(&e, &frames, 3);
+        if let Ok(f) = Filter::parse(&e) {
+            check((&e, &f), &frames, (0..frames.len()).step_by(3));
         }
     }
 }
@@ -387,6 +437,6 @@ fn reordering_and_folding_keep_the_answer() {
         "ip.addr == 10.1.2.3 or ip.addr == 10.1.2.4 or tcp.port in {80, 443} or dns",
         "not (not (tcp and ip) and not udp)",
     ] {
-        check(e, &frames, 1);
+        check((e, &parse(e)), &frames, 0..frames.len());
     }
 }

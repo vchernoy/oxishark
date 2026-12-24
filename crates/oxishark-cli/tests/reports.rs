@@ -51,6 +51,11 @@ fn field_counts_reflect_the_active_glossary() {
 
 #[test]
 fn reports_follow_the_profile_and_registry() {
+    let unread: std::collections::HashSet<_> = include_str!("data/fields_not_read_on_4.0.txt")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .collect();
+    assert_eq!(unread.len(), 404);
     for version in ["4.0", "4.2", "4.4", "4.6"] {
         let rows = report(version, &["-G", "fields"]);
 
@@ -61,6 +66,8 @@ fn reports_follow_the_profile_and_registry() {
         assert!(fields.iter().all(|r| r.split('\t').count() == 8));
         for &name in oxishark_core::table::COLUMNS {
             let present = match name {
+                // (every other field, those of TLS too, has to have a row for 4.0)
+                name if version == "4.0" && unread.contains(name) => false,
                 "tcp.analysis.ambiguous_ack"
                 | "dns.opt.zoneversion.labelcount"
                 | "dns.opt.zoneversion.type"
@@ -99,23 +106,6 @@ fn reports_follow_the_profile_and_registry() {
                 }) =>
                 {
                     version == "4.6"
-                }
-                // The rows added for #567 and #733 were read from 4.2.2, 4.4.7 and 4.6.4 only.
-                name if version == "4.0"
-                    && [
-                        "tls.",
-                        "x509",
-                        "ocsp.",
-                        "pkix",
-                        "pkcs1.",
-                        "ns_cert_exts.",
-                        "ns.cert.",
-                        "ber.",
-                    ]
-                    .iter()
-                    .any(|p| name.starts_with(p)) =>
-                {
-                    names.contains(name)
                 }
                 name if name.starts_with("pkcs1.") => version != "4.6",
                 name if name.starts_with("pkixalgs.") => version == "4.6",
