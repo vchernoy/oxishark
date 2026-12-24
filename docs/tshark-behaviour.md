@@ -913,6 +913,45 @@ for IPv4 under the `ipv6.` names, and the preference is `ipv6.defragment` (defau
 - `-2 -R` sees reassembled datagrams, also when it rejects their earlier fragments. A rejected fragment is listed in
   `ip.fragment` and `ipv6.fragment` under the number that the next accepted frame gets.
 
+### Datagrams that a rejected frame completes, with `-2 -R` (#774)
+
+Observed on 4.2.2, 4.4.7 and 4.6.4. Three UDP fragments of one datagram, the last
+one with another time to live, then its first fragment twice again; `-2 -R 'ip.ttl == 64' -T fields -e frame.number
+-e ip.fragment -e udp.srcport`:
+
+- The third accepted frame (the fourth packet) prints `3`, `1,2,3` and `5000`: the rejected frame that completed
+  the datagram had the number 3 too, and the frame that gets that number shows the datagram. The read filter itself
+  does not see this: `-R 'ip.fragment.count == 3 && ip.ttl == 64'` keeps nothing.
+- It shows only on an uncut, nonempty fragment with the same addresses, identification and (IPv4) protocol, whatever its offset.
+  An unfragmented packet with the same identification, or a fragment of another datagram, shows itself as usual.
+- Both frames must have the same number of protocol layers in front of the fragment, as `frame.protocols` counts them;
+  which ones they are does not matter. An IPv6 extension header counts 1, IP in IP 1, a VLAN tag 2 (`vlan` and
+  `ethertype`), GRE 2 (`gre` and the inner `ip`). Examples with a rejected frame that completes the datagram and an
+  accepted one that gets its number, the datagram is
+
+  | rejected | accepted | shown |
+  | --- | --- | --- |
+  | IPv6 | the same behind destination options | no |
+  | IPv6 with destination options | with hop-by-hop options instead, or IPv6 in IPv4 | yes |
+  | IPv6 with destination options | behind one VLAN tag | no |
+  | IPv6 with two extension headers | behind one VLAN tag, or in GRE | yes |
+  | IPv4 | IPv4 in GRE | no |
+  | IPv4 in GRE | IPv4 behind two more IPv4 headers | yes |
+  | IPv4 behind one VLAN tag | behind two tags with the same number | no |
+
+  The size of an extension header and IPv4 options change nothing. In a pcapng file with several link types,
+  `eth`, `sll` and SNAP count one more than `raw`, `ppp` and `null` (which have no `ethertype` or `llc`),
+  and radiotap counts four layers in front of IP (`radiotap:wlan_radio:wlan:llc`). Link type 228 (raw IPv4) with a
+  version 6 packet has `ip` in front of `ipv6` before 4.6, so it counts one more than `raw`.
+  This is about the frame that shows the datagram only: the fragments themselves may be behind different layers.
+- With several rejected completions before one accepted frame, only the last one with the same key counts, also when
+  just an earlier one has the right number of layers.
+- The accepted fragment also starts a new datagram. If that one completes later among the packets read, the frame
+  shows no datagram (its number then belongs to the later one).
+- For IPv6 the next header of the frame that shows the datagram names the protocol, not that of the frame that completed it.
+
+`crates/oxishark-cli/tests/two_pass.rs` has these cases and `tools/oracle/ip_defrag.py` a random comparison.
+
 ## IPv6 extension protocols directly inside IPv4 (#270)
 
 `tools/oracle/ipv4_extensions.py` checks each capture and wire length
@@ -3807,6 +3846,11 @@ filter, it prints as 1. Replacing the read filter with
 candidate as one plus the number retained so far. Standard input
 fails with status 2 on 4.0.17 and 3 on the newer versions.
 See `tools/oracle/read_filter.py` for classic and pcapng examples.
+
+`-c` counts the packets read, not the ones kept, but only a packet that the read filter keeps ends the reading (#832;
+observed on 4.2.2, 4.4.7 and 4.6.4). In `corpus/synthetic/ip_fragments.pcap` the packets 3, 6,
+7, 12, 15 and 17 pass `-R 'ip.flags.mf == 0'`. `-c` 1 to 3 prints one packet, 4 to 6 two, 7 three, 8 to 12 four, 13
+to 15 five: the reading ends with the first kept packet whose place in the file is N or later.
 
 ### Selected JSON and EK fields on the second pass (#53)
 
