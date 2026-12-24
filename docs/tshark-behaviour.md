@@ -267,9 +267,9 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     message in the same segment (`http:http`), with reassembly on and off (#264; `corpus/http_cuts`). `-Y http` is not there yet
     in oxishark for such a segment (#43).
   - Body: 1xx/204/304 have none, whatever the headers say. Otherwise `Transfer-Encoding: chunked` takes precedence over
-    `Content-Length`: the chunk size is the leading hexadecimal digits (no digits means 0); after the zero chunk
-    come trailers up to an empty line, and an empty line instead of a size eats the remainder. Chunk data that runs past the
-    segment, and a last chunk with nothing behind its size line, make the packet malformed: the message keeps its fields and
+    `Content-Length` (see "Chunk size lines" below for the sizes); after the zero chunk come trailers up to an empty line, and an
+    empty line in front of the first chunk eats the remainder. Chunk data that runs past the
+    segment, and up to 4.2 a last chunk with nothing behind its size line, make the packet malformed: the message keeps its fields and
     nothing after it is read. Then `Content-Length` bytes.
     With no length: a request has no body; for a response, for a "foreign" message and for NOTIFY/SUBSCRIBE/UNSUBSCRIBE the body runs to the end of
     the data. The next message starts right after the body. In a truncated frame (`orig_len` greater than captured),
@@ -445,7 +445,7 @@ observed, not necessarily its intent.
   body), and the other way round it is complete at the blank line. The rest of the segment behind the message is read by the last start line.
 - **Values of `Content-Length`** (4.2.2, `LENGTH_CASES` in `gen_tcp_cases.py`, #88). A value the fields accept and that is below 2147483648 is waited
   for. Any other value counts as if the header were not there, unless a good value came before it: then a value that is no
-  number (`5 5` is none here) means a body of 0 bytes, one from 2147483648 on or down to -2147483648 and below is a body that never
+  number (`5 5` is none here) means a body of 0 bytes (as does `-0`, alone too), one from 2147483648 on or down to -2147483648 and below is a body that never
   ends, and a negative one in between makes the packet malformed: it shows nothing, nothing is waited for and the next
   segment is read on its own.
 - A chunked body waits for the last chunk (`0` and the trailer). With a `Content-Length` the body is waited for
@@ -455,18 +455,30 @@ observed, not necessarily its intent.
 - Observed on 4.2.2 (`corpus/tcp_cases`, #87): a request whose body is still missing (a `PUT` with `Content-Length: 400` and 100 bytes
   sent) is not yet the newest request: a `HEAD` before it still makes the next response bodyless. The request counts once its
   message is complete (the segments that finish its body).
-- Observed on 4.2.2 (`corpus/tcp_cases`, `chunk_*`, #88): where a chunked body ends, one request per stream, `-o tcp.desegment_tcp_streams:TRUE`:
-  a finished chunk size line that is no number (`zz`, `G`, an empty one at the start, `-1`, a size of `ffffffff` or more) ends the body
-  and the rest of the data belongs to it (a `GET` behind it is not read); the same line without its line end is waited for, as is a
-  size up to `80000000` with the data missing. After a chunk an empty size line ends the body there (a `GET` behind it is read). After the
-  chunk data anything but CRLF or LF ends the body (`5\r\nhelloXX0\r\n`), a lone CR at the end is waited for. After the last chunk (`0`)
-  one finished trailer line is enough, with no blank line; a blank line ends the body there; with nothing after `0\r\n` it waits.
-- **Malformed ends** (4.2.2, `MALFORMED_CASES`, #88). A packet that tshark takes for malformed keeps the fields read so far, but the frame
+- **Chunk size lines** (4.2.2, 4.4.7 and 4.6.4 alike; `SIZE_CASES` and `CHUNK_END_CASES` in `gen_tcp_cases.py`, about 100 size lines and
+  100 ends of a body with a second response behind them, in one segment and in two, reassembly on and off; #88). Two readings of
+  one line, `HTTP/1.1 200 OK`, `Transfer-Encoding: chunked`, blank line, `<size line>`, data:
+  - *What is shown* takes the number C's `strtoul` reads in base 16: white space, a sign and `0x` may stand in front (` 6`, `+6`, `0x6`, `6g`
+    and `6;a=b` are 6), no digits are 0 (`zz`, `0x`, `_6`, `- 6`), and only the low 32 bits count (`100000006` and `-fffffffa` are 6;
+    `ffffffffffffffffff` is ffffffff). A size above 0x80000000 (`-1`, `80000001`) makes the packet malformed. Data with a blank line in
+    it tells 6 from 0: `a\r\n\r\nb`.
+  - *What is waited for* takes only digits, with `0x` or not, at most 80000000, and behind them the end of the line, a space, a tab, a semicolon
+    or a NUL. The missing data of `6`, `0x6`, `6 a` and `80000000` is waited for. Any other finished line (`+6`, ` 6`, `6g`, `zz`, `-0`, `100000006`,
+    `80000001`) completes the message there, whatever the data says. A size line without its line end is waited for.
+  - Two bytes after the data of a chunk are passed over, whatever they are: `5\r\nhelloXX0\r\n\r\n` and `5\nhello\n\n0\n\n` are read like the
+    correct body, `5\r\nhello\n0\r\n\r\n` loses its `0`. Both are waited for.
+  - An empty line in place of a size line completes the message. In front of the first chunk it takes the rest of the data. Behind a chunk the
+    rest is read as a new message, which may have one CRLF in front: `5\r\nhello\r\n\r\n` and a response in one segment show both.
+  - After the last chunk (`0`) one finished trailer line is enough, with no blank line; a blank line ends the body there; with nothing after
+    `0\r\n` it waits.
+- **Malformed ends** (`MALFORMED_CASES`, #88). A packet that tshark takes for malformed keeps the fields read so far, but the frame
   shows no `tcp.reassembled.*` and no `tcp.segments`, and nothing behind that point is read or waited for:
   - `0\r\n\r` at the end of a chunked body (a trailer line that is a lone CR): the message shows nothing at all, and the `\n` that
     follows completes nothing. The same for a finished trailer line without its LF (`0\r\nA: b\r`);
-  - a chunk with missing data, or a last chunk with nothing behind it, where nobody waits for it: behind a response to HEAD, and in
-    header lines with no start line;
+  - a chunk with missing data or a size that is too big, where nobody waits for it: behind a response to HEAD, in
+    header lines with no start line, and behind a size line that is not waited for (`+5\r\nab`);
+  - **4.2.2 only**: a last chunk with at most one byte behind its size line, in the same places: `2\r\nab\r\nzz\r\n`, `0\r\n\n`, and `0\r\n\r`
+    behind HEAD. 4.4.7 and 4.6.4 show `tcp.reassembled.length` there. oxishark does so from `Compat::V44` on;
   - data that ends right behind the method or in a header line with no colon yet, where nobody waits for the rest.
 - **A chunk of any size** (4.2.2, #810). One chunk of 300 KB, 5 MB and 60 MB in a response, and several chunks of more than 256 KiB in a row, are one
   message: `http.response.code`, `tcp.reassembled.length` and `tcp.segment.count` on the segment with the last chunk.
@@ -589,21 +601,26 @@ reordering and repeated segments: hole completion, head state and duplicate fram
 segments of `corpus/generated` with reassembly on that belong to other dissectors (#88); flagged segments on `web/examples/bad.pcap` (#93); `tcp.reassembled_in` (#89); port 443 (#90);
 tshark 4.6.0 to 4.6.9 not verified here (#91). A second chunked message that starts in the segment that ends a chunked one,
 when that one had taken more than one segment and at least one whole chunk was passed before the last of them: 4.2.2 begins
-its walk over the second one's chunks at a wrong place, so the message is lost, late or complete too early; oxishark shows it.
+its walk over the second one's chunks at a wrong place, so the message is lost, late or complete too early; oxishark shows it. (4.4.7 and
+4.6.4 do the same: segments `<head>3\r\naaa\r\n2 \r\naa` and `\r\n0\r\n\r\n<head>1\r\na\r\n5\r\n`, where `<head>` is a status line and
+`Transfer-Encoding: chunked`; the second message is shown at once and not waited for.)
+On a connection between port 443 and a port of HTTP's (client port 443, server port 8080 or 80), TLS records are TLS's when 443 is the lower port;
+when the HTTP port is the lower one tshark still shows them as TLS, oxishark as nothing. The ports of a tunnel can be such a pair.
 
 ### CONNECT tunnels (#304)
 
-Observed on tshark 4.2.2 only: whether other releases do the same is not known. The cases are `CONNECT_CASES` in
+Observed on tshark 4.2.2, 4.4.7 and 4.6.4; 4.4.7 does what 4.2.2 does, and 4.6.4 differs where **[4.6]** says so. (4.6.10 was not at hand;
+oxishark follows 4.6.4 for all of 4.6.) The cases are `CONNECT_CASES` in
 `tools/corpus/gen_tcp_cases.py` and the random `connect_seed*` captures of `tools/corpus/gen_http_cuts.py` (`corpus/http_cuts`), compared with
-reassembly on and off. The proxy ports tried are 80, 3128, 8080 and free ones; everything below holds for all of them unless noted.
+reassembly on and off. The proxy ports tried are 80, 443, 3128, 8080 and free ones; everything below holds for all of them unless noted.
 
 **The reply.** When the newest request is a `CONNECT`, a response with a `2xx` code is complete at its headers, whatever they
 promise: `CONNECT h:443 HTTP/1.1` and then `HTTP/1.1 200 OK`, blank line shows `http.response.code` 200 on the reply (with no rule
 like this the message, which has no length, would run to the FIN). Like HEAD this holds for two responses, and `NOTIFY` in between does
 not count. Any other code (`403`, `407`) has a body and waits for it as usual. A newer request, `GET` or `HEAD`, ends the state.
 
-**Which reply opens the tunnel.** Only code 200, and only as the last final response of its segment; a `100` in front of
-it changes nothing, and a request line behind it in the same segment leaves the conversation HTTP. After `201`, `204`, `299` and all others the conversation stays HTTP: a `407`, a new `CONNECT` with credentials and its
+**Which reply opens the tunnel.** Only code 200 (**[4.6]** any `2xx` code: 201, 202, 204, 205, 206, 226 and 299 tried), and only as the last final response of its segment; a `100` in front of
+it changes nothing, and a request line behind it in the same segment leaves the conversation HTTP. After any other code (up to 4.4 also `201`, `204`, `299`) the conversation stays HTTP: a `407`, a new `CONNECT` with credentials and its
 200 on the same connection open the tunnel at the second reply. What follows the headers of the 200 in the same segment is
 the reply's body as long as it promises none (`http:data`). From the next segment on, in both directions, the payload is in the tunnel.
 
@@ -612,7 +629,7 @@ the reply's body as long as it promises none (`http:data`). From the next segmen
 are not even `http` in `-z io,phs`.
 
 **Who reads the payload.**
-- A port of HTTP's (80, 8080, 3128 ...): nobody. A `GET` in a tunnel to port 80 shows no fields, `frame.protocols` ends in `http:data`.
+- Up to 4.4, a port of HTTP's (80, 8080, 3128 ...): nobody. A `GET` in a tunnel to port 80 shows no fields, `frame.protocols` ends in `http:data`.
 - Any other port: the payload is dissected like a TCP segment between that port and the source port of the first segment in the
   tunnel, a conversation of its own: the lower port first, then the higher one, then the heuristics. So `h:443` shows `tls.*`, `h:22` is
   SSH, `h:53` DNS, and on a free port (`h:31001`) TLS and HTTP are found by their heuristics. The chain in `-z io,phs` is that of the inner dissector
@@ -620,17 +637,26 @@ are not even `http` in `-z io,phs`.
 - The *source port of the first segment* matters when the server speaks first: with a proxy on port 80 and `h:443` the ports are 80 and 443,
   the lower one is HTTP's, and the TLS in the tunnel is not shown at all. With a proxy on 8080 it is (443 is lower).
   Retransmissions and empty segments are not such a first segment.
-- HTTP found by the heuristic shows the message of that segment, and every later segment of the tunnel is `data`. A request cut
+- Up to 4.4, HTTP found by the heuristic shows the message of that segment, and every later segment of the tunnel is `data`. A request cut
   in two shows only `tcp.reassembled.*` on the second one. If the client speaks first and the port in the URI is the proxy's own port, everything
   is `data` once the conversation outside went to HTTP by the heuristic.
+- **[4.6]** HTTP in a tunnel is read like any other HTTP: every message, on ports 80 and 8080, on the proxy's own port and
+  on free ones, also when it is cut into several segments (`eth:ethertype:ip:tcp:http:http`).
+- A `CONNECT` that is read inside a tunnel and granted opens a tunnel in the tunnel (**[4.6]** everywhere, up to 4.4 only where HTTP in
+  the tunnel is read at all, which takes a server that speaks first). Its segments are those of one more conversation, with the same rules.
+  To a port the segment came through already (`CONNECT h:31001` and in it `CONNECT h:31001`) 4.6.4 goes in circles until its limit of 500
+  layers and prints "Dissector bug, protocol HTTP"; the segments show nothing. oxishark shows nothing there and more than 16 tunnels deep.
+- A 200 that is sent again after data went through the tunnel changes nothing (with reassembly off 4.2.2 and 4.4.7 dissect it, and on a free port
+  its heuristic can take the conversation inside: TLS is not shown any more).
 
 **Reassembly.** TLS records cut over several segments of the tunnel are put together as outside (`tcp.reassembled.*`), and a segment that
 arrives before the reply was seen is read as HTTP: a TLS record there shows nothing and is not read again later.
 
-`--export-objects` follows the same rules: HTTP in a tunnel is a file only where the heuristic shows it, and the `CONNECT` and its
+`--export-objects` follows the same rules: HTTP in a tunnel is a file only where its fields are shown, and the `CONNECT` and its
 200 have none. `-z follow,http` is not supported by oxishark.
 
-Not modelled: a `CONNECT` inside a tunnel, and protocols that put segments together themselves (SMTP, IRC, DNS over TCP) inside one.
+Not modelled: protocols that put segments together themselves (SMTP, IRC, DNS over TCP) inside a tunnel, and with reassembly off
+a `CONNECT` or its 200 that arrives out of order (4.2.2, 4.4.7 and 4.6.4 open no tunnel then; oxishark does).
 
 ## Export objects: `--export-objects http,<dir>` (#50)
 
@@ -655,7 +681,7 @@ out-of-order segment or a keep-alive that completes a message puts it together w
 spurious retransmission, which is read. HTTP over UDP (SSDP, port 1900) is read one datagram at a time; a datagram
 the capture cut short gives nothing.
 
-**Bodies.** The chunked transfer coding is undone (sizes are the leading hex digits of the size line; extensions
+**Bodies.** The chunked transfer coding is undone (sizes as in "Chunk size lines" above; extensions
 and trailers are dropped). `Content-Encoding` `gzip`, `x-gzip` (the first member only, anything after it ignored, a
 missing trailer is fine), `deflate` (zlib-wrapped or raw), `br` and `identity` are undone, compared without case
 against the value as sent (`gzip ` with a trailing space is unknown). A stream cut short gives what it decoded so far
@@ -682,8 +708,8 @@ directory, including `.` and `..` and files that were there before, gets `(1)`, 
 (`big(1).html`, `a.tar(1).gz`, `(1).hidden`, `.(1).` for `..`), the name before the counter cut so that the whole stays
 within 255 bytes. So nothing is ever written outside the directory.
 
-**Conversations.** After a `CONNECT` and a `200` the conversation is a tunnel (see "CONNECT tunnels" above: HTTP in it is
-read only where its heuristic finds it); after a `101` with `Upgrade` or the HTTP/2 preface nothing is HTTP any more. A response to HEAD that says it is chunked has
+**Conversations.** After a `CONNECT` and a `200` the conversation is a tunnel (see "CONNECT tunnels" above for which HTTP in it is
+read); after a `101` with `Upgrade` or the HTTP/2 preface nothing is HTTP any more. A response to HEAD that says it is chunked has
 no body for the reassembly, but tshark walks chunks in the bytes after it: when they end in a chunk of size 0 they
 are its body (a file, empty with `JUNK\r\n` after it) and are used up; when a size line or a chunk runs past the
 segment, the packet is malformed and nothing more in it is read.

@@ -206,7 +206,8 @@ def connect(r, cap):
             conv.send(0, request)
             conv.send(1, status(407, b"Content-Length: 5", b"Proxy-Authenticate: Basic") + b"he")
             conv.send(1, b"llo")
-        send(0, request, 0.15)
+        # (on port 443 the rest of a cut request looks like HTTP to the heuristic, the start does not)
+        send(0, request, 0.15 if proxy != 443 else 0)
         send(1, r.choice(REPLIES), 0.15)
         kind = r.random()
         if kind < 0.1:  # a tunnel in the tunnel
