@@ -669,7 +669,7 @@ pub(crate) struct Taps {
     /// The UDP header of this frame, for the UDP conversation table.
     pub(crate) udp_hdr: Option<crate::udpconv::Header>,
     pub(crate) pending_extension: Option<usize>,
-    /// The layers so far that tshark counts but the protocol chain leaves out: EtherType, LLC and
+    /// The layers so far that tshark counts but the protocol chain leaves out: `EtherType`, LLC and
     /// the IPv6 extension headers (see [`Fields::depth`]).
     pub(crate) unlisted: u16,
     /// Source and destination of every Ethernet header whose 14 bytes were captured.
