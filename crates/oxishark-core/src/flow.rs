@@ -27,6 +27,7 @@
 use crate::capture::Frame;
 use crate::dissect::{Compat, FieldPlan, Fields, dissect_as};
 use crate::note::Note;
+use crate::protoports::Waits;
 use crate::text::Text as _;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -271,6 +272,8 @@ pub struct TcpSeg {
     /// Port 5094 is reached before any port that decides the segment (see `http::hart_reached`),
     /// so the HART-IP dissector looks at the payload first.
     pub(crate) hart: crate::http::Hart,
+    /// Whether the port's protocol leaves segments to the reassembly.
+    pub(crate) waits: crate::protoports::Waits,
     /// The HTTP in the payload handed the conversation to another protocol (HTTP/2 or an
     /// upgrade the HTTP dissector does not follow).
     pub(crate) http_switch: bool,
@@ -378,6 +381,7 @@ struct Dir {
     /// The sequence range of the last message the reassembly put together from several segments.
     reasm_done: Option<(u32, u32)>,
     marks: Marks,
+    ssh: crate::protoports::Ssh,
     /// DNS over TCP in this direction (see [`DnsTcp`]).
     dns: Option<Box<DnsTcp>>,
     /// The TLS records that continue in later segments (with reassembly).
@@ -436,6 +440,7 @@ impl Dir {
             reasm: None,
             reasm_done: None,
             marks: Marks::default(),
+            ssh: crate::protoports::Ssh::default(),
             dns: None,
             tls: None,
             hart: None,
@@ -1330,8 +1335,8 @@ impl Flows {
             );
             conv.open_tunnel(seg.compat, 0);
         }
-        if prefs.desegment && payload.is_some_and(|p| !p.is_empty()) {
-            conv.note_joined(dir, &mut ann);
+        if let Some(payload) = payload.filter(|p| prefs.desegment && !p.is_empty()) {
+            conv.note_joined(seg, dir, payload, &mut ann);
         }
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let after_reasm = conv.reasm_size();
@@ -1350,14 +1355,15 @@ impl Flows {
 impl Conv {
     /// A keep-alive repeats the last byte of its direction: when that byte is part of a message
     /// of several segments, tshark leaves the probe to the reassembly and shows no `data`.
-    fn note_joined(&mut self, dir: usize, ann: &mut Annotation) {
+    fn note_joined(&mut self, seg: &TcpSeg, dir: usize, payload: &[u8], ann: &mut Annotation) {
         let (d, _) = self.pair(dir);
         if ann.loose == Loose::Probe {
             if d.marks.has(Marks::JOINED) {
                 ann.loose = Loose::None;
             }
         } else if !ann.drop_payload {
-            let joined = d.reasm.is_some()
+            let joined = seg.waits == Waits::Ssh && d.ssh.feed(payload)
+                || d.reasm.is_some()
                 || d.dns.as_ref().is_some_and(|dns| !dns.buf.is_empty())
                 || d.tls.as_ref().is_some_and(|tls| tls.waiting())
                 || ann.reasm.as_ref().is_some_and(|r| !r.tcp.is_empty());
@@ -1375,6 +1381,19 @@ impl Conv {
         plan: &FieldPlan,
         ann: &mut Annotation,
     ) {
+        // A protocol that waits for whole messages: whether the last byte was the end of one, and
+        // the byte of a window probe makes one, is not known. Mostly it is not.
+        let waits = match seg.waits {
+            Waits::Maybe => true,
+            Waits::Ssh => self.pair(dir).0.ssh.waits(),
+            Waits::No => self.http_upgraded || seg.hart != crate::http::Hart::No,
+        };
+        if prefs.desegment && waits {
+            if ann.loose == Loose::Probe {
+                ann.loose = Loose::None;
+            }
+            ann.drop_chain |= ann.ta_flags & flag::ZERO_WINDOW_PROBE != 0;
+        }
         let pending = prefs.desegment && self.pair(dir).0.reasm.is_some();
         // The middle of a TLS record is not looked at by HTTP, whatever its bytes spell.
         if !(prefs.desegment && self.tls_waits(seg, dir, payload)) {

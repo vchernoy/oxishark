@@ -8,6 +8,7 @@
 use crate::capture::Frame;
 use crate::flow::{Addr, TcpSeg};
 use crate::nametable::{NameTable, name_hash};
+use crate::protoports::Waits;
 use crate::text::{Text, hex_number};
 use std::sync::Arc;
 
@@ -4015,7 +4016,16 @@ fn tls_payload(payload: &[u8], registered: bool, ports: (u16, u16), f: &mut Fiel
     );
 }
 
-fn tcp_name(src: u16, dst: u16, compat: Compat, ntp: bool) -> Option<&'static str> {
+/// What a port says about the protocol of a payload.
+#[derive(PartialEq, Eq)]
+enum PortOwner {
+    Named(&'static str),
+    /// A dissector whose name was not observed.
+    Unnamed,
+    None,
+}
+
+fn tcp_name(src: u16, dst: u16, compat: Compat, ntp: bool) -> PortOwner {
     let order = if src < dst {
         [(src, false), (dst, true)]
     } else {
@@ -4026,13 +4036,13 @@ fn tcp_name(src: u16, dst: u16, compat: Compat, ntp: bool) -> Option<&'static st
             continue;
         }
         if let Some(name) = crate::protoports::name(crate::protoports::TCP, port, is_dst, compat) {
-            return Some(name);
+            return PortOwner::Named(name);
         }
         if crate::http::claimed(port, is_dst, compat) {
-            return None;
+            return PortOwner::Unnamed;
         }
     }
-    None
+    PortOwner::None
 }
 
 /// The SACK blocks (left edge, right edge) tshark has kept for a segment; four at most.
@@ -4446,19 +4456,26 @@ fn tcp_app(
         let rep = reported.unwrap_or(payload.len());
         match owner {
             crate::http::Owner::Http2 => f.proto("http2"),
-            crate::http::Owner::Alljoyn => f.proto("ardp"),
+            crate::http::Owner::Alljoyn => {
+                f.proto("ardp");
+                if let Some(sg) = f.2.as_deref_mut() {
+                    sg.waits = Waits::Maybe;
+                }
+            }
             _ => match tcp_name(src, dst, f.compat(), ntp) {
-                Some("tls") if quote == Quote::No && crate::tls::is_text(payload) => {
+                PortOwner::Named("tls") if quote == Quote::No && crate::tls::is_text(payload) => {
                     // The flow table needs to know the port is TLS's: the bytes may be the
                     // middle of a record.
                     tls_payload(&[], true, (src, dst), f);
                     f.proto("data");
                 }
-                Some("saphdb") if !saphdb_takes(payload) => f.proto("data"),
-                Some(name) => {
-                    f.proto(name);
+                PortOwner::Named(name) => {
+                    let takes = name != "saphdb" || saphdb_takes(payload);
+                    f.proto(if takes { name } else { "data" });
                     if name == "tls" {
                         tls_payload(payload, true, (src, dst), f);
+                    } else if let Some(sg) = f.2.as_deref_mut() {
+                        sg.waits = Waits::of(name);
                     }
                     // Observed: the SSH dissector wants more than four bytes.
                     if name == "ssh" && rep <= 4 {
@@ -4466,17 +4483,23 @@ fn tcp_app(
                     }
                 }
                 // (one byte of two or three is `data` all the same)
-                None if rep >= 4 && payload.len() < 4 => f.exception(true),
+                _ if rep >= 4 && payload.len() < 4 => f.exception(true),
                 // An unclaimed payload inside an ICMP quote is not a hierarchy node.
-                None if quote != Quote::No => {}
-                None if owner == crate::http::Owner::Other && crate::tls::heuristic(payload) => {
+                _ if quote != Quote::No => {}
+                _ if owner == crate::http::Owner::Other && crate::tls::heuristic(payload) => {
                     f.proto("tls");
                     tls_payload(payload, false, (src, dst), f);
                 }
-                None => {
+                port => {
                     if owner == crate::http::Owner::Other {
                         if let Some(sg) = f.2.as_deref_mut() {
                             sg.tls_data = true;
+                        }
+                    }
+                    // (RDP is on no port table, its heuristic waits on 3389 only)
+                    if port == PortOwner::Unnamed || [src, dst].contains(&3389) {
+                        if let Some(sg) = f.2.as_deref_mut() {
+                            sg.waits = Waits::Maybe;
                         }
                     }
                     f.proto("data");
