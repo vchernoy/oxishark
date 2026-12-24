@@ -2393,7 +2393,7 @@ except where a version is named.
 - *HTTP.* A segment on an HTTP port whose end was not captured ends in `_ws.short` if it starts with a printable byte, one blank line
   (CRLF) in front of it aside; `\r\n\r\nHost: a`, `\nGET / HTTP/1.1` and `\tabc` show only `tcp`. Not modelled: a cut segment
   that goes on behind a complete message (`http:http:_ws.short` for a `GET` and `abcd` cut by one byte), and `_ws.unreassembled` for a chunk
-  that runs past a cut segment. Once a request (any method but NOTIFY, SUBSCRIBE and UNSUBSCRIBE) or a response was read in a conversation, on an HTTP port or by the heuristic, every later
+  that runs past a cut segment (**[4.4, 4.6]**). Once a request (any method but NOTIFY, SUBSCRIBE and UNSUBSCRIBE) or a response was read in a conversation, on an HTTP port or by the heuristic, every later
   segment with data is `http` in both directions (`00 01 02` too), except one that waits for the rest of a message. A message
   counts from the segment that completes it: while a response waits for its body or for the FIN, what the other side sends shows
   only `tcp`. Bytes that a complete message leaves of its segment are one more `http` node, unless they start another message that waits.
