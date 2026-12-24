@@ -1344,17 +1344,17 @@ impl DnsHeld {
         self.done = Some((p.start, end));
         let held = p.held.get(..length).unwrap_or(&[]);
         if muted {
-            f.proto("tcp.segments");
+            f.extend_chain(&["tcp.segments"]);
         } else if known.is_none() {
             self.scan(held, p.start, i.frame, mdns, f);
-            f.proto("tcp.segments");
+            f.extend_chain(&["tcp.segments"]); // (also behind a malformed one, observed)
             if let (Some(next), Some((_, end))) = (self.slot.as_deref(), self.done.as_mut()) {
                 *end = next.start;
             }
             return out;
         } else {
             crate::dns::dissect_pdus(held, mdns, f);
-            f.proto("tcp.segments");
+            f.extend_chain(&["tcp.segments"]);
         }
         let rest = Input {
             role: behind,
