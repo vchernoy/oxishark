@@ -1613,7 +1613,7 @@ fn io_phs_of_http_without_reassembly() {
             &[],
         ),
         // The packet is malformed at the last chunk: the byte behind it is no more data.
-        (&[(1, chunked)], &["http 1"]),
+        (&[(1, chunked)], &["http 1", "  _ws.unreassembled 1"]),
         // Data behind a 1xx response counts.
         (
             &[(1, b"HTTP/1.1 100 X\r\n\r\nabc\r\n")],

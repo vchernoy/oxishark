@@ -876,10 +876,9 @@ fn message(
     let kind_response = status.is_some();
     let code = status.flatten();
     set_code(code, f);
-    if kind_request || kind_response {
-        // (data that starts no message leaves what was read in front of it)
-        f.7.read.interim = status.is_some_and(|c| c.unwrap_or(0) < 200);
-    }
+    // (data that starts no message leaves what was read in front of it)
+    let before = f.7.read.interim && !kind_request;
+    f.7.read.interim = status.map_or(before, |c| c.unwrap_or(0) < 200);
     let switching =
         f.0.get(fields_before)
             .is_some_and(|(n, v)| *n == "http.response.code" && v == "101");
