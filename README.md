@@ -314,9 +314,11 @@ referencing packet 1 use that origin, even in later sessions.
 
 `oxishark -2 -nr dns_basic.pcap -R 'udp.dstport == 53' -Y ipv6 -T fields -e frame.number`
 prints `2`. The read filter retains two requests. The display filter shows
-the second of them. `-c` limits the number retained before display filtering.
-Use an unchanged regular file. OxiShark scans it twice and keeps one bit
-per input packet (up to 134,217,728 packets, 16 MiB).
+the second of them. `-c N` stops the first pass at the first retained packet
+whose place in the file is N or later, as TShark 4.2.2, 4.4.7 and 4.6.4 do.
+Use an unchanged regular file. OxiShark scans it twice and keeps two bits
+per input packet (up to 134,217,728 packets, 32 MiB). IP fragments are
+reassembled in both passes, also those that `-R` rejects.
 
 For structured output, replace `-T fields` with `-T json` or `-T ek`
 and keep the explicit `-e` selectors. For example, `-2 -R ipv6 -T json
